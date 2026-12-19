@@ -33,6 +33,15 @@ set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+# Opt-in run telemetry (RUN_TELEMETRY_DIR); every tm_* call is a no-op while it is unset
+# or while the library is not next to this directory (a copy of only this directory).
+if [ -r "$here/../lib/telemetry.sh" ]; then
+	# shellcheck source=../lib/telemetry.sh
+	. "$here/../lib/telemetry.sh"
+else
+	[ -z "${RUN_TELEMETRY_DIR:-}" ] || echo "oracle-health: RUN_TELEMETRY_DIR is set but $here/../lib/telemetry.sh is missing: no telemetry" >&2
+	tm_start() { :; }; tm_event() { :; }; tm_result() { :; }; tm_end() { :; }
+fi
 entries="$here/entries.d"
 
 only="" heavy=0 strict=0 ref=HEAD workdir="" tsv="" keep=0 list=0 root_arg=""
@@ -98,6 +107,7 @@ if ! mkdir -p "$workdir" || ! workdir=$(cd "$workdir" && pwd); then
 	exit 2
 fi
 log "tree=$sha entries=${#ids[@]} workdir=$workdir strict=$strict heavy=$heavy"
+tm_start || :
 
 goflags=${GOFLAGS:-}
 goflags=${goflags//-trimpath/} # breaks tests that locate their own source
@@ -164,8 +174,10 @@ for id in "${ids[@]}"; do
 		log "$(cat "$workdir/.parse.msg")"
 		rows+=("$id|-|-|0|CONF-ERROR")
 		bad=$((bad + 1))
+		tm_event note plant-defect "$id" error=conf || :
 		continue
 	fi
+	tm_event start plant-defect "$id" || :
 	! oh_markers_generic "$OH_MARKERS" "${OH_TARGET:-}" || log "$id: WARN MARKERS is a generic failure banner (\"$OH_MARKERS\"): a failing plant run only proves the run failed, not that the plant tripped its check; narrow it (scripts/fuzzing/oracle-health/generic-markers-exempt.d/README.md)"
 	t0=$SECONDS
 	control=NA planted=SKIP verdict="" why=""
@@ -253,6 +265,8 @@ for id in "${ids[@]}"; do
 	[ "$flag" = bad ] && bad=$((bad + 1))
 	[ "$word" = SKIP ] && skips=$((skips + 1))
 	rows+=("$id|$control|$planted|$((SECONDS - t0))|$word${why:+  ($why)}")
+	tm_event end plant-defect "$id" || :
+	tm_result "$id" "$word" kind=plant-defect wall_s=$((SECONDS - t0)) || :
 done
 
 printf '\n%-34s %-8s %-10s %5s  %s\n' ENTRY CONTROL PLANTED SECS VERDICT
@@ -275,4 +289,5 @@ fi
 
 code=$(oh_exit_code "$strict" "$bad" "$skips")
 log "done tree=$sha entries=${#ids[@]} bad=$bad skipped=$skips exit=$code"
+tm_end "$code" || :
 exit "$code"

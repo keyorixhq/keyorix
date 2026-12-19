@@ -181,7 +181,7 @@ real terminal on the e2e VM):
   prompt, `Account password:`**. A script that answers only the first one hangs.
 - `keyorix change-password`: `Current password:`, `New password:`, `Confirm new password:`.
 
-Passwords and codes are not echoed, except on v0.97.0's CLI, which **echoes the TOTP code**
+Passwords and codes are not echoed, except on v0.97.0's CLI, which **echoes the typed code (TOTP or recovery code)**
 at `mfa activate` and `mfa stepup` (hidden on `main`, CLI-PROMPT-ECHO-1). A TOTP code is
 single-use, so that is a screen-sharing and scrollback concern, not a stored credential.
 

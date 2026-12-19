@@ -45,6 +45,18 @@ for both layers of the envelope:
   `unwrapKey`): an independent AES-256-GCM call, output format `nonce(12B) ||
   ciphertext` via `gcm.Seal(nonce, nonce, plainKey, nil)`.
 
+**Note (2026-12-18, paths and constructor only, no decision changed):** the service
+described in the first bullet now lives in `internal/encryption/aead/aead.go`
+(`internal/encryption/encryption.go` keeps type aliases and the AAD helpers). Both layers
+build the cipher with `cipher.NewGCMWithRandomNonce` (FIPS-GCM-NONCE-1), which draws the
+12-byte nonce inside `Seal` and prepends it; the stored layout is the same bytes the
+hand-built `cipher.NewGCM` code produced. The "sessions" AAD helper named below no longer
+exists: session tokens are hashed, not encrypted (#1641; see ADR-010's correction note).
+The current domain-separated helpers are in `internal/encryption/encryption.go`
+(`SecretAAD`, `MFASecretAAD`, `APITokenAAD`, `APIClientSecretAAD`, `PasswordResetTokenAAD`,
+`DynamicSecretConfigAAD`, `DynamicSecretLeaseAAD`, `NotificationChannelURLAAD`) plus
+`TLSCAIssuerKeyAAD` and `ACMECacheAAD`.
+
 **AAD (Additional Authenticated Data) binds ciphertext to its logical context**, so a
 ciphertext copied to a different row (a different secret, project, or version)
 fails to decrypt even though the raw bytes are otherwise valid. The canonical form

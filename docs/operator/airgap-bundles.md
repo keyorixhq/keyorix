@@ -1,5 +1,7 @@
 # Air-gapped update bundles: what `bundle import` refuses and why
 
+**Not usable with a published release yet.** No published release embeds an update-signing key and no official bundle is published, so `bundle verify` and `bundle import` refuse every bundle on v0.97.0 (see [embedded-keys-caveat.md](../security/embedded-keys-caveat.md), EMBEDDED-KEY-CAVEAT). This page describes the mechanism as built and tested on `main`.
+
 An air-gapped site gets Keyorix releases as one signed file, `keyorix-<version>.tar.gz`. You
 check it with `keyorix bundle verify` and stage it with `keyorix bundle import --dest <dir>`,
 then load the images and run the Helm upgrade from that directory. This page covers the three

@@ -108,6 +108,10 @@ var (
 	// is missing, unverifiable or disagrees with the installed-version marker, so the files
 	// that import left behind cannot be identified safely.
 	ErrPreviousManifest = errors.New("bundle: the previous import's signed manifest record at the destination cannot be verified")
+	// ErrPreviousKeyNotTrusted (always together with ErrPreviousManifest) means the previous
+	// import's record was signed by a key this binary no longer trusts (rotated out, or past
+	// its validity end) and the external install-state record does not pin that exact record.
+	ErrPreviousKeyNotTrusted = errors.New("bundle: the previous import was signed by a key this binary no longer trusts")
 	// ErrAfterCommit means every component was verified and the destination was already
 	// changed when a step failed: moving the components into place (some may have moved),
 	// stale-file removal, the manifest record, the installed-version marker or the external
@@ -472,13 +476,19 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 		if opts.result != nil {
 			opts.result.StaleRemoved, opts.result.StaleKept = removed, kept
 		}
-		if err := writeManifestRecord(opts.destDir, manifestBytes, sig); err != nil {
+		recordSum, err := writeManifestRecord(opts.destDir, manifestBytes, sig)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
 		}
 		if err := writeInstalledVersion(opts.destDir, m.Version); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
 		}
-		if err := writeExternalInstallState(opts.destDir, m.Version); err != nil {
+		// The external record pins the manifest record just written, so a later import can
+		// still accept it once m.KeyID is rotated out or expired (previousFromInstallState).
+		if err := writeExternalInstallRecord(opts.destDir, externalStateRecord{
+			Version: m.Version, RecordSHA256: recordSum, KeyID: m.KeyID,
+			ImportedAt: time.Now().UTC().Format(time.RFC3339),
+		}); err != nil {
 			return nil, fmt.Errorf("%w: %w: %w", ErrAfterCommit, ErrExternalRecordWrite, err)
 		}
 	}

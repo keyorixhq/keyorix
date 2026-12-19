@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed. Phase 0 (investigation) complete. This ADR is Phase 1. Phase 2
+Proposed. **Decision 1 is superseded by ADR-106** (the proto becomes the single source of
+truth; the spec is generated, not hand-written); Decisions 2 onward stand and the harness is
+retained, per ADR-106's own header. Phase 0 (investigation) complete. This ADR is Phase 1. Phase 2
 (implementation) proceeds against this record after review.
 
 ## Context

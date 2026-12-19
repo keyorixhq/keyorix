@@ -32,6 +32,11 @@ and **non-clobbering**:
   for them. This is the load-bearing safety property: an operator who deliberately
   removed a default grant (or added a custom one) keeps their customization. Only
   genuinely-new permissions flow out, and only to their baseline roles.
+  **Note (REVIEW-4542-M1):** one exception to "never touched" exists in code: a grant that
+  was owed but failed for a *new* permission is retried at later starts from the pending-grants
+  row `rbac_reconcile_pending_grants_v2` (`internal/core/rbac_reconcile.go`). It retries only
+  the (permission, role) pairs that were owed, never re-grants to a role an operator
+  removed it from, and drops a pair that fails again (fail closed).
 
 Reconciliation is best-effort: a failure is logged, not fatal (it must never block
 startup), and it is naturally idempotent (a second run finds nothing new).

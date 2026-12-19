@@ -1,0 +1,13 @@
+diff --git a/internal/storage/sqllogicfuzz/sqllogicfuzz.go b/internal/storage/sqllogicfuzz/sqllogicfuzz.go
+--- a/internal/storage/sqllogicfuzz/sqllogicfuzz.go
++++ b/internal/storage/sqllogicfuzz/sqllogicfuzz.go
+@@ -392,9 +392,6 @@ func CheckTLP(db *gorm.DB, table string, p Frag) (TLPResult, error) {
+ 	if res.PFalse, err = SelectIDs(db, table, "NOT ("+p.SQL+")", p.Args); err != nil {
+ 		return res, fmt.Errorf("not p: %w", err)
+ 	}
+-	if res.PNull, err = SelectIDs(db, table, "("+p.SQL+") IS NULL", p.Args); err != nil {
+-		return res, fmt.Errorf("p is null: %w", err)
+-	}
+ 	union := append(append(append([]int64{}, res.PTrue...), res.PFalse...), res.PNull...)
+ 	slices.Sort(union)
+ 	// disjointness: union length must equal distinct count must equal len(All)

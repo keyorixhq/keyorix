@@ -2,6 +2,10 @@
 
 ## Status
 
+**Note (ADR-108):** `storage.type: remote` and the `--by` flag this ADR is about were
+removed by ADR-108 (`cli/cmd/user.go` says `--by was removed in 0.98.0`); the ADR is
+the record of the decision, not of current code.
+
 **Accepted (2026-08-30).** This is a design pass with one shippable floor,
 not a credential-model change. Task 4 (a clear error message) ships in this
 pass. Task 3's recommendation (Option B — declare the 11 commands

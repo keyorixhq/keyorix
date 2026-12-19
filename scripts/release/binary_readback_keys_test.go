@@ -104,6 +104,15 @@ func TestBinaryReadbackKeysReadsOnlyEmbeddedLists(t *testing.T) {
 	keyless := buildReadbackFixture(t, src, "linux", "amd64", "", "")
 	malformed := buildReadbackFixture(t, src, "linux", "amd64", "upd-a=QUJDREVGR0hJSktMTU5PUA==", "")
 
+	// A key line may end in @YYYY-MM-DD (the last day the key is trusted).
+	d1, d2 := u1+"@2028-06-30", u2+"@2029-01-31"
+	dated := buildReadbackFixture(t, src, "linux", "amd64", d1+","+u2, l1)
+	datedBoth := buildReadbackFixture(t, src, "linux", "amd64", d1+","+d2, l1+"@2030-12-31")
+	badDate := buildReadbackFixture(t, src, "linux", "amd64", u1+"@2028-6-30,"+u2, l1)
+	notADay := buildReadbackFixture(t, src, "linux", "amd64", u1+"@2028-02-30,"+u2, l1)
+	emptySuffix := buildReadbackFixture(t, src, "linux", "amd64", u1+"@,"+u2, l1)
+	junkSuffix := buildReadbackFixture(t, src, "linux", "amd64", u1+"@soon,"+u2, l1)
+
 	files := writeKeyFiles(t, []string{u1, u2}, []string{l1})
 	empty := writeKeyFiles(t, nil, nil)
 
@@ -112,16 +121,26 @@ func TestBinaryReadbackKeysReadsOnlyEmbeddedLists(t *testing.T) {
 		bin  string
 		keys string
 		want int
+		msg  string // required in the output when set
 	}{
-		{"expected keys plus an unrelated pair-shaped literal pass (Mach-O)", good["darwin"], files, 0},
-		{"expected keys plus an unrelated pair-shaped literal pass (ELF)", good["linux"], files, 0},
-		{"a wrong key value fails", good["linux"], writeKeyFiles(t, []string{u1wrong, u2}, []string{l1}), 1},
-		{"a key in the files but missing from the binary fails", good["linux"], writeKeyFiles(t, []string{u1, u2, u3}, []string{l1}), 1},
-		{"an extra trust key embedded in the binary fails", extraBin, files, 1},
-		{"embedded keys against empty key files fail", good["linux"], empty, 1},
-		{"a keyless binary against key files fails", keyless, files, 1},
-		{"a keyless binary matches empty key files", keyless, empty, 0},
-		{"a malformed embedded list fails", malformed, empty, 1},
+		{"expected keys plus an unrelated pair-shaped literal pass (Mach-O)", good["darwin"], files, 0, ""},
+		{"expected keys plus an unrelated pair-shaped literal pass (ELF)", good["linux"], files, 0, ""},
+		{"a wrong key value fails", good["linux"], writeKeyFiles(t, []string{u1wrong, u2}, []string{l1}), 1, ""},
+		{"a key in the files but missing from the binary fails", good["linux"], writeKeyFiles(t, []string{u1, u2, u3}, []string{l1}), 1, ""},
+		{"an extra trust key embedded in the binary fails", extraBin, files, 1, ""},
+		{"embedded keys against empty key files fail", good["linux"], empty, 1, ""},
+		{"a keyless binary against key files fails", keyless, files, 1, ""},
+		{"a keyless binary matches empty key files", keyless, empty, 0, ""},
+		{"a malformed embedded list fails", malformed, empty, 1, ""},
+		{"a dated key beside an undated one matches the same dated files", dated, writeKeyFiles(t, []string{d1, u2}, []string{l1}), 0, ""},
+		{"every key dated, update and license, matches", datedBoth, writeKeyFiles(t, []string{d1, d2}, []string{l1 + "@2030-12-31"}), 0, ""},
+		{"a date embedded but absent from the files fails", dated, files, 1, ""},
+		{"a date in the files but absent from the binary fails", good["linux"], writeKeyFiles(t, []string{d1, u2}, []string{l1}), 1, ""},
+		{"a different date fails", dated, writeKeyFiles(t, []string{u1 + "@2028-07-01", u2}, []string{l1}), 1, ""},
+		{"a non-padded date is refused with a clear message", badDate, files, 2, "validity suffix \"@2028-6-30\""},
+		{"a date that is not a calendar day is refused", notADay, files, 2, "not a calendar date"},
+		{"an empty suffix is refused with a clear message", emptySuffix, files, 2, "validity suffix \"@\""},
+		{"a non-date suffix is refused with a clear message", junkSuffix, files, 2, "want @YYYY-MM-DD"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

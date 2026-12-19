@@ -57,7 +57,26 @@ var (
 	// key: a small-order point (for example the identity point, under which a fixed
 	// signature verifies for every message) or a non-canonical encoding.
 	ErrWeakPublicKey = errors.New("trust: not a usable Ed25519 public key")
+	// ErrBadKeyID means a key-id outside the release gate's charset: an ASCII letter or digit,
+	// then up to 63 more of [A-Za-z0-9._-]. Non-ASCII look-alikes (a Cyrillic "а" in
+	// "update-2026") cannot get in.
+	ErrBadKeyID = errors.New("trust: bad key-id")
+	// ErrDuplicateKeyID means the key-id is already trusted, for this or the other purpose, or
+	// looks like one that is (see keyIDSkeleton): "update-2O26" next to "update-2026".
+	ErrDuplicateKeyID = errors.New("trust: duplicate or look-alike key-id")
+	// ErrDuplicateKey means the public key is already trusted for the same purpose under
+	// another key-id. Rotation adds a NEW key; one key under two ids is a mistake.
+	ErrDuplicateKey = errors.New("trust: public key is already trusted under another key-id")
 )
+
+// keyIDShape is the key-id charset of scripts/release/trust-keys.sh check.
+var keyIDShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// keyIDSkeleton folds a key-id to what two look-alike ids have in common: ASCII case folded,
+// "o" read as "0", "i" and "l" as "1". scripts/release/trust-keys.sh check folds the same way.
+func keyIDSkeleton(id string) string {
+	return strings.NewReplacer("o", "0", "i", "1", "l", "1").Replace(strings.ToLower(id))
+}
 
 // trustedKey is one registered key. expires is the first instant the key is no longer
 // trusted (00:00 UTC on the day after the date named in the key list); zero means the key
@@ -100,8 +119,11 @@ func NewRegistry() *KeyRegistry {
 // at registration time, means the mistake fails the whole registry construction (e.g.
 // DefaultRegistry() at process startup) instead of silently weakening trust at verify time.
 //
-// A re-Add of the SAME key under the SAME purpose (e.g. under a different key-id, for
-// rotation) is unaffected — only cross-purpose reuse is refused.
+// The same key under a second key-id of the same purpose is refused too (ErrDuplicateKey):
+// rotation adds a new key. A key-id must have the release gate's shape (ErrBadKeyID) and must
+// not equal or look like a key-id already trusted for either purpose (ErrDuplicateKeyID), so
+// the registry is as strict as scripts/release/trust-keys.sh check for a build that bypassed
+// the gate (a hand `go build -ldflags`, TRUST_*_KEYS in the environment).
 //
 // Add also refuses 32 bytes that are not a usable public key (ErrWeakPublicKey, see
 // checkPublicKey): crypto/ed25519 accepts a small-order key such as the identity point, and
@@ -120,19 +142,34 @@ func (r *KeyRegistry) add(purpose Purpose, keyID string, pub ed25519.PublicKey, 
 	if keyID == "" {
 		return fmt.Errorf("trust: key-id is required")
 	}
+	if !keyIDShape.MatchString(keyID) {
+		return fmt.Errorf("%w %q (purpose %q): want an ASCII letter or digit, then up to 63 of [A-Za-z0-9._-]", ErrBadKeyID, keyID, purpose)
+	}
 	if reason := checkPublicKey(pub); reason != "" {
 		return fmt.Errorf("%w: key-id %q (purpose %q) is %s", ErrWeakPublicKey, keyID, purpose, reason)
 	}
+	skeleton := keyIDSkeleton(keyID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Key reuse first: the same key under the same key-id for the other purpose is a reused key.
 	for otherPurpose, ids := range r.keys {
-		if otherPurpose == purpose {
-			continue
-		}
 		for otherKeyID, other := range ids {
-			if bytes.Equal(other.pub, pub) {
+			if !bytes.Equal(other.pub, pub) {
+				continue
+			}
+			if otherPurpose != purpose {
 				return fmt.Errorf("%w: key-id %q (purpose %q) is the same public key already trusted as key-id %q for purpose %q",
 					ErrKeyReusedAcrossPurposes, keyID, purpose, otherKeyID, otherPurpose)
+			}
+			return fmt.Errorf("%w: key-id %q (purpose %q) is the same public key as key-id %q",
+				ErrDuplicateKey, keyID, purpose, otherKeyID)
+		}
+	}
+	for otherPurpose, ids := range r.keys {
+		for otherKeyID := range ids {
+			if keyIDSkeleton(otherKeyID) == skeleton {
+				return fmt.Errorf("%w: key-id %q (purpose %q) equals or looks like key-id %q, already trusted for purpose %q",
+					ErrDuplicateKeyID, keyID, purpose, otherKeyID, otherPurpose)
 			}
 		}
 	}
@@ -252,6 +289,11 @@ var validUntilShape = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 // embedding format) into a key-id → key map. The optional "@YYYY-MM-DD" is the key's last
 // valid day (UTC): Verify refuses the key from 00:00 UTC on the next day. An entry without
 // it never expires. An empty spec yields an empty map (no trust).
+//
+// It is as strict as scripts/release/trust-keys.sh check about the text: blanks are allowed
+// only around an entry, and the base64 must be the canonical standard encoding of 32 bytes
+// (padded, zero padding bits), so one key has one spelling. The key-id's shape is checked by
+// the registry (add).
 func parseKeySpec(spec string) (map[string]trustedKey, error) {
 	out := make(map[string]trustedKey)
 	for part := range strings.SplitSeq(spec, ",") {
@@ -259,15 +301,14 @@ func parseKeySpec(spec string) (map[string]trustedKey, error) {
 		if part == "" {
 			continue
 		}
-		kv := strings.SplitN(part, "=", 2)
-		if len(kv) != 2 || strings.TrimSpace(kv[0]) == "" {
+		keyID, rest, ok := strings.Cut(part, "=")
+		if !ok || keyID == "" {
 			return nil, fmt.Errorf("trust: bad key spec %q (want keyID=base64 or keyID=base64@YYYY-MM-DD)", part)
 		}
-		keyID := strings.TrimSpace(kv[0])
 		if _, dup := out[keyID]; dup {
 			return nil, fmt.Errorf("trust: duplicate key-id %q in spec", keyID)
 		}
-		b64, until, dated := strings.Cut(strings.TrimSpace(kv[1]), "@")
+		b64, until, dated := strings.Cut(rest, "@")
 		var expires time.Time
 		if dated {
 			day, err := time.Parse(validUntilLayout, until)
@@ -276,12 +317,17 @@ func parseKeySpec(spec string) (map[string]trustedKey, error) {
 			}
 			expires = day.AddDate(0, 0, 1)
 		}
-		raw, err := base64.StdEncoding.DecodeString(b64)
+		raw, err := base64.StdEncoding.Strict().DecodeString(b64)
 		if err != nil {
 			return nil, fmt.Errorf("trust: key %q: decode: %w", keyID, err)
 		}
 		if len(raw) != ed25519.PublicKeySize {
 			return nil, fmt.Errorf("trust: key %q: bad size %d", keyID, len(raw))
+		}
+		// Strict refuses non-zero padding bits but, like every decoder here, skips CR and LF:
+		// only a round trip proves the text is the one spelling of these 32 bytes.
+		if base64.StdEncoding.EncodeToString(raw) != b64 {
+			return nil, fmt.Errorf("trust: key %q: not the canonical base64 of a 32-byte key", keyID)
 		}
 		out[keyID] = trustedKey{pub: ed25519.PublicKey(raw), expires: expires}
 	}
