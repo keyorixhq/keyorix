@@ -267,14 +267,17 @@ SettleRow(r) ==
          THEN /\ pc' = [pc EXCEPT ![r] = AfterSettle(r)]
               /\ UNCHANGED <<chain, pending, nextId, sink, lostLogged, bgSettled>>
          ELSE LET e == Head(sink[r]) IN
-              IF auditUp
-                THEN /\ IF e.pid = 0
-                          THEN /\ chain' = AppendAll(chain, <<e.row>>)
-                               /\ UNCHANGED pending
-                          ELSE IF e.pid \in PendingIds
-                            THEN /\ chain' = AppendAll(chain, <<e.row>>)
-                                 /\ pending' = {f \in pending : f.id # e.pid}
-                            ELSE UNCHANGED <<chain, pending>>   \* a backfill wrote it first
+              \* MODEL FIX (ORACLE-TLA-CONFORM-1): the claim comes first in appendOwedAudit's
+              \* transaction, so a row a backfill already wrote is skipped without touching
+              \* the audit log, also while it refuses writes. The model used to test auditUp
+              \* first and end settle on such a row; the conformance replay showed the code
+              \* goes on to the next row (docs/fuzzing/tla-conformance.md).
+              IF e.pid # 0 /\ e.pid \notin PendingIds
+                THEN /\ sink' = [sink EXCEPT ![r] = Tail(@)]   \* a backfill wrote it first
+                     /\ UNCHANGED <<pc, chain, pending, nextId, lostLogged, bgSettled>>
+              ELSE IF auditUp
+                THEN /\ chain' = AppendAll(chain, <<e.row>>)
+                     /\ pending' = {f \in pending : f.id # e.pid}
                      /\ sink' = [sink EXCEPT ![r] = Tail(@)]
                      /\ UNCHANGED <<pc, nextId, lostLogged, bgSettled>>
                 ELSE LET late == SelectSeq(sink[r], LAMBDA x : x.pid = 0)
