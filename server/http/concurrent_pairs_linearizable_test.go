@@ -21,7 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded PCG for reproducible test schedules, not a secret
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,7 +46,7 @@ import (
 type cpFixture struct {
 	reqUser, reqDupUser, patUser uint
 	key                          string
-	id                           uint
+	id, patID                    uint
 	session, pat                 string
 }
 
@@ -224,8 +224,8 @@ var pairRegisters = []*pairRegister{
 		// so concurrent requests can each pass the read. Tolerated as exactly that
 		// shape (every create succeeds or answers the duplicate refusal, the count
 		// grows by the creates that succeeded); remove when the rule is enforced
-		// at the insert.
-		knownOpen: &cpKnownOpen{shape: "concurrent requests each pass the one-pending check", model: cpCountingModel()}},
+		// at the insert (#5781).
+		knownOpen: &cpKnownOpen{shape: "#5781 concurrent requests each pass the one-pending check", model: cpCountingModel()}},
 	{name: "pat-revoke-use", model: linearize.RevocableModel,
 		prepare: cpPreparePAT,
 		op: func(w *clWorld, fx *cpFixture, rec *linearize.Recorder, gi int, sel byte) {
@@ -234,7 +234,7 @@ var pairRegisters = []*pairRegister{
 				return
 			}
 			rec.Do("pat", gi, linearize.Revoke, func() (any, bool) {
-				req := httptest.NewRequest(http.MethodDelete, "/api/v1/auth/tokens/"+strconv.FormatUint(uint64(fx.id), 10), nil)
+				req := httptest.NewRequest(http.MethodDelete, "/api/v1/auth/tokens/"+strconv.FormatUint(uint64(fx.patID), 10), nil)
 				req.Header.Set("Authorization", "Bearer "+fx.session)
 				out := httptest.NewRecorder()
 				w.router.ServeHTTP(out, req)
@@ -261,14 +261,21 @@ func cpCreated(err error, duplicate bool) string {
 	return linearize.Unexpected(err)
 }
 
-// cpDecided maps an approve or reject result. Any refusal counts as "refused":
-// the model then demands the request was already decided, so a refusal while
-// it was still pending (and nobody else decided it) is reported, not hidden.
+// cpDecided maps an approve or reject result. Only the not-pending refusals
+// (checked before the write, or lost to a concurrent decision inside it) count
+// as "refused": the model then demands the request was already decided, so a
+// refusal while it was still pending is reported, not hidden. Any other error
+// (a DB fault, SQLITE_BUSY) is unexpected.
 func cpDecided(err error) string {
-	if err == nil {
+	switch {
+	case err == nil:
 		return "ok"
+	case strings.Contains(err.Error(), "only a pending request can be"),
+		strings.Contains(err.Error(), "concurrently withdrawn or resolved"),
+		strings.Contains(err.Error(), "is no longer pending"):
+		return "refused"
 	}
-	return "refused"
+	return linearize.Unexpected(err)
 }
 
 // cpCountingModel is the known-open fingerprint for duplicate creates: the state
@@ -391,14 +398,14 @@ func cpPreparePAT(t testing.TB, w *clWorld, fx *cpFixture) {
 		}
 		fx.session = sess.SessionToken
 	}
-	if fx.id != 0 {
-		_, _ = w.c.RevokeOwnPAT(ctx, fx.patUser, fx.id) // a previous iteration's token may still be live
+	if fx.patID != 0 {
+		_, _ = w.c.RevokeOwnPAT(ctx, fx.patUser, fx.patID) // a previous iteration's token may still be live
 	}
 	res, err := w.c.CreateOwnPAT(ctx, fx.patUser, fmt.Sprintf("cp-%d", cpSeq.Add(1)), nil, nil, 0, 0, nil)
 	if err != nil {
 		t.Fatalf("[%s] create PAT: %v", w.backend, err)
 	}
-	fx.id, fx.pat = res.Token.ID, res.PlainToken
+	fx.patID, fx.pat = res.Token.ID, res.PlainToken
 	if rec := clSessionRead(w.router, w.refs[0], fx.pat); rec.Code != http.StatusOK {
 		t.Fatalf("[%s] positive control: fresh PAT read answered %d: %s", w.backend, rec.Code, rec.Body.String())
 	}
@@ -498,11 +505,14 @@ func TestConcurrentPairsLinearizable(t *testing.T) {
 					program[i] = byte(rng.Uint32())
 				}
 				goroutines, gomaxprocs := decodeCLProgram(program, clMaxGoroutines, clMaxOpsPerGoroutine)
-				prev := runtime.GOMAXPROCS(gomaxprocs)
-				for _, w := range worlds {
-					runPairIteration(t, w, reg, goroutines)
-				}
-				runtime.GOMAXPROCS(prev)
+				func() {
+					// Deferred so a t.Fatalf in an iteration still restores it
+					// before the next register runs.
+					defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(gomaxprocs))
+					for _, w := range worlds {
+						runPairIteration(t, w, reg, goroutines)
+					}
+				}()
 			}
 			t.Logf("register=%s schedules=%d elapsed=%s", reg.name, ran, time.Since(began).Round(time.Millisecond))
 		})

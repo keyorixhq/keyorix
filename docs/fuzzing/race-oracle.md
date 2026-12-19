@@ -60,7 +60,7 @@ inventories where the Go race detector runs.
 | secret create vs create (unique name in an environment) | as above; the loser answers `ErrSecretAlreadyExists` or the index's `ErrDuplicateSecretName` | as above | new: `secret-create-dup` |
 | secret delete vs read vs list | after the delete returned, neither a read nor a list shows the secret; one delete succeeds | a read or list hit after the delete; two successful deletes | new: `secret-delete-read-list` |
 | access request approve vs reject (grant probe) | exactly one decision wins; the grant is visible exactly when approved | both win; a grant visible from an approval that lost | new: `access-request-approve-reject` |
-| access request create vs create (one pending per user and project) | at most one pending request | two pending rows | new: `access-request-create-dup` |
+| access request create vs create (one pending per user and project) | at most one pending request | two pending rows | new: `access-request-create-dup` (known-open #5781) |
 | version create vs create | version numbers unique and dense; contention answers the typed sentinel | duplicate version number, untyped error | existing outside the harness: `internal/core/secret_version_contention_test.go` |
 | invitation accept vs expire/revoke | an accept that wins leaves a member; a revoke that wins leaves no account | an account with no membership, or membership on a revoked invitation | remainder |
 | lease issue vs revoke | no lease is usable after the revoke returned; a lease issued after it is refused | a usable lease after the revoke | remainder |
