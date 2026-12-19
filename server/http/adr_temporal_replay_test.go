@@ -32,8 +32,8 @@ import (
 const (
 	adrClaimsFile    = "../../docs/fuzzing/adr-temporal-claims.tsv"
 	adrQuestionsFile = "../../docs/fuzzing/adr-temporal-questions.tsv"
-	adrSwapAllowFile = "../../docs/fuzzing/adr-temporal-swap-allow.tsv"
-	adrKnownOpenFile = "../../docs/fuzzing/adr-temporal-known-open.tsv"
+	adrSwapAllowDir  = "../../docs/fuzzing/adr-temporal-swap-allow.d"
+	adrKnownOpenDir  = "../../docs/fuzzing/adr-temporal-known-open.d"
 	adrDocsDir       = "../../docs"
 )
 
@@ -107,15 +107,48 @@ func loadADRClaims(tb testing.TB) []adrClaim {
 	return out
 }
 
-// adrKnownOpen lists oracle verdicts (claim id + oracle) that fail on main and
-// are tracked elsewhere; the file is absent when there are none.
+// readADRTemporalDir reads a one-entry-per-file directory: each *.tsv holds
+// one row (no header, # comments allowed) and is named after its first
+// keyCols columns joined by "." so that two PRs never edit the same file. A
+// missing directory reads as empty only when optional.
+func readADRTemporalDir(tb testing.TB, dir string, cols, keyCols int, optional bool) [][]string {
+	tb.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.tsv"))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := os.Stat(dir); err != nil && !(optional && errors.Is(err, fs.ErrNotExist)) {
+		tb.Fatalf("read %s: %v", dir, err)
+	}
+	var rows [][]string
+	for _, file := range files {
+		raw, err := os.ReadFile(file) // #nosec G304 -- glob under docs/fuzzing
+		if err != nil {
+			tb.Fatal(err)
+		}
+		var got [][]string
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			if line != "" && !strings.HasPrefix(line, "#") {
+				got = append(got, strings.Split(line, "\t"))
+			}
+		}
+		if len(got) != 1 || len(got[0]) != cols {
+			tb.Fatalf("%s: want one row of %d columns", file, cols)
+		}
+		if want := strings.Join(got[0][:keyCols], ".") + ".tsv"; filepath.Base(file) != want {
+			tb.Fatalf("%s: a row keyed %v belongs in %s", file, got[0][:keyCols], want)
+		}
+		rows = append(rows, got[0])
+	}
+	return rows
+}
+
+// loadADRKnownOpen lists oracle verdicts (claim id + oracle) that fail on main
+// and are tracked elsewhere; the directory is absent when there are none.
 func loadADRKnownOpen(tb testing.TB) map[string]bool {
 	tb.Helper()
 	out := map[string]bool{}
-	if _, err := os.Stat(adrKnownOpenFile); errors.Is(err, fs.ErrNotExist) {
-		return out
-	}
-	for _, f := range readADRTemporalTSV(tb, adrKnownOpenFile, 3) {
+	for _, f := range readADRTemporalDir(tb, adrKnownOpenDir, 3, 2, true) {
 		out[f[0]+" "+f[1]] = true
 	}
 	return out
@@ -215,9 +248,9 @@ func TestADRTemporal_TableWellFormed(t *testing.T) {
 		seen[q[0]] = true
 		checkADRQuote(t, q[0], q[1], q[2], q[3])
 	}
-	for _, a := range readADRTemporalTSV(t, adrSwapAllowFile, 5) {
+	for _, a := range readADRTemporalDir(t, adrSwapAllowDir, 5, 2, false) {
 		checkADRQuote(t, "allow "+a[0], a[2], a[3], a[4])
-		if !slices.Contains(adrTemporalInputs, a[0]) || (a[1] != "bob" && a[1] != "carol" && a[1] != "*") {
+		if !slices.Contains(adrTemporalInputs, a[0]) || (a[1] != "bob" && a[1] != "carol" && a[1] != "any") {
 			t.Errorf("allow row %v: unknown symbol or principal", a[:2])
 		}
 	}
@@ -517,12 +550,12 @@ func (r *adrRun) adrSwapCall(sym string) (method, path string, body any, ok bool
 	return "", "", nil, false
 }
 
-// loadADRSwapAllow: symbol + principal ("*" = any) whose repeat may succeed,
-// each citing the ADR sentence that allows it.
+// loadADRSwapAllow: symbol + principal ("any" = either) whose repeat may
+// succeed, each citing the ADR sentence that allows it.
 func loadADRSwapAllow(tb testing.TB) map[string]bool {
 	tb.Helper()
 	out := map[string]bool{}
-	for _, f := range readADRTemporalTSV(tb, adrSwapAllowFile, 5) {
+	for _, f := range readADRTemporalDir(tb, adrSwapAllowDir, 5, 2, false) {
 		out[f[0]+" "+f[1]] = true
 	}
 	return out
@@ -544,7 +577,7 @@ func (r *adrRun) adrIdentitySwap(tb testing.TB, sym string, allow map[string]boo
 		if res.status/100 != 2 {
 			continue
 		}
-		if !allow[sym+" "+p.name] && !allow[sym+" *"] {
+		if !allow[sym+" "+p.name] && !allow[sym+" any"] {
 			bad = append(bad, fmt.Sprintf("%s %s as %s answered %d", method, path, p.name, res.status))
 			continue
 		}

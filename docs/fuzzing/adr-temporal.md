@@ -14,10 +14,11 @@ intended model all read the same table.
 |---|---|
 | `adr-temporal-claims.tsv` | One row per ADR sentence about the order of auth events |
 | `adr-temporal-questions.tsv` | Sentences that say never/always/immediately with no event to anchor a row on, as questions for the ADR owners |
-| `adr-temporal-exceptions.tsv` | A mutant result that differs from the row's expectation, with the ADR sentence that explains why |
-| `adr-temporal-swap-allow.tsv` | Calls the identity-swap oracle must not flag, each citing the ADR sentence that permits it |
+| `adr-temporal-exceptions.d/` | A mutant result that differs from the row's expectation, with the ADR sentence that explains why (`claim mutation adr section quote reason`) |
+| `adr-temporal-swap-allow.d/` | Calls the identity-swap oracle must not flag, each citing the ADR sentence that permits it (`symbol principal adr section quote`; principal `bob`, `carol` or `any`) |
 | `adr-temporal-crosscheck.tsv` | The pinned verdict of each claim against the learner's intended model |
-| `adr-temporal-known-open.tsv` | Optional: oracle verdicts registered as known-open (`id`, `oracle`, `note`) |
+| `adr-temporal-known-open.d/` | Optional: oracle verdicts registered as known-open (`id oracle note`) |
+| | The three `.d/` directories hold one entry per file, named after its first two columns joined by a dot (`AT-034-04.insert-clock.tsv`), with no header row. Each entry narrows an oracle, so add one only with the ADR sentence that justifies it. The quote must pass the same check as in the claims table. |
 | `server/http/adr_temporal_replay_test.go` | `TestADRTemporal_TableWellFormed`, `TestADRTemporal_Claims` |
 | `server/http/adr_temporal_fuzz_test.go` | `FuzzADRTemporalSequence`, `TestADRTemporal_MutantsDeterministic` |
 | `server/http/adr_temporal_crosscheck_test.go` | `TestADRTemporal_CrosscheckIntendedModel` |
@@ -73,7 +74,7 @@ After a row's own expectation holds, two more checks run on its last step:
 - **Identity swap.** A last step that succeeded is repeated as `bob`, a user
   with only the default grants, and as `carol`, project admin of a project the
   subject has nothing to do with. Both must be denied unless
-  `adr-temporal-swap-allow.tsv` has a row for that call, citing the ADR sentence
+  `adr-temporal-swap-allow.d/` has an entry for that call, citing the ADR sentence
   that permits it (for example a self-service route every user may call).
 - **Existence leakage.** On a route where an ADR states an anti-enumeration
   rule, an object the caller may not see must get the same answer as one that
@@ -89,7 +90,7 @@ between the midpoint and the last step run at once on forked clients). A mutant
 counts only if every step that succeeded in the original still succeeds, so
 the setup the claim talks about was rebuilt; otherwise the input is skipped as
 vacuous. The row's expectation must then hold, or
-`adr-temporal-exceptions.tsv` must list the (claim, mutation) pair with the ADR
+`adr-temporal-exceptions.d/` must list the (claim, mutation) pair with the ADR
 sentence that explains the difference (for example a clock step that moves a
 challenge past its 5-minute bound). `TestADRTemporal_MutantsDeterministic`
 runs every mutation kind at four fixed positions over every enforced row, so

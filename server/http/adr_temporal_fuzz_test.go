@@ -5,7 +5,7 @@ package http
 // mutant run counts only if every step of the original that succeeded still
 // succeeds (the setup the claim talks about was rebuilt); otherwise the input
 // is skipped as vacuous. A difference a row's ADR explains is listed in
-// docs/fuzzing/adr-temporal-exceptions.tsv with the sentence that explains it.
+// docs/fuzzing/adr-temporal-exceptions.d/ with the sentence that explains it.
 
 import (
 	"fmt"
@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const adrExceptionsFile = "../../docs/fuzzing/adr-temporal-exceptions.tsv"
+const adrExceptionsDir = "../../docs/fuzzing/adr-temporal-exceptions.d"
 
 // Mutation kinds.
 const (
@@ -158,7 +158,7 @@ func (r *adrRun) adrAbsorb(base, c *adrRun) {
 func loadADRExceptions(tb testing.TB) map[string]bool {
 	tb.Helper()
 	out := map[string]bool{}
-	for _, f := range readADRTemporalTSV(tb, adrExceptionsFile, 6) {
+	for _, f := range readADRTemporalDir(tb, adrExceptionsDir, 6, 2, false) {
 		checkADRQuote(tb, "exception "+f[0], f[2], f[3], f[4])
 		if !slices.Contains(adrMutNames[:], f[1]) {
 			tb.Errorf("exception %s: unknown mutation %q", f[0], f[1])
