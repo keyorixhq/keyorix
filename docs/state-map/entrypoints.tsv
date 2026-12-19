@@ -351,7 +351,8 @@ cli	keyorix tls reissue-issuer	server/admin/tls_reissue.go	runAdminTLSReissueIss
 cli	keyorix tls rotate-ca	server/admin/tls_rotate.go	runAdminTLSRotateCA	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix tls status	server/admin/tls_status.go	runAdminTLSStatus	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix trust	cli/cmd/trust.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
-cli	keyorix trust keygen	cli/cmd/trust.go	<expr>	C	cli/cmd/trust.go:124-129 writes private.pem then public.pem via two independent securefiles writes; a crash between leaves an orphaned private key with no public key -- a local air-gapped signing-key artifact, not corrupted server state; operator reruns with --force to complete, or discards and starts over.
+cli	keyorix trust keygen	cli/cmd/trust.go	runTrustKeygen	C	cli/cmd/trust.go:183-188 writes private.pem then public.pem via two independent securefiles writes; a crash between leaves an orphaned private key with no public key -- a local air-gapped signing-key artifact, not corrupted server state; keygen then refuses that key-id (the pair cannot be named for --force --replaces), so the operator deletes the orphan by hand or uses a new key-id.
+cli	keyorix trust list	cli/cmd/trust.go	runTrustList	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix usage	cli/cmd/usage.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
 cli	keyorix usage show	cli/cmd/usage.go	runUsageShow	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix user	cli/cmd/user.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)

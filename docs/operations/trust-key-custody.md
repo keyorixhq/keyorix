@@ -24,12 +24,14 @@ Interim keys until the pre-1.0 revisit below:
 Once, on the custodian's machine, offline:
 
 ```sh
-keyorix trust keygen --purpose update  --key-id update-2026  --dir <offline-dir>
-keyorix trust keygen --purpose license --key-id license-2026 --dir <offline-dir>
+keyorix trust keygen --purpose update  --key-id update-2026  --valid-until <YYYY-MM-DD> --dir <offline-dir>
+keyorix trust keygen --purpose license --key-id license-2026 --valid-until <YYYY-MM-DD> --dir <offline-dir>
 ```
 
-Each prints `-ldflags "-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=update-2026=<base64>"`
-(`licenseKeysB64` for the license key). The part after `KeysB64=` is the line to commit.
+Each prints the purpose, the key's [fingerprint](#key-fingerprint) in full and in paper form,
+and the line to commit, `update-2026=<base64>@<YYYY-MM-DD>` (the license key likewise).
+`--valid-until` is required. keygen never replaces an existing pair silently: `--force` needs
+`--replaces` with the public key line of the pair being replaced.
 
 Then, for the release: **commit the public halves, tag.**
 
@@ -120,3 +122,20 @@ docker run --rm -v "$PWD":/src -w /src golang:1.27.5-alpine \
 3. Out-of-band fingerprint publication (security page and release notes, signed separately
    from the binaries), and a release check that the embedded keys equal the published
    fingerprints.
+
+## Key fingerprint
+
+The fingerprint of a trust key is the SHA-256 of the raw 32-byte Ed25519 public key (the bytes
+the base64 in the key line decodes to, not that text and not a PEM file), written as 64
+lowercase hex digits. `pkg/trust.Fingerprint` defines it; `keyorix trust keygen` and
+`keyorix trust list` print it. The paper form is its first 32 hex digits in eight groups of
+four (`21fe 31df a154 a261 ...`), a prefix of the full form. From a key line, with standard
+tools:
+
+```sh
+printf '%s' '<base64>' | base64 -d | shasum -a 256
+```
+
+`keyorix trust list` prints key-id, purpose, validity end, whether the key is past it and the
+fingerprint for the keys embedded in the binary it runs; `keyorix trust list deploy/trust` does
+the same for the committed lines.

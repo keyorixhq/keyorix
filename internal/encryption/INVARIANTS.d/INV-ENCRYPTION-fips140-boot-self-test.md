@@ -14,8 +14,9 @@
   `TestBootFIPSSelfTest_FailingPathRefusesBoot`;
   `TestBootFIPSSelfTest_EnforcedStubbedFailureNamesThePath` drives the refusal in default
   mode through the `fipsSelfTestEnforced` seam), `server/admin/posture_fips_selftest_test.go`,
-  `server/fips_selftest_wiring_test.go` (source check: the call and its `log.Fatalf` sit in
-  `main()` before `runStartupValidation`). The refusal is documented in
+  `server/fips_selftest_wiring_test.go` (source check: the call and its
+  `bootFatal(operatorFixWith(...))` sit in `main()` before `runStartupValidation`),
+  `server/fips_selftest_exit_test.go` (that refusal exits 78 with the operator hint last). The refusal is documented in
   `docs/operator/startup-refusals.md` (Match `fips140 self-test failed on`, checked by
   `internal/refusaldocs`).
   **Not covered**: the backup path checks the manifest key derivation and the HMAC-SHA256

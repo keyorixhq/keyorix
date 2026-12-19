@@ -107,6 +107,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/internal/guardrules"
 	"github.com/keyorixhq/keyorix/internal/testutil/srcpath"
 )
 
@@ -586,25 +587,53 @@ func TestBestEffortCallSites_SeedsAreDeclared(t *testing.T) {
 func TestBestEffortCallSites_ScanPreconditionHolds(t *testing.T) {
 	t.Parallel()
 	s := beScanCore(t)
-	if s.closures < bestEffortMinProtectedClosures {
-		t.Errorf("only %d besteffort.Run/goSafe call(s) found, floor %d: the protecting-call matcher stopped matching",
-			s.closures, bestEffortMinProtectedClosures)
-	}
-	if len(s.set) < bestEffortMinSetSize {
-		t.Errorf("best-effort set has %d member(s), floor %d: derivation collapsed", len(s.set), bestEffortMinSetSize)
-	}
-	if len(s.sites) < bestEffortMinCallsChecked {
-		t.Errorf("only %d local call(s) resolved, floor %d: the callee resolver stopped matching", len(s.sites), bestEffortMinCallsChecked)
-	}
 	protected := 0
 	for _, c := range s.sites {
 		if _, m := s.set[c.callee]; m && (c.protected || s.selfRecovering[c.callee]) {
 			protected++
 		}
 	}
-	if protected < bestEffortMinCallsChecked/2 {
-		t.Errorf("only %d call(s) to set members classified protected: protection derivation collapsed", protected)
+	for _, f := range bestEffortCallSiteFloorFindings(callSiteCounts{closures: s.closures, setSize: len(s.set), sites: len(s.sites), protected: protected}) {
+		t.Error(f)
 	}
+}
+
+// callSiteCounts are the four populations the floors above are taken over.
+type callSiteCounts struct{ closures, setSize, sites, protected int }
+
+// bestEffortCallSiteFloorFindings is the decision of the test above, pure so that
+// TestBestEffortCallSites_FloorCalibration can feed it a collapsed scan.
+func bestEffortCallSiteFloorFindings(c callSiteCounts) []string {
+	var out []string
+	if c.closures < bestEffortMinProtectedClosures {
+		out = append(out, fmt.Sprintf("only %d besteffort.Run/goSafe call(s) found, floor %d: the protecting-call matcher stopped matching",
+			c.closures, bestEffortMinProtectedClosures))
+	}
+	if c.setSize < bestEffortMinSetSize {
+		out = append(out, fmt.Sprintf("best-effort set has %d member(s), floor %d: derivation collapsed", c.setSize, bestEffortMinSetSize))
+	}
+	if c.sites < bestEffortMinCallsChecked {
+		out = append(out, fmt.Sprintf("only %d local call(s) resolved, floor %d: the callee resolver stopped matching", c.sites, bestEffortMinCallsChecked))
+	}
+	if c.protected < bestEffortMinCallsChecked/2 {
+		out = append(out, fmt.Sprintf("only %d call(s) to set members classified protected: protection derivation collapsed", c.protected))
+	}
+	return out
+}
+
+// TestBestEffortCallSites_FloorCalibration (RATCHET-MUTANT-1): the precondition
+// accepts populations exactly at the floors and rejects each collapsed matcher.
+func TestBestEffortCallSites_FloorCalibration(t *testing.T) {
+	t.Parallel()
+	at := callSiteCounts{closures: bestEffortMinProtectedClosures, setSize: bestEffortMinSetSize, sites: bestEffortMinCallsChecked, protected: bestEffortMinCallsChecked / 2}
+	with := func(f func(*callSiteCounts)) callSiteCounts { c := at; f(&c); return c }
+	guardrules.Calibrate(t, bestEffortCallSiteFloorFindings,
+		guardrules.Clean("exactly at every floor", at),
+		guardrules.Mutant("protecting-call matcher finds nothing", with(func(c *callSiteCounts) { c.closures = 0 }), "protecting-call matcher"),
+		guardrules.Mutant("set derivation one under", with(func(c *callSiteCounts) { c.setSize-- }), "derivation collapsed"),
+		guardrules.Mutant("callee resolver finds nothing", with(func(c *callSiteCounts) { c.sites = 0 }), "callee resolver"),
+		guardrules.Mutant("protection derivation finds nothing", with(func(c *callSiteCounts) { c.protected = 0 }), "protection derivation"),
+	)
 }
 
 // TestBestEffortCallSites_ScannerFixture plants one violation and one safe
