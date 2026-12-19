@@ -2,7 +2,7 @@ package mealy
 
 import (
 	"errors"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded PRNG for reproducible equivalence-test words in a learner harness, never used for secrets
 	"slices"
 	"strings"
 )
