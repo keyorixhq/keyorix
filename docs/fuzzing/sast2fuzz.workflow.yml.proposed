@@ -1,0 +1,70 @@
+# PROPOSED, NOT ACTIVE. See docs/fuzzing/sast2fuzz.md section 5.
+# To activate: copy to .github/workflows/sast2fuzz.yml (owner decision).
+#
+# Turns the CodeQL analysis of main plus a gosec run into reviewed-later fuzz
+# harness skeletons. It only generates text: the skeletons are uploaded as an
+# artifact, never committed, compiled into a product build, or executed here.
+name: sast2fuzz skeletons
+
+on:
+  workflow_run:
+    workflows: [CodeQL]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOSEC_VERSION: v2.29.0       # keep in step with ci.yml
+  GOSEC_TOOLS_VERSION: v0.51.0 # keep in step with ci.yml
+
+jobs:
+  skeletons:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: read # read the CodeQL SARIF through the code-scanning API
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Download the CodeQL SARIF of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          mkdir -p .scratch
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/code-scanning/analyses?ref=refs/heads/main&tool_name=CodeQL&per_page=20" \
+            --jq "[.[] | select(.commit_sha == \"$SHA\" and .category == \"/language:go-server\")][0].id")
+          test -n "$id" && test "$id" != null
+          gh api "repos/${GITHUB_REPOSITORY}/code-scanning/analyses/$id" \
+            -H 'Accept: application/sarif+json' > .scratch/codeql.sarif
+
+      - name: gosec SARIF
+        run: |
+          scripts/ci/install-gosec.sh "$HOME/go/bin/gosec"
+          # gosec exits 1 when it finds issues; the SARIF is still written.
+          "$HOME/go/bin/gosec" -quiet -severity medium -exclude-generated \
+            -fmt sarif -out .scratch/gosec.sarif ./... || test -s .scratch/gosec.sarif
+
+      - name: Emit and cluster skeletons (text only)
+        run: |
+          go build -o .scratch/sast2fuzz ./tools/sast2fuzz/cmd/sast2fuzz
+          .scratch/sast2fuzz emit -sarif .scratch/codeql.sarif,.scratch/gosec.sarif \
+            -root . -out .scratch/sast2fuzz/per-alert
+          .scratch/sast2fuzz cluster -sarif .scratch/codeql.sarif,.scratch/gosec.sarif \
+            -root . -patterns ./... -explain -out .scratch/sast2fuzz/clustered
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sast2fuzz-skeletons
+          path: .scratch/sast2fuzz/
+          retention-days: 14

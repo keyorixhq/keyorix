@@ -1,0 +1,20 @@
+// Package codec holds synthetic decode and crypto sinks with fuzzable parameters.
+package codec
+
+import (
+	"context"
+	"crypto/md5"
+	"encoding/json"
+)
+
+// Decode unmarshals caller bytes (deserialization sink).
+func Decode(ctx context.Context, b []byte) (map[string]any, error) {
+	var m map[string]any
+	err := json.Unmarshal(b, &m)
+	return m, err
+}
+
+// Weak tags a message with MD5 (crypto sink).
+func Weak(msg string) [16]byte {
+	return md5.Sum([]byte(msg))
+}

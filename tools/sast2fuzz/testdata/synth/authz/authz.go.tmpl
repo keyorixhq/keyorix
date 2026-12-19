@@ -1,0 +1,41 @@
+// Package authz is the synthetic chokepoint.
+package authz
+
+import (
+	"errors"
+
+	"example.com/synth/store"
+)
+
+// Authorize checks the principal before every storage operation.
+func Authorize(principal, perm, arg string) (string, error) {
+	if !allowed(principal, perm) || (guard{banned: "root"}).deny(principal) {
+		return "", errors.New("denied")
+	}
+	switch perm {
+	case "query":
+		rows, err := store.Query("items", arg)
+		if err != nil {
+			return "", err
+		}
+		return "", rows.Close()
+	case "read":
+		b, err := store.ReadFile("/srv/data", arg)
+		return string(b), err
+	}
+	return "", errors.New("unknown permission")
+}
+
+func allowed(principal, perm string) bool { return principal != "" && perm != "" }
+
+// guard has a value-receiver unexported method: ssa also builds a caller-less
+// (*guard).deny wrapper for the pointer method set, which must not count as an
+// entry that bypasses Authorize.
+type guard struct{ banned string }
+
+// Registry makes *guard a runtime type, which is what makes ssa build the wrapper.
+var Registry any = &guard{}
+
+func (g guard) deny(principal string) bool {
+	return principal == g.banned
+}

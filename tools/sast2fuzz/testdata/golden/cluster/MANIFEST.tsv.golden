@@ -1,0 +1,14 @@
+# sast2fuzz manifest v1 module=example.com/synth
+id	kind	file	line	entry	harness	fuzz	coverpkg	rules	status
+dd3717b8b3dd	-	api/api.go	14	-	-	-	-	semgrep:synthetic.go.style.naming	skipped:unknown-sink-kind
+3edb38f1e248	-	api/api.go	20	-	-	-	-	gosec:G104	skipped:unknown-sink-kind
+6fd815850fe0	command	api/api.go	45	api.run	api/sast2fuzz_command_6fd815850fe0_test.go	FuzzSASTCommand_6fd815850fe0	./api	gosec:G204	emitted
+d461ca207cf0	deserialization	codec/codec.go	13	api.HandleImport	api/sast2fuzz_cluster_c544e65ebdf2_test.go	FuzzSASTCluster_c544e65ebdf2	./codec	semgrep:synthetic.go.security.unsafe-decode	emitted
+4bd695c78f59	crypto	codec/codec.go	19	api.HandleImport	api/sast2fuzz_cluster_c544e65ebdf2_test.go	FuzzSASTCluster_c544e65ebdf2	./codec	gosec:G401	emitted
+4b2e213ed618	ssrf	egress/egress.go	31	egress.(Dialer).Fetch	egress/sast2fuzz_ssrf_4b2e213ed618_test.go	FuzzSASTSsrf_4b2e213ed618	./egress	gosec:G107	emitted:fixture-needed
+c72c606ea658	ssrf	egress/egress.go	40	egress.(Dialer).Probe	egress/sast2fuzz_ssrf_c72c606ea658_test.go	FuzzSASTSsrf_c72c606ea658	./egress	codeql:go/request-forgery	emitted:fixture-needed
+28dd0b653007	-	file:///elsewhere/other/x.go	3	-	-	-	-	codeql:go/request-forgery	skipped:uri-outside-root
+edd821f313af	-	gen/x_generated.go	7	-	-	-	-	semgrep:synthetic.go.security.unsafe-decode	skipped:generated-file
+e01295ebafd4	sql	store/store.go	16	authz.Authorize	authz/sast2fuzz_cluster_ccbd59a701cf_test.go	FuzzSASTCluster_ccbd59a701cf	./store	codeql:go/sql-injection,gosec:G201	emitted
+9981f580c32a	path	store/store.go	21	authz.Authorize	authz/sast2fuzz_cluster_ccbd59a701cf_test.go	FuzzSASTCluster_ccbd59a701cf	./store	gosec:G304	emitted
+1e36ba9cb58f	-	store/store_test.go	5	-	-	-	-	gosec:G304	skipped:test-file
