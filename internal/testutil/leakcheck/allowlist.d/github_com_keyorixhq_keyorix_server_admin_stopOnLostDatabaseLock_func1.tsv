@@ -1,0 +1,1 @@
+github.com/keyorixhq/keyorix/server/admin.stopOnLostDatabaseLock.func1	documented in lock_loss.go: after Release the lost-lock watcher stays parked until the process exits, which for a one-shot admin command is at once; in tests Execute runs in-process many times
