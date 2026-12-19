@@ -150,8 +150,9 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 
 	// Under GODEBUG=fips140=only, exercise every AEAD / KEK-derived-key path once
 	// with a throwaway key and refuse to start naming the one that fails (no-op otherwise).
+	// Exit 78: this build or the GODEBUG setting must change, a restart cannot help.
 	if err := encryption.BootFIPSSelfTest(); err != nil {
-		log.Fatalf("Refusing to start: %v", err)
+		bootFatal(operatorFixWith("Refusing to start", err))
 	}
 
 	// ADR-112 opt-out rule (item 2): a deprecated alias (an old key renamed to its

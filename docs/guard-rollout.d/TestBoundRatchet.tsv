@@ -1,0 +1,1 @@
+TestBoundRatchet	internal/guardrules	#5731	new guard over the bounds registry and git history: a ceiling raised, a floor lowered or a bound removed without a docs/ratchet/waivers.d row (RATCHET-MUTANT-1); report-only until its first green nightly on main

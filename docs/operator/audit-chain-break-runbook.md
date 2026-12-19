@@ -899,7 +899,9 @@ after the break is not notarised: decide soon.
 - A modified row with no surviving copy of the original, or with no signed artifact that
   certifies its original hash, stays BROKEN: `repair-row` refuses it and the ways forward are
   options 1 and 2 of section 7 (ADR draft §5.5; sealing forged content in place was rejected).
-  `system.audit_*` control events are not repaired by any command.
+  `system.audit_*` control events are not repaired by any command. A restart of the chain
+  with a signed break marker for these cases is designed in
+  [ADR-134](../adr-134-audit-segment-restart.md) (Proposed, not built).
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
   own tooling: this runbook uses file copies and `pg_dump`. `admin backup` does not check the
   chain. On a chain broken by a modified row (`UPDATE audit_events SET description=... WHERE id=18`,

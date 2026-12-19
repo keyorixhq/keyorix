@@ -3,7 +3,9 @@ package bundleverify
 import (
 	"archive/tar"
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +62,10 @@ type ImportResult struct {
 	// no longer a regular file, cannot be resolved inside destDir, is the same file as a
 	// component of this release, or could not be removed.
 	StaleKept []string
+	// PreviousKeyRetired is set when the previous import's manifest record was signed by a key
+	// this binary no longer trusts and was accepted because the external install-state record
+	// pinned it (see previousFromInstallState). It names the key-id and the import date.
+	PreviousKeyRetired string
 }
 
 // Import verifies a bundle and stages it under destDir exactly as ExtractAllowingStateReset,
@@ -137,20 +143,22 @@ type manifestRecord struct {
 	Signature string `json:"signature"` // base64 of manifest.sig
 }
 
-// writeManifestRecord persists the signed manifest of the import that just committed. It is
-// written to a fresh temp file (O_EXCL, so a file or link planted at a predictable name is
-// never written through) and renamed, so a crash leaves either the old or the new record.
-func writeManifestRecord(destDir string, manifestBytes, sig []byte) error {
+// writeManifestRecord persists the signed manifest of the import that just committed and
+// returns the hex SHA-256 of the file it wrote (the pin kept in the external install-state
+// record). It is written to a fresh temp file (O_EXCL, so a file or link planted at a
+// predictable name is never written through) and renamed, so a crash leaves either the old or
+// the new record.
+func writeManifestRecord(destDir string, manifestBytes, sig []byte) (string, error) {
 	b, err := json.Marshal(&manifestRecord{
 		Manifest:  base64.StdEncoding.EncodeToString(manifestBytes),
 		Signature: base64.StdEncoding.EncodeToString(sig),
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmp, err := os.CreateTemp(destDir, manifestRecordName+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("bundle: write manifest record: %w", err)
+		return "", fmt.Errorf("bundle: write manifest record: %w", err)
 	}
 	_, werr := tmp.Write(b)
 	if serr := tmp.Sync(); werr == nil {
@@ -164,16 +172,23 @@ func writeManifestRecord(destDir string, manifestBytes, sig []byte) error {
 	}
 	if werr != nil {
 		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("bundle: write manifest record: %w", werr)
+		return "", fmt.Errorf("bundle: write manifest record: %w", werr)
 	}
-	return nil
+	return recordSHA256(b), nil
+}
+
+func recordSHA256(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // loadPreviousManifest returns the verified manifest of the import recorded at destDir, or
 // nil when there is none to clean up after: verify-only mode, or no installed-version marker
 // in destDir (a first import, or a destination emptied under an acknowledged reset). With a
-// marker present the record must exist, carry a valid signature from a trusted update key,
-// list only clean component paths and name the marker's version; anything else is
+// marker present the record must exist, carry a valid signature from a trusted update key (or,
+// when that key was rotated out or expired since, be the exact record the external
+// install-state record pinned at that import: previousFromInstallState), list only clean
+// component paths and name the marker's version; anything else is
 // ErrPreviousManifest. One exception: a record naming another version whose bytes are exactly
 // incoming (the manifest being imported) is the trace of this same import interrupted between
 // the record and the marker; its cleanup already ran, so nil is returned and the import ends.
@@ -210,8 +225,14 @@ func loadPreviousManifest(opts *extractOpts, reg *trust.KeyRegistry, incoming []
 	if err := json.Unmarshal(manifestBytes, &prev); err != nil {
 		return nil, fmt.Errorf("%w: parse manifest: %w", ErrPreviousManifest, err)
 	}
-	if err := reg.Verify(trust.PurposeUpdate, prev.KeyID, manifestBytes, sig); err != nil {
-		return nil, fmt.Errorf("%w: signature: %w", ErrPreviousManifest, err)
+	if verr := reg.Verify(trust.PurposeUpdate, prev.KeyID, manifestBytes, sig); verr != nil {
+		retired, err := previousFromInstallState(opts.destDir, b, &prev, verr)
+		if err != nil {
+			return nil, err
+		}
+		if opts.result != nil {
+			opts.result.PreviousKeyRetired = retired
+		}
 	}
 	for _, c := range prev.Components {
 		if clean, err := cleanComponentPath(c.Path); err != nil || clean != c.Path {
@@ -227,6 +248,53 @@ func loadPreviousManifest(opts *extractOpts, reg *trust.KeyRegistry, incoming []
 			ErrPreviousManifest, prev.Version, marker, prev.Version)
 	}
 	return &prev, nil
+}
+
+// previousFromInstallState decides a previous manifest record (recordBytes, the file as read
+// from destDir) whose signature the current registry refused with verr. Only a key this binary
+// no longer trusts is decided here: trust.ErrUnknownKey (rotated out of the embedded keys) or
+// trust.ErrKeyExpired (past its validity end). Anything else, such as a bad signature under a
+// key still trusted, is an edited record and stays ErrPreviousManifest.
+//
+// After a rotation the record proves what it proved when it was written: the import that
+// committed it verified it with the key then trusted, and pinned it in the external
+// install-state record outside destDir (writeExternalInstallRecord). The record is accepted
+// when that pin names exactly these bytes, this key-id and this version; the returned text says
+// so for the operator. A record without such a pin (no external record, one written by an older
+// CLI, KEYORIX_BUNDLE_STATE_DIR=-) or with a different one (edited, replaced, or signed by a key
+// that was never trusted, so no import ever pinned it) is ErrPreviousKeyNotTrusted. The new
+// bundle itself was verified by process with the current registry, unchanged.
+func previousFromInstallState(destDir string, recordBytes []byte, prev *Manifest, verr error) (string, error) {
+	if !errors.Is(verr, trust.ErrUnknownKey) && !errors.Is(verr, trust.ErrKeyExpired) {
+		return "", fmt.Errorf("%w: signature: %w", ErrPreviousManifest, verr)
+	}
+	version := strings.TrimSpace(prev.Version)
+	ext, extPath, ok, err := readExternalInstallRecord(destDir)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w: key-id %q: %w", ErrPreviousManifest, ErrPreviousKeyNotTrusted, prev.KeyID, err)
+	}
+	var why string
+	switch {
+	case extPath == "":
+		why = "no install-state record can vouch for it (KEYORIX_BUNDLE_STATE_DIR=- or no home directory)"
+	case !ok:
+		why = fmt.Sprintf("there is no install-state record for this destination (%s)", extPath)
+	case ext.RecordSHA256 == "":
+		why = fmt.Sprintf("the install-state record %s was written by an older CLI and does not pin the manifest record", extPath)
+	case ext.RecordSHA256 != recordSHA256(recordBytes) || ext.KeyID != prev.KeyID || ext.Version != version:
+		why = fmt.Sprintf("the manifest record is not the one the install-state record %s pinned at the import of %s on %s "+
+			"(edited, replaced, or never imported)", extPath, ext.Version, ext.ImportedAt)
+	default:
+		return fmt.Sprintf("signed by key-id %s, which this binary no longer trusts (%v); accepted because the "+
+			"install-state record pinned it when %s was imported on %s", prev.KeyID, verr, version, ext.ImportedAt), nil
+	}
+	released := "unknown"
+	if !prev.ReleasedAt.IsZero() {
+		released = prev.ReleasedAt.UTC().Format(time.DateOnly)
+	}
+	return "", fmt.Errorf("%w: %w: key-id %q signed the import of %s (released %s) at %q (%w), and %s; "+
+		"import into a new, empty --dest",
+		ErrPreviousManifest, ErrPreviousKeyNotTrusted, prev.KeyID, version, released, destDir, verr, why)
 }
 
 // removeStaleFiles deletes, under destDir, every file the previous manifest pinned that next

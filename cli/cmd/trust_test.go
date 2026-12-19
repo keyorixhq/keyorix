@@ -22,6 +22,8 @@ func TestRunTrustKeygen_MatchesOldCLIOutputShape(t *testing.T) {
 	trustKeygenKeyID = "update-2026"
 	trustKeygenDir = dir
 	trustKeygenForce = false
+	trustKeygenValidUntil = "2999-12-31"
+	trustKeygenReplaces = ""
 
 	out := captureStdout(t, func() {
 		if err := trustKeygenCmd.RunE(trustKeygenCmd, nil); err != nil {
@@ -80,6 +82,8 @@ func TestTrustKeygen_LdflagsPackageIsPkgTrust(t *testing.T) {
 		trustKeygenKeyID = purpose + "-2026"
 		trustKeygenDir = t.TempDir()
 		trustKeygenForce = false
+		trustKeygenValidUntil = "2999-12-31"
+		trustKeygenReplaces = ""
 		out := captureStdout(t, func() {
 			if err := trustKeygenCmd.RunE(trustKeygenCmd, nil); err != nil {
 				t.Fatalf("trust keygen --purpose %s: %v", purpose, err)
@@ -101,6 +105,8 @@ func TestRunTrustKeygen_RefusesOverwriteWithoutForce(t *testing.T) {
 	trustKeygenKeyID = "license-2026"
 	trustKeygenDir = dir
 	trustKeygenForce = false
+	trustKeygenValidUntil = "2999-12-31"
+	trustKeygenReplaces = ""
 
 	captureStdout(t, func() {
 		if err := trustKeygenCmd.RunE(trustKeygenCmd, nil); err != nil {
@@ -120,6 +126,8 @@ func TestRunTrustKeygen_RequiresPurposeAndKeyID(t *testing.T) {
 	dir := t.TempDir()
 	trustKeygenDir = dir
 	trustKeygenForce = false
+	trustKeygenValidUntil = "2999-12-31"
+	trustKeygenReplaces = ""
 
 	trustKeygenPurpose = ""
 	trustKeygenKeyID = "x"

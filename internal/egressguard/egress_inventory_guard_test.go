@@ -22,8 +22,8 @@
 //     only appears in a parameter, field or return position is not a site.
 //     3. clientImports: importing a package that exists only to talk to a remote
 //     service (net/smtp, go-mail, the AWS/Azure/GCP SDK clients, database
-//     drivers, go-redis, x/crypto/ssh, websocket libraries, an OTLP exporter,
-//     client-go, controller-runtime). Importing is the site because those
+//     drivers, go-redis, x/crypto/ssh, the x/crypto ACME client, websocket
+//     libraries, an OTLP exporter, client-go, controller-runtime). Importing is the site because those
 //     libraries open the connection inside the call, with no stdlib symbol in
 //     our own file.
 //   - Each site must be covered by a row of docs/security/egress-allowlist.tsv
@@ -125,6 +125,8 @@ var clientImports = []string{
 	"net/rpc",
 	"golang.org/x/oauth2", // Exchange/token fetch fall back to http.DefaultClient inside the library
 	"github.com/sigstore/sigstore-go/pkg/tuf", // fetches Sigstore TUF metadata (trusted root) over HTTPS
+	"golang.org/x/crypto/acme",                // ACME CA requests; acme.Client falls back to http.DefaultClient inside the library
+	"golang.org/x/crypto/acme/autocert",       // autocert.Manager orders and renews from Let's Encrypt when its Client is nil
 	"golang.org/x/net/websocket",
 	"github.com/gorilla/websocket",
 	"nhooyr.io/websocket",
@@ -714,6 +716,14 @@ func f() { _, _ = csaml.FetchMetadata(nil, nil, nil) }
 import "net/smtp"
 var _ = smtp.PlainAuth
 `, []string{"import net/smtp"}},
+		{"acme client import", `package x
+import "golang.org/x/crypto/acme"
+var _ = &acme.Client{}
+`, []string{"import golang.org/x/crypto/acme"}},
+		{"acme autocert import", `package x
+import "golang.org/x/crypto/acme/autocert"
+var _ = &autocert.Manager{}
+`, []string{"import golang.org/x/crypto/acme/autocert"}},
 		{"otlp exporter import", `package x
 import _ "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 `, []string{"import go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"}},
@@ -914,7 +924,7 @@ var dependencyKinds = map[string]string{
 	"github.com/stretchr/testify":                                       "local: test assertions",
 	"github.com/wneessen/go-mail":                                       "client",
 	"go.mongodb.org/mongo-driver/v2":                                    "client",
-	"golang.org/x/crypto":                                               "client", // the ssh package's Dial and NewClientConn are in refForms
+	"golang.org/x/crypto":                                               "client", // the ssh package's Dial and NewClientConn are in refForms, acme and acme/autocert in clientImports
 	"golang.org/x/net":                                                  "client", // the websocket package is in clientImports
 	"golang.org/x/oauth2":                                               "client",
 	"golang.org/x/sync":                                                 "local: concurrency helpers",
