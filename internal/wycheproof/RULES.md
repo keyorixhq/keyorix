@@ -33,7 +33,7 @@ Flags tolerated by design (documented here, each still has a fixed expected outc
 * AES-GCM `SmallIv`, `LongIv` (valid in Wycheproof, rejected by the wrapper): expected outcome reject.
 * ECDSA `SignatureMalleability`-type behaviour (r, n-s is also a valid signature): ES256/ES384 as used by JWT do not enforce low-S. The mutation is recorded, not asserted.
 * RSA PKCS#1 v1.5 `MissingNull`: pinned like any `acceptable` vector.
-* Ed25519 `SmallOrderPublicKey`, `MixedOrderPublicKey`: `acceptable`, pinned.
+* Ed25519 `SmallOrderPublicKey`, `MixedOrderPublicKey`: `acceptable`, pinned. The differential fuzz target (`edOracleMismatch`) treats a key that `pkg/trust` refuses on Add (`ErrWeakPublicKey`: small-order or non-canonical point) as an intended difference from `crypto/ed25519`: it expects "nothing verifies" and skips the stdlib comparison for that key.
 * HKDF `EmptySalt`: an empty salt and a hash-length block of zero bytes are the same input by RFC 5869; the mutation suite does not treat that pair as a distinct input.
 
 ## 2. Mutations
