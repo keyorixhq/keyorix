@@ -11,12 +11,26 @@ package dynamic
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/timeoracle"
 )
+
+// oracleK8sEngine is an engine whose real REST minter talks to a stub API
+// server; handler decides every response.
+func oracleK8sEngine(t *testing.T, handler http.HandlerFunc) *KubernetesEngine {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	return &KubernetesEngine{minter: &realK8sMinter{
+		host:  srv.URL,
+		token: "t",
+		hc:    &http.Client{Timeout: 5 * time.Second, CheckRedirect: refuseRedirect},
+	}}
+}
 
 func TestTimeOracle_KubernetesIssuedExpiry(t *testing.T) {
 	const ttl = time.Hour
@@ -36,7 +50,7 @@ func TestTimeOracle_KubernetesIssuedExpiry(t *testing.T) {
 		{"expiry inside the requested lifetime", `{"status":{"token":"tok","expirationTimestamp":` + stamp(issued.Add(ttl/2)) + `}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := k8sStubEngine(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.reply)) })
+			e := oracleK8sEngine(t,func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.reply)) })
 			cred, _, err := e.Issue(context.Background(), `{"namespace":"ns","service_account":"sa"}`, "", ttl)
 			if err != nil {
 				return // refusing to issue is the fail-closed answer for every case
