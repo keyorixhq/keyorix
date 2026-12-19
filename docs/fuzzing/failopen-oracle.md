@@ -187,3 +187,177 @@ change that adds or removes a dependency call shows up in the test log.
   oracle covers the core liveness check it calls, not the cache.
 - Clock and encryption faults: only storage calls and the declared external points
   are injected.
+
+## Beyond storage faults (ORACLE-FAILOPEN-2)
+
+The oracle above injects one kind of failure: a storage call that errors or panics.
+Four more mechanisms apply the same question ("did a failure, or a missing value,
+turn into the answer the caller wanted?") to other inputs. Each keeps the same
+conventions: a calibration test with planted violations proves the verdict can go
+red; findings on `main` that are filed and not fixed are registered one file per row
+and logged as `KNOWN-OPEN`; a by-design row carries the documented rule that makes it
+right; a registered row that no longer matches fails as stale.
+
+| Mechanism | Test | Package | Input varied | Verdict |
+|-----------|------|---------|--------------|---------|
+| Empty values | `TestEmptyValueOracle` | `internal/core` | one security-relevant argument or stored column, blanked | a blank must not allow |
+| Upstream replies | `TestUpstreamReplyOracle`, `TestUpstreamReplyOracle_Kubernetes` | `internal/connect`, `internal/dynamic` | one mutation of a valid peer reply | refuse, or return what the valid reply gives; no residue |
+| Error classes | `TestErrorClassOracle_StorageFaults`, `TestErrorClassOracle_RequestClasses` | `server/faultops` | a storage fault, or the request's class | the status names the real cause |
+| Validation strictness | `TestValidationStrictnessOracle` | `server/http` | one schema-constraint mutation of a valid body | production refuses what the declared schema refuses |
+
+### Empty values
+
+For each decision function of the table above (`ValidatePATToken`,
+`CurrentPATRestriction`, `ValidateSessionToken`, `SessionCacheHitLiveness`,
+`AccountStillUsable`, `VerifyPasswordCredentials`, `HasActiveMFAStepUp`,
+`CheckSecretPermission`) the test lists its security-relevant inputs: arguments and
+the stored columns the decision reads. Each input is driven, one at a time, with the
+empty-class values of its type: empty, whitespace-only and NUL for strings; zero for
+ids; the zero time and NULL for times.
+
+- The pristine fixture must first give a known verdict: an allow for an input that
+  identifies (a token, an owner id), or a deny for an input that restricts (scopes,
+  CIDRs, an expiry already passed). This shows that the input matters, or that the
+  restriction it carries bites.
+- With the input blanked the decision must be a deny or an error. A blank that allows
+  is a violation unless the input's `byDesign` map names that blank with the rule
+  that makes it mean "unrestricted" or "never expires".
+- A blank the schema itself refuses (NOT NULL) is logged, not judged.
+
+Calibration: `TestEmptyValueOracle_Calibration` plants a toy decision that treats a
+blank token as valid.
+
+### Upstream replies
+
+`internal/fuzzutil/hostile/replies.go` enumerates every single mutation of one valid
+reply from a peer. It works per node: delete, null, wrong type, empty or zero, an
+unexpected enum value, and a duplicated member whose second copy is null. For the
+whole reply it adds: truncated, empty, the peer's error body under 200, and the valid
+body under each error status. The mutations are deterministic and named
+(`$.data.ttl null`, `status 302`), so exceptions can name them.
+
+A fake peer answers one mutation per run. The component under test then has to do
+one of two things. It refuses with an error. Or it returns exactly what the valid
+reply gives, which shows that the mutated member was not load-bearing.
+
+Three outcomes are violations:
+
+- "accepted with a different result": the component built its answer from a field
+  it should have refused;
+- "accepted": a must-fail mutation was taken;
+- residue: a refused run left partial state behind. An example is a Kubernetes bound
+  Secret created and not deleted.
+
+A second call after the mutated run must still succeed with the valid reply. So a
+refusal that poisons the component is also caught.
+
+Targets:
+
+- `vault.GetSecret` (mount-info and secret routes), `vault.CheckTokenTTL` and
+  `awssm.GetSecret` in `internal/connect`;
+- `k8s.Issue` (token request and bound-secret routes) in `internal/dynamic`.
+
+Calibration: `TestReplyOracle_Calibration` and `TestReplyMutations_Enumeration` in
+`internal/fuzzutil/hostile`.
+
+### Error classes
+
+A handler's status code is a decision the caller acts on. A 404 reads as "absent", a
+400/409/422 as "your input", and a 401/403 as a verdict about the caller. So the code
+must name the real cause:
+
+- A storage fault (`KindError` at the first call of each storage method the operation
+  makes) that makes the operation fail must answer an outage. That is HTTP 5xx, or
+  gRPC `Internal`, `Unavailable`, `Unknown`, `Aborted` or `DeadlineExceeded`.
+- With no fault, three request classes must answer as follows:
+  - a request without credentials: 401 / `Unauthenticated`;
+  - an authenticated user with no role: 403 / `PermissionDenied`;
+  - a malformed JSON body: a 4xx that is not 401, 403 or 404.
+
+The targets are the `opCatalog` entries of the swept families (secrets, groups and
+roles, over REST and gRPC). `TestOperationCatalogKeysAreRegistered` pins `opCatalog`
+to the live route and method registration, so the table follows the router.
+
+A default run sweeps storage faults over three targets per family. Setting
+`KEYORIX_ERROR_CLASS_FULL=1` sweeps every target. The request classes always run on
+every target.
+
+Some answers are judged elsewhere, on purpose:
+
+- A faulted operation that succeeds (2xx, with empty or partial data) belongs to the
+  outcome oracles (a)/(c).
+- A lookup fault answered 401/403 belongs to oracle (h).
+
+Calibration: `TestErrorClassViolation_Calibration` and
+`TestErrorClassModes_Calibration`.
+
+### Validation strictness
+
+The reference validator is the request-body schema declared in
+`server/http/handlers/openapi.yaml`, applied by kin-openapi (`Schema.VisitJSON`). For
+each target operation:
+
+1. A valid baseline body must pass the reference and get a 2xx from the real router.
+2. The baseline is then mutated one top-level constraint at a time:
+   - a required member absent or null;
+   - the wrong type;
+   - past `maxLength` or short of `minLength`;
+   - outside `enum`;
+   - a malformed `date-time`;
+   - below `minimum` or above `maximum`;
+   - too few or too many items;
+   - a member that `additionalProperties: false` forbids.
+3. A mutation the reference rejects and production answers 2xx is reported.
+
+Rows that production is meant to accept live in
+`server/http/testdata/validation_strictness_allowlist.d/`, one file per row, each with
+its reason.
+
+Targets: `createSecret`, `createUser`, `createGroup`, `createRole`, `updateSecret`,
+`setSecretTags`, `setSecretSchedule`, `updateUser`, `updateRole`.
+
+Not judged:
+
+- mutations the reference accepts (the schema declares no constraint there);
+- members below the top level of the body;
+- which 4xx production chose;
+- routes absent from the spec.
+
+The reference is only as strict as the spec. A rule production enforces but the
+schema does not declare is invisible here.
+
+Calibration: `TestValidationStrictness_Calibration` uses a toy schema with every
+constraint kind. A lenient endpoint must be flagged on each named mutation, and a
+strict endpoint on none.
+
+### Historical check (mechanisms)
+
+The method was as before. The oracle files were copied onto the parent of a past fix,
+with adaptations only for API drift, then run there and on `main`:
+
+| Mechanism | Fix | Parent | Fails at the parent | Adaptations |
+|-----------|-----|--------|---------------------|-------------|
+| Empty values | `628771e38` (whitespace-only PAT scopes column) | `628771e38^` | `ValidatePATToken/pat.scopes` and `CurrentPATRestriction/pat.scopes`, whitespace: allowed | FAILOPEN-1 harness files copied; an error sentinel and a helper not yet present removed |
+| Upstream replies | #4039 `13e6e333a` | `13e6e333a^1` | Vault mount-info without `options.version`, empty KV map, lookup without `ttl`; k8s `status 302` and missing `expirationTimestamp` | `hostile` package and `guardrules.KnownFindingClosed` copied; one test constant declared |
+| Error classes | #3911 `9fea6206a` | `9fea6206a^` | `ShareService.RevokeShare` and `UpdateSharePermission` under a `GetSecret` or `GetShareRecord` fault: `NotFound` | `KnownFindingClosed` replaced by `Errorf`; the share service family added to the sweep |
+| Validation strictness | none | | | no fix since the OpenAPI harness exists (2026-11-12) added a constraint the schema declares |
+
+Every row passes on `main`. Two attempts are recorded as misses:
+
+- Error classes, #5312 `cd7ff2b25`: the parent mapped errors by message text, and an
+  injected fault's text never contains "not found", so the parent passes.
+- Validation strictness: the earlier fixes to the targets enforce rules the schema
+  does not declare (charset), or predate the harness.
+
+### What these do not cover
+
+- Empty values: only the listed inputs of the listed functions; combinations of two
+  blank inputs.
+- Upstream replies: more than one mutation per reply. Peers other than Vault, AWS
+  Secrets Manager and the Kubernetes API are not covered (Azure Key Vault and the
+  remaining dynamic engines are not wired yet).
+- Error classes: families outside secrets, groups and roles, and faults at a later
+  call of a method than the first. The share service family was run only for the
+  historical check.
+- Validation strictness: nested members, query and path parameters, and operations
+  without a request-body schema.

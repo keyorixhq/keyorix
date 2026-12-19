@@ -193,6 +193,13 @@ grant, so it adds states but no behaviour.
 5. **The properties are not vacuous.** Each seeded bug is found, with traces of 3 to 6
    states. The mixed-request one (bug 2) is the defect REVIEW-3482 F1 found
    by reading code; TLC finds it as a 3-state lasso.
+6. **MODEL FIX (ORACLE-TLA-CONFORM-1): an already-claimed row is skipped
+   before the audit log is asked.** `SettleRow` used to test `auditUp` first,
+   so while the audit log refused writes, a row a backfill had already written
+   ended settle. `appendOwedAudit` claims first in its transaction, so the code
+   skips that row and goes on to the next one. The conformance replay
+   (`docs/fuzzing/tla-conformance.md`) found the difference. `SettleRow` now
+   checks the claim first. The state counts and verdicts above are unchanged.
 
 ## What the model does not cover
 
