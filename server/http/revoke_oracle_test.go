@@ -15,6 +15,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/testutil/synctestfuzz"
 	customMiddleware "github.com/keyorixhq/keyorix/server/middleware"
@@ -70,6 +71,11 @@ type rvWorld struct {
 	m      rvModel
 	trace  []string
 	probes int
+
+	// Reach tracking for the non-vacuity declarations.
+	refused  [rvOpCount]bool
+	revoked  bool
+	advanced bool
 }
 
 func newRVWorld(t *testing.T) *rvWorld {
@@ -185,6 +191,14 @@ func (w *rvWorld) step(op int, p rvPrincipal) {
 	line := fmt.Sprintf("t=%v %s(%s)", w.m.now, rvOpNames[op], p)
 	if err != nil {
 		line += " refused: " + firstLine(err.Error())
+		w.refused[op] = true
+	} else {
+		if w.refused[op] {
+			reachcheck.Reached("revoke.operation-refused-then-retried")
+		}
+		if op == rvOpRevokeSessions {
+			w.revoked = true
+		}
 	}
 	w.trace = append(w.trace, line)
 }
@@ -195,6 +209,7 @@ func (w *rvWorld) advance(d time.Duration) {
 	}
 	time.Sleep(d) // virtual: the bubble's clock jumps
 	w.m.advance(d)
+	w.advanced = true
 	w.trace = append(w.trace, fmt.Sprintf("advance %v", d))
 }
 
@@ -207,6 +222,18 @@ func (w *rvWorld) probeAll() {
 				continue
 			}
 			w.probes++
+			if w.revoked {
+				reachcheck.Reached("revoke.sessions-revoked-before-probe")
+			}
+			if w.advanced {
+				reachcheck.Reached("revoke.clock-advanced-then-probed")
+			}
+			if cr.kind == rvImpersonation {
+				reachcheck.Reached("revoke.impersonation-active-during-probe")
+			}
+			if want == rvMustDeny {
+				reachcheck.Reached("revoke.refusal-required-and-probed")
+			}
 			got, detail := w.probe(cr, path)
 			if want == rvMustDeny && got {
 				w.fail("%s accepted on %s path, want refusal (%s): %s", cr, path, cr.why, detail)
@@ -254,6 +281,16 @@ func (w *rvWorld) fail(format string, args ...any) {
 // number of probes asked.
 func runRVSequence(t *testing.T, steps []synctestfuzz.Step) (probes int) {
 	rvWarmUp.Do(func() { rvRunWarmUp(t) })
+	reachcheck.Declare("revoke-oracle",
+		"revoke.sessions-revoked-before-probe",
+		"revoke.impersonation-active-during-probe",
+		"revoke.refusal-required-and-probed",
+		"revoke.clock-advanced-then-probed",
+		"revoke.operation-refused-then-retried")
+	// Survey on main: no seed sequence refuses an operation and then repeats
+	// it with success. Declaration kept; remove this entry when a seed does.
+	reachcheck.KnownOpen("revoke-oracle", "revoke.operation-refused-then-retried",
+		"no named sequence repeats an operation after a refusal")
 	synctestfuzz.Run(t, func(t *testing.T) {
 		w := newRVWorld(t)
 		// Runs first among the cleanups, also after a failed probe: background

@@ -7,6 +7,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 )
 
 // TestMain lowers the bcrypt work factor for this package's tests — see
@@ -19,5 +20,5 @@ import (
 func TestMain(m *testing.M) {
 	core.SetBcryptCostForTesting(bcrypt.MinCost)
 	finalizeRegisteredOps() // registry_test.go: registered ops join opCatalog after every init()
-	os.Exit(m.Run())
+	os.Exit(reachcheck.Run(m.Run))
 }

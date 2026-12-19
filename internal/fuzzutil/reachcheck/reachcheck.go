@@ -31,11 +31,12 @@ type Registry struct {
 	mu       sync.Mutex
 	counts   map[string]int64
 	declared map[string]map[string]bool // harness -> states
+	open     map[string]string          // "harness: state" -> reason
 }
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
-	return &Registry{counts: map[string]int64{}, declared: map[string]map[string]bool{}}
+	return &Registry{counts: map[string]int64{}, declared: map[string]map[string]bool{}, open: map[string]string{}}
 }
 
 // Reached counts one visit to state.
@@ -57,6 +58,19 @@ func (r *Registry) Declare(harness string, states ...string) {
 	for _, s := range states {
 		r.declared[harness][s] = true
 	}
+}
+
+// KnownOpen records that harness declares state but its seed corpus is known
+// not to reach it yet, with the reason. The declaration stays; the run does
+// not fail for it. A known-open state that IS reached fails the run, so the
+// entry is removed as soon as the corpus is fixed.
+func (r *Registry) KnownOpen(harness, state, reason string) {
+	if reason == "" {
+		panic("reachcheck: KnownOpen needs a reason")
+	}
+	r.mu.Lock()
+	r.open[harness+": "+state] = reason
+	r.mu.Unlock()
 }
 
 // Count is the number of visits to state so far.
@@ -111,16 +125,55 @@ func (r *Registry) Report(w io.Writer) (unreached []string) {
 // never reached.
 func (r *Registry) Finish(w io.Writer, code int, enforce bool) int {
 	unreached := r.Report(w)
-	if len(unreached) == 0 || !enforce {
-		return code
+	var failed bool
+	r.mu.Lock()
+	open := map[string]string{}
+	for k, v := range r.open {
+		open[k] = v
 	}
+	r.mu.Unlock()
 	for _, u := range unreached {
+		if reason, ok := open[u]; ok {
+			fmt.Fprintf(w, "reachcheck: known-open, not reached — %s (%s)\n", u, reason)
+			delete(open, u)
+			continue
+		}
 		fmt.Fprintf(w, "reachcheck: FAIL declared state never reached by this run — %s\n", u)
+		failed = true
+	}
+	// A known-open entry for a declared state that was reached is stale.
+	var stale []string
+	for k := range open {
+		stale = append(stale, k)
+	}
+	sort.Strings(stale)
+	for _, k := range stale {
+		if r.declaredKey(k) {
+			fmt.Fprintf(w, "reachcheck: FAIL known-open state is now reached, remove the entry — %s\n", k)
+			failed = true
+		}
+	}
+	if !failed || !enforce {
+		return code
 	}
 	if code == 0 {
 		return 1
 	}
 	return code
+}
+
+// declaredKey reports whether "harness: state" is a declared state.
+func (r *Registry) declaredKey(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for h, states := range r.declared {
+		for s := range states {
+			if h+": "+s == key {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 var std = NewRegistry()
@@ -131,6 +184,9 @@ func Reached(state string) { std.Reached(state) }
 // Declare declares required states for the running harness in the
 // process-wide registry.
 func Declare(harness string, states ...string) { std.Declare(harness, states...) }
+
+// KnownOpen registers a declared state the corpus is known not to reach.
+func KnownOpen(harness, state, reason string) { std.KnownOpen(harness, state, reason) }
 
 // Count is the process-wide count of state.
 func Count(state string) int64 { return std.Count(state) }

@@ -60,3 +60,36 @@ func TestHarnessThatNeverDeclaredIsNotChecked(t *testing.T) {
 		t.Fatalf("code = %d", code)
 	}
 }
+
+func TestKnownOpenStateDoesNotFailButStaleEntryDoes(t *testing.T) {
+	r := NewRegistry()
+	r.Declare("h", "a", "b")
+	r.Reached("a")
+	r.KnownOpen("h", "b", "seed corpus has no input for it yet")
+	var out bytes.Buffer
+	if code := r.Finish(&out, 0, true); code != 0 {
+		t.Fatalf("known-open state failed the run:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "known-open, not reached — h: b") {
+		t.Errorf("known-open state not reported:\n%s", out.String())
+	}
+
+	// Once the state is reached the entry is stale and must be removed.
+	r.Reached("b")
+	out.Reset()
+	if code := r.Finish(&out, 0, true); code != 1 {
+		t.Fatalf("stale known-open entry passed:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "remove the entry — h: b") {
+		t.Errorf("stale entry not named:\n%s", out.String())
+	}
+}
+
+func TestKnownOpenNeedsAReason(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("KnownOpen without a reason did not panic")
+		}
+	}()
+	NewRegistry().KnownOpen("h", "s", "")
+}
