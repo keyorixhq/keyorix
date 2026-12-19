@@ -904,16 +904,17 @@ func TestPKCS7VerifyScenarioSeedsDeterministic(t *testing.T) {
 const verifyCorpusDir = "testdata/fuzz/FuzzPKCS7Verify"
 
 func encodeCorpusFile(der []byte) []byte {
-	return []byte("go test fuzz v1\n[]byte(" + strconv.Quote(string(der)) + ")\n")
+	return []byte("go test fuzz v1\n[]byte(" + strconv.Quote(string(der)) + ")\nuint8(0)\nuint8(0)\n")
 }
 
 func decodeCorpusFile(b []byte) ([]byte, error) {
 	s := string(b)
 	const head = "go test fuzz v1\n[]byte("
-	if !strings.HasPrefix(s, head) || !strings.HasSuffix(s, ")\n") {
-		return nil, errors.New("not a single []byte corpus entry")
+	const tail = ")\nuint8(0)\nuint8(0)\n"
+	if !strings.HasPrefix(s, head) || !strings.HasSuffix(s, tail) {
+		return nil, errors.New("not a []byte, uint8(0), uint8(0) corpus entry")
 	}
-	q, err := strconv.Unquote(strings.TrimSuffix(strings.TrimPrefix(s, head), ")\n"))
+	q, err := strconv.Unquote(strings.TrimSuffix(strings.TrimPrefix(s, head), tail))
 	return []byte(q), err
 }
 

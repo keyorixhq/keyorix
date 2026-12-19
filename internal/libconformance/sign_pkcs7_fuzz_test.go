@@ -236,14 +236,32 @@ func checkSignedTokenFacts(t *testing.T, p7 *pkcs7.PKCS7, data []byte, leaf *x50
 func FuzzPKCS7Sign(f *testing.F) {
 	pki := buildVerifyFuzzPKI(f) // 2-tier PKI reused from verify harness
 
-	f.Add([]byte("ls3-sign-fuzz-seed-content"), false)
-	f.Add([]byte("ls5-remove-auth-attrs-seed"), true)
-	f.Add([]byte{}, false)
-	f.Add([]byte{}, true)
-	f.Add(make([]byte, 1024), false)
-	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, false)
+	f.Add([]byte("ls3-sign-fuzz-seed-content"), false, uint8(0))
+	f.Add([]byte("ls5-remove-auth-attrs-seed"), true, uint8(0))
+	f.Add([]byte{}, false, uint8(0))
+	f.Add([]byte{}, true, uint8(0))
+	f.Add(make([]byte, 1024), false, uint8(0))
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, false, uint8(0))
 
-	f.Fuzz(func(t *testing.T, data []byte, removeAuthAttrs bool) {
+	for scen := 1; scen <= numSignScen+numSpecial; scen++ {
+		f.Add([]byte("str1-sign-content"), false, uint8(scen))
+	}
+	for scen := 1; scen <= numLeaves; scen++ {
+		f.Add([]byte("str1-sign-content"), true, uint8(scen))
+	}
+	f.Add([]byte{}, false, uint8(1))
+
+	f.Fuzz(func(t *testing.T, data []byte, removeAuthAttrs bool, scen uint8) {
+		if scen != 0 {
+			// strengthened observable-output oracle (see sign_scenarios_test.go)
+			var msg string
+			fuzzutil.Guard(t.Fatalf, "pkcs7.AddSigner-scenario", func() {
+				msg = checkSignScenario(t, realSign, realSpecial, entrySigner, scen, 0, removeAuthAttrs, data)
+			})
+			if msg != "" {
+				t.Fatalf("sign oracle: %s", msg)
+			}
+		}
 		var token []byte
 		fuzzutil.Guard(t.Fatalf, "pkcs7.NewSignedData+AddSigner+[RemoveAuthAttrs+]Finish", func() {
 			sd, err := pkcs7.NewSignedData(data)
@@ -296,14 +314,33 @@ func FuzzPKCS7SignWithChain(f *testing.F) {
 	chainRoots := x509.NewCertPool()
 	chainRoots.AddCert(pki.root)
 
-	f.Add([]byte("ls3-sign-chain-fuzz-seed-content"), false)
-	f.Add([]byte("ls5-chain-remove-auth-attrs-seed"), true)
-	f.Add([]byte{}, false)
-	f.Add([]byte{}, true)
-	f.Add(make([]byte, 1024), false)
-	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, false)
+	f.Add([]byte("ls3-sign-chain-fuzz-seed-content"), false, uint8(0), uint8(0))
+	f.Add([]byte("ls5-chain-remove-auth-attrs-seed"), true, uint8(0), uint8(0))
+	f.Add([]byte{}, false, uint8(0), uint8(0))
+	f.Add([]byte{}, true, uint8(0), uint8(0))
+	f.Add(make([]byte, 1024), false, uint8(0), uint8(0))
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, false, uint8(0), uint8(0))
 
-	f.Fuzz(func(t *testing.T, data []byte, removeAuthAttrs bool) {
+	for scen := 1; scen <= numSignScen+numSpecial; scen++ {
+		f.Add([]byte("str1-sign-content"), false, uint8(scen), uint8(scen%numPars))
+	}
+	for scen := 1; scen <= numLeaves; scen++ {
+		for par := range numPars {
+			f.Add([]byte("str1-sign-content"), false, uint8(scen), uint8(par))
+		}
+		f.Add([]byte("str1-sign-content"), true, uint8(scen), uint8(parInter))
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte, removeAuthAttrs bool, scen, par uint8) {
+		if scen != 0 {
+			var msg string
+			fuzzutil.Guard(t.Fatalf, "pkcs7.AddSignerChain-scenario", func() {
+				msg = checkSignScenario(t, realSign, realSpecial, entryChain, scen, par, removeAuthAttrs, data)
+			})
+			if msg != "" {
+				t.Fatalf("sign-chain oracle: %s", msg)
+			}
+		}
 		var token []byte
 		fuzzutil.Guard(t.Fatalf, "pkcs7.NewSignedData+AddSignerChain+[RemoveAuthAttrs+]Finish", func() {
 			sd, err := pkcs7.NewSignedData(data)

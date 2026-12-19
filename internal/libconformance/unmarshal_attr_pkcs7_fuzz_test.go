@@ -90,6 +90,9 @@ func FuzzPKCS7GetOnlySigner(f *testing.F) {
 	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
 	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))
 	f.Add([]byte{})
+	for _, tok := range accessorTokens(f) {
+		f.Add(tok)
+	}
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p7, err := pkcs7.Parse(data)
@@ -99,6 +102,12 @@ func FuzzPKCS7GetOnlySigner(f *testing.F) {
 		fuzzutil.Guard(t.Fatalf, "pkcs7.GetOnlySigner", func() {
 			_ = p7.GetOnlySigner()
 		})
+		// Strengthened oracle: the result must be the certificate matching the single signer (see misc_scenarios_test.go)
+		var msg string
+		fuzzutil.Guard(t.Fatalf, "pkcs7.GetOnlySigner-oracle", func() { msg = checkGetOnlySigner(p7, realGetOnlySigner) })
+		if msg != "" {
+			t.Fatalf("accessor oracle: %s", msg)
+		}
 	})
 }
 
@@ -127,6 +136,9 @@ func FuzzPKCS7UnmarshalSignedAttribute(f *testing.F) {
 	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
 	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))
 	f.Add([]byte{})
+	for _, tok := range accessorTokens(f) {
+		f.Add(tok)
+	}
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p7, err := pkcs7.Parse(data)
@@ -151,5 +163,11 @@ func FuzzPKCS7UnmarshalSignedAttribute(f *testing.F) {
 			var signingTime time.Time
 			_ = p7.UnmarshalSignedAttribute(pkcs7.OIDAttributeSigningTime, &signingTime)
 		})
+		// Strengthened oracle: errors and values must equal an independent decode of the first signer's attributes
+		var msg string
+		fuzzutil.Guard(t.Fatalf, "pkcs7.UnmarshalSignedAttribute-oracle", func() { msg = checkUnmarshalAttr(p7, realUnmarshalAttr) })
+		if msg != "" {
+			t.Fatalf("accessor oracle: %s", msg)
+		}
 	})
 }

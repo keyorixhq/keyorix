@@ -245,6 +245,10 @@ func FuzzPKCS7DegenerateCertificate(f *testing.F) {
 	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
 	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))
 	f.Add([]byte{})
+	// Strengthened oracle: chains of several certificates and the other key types
+	for _, in := range degenerateInputs(f) {
+		f.Add(in)
+	}
 
 	f.Fuzz(func(t *testing.T, cert []byte) {
 		var (
@@ -256,6 +260,11 @@ func FuzzPKCS7DegenerateCertificate(f *testing.F) {
 		})
 		if msg := degenerateOracle(cert, out, err); msg != "" {
 			t.Fatalf("%s (input %x)", msg, cert)
+		}
+		var msg string
+		fuzzutil.Guard(t.Fatalf, "pkcs7.DegenerateCertificate-oracle", func() { msg = checkDegenerate(realDegenerate, cert, false) })
+		if msg != "" {
+			t.Fatalf("degenerate oracle: %s", msg)
 		}
 	})
 }
