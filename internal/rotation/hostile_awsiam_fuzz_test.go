@@ -53,6 +53,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 
 	"github.com/keyorixhq/keyorix/internal/connect"
 	"github.com/keyorixhq/keyorix/internal/dynamic"
@@ -329,6 +330,10 @@ var iamFixedRepros = map[string]hostile.Program{
 	// a gzip-bomb ListAccessKeys reply (320 MiB inflated, 331 KB on the wire) must be bounded.
 	"HK-IAM-GZIP-BOMB": {Route: 0, Occ: 0, Enc: 2},
 }
+
+// This target drives the real service/iam SDK client through newHardenedIAMClient; the
+// assertion pins that and keeps the import that scripts/fuzzing/depmatrix counts as coverage.
+var _ func(aws.Config, iam.HTTPClient) *iam.Client = newHardenedIAMClient
 
 // runIAMHostile runs one program against the real IAM SDK client and applies the oracles.
 func runIAMHostile(p hostile.Program, atCap, bothActive bool, known []hostile.Known) *hostile.Harness {
