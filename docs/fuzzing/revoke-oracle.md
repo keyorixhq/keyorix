@@ -109,6 +109,16 @@ The model has no combined suspended-and-restricted state, so the driver does
 not apply `restrict` to a principal it holds suspended. Adding that state to
 the model is listed under "Not yet driven".
 
+## Historical check
+
+Each fix below was run with the oracle at its parent commit (expected to fail)
+and at the fix commit (expected to pass):
+
+| Fix | Parent (fails) | Fix (passes) | Sequence | Adaptation |
+|---|---|---|---|---|
+| admin account state in the impersonation re-check | `34a76bf6c` | `a7cbdf45e` | `impersonator-restricted` | the `synctestfuzz` helper copied in |
+| cache eviction of impersonation sessions on session revocation (#1407) | `d276aacfb` | `3dfa7799d` | `impersonator-sessions-revoked` | helper copied in; pre-existing APIs (token-cache clearer, re-check function, PAT validator arity) shimmed; test DB closed in a cleanup |
+
 ## Not yet driven
 
 - Lease holders (`RevokeAllLeases`) and secret reads under a lease.
