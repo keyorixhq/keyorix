@@ -128,7 +128,9 @@ REG-5 server/http/write_routes_deny_walk_test.go::TestEveryWriteRouteRefusesAndC
 REG-5 server/http/write_routes_deny_walk_test.go::TestEveryWriteRouteRefusesAndChangesNothing_G2
 REG-5 server/http/write_routes_deny_walk_test.go::TestEveryWriteRouteRefusesAndChangesNothing_G3
 REG-5 server/middleware/auth_s24_test.go::TestPruneLocked_TimeBasedSweep
+REG-6 scripts/ci/check-fail-to-pass.py
 REG-6 scripts/ci/coverage-shadow-replay.py
 REG-6 scripts/ci/precheck-open-prs.sh
+REG-6 scripts/ci/stale-values.py
 REG-6 scripts/ci/tz-sweep.sh
 REG-6 scripts/ci/vacuum-pin-bump.py
