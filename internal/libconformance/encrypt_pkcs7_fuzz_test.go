@@ -44,6 +44,7 @@ package libconformance
 import (
 	"bytes"
 	"crypto/x509"
+	"slices"
 	"testing"
 
 	"github.com/digitorus/pkcs7"
@@ -77,8 +78,7 @@ func FuzzPKCS7Encrypt(f *testing.F) {
 // failed with "invalid padding" on inputs that replay fine from a corpus file.
 // A clipped copy makes append reallocate instead.
 func isolatePSKArg(b []byte) []byte {
-	c := bytes.Clone(b)
-	return c[:len(c):len(c)]
+	return slices.Clip(bytes.Clone(b))
 }
 
 // TestEncryptUsingPSKRoundTripAliasedArgs pins the harness's protection against
