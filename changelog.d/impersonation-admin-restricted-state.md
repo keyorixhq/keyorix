@@ -1,0 +1,2 @@
+### Fixed
+- **An impersonation session now ends when the impersonating admin's account is in a restricted state.** The per-request re-check of an impersonation session (and the audit stream's periodic re-check over gRPC) refuses an admin in `pending_first_login` or `password_reset_required`, as it already refused an inactive or login-blocked one. The request is answered 401 over HTTP and `PermissionDenied` on the audit stream.

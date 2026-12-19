@@ -1,0 +1,2 @@
+### Testing
+- **Race-detector replay and an arithmetic-conversion oracle for the fuzz harnesses.** `scripts/fuzz/race-seeds.sh` replays the seed corpus of the concurrent fuzz harnesses under `-race` (or fuzzes them under `-race -parallel 2` with `--fuzz`), `docs/fuzzing/oracle-race-inventory.md` lists which harnesses are concurrent and why, `docs/fuzzing/oracle-arith-triage.md` triages the gosec G115 conversion findings, and `FuzzEnvelopeLengthFieldArithmetic` checks the envelope length field against a `math/big` reference. Test and documentation changes only.
