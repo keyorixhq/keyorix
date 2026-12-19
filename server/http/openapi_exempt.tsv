@@ -1,0 +1,11 @@
+# Routes that are deliberately NOT in handlers/openapi.yaml (permanent).
+# Columns (tab-separated): route <TAB> reason (at least 20 characters)
+# route = "METHOD /path" with every path parameter written as {}.
+# See docs/fuzzing/openapi-route-rule.md before adding a line.
+GET /auth/saml/{}/login	browser-driven redirect flow (the browser is sent to the identity provider); not a request/response API a client or scanner can drive
+POST /auth/saml/{}/acs	browser form post made by the identity provider after login; not a request/response API a client or scanner can drive
+GET /auth/sso/{}/login	browser-driven redirect flow (the browser is sent to the identity provider); not a request/response API a client or scanner can drive
+GET /auth/sso/{}/callback	browser redirect back from the identity provider carrying one-time state; not a request/response API a client or scanner can drive
+GET /readyz	orchestrator readiness probe, consumed by the platform and not by API clients
+GET /status	human-facing HTML status page (falls back to the documented GET /health payload); not a client API
+GET /status-es	Spanish variant of the human-facing HTML status page; not a client API
