@@ -20,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sort"
 	"sync"
@@ -101,7 +102,7 @@ func (r *Registry) Report(w io.Writer) (unreached []string) {
 		for _, s := range states {
 			seen[s] = true
 			n := r.counts[s]
-			fmt.Fprintf(w, "reachcheck: harness=%s state=%s count=%d\n", h, s, n)
+			_, _ = fmt.Fprintf(w, "reachcheck: harness=%s state=%s count=%d\n", h, s, n)
 			if n == 0 {
 				unreached = append(unreached, h+": "+s)
 			}
@@ -115,7 +116,7 @@ func (r *Registry) Report(w io.Writer) (unreached []string) {
 	}
 	sort.Strings(rest)
 	for _, s := range rest {
-		fmt.Fprintf(w, "reachcheck: harness=- state=%s count=%d\n", s, r.counts[s])
+		_, _ = fmt.Fprintf(w, "reachcheck: harness=- state=%s count=%d\n", s, r.counts[s])
 	}
 	return unreached
 }
@@ -128,17 +129,15 @@ func (r *Registry) Finish(w io.Writer, code int, enforce bool) int {
 	var failed bool
 	r.mu.Lock()
 	open := map[string]string{}
-	for k, v := range r.open {
-		open[k] = v
-	}
+	maps.Copy(open, r.open)
 	r.mu.Unlock()
 	for _, u := range unreached {
 		if reason, ok := open[u]; ok {
-			fmt.Fprintf(w, "reachcheck: known-open, not reached — %s (%s)\n", u, reason)
+			_, _ = fmt.Fprintf(w, "reachcheck: known-open, not reached — %s (%s)\n", u, reason)
 			delete(open, u)
 			continue
 		}
-		fmt.Fprintf(w, "reachcheck: FAIL declared state never reached by this run — %s\n", u)
+		_, _ = fmt.Fprintf(w, "reachcheck: FAIL declared state never reached by this run — %s\n", u)
 		failed = true
 	}
 	// A known-open entry for a declared state that was reached is stale.
@@ -149,7 +148,7 @@ func (r *Registry) Finish(w io.Writer, code int, enforce bool) int {
 	sort.Strings(stale)
 	for _, k := range stale {
 		if r.declaredKey(k) {
-			fmt.Fprintf(w, "reachcheck: FAIL known-open state is now reached, remove the entry — %s\n", k)
+			_, _ = fmt.Fprintf(w, "reachcheck: FAIL known-open state is now reached, remove the entry — %s\n", k)
 			failed = true
 		}
 	}

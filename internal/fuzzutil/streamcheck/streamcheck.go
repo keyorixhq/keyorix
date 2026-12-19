@@ -104,7 +104,7 @@ func (o Options) class(err error) string {
 
 // run calls parse with panics turned into an error value, so one violation
 // does not hide the next.
-func run(parse Parser, r io.Reader) (fp string, err error, panicked any, stack string) {
+func run(parse Parser, r io.Reader) (fp string, panicked any, stack string, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			panicked, stack = p, string(debug.Stack())
@@ -120,7 +120,7 @@ func run(parse Parser, r io.Reader) (fp string, err error, panicked any, stack s
 // fingerprint (both succeeded) or in error class.
 func CheckChunkInvariance(t Reporter, name string, data []byte, parse Parser, o Options) {
 	t.Helper()
-	base, baseErr, p, _ := run(parse, bytes.NewReader(data))
+	base, p, _, baseErr := run(parse, bytes.NewReader(data))
 	if p != nil {
 		t.Errorf("%s: chunk invariance: whole-buffer parse panicked: %v", name, p)
 		return
@@ -142,7 +142,7 @@ func CheckChunkInvariance(t Reporter, name string, data []byte, parse Parser, o 
 		vs = append(vs, variant{fmt.Sprintf("random-chunk(seed=%d)", s), NewRandomChunkReader(data, uint64(s), 17)})
 	}
 	for _, v := range vs {
-		fp, err, p, _ := run(parse, v.r)
+		fp, p, _, err := run(parse, v.r)
 		switch {
 		case p != nil:
 			t.Errorf("%s: chunk invariance: %s reader panicked (whole-buffer: %s): %v", name, v.label, o.class(baseErr), p)
@@ -161,16 +161,16 @@ func CheckChunkInvariance(t Reporter, name string, data []byte, parse Parser, o 
 // (partial data taken for the whole), and, with Strict, any success.
 func CheckMidStreamError(t Reporter, name string, data []byte, parse Parser, o Options) {
 	t.Helper()
-	base, baseErr, p, _ := run(parse, bytes.NewReader(data))
+	base, p, _, baseErr := run(parse, bytes.NewReader(data))
 	if p != nil {
 		t.Errorf("%s: mid-stream error: whole-buffer parse panicked: %v", name, p)
 		return
 	}
 	for _, n := range offsets(len(data), o.Offsets) {
-		fp, err, p, _ := run(parse, NewErrAfterReader(data, n, ErrInjected))
+		fp, p, _, err := run(parse, NewErrAfterReader(data, n, ErrInjected))
 		judge(t, name, fmt.Sprintf("read error after %d of %d bytes", n, len(data)), fp, err, p, base, baseErr, o.Strict)
 	}
-	fp, err, p, _ := run(parse, iotest.TimeoutReader(bytes.NewReader(data)))
+	fp, p, _, err := run(parse, iotest.TimeoutReader(bytes.NewReader(data)))
 	// TimeoutReader fails one read and then recovers; a parser may retry or
 	// fail, so only a wrong success or a panic counts.
 	judge(t, name, "timeout on the second read", fp, err, p, base, baseErr, false)
@@ -227,7 +227,7 @@ func CheckShortWrite(t Reporter, name string, produce Producer, o Options) {
 	for _, n := range offsets(int(ref.n), o.Offsets) {
 		for _, m := range modes {
 			w, triggered := m.mk(n)
-			err, p := runProducer(produce, w)
+			p, err := runProducer(produce, w)
 			switch {
 			case p != nil:
 				t.Errorf("%s: short write: writer %s %d bytes: producer panicked: %v", name, m.label, n, p)
@@ -238,13 +238,13 @@ func CheckShortWrite(t Reporter, name string, produce Producer, o Options) {
 	}
 }
 
-func runProducer(produce Producer, w io.Writer) (err error, panicked any) {
+func runProducer(produce Producer, w io.Writer) (panicked any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			panicked = p
 		}
 	}()
-	return produce(w), nil
+	return nil, produce(w)
 }
 
 // offsets returns the sorted distinct offsets in [0, size) from the built-in

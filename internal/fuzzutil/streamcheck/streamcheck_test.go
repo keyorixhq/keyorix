@@ -168,7 +168,7 @@ func TestProducerSurfacingWriteErrorsIsClean(t *testing.T) {
 // Planted: drops the write error.
 func TestPlantedIgnoredWriteErrorIsReported(t *testing.T) {
 	bad := func(w io.Writer) error {
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			_, _ = fmt.Fprintf(w, "record %d\n", i)
 		}
 		return nil
@@ -183,7 +183,7 @@ func TestPlantedIgnoredWriteErrorIsReported(t *testing.T) {
 // Planted: checks the error but not the count, so a silent short write passes.
 func TestPlantedIgnoredShortCountIsReportedOnlyInSilentMode(t *testing.T) {
 	bad := func(w io.Writer) error {
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			if _, err := fmt.Fprintf(w, "record %d\n", i); err != nil {
 				return err
 			}

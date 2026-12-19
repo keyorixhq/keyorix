@@ -16,7 +16,7 @@ import (
 // JSON: input the server must treat as a client error. A line that parses can
 // reach the (failing) secret backend, which is a different class.
 func allLinesMalformed(data []byte) bool {
-	for _, line := range bytes.Split(data, []byte("\n")) {
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
 		if len(bytes.TrimSpace(line)) > 0 && json.Valid(line) {
 			return false
 		}
