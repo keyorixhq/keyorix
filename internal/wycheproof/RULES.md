@@ -26,7 +26,7 @@ Declared scope per wrapper:
 * `pkg/trust` (Ed25519): any message, 32-byte key, 64-byte signature.
 * JWT verification path (`rules.ParseJWK` + `golang-jwt/jwt/v5` methods ES256, ES384, ES512, RS256, RS384, RS512, PS256, PS384, PS512). PSS uses the method's hash with MGF1 on the same hash and a salt as long as the hash. Keyorix's `WithValidMethods` (`internal/oidcverify/oidc.go`, `internal/core/sso.go`) allows these nine methods. The PS512 suite uses the 4096-bit key file because the corpus has no 2048-bit SHA-512 PSS file.
 * `rules.ParseJWK`, EC branch: the public points of the `ecdh_secp{256,384,521}r1_ecpoint` files. In scope is an uncompressed SEC1 point of the curve's size, the only encoding a JWK carries; compressed and wrong-length encodings are counted and not fed.
-* `internal/encryption` `unwrapKey`: AES-GCM with the 96-bit nonce as a prefix, a 128-bit tag, no AAD and any key size `aes.NewCipher` takes (the function does not pin the KEK size). Vectors with another nonce or tag size, or with AAD, are out of scope and must be rejected.
+* `internal/encryption` `unwrapKey`: AES-GCM with the 96-bit nonce as a prefix, a 128-bit tag, no AAD and a 256-bit key, the only KEK size Keyorix derives. Vectors with another nonce or tag size, or with AAD, are out of scope and must be rejected. The function does not pin the KEK size, so a valid vector with a 128- or 192-bit key is counted either way (an accept must still return the expected plaintext and refuse every mutation); a later hardening to 256-bit KEKs only stays green.
 * `internal/pqwrap` `ParsePublicKey`: the `mlkem_{768,1024}_encaps` encapsulation keys, framed with the suite and a fixed valid X25519 key.
 * crewjam/saml `xmlenc` (AES128GCM): key 128 bit, nonce 96 bit, tag 128 bit, empty AAD.
 * HKDF-SHA256 and PBKDF2-HMAC-SHA256: library level, with the same call shape Keyorix uses (`hkdf.Key`/`hkdf.New`, `pbkdf2.Key`, `encryption.GenerateKEK` for 32-byte output). PBKDF2 vectors above 100,000 iterations are skipped to keep the run short and are counted as skipped.
@@ -71,6 +71,14 @@ HKDF/PBKDF2: flip bits of IKM/password, salt, info (up to 64 each); change outpu
 
 Controls: the same wrappers built directly on the standard library primitives
 with no defect. They must report zero failures.
+
+CI runs without the vectors, so these tests skip there. The nightly host runs them
+with fetched vectors and `WYCHEPROOF_REQUIRE=1` through the HEAVY oracle-health
+entries in `scripts/fuzzing/oracle-health/entries.d/`: `wycheproof-planted-vectors`
+(items 1, 4, 5) and `wycheproof-surfaces-vectors` (items 7-10 plus the full JWT,
+JWK EC point, `unwrapKey`, `pqwrap` and Ed25519 registry suites, so a stale pin
+turns that entry red). A new planted test or suite that needs vectors gets a marker
+in one of them.
 
 ## 4. MAC comparison source check
 

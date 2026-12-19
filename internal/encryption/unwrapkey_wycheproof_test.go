@@ -41,8 +41,11 @@ func loadUnwrapVectors(t *testing.T) *unwrapGCMFile {
 // unwrapOracle feeds the AES-GCM vectors through unwrap. The wrapped form is
 // nonce || ct || tag with a 96-bit nonce, a 128-bit tag and no AAD, so only
 // vectors of that shape are in scope; every other valid vector must be
-// rejected. Any AES key size the standard library accepts is in scope: unwrapKey
-// does not pin the KEK size. It returns the counters and the failures.
+// rejected. Keyorix only derives 256-bit KEKs, so a valid vector with a 128- or
+// 192-bit key is not pinned either way: both outcomes are counted, an accept
+// must return the expected plaintext, and every mutation of it must still be
+// refused. That keeps a later hardening of unwrapKey to 256-bit KEKs green. It
+// returns the counters and the failures.
 func unwrapOracle(f *unwrapGCMFile, unwrap func(wrapped, kek []byte) ([]byte, error)) (stats map[string]int, fails []string) {
 	stats = map[string]int{}
 	failf := func(format string, a ...any) {
@@ -53,6 +56,7 @@ func unwrapOracle(f *unwrapGCMFile, unwrap func(wrapped, kek []byte) ([]byte, er
 	for _, g := range f.TestGroups {
 		for _, tc := range g.Tests {
 			inScope := g.IvSize == 96 && g.TagSize == 128 && len(tc.Aad) == 0
+			kek256 := len(tc.Key) == 32
 			wrapped := append(append(bytes.Clone(tc.Iv), tc.Ct...), tc.Tag...)
 			got, err := unwrap(bytes.Clone(wrapped), bytes.Clone(tc.Key))
 			accepted := err == nil
@@ -66,6 +70,12 @@ func unwrapOracle(f *unwrapGCMFile, unwrap func(wrapped, kek []byte) ([]byte, er
 					if accepted {
 						failf("tc%d: out-of-scope valid vector accepted (flags %v)", tc.TcID, tc.Flags)
 					}
+				case !kek256 && !accepted:
+					stats["kek_not_256_rejected"]++
+				case !kek256 && !bytes.Equal(got, tc.Msg):
+					failf("tc%d: wrong plaintext (%d-bit KEK)", tc.TcID, len(tc.Key)*8)
+				case !kek256:
+					stats["kek_not_256_accepted"]++
 				case !accepted:
 					failf("tc%d: valid vector rejected (flags %v): %v", tc.TcID, tc.Flags, err)
 				case !bytes.Equal(got, tc.Msg):
@@ -123,6 +133,16 @@ func TestWycheproofUnwrapKey(t *testing.T) {
 	t.Logf("unwrapKey: %v", stats)
 	for _, m := range fails {
 		t.Error(m)
+	}
+	// The KEK size is not pinned: unwrapKey hardened to 256-bit KEKs must pass too.
+	only256 := func(wrapped, kek []byte) ([]byte, error) {
+		if len(kek) != 32 {
+			return nil, errors.New("KEK is not 256 bits")
+		}
+		return unwrapKey(wrapped, kek)
+	}
+	if _, fails := unwrapOracle(f, only256); len(fails) != 0 {
+		t.Errorf("a 256-bit-only unwrapKey fails the oracle: %v", fails)
 	}
 }
 

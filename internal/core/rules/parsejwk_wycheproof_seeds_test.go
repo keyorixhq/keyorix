@@ -3,6 +3,8 @@ package rules
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"os"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/wycheproof/wvec"
@@ -10,7 +12,8 @@ import (
 
 // addWycheproofECSeeds adds public points from the Wycheproof ECDH point files
 // to FuzzParseJWK's corpus, as JWK JSON. Without the vectors (WYCHEPROOF_DIR
-// unset) it adds nothing. Per curve it takes the first valid points and the
+// unset) it adds nothing, unless WYCHEPROOF_REQUIRE=1; any other load error (a
+// checksum mismatch, a corrupt file) fails the fuzz test. Per curve it takes the first valid points and the
 // first invalid uncompressed points, a few hundred bytes in all, far below the
 // 64 KiB bound for seed material.
 func addWycheproofECSeeds(f *testing.F) {
@@ -32,8 +35,11 @@ func addWycheproofECSeeds(f *testing.F) {
 				}
 			}
 		}
-		if wvec.Load(c.file, &vf) != nil {
-			return
+		if err := wvec.Load(c.file, &vf); err != nil {
+			if errors.Is(err, wvec.ErrMissing) && os.Getenv("WYCHEPROOF_REQUIRE") != "1" {
+				return
+			}
+			f.Fatal(err)
 		}
 		taken := map[string]int{}
 		for _, g := range vf.TestGroups {
