@@ -1,0 +1,8 @@
+# Accepted differences of the auth state machine across doors and backends.
+# Read by server/http/auth_fsm_transport_test.go; docs/fuzzing/transport-diff.md explains the columns.
+# pair	input	reference output	other output	class (intended|known-open|artefact)	citation
+rest-grpc	forced-reset	2xx/s=unauth,p=-	2xx/s=forbidden,p=-	known-open	#5780: after a restricting account change the REST auth cache refuses the session (401) until its negative entry expires; gRPC has no token cache and answers the restricted session 403 (ADR-025)
+rest-grpc	forced-reset	2xx/s=unauth,p=unauth	2xx/s=forbidden,p=forbidden	known-open	#5780: as above, session and personal access token
+rest-grpc	forced-reset	2xx/s=-,p=unauth	2xx/s=-,p=forbidden	known-open	#5780: as above, personal access token only
+rest-grpc	forced-reset	2xx/s=unauth,p=unauth	2xx/s=unauth,p=forbidden	known-open	#5780: as above, personal access token (the impersonation session is refused on both doors)
+rest-grpc	forced-reset	2xx/s=unauth,p=unauth	2xx/s=forbidden,p=unauth	known-open	#5780: as above, session (the token was revoked by the password change on both doors)
