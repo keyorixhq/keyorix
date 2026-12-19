@@ -34,12 +34,6 @@ func keyorixEdVerify(pub, msg, sig []byte) bool {
 	return reg.Verify(trust.PurposeUpdate, "k1", clone(msg), clone(sig)) == nil
 }
 
-// trustRefusesKey reports whether pkg/trust rejects the public key itself, before
-// any signature is looked at.
-func trustRefusesKey(pub []byte) bool {
-	return trust.NewRegistry().Add(trust.PurposeUpdate, "k1", ed25519.PublicKey(clone(pub))) != nil
-}
-
 func stdlibEdVerify(pub, msg, sig []byte) bool {
 	if len(pub) != ed25519.PublicKeySize {
 		return false

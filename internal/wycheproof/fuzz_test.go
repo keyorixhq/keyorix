@@ -9,11 +9,13 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"math/big"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/core/rules"
 	"github.com/keyorixhq/keyorix/internal/wycheproof/wvec"
+	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
 // The fuzz targets are differential: the Keyorix wrapper (or the library path
@@ -160,14 +162,28 @@ func FuzzWycheproofEd25519Verify(f *testing.F) {
 			return
 		}
 		pub, sig, msg := data[:32], data[32:96], data[96:]
-		got, want := keyorixEdVerify(pub, msg, sig), stdlibEdVerify(pub, msg, sig)
-		if want && !got && trustRefusesKey(pub) {
-			return // documented policy: small-order and non-canonical keys are refused at Add (RULES.md section 1)
-		}
-		if got != want {
-			t.Fatalf("pkg/trust and crypto/ed25519 disagree")
+		if why := edOracleMismatch(pub, msg, sig); why != "" {
+			t.Fatal(why)
 		}
 	})
+}
+
+// edOracleMismatch compares pkg/trust with crypto/ed25519 and returns a reason, or "" when
+// they agree. A key the registry refuses on Add (ErrWeakPublicKey: a small-order or
+// non-canonical point) is the one intended difference: crypto/ed25519 accepts such a key,
+// the registry must not, so the expectation there is "nothing verifies", not the stdlib verdict.
+func edOracleMismatch(pub, msg, sig []byte) string {
+	reg := trust.NewRegistry()
+	if err := reg.Add(trust.PurposeUpdate, "k1", ed25519.PublicKey(clone(pub))); errors.Is(err, trust.ErrWeakPublicKey) {
+		if keyorixEdVerify(pub, msg, sig) {
+			return "pkg/trust verified a signature under a key it refuses on Add"
+		}
+		return ""
+	}
+	if keyorixEdVerify(pub, msg, sig) != stdlibEdVerify(pub, msg, sig) {
+		return "pkg/trust and crypto/ed25519 disagree"
+	}
+	return ""
 }
 
 func FuzzWycheproofJWTVerify(f *testing.F) {
