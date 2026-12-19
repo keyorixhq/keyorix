@@ -119,3 +119,86 @@ time per milestone (from file mtime: Go writes a retained input once, when it
 finds it). With `-milestone-report` it also writes a TSV. It then checks
 `milestoneCriteria` and fails the test if a criterion is not met. Without the
 flag it skips.
+
+## Pre-registration (written before any run)
+
+**Question.** On this harness, do milestone edges shorten the time until the
+fuzzer first retains an input that reaches M6, and do they make the retained
+corpus reach M5/M6?
+
+**Arms.** One commit, one binary (`-tags milestones`), one machine (pve01),
+runs strictly serial, nothing else fuzzing on the host.
+
+- A (with milestones): `KEYORIX_MILESTONES_EMIT=1`.
+- B (without milestones): `KEYORIX_MILESTONES_EMIT=0`. Same decoder, world,
+  predicates and oracle; only the synthetic edges are off.
+
+**Repeats.** 3 per arm, interleaved A1 B1 A2 B2 A3 B3. Each run uses
+`-fuzztime 2h -parallel 4` and starts from the seed corpus only. The fuzz
+cache directory is emptied before every run and copied out (mtimes preserved)
+after it.
+
+**Metrics (per run, all from the replay of that run's retained corpus).**
+
+1. **TTFR-M6 (primary).** Earliest mtime among retained inputs reaching M6,
+   minus the run's start time `T0`. If no input reaches M6, the run is
+   censored at 7200 s.
+2. **Reach (secondary).** Whether ≥ 1 retained input reaches M5, and whether
+   ≥ 1 reaches M6 (`milestoneCriteria`: `M5 >= 1`, `M6 >= 1`). Also the
+   counts of retained inputs reaching M3-M6, reported but not used to decide:
+   arm A retains more inputs by construction, so counts are biased toward A.
+3. TTFR for M4 and M5, reported only.
+
+**Validity preconditions.** If any of these fail, the run is void and is
+re-run after a fix, not interpreted.
+
+- Arm A's retained corpus contains ≥ 1 input reaching M3 or M4, and the `go
+  test` log shows new interesting inputs beyond the baseline. If A retains
+  nothing at milestone level, the edges are not wired in the instrumented
+  build.
+- The replay reports 0 decode errors, and setup errors on ≤ 5 % of inputs.
+- No other fuzz or benchmark load on pve01 during the run.
+
+**Decision rule.**
+
+- **Benefit** if TTFR-M6 for A is below B in ≥ 2 of 3 pairs, **and** the
+  median TTFR-M6 ratio A/B is ≤ 0.5. Action: extend milestones to a second
+  sequence-dependent target.
+- **No benefit** if either condition fails. Action: record it as the second
+  negative after A1 and close G3 for this harness class.
+- Arm A alone meeting `milestoneCriteria` in 3/3 runs is reported but does not
+  by itself count as benefit.
+
+**Findings.** An `EFFECT-WITHOUT-AUTHORITY` failure in either arm is a real
+authorization finding. The run stops; the reproducer goes to the coordinator
+under the security rules and never into a public artefact.
+
+### Exact commands (pve01; `$REPO` = a keyorix checkout at the PR head)
+
+```sh
+cd "$REPO"
+export GOCACHE=/root/ms1/gocache GOFLAGS=
+FZ=$GOCACHE/fuzz/github.com/keyorixhq/keyorix/server/faultops/FuzzMixedPrincipalAuthorityMilestones
+mkdir -p /root/ms1/runs
+# warm the build cache once, then drop whatever it retained
+go test -tags milestones -run '^$' -fuzz '^FuzzMixedPrincipalAuthorityMilestones$' -fuzztime 1x ./server/faultops/
+rm -rf "$FZ"
+# one run (repeat for A1 B1 A2 B2 A3 B3; ARM=A sets EMIT=1, ARM=B sets EMIT=0)
+RUN=/root/ms1/runs/A1; EMIT=1; mkdir -p "$RUN"; rm -rf "$FZ"
+date +%s > "$RUN/T0"
+KEYORIX_MILESTONES_EMIT=$EMIT go test -tags milestones -run '^$' \
+  -fuzz '^FuzzMixedPrincipalAuthorityMilestones$' -fuzztime 2h -parallel 4 \
+  ./server/faultops/ > "$RUN/fuzz.log" 2>&1
+cp -rp "$FZ" "$RUN/corpus"
+# replay (edges off regardless of arm)
+KEYORIX_MILESTONES_EMIT=0 go test -tags milestones -timeout 3h -count=1 \
+  -run '^TestMilestoneReach$' -v ./server/faultops/ \
+  -args -milestone-corpus="$RUN/corpus" -milestone-report="$RUN/reach.tsv" > "$RUN/reach.log" 2>&1
+```
+
+The `go test -fuzz` exit status of a run that hits no failure is 0. A
+non-zero exit means a finding or a crash; read `fuzz.log` before going on. The
+replay exits non-zero when a criterion is not met, which is expected for some
+B runs. TTFR-M6 per run is
+`min(mtime_unix where M6-wrongscope == 1) - T0`, both read from `reach.tsv`
+and `T0`.
