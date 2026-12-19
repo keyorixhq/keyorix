@@ -50,7 +50,7 @@ func TestTimeOracle_KubernetesIssuedExpiry(t *testing.T) {
 		{"expiry inside the requested lifetime", `{"status":{"token":"tok","expirationTimestamp":` + stamp(issued.Add(ttl/2)) + `}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := oracleK8sEngine(t,func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.reply)) })
+			e := oracleK8sEngine(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.reply)) })
 			cred, _, err := e.Issue(context.Background(), `{"namespace":"ns","service_account":"sa"}`, "", ttl)
 			if err != nil {
 				return // refusing to issue is the fail-closed answer for every case
