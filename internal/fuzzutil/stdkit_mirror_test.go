@@ -43,9 +43,11 @@ var stdkitMirror = []struct{ src, dst string }{
 
 // stdkitMirrorSkip are source files that stay Keyorix-only: this test itself and
 // a Keyorix CLI fuzz target (a func Fuzz in the copy would also be reported by
-// the CI targets drift check).
+// the CI targets drift check) and the leakcheck TestMain, which imports a
+// Keyorix test helper the standard-library-only copy must not depend on.
 var stdkitMirrorSkip = []string{
 	"internal/fuzzutil/stdkit_mirror_test.go",
+	"internal/fuzzutil/leakcheck_main_test.go",
 	"internal/fuzzutil/canary/cli_args_canary_fuzz_test.go",
 }
 
