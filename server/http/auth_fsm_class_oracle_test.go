@@ -65,7 +65,7 @@ func authFSMClassDecide(t *testing.T, tpl *fsmTemplate, cl *fsmClient, derived, 
 		}
 	}
 	if state != core.AccountActive {
-		if err := cl.core.Storage().SetAccountState(context.Background(), tpl.subjectID, state, cl.now); err != nil {
+		if err := cl.core.Storage().SetAccountState(context.Background(), tpl.subjectID, state, cl.clk.Now()); err != nil {
 			t.Fatalf("set %s: %v", state, err)
 		}
 	}

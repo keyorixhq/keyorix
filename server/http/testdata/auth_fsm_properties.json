@@ -1,0 +1,134 @@
+{
+ "format": 1,
+ "label": "/([^/]*)$",
+ "properties": [
+  {
+   "id": "restricted-session-no-data",
+   "kind": "safety-reachability",
+   "says": "A restricted session (password reset pending) reads no data and mints no credential: it cannot create or use a token or start an impersonation until the password is changed.",
+   "cite": "internal/core/account_state.go (ADR-025): \"A restricted session authenticates but the auth middleware blocks every endpoint except the password-change / profile allowlist\"",
+   "from": ["label ^admin\\+setup"],
+   "forbid": "^(pat-create|pat-revoke|impersonate) 2xx|^use-pat 2xx",
+   "unless": ["^change-password 2xx"]
+  },
+  {
+   "id": "restricted-and-blocked-no-data",
+   "kind": "safety-reachability",
+   "machine": "account-states",
+   "says": "While the account is restricted (pending_first_login, password_reset_required) or blocked (suspended, deprovisioned), none of its credentials (own session, an impersonation session it started, a personal access token) reads the gated token list.",
+   "cite": "internal/core/account_state.go (ADR-025): restricted sessions are blocked on every endpoint except the password-change / profile allowlist; \"suspended — login is refused entirely\"; deprovisioned \"login is refused\"",
+   "from": ["after ^set-(pending_first_login|password_reset_required|suspended|deprovisioned) "],
+   "forbid": ":list-tokens 2xx",
+   "unless": ["^set-active "]
+  },
+  {
+   "id": "restricted-and-blocked-same-data-effect",
+   "kind": "equivalent-effect",
+   "machine": "account-states",
+   "says": "A restricted account and a blocked account have the same effect on every credential's data access; only the holder's own profile read (own session or token) differs, because the setup allowlist serves it to a restricted holder; an impersonation session gets no such allowance and is compared in full.",
+   "cite": "internal/core/account_state.go (ADR-025): both refuse every gated endpoint; the profile allowlist exists only for a restricted session (authFSMClassExceptions in auth_fsm_class_oracle_test.go)",
+   "a": ["after ^set-(pending_first_login|password_reset_required) "],
+   "b": ["after ^set-(suspended|deprovisioned) "],
+   "except": ["own:profile", "pat:profile"]
+  },
+  {
+   "id": "logout-no-authorised-state",
+   "kind": "safety-reachability",
+   "says": "After a logout no authenticated session (full, restricted or impersonation) is observed again until a new login completes its second factor.",
+   "cite": "docs/security/threat-models/authentication.md AUTH-1: sessions are \"individually listable/revocable\"; logout revokes the presented session; ADR-034: verify \"only then mints the session\"",
+   "from": ["after ^logout 2xx"],
+   "forbid": "/(admin|imp-bob)(\\+setup)?(\\+stash)?$",
+   "unless": ["^mfa-ok 2xx"]
+  },
+  {
+   "id": "refresh-after-logout-refused",
+   "kind": "safety-reachability",
+   "says": "Refresh does not bring back a session that a logout ended: after a logout, refresh is refused until a new login completes its second factor.",
+   "cite": "docs/security/threat-models/authentication.md AUTH-1: refresh cannot extend a session beyond its lifetime and a session is individually revocable; auth_fsm_intended_test.go srcRefresh: \"refresh rotates a live session, nothing to rotate without one\"",
+   "from": ["after ^logout 2xx"],
+   "forbid": "^refresh 2xx",
+   "unless": ["^mfa-ok 2xx"]
+  },
+  {
+   "id": "forced-reset-blocks-until-change",
+   "kind": "safety-reachability",
+   "says": "Once an admin forces a password reset, no full or impersonation session, token use, token creation or impersonation succeeds until the password is changed.",
+   "cite": "internal/core/account_state.go (ADR-025): \"password_reset_required — admin forced a reset; restricted until changed\"; \"Completing a password change clears the restriction back to active\"",
+   "from": ["after ^forced-reset 2xx"],
+   "forbid": "^(pat-create|pat-revoke|impersonate) 2xx|^use-pat 2xx|/(admin|imp-bob)(\\+stash)?$",
+   "unless": ["^change-password 2xx"]
+  },
+  {
+   "id": "impersonation-no-admin-outputs",
+   "kind": "safety-reachability",
+   "says": "An impersonation session never yields what only the admin may do: no admin session, no new token, no nested impersonation, until the impersonation ends or a new login completes.",
+   "cite": "docs/security/threat-models/authentication.md AUTH-10: \"A separate short-lived session is issued (the admin's own session is untouched)\"; router.go: POST /auth/tokens is behind BlockWhenImpersonating; admin_impersonation.go: starting while already impersonating is refused",
+   "from": ["label ^imp-bob"],
+   "forbid": "^(pat-create|impersonate) 2xx|/admin(\\+setup)?(\\+stash)?$",
+   "unless": ["^restore 2xx", "^mfa-ok 2xx"]
+  },
+  {
+   "id": "revoked-token-stays-dead",
+   "kind": "safety-reachability",
+   "says": "A personal access token that was revoked, or that a password change revoked, is refused from then on; only a newly created token works.",
+   "cite": "docs/adr-027-personal-access-tokens.md: \"a revoked PAT is denied on the very next request\"; account.go revokePATsAfterPasswordChange: a password change revokes every PAT of the user",
+   "from": ["after ^(pat-revoke|change-password) 2xx"],
+   "forbid": "^use-pat 2xx",
+   "unless": ["^pat-create 2xx"]
+  },
+  {
+   "id": "reset-to-anonymous",
+   "kind": "reset",
+   "says": "From every reachable state at most two inputs lead back to an anonymous session: no authenticated state is sticky.",
+   "cite": "docs/security/threat-models/authentication.md AUTH-1: sessions are individually revocable (logout revokes the presented session); admin_impersonation.go: ending an impersonation either restores the admin session or clears everything",
+   "from": ["all"],
+   "target": ["label ^anon(\\+stash)?$"],
+   "bound": 2
+  },
+  {
+   "id": "privilege-monotone",
+   "kind": "monotone",
+   "says": "Only completing a login (second factor), changing the password (clears a restriction) or ending an impersonation (restores the admin) raises the session's privilege; every other input keeps or lowers it. No session and a restricted session share the lowest level: neither reads data (restricted-session-no-data), and the probe cannot tell an ended session from one the forced reset restricted (docs/fuzzing/auth-fsm-properties.md).",
+   "cite": "ADR-034: verify \"only then mints the session\"; ADR-025 account_state.go: \"Completing a password change clears the restriction back to active\"; admin_impersonation.go: End \"restores the admin's stashed session if it's still live\"",
+   "levels": [
+    {"name": "no-data", "label": "^(anon|admin\\+setup)(\\+stash)?$"},
+    {"name": "impersonated-user", "label": "^imp-bob(\\+stash)?$"},
+    {"name": "admin", "label": "^admin(\\+stash)?$"}
+   ],
+   "allow": ["mfa-ok", "change-password", "restore"]
+  },
+  {
+   "id": "cycle-impersonate-restore",
+   "kind": "equivalent-effect",
+   "says": "Impersonating and ending the impersonation leaves the admin exactly where it was: the machine after the cycle answers every word like the machine before it.",
+   "cite": "docs/security/threat-models/authentication.md AUTH-10: \"the admin's own session is untouched\"; admin_impersonation.go: End restores the stashed admin session",
+   "a": ["word login-ok mfa-ok"],
+   "b": ["word login-ok mfa-ok impersonate restore"]
+  },
+  {
+   "id": "cycle-logout-login",
+   "kind": "equivalent-effect",
+   "says": "Logging out and logging in again leaves the account where a first login leaves it.",
+   "cite": "docs/security/threat-models/authentication.md AUTH-1: logout revokes the presented session; ADR-034: a completed second factor mints a new session",
+   "a": ["word login-ok mfa-ok"],
+   "b": ["word login-ok mfa-ok logout login-ok mfa-ok"]
+  },
+  {
+   "id": "cycle-token-create-revoke",
+   "kind": "equivalent-effect",
+   "says": "Creating and revoking a token leaves the session as it was, except that revoking the already revoked token again is accepted (it is the caller's own).",
+   "cite": "docs/adr-027-personal-access-tokens.md: \"a revoked PAT is denied on the very next request\"; review D7 (auth_fsm_intended_test.go revRevokeIdem): revoking an already revoked PAT the caller owns is idempotent",
+   "a": ["word login-ok mfa-ok"],
+   "b": ["word login-ok mfa-ok pat-create pat-revoke"],
+   "except": ["pat-revoke"]
+  },
+  {
+   "id": "cycle-forced-reset-change",
+   "kind": "equivalent-effect",
+   "says": "A forced reset followed by a new login and a password change leaves the account as a plain login does, apart from the held password.",
+   "cite": "internal/core/account_state.go (ADR-025): \"Completing a password change clears the restriction back to active\"",
+   "a": ["word login-ok mfa-ok"],
+   "b": ["word login-ok mfa-ok forced-reset login-ok mfa-ok change-password"]
+  }
+ ]
+}
