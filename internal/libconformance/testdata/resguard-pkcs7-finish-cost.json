@@ -1,0 +1,33 @@
+{
+  "target": "PKCS7SignedDataFinishCost",
+  "platform": "linux",
+  "factor": 4,
+  "seeds": 60,
+  "meters": {
+    "alloc_bytes": {
+      "floor": 347616,
+      "per_byte": 2260,
+      "abs_max": 1390464
+    },
+    "cpu_ns": {
+      "floor": 886000,
+      "per_byte": 42625,
+      "abs_max": 3544000
+    },
+    "live_heap": {
+      "floor": 9000,
+      "per_byte": 1062,
+      "abs_max": 36000
+    },
+    "mallocs": {
+      "floor": 1610,
+      "per_byte": 38.25,
+      "abs_max": 6440
+    },
+    "wall_ns": {
+      "floor": 616751,
+      "per_byte": 20457.25,
+      "abs_max": 2467004
+    }
+  }
+}
