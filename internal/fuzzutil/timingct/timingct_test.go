@@ -26,12 +26,12 @@ func TestWelch_KnownValue(t *testing.T) {
 func TestAnalyze_CropRemovesTailSpikes(t *testing.T) {
 	a := make([]float64, 0, 1000)
 	b := make([]float64, 0, 1000)
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		a = append(a, 100+float64(i%7))
 		b = append(b, 100+float64((i+3)%7))
 	}
 	// 10 huge spikes in class 0 only: uncropped they dominate the variance.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		a[i] = 1e6
 	}
 	full := Analyze(a, b, []float64{100})
