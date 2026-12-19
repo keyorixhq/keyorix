@@ -11,9 +11,11 @@
 // state that the seed corpus does not reach is a finding about the corpus or
 // the harness, not a reason to weaken the declaration.
 //
-// Run checks only plain test runs (the seed corpus). Under -fuzz the
-// coordinator process sees only the seed phase and the workers run in other
-// processes, so there Run prints the counts and never fails the run.
+// Run checks only plain, unfiltered test runs (the seed corpus). Under -fuzz
+// the coordinator process sees only the seed phase and the workers run in
+// other processes, and a run that picks out subtests (-run 'FuzzX/<entry>',
+// the replay Go prints for a crash) or skips some with -skip reaches only what
+// those inputs reach. There Run prints the counts and never fails the run.
 package reachcheck
 
 import (
@@ -23,6 +25,7 @@ import (
 	"maps"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -123,13 +126,17 @@ func (r *Registry) Report(w io.Writer) (unreached []string) {
 
 // Finish prints the report to w and returns the exit code for the run: code
 // unchanged, or 1 when code was 0, enforce is set and a declared state was
-// never reached.
+// never reached. Without enforce the same lines say "not enforced" instead of
+// FAIL, so a FAIL line always means a failed run.
 func (r *Registry) Finish(w io.Writer, code int, enforce bool) int {
 	unreached := r.Report(w)
+	verdict := "FAIL"
+	if !enforce {
+		verdict = "not enforced"
+	}
 	var failed bool
 	r.mu.Lock()
-	open := map[string]string{}
-	maps.Copy(open, r.open)
+	open := maps.Clone(r.open)
 	r.mu.Unlock()
 	for _, u := range unreached {
 		if reason, ok := open[u]; ok {
@@ -137,7 +144,7 @@ func (r *Registry) Finish(w io.Writer, code int, enforce bool) int {
 			delete(open, u)
 			continue
 		}
-		_, _ = fmt.Fprintf(w, "reachcheck: FAIL declared state never reached by this run — %s\n", u)
+		_, _ = fmt.Fprintf(w, "reachcheck: %s declared state never reached by this run — %s\n", verdict, u)
 		failed = true
 	}
 	// A known-open entry for a declared state that was reached is stale.
@@ -148,7 +155,7 @@ func (r *Registry) Finish(w io.Writer, code int, enforce bool) int {
 	sort.Strings(stale)
 	for _, k := range stale {
 		if r.declaredKey(k) {
-			_, _ = fmt.Fprintf(w, "reachcheck: FAIL known-open state is now reached, remove the entry — %s\n", k)
+			_, _ = fmt.Fprintf(w, "reachcheck: %s known-open state is now reached, remove the entry — %s\n", verdict, k)
 			failed = true
 		}
 	}
@@ -191,14 +198,24 @@ func KnownOpen(harness, state, reason string) { std.KnownOpen(harness, state, re
 func Count(state string) int64 { return std.Count(state) }
 
 // Run is for a package's TestMain: os.Exit(reachcheck.Run(m.Run)). It runs the
-// tests, prints the counts to stderr and, in a plain test run, fails when a
-// declared state was never reached.
+// tests, prints the counts to stderr and, in a plain unfiltered test run,
+// fails when a declared state was never reached.
 func Run(run func() int) int {
 	code := run()
 	if isFuzzWorker() {
 		return code
 	}
-	return std.Finish(os.Stderr, code, !isFuzzing())
+	enforce := enforcing()
+	if !enforce {
+		_, _ = fmt.Fprintln(os.Stderr, "reachcheck: -fuzz, subtest filter or -skip, counts only")
+	}
+	return std.Finish(os.Stderr, code, enforce)
+}
+
+// enforcing reports whether this run covers every input of the harnesses it
+// ran: not fuzzing, no subtest pattern in -run and no -skip.
+func enforcing() bool {
+	return !isFuzzing() && !strings.Contains(flagValue("test.run"), "/") && flagValue("test.skip") == ""
 }
 
 func flagValue(name string) string {

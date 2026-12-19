@@ -89,7 +89,10 @@ is entered. The package's `TestMain` runs the tests through
 `os.Exit(reachcheck.Run(m.Run))`. A plain `go test` run prints
 `reachcheck: harness=<h> state=<s> count=<n>` for every declared state and
 fails when one is zero. Under `-fuzz` the counts are printed and the run is not
-failed (workers are separate processes).
+failed (workers are separate processes). A run with a subtest filter in `-run`
+(`-run 'FuzzX/<entry>'`, the replay of one corpus entry) or with `-skip`
+reaches only what the selected inputs reach: it also prints the counts and
+does not fail.
 
 An unreached declared state is the finding: either the seed corpus lacks an
 input for it or the harness cannot reach it. Do not weaken the declaration.
