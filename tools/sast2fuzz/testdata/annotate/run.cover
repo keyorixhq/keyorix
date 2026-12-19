@@ -1,0 +1,9 @@
+mode: count
+example.com/synth/store/store.go:14.52,16.19 2 7
+example.com/synth/store/store.go:20.51,22.2 1 3
+example.com/synth/egress/egress.go:26.60,28.16 2 0
+example.com/synth/egress/egress.go:28.16,30.3 1 0
+example.com/synth/egress/egress.go:31.2,31.27 1 0
+example.com/synth/codec/codec.go:11.65,14.15 3 5
+example.com/synth/codec/codec.go:18.33,20.2 1 0
+example.com/synth/codec/codec.go:18.33,19.30 1 2
