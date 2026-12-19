@@ -131,6 +131,21 @@ A finding the oracle reports on `main` that is not fixed in the same change is l
 as a known-open entry (one file per entry, citing its issue), so the oracle stays green
 and the entry goes red, via `guardrules.KnownFindingClosed`, once the fix lands.
 
+## Historical check
+
+The harness was copied, unchanged except for API drift, onto the parent of three
+past fixes in this class and onto each fix commit. Each parent fails the oracle, and
+each fix passes the family it touches:
+
+| Fix | Parent | Fails at the parent | Adaptations |
+|-----|--------|---------------------|-------------|
+| #2398 `ad1abe042` | `4d860a39e` | `VerifyMFACredentials/correct-code`, P2 at `GetMFASecret#1` and `MarkTOTPStepUsed#1` ("invalid code") | 3-value `VerifyMFACredentials`; no `guardrules.KnownFindingClosed` (plain `Errorf`); step-up scenarios dropped (API absent) |
+| #2912 `187642a0a` | `fda670933` | `VerifyMFACredentials/correct-code`, P2 at `ConsumeMFAChallenge#1` ("invalid or expired challenge") | 4-value `VerifyMFACredentials`; as above |
+| #2410 `570ce1853` | `bf112702b` | `RevokeLease` and `RevokeLeasesForConfig`, P3 at every `LogAuditEvent` call (success reported, no audit row) | no `PendingAuditEvent` table, so only written rows count; session/PAT revocation scenarios dropped |
+
+At `ad1abe042` the `ConsumeMFAChallenge#1` trial still fails; #2912 closes it. All
+three families pass on `main`.
+
 ## What this does not cover
 
 - Concurrency: one fault per run, one goroutine.
