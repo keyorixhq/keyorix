@@ -152,7 +152,7 @@ var (
 	clSecretSeq atomic.Int64
 )
 
-func buildLinearizabilityWorldSQLite(f *testing.F) *clWorld {
+func buildLinearizabilityWorldSQLite(f testing.TB) *clWorld {
 	f.Helper()
 	// A real file DB (not :memory:) with FKs on and a multi-connection pool:
 	// this fuzzer's whole point is concurrent operations, so it deliberately
@@ -164,7 +164,7 @@ func buildLinearizabilityWorldSQLite(f *testing.F) *clWorld {
 
 // buildLinearizabilityWorldPostgres returns nil (not a skip) when
 // KEYORIX_TEST_PG_DSN is unset — the caller decides whether that's fine.
-func buildLinearizabilityWorldPostgres(f *testing.F) *clWorld {
+func buildLinearizabilityWorldPostgres(f testing.TB) *clWorld {
 	f.Helper()
 	db := fuzzworld.OpenPostgres(f, "cl_fuzz")
 	if db == nil {
@@ -173,7 +173,7 @@ func buildLinearizabilityWorldPostgres(f *testing.F) *clWorld {
 	return buildLinearizabilityWorld(f, fuzzworld.BackendPostgres, db)
 }
 
-func buildLinearizabilityWorld(f *testing.F, backend string, db *gorm.DB) *clWorld {
+func buildLinearizabilityWorld(f testing.TB, backend string, db *gorm.DB) *clWorld {
 	f.Helper()
 	if err := i18n.InitializeForTesting(); err != nil {
 		f.Fatalf("i18n: %v", err)
@@ -558,8 +558,10 @@ func FuzzConcurrentOpsLinearizable(f *testing.F) {
 
 		runSessionRegister := len(program) > 0 && program[0]%3 == 0
 
+		pair := pairRegisterFor(program) // concurrent_pairs_linearizable_test.go
 		for _, w := range worlds {
 			runLinearizabilityIteration(t, w, goroutines, runSessionRegister)
+			runPairIteration(t, w, pair, goroutines)
 		}
 	})
 }
