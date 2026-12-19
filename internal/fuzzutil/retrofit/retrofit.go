@@ -204,7 +204,7 @@ func Append(s Snapshot) error {
 	if path == "" {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 G703 -- path from the runner's own env var, never from fuzz input
 	if err != nil {
 		return err
 	}

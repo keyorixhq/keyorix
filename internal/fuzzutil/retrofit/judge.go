@@ -119,7 +119,7 @@ func (l Limits) withDefaults() Limits {
 
 // ReadSnapshots loads the JSON lines a replay appended.
 func ReadSnapshots(file string) ([]Snapshot, error) {
-	f, err := os.Open(file)
+	f, err := os.Open(file) // #nosec G304 -- runner-supplied snapshot file, never fuzz input
 	if err != nil {
 		return nil, err
 	}
