@@ -525,14 +525,15 @@ var authFSMSeeds = []string{
 }
 
 func TestAuthFSM_IntendedModelWellFormed(t *testing.T) {
-	m := intendedAuthFSM()
-	if err := m.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	for s := range m.NumStates() {
-		for a := range m.Inputs {
-			if m.Source[s][a] == "" {
-				t.Errorf("%s %s has no source", m.StateName(s), m.Inputs[a])
+	for _, m := range []*mealy.Machine{intendedAuthFSM(), reviewedAuthFSM()} {
+		if err := m.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		for s := range m.NumStates() {
+			for a := range m.Inputs {
+				if m.Source[s][a] == "" {
+					t.Errorf("%s %s has no source", m.StateName(s), m.Inputs[a])
+				}
 			}
 		}
 	}
@@ -616,8 +617,23 @@ func TestAuthFSM_Learn(t *testing.T) {
 	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The residual report diffs against the reviewed model: only what the
+	// review has not explained.
+	reviewed := reviewedAuthFSM()
+	residual, err := mealy.Diff(res.Hypothesis, reviewed, authFSMClassify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rb strings.Builder
+	fmt.Fprintf(&rb, "# AUTH-FSM-LEARN-1 residual report against the reviewed model (seed %d)\n\n", seed)
+	if err := mealy.WriteDiff(&rb, res, reviewed, residual, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".residual", []byte(rb.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var st strings.Builder
 	_ = mealy.WriteStats(&st, res.Stats)
-	t.Logf("report: %s\nlearned %d states, %d differences, complete=%v %s\n%s",
-		path, res.Hypothesis.NumStates(), len(diffs), res.Complete, res.StopReason, st.String())
+	t.Logf("report: %s (+.residual)\nlearned %d states, %d differences (%d not explained by the review), complete=%v %s\n%s",
+		path, res.Hypothesis.NumStates(), len(diffs), len(residual), res.Complete, res.StopReason, st.String())
 }

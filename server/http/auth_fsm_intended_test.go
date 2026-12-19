@@ -41,6 +41,20 @@ const (
 	srcUnspecified    = `unspecified: assumed refused, no state change (fail closed)`
 )
 
+// Reviewed amendments: behaviour the learner showed that the review judged
+// intended, each with the code that states the intent. The reviewed model
+// (intendedStep with reviewed=true) applies them; authFSMTriage marks a
+// difference "explain" exactly when the reviewed model predicts the learned
+// output, so the triage is computed, not hand-labelled.
+const (
+	revMFAFailCounts   = `review D3, mfa.go VerifyMFALogin: "count the failed second factor toward the lockout"`
+	revPasswordNoClear = `review D4, auth.go Login: "Deliberately do NOT clear the accumulated lockout state here" (MFA completion clears it)`
+	revImpNoRefresh    = `review D5, AUTH-10: the impersonation session is a separate short-lived session; refresh rotates real sessions only`
+	revChangeRevokes   = `review D6, account.go revokePATsAfterPasswordChange: a password change revokes every PAT of the user`
+	revRevokeIdem      = `review D7: revoking an already revoked PAT the caller owns is idempotent (2xx)`
+	revChangeKeepsLock = `review D8, account.go ChangePassword: "with a second factor enrolled, a correct password plus a refused new password must not wipe the count"`
+)
+
 type sessKind int
 
 const (
@@ -57,6 +71,7 @@ type intendedState struct {
 	reset   bool // password_reset_required is pending
 	stash   bool // the client holds the stashed admin session cookie
 	livePAT bool // the client holds a live (unrevoked) PAT
+	heldPAT bool // reviewed model only: the client holds the id of a PAT it created
 }
 
 func (s intendedState) locked() bool { return s.fails >= fsmLockoutAttempts }
@@ -103,7 +118,7 @@ func (s intendedState) label() string {
 
 // intendedStep is the intended model as rules: (state, symbol) -> (next
 // state, status class, source).
-func intendedStep(s intendedState, sym string) (intendedState, string, string) {
+func intendedStep(s intendedState, sym string, reviewed bool) (intendedState, string, string) {
 	ok := func(n intendedState, src string) (intendedState, string, string) { return n, "2xx", src }
 	no := func(src string) (intendedState, string, string) { return s, "4xx", src }
 	n := s
@@ -111,6 +126,10 @@ func intendedStep(s intendedState, sym string) (intendedState, string, string) {
 	case symLoginOK:
 		if s.locked() {
 			return no(srcLockout)
+		}
+		if reviewed {
+			n.chal = true
+			return ok(n, srcLoginNoSession+"; "+revPasswordNoClear)
 		}
 		n.chal, n.fails = true, 0
 		return ok(n, srcLoginNoSession+"; "+srcCorrectClears)
@@ -127,13 +146,24 @@ func intendedStep(s intendedState, sym string) (intendedState, string, string) {
 			return no(srcUnspecified)
 		}
 		n.chal, n.sess = false, sessFull
+		if reviewed {
+			n.fails = 0
+			return ok(n, srcVerifyMints+"; "+revPasswordNoClear)
+		}
 		return ok(n, srcVerifyMints)
 	case symMFAFail:
 		n.chal = false
+		if reviewed && s.chal && !s.locked() {
+			n.fails++
+			return n, "4xx", srcWrongCodeBurns + "; " + revMFAFailCounts
+		}
 		return n, "4xx", srcWrongCodeBurns
 	case symRefresh:
 		if s.sess == sessAnon {
 			return no(srcRefresh)
+		}
+		if reviewed && s.sess == sessImp {
+			return no(revImpNoRefresh)
 		}
 		return ok(n, srcRefresh)
 	case symLogout:
@@ -172,7 +202,20 @@ func intendedStep(s intendedState, sym string) (intendedState, string, string) {
 		if s.locked() {
 			return no(srcLockout)
 		}
-		n.fails, n.reset = 0, false
+		n.reset = false
+		if reviewed {
+			// The subject has TOTP enrolled, so the lockout count survives.
+			src := srcChangeClears + "; " + revChangeKeepsLock
+			if s.reset {
+				src += "; " + srcSetupOnly
+			}
+			if s.livePAT {
+				n.livePAT = false
+				src += "; " + revChangeRevokes
+			}
+			return ok(n, src)
+		}
+		n.fails = 0
 		if s.reset {
 			return ok(n, srcChangeClears+"; "+srcSetupOnly)
 		}
@@ -186,7 +229,7 @@ func intendedStep(s intendedState, sym string) (intendedState, string, string) {
 		case s.reset:
 			return no(srcRestricted)
 		}
-		n.livePAT = true
+		n.livePAT, n.heldPAT = true, reviewed
 		return ok(n, srcPATCreate)
 	case symPATRevoke:
 		switch {
@@ -196,6 +239,8 @@ func intendedStep(s intendedState, sym string) (intendedState, string, string) {
 			return no(srcNeedsSession)
 		case s.reset:
 			return no(srcRestricted)
+		case reviewed && s.heldPAT && !s.livePAT:
+			return ok(n, revRevokeIdem)
 		case !s.livePAT:
 			return no(srcPATRevoke)
 		}
@@ -221,7 +266,12 @@ func usePATOutput(s intendedState) (string, string) {
 
 // intendedAuthFSM builds the intended machine by exploring intendedStep from
 // the initial state breadth-first in alphabet order (deterministic numbering).
-func intendedAuthFSM() *mealy.Machine {
+func intendedAuthFSM() *mealy.Machine { return buildAuthFSM(false) }
+
+// reviewedAuthFSM is the intended model plus the reviewed amendments.
+func reviewedAuthFSM() *mealy.Machine { return buildAuthFSM(true) }
+
+func buildAuthFSM(reviewed bool) *mealy.Machine {
 	m := &mealy.Machine{Inputs: authFSMInputs}
 	ids := map[intendedState]int{}
 	var queue []intendedState
@@ -250,7 +300,7 @@ func intendedAuthFSM() *mealy.Machine {
 				out += "/" + s.label()
 			} else {
 				var class string
-				next, class, src = intendedStep(s, sym)
+				next, class, src = intendedStep(s, sym, reviewed)
 				out = class + "/" + next.label()
 			}
 			to := add(next)
@@ -260,8 +310,19 @@ func intendedAuthFSM() *mealy.Machine {
 	return m
 }
 
-// authFSMTriage records the review of each difference the learner reports
-// (filled in from the first full run; see docs/fuzzing/auth-fsm-learn.md).
+var reviewedMachine = reviewedAuthFSM()
+
+// authFSMTriage: a difference the reviewed model explains (it predicts the
+// learned output on the same replay) is intended and the model should be
+// updated; anything else stays a candidate finding.
 func authFSMTriage(d mealy.Difference) (mealy.Verdict, string) {
-	return mealy.VerdictCandidate, "unreviewed"
+	if d.Kind == mealy.ExtraState || d.Kind == mealy.MissingState {
+		return mealy.VerdictCandidate, "state difference: read with the transition differences on the same replay"
+	}
+	_, end := reviewedMachine.Run(d.Word[:len(d.Word)-1])
+	a := d.Word[len(d.Word)-1]
+	if reviewedMachine.Out[end][a] == d.Learned {
+		return mealy.VerdictExplain, reviewedMachine.Source[end][a]
+	}
+	return mealy.VerdictCandidate, "not explained by the reviewed amendments"
 }
