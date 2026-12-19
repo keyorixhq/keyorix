@@ -81,6 +81,32 @@ A change to the alphabet or the probes (`authFSMInputs`, `authFSMProbes`, what
 relearned with `--update`. A learner change that can change the learned
 machine bumps `mealy.ToolVersion`.
 
+## Two cheap oracles on the same harness
+
+Both run in every CI pass (well under a second each), without learning.
+
+- `TestAuthFSM_SameClassSameEffect` (`server/http/auth_fsm_class_oracle_test.go`):
+  account states fall into classes by the predicate that refuses them
+  (active; restricted: `pending_first_login`, `password_reset_required`;
+  blocked: `suspended`, `deprovisioned`). Three credentials are obtained while
+  the account is active: its own session, an impersonation session it started
+  and a personal access token. The account is then moved to each state and two
+  probes run on the storage path: the profile and a gated read. Every member of
+  a class must decide alike. A derived credential must be decided like the
+  account's own session, except the rows of `authFSMClassExceptions`, each with
+  its reason. A row nothing needs any more fails the test.
+- `TestAuthFSM_PathConsistency` (`server/http/auth_fsm_path_oracle_test.go`)
+  and `TestAuthFSM_PathHTTPCacheAgreesWithGRPC`
+  (`server/http/auth_fsm_path_transport_test.go`): one session is asked three
+  ways after a sequence of account changes. The three are HTTP from the auth
+  cache, HTTP after its cache entry is dropped, and gRPC (no token cache). All
+  must agree on whether the session authenticates. The one tolerated
+  disagreement is `authPathTombstoneWindow`: right after a restricting change
+  the cache path refuses for up to `invalidTokenTTL`. It is pinned by
+  `TestAuthFSM_KnownOpen_RestrictedSessionCacheWindow` and tracked in #5780.
+  The transport test uses only long-standing APIs, so it also runs on older
+  commits.
+
 ## What it does not do
 
 - The learned machine is a lower bound (see auth-fsm-learn.md): a behaviour no
