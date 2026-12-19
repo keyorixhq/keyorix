@@ -107,6 +107,11 @@ JWT target falls back to a fixed P-256 and RSA-2048 public key with one valid
 signature each, so without the vectors every target still checks its accept
 and reject branches. The JWT target fails at setup if it has no usable key.
 
+`FuzzParseJWK` (`internal/core/rules`) is seeded with up to six valid and six
+invalid uncompressed points per curve from the `ecdh_secp{256,384,521}r1_ecpoint`
+files, as JWK JSON; nothing is added when the vectors are absent. No other
+harness takes input of a shape the vectors fit.
+
 ## 7. Amendments after the first run
 
 * Section 4: `digest` was dropped from the names. The first run flagged only
