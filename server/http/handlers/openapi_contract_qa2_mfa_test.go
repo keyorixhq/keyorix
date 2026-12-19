@@ -63,6 +63,9 @@ func TestContractQA2_ActivateMFA(t *testing.T) {
 func TestContractQA2_DisableMFA(t *testing.T) {
 	h, coreService, _ := setupMFAReauthTest(t)
 	fixed := time.Now()
+	// Pin the core clock: the ±1 step window is checked against the wall clock, so a
+	// 30s step boundary between here and ActivateMFA would reject fixed-30s.
+	coreService.SetClockForTesting(func() time.Time { return fixed })
 
 	_, secret, err := coreService.BeginMFAEnrollment(context.Background(), 1)
 	require.NoError(t, err)
@@ -89,6 +92,7 @@ func TestContractQA2_DisableMFA(t *testing.T) {
 func TestContractQA2_RegenerateRecoveryCodes(t *testing.T) {
 	h, coreService, _ := setupMFAReauthTest(t)
 	fixed := time.Now()
+	coreService.SetClockForTesting(func() time.Time { return fixed })
 
 	_, secret, err := coreService.BeginMFAEnrollment(context.Background(), 1)
 	require.NoError(t, err)
@@ -175,6 +179,7 @@ func TestContractQA2_VerifyMFALogin(t *testing.T) {
 	// so the login path needs the RBAC + login-throttle tables setupMFAReauthTest omits.
 	require.NoError(t, db.AutoMigrate(&models.Role{}, &models.UserRole{}, &models.Permission{}, &models.RolePermission{}, &models.LoginAttempt{}))
 	fixed := time.Now()
+	coreService.SetClockForTesting(func() time.Time { return fixed })
 	require.NoError(t, db.Model(&models.User{}).Where("id = ?", 1).Update("username_folded", "alice").Error)
 
 	_, secret, err := coreService.BeginMFAEnrollment(context.Background(), 1)

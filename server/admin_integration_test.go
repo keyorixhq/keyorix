@@ -34,6 +34,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/serverguard"
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
 var (
@@ -48,7 +49,7 @@ var (
 // built once for the whole run; without this the ~99 MB build dir leaked into
 // $TMPDIR on every run of this package (TEST-TMP-LEAK-1).
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := leakcheck.Run(m)
 	if sharedServerBinDir != "" {
 		_ = os.RemoveAll(sharedServerBinDir)
 	}

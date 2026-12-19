@@ -8,6 +8,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
 // TestMain fails the package when a test leaves a storage background job
@@ -20,7 +21,7 @@ import (
 // the stack (and so the test) that started it. It only sees jobs on Postgres
 // (KEYORIX_TEST_PG_DSN set): on SQLite no background job starts.
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := leakcheck.Run(m)
 	if leaked := store.LiveBackgroundJobs(); len(leaked) > 0 {
 		fmt.Fprintf(os.Stderr, "FAIL: %d storage background job(s) still running after every test returned; the test that built the storage must Close it (createStorageClosedAtCleanup). Started at:\n", len(leaked))
 		for _, stack := range leaked {

@@ -924,6 +924,7 @@ var dependencyKinds = map[string]string{
 	"github.com/stretchr/testify":                                       "local: test assertions",
 	"github.com/wneessen/go-mail":                                       "client",
 	"go.mongodb.org/mongo-driver/v2":                                    "client",
+	"go.uber.org/goleak":                                                "local: goroutine-leak detection (test-only, internal/testutil/leakcheck); reads runtime stacks, opens no connection",
 	"golang.org/x/crypto":                                               "client", // the ssh package's Dial and NewClientConn are in refForms, acme and acme/autocert in clientImports
 	"golang.org/x/net":                                                  "client", // the websocket package is in clientImports
 	"golang.org/x/oauth2":                                               "client",
