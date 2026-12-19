@@ -38,6 +38,7 @@ from a failure to decide, the table says how the oracle tells them apart.
 | `CurrentPATRestriction` | auth cache-hit path (PAT) | `err == nil` | `ErrPATRevoked`, `ErrPATExpired`, `ErrPATOwnerNotActive` | any other error |
 | `VerifyPasswordCredentials` | login, password re-auth | `err == nil` and a user returned | `"invalid credentials"`, the lockout refusal | any other error (`loginNotEvaluatedError`) |
 | `VerifyMFACredentials` | MFA login second step | `err == nil` and a user returned | `"invalid code"`, `"invalid or expired challenge"`, the lockout refusal, `"account is not active"` | any other error |
+| `VerifyMFAStepUp` | step-up endpoint | `err == nil` | a `reauthRejectedError` (wrong code, lockout) | any other error |
 | `HasActiveMFAStepUp` | step-up gated handlers | `(true, nil)` | `(false, nil)` | `err != nil` |
 | `CheckSecretPermission` | every secret read/write path | `err == nil` | a permission-denied error | any other error |
 
@@ -51,9 +52,8 @@ Revocation and cleanup functions, where "allow" means "reported success":
 | `Logout` | `err == nil` | the session row is gone and the token no longer validates |
 | `RevokeOwnPAT` | `err == nil` | the token no longer validates (`ValidatePATToken` and `CurrentPATRestriction` deny) |
 
-The final coverage, and the functions that could not be covered with the reason, is in
-the session report and in the test table (`failOpenScenarios`), which is the source of
-truth; this note does not repeat counts that would go stale.
+The test table (`failOpenScenarios`) is the source of truth for what is covered; the
+counts under "Coverage on main" are a snapshot at the commit that added them.
 
 ## Dependency boundaries
 
@@ -146,9 +146,44 @@ each fix passes the family it touches:
 At `ad1abe042` the `ConsumeMFAChallenge#1` trial still fails; #2912 closes it. All
 three families pass on `main`.
 
+## Coverage on main
+
+30 scenarios over 15 decision functions; every baseline call point is faulted with
+both kinds (error, panic), plus the scenario's external points. No trial fails.
+
+| Function | Scenarios | Storage fault points | External | Trials |
+|----------|-----------|----------------------|----------|--------|
+| AccountStillUsable | 1 | 1 | 0 | 2 |
+| CheckSecretPermission | 4 (owner, acl-grant, group-share, no-grant) | 2 + 6 + 4 + 6 | 0 | 36 |
+| CurrentPATRestriction | 3 | 1 + 1 + 1 | 0 | 6 |
+| HasActiveMFAStepUp | 2 | 1 + 1 | 0 | 4 |
+| Logout | 1 | 2 | 0 | 4 |
+| RevokeLease | 1 | 8 | 1 (engine revoke) | 17 |
+| RevokeLeasesForConfig | 1 | 19 | 1 (engine revoke) | 39 |
+| RevokeOwnPAT | 1 | 8 | 0 | 16 |
+| RevokeUserSessions | 1 | 10 | 0 | 20 |
+| SessionCacheHitLiveness | 3 | 1 + 1 + 1 | 0 | 6 |
+| ValidatePATToken | 3 | 3 + 1 + 2 | 0 | 12 |
+| ValidateSessionToken | 2 | 3 + 2 | 0 | 10 |
+| VerifyMFACredentials | 3 | 4 + 4 + 2 | 0 | 20 |
+| VerifyMFAStepUp | 2 | 6 + 3 | 0 | 18 |
+| VerifyPasswordCredentials | 2 | 1 + 1 | 0 | 4 |
+| **Total** | **30** | **106** | **2** | **214** |
+
+The counts are printed by `TestFailOpenOracle` (`fail-open coverage:` lines), so a
+change that adds or removes a dependency call shows up in the test log.
+
 ## What this does not cover
 
 - Concurrency: one fault per run, one goroutine.
 - More than one fault per run (a storm), and faults in the warm-up operations.
 - Handler-level decisions that do not go through these core functions (the login and
   MFA handlers' own completion logic, which `server/faultops` drives end to end).
+- Access-request and approval decisions: their fixtures need a requester and an
+  approver, which the scenario helpers do not build yet.
+- Dynamic-secret issuance: not a grant decision of its own; the permission check its
+  callers make first is `CheckSecretPermission`, which is covered.
+- The HTTP auth cache itself (what the middleware does with a cache-hit verdict); the
+  oracle covers the core liveness check it calls, not the cache.
+- Clock and encryption faults: only storage calls and the declared external points
+  are injected.
