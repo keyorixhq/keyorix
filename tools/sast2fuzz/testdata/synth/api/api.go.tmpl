@@ -1,0 +1,48 @@
+// Package api holds the synthetic entry points.
+package api
+
+import (
+	"net/http"
+	"os/exec"
+
+	"example.com/synth/authz"
+	"example.com/synth/codec"
+	"example.com/synth/egress"
+)
+
+// HandleQuery is an entry point.
+func HandleQuery(principal, filter string) (string, error) {
+	return authz.Authorize(principal, "query", filter)
+}
+
+// HandleRead is an entry point.
+func HandleRead(principal, name string) (string, error) {
+	return authz.Authorize(principal, "read", name)
+}
+
+// HandleWebhook is an entry point.
+func HandleWebhook(raw string) (*http.Response, error) {
+	return egress.Dialer{Disallow: isLocal}.Fetch(raw)
+}
+
+// HandleProbe is an entry point.
+func HandleProbe(raw string) error { return egress.Dialer{Disallow: isLocal}.Probe(raw) }
+
+// HandleExport is an entry point.
+func HandleExport(cmd string) error { return run(cmd) }
+
+// HandleAdmin is an entry point.
+func HandleAdmin(cmd string) error { return run(cmd) }
+
+// HandleImport is an entry point.
+func HandleImport(b []byte) error {
+	_, err := codec.Decode(nil, b)
+	_ = codec.Weak(string(b))
+	return err
+}
+
+func run(cmd string) error {
+	return exec.Command("sh", "-c", cmd).Run()
+}
+
+func isLocal(host string) bool { return host == "localhost" }
