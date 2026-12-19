@@ -101,6 +101,8 @@ cli/internal/securefiles/securefiles.go (os.OpenFile)	file_write	cli/internal/se
 cmd/statemapgen/main.go (os.WriteFile)	file_write	cmd/statemapgen	2
 devtools/authzmatrix/main.go (os.WriteFile)	file_write	devtools/authzmatrix	2
 fuzzkit/certdiff/certdiff.go (os.WriteFile)	file_write	fuzzkit/certdiff	2
+fuzzkit/stdkit/cmd/dictgen/main.go (os.WriteFile)	file_write	fuzzkit/stdkit/cmd/dictgen	2
+fuzzkit/stdkit/fuzzutil/stall.go (os.OpenFile)	file_write	fuzzkit/stdkit/fuzzutil	1
 internal/audit/siem/spool.go (os.OpenFile)	file_write	internal/audit/siem	1
 internal/auditverify/sqlite_wal_copy.go (os.OpenFile)	file_write	internal/auditverify	1
 internal/auditverify/witness.go (os.OpenFile)	file_write	internal/auditverify	1
