@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,6 +159,26 @@ func buildFSMTemplate(t *testing.T) *fsmTemplate {
 // fsmCookie is a cookie the client holds; Path is honoured like a browser does.
 type fsmCookie struct{ value, path string }
 
+// fsmClock is the fake clock of one fsmClient. The server reads it from
+// background goroutines (the async RecordLogin that VerifyMFA starts) while the
+// test goroutine advances it, so it is synchronized, not a bare time.Time.
+type fsmClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fsmClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fsmClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
 // fsmClient is one query: a fresh server restored from the template and a
 // browser-like client with a cookie jar. Client-side state (the last MFA
 // challenge, the current password, the last PAT) lives only here and is
@@ -168,7 +189,7 @@ type fsmClient struct {
 	router    http.Handler
 	core      *core.KeyorixCore
 	closeDB   func()
-	now       time.Time
+	clk       *fsmClock
 	jar       map[string]fsmCookie
 	reqSeq    int
 	challenge string
@@ -188,8 +209,8 @@ func newFSMClient(tb testing.TB, tpl *fsmTemplate, t0 time.Time) *fsmClient {
 		Enabled: true, MaxAttempts: fsmLockoutAttempts, Window: fsmLockoutCooldown,
 		BaseCooldown: fsmLockoutCooldown, MaxCooldown: fsmLockoutCooldown,
 	})
-	cl := &fsmClient{tb: tb, tpl: tpl, core: c, now: t0, jar: map[string]fsmCookie{}, password: fsmSubjectPassword}
-	c.SetClockForTesting(func() time.Time { return cl.now })
+	cl := &fsmClient{tb: tb, tpl: tpl, core: c, clk: &fsmClock{t: t0}, jar: map[string]fsmCookie{}, password: fsmSubjectPassword}
+	c.SetClockForTesting(cl.clk.Now)
 	customMiddleware.ResetTokenAuthFailureLimiterForTest()
 	r, err := NewRouter(&config.Config{}, c)
 	if err != nil {
@@ -251,7 +272,7 @@ func (cl *fsmClient) do(method, path string, body any, withJar bool, bearer stri
 	defer res.Body.Close() //nolint:errcheck
 	if withJar {
 		for _, ck := range res.Cookies() {
-			if ck.MaxAge < 0 || ck.Value == "" || (!ck.Expires.IsZero() && ck.Expires.Before(cl.now)) {
+			if ck.MaxAge < 0 || ck.Value == "" || (!ck.Expires.IsZero() && ck.Expires.Before(cl.clk.Now())) {
 				delete(cl.jar, ck.Name)
 				continue
 			}
@@ -333,7 +354,7 @@ func (cl *fsmClient) wrongTOTP() string {
 	for _, cand := range []string{"000000", "111111", "222222", "333333"} {
 		ok := true
 		for _, d := range []time.Duration{-fsmStep, 0, fsmStep} {
-			if c, _ := totp.GenerateCode(cl.tpl.totpSecret, cl.now.Add(d)); c == cand {
+			if c, _ := totp.GenerateCode(cl.tpl.totpSecret, cl.clk.Now().Add(d)); c == cand {
 				ok = false
 			}
 		}
@@ -357,7 +378,7 @@ func (cl *fsmClient) step(sym string) string {
 	// expiry (MFA challenge 5 min, sessions, impersonation): expiries would add
 	// an age counter to every state and are out of this model.
 	if sym == symMFAOK || sym == symMFAFail {
-		cl.now = cl.now.Add(fsmStep)
+		cl.clk.Advance(fsmStep)
 	}
 	var r fsmResp
 	challenge := cl.challenge
@@ -373,7 +394,7 @@ func (cl *fsmClient) step(sym string) string {
 	case symLoginBad:
 		r = cl.do(http.MethodPost, "/auth/login", map[string]string{"username": fsmSubject, "password": "Wrong-Pw-0#Xx0$Yy0"}, true, "")
 	case symMFAOK:
-		code, err := totp.GenerateCode(cl.tpl.totpSecret, cl.now)
+		code, err := totp.GenerateCode(cl.tpl.totpSecret, cl.clk.Now())
 		if err != nil {
 			cl.tb.Fatal(err)
 		}

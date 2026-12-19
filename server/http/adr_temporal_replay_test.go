@@ -259,6 +259,9 @@ func TestADRTemporal_TableWellFormed(t *testing.T) {
 			t.Errorf("known-open %q names no claim", k)
 		}
 	}
+	// Exception quotes are checked here, not only in the mutation test: this
+	// test is the one the docs guard selects for an ADR-only change.
+	loadADRExceptions(t)
 }
 
 var adrTestFunc = regexp.MustCompile(`(?m)^func (Test\w+)\(`)
@@ -321,7 +324,7 @@ func (r *adrRun) adrStep(sym string) string {
 	var out string
 	switch sym {
 	case symClock4m, symClock6m, symClock25h:
-		cl.now = cl.now.Add(adrClockSteps[sym])
+		cl.clk.Advance(adrClockSteps[sym])
 		out = cl.step(symCacheExpire)
 	case symOtherLogin:
 		out = r.adrOtherLogin()
@@ -360,8 +363,8 @@ func (r *adrRun) adrOtherLogin() string {
 		if res.status/100 != 2 || ch == "" {
 			return
 		}
-		cl.now = cl.now.Add(fsmStep)
-		code, err := totp.GenerateCode(cl.tpl.totpSecret, cl.now)
+		cl.clk.Advance(fsmStep)
+		code, err := totp.GenerateCode(cl.tpl.totpSecret, cl.clk.Now())
 		if err != nil {
 			cl.tb.Fatal(err)
 		}
@@ -569,6 +572,15 @@ func (r *adrRun) adrIdentitySwap(tb testing.TB, sym string, allow map[string]boo
 	method, path, body, ok := r.adrSwapCall(sym)
 	if !ok {
 		return nil
+	}
+	// The "must not show the subject's token" check needs a subject token to
+	// look for; the rows that end on list-tokens mint none, so mint one now
+	// (the swap runs after the claim has been judged).
+	if sym == symListTokens && r.cl.patID == 0 {
+		r.cl.step(symPATCreate)
+		if r.cl.patID == 0 {
+			tb.Errorf("identity swap: could not mint a subject token for the token-list check")
+		}
 	}
 	var bad []string
 	for _, p := range r.adrPrincipals(tb) {
