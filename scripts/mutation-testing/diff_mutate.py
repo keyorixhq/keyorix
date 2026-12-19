@@ -350,6 +350,8 @@ class RunResult:
 
 _BUILD_FAILED = re.compile(r"\[(?:build|setup) failed\]|^# [^\n]+\n[^\n]*\.go:\d+:\d+:", re.M)
 _TEST_FAILED = re.compile(r"^(?:--- FAIL|FAIL\t|panic: |fatal error: |==================)", re.M)
+# go's own -timeout fires before our subprocess timeout (timeout + 20 s); its panic is a clock cut, not a kill
+_GO_TIMEOUT = re.compile(r"^panic: test timed out after ", re.M)
 
 
 def classify(r: RunResult) -> str:
@@ -361,6 +363,8 @@ def classify(r: RunResult) -> str:
         return SURVIVED
     if _BUILD_FAILED.search(r.output):
         return NOT_COMPILABLE
+    if _GO_TIMEOUT.search(r.output):
+        return TIMED_OUT
     if _TEST_FAILED.search(r.output):
         return KILLED
     return ERROR
@@ -505,7 +509,9 @@ def run_gate(mutants_by_file: dict, sources: dict, cfg: Config, equivalents: lis
         with open(ovl, "w") as fh:
             json.dump({"Replace": {os.path.abspath(os.path.join(runner.repo, m.file)): mfile}}, fh)
         pkg = os.path.dirname(m.file)
-        to = min(max(limits.min_mutant_timeout, 3 * base_s.get(pkg, 0)), remaining)
+        want = max(limits.min_mutant_timeout, 3 * base_s.get(pkg, 0))
+        capped = remaining < want  # the clock, not the suite size, set this run's timeout
+        to = min(want, remaining)
         r = run_tests(runner, cfg, pkg, ovl, to)
         base_res.seconds = round(r.seconds, 1)
         base_res.status = classify(r)
@@ -514,7 +520,7 @@ def run_gate(mutants_by_file: dict, sources: dict, cfg: Config, equivalents: lis
             base_res.note = find_equivalent(equivalents, m).justification
         if base_res.status == ERROR:
             base_res.note = r.output[-300:]
-        if base_res.status == TIMED_OUT and clock() >= deadline - 1:
+        if base_res.status == TIMED_OUT and (capped or clock() >= deadline - 1):
             base_res.status = NOT_RUN  # cut by the wall clock, not a verdict
         with done_lock:
             log(f"mutant {m.file}:{m.line} {m.orig}->{m.repl}: {base_res.status}" if not _quiet_ci() else f"mutant done: {base_res.status}")

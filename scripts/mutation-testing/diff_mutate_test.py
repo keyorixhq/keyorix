@@ -187,6 +187,13 @@ class Classify(unittest.TestCase):
                          dm.NOT_COMPILABLE)
         self.assertEqual(self.c(-1, "", True), dm.TIMED_OUT)
 
+    def test_go_own_timeout_panic_is_timed_out_not_killed(self):
+        out = "panic: test timed out after 30s\n\trunning tests:\n\t\tTestX (30s)\n\ngoroutine 1 [running]:\nFAIL\tp\t30.0s\n"
+        self.assertEqual(self.c(1, out), dm.TIMED_OUT)
+
+    def test_a_test_that_panics_with_other_text_is_still_a_kill(self):
+        self.assertEqual(self.c(1, "panic: runtime error: index out of range\n\ngoroutine 1\nFAIL\tp\t0.2s\n"), dm.KILLED)
+
     def test_unexplained_failure_is_an_error_never_a_kill(self):
         self.assertEqual(self.c(1, "go: downloading x: network unreachable\n"), dm.ERROR)
         self.assertEqual(self.c(2, ""), dm.ERROR)
@@ -293,6 +300,37 @@ class Gate(unittest.TestCase):
         self.assertIn("wall_clock", rep.truncated)
         self.assertNotEqual(rep.status, "pass")
         self.assertNotEqual(rep.exit_code, dm.EXIT_OK)
+
+    def test_go_timeout_panic_from_a_clock_capped_run_is_truncated_not_green(self):
+        """The mutant survives given enough time (suite = 100 s), but the wall clock only leaves
+        50 s, so go itself kills the run with its own `-timeout` panic. That is not a kill."""
+        t = {"now": 0.0}
+        suite = 100.0
+        go_timeout = ("panic: test timed out after %ds\n\trunning tests:\n\t\tTestX (%ds)\n\n"
+                      "goroutine 1 [running]:\nFAIL\tp\t%.1fs\n")
+
+        class R(FakeRunner):
+            def run(self, pkg, overlay, timeout, run_re=""):
+                if pkg != "internal/crypto":  # the mapped fuzz replay is instant here
+                    return dm.RunResult(0, "ok\n", False, 0.0)
+                if overlay is None:
+                    t["now"] += suite
+                    return dm.RunResult(0, "ok\n", False, suite)
+                if timeout < suite:
+                    t["now"] += timeout
+                    return dm.RunResult(1, go_timeout % (timeout, timeout, timeout), False, timeout)
+                t["now"] += suite
+                return dm.RunResult(0, "ok\n", False, suite)
+
+        mut = {"internal/crypto/x.go": dm.generate_mutants("internal/crypto/x.go", SRC, {3})}
+        self.assertEqual(len(mut["internal/crypto/x.go"]), 1)
+        with tempfile.TemporaryDirectory() as wd:
+            rep = dm.run_gate(mut, {"internal/crypto/x.go": SRC}, dm.parse_config(CONF), [], R("/repo", []),
+                              dm.Limits(max_seconds=150, workers=1), wd, clock=lambda: t["now"])
+        self.assertEqual(rep.counts().get(dm.KILLED, 0), 0)
+        self.assertIn("wall_clock", rep.truncated)
+        self.assertEqual(rep.status, "truncated")
+        self.assertEqual(rep.exit_code, dm.EXIT_TRUNCATED)
 
     def test_mapped_fuzz_seed_replay_runs_after_package_tests(self):
         rep, runner = gate([("a / b", *KILL)] * 1, limits=dm.Limits(max_mutants=1, workers=1))
