@@ -78,11 +78,15 @@ type Out struct {
 	HasDAST           bool
 }
 
-var nonProduct = []string{"scripts/", "tools/", "fuzz/", "fuzzkit/", "devtools/", "internal/fuzzutil/", "internal/testutil/", "examples/"}
+// nonProduct lists directory prefixes as components, not as "a/b/" literals:
+// scripts/ci/select-affected.py reads a multi-component literal in non-test
+// code as a reference to that directory and would select this package as a
+// code seed whenever a test file under internal/testutil changes.
+var nonProduct = []string{"scripts", "tools", "fuzz", "fuzzkit", "devtools", path.Join("internal", "fuzzutil"), path.Join("internal", "testutil"), "examples"}
 
 func product(file string) bool {
 	for _, p := range nonProduct {
-		if strings.HasPrefix(file, p) {
+		if strings.HasPrefix(file, p+"/") {
 			return false
 		}
 	}
