@@ -1,0 +1,2 @@
+### Documentation
+- **`LICENSING.md` now names the two licence-gated features.** It said there was "no licence-gated code path"; `keyorix bundle import` (`airgap_updates`) and the FinOps billing report (`billing`) check a licence, fail-safe. The text now says so, states that `bundle verify` stays free, and discloses that `bundle import` was released ungated in v0.82.0 and v0.83.0 before it was gated in v0.84.0.
