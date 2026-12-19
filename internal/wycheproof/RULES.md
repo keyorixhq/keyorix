@@ -24,7 +24,10 @@ Declared scope per wrapper:
 
 * `internal/encryption/aead` (AES-256-GCM): key 256 bit, nonce 96 bit, tag 128 bit. Vectors with another key, IV or tag size are out of scope. Flags `SmallIv`, `LongIv`, `ZeroLengthIv` and any non-128-bit tag are tolerated by design as "rejected".
 * `pkg/trust` (Ed25519): any message, 32-byte key, 64-byte signature.
-* JWT verification path (`rules.ParseJWK` + `golang-jwt/jwt/v5` methods ES256, ES384, RS256, PS256). PS256 uses SHA-256, MGF1-SHA-256, salt length 32. Keyorix's `WithValidMethods` (`internal/oidcverify/oidc.go`, `internal/core/sso.go`) allows nine methods; RS384, RS512, ES512, PS384 and PS512 are NOT covered by these suites.
+* JWT verification path (`rules.ParseJWK` + `golang-jwt/jwt/v5` methods ES256, ES384, ES512, RS256, RS384, RS512, PS256, PS384, PS512). PSS uses the method's hash with MGF1 on the same hash and a salt as long as the hash. Keyorix's `WithValidMethods` (`internal/oidcverify/oidc.go`, `internal/core/sso.go`) allows these nine methods. The PS512 suite uses the 4096-bit key file because the corpus has no 2048-bit SHA-512 PSS file.
+* `rules.ParseJWK`, EC branch: the public points of the `ecdh_secp{256,384,521}r1_ecpoint` files. In scope is an uncompressed SEC1 point of the curve's size, the only encoding a JWK carries; compressed and wrong-length encodings are counted and not fed.
+* `internal/encryption` `unwrapKey`: AES-GCM with the 96-bit nonce as a prefix, a 128-bit tag, no AAD and a 256-bit key, the only KEK size Keyorix derives. Vectors with another nonce or tag size, or with AAD, are out of scope and must be rejected. The function does not pin the KEK size, so a valid vector with a 128- or 192-bit key is counted either way (an accept must still return the expected plaintext and refuse every mutation); a later hardening to 256-bit KEKs only stays green.
+* `internal/pqwrap` `ParsePublicKey`: the `mlkem_{768,1024}_encaps` encapsulation keys, framed with the suite and a fixed valid X25519 key.
 * crewjam/saml `xmlenc` (AES128GCM): key 128 bit, nonce 96 bit, tag 128 bit, empty AAD.
 * HKDF-SHA256 and PBKDF2-HMAC-SHA256: library level, with the same call shape Keyorix uses (`hkdf.Key`/`hkdf.New`, `pbkdf2.Key`, `encryption.GenerateKEK` for 32-byte output). PBKDF2 vectors above 100,000 iterations are skipped to keep the run short and are counted as skipped.
 
@@ -33,7 +36,8 @@ Flags tolerated by design (documented here, each still has a fixed expected outc
 * AES-GCM `SmallIv`, `LongIv` (valid in Wycheproof, rejected by the wrapper): expected outcome reject.
 * ECDSA `SignatureMalleability`-type behaviour (r, n-s is also a valid signature): ES256/ES384 as used by JWT do not enforce low-S. The mutation is recorded, not asserted.
 * RSA PKCS#1 v1.5 `MissingNull`: pinned like any `acceptable` vector.
-* Ed25519 `SmallOrderPublicKey`, `MixedOrderPublicKey`: `acceptable`, pinned. The differential fuzz target (`edOracleMismatch`) treats a key that `pkg/trust` refuses on Add (`ErrWeakPublicKey`: small-order or non-canonical point) as an intended difference from `crypto/ed25519`: it expects "nothing verifies" and skips the stdlib comparison for that key.
+* Ed25519 `SmallOrderPublicKey`, `MixedOrderPublicKey`: `acceptable`, pinned; the pins for `SmallOrderPublicKey` say reject because the registry refuses the key on Add. The differential fuzz target (`edOracleMismatch`) treats a key that `pkg/trust` refuses on Add (`ErrWeakPublicKey`: small-order or non-canonical point) as an intended difference from `crypto/ed25519`: it expects "nothing verifies" and skips the stdlib comparison for that key.
+* RSA-PSS `s_len changed to N` vectors (`invalid`): golang-jwt verifies with an automatic salt length, so they are accepted for PS256, PS384 and PS512; listed by exact test id and kept as known library behaviour.
 * HKDF `EmptySalt`: an empty salt and a hash-length block of zero bytes are the same input by RFC 5869; the mutation suite does not treat that pair as a distinct input.
 
 ## 2. Mutations
@@ -60,9 +64,21 @@ HKDF/PBKDF2: flip bits of IKM/password, salt, info (up to 64 each); change outpu
 4. Ed25519 wrapper that accepts high-S (reduces S modulo L before verifying), and one that ignores trailing bytes after the 64-byte signature.
 5. RSA PKCS#1 v1.5 wrapper that accepts s+N.
 6. A MAC comparison written with `==` (caught by the source check below).
+7. ES512 verifier that reduces r and s modulo the group order (`TestPlantedDefectsES512`).
+8. `ParseJWK` stand-in that checks only the coordinate length, not the curve (`TestPlantedDefectsECPoint`).
+9. `unwrapKey` stand-in that decrypts without checking the tag (`TestWycheproofUnwrapKeyPlanted`).
+10. `ParsePublicKey` stand-in that checks only suite and length (`TestWycheproofPQWrapParsePublicKeyPlanted`).
 
 Controls: the same wrappers built directly on the standard library primitives
 with no defect. They must report zero failures.
+
+CI runs without the vectors, so these tests skip there. The nightly host runs them
+with fetched vectors and `WYCHEPROOF_REQUIRE=1` through the HEAVY oracle-health
+entries in `scripts/fuzzing/oracle-health/entries.d/`: `wycheproof-planted-vectors`
+(items 1, 4, 5) and `wycheproof-surfaces-vectors` (items 7-10 plus the full JWT,
+JWK EC point, `unwrapKey`, `pqwrap` and Ed25519 registry suites, so a stale pin
+turns that entry red). A new planted test or suite that needs vectors gets a marker
+in one of them.
 
 ## 4. MAC comparison source check
 
@@ -99,6 +115,11 @@ JWT target falls back to a fixed P-256 and RSA-2048 public key with one valid
 signature each, so without the vectors every target still checks its accept
 and reject branches. The JWT target fails at setup if it has no usable key.
 
+`FuzzParseJWK` (`internal/core/rules`) is seeded with up to six valid and six
+invalid uncompressed points per curve from the `ecdh_secp{256,384,521}r1_ecpoint`
+files, as JWK JSON; nothing is added when the vectors are absent. No other
+harness takes input of a shape the vectors fit.
+
 ## 7. Amendments after the first run
 
 * Section 4: `digest` was dropped from the names. The first run flagged only
@@ -112,6 +133,12 @@ and reject branches. The JWT target fails at setup if it has no usable key.
   signature).
 * Section 1: a vector may be listed as a known library behaviour for one
   exact test id; it must still reproduce, and the reason is kept privately.
+* Sections 1 and 2 (ORACLE-WYCHEPROOF-1): the five JWT methods and the new
+  surfaces listed in section 1 are now covered; the ECDSA and RSA signature
+  mutations also thin the single-bit flips for P-521 and RSA-4096 the way they
+  already did for P-384, to keep the run time bounded. The Ed25519 pins and
+  fuzz differential follow the registry's key policy (the reason is in section 1).
+  The surface map is `docs/fuzzing/wycheproof-surface-map.md`.
 * Sections 1, 4 and 6 (review of #4038): section 1 names the five allowed JWT
   methods the suites do not cover; section 4 describes the operand forms the
   check recognises and the ones it does not, and its rollout status; section 6
