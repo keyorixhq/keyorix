@@ -202,6 +202,13 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 				"intentionally reset, re-run with --reset-install-state to proceed; otherwise treat "+
 				"this as a possible downgrade attempt and investigate before proceeding", err)
 		}
+		if errors.Is(err, bundleverify.ErrPreviousKeyNotTrusted) {
+			return fmt.Errorf("import refused (fail-closed, nothing staged): %w. The update signing key was rotated "+
+				"since that import and nothing outside --dest vouches for the record it left. Move %s aside and "+
+				"import into a new, empty --dest (same path: add --reset-install-state and --installed-version "+
+				"<running version>). Only if that key was retired on schedule, not after a compromise, you may "+
+				"instead run this import once with a CLI that trusts both the old and the new key", err, bundleImportDest)
+		}
 		if errors.Is(err, bundleverify.ErrPreviousManifest) {
 			return fmt.Errorf("import refused (fail-closed, nothing staged): %w. The files the previous import left "+
 				"cannot be identified safely, so they would not be cleaned up", err)
@@ -235,6 +242,9 @@ func printImportAudit(res *bundleverify.ImportResult, floor string) {
 	if res.ReplayFloorOverridden {
 		fmt.Printf("  replay floor: OVERRIDDEN by --allow-older-bundle (bundle %s is older than this CLI %s)\n", res.BundleVersion, floor)
 		fmt.Fprintf(os.Stderr, "WARNING: --allow-older-bundle imported %s, which is older than this CLI (%s).\n", res.BundleVersion, floor)
+	}
+	if res.PreviousKeyRetired != "" {
+		fmt.Printf("  previous import: %s\n", res.PreviousKeyRetired)
 	}
 	if len(res.StaleRemoved) > 0 {
 		fmt.Printf("  removed %d file(s) the previous import staged and this release no longer ships:\n", len(res.StaleRemoved))

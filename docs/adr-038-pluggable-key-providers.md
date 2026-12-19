@@ -49,6 +49,13 @@ Three providers ship (`internal/crypto`):
 KMS- and TPM-backed providers are a **Tier-2 follow-up** implementing the same
 interface.
 
+**Note (2026-12-18, status of the follow-up; no decision changed):** the follow-up has
+shipped. The built-in provider types are now nine: `password`, `file`, `env`, `exec`,
+`shamir`, `tpm`, `aws-kms`, `gcp-kms` and `azure-kms` (the classification table is
+`providerTiers` in `internal/crypto/provider_tier.go`). "Three providers ship" above
+and the KMS/TPM deferral describe the state when this ADR was written; ADR-041 covers
+the KMS providers.
+
 ### Config
 
 ```yaml

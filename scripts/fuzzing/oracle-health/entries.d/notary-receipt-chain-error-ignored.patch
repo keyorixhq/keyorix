@@ -1,0 +1,13 @@
+diff --git a/internal/notary/notary.go b/internal/notary/notary.go
+--- a/internal/notary/notary.go
++++ b/internal/notary/notary.go
+@@ -189,7 +189,7 @@ func VerifyReceipt(roots *x509.CertPool, message, token []byte) (_ time.Time, er
+ 		// Verifying against now would make every anchor unverifiable once its TSA
+ 		// cert lapsed (and is itself the more correct check: was the issuer trusted
+ 		// when it signed?).
+ 		CurrentTime: ts.Time,
+-	}); err != nil {
++	}); err != nil && roots == nil {
+ 		return time.Time{}, fmt.Errorf("notary: receipt issuer not trusted: %w", err)
+ 	}
+ 	return ts.Time, nil

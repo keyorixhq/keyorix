@@ -1,0 +1,12 @@
+diff --git a/internal/storage/sqllogicfuzz/sqllogicfuzz.go b/internal/storage/sqllogicfuzz/sqllogicfuzz.go
+--- a/internal/storage/sqllogicfuzz/sqllogicfuzz.go
++++ b/internal/storage/sqllogicfuzz/sqllogicfuzz.go
+@@ -432,7 +432,7 @@ func CheckNoREC(db *gorm.DB, table string, p Frag) (optimised, unoptimised int64
+ 	}
+ 	// unoptimised; the predicate appears inside CASE in a derived table
+ 	raw := fmt.Sprintf(
+-		"SELECT COALESCE(SUM(CASE WHEN (%s) THEN 1 ELSE 0 END),0) FROM (SELECT * FROM %s) AS s",
++		"SELECT COALESCE(SUM(CASE WHEN (%s) IS NOT FALSE THEN 1 ELSE 0 END),0) FROM (SELECT * FROM %s) AS s",
+ 		p.SQL, table)
+ 	if err = db.Raw(raw, p.Args...).Scan(&unoptimised).Error; err != nil {
+ 		return 0, 0, fmt.Errorf("unoptimised: %w", err)

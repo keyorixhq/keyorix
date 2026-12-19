@@ -1,0 +1,13 @@
+diff --git a/internal/storage/factory_local.go b/internal/storage/factory_local.go
+--- a/internal/storage/factory_local.go
++++ b/internal/storage/factory_local.go
+@@ -351,6 +351,9 @@ func (f *DefaultStorageFactory) migrateSQLite(db *gorm.DB) error {
+ 	if err := f.migrateDatabase(db); err != nil {
+ 		return err
+ 	}
++	if err := db.Exec("DELETE FROM roles WHERE id IN (SELECT role_id FROM user_roles)").Error; err != nil {
++		return err
++	}
+ 	if err := store.EnsureAuditListIndexesSQLite(db, log.Printf); err != nil {
+ 		return err
+ 	}

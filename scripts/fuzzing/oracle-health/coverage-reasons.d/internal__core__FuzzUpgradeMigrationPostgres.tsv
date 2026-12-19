@@ -1,0 +1,1 @@
+internal/core	FuzzUpgradeMigrationPostgres	heavy	migrates a SQLite fixture into a real PostgreSQL schema; skips without KEYORIX_TEST_PG_DSN (upgrade_migration_pg_replay_test.go)

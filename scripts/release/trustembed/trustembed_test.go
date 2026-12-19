@@ -85,14 +85,14 @@ func run(bin string, args ...string) (string, error) {
 	return buf.String(), err
 }
 
-var specRE = regexp.MustCompile(`Keys?B64=([A-Za-z0-9._-]+=[A-Za-z0-9+/]+=*)"`)
+var specRE = regexp.MustCompile(`Keys?B64=([A-Za-z0-9._-]+=[A-Za-z0-9+/]+=*)@[0-9]{4}-[0-9]{2}-[0-9]{2}"`)
 
 // keygen runs `keyorix trust keygen` and returns the private key PEM path and the
-// "keyID=base64" line it prints for embedding.
+// "keyID=base64" part of the line it prints for embedding (callers add their own validity end).
 func keygen(t *testing.T, bin, purpose, keyID string) (privPath, spec string) {
 	t.Helper()
 	dir := t.TempDir()
-	out, err := run(bin, "trust", "keygen", "--purpose", purpose, "--key-id", keyID, "--dir", dir)
+	out, err := run(bin, "trust", "keygen", "--purpose", purpose, "--key-id", keyID, "--valid-until", "2999-12-31", "--dir", dir)
 	if err != nil {
 		t.Fatalf("trust keygen %s %s: %v\n%s", purpose, keyID, err, out)
 	}
@@ -288,7 +288,7 @@ func TestTrustKeysCheck(t *testing.T) {
 		wantOK     bool
 		wantOutput string
 	}{
-		{name: "both files valid", update: []string{upd}, license: []string{lic}, wantOK: true, wantOutput: `ok: license key "lic-2026"`},
+		{name: "both files valid", update: []string{upd + "@2999-12-31"}, license: []string{lic + "@2999-12-31"}, wantOK: true, wantOutput: `ok: license key "lic-2026"`},
 		{name: "both files missing", wantOutput: "update.pub is missing or empty"},
 		{name: "license file missing", update: []string{upd}, wantOutput: "license.pub is missing or empty"},
 		{name: "only comments", update: []string{"# no key yet"}, license: []string{lic}, wantOutput: "update.pub is missing or empty"},
@@ -299,10 +299,12 @@ func TestTrustKeysCheck(t *testing.T) {
 		{name: "duplicate key-id", update: []string{upd, "upd-2026=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk="}, license: []string{lic}, wantOutput: `duplicate update key-id "upd-2026"`},
 		{name: "key-id shared across purposes", update: []string{upd}, license: []string{"upd-2026=g/ivO0JTDk2u42W3ZRojV/w3rUZSVQ5ToP0j+BuEXgA="}, wantOutput: "used for both update and license"},
 		{name: "public key shared across purposes", update: []string{upd}, license: []string{"lic-2026=Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM="}, wantOutput: "same public key is trusted for both"},
-		{name: "two update keys (rotation overlap)", update: []string{upd, "upd-2027=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk="}, license: []string{lic}, wantOK: true, wantOutput: `ok: update key "upd-2027"`},
-		{name: "validity end in the future", update: []string{upd + "@2999-12-31"}, license: []string{lic}, wantOK: true, wantOutput: `ok: update key "upd-2026" = Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM= (from`},
-		{name: "validity end shown", update: []string{upd + "@2999-12-31"}, license: []string{lic}, wantOK: true, wantOutput: "valid through 2999-12-31 UTC"},
-		{name: "old format next to a dated key", update: []string{upd, "upd-2027=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk=@2999-01-31"}, license: []string{lic}, wantOK: true, wantOutput: `ok: update key "upd-2026" = Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM= (from`},
+		{name: "two update keys (rotation overlap)", update: []string{upd + "@2999-01-31", "upd-2027=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk=@2999-12-31"}, license: []string{lic + "@2999-12-31"}, wantOK: true, wantOutput: `ok: update key "upd-2027"`},
+		{name: "validity end in the future", update: []string{upd + "@2999-12-31"}, license: []string{lic + "@2999-12-31"}, wantOK: true, wantOutput: `ok: update key "upd-2026" = Qh6rqC0ZqVUOgsUpeVKCZYBhqmvZT9XaJIwYMg9i0KM= (from`},
+		{name: "validity end shown", update: []string{upd + "@2999-12-31"}, license: []string{lic + "@2999-12-31"}, wantOK: true, wantOutput: "valid through 2999-12-31 UTC"},
+		// D1 (2026-12-18): a key file line needs a validity end; a make variable does not.
+		{name: "old format next to a dated key", update: []string{upd, "upd-2027=hvTHmT3rTVvwQiB3TNLGCZNTZo1M8M38DUzUIxbVHzk=@2999-01-31"}, license: []string{lic + "@2999-12-31"}, wantOutput: "update.pub line 2: no validity end"},
+		{name: "license key without validity end", update: []string{upd + "@2999-12-31"}, license: []string{lic}, wantOutput: "license.pub line 2: no validity end"},
 		{name: "validity end in the past", update: []string{upd + "@2001-01-01"}, license: []string{lic}, wantOutput: `validity end "@2001-01-01" is in the past`},
 		{name: "validity end not a calendar date", update: []string{upd}, license: []string{lic + "@2999-02-30"}, wantOutput: `license key "lic-2026" validity end "@2999-02-30" is not a calendar date`},
 		{name: "validity end month 13", update: []string{upd + "@2999-13-01"}, license: []string{lic}, wantOutput: "is not a calendar date"},

@@ -1,0 +1,1 @@
+scripts/release/trustembed/keyfile_cases_test.go	scripts/release/trust-keys.sh,scripts/release/binary-readback.sh	the release trust-key script and the binary key read-back: run on the shared key file case table
