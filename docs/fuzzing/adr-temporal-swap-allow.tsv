@@ -1,0 +1,6 @@
+# Identity-swap allowlist: a call the identity-swap oracle may see succeed when repeated as another
+# principal (bob: lower privileged; carol: admin of another project; *: either), with the ADR
+# sentence that allows it. Same quote rule as adr-temporal-claims.tsv.
+symbol	principal	adr	section	quote
+list-tokens	*	ADR-027	Context	The My Account page needs user-owned API credentials
+pat-create	*	ADR-027	Context	a developer should be able to mint a long-lived token from the UI and use it as a bearer credential
