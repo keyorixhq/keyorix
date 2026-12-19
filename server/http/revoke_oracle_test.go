@@ -287,10 +287,6 @@ func runRVSequence(t *testing.T, steps []synctestfuzz.Step) (probes int) {
 		"revoke.refusal-required-and-probed",
 		"revoke.clock-advanced-then-probed",
 		"revoke.operation-refused-then-retried")
-	// Survey on main: no seed sequence refuses an operation and then repeats
-	// it with success. Declaration kept; remove this entry when a seed does.
-	reachcheck.KnownOpen("revoke-oracle", "revoke.operation-refused-then-retried",
-		"no named sequence repeats an operation after a refusal")
 	synctestfuzz.Run(t, func(t *testing.T) {
 		w := newRVWorld(t)
 		// Runs first among the cleanups, also after a failed probe: background
