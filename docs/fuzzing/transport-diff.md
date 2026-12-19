@@ -103,18 +103,25 @@ with the same oracle settings: seed 1, 1500 random walks of up to 8 events,
 the seed flows of `transportFSMSeeds`, the first machine used as the
 reference of the second.
 
-Each transition difference is replayed on fresh worlds of both systems. A
-difference that does not replay is reported as a learner artefact. A
-confirmed one fails the test unless a row of the allowlist accepts it. A row
-is keyed by pair, input, reference output and other output, and carries a
-class (`intended`, `known-open`, `artefact`) and a citation.
+Every difference (transition, extra state and missing state) is replayed on
+fresh worlds of both systems. A difference that does not replay is reported
+as a learner artefact. For a replay that differs, EVERY differing position of
+the word needs its own allowlist row: an accepted row at one position hides
+nothing after it, and an extra or missing state is not skipped as a
+consequence of another difference. A row is keyed by pair, input, reference
+output and other output, and carries a class (`intended`, `known-open`,
+`artefact`) and a citation. A learner that stops incomplete or finds a
+nondeterministic word fails the run unless
+`KEYORIX_AUTH_FSM_ALLOW_INCOMPLETE=1` is set.
 
 Always on: `TestAuthFSM_TransportAllowlistWellFormed`,
 `TestAuthFSM_TransportAlphabetClassified` (every event is either driven by
 the door under test or NOT EXPRESSIBLE with a reason, never both),
 `TestAuthFSM_TransportSULDeterministic` (each seed flow answers alike three
 times per door) and `TestAuthFSM_TransportSeedsAgree` (the seed flows answer
-alike on both doors, apart from allowlisted rows).
+alike on both doors at every position, apart from allowlisted rows) and
+`TestAuthFSM_TransportOracleChecksEveryPosition` (two fake doors: an
+allowlisted difference does not hide a later, unallowlisted one).
 
 ## Backend
 

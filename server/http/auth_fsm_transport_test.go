@@ -337,6 +337,12 @@ func (cl *fsmDoorClient) grpcEvent(call func(context.Context) error) string {
 	ctx, cancel := cl.grpcCtx(cl.tpl.opsToken)
 	defer cancel()
 	if err := call(ctx); err != nil {
+		switch status.Code(err) {
+		case codes.Internal, codes.Unavailable, codes.Unknown, codes.DataLoss, codes.DeadlineExceeded:
+			return "5xx"
+		case codes.ResourceExhausted:
+			return "429"
+		}
 		return "4xx"
 	}
 	return "2xx"
@@ -453,17 +459,52 @@ func loadTransportAllowlist(t *testing.T) map[string]fsmAllowRow {
 	return rows
 }
 
-// checkWord replays word on both SULs and returns the first position whose
-// outputs differ (-1 if none) with both output sequences.
-func checkWord(ref, other mealy.SUL, word []int) (int, []string, []string) {
+// fsmPosDiff is one position of a word at which the two SULs answered differently.
+type fsmPosDiff struct {
+	pos          int
+	ref, other   string
+	inputName    string // the input at pos
+	allowed      bool
+	allowedClass string
+	allowedCite  string
+}
+
+// checkWord replays word on both SULs and returns EVERY position whose
+// outputs differ, in order. Stopping at the first one would let an allowlisted
+// row hide every later difference of the same word.
+func checkWord(ref, other mealy.SUL, word []int) []fsmPosDiff {
 	a, _ := ref.Query(word)
 	b, _ := other.Query(word)
-	for i := range a {
-		if a[i] != b[i] {
-			return i, a, b
+	var out []fsmPosDiff
+	for i := range max(len(a), len(b)) {
+		x, y := "<none>", "<none>"
+		if i < len(a) {
+			x = a[i]
+		}
+		if i < len(b) {
+			y = b[i]
+		}
+		if x != y {
+			out = append(out, fsmPosDiff{pos: i, ref: x, other: y})
 		}
 	}
-	return -1, a, b
+	return out
+}
+
+// judgeWord replays word on both SULs and marks each differing position as
+// accepted or not by the allowlist: every position needs its own row, not only
+// the first one or the last one.
+func judgeWord(allow map[string]fsmAllowRow, pair string, inputs []string, ref, other mealy.SUL, word []int) []fsmPosDiff {
+	diffs := checkWord(ref, other, word)
+	for k := range diffs {
+		d := &diffs[k]
+		d.inputName = inputs[word[d.pos]]
+		r := fsmAllowRow{pair: pair, input: d.inputName, reference: d.ref, other: d.other}
+		if row, ok := allow[r.key()]; ok {
+			d.allowed, d.allowedClass, d.allowedCite = true, row.class, row.citation
+		}
+	}
+	return diffs
 }
 
 // TestAuthFSM_TransportAllowlistWellFormed reads the allowlist in every run.
@@ -536,14 +577,11 @@ func TestAuthFSM_TransportSeedsAgree(t *testing.T) {
 	grpcSUL := transportSUL(t, tpl, fx, t0, doorGRPC, transportFSMInputs)
 	for _, w := range transportFSMSeeds {
 		word, _ := mealy.ParseWord(transportFSMInputs, w)
-		i, a, b := checkWord(rest, grpcSUL, word)
-		if i < 0 {
-			continue
-		}
-		r := fsmAllowRow{pair: "rest-grpc", input: transportFSMInputs[word[i]], reference: a[i], other: b[i]}
-		if _, ok := allow[r.key()]; !ok {
-			t.Errorf("%q: the doors answer differently at %q: rest %s, grpc %s (not in docs/fuzzing/transport-diff-allowlist.d/)",
-				w, mealy.Words(transportFSMInputs, word[:i+1]), a[i], b[i])
+		for _, d := range judgeWord(allow, "rest-grpc", transportFSMInputs, rest, grpcSUL, word) {
+			if !d.allowed {
+				t.Errorf("%q: the doors answer differently at %q: rest %s, grpc %s (not in docs/fuzzing/transport-diff-allowlist.d/)",
+					w, mealy.Words(transportFSMInputs, word[:d.pos+1]), d.ref, d.other)
+			}
 		}
 	}
 }
@@ -604,13 +642,22 @@ func learnTransport(t *testing.T, name string, sul mealy.SUL, inputs []string, r
 	if err != nil {
 		t.Fatalf("learn %s: %v", name, err)
 	}
+	// An incomplete or nondeterministic machine must not pass the diff unless
+	// the run opts out (KEYORIX_AUTH_FSM_ALLOW_INCOMPLETE=1).
+	lenient := os.Getenv("KEYORIX_AUTH_FSM_ALLOW_INCOMPLETE") == "1"
 	if res.Nondet != nil {
 		for _, o := range res.Nondet.Observed {
 			t.Logf("%s nondeterministic on %q (%dx): %v", name, mealy.Words(inputs, res.Nondet.Word), o.Count, o.Outputs)
 		}
+		if !lenient {
+			t.Errorf("learn %s: nondeterministic on %q", name, mealy.Words(inputs, res.Nondet.Word))
+		}
 	}
 	if res.Hypothesis == nil {
 		t.Fatalf("learn %s: no hypothesis (%s)", name, res.StopReason)
+	}
+	if !res.Complete && !lenient {
+		t.Errorf("learn %s: incomplete machine (%s); raise the cap or set KEYORIX_AUTH_FSM_ALLOW_INCOMPLETE=1", name, res.StopReason)
 	}
 	t.Logf("%s: %d states, %d transitions, complete=%v (%s), %d queries, %s",
 		name, res.Hypothesis.NumStates(), res.Hypothesis.NumStates()*len(inputs), res.Complete, res.StopReason,
@@ -630,29 +677,36 @@ func diffMachines(t *testing.T, pair string, ref, other *mealy.Result, refSUL, o
 	}
 	t.Logf("%s: compared %d x %d states over %d inputs; %d differences", pair,
 		ref.Hypothesis.NumStates(), other.Hypothesis.NumStates(), len(inputs), len(diffs))
-	states := 0
-	defer func() { t.Logf("  %d extra or missing states (consequences of the transition differences)", states) }()
+	// Every difference is replayed on fresh worlds and EVERY differing
+	// position of the replay needs its own allowlist row, including the last
+	// position of a state difference's distinguishing suffix; none is skipped
+	// as a "consequence" of another.
+	states, stateArtefacts := 0, 0
 	for _, d := range diffs {
 		w := mealy.Words(inputs, d.Word)
-		if d.Kind == mealy.ExtraState || d.Kind == mealy.MissingState {
+		stateDiff := d.Kind == mealy.ExtraState || d.Kind == mealy.MissingState
+		if stateDiff {
 			states++
-			continue
 		}
-		i, a, b := checkWord(refSUL, otherSUL, d.Word)
-		if i < 0 {
+		pos := judgeWord(allow, pair, inputs, refSUL, otherSUL, d.Word)
+		if len(pos) == 0 {
+			if stateDiff {
+				stateArtefacts++
+				continue
+			}
 			t.Logf("  artefact: %q does not replay (learned %s vs %s)", w, d.Intended, d.Learned)
 			continue
 		}
-		r := fsmAllowRow{pair: pair, input: inputs[d.Word[i]], reference: a[i], other: b[i]}
-		row, ok := allow[r.key()]
-		switch {
-		case ok:
-			t.Logf("  %s (%d state pairs): %q: %s vs %s [%s: %s]", d.Kind, d.Count, w, a[i], b[i], row.class, row.citation)
-		default:
-			t.Errorf("%s: %q answers %s vs %s at %q (%d state pairs; not in docs/fuzzing/transport-diff-allowlist.d/)",
-				pair, w, a[i], b[i], mealy.Words(inputs, d.Word[:i+1]), d.Count)
+		for _, p := range pos {
+			if p.allowed {
+				t.Logf("  %s (%d state pairs): %q at %d: %s vs %s [%s: %s]", d.Kind, d.Count, w, p.pos, p.ref, p.other, p.allowedClass, p.allowedCite)
+				continue
+			}
+			t.Errorf("%s: %s %q answers %s vs %s at %q (%d state pairs; not in docs/fuzzing/transport-diff-allowlist.d/)",
+				pair, d.Kind, w, p.ref, p.other, mealy.Words(inputs, d.Word[:p.pos+1]), d.Count)
 		}
 	}
+	t.Logf("  %d extra or missing states replayed (%d did not replay: learner artefacts)", states, stateArtefacts)
 }
 
 // postCheck replays each access word of the learned machine on door and then
@@ -675,24 +729,26 @@ func postCheck(t *testing.T, tpl *fsmTemplate, fx *fsmTransportFixture, t0 time.
 	}
 	checked := 0
 	for _, acc := range res.Access {
-		cl := newFSMDoorClient(t, tpl, fx, t0, door)
-		out := ""
-		for _, a := range acc {
-			out = cl.observe(inputs[a])
-		}
-		w := mealy.Words(inputs, acc)
-		for who, tok := range map[string]string{"bob": fx.bobToken, "carol": fx.carolToken} {
-			if strings.Contains(out, "=allow") {
-				if got := cl.getSecret(tok, fx.secretID); got != "forbidden" {
-					report("identity", who, got, "forbidden", w)
+		func() {
+			cl := newFSMDoorClient(t, tpl, fx, t0, door)
+			defer cl.close()
+			out := ""
+			for _, a := range acc {
+				out = cl.observe(inputs[a])
+			}
+			w := mealy.Words(inputs, acc)
+			for who, tok := range map[string]string{"bob": fx.bobToken, "carol": fx.carolToken} {
+				if strings.Contains(out, "=allow") {
+					if got := cl.getSecret(tok, fx.secretID); got != "forbidden" {
+						report("identity", who, got, "forbidden", w)
+					}
+				}
+				if a, b := cl.getSecret(tok, fx.secretID), cl.getSecret(tok, fsmMissingSecret); a != b {
+					report("existence", who, a+"|"+b, "same class", w)
 				}
 			}
-			if a, b := cl.getSecret(tok, fx.secretID), cl.getSecret(tok, fsmMissingSecret); a != b {
-				report("existence", who, a+"|"+b, "same class", w)
-			}
-		}
-		cl.close()
-		checked++
+			checked++
+		}()
 	}
 	t.Logf("%s post-checks: %d states, identity swap and existence for bob and carol", door, checked)
 }
