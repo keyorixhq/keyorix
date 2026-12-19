@@ -53,6 +53,10 @@ package libconformance
 //   - Inputs that are not X.509 certificates but are valid ASN.1: the library
 //     wraps them without parsing the certificate, and the result is not
 //     checked.
+//   - Certificates that crypto/x509 accepts but whose nested structure is not
+//     valid BER (opaque algorithm parameters that are not a TLV): pkcs7.Parse
+//     rejects the wrapped copy, and the oracle skips them (nestedBERWellFormed,
+//     TestPKCS7DegenerateOracleSkipsMalformedNesting).
 //   - Round-trip stability across two calls.
 //
 // # Signature drift check (LS3 requirement)
@@ -66,6 +70,8 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/hex"
 	"math/big"
 	"strings"
 	"testing"
@@ -100,12 +106,42 @@ func degenerateSeedCert(tb testing.TB, serial int64, cn string) []byte {
 	return der
 }
 
+// nestedBERWellFormed reports whether b is a sequence of complete TLVs in which
+// every constructed element's content is itself such a sequence. It mirrors the
+// recursion of the pkcs7 parser (primitive contents are not entered).
+func nestedBERWellFormed(b []byte, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	for len(b) > 0 {
+		var rv asn1.RawValue
+		rest, err := asn1.Unmarshal(b, &rv)
+		if err != nil {
+			return false
+		}
+		if rv.IsCompound && !nestedBERWellFormed(rv.Bytes, depth+1) {
+			return false
+		}
+		b = rest
+	}
+	return true
+}
+
 // degenerateOracle returns "" when out/err is an acceptable result for input
 // cert, else a description of the violated fact.
 func degenerateOracle(cert, out []byte, err error) string {
 	certs, perr := x509.ParseCertificates(cert)
 	if perr != nil || len(certs) == 0 {
 		return "" // not a certificate list: only never-panic/never-hang applies
+	}
+	if !nestedBERWellFormed(cert, 0) {
+		// crypto/x509 reads an unknown AlgorithmIdentifier's parameters as
+		// opaque bytes, so it accepts a certificate whose nested structure is
+		// not valid BER. pkcs7.Parse walks every constructed element of the
+		// message and rejects it; that is the parser's strictness, not a defect
+		// of the wrapping, so the round-trip claim is made only for input that is
+		// well formed all the way down.
+		return ""
 	}
 	if err != nil {
 		return "input is a valid certificate list but DegenerateCertificate failed: " + err.Error()
@@ -158,9 +194,49 @@ func TestPKCS7DegenerateOracleOnSeeds(t *testing.T) {
 	}
 }
 
+// degenerateMalformedParamsCert is a fuzzer finding (CI, 2026-12-19): a
+// certificate whose SubjectPublicKeyInfo AlgorithmIdentifier carries parameter
+// bytes that are not a TLV. crypto/x509 accepts it (unknown algorithm, opaque
+// parameters); pkcs7.Parse rejects it inside the wrapped output.
+const degenerateMalformedParamsCert = "3082011c3081c3a003020102020130300a06082a8648ce3d0403023017311530130603303030300c3030303030303030303030303020170d3030303130313030303030305a180f30303030303130313030303030305a3017311530130603303030300c30303030303030303030303030593013060730303030303030300830303030303030300330003030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030300a06082a8648ce3d0403020330003030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030"
+
+// TestPKCS7DegenerateOracleSkipsMalformedNesting pins the finding above: the
+// premise (x509 accepts, pkcs7.Parse rejects the wrapped copy) still holds, and
+// the oracle does not call it a violation, while a well-formed seed is still
+// judged.
+func TestPKCS7DegenerateOracleSkipsMalformedNesting(t *testing.T) {
+	in, err := hex.DecodeString(degenerateMalformedParamsCert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x509.ParseCertificates(in); err != nil {
+		t.Fatalf("premise: crypto/x509 no longer accepts the finding input: %v", err)
+	}
+	if nestedBERWellFormed(in, 0) {
+		t.Fatal("nestedBERWellFormed accepts the malformed nesting")
+	}
+	out, err := pkcs7.DegenerateCertificate(in)
+	if err != nil {
+		t.Fatalf("DegenerateCertificate: %v", err)
+	}
+	if msg := degenerateOracle(in, out, nil); msg != "" {
+		t.Errorf("oracle flags the malformed-nesting input: %s", msg)
+	}
+	good := degenerateSeedCert(t, 1, "degenerate a")
+	if !nestedBERWellFormed(good, 0) {
+		t.Fatal("nestedBERWellFormed rejects a well-formed certificate")
+	}
+	if degenerateOracle(good, out, nil) == "" {
+		t.Error("oracle no longer judges a well-formed certificate")
+	}
+}
+
 // FuzzPKCS7DegenerateCertificate fuzzes pkcs7.DegenerateCertificate with
 // arbitrary byte inputs.
 func FuzzPKCS7DegenerateCertificate(f *testing.F) {
+	if in, err := hex.DecodeString(degenerateMalformedParamsCert); err == nil {
+		f.Add(in)
+	}
 	a := degenerateSeedCert(f, 1, "degenerate a")
 	b := degenerateSeedCert(f, 2, "degenerate b")
 	f.Add(a)
