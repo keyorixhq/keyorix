@@ -170,7 +170,9 @@ is `DETECTED` only when every `MARKERS` string (name each planted-defect test) i
 the log; without it it is `WRONG-MARKER`, and a green run in which any test logged
 `--- SKIP` is `SKIP`, so a self-test whose inputs are missing cannot count as a
 red-proof. Example: the Wycheproof AEAD/Ed25519/RSA plants need the git-ignored
-vectors, so they are the HEAVY entry `wycheproof-planted-vectors`, which fetches them.
+vectors, so they are the HEAVY entry `wycheproof-planted-vectors`, which fetches them;
+the JWT/JWK-point/`unwrapKey`/`pqwrap` suites and their plants are the HEAVY entry
+`wycheproof-surfaces-vectors`.
 
 **Regenerating a stale plant**: `oracle-health/check-patches.sh` (seconds, no go) lists every
 patch that no longer applies, with the file, the first conflicting hunk, the plant's own
