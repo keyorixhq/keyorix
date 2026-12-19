@@ -1,0 +1,2 @@
+### Added
+- **`scripts/fuzz/pg-seed-replay.sh` replays the committed fuzz seeds of the PostgreSQL-capable targets against a real PostgreSQL.** One `go test -run` replay per target (no mutation, at most 60 s each), a per-target pass/fail line and count, non-zero exit on any failure; a target that only skips, replays no seed or ran without PostgreSQL counts as a failure, and a lost PostgreSQL is reported as an infrastructure error. Design and a draft CI job (not installed): `docs/fuzzing/pg-seed-replay.md`.
