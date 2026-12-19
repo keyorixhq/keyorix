@@ -101,3 +101,21 @@ The oracle is deny-direction only, as in M1. If the actor lacks global
 `requireEqualOrGreaterAdminAuthority`'s doc), the call must change no
 non-audit state. The model stays out of ADR-084 bypass roles by construction:
 the harness grants none. Pinned by `TestMilestoneModel_DenyDirection`.
+
+## Default build is unchanged
+
+The harness file carries `//go:build milestones`. Without the tag:
+
+- the package's test list is the same as on main (no `Milestone*` test or
+  fuzz target is compiled);
+- `mixed_principal_authority_fuzz_test.go` is untouched;
+- `fuzzutil.Milestone` is new code that no default-build caller reaches.
+
+## Replay: milestone-reach report (pve01, not run on the Mac)
+
+`TestMilestoneReach` replays every file in `-milestone-corpus` with edges off.
+It prints a per-input table (an X per milestone reached) and the first-reach
+time per milestone (from file mtime: Go writes a retained input once, when it
+finds it). With `-milestone-report` it also writes a TSV. It then checks
+`milestoneCriteria` and fails the test if a criterion is not met. Without the
+flag it skips.
