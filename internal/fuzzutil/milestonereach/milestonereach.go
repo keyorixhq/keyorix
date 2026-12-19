@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +82,13 @@ func ReadCorpusDir(dir string) ([]Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing corpus dir: %w", err)
 	}
+	// Files are opened through an os.Root so a corpus entry can never resolve
+	// outside dir.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("opening corpus dir: %w", err)
+	}
+	defer func() { _ = root.Close() }()
 	var out []Entry
 	for _, de := range des {
 		if !de.Type().IsRegular() {
@@ -92,15 +98,15 @@ func ReadCorpusDir(dir string) ([]Entry, error) {
 		if fi, err := de.Info(); err == nil {
 			e.ModTime = fi.ModTime()
 		}
-		e.Data, e.Err = readCorpusFile(filepath.Join(dir, de.Name()))
+		e.Data, e.Err = readCorpusFile(root, de.Name())
 		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
-func readCorpusFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
+func readCorpusFile(root *os.Root, name string) ([]byte, error) {
+	f, err := root.Open(name)
 	if err != nil {
 		return nil, err
 	}
