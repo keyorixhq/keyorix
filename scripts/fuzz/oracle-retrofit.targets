@@ -1,0 +1,31 @@
+# Packages whose committed seeds and f.Add inputs oracle-retrofit.sh replays; handlers,
+# stores and side-effecting code first, parsers after. Main module only (cli/, migrate/ and
+# fuzz/thirdparty are separate modules and cannot import the recorder).
+./server/http
+./server/http/handlers
+./server/faultops
+./server/middleware
+./server/grpc
+./server/admin
+./server/authzdiff
+./internal/core
+./internal/storage
+./internal/storage/store
+./internal/storage/sqllogicfuzz
+./internal/dynamic
+./internal/delivery
+./internal/k8ssync
+./internal/rotation
+./internal/connect
+./internal/audit/siem
+./internal/evidencesink
+./internal/notifychan
+./internal/tlsreload
+./internal/config
+./internal/saml
+./internal/netutil
+./internal/secretenv
+./internal/secrettemplate
+./internal/logging
+./internal/identity
+./internal/encryption

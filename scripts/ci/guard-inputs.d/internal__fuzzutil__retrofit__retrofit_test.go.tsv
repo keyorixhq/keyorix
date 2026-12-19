@@ -1,0 +1,1 @@
+internal/fuzzutil/retrofit/retrofit_test.go	scripts/fuzz/oracle-retrofit.allow.tsv scripts/fuzz/oracle-retrofit.targets	oracle-retrofit allowlist and target list
