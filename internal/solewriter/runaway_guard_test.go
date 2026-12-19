@@ -21,6 +21,8 @@ import (
 	"runtime/metrics"
 	"testing"
 	"time"
+
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
 // runawayHeapLimit is the live-plus-uncollected heap the test binary may reach.
@@ -77,6 +79,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	close(stop)
+	code = leakcheck.Check(code)
 	os.Exit(code)
 }
 
