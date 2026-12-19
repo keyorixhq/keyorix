@@ -160,7 +160,11 @@ func FuzzWycheproofEd25519Verify(f *testing.F) {
 			return
 		}
 		pub, sig, msg := data[:32], data[32:96], data[96:]
-		if keyorixEdVerify(pub, msg, sig) != stdlibEdVerify(pub, msg, sig) {
+		got, want := keyorixEdVerify(pub, msg, sig), stdlibEdVerify(pub, msg, sig)
+		if want && !got && trustRefusesKey(pub) {
+			return // documented policy: small-order and non-canonical keys are refused at Add (RULES.md section 1)
+		}
+		if got != want {
 			t.Fatalf("pkg/trust and crypto/ed25519 disagree")
 		}
 	})
