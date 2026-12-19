@@ -68,9 +68,9 @@ type adrClaim struct {
 	id, adr, section, quote, sequence, expected, existing, status string
 }
 
-func (c adrClaim) expressible() bool { return c.status != adrNotExpressible }
+func (c adrClaim) adrExpressible() bool { return c.status != adrNotExpressible }
 
-func (c adrClaim) word() []string { return strings.Fields(c.sequence) }
+func (c adrClaim) adrWord() []string { return strings.Fields(c.sequence) }
 
 // readADRTemporalTSV returns the rows after the header; # lines are comments.
 func readADRTemporalTSV(tb testing.TB, path string, cols int) [][]string {
@@ -191,10 +191,10 @@ func TestADRTemporal_TableWellFormed(t *testing.T) {
 		default:
 			t.Errorf("%s: unknown status %q", c.id, c.status)
 		}
-		if strings.HasPrefix(c.sequence, adrNotExprPrefix) != !c.expressible() {
+		if strings.HasPrefix(c.sequence, adrNotExprPrefix) != !c.adrExpressible() {
 			t.Errorf("%s: status %s does not match sequence %q", c.id, c.status, c.sequence)
 		}
-		if c.expressible() {
+		if c.adrExpressible() {
 			if _, err := mealy.ParseWord(adrTemporalInputs, c.sequence); err != nil {
 				t.Errorf("%s: %v", c.id, err)
 			}
@@ -269,7 +269,7 @@ func newADRRun(tb testing.TB, tpl *fsmTemplate, t0 time.Time) *adrRun {
 }
 
 // inJar runs f with the client's jar replaced by jar and returns the jar as f left it.
-func (r *adrRun) inJar(jar map[string]fsmCookie, f func()) map[string]fsmCookie {
+func (r *adrRun) adrInJar(jar map[string]fsmCookie, f func()) map[string]fsmCookie {
 	saved := r.cl.jar
 	r.cl.jar = jar
 	f()
@@ -277,12 +277,12 @@ func (r *adrRun) inJar(jar map[string]fsmCookie, f func()) map[string]fsmCookie 
 	return jar
 }
 
-func (r *adrRun) record(res fsmResp) string {
+func (r *adrRun) adrRecord(res fsmResp) string {
 	r.status = res.status
 	return statusClass(res.status) + "/" + r.cl.probe()
 }
 
-func (r *adrRun) step(sym string) string {
+func (r *adrRun) adrStep(sym string) string {
 	cl := r.cl
 	r.status = 0
 	var out string
@@ -291,21 +291,21 @@ func (r *adrRun) step(sym string) string {
 		cl.now = cl.now.Add(adrClockSteps[sym])
 		out = cl.step(symCacheExpire)
 	case symOtherLogin:
-		out = r.otherLogin()
+		out = r.adrOtherLogin()
 	case symUseOther:
-		out = r.useSession(r.other[customMiddleware.SessionCookieName].value)
+		out = r.adrUseSession(r.other[customMiddleware.SessionCookieName].value)
 	case symUseOldSession:
-		out = r.useSession(r.oldSession)
+		out = r.adrUseSession(r.oldSession)
 	case symSuspendBob:
-		out = r.record(cl.do(http.MethodPost, fmt.Sprintf("/api/v1/users/%d/suspend", cl.tpl.bobID), nil, false, cl.tpl.opsToken))
+		out = r.adrRecord(cl.do(http.MethodPost, fmt.Sprintf("/api/v1/users/%d/suspend", cl.tpl.bobID), nil, false, cl.tpl.opsToken))
 	case symPATRevoke:
 		id := cl.patID
 		if id == 0 {
 			id = 999999
 		}
-		out = r.record(cl.do(http.MethodDelete, fmt.Sprintf("/api/v1/auth/tokens/%d", id), nil, true, ""))
+		out = r.adrRecord(cl.do(http.MethodDelete, fmt.Sprintf("/api/v1/auth/tokens/%d", id), nil, true, ""))
 	case symListTokens:
-		out = r.record(cl.do(http.MethodGet, "/api/v1/auth/tokens", nil, true, ""))
+		out = r.adrRecord(cl.do(http.MethodGet, "/api/v1/auth/tokens", nil, true, ""))
 	default:
 		out = cl.step(sym)
 	}
@@ -315,13 +315,13 @@ func (r *adrRun) step(sym string) string {
 	return out
 }
 
-func (r *adrRun) otherLogin() string {
+func (r *adrRun) adrOtherLogin() string {
 	cl := r.cl
 	if r.other == nil {
 		r.other = map[string]fsmCookie{}
 	}
 	var res fsmResp
-	r.other = r.inJar(r.other, func() {
+	r.other = r.adrInJar(r.other, func() {
 		res = cl.do(http.MethodPost, "/auth/login", map[string]string{"username": fsmSubject, "password": cl.password}, true, "")
 		ch, _ := res.data()["mfa_challenge"].(string)
 		if res.status/100 != 2 || ch == "" {
@@ -334,15 +334,15 @@ func (r *adrRun) otherLogin() string {
 		}
 		res = cl.do(http.MethodPost, "/auth/mfa/verify", map[string]string{"mfa_challenge": ch, "code": code}, true, "")
 	})
-	return r.record(res)
+	return r.adrRecord(res)
 }
 
-func (r *adrRun) useSession(tok string) string {
+func (r *adrRun) adrUseSession(tok string) string {
 	if tok == "" {
 		tok = "not-a-session-held"
 	}
 	var res fsmResp
-	r.inJar(map[string]fsmCookie{customMiddleware.SessionCookieName: {value: tok, path: "/"}}, func() {
+	r.adrInJar(map[string]fsmCookie{customMiddleware.SessionCookieName: {value: tok, path: "/"}}, func() {
 		res = r.cl.do(http.MethodGet, "/api/v1/auth/profile", nil, true, "")
 	})
 	r.status = res.status
@@ -354,7 +354,7 @@ func runADRWord(tb testing.TB, tpl *fsmTemplate, t0 time.Time, word []string) (*
 	r := newADRRun(tb, tpl, t0)
 	outs := make([]string, len(word))
 	for i, sym := range word {
-		outs[i] = r.step(sym)
+		outs[i] = r.adrStep(sym)
 	}
 	return r, outs, r.status
 }
@@ -413,11 +413,11 @@ func TestADRTemporal_Claims(t *testing.T) {
 	allow := loadADRSwapAllow(t)
 	tpl, t0 := fsmSetup(t)
 	for _, c := range claims {
-		if !c.expressible() {
+		if !c.adrExpressible() {
 			continue
 		}
 		t.Run(c.id, func(t *testing.T) {
-			word := c.word()
+			word := c.adrWord()
 			r, outs, status := runADRWord(t, tpl, t0, word)
 			defer r.cl.closeDB()
 			err := adrCheck(c.expected, outs[len(outs)-1], status)
@@ -433,11 +433,11 @@ func TestADRTemporal_Claims(t *testing.T) {
 			}
 			last := word[len(word)-1]
 			if strings.HasPrefix(outs[len(outs)-1], "2") {
-				for _, v := range r.identitySwap(t, last, allow) {
+				for _, v := range r.adrIdentitySwap(t, last, allow) {
 					adrOracleVerdict(t, known, c.id, "identity-swap", v)
 				}
 			}
-			if v := r.existenceLeak(t, last); v != "" {
+			if v := r.adrExistenceLeak(t, last); v != "" {
 				adrOracleVerdict(t, known, c.id, "existence-leak", v)
 			}
 		})
@@ -460,7 +460,7 @@ type adrPrincipal struct{ name, bearer string }
 // than the admin subject) and carol (project admin of a project the subject
 // has nothing to do with: another tenant). A principal whose login is
 // refused (bob after suspend-bob) is skipped.
-func (r *adrRun) principals(tb testing.TB) []adrPrincipal {
+func (r *adrRun) adrPrincipals(tb testing.TB) []adrPrincipal {
 	tb.Helper()
 	ctx := context.Background()
 	c := r.cl.core
@@ -531,14 +531,14 @@ func loadADRSwapAllow(tb testing.TB) map[string]bool {
 // identitySwap repeats the last successful call, setup kept, as each other
 // principal. It must be refused unless an allowlist row permits it; a
 // permitted token listing must still not show the subject's token.
-func (r *adrRun) identitySwap(tb testing.TB, sym string, allow map[string]bool) []string {
+func (r *adrRun) adrIdentitySwap(tb testing.TB, sym string, allow map[string]bool) []string {
 	tb.Helper()
 	method, path, body, ok := r.adrSwapCall(sym)
 	if !ok {
 		return nil
 	}
 	var bad []string
-	for _, p := range r.principals(tb) {
+	for _, p := range r.adrPrincipals(tb) {
 		res := r.cl.do(method, path, body, false, p.bearer)
 		tb.Logf("identity swap: %s %s as %s -> %d", method, path, p.name, res.status)
 		if res.status/100 != 2 {
@@ -584,13 +584,13 @@ func adrHasID(v any, id float64) bool {
 // no fixed budget to compare against, so a timing class would be noise.
 // Object-addressed routes where the ADRs are silent are questions
 // (adr-temporal-questions.tsv), not checked here.
-func (r *adrRun) existenceLeak(tb testing.TB, sym string) string {
+func (r *adrRun) adrExistenceLeak(tb testing.TB, sym string) string {
 	tb.Helper()
 	if sym != symPATRevoke {
 		return ""
 	}
 	var carol string
-	for _, p := range r.principals(tb) {
+	for _, p := range r.adrPrincipals(tb) {
 		if p.name == "carol" {
 			carol = p.bearer
 		}

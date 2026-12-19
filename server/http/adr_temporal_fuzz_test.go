@@ -96,26 +96,26 @@ func runADRConcurrent(tb testing.TB, r *adrRun, ev []adrEvent) ([]string, bool) 
 	}
 	outs := make([]string, len(ev))
 	for k := range mid {
-		outs[k] = r.step(ev[k].sym)
+		outs[k] = r.adrStep(ev[k].sym)
 	}
 	copies := make([]*adrRun, last-mid)
 	var wg sync.WaitGroup
 	for k := range copies {
-		copies[k] = r.fork(100000 * (k + 1))
-		wg.Go(func() { outs[mid+k] = copies[k].step(ev[mid+k].sym) })
+		copies[k] = r.adrFork(100000 * (k + 1))
+		wg.Go(func() { outs[mid+k] = copies[k].adrStep(ev[mid+k].sym) })
 	}
 	wg.Wait()
-	base := r.fork(0)
+	base := r.adrFork(0)
 	for _, c := range copies {
-		r.absorb(base, c)
+		r.adrAbsorb(base, c)
 	}
-	outs[last] = r.step(ev[last].sym)
+	outs[last] = r.adrStep(ev[last].sym)
 	return outs, true
 }
 
 // fork copies the client's credentials; the copy shares the server and the
 // clock and numbers its requests from seq so source addresses do not collide.
-func (r *adrRun) fork(seq int) *adrRun {
+func (r *adrRun) adrFork(seq int) *adrRun {
 	cl := *r.cl
 	cl.jar = maps.Clone(r.cl.jar)
 	cl.reqSeq += seq
@@ -125,7 +125,7 @@ func (r *adrRun) fork(seq int) *adrRun {
 // absorb takes over what a forked step changed relative to base (the state
 // all copies were forked from): cookies it set or cleared and any credential
 // it minted. Copies are absorbed in word order, so a later step's change wins.
-func (r *adrRun) absorb(base, c *adrRun) {
+func (r *adrRun) adrAbsorb(base, c *adrRun) {
 	for k, v := range c.cl.jar {
 		if bv, ok := base.cl.jar[k]; !ok || bv != v {
 			r.cl.jar[k] = v
@@ -181,7 +181,7 @@ func adrEnforcedClaims(tb testing.TB) []adrClaim {
 // adrMutantVerdict runs one mutant; it returns "" when the input is vacuous
 // or the claim holds, and the failure otherwise.
 func adrMutantVerdict(t *testing.T, tpl *fsmTemplate, t0 time.Time, c adrClaim, origOuts []string, ev []adrEvent, kind int) (string, bool) {
-	word := c.word()
+	word := c.adrWord()
 	r := newADRRun(t, tpl, t0)
 	defer r.cl.closeDB()
 	var outs []string
@@ -193,7 +193,7 @@ func adrMutantVerdict(t *testing.T, tpl *fsmTemplate, t0 time.Time, c adrClaim, 
 	} else {
 		outs = make([]string, len(ev))
 		for k, e := range ev {
-			outs[k] = r.step(e.sym)
+			outs[k] = r.adrStep(e.sym)
 		}
 	}
 	last := len(ev) - 1
@@ -227,12 +227,12 @@ func FuzzADRTemporalSequence(f *testing.F) {
 		if exceptions[c.id+" "+adrMutNames[k]] {
 			t.Skipf("%s %s: listed exception", c.id, adrMutNames[k])
 		}
-		ev, ok := adrMutate(c.word(), k, int(i), int(j))
+		ev, ok := adrMutate(c.adrWord(), k, int(i), int(j))
 		if !ok {
 			return
 		}
 		tpl, t0 := fsmSetup(t)
-		orig, origOuts, _ := runADRWord(t, tpl, t0, c.word())
+		orig, origOuts, _ := runADRWord(t, tpl, t0, c.adrWord())
 		orig.cl.closeDB()
 		if v, _ := adrMutantVerdict(t, tpl, t0, c, origOuts, ev, k); v != "" {
 			t.Error(v)
@@ -253,7 +253,7 @@ func TestADRTemporal_MutantsDeterministic(t *testing.T) {
 	runs := 0
 	perKind := map[string]int{}
 	for _, c := range adrEnforcedClaims(t) {
-		orig, origOuts, _ := runADRWord(t, tpl, t0, c.word())
+		orig, origOuts, _ := runADRWord(t, tpl, t0, c.adrWord())
 		orig.cl.closeDB()
 		for k := range adrMutKinds {
 			if exceptions[c.id+" "+adrMutNames[k]] {
@@ -261,7 +261,7 @@ func TestADRTemporal_MutantsDeterministic(t *testing.T) {
 			}
 			seen := map[string]bool{}
 			for _, ij := range [][2]int{{0, 1}, {1, 2}, {2, 0}, {3, 1}} {
-				ev, ok := adrMutate(c.word(), k, ij[0], ij[1])
+				ev, ok := adrMutate(c.adrWord(), k, ij[0], ij[1])
 				key := fmt.Sprint(ev)
 				if !ok || seen[key] {
 					continue

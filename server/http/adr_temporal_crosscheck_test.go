@@ -67,7 +67,7 @@ func TestADRTemporal_CrosscheckIntendedModel(t *testing.T) {
 	seen := map[[2]int]bool{}
 	counts := map[string]int{}
 	for _, c := range loadADRClaims(t) {
-		if !c.expressible() {
+		if !c.adrExpressible() {
 			continue
 		}
 		v, note, tr := adrCrossVerdict(m, c)
