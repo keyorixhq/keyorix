@@ -64,7 +64,11 @@ func TestAuthFSM_SnapshotUpToDate(t *testing.T) {
 	}
 	res, seed, maxQ := learnAuthFSM(t)
 	if !res.Complete {
-		t.Fatalf("learn incomplete (%s, seed %d, max queries %d): not comparable with the baseline; raise KEYORIX_AUTH_FSM_MAX_QUERIES", res.StopReason, seed, maxQ)
+		var st strings.Builder
+		_ = mealy.WriteStats(&st, res.Stats)
+		t.Fatalf("learn incomplete (%s, seed %d, max queries %d): not comparable with the baseline.\n"+
+			"Queries below the maximum mean the 10-minute cap stopped it: rerun on an idle machine; "+
+			"otherwise raise KEYORIX_AUTH_FSM_MAX_QUERIES.\n%s", res.StopReason, seed, maxQ, st.String())
 	}
 	cur, err := mealy.NewSnapshot(res.Hypothesis, authFSMProbes, os.Getenv("KEYORIX_AUTH_FSM_COMMIT"))
 	if err != nil {

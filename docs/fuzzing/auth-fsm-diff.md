@@ -57,7 +57,9 @@ scripts/fuzz/auth-fsm-diff.sh                    # relearn, diff against the bas
 scripts/fuzz/auth-fsm-diff.sh --compare OLD NEW  # diff two snapshot files
 ```
 
-A run takes about 5 minutes on a laptop (seed 1, query budget 60000). The
+A run takes about 7 minutes on an otherwise idle laptop (seed 1, query budget
+60000, about 36000 queries used) against a 10-minute wall-clock cap: run it
+alone, since a concurrent `go test` run can push it over the cap. The
 script builds the test binary once and keeps the snapshot, the diff and the
 learn log under `.scratch/auth-fsm-diff/`. An incomplete learn (budget or
 wall-clock cap reached) exits 2 and writes no snapshot: a truncated machine
