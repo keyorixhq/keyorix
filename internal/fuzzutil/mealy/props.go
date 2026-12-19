@@ -1,8 +1,10 @@
 package mealy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -72,11 +74,17 @@ type PropertyResult struct {
 	Detail        string
 }
 
+// maxPropertyFile bounds a property file; the reviewed list is a few kilobytes.
+const maxPropertyFile = 1 << 20
+
 // ParsePropertyFile reads a property file and checks that every property has
 // an id, a known kind, a statement and a citation.
 func ParsePropertyFile(b []byte) (*PropertyFile, error) {
 	var f PropertyFile
-	dec := json.NewDecoder(strings.NewReader(string(b)))
+	if len(b) > maxPropertyFile {
+		return nil, fmt.Errorf("mealy: property file is %d bytes, the limit is %d", len(b), maxPropertyFile)
+	}
+	dec := json.NewDecoder(io.LimitReader(bytes.NewReader(b), maxPropertyFile))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("mealy: property file: %w", err)
