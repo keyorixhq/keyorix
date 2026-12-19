@@ -60,7 +60,7 @@ func Decode(data []byte, ops, maxSteps int, advances []time.Duration) []Step {
 	for i := range n {
 		b := data[3*i : 3*i+3]
 		steps = append(steps, Step{
-			Op:      b[0] % byte(ops),
+			Op:      byte(int(b[0]) % ops & 0xff),
 			Arg:     b[1],
 			Advance: advances[int(b[2])%len(advances)],
 		})
@@ -140,7 +140,7 @@ func IsChild(name string) bool { return os.Getenv(ChildEnv) == name }
 // cannot be observed in-process; the parent asserts on the child's output.
 func RunChild(t testing.TB, name string, extraEnv ...string) (output string, failed bool) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^"+name+"$", "-test.count=1", "-test.timeout=2m") // #nosec G204 -- re-runs this test binary itself // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- os.Args[0] is this test binary; name is the caller's own test name, never external input
+	cmd := exec.Command(os.Args[0], "-test.run=^"+name+"$", "-test.count=1", "-test.timeout=2m") // #nosec G204 G702 -- re-runs this test binary itself // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- os.Args[0] is this test binary; name is the caller's own test name, never external input
 	cmd.Env = append(os.Environ(), ChildEnv+"="+name)
 	cmd.Env = append(cmd.Env, extraEnv...)
 	out, err := cmd.CombinedOutput()
