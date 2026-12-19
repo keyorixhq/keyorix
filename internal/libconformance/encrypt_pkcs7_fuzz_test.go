@@ -69,6 +69,50 @@ func FuzzPKCS7Encrypt(f *testing.F) {
 	})
 }
 
+// isolatePSKArg returns a copy of b whose capacity equals its length (nil stays
+// nil). pkcs7's pad() does append(content, padding...) on the caller's slice, so
+// a content slice with spare capacity gets the padding written into the memory
+// behind it. The fuzz engine hands content and key out of one backing array, so
+// that overwrote the key after the cipher was built and the round-trip oracle
+// failed with "invalid padding" on inputs that replay fine from a corpus file.
+// A clipped copy makes append reallocate instead.
+func isolatePSKArg(b []byte) []byte {
+	c := bytes.Clone(b)
+	return c[:len(c):len(c)]
+}
+
+// TestEncryptUsingPSKRoundTripAliasedArgs pins the harness's protection against
+// the pad() overwrite described at isolatePSKArg: content and key sharing one
+// backing array, as the fuzz engine passes them, must still round-trip.
+func TestEncryptUsingPSKRoundTripAliasedArgs(t *testing.T) {
+	buf := make([]byte, 64)
+	copy(buf, "abc")
+	copy(buf[3:], []byte{1, 2, 3, 4, 5, 6, 7, 8})
+	content, key := isolatePSKArg(buf[:3]), isolatePSKArg(buf[3:11:11])
+	wantKey := bytes.Clone(key)
+	env, err := pkcs7.EncryptUsingPSK(content, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(key, wantKey) {
+		t.Fatalf("EncryptUsingPSK modified the isolated key: %x -> %x", wantKey, key)
+	}
+	p7, err := pkcs7.Parse(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p7.DecryptUsingPSK(key)
+	if err != nil {
+		t.Fatalf("DecryptUsingPSK: %v", err)
+	}
+	if !bytes.Equal(got, []byte("abc")) {
+		t.Fatalf("round trip changed the content: %q", got)
+	}
+	if isolatePSKArg(nil) != nil {
+		t.Fatal("isolatePSKArg turned nil into non-nil: EncryptUsingPSK(nil key) behaviour would change")
+	}
+}
+
 // FuzzPKCS7EncryptUsingPSK fuzzes pkcs7.EncryptUsingPSK with arbitrary
 // content and arbitrary PSK bytes.  Exercises the cipher-key-size validation
 // path (DES requires 8 bytes, AES requires 16/24/32; a wrong size must return
@@ -86,6 +130,7 @@ func FuzzPKCS7EncryptUsingPSK(f *testing.F) {
 	f.Add(make([]byte, 1024), []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08})
 
 	f.Fuzz(func(t *testing.T, content []byte, key []byte) {
+		content, key = isolatePSKArg(content), isolatePSKArg(key)
 		var (
 			env []byte
 			err error
