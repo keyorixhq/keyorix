@@ -52,7 +52,7 @@ func anchorSeeds() []auditverify.ExternalAnchorBundle {
 		{ChainedEvents: 1, HeadID: 1, HeadHash: "aa", KeyVersion: "1", Signature: "bb"},
 		{ChainedEvents: math.MaxInt64, HeadID: math.MaxUint64, HeadHash: "aa", Signature: "bb"},
 		{ChainedEvents: math.MinInt64, HeadID: 1<<53 + 1, HeadHash: "aa", Signature: "bb"},
-		{ChainedEvents: 0, HeadID: 0, HeadHash: "é​‮", Signature: "\"\\/<>&", AnchorToken: []byte{0, 1, 0xff}, AnchorProvider: "tsa", DeploymentID: "dep.1"},
+		{ChainedEvents: 0, HeadID: 0, HeadHash: "é\u200b\u202e", Signature: "\"\\/<>&", AnchorToken: []byte{0, 1, 0xff}, AnchorProvider: "tsa", DeploymentID: "dep.1"},
 	}
 }
 
