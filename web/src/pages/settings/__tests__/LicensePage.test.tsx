@@ -117,6 +117,18 @@ describe('LicensePage — success state', () => {
         expect(screen.getByText('license expires on 2026-09-01 — renew soon')).toBeInTheDocument();
     });
 
+    it('shows a warning-toned (not error) banner for an active license that carries a note', () => {
+        // An unbound feature licence works but Reason says so: a note, not a failure.
+        const note = 'license is not bound to a deployment (no deployment_id)';
+        useLicenseStatus.mockReturnValue({
+            data: { ...activeLicense, state: 'active', reason: note },
+            isLoading: false,
+            isError: false,
+        });
+        render(<LicensePage />);
+        expect(screen.getByText(note).style.color).toBe('var(--warning)');
+    });
+
     it('shows an error-toned reason banner for an expired license', () => {
         useLicenseStatus.mockReturnValue({
             data: {

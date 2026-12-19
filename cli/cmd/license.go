@@ -95,8 +95,9 @@ func runLicenseInstall(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("load trusted keys: %w", err)
 	}
 	st := licenseverify.Evaluate(token, reg, licenseInstallDeployment, time.Now().UTC(), graceOf(licenseInstallGraceHours))
-	// Fail-safe: a degraded license still installs (so a later renewal/clock-fix can
-	// activate it), but never store an unparseable/forged token.
+	// Fail-safe: an expired or none-state license still installs (a later renewal activates
+	// it), but never store an invalid token: unparseable, forged, bound to another
+	// deployment, or issued after this host's clock (fix the clock, then install).
 	if st.State == licenseverify.StateInvalid {
 		return fmt.Errorf("refusing to install an invalid license: %s", st.Reason)
 	}

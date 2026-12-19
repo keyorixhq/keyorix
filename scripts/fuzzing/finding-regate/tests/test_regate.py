@@ -59,10 +59,18 @@ def _ok_runner(cmd, cwd):
     if "-run" in cmd:
         pattern = cmd[cmd.index("-run") + 1]
         func, _, seed = pattern.partition("$/")
-        func = re.sub(r"\\(.)", r"\1", func.lstrip("^"))
+        func = re.sub(r"\\(.)", r"\1", func.lstrip("^").rstrip("$"))
         seed = re.sub(r"\\(.)", r"\1", seed)
-        out += f"--- PASS: {func} (0.00s)\n    --- PASS: {func}/{seed} (0.00s)\n"
+        seeds = [seed] if seed else _seeds_in(cwd, func)
+        out += f"--- PASS: {func} (0.00s)\n"
+        out += "".join(f"    --- PASS: {func}/{sd} (0.00s)\n" for sd in seeds)
     return 0, out
+
+
+def _seeds_in(pkg_dir, func):
+    """Seed names a batched `go test -run ^Func$` would run as subtests."""
+    d = os.path.join(pkg_dir, "testdata", "fuzz", func)
+    return sorted(os.listdir(d)) if os.path.isdir(d) else []
 
 
 def _fail_runner(cmd, cwd):
@@ -74,9 +82,12 @@ def _runner_for_seed(failing_seed: str, fail_burst: bool = False):
     """Return a runner that fails only when replaying the named seed (or burst)."""
     def runner(cmd, cwd):
         # Detect seed replay: -run flag contains the seed name
-        is_replay = any(failing_seed in arg for arg in cmd)
         is_burst = any("-fuzz" in arg for arg in cmd)
-        if is_replay or (fail_burst and is_burst):
+        is_replay = "-run" in cmd and not is_burst
+        if is_replay and failing_seed in _seeds_in(cwd, "FuzzFoo") + [
+                a for a in cmd if failing_seed in a]:
+            return 1, f"--- FAIL: FuzzFoo (0.00s)\n    --- FAIL: FuzzFoo/{failing_seed} (0.00s)\n"
+        if fail_burst and is_burst:
             return _fail_runner(cmd, cwd)
         return _ok_runner(cmd, cwd)
     return runner
@@ -562,9 +573,8 @@ class TestMain_PackageOnlyNeverPasses(unittest.TestCase):
         import io
         from contextlib import redirect_stderr, redirect_stdout
         import regate
-        with mock.patch("regate_lib.subprocess.run",
-                        side_effect=lambda cmd, **kw: mock.Mock(
-                            returncode=0, stdout="ok\n", stderr="")), \
+        with mock.patch("regate_lib.make_runner",
+                        return_value=lambda cmd, cwd: (0, "ok\n")), \
                 redirect_stdout(io.StringIO()), \
                 redirect_stderr(io.StringIO()) as err:
             regate.main([

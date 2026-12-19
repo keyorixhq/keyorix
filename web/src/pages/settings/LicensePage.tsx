@@ -81,10 +81,11 @@ const formatExpiry = (iso: string): string => {
 
 // ReasonBanner surfaces why the entitlement is degraded (expiring, expired, invalid,
 // or no license installed) — mirrors the admin warning the server itself logs at
-// startup. Hidden for a healthy Active license (Reason is empty).
+// startup. Hidden for a healthy, bound Active license (Reason is empty); an Active license
+// can still carry a note (for example, not bound to a deployment), shown in the warn tone.
 const ReasonBanner: React.FC<{ state: LicenseState; reason: string }> = ({ state, reason }) => {
     if (!reason) return null;
-    const tone = state === 'expiring_soon' ? 'warn' : 'error';
+    const tone = state === 'expiring_soon' || state === 'active' ? 'warn' : 'error';
     return (
         <div
             className="rounded-xl border mb-6 px-4 py-3 text-sm"
