@@ -121,7 +121,7 @@ cli	keyorix system token-expiry-check	D	system.go:154 systemTokenExpiryCheckCmd.
 # primary write commits, then a trailing best-effort audit-log write whose
 # failure cannot corrupt the already-committed state -- recurs across most
 # of the remaining REVIEW rows; see individual reasons below.
-cli	keyorix trust keygen	C	cli/cmd/trust.go:124-129 writes private.pem then public.pem via two independent securefiles writes; a crash between leaves an orphaned private key with no public key -- a local air-gapped signing-key artifact, not corrupted server state; operator reruns with --force to complete, or discards and starts over.
+cli	keyorix trust keygen	C	cli/cmd/trust.go:183-188 writes private.pem then public.pem via two independent securefiles writes; a crash between leaves an orphaned private key with no public key -- a local air-gapped signing-key artifact, not corrupted server state; keygen then refuses that key-id (the pair cannot be named for --force --replaces), so the operator deletes the orphan by hand or uses a new key-id.
 cli	keyorix user force-password-reset	D	cli/cmd/user.go:539-553 RunE validates flags and calls runAccountStateChange, a thin wrapper issuing ONE REST call (RequirePasswordResetWithResponse) per action; no local state writes.
 cli	keyorix user reactivate	D	cli/cmd/user.go:524-537 RunE validates flags and calls runAccountStateChange -> ReactivateUserWithResponse, a single REST call; no local writes.
 cli	keyorix user resend-setup-link	D	cli/cmd/user.go:677-722 RunE makes a single REST call (ResendSetupLinkWithResponse) then prints the result; no local state writes.

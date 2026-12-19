@@ -85,14 +85,14 @@ func run(bin string, args ...string) (string, error) {
 	return buf.String(), err
 }
 
-var specRE = regexp.MustCompile(`Keys?B64=([A-Za-z0-9._-]+=[A-Za-z0-9+/]+=*)"`)
+var specRE = regexp.MustCompile(`Keys?B64=([A-Za-z0-9._-]+=[A-Za-z0-9+/]+=*)@[0-9]{4}-[0-9]{2}-[0-9]{2}"`)
 
 // keygen runs `keyorix trust keygen` and returns the private key PEM path and the
-// "keyID=base64" line it prints for embedding.
+// "keyID=base64" part of the line it prints for embedding (callers add their own validity end).
 func keygen(t *testing.T, bin, purpose, keyID string) (privPath, spec string) {
 	t.Helper()
 	dir := t.TempDir()
-	out, err := run(bin, "trust", "keygen", "--purpose", purpose, "--key-id", keyID, "--dir", dir)
+	out, err := run(bin, "trust", "keygen", "--purpose", purpose, "--key-id", keyID, "--valid-until", "2999-12-31", "--dir", dir)
 	if err != nil {
 		t.Fatalf("trust keygen %s %s: %v\n%s", purpose, keyID, err, out)
 	}

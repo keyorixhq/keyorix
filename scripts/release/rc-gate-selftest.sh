@@ -18,6 +18,13 @@
 #   6. --check-result accepts the green TSV (with its hooks line rewritten to "none": this selftest
 #      can only run through hooks, a real run has none) and refuses a FAIL, a SKIP, a missing leg,
 #      another candidate and a file that is not a gate result;
+#   8. the Linux leg (RC-GATE-LINUX-1): --check-result requires platform=linux_amd64 and says why on a
+#      darwin result; the result records the checked-out commit and the SHA-256 of every binary
+#      drilled, and --check-result refuses without them (and, with --commit / --checksums, a
+#      different commit or a hash the release does not publish); cosign missing, older than 3 or
+#      unreadable is a FAIL leg; the air-gapped server leg fails for a server that does not start,
+#      accepts ACME certificates or a cloud KMS, differs from checksums.txt, is not published, and (in
+#      a real network namespace, Linux only) one that dials out; a binary changed during the run is a FAIL.
 #   7. a result that cannot lie (F-09/F-10): every hook that was set is recorded with its value, the
 #      candidate's checksums.txt SHA-256 is recorded, --check-result refuses a result made through
 #      any hook, one with no hooks line or no well-formed checksum line, and (--checksums FILE) one
@@ -36,20 +43,53 @@ check() { # <name> <exit-status-of-the-case> (0 = pass)
 }
 sha256_of() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-PLAT=testos_testarch
+PLAT=linux_amd64
 CAND=v1.0.0-rc.1
 PREV=v0.9.10
 
 # --- fixture release tree --------------------------------------------------------------------------
-mk_world() { # TAG: the files a tag publishes, as far as the gate reads them
-    local d="$WORK/assets/$1" f
+AIRGAP_MODE_FILE="$WORK/airgap-mode" # read by the air-gapped server stub (the probe starts it with an empty environment)
+airgap_mode() { printf '%s\n' "$1" >"$AIRGAP_MODE_FILE"; }
+airgap_mode good
+mk_airgap_stub() { # FILE: a stand-in for keyorix-server-airgap_*; behaviour from $AIRGAP_MODE_FILE
+    cat >"$1" <<EOF
+#!/bin/sh
+mode=\$(cat "$AIRGAP_MODE_FILE")
+if [ "\$1" = --version ]; then [ "\$mode" = no-version ] && exit 3; echo "keyorix-server vX (air-gapped selftest fixture)"; exit 0; fi
+cfg=\${KEYORIX_CONFIG_PATH:-}
+serve() {
+    [ "\$mode" = dial-out ] && { sh -c 'exec 3<>/dev/tcp/192.0.2.1/9' 2>/dev/null || bash -c 'exec 3<>/dev/tcp/192.0.2.1/9' 2>/dev/null || true; }
+    [ "\$mode" = dial-name ] && { bash -c 'exec 3<>/dev/tcp/updates.example.com/443' 2>/dev/null || true; } # a phone-home by hostname
+    port=\$(sed -n 's/.*port: "\([0-9]*\)".*/\1/p' "\$cfg")
+    exec python3 -c 'import http.server,sys; http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), type("H", (http.server.BaseHTTPRequestHandler,), {"do_GET": lambda s: (s.send_response(200), s.end_headers()), "log_message": lambda *a: None})).serve_forever()' "\$port"
+}
+if grep -q auto_cert "\$cfg"; then
+    [ "\$mode" = accept-autocert ] && serve
+    echo "Configuration is invalid: server.http.tls.auto_cert: true is not available in this build" >&2; exit 78
+fi
+if grep -q aws-kms "\$cfg"; then
+    [ "\$mode" = accept-kms ] && serve
+    echo 'encryption key_provider type "aws-kms" is not available in this build (its cloud SDK was excluded at compile time)' >&2; exit 78
+fi
+[ "\$mode" = no-boot ] && { echo "boom" >&2; exit 1; }
+serve
+EOF
+    chmod +x "$1"
+}
+mk_world() { # TAG [PLATFORM [noairgap]]: the files a tag publishes, as far as the gate reads them
+    local d="$WORK/assets/$1" f pl=${2:-$PLAT} files
     mkdir -p "$d"
     for f in keyorix-server keyorix; do
-        printf '#!/bin/sh\necho "%s %s (selftest fixture)"\n' "$f" "$1" >"$d/${f}_$PLAT"
-        chmod +x "$d/${f}_$PLAT"
+        printf '#!/bin/sh\necho "%s %s (selftest fixture)"\n' "$f" "$1" >"$d/${f}_$pl"
+        chmod +x "$d/${f}_$pl"
     done
-    printf '{"bomFormat":"CycloneDX"}\n' >"$d/keyorix_${PLAT}_sbom.cdx.json"
-    for f in keyorix-server_$PLAT keyorix_$PLAT keyorix_${PLAT}_sbom.cdx.json; do
+    files="keyorix-server_$pl keyorix_$pl keyorix_${pl}_sbom.cdx.json"
+    if [ "${3:-}" != noairgap ] && [ "$pl" = "$PLAT" ]; then
+        mk_airgap_stub "$d/keyorix-server-airgap_$pl"
+        files="$files keyorix-server-airgap_$pl"
+    fi
+    printf '{"bomFormat":"CycloneDX"}\n' >"$d/keyorix_${pl}_sbom.cdx.json"
+    for f in $files; do
         printf '%s  %s\n' "$(sha256_of "$d/$f")" "$f"
     done >"$d/checksums.txt"
     printf 'sig\n' >"$d/checksums.txt.sig"
@@ -57,6 +97,21 @@ mk_world() { # TAG: the files a tag publishes, as far as the gate reads them
 }
 mk_world "$CAND"
 mk_world "$PREV"
+CAND2=v1.0.0-rc.2 # publishes no air-gapped server
+mk_world "$CAND2" "$PLAT" noairgap
+CAND3=v1.0.0-rc.3 # a macOS candidate: the platform the old gate would happily run on a Mac
+PREV3=v0.9.9
+mk_world "$CAND3" darwin_arm64
+mk_world "$PREV3" darwin_arm64
+# a cosign for the PATH of every gate run: its version comes from STUB_COSIGN_VERSION
+mkdir -p "$WORK/bin"
+cat >"$WORK/bin/cosign" <<'EOF'
+#!/bin/sh
+[ "$1" = version ] || exit 2
+case ${STUB_COSIGN_VERSION:-v3.0.2} in none) exit 0 ;; esac
+printf 'GitVersion:    %s\n' "${STUB_COSIGN_VERSION:-v3.0.2}"
+EOF
+chmod +x "$WORK/bin/cosign"
 cat >"$WORK/releases.json" <<'EOF'
 [
  {"tag_name": "v1.0.0",       "draft": false, "prerelease": false},
@@ -96,6 +151,7 @@ mode="${!var:-pass}"
     echo "CLI=$DRILL_CLI_BIN"
     echo "PG=${DRILL_PG_DSN_FILE:-}|${DRILL_PG_DSN_FILE2:-}|${DRILL_PG_DSN_FILE3:-}"
 } >"$STUB_RECORD_DIR/$name.$DRILL_BACKEND"
+[ -z "${STUB_SWAP_BIN:-}" ] || echo "# changed by the drill" >>"$DRILL_SERVER_BIN"
 label="$(printf '%s' "$name" | tr 'a-z-' 'A-Z ') DRILL"
 case "$mode" in
     pass) echo "    elapsed: 1s (backend: $DRILL_BACKEND)"; echo "$label PASSED" ;;
@@ -122,7 +178,8 @@ gate() {
     TSV="$WORK/dir-$name/rc-gate-result.tsv"
     mkdir -p "$REC"
     GRC=0
-    env RC_GATE_ASSET_BASE="$WORK/assets" RC_GATE_PLATFORM="$PLAT" RC_GATE_VERIFY_SCRIPT="$WORK/stub/verify.sh" \
+    env PATH="$WORK/bin:$PATH" RC_GATE_AIRGAP_NETNS=none RC_GATE_AIRGAP_PORT=${RC_GATE_SELFTEST_PORT:-18493} RC_GATE_AIRGAP_DWELL=0 \
+        RC_GATE_ASSET_BASE="$WORK/assets" RC_GATE_PLATFORM="${STUB_PLATFORM:-$PLAT}" RC_GATE_VERIFY_SCRIPT="$WORK/stub/verify.sh" \
         RC_GATE_DRILLS_DIR="$WORK/stub/drills" RC_GATE_RELEASES_JSON="$WORK/releases.json" \
         RC_GATE_PG_DSN_DIR="$WORK/pg" STUB_RECORD_DIR="$REC" DRILL_PG_DSN_FILE=/leak/must-not-reach-sqlite \
         ${envs[@]+"${envs[@]}"} \
@@ -136,7 +193,7 @@ drills_started() { find "$REC" -name 'upgrade.*' -o -name 'backup-restore.*' | w
 gate green -- "$CAND"
 rc=0
 [ "$GRC" -eq 0 ] || rc=1
-for leg in download verify-release previous.checksum upgrade.sqlite upgrade.postgres backup-restore.sqlite backup-restore.postgres; do
+for leg in cosign download verify-release previous.checksum upgrade.sqlite upgrade.postgres backup-restore.sqlite backup-restore.postgres airgap.server binaries; do
     [ "$(leg_status "$leg")" = PASS ] || { echo "  $leg: '$(leg_status "$leg")'"; rc=1; }
 done
 grep -q '^RC GATE PASSED' "$GOUT" || rc=1
@@ -321,13 +378,18 @@ check "pick_previous: a final candidate gets the next lower release, the oldest 
 HOOKED="$WORK/dir-green/rc-gate-result.tsv" # made through the fixture hooks, as every selftest run is
 # clean_of FILE OUT: what a real run (no test hook set) would have written, so the accept/refuse
 # cases below test --check-result alone; the hooks line is the only thing that differs
-clean_of() { awk -F'\t' 'BEGIN { OFS = "\t" } /^# hooks/ { print "# hooks", "none"; next } { print }' "$1" >"$2"; }
+# (and the commit/worktree a real run in a clean git checkout records; the real ones are tested apart)
+FAKE_COMMIT=0123456789abcdef0123456789abcdef01234567
+clean_of() {
+    awk -F'\t' -v c="$FAKE_COMMIT" 'BEGIN { OFS = "\t" } /^# hooks/ { print "# hooks", "none"; next } /^# commit/ { print "# commit", c; next } /^# worktree/ { print "# worktree", "clean"; next } { print }' "$1" >"$2"
+}
 GREEN="$WORK/green-clean.tsv"
 clean_of "$HOOKED" "$GREEN"
 chk() { # [--allow-skip] [--checksums FILE] FILE [CANDIDATE]
     local -a pre=()
     if [ "$1" = "--allow-skip" ]; then pre=(--allow-skip); shift; fi
     if [ "$1" = "--checksums" ]; then pre+=(--checksums "$2"); shift 2; fi
+    if [ "$1" = "--commit" ]; then pre+=(--commit "$2"); shift 2; fi
     "$GATE" ${pre[@]+"${pre[@]}"} --check-result "$@" >"$WORK/chk.out" 2>"$WORK/chk.err"
 }
 rc=0
@@ -404,6 +466,287 @@ rc=0
 printf 'leg\tstatus\tdetail\nupgrade.sqlite\tPASS\tx\n' >"$WORK/not-a-result.tsv"
 chk "$WORK/not-a-result.tsv" && rc=1
 check "--check-result refuses a file that is not an rc-gate result" "$rc"
+
+# --- 8. the Linux leg (RC-GATE-LINUX-1) ---------------------------------------------------------------
+# 8a. the result says what was checked out and which binaries were drilled
+rc=0
+want_air=$(sha256_of "$WORK/assets/$CAND/keyorix-server-airgap_$PLAT")
+want_srv=$(sha256_of "$WORK/assets/$CAND/keyorix-server_$PLAT")
+want_cli=$(sha256_of "$WORK/assets/$CAND/keyorix_$PLAT")
+want_prev=$(sha256_of "$WORK/assets/$PREV/keyorix-server_$PLAT")
+for want in "candidate-airgap-server	keyorix-server-airgap_$PLAT	$want_air" "candidate-server	keyorix-server_$PLAT	$want_srv" \
+    "candidate-cli	keyorix_$PLAT	$want_cli" "previous-server	keyorix-server_$PLAT	$want_prev"; do
+    grep -qxF "# binary	$want" "$HOOKED" || { echo "  missing in the result: $want"; rc=1; }
+done
+check "the result records the SHA-256 of every binary drilled (candidate server, CLI, air-gapped server, previous server)" "$rc"
+
+rc=0
+if git -C "$HERE" rev-parse HEAD >/dev/null 2>&1; then
+    head_sha=$(git -C "$HERE" rev-parse HEAD)
+    grep -qx "# commit	$head_sha" "$HOOKED" || { echo "  recorded: $(grep '^# commit' "$HOOKED")"; rc=1; }
+    grep -qE '^# worktree	(clean|modified)$' "$HOOKED" || rc=1
+else
+    echo "  (not a git checkout: only the 'unknown' path is checked)"
+    grep -qx "# commit	unknown" "$HOOKED" || rc=1
+fi
+check "the result records the commit that was checked out, and whether its tracked files were modified" "$rc"
+
+# 8b. --check-result: the platform, with the reason
+rc=0
+gate darwin RC_GATE_PLATFORM=darwin_arm64 -- "$CAND3" "$PREV3"
+[ "$GRC" -eq 0 ] || { echo "  the darwin gate run itself exited $GRC"; grep -v '^PASS' "$GOUT" | head -n 12; head -n 5 "$WORK/err-darwin.txt"; rc=1; }
+head -n 1 "$TSV" | grep -q 'platform=darwin_arm64' || rc=1
+[ "$(leg_status airgap.server)" = SKIP ] || rc=1
+leg_detail airgap.server | grep -q 'Linux binary' || rc=1
+clean_of "$TSV" "$WORK/darwin-clean.tsv"
+chk "$WORK/darwin-clean.tsv" "$CAND3" && { echo "  a darwin result was accepted"; rc=1; }
+grep -q 'macOS' "$WORK/chk.err" && grep -q 'linux_amd64' "$WORK/chk.err" && grep -q 'air-gapped' "$WORK/chk.err" || { echo "  refusal text: $(cat "$WORK/chk.err")"; rc=1; }
+check "--check-result refuses a darwin result and says why (no binary a customer installs was drilled)" "$rc"
+
+rc=0
+sed 's/platform=linux_amd64/platform=linux_arm64/' "$GREEN" >"$WORK/arm64.tsv"
+chk "$WORK/arm64.tsv" "$CAND" && rc=1
+grep -q "platform 'linux_arm64'\|platform linux_arm64" "$WORK/chk.err" || { cat "$WORK/chk.err"; rc=1; }
+sed 's/platform=linux_amd64\t//; s/\tplatform=linux_amd64//' "$GREEN" | awk 'NR == 1 { gsub(/\tplatform=[^\t]*/, "") } { print }' >"$WORK/noplat.tsv"
+chk "$WORK/noplat.tsv" "$CAND" && rc=1
+check "--check-result refuses linux_arm64 and a header with no platform (only linux_amd64 signs off)" "$rc"
+
+rc=0
+(
+    # shellcheck source=rc-gate.sh
+    # shellcheck disable=SC1091
+    source "$GATE"
+    set +e
+    # a platform value other than this host's is a test hook; the host's own value is not
+    other=$(RC_GATE_PLATFORM=nowhere_nothing hooks_in_use)
+    case $other in *RC_GATE_PLATFORM=nowhere_nothing*) ;; *) echo "  other platform not a hook: $other"; exit 1 ;; esac
+    own=$(RC_GATE_PLATFORM=$(detect_platform) hooks_in_use)
+    [ "${own% }" = none ] || { echo "  the host's own platform counted as a hook: $own"; exit 2; }
+    net=$(RC_GATE_AIRGAP_NETNS=none hooks_in_use)
+    case $net in *RC_GATE_AIRGAP_NETNS=none*) ;; *) echo "  RC_GATE_AIRGAP_NETNS not recorded: $net"; exit 3 ;; esac
+) || rc=$?
+check "RC_GATE_PLATFORM (other than the host's own) and RC_GATE_AIRGAP_NETNS are recorded as hooks (exit $rc)" "$rc"
+
+# 8c. --check-result: the commit
+rc=0
+sed '/^# commit/d' "$GREEN" >"$WORK/no-commit.tsv"
+chk "$WORK/no-commit.tsv" "$CAND" && { echo "  no commit line accepted"; rc=1; }
+awk -F'\t' 'BEGIN { OFS = "\t" } /^# commit/ { $2 = "unknown" } { print }' "$GREEN" >"$WORK/unknown-commit.tsv"
+chk "$WORK/unknown-commit.tsv" "$CAND" && { echo "  commit unknown accepted"; rc=1; }
+awk -F'\t' 'BEGIN { OFS = "\t" } /^# commit/ { $2 = "abc123" } { print }' "$GREEN" >"$WORK/short-commit.tsv"
+chk "$WORK/short-commit.tsv" "$CAND" && { echo "  an abbreviated commit accepted"; rc=1; }
+check "--check-result refuses a result with no commit, 'unknown' or a malformed one" "$rc"
+
+rc=0
+awk -F'\t' 'BEGIN { OFS = "\t" } /^# worktree/ { $2 = "modified" } { print }' "$GREEN" >"$WORK/modified.tsv"
+chk "$WORK/modified.tsv" "$CAND" && { echo "  a modified worktree accepted"; rc=1; }
+grep -q 'modified' "$WORK/chk.err" || rc=1
+sed '/^# worktree/d' "$GREEN" >"$WORK/no-worktree.tsv"
+chk "$WORK/no-worktree.tsv" "$CAND" && { echo "  no worktree line accepted"; rc=1; }
+check "--check-result refuses a result made from a modified checkout or with no worktree line" "$rc"
+
+rc=0
+chk --commit "$FAKE_COMMIT" "$GREEN" "$CAND" || { cat "$WORK/chk.err"; rc=1; }
+"$GATE" --commit ffffffffffffffffffffffffffffffffffffffff --check-result "$GREEN" "$CAND" >/dev/null 2>"$WORK/chk.err" && { echo "  another commit accepted"; rc=1; }
+grep -q "$FAKE_COMMIT" "$WORK/chk.err" || rc=1
+"$GATE" --commit abc --check-result "$GREEN" "$CAND" >/dev/null 2>&1 && { echo "  a short --commit accepted"; rc=1; }
+check "--check-result --commit SHA accepts that commit, refuses another, and refuses a SHA that is not 40 hex digits" "$rc"
+
+# 8d. --check-result: the binaries
+rc=0
+for role in candidate-server candidate-cli candidate-airgap-server previous-server; do
+    grep -v "^# binary	$role	" "$GREEN" >"$WORK/no-bin.tsv"
+    chk "$WORK/no-bin.tsv" "$CAND" && { echo "  accepted without $role"; rc=1; }
+    grep -q "$role" "$WORK/chk.err" || { echo "  refusal does not name $role"; rc=1; }
+done
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "# binary" && $2 == "candidate-cli" { $4 = "nothex" } { print }' "$GREEN" >"$WORK/bad-bin.tsv"
+chk "$WORK/bad-bin.tsv" "$CAND" && { echo "  a malformed binary hash accepted"; rc=1; }
+check "--check-result refuses a result that lacks a binary line (any of the four) or has a malformed hash" "$rc"
+
+rc=0
+chk --checksums "$WORK/assets/$CAND/checksums.txt" "$GREEN" "$CAND" || { cat "$WORK/chk.err"; rc=1; }
+for role in candidate-server candidate-cli candidate-airgap-server; do
+    awk -F'\t' -v r="$role" 'BEGIN { OFS = "\t" } $1 == "# binary" && $2 == r { $4 = "0000000000000000000000000000000000000000000000000000000000000000" } { print }' "$GREEN" >"$WORK/other-bin.tsv"
+    chk --checksums "$WORK/assets/$CAND/checksums.txt" "$WORK/other-bin.tsv" "$CAND" && { echo "  $role with a hash the release does not publish accepted"; rc=1; }
+    grep -q "$role" "$WORK/chk.err" || rc=1
+done
+check "--check-result --checksums refuses a drilled candidate binary whose hash is not the published one (server, CLI, air-gapped)" "$rc"
+
+# the recorded binary name is bound to the sign-off platform: an arm64 name with that file's own published hash is no sign-off
+rc=0
+for role in candidate-server candidate-cli candidate-airgap-server; do
+    # the release publishes the arm64 file under the very hash the amd64 binary has, so only the name can give it away
+    armname=$(awk -F'\t' -v r="$role" '$1 == "# binary" && $2 == r { n = $3 } END { sub(/_linux_amd64$/, "_linux_arm64", n); print n }' "$GREEN")
+    armsum=$(awk -F'\t' -v r="$role" '$1 == "# binary" && $2 == r { s = $4 } END { print s }' "$GREEN")
+    case $armname in *_linux_arm64) ;; *) echo "  fixture has no _linux_amd64 name for $role"; rc=1; continue ;; esac
+    { cat "$WORK/assets/$CAND/checksums.txt"; printf '%s  %s\n' "$armsum" "$armname"; } >"$WORK/arm-checksums.txt"
+    awk -F'\t' -v r="$role" -v n="$armname" -v c="$(sha256_of "$WORK/arm-checksums.txt")" 'BEGIN { OFS = "\t" } $1 == "# binary" && $2 == r { $3 = n } $1 == "# checksums-sha256" { $2 = c } { print }' "$GREEN" >"$WORK/arm-name.tsv"
+    chk --checksums "$WORK/arm-checksums.txt" "$WORK/arm-name.tsv" "$CAND" && { echo "  $role named as an arm64 binary accepted"; rc=1; }
+    grep -q "not bound to the sign-off platform" "$WORK/chk.err" || { echo "  refusal is not the name binding: $(head -n 1 "$WORK/chk.err")"; rc=1; }
+done
+check "--check-result --checksums refuses a candidate binary recorded under another platform's name (server, CLI, air-gapped)" "$rc"
+
+# 8e. cosign
+gate cosign-v2 STUB_COSIGN_VERSION=v2.5.2 -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status cosign)" = FAIL ] || rc=1
+leg_detail cosign | grep -q 'older than v3' || rc=1
+grep -q '^RC GATE FAILED' "$GOUT" || rc=1
+clean_of "$TSV" "$WORK/cosign-v2-clean.tsv"
+chk --allow-skip "$WORK/cosign-v2-clean.tsv" "$CAND" && { echo "  cosign FAIL accepted under --allow-skip"; rc=1; }
+check "cosign 2.x is a FAIL leg, the gate FAILS (exit $GRC), and --allow-skip does not excuse it" "$rc"
+
+gate cosign-unreadable STUB_COSIGN_VERSION=none -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status cosign)" = FAIL ] || rc=1
+leg_detail cosign | grep -q 'cannot read the version' || rc=1
+check "a cosign whose version cannot be read is a FAIL leg (exit $GRC)" "$rc"
+
+gate cosign-3 STUB_COSIGN_VERSION=v3.1.0 -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 0 ] || rc=1
+[ "$(leg_status cosign)" = PASS ] || rc=1
+leg_detail cosign | grep -q 'v3.1.0' || rc=1
+check "cosign v3.1.0 is a PASS naming the version (exit $GRC)" "$rc"
+
+rc=0
+(
+    # shellcheck source=rc-gate.sh
+    # shellcheck disable=SC1091
+    source "$GATE"
+    set +e
+    have() { [ "$1" != cosign ] && command -v "$1" >/dev/null 2>&1; } # as if cosign were not installed
+    TSV="$WORK/cosign-missing.tsv"
+    : >"$TSV"
+    cosign_leg >"$WORK/cosign-missing.out"
+    awk -F'\t' '$1 == "cosign" && $2 == "FAIL" && $3 ~ /not installed/ { f = 1 } END { exit !f }' "$TSV"
+) || rc=$?
+check "cosign not installed is a FAIL leg, not a SKIP (exit $rc)" "$rc"
+
+rc=0
+sed '/^cosign	/d' "$GREEN" >"$WORK/no-cosign-leg.tsv"
+chk "$WORK/no-cosign-leg.tsv" "$CAND" && rc=1
+check "--check-result refuses a result that has no cosign leg (an older gate)" "$rc"
+
+# 8f. the air-gapped server leg (the stub fixture; no namespace, see 8g for the real one)
+airgap_case() { # NAME MODE DETAIL-PATTERN
+    local nm=$1 mode=$2 pat=$3
+    airgap_mode "$mode"
+    gate "airgap-$nm" -- "$CAND" "$PREV"
+    local r=0
+    [ "$GRC" -eq 1 ] || r=1
+    [ "$(leg_status airgap.server)" = FAIL ] || r=1
+    leg_detail airgap.server | grep -q "$pat" || { echo "  detail: $(leg_detail airgap.server)"; r=1; }
+    [ "$r" = 0 ] || echo "  mode=$mode exit=$GRC status=$(leg_status airgap.server)"
+    grep -q '^RC GATE FAILED' "$GOUT" || r=1
+    [ "$(leg_status upgrade.sqlite)" = PASS ] || r=1
+    airgap_mode good
+    return "$r"
+}
+rc=0; airgap_case autocert accept-autocert 'refuses.autocert' || rc=1
+check "airgap.server FAILs a server that accepts ACME auto_cert (exit $GRC)" "$rc"
+rc=0; airgap_case kms accept-kms 'refuses.cloud-kms' || rc=1
+check "airgap.server FAILs a server that accepts a cloud KMS key provider (exit $GRC)" "$rc"
+rc=0; airgap_case noboot no-boot 'starts' || rc=1
+check "airgap.server FAILs a server that does not come up on /health (exit $GRC)" "$rc"
+rc=0; airgap_case noversion no-version 'starts: --version' || rc=1
+check "airgap.server FAILs a server whose --version fails (exit $GRC)" "$rc"
+
+gate airgap-green -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 0 ] || rc=1
+leg_detail airgap.server | grep -q 'refuses.autocert: ACME auto_cert refused, exit 78' || rc=1
+leg_detail airgap.server | grep -q 'refuses.cloud-kms' || rc=1
+leg_detail airgap.server | grep -q 'NOT ISOLATED' || rc=1
+check "airgap.server PASS names what it checked; without the namespace it says egress was NOT measured (exit $GRC)" "$rc"
+
+mkdir -p "$WORK/dir-airgap-sum/$CAND"
+cp "$WORK/assets/$CAND/"* "$WORK/dir-airgap-sum/$CAND/"
+{ cat "$WORK/assets/$CAND/keyorix-server-airgap_$PLAT"; echo "# flipped"; } >"$WORK/dir-airgap-sum/$CAND/keyorix-server-airgap_$PLAT"
+gate airgap-sum -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status airgap.server)" = FAIL ] || rc=1
+leg_detail airgap.server | grep -q 'differs from the checksums.txt' || rc=1
+check "airgap.server FAILs a binary that differs from checksums.txt, and does not run it (exit $GRC)" "$rc"
+rm -rf "$WORK/dir-airgap-sum"
+
+gate airgap-unpublished -- "$CAND2" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status airgap.server)" = FAIL ] || rc=1
+leg_detail airgap.server | grep -q 'lists no keyorix-server-airgap_' || rc=1
+check "airgap.server FAILs a candidate that publishes no air-gapped server for the platform (exit $GRC)" "$rc"
+
+rc=0
+sed '/^airgap.server	/d' "$GREEN" >"$WORK/no-airgap-leg.tsv"
+chk "$WORK/no-airgap-leg.tsv" "$CAND" && rc=1
+check "--check-result refuses a result that has no airgap.server leg" "$rc"
+
+# a port that already answers /health would make "it starts" prove nothing
+mkdir -p "$WORK/busy" && : >"$WORK/busy/health"
+python3 -m http.server 18494 --bind 127.0.0.1 --directory "$WORK/busy" >/dev/null 2>&1 &
+busy_pid=$!
+sleep 1
+gate airgap-busy RC_GATE_AIRGAP_PORT=18494 -- "$CAND" "$PREV"
+kill "$busy_pid" 2>/dev/null || true
+wait "$busy_pid" 2>/dev/null || true
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+leg_detail airgap.server | grep -q 'already answers' || { echo "  detail: $(leg_detail airgap.server)"; rc=1; }
+check "airgap.server FAILs when the probe port already answers /health (exit $GRC)" "$rc"
+
+# 8g. the same leg in a real network namespace (Linux with unshare and unprivileged user namespaces, or root)
+if [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null && command -v ip >/dev/null && command -v python3 >/dev/null && { [ "$(id -u)" = 0 ] && unshare -n true 2>/dev/null || unshare -Urn true 2>/dev/null; }; then
+    gate netns-green RC_GATE_AIRGAP_NETNS= RC_GATE_AIRGAP_DWELL=1 -- "$CAND" "$PREV"
+    rc=0
+    [ "$GRC" -eq 0 ] || { echo "  exit $GRC: $(leg_detail airgap.server)"; rc=1; }
+    leg_detail airgap.server | grep -q 'no outbound attempt' || rc=1
+    leg_detail airgap.server | grep -q 'the witness works' || rc=1
+    leg_detail airgap.server | grep -q 'by address and by hostname' || rc=1
+    check "airgap.server in a real loopback-only namespace: PASS, the control dials (by address and by hostname) move the counter, the server's run does not" "$rc"
+
+    airgap_mode dial-out
+    gate netns-dial RC_GATE_AIRGAP_NETNS= -- "$CAND" "$PREV"
+    airgap_mode good
+    rc=0
+    [ "$GRC" -eq 1 ] || rc=1
+    [ "$(leg_status airgap.server)" = FAIL ] || rc=1
+    leg_detail airgap.server | grep -q 'egress: the server tried to reach a non-loopback address' || { echo "  detail: $(leg_detail airgap.server)"; rc=1; }
+    check "airgap.server in a real namespace FAILs a server that dials out while it boots (exit $GRC)" "$rc"
+
+    # a phone-home by hostname: with a loopback resolver on the host (systemd-resolved 127.0.0.53, dnsmasq) the
+    # lookup never leaves lo unless the probe replaces /etc/resolv.conf; on record: the host's own resolver
+    echo "  host resolver: $(grep '^nameserver' /etc/resolv.conf 2>/dev/null | tr '\n' ' ')"
+    airgap_mode dial-name
+    gate netns-dial-name RC_GATE_AIRGAP_NETNS= -- "$CAND" "$PREV"
+    airgap_mode good
+    rc=0
+    [ "$GRC" -eq 1 ] || rc=1
+    [ "$(leg_status airgap.server)" = FAIL ] || rc=1
+    leg_detail airgap.server | grep -q 'egress: the server tried to reach a non-loopback address' || { echo "  detail: $(leg_detail airgap.server)"; rc=1; }
+    check "airgap.server in a real namespace FAILs a server that phones home by hostname, whatever resolver the host uses (exit $GRC)" "$rc"
+else
+    echo "SKIP: 8g real network namespace cases (need Linux, unshare, ip, python3 and root or unprivileged user namespaces): run them on the e2e VM"
+fi
+
+# 8h. a binary that changes while the gate runs
+gate swap-bin STUB_SWAP_BIN=1 -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status binaries)" = FAIL ] || rc=1
+leg_detail binaries | grep -q 'candidate-server' || rc=1
+check "a drilled binary that changes during the run is a FAIL of the binaries leg (exit $GRC)" "$rc"
+
+# a failed download or verify skips the new legs by name, and --check-result still refuses
+rc=0
+[ "$(leg_status airgap.server)" = FAIL ] || true
+gate red-verify2 STUB_VERIFY_RC=1 -- "$CAND" "$PREV"
+[ "$(leg_status airgap.server)" = SKIP ] || rc=1
+[ "$(leg_status binaries)" = SKIP ] || rc=1
+check "when verify-release fails the airgap.server and binaries legs are named SKIPs (no binary was run)" "$rc"
 
 [ "$FAILS" -eq 0 ] || { echo "rc-gate selftest: $FAILS case(s) failed"; exit 1; }
 echo "rc-gate selftest: all cases green"
