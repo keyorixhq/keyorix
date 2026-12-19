@@ -88,6 +88,7 @@ type sharedState struct {
 	fired   bool
 	calls   []CallRecord
 	nextSeq int
+	onFire  func(CallRecord)
 }
 
 // FaultyStorage wraps a real storage.Storage. Every method is implemented
@@ -138,6 +139,19 @@ func (w *FaultyStorage) Arm(spec *FaultSpec) {
 	w.state.counts = make(map[string]int)
 }
 
+// OnFire registers fn to run at the instant the armed fault fires: after the
+// call is counted and before it returns its error, panics or reaches the real
+// storage. A crash-consistency harness uses it to copy the on-disk database at
+// exactly that instant, which is what a process killed there leaves behind
+// (deferred rollbacks and compensations that run while a panic unwinds never
+// run in a real crash). fn runs outside the wrapper's lock, on the calling
+// goroutine; nil removes the hook. Arm does not clear it.
+func (w *FaultyStorage) OnFire(fn func(CallRecord)) {
+	w.state.mu.Lock()
+	defer w.state.mu.Unlock()
+	w.state.onFire = fn
+}
+
 // Calls returns a copy of the call log recorded so far, in invocation order.
 func (w *FaultyStorage) Calls() []CallRecord {
 	w.state.mu.Lock()
@@ -159,6 +173,16 @@ func (w *FaultyStorage) child(real storage.Storage) *FaultyStorage {
 // family (parent + all its transaction-scoped children share state.fired), since
 // goal oracle (b)/(c) is about a SINGLE injected failure's effect, not a storm.
 func (w *FaultyStorage) check(method string) (fire bool, kind FaultKind, err error) {
+	rec, hook, fire, kind, err := w.count(method)
+	if fire && hook != nil {
+		hook(rec)
+	}
+	return fire, kind, err
+}
+
+// count is check's locked half; the OnFire hook runs after the lock is released
+// so it may call back into the wrapper (Calls, Fired).
+func (w *FaultyStorage) count(method string) (rec CallRecord, hook func(CallRecord), fire bool, kind FaultKind, err error) {
 	w.state.mu.Lock()
 	defer w.state.mu.Unlock()
 
@@ -173,8 +197,9 @@ func (w *FaultyStorage) check(method string) (fire bool, kind FaultKind, err err
 		kind = spec.Kind
 		err = spec.Err
 	}
-	w.state.calls = append(w.state.calls, CallRecord{Seq: seq, Method: method, Fired: fire, Kind: kind})
-	return fire, kind, err
+	rec = CallRecord{Seq: seq, Method: method, Fired: fire, Kind: kind}
+	w.state.calls = append(w.state.calls, rec)
+	return rec, w.state.onFire, fire, kind, err
 }
 
 // WithTransaction is hand-written (not generated) because it must re-wrap the
