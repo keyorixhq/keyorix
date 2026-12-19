@@ -1,0 +1,1 @@
+internal/testutil/leakcheck	none	-	LEAKCHECK-TESTMAIN-1: test-only opt-in goroutine-leak gate (KX_LEAKCHECK=1) called from TestMain files; package doc states only *_test.go files may import it; own tests cover parsing and detection	test-helper
