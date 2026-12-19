@@ -561,17 +561,13 @@ func TestAuthFSM_SULDeterministic(t *testing.T) {
 	}
 }
 
-// TestAuthFSM_Learn learns the implemented machine and writes the diff
-// against the intended one. It is on demand (KEYORIX_AUTH_FSM_LEARN=1): a run
-// takes minutes. KEYORIX_AUTH_FSM_REPORT names the report file (default: the
-// test's temp dir, logged); KEYORIX_AUTH_FSM_SEED and
-// KEYORIX_AUTH_FSM_MAX_QUERIES override the defaults. The wall-clock cap is
-// 10 minutes or the test deadline, whichever is earlier.
-func TestAuthFSM_Learn(t *testing.T) {
-	if os.Getenv("KEYORIX_AUTH_FSM_LEARN") != "1" {
-		t.Skip("KEYORIX_AUTH_FSM_LEARN=1 not set: the full learn takes minutes (docs/fuzzing/auth-fsm-learn.md)")
-	}
-	seed, maxQ := uint64(1), 60000
+// learnAuthFSM runs the learner over the auth API, shared by the learn and
+// the snapshot tests. KEYORIX_AUTH_FSM_SEED and KEYORIX_AUTH_FSM_MAX_QUERIES
+// override the defaults; the wall-clock cap is 10 minutes or the test
+// deadline, whichever is earlier.
+func learnAuthFSM(t *testing.T) (res *mealy.Result, seed uint64, maxQ int) {
+	t.Helper()
+	seed, maxQ = 1, 60000
 	if v := os.Getenv("KEYORIX_AUTH_FSM_SEED"); v != "" {
 		if _, err := fmt.Sscan(v, &seed); err != nil {
 			t.Fatalf("KEYORIX_AUTH_FSM_SEED: %v", err)
@@ -587,7 +583,6 @@ func TestAuthFSM_Learn(t *testing.T) {
 		deadline = d.Add(-30 * time.Second)
 	}
 	tpl, t0 := fsmSetup(t)
-	intended := intendedAuthFSM()
 	var seeds [][]int
 	for _, w := range authFSMSeeds {
 		word, _ := mealy.ParseWord(authFSMInputs, w)
@@ -596,11 +591,26 @@ func TestAuthFSM_Learn(t *testing.T) {
 	res, err := mealy.Learn(authFSMSUL(t, tpl, t0), authFSMInputs, mealy.Config{
 		Budget:       mealy.Budget{MaxQueries: maxQ, Deadline: deadline},
 		RecheckEvery: 200,
-		Eq:           mealy.EqConfig{Seed: seed, RandomWalks: 2000, MaxWalkLen: 8, SeedWords: seeds, Reference: intended},
+		Eq:           mealy.EqConfig{Seed: seed, RandomWalks: 2000, MaxWalkLen: 8, SeedWords: seeds, Reference: intendedAuthFSM()},
 	})
 	if err != nil {
 		t.Fatalf("learn: %v", err)
 	}
+	return res, seed, maxQ
+}
+
+// TestAuthFSM_Learn learns the implemented machine and writes the diff
+// against the intended one. It is on demand (KEYORIX_AUTH_FSM_LEARN=1): a run
+// takes minutes. KEYORIX_AUTH_FSM_REPORT names the report file (default: the
+// test's temp dir, logged); KEYORIX_AUTH_FSM_SEED and
+// KEYORIX_AUTH_FSM_MAX_QUERIES override the defaults. The wall-clock cap is
+// 10 minutes or the test deadline, whichever is earlier.
+func TestAuthFSM_Learn(t *testing.T) {
+	if os.Getenv("KEYORIX_AUTH_FSM_LEARN") != "1" {
+		t.Skip("KEYORIX_AUTH_FSM_LEARN=1 not set: the full learn takes minutes (docs/fuzzing/auth-fsm-learn.md)")
+	}
+	res, seed, maxQ := learnAuthFSM(t)
+	intended := intendedAuthFSM()
 	diffs, err := mealy.Diff(res.Hypothesis, intended, authFSMClassify)
 	if err != nil {
 		t.Fatal(err)
