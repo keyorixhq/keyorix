@@ -1,0 +1,1 @@
+rest-grpc	login-ok	2xx/s=unauth,p=unauth	2xx/s=forbidden,p=unauth	known-open	#5780: as the forced-reset session row; the token was revoked by the password change on both doors (p=unauth), the pre-reset session is in the REST negative cache window (401) and answers 403 on gRPC
