@@ -173,3 +173,77 @@ users begin read users write users commit]`.
 Does not prove: elapsed time, PostgreSQL statement text (the recorder is dialect-agnostic
 but the test only runs SQLite), the HTTP layer end to end (the async audit goroutine is
 exercised through `LogAuthFailure` directly), concurrency, or any exploit.
+
+## 9. Per-statement cost
+
+Measurement test: `internal/timingcheck/login_statement_cost_test.go`
+(`TestStmtCost_FailedLoginBookkeeping`). Build tag `timingcheck` **and** `TIMING_CHECK=1`;
+without them it does not exist / skips, so no CI job runs it. It times, on SQLite in-memory
+(production `sqlitedialect`) and, when `TIMING_PG_DSN` is set, on PostgreSQL (production schema
+via `storage.MigrateExisting`, production pool size):
+
+- the whole `VerifyPasswordCredentials` call for class A and class B, on a core with nothing
+  between gorm and the driver (these carry the A-minus-B verdict);
+- per phase of class A, from a second core whose connection pool is wrapped to timestamp each
+  operation: user lookup, BEGIN, lock-read (`SELECT users`, `FOR UPDATE` on PostgreSQL),
+  `UPDATE users` (4 columns), COMMIT, the BEGIN-to-COMMIT envelope, and the gaps between
+  statements (scan, gorm callbacks, mutex; the gap before BEGIN contains the real-hash bcrypt
+  compare). Class B: lookup and call total. Samples whose operation list differs from the
+  shape pinned in section 2 are excluded and reported;
+- the bcrypt compare alone at `MinCost` and at cost 12 (small sample count).
+
+Arms are interleaved in one seeded random order, warm-up discarded. Per item: median, mean,
+p90, p99. Per difference: mean and median A minus B with a 95% bootstrap CI, the harness's
+Welch/Mann-Whitney verdict (`Classify`) and its detectable-effect floor (`Floor`). Controls in
+the same run, both must pass or the test fails: **null** (A against a second arm of the same
+class A, must not be `leak_detected`) and **positive** (A plus a planted busy-wait of
+`TIMING_PLANT_US` microseconds, default 200, must be `leak_detected` with the mean difference
+within 30% of the planted length).
+
+Safety: the PostgreSQL leg refuses a `TIMING_PG_DSN` whose database name does not contain
+`timing` or `test` (`TestStmtCost_DSNGuard`, runs under the tag without `TIMING_CHECK`, red/green
+checked), creates a throwaway database `kxtiming_<pid>_<n>` through `pgdsn.IsolatedDatabase` and
+drops it (`WITH (FORCE)`) on cleanup. There is no testcontainers/docker path; bring your own server.
+
+Commands (run on an isolated, quiet host; `GOMAXPROCS=1` and a pinned CPU give the least noise):
+
+```sh
+# SQLite in memory
+TIMING_CHECK=1 TIMING_N=2000 TIMING_SEED=20261218 TIMING_OUT=stmtcost-sqlite.json \
+  GOMAXPROCS=1 go test -tags timingcheck -run TestStmtCost_FailedLoginBookkeeping -count=1 -timeout 60m ./internal/timingcheck/
+
+# SQLite + PostgreSQL (database name in the DSN must contain "timing" or "test")
+TIMING_CHECK=1 TIMING_N=2000 TIMING_SEED=20261218 TIMING_OUT=stmtcost-pg.json \
+  TIMING_PG_DSN='postgres://USER:PASS@HOST:5432/keyorix_timing?sslmode=disable' \
+  GOMAXPROCS=1 go test -tags timingcheck -run TestStmtCost_FailedLoginBookkeeping -count=1 -timeout 60m ./internal/timingcheck/
+```
+
+Other knobs: `TIMING_WARMUP` (200), `TIMING_BOOT` (2000), `TIMING_N_BCRYPT12` (30), `TIMING_PLANT_US`
+(200). The JSON carries the environment (governor, load, timer cost), `server_version`,
+`synchronous_commit`, `fsync` and `wal_level` for PostgreSQL.
+
+Not measured by this test: HTTP/TLS/network position of a remote attacker, concurrency, a
+production-sized users table, locked accounts, MFA/SSO users, the async audit write. A query
+timing ends when the driver returns the result handle, not after the scan. The wrapper adds two
+clock reads per operation, so attributed numbers are not used for the verdict. The PostgreSQL
+figures describe the host and network path of that run only. The controls show the harness
+finds a planted difference; they do not validate the per-statement attribution.
+
+Results (**do not fill from memory; paste from the JSON of a run**):
+
+| Item | SQLite in-memory median / mean / p90 / p99 (µs) | PostgreSQL median / mean / p90 / p99 (µs) |
+|------|------|------|
+| A: user lookup | not measured yet | not measured yet |
+| A: BEGIN | not measured yet | not measured yet |
+| A: lock-read | not measured yet | not measured yet |
+| A: UPDATE (4 columns) | not measured yet | not measured yet |
+| A: COMMIT | not measured yet | not measured yet |
+| A: BEGIN-to-COMMIT envelope | not measured yet | not measured yet |
+| B: user lookup | not measured yet | not measured yet |
+| bcrypt compare, MinCost | not measured yet | n/a (backend independent) |
+| bcrypt compare, cost 12 | not measured yet | n/a (backend independent) |
+| whole call A | not measured yet | not measured yet |
+| whole call B | not measured yet | not measured yet |
+| whole call A minus B: mean diff (95% CI), median diff, floor | not measured yet | not measured yet |
+| null control (A vs A): verdict | not measured yet | not measured yet |
+| positive control (planted µs): verdict, measured diff | not measured yet | not measured yet |

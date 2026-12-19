@@ -48,6 +48,14 @@ func k8sHostileRoutes() []hostile.Route {
 		{Name: "secretdel", Method: "DELETE", Prefix: "/api/v1/namespaces/ns/secrets/", Valid: func(int, *http.Request) hostile.Resp {
 			return js(`{"kind":"Status","apiVersion":"v1","status":"Success"}`)
 		}},
+		// The two confirmation requests a 404 on the Secret DELETE triggers (issue #5597).
+		// They are appended so the existing route indices of the fuzz programs do not move.
+		{Name: "secretget", Method: "GET", Prefix: "/api/v1/namespaces/ns/secrets/", Valid: func(int, *http.Request) hostile.Resp {
+			return hostile.Resp{Status: 404, CT: "application/json", Body: []byte(k8sNotFoundStatusBody)}
+		}},
+		{Name: "version", Method: "GET", Prefix: "/version", Valid: func(int, *http.Request) hostile.Resp {
+			return js(`{"major":"1","minor":"30","gitVersion":"v1.30.2"}`)
+		}},
 	}
 }
 
@@ -173,7 +181,7 @@ func runK8sHostile(p hostile.Program, known []hostile.Known) (*hostile.Harness, 
 func runK8sHostileRoutes(routes []hostile.Route, p hostile.Program, known []hostile.Known) (*hostile.Harness, error) {
 	h := hostile.New(hostile.Config{
 		Routes: routes, Program: p, TLS: true,
-		Credentials: []string{hostileK8sBearer}, RequestCeiling: 5,
+		Credentials: []string{hostileK8sBearer}, RequestCeiling: 8,
 		Known: known,
 	})
 	dsn, _ := json.Marshal(map[string]any{
@@ -261,10 +269,51 @@ func runK8sHostileRoutes(routes []hostile.Route, p hostile.Program, known []host
 				// Status object (reason NotFound). A bare 404 can come from a proxy,
 				// an ingress or the wrong host while the bound token still works.
 				h.Violate("O5/revoke-404-unverified: Revoke reported success (lease would be stamped revoked) on an HTTP 404 whose body is not a Kubernetes NotFound Status object")
+			} else if last.Status == 404 && !k8sNotFoundConfirmed(h) {
+				// Even a NotFound Status must be confirmed (issue #5597): by a GET of
+				// the Secret that also answers one, or, when that GET is denied, by
+				// a /version that answers like an API server.
+				h.Violate("O5/revoke-404-unconfirmed: Revoke reported success on a NotFound Status that neither the Secret GET nor (after a denied GET) /version confirmed")
 			}
 		}
 	}
 	return h, rerr
+}
+
+// k8sNotFoundConfirmed is the oracle's independent reading of the #5597
+// confirmation: the last Secret GET served a strict NotFound Status, or it
+// answered 401/403 and the last /version served a complete 200 body that is one
+// JSON object with non-empty major and minor and a gitVersion starting with "v".
+func k8sNotFoundConfirmed(h *hostile.Harness) bool {
+	gets := h.Served("secretget")
+	if len(gets) == 0 {
+		return false
+	}
+	get := gets[len(gets)-1]
+	if get.Status == 404 && strictK8sNotFoundStatus(get.Seen, get.Complete) {
+		return true
+	}
+	if get.Status != 401 && get.Status != 403 {
+		return false
+	}
+	vers := h.Served("version")
+	if len(vers) == 0 {
+		return false
+	}
+	v := vers[len(vers)-1]
+	if v.Status != 200 || !v.Complete || len(v.Seen) > k8sNotFoundStatusMax {
+		return false
+	}
+	if hostile.HasDuplicateKeys(v.Seen) {
+		return true // not judged
+	}
+	var d struct {
+		Major, Minor, GitVersion *string
+	}
+	if json.Unmarshal(v.Seen, &d) != nil || d.Major == nil || d.Minor == nil || d.GitVersion == nil {
+		return false
+	}
+	return *d.Major != "" && *d.Minor != "" && strings.HasPrefix(*d.GitVersion, "v")
 }
 
 // k8sNotFoundStatusMax is the oracle's own bound on a NotFound Status body (a

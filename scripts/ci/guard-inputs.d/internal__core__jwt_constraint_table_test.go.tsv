@@ -1,0 +1,1 @@
+internal/core/jwt_constraint_table_test.go	docs/fuzzing/constraints/jwt-oidc-idtoken.tsv	TestJWTConstraintTable* and FuzzJWTConstraintTable replay every row of the JWT/OIDC id_token constraint table; a TSV edit must rerun them
