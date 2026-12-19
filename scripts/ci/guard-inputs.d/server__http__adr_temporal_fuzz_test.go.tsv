@@ -1,0 +1,1 @@
+server/http/adr_temporal_fuzz_test.go	docs/fuzzing/adr-temporal-claims.tsv,docs/fuzzing/adr-temporal-exceptions.d/*.tsv	ADR-TEMPORAL-1: mutates the claim table's sequences and judges them against the listed exceptions

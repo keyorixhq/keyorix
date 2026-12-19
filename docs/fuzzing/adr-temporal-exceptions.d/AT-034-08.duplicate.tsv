@@ -1,0 +1,1 @@
+AT-034-08	duplicate	ADR-034	Decision	`POST /auth/mfa/verify` consumes the single-use, 5-minute, hashed challenge	clock-4m twice is 8 minutes between challenge and verify: past the bound

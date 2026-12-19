@@ -1,0 +1,1 @@
+AT-034-10	reorder	ADR-034	Consequences	a wrong code burns the challenge and the user re-authenticates	the wrong code moved after the re-authentication and burns the new challenge

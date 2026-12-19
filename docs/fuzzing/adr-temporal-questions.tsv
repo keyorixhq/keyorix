@@ -1,0 +1,11 @@
+# ADR sentences about auth timing that cannot become a claim row: the anchor event, the bound or
+# the answer is not written down. Each is a question for the ADR owner, not a test.
+# Same quote rule as adr-temporal-claims.tsv (verbatim, 25 words or fewer, under `section`).
+id	adr	section	quote	question
+AQ-030-01	ADR-030	Consequences	Suspending/revoking a machine identity disables all its tokens immediately (validation re-checks machine state every request; the token cache TTL bounds the window)	The Decision says "instantly"; this says a cache TTL bounds the window. Which holds after a suspend: the next request, or the next request after the TTL?
+AQ-112-01	ADR-112	3. The baseline	Short default session lifetime; short-lived machine tokens	No bound is stated. After which event does a session end (login, last use), and after how long? Without a number no clock row can be written.
+AQ-034-01	ADR-034	Decision	**±1 time-step skew** for clock drift	Is a code from the step before the challenge was issued accepted? The skew is stated relative to now, not to the challenge.
+AQ-112-02	ADR-112	Decision	Changed: the revoke of a session family on refresh-token reuse, logout, and a user's own password change are owed	Which sessions does refresh-token reuse revoke, and does the presenting session stay valid until then? No ADR states what refresh does to the old access token.
+AQ-IMP-01	ADR-112	3. The baseline	revocation takes effect immediately (#G18).	No ADR covers impersonation sessions: does a change to the impersonating admin's own account (restriction, suspension, password change) end an impersonation session already issued?
+AQ-025-01	ADR-028	Part E — Out-of-band credential display	(ADR-025 account state)	ADR-025 has no file under docs/. Which endpoints may a `password_reset_required` session reach, and does entering that state end live sessions or only gate them?
+AQ-EXIST-01	ADR-042	Addendum (2026-10-11): self-service writes (PAT-GUARD-2)	another user's id is a 404	Only the two self-service DELETE routes carry an anti-enumeration rule. Are /users/{id}/suspend, /users/{id}/require-password-reset and the impersonate user_id meant to hide which ids exist?
