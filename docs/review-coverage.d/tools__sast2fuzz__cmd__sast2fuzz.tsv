@@ -1,0 +1,1 @@
+tools/sast2fuzz/cmd/sast2fuzz	none	-	developer tool: CLI for tools/sast2fuzz (emit, cluster, classify); refuses -out inside product packages; not part of any shipped build	test-helper

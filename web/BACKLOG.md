@@ -1,7 +1,7 @@
 # Engineering Backlog
 
 Deferred technical work and the decisions behind it. Product/feature roadmap
-lives in the app itself (`src/pages/roadmap/RoadmapPage.tsx`); this file tracks
+is not shown inside the app (the roadmap page was removed, it went stale in every on-prem install); this file tracks
 internal engineering work only.
 
 _Last updated: 2026-08-01._

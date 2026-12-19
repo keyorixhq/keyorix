@@ -1,0 +1,14 @@
+{
+  "version": "2.1.0",
+  "runs": [{
+    "tool": {"driver": {"name": "CodeQL", "rules": [
+      {"id": "go/sql-injection", "properties": {"tags": ["security", "external/cwe/cwe-089"]}},
+      {"id": "go/request-forgery", "properties": {"tags": ["security", "external/cwe/cwe-918"]}}
+    ]}},
+    "results": [
+      {"ruleId": "go/sql-injection", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "store/store.go", "uriBaseId": "%SRCROOT%"}, "region": {"startLine": 16, "startColumn": 18}}}]},
+      {"ruleId": "go/request-forgery", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "egress/egress.go", "uriBaseId": "%SRCROOT%"}, "region": {"startLine": 40}}}]},
+      {"ruleId": "go/request-forgery", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "file:///elsewhere/other/x.go"}, "region": {"startLine": 3}}}]}
+    ]
+  }]
+}

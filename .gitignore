@@ -231,7 +231,9 @@ certs/
 
 # Claude Code internal state and local tooling
 /.claire/
-/tools
+/tools/*
+# tracked repo tooling under tools/ (tools/oraclehealth predates this and is force-added)
+!/tools/sast2fuzz/
 
 # devtools/*/'s own `go build ./...` output -- each is a main package that
 # builds a same-named binary directly into its source directory by default.

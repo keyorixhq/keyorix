@@ -79,7 +79,12 @@ describe('Sidebar', () => {
         expect(screen.getByRole('link', { name: 'Sharing' })).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Audit Logs' })).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Compliance' })).toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'Roadmap' })).toBeInTheDocument();
+        // D10: the roadmap is not shown inside the product; the footer links to the website instead.
+        expect(screen.queryByRole('link', { name: 'Roadmap' })).not.toBeInTheDocument();
+        const site = screen.getByRole('link', { name: 'keyorix.com ↗' });
+        expect(site).toHaveAttribute('href', 'https://keyorix.com');
+        expect(site).toHaveAttribute('target', '_blank');
+        expect(site).toHaveAttribute('rel', expect.stringContaining('noopener'));
 
         expect(screen.getByRole('button', { name: 'Secrets' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Access Control' })).toBeInTheDocument();
