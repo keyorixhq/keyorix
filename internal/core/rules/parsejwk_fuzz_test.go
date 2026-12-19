@@ -77,6 +77,8 @@ func FuzzParseJWK(f *testing.F) {
 		f.Add([]byte(s))
 	}
 
+	addWycheproofECSeeds(f)
+
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var k JWK
 		if json.Unmarshal(data, &k) != nil {
