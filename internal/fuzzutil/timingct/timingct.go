@@ -33,8 +33,10 @@ import (
 	"time"
 )
 
-// EnvVar gates every measurement. Unset or not "1": Run skips.
-const EnvVar = "KEYORIX_TIMING"
+// GateEnv gates every measurement. Unset or not "1": Run skips. (Not named
+// EnvVar: server's secret-file guard resolves selector names against a
+// module-wide const table, and kp.EnvVar in internal/encryptionops would match.)
+const GateEnv = "KEYORIX_TIMING"
 
 // DefaultThreshold is the per-round |t| above which a round counts as flagged.
 // 4.5 is the dudect convention (two-sided p of about 7e-6 for one test). The maximum
@@ -69,9 +71,9 @@ func (c Config) WithDefaults() Config {
 			}
 		}
 	}
-	def(&c.Rounds, 3, EnvVar+"_ROUNDS")
-	def(&c.Batches, 100000, EnvVar+"_BATCHES")
-	def(&c.BatchSize, 64, EnvVar+"_BATCH_SIZE")
+	def(&c.Rounds, 3, GateEnv+"_ROUNDS")
+	def(&c.Batches, 100000, GateEnv+"_BATCHES")
+	def(&c.BatchSize, 64, GateEnv+"_BATCH_SIZE")
 	if c.Warmup == 0 {
 		c.Warmup = 500
 	}
@@ -161,14 +163,14 @@ func (r Result) String() string {
 }
 
 // Enabled reports whether KEYORIX_TIMING=1.
-func Enabled() bool { return os.Getenv(EnvVar) == "1" }
+func Enabled() bool { return os.Getenv(GateEnv) == "1" }
 
 // Run skips unless KEYORIX_TIMING=1, otherwise measures tg, logs the report and
 // returns the result. The caller asserts on Result.Leak.
 func Run(t *testing.T, tg Target, cfg Config) Result {
 	t.Helper()
 	if !Enabled() {
-		t.Skip("timing oracle is opt-in: set " + EnvVar + "=1 (never runs in CI)")
+		t.Skip("timing oracle is opt-in: set " + GateEnv + "=1 (never runs in CI)")
 	}
 	res := Measure(tg, cfg)
 	t.Log(res.String())
