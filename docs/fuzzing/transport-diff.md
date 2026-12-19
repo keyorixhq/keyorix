@@ -6,7 +6,7 @@ same question once per door (REST and gRPC) and once per storage backend
 (SQLite and PostgreSQL), learns one Mealy machine per run and compares them
 with `mealy.Diff`. Who may read a secret after a sequence of events must not
 depend on the door or the database, except for the rows of
-[`transport-diff-allowlist.tsv`](transport-diff-allowlist.tsv).
+[`transport-diff-allowlist.d/`](transport-diff-allowlist.d/README.md) (one file per row).
 
 Code: `server/http/auth_fsm_transport_test.go`, built on the learner harness in
 `server/http/auth_fsm_learn_test.go`.

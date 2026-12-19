@@ -3,18 +3,18 @@ package http
 // AUTHFSM-TRANSPORT-1: the auth state machine learned once per door (REST and
 // gRPC) and once per storage backend (SQLite and PostgreSQL), then diffed with
 // mealy.Diff. Who is authorised after which sequence must not depend on the
-// door or the database unless a row of docs/fuzzing/transport-diff-allowlist.tsv
+// door or the database unless a row of docs/fuzzing/transport-diff-allowlist.d/
 // says so. docs/fuzzing/transport-diff.md explains the observation, the limits
 // and how to run it.
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -399,36 +399,56 @@ func (r fsmAllowRow) key() string {
 	return r.pair + "\x00" + r.input + "\x00" + r.reference + "\x00" + r.other
 }
 
+var fsmAllowSlugRe = regexp.MustCompile(`[^A-Za-z0-9]`)
+
+// fileName is the fragment name the row must live in: the pair, the input and
+// the two outputs with every character outside [A-Za-z0-9] replaced by '-'.
+func (r fsmAllowRow) fileName() string {
+	s := func(x string) string { return fsmAllowSlugRe.ReplaceAllString(x, "-") }
+	return r.pair + "__" + s(r.input) + "__" + s(r.reference) + "__" + s(r.other) + ".tsv"
+}
+
 var fsmAllowClasses = map[string]bool{"intended": true, "known-open": true, "artefact": true}
 
-// loadTransportAllowlist reads docs/fuzzing/transport-diff-allowlist.tsv:
-// pair, input, reference output, other output, class, citation; # comments.
+// loadTransportAllowlist reads every *.tsv fragment of
+// docs/fuzzing/transport-diff-allowlist.d/, one row per file: pair, input,
+// reference output, other output, class, citation; # comments. The file name
+// must equal fsmAllowRow.fileName so a row cannot sit in two files.
 func loadTransportAllowlist(t *testing.T) map[string]fsmAllowRow {
 	t.Helper()
-	f, err := os.Open(filepath.Join("..", "..", "docs", "fuzzing", "transport-diff-allowlist.tsv"))
-	if err != nil {
-		t.Fatalf("allowlist: %v", err)
+	dir := filepath.Join("..", "..", "docs", "fuzzing", "transport-diff-allowlist.d")
+	files, err := filepath.Glob(filepath.Join(dir, "*.tsv"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("allowlist: no fragments in %s (%v)", dir, err)
 	}
-	defer f.Close() //nolint:errcheck
 	rows := map[string]fsmAllowRow{}
-	sc := bufio.NewScanner(f)
-	for n := 1; sc.Scan(); n++ {
-		line := sc.Text()
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	for _, file := range files {
+		raw, err := os.ReadFile(file) //nolint:gosec // fixed in-repo directory
+		if err != nil {
+			t.Fatalf("allowlist: %v", err)
 		}
-		c := strings.Split(line, "\t")
-		if len(c) != 6 || !fsmAllowClasses[c[4]] || strings.TrimSpace(c[5]) == "" {
-			t.Fatalf("allowlist line %d: want 6 tab-separated fields, class intended|known-open|artefact and a citation: %q", n, line)
+		found := 0
+		for n, line := range strings.Split(string(raw), "\n") {
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			c := strings.Split(line, "\t")
+			if len(c) != 6 || !fsmAllowClasses[c[4]] || strings.TrimSpace(c[5]) == "" {
+				t.Fatalf("%s line %d: want 6 tab-separated fields, class intended|known-open|artefact and a citation: %q", filepath.Base(file), n+1, line)
+			}
+			r := fsmAllowRow{c[0], c[1], c[2], c[3], c[4], c[5]}
+			if want := r.fileName(); filepath.Base(file) != want {
+				t.Fatalf("%s line %d: file name must be %s", filepath.Base(file), n+1, want)
+			}
+			if _, dup := rows[r.key()]; dup {
+				t.Fatalf("%s line %d duplicates an earlier row", filepath.Base(file), n+1)
+			}
+			rows[r.key()] = r
+			found++
 		}
-		r := fsmAllowRow{c[0], c[1], c[2], c[3], c[4], c[5]}
-		if _, dup := rows[r.key()]; dup {
-			t.Fatalf("allowlist line %d duplicates an earlier row", n)
+		if found != 1 {
+			t.Fatalf("%s holds %d rows, want exactly one", filepath.Base(file), found)
 		}
-		rows[r.key()] = r
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
 	}
 	return rows
 }
@@ -522,7 +542,7 @@ func TestAuthFSM_TransportSeedsAgree(t *testing.T) {
 		}
 		r := fsmAllowRow{pair: "rest-grpc", input: transportFSMInputs[word[i]], reference: a[i], other: b[i]}
 		if _, ok := allow[r.key()]; !ok {
-			t.Errorf("%q: the doors answer differently at %q: rest %s, grpc %s (not in docs/fuzzing/transport-diff-allowlist.tsv)",
+			t.Errorf("%q: the doors answer differently at %q: rest %s, grpc %s (not in docs/fuzzing/transport-diff-allowlist.d/)",
 				w, mealy.Words(transportFSMInputs, word[:i+1]), a[i], b[i])
 		}
 	}
@@ -629,7 +649,7 @@ func diffMachines(t *testing.T, pair string, ref, other *mealy.Result, refSUL, o
 		case ok:
 			t.Logf("  %s (%d state pairs): %q: %s vs %s [%s: %s]", d.Kind, d.Count, w, a[i], b[i], row.class, row.citation)
 		default:
-			t.Errorf("%s: %q answers %s vs %s at %q (%d state pairs; not in docs/fuzzing/transport-diff-allowlist.tsv)",
+			t.Errorf("%s: %q answers %s vs %s at %q (%d state pairs; not in docs/fuzzing/transport-diff-allowlist.d/)",
 				pair, w, a[i], b[i], mealy.Words(inputs, d.Word[:i+1]), d.Count)
 		}
 	}
