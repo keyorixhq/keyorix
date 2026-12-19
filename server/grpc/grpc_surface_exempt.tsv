@@ -1,0 +1,3 @@
+# method (service/Method)	reason (at least 20 characters)
+# Registered gRPC methods that are neither a gRPC row of server/authzdiff/matrix.json nor driven by it.
+# Checked by TestGRPCSurfaceInventoryGuard (grpc_surface_guard_test.go); a stale line fails.
