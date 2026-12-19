@@ -1,0 +1,1 @@
+TestBestEffortGuard_ScanPreconditionHolds	internal/core/guards	TestBestEffortGuard_FloorCalibration	guardrules	write/discard/panic-safety floors: a scan at the floor passes, each collapsed matcher fails

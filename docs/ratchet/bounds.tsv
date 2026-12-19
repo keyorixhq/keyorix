@@ -1,0 +1,18 @@
+# Test bounds that may only move in the safe direction (internal/guardrules/ratchet.go).
+# id<TAB>direction<TAB>file<TAB>regexp with ONE capture group (the integer; must match exactly once)
+# ceiling: a rise is a weakening. floor: a fall is a weakening. A weakening needs a row in docs/ratchet/waivers.d.
+# A new bound is added here in the same PR as (or after) its constant; deleting a row is itself a weakening.
+GROWTH_MAX_FILES	ceiling	scripts/ci/check-growth-guards.sh	GROWTH_MAX_FILES:-(\d+)\}
+GROWTH_MAX_DEPENDENTS	ceiling	scripts/ci/check-growth-guards.sh	GROWTH_MAX_DEPENDENTS:-(\d+)\}
+LEDGER_MAX_APPEND	ceiling	scripts/ci/check-no-new-ledger.sh	LEDGER_MAX_APPEND:-(\d+)\}
+mysqlHeadCap	floor	internal/netutil/mysqlguard.go	\bmysqlHeadCap\s*=\s*(\d+)
+core.besteffortMinFuncsWithWrite	floor	internal/core/guards/besteffort_guard_test.go	\bbesteffortMinFuncsWithWrite\s*=\s*(\d+)
+core.besteffortMinDiscardSites	floor	internal/core/guards/besteffort_guard_test.go	\bbesteffortMinDiscardSites\s*=\s*(\d+)
+core.besteffortMinProtectedDiscards	floor	internal/core/guards/besteffort_guard_test.go	\bbesteffortMinProtectedDiscards\s*=\s*(\d+)
+core.bestEffortMinProtectedClosures	floor	internal/core/guards/besteffort_callsite_guard_test.go	\bbestEffortMinProtectedClosures\s*=\s*(\d+)
+core.bestEffortMinSetSize	floor	internal/core/guards/besteffort_callsite_guard_test.go	\bbestEffortMinSetSize\s*=\s*(\d+)
+core.bestEffortMinCallsChecked	floor	internal/core/guards/besteffort_callsite_guard_test.go	\bbestEffortMinCallsChecked\s*=\s*(\d+)
+grpc.besteffortMinFuncsWithWrite	floor	server/grpc/services/besteffort_guard_test.go	\bbesteffortMinFuncsWithWrite\s*=\s*(\d+)
+handlers.besteffortMinFuncsWithWrite	floor	server/http/handlers/besteffort_guard_test.go	\bbesteffortMinFuncsWithWrite\s*=\s*(\d+)
+grpc.besteffortMinDiscardSites	floor	server/grpc/services/besteffort_guard_test.go	\bbesteffortMinDiscardSites\s*=\s*(\d+)
+handlers.besteffortMinDiscardSites	floor	server/http/handlers/besteffort_guard_test.go	\bbesteffortMinDiscardSites\s*=\s*(\d+)

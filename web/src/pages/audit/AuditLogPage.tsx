@@ -15,6 +15,7 @@ import { resolveAuditIds, toNameMap } from '../../features/audit/auditNames';
 import { AnomalyAlert, User } from '../../types';
 import { humanizeAlertType } from '../../utils/anomaly';
 import { eventLabel } from '../../utils/eventLabels';
+import { auditReadsNote, useAuditReadsState } from '../../hooks/useAuditReadsSkipped';
 import { formatDateTime } from '../../utils/datetime';
 
 // ─── Event badge ─────────────────────────────────────────────────────────────
@@ -976,9 +977,9 @@ const InfoBanner: React.FC<{ title: string; description: string }> = ({ title, d
 // it matters for compliance — not just the RBAC tab.
 const TAB_BANNERS: Record<ActiveTab, { title: string; description: string }> = {
     audit: {
-        title: 'Complete activity record',
+        title: 'Activity record',
         description:
-            'Every secret access, authentication, configuration, and system event, in tamper-evident order — the full chain behind the RBAC and anomaly views. Supports ISO 27001 A.8.15 event logging.',
+            'Secret reads and changes, sign-ins, configuration and system events, in tamper-evident order — the chain behind the RBAC and anomaly views. Supports ISO 27001 A.8.15 event logging.',
     },
     rbac: {
         title: 'Access governance events',
@@ -1033,6 +1034,7 @@ const AuditTabPanel: React.FC<AuditTabPanelProps> = ({
 );
 
 export const AuditLogPage: React.FC = () => {
+    const readsNote = auditReadsNote(useAuditReadsState());
     const [searchParams, setSearchParams] = useSearchParams();
     const [activeTab, setActiveTab] = useState<ActiveTab>(resolveInitialTab(searchParams.get('tab')));
     const urlFilter = searchParams.get('filter');
@@ -1209,7 +1211,7 @@ export const AuditLogPage: React.FC = () => {
                 <div>
                     <h1 className="text-2xl font-bold text-base-primary tracking-tight">Audit Log</h1>
                     <p className="mt-1 text-sm text-base-muted">
-                        Complete record of all secret access and system events
+                        Record of secret reads and changes, sign-ins, configuration and system events
                         {feed.total ? ` · ${feed.total.toLocaleString()}${feed.totalExact ? '' : '+'} events` : ''}
                     </p>
                 </div>
@@ -1218,7 +1220,14 @@ export const AuditLogPage: React.FC = () => {
                 <TabToggle activeTab={activeTab} openCount={openCount} onChange={resetPageOnTabChange} />
 
                 {/* Per-tab explanatory banner */}
-                <InfoBanner title={TAB_BANNERS[activeTab].title} description={TAB_BANNERS[activeTab].description} />
+                <InfoBanner
+                    title={TAB_BANNERS[activeTab].title}
+                    description={
+                        activeTab === 'audit' && readsNote
+                            ? `${TAB_BANNERS[activeTab].description} ${readsNote}`
+                            : TAB_BANNERS[activeTab].description
+                    }
+                />
 
                 {/* ── Audit Log tab ── */}
                 {activeTab === 'audit' && (

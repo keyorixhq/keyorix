@@ -1,0 +1,12 @@
+diff --git a/internal/core/secrets_versions.go b/internal/core/secrets_versions.go
+--- a/internal/core/secrets_versions.go
++++ b/internal/core/secrets_versions.go
+@@ -114,7 +114,7 @@ func (c *KeyorixCore) storeNextSecretVersion(ctx context.Context, secret *models
+ 		nextVersionNumber := 1
+ 		switch {
+ 		case err == nil:
+-			nextVersionNumber = latestVersion.VersionNumber + 1
++			nextVersionNumber = latestVersion.VersionNumber + 2
+ 		case storage.IsSecretVersionNotFound(err):
+ 			// No versions yet - version 1 is correct.
+ 		default:

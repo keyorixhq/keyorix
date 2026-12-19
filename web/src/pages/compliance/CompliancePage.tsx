@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { complianceApi, type CompliancePosture, type ControlState } from '../../services/compliance';
 import { apiClient } from '../../services/client';
 import { triggerBlobDownload } from '../../utils';
+import { auditReadsNote, useAuditReadsState } from '../../hooks/useAuditReadsSkipped';
 import { CryptoInventoryPanel } from './CryptoInventoryPanel';
 
 // LegalHoldBanner surfaces the deployment legal-hold state (A.5.34) and lets an
@@ -645,7 +646,7 @@ const SectionCard: React.FC<SectionCardProps> = ({ title, children }) => (
 // ControlMatrixPanel renders the framework control matrix (GET /compliance/controls):
 // each enforced control with its live status and ISO/SOC2/NIS2/DORA/ENS references.
 // A framework selector tab bar filters the view to a single framework and shows
-// a per-framework compliance score — the "compliance mapping reports" Q3 feature.
+// the per-framework share of mapped controls that pass — the "compliance mapping reports" Q3 feature.
 const NA_META = { label: 'N/A', color: 'var(--text-muted)', bg: 'var(--bg-muted)' };
 const STATUS_META: Record<string, { label: string; color: string; bg: string; title?: string }> = {
     pass: { label: 'Pass', color: 'var(--success)', bg: 'var(--success-subtle)' },
@@ -678,7 +679,7 @@ const FRAMEWORKS: { key: FrameworkKey; label: string; fullName: string; descript
     {
         key: 'soc2',
         label: 'SOC 2',
-        fullName: 'SOC 2 Type II',
+        fullName: 'SOC 2 (Trust Services Criteria)',
         description:
             'AICPA trust service criteria. Security, Availability, Confidentiality, and Privacy principles relevant to secrets management.',
     },
@@ -753,11 +754,15 @@ const ControlMatrixPanel: React.FC = () => {
     // of the score, but it is counted on its own so the failure stays visible.
     const unknownCount = visibleControls.filter((c) => c.status === 'unknown').length;
     const scoreDenom = passCount + gapCount;
-    const scorePercent = scoreDenom > 0 ? Math.round((passCount / scoreDenom) * 100) : 100;
+    // With nothing evaluated there is no score: a percentage here would read as a clean result.
+    const scorePercent = scoreDenom > 0 ? Math.round((passCount / scoreDenom) * 100) : null;
     const activeFw = FRAMEWORKS.find((f) => f.key === activeFramework)!;
-    let scoreColor = 'var(--error)';
-    if (scorePercent >= 90) scoreColor = 'var(--success)';
-    else if (scorePercent >= 70) scoreColor = 'var(--warning)';
+    let scoreColor = 'var(--text-muted)';
+    if (scorePercent !== null) {
+        if (scorePercent >= 90) scoreColor = 'var(--success)';
+        else if (scorePercent >= 70) scoreColor = 'var(--warning)';
+        else scoreColor = 'var(--error)';
+    }
 
     return (
         <div
@@ -828,12 +833,14 @@ const ControlMatrixPanel: React.FC = () => {
                                 </p>
                             )}
                         </div>
-                        <div className="shrink-0 text-right">
+                        <div className="shrink-0 text-right" data-testid="framework-score">
                             <div className="text-2xl font-bold tabular-nums" style={{ color: scoreColor }}>
-                                {scorePercent}%
+                                {scorePercent === null ? 'n/a' : `${scorePercent}%`}
                             </div>
                             <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                                compliance score
+                                {scorePercent === null
+                                    ? 'no mapped control was evaluated'
+                                    : 'of mapped Keyorix controls pass'}
                             </div>
                         </div>
                     </div>
@@ -844,7 +851,7 @@ const ControlMatrixPanel: React.FC = () => {
                     >
                         <div
                             className="h-full rounded-full transition-all duration-500"
-                            style={{ width: `${scorePercent}%`, backgroundColor: scoreColor }}
+                            style={{ width: `${scorePercent ?? 0}%`, backgroundColor: scoreColor }}
                         />
                     </div>
                     {gapCount > 0 && (
@@ -1128,53 +1135,63 @@ const RiskRegisterPanel: React.FC = () => {
     );
 };
 
-export const CompliancePage: React.FC = () => (
-    <div className="max-w-4xl mx-auto px-6 py-8">
-        <div className="mb-8">
-            <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-                Compliance
-            </h1>
-            <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
-                Your live controls posture, and how Keyorix supports your regulatory obligations.
-            </p>
+export const CompliancePage: React.FC = () => {
+    const readsNote = auditReadsNote(useAuditReadsState());
+    return (
+        <div className="max-w-4xl mx-auto px-6 py-8">
+            <div className="mb-8">
+                <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+                    Compliance
+                </h1>
+                <p className="mt-1 text-sm" style={{ color: 'var(--text-muted)' }}>
+                    Your live controls posture, and how Keyorix supports your regulatory obligations.
+                </p>
+                <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Informational mapping of Keyorix controls to framework references. Not a certification and not an
+                    assessment of your organisation.
+                </p>
+            </div>
+
+            <LegalHoldBanner />
+            <PosturePanel />
+            <DigestPanel />
+            <ControlMatrixPanel />
+            <CryptoInventoryPanel />
+            <RiskRegisterPanel />
+            <SoDViolationsSection />
+
+            <SectionCard title="NIS2 Directive">
+                Keyorix supports NIS2 Article 21 technical requirements — access controls, encryption of data at rest
+                and in transit, and audit logging. Secret reads and changes, sign-ins, configuration and system events
+                are logged with actor identity and timestamp.
+                {readsNote && <> {readsNote}</>} On-premise deployment means audit data stays on your infrastructure
+                under your data retention policy. Use the NIS2 tab in the control matrix above for a live view of
+                covered controls.
+            </SectionCard>
+
+            <SectionCard title="DORA">
+                DORA Article 30 requires financial entities to maintain detailed ICT risk management records including
+                access logs and cryptographic controls. Keyorix provides tamper-evident audit logs, envelope encryption
+                with key rotation support, and PostgreSQL-backed storage designed for long-term operational continuity.
+                Air-gap compatibility means no dependency on external cloud services for secret resolution. See the DORA
+                tab in the control matrix above for the live coverage view.
+            </SectionCard>
+
+            <SectionCard title="ENS (Esquema Nacional de Seguridad)">
+                ENS is Spain's mandatory security certification framework for public-sector ICT systems and their
+                suppliers. Keyorix maps to the operational (op.acc, op.exp) and technical (mp.s, mp.sw) control families
+                required for ENS Medium and High categories — covering identity and access management, audit
+                traceability, and cryptographic key lifecycle. On-premise deployment keeps processing on infrastructure
+                you choose, which supports ENS data-location requirements; conformity is assessed for your system as a
+                whole.
+            </SectionCard>
+
+            <SectionCard title="ISO 27001">
+                Keyorix maps directly to ISO 27001 Annex A controls for access management (A.8), cryptography (A.8.24),
+                and operations security. RBAC, AES-256-GCM encryption and audit logging are part of every installation.
+                On-premise deployment supports your organisation's asset management and boundary control requirements.
+                Use the ISO 27001 tab in the control matrix above for a live per-control status.
+            </SectionCard>
         </div>
-
-        <LegalHoldBanner />
-        <PosturePanel />
-        <DigestPanel />
-        <ControlMatrixPanel />
-        <CryptoInventoryPanel />
-        <RiskRegisterPanel />
-        <SoDViolationsSection />
-
-        <SectionCard title="NIS2 Directive">
-            Keyorix supports NIS2 Article 21 technical requirements — access controls, encryption of data at rest and in
-            transit, and audit logging. Every secret access, rotation, and user action is logged with actor identity and
-            timestamp. On-premise deployment means audit data stays on your infrastructure under your data retention
-            policy. Use the NIS2 tab in the control matrix above for a live view of covered controls.
-        </SectionCard>
-
-        <SectionCard title="DORA">
-            DORA Article 30 requires financial entities to maintain detailed ICT risk management records including
-            access logs and cryptographic controls. Keyorix provides tamper-evident audit logs, envelope encryption with
-            key rotation support, and PostgreSQL-backed storage designed for long-term operational continuity. Air-gap
-            compatibility means no dependency on external cloud services for secret resolution. See the DORA tab in the
-            control matrix above for the live coverage view.
-        </SectionCard>
-
-        <SectionCard title="ENS (Esquema Nacional de Seguridad)">
-            ENS is Spain's mandatory security certification framework for public-sector ICT systems and their suppliers.
-            Keyorix maps to the operational (op.acc, op.exp) and technical (mp.s, mp.sw) control families required for
-            ENS Medium and High categories — covering identity and access management, audit traceability, and
-            cryptographic key lifecycle. On-premise deployment keeps processing within your jurisdiction, satisfying ENS
-            data localisation requirements without architectural concessions.
-        </SectionCard>
-
-        <SectionCard title="ISO 27001">
-            Keyorix maps directly to ISO 27001 Annex A controls for access management (A.8), cryptography (A.8.24), and
-            operations security. RBAC, AES-256-GCM encryption, and full audit trails are shipped by default — not
-            add-ons. On-premise deployment supports your organisation's asset management and boundary control
-            requirements. Use the ISO 27001 tab in the control matrix above for a live per-control status.
-        </SectionCard>
-    </div>
-);
+    );
+};

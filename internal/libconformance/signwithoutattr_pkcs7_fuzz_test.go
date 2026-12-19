@@ -68,12 +68,26 @@ import (
 func FuzzPKCS7SignWithoutAttr(f *testing.F) {
 	pki := buildSignFuzzPKI(f)
 
-	f.Add([]byte("ls4-signwithoutattr-fuzz-seed-content"))
-	f.Add([]byte{})
-	f.Add(make([]byte, 1024))
-	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
+	f.Add([]byte("ls4-signwithoutattr-fuzz-seed-content"), uint8(0))
+	f.Add([]byte{}, uint8(0))
+	f.Add(make([]byte, 1024), uint8(0))
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, uint8(0))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	for scen := 1; scen <= numSignScen+numSpecial; scen++ {
+		f.Add([]byte("str1-sign-content"), uint8(scen))
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte, scen uint8) {
+		if scen != 0 {
+			// strengthened observable-output oracle (see sign_scenarios_test.go)
+			var msg string
+			fuzzutil.Guard(t.Fatalf, "pkcs7.SignWithoutAttr-scenario", func() {
+				msg = checkSignScenario(t, realSign, realSpecial, entryNoAttr, scen, 0, false, data)
+			})
+			if msg != "" {
+				t.Fatalf("sign-without-attr oracle: %s", msg)
+			}
+		}
 		fuzzutil.Guard(t.Fatalf, "pkcs7.NewSignedData+SignWithoutAttr+Finish", func() {
 			sd, err := pkcs7.NewSignedData(data)
 			if err != nil {

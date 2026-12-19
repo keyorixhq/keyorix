@@ -54,7 +54,6 @@ vi.mock('../pages/integrations/KeyorixConnectPage', () => ({
 vi.mock('../pages/integrations/SdksPage', () => ({ SdksPage: () => <div>SDKs & CLI</div> }));
 vi.mock('../pages/integrations/McpPage', () => ({ McpPage: () => <div>MCP Page</div> }));
 vi.mock('../pages/integrations/KubernetesPage', () => ({ KubernetesPage: () => <div>Kubernetes Page</div> }));
-vi.mock('../pages/roadmap/RoadmapPage', () => ({ RoadmapPage: () => <div>Roadmap</div> }));
 
 // ── Layout: real guards + stub Layout ────────────────────────────────────────
 // The route guards (ProtectedRoute, PublicRoute, AdminRoute, RequirePasswordChange)
@@ -170,7 +169,6 @@ describe('App', () => {
             ['/settings/appearance', 'Appearance'],
             ['/compliance', 'Compliance'],
             ['/integrations/connect', 'Keyorix Connect'],
-            ['/roadmap', 'Roadmap'],
         ])('renders %s for an authenticated user', async (path, expectedText) => {
             setAuth({ isAuthenticated: true, user: { role: 'user' } });
             renderAt(path);
@@ -281,6 +279,13 @@ describe('App', () => {
         it('renders the not-found page for an unknown URL when authenticated', async () => {
             setAuth({ isAuthenticated: true, user: { role: 'user' } });
             renderAt('/definitely-not-a-route');
+            expect(await screen.findByText('Page not found')).toBeInTheDocument();
+        });
+
+        // D10: the roadmap page was removed from the product UI.
+        it('renders the not-found page for /roadmap when authenticated', async () => {
+            setAuth({ isAuthenticated: true, user: { role: 'user' } });
+            renderAt('/roadmap');
             expect(await screen.findByText('Page not found')).toBeInTheDocument();
         });
 

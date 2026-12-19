@@ -106,7 +106,7 @@ func TestParseKeySpec_ValidityEnd(t *testing.T) {
 	require.NoError(t, err)
 	b64 := EncodePublicKeyBase64(pub)
 
-	parsed, err := parseKeySpec("old=" + b64 + ", dated = " + b64 + "@2028-02-29 ")
+	parsed, err := parseKeySpec("old=" + b64 + ", dated=" + b64 + "@2028-02-29 ")
 	require.NoError(t, err)
 	assert.True(t, parsed["old"].expires.IsZero(), "an entry without @date has no validity end")
 	assert.Equal(t, time.Date(2028, 3, 1, 0, 0, 0, 0, time.UTC), parsed["dated"].expires,

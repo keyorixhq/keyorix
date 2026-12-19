@@ -1,0 +1,6 @@
+# Equivalent mutants the diff-scoped mutation gate must not report as survivors.
+# One tab-separated row per mutant, reviewed by a human; every field is required:
+#   file <TAB> original source line (trimmed, exactly as in the file) <TAB> from <TAB> to <TAB> justification (why no test can tell the difference) <TAB> reviewed-by
+# A row matches a mutant by file, line text and operator pair, so it survives line-number drift.
+# A mutant with the same line text twice in a file matches both: keep such lines distinct or list both.
+# A row whose line no longer exists is simply unused; remove it when its code is removed.
