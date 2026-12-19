@@ -24,7 +24,10 @@ Declared scope per wrapper:
 
 * `internal/encryption/aead` (AES-256-GCM): key 256 bit, nonce 96 bit, tag 128 bit. Vectors with another key, IV or tag size are out of scope. Flags `SmallIv`, `LongIv`, `ZeroLengthIv` and any non-128-bit tag are tolerated by design as "rejected".
 * `pkg/trust` (Ed25519): any message, 32-byte key, 64-byte signature.
-* JWT verification path (`rules.ParseJWK` + `golang-jwt/jwt/v5` methods ES256, ES384, RS256, PS256). PS256 uses SHA-256, MGF1-SHA-256, salt length 32. Keyorix's `WithValidMethods` (`internal/oidcverify/oidc.go`, `internal/core/sso.go`) allows nine methods; RS384, RS512, ES512, PS384 and PS512 are NOT covered by these suites.
+* JWT verification path (`rules.ParseJWK` + `golang-jwt/jwt/v5` methods ES256, ES384, ES512, RS256, RS384, RS512, PS256, PS384, PS512). PSS uses the method's hash with MGF1 on the same hash and a salt as long as the hash. Keyorix's `WithValidMethods` (`internal/oidcverify/oidc.go`, `internal/core/sso.go`) allows these nine methods. The PS512 suite uses the 4096-bit key file because the corpus has no 2048-bit SHA-512 PSS file.
+* `rules.ParseJWK`, EC branch: the public points of the `ecdh_secp{256,384,521}r1_ecpoint` files. In scope is an uncompressed SEC1 point of the curve's size, the only encoding a JWK carries; compressed and wrong-length encodings are counted and not fed.
+* `internal/encryption` `unwrapKey`: AES-GCM with the 96-bit nonce as a prefix, a 128-bit tag, no AAD and any key size `aes.NewCipher` takes (the function does not pin the KEK size). Vectors with another nonce or tag size, or with AAD, are out of scope and must be rejected.
+* `internal/pqwrap` `ParsePublicKey`: the `mlkem_{768,1024}_encaps` encapsulation keys, framed with the suite and a fixed valid X25519 key.
 * crewjam/saml `xmlenc` (AES128GCM): key 128 bit, nonce 96 bit, tag 128 bit, empty AAD.
 * HKDF-SHA256 and PBKDF2-HMAC-SHA256: library level, with the same call shape Keyorix uses (`hkdf.Key`/`hkdf.New`, `pbkdf2.Key`, `encryption.GenerateKEK` for 32-byte output). PBKDF2 vectors above 100,000 iterations are skipped to keep the run short and are counted as skipped.
 
@@ -33,7 +36,8 @@ Flags tolerated by design (documented here, each still has a fixed expected outc
 * AES-GCM `SmallIv`, `LongIv` (valid in Wycheproof, rejected by the wrapper): expected outcome reject.
 * ECDSA `SignatureMalleability`-type behaviour (r, n-s is also a valid signature): ES256/ES384 as used by JWT do not enforce low-S. The mutation is recorded, not asserted.
 * RSA PKCS#1 v1.5 `MissingNull`: pinned like any `acceptable` vector.
-* Ed25519 `SmallOrderPublicKey`, `MixedOrderPublicKey`: `acceptable`, pinned.
+* Ed25519 `SmallOrderPublicKey`, `MixedOrderPublicKey`: `acceptable`, pinned. Since `KeyRegistry.Add` refuses small-order and non-canonical keys the pins for `SmallOrderPublicKey` say reject, and the Ed25519 fuzz differential skips an input only when the registry refuses the key and the standard library accepts the signature.
+* RSA-PSS `s_len changed to N` vectors (`invalid`): golang-jwt verifies with an automatic salt length, so they are accepted for PS256, PS384 and PS512; listed by exact test id and kept as known library behaviour.
 * HKDF `EmptySalt`: an empty salt and a hash-length block of zero bytes are the same input by RFC 5869; the mutation suite does not treat that pair as a distinct input.
 
 ## 2. Mutations
@@ -112,6 +116,12 @@ and reject branches. The JWT target fails at setup if it has no usable key.
   signature).
 * Section 1: a vector may be listed as a known library behaviour for one
   exact test id; it must still reproduce, and the reason is kept privately.
+* Sections 1 and 2 (ORACLE-WYCHEPROOF-1): the five JWT methods and the new
+  surfaces listed in section 1 are now covered; the ECDSA and RSA signature
+  mutations also thin the single-bit flips for P-521 and RSA-4096 the way they
+  already did for P-384, to keep the run time bounded. The Ed25519 pins and
+  fuzz differential follow the registry's key policy (the reason is in section 1).
+  The surface map is `docs/fuzzing/wycheproof-surface-map.md`.
 * Sections 1, 4 and 6 (review of #4038): section 1 names the five allowed JWT
   methods the suites do not cover; section 4 describes the operand forms the
   check recognises and the ones it does not, and its rollout status; section 6
