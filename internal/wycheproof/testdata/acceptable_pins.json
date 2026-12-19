@@ -1,5 +1,7 @@
 {
  "jwt/RS256/tc8": "reject",
+ "jwt/RS384/tc8": "reject",
+ "jwt/RS512/tc8": "reject",
  "trust/Ed25519/tc152": "reject",
  "trust/Ed25519/tc153": "reject",
  "trust/Ed25519/tc154": "reject",
