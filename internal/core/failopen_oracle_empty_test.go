@@ -1,7 +1,7 @@
 package core
 
 // failopen_oracle_empty_test.go — the EMPTY-VALUE oracle (docs/fuzzing/failopen-oracle.md,
-// "Mechanism 1"). For each decision function of the fail-open table it lists the
+// "Empty values"). For each decision function of the fail-open table it lists the
 // security-relevant inputs (arguments and stored columns) and drives each one, one
 // at a time, with the empty-class values: empty, whitespace-only, NUL, zero id, zero
 // time and NULL. The pristine fixture first yields a known verdict (so the input is
