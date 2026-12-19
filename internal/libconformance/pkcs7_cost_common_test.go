@@ -46,6 +46,7 @@ package libconformance
 // TempDir, is invisible.
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/ecdsa"
@@ -59,9 +60,11 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
-	"runtime"
+	"runtime/pprof"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -225,25 +228,65 @@ func newPKCS7CostEnv(tb testing.TB) *pkcs7CostEnv {
 	return &pkcs7CostEnv{probe: p, net: nm, dir: dir}
 }
 
-// measure runs call(artifact) under the probe and returns the Cost plus the goroutines that are
-// still alive after the call settled (a leak: runtime.NumGoroutine delta, polled for up to
-// 200 ms so a goroutine that is just finishing is not charged).
+// pkcs7CostLabelKey is the pprof label measure puts on the measured call; pkcs7CostMeasureSeq
+// makes its value unique per call.
+const pkcs7CostLabelKey = "pkcs7cost-measure"
+
+var pkcs7CostMeasureSeq atomic.Uint64
+
+// measure runs call(artifact) under the probe and returns the Cost plus the goroutines the call
+// started that are still alive after it settled (a leak).
+//
+// The call runs under a unique pprof label, which every goroutine it starts (transitively)
+// inherits, and only goroutines carrying that label are counted. A process-wide
+// runtime.NumGoroutine delta is not used: an unrelated goroutine that exits during the window
+// (another test's leftovers settling across the GCs Probe.Measure forces) cancelled the planted
+// leak to 0 in the merge queue, and one that starts during the window would be charged to a
+// quiet call. Labelled goroutines are polled for up to 200 ms so one that is just finishing is
+// not charged; a goroutine that never exits (the planted leak) is charged whatever the timing.
 func (e *pkcs7CostEnv) measure(artifact []byte, call func([]byte)) (resguard.Cost, int) {
-	g0 := runtime.NumGoroutine()
+	id := strconv.FormatUint(pkcs7CostMeasureSeq.Add(1), 10)
+	var c resguard.Cost
 	// No fuzzutil.Guard around call: Guard's pooled runner goroutine is created and dropped by
 	// the pool across the GCs Probe.Measure forces, which showed up as a 1-goroutine "leak" on
 	// the unchanged library. Hangs are judged by the crash/hang targets (FuzzPKCS7VerifyWithOpts
 	// and siblings) and by the fuzz engine's own per-input timeout, not here.
-	c := e.probe.Measure(len(artifact), func() { call(artifact) })
+	pprof.Do(context.Background(), pprof.Labels(pkcs7CostLabelKey, id), func(context.Context) {
+		c = e.probe.Measure(len(artifact), func() { call(artifact) })
+	})
 	leaked := 0
 	for range 200 {
-		if leaked = runtime.NumGoroutine() - g0; leaked <= 0 {
-			leaked = 0
+		if leaked = countLabelledGoroutines(pkcs7CostLabelKey, id); leaked == 0 {
 			break
 		}
 		time.Sleep(time.Millisecond)
 	}
 	return c, leaked
+}
+
+// countLabelledGoroutines counts the live goroutines whose pprof labels contain key=value, from
+// the text goroutine profile (debug=1: "N @ pc..." record headers, each followed by a
+// "# labels: {...}" line when the record's goroutines carry labels). If that format ever
+// changes the count is 0, which turns the goroutine-leak positive control red.
+func countLabelledGoroutines(key, value string) int {
+	var buf bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&buf, 1); err != nil {
+		return 0
+	}
+	want := fmt.Sprintf("%q:%q", key, value)
+	n, records := 0, 0
+	for line := range strings.Lines(buf.String()) {
+		if head, _, ok := strings.Cut(line, " @ "); ok {
+			if v, err := strconv.Atoi(head); err == nil {
+				records = v
+				continue
+			}
+		}
+		if strings.HasPrefix(line, "# labels: ") && strings.Contains(line, want) {
+			n += records
+		}
+	}
+	return n
 }
 
 // pkcs7CostStrictMeters are the cost classes the library has no business touching. They are
