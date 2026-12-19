@@ -9,7 +9,8 @@ package trust
 //	  -X github.com/keyorixhq/keyorix/pkg/trust.licenseKeysB64=lic-2026=<base64>"
 //
 // They default to empty, so a plain `go build` trusts no keys and every Verify fails
-// closed. `keyorix trust keygen` prints the exact -ldflags snippet for a generated key.
+// closed. `keyorix trust keygen` prints the key line and the exact -ldflags snippet for a
+// generated key; `keyorix trust list` prints the keys a binary embeds.
 // The Makefile wires these from the TRUST_UPDATE_KEYS / TRUST_LICENSE_KEYS variables.
 var (
 	updateKeysB64  string

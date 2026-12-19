@@ -57,8 +57,13 @@ var licenseInstallCmd = &cobra.Command{
 }
 
 var licenseStatusCmd = &cobra.Command{
-	Use:          "status",
-	Short:        "Show the locally-evaluated license entitlement",
+	Use:   "status",
+	Short: "Show the locally-evaluated license entitlement",
+	Long: `Evaluate a license token offline against the license keys embedded in this binary and
+print its state, licensee, plan, expiry and features.
+
+Exit code 1 when the token is invalid or expired (it grants nothing); 0 when it is active,
+expiring soon (still granting), or when no token is given (the community baseline).`,
 	SilenceUsage: true,
 	RunE:         runLicenseStatus,
 }
@@ -124,6 +129,16 @@ func runLicenseStatus(cmd *cobra.Command, args []string) error {
 	}
 	st := licenseverify.Evaluate(token, reg, licenseStatusDeployment, time.Now().UTC(), graceOf(licenseStatusGraceHours))
 	printLicenseStatus(st)
+	return licenseStatusError(st)
+}
+
+// licenseStatusError is the exit status of `license status`: a script branches on it, so a
+// token that grants nothing because it is invalid or expired is a failure (exit 1), not a
+// status like any other. No token (none) is the community baseline and exits 0.
+func licenseStatusError(st licenseverify.Status) error {
+	if st.State == licenseverify.StateInvalid || st.State == licenseverify.StateExpired {
+		return withExitCode(exitFailure, fmt.Errorf("license is %s: %s", st.State, st.Reason))
+	}
 	return nil
 }
 
