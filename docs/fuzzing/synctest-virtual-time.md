@@ -40,7 +40,7 @@ matters is on `T.Run`, not on `synctest.Test`:
 checked with a seed-only run. No fuzzing campaign was run.
 
 - The probe binary was built with `go test -c -fuzz=FuzzBubbleInCallback`. It
-  contains the coverage counters (`internal/fuzz._counters`) and the
+  contains the coverage counters (the `_counters` symbol of the Go toolchain's fuzz package) and the
   `runtime.libfuzzerTraceCmp*` hooks, so it is instrumented.
 - Its seeds pass through the instrumented binary with the bubble.
 - `testing/fuzz.go` defers `SnapshotCoverage()` inside the `tRunner` that calls the
