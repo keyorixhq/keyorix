@@ -129,7 +129,9 @@ func (h recHandler) Handle(_ context.Context, rec slog.Record) error {
 	b.WriteString(rec.Message)
 	rec.Attrs(func(a slog.Attr) bool { fmt.Fprintf(&b, " %s=%v", a.Key, a.Value); return true })
 	h.r.mu.Lock()
-	h.r.errs = append(h.r.errs, Record{Source: "slog", Msg: b.String()})
+	// Redacted like the product's standard-log path: the text reaches test
+	// failure output.
+	h.r.errs = append(h.r.errs, Record{Source: "slog", Msg: logging.Redact(b.String())})
 	h.r.mu.Unlock()
 	return nil
 }

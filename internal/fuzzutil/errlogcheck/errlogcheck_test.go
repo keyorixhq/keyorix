@@ -47,6 +47,18 @@ func TestPlantedErrorLevelRecordsAreReported(t *testing.T) {
 	}
 }
 
+// A slog record's attributes are redacted like the standard-log path, since
+// the text reaches test failure output.
+func TestSlogRecordIsRedacted(t *testing.T) {
+	r := RecordErrors(t)
+	mark := r.Mark()
+	slog.Error("upstream call failed", "authorization", "Bearer abcdefgh12345678")
+	got := r.ErrorsSince(mark)
+	if len(got) != 1 || strings.Contains(got[0].Msg, "abcdefgh12345678") || !strings.Contains(got[0].Msg, "[REDACTED]") {
+		t.Fatalf("records = %+v", got)
+	}
+}
+
 func TestLowerLevelsAndEarlierRecordsAreNotReported(t *testing.T) {
 	r := RecordErrors(t)
 	log.Print("ERROR: before the input")

@@ -249,10 +249,6 @@ func FuzzKeyorixHTTPAPISequence(f *testing.F) {
 		"apiseq.allowed-read-checked",
 		"apiseq.revocation-probe-asserted",
 		"apiseq.mutation-audit-confirmed")
-	// Survey on main: no seed grants, revokes and then reads with that
-	// principal's token (read mode 3). Declaration kept; remove when a seed does.
-	reachcheck.KnownOpen("api-sequence", "apiseq.read-after-revoke",
-		"no seed program grants, revokes, then reads with the principal token")
 
 	// Every existing seed is prefixed with 0xFF (the full-set sentinel — see
 	// decodeOpSubsetHTTP), so each one still exercises every operation type
@@ -264,6 +260,10 @@ func FuzzKeyorixHTTPAPISequence(f *testing.F) {
 	f.Add([]byte{0xFF, 0, 1, 1, 2, 1, 3})
 	f.Add([]byte{0xFF, 0}) // body[0]=0 -- triggers the revocation-monotonicity probe (body[0]%4==0)
 	f.Add([]byte{0xFF, 1}) // body[0]=1 -- triggers the mutation/audit-completeness probe (body[0]%4==1)
+	// grant(principal 0, proj A), revoke it, then read proj A with principal
+	// 0's token (who=3: mode 3, 3%3 == principal 0). Reaches
+	// apiseq.read-after-revoke, which must be denied.
+	f.Add([]byte{0xFF, 0, 0, 0, 1, 0, 0, 2, 3, 0})
 	f.Add([]byte{})
 	// Swarm seeds: restrict the active op set (0=grant,1=revoke,2=read) to a
 	// single rare-in-practice pair. Bit i (1<<i) enables op i.
