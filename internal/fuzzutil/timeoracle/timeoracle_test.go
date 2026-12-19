@@ -79,7 +79,7 @@ func TestBoundariesLockoutAndNotYetEdges(t *testing.T) {
 func TestScheduleBackwardStepResurrection(t *testing.T) {
 	steps := []Step{{StepAdvance, ttl + 1}, {StepProbe, 0}, {StepJump, -ttl}, {StepProbe, 0}}
 
-	if vs := Schedule(t, t0, toy(expiryRule(true), correct), steps); len(vs) != 1 || !strings.Contains(vs[0].Want, "stepped back") {
+	if vs := Schedule(t, t0, toy(expiryRule(true), correct), steps); len(vs) != 1 || !strings.Contains(vs[0].Probe, "stepped back") {
 		t.Fatalf("a wall-clock-only decision must be caught resurrecting after a backward step, got %v", vs)
 	}
 	// The same decision against a rule that does not promise jump safety is
@@ -127,5 +127,23 @@ func TestRandomStepsDeterministicAndBothDirections(t *testing.T) {
 	}
 	if back == 0 || probes != 100 {
 		t.Fatalf("100 steps must hold backward jumps and a probe each, got back=%d probes=%d", back, probes)
+	}
+}
+
+func TestIssuedExpiryCatchesMissingAndOutOfRange(t *testing.T) {
+	hour := time.Hour
+	if vs := IssuedExpiry("ok", t0, t0.Add(hour), true, hour); len(vs) != 0 {
+		t.Fatalf("an expiry exactly at the requested TTL is fine, got %v", vs)
+	}
+	for name, vs := range map[string][]Violation{
+		"missing":       IssuedExpiry("m", t0, time.Time{}, true, hour),
+		"flag unset":    IssuedExpiry("f", t0, t0.Add(hour), false, hour),
+		"born expired":  IssuedExpiry("b", t0, t0, true, hour),
+		"beyond TTL":    IssuedExpiry("l", t0, t0.Add(hour+1), true, hour),
+		"before issued": IssuedExpiry("p", t0, t0.Add(-hour), true, hour),
+	} {
+		if len(vs) != 1 {
+			t.Errorf("%s: want one violation, got %v", name, vs)
+		}
 	}
 }

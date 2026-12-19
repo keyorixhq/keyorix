@@ -102,8 +102,12 @@ func (r Rule) Edges() []time.Duration {
 // step or a VM restore does.
 type Clock struct {
 	Start time.Time
-	wall  time.Time
-	real  time.Duration
+	// OnAdvance, when set, is called with every Advance; a subject running
+	// inside a testing/synctest bubble sets it to time.Sleep so the bubble's
+	// fake clock moves with the oracle's.
+	OnAdvance func(d time.Duration)
+	wall      time.Time
+	real      time.Duration
 }
 
 // NewClock returns a clock reading start.
@@ -119,6 +123,9 @@ func (c *Clock) Advance(d time.Duration) {
 	}
 	c.wall = c.wall.Add(d)
 	c.real += d
+	if c.OnAdvance != nil {
+		c.OnAdvance(d)
+	}
 }
 
 // Jump moves the wall clock by d (negative = backwards) without real time
@@ -136,6 +143,10 @@ func (c *Clock) Real() time.Duration { return c.real }
 type Subject struct {
 	Rule   Rule
 	Create func(t testing.TB, c *Clock) (decide func() bool)
+	// Isolate, when set, runs each probe (Create, the advances, Decide) inside
+	// f; a bubble-driven subject wraps f in synctest.Test so every probe gets
+	// a fresh fake clock. The t passed to f is the one Create must use.
+	Isolate func(t testing.TB, f func(t testing.TB))
 }
 
 // Violation is one disagreement between the decision and the model.
@@ -181,34 +192,64 @@ func Boundaries(t testing.TB, start time.Time, s Subject) []Violation {
 		if at < 0 {
 			continue
 		}
-		c := NewClock(start)
-		decide := s.Create(t, c)
-		c.Advance(at)
-		got := decide()
-		if want := s.Rule.Contains(at); got != want {
-			out = append(out, Violation{s.Rule.Name, fmt.Sprintf("boundary %v", at), at, at, got, wantText(want)})
-		}
+		s.isolate(t, func(t testing.TB) {
+			c := NewClock(start)
+			if s.Isolate != nil {
+				c.OnAdvance = time.Sleep
+			}
+			decide := s.Create(t, c)
+			c.Advance(at)
+			got := decide()
+			if want := s.Rule.Contains(at); got != want {
+				out = append(out, Violation{s.Rule.Name, fmt.Sprintf("boundary %v", at), at, at, got, wantText(want)})
+			}
+		})
 	}
 	return out
+}
+
+func (s Subject) isolate(t testing.TB, f func(t testing.TB)) {
+	if s.Isolate == nil {
+		f(t)
+		return
+	}
+	s.Isolate(t, f)
+}
+
+// IssuedExpiry checks the creation step of a credential rather than a later
+// probe: a credential issued at issued, to live at most maxTTL, must carry an
+// expiry (hasExpiry), and it must lie after issued and no later than
+// issued+maxTTL. A credential with no usable expiry is one that authorises at
+// every later instant.
+func IssuedExpiry(name string, issued, expiry time.Time, hasExpiry bool, maxTTL time.Duration) []Violation {
+	switch {
+	case !hasExpiry || expiry.IsZero():
+		return []Violation{{name, "issue", 0, 0, true, "an error, or a credential with an expiry (none was carried)"}}
+	case !expiry.After(issued):
+		return []Violation{{name, "issue", expiry.Sub(issued), 0, true, "an error (the credential is born expired)"}}
+	case expiry.After(issued.Add(maxTTL)):
+		return []Violation{{name, "issue", expiry.Sub(issued), 0, true, fmt.Sprintf("an expiry within the requested %v", maxTTL)}}
+	}
+	return nil
 }
 
 // Schedule runs one subject through steps and checks every Probe. The subject
 // must answer Decide without changing its own state (a read), so that probing
 // does not move the decision it is probing.
 //
-// Expectations at a probe, with wall = elapsed on the wall clock and real =
-// true elapsed time:
+// Expectations at a probe, with wall = elapsed on the wall clock:
 //   - a rule that is not JumpSafe must answer exactly Contains(wall);
-//   - a JumpSafe rule must answer false when wall is outside the window, and
-//     true when both wall and real are inside it; and once a probe has seen
-//     real elapsed time past the window's end refused, it must keep refusing
-//     (the clock step cannot resurrect it).
+//   - a JumpSafe rule reads a clock that never runs backwards: it must answer
+//     exactly Contains(max(wall, highest wall elapsed seen at an earlier
+//     probe)). So a credential observed expired stays refused after the wall
+//     clock is stepped back, and one not yet valid is not made valid by a
+//     step back either way round.
 func Schedule(t testing.TB, start time.Time, s Subject, steps []Step) []Violation {
 	t.Helper()
 	c := NewClock(start)
 	decide := s.Create(t, c)
 	var out []Violation
-	sawExpired := false
+	var high time.Duration // highest wall elapsed seen at a probe
 	for i, st := range steps {
 		switch st.Kind {
 		case StepAdvance:
@@ -217,23 +258,18 @@ func Schedule(t testing.TB, start time.Time, s Subject, steps []Step) []Violatio
 			c.Jump(st.D)
 		case StepProbe:
 			wall := c.Now().Sub(c.Start)
-			inWall, inReal := s.Rule.Contains(wall), s.Rule.Contains(c.Real())
-			got := decide()
-			probe := fmt.Sprintf("step %d", i)
-			switch {
-			case !s.Rule.JumpSafe:
-				if got != inWall {
-					out = append(out, Violation{s.Rule.Name, probe, wall, c.Real(), got, wantText(inWall)})
-				}
-			case !inWall && got:
-				out = append(out, Violation{s.Rule.Name, probe, wall, c.Real(), got, "refused (wall clock outside the window)"})
-			case inWall && inReal && !got:
-				out = append(out, Violation{s.Rule.Name, probe, wall, c.Real(), got, "authorised (inside the window by wall and real time)"})
-			case sawExpired && got:
-				out = append(out, Violation{s.Rule.Name, probe, wall, c.Real(), got, "refused (already observed past its end; the wall clock stepped back)"})
+			eff := wall
+			if s.Rule.JumpSafe {
+				eff = max(wall, high)
+				high = eff
 			}
-			if s.Rule.JumpSafe && s.Rule.To >= 0 && c.Real() >= s.Rule.To && !got && !s.Rule.Contains(c.Real()) {
-				sawExpired = true
+			want := s.Rule.Contains(eff)
+			if got := decide(); got != want {
+				probe := fmt.Sprintf("step %d", i)
+				if s.Rule.JumpSafe && eff != wall {
+					probe += fmt.Sprintf(" (wall clock stepped back from %v)", eff)
+				}
+				out = append(out, Violation{s.Rule.Name, probe, wall, c.Real(), got, wantText(want)})
 			}
 		}
 	}
@@ -275,4 +311,19 @@ func wantText(authorised bool) string {
 		return "authorised"
 	}
 	return "refused"
+}
+
+// WithoutBackwardJumps drops the steps that move the wall clock backwards, for
+// a decision whose documented contract does not cover them. Dropping them is
+// a statement about that decision's contract and belongs next to its wiring,
+// with the reason; it is never a default.
+func WithoutBackwardJumps(steps []Step) []Step {
+	out := make([]Step, 0, len(steps))
+	for _, s := range steps {
+		if s.Kind == StepJump && s.D < 0 {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
