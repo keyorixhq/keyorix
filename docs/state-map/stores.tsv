@@ -197,6 +197,7 @@ tools/oraclehealth/copy.go (os.OpenFile)	file_write	tools/oraclehealth	1
 tools/oraclehealth/main.go (os.WriteFile)	file_write	tools/oraclehealth	3
 tools/sast2fuzz/cmd/sast2fuzz/main.go (os.WriteFile)	file_write	tools/sast2fuzz/cmd/sast2fuzz	1
 tools/sast2fuzz/emit.go (os.WriteFile)	file_write	tools/sast2fuzz	1
+tools/sinkinv/main.go (os.Create)	file_write	tools/sinkinv	1
 #
 # --- hand-curated: in-memory state that must agree with the DB, and external systems ---
 session/permission token cache	memory	server/middleware (authcache)	1
