@@ -1,0 +1,1 @@
+rest-grpc	login-ok	2xx/s=unauth,p=unauth	2xx/s=forbidden,p=forbidden	known-open	#5780: as the forced-reset rows; with MFA login-ok sets no cookie, so the probes still read the pre-reset session and token (REST negative cache entries 401, gRPC restricted 403)
