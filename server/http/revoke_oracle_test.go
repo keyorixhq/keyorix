@@ -3,7 +3,7 @@ package http
 import (
 	"context"
 	"fmt"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded PCG for reproducible test sequences, not a secret
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -375,6 +375,18 @@ var rvNamedSequences = map[string][][3]byte{
 		{rvOpLogin, byte(rvUser), rvAdv(0)},
 		{rvOpChangePassword, byte(rvUser), rvAdv(31 * time.Second)},
 		{rvOpLogin, byte(rvUser), rvAdv(25 * time.Hour)},
+	},
+	// A restricted principal may not create a token; once it has changed its
+	// password the same operation succeeds, and the token minted before the
+	// restriction stays dead. Drives revoke.operation-refused-then-retried in
+	// every run of the named sequences and the fuzz seed corpus, which CI may
+	// put in a different shard from TestRevokeOracle_RandomSequences.
+	"restricted-pat-retried-after-password-change": {
+		{rvOpPAT, byte(rvUser), rvAdv(0)},
+		{rvOpRestrict, byte(rvUser), rvAdv(11 * time.Second)},
+		{rvOpPAT, byte(rvUser), rvAdv(0)},
+		{rvOpChangePassword, byte(rvUser), rvAdv(5 * time.Second)},
+		{rvOpPAT, byte(rvUser), rvAdv(31 * time.Second)},
 	},
 	"target-restricted-then-suspended": {
 		{rvOpImpersonate, byte(rvAdmin), rvAdv(0)},
