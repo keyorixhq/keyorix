@@ -1065,6 +1065,29 @@ jobs:
       - name: Validate docs/security-closures.d/*.tsv fragments
         run: scripts/gen-security-closures-tsv.sh --check
 
+      # CI-MG-NARROW-1: on merge_group the security-closures ledger (~13 of
+      # this job's ~15 minutes) is verified only for the rows whose package
+      # this entry can affect -- select-affected.py's affected packages,
+      # i.e. changed ones plus their importers -- and the ADR-conformance
+      # ledger only when one of its rows is affected. Both run whole on a
+      # ledger, ledger-script, ADR, go.mod/go.sum or ci.yml change. The rule
+      # and every fail-open path are in scripts/ci/mg-narrow.py's header; any
+      # other event, an unusable diff or an error answers "run in full". A
+      # skipped or narrowed step leaves the job green, so the required check
+      # still reports. What narrowing can miss (an unaffected row broken by
+      # something outside the import graph) is caught by the nightly run of
+      # this job, which never narrows.
+      - name: Which ledger rows can this merge-queue entry affect? (scripts/ci/mg-narrow.py)
+        id: narrow
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MG_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+          ADR_TEXT_ONLY: ${{ needs.changes.outputs.adr_text_only }}
+        run: python3 scripts/ci/mg-narrow.py adr
+
       # The two self-tests below (~9 of this job's ~13 minutes) run the guard
       # scripts against synthetic ledgers and real Go tests: their inputs are
       # scripts/*.sh and Go code, never docs/ or *.md, so they skip on a
@@ -1086,7 +1109,10 @@ jobs:
       # real-ledger result (check-closures.sh: `fail` is checked after the
       # calibration cases), so nothing that blocked before stops blocking.
       - name: Self-test the closure guard (must be able to go red)
-        if: needs.changes.outputs.docs_only != 'true' && ((needs.changes.outputs.full_profile == 'true' && needs.changes.outputs.slim_enforce != 'true') || needs.changes.outputs.closure_selftest_relevant == 'true')
+        if: needs.changes.outputs.docs_only != 'true' && ((needs.changes.outputs.full_profile == 'true' && needs.changes.outputs.slim_enforce != 'true') || needs.changes.outputs.closure_selftest_relevant == 'true') && steps.narrow.outputs.closures != 'skip'
+        env:
+          # Empty (full) unless the narrow step wrote this entry's relevant rows.
+          CLOSURE_LEDGER: ${{ steps.narrow.outputs.closures_ledger }}
         run: ./scripts/check-closures.sh --self-test
 
       # This job never sets KEYORIX_TEST_PG_DSN, so every pg-gated row in
@@ -1095,15 +1121,18 @@ jobs:
       # job's `core-1` leg below runs this SAME script again, WITH the DSN, and
       # is what actually proves those rows.
       - name: Verify every security closure claim names a passing test
-        if: needs.changes.outputs.adr_text_only != 'true' && (needs.changes.outputs.docs_only == 'true' || ((needs.changes.outputs.full_profile != 'true' || needs.changes.outputs.slim_enforce == 'true') && needs.changes.outputs.closure_selftest_relevant != 'true'))
+        if: needs.changes.outputs.adr_text_only != 'true' && (needs.changes.outputs.docs_only == 'true' || ((needs.changes.outputs.full_profile != 'true' || needs.changes.outputs.slim_enforce == 'true') && needs.changes.outputs.closure_selftest_relevant != 'true')) && steps.narrow.outputs.closures != 'skip'
+        env:
+          # Empty (full) unless the narrow step wrote this entry's relevant rows.
+          CLOSURE_LEDGER: ${{ steps.narrow.outputs.closures_ledger }}
         run: ./scripts/check-closures.sh
 
       - name: Self-test the ADR conformance guard (must be able to go red)
-        if: needs.changes.outputs.docs_only != 'true' && ((needs.changes.outputs.full_profile == 'true' && needs.changes.outputs.slim_enforce != 'true') || needs.changes.outputs.closure_selftest_relevant == 'true')
+        if: needs.changes.outputs.docs_only != 'true' && ((needs.changes.outputs.full_profile == 'true' && needs.changes.outputs.slim_enforce != 'true') || needs.changes.outputs.closure_selftest_relevant == 'true') && steps.narrow.outputs.conformance != 'skip'
         run: ./scripts/check-adr-conformance.sh --self-test
 
       - name: Verify every ADR conformance claim names a passing test
-        if: needs.changes.outputs.adr_text_only != 'true' && (needs.changes.outputs.docs_only == 'true' || ((needs.changes.outputs.full_profile != 'true' || needs.changes.outputs.slim_enforce == 'true') && needs.changes.outputs.closure_selftest_relevant != 'true'))
+        if: needs.changes.outputs.adr_text_only != 'true' && (needs.changes.outputs.docs_only == 'true' || ((needs.changes.outputs.full_profile != 'true' || needs.changes.outputs.slim_enforce == 'true') && needs.changes.outputs.closure_selftest_relevant != 'true')) && steps.narrow.outputs.conformance != 'skip'
         run: ./scripts/check-adr-conformance.sh
 
       - name: Self-test the review-coverage guard (must be able to go red both ways)
@@ -2343,8 +2372,34 @@ jobs:
       # ID-scoped allowlist in docs/govulncheck-exceptions.d/ (NEEDS ANDREI
       # note, reports/SESSION-REVFIX-3972-4.md, 2026-11-06). See that
       # script's own header for exactly what it does and does not waive.
+      #
+      # CI-MG-NARROW-1: on merge_group the narrow step decides whether this
+      # entry gives govulncheck and gosec anything new to look at (rule and
+      # fail-open paths: scripts/ci/mg-narrow.py's header). Both steps then
+      # still run and exit 0 when told to skip, so the job ends `success`,
+      # which build-and-test's gate requires (a job-level skip would report
+      # `skipped` and fail that gate); the log line says what was skipped.
+      # push, the nightly schedule and pull_request always get the full run.
+      - name: What does this merge-queue entry give govulncheck and gosec? (scripts/ci/mg-narrow.py)
+        id: narrow
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MG_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/mg-narrow.py static
+
       - name: govulncheck
+        env:
+          NARROW_GOVULNCHECK: ${{ steps.narrow.outputs.govulncheck }}
+          NARROW_REASON: ${{ steps.narrow.outputs.reason }}
         run: |
+          if [ "$NARROW_GOVULNCHECK" = skip ]; then
+            echo "mg-narrow: govulncheck skipped on this merge-queue entry: $NARROW_REASON"
+            echo "The pull_request run, govulncheck-scheduled.yml (every 3 h) and the nightly run still scan."
+            exit 0
+          fi
           [ -x ~/go/bin/govulncheck ] || go install golang.org/x/vuln/cmd/govulncheck@v1.8.0 # NOSONAR githubactions:S8545 -- version is pinned to v1.8.0
           scripts/ci/check-govulncheck.sh
 
@@ -2354,12 +2409,25 @@ jobs:
       # independent checks and the job still ends red if any one failed).
       - name: gosec
         if: success() || failure()
+        env:
+          NARROW_GOSEC: ${{ steps.narrow.outputs.gosec }}
+          NARROW_REASON: ${{ steps.narrow.outputs.reason }}
         run: |
+          # all (or no answer: the narrow step failed) = ./...; none = skip;
+          # anything else = the touched root-module package directories.
+          case "$NARROW_GOSEC" in
+            none)
+              echo "mg-narrow: gosec skipped on this merge-queue entry: $NARROW_REASON"
+              exit 0 ;;
+            ""|all) targets=(./...) ;;
+            *) read -ra targets <<<"$NARROW_GOSEC"
+               echo "mg-narrow: gosec on ${#targets[@]} touched package(s) only: $NARROW_REASON" ;;
+          esac
           [ -x ~/go/bin/gosec ] || scripts/ci/install-gosec.sh ~/go/bin/gosec
           # -exclude-generated skips files with the "DO NOT EDIT" header
           # (generated protobuf code), whose *_FullMethodName string constants
           # otherwise trip G101 (hardcoded-credential) false positives.
-          gosec -severity medium -exclude-generated ./...
+          gosec -severity medium -exclude-generated "${targets[@]}"
 
       # Moved here from the assert-leg-completeness job (MQ-LEG-OVERHEAD-1 P2,
       # see that job's comment). Same commands, same order, same conditions.
