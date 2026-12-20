@@ -13,8 +13,11 @@
 #
 # Prints one line per target (PASS / FAIL / SKIP / EMPTY / NOPG / TIMEOUT / BUILD / NOTRUN)
 # and a count. Output is deterministic (no timings, no paths of temp files); timings go to
-# $OUT/timings.tsv. A target that only skips, replays no seed, or reports that PostgreSQL
-# was not used is a failure: a replay that silently ran on SQLite only proves nothing.
+# $OUT/timings.tsv. A target that only skips, replays no seed, or prints the explicit
+# "KEYORIX_TEST_PG_DSN not set" marker is a failure. PASS does NOT prove PostgreSQL was
+# used: NOPG catches only that marker (it cannot fire while the script exports the DSN).
+# PostgreSQL reach rests on list membership, enforced by --check-list (the package's tests
+# must reference KEYORIX_TEST_PG_DSN, pgdsn, fuzzworld or pgcanary).
 #
 # Exit codes: 0 every target passed; 1 at least one target failed; 2 usage error;
 # 3 infrastructure error (PostgreSQL unreachable or killed, build failure, no DSN). An
@@ -105,11 +108,15 @@ if [ "$MODE" = check ]; then
     if ! grep -qE "^func ${tgt}\(" "$ROOT/$pkg"/*_test.go 2>/dev/null; then
       echo "MISSING $pkg $tgt"
       bad=$((bad + 1))
+    elif ! grep -qE 'KEYORIX_TEST_PG_DSN|pgdsn\.|fuzzworld\.|pgcanary\.' "$ROOT/$pkg"/*_test.go 2>/dev/null; then
+      # Membership rule: the package's tests must reach PostgreSQL at all.
+      echo "NOPGREF $pkg $tgt"
+      bad=$((bad + 1))
     fi
   done <<EOF
 $(selected)
 EOF
-  echo "pg-seed-replay: check-list: $n targets, $bad missing"
+  echo "pg-seed-replay: check-list: $n targets, $bad missing or without a PostgreSQL reference"
   [ "$bad" -eq 0 ] && exit 0
   exit 1
 fi
@@ -135,7 +142,7 @@ export KEYORIX_TEST_PG_DSN
 
 # redact hides a password in a URL-form DSN in anything we print.
 redact() {
-  sed -E 's#(://[^:/@ ]*):[^@/ ]*@#\1:***@#g'
+  sed -E -e 's#(://[^:/@ ]*):[^@/ ]*@#\1:***@#g' -e 's#(password=)[^ ]*#\1***#g'
 }
 
 # DSN host and port for the liveness probe (URL form or key=value form).

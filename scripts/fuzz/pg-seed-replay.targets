@@ -31,8 +31,10 @@ internal/core|FuzzCoreSecretOpsCanaryLeak
 internal/encryption|FuzzProcessCrashRecoveryPG
 internal/encryption|FuzzFaultInjectedOperations
 internal/encryption|FuzzDEKSweepCrashConsistency
-internal/rotation/quote|FuzzPostgresQuoting
-internal/config|FuzzResolvePostgresConnConfig_PasswordCannotChangeConnection
+# Excluded, pure parsers that never open a database (their seeds replay identically with no
+# DSN): internal/rotation/quote FuzzPostgresQuoting, internal/config
+# FuzzResolvePostgresConnConfig_PasswordCannotChangeConnection. --check-list rejects a
+# listed package whose tests never reference PostgreSQL.
 server/http|FuzzHTTPPGRequestEchoCanary
 server/http|FuzzConcurrentOpsLinearizable
 server/http|FuzzKeyorixHTTPAPISequence

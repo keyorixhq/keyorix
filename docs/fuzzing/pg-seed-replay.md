@@ -15,14 +15,23 @@ the replay was real. The script fails closed on everything that would otherwise 
 
 | Status | Meaning | Counts as |
 |---|---|---|
-| `PASS` | exit 0, at least one seed replayed (`seeds=N`), PostgreSQL was used | pass |
+| `PASS` | exit 0, at least one seed replayed (`seeds=N`); does not by itself prove PostgreSQL was used (see below) | pass |
 | `FAIL` | the target's own assertion failed (first lines of the cause are printed) | failure |
 | `TIMEOUT` | the target ran past the per-target cap (default and maximum 60 s) | failure |
 | `SKIP` | every seed skipped on PostgreSQL (for example a role without SUPERUSER) | failure; `--allow-skip` reports it without failing |
 | `EMPTY` | exit 0 but no seed replayed | failure |
-| `NOPG` | the run reported that PostgreSQL was not used although the DSN is set | failure |
+| `NOPG` | the log carries the explicit `KEYORIX_TEST_PG_DSN not set` marker although the DSN is set | failure |
 | `INFRA` / `BUILD` | PostgreSQL unreachable or gone mid-target, or the test binary did not build | infrastructure error, exit 3, run aborted |
 | `NOTRUN` | skipped because the run aborted or the total budget (default 600 s) was used up | failure (or infrastructure error with it) |
+
+What `PASS` does not prove: that a target actually opened PostgreSQL. `NOPG` catches only
+the explicit marker, which a target prints when the DSN is unset, so it cannot fire while
+the script exports the DSN. A target whose helper stops reaching PostgreSQL and carries on
+with SQLite would stay `PASS`. PostgreSQL reach rests on list membership, checked by
+`--check-list`: every listed package's tests must reference `KEYORIX_TEST_PG_DSN`,
+`pgdsn.`, `fuzzworld.` or `pgcanary.` (`NOPGREF` otherwise). That is a package-level
+reference check, not per-target proof; a per-target check (for example the delta of
+`pg_stat_database` transactions around each target) is not implemented.
 
 Exit codes: `0` all passed, `1` at least one target failed, `2` usage, `3` infrastructure
 error. A PostgreSQL that disappears is detected by a TCP probe of the DSN host and port
@@ -62,8 +71,9 @@ Same search as `docs/fuzzing/pg-seed-sweep.md`: fuzz functions in packages that 
 PostgreSQL backend when `KEYORIX_TEST_PG_DSN` is set (directly, through `fuzzworld`,
 `pgdsn`, `pgcanary`, or the package's shared world), cross-checked against the
 `scripts/fuzzing/targets.d` entries that say they need PostgreSQL. A target belongs in
-the list if its seeds reach PostgreSQL; the status column above enforces that on every
-run, so a target that stops reaching it turns red instead of silently passing.
+the list if its seeds reach PostgreSQL. `--check-list` enforces only that the package's
+tests reference PostgreSQL; the status column does not detect a target that silently stops
+reaching it (see "What `PASS` does not prove").
 
 Not in the list, on purpose:
 
@@ -71,7 +81,10 @@ Not in the list, on purpose:
   hostile fake server (`fuzz/thirdparty/pgx`);
 - `server/admin` `FuzzBackupRestoreRoundTrip`: its five seeds run both backends and need
   about 65 s together, over the 60 s cap. Run it by hand if needed;
-- pure-parser targets that never open a database.
+- pure-parser targets that never open a database, for example `internal/rotation/quote`
+  `FuzzPostgresQuoting` and `internal/config`
+  `FuzzResolvePostgresConnConfig_PasswordCannotChangeConnection` (their seeds replay
+  identically with no DSN).
 
 What this does not cover: mutation (that is the fuzz campaigns' job), targets whose
 seeds are not committed, and any PostgreSQL version other than the one the runner uses.
