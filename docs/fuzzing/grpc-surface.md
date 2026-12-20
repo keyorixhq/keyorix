@@ -3,13 +3,14 @@
 Brings the gRPC surface under the same kind of checks as the REST surface
 (`docs/fuzzing/handler-oracle-coverage.md`). Test and harness code only:
 `server/grpc/grpc_surface_guard_test.go`, `server/grpc/grpc_surface_oracle_test.go`,
-`server/grpc/grpc_surface_exempt.tsv`, `server/grpc/grpc_surface_pending.tsv`.
+`server/grpc/grpc_surface_exempt.d/`, `server/grpc/grpc_surface_pending.tsv`.
 
 ## Inventory guard
 
 The method set is read from the registered server (`grpc.Server.GetServiceInfo`), never
 from a list. A registered method must be a gRPC row of `server/authzdiff/matrix.json` or a
-line of `grpc_surface_exempt.tsv` (`service/Method`, TAB, reason of at least 20 characters).
+one-row file in `grpc_surface_exempt.d/` (`service/Method`, TAB, reason of at least 20
+characters; layout in that directory's `README.md`).
 Failing cases: registered method in neither place; exempt line for a method that is not
 registered or is already in the matrix; matrix row for a method the server does not register.
 

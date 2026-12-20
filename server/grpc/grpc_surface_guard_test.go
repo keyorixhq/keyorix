@@ -5,7 +5,7 @@ package grpc_test
 // The method set is read from the registered server (grpc.Server.GetServiceInfo),
 // never from a list in this file. Every registered method must be in one of two
 // places: a gRPC row of server/authzdiff/matrix.json (the authz twin matrix), or
-// grpc_surface_exempt.tsv with a reason. A stale exempt line (method no longer
+// a one-row file in grpc_surface_exempt.d/ with a reason. A stale exempt line (method no longer
 // registered, or now in the matrix) fails, as does a matrix row for a method the
 // server no longer registers.
 //
@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -59,6 +60,61 @@ func readSurfaceTSV(t testing.TB, path string) map[string]string {
 	return out
 }
 
+// surfaceExemptFileName is the file name a row must live in: the method key with
+// "/" written as "__", plus ".tsv".
+func surfaceExemptFileName(method string) string {
+	return strings.ReplaceAll(method, "/", "__") + ".tsv"
+}
+
+// loadSurfaceDir reads a directory of one-row files: each *.tsv holds exactly one
+// "method<TAB>reason" line (blank lines and # comments skipped) and is named
+// surfaceExemptFileName(method), so one method cannot sit in two files. Files that
+// do not end in .tsv (the README) are ignored.
+func loadSurfaceDir(dir string) (map[string]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tsv") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var rows int
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			rows++
+			method, reason, ok := strings.Cut(line, "\t")
+			if !ok {
+				return nil, fmt.Errorf("%s: want method<TAB>reason", e.Name())
+			}
+			method, reason = strings.TrimSpace(method), strings.TrimSpace(reason)
+			if want := surfaceExemptFileName(method); e.Name() != want {
+				return nil, fmt.Errorf("%s: holds %s, file must be named %s", e.Name(), method, want)
+			}
+			out[method] = reason
+		}
+		if rows != 1 {
+			return nil, fmt.Errorf("%s: want exactly one row, found %d", e.Name(), rows)
+		}
+	}
+	return out, nil
+}
+
+// readSurfaceDir is loadSurfaceDir failing the test on a malformed directory.
+func readSurfaceDir(t testing.TB, dir string) map[string]string {
+	t.Helper()
+	out, err := loadSurfaceDir(dir)
+	require.NoError(t, err)
+	return out
+}
+
 // matrixGRPCMethods returns the gRPC rows of matrix.json as "service/Method".
 func matrixGRPCMethods(t testing.TB) map[string]bool {
 	t.Helper()
@@ -94,9 +150,9 @@ func surfaceInventoryProblems(registered []string, matrix map[string]bool, exemp
 		_, ex := exempt[k]
 		switch {
 		case !matrix[k] && !ex:
-			out = append(out, fmt.Sprintf("%s is registered but has no gRPC row in server/authzdiff/matrix.json and is not in grpc_surface_exempt.tsv", k))
+			out = append(out, fmt.Sprintf("%s is registered but has no gRPC row in server/authzdiff/matrix.json and is not in grpc_surface_exempt.d/", k))
 		case matrix[k] && ex:
-			out = append(out, fmt.Sprintf("stale exempt line: %s is in the matrix, remove it from grpc_surface_exempt.tsv", k))
+			out = append(out, fmt.Sprintf("stale exempt line: %s is in the matrix, delete its file in grpc_surface_exempt.d/", k))
 		}
 	}
 	for k := range matrix {
@@ -138,9 +194,37 @@ func newSurfaceServer(t *testing.T) *grpc.Server {
 func TestGRPCSurfaceInventoryGuard(t *testing.T) {
 	registered := registeredSurface(newSurfaceServer(t))
 	require.GreaterOrEqual(t, len(registered), 80, "enumeration found implausibly few methods")
-	problems := surfaceInventoryProblems(registered, matrixGRPCMethods(t), readSurfaceTSV(t, "grpc_surface_exempt.tsv"))
+	problems := surfaceInventoryProblems(registered, matrixGRPCMethods(t), readSurfaceDir(t, "grpc_surface_exempt.d"))
 	for _, p := range problems {
 		t.Error(p)
+	}
+}
+
+// The exempt directory loader rejects a misnamed file, a file with two rows and a
+// row without a reason column, and accepts a well-formed one (README ignored).
+func TestGRPCSurfaceExemptDirCalibration(t *testing.T) {
+	write := func(dir, name, body string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
+	}
+	good := t.TempDir()
+	write(good, "README.md", "ignored\n")
+	write(good, "scratch.v1.Probe__Unlisted.tsv", "scratch.v1.Probe/Unlisted\treason that is long enough\n")
+	got, err := loadSurfaceDir(good)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"scratch.v1.Probe/Unlisted": "reason that is long enough"}, got)
+
+	for name, files := range map[string]map[string]string{
+		"misnamed":   {"other.tsv": "scratch.v1.Probe/Unlisted\treason that is long enough\n"},
+		"two rows":   {"a.tsv": "a/B\treason that is long enough\na/C\treason that is long enough\n"},
+		"no reason":  {"a__B.tsv": "a/B\n"},
+		"empty file": {"a__B.tsv": "# only a comment\n"},
+	} {
+		dir := t.TempDir()
+		for f, body := range files {
+			write(dir, f, body)
+		}
+		_, err := loadSurfaceDir(dir)
+		require.Errorf(t, err, "%s must be rejected", name)
 	}
 }
 

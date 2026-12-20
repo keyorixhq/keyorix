@@ -1,6 +1,6 @@
 - **INV-GRPC-surface-inventory-oracles** Every RPC the real server registers (read from
   `grpc.Server.GetServiceInfo`) has a gRPC row in `server/authzdiff/matrix.json` or a reasoned line
-  in `grpc_surface_exempt.tsv`; a stale exempt line or a matrix row for an unregistered method
+  in a one-row file under `grpc_surface_exempt.d/`; a stale exempt line or a matrix row for an unregistered method
   fails. Every method is driven in-process as anonymous, a garbage token, a viewer and an admin
   with an empty request and typed-bad requests: the status is never Internal, Unknown or DataLoss,
   a non-public method refuses anonymous and a garbage token with Unauthenticated or
