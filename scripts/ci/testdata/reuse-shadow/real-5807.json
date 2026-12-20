@@ -1,0 +1,19 @@
+{
+  "name": "real merge_group run 50609202226 (PR #5807): files disjoint, but main changed Go code and the PR changed a test in the global-guard package server/grpc",
+  "source": "gh api pulls/5807, actions/runs/50609202226/jobs, commits/422bf0f1/check-runs, compare/8d205e42...422bf0f1, compare/c00a3c8c...8d205e42 (2026-12-20)",
+  "input": {
+    "run_id": "50609202226",
+    "pr": 5807,
+    "head": "422bf0f1df6f25ca33f6a16d5b1b0b545e4ffab4",
+    "base": "8d205e4272efaa0035047fdcd4d70986e71e76a7",
+    "merge_base": "c00a3c8c2c97a3cc97c9c778362fe711c35e2d3b",
+    "pr_checks": {"preflight": "success", "lint": "success"},
+    "pr_files": ["changelog.d/grpc-surface-1-guard.md", "docs/fuzzing/grpc-surface.md", "scripts/ci/guard-inputs.d/server__grpc__grpc_surface_guard_test.go.tsv", "scripts/ci/guard-inputs.d/server__grpc__grpc_surface_oracle_test.go.tsv", "server/grpc/INVARIANTS.d/INV-GRPC-surface-inventory-oracles.md", "server/grpc/grpc_surface_exempt.d/README.md", "server/grpc/grpc_surface_guard_test.go", "server/grpc/grpc_surface_oracle_test.go", "server/grpc/grpc_surface_pending.tsv"],
+    "main_files": ["changelog.d/fzi-410-machine-token-status-message-oracle.md", "changelog.d/openapi-guard-1-route-spec-parity.md", "changelog.d/status-500-fix-1-status-code-corrections.md", "cli/cmd/machine_token_hostile_fuzz_test.go", "cli/cmd/machine_token_hostile_leakview_test.go", "cli/cmd/machine_token_hostile_status_echo_test.go", "docs/fuzzing/openapi-route-rule.md", "internal/core/errors.go", "internal/core/legal_hold.go", "scripts/ci/guard-inputs.d/server__http__openapi_route_guard_test.go.tsv", "scripts/e2e/routes.json", "server/errclass/errclass.go", "server/http/INVARIANTS.d/INV-HTTP-every-route-in-openapi.md", "server/http/INVARIANTS.d/INV-HTTP-nul-input-refused-before-storage.md", "server/http/generic_oracles_nul_test.go", "server/http/handlers/audit_retention_handler.go", "server/http/handlers/mfa_state_change_fuzz_test.go", "server/http/handlers/openapi.yaml", "server/http/handlers/project_members.go", "server/http/handlers/status_code_corrections_test.go", "server/http/nul_input.go", "server/http/nul_input_pg_test.go", "server/http/nul_input_test.go", "server/http/openapi_exempt.d/GET__auth__saml__PARAM__login.tsv", "server/http/openapi_exempt.d/GET__auth__sso__PARAM__callback.tsv", "server/http/openapi_exempt.d/GET__auth__sso__PARAM__login.tsv", "server/http/openapi_exempt.d/GET__readyz.tsv", "server/http/openapi_exempt.d/GET__status-es.tsv", "server/http/openapi_exempt.d/GET__status.tsv", "server/http/openapi_exempt.d/POST__auth__saml__PARAM__acs.tsv", "server/http/openapi_pending.tsv", "server/http/openapi_route_guard_test.go", "server/http/router.go", "server/middleware/reject_nul.go", "server/middleware/reject_nul_test.go"],
+    "global_guard_dirs": ["./internal/core", "./internal/storage/store", "./server/http/handlers", "./server/http", "./internal/encryption", "./internal/config", "./server/grpc/services", "./internal/storage", "./server/grpc", "./internal/testutil/pgdsn", "./internal/storage/models", "./internal/keyfiles", "./internal/crypto", "./cli/cmd", "./internal/testutil/sqlitetest", "./scripts/ci"],
+    "results": {"preflight": "success", "lint": "success"},
+    "proven": {"preflight": false, "lint": false},
+    "errors": []
+  },
+  "expect": {"would_reuse": false, "would_reuse_strict": false, "disjoint_files": true, "full_result": "success", "reason_prefixes": ["guard-package-test:"], "strict_reasons": ["cross-go"]}
+}

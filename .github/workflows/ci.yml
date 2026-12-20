@@ -3306,6 +3306,62 @@ jobs:
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
 
+  # SHADOW ONLY (CI-REUSE-SHADOW-1): records whether this merge_group run
+  # could have reused the PR head's green preflight and lint results instead
+  # of running them (rule and fail-safe in scripts/ci/reuse-shadow.py's
+  # header), next to the truth: did the full jobs in this run pass? Skips
+  # nothing: preflight and lint do not read this job, it starts only after
+  # both finished, and no job needs it. One JSON line per run into the job
+  # summary and the reuse-shadow-<run_id> artifact (30 days);
+  # scripts/ci/reuse-shadow-report.sh turns the last N into the evidence
+  # table. It can never fail or block the queue: not a required context, not
+  # in build-and-test's needs, the script always exits 0 (a crash still writes
+  # a record with an error: reason), and every step has continue-on-error so
+  # that even a broken checkout or upload leaves the job green.
+  reuse-shadow:
+    needs: [changes, preflight, lint]
+    if: always() && github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      # actions: read -- the PR head's ci.yml run and its job conclusions.
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          sparse-checkout: |
+            scripts/ci/reuse-shadow.py
+            scripts/ci/global-guards.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Shadow reuse decision (records only)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+          MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          PROVEN_PREFLIGHT: ${{ needs.changes.outputs.proven_preflight }}
+          PROVEN_LINT: ${{ needs.changes.outputs.proven_lint }}
+        run: python3 scripts/ci/reuse-shadow.py collect --out "$RUNNER_TEMP/reuse-shadow-$RUN_ID.json" || echo "::warning::reuse-shadow.py exited non-zero; this run has no shadow record"
+
+      - name: Upload the shadow record
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reuse-shadow-${{ github.run_id }}
+          path: ${{ runner.temp }}/reuse-shadow-${{ github.run_id }}.json
+          retention-days: 30
+          if-no-files-found: warn
+          overwrite: true
+
   # Executes the documented QUICK_START.md flow (keyorix-server admin init ->
   # start the server -> keyorix login -> project create -> secret create/get/
   # export) against real built binaries, in an isolated HOME/cwd -- this is the

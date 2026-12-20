@@ -1,0 +1,1 @@
+scripts/ci/reuse_shadow_test.go	scripts/ci/reuse-shadow.py,scripts/ci/reuse-shadow-report.sh,scripts/ci/reuse_shadow_unittest.py,scripts/ci/global-guards.txt,scripts/ci/testdata/reuse-shadow/**	CI-REUSE-SHADOW-1: the shadow preflight/lint reuse decision and its evidence report (real-*.json fixtures are recorded merge_group runs)
