@@ -7,6 +7,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 )
 
 // TestMain exists solely to lower the bcrypt work factor for this package's
@@ -28,5 +29,5 @@ import (
 // before m.Run(), is the contract being honoured rather than relied upon.
 func TestMain(m *testing.M) {
 	core.SetBcryptCostForTesting(bcrypt.MinCost)
-	os.Exit(m.Run())
+	os.Exit(reachcheck.Run(m.Run))
 }

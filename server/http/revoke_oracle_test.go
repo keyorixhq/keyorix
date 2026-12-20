@@ -3,7 +3,7 @@ package http
 import (
 	"context"
 	"fmt"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded PCG for reproducible test sequences, not a secret
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/testutil/synctestfuzz"
 	customMiddleware "github.com/keyorixhq/keyorix/server/middleware"
@@ -70,6 +71,11 @@ type rvWorld struct {
 	m      rvModel
 	trace  []string
 	probes int
+
+	// Reach tracking for the non-vacuity declarations.
+	refused  [rvOpCount]bool
+	revoked  bool
+	advanced bool
 }
 
 func newRVWorld(t *testing.T) *rvWorld {
@@ -185,6 +191,14 @@ func (w *rvWorld) step(op int, p rvPrincipal) {
 	line := fmt.Sprintf("t=%v %s(%s)", w.m.now, rvOpNames[op], p)
 	if err != nil {
 		line += " refused: " + firstLine(err.Error())
+		w.refused[op] = true
+	} else {
+		if w.refused[op] {
+			reachcheck.Reached("revoke.operation-refused-then-retried")
+		}
+		if op == rvOpRevokeSessions {
+			w.revoked = true
+		}
 	}
 	w.trace = append(w.trace, line)
 }
@@ -195,6 +209,7 @@ func (w *rvWorld) advance(d time.Duration) {
 	}
 	time.Sleep(d) // virtual: the bubble's clock jumps
 	w.m.advance(d)
+	w.advanced = true
 	w.trace = append(w.trace, fmt.Sprintf("advance %v", d))
 }
 
@@ -207,6 +222,18 @@ func (w *rvWorld) probeAll() {
 				continue
 			}
 			w.probes++
+			if w.revoked {
+				reachcheck.Reached("revoke.sessions-revoked-before-probe")
+			}
+			if w.advanced {
+				reachcheck.Reached("revoke.clock-advanced-then-probed")
+			}
+			if cr.kind == rvImpersonation {
+				reachcheck.Reached("revoke.impersonation-active-during-probe")
+			}
+			if want == rvMustDeny {
+				reachcheck.Reached("revoke.refusal-required-and-probed")
+			}
 			got, detail := w.probe(cr, path)
 			if want == rvMustDeny && got {
 				w.fail("%s accepted on %s path, want refusal (%s): %s", cr, path, cr.why, detail)
@@ -254,6 +281,12 @@ func (w *rvWorld) fail(format string, args ...any) {
 // number of probes asked.
 func runRVSequence(t *testing.T, steps []synctestfuzz.Step) (probes int) {
 	rvWarmUp.Do(func() { rvRunWarmUp(t) })
+	reachcheck.Declare("revoke-oracle",
+		"revoke.sessions-revoked-before-probe",
+		"revoke.impersonation-active-during-probe",
+		"revoke.refusal-required-and-probed",
+		"revoke.clock-advanced-then-probed",
+		"revoke.operation-refused-then-retried")
 	synctestfuzz.Run(t, func(t *testing.T) {
 		w := newRVWorld(t)
 		// Runs first among the cleanups, also after a failed probe: background
@@ -342,6 +375,18 @@ var rvNamedSequences = map[string][][3]byte{
 		{rvOpLogin, byte(rvUser), rvAdv(0)},
 		{rvOpChangePassword, byte(rvUser), rvAdv(31 * time.Second)},
 		{rvOpLogin, byte(rvUser), rvAdv(25 * time.Hour)},
+	},
+	// A restricted principal may not create a token; once it has changed its
+	// password the same operation succeeds, and the token minted before the
+	// restriction stays dead. Drives revoke.operation-refused-then-retried in
+	// every run of the named sequences and the fuzz seed corpus, which CI may
+	// put in a different shard from TestRevokeOracle_RandomSequences.
+	"restricted-pat-retried-after-password-change": {
+		{rvOpPAT, byte(rvUser), rvAdv(0)},
+		{rvOpRestrict, byte(rvUser), rvAdv(11 * time.Second)},
+		{rvOpPAT, byte(rvUser), rvAdv(0)},
+		{rvOpChangePassword, byte(rvUser), rvAdv(5 * time.Second)},
+		{rvOpPAT, byte(rvUser), rvAdv(31 * time.Second)},
 	},
 	"target-restricted-then-suspended": {
 		{rvOpImpersonate, byte(rvAdmin), rvAdv(0)},
