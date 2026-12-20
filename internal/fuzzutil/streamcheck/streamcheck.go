@@ -300,7 +300,8 @@ func (c *randomChunkReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	return c.r.Read(p[:min(len(p), 1+int(c.next()%uint64(c.maxChunk)))])
+	// The top 31 bits always fit an int, so the size is reduced in int.
+	return c.r.Read(p[:min(len(p), 1+int(c.next()>>33)%c.maxChunk)])
 }
 
 // ShortWriter accepts limit bytes in total. The write that crosses the limit
