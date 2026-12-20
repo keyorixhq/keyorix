@@ -99,9 +99,10 @@ func census() map[string]int {
 // fuzz/test driver start lazily, once, and never stop (signal delivery, the
 // pprof and testing machinery). They are not per-call leaks. The fuzzutil
 // stall monitor is one: it starts once per process on the first deadline-miss
-// path, so under load it can start inside a harness's census window.
+// path, so under load it can start inside a harness's census window. The oracle-retrofit log
+// tee reader is the same kind of process-level helper.
 func ignoredGoroutine(key string) bool {
-	for _, p := range []string{"os/signal.", "runtime/pprof.", "testing.", "runtime.ensureSigM", "internal/fuzz.", "runtime/trace.", "github.com/redis/go-redis/", "internal/fuzzutil.startStallMonitor."} {
+	for _, p := range []string{"os/signal.", "runtime/pprof.", "testing.", "runtime.ensureSigM", "internal/fuzz.", "runtime/trace.", "github.com/redis/go-redis/", "internal/fuzzutil.startStallMonitor.", "internal/fuzzutil/retrofit.Install"} {
 		if strings.Contains(key, p) {
 			return true
 		}
