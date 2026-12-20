@@ -353,6 +353,8 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// refused (ADR-042, PAT-GUARD-3): the self-service writes below never reach
 		// Authorize, so its restriction would mean nothing there.
 		r.Use(customMiddleware.RefuseRestrictedPATUngatedWrites(r, "/api/v1"))
+		// NUL in a path, query or JSON string: 400 on every backend; after auth, so 401/403 stay first.
+		r.Use(customMiddleware.RejectNULInput(secretValueBodyRoute))
 
 		// Self-service account endpoints (My Account). Authenticated but not
 		// permission-gated — every user manages their own profile, password,

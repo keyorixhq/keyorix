@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/server/errclass"
 )
 
@@ -198,6 +199,8 @@ func (h *CatalogHandler) AddProjectMember(w http.ResponseWriter, r *http.Request
 			// case just above) -- found missing here, unlike UpdateProjectMember's
 			// identical switch just below, while fixing authzdiff known-06/D6.
 			status = http.StatusForbidden
+		case errors.Is(err, storage.ErrUserNotFound):
+			status, msg = http.StatusNotFound, errUserNotFound
 		case strings.Contains(msg, "already"):
 			status = http.StatusConflict
 		case strings.Contains(msg, "unknown role"):
@@ -262,6 +265,8 @@ func (h *CatalogHandler) UpdateProjectMember(w http.ResponseWriter, r *http.Requ
 		switch {
 		case strings.Contains(msg, errDomainNotAllowed), errors.Is(err, core.ErrPermissionDenied):
 			status = http.StatusForbidden
+		case errors.Is(err, storage.ErrUserNotFound):
+			status, msg = http.StatusNotFound, errUserNotFound
 		case strings.Contains(msg, "unknown role"):
 			status = http.StatusBadRequest
 		case strings.Contains(msg, "last administrator"):
