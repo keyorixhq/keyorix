@@ -26,7 +26,10 @@ func TestHostileMTRedactStatusMessages(t *testing.T) {
 		{"canary printed but body message differs", "failed to revoke token: " + c + " (HTTP 401)", []string{`{"message":"denied"}`}, true},
 		{"canary from another field is not exempt", "failed to revoke token: denied " + c + " (HTTP 401)", []string{`{"message":"denied","detail":"` + c + `"}`}, true},
 		{"canary beside the exempt message still leaks", "m: " + c + " (HTTP 401) again " + c + "x", []string{`{"message":"` + c + `x"}`}, true},
-		{"a credential beside the message is never removed", "failed: " + c + " " + cred + " (HTTP 401)", []string{`{"message":"` + c + `"}`}, false},
+		{"a credential beside the message is never removed", "failed: " + c + " " + cred + " (HTTP 401)", []string{`{"message":"` + c + `"}`}, true},
+		{"second copy before the printed slot still leaks", "failed for " + c + ": " + c + " (HTTP 401)", []string{`{"message":"` + c + `"}`}, true},
+		{"second copy after the printed slot still leaks", "x: " + c + " (HTTP 401) " + c, []string{`{"message":"` + c + `"}`}, true},
+		{"a message that carries a credential is not exempt", "x: " + c + cred + " (HTTP 401)", []string{`{"message":"` + c + cred + `"}`}, true},
 		{"no body, no exemption", "failed: " + c, nil, true},
 	}
 	for _, tc := range cases {

@@ -299,18 +299,22 @@ func hostileMTLeakView(h *hostile.Harness, err error) error {
 	return errors.New(text)
 }
 
-// hostileMTRedactStatusMessages replaces, in text, the terminal-sanitised
-// `message` of each non-2xx body whose message contains the canary. Messages
-// without the canary are left alone so a short message cannot hide a credential.
+// hostileMTRedactStatusMessages replaces, once per non-2xx body, the slot
+// httpStatusError prints (": <message> (HTTP "), when the terminal-sanitised
+// `message` contains the canary. Any other copy of the canary stays in the text.
+// Messages without the canary are left alone so a short message cannot hide a
+// credential, and a message that carries the credential is never exempt.
 func hostileMTRedactStatusMessages(text string, bodies [][]byte) string {
 	for _, b := range bodies {
 		var eb struct {
 			Message string `json:"message"`
 		}
-		if json.Unmarshal(b, &eb) != nil || !strings.Contains(eb.Message, hostile.Canary) {
+		if json.Unmarshal(b, &eb) != nil || !strings.Contains(eb.Message, hostile.Canary) ||
+			strings.Contains(eb.Message, hostileMTToken) {
 			continue
 		}
-		text = strings.ReplaceAll(text, cliout.SanitizeForTerminal(eb.Message), "<server message>")
+		slot := ": " + cliout.SanitizeForTerminal(eb.Message) + " (HTTP "
+		text = strings.Replace(text, slot, ": <server message> (HTTP ", 1)
 	}
 	return text
 }
