@@ -648,7 +648,7 @@ func TestOgGatedConds_DetectsEachShape(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			src := "package p\nfunc f() {\n" + tc.body + "\n}\n"
-			got := ogGatedConds(t, "synthetic.go", src)
+			got := ogGatedConds(t, "", src)
 			switch {
 			case tc.want == "" && len(got) != 0:
 				t.Fatalf("want no gate, got %q", got)
