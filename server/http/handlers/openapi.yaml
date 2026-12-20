@@ -1652,6 +1652,7 @@ paths:
                   code: {type: integer}
                   error: {type: string}
                   message: {type: string}
+        '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
 
   /api/v1/projects/{id}/members/{userId}:
@@ -1686,6 +1687,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Members]
@@ -6195,8 +6197,9 @@ paths:
         smaller value (or a missing one) is a 400 whose message is the generic
         "an internal error occurred" text, not the reason. A body that is not valid
         JSON for the request schema is a 400 "invalid request body". A deployment-wide
-        legal hold makes the purge refuse; that refusal, like any storage failure, is
-        a 500 with the same generic message (the detail is only in the server log).
+        legal hold makes the purge refuse with a 409 and deletes nothing; the same
+        request succeeds once the hold is lifted. Any other storage failure is a 500
+        with the generic message (the detail is only in the server log).
         Requires system.write (deletes audit data, so it is not on the alerts.write
         gate the notification jobs use).
       operationId: purgeAuditLogs
@@ -6229,6 +6232,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
         '500': {$ref: '#/components/responses/Error'}
 
   /api/v1/license/status:
