@@ -3194,13 +3194,36 @@ jobs:
   # test-suite, so the job stays skipped there, as before. Same
   # docs/web/go-unaffected/operator-only skips as test-suite outside
   # pull_request (merge_group behaviour is unchanged).
-  repo-guards:
+  #
+  # Split into legs (CI-REPOGUARDS-SPLIT-1, 2026-12-20): one job took 1137-1206 s
+  # of go test against its -timeout 1200s (LEG-TIMEOUT-BUDGET). repo-guards-leg
+  # is a matrix; leg I of N (N = the matrix size, strategy.job-total) runs
+  # scripts/ci/run-guards.sh --shard I/N, which enumerates every guard package
+  # exactly as before and runs the ones scripts/ci/guard-shards.py assigns to
+  # its shard (balanced by scripts/ci/guard-weights.tsv; regenerate it from the
+  # legs' logs when a leg's LEG-TIMEOUT-BUDGET warning appears, or add a shard
+  # to the matrix). Each leg uploads its plan: the full assignment, and what it
+  # actually passed to go test. The job named repo-guards is the aggregate,
+  # the name build-and-test, failfast-repo-guards and the coordinator's merge
+  # script read: it fails unless every leg succeeded and
+  # `guard-shards.py check` proves every guard package ran exactly once (a
+  # missing leg, a dropped or doubled package, legs that computed different
+  # plans all fail it). always() keeps it from turning "skipped" when a leg
+  # fails, which would read as "nothing to check".
+  repo-guards-leg:
     needs: [changes, select]
     if: needs.changes.outputs.web_only != 'true' && needs.changes.outputs.go_unaffected != 'true' && needs.changes.outputs.operator_only != 'true' && (github.event_name == 'pull_request' || (needs.select.outputs.mode == 'selected' && needs.changes.outputs.docs_only != 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
+    strategy:
+      # Merge queue: one failed leg cancels the others (the entry is lost
+      # anyway). Pull requests: every leg reports, so one push shows every
+      # broken guard.
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -3209,12 +3232,54 @@ jobs:
         with:
           go-version: '1.27.5'
 
-      - name: Every repo-wide guard
+      - name: Repo-wide guards, this leg's shard
         # Merge queue only: a failed test on scripts/ci/known-flakes.txt is rerun
         # once inside run-guards.sh (MQ-LEVERS-2 P2); pull requests never rerun.
         env:
           KNOWN_FLAKE_RERUN: ${{ github.event_name == 'merge_group' && '1' || '' }}
-        run: scripts/ci/run-guards.sh
+          SHARD: ${{ strategy.job-index }}
+          SHARDS: ${{ strategy.job-total }}
+        run: scripts/ci/run-guards.sh --shard "$((SHARD + 1))/$SHARDS" --plan "$RUNNER_TEMP/repo-guards-plan-$((SHARD + 1)).tsv"
+
+      - name: Upload this leg's plan
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repo-guards-plan-${{ matrix.shard }}
+          path: ${{ runner.temp }}/repo-guards-plan-*.tsv
+          if-no-files-found: ignore
+          retention-days: 7
+
+  repo-guards:
+    needs: [changes, select, repo-guards-leg]
+    if: always() && needs.changes.result == 'success' && needs.select.result == 'success' && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.go_unaffected != 'true' && needs.changes.outputs.operator_only != 'true' && (github.event_name == 'pull_request' || (needs.select.outputs.mode == 'selected' && needs.changes.outputs.docs_only != 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download every leg's plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: repo-guards-plan-*
+          path: ${{ runner.temp }}/repo-guards-plans
+          merge-multiple: true
+
+      - name: Every leg passed and every guard ran exactly once
+        env:
+          LEGS_RESULT: ${{ needs.repo-guards-leg.result }}
+        run: |
+          status=0
+          if [ "$LEGS_RESULT" != success ]; then
+            echo "::error::repo-guards-leg result is $LEGS_RESULT: a leg failed or was cancelled (see its log)"
+            status=1
+          fi
+          mkdir -p "$RUNNER_TEMP/repo-guards-plans"
+          python3 scripts/ci/guard-shards.py check "$RUNNER_TEMP/repo-guards-plans" || status=1
+          exit "$status"
 
   # Guards whose inputs are not Go code (CI-GUARD-TRIGGERS-1). Every Go job
   # above skips a docs_only / web_only / go_unaffected / operator_only change,
