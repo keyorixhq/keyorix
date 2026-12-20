@@ -204,11 +204,25 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 	if err := c.requireReauth(ctx, user, password, "activate_reauth"); err != nil {
 		return nil, err
 	}
+	// Activation is for a PENDING secret. On an enrolled account GetMFASecret below
+	// returns the active secret, and re-running the activation against it inserted a
+	// second recovery-code set while the first stayed valid (a code the user believed
+	// replaced kept working). Refused as BeginMFAEnrollment refuses it; replacing the
+	// codes is RegenerateMFARecoveryCodes' job. Checked only AFTER the re-authentication
+	// (whose proof stays spent, consume-first as above): before it, an active enrolled
+	// account would answer differently from a suspended one, which
+	// INV-CORE-mfa-ops-refuse-inactive-actor forbids.
+	if user.MFAEnabled {
+		return nil, ErrMFAAlreadyEnabled
+	}
 	// #2655: keep the validated row's ciphertext so the activation below can
 	// require that exact secret is still the stored one.
 	pending, err := c.storage.GetMFASecret(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("no pending MFA enrolment; begin enrolment first")
+	}
+	if pending.Activated {
+		return nil, ErrMFAAlreadyEnabled
 	}
 	secret, err := c.decryptAuthSecret(pending.SecretEnc, pending.SecretMeta, ports.MFASecretAAD(userID))
 	if err != nil {
