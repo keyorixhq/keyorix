@@ -10,7 +10,8 @@ client generated from the spec.
 ## What the guard checks
 
 `TestRouterMatchesOpenAPI` (`server/http/openapi_route_guard_test.go`) builds the
-real router with `NewRouter` (the way the canary route sweep does), enumerates it
+real router with `NewRouter` (the way the canary route sweep does) with every
+route gate turned on (see "Routes behind a config flag" below), enumerates it
 with `chi.Walk`, and compares the result with the spec:
 
 - A route is `(METHOD, path)` with every path parameter written `{}`, so
@@ -22,7 +23,8 @@ with `chi.Walk`, and compares the result with the spec:
 - Not API routes, excluded in the test with a visible reason (logged on every run,
   and an exclusion that matches nothing fails): the embedded web UI static files
   (`/assets/*`, `/static/*`, `/fonts/*`, favicon, manifest, service worker), the
-  swagger mount and `GET /openapi.yaml` when enabled. The SPA fallback is a
+  swagger mount (every method) and `GET /openapi.yaml`. The exclusions are applied
+  before a route registered for every method is expanded. The SPA fallback is a
   NotFound handler, so `chi.Walk` never reports it.
 - Every router route must be a spec operation, or be listed in
   `server/http/openapi_pending.tsv` or a file in `server/http/openapi_exempt.d/`.
@@ -39,6 +41,27 @@ cannot satisfy the guard. Eleven public operations written before this rule have
 statement yet; they are listed in `ogImplicitSecurity` (same shrink-only rule,
 `implicitSecurityMax`): add `security: []` to the operation, delete the row, lower
 the constant.
+
+## Routes behind a config flag
+
+The guard's router is built with every config condition that guards route
+registrations in `router.go` turned on, listed in `ogRouteGates`:
+
+| Gate in `router.go` | Guard turns it on with | Probe route |
+|---|---|---|
+| `cfg.SCIM.Enabled` | `SCIM.Enabled = true` plus a placeholder token of at least 20 characters set in the config field | `GET /scim/v2/Users` |
+| `cfg.Server.HTTP.SwaggerEnabled` | `Server.HTTP.SwaggerEnabled = true` | `GET /openapi.yaml` |
+
+`TestRouterMatchesOpenAPI` fails if a gate is on but its probe route is missing
+from the walk. `TestOpenAPIGuardEnablesEveryRouteGate` parses `router.go` and
+fails on an `if` whose condition mentions `cfg` and whose branches register a route
+(`Get`, `Post`, `Route`, `Mount`, `Handle`, ...) but which `ogRouteGates` does not
+list, and on a row that matches no such `if`. A new gated block therefore fails
+until the guard turns it on. That scan does not follow helper functions in other
+files, and does not see a condition on a value copied out of `cfg` into another
+variable first (neither exists today). A `KEYORIX_SCIM_TOKEN` set in the test
+environment overrides the placeholder; a short one makes `NewRouter` fail, and the
+test stops with that error.
 
 ## How to add a route
 
@@ -90,5 +113,5 @@ The same applies to `implicitSecurityMax`.
   route is not checked, only that a statement is present.
 - gRPC services and anything not served by the chi router returned by
   `NewRouter` are out of scope.
-- Routes registered conditionally (a feature flag, a build tag, swagger) are seen
-  only if the default test configuration registers them.
+- Routes behind a build tag are not seen. Routes behind a config flag are seen
+  only through `ogRouteGates` (above).

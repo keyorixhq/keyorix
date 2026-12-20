@@ -5,6 +5,8 @@
 # and lower pendingMax in openapi_route_guard_test.go. See docs/fuzzing/openapi-route-rule.md.
 DELETE /api/v1/auth/webauthn/credentials/{}	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn credential management
 DELETE /api/v1/connect/ref-grants/{}	OPENAPI-FILL-1	router-only at guard introduction: Connect ref-grants
+DELETE /scim/v2/Groups/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+DELETE /scim/v2/Users/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
 GET /api/v1/alert-escalation-policies/{}	OPENAPI-FILL-1	router-only at guard introduction: alert escalation policies
 GET /api/v1/auth/webauthn/credentials	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn credential management
 GET /api/v1/connect/connectors	OPENAPI-FILL-1	router-only at guard introduction: Connect connectors
@@ -24,9 +26,16 @@ GET /api/v1/users/by-username	OPENAPI-FILL-1	router-only at guard introduction: 
 GET /api/v1/users/{}/permissions	OPENAPI-FILL-1	router-only at guard introduction: user permissions
 GET /auth/saml/{}/metadata	OPENAPI-FILL-1	router-only at guard introduction: SAML provider metadata
 GET /auth/sso/providers	OPENAPI-FILL-1	router-only at guard introduction: SSO provider list
+GET /scim/v2/Groups	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+GET /scim/v2/Groups/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+GET /scim/v2/ServiceProviderConfig	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+GET /scim/v2/Users	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+GET /scim/v2/Users/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
 PATCH /api/v1/dynamic-secrets/configs/{}/enabled	OPENAPI-FILL-1	router-only at guard introduction: dynamic secrets
 PATCH /api/v1/projects/{}/machine-identities/{}/classification	OPENAPI-FILL-1	router-only at guard introduction: machine identity classification
 PATCH /api/v1/projects/{}/machine-identities/{}/tokens/{}/classification	OPENAPI-FILL-1	router-only at guard introduction: machine identity classification
+PATCH /scim/v2/Groups/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+PATCH /scim/v2/Users/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
 POST /api/v1/admin/jobs/anomaly-alerts	OPENAPI-FILL-1	router-only at guard introduction: admin jobs
 POST /api/v1/admin/jobs/check-read-quotas	OPENAPI-FILL-1	router-only at guard introduction: admin jobs
 POST /api/v1/admin/jobs/compliance-digest	OPENAPI-FILL-1	router-only at guard introduction: admin jobs
@@ -48,6 +57,10 @@ POST /auth/webauthn/login/begin	OPENAPI-FILL-1	router-only at guard introduction
 POST /auth/webauthn/login/finish	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn login
 POST /auth/webauthn/passwordless/begin	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn passwordless login
 POST /auth/webauthn/passwordless/finish	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn passwordless login
+POST /scim/v2/Groups	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+POST /scim/v2/Users	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
 PUT /api/v1/alert-escalation-policies/{}	OPENAPI-FILL-1	router-only at guard introduction: alert escalation policies
 PUT /api/v1/notification-channels/{}/retry-policy	OPENAPI-FILL-1	router-only at guard introduction: notification channel retry policy
 PUT /api/v1/secret-templates/{}	OPENAPI-FILL-1	router-only at guard introduction: secret templates
+PUT /scim/v2/Groups/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+PUT /scim/v2/Users/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)

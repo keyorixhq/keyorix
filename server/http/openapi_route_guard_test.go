@@ -25,6 +25,10 @@ package http
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,7 +47,7 @@ import (
 
 // pendingMax is PENDING_MAX: the number of lines in openapi_pending.tsv. It is a
 // ratchet: lower it in the same commit that deletes pending lines, never raise it.
-const pendingMax = 48
+const pendingMax = 61
 
 const (
 	ogPendingFile = "openapi_pending.tsv"
@@ -74,22 +78,56 @@ type ogRoute struct{ Method, Path string }
 func (r ogRoute) String() string { return r.Method + " " + r.Path }
 
 // ogNotAPI lists router registrations that are not API routes. Every entry needs
-// a reason; a non-optional entry that matches nothing is reported as stale.
+// a reason; an entry that matches nothing is reported as stale.
 var ogNotAPI = []struct {
-	match    func(r ogRoute) bool
-	desc     string
-	reason   string
-	optional bool
+	match  func(r ogRoute) bool
+	desc   string
+	reason string
 }{
-	{func(r ogRoute) bool { return ogStaticOnly(r, "/assets/") }, "GET,HEAD /assets/*", "embedded web UI static assets (registerWebUI), not an API", false},
-	{func(r ogRoute) bool { return ogStaticOnly(r, "/static/") }, "GET,HEAD /static/*", "embedded web UI static assets (registerWebUI), not an API", false},
-	{func(r ogRoute) bool { return ogStaticOnly(r, "/fonts/") }, "GET,HEAD /fonts/*", "embedded web UI self-hosted fonts (registerWebUI), not an API", false},
-	{func(r ogRoute) bool { return ogStaticFile(r, "/favicon.ico") }, "GET,HEAD /favicon.ico", "embedded web UI icon file", false},
-	{func(r ogRoute) bool { return ogStaticFile(r, "/favicon.svg") }, "GET,HEAD /favicon.svg", "embedded web UI icon file", false},
-	{func(r ogRoute) bool { return ogStaticFile(r, "/manifest.json") }, "GET,HEAD /manifest.json", "embedded web UI manifest file", false},
-	{func(r ogRoute) bool { return ogStaticFile(r, "/sw.js") }, "GET,HEAD /sw.js", "embedded web UI service-worker file", false},
-	{func(r ogRoute) bool { return r.Method == "GET" && r.Path == "/openapi.yaml" }, "GET /openapi.yaml", "serves the spec file itself; registered only when the docs endpoints are enabled", true},
-	{func(r ogRoute) bool { return strings.HasPrefix(r.Path, "/swagger/") || r.Path == "/swagger" }, "/swagger/*", "mounted swagger UI subrouter; registered only when swagger is enabled", true},
+	{func(r ogRoute) bool { return ogStaticOnly(r, "/assets/") }, "GET,HEAD /assets/*", "embedded web UI static assets (registerWebUI), not an API"},
+	{func(r ogRoute) bool { return ogStaticOnly(r, "/static/") }, "GET,HEAD /static/*", "embedded web UI static assets (registerWebUI), not an API"},
+	{func(r ogRoute) bool { return ogStaticOnly(r, "/fonts/") }, "GET,HEAD /fonts/*", "embedded web UI self-hosted fonts (registerWebUI), not an API"},
+	{func(r ogRoute) bool { return ogStaticFile(r, "/favicon.ico") }, "GET,HEAD /favicon.ico", "embedded web UI icon file"},
+	{func(r ogRoute) bool { return ogStaticFile(r, "/favicon.svg") }, "GET,HEAD /favicon.svg", "embedded web UI icon file"},
+	{func(r ogRoute) bool { return ogStaticFile(r, "/manifest.json") }, "GET,HEAD /manifest.json", "embedded web UI manifest file"},
+	{func(r ogRoute) bool { return ogStaticFile(r, "/sw.js") }, "GET,HEAD /sw.js", "embedded web UI service-worker file"},
+	{func(r ogRoute) bool { return r.Method == "GET" && r.Path == "/openapi.yaml" }, "GET /openapi.yaml", "serves the spec file itself; swagger gate, turned on by ogRouteGates"},
+	{func(r ogRoute) bool { return strings.HasPrefix(r.Path, "/swagger/") || r.Path == "/swagger" }, "/swagger/*", "mounted swagger UI, every method; swagger gate, turned on by ogRouteGates"},
+}
+
+// ogNotAPIMatch returns the index of the ogNotAPI entry that excludes r.
+func ogNotAPIMatch(r ogRoute) (int, bool) {
+	for i, ex := range ogNotAPI {
+		if ex.match(r) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// ogFakeSCIMToken is a placeholder long enough for core.ValidateSCIMTokenStrength,
+// so NewRouter registers the SCIM routes. It never authenticates anything: the
+// guard only walks the route tree.
+const ogFakeSCIMToken = "openapi-route-guard-placeholder-not-a-credential" // #nosec G101 -- fixed placeholder, never a real token
+
+// ogRouteGates lists every config condition in router.go that guards route
+// registrations, with how the guard turns it on and one route it then registers.
+// The guard builds its router with every gate on, so no route hides behind a flag.
+// TestOpenAPIGuardEnablesEveryRouteGate parses router.go and fails on an `if`
+// that mentions cfg and registers routes but is not listed here (or on a row
+// that no longer matches an `if`), so a new gated block cannot slip past.
+var ogRouteGates = []struct {
+	cond   string // the if condition exactly as router.go writes it
+	enable func(c *config.Config)
+	probe  ogRoute
+}{
+	{"cfg.SCIM.Enabled", func(c *config.Config) {
+		c.SCIM.Enabled = true
+		c.SCIM.Token = ogFakeSCIMToken
+	}, ogRoute{"GET", "/scim/v2/Users"}},
+	{"cfg.Server.HTTP.SwaggerEnabled", func(c *config.Config) {
+		c.Server.HTTP.SwaggerEnabled = true
+	}, ogRoute{"GET", "/openapi.yaml"}},
 }
 
 func ogStaticOnly(r ogRoute, prefix string) bool {
@@ -100,28 +138,36 @@ func ogStaticFile(r ogRoute, path string) bool {
 	return (r.Method == "GET" || r.Method == "HEAD") && r.Path == path
 }
 
-// ogRouterRoutes enumerates the live router. Routes registered for every method
-// (r.Handle) are expanded to the methods the spec lists for that path; with none
-// listed they stay as one "ANY <path>" route so the gap is visible. The second
-// result lists the non-API registrations that were excluded, with their reasons.
-func ogRouterRoutes(t testing.TB, specOps map[ogRoute]bool) (routes []ogRoute, excluded []string) {
+// ogRouterRoutes enumerates the live router, built with every ogRouteGates gate
+// on. Routes registered for every method (r.Handle, r.Mount) are first checked
+// against ogNotAPI as "ANY <path>", then expanded to the methods the spec lists for
+// that path; with none listed they stay as one "ANY <path>" route so the gap is
+// visible. The second result lists the non-API registrations that were excluded,
+// with their reasons; the third is every (method, path) the walk reported.
+func ogRouterRoutes(t testing.TB, specOps map[ogRoute]bool) (routes []ogRoute, excluded []string, walked map[ogRoute]bool) {
 	t.Helper()
 	c := core.NewKeyorixCore(store.NewLocalStorage(nil))
-	h, err := NewRouter(&config.Config{}, c)
+	cfg := &config.Config{}
+	for _, g := range ogRouteGates {
+		g.enable(cfg)
+	}
+	h, err := NewRouter(cfg, c)
 	if err != nil {
-		t.Fatalf("NewRouter: %v", err)
+		t.Fatalf("NewRouter with every route gate on: %v (a KEYORIX_SCIM_TOKEN in the environment overrides the placeholder token)", err)
 	}
 	walkable, ok := h.(chi.Routes)
 	if !ok {
 		t.Fatalf("router %T does not expose chi.Routes; cannot enumerate", h)
 	}
 	byPath := map[string]map[string]bool{}
+	walked = map[ogRoute]bool{}
 	err = chi.Walk(walkable, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		p := ogNormalize(route)
 		if byPath[p] == nil {
 			byPath[p] = map[string]bool{}
 		}
 		byPath[p][method] = true
+		walked[ogRoute{method, p}] = true
 		return nil
 	})
 	if err != nil {
@@ -131,8 +177,19 @@ func ogRouterRoutes(t testing.TB, specOps map[ogRoute]bool) (routes []ogRoute, e
 		t.Fatalf("suspiciously few router paths (%d): the enumeration is vacuous", len(byPath))
 	}
 	used := make([]bool, len(ogNotAPI))
+	exclude := func(r ogRoute) bool {
+		i, ok := ogNotAPIMatch(r)
+		if ok {
+			used[i] = true
+			excluded = append(excluded, fmt.Sprintf("%s (%s)", r, ogNotAPI[i].reason))
+		}
+		return ok
+	}
 	for p, methods := range byPath {
 		if ogIsAnyMethod(methods) {
+			if exclude(ogRoute{"ANY", p}) {
+				continue
+			}
 			expanded := false
 			for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
 				if specOps[ogRoute{m, p}] {
@@ -146,29 +203,80 @@ func ogRouterRoutes(t testing.TB, specOps map[ogRoute]bool) (routes []ogRoute, e
 			continue
 		}
 		for m := range methods {
-			r := ogRoute{m, p}
-			skip := false
-			for i, ex := range ogNotAPI {
-				if ex.match(r) {
-					used[i] = true
-					excluded = append(excluded, fmt.Sprintf("%s (%s)", r, ex.reason))
-					skip = true
-					break
-				}
-			}
-			if !skip {
+			if r := (ogRoute{m, p}); !exclude(r) {
 				routes = append(routes, r)
 			}
 		}
 	}
 	for i, ex := range ogNotAPI {
-		if !used[i] && !ex.optional {
+		if !used[i] {
 			t.Errorf("non-API exclusion %q no longer matches any router registration: delete it from ogNotAPI", ex.desc)
 		}
 	}
 	sort.Slice(routes, func(i, j int) bool { return routes[i].String() < routes[j].String() })
 	sort.Strings(excluded)
-	return routes, excluded
+	return routes, excluded, walked
+}
+
+// ogRouteMethods are the chi.Router methods that register a route.
+var ogRouteMethods = map[string]bool{
+	"Get": true, "Post": true, "Put": true, "Patch": true, "Delete": true, "Head": true,
+	"Options": true, "Connect": true, "Trace": true, "Handle": true, "HandleFunc": true,
+	"Method": true, "MethodFunc": true, "Mount": true, "Route": true, "Group": true,
+}
+
+// ogGatedConds parses a router source file and returns the condition of every
+// `if` statement (in any function) whose condition mentions the identifier cfg
+// and whose then- or else-branch calls a route-registering chi.Router method.
+// It does not follow calls into helpers in other files, and a condition on a
+// value derived from cfg into another variable first is not seen (none today).
+// src is passed to parser.ParseFile (nil reads file).
+func ogGatedConds(t testing.TB, file string, src any) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, file, src, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", file, err)
+	}
+	mentionsCfg := func(n ast.Node) bool {
+		found := false
+		ast.Inspect(n, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Name == "cfg" {
+				found = true
+			}
+			return !found
+		})
+		return found
+	}
+	registers := func(n ast.Node) bool {
+		found := false
+		ast.Inspect(n, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && ogRouteMethods[sel.Sel.Name] {
+					found = true
+				}
+			}
+			return !found
+		})
+		return found
+	}
+	var conds []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		ifs, ok := n.(*ast.IfStmt)
+		if !ok || !mentionsCfg(ifs.Cond) {
+			return true
+		}
+		if registers(ifs.Body) || (ifs.Else != nil && registers(ifs.Else)) {
+			var b strings.Builder
+			if err := printer.Fprint(&b, fset, ifs.Cond); err != nil {
+				t.Fatalf("print condition at %s: %v", fset.Position(ifs.Pos()), err)
+			}
+			conds = append(conds, b.String())
+		}
+		return true
+	})
+	sort.Strings(conds)
+	return conds
 }
 
 // ogIsAnyMethod reports whether a path was registered with r.Handle (every method).
@@ -477,7 +585,12 @@ func TestRouterMatchesOpenAPI(t *testing.T) {
 		t.Error(p)
 	}
 	spec := ogSpecSet(ops)
-	routes, excluded := ogRouterRoutes(t, spec)
+	routes, excluded, walked := ogRouterRoutes(t, spec)
+	for _, g := range ogRouteGates {
+		if !walked[g.probe] {
+			t.Errorf("route gate %q is on but the router does not register %s: the guard no longer sees the routes behind it; fix enable or probe in ogRouteGates", g.cond, g.probe)
+		}
+	}
 	pending := ogLoadList(t, ogPendingFile, 3)
 	exempt := ogLoadExemptDir(t, ogExemptFile)
 
@@ -488,6 +601,61 @@ func TestRouterMatchesOpenAPI(t *testing.T) {
 	}
 	for _, p := range ogCheckParity(routes, spec, pending, exempt) {
 		t.Error(p)
+	}
+}
+
+// TestOpenAPIGuardEnablesEveryRouteGate: every config condition in router.go
+// that guards route registrations is turned on by the guard (ogRouteGates), so a
+// route behind a flag cannot stay out of the spec unseen. The probe check in
+// TestRouterMatchesOpenAPI proves each enable function really opens its gate.
+func TestOpenAPIGuardEnablesEveryRouteGate(t *testing.T) {
+	got := ogGatedConds(t, "router.go", nil)
+	if len(got) == 0 {
+		t.Fatalf("found no config-gated route block in router.go: the scan is vacuous (the SCIM block is one)")
+	}
+	listed := map[string]bool{}
+	for _, g := range ogRouteGates {
+		listed[g.cond] = true
+	}
+	inSource := map[string]bool{}
+	for _, c := range got {
+		inSource[c] = true
+		if !listed[c] {
+			t.Errorf("router.go registers routes under `if %s`, which the guard does not turn on: add it to ogRouteGates (enable + a probe route) so those routes are compared with openapi.yaml", c)
+		}
+	}
+	for _, g := range ogRouteGates {
+		if !inSource[g.cond] {
+			t.Errorf("ogRouteGates row %q matches no route-registering `if` in router.go: update or delete it", g.cond)
+		}
+	}
+}
+
+// TestOgGatedConds_DetectsEachShape feeds the gate scan synthetic sources: a scan
+// that cannot report a gated block would let one through.
+func TestOgGatedConds_DetectsEachShape(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       string // "" means no gate
+	}{
+		{"gated route", `if cfg.X.On { r.Get("/x", h) }`, "cfg.X.On"},
+		{"gated sub-router", `if cfg.Y { r.Route("/y", func(r chi.Router) {}) }`, "cfg.Y"},
+		{"gated mount", `if cfg.Z && ok { r.Mount("/z", h) }`, "cfg.Z && ok"},
+		{"route only in else", `if !cfg.W { log() } else { r.Post("/w", h) }`, "!cfg.W"},
+		{"cfg condition without routes", `if cfg.SCIM.Enabled { log() }`, ""},
+		{"route under a non-cfg condition", `if err != nil { r.Get("/e", h) }`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "package p\nfunc f() {\n" + tc.body + "\n}\n"
+			got := ogGatedConds(t, "synthetic.go", src)
+			switch {
+			case tc.want == "" && len(got) != 0:
+				t.Fatalf("want no gate, got %q", got)
+			case tc.want != "" && (len(got) != 1 || got[0] != tc.want):
+				t.Fatalf("want gate %q, got %q", tc.want, got)
+			}
+		})
 	}
 }
 
