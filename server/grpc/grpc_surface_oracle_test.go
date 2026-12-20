@@ -72,17 +72,20 @@ type surfaceCall struct {
 	msg       string
 }
 
-// surfaceShapes builds the requests sent to m.
-func surfaceShapes(m walkMethod) map[string]*dynamicpb.Message {
+// surfaceShapes builds the requests sent to m. noNUL drops the NUL byte from the
+// typed-min string: Postgres refuses to bind it (SQLSTATE 22021) and the list
+// handlers answer Internal, a known backend difference (class 8,
+// pg-text-encoding-reject, internal/storage/store/gorm_identifier_EXPECTED_DIFFERENCE.md).
+func surfaceShapes(m walkMethod, noNUL bool) map[string]*dynamicpb.Message {
 	return map[string]*dynamicpb.Message{
 		"empty":       dynamicpb.NewMessage(m.input),
-		"typed-max":   typedMessage(m.input, true, 0),
-		"typed-min":   typedMessage(m.input, false, 0),
+		"typed-max":   typedMessage(m.input, true, noNUL, 0),
+		"typed-min":   typedMessage(m.input, false, noNUL, 0),
 		"missing-ids": requestFor(m.input, func(_, _ string) uint64 { return 999999 }),
 	}
 }
 
-func typedMessage(desc protoreflect.MessageDescriptor, high bool, depth int) *dynamicpb.Message {
+func typedMessage(desc protoreflect.MessageDescriptor, high, noNUL bool, depth int) *dynamicpb.Message {
 	msg := dynamicpb.NewMessage(desc)
 	if depth >= 2 {
 		return msg
@@ -100,7 +103,7 @@ func typedMessage(desc protoreflect.MessageDescriptor, high bool, depth int) *dy
 		if fd.IsMap() {
 			continue
 		}
-		v := typedValue(fd, high, depth)
+		v := typedValue(fd, high, noNUL, depth)
 		if fd.IsList() {
 			msg.Mutable(fd).List().Append(v)
 		} else {
@@ -110,7 +113,7 @@ func typedMessage(desc protoreflect.MessageDescriptor, high bool, depth int) *dy
 	return msg
 }
 
-func typedValue(fd protoreflect.FieldDescriptor, high bool, depth int) protoreflect.Value {
+func typedValue(fd protoreflect.FieldDescriptor, high, noNUL bool, depth int) protoreflect.Value {
 	switch fd.Kind() {
 	case protoreflect.BoolKind:
 		return protoreflect.ValueOfBool(high)
@@ -120,6 +123,9 @@ func typedValue(fd protoreflect.FieldDescriptor, high bool, depth int) protorefl
 		if high {
 			return protoreflect.ValueOfString(strings.Repeat("A", 4096))
 		}
+		if noNUL {
+			return protoreflect.ValueOfString("'\";%s%n--")
+		}
 		return protoreflect.ValueOfString("\x00'\";%s%n--")
 	case protoreflect.BytesKind:
 		if high {
@@ -127,7 +133,7 @@ func typedValue(fd protoreflect.FieldDescriptor, high bool, depth int) protorefl
 		}
 		return protoreflect.ValueOfBytes(nil)
 	case protoreflect.MessageKind, protoreflect.GroupKind:
-		return protoreflect.ValueOfMessage(typedMessage(fd.Message(), high, depth+1))
+		return protoreflect.ValueOfMessage(typedMessage(fd.Message(), high, noNUL, depth+1))
 	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
 		if high {
 			return protoreflect.ValueOfInt32(math.MaxInt32)
@@ -155,6 +161,8 @@ func typedValue(fd protoreflect.FieldDescriptor, high bool, depth int) protorefl
 type surfaceTarget struct {
 	dial  func(testing.TB) *grpc.ClientConn
 	drain func()
+	// noNUL leaves the NUL byte out of string shapes (Postgres backend).
+	noNUL bool
 }
 
 // driveSurface calls every method as every principal with every shape.
@@ -164,7 +172,7 @@ func driveSurface(t testing.TB, tgt surfaceTarget, methods []walkMethod, princip
 	defer func() { _ = shared.Close() }()
 	var out []surfaceCall
 	for _, m := range methods {
-		shapes := surfaceShapes(m)
+		shapes := surfaceShapes(m, tgt.noNUL)
 		labels := make([]string, 0, len(shapes))
 		for l := range shapes {
 			labels = append(labels, l)
@@ -237,7 +245,7 @@ func TestGRPCSurfaceGenericOracles(t *testing.T) {
 			{name: surfViewer, token: viewer},
 			{name: surfAdmin, token: w.admin},
 		}
-		tgt := surfaceTarget{dial: w.dial, drain: func() {
+		tgt := surfaceTarget{dial: w.dial, noNUL: w.backend == "postgres", drain: func() {
 			core.DrainBackgroundGoroutines()
 			grpcservices.DrainBackgroundGoroutines()
 		}}
@@ -302,7 +310,7 @@ func hasAuthHeader(ctx context.Context) bool {
 }
 
 func TestGRPCSurfaceOracleCalibration(t *testing.T) {
-	srv := grpc.NewServer()
+	srv := grpc.NewServer() // nosemgrep: go.grpc.security.grpc-server-insecure-connection.grpc-server-insecure-connection -- in-memory bufconn scratch server for oracle calibration, never listens on a network
 	srv.RegisterService(scratchService(map[string]scratchHandler{
 		// good: refuses a call without credentials, answers InvalidArgument otherwise.
 		"Good": func(ctx context.Context) error {

@@ -14,4 +14,6 @@
   `TestGRPCSurfacePendingRatchet`), `grpc_surface_oracle_test.go`
   (`TestGRPCSurfaceGenericOracles`, `TestGRPCSurfaceOracleCalibration`,
   `TestGRPCSurfaceRESTParitySpotCheck`). Not covered: methods needing an existing object are
-  driven with non-existent ids only; write twins are not compared across transports.
+  driven with non-existent ids only; write twins are not compared across transports; the NUL byte
+  is not sent on Postgres (`pg-text-encoding-reject`, `gorm_identifier_EXPECTED_DIFFERENCE.md` row 8);
+  reflection is not registered in the test server.
