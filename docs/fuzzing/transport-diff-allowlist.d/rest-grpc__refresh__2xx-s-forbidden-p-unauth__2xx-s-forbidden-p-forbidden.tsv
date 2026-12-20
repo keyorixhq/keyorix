@@ -1,0 +1,1 @@
+rest-grpc	refresh	2xx/s=forbidden,p=unauth	2xx/s=forbidden,p=forbidden	known-open	#5780: as the forced-reset personal access token row; the refreshed session is restricted on both doors (s=forbidden), the token created before the reset is still in the REST negative cache window (401) and answers 403 on gRPC
