@@ -1,0 +1,1 @@
+tools/sinkinv/sinkinv_test.go	!go.mod	builds a synthetic module in a temp dir; the "go.mod" and /etc strings are fixture content, no repo file is read

@@ -109,6 +109,42 @@ var staleConstants = []staleConstant{
 			{file: "docs/fuzzing/oracle-health-nightly.md", pattern: rx(`\((\d+) C, load5`)},
 		},
 	},
+	{
+		// The window must exceed the hourly schedule, so two runs overlap; the
+		// workflow comment and the script comment both restate the default.
+		name:   "LOOKBACK_MINUTES",
+		source: "scripts/detect-mis-based-merges.sh",
+		read:   rx(`LOOKBACK_MINUTES="\$\{LOOKBACK_MINUTES:-(\d+)\}"`),
+		copies: []staleCopy{
+			{file: "scripts/detect-mis-based-merges.sh", pattern: rx(`(\d+) minutes against a \d+-minute schedule`)},
+			{file: ".github/workflows/mis-based-merge-detector.yml", pattern: rx(`LOOKBACK_MINUTES=(\d+) for why`)},
+		},
+	},
+	{
+		// The admin-bootstrap password length floor. The chart's own `fail` check is
+		// also rendered against the source by
+		// internal/core/rules/password_policy_helm_chart_test.go (needs helm); this
+		// entry covers the prose and the template text without helm. Not registered,
+		// on purpose: docs/UPGRADING.md and deploy/testdata/helm-values-0.95.3.yaml
+		// state what an older release did.
+		name:   "admin password MinLength",
+		source: "internal/core/rules/password_policy.go",
+		read:   rx(`\bMinLength:\s+(\d+),`),
+		copies: []staleCopy{
+			{file: "deploy/helm/keyorix/templates/secret.yaml", pattern: rx(`\(len \(toString \.Values\.auth\.adminPassword\)\) (\d+)\)`)},
+			{file: "deploy/helm/keyorix/templates/secret.yaml", pattern: rx(`auth\.adminPassword must be at least (\d+) characters`)},
+			{file: "deploy/helm/keyorix/values.yaml", pattern: rx(`password policy: at least (\d+) characters`)},
+			{file: "deploy/helm/keyorix/values.yaml", pattern: rx(`fails the render if it's under (\d+) characters`)},
+			{file: "deploy/helm/keyorix/README.md", pattern: rx(`\*\*at least (\d+) characters, with an uppercase`)},
+			{file: "deploy/helm/keyorix/README.md", pattern: rx(`under (\d+) characters, lacks an uppercase`)},
+			{file: "deploy/helm/keyorix/README.md", pattern: rx(`≥(\d+) chars, upper\+lower`)},
+			{file: "QUICK_START.md", pattern: rx(`meets the policy: at least (\d+) characters with an`)},
+			{file: "QUICK_START.md", pattern: rx(`password must be at\s+least (\d+) characters, contain a special`)},
+			{file: "docs/operator/j8-kubernetes.md", pattern: rx(`bootstrap policy: at\s+least (\d+) characters, with upper`)},
+			{file: "docs/operator/j8-kubernetes.md", pattern: rx(`It must be at least\s+(\d+) characters with an uppercase`)},
+			{file: "docs/compliance/SECURITY-FAQ.md", pattern: rx(`\((\d+)-char minimum`)},
+		},
+	},
 }
 
 // numbersIn returns the capture group of every match of re in text.
@@ -258,6 +294,44 @@ func TestStaleConstantCopies_Calibration(t *testing.T) {
 				}
 				if got := staleCopyFindings(c.name, cur[0]+"0", cp.file, cp, string(tb)); len(got) == 0 {
 					t.Errorf("%s copy in %s stayed green after the source value changed: the pattern does not bind to the real text", c.name, cp.file)
+				}
+			}
+		}
+	})
+
+	t.Run("mutant: a drifted copy turns red and names its file", func(t *testing.T) {
+		root := repoRoot(t)
+		for _, c := range staleConstants {
+			sb, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(c.source))) // #nosec G304 -- registry path
+			if err != nil {
+				t.Fatal(err)
+			}
+			cur := numbersIn(c.read, string(sb))
+			if len(cur) != 1 {
+				t.Fatalf("%s: source pattern matched %d times", c.name, len(cur))
+			}
+			for _, cp := range c.copies {
+				tb, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cp.file))) // #nosec G304 -- registry path
+				if err != nil {
+					t.Fatal(err)
+				}
+				text := string(tb)
+				locs := cp.pattern.FindAllStringSubmatchIndex(text, -1)
+				if len(locs) == 0 {
+					t.Fatalf("%s copy in %s: pattern matches nothing in the real file", c.name, cp.file)
+				}
+				// Change the number of the last match only: one drifted spot among
+				// the right ones is exactly the case a reviewer misses.
+				g := locs[len(locs)-1]
+				drifted := text[:g[2]] + cur[0] + "0" + text[g[3]:]
+				got := staleCopyFindings(c.name, cur[0], cp.file, cp, drifted)
+				if len(got) == 0 {
+					t.Errorf("%s copy in %s stayed green after its number drifted", c.name, cp.file)
+				}
+				for _, f := range got {
+					if !strings.Contains(f, cp.file) {
+						t.Errorf("%s: a finding for a drifted copy must name its file %s, got %q", c.name, cp.file, f)
+					}
 				}
 			}
 		}

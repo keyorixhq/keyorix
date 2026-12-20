@@ -1,0 +1,52 @@
+# Fuzz targets whose harness can run against PostgreSQL, replayed by
+# scripts/fuzz/pg-seed-replay.sh. One target per line: <package dir>|<Fuzz function>.
+# Lines starting with # and blank lines are ignored.
+#
+# Membership rule (docs/fuzzing/pg-seed-replay.md, "How the list was derived"): the target
+# opens a PostgreSQL backend when KEYORIX_TEST_PG_DSN is set (directly, through
+# fuzzworld / pgdsn / pgcanary, or through the package's shared world) and is not
+# rig-only for another reason (a multi-process cluster, a container). A target that
+# replays only SKIPs with the DSN set does not belong here; the script counts it as a
+# failure so it cannot stay in the list silently.
+#
+# Order is the run order. Targets of one package are adjacent: the script builds each
+# package's test binary once.
+
+internal/storage/store|FuzzStorageBackendDifferential
+internal/storage/store|FuzzStorageBackendDifferentialV2
+internal/storage/store|FuzzStorageIfaceDifferential
+internal/storage/store|FuzzGormListTenantIsolation
+internal/storage/sqllogicfuzz|FuzzCrossDialect
+internal/storage|FuzzUpgradePGFromOldSchema
+internal/storage|FuzzUpgradePGInterrupted
+internal/core|FuzzCrossReplicaOps
+internal/core|FuzzCrossReplicaInvariants
+internal/core|FuzzScheduleInterleavings
+internal/core|FuzzKDFEnumerationOracle
+internal/core|FuzzCorePGCanaryLeak
+internal/core|FuzzUpgradeMigrationPostgres
+internal/core|FuzzCoreOperationSequence
+internal/core|FuzzSecretLifecycleModel
+internal/core|FuzzCoreSecretOpsCanaryLeak
+internal/encryption|FuzzProcessCrashRecoveryPG
+internal/encryption|FuzzFaultInjectedOperations
+internal/encryption|FuzzDEKSweepCrashConsistency
+# Excluded, pure parsers that never open a database (their seeds replay identically with no
+# DSN): internal/rotation/quote FuzzPostgresQuoting, internal/config
+# FuzzResolvePostgresConnConfig_PasswordCannotChangeConnection. --check-list rejects a
+# listed package whose tests never reference PostgreSQL.
+server/http|FuzzHTTPPGRequestEchoCanary
+server/http|FuzzConcurrentOpsLinearizable
+server/http|FuzzKeyorixHTTPAPISequence
+server/http|FuzzOpenAPIStateful
+server/http|FuzzSoakOperationSequence
+server/faultops|FuzzGRPCPGErrorCanary
+server/faultops|FuzzPanicDumpCanaryPG
+server/faultops|FuzzIOFaultOperations
+server/pgfault|FuzzPGFaultCommit
+# Excluded, over the 60 s per-target cap: server/admin FuzzBackupRestoreRoundTrip. Its 5
+# seeds each run both backends (about 12 s per seed here), so replay needs about 65 s.
+# Run it by hand with a longer cap once the cap is a CI decision.
+server/admin|FuzzKeyLifecycleProcess
+fuzz/thirdparty/pools|FuzzPgxPoolLinearizable
+fuzz/thirdparty/pools|FuzzGormTxnLinearizable

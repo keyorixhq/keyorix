@@ -342,6 +342,8 @@ type canaryWorld struct {
 	// rejectedPAT (revoked) and rejectedSession (logged out) are the dead
 	// credentials the fuzzer PRESENTS to the server -- see mintRejectedCredentials.
 	rejectedPAT, rejectedSession string
+	// mutatedSession is a live principal's session token with one character changed.
+	mutatedSession string
 
 	// dbWatermarks tracks, per table, the highest SQLite rowid scanDBGeneric has
 	// already scanned -- see that function's doc comment for why (bounds per-input
@@ -1440,6 +1442,11 @@ func buildCanaryWorld(tb worldBuilderTB) *canaryWorld {
 		fixedCredential{label: "rejected-pat", variants: fixedValueVariants(rejectedPAT)},
 		fixedCredential{label: "rejected-session", variants: fixedValueVariants(rejectedSession)},
 	)
+	if principals[1].token == "" {
+		tb.Fatalf("mutated-token canary: principal %d has no session to mutate", principals[1].id)
+	}
+	mutated := mutatedToken(principals[1].token)
+	fixedCreds = append(fixedCreds, fixedCredential{label: "rejected-mutated", variants: fixedValueVariants(mutated)})
 
 	// Session token: DB stores only a SHA-256 hash (Session.SessionToken); same
 	// confirmation as PAT, for a completely different subsystem. A dedicated fresh
@@ -1586,9 +1593,24 @@ func buildCanaryWorld(tb worldBuilderTB) *canaryWorld {
 		refA: "canary-proja/prod/sa", refB: "canary-projb/prod/sb",
 		principals: principals, logBuf: lb,
 		knownCanaries: knownCanaries, fixedCreds: fixedCreds,
-		rejectedPAT: rejectedPAT, rejectedSession: rejectedSession,
+		rejectedPAT: rejectedPAT, rejectedSession: rejectedSession, mutatedSession: mutated,
 		dbWatermarks: map[string]int64{},
 	}
+}
+
+// mutatedToken returns tok with its last character replaced by a different one from
+// the same alphabet, so the result keeps the shape of a real token but was never
+// issued. It is never equal to tok, and no variant of tok matches it.
+func mutatedToken(tok string) string {
+	if tok == "" {
+		return ""
+	}
+	last := tok[len(tok)-1]
+	repl := byte('A')
+	if last == 'A' {
+		repl = 'B'
+	}
+	return tok[:len(tok)-1] + string(repl)
 }
 
 // mintRejectedCredentials returns a real PAT that has been revoked and a real
@@ -1601,7 +1623,16 @@ func buildCanaryWorld(tb worldBuilderTB) *canaryWorld {
 //
 // What this does not see: an echo of only part of the token (the variants are
 // whole-value matches), or an echo of a rejected token of another shape (machine
-// token, JWT, malformed header).
+// token, JWT, malformed header). A third dead credential, mutatedToken, is a
+// LIVE principal session with its last character changed: it was never issued, so
+// no lookup can find it, and it is the "almost valid" shape a typo or a stale
+// copy produces.
+//
+// Not reachable here by design: the update handler's error log (SecretHandler.
+// UpdateSecret) can never carry a rejected token for a non-admin caller, because
+// the route gate (RequireScopedSecretPermission on PUT /secrets/{id}) stops the
+// request before the handler runs, so this fuzzer's non-admin hostile-mutate
+// operations never reach it.
 func mintRejectedCredentials(ctx context.Context, tb worldBuilderTB, c *core.KeyorixCore, userID uint, username string) (pat, session string) {
 	tb.Helper()
 	res, err := c.CreateOwnPAT(ctx, userID, "canary-pat-revoked", nil, []string{"secrets.read"}, 0, 0, nil)
@@ -1677,10 +1708,11 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 	f.Add([]byte{3, 2, 0})
 	f.Add([]byte{4, 2, 0})
 	f.Add([]byte{0, 0, 0, 2, 3, 0, 3, 3, 0})
-	// Rejected-token requests with both dead credentials (mode 1; even third byte =
-	// revoked PAT, odd = logged-out session), each sent twice so both the first
-	// refusal and the negative-cache refusal are scanned.
-	f.Add([]byte{5, 1, 0, 5, 1, 0, 5, 1, 1, 5, 1, 1, 4, 1, 0, 4, 1, 1})
+	// Rejected-token requests with all three dead credentials (mode 1; third byte
+	// %3: 0 = revoked PAT, 1 = logged-out session, 2 = live session with one
+	// character changed), each sent twice so both the first refusal and the
+	// negative-cache refusal are scanned.
+	f.Add([]byte{5, 1, 0, 5, 1, 0, 5, 1, 1, 5, 1, 1, 5, 1, 2, 5, 1, 2, 4, 1, 0, 4, 1, 1, 4, 1, 2})
 	f.Add([]byte{})
 
 	var probeSeq atomic.Int64
@@ -1768,8 +1800,11 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 			case 0:
 				return "no-token", "", 0
 			case 1:
-				if who%2 == 1 {
+				switch who % 3 {
+				case 1:
 					return "rejected-session", w.rejectedSession, 0
+				case 2:
+					return "rejected-mutated", w.mutatedSession, 0
 				}
 				return "rejected-pat", w.rejectedPAT, 0
 			case 2:
