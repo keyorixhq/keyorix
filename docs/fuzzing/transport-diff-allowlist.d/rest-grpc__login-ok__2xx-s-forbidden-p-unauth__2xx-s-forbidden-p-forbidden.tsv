@@ -1,0 +1,1 @@
+rest-grpc	login-ok	2xx/s=forbidden,p=unauth	2xx/s=forbidden,p=forbidden	known-open	#5780: as the refresh row; the session refreshed after the reset is restricted on both doors, the pre-reset token is in the REST negative cache window (401) and answers 403 on gRPC
