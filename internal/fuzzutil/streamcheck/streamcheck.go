@@ -27,7 +27,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded PRNG for reproducible chunk boundaries in a test oracle, never used for secrets
 	"runtime/debug"
 	"sort"
 	"testing/iotest"
@@ -277,21 +276,31 @@ func NewErrAfterReader(data []byte, n int, err error) io.Reader {
 
 type randomChunkReader struct {
 	r        *bytes.Reader
-	rng      *rand.Rand
+	state    uint64
 	maxChunk int
 }
 
 // NewRandomChunkReader returns a reader that serves data in chunks of 1 to
-// maxChunk bytes, sizes drawn from a PCG stream seeded with seed.
+// maxChunk bytes, sizes drawn from a splitmix64 stream seeded with seed.
 func NewRandomChunkReader(data []byte, seed uint64, maxChunk int) io.Reader {
-	return &randomChunkReader{r: bytes.NewReader(data), rng: rand.New(rand.NewPCG(seed, 0x6b78)), maxChunk: max(1, maxChunk)} // #nosec G404 -- deterministic, seed-reproducible chunking for a test oracle, not security-sensitive
+	return &randomChunkReader{r: bytes.NewReader(data), state: seed, maxChunk: max(1, maxChunk)}
+}
+
+// next advances the splitmix64 state. A local generator keeps the chunk
+// boundaries reproducible from the seed without a general-purpose PRNG.
+func (c *randomChunkReader) next() uint64 {
+	c.state += 0x9e3779b97f4a7c15
+	z := c.state
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	return z ^ (z >> 31)
 }
 
 func (c *randomChunkReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	return c.r.Read(p[:min(len(p), 1+c.rng.IntN(c.maxChunk))])
+	return c.r.Read(p[:min(len(p), 1+int(c.next()%uint64(c.maxChunk)))])
 }
 
 // ShortWriter accepts limit bytes in total. The write that crosses the limit
