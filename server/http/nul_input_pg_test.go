@@ -55,24 +55,34 @@ func TestNULInput_PostgresRoutesAnswer400(t *testing.T) {
 		}
 		return path + "?" + strings.Join(kv, "&")
 	}
-	cases := []struct{ method, target, body string }{
-		{"GET", q("/api/v1/users"), ""},
-		{"GET", q("/api/v1/users/search"), ""},
-		{"GET", q("/api/v1/secrets"), ""},
-		{"GET", q("/api/v1/roles/by-name"), ""},
-		{"PUT", "/api/v1/admin/anomaly-config", `{"off_hours_enabled":true,"off_hours_timezone":"a\u0000b"}`},
-		{"POST", fmt.Sprintf("/api/v1/projects/%d/access-review/campaigns", proj.ID), `{"name":"a\u0000b","title":"a\u0000b","description":"a\u0000b"}`},
+	const js = "application/json"
+	anomaly := `{"off_hours_enabled":true,"off_hours_timezone":"a\u0000b"}`
+	campaigns := fmt.Sprintf("/api/v1/projects/%d/access-review/campaigns", proj.ID)
+	campaign := `{"name":"a\u0000b","title":"a\u0000b","description":"a\u0000b"}`
+	// The handlers decode JSON whatever the Content-Type says, so each body goes with
+	// application/json, with no Content-Type, and with the types curl and forms send.
+	cases := []struct{ method, target, ctype, body string }{
+		{"GET", q("/api/v1/users"), "", ""},
+		{"GET", q("/api/v1/users/search"), "", ""},
+		{"GET", q("/api/v1/secrets"), "", ""},
+		{"GET", q("/api/v1/roles/by-name"), "", ""},
+		{"PUT", "/api/v1/admin/anomaly-config", js, anomaly},
+		{"POST", campaigns, js, campaign},
+		{"PUT", "/api/v1/admin/anomaly-config", "", anomaly},
+		{"POST", campaigns, "", campaign},
+		{"PUT", "/api/v1/admin/anomaly-config", "text/plain", anomaly},
+		{"POST", campaigns, "application/x-www-form-urlencoded", campaign},
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.body))
 		req.Header.Set("Authorization", "Bearer "+session.SessionToken)
-		if tc.body != "" {
-			req.Header.Set("Content-Type", "application/json")
+		if tc.ctype != "" {
+			req.Header.Set("Content-Type", tc.ctype)
 		}
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
-			t.Errorf("%s %s: got %d, want 400; body: %s", tc.method, strings.SplitN(tc.target, "?", 2)[0], rec.Code, rec.Body.String())
+			t.Errorf("%s %s (Content-Type %q): got %d, want 400; body: %s", tc.method, strings.SplitN(tc.target, "?", 2)[0], tc.ctype, rec.Code, rec.Body.String())
 		}
 	}
 }

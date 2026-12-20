@@ -11,7 +11,7 @@ import (
 // payload, not a malformed parameter; RejectNULInput skips the body check there only.
 func secretValueBodyRoute(r *http.Request) bool {
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/secrets")
-	if !ok {
+	if !ok || (rest != "" && !strings.HasPrefix(rest, "/")) {
 		return false
 	}
 	switch r.Method {

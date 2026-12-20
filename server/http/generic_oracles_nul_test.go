@@ -4,7 +4,7 @@ package http
 // (neighbour of G1 in generic_oracles_uncovered_test.go).
 //
 //	G6 NUL input   a NUL (U+0000) in a path parameter, a query value or a JSON string
-//	               is answered 4xx, never 2xx and never 5xx, on every authenticated
+//	               (sent as application/json and with no Content-Type) is answered 4xx, never 2xx and never 5xx, on every authenticated
 //	               /api/v1 route the router registers (the check sits behind authentication).
 //
 // Backend: this runs on SQLite (the sweep world), so it cannot see the PostgreSQL error
@@ -13,7 +13,7 @@ package http
 // answers 2xx here, and G6 fails on the 2xx. The PostgreSQL answer is proved separately
 // by TestNULInput_PostgresRoutesAnswer400 (skips without KEYORIX_TEST_PG_DSN).
 //
-// Does NOT verify: routes outside /api/v1 (probes, metrics, SCIM, public auth), a NUL in a header, in a gRPC string field or in a non-JSON body; the
+// Does NOT verify: routes outside /api/v1 (probes, metrics, SCIM, public auth), a NUL in a header or in a gRPC string field; the
 // three secret-value routes are checked for 5xx only (their value is an encrypted
 // payload, see secretValueBodyRoute).
 
@@ -42,7 +42,7 @@ func nulClassViolations(route, shape string, status int, valuePayload bool) []st
 	return nil
 }
 
-// driveNULClass sends the three NUL shapes to every registered route as the admin and
+// driveNULClass sends the four NUL shapes to every registered route as the admin and
 // returns the violations and the number of requests sent.
 func driveNULClass(s *sweep, routes []sweepRoute) (fails []string, sent int) {
 	const nulVal = "a%00b"
@@ -69,29 +69,26 @@ func driveNULClass(s *sweep, routes []sweepRoute) (fails []string, sent int) {
 		jsonBody, _ := json.Marshal(obj)
 		hasBody := rt.Method == http.MethodPost || rt.Method == http.MethodPut || rt.Method == http.MethodPatch
 
-		shapes := []struct {
-			name, target string
-			body         []byte
-		}{
-			{"nul-query", plain + "?" + strings.Join(q, "&"), nil},
+		type nulShape struct {
+			name, target, ctype string
+			body                []byte
 		}
+		shapes := []nulShape{{"nul-query", plain + "?" + strings.Join(q, "&"), "", nil}}
 		if nulPath != plain && sweepParam.MatchString(rt.Pattern) {
-			shapes = append(shapes, struct {
-				name, target string
-				body         []byte
-			}{"nul-path", nulPath, nil})
+			shapes = append(shapes, nulShape{"nul-path", nulPath, "", nil})
 		}
 		if hasBody {
-			shapes = append(shapes, struct {
-				name, target string
-				body         []byte
-			}{"nul-json", plain, jsonBody})
+			// The handlers decode JSON whatever the Content-Type says, so the same body
+			// goes once as application/json and once with no Content-Type at all.
+			shapes = append(shapes,
+				nulShape{"nul-json", plain, "application/json", jsonBody},
+				nulShape{"nul-json-noctype", plain, "", jsonBody})
 		}
 		for _, sh := range shapes {
 			h := http.Header{}
 			h.Set("Authorization", "Bearer "+s.w.adminTok)
-			if sh.body != nil {
-				h.Set("Content-Type", "application/json")
+			if sh.ctype != "" {
+				h.Set("Content-Type", sh.ctype)
 			}
 			r := sweepReq{Method: rt.Method, Target: sh.target, Header: h, Body: sh.body, Principal: "admin", Shape: sh.name, Route: rt.String(), RemoteAddr: s.nextAddr()}
 			rec, ok := s.do(r)

@@ -42,7 +42,17 @@ func TestRejectNULInput(t *testing.T) {
 		{"json escape after escaped backslash", "/x", js, `{"name":"a\\\u0000b"}`, false, 400},
 		{"escaped backslash then u0000 text is not a NUL", "/x", js, `{"name":"a\\u0000b"}`, false, 204},
 		{"clean json", "/x?q=ab", js, `{"name":"ab"}`, false, 204},
-		{"non-JSON body is not scanned", "/x", "text/plain", "a\x00b", false, 204},
+		// The handlers decode JSON whatever the Content-Type says, so the type does not
+		// decide whether the body is checked.
+		{"json escape, no content type", "/x", "", `{"name":"a\u0000b"}`, false, 400},
+		{"json raw byte, no content type", "/x", "", "{\"name\":\"a\x00b\"}", false, 400},
+		{"json escape, text/plain", "/x", "text/plain", `{"name":"a\u0000b"}`, false, 400},
+		{"json escape, form type", "/x", "application/x-www-form-urlencoded", `{"name":"a\u0000b"}`, false, 400},
+		{"raw byte, octet-stream", "/x", "application/octet-stream", "a\x00b", false, 400},
+		{"raw byte, multipart", "/x", "multipart/form-data; boundary=b", "a\x00b", false, 400},
+		{"form-encoded %00 is not a NUL byte", "/x", "application/x-www-form-urlencoded", "name=a%00b", false, 204},
+		{"clean body, no content type", "/x", "", `{"name":"ab"}`, false, 204},
+		{"exempt route skips the body, no content type", "/x", "", `{"value":"a\u0000b"}`, true, 204},
 		{"exempt route skips the body", "/x", js, `{"value":"a\u0000b"}`, true, 204},
 		{"exempt route still checks the query", "/x?q=%00", js, `{"value":"ab"}`, true, 400},
 	}
