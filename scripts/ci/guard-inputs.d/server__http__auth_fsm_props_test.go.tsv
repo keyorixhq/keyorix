@@ -1,0 +1,1 @@
+server/http/auth_fsm_props_test.go	server/http/testdata/auth_fsm_properties.json,server/http/testdata/auth_fsm_snapshot.json,!docs/fuzzing/auth-fsm-properties.md	decides the reviewed property list on the committed snapshot baseline; only names the design note in a comment and a skip message

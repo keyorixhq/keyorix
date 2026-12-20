@@ -1,0 +1,26 @@
+# pkg-glob	oracle	regexp over the verdict detail	class	reason
+# classes: false-positive | harness | known-open (known-open rows carry a private tracking
+# ref in the reason, never input bytes). Every row needs a reason.
+server/http	errlog	gRPC \[/keyorix\.v1\.\S+\] ERROR - \S+ - bufconn - rpc error: code = (PermissionDenied|Unauthenticated|FailedPrecondition)	false-positive	the gRPC access interceptor logs every denied call at ERROR by design; the harness drives denials on purpose
+server/grpc	errlog	gRPC \[/keyorix\.v1\.\S+\] ERROR - \S+ - bufconn - rpc error: code = (PermissionDenied|Unauthenticated|FailedPrecondition)	false-positive	same interceptor line for an intended denial
+server/authzdiff	errlog	gRPC \[/keyorix\.v1\.\S+\] ERROR - \S+ - bufconn - rpc error: code = (PermissionDenied|Unauthenticated|FailedPrecondition)	false-positive	same interceptor line for an intended denial
+server/http/handlers	errlog	SECURITY: .*no such table: pending_audit_events	harness	the harness store has no pending_audit_events table, so the owed-audit path logs its fail-closed message; the table is absent only in this fixture
+internal/core	errlog	SECURITY: .*no such table: pending_audit_events	harness	same fixture without the pending_audit_events table
+server/http/handlers	errlog	failed to persist audit event .*database is closed	harness	fixture store is closed by test cleanup while a late audit write is still in flight
+internal/k8ssync	errlog	^HOSTILE-KNOWN\[	known-open	line is printed by the hostile harness for a defect already in its own known-register (internal/fuzzutil/hostile/known.go); tracked there
+internal/rotation	errlog	^HOSTILE-KNOWN\[	known-open	same hostile-harness known-register line
+internal/saml	errlog	response validation failed: saml: response is not well-formed XML	false-positive	a malformed assertion is rejected and logged at ERROR; the fuzz input is malformed on purpose
+server/http	goroutine	^database/sql\.OpenDB grew	harness	each fuzz input builds its own in-memory database whose pool goroutine lives until the store is collected
+server/http/handlers	goroutine	^database/sql\.OpenDB grew	harness	same per-input database pool
+server/admin	goroutine	^database/sql\.OpenDB grew	harness	same per-input database pool
+internal/core	goroutine	^database/sql\.OpenDB grew	harness	same per-input database pool
+internal/storage/store	goroutine	^database/sql\.OpenDB grew	harness	same per-input database pool
+server/admin	goroutine	stopOnLostDatabaseLock grew	false-positive	documented in lock_loss.go: the lost-lock watcher stays parked until process exit, which for a one-shot admin command is immediate
+server/authzdiff	goroutine	submitAuditBatchItem grew	known-open	callers parked on the audit queue at the sample point; attribution to one input is not possible, the audit write path belongs to another session; recorded in the private report
+server/middleware	time	FuzzAuthCacheDifferential/	false-positive	per-input setup does password hashing; the same inputs take 1.6-2.4 s in a plain run, so the slowness is inherent cost not a hang
+server/authzdiff	time	FuzzAuthzSeq/	false-positive	seeding hashes passwords; 3 s is inherent setup cost, flat across repeats
+server/faultops	errlog	fault-fuzz injected failure	false-positive	the harness injects storage failures on purpose, the code logs them at ERROR
+server/admin	time	FuzzBackupRestoreRoundTrip/	false-positive	a backup/restore round trip does key derivation and a full database copy; 3.7-4.3 s on every seed, flat, not input dependent
+internal/core	goroutine	submitAuditBatchItem grew	known-open	same audit-queue callers parked at sample as server/authzdiff; not attributable to one input; recorded in the private report
+internal/encryption	goroutine	^database/sql\.OpenDB grew	harness	same per-input database pool
+internal/encryption	time	FuzzProcessCrashRecovery/	false-positive	the harness starts and kills child processes per input; 13-15 s is the child-process cost, not an input-dependent slow path

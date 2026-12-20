@@ -931,6 +931,11 @@ func (m *mfaSCModel) apply(w *mfaSCWorld, o mfaSCOutcome) {
 	case "password":
 		m.grant = false
 	}
+	// a successful activate or disable purges every step-up grant the user holds
+	// (purgeSessionsAndStepUpGrantsInTx), whatever proof re-authenticated it
+	if (op.ep == 0 || op.ep == 2) && v.uid == mfaSCAlice {
+		m.grant = false
+	}
 	switch op.ep {
 	case 0:
 		m.enabled[v.uid] = false
@@ -995,6 +1000,13 @@ func FuzzMFAStateChangeHostile(f *testing.F) {
 	}
 	f.Add([]byte{1, 0, 0, 0, 4, 4, 0, 0, 0, 0, 0, 4, 4, 0, 0, 0}) // the same live code twice (replay)
 	f.Add([]byte{1, 0, 0, 4, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0}) // a recovery code twice
+	// a successful activate on an enrolled account purges every step-up grant alice holds, so a
+	// following disable carrying the password alone must be refused. Re-authenticated by
+	// password + the live grant:
+	f.Add([]byte{1, 2, 0, 0, 4, 1, 0, 1, 0, 0, 9, 0, 0, 0, 0})
+	// re-authenticated by a current TOTP in the password field (the grant is not the proof):
+	f.Add([]byte{1, 2, 0, 10, 22, 5, 0, 1, 0, 0, 9, 0, 0, 0, 0})
+	f.Add([]byte{1, 2, 0, 10, 22, 5, 0, 1, 0, 0, 8, 0, 1, 0, 0}) // the same, the disable's password in "password"
 	for mode := range byte(8) {
 		f.Add([]byte{0, 0, 0, 0, 4, 4, mode, 0, 'q'})
 	}

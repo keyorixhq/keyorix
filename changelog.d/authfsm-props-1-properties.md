@@ -1,0 +1,3 @@
+### Testing
+
+- Temporal properties of the learned auth state machine are now checked in every CI pass. `server/http/testdata/auth_fsm_properties.json` holds a reviewed, cited list: restricted and blocked accounts read no data and have the same effect, nothing authorised is reachable after logout, impersonation yields no admin-only result, a forced reset blocks everything until the password changes, refresh does not revive a logged-out session, revoked tokens stay revoked, and four session cycles end where they started. `internal/fuzzutil/mealy` decides each property exactly on the committed snapshot and reports the shortest replayable counterexample. See `docs/fuzzing/auth-fsm-properties.md`.

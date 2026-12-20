@@ -1,0 +1,2 @@
+### Testing
+- **A sink-versus-coverage gap list for the fuzz harness backlog.** `tools/sinkinv` inventories exec, raw SQL, non-constant path, archive, XML/YAML, crypto, reflect/unsafe, template, redirect/URL and unlimited-read call sites from Go syntax, and `scripts/fuzz/sast-coverage-gap.sh` crosses them with fuzz seed-replay and unit-test coverage (optionally a DAST profile) into `docs/fuzzing/sast-coverage-gap.{md,tsv}`. Test and tooling only; no shipped code changes. Limits: `docs/fuzzing/sast-coverage-gap-design.md`.
