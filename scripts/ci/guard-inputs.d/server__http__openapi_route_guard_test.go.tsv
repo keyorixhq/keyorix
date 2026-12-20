@@ -1,0 +1,1 @@
+server/http/openapi_route_guard_test.go	server/http/openapi_pending.tsv,server/http/openapi_exempt.d/*.tsv,server/http/handlers/openapi.yaml	router routes vs OpenAPI operations: pending and exempt route lists plus the spec itself
