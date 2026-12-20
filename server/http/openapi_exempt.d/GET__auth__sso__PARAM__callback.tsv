@@ -1,0 +1,1 @@
+GET /auth/sso/{}/callback	browser redirect back from the identity provider carrying one-time state; not a request/response API a client or scanner can drive

@@ -14,8 +14,9 @@ package http
 //   - openapi_pending.tsv: routes still to be documented. The list may only
 //     shrink: pendingMax (PENDING_MAX) must equal its line count, so adding a
 //     line fails, and deleting one forces the constant down with it.
-//   - openapi_exempt.tsv: routes that are deliberately not in the spec, each
-//     with a reason (permanent).
+//   - openapi_exempt.d/: routes that are deliberately not in the spec, one file
+//     per route holding one reasoned line (permanent). One file per entry so two
+//     PRs never edit the same list (TestNoNewSingleFileAllowlist).
 //
 // What this does NOT check: request and response schemas, parameters and status
 // codes are not compared with handler code; the stateful fuzzer and the contract
@@ -46,7 +47,7 @@ const pendingMax = 48
 
 const (
 	ogPendingFile = "openapi_pending.tsv"
-	ogExemptFile  = "openapi_exempt.tsv"
+	ogExemptFile  = "openapi_exempt.d"
 	ogSpecFile    = "handlers/openapi.yaml"
 	ogMinReason   = 20
 )
@@ -415,6 +416,53 @@ func ogLoadList(t testing.TB, file string, cols int) ogList {
 	return l
 }
 
+// ogExemptFileName is the file name a route's exemption must have inside
+// openapi_exempt.d: "METHOD /a/{}/b" becomes "METHOD__a__PARAM__b.tsv". The loader
+// rejects any other name, so one route cannot sit in two files.
+func ogExemptFileName(route string) string {
+	s := strings.ReplaceAll(route, "{}", "PARAM")
+	s = strings.ReplaceAll(s, " /", "__")
+	s = strings.ReplaceAll(s, "/", "__")
+	return s + ".tsv"
+}
+
+// ogLoadExemptDir reads every *.tsv in dir as one single-row exemption file.
+// Other files (a README) are ignored.
+func ogLoadExemptDir(t testing.TB, dir string) ogList {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	all := ogList{file: dir, rows: map[string][]string{}}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tsv") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		l, problems := ogParseList(path, b, 2)
+		for _, p := range problems {
+			t.Error(p)
+		}
+		if len(l.order) != 1 {
+			t.Errorf("%s: want exactly one route line, got %d", path, len(l.order))
+			continue
+		}
+		key := l.order[0]
+		if want := ogExemptFileName(key); e.Name() != want {
+			t.Errorf("%s: holds route %q, so the file must be named %s", path, key, want)
+			continue
+		}
+		all.rows[key] = l.rows[key]
+		all.order = append(all.order, key)
+	}
+	return all
+}
+
 func ogSpecSet(ops []ogOperation) map[ogRoute]bool {
 	m := map[ogRoute]bool{}
 	for _, op := range ops {
@@ -431,7 +479,7 @@ func TestRouterMatchesOpenAPI(t *testing.T) {
 	spec := ogSpecSet(ops)
 	routes, excluded := ogRouterRoutes(t, spec)
 	pending := ogLoadList(t, ogPendingFile, 3)
-	exempt := ogLoadList(t, ogExemptFile, 2)
+	exempt := ogLoadExemptDir(t, ogExemptFile)
 
 	t.Logf("router routes: %d, spec operations: %d, pending: %d, exempt: %d, non-API registrations excluded: %d",
 		len(routes), len(spec), len(pending.order), len(exempt.order), len(excluded))

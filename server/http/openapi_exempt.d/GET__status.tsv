@@ -1,0 +1,1 @@
+GET /status	human-facing HTML status page (falls back to the documented GET /health payload); not a client API

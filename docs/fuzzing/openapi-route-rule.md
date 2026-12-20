@@ -25,7 +25,7 @@ with `chi.Walk`, and compares the result with the spec:
   swagger mount and `GET /openapi.yaml` when enabled. The SPA fallback is a
   NotFound handler, so `chi.Walk` never reports it.
 - Every router route must be a spec operation, or be listed in
-  `server/http/openapi_pending.tsv` or `server/http/openapi_exempt.tsv`.
+  `server/http/openapi_pending.tsv` or a file in `server/http/openapi_exempt.d/`.
 - Every spec operation must be a router route.
 - A pending or exempt line whose route no longer exists, or is now in the spec,
   fails the test and names the line to delete.
@@ -55,10 +55,15 @@ exists only for the routes that were undocumented when the guard was introduced.
 
 A route may stay out of the spec only if a client or scanner cannot drive it as a
 request/response API: a browser redirect or form post made by an identity provider,
-a human-facing HTML page, a probe consumed by the platform. Add one line to
-`server/http/openapi_exempt.tsv`:
+a human-facing HTML page, a probe consumed by the platform. Add one new file to
+`server/http/openapi_exempt.d/` (one file per route, never edit another route's
+file), holding exactly one line:
 
     METHOD /path/with/{}/params <TAB> reason, at least 20 characters
+
+The file name is the route with `{}` written `PARAM` and every `/` (and the space
+after the method) written `__`, plus `.tsv`: `GET /auth/sso/{}/login` lives in
+`GET__auth__sso__PARAM__login.tsv`. The loader rejects any other name.
 
 "Not documented yet" is never a reason; that is what the pending list was for.
 An exemption is reviewed like a code change: the PR description says why the route
