@@ -21,7 +21,30 @@ on:
 permissions: {}
 
 jobs:
+  # Nothing is built, signed or published unless the tag is a release tag name and
+  # points at a commit on main (T-02, T-03). Without this, a `v*` tag pushed on any
+  # branch (one whose deploy/trust/*.pub holds another key, say) was built, signed
+  # with the genuine release.yml identity and published; `v1.2.3-rc1` or
+  # `v1.2.3-RC.1` became a full release and Latest. The tag ruleset in Settings
+  # (who may create a `v*` tag) is the other half; this job cannot replace it.
+  preflight:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Tag shape and tag on main
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::$GITHUB_REF_NAME is not a release tag (vX.Y.Z or vX.Y.Z-rc.N)"; exit 1; }
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tag commit $GITHUB_SHA is not on main"; exit 1; }
+          echo "release tag $GITHUB_REF_NAME at $GITHUB_SHA is on main"
+
   build-and-release:
+    needs: preflight
     runs-on: ubuntu-24.04
     permissions:
       contents: write # create the release and upload assets
@@ -104,6 +127,24 @@ jobs:
       - name: Cross-compile release binaries + SBOMs
         run: make release VERSION="$GITHUB_REF_NAME"
 
+      # Read the trust keys back from every built binary that embeds them (the CLI,
+      # the server and the air-gapped server, each platform) and compare them with
+      # deploy/trust/*.pub before anything is signed (T-17). A binary whose embedded
+      # key list differs from the committed files stops the release here.
+      - name: Read the embedded trust keys back from the binaries
+        run: |
+          set -euo pipefail
+          n=0
+          for bin in dist/keyorix_*_* dist/keyorix-server_*_* dist/keyorix-server-airgap_*_*; do
+            case "$bin" in *.json|*.txt|*.sig|*.pem) continue ;; esac
+            [ -f "$bin" ] || { echo "::error::no release binary matches $bin"; exit 1; }
+            echo "reading the trust keys back from $bin"
+            scripts/release/binary-readback.sh keys "$bin" deploy/trust || { echo "::error::$bin does not embed the keys in deploy/trust"; exit 1; }
+            n=$((n + 1))
+          done
+          [ "$n" -eq 10 ] || { echo "::error::read back $n binaries, expected 10 (4 CLI, 4 server, 2 air-gapped server)"; exit 1; }
+          echo "trust keys read back from $n binaries"
+
       # SLSA build provenance (ADR-109 step 6, B6): one in-toto attestation per
       # binary, naming this exact workflow run, its inputs (repo, ref, commit),
       # and the builder identity — posted to GitHub's Attestations API. Only the
@@ -137,28 +178,44 @@ jobs:
       # SHA-256 of every release binary, so one signature transitively covers all
       # of them — verify checksums.txt's signature, then verify each downloaded
       # binary against its listed checksum.
+      # The same signing run also writes a Sigstore protobuf bundle (T-21): it holds
+      # the signature, the certificate and the Rekor entry with its inclusion proof,
+      # the input `keyorix verify-release --trusted-root` needs to check the signer
+      # with no network. --new-bundle-format is required: the offline verifier reads
+      # only the protobuf bundle (media type ...bundle.v0.3+json), not cosign's older
+      # JSON bundle. cosign v2.5.2 writes the bundle and still writes .sig and .pem.
       - name: Sign checksums.txt (keyless)
         run: |
           cosign sign-blob --yes \
             --output-signature dist/checksums.txt.sig \
             --output-certificate dist/checksums.txt.pem \
+            --new-bundle-format \
+            --bundle dist/checksums.txt.sigstore.json \
             dist/checksums.txt
+          for f in dist/checksums.txt.sig dist/checksums.txt.pem dist/checksums.txt.sigstore.json; do
+            [ -s "$f" ] || { echo "::error::cosign did not write $f"; exit 1; }
+          done
 
       - name: Publish to the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # A release is published once and its assets are never replaced (T-14): a
+          # re-run or a re-pushed tag used to `gh release upload --clobber` new files
+          # under the same names.
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            echo "::error::release $GITHUB_REF_NAME exists; its assets are never replaced. If it is a half-created release from a failed run, check it, delete it on GitHub and re-run this workflow."
+            exit 1
           else
             # --generate-notes over ~1000 PRs exceeded GitHub's 125000-character
             # body limit (HTTP 422, v0.97.0-rc.1): the body now comes from
-            # release-notes.sh, which keeps it bounded. An rc is a pre-release.
+            # release-notes.sh, which keeps it bounded. Every name with a `-`
+            # (an rc) is a pre-release and never Latest (T-03).
             git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/tags.txt"
             PREV_TAG="$(scripts/release/release-notes.sh --previous-tag "$GITHUB_REF_NAME" < "$RUNNER_TEMP/tags.txt")"
             scripts/release/release-notes.sh "$GITHUB_REF_NAME" "$PREV_TAG" "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/release-notes.md"
             case "$GITHUB_REF_NAME" in
-              *-rc.*) KIND_FLAGS=(--prerelease --latest=false) ;;
+              *-*) KIND_FLAGS=(--prerelease --latest=false) ;;
               *) KIND_FLAGS=() ;;
             esac
             gh release create "$GITHUB_REF_NAME" dist/* \
@@ -167,7 +224,10 @@ jobs:
               "${KIND_FLAGS[@]}"
           fi
 
+  # After the binaries are published, never before or instead (F-13: the charts
+  # were pushed even when the release job failed).
   publish-chart:
+    needs: [preflight, build-and-release]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
