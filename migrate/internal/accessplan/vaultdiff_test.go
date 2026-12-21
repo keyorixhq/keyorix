@@ -315,10 +315,6 @@ func TestVaultDiff_PlantedWideningIsKilled(t *testing.T) {
 		if red.Class != diffWidens {
 			t.Errorf("planted bug %q was NOT caught: class %s (cells %d, covered %d)", name, red.Class, red.Cells, red.Covered)
 		}
-		// The quarantine of the known shadowing class must not swallow a planted bug.
-		if why, explained := explainedWidening(ps, red); explained {
-			t.Errorf("planted bug %q is hidden by the quarantine (%s)", name, why)
-		}
 	}
 }
 
@@ -344,7 +340,6 @@ func TestVaultDiff_GeneratedCorpus(t *testing.T) {
 	}
 	found := map[string]int{}
 	classes := map[diffClass]int{}
-	quarantined := 0
 	realWidens := 0
 	var firstReal string
 	for _, in := range inputs {
@@ -364,17 +359,13 @@ func TestVaultDiff_GeneratedCorpus(t *testing.T) {
 		}
 		classes[r.Class]++
 		if r.Class == diffWidens {
-			if _, explained := explainedWidening(ps, r); explained {
-				quarantined++
-			} else {
-				realWidens++
-				if firstReal == "" {
-					firstReal = hclOf(ps) + strings.Join(r.Widens[:1], "")
-				}
+			realWidens++
+			if firstReal == "" {
+				firstReal = hclOf(ps) + strings.Join(r.Widens[:1], "")
 			}
 		}
 	}
-	t.Logf("generated corpus (%d sets): %v, of the WIDENS %d quarantined as known shadowing", len(inputs), classes, quarantined)
+	t.Logf("generated corpus (%d sets): %v", len(inputs), classes)
 	if classes[diffEqual] == 0 || classes[diffNarrows] == 0 {
 		t.Errorf("corpus classes %v: the differential must see both EQUAL and NARROWS sets or it judges nothing", classes)
 	}
@@ -388,25 +379,21 @@ func TestVaultDiff_GeneratedCorpus(t *testing.T) {
 	}
 }
 
-// The quarantined candidate, minimal: a broad read glob and a more specific create-only stanza.
-// Vault answers [create] on the exact path, yet the migrated project-wide grant carries
-// secrets.read there. While that is so, this test SKIPS with the reason; once the planner stops
-// widening it FAILS, telling the next person to delete the quarantine (vaultdiff_known_test.go).
-func TestVaultDiff_QuarantinedShadowWidening(t *testing.T) {
+// A broad read glob and a more specific create-only stanza: Vault answers [create] on the exact
+// path, so the migrated plan must not carry secrets.read there. The broader allow is refused.
+func TestVaultDiff_ShadowedGrantIsRefused(t *testing.T) {
 	ps := onePolicy(stz("secret/data/team-a/*", "read"), stz("secret/data/team-a/prod/db2", "create"))
 	probes := []string{"secret/data/team-a/prod/db2", "secret/data/team-a/prod/db"}
 	res, err := diffPolicies(t, BuildPolicyItems, ps, probes, localRef)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Class != diffWidens {
-		t.Fatalf("class %s: the shadowing candidate no longer widens — delete explainedWidening and this quarantine", res.Class)
+	if res.Class == diffWidens {
+		t.Fatalf("a migrated grant is wider than the reference: %v", res.Widens)
 	}
-	if _, ok := explainedWidening(ps, res); !ok {
-		t.Fatalf("widening is not the quarantined class: %v", res.Widens)
+	// The same pair on one path is merged by Vault (capability union) and must not be refused.
+	same := onePolicy(stz("secret/data/team-a/prod/db2", "read"), stz("secret/data/team-a/prod/db2", "create"))
+	if r, err := diffPolicies(t, BuildPolicyItems, same, []string{"secret/data/team-a/prod/db2"}, localRef); err != nil || r.Class == diffWidens {
+		t.Fatalf("same-path stanzas: %+v err=%v", r, err)
 	}
-	if len(res.Widens) != 1 || !strings.Contains(res.Widens[0], "secrets.read on secret/data/team-a/prod/db2") {
-		t.Fatalf("unexpected cells: %v", res.Widens)
-	}
-	t.Skipf("QUARANTINED CANDIDATE (TODO-ISSUE): %s", res.Widens[0])
 }

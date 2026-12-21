@@ -77,12 +77,6 @@ not of Vault).
 
 - Only WIDENS fails the target. NARROWS (a migrated grant is narrower than Vault allows) is
   expected and is only logged.
-- One WIDENS class is currently **quarantined** as a known candidate (a broad glob shadowed by a
-  more specific non-deny stanza that lacks the capability; `vaultdiff_known_test.go`): the target
-  logs it and continues. Run with `VAULTDIFF_STRICT=1` to make it fail again, which is the way to
-  confirm it against the real server: the minimal case is in
-  `TestVaultDiff_QuarantinedShadowWidening`, expected server answer `["create"]` on
-  `secret/data/team-a/prod/db2` for the policy in that test.
 - A failure prints the policy set as HCL and the first widened cell. Minimise it by hand, replay
   three times, then classify (vault-diff.md). **Do not paste the fuzzer's crash input bytes into
   an issue or a registry**: record the file path under `testdata/fuzz/` and its sha256 only.

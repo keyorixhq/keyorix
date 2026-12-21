@@ -102,10 +102,6 @@ func FuzzVaultPolicyDiff(f *testing.F) {
 		if res.Class != diffWidens {
 			return
 		}
-		if why, explained := explainedWidening(ps, res); explained && os.Getenv("VAULTDIFF_STRICT") != "1" {
-			t.Logf("quarantined WIDENS (%s): %v", why, res.Widens[0])
-			return
-		}
 		t.Fatalf("WIDENS: a migrated grant is wider than the reference\n%s\n%v", hclOf(ps), res.Widens)
 	})
 }
@@ -124,9 +120,7 @@ func TestVaultDiff_SeedsAgainstReference(t *testing.T) {
 		}
 		t.Logf("seed %d: %s cells=%d covered=%d skipped=%d narrows=%d widens=%d", i, res.Class, res.Cells, res.Covered, res.Skipped, len(res.Narrows), len(res.Widens))
 		if res.Class == diffWidens {
-			if _, explained := explainedWidening(ps, res); !explained || os.Getenv("VAULTDIFF_STRICT") == "1" {
-				t.Errorf("seed %d WIDENS\n%s\n%v", i, hclOf(ps), res.Widens)
-			}
+			t.Errorf("seed %d WIDENS\n%s\n%v", i, hclOf(ps), res.Widens)
 		}
 	}
 }
