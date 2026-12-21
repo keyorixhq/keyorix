@@ -273,7 +273,7 @@ type acIterState struct {
 	suspended     bool
 	currentPass   string
 	// machineSuspended is whether the machine identity is currently suspended
-	// (acOpMachineSuspendToggle).
+	// (op kind 13).
 	machineSuspended bool
 }
 
