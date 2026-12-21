@@ -25,6 +25,22 @@ type Doer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
+// DoerFunc adapts a function to Doer. server/http's test builds its in-process
+// Doer from it rather than declaring a Do method: scripts/ci/guardinputs
+// treats a method name declared in a test file as a name every other file of
+// the package can reach, and a common one such as Do links the ledger tests to
+// the ADR-text readers.
+type DoerFunc func(*http.Request) (*http.Response, error)
+
+// Do calls f.
+func (f DoerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+// EnvFunc adapts a function to Env.
+type EnvFunc func(kind, principal string, n int) (string, error)
+
+// Secret calls f.
+func (f EnvFunc) Secret(kind, principal string, n int) (string, error) { return f(kind, principal, n) }
+
 // StepResult is the outcome of one step.
 type StepResult struct {
 	N        int

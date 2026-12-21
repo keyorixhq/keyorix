@@ -146,10 +146,13 @@ func TestZapScenarios_ExportMatchesCommitted(t *testing.T) {
 }
 
 // zapEnv resolves placeholders against one in-process fsmClient.
-type zapEnv struct{ cl *fsmClient }
+func zapEnv(cl *fsmClient) zapscenario.Env {
+	return zapscenario.EnvFunc(func(kind, principal string, n int) (string, error) {
+		return zapSecret(cl, kind, principal, n)
+	})
+}
 
-func (e zapEnv) Secret(kind, principal string, n int) (string, error) {
-	cl := e.cl
+func zapSecret(cl *fsmClient, kind, principal string, n int) (string, error) {
 	switch kind + ":" + principal {
 	case "USER:user-a":
 		return fsmSubject, nil
@@ -179,17 +182,15 @@ func (e zapEnv) Secret(kind, principal string, n int) (string, error) {
 
 // zapDoer serves requests in-process, each from its own source address (the
 // per-IP limiters are not part of the model).
-type zapDoer struct {
-	h   http.Handler
-	seq int
-}
-
-func (d *zapDoer) Do(req *http.Request) (*http.Response, error) {
-	d.seq++
-	req.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:40000", 1+d.seq/65536, (d.seq/256)%256, d.seq%256)
-	rec := httptest.NewRecorder()
-	d.h.ServeHTTP(rec, req)
-	return rec.Result(), nil
+func zapDoer(h http.Handler) zapscenario.Doer {
+	seq := 0
+	return zapscenario.DoerFunc(func(req *http.Request) (*http.Response, error) {
+		seq++
+		req.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:40000", 1+seq/65536, (seq/256)%256, seq%256)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Result(), nil
+	})
 }
 
 // plantedRegression wraps a handler so that matching requests are answered
@@ -233,7 +234,7 @@ func zapReplay(t *testing.T, tpl *fsmTemplate, t0 time.Time, sc *zapscenario.Sce
 	if wrap != nil {
 		h = wrap(h)
 	}
-	rs, err := zapscenario.Run(sc, zapEnv{cl}, &zapDoer{h: h}, "http://keyorix.test")
+	rs, err := zapscenario.Run(sc, zapEnv(cl), zapDoer(h), "http://keyorix.test")
 	if err != nil {
 		t.Fatalf("%s: runner: %v", sc.ID, err)
 	}
