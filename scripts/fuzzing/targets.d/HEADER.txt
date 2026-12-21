@@ -1,18 +1,14 @@
-# GENERATED FILE — do not edit directly.
+# GENERATED FILE — not committed, do not edit.
 #
-# scripts/fuzzing/targets.conf is produced by scripts/fuzzing/gen-targets-conf.sh
-# from the per-target files in scripts/fuzzing/targets.d/. To add, retune, or
-# remove a fuzz target, edit (or add) a file under targets.d/ and re-run that
-# script — never edit this file by hand, a CI check
-# (scripts/fuzzing/gen-targets-conf.sh --check, the `fuzz-targets` job) fails
-# the build if it drifts from targets.d/.
-#
-# This file exists at all only because the external fuzz-harness rig repo
-# still reads it directly (see targets.d/README.md for the handoff to point
-# it at targets.d/ instead, once that lands).
+# scripts/fuzzing/targets.conf is produced on demand by
+# scripts/fuzzing/gen-targets-conf.sh from the per-target files in
+# scripts/fuzzing/targets.d/, which are the only committed fuzz target list.
+# To add, retune, or remove a fuzz target, edit (or add) a file under
+# targets.d/. This file is gitignored; `gen-targets-conf.sh --check` fails if
+# it is committed again (see targets.d/README.md).
 #
 # CI drift-guard in .github/workflows/ci.yml separately validates every
-# `func FuzzXxx` in the tree against this list: every real target must be
+# `func FuzzXxx` in the tree against targets.d/: every real target must be
 # declared, and no declared target may be stale.
 # Format: <go-package-path>|<FuzzFuncName>|<go-test-fuzztime>
 #
