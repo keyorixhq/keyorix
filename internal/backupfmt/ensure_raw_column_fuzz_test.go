@@ -39,7 +39,7 @@ func rawTableColumns(t *testing.T, db *gorm.DB, table string) []string {
 }
 
 // FuzzEnsureRawColumnShape pins ensureRawColumn to its contract on SQLite.
-// Refined by hand from sast-emit tuple se41f7c2d9 (sql-built).
+// Refined by hand from sast-emit tuple sec0ef1eb9 (sql-built).
 //
 // Oracle: for any identifier-shaped column name that is not already present, one
 // call leaves the table with exactly its old columns plus the requested name,

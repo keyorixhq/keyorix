@@ -9,7 +9,7 @@ import (
 )
 
 // FuzzMetricsHandlerToken pins metricsHandlerFor to a model of its token gate.
-// Refined by hand from sast-emit tuple se2c71a0e4 (crypto-compare).
+// Refined by hand from sast-emit tuple se1ae82196 (crypto-compare).
 //
 // Model: with no token configured the endpoint answers 200; with a token it
 // answers 200 only for the header "Bearer "+token and 401 for every other

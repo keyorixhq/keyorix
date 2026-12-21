@@ -7,7 +7,7 @@ import (
 )
 
 // FuzzHandlerWithTokenGate pins Status.HandlerWithToken to a model of its gate.
-// Refined by hand from sast-emit tuple se9d40b1a7 (crypto-compare).
+// Refined by hand from sast-emit tuple se1c6fbb13 (crypto-compare).
 //
 // Model: /healthz, /readyz and /status are never gated, so none of them answers
 // 401 whatever the header says. /metrics answers 200 when no token is configured
