@@ -308,7 +308,13 @@ func moreSpecificPath(b, a string) bool {
 // (capabilities union), so they never narrow each other.
 func narrowedByMoreSpecific(as namedStanza, granting []healthscan.PolicyPathBlock) bool {
 	for _, b := range granting {
-		if !moreSpecificPath(b.Path, as.block.Path) || !pathsOverlap(as.block.Path, b.Path) {
+		p, templ := b.Path, isTemplatedPath(b.Path)
+		if templ {
+			// A template resolves per caller to a path of any length, so skip the specificity test
+			// and treat the stanza as a glob from its literal prefix (as the deny branch does).
+			p = p[:strings.IndexAny(p, "{}")] + "*"
+		}
+		if (!templ && !moreSpecificPath(p, as.block.Path)) || !pathsOverlap(as.block.Path, p) {
 			continue
 		}
 		have := mappedPermissions(b.Capabilities)
