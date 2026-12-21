@@ -254,3 +254,12 @@ per-shape list is kept in the private report.
 
 The first follow-up is to propagate the caller from the multi-tenant fuzz harnesses to
 the storage context, which turns on row and INSERT judging.
+
+### PostgreSQL
+
+`internal/storage` was also run with `KEYORIX_TEST_PG_DSN` set (a per-session database, dropped
+afterwards), so the Postgres connector path is wrapped: 1737 connections, 385970 statements,
+349779 untouched, 11762 judged, 24429 unknown (67.5%), 31 hit shapes, 8373 hit statements.
+The run passes. The larger unknown share is joins (21416, against 5753 on SQLite) issued by
+the Postgres-only tests; they are counted and never fail the run. `server/http` and
+`internal/core` were not run on Postgres in this pass.
