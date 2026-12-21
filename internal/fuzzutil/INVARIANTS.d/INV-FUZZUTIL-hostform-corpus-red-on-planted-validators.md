@@ -1,5 +1,5 @@
 - **INV-FUZZUTIL-hostform-corpus-red-on-planted-validators** `internal/fuzzutil/egressref`
-  `CheckHTTPSOrLoopbackHTTP` and the seeds of `FuzzHTTPSOrLoopbackHTTP` state the verdict
+  `CheckHTTPSOrLoopbackHTTP` and the seeds of the shared fuzz helper in `hostforms.go` state the verdict
   on each hostile URL spelling (userinfo, fragment, query, backslash, label suffix,
   decimal/hex/octal/short IPv4, trailing dot, mixed-case scheme, IPv4-mapped IPv6) from the
   URL text by RFC 3986 alone and never call the validator under test. The corpus is only
