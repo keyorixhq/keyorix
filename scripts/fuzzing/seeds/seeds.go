@@ -184,17 +184,17 @@ func encodePATAllows(perms []string, proj, env int, qperm string, qproj, qenv in
 	var b []byte
 	str := func(s string) bool {
 		if i := slices.Index(patVocab, s); i >= 0 {
-			b = append(b, 1, byte(i))
+			b = append(b, 1, byte(i)) // #nosec G115 -- i indexes patVocab, a short fixed vocabulary
 			return true
 		}
 		if len(s) > 6 {
 			return false
 		}
-		b = append(b, 0, byte(len(s)))
+		b = append(b, 0, byte(len(s))) // #nosec G115 -- len(s) <= 6, checked above
 		b = append(b, s...)
 		return true
 	}
-	b = append(b, byte(len(perms)))
+	b = append(b, byte(len(perms))) // #nosec G115 -- len(perms) <= 8, checked at entry
 	for _, p := range perms {
 		if !str(p) {
 			return nil, false
@@ -264,7 +264,7 @@ func adrSeeds(path string) ([]Seed, error) {
 				return nil, fmt.Errorf("%s: more than 256 enforced rows", path)
 			}
 			out = append(out, Seed{httpDir, "FuzzADRTemporalSequence", "adr", []string{
-				uint8Arg(uint8(row)), uint8Arg(uint8(kind)), uint8Arg(uint8(i)), uint8Arg(uint8(j)),
+				uint8Arg(uint8(row)), uint8Arg(uint8(kind)), uint8Arg(uint8(i)), uint8Arg(uint8(j)), // #nosec G115 -- row <= 255 is checked above; kind < 5; i and j are step indexes of a short claim sequence
 			}})
 		}
 		row++
@@ -356,7 +356,7 @@ func coverSeeds() []Seed {
 		for _, shift := range []byte{0, 3} {
 			prog := []byte{0xFF}
 			for _, a := range w {
-				p, op := byte(a/3), byte(a%3)
+				p, op := byte(a/3), byte(a%3) // #nosec G115 -- a is a transition index over a handful of secrets and 3 ops
 				who := byte(0)
 				if op == opRead {
 					who = 3
@@ -370,7 +370,7 @@ func coverSeeds() []Seed {
 		// ops go to alternating goroutines.
 		prog := []byte{0, 0}
 		for _, a := range w {
-			prog = append(prog, byte(a%3), 0, byte(a/3), 0)
+			prog = append(prog, byte(a%3), 0, byte(a/3), 0) // #nosec G115 -- a is a transition index over a handful of secrets and 3 ops
 		}
 		out = append(out, Seed{httpDir, "FuzzConcurrentOpsLinearizable", "cover", []string{bytesArg(prog)}})
 	}
