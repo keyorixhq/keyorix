@@ -1,0 +1,1 @@
+ADR-061-A1-AGENT-RELEASE-TRANSPORT-PARITY	./server/http	TestAgentValueRelease_HTTPAndGRPCParity	default-ci	pending	-	ADR-061 Amendment 1 §2/§3: REST by id, REST by ref and gRPC GetSecretValue refuse an unreleased agent with SecretValueNotReleasedToAgent and audit reason agent_value_not_released; released agent, service identity and session unchanged

@@ -106,6 +106,12 @@ const (
 	// SecretReadDeniedInternalError: the read failed for a reason that is not a
 	// refusal (storage or decryption failure). Recorded with outcome=failed.
 	SecretReadDeniedInternalError SecretReadDenialReason = "internal_error"
+	// SecretReadDeniedAgentNotReleased: an `agent` identity that may read the
+	// secret holds no secrets.release_to_agent at its scope (ADR-061 A1).
+	SecretReadDeniedAgentNotReleased SecretReadDenialReason = "agent_value_not_released"
+	// SecretReadDeniedMcpRequiresAgent: a value read with the keyorix-mcp client
+	// claim from a principal that is not an `agent` identity (ADR-061 A1).
+	SecretReadDeniedMcpRequiresAgent SecretReadDenialReason = "mcp_requires_agent_identity"
 )
 
 // SecretReadDenialReasons lists every reason class, for tests that must cover
@@ -115,6 +121,7 @@ func SecretReadDenialReasons() []SecretReadDenialReason {
 		SecretReadDeniedForbidden, SecretReadDeniedNotFound, SecretReadDeniedOutsideSchedule,
 		SecretReadDeniedExpired, SecretReadDeniedSuspended, SecretReadDeniedMaxReadsExhausted,
 		SecretReadDeniedClassificationGate, SecretReadDeniedMFARequired, SecretReadDeniedInternalError,
+		SecretReadDeniedAgentNotReleased, SecretReadDeniedMcpRequiresAgent,
 	}
 }
 
@@ -153,6 +160,12 @@ const (
 // texts every transport already branches on).
 func ClassifySecretReadDenial(err error) SecretReadDenialReason {
 	switch {
+	case errors.Is(err, ErrSecretValueNotReleasedToAgent):
+		return SecretReadDeniedAgentNotReleased
+	case errors.Is(err, ErrMcpRequiresAgentIdentity):
+		return SecretReadDeniedMcpRequiresAgent
+	case errors.Is(err, errMachineIdentityTypeMissing):
+		return SecretReadDeniedForbidden
 	case errors.Is(err, ErrAccessOutsideSchedule):
 		return SecretReadDeniedOutsideSchedule
 	case errors.Is(err, ErrSecretExpired):
