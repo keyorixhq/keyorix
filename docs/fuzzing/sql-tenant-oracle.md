@@ -230,3 +230,27 @@ that decides ownership above storage has been read for that call site.
 a scratch copy of `internal/storage/store/local_memberships.go` in which
 `ListProjectMemberships` has lost its `project_id` predicate. The probe must pass on the
 tree and fail on the copy; the script exits non-zero otherwise.
+
+## Retrofit results
+
+One run per package with the overlay, `KEYORIX_SQLTENANT_ORACLE=report`, the whole package
+including the committed seed replay of its fuzz targets. Counts are for the main test
+process of each package; a run adds no failure in any of the three.
+
+| package | connections | statements | untouched | judged | unknown | unknown share | hit shapes | hit statements |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `server/http` | 1454 | 2928215 | 2137824 | 674743 | 115648 | 14.6% | 112 | 602680 |
+| `internal/core` | 9207 | 3358966 | 2673082 | 524555 | 161329 | 23.5% | 148 | 438734 |
+| `internal/storage` | 776 | 232843 | 214136 | 10692 | 8015 | 42.8% | 29 | 7146 |
+
+The unknown share is `unknown / (judged + unknown)`. Rows returned are counted but not
+judged (see Limits): no harness declares a caller yet.
+
+Hit shapes were classified as an allow-list candidate (audit-chain access, whole-table
+sweeps, counts), or a triage item (a lookup keyed by id or by another attribute, where the
+check that decides ownership sits above storage). No hit is raised as a defect: a defect
+needs a declared caller or a reachability trace, and neither exists in this retrofit. The
+per-shape list is kept in the private report.
+
+The first follow-up is to propagate the caller from the multi-tenant fuzz harnesses to
+the storage context, which turns on row and INSERT judging.
