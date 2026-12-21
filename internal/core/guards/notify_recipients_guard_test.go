@@ -111,6 +111,7 @@ var notifierRegistry = map[string]notifierDecl{
 	"SendRotationReminders":            {kind: kindProjectAdmins, doc: "rotation due digest: project admins + install-wide admins"},
 	"ScanCertificateExpiry":            {kind: kindProjectAdmins, doc: "certificate expiry digest: project admins + install-wide admins"},
 	"remindRecertificationAdmins":      {kind: kindProjectAdmins, doc: "recertification due: project admins + install-wide admins"},
+	"notifyRotationFailuresInApp":      {kind: kindProjectAdmins, doc: "auto-rotation failed for a project's secrets: project admins + install-wide admins; secret names only, never failure detail"},
 
 	// --- install-wide admins (no project subject) ---
 	"ScanLicenseExpiry":       {kind: kindGlobalAdmins, doc: "license expiry: every install-wide admin"},
