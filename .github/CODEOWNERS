@@ -24,6 +24,18 @@
 # The CI/CD pipeline itself: SAST, secret scanning, container signing, release process
 /.github/workflows/           @aibeshkov
 
+# Release trust chain (T-02): the embedded public keys, the release key gate and readback,
+# the build that embeds them, the code that verifies bundles and licences with them, and the
+# installer that checks the signed checksums
+/deploy/trust/                @aibeshkov
+/scripts/release/             @aibeshkov
+/Makefile                     @aibeshkov
+/server/Dockerfile            @aibeshkov
+/pkg/trust/                   @aibeshkov
+/pkg/bundleverify/            @aibeshkov
+/pkg/licenseverify/           @aibeshkov
+/install.sh                   @aibeshkov
+
 # Security policy and compliance documentation
 /SECURITY.md                  @aibeshkov
 /docs/compliance/             @aibeshkov
