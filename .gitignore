@@ -269,3 +269,7 @@ zz_sf_harness_test.go
 # no longer committed (it conflicted every open PR on each merge).
 /docs/security-closures.tsv
 internal/wycheproof/testdata/vectors/
+
+# Generated on demand by scripts/fuzzing/gen-targets-conf.sh from targets.d/; never committed
+# (gen-targets-conf.sh --check fails if it is tracked again). LEDGER-FRAGMENTS-1.
+scripts/fuzzing/targets.conf

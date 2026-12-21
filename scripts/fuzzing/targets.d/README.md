@@ -10,15 +10,9 @@ why the target exists and how its duration was chosen.
 ## Adding a target
 
 Add a new `<pkg-slug>__<FuzzName>.conf` file here (copy an existing one for the
-format), then run:
-
-```
-scripts/fuzzing/gen-targets-conf.sh
-```
-
-to regenerate `scripts/fuzzing/targets.conf`, and commit both. CI
-(`fuzz-targets` job) fails if you forget the regenerate step, or if the new
-`func FuzzXxx` doesn't actually exist in the tree.
+format) and commit it. Nothing else needs regenerating. CI (`fuzz-targets` job)
+fails if the new `func FuzzXxx` doesn't actually exist in the tree, or if a
+declared target no longer does.
 
 **This is the whole point of the split**: a new target is a new file, so two
 PRs adding two different targets never touch the same line and never conflict.
@@ -26,43 +20,22 @@ Before this, every fuzz-target PR appended a line to one shared
 `targets.conf`, and any two such PRs open at once were a guaranteed merge
 conflict — this directory replaces that with one-file-per-target.
 
-## Why targets.conf still exists
+## targets.conf is not committed
 
-`scripts/fuzzing/targets.conf` is GENERATED from this directory
-(`gen-targets-conf.sh`) and committed alongside it, purely because the
-external `keyorixhq/fuzz-harness` rig repo's runner still reads that single
-flat file to discover what to fuzz. See "HANDOFF: fuzz-harness" below for the
-follow-up that removes this generated file entirely once the rig points at
-`targets.d/` directly.
+`scripts/fuzzing/targets.conf` used to be generated from this directory and
+committed for the external rig. Every target PR rewrote it, and two PRs whose
+targets sort next to each other conflicted on it and dropped out of the merge
+queue. It is now gitignored and generated only on demand:
 
-## HANDOFF: fuzz-harness (external repo, not touched by this PR)
+```
+scripts/fuzzing/gen-targets-conf.sh           # writes scripts/fuzzing/targets.conf (gitignored)
+scripts/fuzzing/gen-targets-conf.sh --stdout  # prints the flat list
+```
 
-`keyorixhq/fuzz-harness`'s runner (referenced from this repo's own
-`scripts/fuzzing/README.md`) reads `scripts/fuzzing/targets.conf` in the
-target Keyorix checkout to discover what to fuzz. Once this PR merges, that
-repo should be updated to read `scripts/fuzzing/targets.d/*.conf` directly
-instead (concatenate, `grep -vE '^[[:space:]]*(#|$)'`, `awk -F'|'`, same as
-`scripts/fuzzing/gen-targets-conf.sh` does) — that removes the one remaining
-reason `targets.conf` needs to exist as a committed, generated artifact at
-all, and lets it be deleted. Until that lands, `targets.conf` must keep being
-regenerated and committed by every PR that touches `targets.d/` (CI enforces
-this via `gen-targets-conf.sh --check`), so the rig keeps working unmodified.
-
-Exact steps for whoever picks this up in `fuzz-harness`:
-1. In the runner's target-discovery step, replace reading
-   `<checkout>/scripts/fuzzing/targets.conf` with concatenating
-   `<checkout>/scripts/fuzzing/targets.d/*.conf` (sorted glob order is fine;
-   duplicate `pkg|Fuzz` pairs cannot occur — each target owns exactly one
-   file).
-2. Confirm the parse step already strips `#`-comment and blank lines (it must,
-   since targets.conf itself has always had both) — no change needed there.
-3. Once the runner is updated and deployed, open a follow-up PR against this
-   repo (Keyorix) deleting `scripts/fuzzing/targets.conf`,
-   `scripts/fuzzing/gen-targets-conf.sh`, and the `fuzz-targets` job's
-   "Verify targets.conf is generated from targets.d/*.conf" step — at that
-   point `targets.d/*.conf` becomes the only fuzz-target file in the repo, and
-   the `fuzz-targets` job's tree-vs-declared drift check should read from
-   `targets.d/*.conf` (it already does, see `ci.yml`).
+`gen-targets-conf.sh --check` (CI `fuzz-targets` job and the pre-push hook)
+fails if `targets.conf` is tracked by git again. The rig tools read this
+directory directly: `crbx-fz targets|vdiff-plan|bump-check --conf
+scripts/fuzzing/targets.d` and `fz.py found-by-proposal` (corobix-private).
 
 ## Tier / batch context (was section-banner comments in the old single file)
 
