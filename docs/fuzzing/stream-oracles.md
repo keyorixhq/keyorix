@@ -44,7 +44,60 @@ footer, tar end marker).
 Wired on: `pkg/bundleverify` (`Verify`, `WriteBundle`),
 `internal/releaseverify` (`ParseChecksums`, also in its fuzz body),
 `internal/mcp` (`Server.Serve` read and write side),
-`internal/backupfmt` (`ExtractArchive`, `WriteBackup`).
+`internal/backupfmt` (`ExtractArchive`, `WriteBackup`),
+`internal/libconformance` (yaml, cbor, etree, jsonschema and toml entry points,
+see below).
+
+### Third-party library entry points
+
+`internal/libconformance/stream_oracles_test.go` runs the three checks on the
+reader and writer entry points of the codecs Keyorix links: yaml v4
+`Decoder.Decode` and `Encoder.Encode`, cbor `Decoder.Decode` and
+`Encoder.Encode`, etree `Document.ReadFrom` and `WriteTo`, jsonschema
+`UnmarshalJSON` and toml `Decoder.Decode` and `Encoder.Encode`. A table test
+(`TestStreamOracles_LibraryEntryPoints`) runs the seeds, and one fuzz target
+(`FuzzLibraryStreamOracles`, a selector byte picks the entry point) runs fuzzed
+bytes through the same code.
+
+**Adding a library entry point.**
+
+1. Find the entry point by reading the code that calls it, at the version in
+   `go.mod`. Note whether Keyorix or DashDiag reaches it (`go tool nm` on the
+   built binary where the call graph is not obvious); an entry point that only
+   a test reaches is still wired, and the comment on the table says so.
+2. A reader becomes a `parserEntry`: a `streamcheck.Parser` that reads to EOF
+   and returns a fingerprint of the value (`fmt.Sprintf("%#v", v)` is enough for
+   maps, which fmt prints sorted). For a stream of several documents or items
+   build it from an `itemOpener` with `seqParser`; the item count is then part of
+   the fingerprint and `checkItemCount` adds the item-count check.
+3. A writer becomes a `producerEntry`: `build` parses the sample with the
+   library and returns a `streamcheck.Producer` that writes the value back
+   through the stream writer, including the final `Close` or `Flush`.
+4. Give each entry seeds that are valid, damaged and truncated, and at least one
+   where a cut stream is still valid (a top-level number, a clean document
+   boundary); without one the swallowed-read-error check cannot fail.
+5. Run the table test. A violation is classified before anything else: a defect
+   of the library, an artefact of our wrapper, or an oracle that is too strong.
+   Library defects go only into the private report. A known case goes into
+   `testdata/stream_oracles.d/<entry>__<check>.tsv` (one file per known case,
+   one row `entry`, `check`, reason; a row without a reason or a file name that
+   does not match the key is refused), and the file is deleted when the cause is gone.
+6. Add the fuzz target's `targets.d` file if you add a new Fuzz function, and
+   run `scripts/fuzzing/gen-targets-conf.sh`.
+
+Checks and their names in the allowlist: `chunk` (same value or error class for
+every chunking), `midstream` (a read error never reads as success with partial
+data), `itemcount` (items a multi-item stream yields), `shortwrite` (a failing
+writer or `io.ErrShortWrite` surfaces) and `shortwrite-silent` (a writer that
+returns a short count without an error, which breaks the `io.Writer` contract and
+is therefore a separate row).
+
+Two limits are built in on purpose. A stream that ends in an error may yield
+fewer or more items before the error depending on chunking, because a decoder
+validates the window it has read before it hands out the first item; the shorter
+list must be a prefix of the longer. A stream that ends cleanly must yield
+identical items. And the silent short-count writer is only an oracle for entry
+points that use `bufio` or check the count themselves.
 
 ## errlogcheck
 
