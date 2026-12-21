@@ -153,34 +153,66 @@ func (Local) Capabilities(ps []Policy, paths []string) (map[string][]string, err
 	return out, nil
 }
 
-func selectCaps(rules []rule, path string) []string {
+func selectRule(rules []rule, path string) *rule {
 	var best *rule
 	for i := range rules {
 		r := &rules[i]
 		if isExact(r.path) {
 			if r.path == path {
-				best = r
-				break
+				return r
 			}
 			continue
 		}
 		if !matchPattern(r.path, path) {
 			continue
 		}
-		if best == nil || isExact(best.path) || priority(r.path).higher(priority(best.path)) {
+		if best == nil || priority(r.path).higher(priority(best.path)) {
 			best = r
 		}
 	}
-	if best == nil || best.caps["deny"] {
-		return []string{"deny"}
-	}
-	caps := make([]string, 0, len(best.caps))
-	for c := range best.caps {
+	return best
+}
+
+func sortedCaps(r *rule) []string {
+	caps := make([]string, 0, len(r.caps))
+	for c := range r.caps {
 		caps = append(caps, c)
 	}
 	sort.Strings(caps)
-	if len(caps) == 0 {
+	return caps
+}
+
+func selectCaps(rules []rule, path string) []string {
+	best := selectRule(rules, path)
+	if best == nil || best.caps["deny"] || len(best.caps) == 0 {
 		return []string{"deny"}
 	}
-	return caps
+	return sortedCaps(best)
+}
+
+// Match is one merged ACL rule.
+type Match struct {
+	Path string
+	Caps []string
+}
+
+// Matching returns the rule Local's ACL selects for path (nil: none) and every OTHER rule whose
+// pattern also matches it (the ones the selected rule shadows). Used to explain a differential
+// result, never to produce the oracle's answer.
+func Matching(ps []Policy, path string) (selected *Match, shadowed []Match) {
+	rules := merge(ps)
+	sel := selectRule(rules, path)
+	for i := range rules {
+		r := &rules[i]
+		if (isExact(r.path) && r.path != path) || (!isExact(r.path) && !matchPattern(r.path, path)) {
+			continue
+		}
+		m := Match{Path: r.path, Caps: sortedCaps(r)}
+		if r == sel {
+			selected = &m
+		} else {
+			shadowed = append(shadowed, m)
+		}
+	}
+	return selected, shadowed
 }
