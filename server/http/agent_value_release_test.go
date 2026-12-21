@@ -6,6 +6,10 @@ package http
 // with the amendment's reason, and leaves every other principal unchanged.
 // The core cases (admin bypass, scope, missing type) are in
 // internal/core/agent_value_release_test.go.
+//
+// The wire contract (codes, audit reasons, header names) is spelled as literals,
+// not core constants: it is what keyorix-mcp (PR 4) mirrors, and it keeps this
+// file compiling against the pre-gate tree for the red/green proof.
 
 import (
 	"context"
@@ -14,7 +18,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -124,7 +127,14 @@ func agentReleaseParity(t *testing.T, w *denialWorld, skipReads bool) {
 					assert.Equal(t, http.StatusForbidden, got.restCode)
 					assert.Equal(t, "SecretValueNotReleasedToAgent", got.errCode)
 					assert.Equal(t, "This secret's value is not released to agent identities.", got.errMsg)
-					var d core.AgentValueRefusalDetails
+					var d struct {
+						Identity, Project, Environment string
+						RequiredRole                   string `json:"required_role"`
+						Secret                         struct {
+							Name    string
+							Version int
+						}
+					}
 					require.NoError(t, json.Unmarshal([]byte(got.details), &d), "details: %s", got.details)
 					assert.Equal(t, principal, d.Identity)
 					assert.Equal(t, "guardproj", d.Project)
@@ -139,7 +149,7 @@ func agentReleaseParity(t *testing.T, w *denialWorld, skipReads bool) {
 				}
 				rows := refusedReadRowsAfter(t, w.guardParityWorld, mark)
 				require.Len(t, rows, 1, "one refused secret.read row")
-				assert.Equal(t, string(core.SecretReadDeniedAgentNotReleased), rows[0].diff.Reason)
+				assert.Equal(t, "agent_value_not_released", rows[0].diff.Reason)
 				assert.Equal(t, routePath[route.handler], rows[0].diff.Path)
 				require.NotNil(t, rows[0].row.MachineIdentityID, "the row names the agent")
 				require.NotNil(t, rows[0].row.SecretNodeID)
@@ -189,13 +199,13 @@ func TestAgentValueRelease_PolicyHeaderOnValueReads(t *testing.T) {
 	} {
 		for _, principal := range []string{"agent-released", "agent-unreleased", "session"} {
 			rec := serveREST(w, url, w.tokens[principal], "")
-			assert.Equal(t, "1", rec.Header().Get(core.AgentPolicyHeader), "%s as %s (%d)", url, principal, rec.Code)
+			assert.Equal(t, "1", rec.Header().Get("X-Keyorix-Agent-Policy"), "%s as %s (%d)", url, principal, rec.Code)
 		}
 	}
 	// A metadata-only fetch is not a value read and is not marked.
 	rec := serveREST(w, fmt.Sprintf("/api/v1/secrets/%d", sec.ID), w.tokens["session"], "")
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Empty(t, rec.Header().Get(core.AgentPolicyHeader))
+	assert.Empty(t, rec.Header().Get("X-Keyorix-Agent-Policy"))
 
 	for _, principal := range []string{"agent-released", "agent-unreleased"} {
 		var hdr metadata.MD
@@ -225,7 +235,7 @@ func TestMcpClientHeader_NonAgentRefused(t *testing.T) {
 		assert.Equal(t, msg, env.Message)
 		rows := refusedReadRowsAfter(t, w.guardParityWorld, mark)
 		require.Len(t, rows, 1)
-		assert.Equal(t, string(core.SecretReadDeniedMcpRequiresAgent), rows[0].diff.Reason)
+		assert.Equal(t, "mcp_requires_agent_identity", rows[0].diff.Reason)
 
 		mark = lastAuditID(t, w.guardParityWorld)
 		_, err := grpcValueRead(w, w.tokens[principal], claim, sec)
@@ -235,7 +245,7 @@ func TestMcpClientHeader_NonAgentRefused(t *testing.T) {
 		assert.Equal(t, "McpRequiresAgentIdentity", errorInfoReason(st))
 		rows = refusedReadRowsAfter(t, w.guardParityWorld, mark)
 		require.Len(t, rows, 1)
-		assert.Equal(t, string(core.SecretReadDeniedMcpRequiresAgent), rows[0].diff.Reason)
+		assert.Equal(t, "mcp_requires_agent_identity", rows[0].diff.Reason)
 
 		// Without the claim the same principal reads as before.
 		rec = serveREST(w, "/api/v1/secrets/value?ref=guardproj/prod/"+sec.Name, w.tokens[principal], "")
@@ -259,7 +269,7 @@ func serveREST(w *denialWorld, url, token, client string) *httptest.ResponseReco
 	req := httptest.NewRequest(http.MethodGet, url, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	if client != "" {
-		req.Header.Set(core.KeyorixClientHeader, client)
+		req.Header.Set("X-Keyorix-Client", client)
 	}
 	rec := httptest.NewRecorder()
 	w.router.ServeHTTP(rec, req)
@@ -271,7 +281,7 @@ func grpcValueRead(w *denialWorld, token, client string, sec *models.SecretNode,
 	defer cancel()
 	kv := []string{"authorization", "Bearer " + token}
 	if client != "" {
-		kv = append(kv, strings.ToLower(core.KeyorixClientHeader), client)
+		kv = append(kv, "x-keyorix-client", client)
 	}
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(kv...))
 	return w.grpc.GetSecretValue(ctx, &pb.GetSecretRequest{Id: uint32(sec.ID), IncludeValue: true}, opts...)
