@@ -1,10 +1,10 @@
 diff --git a/pkg/licenseverify/licenseverify.go b/pkg/licenseverify/licenseverify.go
-index 257a0a19ff..05a2d8e1c9 100644
+index 3f2476b2e..50e499f9c 100644
 --- a/pkg/licenseverify/licenseverify.go
 +++ b/pkg/licenseverify/licenseverify.go
-@@ -204,7 +204,7 @@ func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now tim
- 	}
- 
+@@ -283,7 +283,7 @@ func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now tim
+ // evaluateExpiry sets the state, features and reason from not_after and the grace window.
+ func evaluateExpiry(base Status, lic *License, now time.Time, grace time.Duration) Status {
  	switch {
 -	case now.After(lic.NotAfter.Add(grace)):
 +	case now.After(lic.NotAfter.Add(2 * grace)):

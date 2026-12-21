@@ -23224,8 +23224,10 @@ func (r ListSecretVersionCommentsResponse) StatusCode() int {
 type AddSecretVersionCommentResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *struct {
-		Data *SecretVersionComment `json:"data,omitempty"`
+	JSON201      *struct {
+		Data *struct {
+			Comment *SecretVersionComment `json:"comment,omitempty"`
+		} `json:"data,omitempty"`
 	}
 	JSON400 *Error
 	JSON401 *Error
@@ -37571,14 +37573,16 @@ func ParseAddSecretVersionCommentResponse(rsp *http.Response) (*AddSecretVersion
 	}
 
 	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
 		var dest struct {
-			Data *SecretVersionComment `json:"data,omitempty"`
+			Data *struct {
+				Comment *SecretVersionComment `json:"comment,omitempty"`
+			} `json:"data,omitempty"`
 		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
-		response.JSON200 = &dest
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest Error
