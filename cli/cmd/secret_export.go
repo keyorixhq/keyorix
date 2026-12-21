@@ -268,7 +268,7 @@ func writeDotenv(w io.Writer, secrets []exportedSecret) error {
 		if !dotenvPlainSafe.MatchString(val) {
 			val = "'" + strings.ReplaceAll(val, `'`, `'\''`) + "'"
 		}
-		fmt.Fprintf(w, "%s=%s\n", s.Name, val) //nolint:errcheck
+		fmt.Fprintf(w, "%s=%s\n", s.Name, val) //nolint:errcheck //textsafety:raw dotenv content must round-trip byte for byte; the loop above refuses names it cannot represent
 	}
 	return nil
 }

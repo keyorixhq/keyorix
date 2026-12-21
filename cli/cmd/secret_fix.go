@@ -11,9 +11,11 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/spf13/cobra"
+
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 	"github.com/keyorixhq/keyorix/cli/internal/securefiles"
-	"github.com/spf13/cobra"
 )
 
 var secretFixCmd = &cobra.Command{
@@ -74,7 +76,7 @@ func runSecretFix(_ *cobra.Command, args []string) error {
 
 	fmt.Printf("Fix plan for %s:\n\n", keyName)
 	for _, plan := range plans {
-		fmt.Printf("  File: %s (line %d)\n", plan.File, plan.Line)
+		fmt.Printf("  File: %s (line %d)\n", cliout.SanitizeForTerminal(plan.File), plan.Line)
 		fmt.Printf("  Before: %s\n", strings.TrimSpace(plan.OriginalLine))
 		fmt.Printf("  After:  %s\n", strings.TrimSpace(plan.NewLine))
 		fmt.Println()
@@ -102,10 +104,10 @@ func runSecretFix(_ *cobra.Command, args []string) error {
 
 	for _, plan := range plans {
 		if err := applyFix(absPath, plan); err != nil {
-			fmt.Printf("Error fixing %s: %v\n", plan.File, err)
+			fmt.Printf("Error fixing %s: %v\n", cliout.SanitizeForTerminal(plan.File), err)
 			continue
 		}
-		fmt.Printf("Fixed %s:%d\n", plan.File, plan.Line)
+		fmt.Printf("Fixed %s:%d\n", cliout.SanitizeForTerminal(plan.File), plan.Line)
 	}
 
 	// Append to .env file via securefiles.SecureOpenBeneath: an append-only open doesn't

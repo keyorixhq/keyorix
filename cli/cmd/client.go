@@ -239,7 +239,7 @@ func apiClientWithSkewCheck(ctx context.Context) (*apiclient.ClientWithResponses
 		return nil, fmt.Errorf("incompatible with this server: %s", skewResult.Reason)
 	}
 	if skewResult.Warning != "" {
-		fmt.Fprintln(os.Stderr, "Warning:", skewResult.Warning)
+		fmt.Fprintln(os.Stderr, "Warning:", cliout.SanitizeForTerminal(skewResult.Warning))
 	}
 	return client, nil
 }

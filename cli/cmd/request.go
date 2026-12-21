@@ -27,6 +27,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var requestCmd = &cobra.Command{
@@ -265,7 +266,7 @@ func runRequestAccess(_ *cobra.Command, _ []string) error {
 		confirmProject = fmt.Sprintf("id=%d", req.ProjectID)
 	}
 	fmt.Printf("Access requested: id=%d project=%s requester=user#%d suggested-role=%s state=%s\n",
-		req.ID, confirmProject, req.UserID, dashIfEmpty(req.SuggestedRole), req.State)
+		req.ID, confirmProject, req.UserID, dashIfEmpty(req.SuggestedRole), cliout.SanitizeForTerminal(req.State))
 	return nil
 }
 
@@ -321,7 +322,7 @@ func runRequestList(_ *cobra.Command, _ []string) error {
 			}
 			fmt.Printf("%-6d %-24s %-14s %-14s %-11s %-10s %s\n",
 				req.ID, requestUserLabel(ctx, client, req.UserID), dashIfEmpty(req.SuggestedRole),
-				dashIfEmpty(req.GrantedRole), req.State, secretCol, dashIfEmpty(req.Reason))
+				dashIfEmpty(req.GrantedRole), cliout.SanitizeForTerminal(req.State), secretCol, dashIfEmpty(req.Reason))
 		}
 		return nil
 	})
@@ -447,7 +448,7 @@ func runRequestReview(_ *cobra.Command, _ []string) error { // NOSONAR -- cognit
 	}
 	requesterLabel := requestUserLabel(ctx, client, existing.UserID)
 	fmt.Printf("Resolved access request %d in project %s: requester %s, state=%s.\n",
-		requestReviewID, requestProjectLabel(projectID, projectName), requesterLabel, existing.State)
+		requestReviewID, requestProjectLabel(projectID, projectName), requesterLabel, cliout.SanitizeForTerminal(existing.State))
 
 	if existing.SecretID != nil {
 		if requestReviewRole != "" || requestReviewTTL != "" {
@@ -656,7 +657,7 @@ func runRequestSecretAccess(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Secret access requested: id=%d secret=%d state=%s\n", data.AccessRequest.ID, secretID, data.AccessRequest.State)
+	fmt.Printf("Secret access requested: id=%d secret=%d state=%s\n", data.AccessRequest.ID, secretID, cliout.SanitizeForTerminal(data.AccessRequest.State))
 	return nil
 }
 
@@ -738,7 +739,7 @@ func printBulkApproveResult(approved []uint, failed []bulkAccessError) {
 		fmt.Printf("  ✓ request %d approved\n", id)
 	}
 	for _, f := range failed {
-		fmt.Printf("  ✗ request %d: %s\n", f.RequestID, f.Error)
+		fmt.Printf("  ✗ request %d: %s\n", f.RequestID, cliout.SanitizeForTerminal(f.Error))
 	}
 }
 
@@ -793,7 +794,7 @@ func runRequestBulkReject(_ *cobra.Command, _ []string) error {
 		fmt.Printf("  ✓ request %d rejected\n", id)
 	}
 	for _, f := range data.Result.Failed {
-		fmt.Printf("  ✗ request %d: %s\n", f.RequestID, f.Error)
+		fmt.Printf("  ✗ request %d: %s\n", f.RequestID, cliout.SanitizeForTerminal(f.Error))
 	}
 	return nil
 }
@@ -849,7 +850,7 @@ func runRejectionTemplatesList(_ *cobra.Command, _ []string) error {
 			return nil
 		}
 		for _, t := range data.Templates {
-			fmt.Printf("  id=%-4d  name=%-30s  reason=%s\n", t.ID, t.Name, t.Reason)
+			fmt.Printf("  id=%-4d  name=%-30s  reason=%s\n", t.ID, cliout.SanitizeForTerminal(t.Name), cliout.SanitizeForTerminal(t.Reason))
 		}
 		return nil
 	})
@@ -895,7 +896,7 @@ func runRejectionTemplatesAdd(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Template created: id=%d name=%s\n", data.Template.ID, data.Template.Name)
+	fmt.Printf("Template created: id=%d name=%s\n", data.Template.ID, cliout.SanitizeForTerminal(data.Template.Name))
 	return nil
 }
 

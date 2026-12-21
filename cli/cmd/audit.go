@@ -160,7 +160,7 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		fmt.Printf("  chained events:   %d\n", v.ChainedEvents)
 		fmt.Printf("  unchained events: %d\n", v.UnchainedEvents)
 		fmt.Printf("  head id:          %d\n", v.HeadID)
-		fmt.Printf("  head hash:        %s\n", v.HeadHash)
+		fmt.Printf("  head hash:        %s\n", cliout.SanitizeForTerminal(v.HeadHash))
 		if v.Checkpointed {
 			fmt.Println("  checkpoint:       checked against a signed in-DB checkpoint (on-box truncation detection)")
 		} else {
@@ -171,7 +171,7 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 				fmt.Printf("  this check:       rows %d..%d after signed checkpoint #%d (complete: %t)\n", c.TailFromID+1, c.TailThroughID, c.CheckpointID, c.TailComplete)
 			}
 			if v.LastFullVerificationAt != "" {
-				fmt.Printf("  full re-walk:     every row through id %d re-hashed, completed %s\n", v.LastFullThroughID, v.LastFullVerificationAt)
+				fmt.Printf("  full re-walk:     every row through id %d re-hashed, completed %s\n", v.LastFullThroughID, cliout.SanitizeForTerminal(v.LastFullVerificationAt))
 			} else {
 				fmt.Println("  full re-walk:     none completed yet")
 			}
@@ -179,9 +179,9 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		switch status {
 		case "broken":
 			fmt.Printf("  first broken id:  %d\n", v.FirstBrokenID)
-			fmt.Printf("  reason:           %s\n", v.Reason)
+			fmt.Printf("  reason:           %s\n", cliout.SanitizeForTerminal(v.Reason))
 		case "not_proven":
-			fmt.Printf("  not proven:       %s\n", v.NotProvenReason)
+			fmt.Printf("  not proven:       %s\n", cliout.SanitizeForTerminal(v.NotProvenReason))
 			fmt.Println("  hint:             'keyorix audit verify --full' runs a full walk now")
 		case "sealed":
 			fmt.Printf("  sealed:           %s\n", sealedReason(v))
@@ -189,13 +189,13 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 			fmt.Printf("  repaired:         %s\n", repairedReason(v))
 		default:
 			if v.CheckpointReason != "" {
-				fmt.Printf("  note:             %s\n", v.CheckpointReason)
+				fmt.Printf("  note:             %s\n", cliout.SanitizeForTerminal(v.CheckpointReason))
 			}
 		}
 		if v.AnchorToken != "" {
-			fmt.Printf("  anchored at:      %s\n", v.AnchoredAt)
-			fmt.Printf("  anchor:           %s\n", v.AnchorProvider)
-			fmt.Printf("  anchor token:     %s\n", v.AnchorToken)
+			fmt.Printf("  anchored at:      %s\n", cliout.SanitizeForTerminal(v.AnchoredAt))
+			fmt.Printf("  anchor:           %s\n", cliout.SanitizeForTerminal(v.AnchorProvider))
+			fmt.Printf("  anchor token:     %s\n", cliout.SanitizeForTerminal(v.AnchorToken))
 			if v.AnchorTrustRootConfigured {
 				fmt.Println("  anchor verified:  yes (checked locally against the configured TSA trust root)")
 			} else {
@@ -264,7 +264,7 @@ func runAuditVerifyFullJob(ctx context.Context, client *apiclient.ClientWithResp
 		return nil, err
 	}
 	if !auditVerifyJSON {
-		fmt.Fprintf(os.Stderr, "Full audit verification running on the server (job %s)...\n", started.JobID)
+		fmt.Fprintf(os.Stderr, "Full audit verification running on the server (job %s)...\n", cliout.SanitizeForTerminal(started.JobID))
 	}
 	deadline := time.Now().Add(auditVerifyTimeout)
 	for {
@@ -569,11 +569,11 @@ func runAuditCheckpoint(_ *cobra.Command, _ []string) error {
 	fmt.Printf("  id:             %d\n", out.ID)
 	fmt.Printf("  chained events: %d\n", out.ChainedEvents)
 	fmt.Printf("  head id:        %d\n", out.HeadID)
-	fmt.Printf("  head hash:      %s\n", out.HeadHash)
+	fmt.Printf("  head hash:      %s\n", cliout.SanitizeForTerminal(out.HeadHash))
 	if out.AnchoredAt != "" {
-		fmt.Printf("  anchored at:    %s\n", out.AnchoredAt)
-		fmt.Printf("  anchor:         %s\n", out.AnchorProvider)
-		fmt.Printf("  anchor token:   %s\n", out.AnchorToken)
+		fmt.Printf("  anchored at:    %s\n", cliout.SanitizeForTerminal(out.AnchoredAt))
+		fmt.Printf("  anchor:         %s\n", cliout.SanitizeForTerminal(out.AnchorProvider))
+		fmt.Printf("  anchor token:   %s\n", cliout.SanitizeForTerminal(out.AnchorToken))
 		if !out.AnchorTrustRootConfigured {
 			fmt.Println("  anchor verified: NO — no TSA trust root (ca_cert_path) is configured; this token was recorded but never checked against any root of trust")
 		}
@@ -637,7 +637,7 @@ func runAuditMigrateChain(_ *cobra.Command, _ []string) error {
 	fmt.Printf("  rows migrated:          %d\n", out.RowsMigrated)
 	fmt.Printf("  unchained rows skipped: %d\n", out.UnchainedRowsSkipped)
 	fmt.Printf("  new head id:            %d\n", out.HeadID)
-	fmt.Printf("  new head hash:          %s\n", out.HeadHash)
+	fmt.Printf("  new head hash:          %s\n", cliout.SanitizeForTerminal(out.HeadHash))
 	if out.AnchorRowID != 0 {
 		fmt.Printf("  retention anchor row:   %d (re-signed with the migrated entry_hash)\n", out.AnchorRowID)
 	}
@@ -822,7 +822,7 @@ func printAuditLogTable(logs []logEntry, footer auditPageFooter) {
 			actor = e.ImpersonatedBy + "→" + e.Actor
 		}
 		fmt.Printf("%-6d %-20s %-16s %-9s %-*s %s%s\n",
-			e.ID, shortTime(e.Timestamp), auditTruncate(cliout.SanitizeForTerminal(actor), 16), e.ActorType,
+			e.ID, shortTime(e.Timestamp), auditTruncate(cliout.SanitizeForTerminal(actor), 16), cliout.SanitizeForTerminal(e.ActorType),
 			evW, auditTruncate(cliout.SanitizeForTerminal(e.EventType), evW), reqCol(e.RequestID), cliout.SanitizeForTerminal(e.Description))
 	}
 	switch {

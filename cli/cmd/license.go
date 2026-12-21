@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
 	"github.com/keyorixhq/keyorix/pkg/trust"
@@ -109,7 +110,7 @@ func runLicenseInstall(cmd *cobra.Command, args []string) error {
 	if err := writeLicenseFileNoFollow(licenseInstallDest, []byte(token+"\n")); err != nil {
 		return fmt.Errorf("write license: %w", err)
 	}
-	fmt.Printf("Installed license for %q (plan %s) -> %s\n", st.Licensee, st.Plan, licenseInstallDest)
+	fmt.Printf("Installed license for %q (plan %s) -> %s\n", st.Licensee, cliout.SanitizeForTerminal(st.Plan), licenseInstallDest)
 	printLicenseStatus(st)
 	return nil
 }
@@ -143,12 +144,12 @@ func licenseStatusError(st licenseverify.Status) error {
 }
 
 func printLicenseStatus(st licenseverify.Status) {
-	fmt.Printf("  state:    %s\n", st.State)
+	fmt.Printf("  state:    %s\n", cliout.SanitizeForTerminal(string(st.State)))
 	if st.Licensee != "" {
-		fmt.Printf("  licensee: %s\n", st.Licensee)
+		fmt.Printf("  licensee: %s\n", cliout.SanitizeForTerminal(st.Licensee))
 	}
 	if st.Plan != "" {
-		fmt.Printf("  plan:     %s\n", st.Plan)
+		fmt.Printf("  plan:     %s\n", cliout.SanitizeForTerminal(st.Plan))
 	}
 	if !st.NotAfter.IsZero() {
 		fmt.Printf("  expires:  %s\n", st.NotAfter.UTC().Format(time.RFC3339))
@@ -159,7 +160,7 @@ func printLicenseStatus(st licenseverify.Status) {
 		fmt.Printf("  features: (community baseline -- no commercial features)\n")
 	}
 	if st.Reason != "" {
-		fmt.Printf("  note:     %s\n", st.Reason)
+		fmt.Printf("  note:     %s\n", cliout.SanitizeForTerminal(st.Reason))
 	}
 }
 

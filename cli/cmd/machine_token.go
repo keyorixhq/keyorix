@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var machineTokenCmd = &cobra.Command{
@@ -169,7 +170,7 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Println("Machine token issued. Copy it now — it will not be shown again.")
 	fmt.Println()
-	fmt.Printf("Token:   %s\n", derefStr(data.Token))
+	fmt.Printf("Token:   %s\n", derefStr(data.Token)) //textsafety:raw server-minted token shown once, must copy byte for byte
 	printMachineTokenMeta(data.Id, data.Prefix, data.ExpiresAt)
 	return nil
 }
@@ -227,7 +228,7 @@ func usableBearerToken(s string) bool {
 // printMachineTokenMeta prints everything about an issued token except the token itself.
 func printMachineTokenMeta(id *int, prefix *string, expiresAt *time.Time) {
 	fmt.Printf("ID:      %d\n", derefInt(id))
-	fmt.Printf("Prefix:  %s\n", derefStr(prefix))
+	fmt.Printf("Prefix:  %s\n", cliout.SanitizeForTerminal(derefStr(prefix)))
 	if expiresAt != nil && !expiresAt.IsZero() {
 		fmt.Printf("Expires: %s\n", expiresAt.Format("2006-01-02"))
 	} else {
@@ -287,7 +288,7 @@ func runMachineTokenList(cmd *cobra.Command, args []string) error {
 			if derefBool(r.Revoked) {
 				revoked = "true"
 			}
-			fmt.Printf("%-6d %-22s %-20s %-18s %-12s %s\n", derefInt(r.Id), derefStr(r.Name), derefStr(r.Prefix), lastUsed, expires, revoked)
+			fmt.Printf("%-6d %-22s %-20s %-18s %-12s %s\n", derefInt(r.Id), cliout.SanitizeForTerminal(derefStr(r.Name)), cliout.SanitizeForTerminal(derefStr(r.Prefix)), lastUsed, expires, revoked)
 		}
 		return nil
 	})

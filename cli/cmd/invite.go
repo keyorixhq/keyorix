@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var inviteCmd = &cobra.Command{
@@ -63,10 +64,10 @@ func printProvisionResult(prov *apiclient.ProvisionSetupResult) {
 		return
 	}
 	if prov.Delivered != nil && *prov.Delivered {
-		fmt.Printf("Setup link delivered to %s via %s.\n", derefStr(prov.Email), derefProvisionChannel(prov.Channel))
+		fmt.Printf("Setup link delivered to %s via %s.\n", cliout.SanitizeForTerminal(derefStr(prov.Email)), derefProvisionChannel(prov.Channel))
 		return
 	}
-	fmt.Printf("Setup link (relay this to %s securely — it is single-use and expires):\n  %s\n", derefStr(prov.Email), derefStr(prov.LinkForAdmin))
+	fmt.Printf("Setup link (relay this to %s securely — it is single-use and expires):\n  %s\n", cliout.SanitizeForTerminal(derefStr(prov.Email)), cliout.SanitizeForTerminal(derefStr(prov.LinkForAdmin)))
 }
 
 func derefProvisionChannel(c *apiclient.ProvisionSetupResultChannel) string {
@@ -138,11 +139,11 @@ func runInviteSend(cmd *cobra.Command, args []string) error {
 	inv := *resp.JSON201.Data.Invitation
 	if resp.JSON201.Data.DeliveryError != nil && *resp.JSON201.Data.DeliveryError != "" {
 		fmt.Printf("Invitation created: id=%d email=%s role=%s project=%s expires=%s\n",
-			derefInt(inv.ID), derefStr(inv.Email), derefStr(inv.Role), projectName, fmtInviteTime(inv.ExpiresAt))
+			derefInt(inv.ID), cliout.SanitizeForTerminal(derefStr(inv.Email)), cliout.SanitizeForTerminal(derefStr(inv.Role)), projectName, fmtInviteTime(inv.ExpiresAt))
 		return inviteDeliveryError(projectName, derefInt(inv.ID), *resp.JSON201.Data.DeliveryError)
 	}
 	fmt.Printf("Invitation sent: id=%d email=%s role=%s project=%s expires=%s\n",
-		derefInt(inv.ID), derefStr(inv.Email), derefStr(inv.Role), projectName, fmtInviteTime(inv.ExpiresAt))
+		derefInt(inv.ID), cliout.SanitizeForTerminal(derefStr(inv.Email)), cliout.SanitizeForTerminal(derefStr(inv.Role)), projectName, fmtInviteTime(inv.ExpiresAt))
 	printProvisionResult(resp.JSON201.Data.SetupLink)
 	return nil
 }
@@ -240,7 +241,7 @@ func printInvitations(invitations []apiclient.ProjectInvitation) {
 	fmt.Printf("%-6s %-30s %-16s %-10s %s\n", "ID", "EMAIL", "ROLE", "STATE", "EXPIRES")
 	for _, inv := range invitations {
 		fmt.Printf("%-6d %-30s %-16s %-10s %s\n",
-			derefInt(inv.ID), derefStr(inv.Email), derefStr(inv.Role), derefInviteState(inv.State), fmtInviteTime(inv.ExpiresAt))
+			derefInt(inv.ID), cliout.SanitizeForTerminal(derefStr(inv.Email)), cliout.SanitizeForTerminal(derefStr(inv.Role)), derefInviteState(inv.State), fmtInviteTime(inv.ExpiresAt))
 	}
 }
 

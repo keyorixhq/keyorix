@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ── expiring ─────────────────────────────────────────────────────────────────
@@ -61,7 +62,7 @@ func runSecretExpiring(_ *cobra.Command, _ []string) error {
 		if r.Expiration != nil {
 			expiration = r.Expiration.Format("2006-01-02T15:04:05Z07:00")
 		}
-		fmt.Printf("%-8d %-24s %-12s %-10s %s\n", derefInt(r.Id), derefStr(r.Name), derefStr(r.Type), state, expiration)
+		fmt.Printf("%-8d %-24s %-12s %-10s %s\n", derefInt(r.Id), cliout.SanitizeForTerminal(derefStr(r.Name)), cliout.SanitizeForTerminal(derefStr(r.Type)), state, expiration)
 	}
 	return nil
 }
@@ -108,7 +109,7 @@ func runSecretOrphaned(_ *cobra.Command, _ []string) error {
 	}
 	fmt.Printf("%-8s %-24s %-12s %-14s %s\n", "ID", "NAME", "TYPE", "CLASS", "EX-OWNER")
 	for _, r := range *rows {
-		fmt.Printf("%-8d %-24s %-12s %-14s %d\n", derefInt(r.Id), derefStr(r.Name), derefStr(r.Type), derefStr(r.Classification), derefInt(r.OwnerId))
+		fmt.Printf("%-8d %-24s %-12s %-14s %d\n", derefInt(r.Id), cliout.SanitizeForTerminal(derefStr(r.Name)), cliout.SanitizeForTerminal(derefStr(r.Type)), cliout.SanitizeForTerminal(derefStr(r.Classification)), derefInt(r.OwnerId))
 	}
 	return nil
 }
@@ -182,7 +183,7 @@ func printNameConformance(r *apiclient.SecretNameConformanceReport) {
 	fmt.Printf("%d of %d secret(s) violate the naming policy:\n\n", violations, derefInt(r.TotalSecrets))
 	fmt.Printf("%-8s %-24s %-12s %s\n", "ID", "NAME", "TYPE", "REASON")
 	for _, v := range *r.Violations {
-		fmt.Printf("%-8d %-24s %-12s %s\n", derefInt(v.Id), derefStr(v.Name), derefStr(v.Type), derefStr(v.Reason))
+		fmt.Printf("%-8d %-24s %-12s %s\n", derefInt(v.Id), cliout.SanitizeForTerminal(derefStr(v.Name)), cliout.SanitizeForTerminal(derefStr(v.Type)), cliout.SanitizeForTerminal(derefStr(v.Reason)))
 	}
 }
 
@@ -202,7 +203,7 @@ func printDeploymentNameConformance(r *apiclient.DeploymentSecretNameConformance
 	fmt.Printf("%d of %d secret(s) violate the naming policy:\n\n", violations, derefInt(r.TotalSecrets))
 	fmt.Printf("%-20s %-8s %-24s %-12s %s\n", "PROJECT", "ID", "NAME", "TYPE", "REASON")
 	for _, v := range *r.Violations {
-		fmt.Printf("%-20s %-8d %-24s %-12s %s\n", derefStr(v.ProjectName), derefInt(v.Id), derefStr(v.Name), derefStr(v.Type), derefStr(v.Reason))
+		fmt.Printf("%-20s %-8d %-24s %-12s %s\n", cliout.SanitizeForTerminal(derefStr(v.ProjectName)), derefInt(v.Id), cliout.SanitizeForTerminal(derefStr(v.Name)), cliout.SanitizeForTerminal(derefStr(v.Type)), cliout.SanitizeForTerminal(derefStr(v.Reason)))
 	}
 }
 
@@ -247,7 +248,7 @@ func runSecretQuotaReport(_ *cobra.Command, _ []string) error {
 			status = string(*r.Status)
 		}
 		fmt.Printf("%-8d %-28s %10d %10d %7d%% %s\n",
-			derefInt(r.SecretId), derefStr(r.SecretName), derefInt(r.ReadCount), derefInt(r.MaxReads), derefInt(r.UsagePct), status)
+			derefInt(r.SecretId), cliout.SanitizeForTerminal(derefStr(r.SecretName)), derefInt(r.ReadCount), derefInt(r.MaxReads), derefInt(r.UsagePct), status)
 	}
 	return nil
 }

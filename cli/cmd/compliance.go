@@ -286,7 +286,7 @@ var complianceReportCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Compliance posture — %s\n\n", p.GeneratedAt)
+		fmt.Printf("Compliance posture — %s\n\n", cliout.SanitizeForTerminal(p.GeneratedAt))
 
 		if p.Degraded {
 			fmt.Println("*** DEGRADED SNAPSHOT — one or more controls could not be collected this run ***")
@@ -301,7 +301,7 @@ var complianceReportCmd = &cobra.Command{
 		fmt.Printf("  chain verified : %s (%d chained events)\n", yesNo(p.AuditIntegrity.ChainVerified), p.AuditIntegrity.ChainedEvents)
 		fmt.Printf("  checkpointed   : %s\n", yesNo(p.AuditIntegrity.Checkpointed))
 		if p.AuditIntegrity.Reason != "" {
-			fmt.Printf("  note           : %s\n", p.AuditIntegrity.Reason)
+			fmt.Printf("  note           : %s\n", cliout.SanitizeForTerminal(p.AuditIntegrity.Reason))
 		}
 
 		fmt.Println("\nAccess governance (ISO A.5.18)")
@@ -341,7 +341,7 @@ var complianceReportCmd = &cobra.Command{
 
 		fmt.Println("\nLegal hold (ISO A.5.34)")
 		if p.LegalHold.Active {
-			fmt.Printf("  ACTIVE — purges blocked (%s)\n", p.LegalHold.Reason)
+			fmt.Printf("  ACTIVE — purges blocked (%s)\n", cliout.SanitizeForTerminal(p.LegalHold.Reason))
 		} else {
 			fmt.Println("  none — purges run normally")
 		}
@@ -518,10 +518,10 @@ reported as unverifiable (superseded key version), not as tampered.`,
 			return err
 		}
 		if res.Valid {
-			fmt.Printf("VALID — %s is authentic and unmodified (key version %s).\n", complianceVerifyFile, res.KeyVersion)
+			fmt.Printf("VALID — %s is authentic and unmodified (key version %s).\n", complianceVerifyFile, cliout.SanitizeForTerminal(res.KeyVersion))
 			return nil
 		}
-		fmt.Printf("NOT VERIFIED — %s\n", res.Reason)
+		fmt.Printf("NOT VERIFIED — %s\n", cliout.SanitizeForTerminal(res.Reason))
 		return fmt.Errorf("evidence pack failed verification")
 	},
 }
@@ -619,15 +619,15 @@ var complianceControlsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Control matrix — %s\n", m.GeneratedAt)
+		fmt.Printf("Control matrix — %s\n", cliout.SanitizeForTerminal(m.GeneratedAt))
 		fmt.Printf("  %d controls: %d pass, %d gap, %d not-configured, %d unknown\n", m.Summary.Total, m.Summary.Pass, m.Summary.Gap, m.Summary.NotConfigured, m.Summary.Unknown)
 		if m.Summary.Unknown > 0 {
 			fmt.Println("  *** one or more controls could not be collected this run (UNK) — treat this matrix as incomplete, not passing ***")
 		}
 		fmt.Println()
 		for _, ctrl := range m.Controls {
-			fmt.Printf("[%s] %s (%s)\n", statusMark(ctrl.Status), ctrl.Name, ctrl.Area)
-			fmt.Printf("        %s\n", ctrl.Detail)
+			fmt.Printf("[%s] %s (%s)\n", statusMark(ctrl.Status), cliout.SanitizeForTerminal(ctrl.Name), cliout.SanitizeForTerminal(ctrl.Area))
+			fmt.Printf("        %s\n", cliout.SanitizeForTerminal(ctrl.Detail))
 			fmt.Printf("        ISO: %s | SOC2: %s | NIS2: %s | DORA: %s\n",
 				joinRefs(ctrl.Frameworks.ISO27001), joinRefs(ctrl.Frameworks.SOC2),
 				joinRefs(ctrl.Frameworks.NIS2), joinRefs(ctrl.Frameworks.DORA))
@@ -1035,7 +1035,7 @@ the whole deployment. Requires audit.read permission.`,
 				backend = "(keyorix-internal)"
 			}
 			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\n",
-				backend, b.Total, b.Overdue, b.UpToDate, b.NeverRotated)
+				cliout.SanitizeForTerminal(backend), b.Total, b.Overdue, b.UpToDate, b.NeverRotated)
 		}
 		_ = tw.Flush()
 		return nil

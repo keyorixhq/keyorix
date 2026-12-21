@@ -108,7 +108,7 @@ func runBGActivate(_ *cobra.Command, _ []string) error {
 	}
 	a := resp.JSON201.Data.Activation
 	fmt.Printf("Emergency access activated (id=%d): role %q until %s.\n",
-		derefUint32(a.Id), derefStr(a.RoleName), derefStr(a.ExpiresAt))
+		derefUint32(a.Id), derefStr(a.RoleName), cliout.SanitizeForTerminal(derefStr(a.ExpiresAt)))
 	if derefBool(a.Degraded) {
 		// The grant went through, but not the normal way: say so before anything else.
 		fmt.Println("  DEGRADED: the audit log was refusing writes, so this activation's audit rows are owed " +
@@ -220,14 +220,14 @@ func runBGList(_ *cobra.Command, _ []string) error {
 		fmt.Printf("%-5s %-*s %-9s %-*s %-20s %s\n", "ID", userW, "USER", "STATE", roleW, "ROLE", "EXPIRES (UTC)", "JUSTIFICATION")
 		for i, a := range activations {
 			fmt.Printf("%-5d %-*s %-9s %-*s %-20s %s\n", derefUint32(a.Id), userW, users[i],
-				derefStr((*string)(a.State)), roleW, cliout.SanitizeForTerminal(derefStr(a.RoleName)), shortTime(derefStr(a.ExpiresAt)), cliout.SanitizeForTerminal(derefStr(a.Justification)))
+				cliout.SanitizeForTerminal(derefStr((*string)(a.State))), roleW, cliout.SanitizeForTerminal(derefStr(a.RoleName)), shortTime(derefStr(a.ExpiresAt)), cliout.SanitizeForTerminal(derefStr(a.Justification)))
 		}
 		return nil
 	}
 	fmt.Printf("%-5s %-*s %-9s %-*s %-20s %-*s %s\n", "ID", userW, "USER", "STATE", roleW, "ROLE", "EXPIRES (UTC)", auditW, "AUDIT", "JUSTIFICATION")
 	for i, a := range activations {
 		fmt.Printf("%-5d %-*s %-9s %-*s %-20s %-*s %s\n", derefUint32(a.Id), userW, users[i],
-			derefStr((*string)(a.State)), roleW, cliout.SanitizeForTerminal(derefStr(a.RoleName)), shortTime(derefStr(a.ExpiresAt)),
+			cliout.SanitizeForTerminal(derefStr((*string)(a.State))), roleW, cliout.SanitizeForTerminal(derefStr(a.RoleName)), shortTime(derefStr(a.ExpiresAt)),
 			auditW, audits[i], cliout.SanitizeForTerminal(derefStr(a.Justification)))
 	}
 	fmt.Println("\nDEGRADED = granted while the audit log refused writes: its audit rows are owed (written when the log recovers) and its review is mandatory.")

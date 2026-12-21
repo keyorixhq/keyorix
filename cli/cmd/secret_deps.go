@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var secretDepNote string
@@ -165,27 +166,27 @@ func printSecretDependencies(v *apiclient.SecretDependencies) {
 		fmt.Println("  (none -- this secret stands alone)")
 	}
 	for _, e := range dependsOn {
-		fmt.Printf("  edge %-5d -> secret %-5d %s%s\n", derefSecretInt(e.Id), derefSecretInt(e.SecretId), derefStr(e.SecretName), depNoteSuffix(derefStr(e.Note)))
+		fmt.Printf("  edge %-5d -> secret %-5d %s%s\n", derefSecretInt(e.Id), derefSecretInt(e.SecretId), cliout.SanitizeForTerminal(derefStr(e.SecretName)), depNoteSuffix(derefStr(e.Note)))
 	}
 	fmt.Printf("Used by (%d):\n", len(dependents))
 	if len(dependents) == 0 {
 		fmt.Println("  (none)")
 	}
 	for _, e := range dependents {
-		fmt.Printf("  edge %-5d <- secret %-5d %s%s\n", derefSecretInt(e.Id), derefSecretInt(e.SecretId), derefStr(e.SecretName), depNoteSuffix(derefStr(e.Note)))
+		fmt.Printf("  edge %-5d <- secret %-5d %s%s\n", derefSecretInt(e.Id), derefSecretInt(e.SecretId), cliout.SanitizeForTerminal(derefStr(e.SecretName)), depNoteSuffix(derefStr(e.Note)))
 	}
 }
 
 func printSecretImpact(v *apiclient.SecretImpact) {
 	affected := derefSecretImpactedSlice(v.Affected)
 	if len(affected) == 0 {
-		fmt.Printf("Rotating %s (secret %d) affects no other secrets.\n", derefStr(v.SecretName), derefSecretInt(v.SecretId))
+		fmt.Printf("Rotating %s (secret %d) affects no other secrets.\n", cliout.SanitizeForTerminal(derefStr(v.SecretName)), derefSecretInt(v.SecretId))
 		return
 	}
-	fmt.Printf("Rotating %s (secret %d) affects %d secret(s):\n", derefStr(v.SecretName), derefSecretInt(v.SecretId), len(affected))
+	fmt.Printf("Rotating %s (secret %d) affects %d secret(s):\n", cliout.SanitizeForTerminal(derefStr(v.SecretName)), derefSecretInt(v.SecretId), len(affected))
 	for _, a := range affected {
 		depth := derefSecretInt(a.Depth)
-		fmt.Printf("  %-5d %-26s (%d hop%s)\n", derefSecretInt(a.SecretId), derefStr(a.SecretName), depth, depPlural(depth))
+		fmt.Printf("  %-5d %-26s (%d hop%s)\n", derefSecretInt(a.SecretId), cliout.SanitizeForTerminal(derefStr(a.SecretName)), depth, depPlural(depth))
 	}
 }
 

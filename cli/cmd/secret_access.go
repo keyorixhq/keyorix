@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var secretAccessID int
@@ -50,7 +51,7 @@ implicit access and are not listed. Requires secrets.read.`,
 				if r.Grants != nil && len(*r.Grants) > 0 {
 					grants = strings.Join(*r.Grants, ", ")
 				}
-				fmt.Printf("%-24s %-10s %-24s %s\n", derefStr(r.Username), derefStr(r.Permission), derefStr(r.Source), grants)
+				fmt.Printf("%-24s %-10s %-24s %s\n", cliout.SanitizeForTerminal(derefStr(r.Username)), cliout.SanitizeForTerminal(derefStr(r.Permission)), cliout.SanitizeForTerminal(derefStr(r.Source)), grants)
 			}
 		}
 		printAccessListDegraded(data.Degraded, data.DegradedReasons)
@@ -114,7 +115,7 @@ var secretAccessLogCmd = &cobra.Command{
 			// (server/http/handlers/secrets_access_history.go) -- derefStr renders
 			// the common case (an ordinary secrets.read caller) as a blank column,
 			// not an error.
-			fmt.Printf("%-24s %-8s %-18s %s\n", derefStr(r.AccessedBy), derefStr(r.Action), derefStr(r.IpAddress), derefTimeRFC3339(r.AccessTime))
+			fmt.Printf("%-24s %-8s %-18s %s\n", cliout.SanitizeForTerminal(derefStr(r.AccessedBy)), cliout.SanitizeForTerminal(derefStr(r.Action)), cliout.SanitizeForTerminal(derefStr(r.IpAddress)), derefTimeRFC3339(r.AccessTime))
 		}
 		return nil
 	},

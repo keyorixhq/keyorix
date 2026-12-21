@@ -1,0 +1,35 @@
+# FINDING: CLI printed server-supplied text without encoding it for the terminal
+
+**Date:** 2026-12-22
+**Component:** `cli/cmd` (print sites across the command files)
+**Status:** Fixed (branch `kxsan-2/cli-print-sites-encoded`)
+**Regression test:** `TestTerminalText_ProjectListEncodesServerText` `TestTerminalText_GroupRoleTableEncodesServerText` `TestTerminalText_ForeignFieldsAreEncoded` (`cli/cmd`)
+**Severity:** Medium
+
+## Summary
+
+Many `keyorix` commands printed names, descriptions, comments, certificate fields and
+messages exactly as the server returned them. These fields hold text written by other
+users of the same server, so control characters (ESC, BEL, CR, C1), bidirectional
+formatting characters and invalid UTF-8 in them reached the terminal of whoever ran the
+command. About 120 sites already used `cliout.SanitizeForTerminal`; roughly 300 did not,
+and nothing kept new sites from repeating the pattern.
+
+## Reproduction
+
+`TestTerminalText_ProjectListEncodesServerText` serves a project whose description holds
+`ESC[2J`, an OSC title sequence, CR LF and U+202E from an httptest server and runs
+`project list`; before the fix those bytes appeared on stdout unchanged.
+
+## Fix
+
+Every string-typed field printed with `fmt` in `cli/cmd` goes through
+`cliout.SanitizeForTerminal` (backed by `pkg/textsafety`). Output that must stay byte for
+byte (secret values, one-time credentials, dotenv export) carries a
+`//textsafety:raw <reason>` marker. `TestTerminalText_ForeignFieldsAreEncoded` type-checks
+the package and reports any unencoded, unmarked string field passed to a `fmt` print call.
+
+## Severity
+
+Medium: needs an authenticated user who can write the field, and another user who runs a
+command that prints it; the effect depends on the terminal's features.
