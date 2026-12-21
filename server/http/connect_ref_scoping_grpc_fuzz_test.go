@@ -237,6 +237,10 @@ func FuzzConnectRefScopingGRPC(f *testing.F) {
 		"allowed/./prefix/x",    // dot segment -- must deny
 		"other/ref",             // outside scope entirely -- must deny
 		"",
+		"allowed/prefix/\x00",    // NUL in scope -- positive control skipped (#5858)
+		"other/\x00x",            // NUL outside scope -- must deny
+		"allowed/prefi\x00x",     // NUL breaking the prefix -- must deny
+		"allowed/prefix/../\x00", // NUL after traversal -- must deny
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -263,14 +267,11 @@ func runCRSIteration(t *testing.T, cw crsWorld, ref string) {
 	if !utf8.ValidString(ref) {
 		return
 	}
-	// Same kind of skip for a NUL byte: the REST RejectNULInput middleware answers
-	// 400 before authorization, while gRPC string fields are not NUL-screened
-	// (INV-HTTP-nul-input-refused-before-storage, "Not covered: gRPC string fields").
-	// A ref under the grant prefix is authorized identically on both transports, so
-	// this is a validation difference, not a scope escape or a grant bypass.
-	if strings.ContainsRune(ref, 0) {
-		return
-	}
+	// A NUL byte is screened by REST only (RejectNULInput answers 400), not on
+	// gRPC string fields (INV-HTTP-nul-input-refused-before-storage, "Not covered:
+	// gRPC string fields"; #5858). That affects only the in-scope positive control
+	// below; the no-grant and out-of-scope assertions still run for NUL refs.
+	nulRef := strings.ContainsRune(ref, 0)
 
 	doREST := func(tok string) (bool, string) {
 		body, _ := json.Marshal(map[string]string{"ref": ref})
@@ -326,6 +327,9 @@ func runCRSIteration(t *testing.T, cw crsWorld, ref string) {
 			t.Fatalf("[%s] OVER-GRANT/TRAVERSAL(gRPC): ref %q resolved outside grant prefix %q", w.backend, ref, crsGrantPrefix)
 		}
 	} else {
+		if nulRef { // REST 400 (RejectNULInput) vs gRPC not NUL-screened: #5858
+			return
+		}
 		// Positive control (non-vacuous): an in-scope ref must actually be allowed on
 		// both transports -- a harness that denied everything could not pass this.
 		if !restOK {
