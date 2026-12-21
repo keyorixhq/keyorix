@@ -121,7 +121,7 @@ func (r *runner) send(method, path, body, bearer, jar string, extra map[string]s
 	if j := r.jars[jar]; jar != "" {
 		for name, ck := range j {
 			if strings.HasPrefix(path, ck.path) {
-				req.AddCookie(&http.Cookie{Name: name, Value: ck.value})
+				req.Header.Add("Cookie", name+"="+ck.value) // request-side cookie, not a Set-Cookie
 			}
 		}
 		if method != http.MethodGet {
@@ -131,7 +131,7 @@ func (r *runner) send(method, path, body, bearer, jar string, extra map[string]s
 		}
 	}
 	for name, v := range extra {
-		req.AddCookie(&http.Cookie{Name: name, Value: v})
+		req.Header.Add("Cookie", name+"="+v)
 	}
 	res, err := r.d.Do(req)
 	if err != nil {
