@@ -88,10 +88,7 @@ func dynamicTTLViolation(resolve func(*KeyorixCore, *models.DynamicSecretConfig,
 // wrong, next to the generic boundary table.
 func ttlSeedSeconds() []int {
 	seeds := arithcheck.Values[int]()
-	for _, s := range []int{9223372035, 9223372036, 9223372037, maxDynamicTTLSecondsAsInt - 1, maxDynamicTTLSecondsAsInt, maxDynamicTTLSecondsAsInt + 1} {
-		seeds = append(seeds, s)
-	}
-	return seeds
+	return append(seeds, 9223372035, 9223372036, 9223372037, maxDynamicTTLSecondsAsInt-1, maxDynamicTTLSecondsAsInt, maxDynamicTTLSecondsAsInt+1)
 }
 
 // FuzzDynamicTTLArithmetic compares dynamicTTL with the math/big reference.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,12 +72,7 @@ func TestBoundariesAreDistinctAndSorted(t *testing.T) {
 
 func TestValuesFitTheirType(t *testing.T) {
 	has := func(vs []int32, x int32) bool {
-		for _, v := range vs {
-			if v == x {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(vs, x)
 	}
 	i32 := Values[int32]()
 	for _, x := range []int32{0, -1, math.MaxInt32, math.MaxInt32 - 1, math.MinInt32} {
@@ -91,10 +87,8 @@ func TestValuesFitTheirType(t *testing.T) {
 	if u64[len(u64)-1] != math.MaxUint64 {
 		t.Errorf("Values[uint64] top is %d, want MaxUint64", u64[len(u64)-1])
 	}
-	for _, v := range Values[uint32]() {
-		if v > math.MaxUint32 {
-			t.Errorf("Values[uint32] holds %d", v)
-		}
+	if u32 := Values[uint32](); u32[len(u32)-1] != math.MaxUint32 || u32[0] != 0 {
+		t.Errorf("Values[uint32] spans %d..%d, want 0..MaxUint32", u32[0], u32[len(u32)-1])
 	}
 }
 
