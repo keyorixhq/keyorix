@@ -118,7 +118,7 @@ func WriteTSV(w io.Writer, ts []Tuple) error {
 	bw := bufio.NewWriter(w)
 	_, _ = fmt.Fprintln(bw, TupleHeader) // a write error to bw is sticky and returned by Flush
 	for _, t := range ts {
-		_, _ = fmt.Fprintf(bw,"%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%d\t%d\t%s\n", t.ID, t.Kind, t.Class, t.Func, t.File, t.Line,
+		_, _ = fmt.Fprintf(bw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%d\t%d\t%s\n", t.ID, t.Kind, t.Class, t.Func, t.File, t.Line,
 			yn(t.Reach), t.Harness, yn(t.Gated), t.Severity, t.Score, clean(t.Detail))
 	}
 	return bw.Flush()
