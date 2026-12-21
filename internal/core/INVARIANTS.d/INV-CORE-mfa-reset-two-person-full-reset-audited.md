@@ -12,8 +12,8 @@
   rows. The host command (`server/admin/reset_mfa_logic.go`) applies the same function with
   its `admin.reset_mfa` row in its own transaction. Global admins, SSO/SCIM, suspended or
   inactive accounts and machine identities are refused on both paths. At approval the
-  requester must still be an active, not login-blocked global admin, and the requester,
-  approver (role, active, second factor) and target rules are re-checked on their row locks
+  requester must still be an active, not login-blocked, not restricted (#5819) global admin,
+  and the requester, approver (role, active, not restricted, second factor) and target rules are re-checked on their row locks
   inside the approval transaction, locked in ascending user-ID order (#3800); at
   most one request per target is pending (decided on the target's row lock in the create
   transaction). Every dual-control refusal of an approval of an existing request (machine or
@@ -43,7 +43,8 @@
   `TestMFAReset_TargetChangedInsideApproval_Refused`,
   `TestMFAReset_ConcurrentRequestForSameTarget_OnlyOnePending`),
   `mfa_reset_approver_revocation_test.go` (`TestMFAReset_ApproverChangedInsideApproval_Refused`,
-  `TestMFAReset_ApprovalLocksUsersInIDOrder`), `server/admin`
+  `TestMFAReset_ApprovalLocksUsersInIDOrder`), `mfa_reset_restricted_actor_5819_test.go`
+  (`TestMFAReset_RestrictedActor_ApprovalRefused_5819`), `server/admin`
   `reset_mfa_test.go`.
   The callers that clear a second factor (`DeleteMFAForUser`, `DeleteWebAuthnCredential`,
   `SetUserMFAEnabled`/`SetUserWebAuthnEnabled` with anything but `true`, an assignment of

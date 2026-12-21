@@ -158,6 +158,12 @@ func (s *AuditGRPCService) reauthorizeAuditStream(ctx context.Context, actor *in
 	if err != nil || !u.IsActive || core.AccountLoginBlocked(u.ID, u.AccountState) {
 		return status.Error(codes.PermissionDenied, "account is no longer active")
 	}
+	// A restricted account (pending_first_login, password_reset_required) is
+	// refused per call by enforceGRPCAccessPolicy; the open stream ends on the
+	// tick too (#5819).
+	if core.AccountRestricted(u.AccountState) {
+		return status.Error(codes.PermissionDenied, "password change required before access")
+	}
 	if actor.SessionID != nil {
 		if live, err := s.core.SessionStillLive(ctx, *actor.SessionID); err != nil || !live {
 			return status.Error(codes.PermissionDenied, "session no longer active")
