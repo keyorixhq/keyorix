@@ -1,13 +1,14 @@
 package main
 
-// CI-MG-NARROW-1: the adr-numbers ledger steps and static-analysis's govulncheck
-// and gosec read the answer of a `narrow` step (scripts/ci/mg-narrow.py, whose
+// CI-MG-NARROW-1: the adr-numbers ledger steps and static-analysis's gosec
+// read the answer of a `narrow` step (scripts/ci/mg-narrow.py, whose
 // own decisions are pinned by scripts/ci/mg_narrow_test.go). These checks pin
 // the wiring in ci.yml: the narrow step always runs before its consumers, a
 // "skip" turns off exactly the two steps of its own ledger and nothing else,
 // any other answer (filter, run, or none at all) leaves the existing
 // conditions exactly as they were, and the closure steps take the filtered
-// ledger through CLOSURE_LEDGER.
+// ledger through CLOSURE_LEDGER. govulncheck reads no narrow answer at all and
+// runs on every event (CI-MG-NARROW-FIX-1).
 
 import (
 	"maps"
@@ -52,7 +53,7 @@ func TestMGNarrowStepRunsFirstAndUnconditionally(t *testing.T) {
 	jobs := loadNarrowJobs(t)
 	consumers := map[string][]string{
 		"adr-numbers":     {"./scripts/check-closures.sh --self-test", "./scripts/check-closures.sh", "./scripts/check-adr-conformance.sh --self-test", "./scripts/check-adr-conformance.sh"},
-		"static-analysis": {"scripts/ci/check-govulncheck.sh", "gosec -severity medium"},
+		"static-analysis": {"gosec -severity medium"},
 	}
 	mode := map[string]string{"adr-numbers": "adr", "static-analysis": "static"}
 	for job, runs := range consumers {
@@ -100,11 +101,44 @@ func TestMGNarrowStepRunsFirstAndUnconditionally(t *testing.T) {
 		}
 	}
 	// Narrowing in static-analysis is inside the step (exit 0), never a
-	// step-level skip of govulncheck or gosec.
+	// step-level skip of gosec.
 	for _, s := range jobs["static-analysis"] {
-		if (s.Name == "govulncheck" || s.Name == "gosec") && strings.Contains(s.If, "steps.narrow") {
+		if s.Name == "gosec" && strings.Contains(s.If, "steps.narrow") {
 			t.Errorf("static-analysis step %q is skipped through its if: narrowing there must log and exit 0", s.Name)
 		}
+	}
+}
+
+// CI-MG-NARROW-FIX-1: govulncheck must run on every event, merge_group
+// included. A new advisory fails an unchanged tree (CI-REPLAY-1: 6 merge_group
+// runs really failed on GO-2026-7037 and others on 2026-12-11 that the
+// narrowed step would have skipped, 3 of them going green), so no input of
+// the narrow step may turn it off: every step that runs check-govulncheck.sh
+// has no condition other than the job's own (or not-cancelled), reads no
+// narrow output, and has no early exit.
+func TestMGNarrowNeverGatesGovulncheck(t *testing.T) {
+	found := 0
+	for _, s := range loadNarrowJobs(t)["static-analysis"] {
+		if !strings.Contains(s.Run, "scripts/ci/check-govulncheck.sh") {
+			continue
+		}
+		found++
+		if cond := strings.TrimSpace(s.If); cond != "" && cond != "success() || failure()" {
+			t.Errorf("static-analysis step %q has if %q: govulncheck must run unconditionally", s.Name, s.If)
+		}
+		body := s.Run
+		for k, v := range s.Env {
+			body += "\n" + k + "=" + v
+		}
+		low := strings.ToLower(body)
+		for _, bad := range []string{"narrow", "exit 0", "skip"} {
+			if strings.Contains(low, bad) {
+				t.Errorf("static-analysis step %q mentions %q: govulncheck must not read the narrow answer or exit early\n%s", s.Name, bad, body)
+			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("ci.yml static-analysis has no step running scripts/ci/check-govulncheck.sh")
 	}
 }
 
