@@ -48,6 +48,10 @@ func containExecutor(e Executor) Executor {
 	}
 }
 
+// unwrapInner returns the decorated executor; the decorators embed containedExecutor, so
+// all three carry it. It does not widen what the decorator exposes (see containedGenerating).
+func (c *containedExecutor) unwrapInner() Executor { return c.inner }
+
 func (c *containedExecutor) Name() string { return c.inner.Name() }
 func (c *containedExecutor) Type() string { return c.inner.Type() }
 

@@ -317,33 +317,49 @@ func runRotStatus(_ *cobra.Command, _ []string) error {
 	if resp.JSON200 != nil && resp.JSON200.Data != nil {
 		evals = *resp.JSON200.Data
 	}
-	overdue, approaching := 0, 0
+	overdue, approaching, failed := 0, 0, 0
 	for _, e := range evals {
+		if derefBool(e.LastRotationFailed) {
+			failed++
+		}
 		if derefBool(e.IsOverdue) {
 			overdue++
 		} else if derefBool(e.IsApproaching) {
 			approaching++
 		}
 	}
-	if overdue == 0 && approaching == 0 {
+	if overdue == 0 && approaching == 0 && failed == 0 {
 		fmt.Println("All policy-covered secrets are within their rotation window.")
 		return nil
 	}
 	fmt.Printf("%-6s %-26s %-9s %-10s %s\n", "SECRET", "NAME", "PROJECT", "STATUS", "DAYS")
 	for _, e := range evals {
-		var status, days string
-		switch {
-		case derefBool(e.IsOverdue):
-			status, days = "OVERDUE", fmt.Sprintf("%d over", derefInt(e.DaysOverdue))
-		case derefBool(e.IsApproaching):
-			status, days = "approaching", fmt.Sprintf("%d left", -derefInt(e.DaysOverdue))
-		default:
+		status, days, ok := rotEvalStatusLabel(e)
+		if !ok {
 			continue
 		}
 		fmt.Printf("%-6d %-26s %-9d %-10s %s\n", derefUint32(e.SecretId), derefStr(e.SecretName), derefUint32(e.ProjectId), status, days)
 	}
 	fmt.Printf("\n%d overdue, %d approaching.\n", overdue, approaching)
+	if failed > 0 {
+		fmt.Printf("%d FAILED: the last automatic rotation attempt failed, so these are not merely late. Check the server log and the project's audit log (event rotation.failures_alerted); a rotation backend or its allowed_refs is the usual cause.\n", failed)
+	}
 	return nil
+}
+
+// rotEvalStatusLabel is the STATUS and DAYS cells for one evaluated secret. A secret whose
+// last automatic rotation attempt failed reads FAILED, not OVERDUE: the scheduler did try, so
+// "overdue" would send the operator to the schedule instead of to the failure.
+func rotEvalStatusLabel(e apiclient.RotationPolicyEvaluation) (status, days string, ok bool) {
+	switch {
+	case derefBool(e.LastRotationFailed) && derefBool(e.IsOverdue):
+		return "FAILED", fmt.Sprintf("%d over", derefInt(e.DaysOverdue)), true
+	case derefBool(e.IsOverdue):
+		return "OVERDUE", fmt.Sprintf("%d over", derefInt(e.DaysOverdue)), true
+	case derefBool(e.IsApproaching):
+		return "approaching", fmt.Sprintf("%d left", -derefInt(e.DaysOverdue)), true
+	}
+	return "", "", false
 }
 
 func runRotPlan(_ *cobra.Command, args []string) error {

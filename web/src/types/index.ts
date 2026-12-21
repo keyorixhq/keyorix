@@ -445,6 +445,7 @@ export interface RotationPolicyEvaluation {
     days_overdue: number;
     is_overdue: boolean;
     is_approaching: boolean;
+    last_rotation_failed?: boolean;
 }
 
 export interface SecretUsageStat {

@@ -1371,11 +1371,14 @@ type RotationPolicyEvaluation struct {
 	IsApproaching *bool      `json:"is_approaching,omitempty"`
 	IsOverdue     *bool      `json:"is_overdue,omitempty"`
 	LastRotatedAt *time.Time `json:"last_rotated_at"`
-	PolicyId      *uint32    `json:"policy_id,omitempty"`
-	PolicyName    *string    `json:"policy_name,omitempty"`
-	ProjectId     *uint32    `json:"project_id,omitempty"`
-	SecretId      *uint32    `json:"secret_id,omitempty"`
-	SecretName    *string    `json:"secret_name,omitempty"`
+
+	// LastRotationFailed True when the covering policy's most recent rotation attempt failed after this secret was last rotated (the scheduler tried and failed). Omitted when false.
+	LastRotationFailed *bool   `json:"last_rotation_failed,omitempty"`
+	PolicyId           *uint32 `json:"policy_id,omitempty"`
+	PolicyName         *string `json:"policy_name,omitempty"`
+	ProjectId          *uint32 `json:"project_id,omitempty"`
+	SecretId           *uint32 `json:"secret_id,omitempty"`
+	SecretName         *string `json:"secret_name,omitempty"`
 }
 
 // RotationPosture Secret-rotation hygiene (ISO A.5.15 / NIS2).

@@ -60,6 +60,11 @@ func NewAWSIAMExecutor(name, region string, allowedRefs []string) *AWSIAMExecuto
 func (e *AWSIAMExecutor) Name() string { return e.name }
 func (e *AWSIAMExecutor) Type() string { return "aws-iam" }
 
+// CheckRef applies the allowed_refs gate GenerateUpstream applies, without calling AWS (ports.RotationRefChecker).
+func (e *AWSIAMExecutor) CheckRef(ref string) error {
+	return checkRefAllowed("aws-iam", "user", e.name, e.allowedRefs, ref)
+}
+
 // Rotate is not the path for a generate-upstream backend: the new value is minted by
 // AWS, not supplied. The rotation flow calls GenerateUpstream instead.
 func (e *AWSIAMExecutor) Rotate(_ context.Context, _, _ string) error {
