@@ -1,0 +1,2 @@
+### Testing
+- **Vault policy differential harness.** `migrate/internal/vaultdiff` generates structured Vault ACL policy sets and boundary probe paths and evaluates them with a real Vault/OpenBao server (`VAULT_ADDR`/`VAULT_TOKEN`, skipped when unset) or a small in-repo evaluator; `FuzzVaultPolicyDiff` fails when a migrated grant is wider than the reference. Runbook: `docs/fuzzing/vault-diff-runbook.md`.

@@ -96,3 +96,30 @@ so they can only narrow.
 - Server version drift: the answer is the version under test.
 - The wire format of the real client was exercised only against an in-process fake that speaks
   the shapes in Vault's API documentation, not against a real server.
+
+## Findings so far
+
+Against the in-repo evaluator only (not yet confirmed by a real server).
+
+**CANDIDATE (TODO-ISSUE): a broad read glob shadowed by a more specific non-deny stanza is
+migrated as if the shadowing stanza were absent.** Policy set:
+
+```hcl
+path "secret/data/team-a/*"        { capabilities = ["read"] }
+path "secret/data/team-a/prod/db2" { capabilities = ["create"] }
+```
+
+Vault evaluates `secret/data/team-a/prod/db2` against the exact stanza only, so the answer is
+`["create"]` and a read is refused. `BuildPolicyItems` proposes a project-wide `secrets.read`
+for the first stanza (`Create`, team-a, every environment); the second stanza is `Unmappable`
+(narrower than scope), and only deny stanzas enter the deny-overlap check. The migrated grant
+therefore reads a secret Vault denies. Replayed three times, deterministic
+(`TestVaultDiff_QuarantinedShadowWidening`). Reachability: `plan-access` / `apply-access`
+(`migrate/cmd/vaultaccess_shared.go` -> `accessplan.Build` -> `BuildPolicyItems`) feed it a
+role's attached policies read from Vault; the shape needs a role whose policies contain such a
+pair (a deliberate carve-out written without `deny`), so it is rare but not exotic. Proposed fix
+(issue-ready, not applied): treat every non-deny stanza that is more specific than an allow
+stanza and overlaps it, but does not grant the same capability, like a deny in
+`overlapsAnyDeny` (and make the corresponding SMT case). Red proof for the harness itself: a
+throwaway overlay that disables the deny-overlap check turns the differential red (see the
+report), and `TestVaultDiff_PlantedWideningIsKilled` plants three bugs in a wrapper.
