@@ -367,6 +367,7 @@ func (c *KeyorixCore) rotateProject(ctx context.Context, pid uint, ids []uint, d
 	// failure or dependency-driven deferral). Scoped to this project only (#391) and
 	// broadcast right after this project finishes, before moving on to the next.
 	failed, n := c.rotateProjectWaves(ctx, waves, due, dependsOnInRun)
+	c.restampFailedPolicies(ctx, ids, due, failed)
 	c.notifyRotationFailures(ctx, pid, failed)
 	if len(failed) > 0 {
 		// #G23: scoped to this project (pid is known here, unlike the old
@@ -611,6 +612,34 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 		fmt.Sprintf("auto-rotated secret %q (policy %q, interval %dd)%s", secret.Name, policy.Name, policy.IntervalDays, via))
 	c.stampRotationState(ctx, policy.ID, RotationStateSucceeded, "")
 	return true
+}
+
+// restampFailedPolicies stamps RotationStateFailed again on every policy that had a secret
+// fail (or be deferred) in this project's run. rotateOneSecret stamps the policy per secret,
+// so a later success under the same policy would otherwise overwrite an earlier failure and
+// the failed secret would read as merely overdue: within one run a failure wins. The detail
+// is the failed secret's own fixed-words Detail, already stamped once by rotateOneSecret
+// (never upstream text); ids is iterated in discovery order so the choice is deterministic.
+func (c *KeyorixCore) restampFailedPolicies(ctx context.Context, ids []uint, due map[uint]*dueRotation, failed map[uint]rotationFailureDetail) { // nosemgrep: keyorix-unbounded-bulk-slice-param -- ids is this project's due secrets computed by the scheduler, not a raw client-supplied array
+	if len(failed) == 0 {
+		return
+	}
+	detail := map[uint]string{}
+	var order []uint
+	for _, id := range ids {
+		f, ok := failed[id]
+		if !ok {
+			continue
+		}
+		policyID := due[id].policy.ID
+		if _, seen := detail[policyID]; !seen {
+			order = append(order, policyID)
+		}
+		detail[policyID] = f.Detail
+	}
+	for _, policyID := range order {
+		c.stampRotationState(ctx, policyID, RotationStateFailed, detail[policyID])
+	}
 }
 
 // stampRotationState calls SetRotationState best-effort — a failure to persist
@@ -968,6 +997,18 @@ func (e *rotationRefRefusal) Error() string {
 }
 func (e *rotationRefRefusal) Unwrap() error        { return e.reason }
 func (e *rotationRefRefusal) Is(target error) bool { return target == ErrRotationRefRefused }
+
+// RotationRefRefusalMessage is the client-facing text for a rotation_ref refusal: the
+// refusal's own fixed-format message (the caller's ref, the backend name and the backend's
+// CheckRef reason), taken from the typed error and never from whatever wraps it. ok is false
+// for any other error, so a transport never echoes an unrelated error's text.
+func RotationRefRefusalMessage(err error) (string, bool) {
+	var refusal *rotationRefRefusal
+	if !errors.As(err, &refusal) {
+		return "", false
+	}
+	return refusal.Error(), true
+}
 
 // AutoRotateSpec is the per-secret automated-rotation configuration set via
 // SetSecretAutoRotate (ADR-046/047). Length 0 = default; Charset "" = default

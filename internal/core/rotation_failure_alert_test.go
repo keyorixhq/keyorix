@@ -45,6 +45,8 @@ func TestNotifyRotationFailures_DefaultInstallRaisesInAppAlertForProjectAdmins(t
 func TestEvaluateRotationPolicies_MarksLastRotationFailed(t *testing.T) {
 	c, db, now := newRotationReminderCore(t)
 	ctx := context.Background()
+	// Only an AutoRotate secret is ever attempted by the scheduler.
+	require.NoError(t, db.Model(&models.SecretNode{}).Where("id = ?", 10).Update("auto_rotate", true).Error)
 
 	evals, err := c.EvaluateRotationPolicies(ctx, nil, nil)
 	require.NoError(t, err)

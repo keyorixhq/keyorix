@@ -20,7 +20,7 @@ func TestRotStatusLabel_FailedRotationReadsFailedNotOverdue(t *testing.T) {
 	}{
 		{"overdue, never failed", apiclient.RotationPolicyEvaluation{IsOverdue: &yes, DaysOverdue: &days}, "OVERDUE", "3 over", true},
 		{"overdue and failed", apiclient.RotationPolicyEvaluation{IsOverdue: &yes, DaysOverdue: &days, LastRotationFailed: &yes}, "FAILED", "3 over", true},
-		{"approaching and failed", apiclient.RotationPolicyEvaluation{IsApproaching: &yes, DaysOverdue: &days, LastRotationFailed: &yes}, "FAILED", "-3 left", true},
+		{"approaching is never FAILED (never attempted)", apiclient.RotationPolicyEvaluation{IsApproaching: &yes, DaysOverdue: &days, LastRotationFailed: &yes}, "approaching", "-3 left", true},
 		{"approaching only", apiclient.RotationPolicyEvaluation{IsApproaching: &yes, DaysOverdue: &days}, "approaching", "-3 left", true},
 		{"failed flag false", apiclient.RotationPolicyEvaluation{IsOverdue: &yes, DaysOverdue: &days, LastRotationFailed: &no}, "OVERDUE", "3 over", true},
 		{"fine secret is not listed", apiclient.RotationPolicyEvaluation{}, "", "", false},

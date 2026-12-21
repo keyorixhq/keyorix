@@ -354,8 +354,6 @@ func rotEvalStatusLabel(e apiclient.RotationPolicyEvaluation) (status, days stri
 	switch {
 	case derefBool(e.LastRotationFailed) && derefBool(e.IsOverdue):
 		return "FAILED", fmt.Sprintf("%d over", derefInt(e.DaysOverdue)), true
-	case derefBool(e.LastRotationFailed) && derefBool(e.IsApproaching):
-		return "FAILED", fmt.Sprintf("%d left", -derefInt(e.DaysOverdue)), true
 	case derefBool(e.IsOverdue):
 		return "OVERDUE", fmt.Sprintf("%d over", derefInt(e.DaysOverdue)), true
 	case derefBool(e.IsApproaching):
