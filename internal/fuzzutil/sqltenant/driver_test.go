@@ -319,3 +319,42 @@ func mustExec(t *testing.T, db *sql.DB, ctx context.Context, q string, args ...a
 		t.Fatalf("%s: %v", q, err)
 	}
 }
+
+type imageConn struct {
+	*fakeConn
+	loaded *[]byte
+}
+
+func (c imageConn) Deserialize(b []byte) error { *c.loaded = append([]byte(nil), b...); return nil }
+
+type imageConnector struct {
+	fakeConnector
+	loaded *[]byte
+}
+
+func (c *imageConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	return imageConn{fakeConn: &fakeConn{}, loaded: c.loaded}, nil
+}
+
+// TestRawConnectionStillDeserializes: sql.Conn.Raw hands out the wrapper, and
+// fuzzworld.OpenSQLiteFromImage asserts Deserialize on it.
+func TestRawConnectionStillDeserializes(t *testing.T) {
+	var loaded []byte
+	db := sql.OpenDB(WrapConnectorWith(&imageConnector{loaded: &loaded}, NewOracle(testSchema())))
+	defer db.Close()
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	err = conn.Raw(func(dc any) error {
+		l, ok := dc.(interface{ Deserialize([]byte) error })
+		if !ok {
+			t.Fatalf("%T has no Deserialize", dc)
+		}
+		return l.Deserialize([]byte("image"))
+	})
+	if err != nil || string(loaded) != "image" {
+		t.Fatalf("err=%v loaded=%q", err, loaded)
+	}
+}

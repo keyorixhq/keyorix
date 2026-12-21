@@ -3,6 +3,7 @@ package sqltenant
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"io"
 	"reflect"
 )
@@ -324,4 +325,18 @@ func (r *wRows) ColumnTypePrecisionScale(i int) (int64, int64, bool) {
 		return t.ColumnTypePrecisionScale(i)
 	}
 	return 0, 0, false
+}
+
+// Deserialize forwards modernc.org/sqlite's image loader. Test code that reaches
+// the raw driver connection through sql.Conn.Raw (fuzzworld.OpenSQLiteFromImage)
+// asserts this method on it, and the wrapper is what Raw hands out.
+//
+// Not forwarded: the pgx *stdlib.Conn that the audit-chain pipeline asserts. Under
+// the oracle on Postgres that path reports itself unavailable and uses its fallback.
+func (c *wConn) Deserialize(image []byte) error {
+	d, ok := c.inner.(interface{ Deserialize([]byte) error })
+	if !ok {
+		return errors.New("sqltenant: the wrapped connection cannot deserialize an image")
+	}
+	return d.Deserialize(image)
 }
