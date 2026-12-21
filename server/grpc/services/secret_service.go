@@ -835,10 +835,10 @@ func mapSecretError(ctx context.Context, err error) error {
 		return status.Error(codes.PermissionDenied, reason)
 	}
 	unclassified := secretErrorUnclassified(err)
-	if errors.Is(err, core.ErrRotationRefRefused) {
-		// The refusal names only the caller's own ref, the backend and the backend's reason;
-		// SetSecretAutoRotate produces it after the admin-authority gate.
-		return status.Error(codes.InvalidArgument, err.Error()) // nosemgrep: keyorix-raw-error-to-client -- rotationRefRefusal.Error() is a fixed-format string of the caller's own rotation_ref, the backend name and the checkRefAllowed reason (never the allowlist or any secret), produced only after the admin-authority gate
+	// The refusal names only the caller's own ref, the backend and the backend's reason;
+	// SetSecretAutoRotate produces it after the admin-authority gate.
+	if msg, ok := core.RotationRefRefusalMessage(err); ok {
+		return status.Error(codes.InvalidArgument, msg)
 	}
 	if unclassified && errors.Is(err, core.ErrSecretAlreadyExists) {
 		return status.Error(codes.AlreadyExists, secretAlreadyExistsText)
