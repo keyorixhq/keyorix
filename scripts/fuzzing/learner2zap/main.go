@@ -145,7 +145,7 @@ func replay(args []string) error {
 	proxy := fs.String("proxy", "", "optional HTTP proxy (the DAST tool)")
 	_ = fs.Parse(args)
 	if *base == "" || fs.NArg() == 0 {
-		return fmt.Errorf("usage: replay -base URL [-proxy URL] FILE.json...")
+		return fmt.Errorf("usage: replay -base URL [-proxy URL] FILE.json [FILE.json ...]")
 	}
 	tr := &http.Transport{}
 	if *proxy != "" {
