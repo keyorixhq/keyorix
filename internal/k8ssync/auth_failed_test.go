@@ -54,7 +54,13 @@ func TestFetcher_StatusDecidesClassification(t *testing.T) {
 		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected"}`, false, false},
 	}
 	for _, tc := range cases {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The environment list resolves; the status under test answers the by-name
+			// lookup (the environment list is never gone, #5592).
+			if r.URL.Path == "/api/v1/projects/1/environments" {
+				_, _ = w.Write([]byte(`{"data":{"environments":[{"ID":3,"Name":"prod"}]}}`))
+				return
+			}
 			w.WriteHeader(tc.status)
 			_, _ = w.Write([]byte(tc.body))
 		}))
