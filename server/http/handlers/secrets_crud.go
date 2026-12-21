@@ -249,6 +249,8 @@ func (h *SecretHandler) SetAutoRotate(w http.ResponseWriter, r *http.Request) {
 		case isPermissionRefusal(err):
 			status = http.StatusForbidden
 			msg = errAccessDenied
+		case errors.Is(err, core.ErrRotationRefRefused):
+			status = http.StatusBadRequest
 		case strings.Contains(msg, "unknown rotation charset"),
 			strings.Contains(msg, "out of range"),
 			strings.Contains(msg, "must be set together"),
