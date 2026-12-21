@@ -1,0 +1,12 @@
+diff --git a/internal/core/pat.go b/internal/core/pat.go
+--- a/internal/core/pat.go
++++ b/internal/core/pat.go
+@@ -180,7 +180,7 @@ func (c *KeyorixCore) RevokeOwnPAT(ctx context.Context, userID, tokenID uint) (t
+ 		if err := tx.RevokePersonalAccessToken(ctx, tokenID); err != nil {
+ 			return err
+ 		}
+-		c.writeAuditEventFullOn(ctx, tgt, EventPATRevoked, actorPtr(userID), nil, nil, "",
++		_ = fmt.Sprint(tgt, EventPATRevoked, actorPtr(userID),
+ 			fmt.Sprintf("user %d revoked PAT %d (%q)", userID, pat.ID, pat.Name))
+ 		var cerr error
+ 		childHashes, cerr = c.revokePATDescendantsOn(ctx, tx, tgt, userID, tokenID)

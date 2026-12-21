@@ -1,0 +1,2 @@
+### Fixed
+- **`keyorix machine create --type` and `machine migrate-from-user --type` help now lists every type the server accepts, and `keyorix license install|status --grace-hours` help states its cap.** The `--type` help left out `node` and `agent`; it is now generated from the same list the server validates against (`pkg/machinetypes`), so it cannot drift again. `--grace-hours` help now says values above 2160 hours (90 days) are capped, the limit from LICENSE-CLOCK-1. Only help text changes; what the commands accept and do is unchanged. (#5822)

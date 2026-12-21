@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/pkg/machinetypes"
 )
 
 // ADR-061 Amendment 1: `agent` is a valid machine identity type, set at
@@ -17,6 +19,12 @@ func TestValidMachineTypes_IncludesAgentAndNothingElseNew(t *testing.T) {
 		got = append(got, k)
 	}
 	assert.ElementsMatch(t, []string{"ci", "k8s", "service", "automation", "other", "node", "agent"}, got)
+	// The CLI --type help is generated from pkg/machinetypes.All: the validated set IS that list.
+	assert.ElementsMatch(t, machinetypes.All, got)
+	// Every exported type constant is in it.
+	for _, c := range []string{MachineTypeCI, MachineTypeK8s, MachineTypeService, MachineTypeAutomation, MachineTypeOther, MachineTypeNode, MachineTypeAgent} {
+		assert.True(t, machinetypes.Valid(c), "constant %q missing from pkg/machinetypes", c)
+	}
 }
 
 func TestCreateMachineIdentity_AgentTypeAcceptedUnknownRefused(t *testing.T) {
