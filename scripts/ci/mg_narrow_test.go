@@ -11,8 +11,8 @@ import (
 )
 
 // These tests pin scripts/ci/mg-narrow.py (CI-MG-NARROW-1), which narrows the
-// adr-numbers ledger steps and static-analysis's govulncheck/gosec on
-// merge_group. They run the real script against this checkout's real ledgers
+// adr-numbers ledger steps and static-analysis's gosec on merge_group
+// (govulncheck is never narrowed: CI-MG-NARROW-FIX-1). They run the real script against this checkout's real ledgers
 // and packages; only the changed-file list and (where named) select-affected.py's
 // answer are canned, through the script's --changed-file/--select-json hooks.
 // Both directions are pinned: every widening trigger (an ADR, ledger, go.mod or
@@ -37,6 +37,9 @@ type narrowCase struct {
 	event   string   // EVENT_NAME; "" = merge_group
 	changed []string // nil = "-" (an unavailable diff)
 	sel     string   // canned select-affected.py --json; "" = run the real one
+	// changedFile, when set, replaces the written changed list's path (a
+	// missing file makes the script itself fail, to reach its fail-open path).
+	changedFile string
 }
 
 // runNarrow runs mg-narrow.py MODE for c and returns its JSON answer and the
@@ -58,6 +61,9 @@ func runNarrow(t *testing.T, mode string, c narrowCase) (narrowOut, map[string]s
 	}
 	if err := os.WriteFile(changed, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if c.changedFile != "" {
+		changed = c.changedFile
 	}
 	ghOut := filepath.Join(dir, "github_output")
 	args := []string{"scripts/ci/mg-n" + "arrow.py", mode, "--changed-file", changed, "--out-dir", dir, "--github-output", ghOut}
@@ -107,7 +113,7 @@ func isFullAdr(n narrowOut) bool {
 	return n.Closures == "run" && n.ClosuresLedger == "" && n.Conformance == "run"
 }
 
-func isFullStatic(n narrowOut) bool { return n.Govulncheck == "run" && n.Gosec == "all" }
+func isFullStatic(n narrowOut) bool { return n.Govulncheck == "" && n.Gosec == "all" }
 
 // selected is a canned select-affected.py answer that selects these packages.
 func selected(affected ...string) string {
@@ -135,8 +141,8 @@ func TestMGNarrowUnrelatedDiffTakesTheNarrowPath(t *testing.T) {
 		t.Errorf("adr GITHUB_OUTPUT = %v, want the same skip answer the steps read", kv)
 	}
 	s, kv := runNarrow(t, "static", c)
-	if s.Govulncheck != "skip" || s.Gosec != "none" || kv["govulncheck"] != "skip" || kv["gosec"] != "none" {
-		t.Errorf("static on a diff with no go.mod and no non-test .go file = %+v / %v, want govulncheck=skip gosec=none", s, kv)
+	if s.Gosec != "none" || kv["gosec"] != "none" {
+		t.Errorf("static on a diff with no go.mod and no non-test .go file = %+v / %v, want gosec=none", s, kv)
 	}
 }
 
@@ -162,19 +168,6 @@ func TestMGNarrowWideningTriggersRunEverything(t *testing.T) {
 		a, _ := runNarrow(t, "adr", narrowCase{changed: []string{unrelatedDoc, f}, sel: selected()})
 		if !isFullAdr(a) {
 			t.Errorf("adr mutant %s = %+v, want both ledgers in full", f, a)
-		}
-	}
-	govulnMutants := []string{
-		"go" + ".mod", "go" + ".sum", "migrate/g" + "o.mod",
-		".github/workflows/c" + "i.yml",
-		"scripts/ci/check-go" + "vulncheck.sh",
-		"docs/govulncheck-exceptions.d/GO-2" + "099-1.tsv",
-		"scripts/ci/mg-n" + "arrow.py",
-	}
-	for _, f := range govulnMutants {
-		s, _ := runNarrow(t, "static", narrowCase{changed: []string{unrelatedDoc, f}})
-		if s.Govulncheck != "run" {
-			t.Errorf("static mutant %s: govulncheck=%s, want run", f, s.Govulncheck)
 		}
 	}
 	gosecMutants := []string{"go" + ".mod", ".github/workflows/c" + "i.yml", "scripts/ci/instal" + "l-gosec.sh"}
@@ -214,7 +207,7 @@ func TestMGNarrowFailsOpen(t *testing.T) {
 		}
 		s, _ := runNarrow(t, "static", c)
 		if !isFullStatic(s) {
-			t.Errorf("%s: static = %+v, want govulncheck=run gosec=all", name, s)
+			t.Errorf("%s: static = %+v, want gosec=all and no govulncheck answer", name, s)
 		}
 	}
 }
@@ -292,8 +285,8 @@ func TestMGNarrowFiltersClosureRowsToAffectedPackages(t *testing.T) {
 func TestMGNarrowGosecScope(t *testing.T) {
 	code := "internal/storage/store/advisory_l" + "ock_session.go"
 	s, _ := runNarrow(t, "static", narrowCase{changed: []string{code, unrelatedTest}})
-	if want := "./" + "internal/storage/st" + "ore"; s.Gosec != want || s.Govulncheck != "skip" {
-		t.Errorf("one changed code file: static = %+v, want gosec=%s govulncheck=skip", s, want)
+	if want := "./" + "internal/storage/st" + "ore"; s.Gosec != want {
+		t.Errorf("one changed code file: static = %+v, want gosec=%s", s, want)
 	}
 	for _, f := range []string{
 		unrelatedTest,
@@ -305,6 +298,51 @@ func TestMGNarrowGosecScope(t *testing.T) {
 		s, _ := runNarrow(t, "static", narrowCase{changed: []string{f}})
 		if s.Gosec != "none" {
 			t.Errorf("%s: gosec=%s, want none (outside the root module's gosec ./... or not code)", f, s.Gosec)
+		}
+	}
+}
+
+// CI-MG-NARROW-FIX-1: govulncheck is never narrowed. A new advisory fails an
+// unchanged tree (CI-REPLAY-1: 6 merge_group runs failed on new Go stdlib
+// advisories on 2026-12-11 that the old rule would have skipped), so the static
+// answer carries no govulncheck key at all on any path: an empty diff, an
+// unavailable or capped diff, an unsafe path, an unrelated or code-only diff,
+// the old govulncheck triggers, a non-merge_group event, and a script error.
+// The workflow side (the govulncheck step reads no narrow output) is pinned by
+// TestMGNarrowNeverGatesGovulncheck in scripts/ci/guardinputs.
+func TestMGNarrowNeverSkipsGovulncheck(t *testing.T) {
+	many := make([]string, 300)
+	for i := range many {
+		many[i] = fmt.Sprintf("docs/fuzzing/n%d.md", i)
+	}
+	cases := map[string]narrowCase{
+		"empty diff":                  {changed: []string{}},
+		"unavailable diff":            {changed: nil},
+		"300 files (compare API cap)": {changed: many},
+		"path with a space":           {changed: []string{unrelatedDoc, "docs/a b.md"}},
+		"unrelated diff":              {changed: []string{unrelatedDoc, unrelatedWeb, unrelatedTest}},
+		"one code file":               {changed: []string{"internal/storage/store/advisory_l" + "ock_session.go"}},
+		"go.mod":                      {changed: []string{"go" + ".mod"}},
+		"govulncheck exception":       {changed: []string{"docs/govulncheck-exceptions.d/GO-2" + "099-1.tsv"}},
+		"pull_request":                {event: "pull_request", changed: []string{unrelatedDoc}},
+		"push":                        {event: "push", changed: []string{unrelatedDoc}},
+		// An unreadable changed list raises inside the script: it must fail
+		// open (exit 0, full answer).
+		"script error (fail open)": {changedFile: filepath.Join(t.TempDir(), "missing.txt")},
+	}
+	for name, c := range cases {
+		s, kv := runNarrow(t, "static", c)
+		if s.Govulncheck != "" {
+			t.Errorf("%s: static answered govulncheck=%q, want no govulncheck answer (it always runs)", name, s.Govulncheck)
+		}
+		if v, ok := kv["govulncheck"]; ok {
+			t.Errorf("%s: GITHUB_OUTPUT has govulncheck=%q, want no such line", name, v)
+		}
+		if strings.Contains(strings.ToLower(s.Reason), "govulncheck skip") {
+			t.Errorf("%s: reason %q says govulncheck skips", name, s.Reason)
+		}
+		if name == "script error (fail open)" && (!isFullStatic(s) || !strings.Contains(s.Reason, "narrowing failed")) {
+			t.Errorf("%s: static = %+v, want the fail-open full answer", name, s)
 		}
 	}
 }
