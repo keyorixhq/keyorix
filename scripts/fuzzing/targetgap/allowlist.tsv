@@ -1,0 +1,7 @@
+# scripts/fuzzing/targetgap/allowlist.tsv -- Fuzz functions deliberately NOT in targets.d.
+# Format: <pkg-dir>|<FuzzName><TAB><reason (>=10 chars; why the rig must not run it)>
+internal/backupfmt|FuzzTaintExtractArchive	needs -tags taintoverlay AND the patched-toolchain overlay (runtime/taintsink, supplied by the fuzz-corpus overlay wrapper); does not compile on a stock toolchain (checked: go test -c -tags taintoverlay fails with "package runtime/taintsink is not in std")
+internal/config|FuzzTaintConfigLoad	needs -tags taintoverlay AND the patched-toolchain overlay (runtime/taintsink); does not compile on a stock toolchain
+internal/connect|FuzzTaintVaultRef	needs -tags taintoverlay AND the patched-toolchain overlay (runtime/taintsink); does not compile on a stock toolchain
+internal/dynamic|FuzzTaintAdminDSN	needs -tags taintoverlay AND the patched-toolchain overlay (runtime/taintsink); does not compile on a stock toolchain
+internal/dynamic|FuzzTaintMySQLServerInfile	needs -tags taintoverlay AND the patched-toolchain overlay (runtime/taintsink); does not compile on a stock toolchain
