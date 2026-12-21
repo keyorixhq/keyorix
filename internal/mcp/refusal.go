@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // Wire contract with the server (ADR-061 Amendment 1 §3; internal/core
@@ -108,6 +107,11 @@ func (r *ReadRefusal) Text(ref string) string {
 // safeToken matches a value that is safe to place in a shell command shown to the model.
 var safeToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
+// safeType matches a secret type that is shown to the model as a plain word: letters,
+// digits, space and . _ / - only (no quotes, backticks or other punctuation), at most 64
+// characters. Any other type is dropped rather than shown cut or altered.
+var safeType = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}$`)
+
 func (r *ReadRefusal) notReleasedText(ref string) string {
 	d := r.Details
 	var b strings.Builder
@@ -137,8 +141,8 @@ func secretMetaLine(d agentRefusalDetails) string {
 		return ""
 	}
 	var parts []string
-	if t := cleanText(d.Secret.Type, 64); t != "" {
-		parts = append(parts, "type "+t)
+	if safeType.MatchString(d.Secret.Type) {
+		parts = append(parts, "type "+d.Secret.Type)
 	}
 	if d.Secret.Version > 0 {
 		parts = append(parts, "version "+strconv.Itoa(d.Secret.Version))
@@ -163,20 +167,4 @@ func dateOnly(rfc3339 string) (string, bool) {
 		return "", false
 	}
 	return t.UTC().Format("2006-01-02"), true
-}
-
-// cleanText keeps only letters, digits, punctuation and plain spaces (no control or
-// format characters, no newlines), capped to max runes. A value that does not survive
-// whole is dropped rather than shown cut or altered.
-func cleanText(s string, max int) string {
-	s = strings.TrimSpace(s)
-	if s == "" || len([]rune(s)) > max {
-		return ""
-	}
-	for _, r := range s {
-		if !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsPunct(r) || r == ' ' || r == '_' || r == '-') {
-			return ""
-		}
-	}
-	return s
 }

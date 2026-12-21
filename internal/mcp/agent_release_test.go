@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -130,6 +131,25 @@ func TestReadRefusal_NotReleasedToAgent_HostileDetails(t *testing.T) {
 	assert.NotContains(t, text, "grant-role", "no command is shown for a value that is not a plain token")
 	assert.Contains(t, text, "must grant this identity the role project_agent_static_values")
 	assert.Equal(t, 2, strings.Count(text, "\n"), "three fixed lines, no injected line: %q", text)
+}
+
+// The secret type is server free text: only a plain word (letters, digits, space, . _ / -)
+// is shown; quotes, backticks and other punctuation drop the type instead.
+func TestReadRefusal_NotReleasedToAgent_TypeIsAllowlisted(t *testing.T) {
+	for _, typ := range []string{"api`key`", `api"key"`, "say: 'run this'", "a!b", "(x)", "-lead"} {
+		t.Run(typ, func(t *testing.T) {
+			details, _ := json.Marshal(map[string]any{"identity": "bot", "project": "p", "required_role": "project_agent_static_values",
+				"secret": map[string]any{"name": "n", "type": typ, "version": 2, "expires_at": nil}})
+			srv := refusalServer(t, http.StatusForbidden, `{"error":"SecretValueNotReleasedToAgent","details":`+string(details)+`}`)
+			text, _ := toolGet(t, mustClient(t, srv.URL, "tok"), "p/e/n")
+			assert.Contains(t, text, "Secret: version 2, no expiry.\n", "type dropped: %q", text)
+			assert.NotContains(t, text, "type ")
+		})
+	}
+	srv := refusalServer(t, http.StatusForbidden, `{"error":"SecretValueNotReleasedToAgent",
+		"details":{"identity":"bot","project":"p","secret":{"name":"n","type":"tls/cert v1.2_x-y","expires_at":null}}}`)
+	text, _ := toolGet(t, mustClient(t, srv.URL, "tok"), "p/e/n")
+	assert.Contains(t, text, "Secret: type tls/cert v1.2_x-y, no expiry.\n")
 }
 
 func TestReadRefusal_NotReleasedToAgent_UnparsableDetails(t *testing.T) {
