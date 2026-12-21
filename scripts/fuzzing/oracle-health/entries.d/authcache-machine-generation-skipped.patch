@@ -1,0 +1,14 @@
+diff --git a/server/middleware/auth.go b/server/middleware/auth.go
+--- a/server/middleware/auth.go
++++ b/server/middleware/auth.go
+@@ -301,10 +301,6 @@
+ 		delete(tokenCache, key)
+ 		return tokenCacheEntry{}, false
+ 	}
+-	if isMachineEntry(e.userCtx) && e.machineGen != machineCacheGen {
+-		delete(tokenCache, key)
+-		return tokenCacheEntry{}, false
+-	}
+ 	return e, true
+ }
+
