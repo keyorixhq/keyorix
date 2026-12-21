@@ -31,7 +31,7 @@ func CheckOut(root, out string) (string, error) {
 	if rel == "scripts/fuzzing" || strings.HasPrefix(rel, "scripts/fuzzing/") {
 		return "", fmt.Errorf("-out %s is under scripts/fuzzing: drafts are never wired in", out)
 	}
-	for _, el := range strings.Split(rel, "/") {
+	for el := range strings.SplitSeq(rel, "/") {
 		if len(el) > 1 && el != ".." && (el[0] == '.' || el[0] == '_') {
 			return abs, nil
 		}
