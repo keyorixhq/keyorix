@@ -44,12 +44,41 @@ func (n *needsList) UnmarshalYAML(value *yaml.Node) error {
 }
 
 type wfJob struct {
-	Needs needsList `yaml:"needs"`
-	Steps []wfStep  `yaml:"steps"`
+	Needs       needsList `yaml:"needs"`
+	Permissions any       `yaml:"permissions"`
+	Steps       []wfStep  `yaml:"steps"`
+}
+
+// tagTriggers holds `on.push.tags`; it accepts every shape `on:` takes (a
+// scalar, a list, or a mapping without push) as "no tag trigger".
+type tagTriggers []string
+
+func (tt *tagTriggers) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode {
+		return nil
+	}
+	var events map[string]yaml.Node
+	if err := value.Decode(&events); err != nil {
+		return err
+	}
+	push, ok := events["push"]
+	if !ok || push.Kind != yaml.MappingNode {
+		return nil
+	}
+	var p struct {
+		Tags []string `yaml:"tags"`
+	}
+	if err := push.Decode(&p); err != nil {
+		return err
+	}
+	*tt = p.Tags
+	return nil
 }
 
 type workflowFile struct {
-	Jobs map[string]wfJob `yaml:"jobs"`
+	On          tagTriggers      `yaml:"on"`
+	Permissions any              `yaml:"permissions"`
+	Jobs        map[string]wfJob `yaml:"jobs"`
 }
 
 func repoPath(name string) string { return filepath.Join("..", "..", name) }
@@ -152,11 +181,7 @@ func gitEnv(home string) []string {
 func TestReleasePreflightGatesTagShapeAndMain(t *testing.T) {
 	requireShellTools(t, "git")
 	w := loadWorkflowFile(t, "release.yml")
-	pre := jobOf(t, w, "release.yml", "preflight")
-	script := stepOf(t, pre, "release.yml", "Tag shape and tag on main").Run
-	if co := pre.Steps[0]; !strings.HasPrefix(co.Uses, "actions/checkout@") || co.With["fetch-depth"] != 0 {
-		t.Errorf("preflight checkout must use fetch-depth: 0 (got %v): a shallow clone cannot answer merge-base --is-ancestor", co.With["fetch-depth"])
-	}
+	script := preflightScript(t, w, "release.yml")
 	for _, c := range []struct {
 		job  string
 		want []string
@@ -172,6 +197,26 @@ func TestReleasePreflightGatesTagShapeAndMain(t *testing.T) {
 		}
 	}
 
+	runPreflightTable(t, script, false)
+}
+
+// preflightScript checks the shape of a workflow's preflight job (a full-depth
+// checkout, because a shallow clone cannot answer merge-base --is-ancestor) and
+// returns its tag-check script.
+func preflightScript(t *testing.T, w workflowFile, file string) string {
+	t.Helper()
+	pre := jobOf(t, w, file, "preflight")
+	if co := pre.Steps[0]; !strings.HasPrefix(co.Uses, "actions/checkout@") || co.With["fetch-depth"] != 0 {
+		t.Errorf("%s preflight checkout must use fetch-depth: 0 (got %v): a shallow clone cannot answer merge-base --is-ancestor", file, co.With["fetch-depth"])
+	}
+	return stepOf(t, pre, file, "Tag shape and tag on main").Run
+}
+
+// runPreflightTable runs a preflight script against a real temporary git
+// repository, on and off main, for every tag shape. branchRefs is true for a
+// script that must let a non-tag ref (nightly build, manual run) through.
+func runPreflightTable(t *testing.T, script string, branchRefs bool) {
+	t.Helper()
 	// A repository whose origin main holds commit onMain; offMain is on a branch only.
 	root := t.TempDir()
 	origin := filepath.Join(root, "origin.git")
@@ -186,12 +231,19 @@ func TestReleasePreflightGatesTagShapeAndMain(t *testing.T) {
 	git(t, work, "commit", "-q", "--allow-empty", "-m", "side branch only")
 	offMain := git(t, work, "rev-parse", "HEAD")
 
+	type preflightCase struct {
+		refType, name, sha string
+		ok                 bool
+		why                string
+	}
+	var cases []preflightCase
 	for _, c := range []struct {
 		tag, sha string
 		ok       bool
 		why      string
 	}{
 		{"v1.2.3", onMain, true, ""},
+		{"v0.0.0", onMain, true, ""},
 		{"v0.98.0-rc.1", onMain, true, ""},
 		{"v10.20.30-rc.12", onMain, true, ""},
 		{"v1.2.3", offMain, false, "not on main"},
@@ -204,17 +256,139 @@ func TestReleasePreflightGatesTagShapeAndMain(t *testing.T) {
 		{"v1.2", onMain, false, "not a release tag"},
 		{"1.2.3", onMain, false, "not a release tag"},
 		{"vfoo", onMain, false, "not a release tag"},
+		{"v01.2.3", onMain, false, "not a release tag"},
+		{"v1.02.3", onMain, false, "not a release tag"},
+		{"v1.2.3-rc.01", onMain, false, "not a release tag"},
 	} {
-		t.Run(c.tag+"@"+map[bool]string{true: "main", false: "side"}[c.sha == onMain], func(t *testing.T) {
-			env := append(gitEnv(work), "GITHUB_REF_NAME="+c.tag, "GITHUB_SHA="+c.sha)
+		cases = append(cases, preflightCase{"tag", c.tag, c.sha, c.ok, c.why})
+	}
+	if branchRefs {
+		// Not a tag run: the nightly schedule and a manual run on a branch build
+		// VERSION=main, so there is no tag to check and nothing release-shaped.
+		cases = append(cases,
+			preflightCase{"branch", "main", onMain, true, ""},
+			preflightCase{"branch", "side", offMain, true, ""},
+			preflightCase{"branch", "v1.2.3", offMain, true, ""},
+		)
+	}
+
+	for _, c := range cases {
+		t.Run(c.refType+"/"+c.name+"@"+map[bool]string{true: "main", false: "side"}[c.sha == onMain], func(t *testing.T) {
+			env := append(gitEnv(work), "GITHUB_REF_TYPE="+c.refType, "GITHUB_REF_NAME="+c.name, "GITHUB_SHA="+c.sha)
 			out, ok := runStep(t, script, work, root, env...)
 			if ok != c.ok {
-				t.Fatalf("preflight for %s at %s: exit ok=%v, want %v\n%s", c.tag, c.sha[:8], ok, c.ok, out)
+				t.Fatalf("preflight for %s %s at %s: exit ok=%v, want %v\n%s", c.refType, c.name, c.sha[:8], ok, c.ok, out)
 			}
 			if !c.ok && !strings.Contains(out, c.why) {
-				t.Errorf("preflight refused %s but did not say %q:\n%s", c.tag, c.why, out)
+				t.Errorf("preflight refused %s but did not say %q:\n%s", c.name, c.why, out)
 			}
 		})
+	}
+}
+
+// dockerPublishImageJobs are the jobs that push and sign images; each must wait
+// for the preflight job (T-02, T-03: the same off-main tag that release.yml now
+// refuses must not publish images either).
+var dockerPublishImageJobs = []string{
+	"build-and-push",
+	"build-and-push-server-airgap",
+	"build-and-push-k8s-sync",
+	"build-and-push-operator",
+	"build-and-push-mcp",
+	"build-and-push-web",
+}
+
+// T-02, T-03 for images: docker-publish.yml starts on the same `v*` tag push as
+// release.yml, so it needs its own gate. A non-tag run (nightly, manual on a
+// branch) passes through, a tag run needs the release shape and a commit on main.
+func TestDockerPublishPreflightGatesTagShapeAndMain(t *testing.T) {
+	requireShellTools(t, "git")
+	w := loadWorkflowFile(t, "docker-publish.yml")
+	script := preflightScript(t, w, "docker-publish.yml")
+	for _, job := range dockerPublishImageJobs {
+		if got := jobOf(t, w, "docker-publish.yml", job).Needs; !slices.Contains(got, "preflight") {
+			t.Errorf("docker-publish.yml job %s needs %v, must include \"preflight\"", job, got)
+		}
+	}
+	runPreflightTable(t, script, true)
+}
+
+// The tag-check lines are the same in both workflows, so the two cannot drift
+// into accepting different tags; docker-publish.yml only adds the non-tag
+// pass-through in front.
+func TestPreflightTagCheckIsIdenticalInReleaseAndDockerPublish(t *testing.T) {
+	rel := preflightScript(t, loadWorkflowFile(t, "release.yml"), "release.yml")
+	dock := preflightScript(t, loadWorkflowFile(t, "docker-publish.yml"), "docker-publish.yml")
+	if !strings.Contains(dock, strings.TrimSpace(rel)) {
+		t.Errorf("docker-publish.yml preflight must contain release.yml's tag-check lines unchanged.\nrelease.yml:\n%s\ndocker-publish.yml:\n%s", rel, dock)
+	}
+}
+
+// writesPublishScope reports whether a permissions value grants write on a publishing scope.
+func writesPublishScope(perms any) bool {
+	switch p := perms.(type) {
+	case string:
+		return p == "write-all"
+	case map[string]any:
+		for _, scope := range []string{"contents", "packages", "id-token"} {
+			if p[scope] == "write" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// needsTransitively reports whether job (transitively) needs target.
+func needsTransitively(w workflowFile, job, target string, seen map[string]bool) bool {
+	if seen[job] {
+		return false
+	}
+	seen[job] = true
+	for _, n := range w.Jobs[job].Needs {
+		if n == target || needsTransitively(w, n, target, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// T-02, T-03 as a class: any workflow that starts on a tag push and has a job
+// able to publish (contents/packages/id-token write) must make that job wait for
+// a `preflight` job. A new tag-triggered publisher without one fails here.
+func TestEveryTagTriggeredPublisherNeedsPreflight(t *testing.T) {
+	files, err := filepath.Glob(repoPath(filepath.Join(".github", "workflows", "*.yml")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tagWorkflows := 0
+	for _, f := range files {
+		name := filepath.Base(f)
+		w := loadWorkflowFile(t, name)
+		if len(w.On) == 0 {
+			continue
+		}
+		tagWorkflows++
+		for jobName, job := range w.Jobs {
+			perms := job.Permissions
+			if perms == nil {
+				perms = w.Permissions
+			}
+			if jobName == "preflight" || !writesPublishScope(perms) {
+				continue
+			}
+			if !needsTransitively(w, jobName, "preflight", map[string]bool{}) {
+				t.Errorf("%s runs on tag pushes (%v) and job %s can publish (contents/packages/id-token: write) but does not need a preflight job: an off-main or misshaped tag would build and sign through it", name, []string(w.On), jobName)
+			}
+		}
+	}
+	for _, must := range []string{"release.yml", "docker-publish.yml"} {
+		if len(loadWorkflowFile(t, must).On) == 0 {
+			t.Errorf("%s no longer has an on.push.tags trigger: this test would check nothing for it", must)
+		}
+	}
+	if tagWorkflows < 2 {
+		t.Errorf("found %d tag-triggered workflows, want at least release.yml and docker-publish.yml", tagWorkflows)
 	}
 }
 

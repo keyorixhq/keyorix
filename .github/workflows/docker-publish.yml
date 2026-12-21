@@ -23,7 +23,31 @@ env:
   TRIVY_LINUX_64BIT_SHA256: bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea
 
 jobs:
+  # Nothing is built, signed or pushed for a `v*` tag unless it is a release tag
+  # name and points at a commit on main (T-02, T-03): this workflow starts on the
+  # same tag push as release.yml, so it needs the same gate. The tag-check lines
+  # are identical to release.yml's preflight step (a test keeps them so). A run
+  # that is not a tag (the nightly schedule, a manual run on a branch) builds
+  # VERSION=main and is let through.
+  preflight:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Tag shape and tag on main
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then echo "not a tag ref ($GITHUB_REF_NAME): branch build, VERSION=main"; exit 0; fi
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$ ]] || { echo "::error::$GITHUB_REF_NAME is not a release tag (vX.Y.Z or vX.Y.Z-rc.N)"; exit 1; }
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tag commit $GITHUB_SHA is not on main"; exit 1; }
+          echo "release tag $GITHUB_REF_NAME at $GITHUB_SHA is on main"
+
   build-and-push:
+    needs: preflight
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -190,6 +214,7 @@ jobs:
   # gets the identical vulnerability-scanning bar the full image does, not a
   # weaker one.
   build-and-push-server-airgap:
+    needs: preflight
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -316,6 +341,7 @@ jobs:
 
   # The Kubernetes sync agent image (keyorix-k8s-sync), published alongside the server.
   build-and-push-k8s-sync:
+    needs: preflight
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -418,6 +444,7 @@ jobs:
   # The Kubernetes operator image (keyorix-operator). It is a separate Go module, so its
   # build context is the operator/ directory (not the repo root).
   build-and-push-operator:
+    needs: preflight
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -517,6 +544,7 @@ jobs:
   # The MCP server image (keyorix-mcp) — read-only Keyorix access for AI agents over
   # stdio. Published alongside the server.
   build-and-push-mcp:
+    needs: preflight
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -624,6 +652,7 @@ jobs:
   # keyorix-web had its own separate tag history (only v0.2.0 ever cut) with
   # no mechanism to track the server's version at all.
   build-and-push-web:
+    needs: preflight
     runs-on: ubuntu-24.04
     permissions:
       contents: read
