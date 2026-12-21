@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,18 +55,6 @@ func (s *sweep) responseOracle(r *sweepReq, rec *httptest.ResponseRecorder) {
 			s.oracleFails = append(s.oracleFails, "response oracle "+f.Class+" "+r.Route+" digest="+f.Digest)
 		}
 	}
-}
-
-// respHitLines renders the hits, sorted, as "class route where n".
-func (s *sweep) respHitLines() []string {
-	var out []string
-	for c, m := range s.respHits {
-		for k, n := range m {
-			out = append(out, c+"\t"+k+"\t"+strconv.Itoa(n))
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // TestResponseOracleWiringIsOffByDefault and ...Records prove the flag gates the hook:
