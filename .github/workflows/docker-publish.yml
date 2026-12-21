@@ -74,8 +74,11 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/keyorixhq/keyorix-server
+          # A version tag comes only from a tag ref (type=semver); a branch ref gets
+          # `main` (default branch only) and the sha (T-13). type=ref,event=branch
+          # used to tag a branch named `v1.2.3` as `v1.2.3`. Same in every job below.
           tags: |
-            type=ref,event=branch
+            type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
@@ -97,8 +100,12 @@ jobs:
           # alongside the image, independent of the cosign signature below.
           provenance: mode=max
           sbom: true
+          # VERSION is the tag name only for a tag ref, else `main` (T-13):
+          # server/Dockerfile embeds the release trust keys for a `v<digit>...`
+          # VERSION, and a workflow_dispatch on a branch named `v1.2.3` used to pass
+          # that name. Same in every job below.
           build-args: |
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
             GIT_COMMIT=${{ github.sha }}
             BUILD_DATE=${{ steps.build_date.outputs.value }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -227,7 +234,7 @@ jobs:
           flavor: |
             suffix=-airgap,onlatest=true
           tags: |
-            type=ref,event=branch
+            type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
@@ -246,7 +253,7 @@ jobs:
           provenance: mode=max
           sbom: true
           build-args: |
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
             GIT_COMMIT=${{ github.sha }}
             BUILD_DATE=${{ steps.build_date.outputs.value }}
             BUILD_TAGS=noaws,noazure,nogcp
@@ -338,7 +345,7 @@ jobs:
         with:
           images: ghcr.io/keyorixhq/keyorix-k8s-sync
           tags: |
-            type=ref,event=branch
+            type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
@@ -356,7 +363,7 @@ jobs:
           provenance: mode=max
           sbom: true
           build-args: |
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
             GIT_COMMIT=${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=keyorix-k8s-sync
@@ -440,7 +447,7 @@ jobs:
         with:
           images: ghcr.io/keyorixhq/keyorix-operator
           tags: |
-            type=ref,event=branch
+            type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
@@ -539,7 +546,7 @@ jobs:
         with:
           images: ghcr.io/keyorixhq/keyorix-mcp
           tags: |
-            type=ref,event=branch
+            type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
@@ -557,7 +564,7 @@ jobs:
           provenance: mode=max
           sbom: true
           build-args: |
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=keyorix-mcp
           cache-to: type=gha,mode=max,scope=keyorix-mcp
@@ -660,7 +667,7 @@ jobs:
         with:
           images: ghcr.io/keyorixhq/keyorix-web
           tags: |
-            type=ref,event=branch
+            type=raw,value=main,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
