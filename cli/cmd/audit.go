@@ -328,18 +328,18 @@ type exportPage struct {
 }
 
 type csvEventRow struct {
-	ID          uint   `json:"id"`
-	EventType   string `json:"event_type"`
-	Timestamp   string `json:"timestamp"`
-	Actor       string `json:"actor"`
-	ActorType   string `json:"actor_type"`
-	UserID      *uint  `json:"user_id"`
-	ProjectID   *uint  `json:"project_id"`
-	SecretID    *uint  `json:"secret_id"`
-	IPAddress   string `json:"ip_address"`
-	Success     bool   `json:"success"`
-	Description string `json:"description"`
-	RequestID   string `json:"request_id"`
+	ID          uint    `json:"id"`
+	EventType   *string `json:"event_type"` // pointer: absent or null is refused, never an empty column
+	Timestamp   *string `json:"timestamp"`  // pointer: same
+	Actor       string  `json:"actor"`
+	ActorType   string  `json:"actor_type"`
+	UserID      *uint   `json:"user_id"`
+	ProjectID   *uint   `json:"project_id"`
+	SecretID    *uint   `json:"secret_id"`
+	IPAddress   string  `json:"ip_address"`
+	Success     *bool   `json:"success"` // pointer: absent or null would otherwise be exported as a made-up false
+	Description string  `json:"description"`
+	RequestID   string  `json:"request_id"`
 }
 
 func uintPtrStr(p *uint) string {
@@ -436,8 +436,11 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 			pos := total + 1 // 1-based position of this event in the export
 			if cw != nil {
 				var row csvEventRow
-				if trimmed := bytes.TrimLeft(e, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(e, &row) != nil || row.ID == 0 {
-					// null, {} or a scalar would otherwise become a made-up row of empty columns.
+				if trimmed := bytes.TrimLeft(e, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(e, &row) != nil || row.ID == 0 ||
+					row.EventType == nil || row.Timestamp == nil || row.Success == nil {
+					// null, {} or a scalar would otherwise become a made-up row of empty columns; a missing
+					// event_type, timestamp or success (the real server always sends all three) would be an
+					// empty column or a made-up "false" in audit evidence.
 					touched = true
 					// Never name field values: only the position of the event.
 					return fail(fmt.Errorf("event %d (page entry %d) cannot be decoded into the CSV columns", pos, i+1))
@@ -447,9 +450,9 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 					return fail(fmt.Errorf("write CSV output: %w", err))
 				}
 				if err := cw.Write([]string{
-					strconv.FormatUint(uint64(row.ID), 10), cliout.CSVSafe(row.Timestamp), cliout.CSVSafe(row.EventType),
+					strconv.FormatUint(uint64(row.ID), 10), cliout.CSVSafe(*row.Timestamp), cliout.CSVSafe(*row.EventType),
 					cliout.CSVSafe(row.Actor), cliout.CSVSafe(row.ActorType), uintPtrStr(row.UserID), uintPtrStr(row.ProjectID),
-					uintPtrStr(row.SecretID), cliout.CSVSafe(row.IPAddress), strconv.FormatBool(row.Success), cliout.CSVSafe(row.Description),
+					uintPtrStr(row.SecretID), cliout.CSVSafe(row.IPAddress), strconv.FormatBool(*row.Success), cliout.CSVSafe(row.Description),
 					cliout.CSVSafe(row.RequestID),
 				}); err != nil {
 					return fail(fmt.Errorf("write CSV output: %w", err))
