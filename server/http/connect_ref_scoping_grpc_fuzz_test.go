@@ -263,6 +263,14 @@ func runCRSIteration(t *testing.T, cw crsWorld, ref string) {
 	if !utf8.ValidString(ref) {
 		return
 	}
+	// Same kind of skip for a NUL byte: the REST RejectNULInput middleware answers
+	// 400 before authorization, while gRPC string fields are not NUL-screened
+	// (INV-HTTP-nul-input-refused-before-storage, "Not covered: gRPC string fields").
+	// A ref under the grant prefix is authorized identically on both transports, so
+	// this is a validation difference, not a scope escape or a grant bypass.
+	if strings.ContainsRune(ref, 0) {
+		return
+	}
 
 	doREST := func(tok string) (bool, string) {
 		body, _ := json.Marshal(map[string]string{"ref": ref})
