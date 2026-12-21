@@ -965,7 +965,9 @@ paths:
               required: [name]
               properties:
                 name: {type: string}
-                description: {type: string}
+                description:
+                  type: string
+                  description: Omit to keep the stored description; an empty string clears it.
                 require_mfa:
                   type: boolean
                   nullable: true
