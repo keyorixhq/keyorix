@@ -23,6 +23,8 @@ func main() {
 	switch os.Args[1] {
 	case "extract":
 		err = runExtract(os.Args[2:])
+	case "emit":
+		err = runEmit(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown subcommand %q", os.Args[1])
 	}
@@ -43,6 +45,31 @@ func moduleOf(root string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no module line in %s/go.mod", root)
+}
+
+func runEmit(args []string) error {
+	fs := flag.NewFlagSet("emit", flag.ExitOnError)
+	root := fs.String("root", ".", "module root")
+	tuples := fs.String("tuples", "", "output of `sastemit extract` (required)")
+	out := fs.String("out", sastemit.DefaultOut, "output directory; must contain a directory starting with . or _")
+	top := fs.Int("top", 0, "emit the first N tuples (0: all)")
+	_ = fs.Parse(args)
+	if *tuples == "" {
+		return fmt.Errorf("emit: -tuples is required")
+	}
+	ts, err := sastemit.ReadTSV(*tuples)
+	if err != nil {
+		return err
+	}
+	if *top > 0 && len(ts) > *top {
+		ts = ts[:*top]
+	}
+	rows, err := sastemit.Emit(*root, *out, ts)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "sastemit: emit: %d tuples, manifest %s/MANIFEST.tsv\n", len(rows)-1, *out)
+	return nil
 }
 
 func runExtract(args []string) error {
