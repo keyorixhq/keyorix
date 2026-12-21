@@ -23,8 +23,7 @@ func init() { admin.SetSSOProbe(probeSSOProviders) }
 // describeSSOFailure words an IdP fetch error for the operator, adding the
 // trust-store hint when the cause is an unknown certificate authority.
 func describeSSOFailure(err error) string {
-	var unknownCA x509.UnknownAuthorityError
-	if errors.As(err, &unknownCA) {
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
 		return fmt.Sprintf("%v: %s", err, ssoPrivateCAHint)
 	}
 	return err.Error()
