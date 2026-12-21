@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -152,5 +153,51 @@ func TestStringFieldVocabularyAndUpdates(t *testing.T) {
 	}
 	if len(res.UnresolvedUpdates) != 1 || !strings.HasSuffix(res.UnresolvedUpdates[0], " state=mystery") {
 		t.Fatalf("unresolved updates = %v, want the one model-less Update", res.UnresolvedUpdates)
+	}
+}
+
+func TestCompareFindsPlantedGaps(t *testing.T) {
+	rows, err := ReadDoc("testdata/doc.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmp := Compare(scanFixture(t), rows)
+	keys := func(fs []Finding) string {
+		var k []string
+		for _, f := range fs {
+			k = append(k, strings.TrimPrefix(f.Key, fixtureImport+"."))
+		}
+		return strings.Join(k, ",")
+	}
+	if got := keys(cmp.CodeOnly); got != "Status=StatusArchived" {
+		t.Errorf("code-only = %s, want the planted unreferenced constant", got)
+	}
+	if got := keys(cmp.DocOnly); got != "ghost=limbo" {
+		t.Errorf("doc-only = %s", got)
+	}
+	var tr []string
+	for _, f := range cmp.Transitions {
+		tr = append(tr, f.Detail)
+	}
+	if len(tr) != 1 || !strings.HasPrefix(tr[0], "active -> pending") {
+		t.Errorf("transitions = %v, want only the planted Active->Pending edge", tr)
+	}
+}
+
+func TestReadDocRejectsMalformedRows(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"cols": "a\tb\tstate\n",
+		"kind": "a\t-\tweird\tx\tS\tq\n",
+		"edge": "a\t-\ttransition\tx\tS\tq\n",
+		"cite": "a\t-\tstate\tx\t\t\n",
+	} {
+		p := dir + "/" + name + ".tsv"
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadDoc(p); err == nil {
+			t.Errorf("%s: malformed row accepted", name)
+		}
 	}
 }

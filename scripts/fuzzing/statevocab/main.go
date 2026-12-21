@@ -34,6 +34,7 @@ func run(args []string, out, errw io.Writer) int {
 	pats := fs.String("packages", "./...", "comma-separated go list patterns")
 	jsonOut := fs.String("json", "", "write the JSON scan to this file")
 	mdOut := fs.String("md", "", "write the Markdown digest to this file")
+	docTSV := fs.String("doc", "", "comparison TSV of ADR/model states (docs/fuzzing/statevocab-adr-states.tsv)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -46,6 +47,14 @@ func run(args []string, out, errw io.Writer) int {
 	_, _ = fmt.Fprintf(errw, "statevocab: %d enum-like types, %d state variables, %d sites, %d load errors\n",
 		len(res.Types), len(res.StateVars), len(res.Sites), len(res.LoadErrors))
 
+	if *docTSV != "" {
+		rows, err := ReadDoc(*docTSV)
+		if err != nil {
+			_, _ = fmt.Fprintln(errw, "statevocab:", err)
+			return 1
+		}
+		res.Comparison = Compare(res, rows)
+	}
 	var md strings.Builder
 	writeMarkdown(res, &md)
 	if *jsonOut != "" {

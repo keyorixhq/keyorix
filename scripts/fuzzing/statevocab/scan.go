@@ -91,6 +91,8 @@ type Result struct {
 	// LocalSites counts sites that store into function-local variables; they
 	// are listed in Sites but are not state variables.
 	LocalSites int `json:"local_sites"`
+	// Comparison is set by the caller when a comparison TSV was given.
+	Comparison *Comparison `json:"comparison,omitempty"`
 	// UnresolvedUpdates lists gorm Update calls on a status or state column
 	// whose model could not be resolved; their values are not in Sites.
 	UnresolvedUpdates []string `json:"unresolved_updates,omitempty"`

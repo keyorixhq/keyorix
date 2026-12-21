@@ -1,0 +1,57 @@
+# Hand-listed state vocabularies: where an ADR or model comment gives states only in prose.
+# Read by scripts/fuzzing/statevocab (-doc). Columns, tab separated:
+#   object   what the ADR calls it
+#   code     type key relative to the module (internal/storage/models.SetupToken.State), or - when the code has no enum for it
+#   kind     state | transition (value is "A>B")
+#   value    state name or transition
+#   source   ADR number or file
+#   quote    short verbatim phrase from the source
+setup token	internal/storage/models.SetupToken.State	state	active	ADR-028	state (enum: active | consumed | expired | superseded)
+setup token	internal/storage/models.SetupToken.State	state	consumed	ADR-028	state (enum: active | consumed | expired | superseded)
+setup token	internal/storage/models.SetupToken.State	state	expired	ADR-028	state (enum: active | consumed | expired | superseded)
+setup token	internal/storage/models.SetupToken.State	state	superseded	ADR-028	state (enum: active | consumed | expired | superseded)
+setup token	internal/storage/models.SetupToken.State	transition	active>consumed	ADR-028	Consuming a token transitions it `active → consumed`
+setup token	internal/storage/models.SetupToken.State	transition	active>superseded	ADR-028	supersedes any prior `active` one (`active → superseded`)
+setup token	internal/storage/models.SetupToken.State	transition	active>expired	ADR-028	lazy-expire flips overdue tokens to expired on read
+dynamic secret lease	internal/storage/models.DynamicSecretLease.Status	state	active	ADR-035	lease status `active`
+dynamic secret lease	internal/storage/models.DynamicSecretLease.Status	state	revoked	ADR-035	revoke marks `revoked`
+dynamic secret lease	internal/storage/models.DynamicSecretLease.Status	state	revoke_failed	ADR-035	flags `revoke_failed`
+dynamic secret lease	internal/storage/models.DynamicSecretLease.Status	state	expired	ADR-035	swept → revoked/expired
+dynamic secret lease	internal/storage/models.DynamicSecretLease.Status	transition	active>revoked	ADR-035	revoke marks `revoked`
+dynamic secret lease	internal/storage/models.DynamicSecretLease.Status	transition	active>revoke_failed	ADR-035	flags `revoke_failed`
+dynamic secret lease	internal/storage/models.DynamicSecretLease.Status	transition	active>expired	ADR-035	sweep revokes active leases past expires_at
+machine identity	internal/storage/models.MachineIdentity.State	state	pending	models.go comment	pending | active | suspended | revoked
+machine identity	internal/storage/models.MachineIdentity.State	state	active	ADR-030	machine must be in state `active` to issue
+machine identity	internal/storage/models.MachineIdentity.State	state	suspended	models.go comment	pending | active | suspended | revoked
+machine identity	internal/storage/models.MachineIdentity.State	state	revoked	models.go comment	pending | active | suspended | revoked
+project membership	internal/storage/models.ProjectMembership.State	state	invited	docs/security/architecture.md	invited → identity_verified → provisioned → active
+project membership	internal/storage/models.ProjectMembership.State	state	identity_verified	docs/security/architecture.md	invited → identity_verified → provisioned → active
+project membership	internal/storage/models.ProjectMembership.State	state	provisioned	docs/security/architecture.md	invited → identity_verified → provisioned → active
+project membership	internal/storage/models.ProjectMembership.State	state	active	docs/security/architecture.md	invited → identity_verified → provisioned → active
+project membership	internal/storage/models.ProjectMembership.State	state	revoked	docs/security/architecture.md	`revoked` terminal
+project membership	internal/storage/models.ProjectMembership.State	transition	invited>identity_verified	docs/security/architecture.md	invited → identity_verified → provisioned → active
+project membership	internal/storage/models.ProjectMembership.State	transition	identity_verified>provisioned	docs/security/architecture.md	invited → identity_verified → provisioned → active
+project membership	internal/storage/models.ProjectMembership.State	transition	provisioned>active	docs/security/architecture.md	invited → identity_verified → provisioned → active
+project invitation	internal/storage/models.ProjectInvitation.State	state	pending	models.go comment	pending | accepted | revoked | expired
+project invitation	internal/storage/models.ProjectInvitation.State	state	accepted	models.go comment	pending | accepted | revoked | expired
+project invitation	internal/storage/models.ProjectInvitation.State	state	revoked	models.go comment	pending | accepted | revoked | expired
+project invitation	internal/storage/models.ProjectInvitation.State	state	expired	models.go comment	pending | accepted | revoked | expired
+access request	internal/storage/models.AccessRequest.State	state	pending	models.go comment	pending | approved | rejected | withdrawn | expired
+access request	internal/storage/models.AccessRequest.State	state	approved	models.go comment	pending | approved | rejected | withdrawn | expired
+access request	internal/storage/models.AccessRequest.State	state	rejected	models.go comment	pending | approved | rejected | withdrawn | expired
+access request	internal/storage/models.AccessRequest.State	state	withdrawn	models.go comment	pending | approved | rejected | withdrawn | expired
+access request	internal/storage/models.AccessRequest.State	state	expired	models.go comment	pending | approved | rejected | withdrawn | expired
+user account	internal/storage/models.User.AccountState	state	active	models.go comment	active | pending_first_login | password_reset_required | suspended
+user account	internal/storage/models.User.AccountState	state	pending_first_login	models.go comment	active | pending_first_login | password_reset_required | suspended
+user account	internal/storage/models.User.AccountState	state	password_reset_required	models.go comment	active | pending_first_login | password_reset_required | suspended
+user account	internal/storage/models.User.AccountState	state	suspended	models.go comment	active | pending_first_login | password_reset_required | suspended
+user account	internal/storage/models.User.AccountState	state	deprovisioned	ADR-102	blocks only the recognized `suspended`/`deprovisioned` states
+break-glass activation	internal/storage/models.BreakGlassActivation.State	state	active	ADR-112	post-activation review is mandatory
+session (bool lifecycle)	-	state	anon	auth_fsm_intended_test.go	sessAnon
+session (bool lifecycle)	-	state	full	auth_fsm_intended_test.go	sessFull
+session (bool lifecycle)	-	state	imp	auth_fsm_intended_test.go	sessImp
+personal access token (bool lifecycle)	-	state	revoked	ADR-027	PAT has `Revoked` bool and `ExpiresAt`
+mfa (bool lifecycle)	-	state	enrolled	ADR-034	mfa.enrolled/activated/disabled events
+mfa (bool lifecycle)	-	state	activated	ADR-034	mfa.enrolled/activated/disabled events
+mfa (bool lifecycle)	-	state	disabled	ADR-034	mfa.enrolled/activated/disabled events
+secret version (soft delete)	-	state	deleted	ADR-033	soft-delete via `deleted_at`
