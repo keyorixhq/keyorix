@@ -2,7 +2,7 @@
 
 Status: R&D design (RD-AGENT-LEDGER-1), 2026-10-23. Docs only, **nothing here
 is implemented**. The decision record is
-[ADR-118](adr-118-agent-evidence-ledger.md) (Proposed). This note adds what an
+[ADR-118](adr-118-agent-evidence-ledger.md) (Accepted 2026-12-21). This note adds what an
 ADR should not carry: the mapping to external rules, the threat summary, the
 plan for the formal model, a demo script, a one-page brief and the
 implementation plan.

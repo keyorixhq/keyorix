@@ -1,10 +1,13 @@
 # ADR-118: Agent evidence ledger (intent before release, outcome after, offline-verifiable export)
 
-**Status:** Proposed (2026-10-23). Andrei answered all open decisions D1-D8 on
-2026-10-23 and approved implementing from this Proposed status; the answers and
-their binding conditions are in "Decisions (Andrei, 2026-10-23)" at the end.
-The ADR is not marked Accepted here (the implementation plan requires Accepted
-before PR A starts). It was numbered ADR-116 in its first draft and is
+**Status:** Accepted (2026-12-21). Proposed 2026-10-23. Andrei answered all open
+decisions D1-D8 on 2026-10-23 and approved implementing from the Proposed
+status; the answers and their binding conditions are in "Decisions (Andrei,
+2026-10-23)" at the end. Andrei moved it to Accepted on 2026-12-21, which the
+implementation plan requires before PR A starts. **Implementation: not
+started.** First slice (PR A, B, C of `docs/design-rd-agent-ledger.md` section 7,
+segment mode, no Merkle tree heads) is targeted for 2027-03-31; PR D (tree heads)
+follows separately. It was numbered ADR-116 in its first draft and is
 ADR-118 from the number allocation of 2026-10-23: 116 = signed audit
 checkpoints (#3665), 117 = TPM-sealed KEK (#3667), 118 = this ADR (#3668),
 119 = attestation-gated secret release (#3666), 120 = attenuating agent tokens
