@@ -15,7 +15,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: sinkinv scan|join [flags]")
+		fmt.Fprintln(os.Stderr, "usage: sinkinv scan|join|never [flags]")
 		os.Exit(2)
 	}
 	var err error
@@ -24,6 +24,8 @@ func main() {
 		err = runScan(os.Args[2:])
 	case "join":
 		err = runJoin(os.Args[2:])
+	case "never":
+		err = runNever(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown subcommand %q", os.Args[1])
 	}
@@ -145,6 +147,82 @@ func runJoin(args []string) error {
 		}
 		_ = f.Close()
 		fmt.Fprintln(os.Stderr, "sinkinv: wrote", t.path)
+	}
+	return nil
+}
+
+// runNever prints the never-reached map: per package and per function, reached
+// by replay / by DAST / sink classes / nearest entry point, plus the backlog.
+// Markdown goes to stdout unless -md names a file.
+func runNever(args []string) error {
+	fs := flag.NewFlagSet("never", flag.ExitOnError)
+	root := fs.String("root", ".", "module root")
+	fuzz := fs.String("fuzz", "", "comma-separated (merged) fuzz replay text profiles")
+	dast := fs.String("dast", "", "optional DAST text profile; absent means the DAST column is unknown")
+	recent := fs.String("recent", "", "optional file list: git hotspots (files changed in the recent window)")
+	adr := fs.String("adr", "", "optional file list: package dirs named by ADR conformance rows")
+	md := fs.String("md", "", "write Markdown here (default: stdout)")
+	js := fs.String("json", "", "write JSON here (all functions, backlog, packages)")
+	tsv := fs.String("funcs-tsv", "", "write one TSV line per function here")
+	top := fs.Int("top", 30, "rows in the backlog")
+	_ = fs.Parse(args)
+	mod, err := moduleOf(*root)
+	if err != nil {
+		return err
+	}
+	rows, funcs, err := ScanAll(*root, mod)
+	if err != nil {
+		return err
+	}
+	var in Inputs
+	if in.Fuzz, err = ReadProfiles(strings.Split(*fuzz, ","), mod); err != nil {
+		return err
+	}
+	if *dast != "" {
+		if in.DAST, err = ReadProfiles([]string{*dast}, mod); err != nil {
+			return err
+		}
+		if in.DAST == nil {
+			in.DAST = Profile{}
+		}
+	}
+	if in.Recent, err = lines(*recent); err != nil {
+		return err
+	}
+	if in.ADRDirs, err = lines(*adr); err != nil {
+		return err
+	}
+	fr := NeverMap(rows, funcs, in)
+	targets := []struct {
+		path   string
+		stdout bool // the Markdown view defaults to stdout
+		fn     func(*bufio.Writer) error
+	}{
+		{*md, true, func(w *bufio.Writer) error { WriteNeverMD(w, fr, in.DAST != nil, *top); return nil }},
+		{*js, false, func(w *bufio.Writer) error { return WriteNeverJSON(w, fr, in.DAST != nil, *top) }},
+		{*tsv, false, func(w *bufio.Writer) error { WriteFuncsTSV(w, fr); return nil }},
+	}
+	for _, t := range targets {
+		if t.path == "" && !t.stdout {
+			continue
+		}
+		out := os.Stdout
+		if t.path != "" {
+			if out, err = os.Create(t.path); err != nil {
+				return err
+			}
+		}
+		w := bufio.NewWriter(out)
+		if err := t.fn(w); err != nil {
+			return err
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		if t.path != "" {
+			_ = out.Close()
+			fmt.Fprintln(os.Stderr, "sinkinv: wrote", t.path)
+		}
 	}
 	return nil
 }
