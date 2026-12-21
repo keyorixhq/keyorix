@@ -154,9 +154,9 @@ func (w *gvoWorld) newSecret(t *testing.T) *models.SecretNode {
 // principalCtx is what the gRPC auth interceptor hands the service.
 func (w *gvoWorld) principalCtx(name string) context.Context {
 	if name == "machine" {
-		uc := &interceptors.UserContext{ActorType: core.ActorTypeMachine, MachineIdentityID: w.machineID, Username: "gvo-runner"}
+		uc := &interceptors.UserContext{ActorType: core.ActorTypeMachine, MachineIdentityID: w.machineID, MachineIdentityType: core.MachineTypeCI, Username: "gvo-runner"}
 		ctx := context.WithValue(context.Background(), interceptors.GetUserContextKey(), uc)
-		return core.WithMachineActor(core.WithActorType(ctx, core.ActorTypeMachine), w.machineID)
+		return core.WithMachineIdentityType(core.WithMachineActor(core.WithActorType(ctx, core.ActorTypeMachine), w.machineID), core.MachineTypeCI)
 	}
 	uc := &interceptors.UserContext{UserID: w.users[name], Username: name}
 	return context.WithValue(context.Background(), interceptors.GetUserContextKey(), uc)

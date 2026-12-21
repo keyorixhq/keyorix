@@ -102,6 +102,9 @@ type SecretReadRefusal struct {
 	// An expired secret that is not suspended never carries it. Authorization has already passed
 	// when a refusal is built (see the file comment), so it reveals nothing new.
 	ClearSyncedCopies bool
+	// AgentRelease is set only on a SecretValueNotReleasedToAgent refusal
+	// (agent_value_release.go): the metadata and the role that would release it.
+	AgentRelease *AgentValueRefusalDetails
 }
 
 // secretReadRefusals is the whole family, in the order ClassifySecretReadRefusal
@@ -127,6 +130,9 @@ var secretReadRefusals = []struct {
 func ClassifySecretReadRefusal(err error) (SecretReadRefusal, bool) {
 	if err == nil {
 		return SecretReadRefusal{}, false
+	}
+	if out, ok := classifyAgentValueRefusal(err); ok {
+		return out, true
 	}
 	for _, r := range secretReadRefusals {
 		if errors.Is(err, r.sentinel) {
