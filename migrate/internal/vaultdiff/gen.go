@@ -85,10 +85,10 @@ func Decode(b []byte) []Rec {
 		recs = append(recs, Rec{
 			NewPolicy: b[0]&1 == 1,
 			Shape:     Shape(b[1] % byte(numShapes)),
-			Mount:     b[2] % byte(len(Mounts)),
-			Project:   b[3] % byte(len(Projects)),
-			Env:       b[4] % byte(len(Envs)),
-			Name:      b[5] % byte(len(Names)),
+			Mount:     b[2] % byte(len(Mounts)),   // #nosec G115 -- len of a small fixed table, well under 256
+			Project:   b[3] % byte(len(Projects)), // #nosec G115 -- len of a small fixed table, well under 256
+			Env:       b[4] % byte(len(Envs)),     // #nosec G115 -- len of a small fixed table, well under 256
+			Name:      b[5] % byte(len(Names)),    // #nosec G115 -- len of a small fixed table, well under 256
 			Caps:      b[6],
 		})
 		b = b[RecSize:]
@@ -176,7 +176,7 @@ func Policies(recs []Rec) []Policy {
 	var out []Policy
 	for i, r := range recs {
 		if i == 0 || r.NewPolicy {
-			out = append(out, Policy{Name: "p" + string(rune('0'+len(out)))})
+			out = append(out, Policy{Name: "p" + string(rune('0'+len(out)))}) // #nosec G115 -- len(out) <= MaxRecs (8), so the rune is a digit
 		}
 		cur := &out[len(out)-1]
 		cur.Stanzas = append(cur.Stanzas, Stanza{Path: r.Path(), Caps: r.CapList()})
