@@ -57,6 +57,15 @@ $ gh api repos/keyorixhq/keyorix/branches/main/protection
   `max_entries_to_merge: 6`, `check_response_timeout_minutes: 180` (read
   2026-12-18). Every
   merge to `main` goes through the queue; nothing merges directly.
+- **Document-versus-ruleset check (script in place, scheduled run planned).**
+  [`scripts/docs/check-ruleset-doc.sh`](../../scripts/docs/check-ruleset-doc.sh)
+  reads the live ruleset and fails when the two figures above (the count and
+  names of required contexts, the merge-queue method) differ from this
+  document; it does not compare the other queue parameters, the bypass actors
+  or the rule types. Its offline test is
+  [`scripts/docs/check_ruleset_doc_test.go`](../../scripts/docs/check_ruleset_doc_test.go).
+  No workflow runs it yet, so until one does, run it by hand after changing
+  the ruleset.
 - **No force-push, no branch deletion (in place, added 2026-10-05).**
   `non_fast_forward` rejects any force-push to `main`; `deletion` blocks
   deleting it outright. Added to the ruleset the same day this document
