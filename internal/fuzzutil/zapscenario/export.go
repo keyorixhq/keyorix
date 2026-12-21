@@ -224,7 +224,7 @@ func Generate(claims, model io.Reader, c Conventions) (Output, error) {
 // wrong schema version.
 func ParseScenario(b []byte) (*Scenario, error) {
 	var sc Scenario
-	dec := json.NewDecoder(bytes.NewReader(b))
+	dec := json.NewDecoder(bytes.NewReader(b)) // nosemgrep: keyorix-unbounded-json-decoder -- b is an in-memory scenario file already read by the caller, not a stream; the decoder is only used for DisallowUnknownFields
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&sc); err != nil {
 		return nil, err
