@@ -141,7 +141,10 @@ func cpFuzzRun(t *testing.T, in cpFuzzInput) (*cpWorld, *cpFuzzModel, []cpCall) 
 				rot.Shutdown()
 				t.Fatalf("RotateDEKWithSweep: %v", err)
 			}
-			rot.Shutdown()
+			// the server comes back on the new DEK: later writes seal under it
+			t.Cleanup(rot.Shutdown)
+			m.svc = rot
+			w.core.SetSecretValueEncryptor(rot)
 		}
 	}
 	return w, m, w.StopRecording()
@@ -196,6 +199,9 @@ func FuzzCrashpoint(f *testing.F) {
 			t.Skip()
 		}
 		w, m, log := cpFuzzRun(t, in)
+		if len(log) == 0 {
+			t.Skip("the sequence made no mutating call (e.g. an update with no secret, a drain with no owed job): nothing to cut")
+		}
 		ctx := context.Background()
 		for _, sel := range []int{in.cutA, in.cutB} {
 			k := sel%len(log) + 1 // the cut after call k, 1..len(log)

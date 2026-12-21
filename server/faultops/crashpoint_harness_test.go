@@ -361,6 +361,9 @@ func newCPWorldAt(t *testing.T, durability string) *cpWorld {
 		}
 	})
 	path := sqlitetest.FactoryPath(t, "crashpoint")
+	if tpl := cpTemplateFor(t, durability); tpl != "" {
+		cpCopy(t, tpl, path, false) // a bootstrapped, migrated, checkpointed database
+	}
 	ls, cfg := cpOpenAt(t, path, durability)
 	if ls == nil {
 		t.Fatal("crashpoint: initial open failed")
@@ -368,11 +371,14 @@ func newCPWorldAt(t *testing.T, durability string) *cpWorld {
 	t.Cleanup(func() { cpClose(ls) })
 	c := core.NewKeyorixCore(ls)
 	c.SetBootstrapToken("crashpoint-bootstrap")
-	if _, err := c.BootstrapSystem(context.Background(), &core.BootstrapRequest{
-		Username: "cpadmin", Email: "cpadmin@example.com",
-		Password: "CrashPointAdmin123!", Token: "crashpoint-bootstrap",
-	}); err != nil {
-		t.Fatalf("BootstrapSystem: %v", err)
+	if cpTemplateFor(t, durability) == "" {
+		if _, err := c.BootstrapSystem(context.Background(), &core.BootstrapRequest{
+			Username: "cpadmin", Email: "cpadmin@example.com",
+			Password: "CrashPointAdmin123!", Token: "crashpoint-bootstrap",
+		}); err != nil {
+			t.Fatalf("BootstrapSystem: %v", err)
+		}
+		cpPublishTemplate(t, ls, path, durability)
 	}
 	return &cpWorld{t: t, path: path, cfg: cfg, ls: ls, core: c, imgDir: t.TempDir()}
 }
@@ -476,3 +482,41 @@ func cpReopen(t testing.TB, dbPath string) (*store.LocalStorage, error) {
 
 // cpStore is only here to keep the corestorage import honest for invariant files.
 var _ corestorage.Storage = (*store.LocalStorage)(nil)
+
+// cpTemplates caches, per durability level, a bootstrapped database file so a
+// fuzz input does not pay for the admin's password hash and the fresh-install
+// migrations again (both dominate a world's cost under coverage instrumentation).
+// The first world of a level builds it the slow way and publishes a checkpointed
+// copy; every later world starts from that copy. The directory outlives the test
+// that built it on purpose and is removed by TestMain-free means: it lives under
+// os.TempDir() (tmpfs on the runner) and is small.
+var (
+	cpTemplateMu   sync.Mutex
+	cpTemplatePath = map[string]string{}
+)
+
+// cpTemplateFor returns the template path for level, or "" when none exists yet
+// (the caller then bootstraps and calls cpPublishTemplate).
+func cpTemplateFor(t testing.TB, durability string) string {
+	cpTemplateMu.Lock()
+	defer cpTemplateMu.Unlock()
+	return cpTemplatePath[durability]
+}
+
+// cpPublishTemplate checkpoints ls (so the file alone holds the state) and copies
+// it as the template of durability.
+func cpPublishTemplate(t testing.TB, ls *store.LocalStorage, path, durability string) {
+	t.Helper()
+	if err := ls.DB().Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error; err != nil {
+		t.Fatalf("crashpoint: checkpoint template: %v", err)
+	}
+	dir, err := os.MkdirTemp("", "crashpoint-template-*")
+	if err != nil {
+		t.Fatalf("crashpoint: template dir: %v", err)
+	}
+	dst := filepath.Join(dir, "template.sqlite")
+	cpCopy(t, path, dst, false)
+	cpTemplateMu.Lock()
+	cpTemplatePath[durability] = dst
+	cpTemplateMu.Unlock()
+}
