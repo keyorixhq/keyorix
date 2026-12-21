@@ -42,5 +42,5 @@ patch internal/storage/postgres_capacity_error.go \
   'sqltenant.WrapConnector(stdlib.GetConnector'
 
 printf '{"Replace": {%s}}\n' "${(j:, :)entries}" > "$out/overlay.json"
-klog_act "wrote sqltenant overlay" "$out/overlay.json"
+klog_act "wrote sqltenant overlay" "$out/overlay.json" || true
 echo "$out/overlay.json"
