@@ -270,6 +270,6 @@ else depends on it.
    widen denied → revoke root → denied.
 7. `keyorix-mcp` holder mode: leaf key file, PoP per tool call, `KEYORIX_TOKEN` not needed
    in this mode; MCP threat rows updated.
-8. Ledger intent/outcome records for AAT reads (after ADR-118, PR #3668, is accepted).
+8. Ledger intent/outcome records for AAT reads, per ADR-118 (Accepted 2026-12-21).
 9. `docs/formal/aat/`: the SMT model (parts A-F) with a non-CI runner, like `docs/formal/smt`.
 10. Threat-model rows AAT-1..AAT-14: replace each GAP with the test that lands.

@@ -17,6 +17,7 @@ func TestKeyorixClient_DefaultUserAgentIsNotGoDefault(t *testing.T) {
 	var got string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r.Header.Get("User-Agent")
+		w.Header().Set(agentPolicyHeader, "1")
 		_, _ = w.Write([]byte(`{"data":{"value":"v"}}`))
 	}))
 	t.Cleanup(srv.Close)

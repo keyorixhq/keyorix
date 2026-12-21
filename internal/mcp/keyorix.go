@@ -32,7 +32,8 @@ type KeyorixClient struct {
 	userAgent string
 }
 
-// SetVersion sets the version in the client's User-Agent ("keyorix-mcp/<version>").
+// SetVersion sets the version in the client's User-Agent and X-Keyorix-Client header
+// ("keyorix-mcp/<version>").
 // Without it the client identifies as "keyorix-mcp/dev".
 func (c *KeyorixClient) SetVersion(version string) {
 	c.userAgent = "keyorix-mcp/" + version
@@ -121,7 +122,7 @@ func (c *KeyorixClient) GetSecret(ctx context.Context, ref string) (string, erro
 	var body struct {
 		Value string `json:"value"`
 	}
-	if err := c.getJSON(ctx, "/api/v1/secrets/value?"+q.Encode(), &body); err != nil {
+	if err := c.doJSON(ctx, "/api/v1/secrets/value?"+q.Encode(), &body, true); err != nil {
 		return "", err
 	}
 	return body.Value, nil
@@ -210,28 +211,37 @@ func (c *KeyorixClient) resolveProjectID(ctx context.Context, name string) (uint
 // token cannot read, so the list tool is not an existence oracle (#122).
 var errProjectNotVisible = errors.New("project not found or not visible to this token")
 
-// getJSON performs an authenticated GET and decodes the {"data": …} envelope into out.
-// secretStateRefusal returns a fixed description of a 403/409 whose envelope names a
-// secret-state refusal of a value read (server/http/handlers/openapi.yaml,
-// SecretReadRefused; ERRMAP-1), or "" for any other body. The token is fine in these
-// cases, so "not authorized" would send the assistant after the wrong fix. The text
-// is local, never the server's.
-func secretStateRefusal(resp *http.Response) string {
+// classifyRefusal returns the stable-code refusal a 403/409 value-read response carries
+// (server/http/handlers/openapi.yaml, SecretReadRefused; ERRMAP-1; ADR-061 A1 §3), or
+// nil for any other body. The token is fine in these cases, so "not authorized" would
+// send the assistant after the wrong fix. Only the code and the structured details are
+// read; the server's message text is never used.
+func classifyRefusal(resp *http.Response) *ReadRefusal {
 	var env struct {
-		Error string `json:"error"`
+		Error   string          `json:"error"`
+		Details json.RawMessage `json:"details"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&env) != nil {
-		return ""
+	if json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&env) != nil || !isKnownRefusal(env.Error) {
+		return nil
 	}
-	return map[string]string{
-		"SecretAccessOutsideSchedule": "the secret is outside its access schedule (SecretAccessOutsideSchedule)",
-		"SecretExpired":               "the secret has expired (SecretExpired)",
-		"SecretSuspended":             "the secret is suspended (SecretSuspended)",
-		"SecretMaxReadsExhausted":     "the secret has reached its maximum number of reads (SecretMaxReadsExhausted)",
-	}[env.Error]
+	r := &ReadRefusal{Code: env.Error, Status: resp.StatusCode}
+	if env.Error == codeNotReleasedToAgent {
+		// A details block that does not parse leaves the zero value: the text then
+		// falls back to the role name and no metadata line.
+		_ = json.Unmarshal(env.Details, &r.Details)
+	}
+	return r
 }
 
+// getJSON performs an authenticated GET and decodes the {"data": …} envelope into out.
 func (c *KeyorixClient) getJSON(ctx context.Context, path string, out any) error {
+	return c.doJSON(ctx, path, out, false)
+}
+
+// doJSON is getJSON; requirePolicy makes a success response without the
+// X-Keyorix-Agent-Policy marker an ErrServerTooOld, before the body is decoded (a value
+// read: a server older than ADR-061 A1 would release every value to an agent).
+func (c *KeyorixClient) doJSON(ctx context.Context, path string, out any, requirePolicy bool) error {
 	// c.hc (built in NewKeyorixClient above) already sets CheckRedirect to
 	// refuseRedirect, and c.baseURL is scheme-validated by validateKeyorixClientURL in
 	// NewKeyorixClient (both the constructor parameter AND a direct c.baseURL
@@ -243,6 +253,9 @@ func (c *KeyorixClient) getJSON(ctx context.Context, path string, out any) error
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
+	// ADR-061 A1 §3: the same "keyorix-mcp/<version>" as the User-Agent, in a header the
+	// server reads. A client claim: it only ever adds a refusal for a non-agent token.
+	req.Header.Set(clientHeader, c.userAgent)
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
@@ -251,8 +264,8 @@ func (c *KeyorixClient) getJSON(ctx context.Context, path string, out any) error
 	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusConflict {
-		if reason := secretStateRefusal(resp); reason != "" {
-			return fmt.Errorf("%s (HTTP %d)", reason, resp.StatusCode)
+		if refusal := classifyRefusal(resp); refusal != nil {
+			return refusal
 		}
 	}
 	switch {
@@ -264,6 +277,9 @@ func (c *KeyorixClient) getJSON(ctx context.Context, path string, out any) error
 		return fmt.Errorf("invalid request (want a project/environment/name reference)")
 	case resp.StatusCode >= 400:
 		return fmt.Errorf("server returned HTTP %d", resp.StatusCode)
+	}
+	if requirePolicy && resp.Header.Get(agentPolicyHeader) != "1" {
+		return ErrServerTooOld
 	}
 
 	var env struct {

@@ -360,6 +360,7 @@ func (h *SecretHandler) GetSecret(w http.ResponseWriter, r *http.Request) { // N
 	var response any
 	valueIncluded := r.URL.Query().Get("include_value") == "true" //nolint:goconst
 	if valueIncluded {
+		markAgentPolicy(w)
 		var value []byte
 		if isMachine {
 			// Reuses the SAME resolved secret as above, instead of letting
@@ -549,6 +550,7 @@ func (h *SecretHandler) GetSecretValueByRef(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	markAgentPolicy(w)
 
 	secret := middleware.GetResolvedSecretRefFromContext(r.Context())
 	if secret == nil {

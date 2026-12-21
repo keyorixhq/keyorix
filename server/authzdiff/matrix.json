@@ -9118,7 +9118,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "GetProject",
@@ -9206,7 +9206,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "GetSecretValueResolved",
@@ -9223,7 +9223,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "GetSecretValueWithPermissionCheck",

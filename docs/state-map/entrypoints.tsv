@@ -437,7 +437,7 @@ grpc	SecretService.CreateSecret	server/proto/keyorix.proto	CreateSecret	none	sin
 grpc	SecretService.DeleteSecret	server/proto/keyorix.proto	DeleteSecret	C	server/grpc/services/secret_service.go:325-363: primary delete is one of two mutually exclusive branches (machine vs user actor); the secret.deleted row commits in the same transaction as the delete (secretMutationAuditContext, AUDIT-MUTATION-TX-1), so no trailing audit write remains; the purge-date read-back after it is a read.
 grpc	SecretService.GetSecret	server/proto/keyorix.proto	GetSecret	none	single/no write-shaped call found by a 1-hop scan of the handler body
 grpc	SecretService.GetSecretImpact	server/proto/keyorix.proto	GetSecretImpact	none	single/no write-shaped call found by a 1-hop scan of the handler body
-grpc	SecretService.GetSecretValue	server/proto/keyorix.proto	GetSecretValue	none	single/no write-shaped call found by a 1-hop scan of the handler body
+grpc	SecretService.GetSecretValue	server/proto/keyorix.proto	GetSecretValue	none	server/grpc/services/secret_service.go:193-215: grpc.SetHeader (X-Keyorix-Agent-Policy, ADR-061 A1 §3) sets a response metadata header and changes no state; the only write-shaped call is RecordNotedSecretReadDenial on the refusal branch, the class this row had before the header was added.
 grpc	SecretService.GetSecretVersions	server/proto/keyorix.proto	GetSecretVersions	none	single/no write-shaped call found by a 1-hop scan of the handler body
 grpc	SecretService.GrantSecretACL	server/proto/keyorix.proto	GrantSecretACL	none	single/no write-shaped call found by a 1-hop scan of the handler body
 grpc	SecretService.ListSecretACLs	server/proto/keyorix.proto	ListSecretACLs	none	single/no write-shaped call found by a 1-hop scan of the handler body

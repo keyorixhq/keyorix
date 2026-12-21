@@ -26,6 +26,7 @@ func TestKeyorixClient_GetSecret(t *testing.T) {
 		assert.Equal(t, "/api/v1/secrets/value", r.URL.Path)
 		assert.Equal(t, "app/prod/db", r.URL.Query().Get("ref"))
 		assert.Equal(t, "Bearer tok", r.Header.Get("Authorization"))
+		w.Header().Set(agentPolicyHeader, "1")
 		_, _ = w.Write([]byte(`{"data":{"secret":{"Name":"db"},"value":"p4ss"}}`))
 	}))
 	defer srv.Close()

@@ -1,0 +1,1 @@
+formal:cfg-drops:AT-112-03:NoUnrecordedEffect:pendingfault_fixed.cfg	ADR-STALE	same documented gap as pendingfault_rest.cfg (README row: all invariants hold except the one this configuration leaves out)

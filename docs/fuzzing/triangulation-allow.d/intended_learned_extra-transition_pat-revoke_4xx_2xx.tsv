@@ -1,0 +1,1 @@
+intended~learned:extra-transition:pat-revoke:4xx>2xx	MODEL-WRONG	plain intended model predates reviewed amendment D7 (revRevokeIdem: revoking an own revoked PAT is idempotent); absent from reviewed~learned, so the reviewed model already predicts the learned output; the amendment cites the code comment

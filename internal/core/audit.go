@@ -558,6 +558,7 @@ func (c *KeyorixCore) LogSecretReadWithProject(ctx context.Context, userID uint,
 		Success:      &t,
 		EventTime:    time.Now(),
 		ActorType:    actorTypeFromContext(ctx),
+		Diff:         agentReleaseAuditDiff(ctx),
 	}
 	if adminID, ok := impersonatorFromContext(ctx); ok {
 		a := adminID

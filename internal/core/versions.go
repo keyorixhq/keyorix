@@ -229,6 +229,12 @@ func (c *KeyorixCore) enforceSecretReadGuardsWith(ctx context.Context, secret *m
 	if err := c.checkRestrictedSecretReadApproval(ctx, secret, userID); err != nil {
 		return err
 	}
+	// ADR-061 A1 §2: an `agent` identity needs the literal secrets.release_to_agent
+	// grant (agent_value_release.go). After the classification gate, before the
+	// schedule, which stays last.
+	if err := c.requireAgentValueRelease(ctx, secret); err != nil {
+		return err
+	}
 	return checkSecretAccessScheduleWith(ctx, secret.ID, loadSchedule, now)
 }
 

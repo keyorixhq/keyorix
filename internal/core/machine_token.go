@@ -862,6 +862,11 @@ func (c *KeyorixCore) AssignMachineRole(ctx context.Context, machineID, roleID u
 			if err := requireMachineGrantNoSoDViolationOn(ctx, tx, machineID, roleID); err != nil {
 				return err
 			}
+			// #5811: the agent admin-tier check again, under the role row lock a
+			// widening role edit also takes.
+			if err := requireAgentRoleNotAdministrativeOn(ctx, tx, m, roleID); err != nil {
+				return err
+			}
 			if err := tx.AssignMachineRole(ctx, machineID, roleID, scope); err != nil {
 				return err
 			}
