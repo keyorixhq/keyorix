@@ -303,7 +303,7 @@ Rules for the split:
   edited in the last commit of their PR;
 - ADR-118 must be Accepted before PR A starts (Andrei approved implementing
   from Proposed on 2026-10-23; the status change is separate from that
-  approval);
+  approval; Accepted 2026-12-21);
 - all decisions D1-D8 are answered (ADR-118, "Decisions (Andrei,
   2026-10-23)"), so no `adrOpenDecisionRegistry` entry is needed for them.
 

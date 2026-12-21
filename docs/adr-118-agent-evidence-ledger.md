@@ -525,9 +525,9 @@ The report states:
 ## Decisions (Andrei, 2026-10-23)
 
 Andrei answered D1-D8 on 2026-10-23 and approved every recommended option. The
-ADR stays **Proposed**: he approved implementing from the Proposed status, and
-the ADR process has not moved it to Accepted. Each answer below is binding on
-the implementation.
+ADR stayed Proposed at that time: he approved implementing from the Proposed
+status. It was moved to Accepted on 2026-12-21 (see Status). Each answer below
+is binding on the implementation.
 
 - **D1 Identity: a machine identity of type `agent` plus a delegated session.**
   Not a new principal kind. Reason: a new kind adds a third authorization
