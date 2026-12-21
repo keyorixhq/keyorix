@@ -62,7 +62,7 @@ func (h *AuthHandler) FinishWebAuthnRegistration(w http.ResponseWriter, r *http.
 		Password        string          `json:"password"`
 		Credential      json.RawMessage `json:"credential"`
 	}
-	if err := decodeJSON(r, &body); err != nil || len(body.Credential) == 0 {
+	if err := decodeStrictLoginJSON(w, r, &body); err != nil || len(body.Credential) == 0 {
 		sendError(w, "BadRequest", errInvalidRequestBody, http.StatusBadRequest, nil)
 		return
 	}
@@ -145,7 +145,7 @@ func (h *AuthHandler) DeleteWebAuthnCredential(w http.ResponseWriter, r *http.Re
 	}
 	// An empty body simply fails the re-auth check below; only malformed JSON is a
 	// bad request.
-	if err := decodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
+	if err := decodeStrictLoginJSON(w, r, &body); err != nil && !errors.Is(err, io.EOF) {
 		sendError(w, "BadRequest", errInvalidRequestBody, http.StatusBadRequest, nil)
 		return
 	}
@@ -208,7 +208,7 @@ func (h *AuthHandler) FinishWebAuthnReauth(w http.ResponseWriter, r *http.Reques
 		WebAuthnSession string          `json:"webauthn_session"`
 		Credential      json.RawMessage `json:"credential"`
 	}
-	if err := decodeJSON(r, &body); err != nil || len(body.Credential) == 0 {
+	if err := decodeStrictLoginJSON(w, r, &body); err != nil || len(body.Credential) == 0 {
 		sendError(w, "BadRequest", errInvalidRequestBody, http.StatusBadRequest, nil)
 		return
 	}
@@ -554,16 +554,12 @@ func (h *AuthHandler) writeWebAuthnErr(w http.ResponseWriter, err error) {
 	sendError(w, "Error", msg, http.StatusBadRequest, nil)
 }
 
-// decodeStrictLoginJSON decodes exactly one JSON value from a webauthn login
-// request body: bytes after the value are refused (decodeStrictJSONBody) and a
-// body longer than maxWebAuthnBody is refused instead of silently truncated
-// (#5683).
+// decodeStrictLoginJSON decodes exactly one JSON value from a webauthn request
+// body (the login handlers, #5683, and the authenticated registration, delete
+// and re-auth handlers, #5714): bytes after the value are refused
+// (decodeStrictJSONBody) and a body longer than maxWebAuthnBody is refused
+// instead of silently truncated.
 func decodeStrictLoginJSON(w http.ResponseWriter, r *http.Request, v any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxWebAuthnBody)
 	return decodeStrictJSONBody(r, v)
-}
-
-// decodeJSON decodes a size-capped JSON request body.
-func decodeJSON(r *http.Request, v any) error {
-	return json.NewDecoder(io.LimitReader(r.Body, maxWebAuthnBody)).Decode(v)
 }
