@@ -1,0 +1,1 @@
+scripts/docs	none	-	test-only package: check_ruleset_doc_test.go runs scripts/docs/check-ruleset-doc.sh offline against a recorded ruleset and synthetic SDLC.md text (no non-test Go code)	test-helper
