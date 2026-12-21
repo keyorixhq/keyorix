@@ -39,7 +39,8 @@ func (f *authFetcher) Fetch(_ context.Context, ref string) ([]byte, error) {
 
 // TestFetcher_StatusDecidesClassification: the split comes from the HTTP status only, never
 // from message text. A 401 whose body says "not found" is ErrUnauthorized, not Gone; a
-// 403/404 whose body says "unauthorized" is Gone, not ErrUnauthorized.
+// 404 whose body says "unauthorized" is Gone (by its reason), not ErrUnauthorized; a 403
+// is never Gone, whatever its body says (#5593).
 func TestFetcher_StatusDecidesClassification(t *testing.T) {
 	cases := []struct {
 		status   int
@@ -48,7 +49,9 @@ func TestFetcher_StatusDecidesClassification(t *testing.T) {
 		wantGone bool
 	}{
 		{http.StatusUnauthorized, `{"error":"not found","message":"secret revoked, access forbidden"}`, true, false},
-		{http.StatusForbidden, `{"error":"unauthorized","message":"401 invalid token"}`, false, true},
+		{http.StatusForbidden, `{"error":"unauthorized","message":"401 invalid token"}`, false, false},
+		{http.StatusForbidden, `{"error":"Forbidden","details":{"reason":"access_revoked"}}`, false, false},
+		{http.StatusForbidden, `{"error":"Forbidden","details":{"reason":"secret_not_found"}}`, false, false},
 		// A 404 is gone only by the server's reason, never by its label or text.
 		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected","details":{"reason":"secret_not_found"}}`, false, true},
 		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected"}`, false, false},

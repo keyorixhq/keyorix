@@ -19,15 +19,15 @@ import (
 	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
-// ErrUpstreamGone is a sentinel a Fetch error wraps when the failure is DEFINITIVE —
-// the secret no longer exists upstream (a 404 on a secret route carrying the server's
-// details.reason "secret_not_found"; never the environment list in any form, see
-// environmentListError) or access to it has been revoked (403) — as opposed to a transient failure
-// (network error, timeout, 5xx) that might clear on the next reconcile pass. #140:
-// the sync loop uses this distinction to actively remove a de-authorized/deleted
-// secret's stale materialized value from the cluster, rather than leaving it as-is
-// indefinitely (which a plain, unclassified fetch error did).
-var ErrUpstreamGone = errors.New("k8ssync: secret not found or access revoked upstream")
+// ErrUpstreamGone is a sentinel a Fetch error wraps only when the server said explicitly
+// that the secret does not exist (for this agent): a 404 on the by-name lookup or the
+// value read whose body carries details.reason "secret_not_found"
+// (INV-KSYNC-gone-only-on-server-reason). Nothing else wraps it: not a 403 (no server
+// path proves a revocation, see forbiddenError), not the environment list in any form
+// (environmentListError), not a transient failure (network error, timeout, 5xx). #140:
+// the sync loop uses it to remove a deleted secret's stale materialized value from the
+// cluster; every other failure leaves the target Secret as it is.
+var ErrUpstreamGone = errors.New("k8ssync: secret not found upstream")
 
 // ErrUnauthorized is what a Fetch error wraps on HTTP 401, classified from the response
 // status alone: the agent's OWN bearer token was rejected (invalid, expired or rotated).
@@ -185,21 +185,52 @@ func secretStateRefusal(resp *http.Response) error {
 // live secret's synced copy.
 const secretNotFoundReason = "secret_not_found"
 
-// notFoundError classifies a 404. It is ErrUpstreamGone only when the body, read through
-// the same bounded reader as secretStateRefusal, is a JSON object whose details.reason is
-// exactly secretNotFoundReason; every other 404 is a plain error that is not gone and
-// says so. The body is never printed.
-func notFoundError(resp *http.Response) error {
+// serverReason returns details.reason of an error body, read through the same bounded
+// reader as secretStateRefusal, or "" when the body is not a JSON object whose details
+// is an object with a string reason. It is the only place a gone decision reads the
+// server's reason from (INV-KSYNC-gone-only-on-server-reason). The body is never printed.
+func serverReason(resp *http.Response) string {
 	var env struct {
 		Details json.RawMessage `json:"details"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, maxResponseBodyBytes)).Decode(&env) == nil && len(env.Details) > 0 {
-		var details struct {
-			Reason string `json:"reason"`
-		}
-		if json.Unmarshal(env.Details, &details) == nil && details.Reason == secretNotFoundReason {
-			return fmt.Errorf("not found (HTTP 404, reason %s): %w", secretNotFoundReason, ErrUpstreamGone)
-		}
+	if json.NewDecoder(io.LimitReader(resp.Body, maxResponseBodyBytes)).Decode(&env) != nil || len(env.Details) == 0 {
+		return ""
+	}
+	var details struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(env.Details, &details) != nil {
+		return ""
+	}
+	return details.Reason
+}
+
+// goneReasons maps an HTTP status to the server reasons that make it ErrUpstreamGone on
+// a secret route. A 403 has none: on the routes the agent calls the server answers 403
+// for a grant that is missing now (never granted, removed, or scoped to another
+// environment), for a secret that does not exist when the caller does not hold the read
+// permission globally (anti-enumeration), for a storage read fault seen by such a
+// caller, for a token used outside its allowed networks and for a server without its
+// core service, and a proxy or ingress answers 403 too. None of them proves a
+// revocation, so no 403 prunes (docs/adr-133-k8s-sync-resolve-secret-by-name.md,
+// 2026-12-21 amendment). A reason a 403 carries anyway is ignored.
+var goneReasons = map[int]string{
+	http.StatusNotFound: secretNotFoundReason,
+}
+
+// isGone reports whether resp, an answer on a secret route, carries the one server
+// reason that makes its status ErrUpstreamGone.
+func isGone(resp *http.Response) bool {
+	want, ok := goneReasons[resp.StatusCode]
+	return ok && serverReason(resp) == want
+}
+
+// notFoundError classifies a 404 on a secret route. It is ErrUpstreamGone only when the
+// body carries secretNotFoundReason (isGone); every other 404 is a plain error that is
+// not gone and says so.
+func notFoundError(resp *http.Response) error {
+	if isGone(resp) {
+		return fmt.Errorf("not found (HTTP 404, reason %s): %w", secretNotFoundReason, ErrUpstreamGone)
 	}
 	return errors.New("the server did not recognise the request (HTTP 404 without the " + secretNotFoundReason +
 		" reason): nothing was removed; the agent and the server must come from the same release")
@@ -375,8 +406,9 @@ func parseRef(ref string) (env, name string, err error) {
 //
 // Statuses are mapped by getJSON as for every other call: 404 is ErrUpstreamGone only
 // with the server's details.reason "secret_not_found" (any other 404, such as an older
-// server's route-not-found, is a plain error that removes nothing), 403 is ErrUpstreamGone,
-// 409 SecretExpired/SecretSuspended wrap their sentinels, 5xx is ErrServerError.
+// server's route-not-found, is a plain error that removes nothing), 403 is a plain error
+// that removes nothing, 409 SecretExpired/SecretSuspended wrap their sentinels, 5xx is
+// ErrServerError.
 func (f *KeyorixFetcher) resolveID(ctx context.Context, env, name string) (id, envID uint, err error) {
 	envID, err = f.resolveEnvironmentID(ctx, env)
 	if err != nil {
@@ -582,7 +614,10 @@ func (f *KeyorixFetcher) get(ctx context.Context, path string, out any, secretRo
 		return fmt.Errorf("not authorized (HTTP 401) — check the agent's token is valid and not expired or rotated: %w", ErrUnauthorized)
 	}
 	if resp.StatusCode == http.StatusForbidden {
-		return fmt.Errorf("not authorized (HTTP 403) — check the agent's permissions: %w", ErrUpstreamGone)
+		// Never ErrUpstreamGone (goneReasons has no 403 entry): the Secret stays.
+		return errors.New("access denied (HTTP 403): nothing was removed; check that the agent's machine identity " +
+			"still holds secrets.read on the project and environment, that its token is allowed from this network, " +
+			"and that no proxy or ingress in front of Keyorix refuses the request")
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		if !secretRoute {

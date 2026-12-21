@@ -192,3 +192,45 @@ func TestReconcile_GoneSignalControls(t *testing.T) {
 		assert.Equal(t, []string{liveTargetKey}, s.deleted)
 	})
 }
+
+// INV-KSYNC-gone-only-on-server-reason (#5593): a 403 on any route the agent calls is a
+// plain error, whatever its body (a proxy's HTML page, an empty body, the server's own
+// Forbidden, a forged access_revoked or secret_not_found reason). No server path proves
+// a revocation with a 403, so the one live target survives byte for byte.
+func TestReconcile_ForbiddenNeverPrunes(t *testing.T) {
+	forbid := func(path, ct, body string) func(w http.ResponseWriter, r *http.Request) bool {
+		return func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path != path {
+				return false
+			}
+			if ct != "" {
+				w.Header().Set("Content-Type", ct)
+			}
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(body))
+			return true
+		}
+	}
+	const (
+		envs   = "/api/v1/projects/7/environments"
+		byName = "/api/v1/secrets/by-name"
+		value  = "/api/v1/secrets/42"
+	)
+	for _, tc := range []struct {
+		name     string
+		override func(w http.ResponseWriter, r *http.Request) bool
+	}{
+		{"proxy HTML 403 on by-name", forbid(byName, "text/html", `<html><body><h1>403 Forbidden</h1>nginx</body></html>`)},
+		{"empty 403 on by-name", forbid(byName, "", "")},
+		{"server Forbidden on by-name", forbid(byName, "application/json", `{"success":false,"error":"Forbidden","message":"Access denied","code":403}`)},
+		{"forged access_revoked on by-name", forbid(byName, "application/json", `{"success":false,"error":"Forbidden","code":403,"details":{"reason":"access_revoked"}}`)},
+		{"forged secret_not_found on by-name", forbid(byName, "application/json", `{"success":false,"error":"Forbidden","code":403,"details":{"reason":"secret_not_found"}}`)},
+		{"proxy HTML 403 on the value read", forbid(value, "text/html", `<html>403</html>`)},
+		{"server Forbidden on the value read", forbid(value, "application/json", `{"success":false,"error":"Forbidden","message":"Access denied","code":403}`)},
+		{"proxy HTML 403 on the environment list", forbid(envs, "text/html", `<html>403</html>`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertLiveTargetUntouched(t, goneSignalServer(t, tc.override), 2, "HTTP 403", "nothing was removed", "secrets.read")
+		})
+	}
+}
