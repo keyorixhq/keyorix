@@ -1,0 +1,76 @@
+// Command statevocab lists the enum-like types of the root module (a named
+// integer or string type with at least three constants in one const block),
+// the struct fields and variables that hold them, and every site that stores a
+// value into one, with the enclosing function and, when it is a simple `if` or
+// `case` on the same target, the guard.
+//
+// It is a comparison aid, not a verdict: a row never asserts a defect. The
+// output is JSON plus a Markdown digest, deterministic (sorted, no clock, no
+// absolute paths) and digest-only (names and file:line, never code bodies).
+//
+// What the scan does not see: stores through reflection, gorm Updates maps,
+// SQL, function arguments and return values, stores into slices or maps, and
+// code under _test.go files or marked generated.
+//
+// Usage (from the repository root):
+//
+//	go run ./scripts/fuzzing/statevocab -json out.json -md out.md
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+func run(args []string, out, errw io.Writer) int {
+	fs := flag.NewFlagSet("statevocab", flag.ContinueOnError)
+	fs.SetOutput(errw)
+	root := fs.String("root", ".", "root module directory")
+	pats := fs.String("packages", "./...", "comma-separated go list patterns")
+	jsonOut := fs.String("json", "", "write the JSON scan to this file")
+	mdOut := fs.String("md", "", "write the Markdown digest to this file")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	_, _ = fmt.Fprintln(errw, "statevocab: loading and type-checking packages (can take a minute on the full module)")
+	res, err := Scan(Config{Dir: *root, Patterns: strings.Split(*pats, ",")})
+	if err != nil {
+		_, _ = fmt.Fprintln(errw, "statevocab:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(errw, "statevocab: %d enum-like types, %d state variables, %d sites, %d load errors\n",
+		len(res.Types), len(res.StateVars), len(res.Sites), len(res.LoadErrors))
+
+	var md strings.Builder
+	writeMarkdown(res, &md)
+	if *jsonOut != "" {
+		b, err := writeJSON(res)
+		if err != nil {
+			_, _ = fmt.Fprintln(errw, "statevocab:", err)
+			return 1
+		}
+		// #nosec G306 -- generated report, not a secret
+		if err := os.WriteFile(*jsonOut, b, 0o644); err != nil {
+			_, _ = fmt.Fprintln(errw, "statevocab:", err)
+			return 1
+		}
+		_, _ = fmt.Fprintln(errw, "statevocab: wrote", *jsonOut)
+	}
+	if *mdOut != "" {
+		// #nosec G306 -- generated report, not a secret
+		if err := os.WriteFile(*mdOut, []byte(md.String()), 0o644); err != nil {
+			_, _ = fmt.Fprintln(errw, "statevocab:", err)
+			return 1
+		}
+		_, _ = fmt.Fprintln(errw, "statevocab: wrote", *mdOut)
+	}
+	if *jsonOut == "" && *mdOut == "" {
+		_, _ = fmt.Fprint(out, md.String())
+	}
+	return 0
+}
