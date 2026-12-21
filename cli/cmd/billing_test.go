@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +51,27 @@ func TestRunBillingReport_InvalidFromRejected(t *testing.T) {
 	billingReportTo = "2026-02-01T00:00:00Z"
 	if err := billingReportCmd.RunE(billingReportCmd, nil); err == nil {
 		t.Fatal("billing report with an invalid --from returned no error")
+	}
+}
+
+func TestBillingStatusError_LicenceRefusalSaysLicenceNotRBAC(t *testing.T) {
+	body := []byte(`{"error":"Forbidden","message":"FinOps billing reports require a commercial license (feature: billing)"}`)
+	err := billingStatusError("get billing report", http.StatusForbidden, body)
+	got := err.Error()
+	for _, want := range []string{"commercial license", "licence feature is not enabled", "keyorix license status"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("licence refusal: want %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "project admin") {
+		t.Fatalf("licence refusal must not give RBAC advice, got %q", got)
+	}
+}
+
+func TestBillingStatusError_PermissionRefusalKeepsRBACHint(t *testing.T) {
+	body := []byte(`{"error":"Forbidden","message":"missing permission audit.read"}`)
+	got := billingStatusError("get billing report", http.StatusForbidden, body).Error()
+	if !strings.Contains(got, "project admin") || strings.Contains(got, "licence") {
+		t.Fatalf("a permission refusal keeps the RBAC hint and says nothing of the licence, got %q", got)
 	}
 }

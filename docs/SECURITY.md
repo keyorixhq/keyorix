@@ -1,7 +1,7 @@
 # Security documentation
 
 Keyorix is a self-hosted secrets manager: encryption at rest, authentication
-(sessions, PAT, machine identities, OIDC, SAML SSO, TOTP MFA, WebAuthn/passkeys),
+(sessions, PAT, machine identities, OIDC, SAML SSO, TOTP MFA, WebAuthn/passkeys as a server API only, off by default),
 scoped RBAC, and a tamper-evident audit trail, deployed entirely inside your own
 infrastructure. This page is the index into the security documentation. For what
 is implemented and how, follow the links below; this page is deliberately short.

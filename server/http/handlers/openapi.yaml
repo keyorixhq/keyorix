@@ -9743,6 +9743,11 @@ components:
         days_overdue: {type: integer}
         is_overdue: {type: boolean}
         is_approaching: {type: boolean}
+        last_rotation_failed:
+          type: boolean
+          description: >-
+            True when the covering policy's most recent rotation attempt failed after this
+            secret was last rotated (the scheduler tried and failed). Omitted when false.
     DynamicSecretConfig:
       type: object
       description: A registered dynamic-secret target config (ADR-108 PR 1 addition).

@@ -1,0 +1,2 @@
+### Security
+- **Web image: busybox, busybox-binsh and ssl_client floored at 1.37.0-r35.** The nightly Trivy gate on the web image reported two HIGH busybox findings, CVE-2026-124747 (fixed in 1.37.0-r35) and CVE-2026-38754 (fixed in 1.37.0-r33), against the r32 the previous floor allowed. `web/Dockerfile` now requires `>=1.37.0-r35` for all three packages and `deploy/web_dockerfile_floors_test.go` fails PR CI if a floor drops below it. The build fails loudly, instead of silently shipping an older busybox, if Alpine 3.24 does not yet publish r35.

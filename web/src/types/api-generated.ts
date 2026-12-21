@@ -6466,6 +6466,8 @@ export interface components {
             days_overdue?: number;
             is_overdue?: boolean;
             is_approaching?: boolean;
+            /** @description True when the covering policy's most recent rotation attempt failed after this secret was last rotated (the scheduler tried and failed). Omitted when false. */
+            last_rotation_failed?: boolean;
         };
         /** @description A registered dynamic-secret target config (ADR-108 PR 1 addition). */
         DynamicSecretConfig: {

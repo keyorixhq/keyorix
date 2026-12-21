@@ -1,0 +1,1 @@
+internal/fuzzutil/arithcheck	none	-	ARITH-1 (arith-1/overflow): test-only math/big checks for multiplication, addition and integer conversion plus a boundary-value table, imported only by _test.go files; no production import, no auth, storage or network decisions in the product; self-tested by internal/fuzzutil/arithcheck/arithcheck_test.go	test-helper

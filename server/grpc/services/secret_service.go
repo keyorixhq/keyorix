@@ -835,6 +835,11 @@ func mapSecretError(ctx context.Context, err error) error {
 		return status.Error(codes.PermissionDenied, reason)
 	}
 	unclassified := secretErrorUnclassified(err)
+	// The refusal names only the caller's own ref, the backend and the backend's reason;
+	// SetSecretAutoRotate produces it after the admin-authority gate.
+	if msg, ok := core.RotationRefRefusalMessage(err); ok {
+		return status.Error(codes.InvalidArgument, msg)
+	}
 	if unclassified && errors.Is(err, core.ErrSecretAlreadyExists) {
 		return status.Error(codes.AlreadyExists, secretAlreadyExistsText)
 	}
