@@ -146,6 +146,7 @@ func TestRequireHTTPSURL_UnknownScheme(t *testing.T) {
 // server returns a 200 with a non-null envelope but nil/absent "data" field.
 func TestGetJSON_EmptyData(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(agentPolicyHeader, "1")
 		_, _ = w.Write([]byte(`{"other_field":"value"}`))
 	}))
 	defer srv.Close()
@@ -159,6 +160,7 @@ func TestGetJSON_EmptyData(t *testing.T) {
 // TestGetJSON_MalformedJSON covers the json decode failure in getJSON.
 func TestGetJSON_MalformedJSON(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(agentPolicyHeader, "1")
 		_, _ = w.Write([]byte(`not-json`))
 	}))
 	defer srv.Close()
@@ -210,6 +212,7 @@ func TestGetJSON_LargeBodyCapped(t *testing.T) {
 	// limit before finishing the read and return a decode error.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(agentPolicyHeader, "1")
 		// Write a valid prefix, then fill well past 10 MiB so LimitReader truncates.
 		_, _ = w.Write([]byte(`{"data":{"value":"`))
 		pad := make([]byte, 11<<20) // 11 MiB of 'A'
