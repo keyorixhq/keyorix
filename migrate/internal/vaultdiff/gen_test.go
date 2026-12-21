@@ -11,7 +11,7 @@ import (
 
 func TestDecode_EveryInputIsAValidSet(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		b := make([]byte, rng.Intn(80))
 		rng.Read(b)
 		recs := Decode(b)
@@ -46,7 +46,7 @@ func TestEncodeDecode_RoundTrip(t *testing.T) {
 func TestGenerator_CoversEveryStanzaForm(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	forms := map[string]bool{}
-	for i := 0; i < 3000; i++ {
+	for range 3000 {
 		b := make([]byte, 7*MaxRecs)
 		rng.Read(b)
 		ps := GenPolicies(b)
@@ -81,7 +81,7 @@ func TestGenerator_CoversEveryStanzaForm(t *testing.T) {
 // parsed form, so a renderer the parser cannot read would make the whole run vacuous.
 func TestPolicyHCL_ParsesWithProductionParser(t *testing.T) {
 	rng := rand.New(rand.NewSource(3))
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		b := make([]byte, 7*MaxRecs)
 		rng.Read(b)
 		for _, p := range GenPolicies(b) {

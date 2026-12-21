@@ -245,7 +245,7 @@ func Queries(ps []Policy) []string {
 		// An even stride, not a prefix cut: the sorted order groups by mount, and a cut would
 		// drop every probe of the last mount.
 		kept := make([]string, 0, MaxQueries)
-		for i := 0; i < MaxQueries; i++ {
+		for i := range MaxQueries {
 			kept = append(kept, out[i*len(out)/MaxQueries])
 		}
 		out = kept

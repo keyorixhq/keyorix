@@ -63,7 +63,7 @@ func isGlob(pattern string) bool { return strings.HasSuffix(pattern, "*") }
 
 func plusCount(pattern string) int {
 	n := 0
-	for _, s := range strings.Split(pattern, "/") {
+	for s := range strings.SplitSeq(pattern, "/") {
 		if s == "+" {
 			n++
 		}
@@ -76,7 +76,7 @@ func isExact(pattern string) bool { return !isGlob(pattern) && plusCount(pattern
 // firstWildcard is the offset of the first "+" segment or the trailing "*" (len when none).
 func firstWildcard(pattern string) int {
 	pos := 0
-	for _, s := range strings.Split(pattern, "/") {
+	for s := range strings.SplitSeq(pattern, "/") {
 		if s == "+" {
 			return pos
 		}

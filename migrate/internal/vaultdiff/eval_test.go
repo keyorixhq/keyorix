@@ -66,7 +66,7 @@ func TestLocal_Semantics(t *testing.T) {
 // precedence rules of the evaluators would never be exercised.
 func TestGenerator_OverlappingStanzasAreReachable(t *testing.T) {
 	rng := rand.New(rand.NewSource(11))
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		b := make([]byte, RecSize*MaxRecs)
 		rng.Read(b)
 		ps := GenPolicies(b)
@@ -104,7 +104,7 @@ func (f *fakeVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	if r.Header.Get("X-Vault-Token") != "root-test" {
 		f.badHeader++
-		http.Error(w, `{"errors":["permission denied"]}`, 403)
+		http.Error(w, `{"errors":["permission denied"]}`, http.StatusForbidden)
 		return
 	}
 	raw, _ := io.ReadAll(r.Body)
@@ -161,7 +161,7 @@ func TestReal_AgainstFakeServer(t *testing.T) {
 		real := &Real{Addr: srv.URL, Token: "root-test", Client: srv.Client()}
 		rng := rand.New(rand.NewSource(5))
 		checked := 0
-		for i := 0; i < 60; i++ {
+		for range 60 {
 			b := make([]byte, RecSize*MaxRecs)
 			rng.Read(b)
 			ps := GenPolicies(b)

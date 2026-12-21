@@ -335,7 +335,7 @@ func TestVaultDiff_GeneratedCorpus(t *testing.T) {
 	}
 	var inputs [][]byte
 	inputs = append(inputs, seeds...)
-	for i := 0; i < 400; i++ {
+	for i := range 400 {
 		inputs = append(inputs, rngBytes(i))
 	}
 	found := map[string]int{}
