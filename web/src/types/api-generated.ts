@@ -10849,14 +10849,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Envelope `{data, message}`. `data` is the created comment. */
-            200: {
+            /** @description Envelope `{data, message}`. `data.comment` is the created comment. */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        data?: components["schemas"]["SecretVersionComment"];
+                        data?: {
+                            comment?: components["schemas"]["SecretVersionComment"];
+                        };
                     };
                 };
             };

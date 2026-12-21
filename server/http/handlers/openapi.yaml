@@ -3646,14 +3646,17 @@ paths:
               properties:
                 comment: {type: string}
       responses:
-        '200':
-          description: Envelope `{data, message}`. `data` is the created comment.
+        '201':
+          description: Envelope `{data, message}`. `data.comment` is the created comment.
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  data: {$ref: '#/components/schemas/SecretVersionComment'}
+                  data:
+                    type: object
+                    properties:
+                      comment: {$ref: '#/components/schemas/SecretVersionComment'}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
