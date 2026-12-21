@@ -134,7 +134,7 @@ func Classify(sql string, sc *Schema) Stmt {
 			if t.is("update") && j < len(toks) && toks[j].is("or") {
 				j += 2 // UPDATE OR REPLACE
 			}
-			name, next := readTable(toks, j)
+			name, next := readTable(toks, j, t.is("into"))
 			if name == "" {
 				continue
 			}
@@ -195,7 +195,7 @@ func Classify(sql string, sc *Schema) Stmt {
 
 // readTable reads [schema.]table at toks[i] and returns the lowercase table name and
 // the index after it (and after an alias).
-func readTable(toks []token, i int) (string, int) {
+func readTable(toks []token, i int, insertTarget bool) (string, int) {
 	if i >= len(toks) || toks[i].kind != tIdent || (!toks[i].quoted && sqlKeywords[toks[i].text]) {
 		return "", i
 	}
@@ -206,6 +206,9 @@ func readTable(toks []token, i int) (string, int) {
 		i += 2
 	}
 	if i < len(toks) && toks[i].isPunct("(") {
+		if insertTarget {
+			return name, i // INSERT INTO t (columns): the list is not an alias
+		}
 		return "", i // table-valued function
 	}
 	if i < len(toks) && toks[i].is("as") {
