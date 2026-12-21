@@ -25,7 +25,7 @@ type DocRow struct {
 // skipped; a row with the wrong number of columns, an unknown kind or a
 // malformed transition is an error, so a typo cannot silently drop a row.
 func ReadDoc(path string) ([]DocRow, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- comparison file named on the tool's command line
 	if err != nil {
 		return nil, err
 	}

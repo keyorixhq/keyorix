@@ -26,7 +26,7 @@ type ClassRow struct {
 
 // ReadClasses parses the classification TSV (key, class, evidence).
 func ReadClasses(path string) (map[string]ClassRow, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- classification file named on the tool's command line
 	if err != nil {
 		return nil, err
 	}
