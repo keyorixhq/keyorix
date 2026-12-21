@@ -308,14 +308,17 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Sign-in and sessions
 
-- **The CLI cannot complete a WebAuthn passkey second factor.** An account whose only second
-  factor is a passkey cannot sign in with `keyorix login`.
-  - You see: `this account's only second factor is a WebAuthn passkey, which this CLI cannot
-    complete` (`cli/cmd/login.go`).
+- **Passkey (WebAuthn) sign-in is not available in the CLI or the web UI.** Passkeys are a
+  server API only, off by default (`webauthn.enabled`); no shipped client completes the
+  ceremony. An account whose only second factor is a passkey cannot sign in with
+  `keyorix login` or in the web UI.
+  - You see: `this account's only second factor is a WebAuthn passkey, and passkey sign-in is
+    not available yet` (`cli/cmd/login.go`).
   - Data or access: access only; the account is not locked and nothing is exposed.
-  - Workaround: sign in with the web UI, or create a personal access token there and set
-    `KEYORIX_TOKEN` for CLI use (the CLI's own error says so). WebAuthn is for interactive
-    human login, not for PAT, machine or OIDC paths.
+  - Workaround: use an existing personal access token (`KEYORIX_TOKEN`), or have an
+    administrator reset the account's second factor (`keyorix mfa-reset`, or on the server
+    host `keyorix-server admin reset-mfa`; see [lost-totp-runbook.md](lost-totp-runbook.md)),
+    then enrol an authenticator app at the next sign-in.
   - Tracked: ADR-036, "Deferred". Fix trigger: none set.
 - **WebAuthn policy is fixed.** The only settings are `webauthn.rp_id`, `rp_display_name` and
   `rp_origins`. There is no "remember this device" skip, no per-credential user-verification
