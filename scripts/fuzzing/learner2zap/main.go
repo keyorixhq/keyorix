@@ -76,11 +76,11 @@ func export(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(*out, 0o755); err != nil {
+	if err := os.MkdirAll(*out, 0o750); err != nil {
 		return err
 	}
 	for name, b := range files {
-		if err := os.WriteFile(filepath.Join(*out, name), b, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(*out, name), b, 0o600); err != nil {
 			return err
 		}
 	}
@@ -137,7 +137,9 @@ func atoi(s string) int {
 // jarClient sends with a plain http.Client; cookies are handled by the runner.
 type jarClient struct{ c *http.Client }
 
-func (j jarClient) Do(r *http.Request) (*http.Response, error) { return j.c.Do(r) }
+func (j jarClient) Do(r *http.Request) (*http.Response, error) {
+	return j.c.Do(r) // #nosec G704 -- replay tool: the target is the operator's -base flag
+}
 
 func replay(args []string) error {
 	fs := flag.NewFlagSet("replay", flag.ExitOnError)
@@ -159,7 +161,7 @@ func replay(args []string) error {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	bad := 0
 	for _, f := range fs.Args() {
-		b, err := os.ReadFile(f)
+		b, err := os.ReadFile(f) // #nosec G304 -- operator-supplied scenario path
 		if err != nil {
 			return err
 		}

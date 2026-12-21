@@ -4,7 +4,7 @@ import "fmt"
 
 const (
 	profilePath = "/api/v1/auth/profile"
-	opsBearer   = "${TOKEN:ops}"
+	opsBearer   = "${TOKEN:ops}" // #nosec G101 -- placeholder resolved by the runner, not a credential
 )
 
 // NonExportable is a symbol (or claim) that cannot be driven over HTTP.
@@ -73,7 +73,7 @@ func stepsFor(sym string, c Conventions) ([]Step, bool) {
 	case "list-tokens":
 		return []Step{{Method: "GET", Path: "/api/v1/auth/tokens", Jar: "main"}}, true
 	case "use-pat":
-		return []Step{profile(Step{Bearer: "${CAPTURE:pat|kx_pat_not-a-real-token-held}"})}, true
+		return []Step{profile(Step{Bearer: "${CAPTURE:pat|kx_pat_not-a-real-token-held}"})}, true // #nosec G101 -- placeholder with a deliberately invalid fallback, not a credential
 	case "other-login":
 		return []Step{login("${PASSWORD:user-a}", "other", "challenge_other"), mfa("${TOTP:user-a}", "challenge_other", "other")}, true
 	case "use-other":
