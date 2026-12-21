@@ -54,6 +54,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -740,6 +741,25 @@ func acCheckRoleLookupFault(t *testing.T, w *acWorld, st *acIterState) {
 // unaffected.
 const acdMaxBcryptOpsPerKind = 3
 
+// acdUseCheapPasswordHashing lowers the password-hash work factor to bcrypt's
+// minimum for this fuzz target only (the same test seam server/authzdiff and
+// server/faultops use package-wide) and restores the production factor when
+// the target finishes. It must run before acBuildWorld so the baseline hash is
+// created at the lowered factor. The differential oracles are unchanged: they
+// compare the auth cache against storage and never read the work factor.
+//
+// What this does NOT verify: behaviour at the production factor (the timing
+// equalisation of the login paths is covered by internal/timingcheck), and the
+// advisory CPU figure of the resguard probe is lower than it would be at the
+// production factor (its allocation budget is unaffected: a bcrypt run
+// allocates the same at every factor). The per-kind cap above stays as is.
+func acdUseCheapPasswordHashing(f *testing.F) {
+	f.Helper()
+	prev := core.PasswordHashCost()
+	core.SetBcryptCostForTesting(bcrypt.MinCost)
+	f.Cleanup(func() { core.SetBcryptCostForTesting(prev) })
+}
+
 // acIsBcryptHeavyOp reports whether op dispatches to a full-cost bcrypt call
 // (login or password change). Keep in sync with acRunOp's op%13 switch.
 func acIsBcryptHeavyOp(op byte) bool {
@@ -787,6 +807,7 @@ func acRunProgram(t *testing.T, w *acWorld, program []byte) acProgramStats {
 }
 
 func FuzzAuthCacheDifferential(f *testing.F) {
+	acdUseCheapPasswordHashing(f)
 	w := acBuildWorld(f)
 
 	// login, authed-request, PAT, authed-request, machine-token, authed-request,
