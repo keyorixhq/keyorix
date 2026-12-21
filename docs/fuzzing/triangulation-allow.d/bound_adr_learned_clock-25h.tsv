@@ -1,0 +1,1 @@
+bound:adr~learned:clock-25h	LEARNER-ARTEFACT	no machine has a clock (auth-fsm-learn.md 'Expiries'); the bound is checked live by the ADR replay (TestADRTemporal_Claims: AT-034-07/08 and AT-027-04 are enforced rows), so code and ADR agree, only the models are blind to it
