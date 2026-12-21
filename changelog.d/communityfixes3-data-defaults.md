@@ -1,0 +1,4 @@
+### Fixed
+- **A rotation policy created with `alert_days_before: 0` now keeps 0.** The column default of 7 silently replaced an explicit 0 on insert. A request that omits the field still gets the documented default of 7 (capped below the interval for intervals of 7 days or less). Existing policies are not changed.
+- **`PUT /api/v1/projects/{id}` keeps the stored description when the request omits it.** Toggling `require_mfa` or renaming a project without sending `description` used to replace it with an empty string. Send `"description": ""` to clear it. The change is API-compatible: a client that always sends `description` behaves as before.
+- **`keyorix secret create` says which project and environment it used when you did not choose them,** for example `Project: 1 (default; use --project to choose)`. The defaults themselves are unchanged.

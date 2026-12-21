@@ -7969,6 +7969,7 @@ export interface operations {
             content: {
                 "application/json": {
                     name: string;
+                    /** @description Omit to keep the stored description; an empty string clears it. */
                     description?: string;
                     /** @description ADR-037 per-project security-policy control. Omit (or null) to leave unchanged. Changing it additionally requires roles.assign at the project, not just secrets.write. */
                     require_mfa?: boolean | null;

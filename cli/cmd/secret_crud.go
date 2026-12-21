@@ -153,6 +153,7 @@ func runSecretCreate(cmd *cobra.Command, args []string) error {
 	}
 	// --environment defaults to 1, which is only right for project 1: when the flag was
 	// not given, use the chosen project's own development environment (#3155).
+	envNote := createDefaultNote(cmd, "environment", "--environment")
 	if !cmd.Flags().Changed("environment") && secretCreateProjectID > 0 {
 		envID, ok, derr := defaultEnvironmentForProject(context.Background(), client, secretCreateProjectID)
 		if derr != nil {
@@ -160,6 +161,7 @@ func runSecretCreate(cmd *cobra.Command, args []string) error {
 		}
 		if ok {
 			secretCreateEnvironmentID = envID
+			envNote = " (default: the project's development environment; use --environment to choose)"
 		}
 	}
 	body := apiclient.CreateSecretJSONRequestBody{
@@ -198,8 +200,17 @@ func runSecretCreate(cmd *cobra.Command, args []string) error {
 		}
 		return err
 	}
-	printCreatedSecret(resp.JSON201.Data)
+	printCreatedSecret(resp.JSON201.Data, createDefaultNote(cmd, "project", "--project"), envNote)
 	return nil
+}
+
+// createDefaultNote is the suffix that tells the user a project/environment was not chosen by
+// them: the flag's default applied, and which flag changes it. "" when the flag was given.
+func createDefaultNote(cmd *cobra.Command, flag, usage string) string {
+	if cmd.Flags().Changed(flag) {
+		return ""
+	}
+	return fmt.Sprintf(" (default; use %s to choose)", usage)
 }
 
 // defaultEnvironmentForProject returns the ID of the project's "development" environment. It
@@ -242,13 +253,13 @@ func validEnvironmentsHint(ctx context.Context, client *apiclient.ClientWithResp
 	return fmt.Sprintf("project %d has environments: %s -- pass one with --environment", projectID, strings.Join(parts, ", "))
 }
 
-func printCreatedSecret(s *apiclient.Secret) {
+func printCreatedSecret(s *apiclient.Secret, projectNote, envNote string) {
 	fmt.Println("Secret created successfully!")
 	fmt.Printf("ID:          %d\n", derefSecretInt(s.Id))
 	fmt.Printf("Name:        %s\n", derefStr(s.Name))
 	fmt.Printf("Type:        %s\n", derefStr(s.Type))
-	fmt.Printf("Project:     %d\n", derefSecretInt(s.ProjectId))
-	fmt.Printf("Environment: %d\n", derefSecretInt(s.EnvironmentId))
+	fmt.Printf("Project:     %d%s\n", derefSecretInt(s.ProjectId), projectNote)
+	fmt.Printf("Environment: %d%s\n", derefSecretInt(s.EnvironmentId), envNote)
 	if s.CreatedAt != nil {
 		fmt.Printf("Created:     %s\n", s.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 	}

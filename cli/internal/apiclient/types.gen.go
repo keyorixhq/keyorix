@@ -2366,6 +2366,7 @@ type DeleteProjectParamsForce string
 
 // UpdateProjectJSONBody defines parameters for UpdateProject.
 type UpdateProjectJSONBody struct {
+	// Description Omit to keep the stored description; an empty string clears it.
 	Description *string `json:"description,omitempty"`
 	Name        string  `json:"name"`
 
