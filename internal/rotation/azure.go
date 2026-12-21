@@ -76,6 +76,11 @@ func NewAzureAppSecretExecutor(name string, allowedRefs []string) *AzureAppSecre
 func (e *AzureAppSecretExecutor) Name() string { return e.name }
 func (e *AzureAppSecretExecutor) Type() string { return "azure-app" }
 
+// CheckRef applies the GUID and allowed_refs gate GenerateUpstream applies, without calling Graph (ports.RotationRefChecker).
+func (e *AzureAppSecretExecutor) CheckRef(ref string) error {
+	return quote.ValidateAzureRef(e.name, ref, e.allowedRefs)
+}
+
 // Rotate is not the path for a generate-upstream backend: the secret is minted by Azure.
 func (e *AzureAppSecretExecutor) Rotate(_ context.Context, _, _ string) error {
 	return fmt.Errorf("azure-app: backend mints the new secret upstream; use GenerateUpstream")

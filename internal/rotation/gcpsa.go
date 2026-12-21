@@ -60,6 +60,11 @@ func NewGCPServiceAccountKeyExecutor(name string, allowedRefs []string) *GCPServ
 func (e *GCPServiceAccountKeyExecutor) Name() string { return e.name }
 func (e *GCPServiceAccountKeyExecutor) Type() string { return "gcp-service-account" }
 
+// CheckRef applies the allowed_refs gate GenerateUpstream applies, without calling GCP (ports.RotationRefChecker).
+func (e *GCPServiceAccountKeyExecutor) CheckRef(ref string) error {
+	return checkRefAllowed("gcp-service-account", "account", e.name, e.allowedRefs, ref)
+}
+
 // Rotate is not the path for a generate-upstream backend: the key is minted by GCP.
 func (e *GCPServiceAccountKeyExecutor) Rotate(_ context.Context, _, _ string) error {
 	return fmt.Errorf("gcp-service-account: backend mints the new key upstream; use GenerateUpstream")

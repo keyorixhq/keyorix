@@ -641,6 +641,10 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 	// audit trail (docs/findings/2026-10-02-FINDING-mfa-login-getmfasecret-storage-error-counted-as-wrong-code.md).
 	verified, usedRecovery := false, false
 	var storageErr error
+	// lockReadErr is set when a recovery code matched but the post-consume lock
+	// read failed (#5713): answered like a wrong code, see the tail of the
+	// !verified block.
+	var lockReadErr error
 	// codeMatched records that the submitted code was found CORRECT before a
 	// later storage step failed: such a failure must not be reported as
 	// "unavailable" (see ErrMFAVerificationUnavailable).
@@ -696,7 +700,17 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 			// #5612: the account was locked under the row lock; the code was not spent.
 			return user, false, nil, nil, lockErr
 		}
-		if err != nil {
+		if errors.Is(err, errRecoveryLockReadAfterMatch) {
+			// #5713: the code matched and the lock read after the consume
+			// failed; the consume rolled back with it, so the code was never
+			// accepted. Post-verdict: counted and answered exactly like a wrong
+			// code (the slot stays counted), as recheckLockAfterCredentialMatched
+			// answered this fault before #5704.
+			// The count is taken by the one wrong-code recordFailedLogin below
+			// (a second call site here would break
+			// INV-CORE-mfa-replay-consume-fail-counts-lockout's two-call guard).
+			lockReadErr = err
+		} else if err != nil {
 			storageErr = err
 		} else if consumed {
 			verified, usedRecovery, storageErr = true, true, nil
@@ -732,8 +746,13 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 			c.recordFailedLogin(ctx, user)
 			return user, false, nil, nil, fmt.Errorf("%w: %s: %w", ErrMFAVerificationStorageFailure, i18n.T("ErrorRetrievalFailed", nil), storageErr)
 		}
-		c.auditMFAFailed(ctx, ch.UserID, "login")
+		if lockReadErr == nil {
+			c.auditMFAFailed(ctx, ch.UserID, "login")
+		}
 		c.recordFailedLogin(ctx, user) // count the failed second factor toward the lockout
+		if lockReadErr != nil {
+			return user, false, nil, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, lockReadErr)
+		}
 		return user, false, nil, nil, fmt.Errorf("invalid code")
 	}
 	// Cleared the second factor — but a concurrent burst of failed second-factor
@@ -750,6 +769,10 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 	return user, usedRecovery, consumedTOTPStep, ch.LoginAttemptID, nil
 }
 
+// errRecoveryLockReadAfterMatch marks consumeRecoveryCodeUnlessLocked's fault
+// in the lock read after the consume matched (#5713).
+var errRecoveryLockReadAfterMatch = errors.New("unable to verify account lock state after the recovery code matched")
+
 // consumeRecoveryCodeUnlessLocked is the login second factor's recovery-code
 // consume (#5612). The conditional consume IS the check, so it cannot run after
 // the post-match lock re-check; instead it runs in a transaction under the
@@ -757,7 +780,12 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 // only if the account is not locked, read under that lock before AND after the
 // consume. A locked account rolls the consume back (the code stays unused) and
 // returns lockErr, the same refusal recheckLoginLockFailClosed gives. A wrong
-// code consumes nothing. Storage faults come back as err, pre-verdict as before.
+// code consumes nothing. Storage faults before the code matched come back as
+// err, pre-verdict as before. A fault (or panic) in the lock read AFTER the
+// consume matched rolls the consume back and comes back wrapping
+// errRecoveryLockReadAfterMatch (#5713): the code was evaluated, so the caller
+// counts it and answers it like a wrong code, not with the pre-verdict 503 a
+// wrong code never gets.
 func (c *KeyorixCore) consumeRecoveryCodeUnlessLocked(ctx context.Context, user *models.User, code string) (consumed bool, lockErr, err error) {
 	if !c.loginLockout.Enabled {
 		consumed, err = c.consumeRecoveryCodeRecovering(ctx, c.storage, user.ID, code)
@@ -779,6 +807,18 @@ func (c *KeyorixCore) consumeRecoveryCodeUnlessLocked(ctx context.Context, user 
 		}
 		return false, nil
 	}
+	// A panic in the read after the match is answered like its error, as
+	// markTOTPStepUsedAfterMatch does for the TOTP path (#3277 class).
+	lockedAfterMatch := func(tx storage.Storage) (l bool, lerr error) {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("SECURITY: post-consume lock read for user %d panicked after the recovery code matched; "+
+					"denying it as a post-verdict fault: %v\n%s", user.ID, panicText(r), debug.Stack())
+				l, lerr = false, fmt.Errorf("%w: lock read for user %d: %v", ErrLoginWritePanicked, user.ID, panicText(r))
+			}
+		}()
+		return locked(tx)
+	}
 	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 		consumed = false
 		if l, lerr := locked(tx); lerr != nil {
@@ -790,8 +830,8 @@ func (c *KeyorixCore) consumeRecoveryCodeUnlessLocked(ctx context.Context, user 
 		if cerr != nil || !ok {
 			return cerr
 		}
-		if l, lerr := locked(tx); lerr != nil {
-			return lerr
+		if l, lerr := lockedAfterMatch(tx); lerr != nil {
+			return fmt.Errorf("%w: %w", errRecoveryLockReadAfterMatch, lerr)
 		} else if l {
 			return errLocked
 		}

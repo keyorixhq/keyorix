@@ -30,4 +30,9 @@ func TestPrintInitNextSteps_OrderAndRecoveryKey(t *testing.T) {
 		}
 		last = i
 	}
+	// admin init does not create the recovery key (it needs the database), so the
+	// text must say recover-admin is unusable until the key exists.
+	if !strings.Contains(out, "'admin recover-admin' cannot be used until then") {
+		t.Fatalf("next steps do not say recover-admin is unusable before the recovery key exists:\n%s", out)
+	}
 }

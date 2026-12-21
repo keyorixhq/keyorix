@@ -43,6 +43,11 @@ type RotationPolicyEvaluation struct {
 	DaysOverdue   int        `json:"days_overdue"` // positive = overdue, negative = days remaining
 	IsOverdue     bool       `json:"is_overdue"`
 	IsApproaching bool       `json:"is_approaching"`
+	// LastRotationFailed is true when the covering policy's most recent rotation attempt
+	// failed after this secret was last rotated: it is overdue because the scheduler tried
+	// and failed, not because nobody tried. Only an overdue AutoRotate secret can carry it
+	// (the scheduler attempts no other). Omitted when false.
+	LastRotationFailed bool `json:"last_rotation_failed,omitempty"`
 }
 
 // Rotation-policy lifecycle audit event types. Like other governance mutations,
@@ -429,6 +434,12 @@ func (c *KeyorixCore) EvaluateRotationPolicies(ctx context.Context, projectID, e
 					DaysOverdue:   daysOverdue,
 					IsOverdue:     isOverdue,
 					IsApproaching: isApproaching,
+					// Only a secret the scheduler attempts can have failed: it rotates
+					// AutoRotate secrets that are overdue (collectPolicySecrets), never a
+					// manually rotated or merely approaching one.
+					LastRotationFailed: secret.AutoRotate && isOverdue &&
+						policy.RotationState == RotationStateFailed &&
+						policy.LastStateAt != nil && policy.LastStateAt.After(lastRotated),
 				})
 			}
 		}
