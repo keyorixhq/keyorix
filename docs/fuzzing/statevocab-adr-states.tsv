@@ -55,3 +55,25 @@ mfa (bool lifecycle)	-	state	enrolled	ADR-034	mfa.enrolled/activated/disabled ev
 mfa (bool lifecycle)	-	state	activated	ADR-034	mfa.enrolled/activated/disabled events
 mfa (bool lifecycle)	-	state	disabled	ADR-034	mfa.enrolled/activated/disabled events
 secret version (soft delete)	-	state	deleted	ADR-033	soft-delete via `deleted_at`
+break-glass activation	internal/storage/models.BreakGlassActivation.State	state	expired	models.go comment	active | expired | revoked
+break-glass activation	internal/storage/models.BreakGlassActivation.State	state	revoked	models.go comment	active | expired | revoked
+project membership	internal/storage/models.ProjectMembership.State	transition	invited>revoked	internal/core/membership_lifecycle.go	every non-terminal state may go to revoked
+project membership	internal/storage/models.ProjectMembership.State	transition	identity_verified>revoked	internal/core/membership_lifecycle.go	every non-terminal state may go to revoked
+project membership	internal/storage/models.ProjectMembership.State	transition	provisioned>revoked	internal/core/membership_lifecycle.go	every non-terminal state may go to revoked
+project membership	internal/storage/models.ProjectMembership.State	transition	active>revoked	internal/core/membership_lifecycle.go	every non-terminal state may go to revoked
+machine identity	internal/storage/models.MachineIdentity.State	transition	pending>active	internal/core/machine_identities.go	machineTransitions lists allowed next states. revoked is terminal.
+machine identity	internal/storage/models.MachineIdentity.State	transition	pending>revoked	internal/core/machine_identities.go	machineTransitions lists allowed next states. revoked is terminal.
+machine identity	internal/storage/models.MachineIdentity.State	transition	active>suspended	internal/core/machine_identities.go	machineTransitions lists allowed next states. revoked is terminal.
+machine identity	internal/storage/models.MachineIdentity.State	transition	active>revoked	internal/core/machine_identities.go	machineTransitions lists allowed next states. revoked is terminal.
+machine identity	internal/storage/models.MachineIdentity.State	transition	suspended>active	internal/core/machine_identities.go	machineTransitions lists allowed next states. revoked is terminal.
+machine identity	internal/storage/models.MachineIdentity.State	transition	suspended>revoked	internal/core/machine_identities.go	machineTransitions lists allowed next states. revoked is terminal.
+rotation policy	internal/storage/models.RotationPolicy.RotationState	state	idle	models.go comment	idle | pending | rotating | succeeded | failed
+rotation policy	internal/storage/models.RotationPolicy.RotationState	state	pending	models.go comment	idle | pending | rotating | succeeded | failed
+rotation policy	internal/storage/models.RotationPolicy.RotationState	state	rotating	models.go comment	idle | pending | rotating | succeeded | failed
+rotation policy	internal/storage/models.RotationPolicy.RotationState	state	succeeded	models.go comment	idle | pending | rotating | succeeded | failed
+rotation policy	internal/storage/models.RotationPolicy.RotationState	state	failed	models.go comment	idle | pending | rotating | succeeded | failed
+license state	pkg/licenseverify.State	state	active	ADR-065	`active` (valid, in date)
+license state	pkg/licenseverify.State	state	expiring_soon	ADR-065	`expiring_soon` covers the window before `not_after`
+license state	pkg/licenseverify.State	state	expired	ADR-065	`expired` (past grace)
+license state	pkg/licenseverify.State	state	invalid	ADR-065	`invalid` (unverifiable / deployment-mismatch)
+license state	pkg/licenseverify.State	state	none	ADR-065	`none` (no license)

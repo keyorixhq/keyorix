@@ -80,6 +80,8 @@ type Comparison struct {
 	// NoDocRows lists scanned types for which the TSV has no row at all; their
 	// states are neither confirmed nor refuted.
 	NoDocRows []string `json:"no_doc_rows"`
+	// JudgedSites counts the stores checked against documented transitions.
+	JudgedSites int `json:"judged_sites"`
 }
 
 // Compare diffs res against rows. A transition finding exists only for a type
@@ -96,9 +98,9 @@ func Compare(res *Result, rows []DocRow) *Comparison {
 		k := modulePrefix + r.Code
 		hasDoc[k] = true
 		if r.Kind == "state" {
-			add(docStates, k, r.Value)
+			add(docStates, k, normState(r.Value))
 		} else {
-			add(docTrans, k, r.Value)
+			add(docTrans, k, normState(r.Value))
 		}
 	}
 	out := &Comparison{}
@@ -132,7 +134,11 @@ func Compare(res *Result, rows []DocRow) *Comparison {
 				Detail: "type not found by the scan: " + r.Source})
 			continue
 		}
-		if r.Kind == "state" && !hasConst(et, r.Value) {
+		if r.Kind == "state" && hasConst(et, normState(r.Value)) && !assignedConst(et, normState(r.Value)) {
+			out.DocOnly = append(out.DocOnly, Finding{List: "doc-only", Key: et.Key + "=" + r.Value, Type: et.Key,
+				Detail: "named by " + r.Source + ", in the code vocabulary but never stored at a site the scan sees"})
+		}
+		if r.Kind == "state" && !hasConst(et, normState(r.Value)) {
 			out.DocOnly = append(out.DocOnly, Finding{List: "doc-only", Key: et.Key + "=" + r.Value, Type: et.Key,
 				Detail: "named by " + r.Source + ", absent from the code vocabulary"})
 		}
@@ -142,6 +148,7 @@ func Compare(res *Result, rows []DocRow) *Comparison {
 		if len(docTrans[dk]) == 0 || s.Value == "" || strings.HasPrefix(s.Value, "<") {
 			continue
 		}
+		out.JudgedSites++
 		et := byKey[s.Type]
 		to := constValue(et, s.Value)
 		froms := s.From
@@ -196,11 +203,17 @@ func hasConst(et EnumType, v string) bool {
 // stripped as a prefix (StatusActive of Status is active). String-field
 // vocabularies already hold the value itself.
 func canon(et EnumType, name string) string {
-	n := strings.ToLower(strings.Trim(name, `"`))
+	n := normState(name)
 	if et.Origin == "string-field" {
 		return n
 	}
-	return strings.TrimPrefix(n, strings.ToLower(et.Name))
+	return strings.TrimPrefix(n, normState(et.Name))
+}
+
+// normState is the comparison form of a state name: lower case, no quotes, no
+// underscores, so StateExpiringSoon and expiring_soon meet.
+func normState(s string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.Trim(s, `"`)), "_", "")
 }
 
 // constValue maps a constant name to its value text when it has one, so typed
@@ -232,4 +245,13 @@ func initialState(trans map[string]bool, to string) bool {
 		}
 	}
 	return src
+}
+
+func assignedConst(et EnumType, v string) bool {
+	for _, c := range et.Consts {
+		if canon(et, c.Name) == v {
+			return c.Assigned > 0
+		}
+	}
+	return false
 }

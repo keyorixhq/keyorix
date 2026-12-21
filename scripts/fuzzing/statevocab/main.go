@@ -34,6 +34,9 @@ func run(args []string, out, errw io.Writer) int {
 	pats := fs.String("packages", "./...", "comma-separated go list patterns")
 	jsonOut := fs.String("json", "", "write the JSON scan to this file")
 	mdOut := fs.String("md", "", "write the Markdown digest to this file")
+	classesTSV := fs.String("classes", "", "classification TSV (docs/fuzzing/statevocab-classes.tsv); needs -doc")
+	outDoc := fs.String("out-doc", "", "write the generated report (docs/fuzzing/statevocab.md) to this file")
+	checkDoc := fs.String("check-doc", "", "fail when this generated report differs from a fresh render")
 	docTSV := fs.String("doc", "", "comparison TSV of ADR/model states (docs/fuzzing/statevocab-adr-states.tsv)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -54,6 +57,39 @@ func run(args []string, out, errw io.Writer) int {
 			return 1
 		}
 		res.Comparison = Compare(res, rows)
+	}
+	if *classesTSV != "" {
+		if *docTSV == "" {
+			_, _ = fmt.Fprintln(errw, "statevocab: -classes needs -doc")
+			return 2
+		}
+		classes, err := ReadClasses(*classesTSV)
+		if err != nil {
+			_, _ = fmt.Fprintln(errw, "statevocab:", err)
+			return 1
+		}
+		if errs := CheckClasses(res.Comparison, classes); len(errs) > 0 {
+			for _, e := range errs {
+				_, _ = fmt.Fprintln(errw, "statevocab:", e)
+			}
+			return 1
+		}
+		text := Render(res, res.Comparison, classes)
+		if *outDoc != "" {
+			// #nosec G306 -- generated report, not a secret
+			if err := os.WriteFile(*outDoc, []byte(text), 0o644); err != nil {
+				_, _ = fmt.Fprintln(errw, "statevocab:", err)
+				return 1
+			}
+			_, _ = fmt.Fprintln(errw, "statevocab: wrote", *outDoc)
+		}
+		if *checkDoc != "" {
+			have, err := os.ReadFile(*checkDoc)
+			if err != nil || string(have) != text {
+				_, _ = fmt.Fprintln(errw, "statevocab:", *checkDoc, "is stale; regenerate it with -out-doc")
+				return 1
+			}
+		}
 	}
 	var md strings.Builder
 	writeMarkdown(res, &md)
@@ -78,7 +114,7 @@ func run(args []string, out, errw io.Writer) int {
 		}
 		_, _ = fmt.Fprintln(errw, "statevocab: wrote", *mdOut)
 	}
-	if *jsonOut == "" && *mdOut == "" {
+	if *jsonOut == "" && *mdOut == "" && *outDoc == "" {
 		_, _ = fmt.Fprint(out, md.String())
 	}
 	return 0
