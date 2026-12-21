@@ -4,7 +4,7 @@
 //
 // What it verifies: every Fuzz function whose file can be compiled on
 // linux/amd64 under SOME tag set is declared in targets.d (or in
-// allowlist.tsv with a reason), and every tagged target carries a
+// allowlist.d/ with a reason), and every tagged target carries a
 // `# fuzz-tags:` line naming the tags that make its function exist.
 // What it does NOT verify: that the package compiles under those tags (use
 // `go vet -tags`), that the rig actually passes the tags (the rig reads only
@@ -232,7 +232,7 @@ func Scan(root string) ([]Target, error) {
 		if !strings.HasSuffix(d.Name(), "_test.go") {
 			return nil
 		}
-		src, err := os.ReadFile(p)
+		src, err := os.ReadFile(p) // #nosec G304 G122 -- read-only scan of the repo checkout this dev tool was pointed at; nothing is written
 		if err != nil {
 			return err
 		}
@@ -315,7 +315,7 @@ func ReadList(root string) ([]Listed, error) {
 	}
 	var out []Listed
 	for _, f := range files {
-		fh, err := os.Open(f)
+		fh, err := os.Open(f) // #nosec G304 -- developer tool reads the committed targets.d files it just globbed
 		if err != nil {
 			return nil, err
 		}
@@ -352,26 +352,54 @@ func ReadList(root string) ([]Listed, error) {
 	return out, nil
 }
 
-// Allow is one allowlist.tsv entry: a Fuzz function deliberately not listed.
+// Allow is one allowlist.d entry: a Fuzz function deliberately not listed.
 type Allow struct{ Key, Reason string }
 
-// ReadAllow parses allowlist.tsv: "<dir>|<FuzzName>\t<reason>"; '#' lines and
-// blanks are ignored; an empty reason is an error.
-func ReadAllow(path string) ([]Allow, error) {
-	b, err := os.ReadFile(path)
+// allowFileName is the file name an allowlist key must live in: the key with
+// "/" and "|" replaced by "__", plus ".tsv". The loader rejects any other name,
+// so a key cannot sit in two files.
+func allowFileName(key string) string {
+	return strings.NewReplacer("/", "__", "|", "__").Replace(key) + ".tsv"
+}
+
+// ReadAllow parses the allowlist directory (GUARD-COLLISION-NOV-1: one file per
+// entry, never a shared flat list). Each *.tsv file holds exactly one row
+// "<dir>|<FuzzName>\t<reason>" and is named allowFileName(key); '#' lines and
+// blanks are ignored; a reason under 10 characters is an error. Other files
+// (the README) are ignored.
+func ReadAllow(dir string) ([]Allow, error) {
+	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []Allow
-	for i, line := range strings.Split(string(b), "\n") {
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tsv") {
 			continue
 		}
-		k, r, ok := strings.Cut(line, "\t")
-		if !ok || strings.TrimSpace(r) == "" || len(strings.TrimSpace(r)) < 10 {
-			return nil, fmt.Errorf("targetgap: %s:%d: entry needs a TAB and a reason of at least 10 characters", path, i+1)
+		path := filepath.Join(dir, e.Name())
+		b, err := os.ReadFile(path) // #nosec G304 -- entry of the allowlist directory this dev tool just listed
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, Allow{Key: strings.TrimSpace(k), Reason: strings.TrimSpace(r)})
+		var rows []Allow
+		for i, line := range strings.Split(string(b), "\n") {
+			if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			k, r, ok := strings.Cut(line, "\t")
+			if !ok || len(strings.TrimSpace(r)) < 10 {
+				return nil, fmt.Errorf("targetgap: %s:%d: entry needs a TAB and a reason of at least 10 characters", path, i+1)
+			}
+			rows = append(rows, Allow{Key: strings.TrimSpace(k), Reason: strings.TrimSpace(r)})
+		}
+		if len(rows) != 1 {
+			return nil, fmt.Errorf("targetgap: %s: want exactly one entry, found %d", path, len(rows))
+		}
+		if want := allowFileName(rows[0].Key); e.Name() != want {
+			return nil, fmt.Errorf("targetgap: %s: file for %s must be named %s", path, rows[0].Key, want)
+		}
+		out = append(out, rows[0])
 	}
 	return out, nil
 }
@@ -405,9 +433,9 @@ func Check(tree []Target, list []Listed, allow []Allow) []string {
 		switch {
 		case !ok && allowed[k]:
 		case !ok:
-			probs = append(probs, fmt.Sprintf("MISSING %s (module %s, tags %q, %s): add scripts/fuzzing/targets.d/<slug>__%s.conf or an allowlist.tsv entry with a reason", k, t.Module, t.Tags(), t.Files[0], t.Name))
+			probs = append(probs, fmt.Sprintf("MISSING %s (module %s, tags %q, %s): add scripts/fuzzing/targets.d/<slug>__%s.conf or a scripts/fuzzing/targetgap/allowlist.d/ file with a reason", k, t.Module, t.Tags(), t.Files[0], t.Name))
 		case ok && allowed[k]:
-			probs = append(probs, fmt.Sprintf("allowlist entry %s is listed in targets.d: remove it from allowlist.tsv", k))
+			probs = append(probs, fmt.Sprintf("allowlist entry %s is listed in targets.d: remove its file from allowlist.d/", k))
 		case l.Tags != t.Tags():
 			probs = append(probs, fmt.Sprintf("TAGS %s: tree needs %q, %s carries `# fuzz-tags: %s`", k, t.Tags(), l.File, l.Tags))
 		}

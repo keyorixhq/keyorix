@@ -26,7 +26,7 @@ func TestEveryFuzzFunctionIsInTheTargetList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allow, err := ReadAllow("allowlist.tsv")
+	allow, err := ReadAllow("allowlist.d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestCheckCatchesEachDefect(t *testing.T) {
 		"tags":       {[]Listed{list[0], {Dir: "b", Name: "FuzzB"}}, nil, "TAGS b|FuzzB"},
 		"stale":      {append([]Listed{{Dir: "c", Name: "FuzzC"}}, list...), nil, "STALE list row c|FuzzC"},
 		"allowstale": {list, []Allow{{Key: "z|FuzzZ", Reason: "gone for good"}}, "STALE allowlist entry"},
-		"allowdupe":  {list, []Allow{{Key: "a|FuzzA", Reason: "also listed oops"}}, "remove it from allowlist"},
+		"allowdupe":  {list, []Allow{{Key: "a|FuzzA", Reason: "also listed oops"}}, "remove its file from allowlist"},
 	}
 	for name, c := range cases {
 		p := strings.Join(Check(tree, c.list, c.allow), "\n")
@@ -73,14 +73,43 @@ func TestCheckCatchesEachDefect(t *testing.T) {
 
 func TestAllowlistNeedsReason(t *testing.T) {
 	d := t.TempDir()
-	p := filepath.Join(d, "a.tsv")
+	p := filepath.Join(d, allowFileName("x|FuzzX"))
 	for _, bad := range []string{"x|FuzzX\n", "x|FuzzX\t\n", "x|FuzzX\tshort\n"} {
 		if err := os.WriteFile(p, []byte(bad), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadAllow(p); err == nil {
+		if _, err := ReadAllow(d); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+// TestAllowlistLayout pins the one-file-per-entry contract: a well-formed
+// entry loads, a file whose name does not match its key, or one holding two
+// rows, is refused, and a README next to the entries is ignored.
+func TestAllowlistLayout(t *testing.T) {
+	const row = "x/y|FuzzX\tneeds the patched toolchain overlay\n"
+	write := func(d, name, body string) {
+		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ok := t.TempDir()
+	write(ok, "x__y__FuzzX.tsv", row)
+	write(ok, "README.md", "not an entry\n")
+	got, err := ReadAllow(ok)
+	if err != nil || len(got) != 1 || got[0].Key != "x/y|FuzzX" {
+		t.Fatalf("well-formed entry: got %v, err %v", got, err)
+	}
+	misnamed := t.TempDir()
+	write(misnamed, "other.tsv", row)
+	if _, err := ReadAllow(misnamed); err == nil {
+		t.Error("accepted a file whose name does not match its key")
+	}
+	two := t.TempDir()
+	write(two, "x__y__FuzzX.tsv", row+"x/y|FuzzZ\tneeds the patched toolchain overlay\n")
+	if _, err := ReadAllow(two); err == nil {
+		t.Error("accepted two entries in one file")
 	}
 }
 

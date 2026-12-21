@@ -1,0 +1,1 @@
+internal/dynamic|FuzzTaintMySQLServerInfile	needs -tags taintoverlay AND the patched-toolchain overlay (runtime/taintsink); does not compile on a stock toolchain

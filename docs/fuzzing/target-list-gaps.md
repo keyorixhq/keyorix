@@ -21,7 +21,7 @@ The 6 unlisted targets were all behind a build tag, which is why the existing
   fuzzes (20 s, 218 execs, `new interesting: 2`). **Listed now**, with a `# fuzz-tags: milestones` line, priority `low`.
 - five `Fuzz*Taint*` targets (`-tags taintoverlay`): do **not** compile on a stock toolchain
   (`package runtime/taintsink is not in std`, from `internal/fuzzutil/taint/hook_overlay.go`); they need the patched-toolchain overlay
-  run by the fuzz-corpus wrapper. **Allow-listed** in `scripts/fuzzing/targetgap/allowlist.tsv` with that reason.
+  run by the fuzz-corpus wrapper. **Allow-listed** in `scripts/fuzzing/targetgap/allowlist.d/` (one file per function) with that reason.
   A rig with the overlay toolchain can list them by adding a conf file and deleting the allow-list row.
 
 ## Not reproduced
@@ -56,7 +56,7 @@ pass `-tags`; until it does, the tagged target is listed but compiles to "no suc
 
 `scripts/fuzzing/targetgap` (`go test ./scripts/fuzzing/targetgap/`) scans every module by parsing `_test.go` files
 and evaluating `//go:build` and filename constraints on linux/amd64 (minimal tag set). It fails on: a Fuzz function that is not
-in `targets.d` and not in `allowlist.tsv`; a `# fuzz-tags:` line that differs from the tags the file needs; a list row or
+in `targets.d` and not in `allowlist.d/`; a `# fuzz-tags:` line that differs from the tags the file needs; a list row or
 allow-list row with no Fuzz function behind it; an allow-list row without a reason of at least 10 characters.
 Red proofs run: deleting `internal-saml__FuzzParseResponse.conf` -> a `MISSING` line naming FuzzParseResponse;
 deleting the tags line of the milestones conf -> a `TAGS` line naming the milestones target; plus synthetic cases in `TestCheckCatchesEachDefect`.
