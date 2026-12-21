@@ -150,7 +150,7 @@ func TestADRSeedsFollowEnforcedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	enforced := 0
-	for _, l := range strings.Split(string(raw), "\n") {
+	for l := range strings.SplitSeq(string(raw), "\n") {
 		if f := strings.Split(l, "\t"); len(f) >= 8 && !strings.HasPrefix(l, "#") && f[7] == "enforced" {
 			enforced++
 		}

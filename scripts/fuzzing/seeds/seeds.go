@@ -229,7 +229,7 @@ func adrSeeds(path string) ([]Seed, error) {
 	}
 	var out []Seed
 	row := 0
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "id\t") {
 			continue
 		}
