@@ -138,7 +138,7 @@ func (h *RotationPolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		ProjectID       *uint  `json:"project_id"`
 		EnvironmentID   *uint  `json:"environment_id"`
 		IntervalDays    int    `json:"interval_days" validate:"required,min=1,max=365"`
-		AlertDaysBefore int    `json:"alert_days_before" validate:"min=0,max=90"`
+		AlertDaysBefore *int   `json:"alert_days_before" validate:"omitempty,min=0,max=90"`
 		NotifyOnBreach  bool   `json:"notify_on_breach"`
 	}
 
@@ -149,6 +149,12 @@ func (h *RotationPolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if err := h.validator.Validate(&reqBody); err != nil {
 		h.sendError(w, "ValidationError", "Invalid request data", http.StatusBadRequest, err)
 		return
+	}
+	// An omitted alert_days_before keeps its documented default of 7 (capped below the
+	// interval); an explicit 0 now means 0, "no early warning".
+	alertDays := min(7, reqBody.IntervalDays-1)
+	if reqBody.AlertDaysBefore != nil {
+		alertDays = *reqBody.AlertDaysBefore
 	}
 
 	// Authorize against the policy's target scope from the body.
@@ -179,7 +185,7 @@ func (h *RotationPolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		ProjectID:       reqBody.ProjectID,
 		EnvironmentID:   reqBody.EnvironmentID,
 		IntervalDays:    reqBody.IntervalDays,
-		AlertDaysBefore: reqBody.AlertDaysBefore,
+		AlertDaysBefore: alertDays,
 		NotifyOnBreach:  reqBody.NotifyOnBreach,
 		CreatedBy:       userCtx.Username,
 	}
