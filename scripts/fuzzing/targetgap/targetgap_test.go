@@ -2,7 +2,9 @@ package targetgap
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -146,6 +148,87 @@ func TestMinimalTagSet(t *testing.T) {
 	for n, w := range want {
 		if g, ok := got[n]; !ok || g != w {
 			t.Errorf("%s: got %q want %q", n, g, w)
+		}
+	}
+}
+
+// TestTaggedTargetsReachTheStaleCheck fails when a targets.d entry carrying
+// `# fuzz-tags:` would be reported as stale by the fuzz-targets CI job: either
+// scripts/fuzzing/list-tagged-fuzz-targets.sh does not list the function when
+// run on the real targets.d, or that job no longer feeds the script's output
+// into its real-targets list. The job's untagged `go test -list` passes cannot
+// see such a function (Scan derives its tags from the build constraint), so
+// without both links the entry is flagged stale and the job fails.
+//
+// Does NOT verify: the rest of the job's comparison (untagged passes, missing
+// direction), or that the rig passes the tags when it runs the target.
+func TestTaggedTargetsReachTheStaleCheck(t *testing.T) {
+	list, err := ReadList(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tagged []Listed
+	for _, l := range list {
+		if l.Tags != "" {
+			tagged = append(tagged, l)
+		}
+	}
+	if len(tagged) == 0 {
+		t.Skip("no targets.d entry carries `# fuzz-tags:`: nothing tag-gated to check")
+	}
+
+	ci, err := os.ReadFile(filepath.Join(repoRoot, ".github/workflows/ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := string(ci)
+	start := strings.Index(job, "\n  fuzz-targets:\n")
+	if start < 0 {
+		t.Fatal("ci.yml: no fuzz-targets job")
+	}
+	job = job[start+1:]
+	if end := regexp.MustCompile(`\n  [A-Za-z0-9_-]+:\n`).FindStringIndex(job); end != nil {
+		job = job[:end[0]]
+	}
+	for _, want := range []string{
+		"scripts/fuzzing/list-tagged-fuzz-targets.sh | tee tagged-fuzz-list.txt",
+		"extract_fuzz_targets < tagged-fuzz-list.txt",
+	} {
+		if !strings.Contains(job, want) {
+			t.Errorf("ci.yml fuzz-targets job does not contain %q: its real-targets list is blind to the %d tag-gated targets.d entries", want, len(tagged))
+		}
+	}
+
+	cmd := exec.Command("bash", filepath.Join(repoRoot, "scripts/fuzzing/list-tagged-fuzz-targets.sh"))
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("list-tagged-fuzz-targets.sh: %v\n%s", err, stderr.String())
+	}
+	// Same parse as the job's extract_fuzz_targets: names precede their
+	// package's "ok <import path>" line.
+	const modPrefix = "github.com/keyorixhq/keyorix/"
+	seen := map[string]bool{}
+	var names []string
+	for line := range strings.Lines(string(out)) {
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 0, strings.HasPrefix(f[0], "#"):
+		case f[0] == "?":
+			names = nil
+		case (f[0] == "ok" || f[0] == "FAIL") && len(f) > 1:
+			for _, n := range names {
+				seen[strings.TrimPrefix(f[1], modPrefix)+"|"+n] = true
+			}
+			names = nil
+		default:
+			names = append(names, f[0])
+		}
+	}
+	for _, l := range tagged {
+		if !seen[l.Dir+"|"+l.Name] {
+			t.Errorf("%s (%s, -tags %s) is not in list-tagged-fuzz-targets.sh output: the fuzz-targets job would report it as stale", l.Dir+"|"+l.Name, l.File, l.Tags)
 		}
 	}
 }

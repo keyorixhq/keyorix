@@ -4294,6 +4294,15 @@ jobs:
           # targets.d/fuzzkit-*__Fuzz*.conf entries are reported as stale.
           echo "== true FuzzXxx functions: fuzzkit module (GOWORK=off) =="
           (cd fuzzkit && GOWORK=off go test -list '^Fuzz' ./...) | tee fuzzkit-fuzz-list.txt
+          # Build-tag-gated targets: a targets.d entry carrying `# fuzz-tags:
+          # <tag>[,<tag>]` names a function that exists only under those tags,
+          # so none of the untagged passes above can see it and its entry would
+          # be reported as stale. The script lists each declaring package under
+          # its tags (only those packages, not ./..., so the untagged comparison
+          # is unchanged); the functions it repeats from the untagged root pass
+          # are de-duplicated by the `sort -u` below.
+          echo "== true FuzzXxx functions: tag-gated targets.d entries (-tags) =="
+          scripts/fuzzing/list-tagged-fuzz-targets.sh | tee tagged-fuzz-list.txt
 
           {
             extract_fuzz_targets < root-fuzz-list.txt
@@ -4301,6 +4310,7 @@ jobs:
             extract_fuzz_targets < cli-fuzz-list.txt
             extract_fuzz_targets < migrate-fuzz-list.txt
             extract_fuzz_targets < fuzzkit-fuzz-list.txt
+            extract_fuzz_targets < tagged-fuzz-list.txt
           } > true-targets.txt
           sort -u true-targets.txt -o true-targets.txt
 
