@@ -2,22 +2,28 @@
 # Replays the committed seeds and f.Add inputs of existing fuzz harnesses under extra
 # oracles they were never written with. Replay only: no mutation, <= 60 s per package.
 #   scripts/fuzz/oracle-retrofit.sh [--race] [--only <pkg>] [--count N] [--list]
+#   scripts/fuzz/oracle-retrofit.sh --digest <dir> [--only <target-substring>]
 # Oracles (comma list in KX_RETROFIT_ORACLES, default all): goroutine errlog time mem
 # panic race replay. Output: .scratch/oracle-retrofit/{report.tsv,summary.tsv}.
+# --digest replays the same committed corpora through the stateless probes of
+# internal/fuzzutil/archdiff and writes <dir>/<target>/<seed-sha256>.digest lines (target,
+# seed sha256, result digest, Go version, GOARCH, commit, GOOS) for the cross-architecture
+# comparison, see docs/fuzzing/arch-diff.md. It runs no oracle and writes no seed bytes.
 set -uo pipefail
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT" || exit 2
 act() { echo "oracle-retrofit: $1 $2" | tee -a "${OUT:-/dev/null}/actions.log" >&2; }
 
-RACE=0 ONLY="" COUNT=3 LIST=0
+RACE=0 ONLY="" COUNT=3 LIST=0 DIGEST=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --race) RACE=1 ;;
     --only) ONLY="$2"; shift ;;
     --count) COUNT="$2"; shift ;;
     --list) LIST=1 ;;
-    *) echo "usage: $0 [--race] [--only pkg] [--count N] [--list]" >&2; exit 2 ;;
+    --digest) DIGEST="$2"; shift ;;
+    *) echo "usage: $0 [--race] [--only pkg] [--count N] [--list] | --digest dir [--only target]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -26,6 +32,16 @@ ALLOW=scripts/fuzz/oracle-retrofit.allow.tsv
 OUT=$ROOT/.scratch/oracle-retrofit
 WORK=${TMPDIR:-$ROOT/tmp}/oracle-retrofit
 [ "$LIST" = 1 ] && { grep -v '^#' "$TARGETS"; exit 0; }
+if [ -n "$DIGEST" ]; then
+  mkdir -p "$DIGEST" "$WORK" "$OUT" || exit 2
+  act build "archdiff"
+  go build -o "$WORK/archdiff" ./internal/fuzzutil/archdiff/cmd/archdiff || { act error "archdiff build failed"; exit 2; }
+  act digest "$DIGEST"
+  "$WORK/archdiff" digest -root "$ROOT" -out "$DIGEST" -only "$ONLY" -commit "$(git rev-parse HEAD)" 2> "$WORK/archdiff.log" \
+    || { act error "digest run failed, see $WORK/archdiff.log"; exit 2; }
+  act finish "digests written to $DIGEST"
+  exit 0
+fi
 mkdir -p "$OUT" "$WORK"
 : > "$OUT/actions.log"
 : > "$OUT/report.tsv"
