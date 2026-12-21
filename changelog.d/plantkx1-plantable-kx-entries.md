@@ -1,0 +1,2 @@
+### Testing
+- **Oracle-health entries for five more kx fuzz targets.** `FuzzScheduleInterleavings` (4 plants), `FuzzLastUsedCoalescerSchedule`, `FuzzRevokeOracleSequence` and `FuzzKeyLifecycleCrashKeyLeak` now have planted-defect entries in the nightly suite; `docs/fuzzing/plantable-kx.md` lists which targets stay unplantable and why. Two PG-gated differential targets are reclassified `heavy` in the coverage reasons.

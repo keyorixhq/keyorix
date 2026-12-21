@@ -70,10 +70,11 @@ list the trusted issuers under `oidc.issuers`; tokens are verified against the
 issuer's JWKS.
 
 **Do you support MFA?**
-Yes — **TOTP** (RFC 6238, ADR-034) and **phishing-resistant
-WebAuthn/passkeys** (ADR-036), each with a two-step login and single-use TOTP
-recovery codes; the TOTP secret is encrypted at rest. A second factor (TOTP or
-WebAuthn) is required for password sign-in by default (`security.require_mfa`,
+Yes — **TOTP** (RFC 6238, ADR-034) with a two-step login and single-use
+recovery codes; the TOTP secret is encrypted at rest. **WebAuthn/passkeys**
+(ADR-036) exist as a server API only, off by default (`webauthn.enabled`); neither
+the web UI nor the CLI can complete a passkey sign-in yet. A second factor (TOTP or
+an enrolled passkey) is required for password sign-in by default (`security.require_mfa`,
 on unless set to false). Existing installations get a 30-day grace window after
 upgrade. Either factor satisfies the mandate, and the mandate
 can be scoped to a single sensitive project even when the global policy is off
