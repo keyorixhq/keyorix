@@ -114,10 +114,18 @@ The limits that are variables:
 Each planted-variant test first shows the variant passing every value the
 existing tests and callers use, then shows a boundary seed reporting it.
 
-The `backupfmt` cap oracle has a narrow, logged skip for caps where `limit+1`
-or `maxTotal-totalRead` does not fit in `int64`, and
-`TestArithCapKnownOpenStillOpen` fails once those inputs stop being reported,
-so the skip cannot outlive its reason.
+The `backupfmt` cap oracle found a production defect, issue #5844: at a cap of
+exactly `MaxInt64`, `io.LimitReader(r, limit+1)` wraps to a negative bound and
+reads nothing. It is reachable through the restore flag:
+`admin restore --max-total-bytes 9223372036854775807` makes `DrainGzip` skip
+the gzip CRC/trailing-data check it exists for, and `readCapped` returns 0
+bytes with a nil error when both restore caps are `MaxInt64`. Until #5844 is
+fixed, the oracle skips exactly those caps (known open #5844, logged on every
+skip), and `TestArithCapKnownOpenStillOpen` fails once they stop being
+reported, so the fix for #5844 must delete the skip. Separately,
+`maxTotal-totalRead` overflows only for `maxTotal < 0`, which `ExtractArchive`
+never passes (it replaces `maxTotal <= 0` with the default); that is an
+out-of-domain skip, not a known-open one.
 
 ## What the oracle does NOT verify
 

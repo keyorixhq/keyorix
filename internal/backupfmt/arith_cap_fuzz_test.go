@@ -171,8 +171,8 @@ func FuzzReadCappedArithmetic(f *testing.F) {
 		f.Add(limit, int64(math.MinInt64+1), int64(2), uint16(0))
 	}
 	f.Fuzz(func(t *testing.T, limit, maxTotal, totalRead0 int64, n uint16) {
-		if totalRead0 < 0 { // a running byte count is never negative
-			t.Skip("totalRead is a running byte count, never negative")
+		if reason := outsideReadCappedDomain(maxTotal, totalRead0); reason != "" {
+			t.Skip(reason)
 		}
 		if reason := knownOpenReadCapped(limit, maxTotal, totalRead0); reason != "" {
 			t.Skip(reason)
