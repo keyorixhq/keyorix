@@ -210,7 +210,7 @@ func (s *scanner) rel(fset *token.FileSet, pos token.Pos) (string, int) {
 }
 
 func typeKey(t types.Type) string {
-	n, ok := t.(*types.Named)
+	n, ok := types.Unalias(t).(*types.Named)
 	if !ok || n.Obj().Pkg() == nil {
 		return ""
 	}
@@ -467,8 +467,9 @@ func deref(t types.Type) types.Type {
 	if t == nil {
 		return nil
 	}
+	t = types.Unalias(t)
 	if p, ok := t.Underlying().(*types.Pointer); ok {
-		return p.Elem()
+		return types.Unalias(p.Elem())
 	}
 	return t
 }

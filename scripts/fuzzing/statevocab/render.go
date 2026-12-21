@@ -151,5 +151,16 @@ func Render(res *Result, cmp *Comparison, classes map[string]ClassRow) string {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", cell(RowKey(t)), cl, cell(ev))
 	}
 	b.WriteString("\n")
+	b.WriteString("## State variables for a state-feedback fuzzer\n\n")
+	b.WriteString("The fields a state-guided fuzzer (SGFuzz style, P1) would instrument: one variable per row. \"varies\" means the scan sees two or more distinct constants stored into it, so its value can change a run's feedback; the rest are written from one constant or from none the scan can see, and add no signal unless the stores through function arguments are instrumented.\n\n")
+	b.WriteString("| type | field or variable | values | assignments | distinct constants assigned | varies |\n|---|---|---|---|---|---|\n")
+	for _, v := range res.StateVars {
+		varies := "no"
+		if len(v.Assigned) >= 2 {
+			varies = "yes"
+		}
+		fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %s |\n", cell(RowKey(v.Type)), cell(RowKey(v.Target)), v.Values, v.Assignments, len(v.Assigned), varies)
+	}
+	b.WriteString("\n")
 	return b.String()
 }

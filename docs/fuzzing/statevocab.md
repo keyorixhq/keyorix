@@ -9,7 +9,7 @@ Compares the named states of lifecycle objects in the code with the states the A
 go run ./scripts/fuzzing/statevocab -doc docs/fuzzing/statevocab-adr-states.tsv -classes docs/fuzzing/statevocab-classes.tsv -out-doc docs/fuzzing/statevocab.md
 ```
 
-The scan found 86 enum-like types (named integer or string types with 3 or more constants in one block, plus plain string fields named *Status or *State whose vocabulary has 3 or more values), 59 state variables and 741 assignment sites.
+The scan found 86 enum-like types (named integer or string types with 3 or more constants in one block, plus plain string fields named *Status or *State whose vocabulary has 3 or more values), 58 state variables and 741 assignment sites.
 
 Classes: ADR-STALE (the ADR names something the code no longer does), MODEL-GAP (the code or the intended model has a state the other lacks), CODE-ONLY-INTERNAL (a vocabulary no ADR is about), UNCLEAR (the scan cannot decide; evidence says what was checked), CANDIDATE-DEFECT (needs owner decision).
 
@@ -141,4 +141,69 @@ Scanned types for which the comparison file has no row, so their states are neit
 | server/middleware.queryValueKind | CODE-ONLY-INTERNAL | no ADR names its values: a mechanical scan of docs/adr-*.md found none that backticks 3 or more of its constant values; process-local or tooling vocabulary |
 | tools/oraclehealth.Class | CODE-ONLY-INTERNAL | no ADR names its values: a mechanical scan of docs/adr-*.md found none that backticks 3 or more of its constant values; process-local or tooling vocabulary |
 | tools/oraclehealth.Verdict | CODE-ONLY-INTERNAL | no ADR names its values: a mechanical scan of docs/adr-*.md found none that backticks 3 or more of its constant values; process-local or tooling vocabulary |
+
+## State variables for a state-feedback fuzzer
+
+The fields a state-guided fuzzer (SGFuzz style, P1) would instrument: one variable per row. "varies" means the scan sees two or more distinct constants stored into it, so its value can change a run's feedback; the rest are written from one constant or from none the scan can see, and add no signal unless the stores through function arguments are instrumented.
+
+| type | field or variable | values | assignments | distinct constants assigned | varies |
+|---|---|---|---|---|---|
+| internal/core.AuditIntegrityPosture.VerificationStatus | internal/core.AuditIntegrityPosture.VerificationStatus | 5 | 1 | 0 | no |
+| internal/core.AuditVerifyReport.Status | internal/core.AuditVerifyReport.Status | 5 | 19 | 5 | yes |
+| internal/core.RiskExceptionView.Status | internal/core.RiskExceptionView.Status | 3 | 1 | 0 | no |
+| internal/core.RotationStatusEntry.Status | internal/core.RotationStatusEntry.Status | 3 | 1 | 0 | no |
+| internal/core.SecretRenameOutcome.Status | internal/core.SecretRenameOutcome.Status | 3 | 3 | 3 | yes |
+| internal/core.auditVerifyJob.State | internal/core.auditVerifyJob.State | 3 | 3 | 3 | yes |
+| internal/storage/models.AccessRequest.State | internal/storage/models.AccessRequest.State | 5 | 11 | 5 | yes |
+| internal/storage/models.BreakGlassActivation.State | internal/storage/models.BreakGlassActivation.State | 3 | 6 | 3 | yes |
+| internal/storage/models.DynamicSecretLease.Status | internal/storage/models.DynamicSecretLease.Status | 4 | 5 | 3 | yes |
+| internal/storage/models.MachineIdentity.State | internal/storage/models.MachineIdentity.State | 4 | 4 | 2 | yes |
+| internal/storage/models.ProjectInvitation.State | internal/storage/models.ProjectInvitation.State | 4 | 8 | 4 | yes |
+| internal/storage/models.ProjectMembership.State | internal/storage/models.ProjectMembership.State | 5 | 3 | 0 | no |
+| internal/storage/models.RotationPolicy.RotationState | internal/storage/models.RotationPolicy.RotationState | 5 | 1 | 0 | no |
+| internal/storage/models.SetupToken.State | internal/storage/models.SetupToken.State | 4 | 4 | 4 | yes |
+| internal/storage/models.User.AccountState | internal/storage/models.User.AccountState | 5 | 15 | 3 | yes |
+| tools/sinkinv.Out.State | tools/sinkinv.Out.State | 4 | 4 | 4 | yes |
+| internal/audit/siem.Provider | internal/audit/siem.Config.Provider | 3 | 1 | 0 | no |
+| internal/auditverify.Verdict | internal/auditverify.Result.Verdict | 5 | 2 | 1 | no |
+| internal/core.ControlStatus | internal/core.ControlState.Status | 5 | 17 | 0 | no |
+| internal/core.PermissionLevel | internal/core.PermissionContext.Permission | 4 | 4 | 1 | no |
+| internal/core.PermissionLevel | internal/core.shareGrant.Level | 4 | 6 | 1 | no |
+| internal/core.SecretReadDenialReason | internal/core.SecretReadDenialNote.reason | 11 | 2 | 0 | no |
+| internal/core.SecretReadDenialReason | internal/core.denialKey.reason | 11 | 1 | 0 | no |
+| internal/core.SecretReadDenialReason | internal/core.secretReadDenial.reason | 11 | 4 | 1 | no |
+| internal/core/storage.AuditCountMode | internal/core/storage.AuditFilter.Count | 3 | 20 | 3 | yes |
+| internal/crypto.ProviderTier | internal/crypto.FallbackDowngrade.FromTier | 4 | 2 | 0 | no |
+| internal/crypto.ProviderTier | internal/crypto.FallbackDowngrade.ToTier | 4 | 2 | 0 | no |
+| internal/crypto.TPMFailureClass | internal/crypto.TPMError.Class | 6 | 1 | 0 | no |
+| internal/cryptoinventory.Class | internal/cryptoinventory.Asset.Class | 11 | 12 | 7 | yes |
+| internal/faultstorage.FaultKind | internal/faultstorage.CallRecord.Kind | 4 | 1 | 0 | no |
+| internal/faultstorage.FaultKind | internal/faultstorage.FaultSpec.Kind | 4 | 2 | 0 | no |
+| internal/faultstorage.FaultKind | internal/faultstorage.Trial.Kind | 4 | 1 | 0 | no |
+| internal/fuzzutil/grammar.ProtoWireKind | internal/fuzzutil/grammar.ProtoField.Kind | 5 | 4 | 2 | yes |
+| internal/fuzzutil/grammar.XMLKind | internal/fuzzutil/grammar.XMLItem.Kind | 4 | 6 | 4 | yes |
+| internal/fuzzutil/hostile.Kind | internal/fuzzutil/hostile.Node.K | 7 | 60 | 7 | yes |
+| internal/fuzzutil/mealy.ChangeClass | internal/fuzzutil/mealy.Change.Class | 6 | 2 | 0 | no |
+| internal/fuzzutil/mealy.Kind | internal/fuzzutil/mealy.Difference.Kind | 5 | 3 | 2 | yes |
+| internal/fuzzutil/taint.Class | internal/fuzzutil/taint.Violation.Class | 7 | 1 | 0 | no |
+| internal/fuzzutil/timeoracle.StepKind | internal/fuzzutil/timeoracle.Step.Kind | 3 | 3 | 3 | yes |
+| internal/integrity.State | internal/integrity.Line.State | 6 | 27 | 6 | yes |
+| internal/keyfiles.IntentState | internal/keyfiles.KeySetState.Intent | 4 | 3 | 3 | yes |
+| internal/localca.Problem | internal/localca.Error.Problem | 24 | 1 | 0 | no |
+| internal/mountguard.Kind | internal/mountguard.Finding.Kind | 3 | 3 | 3 | yes |
+| internal/netutil.respState | internal/netutil.respScanner.st | 5 | 7 | 5 | yes |
+| internal/privateca.RotationKind | internal/privateca.Plan.Kind | 3 | 2 | 1 | no |
+| internal/servercert.Kind | internal/servercert.Finding.Kind | 5 | 1 | 0 | no |
+| internal/servercert.Reason | internal/servercert.Error.Reason | 11 | 1 | 0 | no |
+| internal/solewriter.State | internal/solewriter.Guard.state | 3 | 4 | 3 | yes |
+| internal/solewriter.State | internal/solewriter.Status.State | 3 | 2 | 1 | no |
+| internal/storage/models.NotificationSeverity | internal/storage/models.Notification.Severity | 3 | 4 | 1 | no |
+| pkg/licenseverify.State | pkg/licenseverify.Status.State | 5 | 13 | 6 | yes |
+| scripts/ci/authzgate.declKind | scripts/ci/authzgate.decl.kind | 4 | 4 | 4 | yes |
+| scripts/ci/authzgate.mode | scripts/ci/authzgate.plan.mode | 3 | 3 | 1 | no |
+| scripts/e2e/livereplay.Verdict | scripts/e2e/livereplay.Result.Verdict | 3 | 1 | 0 | no |
+| scripts/fuzzing/sinkmap.SinkKind | scripts/fuzzing/sinkmap.Sink.Kind | 7 | 2 | 1 | no |
+| tools/oraclehealth.Class | tools/oraclehealth.MutantReport.Class | 9 | 11 | 5 | yes |
+| tools/oraclehealth.Verdict | tools/oraclehealth.Result.Verdict | 7 | 4 | 2 | yes |
+| tools/oraclehealth.Verdict | tools/oraclehealth.TrialResult.Verdict | 7 | 1 | 0 | no |
 
