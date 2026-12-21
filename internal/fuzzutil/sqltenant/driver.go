@@ -296,7 +296,7 @@ func (r *wRows) ColumnTypeScanType(i int) reflect.Type {
 	if t, ok := r.inner.(driver.RowsColumnTypeScanType); ok {
 		return t.ColumnTypeScanType(i)
 	}
-	return reflect.TypeOf(new(any)).Elem()
+	return reflect.TypeFor[any]()
 }
 
 func (r *wRows) ColumnTypeDatabaseTypeName(i int) string {

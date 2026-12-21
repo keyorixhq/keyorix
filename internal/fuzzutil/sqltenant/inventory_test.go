@@ -31,7 +31,7 @@ func TestInventoryMatchesModels(t *testing.T) {
 	}
 
 	got := map[string]string{}
-	for _, line := range strings.Split(doc[begin:end], "\n") {
+	for line := range strings.SplitSeq(doc[begin:end], "\n") {
 		m := inventoryRow.FindStringSubmatch(line)
 		if m == nil {
 			continue

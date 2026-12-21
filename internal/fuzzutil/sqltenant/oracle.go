@@ -21,6 +21,8 @@ import (
 	"context"
 	"database/sql/driver"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,12 +74,7 @@ func callerFrom(ctx context.Context) (Caller, bool) {
 }
 
 func (c Caller) has(id int64) bool {
-	for _, t := range c.Tenants {
-		if t == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.Tenants, id)
 }
 
 // Hit is one aggregated violation shape.
@@ -300,9 +297,7 @@ func (o *Oracle) Report() Report {
 
 func cloneMap(m map[string]int64) map[string]int64 {
 	out := make(map[string]int64, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
+	maps.Copy(out, m)
 	return out
 }
 

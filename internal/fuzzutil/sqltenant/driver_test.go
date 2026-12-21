@@ -111,7 +111,7 @@ func forBothShapes(t *testing.T, o func() *Oracle, rows func(string) *fakeResult
 		t.Run(name, func(t *testing.T) {
 			oracle := o()
 			db := sql.OpenDB(WrapConnectorWith(&fakeConnector{withCtx: withCtx, rows: rows}, oracle))
-			defer db.Close()
+			defer func() { _ = db.Close() }()
 			fn(t, db, oracle)
 		})
 	}
@@ -123,7 +123,7 @@ func newTestOracle(allow ...AllowRule) func() *Oracle {
 
 func drain(t *testing.T, rows *sql.Rows) {
 	t.Helper()
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var a, b any
 		cols, _ := rows.Columns()
@@ -276,7 +276,7 @@ func TestWrapperForwardsArgumentChecking(t *testing.T) {
 	var checked int
 	oracle := NewOracle(testSchema())
 	db := sql.OpenDB(WrapConnectorWith(&fakeConnector{checked: &checked}, oracle))
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	mustExec(t, db, context.Background(), "UPDATE users SET name = ? WHERE id = ?", "a", 1)
 	if checked != 2 {
 		t.Fatalf("inner CheckNamedValue calls = %d, want 2: the wrapper must not change how arguments are converted", checked)
@@ -286,7 +286,7 @@ func TestWrapperForwardsArgumentChecking(t *testing.T) {
 func TestReportHoldsShapesNotLiterals(t *testing.T) {
 	o := NewOracle(testSchema())
 	db := sql.OpenDB(WrapConnectorWith(&fakeConnector{}, o))
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	mustExec(t, db, context.Background(), "UPDATE secret_nodes SET name = 'hunter2' WHERE id = 4242")
 	b, err := json.Marshal(o.Report())
 	if err != nil {
@@ -341,12 +341,12 @@ func (c *imageConnector) Connect(ctx context.Context) (driver.Conn, error) {
 func TestRawConnectionStillDeserializes(t *testing.T) {
 	var loaded []byte
 	db := sql.OpenDB(WrapConnectorWith(&imageConnector{loaded: &loaded}, NewOracle(testSchema())))
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	conn, err := db.Conn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	err = conn.Raw(func(dc any) error {
 		l, ok := dc.(interface{ Deserialize([]byte) error })
 		if !ok {
