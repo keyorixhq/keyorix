@@ -146,6 +146,7 @@ func runAdminValidatePosture(cfg *config.Config, configPath string) error {
 	collectInsecureSettingsPosture(cfg, explicit, report)
 	collectStartupValidationStatePosture(cfg, fileGraceKnown, fileEnforcedSince, report)
 	collectAuditDurabilityPosture(cfg, report)
+	collectHardeningWarnings(cfg, report)
 	collectIntegrityPosture(cfg, report)
 	report.info(encryption.FIPS140ModeLine())
 	if err := encryption.RunFIPSSelfTest(); err != nil {
