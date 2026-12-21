@@ -245,7 +245,10 @@ func TestClassifySecretReadDenial(t *testing.T) {
 	assert.Equal(t, SecretReadDeniedInternalError, ClassifySecretReadDenial(classifyReadError(assert.AnError, "secret not found")),
 		"a read fault is a failed read")
 	assert.Equal(t, SecretReadDeniedNotFound, ClassifySecretReadDenial(ErrSecretRefNotFound))
-	assert.Len(t, SecretReadDenialReasons(), 9)
+	assert.Equal(t, SecretReadDeniedAgentNotReleased, ClassifySecretReadDenial(fmt.Errorf("x: %w", ErrSecretValueNotReleasedToAgent)))
+	assert.Equal(t, SecretReadDeniedMcpRequiresAgent, ClassifySecretReadDenial(fmt.Errorf("x: %w", ErrMcpRequiresAgentIdentity)))
+	assert.False(t, SecretReadDeniedAgentNotReleased.IsBeforeAuthorization(), "the agent refusal is past authorization")
+	assert.Len(t, SecretReadDenialReasons(), 11)
 }
 
 // The value-read entry points note their refusal on the request's note, and do

@@ -150,6 +150,8 @@ func actorCtx(ctx context.Context, p *principal) context.Context {
 	if p.isMachine() {
 		ctx = core.WithActorType(ctx, core.ActorTypeMachine)
 		ctx = core.WithMachineActor(ctx, p.machineID)
+		// world_test.go creates every machine principal as type "service".
+		ctx = core.WithMachineIdentityType(ctx, core.MachineTypeService)
 	}
 	if p.pat != nil {
 		// the transports attach a PAT's restriction to ctx; mirror it

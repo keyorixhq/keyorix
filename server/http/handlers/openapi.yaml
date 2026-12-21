@@ -8613,7 +8613,12 @@ components:
         other caller gets the same 403/404 as for a secret it cannot see. The gRPC
         GetSecretValue twin is FailedPrecondition (PermissionDenied for the schedule)
         with the same message and an ErrorInfo detail (domain keyorix.secrets, reason =
-        the code).
+        the code). Agent identities (ADR-061 A1): a value read by an `agent` machine
+        identity without secrets.release_to_agent answers 403 SecretValueNotReleasedToAgent
+        (`details`: identity, project, environment, required_role, secret metadata); a
+        value read sending `X-Keyorix-Client: keyorix-mcp/...` from a non-agent principal
+        answers 403 McpRequiresAgentIdentity. Value-read responses carry
+        `X-Keyorix-Agent-Policy: 1`.
       content:
         application/json:
           schema:
