@@ -2073,7 +2073,7 @@ keyorix license install license.token --dest /etc/keyorix/license.token
 |---|---|---|---|
 | `--deployment-id` | `string` | — | this deployment's id, to check a bound license |
 | `--dest` | `string` | — | path to store the validated license token (required) |
-| `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d) |
+| `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, larger values are capped) |
 
 ## `keyorix license status`
 
@@ -2098,7 +2098,7 @@ keyorix license status --license /etc/keyorix/license.token
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--deployment-id` | `string` | — | this deployment's id, to check a bound license |
-| `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d) |
+| `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, larger values are capped) |
 | `--license` | `string` | — | license token file to evaluate |
 
 ## `keyorix login`
@@ -2323,7 +2323,7 @@ keyorix machine create --project payments --name ci-deployer --type ci --classif
 | `--description` | `string` | — | Description |
 | `--name` | `string` | — | Machine identity name (required) |
 | `--project` | `string` | — | Project name or numeric ID |
-| `--type` | `string` | `other` | Identity type: ci \| k8s \| service \| automation \| other \| node |
+| `--type` | `string` | `other` | Identity type: ci \| k8s \| service \| automation \| other \| node \| agent |
 
 ## `keyorix machine describe`
 
@@ -2406,7 +2406,7 @@ keyorix machine migrate-from-user svc-deploy --project payments --type ci
 | `--keep-user` | — | — | Leave the source user active (default: suspend it) |
 | `--name` | `string` | — | Machine identity name (defaults to the username) |
 | `--project` | `string` | — | Project for the new machine identity |
-| `--type` | `string` | `service` | Identity type: ci \| k8s \| service \| automation \| other |
+| `--type` | `string` | `service` | Identity type: ci \| k8s \| service \| automation \| other \| node \| agent |
 
 ## `keyorix machine reactivate`
 
