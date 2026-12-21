@@ -34,6 +34,8 @@ type fnode struct {
 	dir, key, file string
 	exported       bool
 	refs           []ref
+	name           string // display form, same as Row.Func
+	start, end     int    // line extent of the declaration
 }
 
 type ref struct {
@@ -43,6 +45,14 @@ type ref struct {
 // Scan walks root (one module, nested modules skipped) and returns the sink
 // inventory sorted by file and line.
 func Scan(root, module string) ([]Row, error) {
+	rows, _, err := ScanAll(root, module)
+	return rows, err
+}
+
+// ScanAll is Scan plus the per-function view (extent, display name and the
+// nearest entry function that reaches it) that the never-reached map joins
+// with coverage. Scan and ScanAll share one walk; nothing is duplicated.
+func ScanAll(root, module string) ([]Row, []Func, error) {
 	fset := token.NewFileSet()
 	var rows []Row
 	var nodes []*fnode
@@ -72,9 +82,19 @@ func Scan(root, module string) ([]Row, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	reach := reachable(nodes)
+	info := reachInfo(nodes)
+	reach := map[string]bool{}
+	var funcs []Func
+	for _, n := range nodes {
+		f := Func{File: n.file, Dir: n.dir, Name: n.name, Start: n.start, End: n.end}
+		if r, ok := info[n]; ok {
+			f.Reach, f.Entry, f.Depth = true, r.entry.file+"|"+r.entry.name, r.depth
+			reach[n.file+"|"+n.name] = true
+		}
+		funcs = append(funcs, f)
+	}
 	for i := range rows {
 		rows[i].Reach = reach[rows[i].File+"|"+rows[i].Func]
 	}
@@ -87,7 +107,24 @@ func Scan(root, module string) ([]Row, error) {
 		}
 		return rows[i].Class < rows[j].Class
 	})
-	return rows, nil
+	sort.SliceStable(funcs, func(i, j int) bool {
+		if funcs[i].File != funcs[j].File {
+			return funcs[i].File < funcs[j].File
+		}
+		return funcs[i].Start < funcs[j].Start
+	})
+	return rows, funcs, nil
+}
+
+// Func is one declared function or method with its extent and entry reach.
+// Entry is "file|name" of the nearest entry-package function whose name-based
+// forward walk reaches it (Depth hops; 0 = it is itself an entry function).
+type Func struct {
+	File, Dir, Name string
+	Start, End      int
+	Reach           bool
+	Entry           string
+	Depth           int
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -158,8 +195,8 @@ func scanFile(fset *token.FileSet, f *ast.File, rel, module string) ([]Row, []*f
 				t := recvType(v.Recv.List[0].Type)
 				name, key = "("+t+")."+name, t+"."+name
 			}
-			n := &fnode{dir: dir, key: key, file: rel, exported: v.Name.IsExported()}
-			n.key = key
+			n := &fnode{dir: dir, key: key, file: rel, exported: v.Name.IsExported(), name: name,
+				start: fset.Position(v.Pos()).Line, end: fset.Position(v.End()).Line}
 			nodes = append(nodes, n)
 			visit(name, v.Body, n)
 		case *ast.GenDecl:
@@ -181,10 +218,16 @@ func recvType(e ast.Expr) string {
 	return "?"
 }
 
-// reachable does a name-based forward walk from the exported functions of the
-// entry packages. Method calls resolve by name across all packages, so the
-// result over-approximates; the walk is syntax only (no go/types).
-func reachable(nodes []*fnode) map[string]bool {
+type reached struct {
+	entry *fnode
+	depth int
+}
+
+// reachInfo does a name-based forward walk (breadth first, so the recorded
+// entry is the nearest one) from the exported functions of the entry packages.
+// Method calls resolve by name across all packages, so the result
+// over-approximates; the walk is syntax only (no go/types).
+func reachInfo(nodes []*fnode) map[*fnode]reached {
 	byName := map[string][]*fnode{}   // dir|name for plain functions
 	byMethod := map[string][]*fnode{} // method name, any package
 	for _, n := range nodes {
@@ -194,12 +237,12 @@ func reachable(nodes []*fnode) map[string]bool {
 			byName[n.dir+"|"+n.key] = append(byName[n.dir+"|"+n.key], n)
 		}
 	}
-	seen := map[*fnode]bool{}
+	seen := map[*fnode]reached{}
 	var queue []*fnode
 	for _, n := range nodes {
 		for _, e := range entryDirs {
 			if n.exported && (n.dir == e || strings.HasPrefix(n.dir, e+"/")) {
-				seen[n] = true
+				seen[n] = reached{n, 0}
 				queue = append(queue, n)
 				break
 			}
@@ -216,20 +259,12 @@ func reachable(nodes []*fnode) map[string]bool {
 				next = append(byName[r.dir+"|"+r.name], byMethod[r.name]...)
 			}
 			for _, m := range next {
-				if !seen[m] {
-					seen[m] = true
+				if _, ok := seen[m]; !ok {
+					seen[m] = reached{seen[n].entry, seen[n].depth + 1}
 					queue = append(queue, m)
 				}
 			}
 		}
 	}
-	out := map[string]bool{}
-	for n := range seen {
-		name := n.key
-		if i := strings.LastIndex(name, "."); i >= 0 {
-			name = "(" + name[:i] + ")." + name[i+1:]
-		}
-		out[n.file+"|"+name] = true
-	}
-	return out
+	return seen
 }
