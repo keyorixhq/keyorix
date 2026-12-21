@@ -360,27 +360,68 @@ var streamProducers = []producerEntry{
 	},
 }
 
-// streamAllowlist reads testdata/stream_oracles_allowlist.tsv: one row per
-// known violation, `entry<TAB>check<TAB>reason`. A row without a reason is
-// refused. It returns the set of "entry|check" keys.
+// streamAllowlist reads testdata/stream_oracles.d/*.tsv: one file per known
+// violation holding one row, `entry<TAB>check<TAB>reason`. A row without a
+// reason is refused, and so is a file whose name is not
+// `<entry with every run of characters outside [A-Za-z0-9.] as "-">__<check>.tsv`
+// (one file per key, so two PRs adding an entry never conflict). It returns
+// the map "entry|check" -> reason.
 func streamAllowlist(t testing.TB) map[string]string {
 	t.Helper()
-	b, err := os.ReadFile("testdata/stream_oracles_allowlist.tsv")
+	const dir = "testdata/stream_oracles.d"
+	files, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("read allowlist: %v", err)
+		t.Fatalf("read allowlist dir: %v", err)
 	}
 	out := map[string]string{}
-	for i, line := range strings.Split(string(b), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
+	for _, de := range files {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".tsv") {
 			continue
 		}
-		f := strings.Split(line, "\t")
-		if len(f) != 3 || strings.TrimSpace(f[2]) == "" {
-			t.Fatalf("allowlist line %d: want entry<TAB>check<TAB>reason with a non-empty reason", i+1)
+		b, err := os.ReadFile(dir + "/" + de.Name())
+		if err != nil {
+			t.Fatalf("read allowlist: %v", err)
 		}
-		out[f[0]+"|"+f[1]] = f[2]
+		var rows [][]string
+		for _, line := range strings.Split(string(b), "\n") {
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			rows = append(rows, strings.Split(line, "\t"))
+		}
+		if len(rows) != 1 {
+			t.Fatalf("allowlist %s: want exactly one row, got %d", de.Name(), len(rows))
+		}
+		f := rows[0]
+		if len(f) != 3 || strings.TrimSpace(f[2]) == "" {
+			t.Fatalf("allowlist %s: want entry<TAB>check<TAB>reason with a non-empty reason", de.Name())
+		}
+		if want := allowlistFileName(f[0], f[1]); de.Name() != want {
+			t.Fatalf("allowlist %s: file name must match the key, want %s", de.Name(), want)
+		}
+		key := f[0] + "|" + f[1]
+		if _, dup := out[key]; dup {
+			t.Fatalf("allowlist %s: duplicate key %q", de.Name(), key)
+		}
+		out[key] = f[2]
 	}
 	return out
+}
+
+// allowlistFileName is the fragment file name for an (entry, check) key.
+func allowlistFileName(entry, check string) string {
+	var sb strings.Builder
+	dash := false
+	for _, r := range entry {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' {
+			sb.WriteRune(r)
+			dash = false
+		} else if !dash {
+			sb.WriteByte('-')
+			dash = true
+		}
+	}
+	return sb.String() + "__" + check + ".tsv"
 }
 
 // filterReporter forwards a violation to t unless the (entry, check) pair is

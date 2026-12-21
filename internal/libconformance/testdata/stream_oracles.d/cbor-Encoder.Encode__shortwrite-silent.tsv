@@ -1,0 +1,1 @@
+cbor Encoder.Encode	shortwrite-silent	oracle too strong: the writer breaks the io.Writer contract (short count without an error); Keyorix does not call the stream encoder. Detail in the private session report.

@@ -79,8 +79,9 @@ bytes through the same code.
 5. Run the table test. A violation is classified before anything else: a defect
    of the library, an artefact of our wrapper, or an oracle that is too strong.
    Library defects go only into the private report. A known case goes into
-   `testdata/stream_oracles_allowlist.tsv` (`entry`, `check`, reason; a row
-   without a reason is refused), and the row is deleted when the cause is gone.
+   `testdata/stream_oracles.d/<entry>__<check>.tsv` (one file per known case,
+   one row `entry`, `check`, reason; a row without a reason or a file name that
+   does not match the key is refused), and the file is deleted when the cause is gone.
 6. Add the fuzz target's `targets.d` file if you add a new Fuzz function, and
    run `scripts/fuzzing/gen-targets-conf.sh`.
 
