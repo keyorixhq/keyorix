@@ -111,7 +111,7 @@ const (
 	SecretReadDeniedAgentNotReleased SecretReadDenialReason = "agent_value_not_released"
 	// SecretReadDeniedMcpRequiresAgent: a value read with the keyorix-mcp client
 	// claim from a principal that is not an `agent` identity (ADR-061 A1).
-	SecretReadDeniedMcpRequiresAgent SecretReadDenialReason = "mcp_requires_agent_identity"
+	SecretReadDeniedMcpRequiresAgent SecretReadDenialReason = "mcp_requires_agent_identity" // #nosec G101 -- audit reason label, not a credential
 )
 
 // SecretReadDenialReasons lists every reason class, for tests that must cover
