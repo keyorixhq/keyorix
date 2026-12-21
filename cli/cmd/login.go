@@ -317,12 +317,13 @@ func resolveSessionToken(ctx context.Context, cmd *cobra.Command, client *apicli
 func completeMFAChallenge(ctx context.Context, cmd *cobra.Command, client *apiclient.ClientWithResponses, env loginEnvelope) (string, error) {
 	if !env.Data.TOTPAvailable {
 		if env.Data.WebAuthnAvailable {
-			return "", fmt.Errorf("this account's only second factor is a WebAuthn passkey, which this CLI cannot complete: " +
-				"sign in with the web UI instead, or create a personal access token there (\"keyorix pat list\" shows them) " +
-				"and set KEYORIX_TOKEN for CLI use")
+			return "", fmt.Errorf("this account's only second factor is a WebAuthn passkey, and passkey sign-in is not available " +
+				"yet in this CLI or in the web UI: use an existing personal access token (KEYORIX_TOKEN; \"keyorix pat list\" shows them) " +
+				"if you have one, or ask an administrator to reset this account's second factor (\"keyorix mfa-reset\", or on the " +
+				"server host \"keyorix-server admin reset-mfa\") and enrol an authenticator app at the next sign-in")
 		}
 		return "", fmt.Errorf("the server requires a second factor for this account but reports no factor this CLI can complete " +
-			"(neither an authenticator code nor a passkey): sign in with the web UI to check the account's security settings")
+			"(neither an authenticator code nor a passkey): ask an administrator to check the account's second-factor enrolment")
 	}
 
 	code, err := resolveMFACode(cmd)
