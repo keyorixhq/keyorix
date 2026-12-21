@@ -641,6 +641,10 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 	// audit trail (docs/findings/2026-10-02-FINDING-mfa-login-getmfasecret-storage-error-counted-as-wrong-code.md).
 	verified, usedRecovery := false, false
 	var storageErr error
+	// lockReadErr is set when a recovery code matched but the post-consume lock
+	// read failed (#5713): answered like a wrong code, see the tail of the
+	// !verified block.
+	var lockReadErr error
 	// codeMatched records that the submitted code was found CORRECT before a
 	// later storage step failed: such a failure must not be reported as
 	// "unavailable" (see ErrMFAVerificationUnavailable).
@@ -702,11 +706,11 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 			// accepted. Post-verdict: counted and answered exactly like a wrong
 			// code (the slot stays counted), as recheckLockAfterCredentialMatched
 			// answered this fault before #5704.
-			markLoginVerdict(ctx)
-			c.recordFailedLogin(ctx, user)
-			return user, false, nil, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
-		}
-		if err != nil {
+			// The count is taken by the one wrong-code recordFailedLogin below
+			// (a second call site here would break
+			// INV-CORE-mfa-replay-consume-fail-counts-lockout's two-call guard).
+			lockReadErr = err
+		} else if err != nil {
 			storageErr = err
 		} else if consumed {
 			verified, usedRecovery, storageErr = true, true, nil
@@ -742,8 +746,13 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 			c.recordFailedLogin(ctx, user)
 			return user, false, nil, nil, fmt.Errorf("%w: %s: %w", ErrMFAVerificationStorageFailure, i18n.T("ErrorRetrievalFailed", nil), storageErr)
 		}
-		c.auditMFAFailed(ctx, ch.UserID, "login")
+		if lockReadErr == nil {
+			c.auditMFAFailed(ctx, ch.UserID, "login")
+		}
 		c.recordFailedLogin(ctx, user) // count the failed second factor toward the lockout
+		if lockReadErr != nil {
+			return user, false, nil, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, lockReadErr)
+		}
 		return user, false, nil, nil, fmt.Errorf("invalid code")
 	}
 	// Cleared the second factor — but a concurrent burst of failed second-factor
