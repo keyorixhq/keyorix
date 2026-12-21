@@ -42,7 +42,14 @@ func TestMCPReadIsAuditedWithItsUserAgent(t *testing.T) {
 
 	router, err := NewRouter(&config.Config{}, core)
 	require.NoError(t, err)
-	server := httptest.NewServer(router)
+	// keyorix-mcp refuses a value response without the X-Keyorix-Agent-Policy marker
+	// (A1-MCP-CLIENT-1, fail closed against a server older than ADR-061 A1). This test is
+	// about the audit User-Agent, not the release gate, so the front handler stands in for
+	// a policy-enforcing server and does not depend on which server build the tree has.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Keyorix-Agent-Policy", "1")
+		router.ServeHTTP(w, r)
+	}))
 	defer server.Close()
 	httpClient := &http.Client{Timeout: 5 * time.Second}
 
