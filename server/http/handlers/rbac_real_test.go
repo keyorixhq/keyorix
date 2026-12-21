@@ -69,6 +69,9 @@ func openTestDB(t *testing.T) *gorm.DB {
 		&models.Environment{},
 		&models.SoDPolicy{},
 		&models.MachineIdentityRole{},
+		// MachineIdentity: adding an admin-tier permission to a role reads which
+		// agents hold it (#5811) and fails closed without the table.
+		&models.MachineIdentity{},
 	))
 	// A distinct name from any role individual tests create via mustCreateRole (some
 	// create their own role literally named "admin" for unrelated purposes) — Role.Name

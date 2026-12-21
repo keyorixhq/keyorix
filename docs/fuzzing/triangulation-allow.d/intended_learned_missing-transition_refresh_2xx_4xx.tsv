@@ -1,0 +1,1 @@
+intended~learned:missing-transition:refresh:2xx>4xx	MODEL-WRONG	plain intended model predates reviewed amendment D5 (revImpNoRefresh: AUTH-10, an impersonation session is not refreshed); absent from reviewed~learned, so the reviewed model already predicts the learned output; the amendment cites the code comment

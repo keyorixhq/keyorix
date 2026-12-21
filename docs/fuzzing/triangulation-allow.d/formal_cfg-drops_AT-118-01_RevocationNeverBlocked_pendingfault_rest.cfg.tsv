@@ -1,0 +1,1 @@
+formal:cfg-drops:AT-118-01:RevocationNeverBlocked:pendingfault_rest.cfg	UNCLEAR	the liveness property is not in this configuration (state space 18.6M with it dropped from PROPERTIES); pendingfault_fixed.cfg checks it for the smaller population. Whether the larger population holds is not shown by any file

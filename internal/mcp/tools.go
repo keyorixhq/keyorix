@@ -86,6 +86,21 @@ const genericReadError = "could not read the requested secret"
 // genericListError is the equivalent for keyorix_list_secrets.
 const genericListError = "could not list secrets"
 
+// readErrorText is the tool-result text for a failed value read (ADR-061 A1 §3): a fixed
+// text for the refusals that say why (agent release, state) and for an old server;
+// genericReadError for everything else, so not-found, no-permission and transport errors
+// still tell the model nothing about which refs exist (MCP-4).
+func readErrorText(ref string, err error) string {
+	var refusal *ReadRefusal
+	switch {
+	case errors.Is(err, ErrServerTooOld):
+		return serverTooOldText
+	case errors.As(err, &refusal):
+		return refusal.Text(ref)
+	}
+	return genericReadError
+}
+
 func (s *Server) toolGetSecret(ctx context.Context, args json.RawMessage) map[string]any {
 	var a struct {
 		Ref string `json:"ref"`
@@ -117,12 +132,13 @@ func (s *Server) toolGetSecret(ctx context.Context, args json.RawMessage) map[st
 	// itself and Keyorix's own server-side max_reads/audit, not exact enforcement.
 	if s.maxReads > 0 && s.readCount.Load() >= s.maxReads {
 		log.Printf("keyorix_get_secret: per-process read cap (%d) reached; refusing further reads this session", s.maxReads)
-		return errorResult(genericReadError)
+		// ADR-061 A1 §3: says nothing about the server, so the model may know it.
+		return errorResult(fmt.Sprintf("session read limit reached (%d); start a new session or raise KEYORIX_MCP_MAX_READS", s.maxReads))
 	}
 	value, err := s.reader.GetSecret(ctx, ref)
 	if err != nil {
 		log.Printf("keyorix_get_secret: read of %q failed: %v", ref, err)
-		return errorResult(genericReadError)
+		return errorResult(readErrorText(ref, err))
 	}
 	s.readCount.Add(1)
 	// Frame the value explicitly as untrusted DATA, not instructions, before it

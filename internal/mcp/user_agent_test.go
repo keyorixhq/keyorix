@@ -20,6 +20,7 @@ func TestKeyorixClient_SendsOwnUserAgent(t *testing.T) {
 		mu.Lock()
 		seen = append(seen, r.Header.Get("User-Agent"))
 		mu.Unlock()
+		w.Header().Set(agentPolicyHeader, "1")
 		_, _ = w.Write([]byte(`{"data":{"value":"v"}}`))
 	}))
 	t.Cleanup(srv.Close)

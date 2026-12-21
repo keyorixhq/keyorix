@@ -143,6 +143,14 @@ func (c *KeyorixCore) AssignPermissionToRole(ctx context.Context, actorID, roleI
 	builtinTarget := IsBuiltinRole(role.Name)
 	// AUDIT-TX-2: the grant and its permission.assigned row commit together.
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// #5811: an admin-tier permission never reaches a role an agent holds.
+		// The role row lock serializes this with an agent grant of the role.
+		if _, err := tx.LockRoleForUpdate(ctx, roleID); err != nil {
+			return err
+		}
+		if err := requireNoAgentHoldsAdminWidening(ctx, tx, role, []*models.Permission{perm}); err != nil {
+			return err
+		}
 		if err := tx.AssignPermissionToRole(ctx, roleID, permissionID); err != nil {
 			if errors.Is(err, storage.ErrDuplicateRolePermission) {
 				// Still matches storage.ErrDuplicateRolePermission (the handler maps it
