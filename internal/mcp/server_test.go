@@ -209,7 +209,9 @@ func TestServe_MaxReadsCapsGetSecret(t *testing.T) {
 	assert.NotEqual(t, true, resultMap(t, resps[1])["isError"], "read 2 of 2 must succeed")
 	third := resultMap(t, resps[2])
 	assert.Equal(t, true, third["isError"], "read 3 must be refused — the cap is exhausted")
-	assert.Equal(t, genericReadError, third["content"].([]any)[0].(map[string]any)["text"].(string))
+	// ADR-061 A1 §3: the process-local cap says so; the text reveals nothing about the server.
+	assert.Equal(t, "session read limit reached (2); start a new session or raise KEYORIX_MCP_MAX_READS",
+		third["content"].([]any)[0].(map[string]any)["text"].(string))
 }
 
 // #G44: SetMaxListCalls sets s.maxListCalls for a positive argument and is a

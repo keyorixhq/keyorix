@@ -2116,6 +2116,7 @@
       "secret_reading": false,
       "core_entries": [
         "AuthorizePrincipal",
+        "GetProject",
         "UpdateProject"
       ],
       "guard_reach": [
@@ -9117,7 +9118,20 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
+    },
+    {
+      "core": "GetProject",
+      "rest": [
+        "PUT /api/v1/projects/{id}"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 8,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
     },
     {
       "core": "GetRoleWithPermissions",
@@ -9192,7 +9206,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "GetSecretValueResolved",
@@ -9209,7 +9223,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "GetSecretValueWithPermissionCheck",

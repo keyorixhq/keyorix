@@ -25,6 +25,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/pkg/machinetypes"
 )
 
 // Machine identity types.
@@ -51,10 +52,16 @@ const (
 	MachineTypeNode = "node"
 )
 
-var validMachineTypes = map[string]struct{}{
-	MachineTypeCI: {}, MachineTypeK8s: {}, MachineTypeService: {},
-	MachineTypeAutomation: {}, MachineTypeOther: {}, MachineTypeNode: {}, MachineTypeAgent: {},
-}
+// validMachineTypes is built from pkg/machinetypes, the list the CLI generates its --type
+// help from, so the two cannot drift (#5822). TestValidMachineTypes_IncludesAgentAndNothingElseNew
+// pins the constants above to it.
+var validMachineTypes = func() map[string]struct{} {
+	m := make(map[string]struct{}, len(machinetypes.All))
+	for _, t := range machinetypes.All {
+		m[t] = struct{}{}
+	}
+	return m
+}()
 
 // Machine identity states.
 const (
@@ -132,7 +139,7 @@ func (c *KeyorixCore) newMachineIdentityForCreate(projectID uint, name, identity
 		identityType = MachineTypeOther
 	}
 	if _, ok := validMachineTypes[identityType]; !ok {
-		return nil, validationErrorf("invalid identity_type %q (want ci|k8s|service|automation|other|node|agent)", identityType)
+		return nil, validationErrorf("invalid identity_type %q (want %s)", identityType, machinetypes.Pipe())
 	}
 	if !IsValidClassification(classification) {
 		return nil, validationErrorf("classification must be one of public, internal, confidential, restricted (or empty)")

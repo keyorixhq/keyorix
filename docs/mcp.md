@@ -113,6 +113,17 @@ docker run --rm -i \
   only a generic message. The real reason is logged to stderr for an operator. This closes
   an existence/permission oracle: without it, an agent could learn *which* refs exist but
   are merely out of scope versus which don't exist at all, from tool-result text alone.
+  The exceptions are refusals the server reports with a stable code *after* it has
+  established that the token may read the secret, so they reveal nothing about other refs:
+  the value is not released to agents, the token is not an agent identity, and the secret's
+  state (expired, suspended, outside its access schedule, out of reads). Each gets a fixed
+  text written in `keyorix-mcp`, never the server's own text.
+- **Client claim and old servers.** Every request carries `X-Keyorix-Client:
+  keyorix-mcp/<version>`. A server that enforces the agent release policy marks a value
+  response with `X-Keyorix-Agent-Policy: 1`; `keyorix-mcp` passes no value to the agent
+  when that marker is missing, because a server older than the policy would release every
+  value. The agent sees "the Keyorix server is older than this keyorix-mcp; upgrade the
+  server".
 
 ### Prompt injection
 
@@ -134,7 +145,11 @@ remain the primary controls.
 | Symptom | Likely cause |
 |---|---|
 | Server exits immediately | `KEYORIX_URL` or `KEYORIX_TOKEN` unset, both `KEYORIX_TOKEN` and `KEYORIX_TOKEN_FILE` set, the token file too open or owned by another account, `KEYORIX_URL` is not https (and not loopback), `KEYORIX_MCP_MAX_READS` is not a positive integer, or `KEYORIX_MCP_ALLOWED_REFS` is set but has no usable patterns after parsing — it logs which to stderr. |
-| `could not read the requested secret` from `keyorix_get_secret` | The token lacks `secrets.read` for that ref, the ref doesn't exist, the ref is outside `KEYORIX_MCP_ALLOWED_REFS`, or the per-process read cap is exhausted — check stderr for the specific reason. |
+| `could not read the requested secret` from `keyorix_get_secret` | The token lacks `secrets.read` for that ref, the ref doesn't exist, the ref is outside `KEYORIX_MCP_ALLOWED_REFS`, or the request failed in transit — check stderr for the specific reason. |
+| `The value of "…" is not released to agents.` | The token is an agent identity that may read the secret but holds no role that releases static values. The text names the `keyorix machine grant-role` command a project admin runs. |
+| `this token is not an agent identity; …` | `KEYORIX_TOKEN` belongs to a CI, service or personal identity. Create an agent identity and use its token. |
+| `the Keyorix server is older than this keyorix-mcp; upgrade the server` | The server does not enforce the agent release policy, so no value is passed to the agent. Upgrade the server. |
+| `session read limit reached (<n>); …` | `KEYORIX_MCP_MAX_READS` is exhausted for this process; start a new session or raise it. |
 | `could not list secrets` | The token's `ListSecrets` call failed — check stderr for the specific reason. |
 | `invalid request …` | `ref` is not a three-part `project/environment/name`. |
 | Agent client shows no tools | The client didn't complete `initialize`/`tools/list` — check its MCP logs and that `command` points at the binary. |

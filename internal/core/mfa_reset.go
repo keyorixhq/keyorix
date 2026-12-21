@@ -270,11 +270,12 @@ func refuseIfMFAResetPending(ctx context.Context, st storage.Storage, targetID u
 }
 
 // refuseMFAResetRequesterChanged checks that the requester is still a usable
-// global admin: active, not login-blocked, and holding the role, read through st.
-// Dual control needs two CURRENT admins: suspending a compromised admin must also
-// stop their pending requests from being approved by someone else.
+// global admin: active, not login-blocked, not restricted (#5819) and holding the
+// role, read through st. Dual control needs two CURRENT admins: suspending a
+// compromised admin, or forcing a password reset on one, must also stop their
+// pending requests from being approved by someone else.
 func refuseMFAResetRequesterChanged(ctx context.Context, st storage.Storage, requester *models.User) error {
-	if !requester.IsActive || AccountLoginBlocked(requester.ID, requester.AccountState) {
+	if !requester.IsActive || AccountLoginBlocked(requester.ID, requester.AccountState) || AccountRestricted(requester.AccountState) {
 		return ErrMFAResetRequesterChanged
 	}
 	role, err := isGlobalAdminRoleNameOn(ctx, st, requester.ID)
@@ -310,10 +311,11 @@ func mfaResetRequester(ctx context.Context, st storage.Storage, id uint, lock bo
 
 // refuseMFAResetApproverChanged re-checks, on the approver's locked row read
 // through st, what requireMFAResetActor checked before the transaction: an
-// active, not login-blocked global admin with a second factor. An approver
-// demoted or suspended after that check gets the actor refusals, never a reset.
+// active, not login-blocked, not restricted (#5819) global admin with a second
+// factor. An approver demoted, suspended or put under a forced password change
+// after that check gets the actor refusals, never a reset.
 func refuseMFAResetApproverChanged(ctx context.Context, st storage.Storage, approver *models.User) error {
-	if !approver.IsActive || AccountLoginBlocked(approver.ID, approver.AccountState) {
+	if !approver.IsActive || AccountLoginBlocked(approver.ID, approver.AccountState) || AccountRestricted(approver.AccountState) {
 		return ErrMFAResetAdminRequired
 	}
 	role, err := isGlobalAdminRoleNameOn(ctx, st, approver.ID)

@@ -105,6 +105,15 @@ type RotationExecutor interface {
 	Rotate(ctx context.Context, ref, newValue string) error
 }
 
+// RotationRefChecker is optionally implemented by a RotationExecutor that can tell, without
+// contacting its upstream, whether a rotation ref is one the backend would rotate: it applies
+// the same allowed_refs rule the executor applies at rotation time. core type-asserts for it
+// in SetSecretAutoRotate so a ref the backend would refuse is refused at configuration time
+// with a clear error instead of failing at every scheduled rotation.
+type RotationRefChecker interface {
+	CheckRef(ref string) error
+}
+
 // GeneratingRotationExecutor is a RotationExecutor whose upstream mints the
 // new value itself (e.g. a cloud key API). Mirrors (and, as of ADR-109 step 2,
 // aliased by) internal/rotation.GeneratingExecutor — rotation_executor.go
@@ -129,6 +138,14 @@ type GeneratingRotationExecutor interface {
 type CommitAwareGenerator interface {
 	GeneratingRotationExecutor
 	GenerateUpstreamCommit(ctx context.Context, ref string, commit func(value string) error) error
+}
+
+// RotationRefResolver is optionally implemented by a RotationExecutorResolver (the real
+// internal/rotation.Manager does): it asks the named backend, through its
+// RotationRefChecker, whether ref is allowed, seeing through the Manager's panic-containment
+// wrapper that hides the executor's own methods.
+type RotationRefResolver interface {
+	CheckRef(backend, ref string) error
 }
 
 // RotationExecutorResolver resolves a configured rotation backend by name.

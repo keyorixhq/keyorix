@@ -1774,7 +1774,7 @@ this deployment's id, to check a bound license
 path to store the validated license token (required)
 .TP
 \fB\-\-grace\-hours\fR \fIint\fR
-post\-expiry grace window in hours (default 336 = 14d)
+post\-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, larger values are capped)
 .SS keyorix license status
 Show the locally\-evaluated license entitlement
 .PP
@@ -1796,7 +1796,7 @@ Flags:
 this deployment's id, to check a bound license
 .TP
 \fB\-\-grace\-hours\fR \fIint\fR
-post\-expiry grace window in hours (default 336 = 14d)
+post\-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, larger values are capped)
 .TP
 \fB\-\-license\fR \fIstring\fR
 license token file to evaluate
@@ -1971,7 +1971,7 @@ Machine identity name (required)
 Project name or numeric ID
 .TP
 \fB\-\-type\fR \fIstring\fR
-Identity type: ci | k8s | service | automation | other | node (default other)
+Identity type: ci | k8s | service | automation | other | node | agent (default other)
 .SS keyorix machine describe
 Show details of a machine identity
 .PP
@@ -2050,7 +2050,7 @@ Machine identity name (defaults to the username)
 Project for the new machine identity
 .TP
 \fB\-\-type\fR \fIstring\fR
-Identity type: ci | k8s | service | automation | other (default service)
+Identity type: ci | k8s | service | automation | other | node | agent (default service)
 .SS keyorix machine reactivate
 Reactivate a suspended machine identity
 .PP

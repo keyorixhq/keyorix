@@ -1,7 +1,7 @@
 # Threat Model: Agent Evidence Ledger (design, not implemented)
 
 > Part of [`docs/security/threat-models/`](README.md). Derived from
-> [ADR-118](../../adr-118-agent-evidence-ledger.md) (Proposed) and
+> [ADR-118](../../adr-118-agent-evidence-ledger.md) (Accepted 2026-12-21) and
 > [`../../design-rd-agent-ledger.md`](../../design-rd-agent-ledger.md).
 >
 > **Nothing in this document is implemented yet.** Every row is therefore a

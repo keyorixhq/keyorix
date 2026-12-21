@@ -49,6 +49,7 @@ var coreProductionKeyorixDeps = []string{
 	"internal/securefiles",
 	"internal/storage/models",
 	"pkg/licenseverify",
+	"pkg/machinetypes",
 	"pkg/trust",
 }
 
@@ -80,6 +81,9 @@ var coreDepsBeforeSplit = []string{
 	"internal/securefiles",
 	"internal/storage/models",
 	"pkg/licenseverify",
+	// LICENCE-DIAG-1: the machine-type name list shared with the CLI --type help so the two
+	// cannot drift; a leaf of constants that never held core code.
+	"pkg/machinetypes",
 	"pkg/trust",
 }
 

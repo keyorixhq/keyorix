@@ -7,12 +7,14 @@ which accepts only result == 'success'. So neither job is skipped at job level:
 this script runs as the first real step of each job and tells the expensive
 steps after it whether they have anything to check in this queue entry. A step
 told "skip" logs why and is skipped (adr-numbers) or exits 0 (static-analysis);
-the job still ends green and still reports.
+the job still ends green and still reports. govulncheck is never narrowed (see
+static below).
 
 Usage:
   mg-narrow.py adr     # closures=run|skip|filter (+ closures_ledger=FILE),
                        # conformance=run|skip
-  mg-narrow.py static  # govulncheck=run|skip, gosec=all|none|<pkg dirs>
+  mg-narrow.py static  # gosec=all|none|<pkg dirs> (no govulncheck answer:
+                       # it always runs)
   [--changed-file F]   # testing hook: the changed paths, one per line,
                        # instead of the compare API ("-" = an unavailable diff)
   [--select-json F]    # testing hook: select-affected.py --json output
@@ -48,9 +50,14 @@ ledger runs whole when any of its rows is relevant, else skips. A ledger
 self-test fixture (the changes job's closure_selftest_relevant test files) never
 lets a ledger skip, so its calibration still runs.
 
-static: govulncheck runs when a go.mod/go.sum/go.work, ci.yml (it pins the Go
-toolchain, i.e. the scanned stdlib), the govulncheck script or its exceptions
-changed. gosec runs on everything when a dependency file, ci.yml (it pins the
+static: govulncheck is not narrowed and this script gives no answer for it
+(CI-MG-NARROW-FIX-1): a new advisory in the vulnerability database fails an
+unchanged tree, so "this entry changed nothing govulncheck reads" is no reason
+to skip it. The CI-REPLAY-1 replay found 6 merge_group runs in 30 days that
+govulncheck really failed on new Go stdlib advisories (GO-2026-7037 and
+others, 2026-12-11) and that this rule would have skipped. gosec has no such
+outside input (its version, x/tools and the Go toolchain are pinned in ci.yml,
+and it has no database), so it keeps its narrowing: gosec runs on everything when a dependency file, ci.yml (it pins the
 gosec version) or the gosec installer changed; otherwise only on the
 root-module packages holding a changed non-test .go file ("none" when there
 are none). Packages in other modules are outside `gosec ./...` today too.
@@ -72,7 +79,6 @@ ADR_INPUTS = re.compile(r"^docs/(adr|security-closures)|^internal/testutil/")
 # The changes job's closure_selftest_relevant test-file pattern: the fixture
 # tests the ledger self-tests calibrate against.
 SELFTEST_FIXTURES = re.compile(r"^(internal/core|internal/securefiles|cli/internal/securefiles|migrate/internal/accessplan)/[^/]*_test\.go$")
-GOVULN_INPUTS = re.compile(r"^scripts/ci/check-govulncheck\.sh$|^docs/govulncheck-exceptions\.d/")
 GOSEC_INPUTS = re.compile(r"^scripts/ci/install-gosec\.sh$")
 ROOT_MODULE = "github.com/keyorixhq/keyorix"
 OTHER_MODULES = ("cli/", "operator/", "migrate/")
@@ -267,10 +273,6 @@ def gosec_dirs(files):
 
 def decide_static(files):
     out, why = {}, []
-    hit = first(files, lambda f: f in (CI_YML, SELF) or DEPS.search(f) or GOVULN_INPUTS.match(f))
-    out["govulncheck"] = "run" if hit else "skip"
-    why.append(f"govulncheck runs: {hit} changed" if hit else
-               "govulncheck skips: no go.mod/go.sum/go.work, ci.yml, govulncheck script or exception changed")
     hit = first(files, lambda f: f in (CI_YML, SELF) or DEPS.search(f) or GOSEC_INPUTS.match(f))
     if hit:
         out["gosec"] = "all"
@@ -283,7 +285,7 @@ def decide_static(files):
     return out, "; ".join(why)
 
 
-FULL = {"adr": {"closures": "run", "closures_ledger": "", "conformance": "run"}, "static": {"govulncheck": "run", "gosec": "all"}}
+FULL = {"adr": {"closures": "run", "closures_ledger": "", "conformance": "run"}, "static": {"gosec": "all"}}
 
 
 def main():

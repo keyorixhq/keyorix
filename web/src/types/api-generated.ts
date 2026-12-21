@@ -3884,7 +3884,7 @@ export interface paths {
         put?: never;
         /**
          * Purge audit events older than a retention window
-         * @description Deletes audit events older than retention_days days (cutoff = now minus retention_days, UTC) and writes a `system.audit_purge` audit event naming the caller. When the purge reaches into the hash-chained region it records a re-anchor in the same transaction. retention_days must be at least 7; a smaller value (or a missing one) is a 400 whose message is the generic "an internal error occurred" text, not the reason. A body that is not valid JSON for the request schema is a 400 "invalid request body". A deployment-wide legal hold makes the purge refuse; that refusal, like any storage failure, is a 500 with the same generic message (the detail is only in the server log). Requires system.write (deletes audit data, so it is not on the alerts.write gate the notification jobs use).
+         * @description Deletes audit events older than retention_days days (cutoff = now minus retention_days, UTC) and writes a `system.audit_purge` audit event naming the caller. When the purge reaches into the hash-chained region it records a re-anchor in the same transaction. retention_days must be at least 7; a smaller value (or a missing one) is a 400 whose message is the generic "an internal error occurred" text, not the reason. A body that is not valid JSON for the request schema is a 400 "invalid request body". A deployment-wide legal hold makes the purge refuse with a 409 and deletes nothing; the same request succeeds once the hold is lifted. Any other storage failure is a 500 with the generic message (the detail is only in the server log). Requires system.write (deletes audit data, so it is not on the alerts.write gate the notification jobs use).
          */
         post: operations["purgeAuditLogs"];
         delete?: never;
@@ -6466,6 +6466,8 @@ export interface components {
             days_overdue?: number;
             is_overdue?: boolean;
             is_approaching?: boolean;
+            /** @description True when the covering policy's most recent rotation attempt failed after this secret was last rotated (the scheduler tried and failed). Omitted when false. */
+            last_rotation_failed?: boolean;
         };
         /** @description A registered dynamic-secret target config (ADR-108 PR 1 addition). */
         DynamicSecretConfig: {
@@ -7967,6 +7969,7 @@ export interface operations {
             content: {
                 "application/json": {
                     name: string;
+                    /** @description Omit to keep the stored description; an empty string clears it. */
                     description?: string;
                     /** @description ADR-037 per-project security-policy control. Omit (or null) to leave unchanged. Changing it additionally requires roles.assign at the project, not just secrets.write. */
                     require_mfa?: boolean | null;
@@ -8682,6 +8685,7 @@ export interface operations {
                     };
                 };
             };
+            404: components["responses"]["Error"];
             409: components["responses"]["Error"];
         };
     };
@@ -8713,6 +8717,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };
@@ -10845,14 +10850,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Envelope `{data, message}`. `data` is the created comment. */
-            200: {
+            /** @description Envelope `{data, message}`. `data.comment` is the created comment. */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        data?: components["schemas"]["SecretVersionComment"];
+                        data?: {
+                            comment?: components["schemas"]["SecretVersionComment"];
+                        };
                     };
                 };
             };
@@ -13673,6 +13680,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             500: components["responses"]["Error"];
         };
     };

@@ -298,10 +298,10 @@ var versionCommentAddCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("failed to add comment: %w", err)
 		}
-		if resp.JSON200 == nil || resp.JSON200.Data == nil {
+		if resp.JSON201 == nil || resp.JSON201.Data == nil || resp.JSON201.Data.Comment == nil {
 			return httpStatusError("failed to add comment", resp.StatusCode(), resp.Body)
 		}
-		c := resp.JSON200.Data
+		c := resp.JSON201.Data.Comment
 		when := ""
 		if c.CreatedAt != nil {
 			when = c.CreatedAt.Format(time.RFC3339)

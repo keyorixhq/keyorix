@@ -30,6 +30,9 @@ func newRBACManagementCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 		&models.SystemMetadata{},
 		&models.User{}, &models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
 		&models.Project{}, &models.Environment{}, &models.SoDPolicy{}, &models.Session{},
+		// An admin-tier permission added to a role reads which agent identities
+		// hold it (#5811); without these tables the edit fails closed, as intended.
+		&models.MachineIdentity{}, &models.MachineIdentityRole{},
 	))
 	seedLiveProjects(t, db, 1, 3, 5, 7) // scoped grants need live projects rows (#2795)
 	c := NewKeyorixCore(store.NewLocalStorage(db))

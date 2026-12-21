@@ -43,11 +43,20 @@ func wireLicenseGate(cw *coreWiring) error {
 	token := loadLicenseToken(cfg.License.Path)
 	gate := license.NewGate(token, reg, cfg.License.DeploymentID, cfg.LicenseGrace())
 	coreService.SetLicenseGate(gate)
-	st := gate.Status()
+	logLicenseStatus(gate.Status())
+	return nil
+}
+
+// logLicenseStatus writes the one startup line that says what the licence evaluated to. A
+// non-granting licence carries the reason Evaluate computed (bad signature, unknown key,
+// key or licence expired, grace exhausted, clock before issued_at, deployment mismatch) so
+// an operator does not have to run `keyorix license status` to learn why. The reason is
+// Evaluate's own text: it never contains the token or the signature bytes, and this line
+// must not be extended with either. %q keeps an attacker-chosen key-id on one line.
+func logLicenseStatus(st license.Status) {
 	if st.Grants() {
 		log.Printf("License: %s (%s) — state %s", st.Licensee, st.Plan, st.State)
-	} else {
-		log.Printf("License: community baseline (state %s)", st.State)
+		return
 	}
-	return nil
+	log.Printf("License: community baseline (state %s) reason=%q", st.State, st.Reason)
 }

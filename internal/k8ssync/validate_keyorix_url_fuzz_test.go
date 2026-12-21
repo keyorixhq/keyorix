@@ -3,13 +3,15 @@ package k8ssync
 import (
 	"net/url"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/egressref"
 )
 
 // FuzzValidateKeyorixURL drives validateKeyorixURL, the sync agent's gate that stops
 // the machine-identity bearer token (KEYORIX_TOKEN, sent on every request) from
 // travelling in cleartext. Unlike the operator's validateClientBaseURL, this one is
 // deliberately STRICTER (K8SSYNC-007): http is allowed only for the literal hostname
-// "localhost", never for a loopback IP, because an attacker who controls DNS could map
+// "localhost", never for a loopback IP, because a party who controls DNS could map
 // a loopback IP string to a routable address. The security property:
 //
 //	ACCEPTED(raw) ⟹ u.Host != "" AND ( u.Scheme == "https"
@@ -37,6 +39,14 @@ func FuzzValidateKeyorixURL(f *testing.F) {
 		"http://localhost@evil.com",
 		"",
 		"https://keyorix.internal:8443/api?x=1",
+	}
+	// DSNSSRF2: the shared hostile-URL corpus (userinfo/fragment/backslash/numeric spellings,
+	// mixed-case scheme, trailing dot), so the oracle below is exercised on them from the
+	// first run, not only after the fuzzer finds them.
+	for _, set := range [][]egressref.HostForm{egressref.PlaintextNonLoopback, egressref.NotHTTPOrHTTPS, egressref.EmptyHostHTTPS, egressref.HTTPSOK} {
+		for _, h := range set {
+			seeds = append(seeds, h.URL)
+		}
 	}
 	for _, s := range seeds {
 		f.Add(s)

@@ -1,0 +1,2 @@
+### Fixed
+- **The server startup log now says why a licence was rejected.** A licence that grants nothing used to log only `License: community baseline (state invalid)`; the line now ends with `reason="..."`, the reason the verifier already computes: bad signature, unknown or expired signing key, no trusted keys in this build, licence expired past its grace window, host clock before the licence's `issued_at`, deployment mismatch, or a malformed token. The token and signature bytes are never logged. Licence verification itself is unchanged. (#5823)

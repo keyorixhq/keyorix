@@ -64,7 +64,13 @@ const (
 // EventAutoRotationFailures audit row the caller writes for the rotation failure
 // itself (which is accurate regardless of whether this alert lands).
 func (c *KeyorixCore) notifyRotationFailures(ctx context.Context, projectID uint, failed map[uint]rotationFailureDetail) {
-	if len(failed) == 0 || c.notificationSink == nil {
+	if len(failed) == 0 {
+		return
+	}
+	// The in-app bell reaches a human on every install; the broadcast sink below only on
+	// one that configured a channel (a default install has none, and used to say nothing).
+	c.notifyRotationFailuresInApp(ctx, projectID, failed)
+	if c.notificationSink == nil {
 		return
 	}
 	// Allowlist: only the secret name reaches the external message. Deliberately
@@ -88,6 +94,47 @@ func (c *KeyorixCore) notifyRotationFailures(ctx context.Context, projectID uint
 	if !attempted {
 		log.Printf("rotation: %d secret(s) failed to rotate in project %d, but no configured notification channel could accept the alert (e.g. email-only with no broadcast destination) — the alert was NOT delivered", len(failed), projectID)
 	}
+}
+
+// NotificationRotationFailed marks the in-app notification that auto-rotation failed for
+// one or more secrets of a project.
+const NotificationRotationFailed = "rotation.failed"
+
+// notifyRotationFailuresInApp raises one in-app notification per project admin (the same
+// recipients and bell as the rotation reminders), so a failed auto-rotation reaches a human
+// even when no external notification channel is configured. Like the broadcast it names
+// only the secrets, never the upstream error text. A standing unread alert for the project
+// is not repeated on every scheduler run. Best-effort: it never fails the rotation run.
+func (c *KeyorixCore) notifyRotationFailuresInApp(ctx context.Context, projectID uint, failed map[uint]rotationFailureDetail) {
+	recipients, rerr := c.projectAdminRecipients(ctx, projectID) // partial result still notified (best-effort)
+	if rerr != nil {
+		log.Printf("SECURITY: auto-rotation: failed to fully resolve project %d admins (%d resolved), some admins may not be told of the rotation failure: %v", projectID, len(recipients), rerr)
+	}
+	names := make([]string, 0, len(failed))
+	for _, f := range failed {
+		names = append(names, fmt.Sprintf("%q", f.SecretName))
+	}
+	sort.Strings(names)
+	pid := projectID
+	title := fmt.Sprintf("Auto-rotation failed for %d secret(s) in %s", len(failed), c.projectLabel(ctx, projectID))
+	msg := "These secrets could not be auto-rotated and are not being kept fresh: " + strings.Join(names, ", ") +
+		". Check the server log and the audit log (rotation.failures_alerted); `keyorix rotation status` lists them as FAILED."
+	for _, uid := range recipients {
+		if c.unreadRotationFailure(ctx, uid, projectID) != nil {
+			continue
+		}
+		c.notifyWithSeverity(ctx, uid, NotificationRotationFailed, title, msg, &pid, "/rotation-policies", models.NotificationSeverityCritical)
+	}
+}
+
+// unreadRotationFailure returns the user's standing unread rotation-failure notification
+// for the project, or nil (also on a read error: prefer notifying over skipping).
+func (c *KeyorixCore) unreadRotationFailure(ctx context.Context, userID, projectID uint) *models.Notification {
+	n, err := c.storage.GetUnreadNotification(ctx, userID, NotificationRotationFailed, projectID)
+	if err != nil {
+		return nil
+	}
+	return n
 }
 
 // SetRotationManager wires the configured backend rotation executors (ADR-047) that
@@ -320,6 +367,7 @@ func (c *KeyorixCore) rotateProject(ctx context.Context, pid uint, ids []uint, d
 	// failure or dependency-driven deferral). Scoped to this project only (#391) and
 	// broadcast right after this project finishes, before moving on to the next.
 	failed, n := c.rotateProjectWaves(ctx, waves, due, dependsOnInRun)
+	c.restampFailedPolicies(ctx, ids, due, failed)
 	c.notifyRotationFailures(ctx, pid, failed)
 	if len(failed) > 0 {
 		// #G23: scoped to this project (pid is known here, unlike the old
@@ -564,6 +612,34 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 		fmt.Sprintf("auto-rotated secret %q (policy %q, interval %dd)%s", secret.Name, policy.Name, policy.IntervalDays, via))
 	c.stampRotationState(ctx, policy.ID, RotationStateSucceeded, "")
 	return true
+}
+
+// restampFailedPolicies stamps RotationStateFailed again on every policy that had a secret
+// fail (or be deferred) in this project's run. rotateOneSecret stamps the policy per secret,
+// so a later success under the same policy would otherwise overwrite an earlier failure and
+// the failed secret would read as merely overdue: within one run a failure wins. The detail
+// is the failed secret's own fixed-words Detail, already stamped once by rotateOneSecret
+// (never upstream text); ids is iterated in discovery order so the choice is deterministic.
+func (c *KeyorixCore) restampFailedPolicies(ctx context.Context, ids []uint, due map[uint]*dueRotation, failed map[uint]rotationFailureDetail) { // nosemgrep: keyorix-unbounded-bulk-slice-param -- ids is this project's due secrets computed by the scheduler, not a raw client-supplied array
+	if len(failed) == 0 {
+		return
+	}
+	detail := map[uint]string{}
+	var order []uint
+	for _, id := range ids {
+		f, ok := failed[id]
+		if !ok {
+			continue
+		}
+		policyID := due[id].policy.ID
+		if _, seen := detail[policyID]; !seen {
+			order = append(order, policyID)
+		}
+		detail[policyID] = f.Detail
+	}
+	for _, policyID := range order {
+		c.stampRotationState(ctx, policyID, RotationStateFailed, detail[policyID])
+	}
 }
 
 // stampRotationState calls SetRotationState best-effort — a failure to persist
@@ -905,6 +981,35 @@ func knownRotationCharset(name string) bool {
 	}
 }
 
+// ErrRotationRefRefused matches (errors.Is) the refusal SetSecretAutoRotate returns when the
+// named backend's allowed_refs would not accept the rotation_ref. The message names the
+// ref, the backend and the backend's own reason, and never lists the allowlist itself; it
+// is only produced after the admin-authority gate, so it is safe to show to the caller.
+var ErrRotationRefRefused = errors.New("rotation ref refused by backend")
+
+type rotationRefRefusal struct {
+	ref, backend string
+	reason       error
+}
+
+func (e *rotationRefRefusal) Error() string {
+	return fmt.Sprintf("rotation_ref %q cannot be used with backend %q: %v", e.ref, e.backend, e.reason)
+}
+func (e *rotationRefRefusal) Unwrap() error        { return e.reason }
+func (e *rotationRefRefusal) Is(target error) bool { return target == ErrRotationRefRefused }
+
+// RotationRefRefusalMessage is the client-facing text for a rotation_ref refusal: the
+// refusal's own fixed-format message (the caller's ref, the backend name and the backend's
+// CheckRef reason), taken from the typed error and never from whatever wraps it. ok is false
+// for any other error, so a transport never echoes an unrelated error's text.
+func RotationRefRefusalMessage(err error) (string, bool) {
+	var refusal *rotationRefRefusal
+	if !errors.As(err, &refusal) {
+		return "", false
+	}
+	return refusal.Error(), true
+}
+
 // AutoRotateSpec is the per-secret automated-rotation configuration set via
 // SetSecretAutoRotate (ADR-046/047). Length 0 = default; Charset "" = default
 // alphanumeric. Backend "" = regenerate in Keyorix only; when Backend names a
@@ -993,6 +1098,18 @@ func (c *KeyorixCore) SetSecretAutoRotate(ctx context.Context, id uint, spec Aut
 				action = "unbinding"
 			}
 			return fmt.Errorf("%s a rotation backend requires admin authority on this project: %w", action, err)
+		}
+	}
+	// Enabling auto-rotation against a ref the backend's allowed_refs would refuse at
+	// rotation time used to be accepted and then fail at every scheduled run; refuse it now,
+	// with the backend's own reason. Placed after the admin gate so a caller without admin
+	// authority cannot use the answer to probe a backend's allowed_refs. Not applied when
+	// disabling: switching rotation off must still work after allowed_refs was narrowed.
+	if spec.Enabled && spec.Backend != "" {
+		if rr, ok := c.rotationManager.(ports.RotationRefResolver); ok {
+			if err := rr.CheckRef(spec.Backend, spec.Ref); err != nil {
+				return &rotationRefRefusal{ref: spec.Ref, backend: spec.Backend, reason: err}
+			}
 		}
 	}
 	// Persist only the rotation columns, conditional on the facts checked above

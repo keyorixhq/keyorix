@@ -1,0 +1,12 @@
+diff --git a/internal/core/last_used_coalescer.go b/internal/core/last_used_coalescer.go
+--- a/internal/core/last_used_coalescer.go
++++ b/internal/core/last_used_coalescer.go
+@@ -632,7 +632,7 @@ func (c *KeyorixCore) FlushLastUsed(ctx context.Context) {
+ func (a *lastUsedCoalescer) Stop(ctx context.Context) {
+ 	a.mu.Lock()
+ 	first := !a.stopped
+-	a.stopped = true
++	a.stopped = false
+ 	if a.timer != nil {
+ 		a.timer.Stop()
+ 		a.timer = nil

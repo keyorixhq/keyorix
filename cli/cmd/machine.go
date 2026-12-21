@@ -17,6 +17,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
+	"github.com/keyorixhq/keyorix/pkg/machinetypes"
 )
 
 var machineCmd = &cobra.Command{
@@ -123,7 +124,7 @@ var machineCreateCmd = &cobra.Command{
 func init() {
 	machineCreateCmd.Flags().StringVar(&machineCreateProjectName, "project", "", "Project name or numeric ID")
 	machineCreateCmd.Flags().StringVar(&machineCreateName, "name", "", "Machine identity name (required)")
-	machineCreateCmd.Flags().StringVar(&machineCreateType, "type", "other", "Identity type: ci | k8s | service | automation | other | node")
+	machineCreateCmd.Flags().StringVar(&machineCreateType, "type", "other", "Identity type: "+machinetypes.Usage())
 	machineCreateCmd.Flags().StringVar(&machineCreateDescription, "description", "", "Description")
 	machineCreateCmd.Flags().StringVar(&machineCreateClassification, "classification", "", "Data classification: public | internal | confidential | restricted")
 	machineCmd.AddCommand(machineCreateCmd)
@@ -301,7 +302,7 @@ var machineMigrateFromUserCmd = &cobra.Command{
 
 func init() {
 	machineMigrateFromUserCmd.Flags().StringVar(&machineMigrateProjectName, "project", "", "Project for the new machine identity")
-	machineMigrateFromUserCmd.Flags().StringVar(&machineMigrateType, "type", "service", "Identity type: ci | k8s | service | automation | other")
+	machineMigrateFromUserCmd.Flags().StringVar(&machineMigrateType, "type", "service", "Identity type: "+machinetypes.Usage())
 	machineMigrateFromUserCmd.Flags().StringVar(&machineMigrateName, "name", "", "Machine identity name (defaults to the username)")
 	machineMigrateFromUserCmd.Flags().BoolVar(&machineMigrateKeepUser, "keep-user", false, "Leave the source user active (default: suspend it)")
 	machineCmd.AddCommand(machineMigrateFromUserCmd)

@@ -71,12 +71,12 @@ expiring soon (still granting), or when no token is given (the community baselin
 func init() {
 	licenseInstallCmd.Flags().StringVar(&licenseInstallDest, "dest", "", "path to store the validated license token (required)")
 	licenseInstallCmd.Flags().StringVar(&licenseInstallDeployment, "deployment-id", "", "this deployment's id, to check a bound license")
-	licenseInstallCmd.Flags().IntVar(&licenseInstallGraceHours, "grace-hours", 0, "post-expiry grace window in hours (default 336 = 14d)")
+	licenseInstallCmd.Flags().IntVar(&licenseInstallGraceHours, "grace-hours", 0, graceHoursUsage)
 	_ = licenseInstallCmd.MarkFlagRequired("dest")
 
 	licenseStatusCmd.Flags().StringVar(&licenseStatusFile, "license", "", "license token file to evaluate")
 	licenseStatusCmd.Flags().StringVar(&licenseStatusDeployment, "deployment-id", "", "this deployment's id, to check a bound license")
-	licenseStatusCmd.Flags().IntVar(&licenseStatusGraceHours, "grace-hours", 0, "post-expiry grace window in hours (default 336 = 14d)")
+	licenseStatusCmd.Flags().IntVar(&licenseStatusGraceHours, "grace-hours", 0, graceHoursUsage)
 
 	licenseCmd.AddCommand(licenseInstallCmd)
 	licenseCmd.AddCommand(licenseStatusCmd)
@@ -172,6 +172,12 @@ func readLicenseToken(path string) (string, error) {
 }
 
 // graceOf converts a grace flag (hours) into a duration, defaulting to 14 days when unset.
+// graceHoursUsage is the --grace-hours help. The cap is licenseverify.MaxGraceHours
+// (LICENSE-CLOCK-1, #5756): Evaluate applies at most that much grace whatever is passed, so
+// the number is read from there and cannot drift from what the verifier enforces.
+var graceHoursUsage = fmt.Sprintf("post-expiry grace window in hours (default 336 = 14d; at most %d = 90d, larger values are capped)",
+	licenseverify.MaxGraceHours)
+
 func graceOf(hours int) time.Duration {
 	if hours <= 0 {
 		return 14 * 24 * time.Hour

@@ -12,6 +12,13 @@
 # declared, and no declared target may be stale.
 # Format: <go-package-path>|<FuzzFuncName>|<go-test-fuzztime>
 #
+# Build tags: a target whose Fuzz function exists only under a build tag carries
+# a `# fuzz-tags: <tag>[,<tag>]` comment line in its targets.d file (the 3-field
+# line is unchanged, so a reader that ignores comments still parses it; a runner
+# that wants the tagged targets must read that comment and pass `-tags`).
+# scripts/fuzzing/targetgap (a Go test) fails when a Fuzz function in the tree is
+# neither listed nor allow-listed with a reason, or when the tags disagree.
+#
 # Lines starting with # or blank lines are ignored.
 #
 # Durations rebalanced 2026-09-13 from live saturation data: cycle was ~22h and

@@ -54,6 +54,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -135,6 +136,11 @@ func acBuildWorld(f testing.TB) *acWorld {
 	c := core.NewKeyorixCore(st)
 	c.SetTokenCacheInvalidator(InvalidateTokenCacheByHash)
 	c.SetTokenCacheClearer(ClearTokenCacheIfCached)
+	// The fleet-level evictors the server wires next to the two above
+	// (server/bootstrap_token.go), so the ops that reach them run the real
+	// functions instead of a nil hook.
+	c.SetMachineTokenCacheFlusher(InvalidateAllMachineTokenCache)
+	c.SetUserTokenCacheEvictor(InvalidateUserTokenCache)
 	ctx := context.Background()
 
 	c.SetBootstrapToken("acd-bootstrap-token")
@@ -267,6 +273,9 @@ type acIterState struct {
 	roleGranted   bool
 	suspended     bool
 	currentPass   string
+	// machineSuspended is whether the machine identity is currently suspended
+	// (op kind 13).
+	machineSuspended bool
 }
 
 var acIterCounter atomic.Uint64
@@ -290,6 +299,10 @@ func (w *acWorld) resetIteration(t *testing.T) *acIterState {
 	}
 	if err := w.db.Exec("DELETE FROM user_roles WHERE user_id = ?", w.victimID).Error; err != nil {
 		t.Fatalf("reset roles: %v", err)
+	}
+	if err := w.db.Model(&models.MachineIdentity{}).Where("id = ?", w.machineIdentityID).
+		Update("state", core.MachineActive).Error; err != nil {
+		t.Fatalf("reset machine identity state: %v", err)
 	}
 	if err := w.db.Model(&models.User{}).Where("id = ?", w.victimID).
 		Updates(map[string]any{
@@ -322,6 +335,22 @@ func acNextIP() string {
 	return fmt.Sprintf("10.%d.%d.%d", byte(n>>16), byte(n>>8), byte(n))
 }
 
+// acExtraOpBase is the first byte of the cache-primitive ops (kinds 13..16). A
+// byte below it decodes exactly as before (op%13), so every committed input and
+// the hand-written regression inputs that rely on op%13 keep their meaning; a
+// byte at or above it selects (op-acExtraOpBase)%4 of the four extra kinds.
+const acExtraOpBase = 0xF0
+
+// acOpKind decodes an op byte to its kind: 0..12 the original ops, 13..16 the
+// extra ops (machine suspend/reactivate toggle, machine generation roll,
+// fleet-wide machine flush, per-user eviction).
+func acOpKind(op byte) byte {
+	if op >= acExtraOpBase {
+		return 13 + (op-acExtraOpBase)%4
+	}
+	return op % 13
+}
+
 // acRunOp executes one fuzzed op. Every mutation is best-effort (errors are
 // ignored, e.g. "revoke a PAT that doesn't exist yet") — the fuzzer explores
 // SEQUENCES, and an op that's a no-op in a given state is a legitimate
@@ -329,7 +358,7 @@ func acNextIP() string {
 func acRunOp(t *testing.T, w *acWorld, st *acIterState, op byte) {
 	t.Helper()
 	ctx := context.Background()
-	switch op % 13 {
+	switch acOpKind(op) {
 	case 0: // login
 		sess, _, err := w.c.Login(ctx, &core.LoginRequest{Username: w.victimUser, Password: st.currentPass})
 		if err == nil && sess != nil {
@@ -398,6 +427,118 @@ func acRunOp(t *testing.T, w *acWorld, st *acIterState, op byte) {
 		acCheckRoleLookupFault(t, w, st)
 	case 12: // PERF-LEVER2 folded mode: cache hit with the credential-read fold vs without
 		acCheckFoldedDifferential(t, w, st)
+	case 13: // machine identity suspend / reactivate toggle (the clearer's reactivation path)
+		to := core.MachineSuspended
+		if st.machineSuspended {
+			to = core.MachineActive
+		}
+		if _, err := w.c.TransitionMachineIdentity(ctx, w.projID, w.machineIdentityID, to, w.adminID); err == nil {
+			st.machineSuspended = !st.machineSuspended
+		}
+	case 14: // machine-cache generation roll
+		acCheckMachineGenerationRoll(t, w, st)
+	case 15: // fleet-wide machine-token flush
+		acCheckMachineFlush(t, w, st)
+	case 16: // per-user eviction fallback
+		acCheckUserEvict(t, w, st)
+	}
+}
+
+// acCachedPositive reports whether token currently has a positive cache entry
+// and returns that entry's machine-ness. A negative entry (tombstone) or no entry
+// is not positive.
+func acCachedPositive(token string) (positive, machine bool) {
+	e, found := cacheGet(tokenKey(token))
+	if !found || e.userCtx == nil {
+		return false, false
+	}
+	return true, isMachineEntry(e.userCtx)
+}
+
+// acCheckMachineGenerationRoll asserts the cacheGet contract "a positive machine
+// entry validated under an older generation is a miss". The differential cannot
+// see this by itself: a stale entry served on a hit is re-validated against
+// storage by serveAuthCacheHit, so its status cannot differ from a fresh
+// validation. The generation is advanced directly, without the delete that
+// InvalidateAllMachineTokenCache pairs with it, which is the state the read-time
+// check exists for (a flush that raced an entry write). Skipped when the machine
+// token has no positive entry (no token yet, revoked, identity suspended).
+//
+// What this does NOT verify: that the product can reach that state without a
+// concurrent writer (it cannot in a single-threaded program).
+func acCheckMachineGenerationRoll(t *testing.T, w *acWorld, st *acIterState) {
+	t.Helper()
+	if st.machineToken == "" {
+		return
+	}
+	acDoRequest(w.handler, st.machineToken, acNextIP())
+	if positive, machine := acCachedPositive(st.machineToken); !positive || !machine {
+		return
+	}
+	tokenCacheMu.Lock()
+	machineCacheGen++
+	tokenCacheMu.Unlock()
+	if _, found := cacheGet(tokenKey(st.machineToken)); found {
+		t.Fatalf("auth-cache machine generation: a positive machine entry validated under an older generation was served from the cache")
+	}
+	acCheckDifferential(t, w, st.machineToken)
+}
+
+// acCheckMachineFlush runs the real fleet-wide machine flush and asserts its
+// post-condition: no positive machine entry is left, and a positive human entry
+// is untouched. The differential after it holds for every live token.
+func acCheckMachineFlush(t *testing.T, w *acWorld, st *acIterState) {
+	t.Helper()
+	humanToken := st.sessionToken
+	if humanToken != "" {
+		acDoRequest(w.handler, humanToken, acNextIP())
+	}
+	if st.machineToken != "" {
+		acDoRequest(w.handler, st.machineToken, acNextIP())
+	}
+	humanBefore, _ := acCachedPositive(humanToken)
+	InvalidateAllMachineTokenCache()
+	if st.machineToken != "" {
+		if positive, machine := acCachedPositive(st.machineToken); positive && machine {
+			t.Fatalf("auth-cache machine flush: a positive machine entry survived InvalidateAllMachineTokenCache")
+		}
+	}
+	if humanToken != "" && humanBefore {
+		if positive, _ := acCachedPositive(humanToken); !positive {
+			t.Fatalf("auth-cache machine flush: a positive human session entry was dropped by the machine-only flush")
+		}
+	}
+	for _, tok := range []string{st.sessionToken, st.patToken, st.machineToken} {
+		if tok != "" {
+			acCheckDifferential(t, w, tok)
+		}
+	}
+}
+
+// acCheckUserEvict runs the real per-user eviction fallback and asserts its
+// post-condition: no positive session or PAT entry of the user is left. The
+// differential after it holds for every live token.
+func acCheckUserEvict(t *testing.T, w *acWorld, st *acIterState) {
+	t.Helper()
+	human := []string{st.sessionToken, st.patToken}
+	for _, tok := range human {
+		if tok != "" {
+			acDoRequest(w.handler, tok, acNextIP())
+		}
+	}
+	InvalidateUserTokenCache(w.victimID)
+	for _, tok := range human {
+		if tok == "" {
+			continue
+		}
+		if positive, _ := acCachedPositive(tok); positive {
+			t.Fatalf("auth-cache user eviction: a positive entry of the evicted user survived InvalidateUserTokenCache")
+		}
+	}
+	for _, tok := range []string{st.sessionToken, st.patToken, st.machineToken} {
+		if tok != "" {
+			acCheckDifferential(t, w, tok)
+		}
 	}
 }
 
@@ -600,6 +741,25 @@ func acCheckRoleLookupFault(t *testing.T, w *acWorld, st *acIterState) {
 // unaffected.
 const acdMaxBcryptOpsPerKind = 3
 
+// acdUseCheapPasswordHashing lowers the password-hash work factor to bcrypt's
+// minimum for this fuzz target only (the same test seam server/authzdiff and
+// server/faultops use package-wide) and restores the production factor when
+// the target finishes. It must run before acBuildWorld so the baseline hash is
+// created at the lowered factor. The differential oracles are unchanged: they
+// compare the auth cache against storage and never read the work factor.
+//
+// What this does NOT verify: behaviour at the production factor (the timing
+// equalisation of the login paths is covered by internal/timingcheck), and the
+// advisory CPU figure of the resguard probe is lower than it would be at the
+// production factor (its allocation budget is unaffected: a bcrypt run
+// allocates the same at every factor). The per-kind cap above stays as is.
+func acdUseCheapPasswordHashing(f *testing.F) {
+	f.Helper()
+	prev := core.PasswordHashCost()
+	core.SetBcryptCostForTesting(bcrypt.MinCost)
+	f.Cleanup(func() { core.SetBcryptCostForTesting(prev) })
+}
+
 // acIsBcryptHeavyOp reports whether op dispatches to a full-cost bcrypt call
 // (login or password change). Keep in sync with acRunOp's op%13 switch.
 func acIsBcryptHeavyOp(op byte) bool {
@@ -647,6 +807,7 @@ func acRunProgram(t *testing.T, w *acWorld, program []byte) acProgramStats {
 }
 
 func FuzzAuthCacheDifferential(f *testing.F) {
+	acdUseCheapPasswordHashing(f)
 	w := acBuildWorld(f)
 
 	// login, authed-request, PAT, authed-request, machine-token, authed-request,

@@ -38,6 +38,10 @@ type UserContext struct {
 	// (treated as a user). MachineIdentityID is the machine's id for that case.
 	ActorType         string `json:"actor_type,omitempty"`
 	MachineIdentityID uint   `json:"machine_identity_id,omitempty"`
+	// MachineIdentityType is the machine identity's IdentityType (ci, k8s,
+	// service, agent, ...), carried into core by withAgentPolicyContext: the
+	// value-read gate (ADR-061 A1) decides on it and refuses a machine without it.
+	MachineIdentityType string `json:"-"`
 	// ImpersonatedBy is the initiating admin's id when this is an impersonation
 	// session (nil otherwise). Resolved once in authenticateRequest and tagged onto
 	// the request context by the interceptors (core.WithImpersonation) so audit
@@ -121,6 +125,7 @@ func AuthInterceptor(coreService *core.KeyorixCore, requireMFA bool) grpc.UnaryS
 		// Add user context to request context
 		newCtx := context.WithValue(ctx, userContextKey, userCtx)
 		newCtx = withAuditAttribution(newCtx, userCtx)
+		newCtx = withAgentPolicyContext(newCtx, userCtx)
 		// Carry a PAT's least-privilege restriction (ADR-042) so core.Authorize
 		// enforces it on every authorization check this RPC makes.
 		if restriction != nil {
@@ -162,6 +167,7 @@ func StreamAuthInterceptor(coreService *core.KeyorixCore, requireMFA bool) grpc.
 		// Create a new stream with user context (+ audit attribution / PAT restriction).
 		streamCtx := context.WithValue(stream.Context(), userContextKey, userCtx)
 		streamCtx = withAuditAttribution(streamCtx, userCtx)
+		streamCtx = withAgentPolicyContext(streamCtx, userCtx)
 		if restriction != nil {
 			streamCtx = core.WithPATRestriction(streamCtx, restriction)
 		}
@@ -261,6 +267,29 @@ func withAuditAttribution(ctx context.Context, userCtx *UserContext) context.Con
 	}
 	if userCtx.ImpersonatedBy != nil {
 		ctx = core.WithImpersonation(ctx, *userCtx.ImpersonatedBy)
+	}
+	return ctx
+}
+
+// keyorixClientMetadataKey is core.KeyorixClientHeader as gRPC metadata.
+const keyorixClientMetadataKey = "x-keyorix-client"
+
+// withAgentPolicyContext tags ctx with what core's agent value-release gate
+// (ADR-061 A1) decides on, the same tags the HTTP buildRequestContext sets: the
+// machine identity's type (a machine is never tagged "not an agent" by default:
+// an empty type is carried as is and core refuses it) and the client claim.
+// Unlike withAuditAttribution, these tags ARE read by an authorization decision.
+func withAgentPolicyContext(ctx context.Context, userCtx *UserContext) context.Context {
+	if userCtx == nil {
+		return ctx
+	}
+	if userCtx.ActorType == core.ActorTypeMachine {
+		ctx = core.WithMachineIdentityType(ctx, userCtx.MachineIdentityType)
+	}
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if v := md.Get(keyorixClientMetadataKey); len(v) > 0 {
+			ctx = core.WithKeyorixClient(ctx, v[0])
+		}
 	}
 	return ctx
 }
@@ -461,10 +490,11 @@ func validateGRPCMachineToken(ctx context.Context, coreService *core.KeyorixCore
 		return nil, nil, grpcAuthFailure(ctx)
 	}
 	uc := &UserContext{
-		Username:          machine.Name,
-		Roles:             roles,
-		ActorType:         core.ActorTypeMachine,
-		MachineIdentityID: machine.ID,
+		Username:            machine.Name,
+		Roles:               roles,
+		ActorType:           core.ActorTypeMachine,
+		MachineIdentityID:   machine.ID,
+		MachineIdentityType: machine.IdentityType,
 	}
 	// Enforce machine token IP allowlist via gRPC peer IP. restriction is nil
 	// unless machineRestrictionFrom found at least one CIDR (it never returns

@@ -2374,13 +2374,17 @@ jobs:
       # script's own header for exactly what it does and does not waive.
       #
       # CI-MG-NARROW-1: on merge_group the narrow step decides whether this
-      # entry gives govulncheck and gosec anything new to look at (rule and
-      # fail-open paths: scripts/ci/mg-narrow.py's header). Both steps then
-      # still run and exit 0 when told to skip, so the job ends `success`,
-      # which build-and-test's gate requires (a job-level skip would report
-      # `skipped` and fail that gate); the log line says what was skipped.
-      # push, the nightly schedule and pull_request always get the full run.
-      - name: What does this merge-queue entry give govulncheck and gosec? (scripts/ci/mg-narrow.py)
+      # entry gives gosec anything new to look at (rule and fail-open paths:
+      # scripts/ci/mg-narrow.py's header). The gosec step still runs and exits
+      # 0 when told to skip, so the job ends `success`, which build-and-test's
+      # gate requires (a job-level skip would report `skipped` and fail that
+      # gate); the log line says what was skipped. push, the nightly schedule
+      # and pull_request always get the full run.
+      # CI-MG-NARROW-FIX-1: govulncheck is NOT narrowed and runs on every
+      # event. A new advisory fails an unchanged tree (CI-REPLAY-1: 6
+      # merge_group runs really failed on GO-2026-7037 and others on
+      # 2026-12-11 that narrowing would have skipped, 3 of them going green).
+      - name: What does this merge-queue entry give gosec? (scripts/ci/mg-narrow.py)
         id: narrow
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -2391,15 +2395,7 @@ jobs:
         run: python3 scripts/ci/mg-narrow.py static
 
       - name: govulncheck
-        env:
-          NARROW_GOVULNCHECK: ${{ steps.narrow.outputs.govulncheck }}
-          NARROW_REASON: ${{ steps.narrow.outputs.reason }}
         run: |
-          if [ "$NARROW_GOVULNCHECK" = skip ]; then
-            echo "mg-narrow: govulncheck skipped on this merge-queue entry: $NARROW_REASON"
-            echo "The pull_request run, govulncheck-scheduled.yml (every 3 h) and the nightly run still scan."
-            exit 0
-          fi
           [ -x ~/go/bin/govulncheck ] || go install golang.org/x/vuln/cmd/govulncheck@v1.8.0 # NOSONAR githubactions:S8545 -- version is pinned to v1.8.0
           scripts/ci/check-govulncheck.sh
 
@@ -4298,6 +4294,15 @@ jobs:
           # targets.d/fuzzkit-*__Fuzz*.conf entries are reported as stale.
           echo "== true FuzzXxx functions: fuzzkit module (GOWORK=off) =="
           (cd fuzzkit && GOWORK=off go test -list '^Fuzz' ./...) | tee fuzzkit-fuzz-list.txt
+          # Build-tag-gated targets: a targets.d entry carrying `# fuzz-tags:
+          # <tag>[,<tag>]` names a function that exists only under those tags,
+          # so none of the untagged passes above can see it and its entry would
+          # be reported as stale. The script lists each declaring package under
+          # its tags (only those packages, not ./..., so the untagged comparison
+          # is unchanged); the functions it repeats from the untagged root pass
+          # are de-duplicated by the `sort -u` below.
+          echo "== true FuzzXxx functions: tag-gated targets.d entries (-tags) =="
+          scripts/fuzzing/list-tagged-fuzz-targets.sh | tee tagged-fuzz-list.txt
 
           {
             extract_fuzz_targets < root-fuzz-list.txt
@@ -4305,6 +4310,7 @@ jobs:
             extract_fuzz_targets < cli-fuzz-list.txt
             extract_fuzz_targets < migrate-fuzz-list.txt
             extract_fuzz_targets < fuzzkit-fuzz-list.txt
+            extract_fuzz_targets < tagged-fuzz-list.txt
           } > true-targets.txt
           sort -u true-targets.txt -o true-targets.txt
 

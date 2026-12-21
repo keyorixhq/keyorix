@@ -135,8 +135,9 @@ authentication).
   (`security.require_mfa`, on unless set to false; existing installations get a
   30-day grace window after upgrade), with a two-step login (a short-lived
   single-use challenge gates session issuance) — TOTP with single-use recovery codes (secret encrypted at
-  rest), and **phishing-resistant WebAuthn / passkeys** (origin-bound public-key
-  assertions, no exportable shared secret, FIDO clone detection). Either factor
+  rest), and WebAuthn / passkeys (origin-bound public-key
+  assertions, no exportable shared secret, FIDO clone detection; **server API only,
+  off by default, no web or CLI sign-in ceremony yet**). Either factor
   satisfies a `security.require_mfa` mandate (interactive sessions without a second
   factor are confined to enrolment; PAT / machine / OIDC are exempt). The mandate
   is enforceable **deployment-wide or per-project** (ADR-037: a sensitive project
@@ -196,7 +197,7 @@ wired and opt-in: `purge.enabled`, default off; it skips while a legal hold appl
 | Access control & authorisation | 21(2)(i) | ICT protection | A.5.15–5.18 | Shipped |
 | Cryptography | 21(2)(h) | data protection | A.8.24 | Shipped |
 | Logging & audit | 21(2) | detection/records | A.8.15–8.16 | Shipped |
-| Authentication & sessions | 21(2)(j) | — | A.5.17, 8.5 | Shipped (incl. TOTP MFA + WebAuthn/passkeys) |
+| Authentication & sessions | 21(2)(j) | — | A.5.17, 8.5 | Shipped (incl. TOTP MFA; WebAuthn/passkeys server API only, off by default) |
 | ICT third-party / continuity | 21(2)(d) | third-party risk | A.5.19–5.23 | Shipped |
 | Retention & disposal | 21(2) | record-keeping | A.8.10, 5.33 | Shipped (purge of soft-deleted records is opt-in) |
 

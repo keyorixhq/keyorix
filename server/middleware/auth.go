@@ -540,7 +540,7 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 		coreService.TouchPATLastUsed(r.Context(), userCtx.patID)
 		coreService.TouchMachineTokenLastUsed(r.Context(), userCtx.machineCredID)
 	}
-	next.ServeHTTP(w, r.WithContext(buildRequestContext(r.Context(), userCtx, coreService)))
+	next.ServeHTTP(w, r.WithContext(buildRequestContext(withKeyorixClient(r), userCtx, coreService)))
 }
 
 // isTransientValidationError reports whether a validateToken failure reflects a
@@ -732,11 +732,11 @@ func serveAuthCacheHit(next http.Handler, w http.ResponseWriter, r *http.Request
 	}
 	if mid := effective.MachineIdentityID; mid != nil && strings.HasPrefix(token, machineTokenPrefix) {
 		if id, ok := secretReadPathID(r); ok {
-			serveMarkingSecretRead(next, w, r.WithContext(buildRequestContext(r.Context(), effective, coreService)), *mid, id)
+			serveMarkingSecretRead(next, w, r.WithContext(buildRequestContext(withKeyorixClient(r), effective, coreService)), *mid, id)
 			return
 		}
 	}
-	next.ServeHTTP(w, r.WithContext(buildRequestContext(r.Context(), effective, coreService)))
+	next.ServeHTTP(w, r.WithContext(buildRequestContext(withKeyorixClient(r), effective, coreService)))
 }
 
 // denyRevokedCacheHit rejects a cache-hit request whose credential was
@@ -1765,6 +1765,9 @@ func buildRequestContext(parent context.Context, userCtx *UserContext, coreServi
 	if userCtx != nil && userCtx.MachineIdentityID != nil {
 		ctx = core.WithActorType(ctx, core.ActorTypeMachine)
 		ctx = core.WithMachineActor(ctx, *userCtx.MachineIdentityID)
+		// ADR-061 A1: the value-read gate decides on the identity type and
+		// refuses a machine actor that does not carry one (fail closed).
+		ctx = core.WithMachineIdentityType(ctx, userCtx.MachineIdentityType)
 	}
 	// Carry a PAT's least-privilege restriction (ADR-042) so core.Authorize
 	// enforces it on every authorization check this request makes.
@@ -1782,6 +1785,13 @@ func buildRequestContext(parent context.Context, userCtx *UserContext, coreServi
 		ctx = core.WithSessionAuth(ctx, userCtx.SessionAuth)
 	}
 	return ctx
+}
+
+// withKeyorixClient is r's context tagged with the client claim of
+// core.KeyorixClientHeader (keyorix-mcp sends it). The claim can only add a
+// value-read refusal (core.ErrMcpRequiresAgentIdentity), never release a value.
+func withKeyorixClient(r *http.Request) context.Context {
+	return core.WithKeyorixClient(r.Context(), r.Header.Get(core.KeyorixClientHeader))
 }
 
 // GetUserFromContext extracts the user context from the request context
