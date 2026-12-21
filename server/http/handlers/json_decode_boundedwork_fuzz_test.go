@@ -98,10 +98,10 @@ func jsonDecodeCases() []jsonDecodeCase {
 			},
 		},
 		{
-			// POST /auth/webauthn/login/finish (webauthn.go:235) — unauthenticated;
-			// decodeJSON layers its OWN 64 KiB cap (maxWebAuthnBody) via io.LimitReader on
-			// top of the global cap. Calling decodeJSON itself (not a reimplementation)
-			// reproduces that exactly. Credential is json.RawMessage — the decoder must
+			// POST /auth/webauthn/login/finish — unauthenticated; decodeStrictLoginJSON
+			// (every webauthn handler since #5683/#5714) layers its OWN 64 KiB cap
+			// (maxWebAuthnBody) via http.MaxBytesReader on top of the global cap. Calling
+			// decodeStrictLoginJSON itself (not a reimplementation) reproduces that exactly. Credential is json.RawMessage — the decoder must
 			// still walk/skip its full structure to find the matching close, without
 			// building Go values for it. boundCap is the inner 64 KiB cap, not the outer
 			// global one — see jsonDecodeCase's own doc comment for why.
@@ -114,7 +114,7 @@ func jsonDecodeCases() []jsonDecodeCase {
 					WebAuthnSession string          `json:"webauthn_session"`
 					Credential      json.RawMessage `json:"credential"`
 				}
-				return decodeJSON(r, &body)
+				return decodeStrictLoginJSON(httptest.NewRecorder(), r, &body)
 			},
 		},
 		{
