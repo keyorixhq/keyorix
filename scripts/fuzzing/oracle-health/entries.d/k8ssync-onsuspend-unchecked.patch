@@ -1,9 +1,9 @@
 diff --git a/internal/k8ssync/config.go b/internal/k8ssync/config.go
-index fd9c2dd9f8..885603693a 100644
+index 286bb34cc..7731189f2 100644
 --- a/internal/k8ssync/config.go
 +++ b/internal/k8ssync/config.go
-@@ -146,7 +146,7 @@ func (c *Config) validate() error {
- 			return fmt.Errorf("invalid interval %q: %w", c.Interval, err)
+@@ -159,7 +159,7 @@ func (c *Config) validate() error {
+ 			return fmt.Errorf("invalid pass_timeout %q: must be a positive duration (the per-pass bound cannot be switched off)", c.PassTimeout)
  		}
  	}
 -	if g := c.GetOnSuspend(); g != OnSuspendRetain && g != OnSuspendClear {
