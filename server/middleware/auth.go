@@ -942,7 +942,12 @@ func handleScopedSecretPermissionRequest(next http.Handler, w http.ResponseWrite
 		if fault := core.ReadFault(err); fault != nil {
 			resolveErr = fmt.Errorf("%w: %w", errTargetReadFault, fault)
 		}
-		handleScopeResolutionError(w, r, cs, userCtx, permission, resolveErr, defaultDenyMessage)
+		// A missing secret's 404 goes to global holders only (everyone else gets the 403 a
+		// denial gets), so its reason tells no caller more than the 404 already does. The
+		// k8s-sync agent's value read needs it to read a 404 as gone (#5595,
+		// INV-KSYNC-gone-only-on-server-reason); a read fault never carries it.
+		handleScopeResolutionErrorDetails(w, r, cs, userCtx, permission, resolveErr, defaultDenyMessage,
+			map[string]string{"reason": SecretNotFoundReason})
 		return
 	}
 	core.NoteSecretReadSubject(r.Context(), secret)
