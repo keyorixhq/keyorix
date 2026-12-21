@@ -135,7 +135,7 @@ directly relevant evidence — the same access-control surface described in
 full in [`NIS2-DORA-ISO-CONTROLS.md`](./NIS2-DORA-ISO-CONTROLS.md) §1 and §4:
 
 **Keyorix provides:**
-- **Authentication** — TOTP MFA and WebAuthn/passkeys (ADR-034, ADR-036),
+- **Authentication** — TOTP MFA (ADR-034) and WebAuthn/passkeys (ADR-036; server API only, off by default),
   configurable password policy, short-lived sessions with an optional absolute
   lifetime ceiling (`absolute_ttl`, off by default), OIDC and SAML 2.0 federation for enterprise identity
   providers.
