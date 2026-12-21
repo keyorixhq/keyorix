@@ -22,8 +22,9 @@
 # Two cheap merge-queue guards run after the lint (PREPUSH-MQ-GUARDS-1), each
 # only when the diff touches what it checks, each skipped quietly when its tool
 # is missing, each independent of golangci-lint being installed:
-#   - fuzz targets: mirrors CI's fuzz-targets steps (gen-targets-conf.sh --check
-#     and "targets.conf matches the real FuzzXxx functions"), but reads FuzzXxx
+#   - fuzz targets: mirrors CI's fuzz-targets steps (gen-targets-conf.sh --check:
+#     targets.conf is not committed; and "targets.d matches the real FuzzXxx
+#     functions"), but reads FuzzXxx
 #     declarations with git grep instead of compiling every package with
 #     `go test -list`. Runs when the diff adds/removes/renames a FuzzXxx
 #     function or touches scripts/fuzzing/targets.{conf,d}.
@@ -121,7 +122,7 @@ if [ -n "$top" ] && cd "$top"; then
     else
       fuzz_tmp="$(mktemp -d)"
       fuzz_bad=0
-      # Same two comparisons as CI: targets.conf vs targets.d, then the real
+      # Same two checks as CI: targets.conf is not tracked, then the real
       # "<pkg>|<FuzzFunc>" set vs the declared one. The real set comes from
       # `git grep` on HEAD (skipping testdata/, which `go test` ignores)
       # instead of `go test -list '^Fuzz' ./...`, which compiles every test
@@ -158,9 +159,9 @@ if [ -n "$top" ] && cd "$top"; then
       fuzz_n="$(grep -c . "$fuzz_tmp/true.txt" || true)"
       rm -rf "$fuzz_tmp"
       if [ "$fuzz_bad" = 0 ]; then
-        echo "pre-push: fuzz targets OK ($fuzz_why): $fuzz_n FuzzXxx function(s) match targets.d, targets.conf is current"
+        echo "pre-push: fuzz targets OK ($fuzz_why): $fuzz_n FuzzXxx function(s) match targets.d, targets.conf not committed"
       else
-        echo "pre-push: fuzz targets check failed ($fuzz_why) -- push refused. Fix: add/remove the matching one-file entry in scripts/fuzzing/targets.d/ (see its README.md), then run scripts/fuzzing/gen-targets-conf.sh; or 'git push --no-verify' (CI still gates this)." >&2
+        echo "pre-push: fuzz targets check failed ($fuzz_why) -- push refused. Fix: add/remove the matching one-file entry in scripts/fuzzing/targets.d/ (see its README.md); never commit scripts/fuzzing/targets.conf (scripts/fuzzing/gen-targets-conf.sh --check); or 'git push --no-verify' (CI still gates this)." >&2
         status=1
       fi
     fi
