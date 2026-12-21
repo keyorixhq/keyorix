@@ -157,7 +157,7 @@ func TestStringFieldVocabularyAndUpdates(t *testing.T) {
 }
 
 func TestCompareFindsPlantedGaps(t *testing.T) {
-	rows, err := ReadDoc("testdata/doc.tsv")
+	rows, err := ReadDoc("testdata/doc.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
