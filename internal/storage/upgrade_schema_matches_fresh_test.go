@@ -3,8 +3,8 @@
 //
 // Compared per table: each column's name, type, NOT NULL, default and primary key
 // position, and each explicitly created index's name, uniqueness, partial flag and
-// columns. Not compared: column order, triggers, the partial indexes' WHERE text,
-// and the automatic indexes behind PRIMARY KEY and UNIQUE.
+// columns. Triggers, views and partial-index definitions (WHERE text) are compared as
+// whitespace-normalised SQL. Not compared: column order, and the automatic indexes behind PRIMARY KEY and UNIQUE.
 //
 // Every current difference is listed in ugExpectedSchemaDiffs. A listed difference
 // that stops occurring is a finding too, so the entry cannot outlive what it records.
@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -75,8 +76,35 @@ func ugSchemaOf(db *sql.DB) ([]string, error) {
 	if err := idx.Err(); err != nil {
 		return nil, err
 	}
+	extra, err := ugTriggerViewLines(db)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, extra...)
 	slices.Sort(out)
 	return out, nil
+}
+
+// ugTriggerViewLines adds one line per trigger and view (whitespace-normalised
+// definition) and one per partial index (its definition, which carries the WHERE
+// text). KMIGR-1: the first version of oracle 6 skipped all three.
+func ugTriggerViewLines(db *sql.DB) ([]string, error) {
+	rows, err := db.Query(`SELECT m.type, m.name, m.tbl_name, COALESCE(m.sql,'') FROM sqlite_master m
+		WHERE m.type IN ('trigger','view')
+		   OR (m.type = 'index' AND m.sql IS NOT NULL AND upper(m.sql) LIKE '% WHERE %')`)
+	if err != nil {
+		return nil, fmt.Errorf("listing triggers and views: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var typ, name, tbl, def string
+		if err := rows.Scan(&typ, &name, &tbl, &def); err != nil {
+			return nil, err
+		}
+		out = append(out, fmt.Sprintf("%s %s on %s: %s", typ, name, tbl, strings.Join(strings.Fields(def), " ")))
+	}
+	return out, rows.Err()
 }
 
 // ugFreshSchema is the schema a fresh install of this tree creates, built once per process.

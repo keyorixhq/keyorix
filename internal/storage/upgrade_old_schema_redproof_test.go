@@ -136,6 +136,17 @@ func TestUpgradeOracles_RedProof(t *testing.T) {
 		}
 	})
 
+	t.Run("invariant6_upgrade_missing_a_trigger", func(t *testing.T) {
+		// KMIGR-1: a trigger the fresh install has and the upgrade lacks.
+		f := ugRun(t, tag, true, ugRedSeed, 0, ugHooks{afterMigrate: func(db *sql.DB) error {
+			return ugExecStmts(db, "DROP TRIGGER trg_secret_nodes_cache_epoch")
+		}})
+		found := ugAssertFires(t, f, 6)
+		if !strings.Contains(found.Detail, "only in fresh: trigger trg_secret_nodes_cache_epoch") {
+			t.Fatalf("expected the dropped trigger to be named: %s", found.Detail)
+		}
+	})
+
 	t.Run("invariant6_upgrade_changed_a_column_type", func(t *testing.T) {
 		// The wrong type for a column that exists: SQLite accepts any type name, and
 		// the fresh-install side names the right one.
