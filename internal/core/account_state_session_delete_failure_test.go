@@ -75,7 +75,8 @@ func TestSuspendUser_SessionDeletePersistentFailure_IsReportedAndSessionRefused(
 
 		id := rw.seedUser(t, "sessdelfail", "", false)
 		const raw = "raw-session-token-sessdelfail"
-		require.NoError(t, rw.db.Create(&models.Session{UserID: id, SessionToken: sha256Hex(raw), CreatedAt: time.Now()}).Error)
+		exp := time.Now().Add(time.Hour)
+		require.NoError(t, rw.db.Create(&models.Session{UserID: id, SessionToken: sha256Hex(raw), CreatedAt: time.Now(), ExpiresAt: &exp}).Error)
 		_, _, err := rw.c.ValidateSessionToken(ctx, raw)
 		require.NoError(t, err, "control: the seeded session must validate before the suspend, or the refusal below proves nothing")
 

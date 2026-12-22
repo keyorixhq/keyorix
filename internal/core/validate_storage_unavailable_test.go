@@ -15,6 +15,7 @@ package core
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -39,7 +40,8 @@ func TestValidateToken_CredentialLookupFault_IsAuthStorageUnavailable(t *testing
 			return err
 		}},
 		{"session owner lookup", func(t *testing.T, ms *MockStorage, c *KeyorixCore) error {
-			ms.On("GetSession", ctx, "tok").Return(&models.Session{ID: 7, UserID: 2}, nil)
+			exp := time.Now().Add(time.Hour)
+			ms.On("GetSession", ctx, "tok").Return(&models.Session{ID: 7, UserID: 2, ExpiresAt: &exp}, nil)
 			ms.On("GetUser", ctx, uint(2)).Return(nil, errRolesStorageDown)
 			_, _, err := c.ValidateSessionToken(ctx, "tok")
 			return err

@@ -985,7 +985,10 @@ func (c *KeyorixCore) ValidateSessionToken(ctx context.Context, token string) (*
 	if err != nil {
 		return nil, nil, credentialLookupError(err, "session not found")
 	}
-	if session.ExpiresAt != nil && c.authEffectiveNow().After(*session.ExpiresAt) {
+	// A NULL expires_at is not "no access window": every session writer sets one
+	// (only AbsoluteExpiresAt documents NULL as "no ceiling"), so such a row is
+	// refused as expired (#5786).
+	if session.ExpiresAt == nil || c.authEffectiveNow().After(*session.ExpiresAt) {
 		return nil, nil, fmt.Errorf("session expired")
 	}
 	// Enforce the hard absolute-lifetime ceiling at the validation boundary, not only via
@@ -1067,7 +1070,7 @@ func (c *KeyorixCore) SessionStillLive(ctx context.Context, sessionID uint) (boo
 		return false, nil
 	}
 	now := c.now()
-	if session.ExpiresAt != nil && now.After(*session.ExpiresAt) {
+	if session.ExpiresAt == nil || now.After(*session.ExpiresAt) {
 		return false, nil
 	}
 	if session.AbsoluteExpiresAt != nil && now.After(*session.AbsoluteExpiresAt) {
@@ -1146,7 +1149,8 @@ func (c *KeyorixCore) SessionLiveForToken(ctx context.Context, sessionID uint, t
 
 // sessionRowLiveForToken is SessionLiveForToken's verdict on a session row that
 // was found: the row must belong to the presented token, not be rotated away,
-// and be inside both its idle and its absolute expiry.
+// and be inside both its idle and its absolute expiry. A NULL idle expiry is
+// not live, as in ValidateSessionToken (#5786).
 func (c *KeyorixCore) sessionRowLiveForToken(storedHash string, rotatedAt, expiresAt, absoluteExpiresAt *time.Time, token string) bool {
 	if storedHash != hashSessionTokenForLookup(token) {
 		return false
@@ -1155,7 +1159,7 @@ func (c *KeyorixCore) sessionRowLiveForToken(storedHash string, rotatedAt, expir
 		return false
 	}
 	now := c.now()
-	if expiresAt != nil && now.After(*expiresAt) {
+	if expiresAt == nil || now.After(*expiresAt) {
 		return false
 	}
 	if absoluteExpiresAt != nil && now.After(*absoluteExpiresAt) {
@@ -1177,7 +1181,8 @@ func (c *KeyorixCore) sessionRowLiveForToken(storedHash string, rotatedAt, expir
 //     liveness check existed has none; the caller skips the check then).
 //   - SessionErr / SessionLive: SessionLiveForToken's (live, err): SessionErr nil
 //     and SessionLive false is a DEFINITIVE "not live" (row gone, hash mismatch,
-//     rotated, expired); SessionErr non-nil is a failed lookup.
+//     rotated, expired, or the row belongs to another user than userID);
+//     SessionErr non-nil is a failed lookup.
 type SessionCacheHitCheck struct {
 	AccountErr     error
 	AccountUsable  bool
@@ -1225,6 +1230,10 @@ func (c *KeyorixCore) SessionCacheHitLiveness(ctx context.Context, userID uint, 
 		out.SessionErr = res.SessionErr
 	case res.Session == nil:
 		out.SessionErr = errors.New("no session row")
+	case res.Session.UserID != userID:
+		// Definitive: the row belongs to another account than the cached one,
+		// whose state was just read; the slow path (ValidateSessionToken) reads
+		// the account through the row's own user_id (#5785).
 	default:
 		out.SessionLive = c.sessionRowLiveForToken(res.Session.SessionToken, res.Session.RotatedAt,
 			res.Session.ExpiresAt, res.Session.AbsoluteExpiresAt, token)
