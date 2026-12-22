@@ -985,7 +985,10 @@ func (c *KeyorixCore) ValidateSessionToken(ctx context.Context, token string) (*
 	if err != nil {
 		return nil, nil, credentialLookupError(err, "session not found")
 	}
-	if session.ExpiresAt != nil && c.authEffectiveNow().After(*session.ExpiresAt) {
+	// A NULL expires_at is not "no access window": every session writer sets one
+	// (only AbsoluteExpiresAt documents NULL as "no ceiling"), so such a row is
+	// refused as expired (#5786).
+	if session.ExpiresAt == nil || c.authEffectiveNow().After(*session.ExpiresAt) {
 		return nil, nil, fmt.Errorf("session expired")
 	}
 	// Enforce the hard absolute-lifetime ceiling at the validation boundary, not only via
@@ -1067,7 +1070,7 @@ func (c *KeyorixCore) SessionStillLive(ctx context.Context, sessionID uint) (boo
 		return false, nil
 	}
 	now := c.now()
-	if session.ExpiresAt != nil && now.After(*session.ExpiresAt) {
+	if session.ExpiresAt == nil || now.After(*session.ExpiresAt) {
 		return false, nil
 	}
 	if session.AbsoluteExpiresAt != nil && now.After(*session.AbsoluteExpiresAt) {
@@ -1146,7 +1149,8 @@ func (c *KeyorixCore) SessionLiveForToken(ctx context.Context, sessionID uint, t
 
 // sessionRowLiveForToken is SessionLiveForToken's verdict on a session row that
 // was found: the row must belong to the presented token, not be rotated away,
-// and be inside both its idle and its absolute expiry.
+// and be inside both its idle and its absolute expiry. A NULL idle expiry is
+// not live, as in ValidateSessionToken (#5786).
 func (c *KeyorixCore) sessionRowLiveForToken(storedHash string, rotatedAt, expiresAt, absoluteExpiresAt *time.Time, token string) bool {
 	if storedHash != hashSessionTokenForLookup(token) {
 		return false
@@ -1155,7 +1159,7 @@ func (c *KeyorixCore) sessionRowLiveForToken(storedHash string, rotatedAt, expir
 		return false
 	}
 	now := c.now()
-	if expiresAt != nil && now.After(*expiresAt) {
+	if expiresAt == nil || now.After(*expiresAt) {
 		return false
 	}
 	if absoluteExpiresAt != nil && now.After(*absoluteExpiresAt) {

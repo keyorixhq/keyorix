@@ -525,7 +525,8 @@ func TestValidateSessionToken_ImpersonatorReadFault_IsAuthTransient(t *testing.T
 	c := newImpersonationCore(store)
 	ctx := context.Background()
 	admin := uint(1)
-	store.On("GetSession", ctx, "imp-tok").Return(&models.Session{ID: 7, UserID: 2, ImpersonatedBy: &admin}, nil)
+	exp := time.Now().Add(time.Hour)
+	store.On("GetSession", ctx, "imp-tok").Return(&models.Session{ID: 7, UserID: 2, ImpersonatedBy: &admin, ExpiresAt: &exp}, nil)
 	store.On("GetUser", ctx, uint(2)).Return(&models.User{ID: 2, Username: "alice", IsActive: true, AccountState: AccountActive}, nil)
 	store.On("GetUser", ctx, uint(1)).Return(nil, errImpersonationStorageDown)
 
