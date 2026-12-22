@@ -157,14 +157,14 @@ func WriteArtefacts(dir string, o *Sanitised) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- template output directory for sanitised reproducers, no secret material
 		return nil, err
 	}
 	names := []string{o.ID() + ".yaml", o.ID() + ".http"}
-	if err := os.WriteFile(filepath.Join(dir, names[0]), nuc, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, names[0]), nuc, 0o644); err != nil { // #nosec G306 -- sanitised template meant to be shared and committed, not secret
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, names[1]), o.ZAP(), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, names[1]), o.ZAP(), 0o644); err != nil { // #nosec G306 -- sanitised request meant to be shared and committed, not secret
 		return nil, err
 	}
 	return names, nil

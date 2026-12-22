@@ -134,7 +134,7 @@ func Walk(root string) (*Inventory, error) {
 		}
 		if !d.IsDir() {
 			if strings.HasSuffix(d.Name(), "_test.go") {
-				if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "hostile.Known") {
+				if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "hostile.Known") { // #nosec G122 G304 -- read-only scan of the operator's own checkout, p comes from WalkDir under root
 					rel, _ := filepath.Rel(root, p)
 					inv.Known = append(inv.Known, KnownFile{filepath.ToSlash(rel), strings.Count(string(b), "Repro:")})
 				}

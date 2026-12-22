@@ -111,7 +111,7 @@ func parseValue(line string) (Value, error) {
 		if err != nil {
 			return Value{}, err
 		}
-		v.Int = uint64(r)
+		v.Int = uint64(r) // #nosec G115 -- a rune is a non-negative code point
 	case token.INT:
 		n, err := strconv.ParseUint(lit.Value, 0, 64)
 		if err != nil {
