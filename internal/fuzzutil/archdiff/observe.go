@@ -92,7 +92,7 @@ func (o *Observer) Bool(v bool) {
 // Int records a signed integer of any width as 64 bits, so int, int32 and int64 agree.
 func (o *Observer) Int(v int64) {
 	o.tag(tagInt)
-	o.uvarint(uint64(v))
+	o.uvarint(uint64(v)) // #nosec G115 -- a bit-for-bit encoding of the signed value
 }
 
 // Uint records an unsigned integer of any width (uintptr included) as 64 bits.
@@ -158,7 +158,7 @@ func (o *Observer) Time(t time.Time) {
 	o.tag(tagTime)
 	_, off := t.Zone()
 	o.uvarint(uint64(t.UnixNano()))
-	o.uvarint(uint64(int64(off)))
+	o.uvarint(uint64(int64(off))) // #nosec G115 -- a bit-for-bit encoding of the signed offset
 }
 
 // Any records an arbitrary value structurally: exported struct fields in declaration
@@ -201,13 +201,13 @@ func (o *Observer) value(v reflect.Value) {
 			return
 		}
 		o.tag(tagList)
-		o.uvarint(uint64(v.Len()))
+		o.uvarint(uint64(v.Len())) // #nosec G115 -- Len is never negative
 		for i := range v.Len() {
 			o.value(v.Index(i))
 		}
 	case reflect.Map:
 		o.tag(tagMap)
-		o.uvarint(uint64(v.Len()))
+		o.uvarint(uint64(v.Len())) // #nosec G115 -- Len is never negative
 		type kv struct {
 			key string
 			k   reflect.Value

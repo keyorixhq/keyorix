@@ -102,7 +102,7 @@ func ownProbes() []archdiff.Probe {
 			Target:  "ports.unwrap-notification-url",
 			Corpora: []string{"internal/core/ports/testdata/fuzz/FuzzNotificationChannelURL"},
 			Run: func(s *archdiff.Seed, o *archdiff.Observer) {
-				stored := append([]byte{byte(s.Arg(0).U)}, s.Bytes(1)...)
+				stored := append([]byte{byte(s.Arg(0).U)}, s.Bytes(1)...) // #nosec G115 -- a seed byte, truncation is the probed behaviour
 				if len(s.Args) < 2 {
 					stored = s.Bytes(0)
 				}

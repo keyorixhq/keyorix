@@ -60,7 +60,7 @@ func WriteLine(dir string, l Line) error {
 		return fmt.Errorf("archdiff: refusing to write target %q seed %q", l.Target, l.Seed)
 	}
 	td := filepath.Join(dir, l.Target)
-	if err := os.MkdirAll(td, 0o755); err != nil {
+	if err := os.MkdirAll(td, 0o755); err != nil { // #nosec G301 -- committed digest directory, not secret material
 		return err
 	}
 	tmp, err := os.CreateTemp(td, ".tmp-*")
@@ -104,7 +104,7 @@ func ReadDir(dir string) (Digests, error) {
 				continue
 			}
 			p := filepath.Join(dir, t.Name(), f.Name())
-			b, err := os.ReadFile(p)
+			b, err := os.ReadFile(p) // #nosec G304 -- the digest directory named on the command line
 			if err != nil {
 				return nil, err
 			}

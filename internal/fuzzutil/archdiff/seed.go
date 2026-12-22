@@ -176,7 +176,7 @@ func parseArg(line string) (Arg, error) {
 			if err != nil {
 				return Arg{}, err
 			}
-			a.I = int64(u)
+			a.I = int64(u) // #nosec G115 -- a uint literal above MaxInt64 wraps on purpose, it is a seed value
 		}
 		if neg {
 			a.I = -a.I
@@ -190,7 +190,7 @@ func parseArg(line string) (Arg, error) {
 func parseUintLit(lit *ast.BasicLit) (uint64, error) {
 	if lit.Kind == token.CHAR {
 		r, _, _, err := strconv.UnquoteChar(lit.Value[1:len(lit.Value)-1], '\'')
-		return uint64(r), err
+		return uint64(r), err // #nosec G115 -- a rune is a non-negative code point
 	}
 	if lit.Kind != token.INT {
 		return 0, fmt.Errorf("want an integer literal")
@@ -233,7 +233,7 @@ func LoadCorpusDir(dir string) (seeds []*Seed, skipped []string, err error) {
 		if !e.Type().IsRegular() {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		data, err := os.ReadFile(filepath.Join(dir, e.Name())) // #nosec G304 -- the seed corpus directory named on the command line
 		if err != nil {
 			return nil, nil, err
 		}

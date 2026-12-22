@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/hmac"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- SHA-1 is probed for cross-architecture parity, no security use
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base32"
@@ -47,7 +47,7 @@ func pad(b []byte, n int) []byte {
 		return out
 	}
 	for i := range out {
-		out[i] = b[i%len(b)] + byte(i/len(b))
+		out[i] = b[i%len(b)] + byte(i/len(b)) // #nosec G115 -- byte wrap is intended in this fixture
 	}
 	return out
 }
@@ -281,8 +281,8 @@ func libProbes() []archdiff.Probe {
 				o.Int(i32)
 				o.Err(err)
 				o.Int(int64(int(i)))
-				o.Int(int64(int32(i)))
-				o.Uint(uint64(uint32(u)))
+				o.Int(int64(int32(i)))    // #nosec G115 -- the truncation is the behaviour this probe compares
+				o.Uint(uint64(uint32(u))) // #nosec G115 -- the truncation is the behaviour this probe compares across architectures
 				o.Str(strconv.Quote(in))
 				o.Str(strconv.QuoteToASCII(in))
 			},
@@ -380,7 +380,7 @@ func libProbes() []archdiff.Probe {
 			Target: "crypto-hash.digests",
 			Run: func(s *archdiff.Seed, o *archdiff.Observer) {
 				b := s.Bytes(0)
-				h1 := sha1.Sum(b)
+				h1 := sha1.Sum(b) // #nosec G401 -- the probe compares SHA-1 output across architectures, no security use
 				h256 := sha256.Sum256(b)
 				h512 := sha512.Sum512(b)
 				b2 := blake2b.Sum512(b)
