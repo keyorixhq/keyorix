@@ -1,0 +1,2 @@
+### Testing
+- **Every issued bearer artefact is now checked over all its bytes.** A mutator, a per-artefact oracle, a red proof (a verifier that ignores the last byte or compares a prefix is caught) and a fuzz target cover session tokens (header, cookie, refresh), personal access tokens, machine tokens, setup links, MFA challenges and CSRF tokens; `docs/fuzzing/bearer-artefacts.md` lists each format and what a modified copy must do.
