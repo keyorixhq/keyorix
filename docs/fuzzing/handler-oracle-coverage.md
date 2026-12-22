@@ -7,7 +7,9 @@ Generic oracles of batch 1: G1 never 5xx; G2 a 2xx body has the declared content
 
 ## Count
 
-REST ops with no oracle family: **64 before, 54 after** this batch. gRPC ops with no oracle family: 0 before and after (every RPC is reached by grpc-protoreflect).
+REST ops with no oracle family: **63 before, 54 after** this batch. gRPC ops with no oracle family: 0 before and after (every RPC is reached by grpc-protoreflect).
+
+Batch ops that have since gained another family (counted in neither number, still checked by batch 1): `REST PUT /api/v1/secret-templates/{id}`.
 
 ## Batch 1 (top 10 by risk: unauthenticated or low-privilege reachable first, then writes, then secret-returning)
 
@@ -559,7 +561,7 @@ REST ops with no oracle family: **64 before, 54 after** this batch. gRPC ops wit
 | `REST PUT /api/v1/roles/{id}` | true | false | authzdiff, openapi-stateful |
 | `REST PUT /api/v1/rotation-policies/{id}` | true | false | openapi-stateful |
 | `REST PUT /api/v1/secret-access-requests/{requestId}` | true | false | authzdiff, openapi-stateful |
-| `REST PUT /api/v1/secret-templates/{id}` | true | false | generic-batch1 |
+| `REST PUT /api/v1/secret-templates/{id}` | true | false | openapi-stateful, generic-batch1 |
 | `REST PUT /api/v1/secrets/{id}` | true | false | authzdiff, openapi-stateful |
 | `REST PUT /api/v1/secrets/{id}/schedule` | true | false | authzdiff, openapi-stateful |
 | `REST PUT /api/v1/secrets/{id}/tags` | true | false | authzdiff, openapi-stateful |
