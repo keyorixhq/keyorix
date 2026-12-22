@@ -54,8 +54,11 @@ func Weak(b []byte) [20]byte { return sha1.Sum(b) }
 func SmallKey() { _, _ = rsa.GenerateKey(rand.Reader, 1024) }
 
 func Old() *tls.Config { return &tls.Config{MinVersion: tls.VersionTLS10} }
+
+func Legacy(p *dsa.Parameters) error { return dsa.GenerateParameters(p, rand.Reader, dsa.L2048N256) }
 `
 		app = strings.Replace(app, `"crypto/sha256"`, "\"crypto/sha1\"\n\t\"crypto/sha256\"\n\t\"crypto/sha512\"", 1)
+		app = strings.Replace(app, `"crypto/md5"`, "\"crypto/dsa\"\n\t\"crypto/md5\"", 1)
 	}
 	return map[string]string{
 		"go.mod": "module " + synthMod + "\n\ngo 1.22\n",
@@ -146,7 +149,7 @@ func TestOracleReportsPlantedUndeclaredAndWeak(t *testing.T) {
 	for _, w := range r.UnlistedWeak {
 		got[w.Weak[0]+"@"+w.Func] = true
 	}
-	for _, want := range []string{"SHA-1@Weak", "RSA<2048@SmallKey", "TLS1.0@Old"} {
+	for _, want := range []string{"SHA-1@Weak", "RSA<2048@SmallKey", "TLS1.0@Old", "DSA@Legacy"} {
 		if !got[want] {
 			t.Errorf("UNLISTED-WEAK %s missing, got %v", want, got)
 		}
@@ -239,5 +242,38 @@ func TestAllowRowWithoutReasonIsRejected(t *testing.T) {
 	}
 	if _, err := ReadAllow(p); err == nil {
 		t.Fatal("a row with an empty reason was accepted")
+	}
+}
+
+// Every weak token the scanner can emit, including the synthetic RSA<2048 and
+// the legacy packages of pkgToken, must be allowlistable.
+func TestEmittedWeakTokensAreAllowlistable(t *testing.T) {
+	for _, tok := range []string{"RSA<2048", pkgToken["crypto/dsa"], pkgToken["golang.org/x/crypto/md4"], pkgToken["golang.org/x/crypto/blowfish"], pkgToken["golang.org/x/crypto/cast5"]} {
+		if _, ok := weakTokens[tok]; !ok {
+			t.Errorf("weak token %q cannot be allowlisted", tok)
+		}
+	}
+}
+
+func TestStrictFailsOnLoadError(t *testing.T) {
+	if strictFails(Result{}, 0) {
+		t.Fatal("an empty result with no load errors fails -strict")
+	}
+	if !strictFails(Result{}, 1) {
+		t.Fatal("a package load error does not fail -strict")
+	}
+}
+
+func TestInRootRejectsSibling(t *testing.T) {
+	for abs, want := range map[string]bool{"/r/a.go": true, "/r/x/a.go": true, "/rx/a.go": false, "/r": false} {
+		if got := inRoot(abs, "/r"); got != want {
+			t.Errorf("inRoot(%q, /r) = %v, want %v", abs, got, want)
+		}
+	}
+}
+
+func TestFuzzProbesAreTooling(t *testing.T) {
+	if s := scopeOf("internal/fuzzutil/archdiff/libs.go"); s != "tooling" {
+		t.Fatalf("internal/fuzzutil scope = %s, want tooling", s)
 	}
 }

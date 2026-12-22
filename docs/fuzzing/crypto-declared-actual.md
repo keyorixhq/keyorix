@@ -91,7 +91,8 @@ contain the marker).
 - Type resolution for modules missing from the build cache: references into them are
   matched by import path and name only (rows say `(unresolved)`), and a package that
   fails to type-check can hide references that depend on its own types. `Load` returns
-  the load-error count and the report header prints it. Nested modules (`migrate/`)
+  the load-error count, the report header prints it and `-strict` exits 1 when it is
+  not zero. Nested modules (`migrate/`)
   are not loaded by `./...`; run with `-root migrate` separately.
 - Token coarseness: `HMAC` plus `SHA-256` declared does not prove `HMAC-SHA-512` is
   absent in a different place; only that both tokens are declared somewhere.
@@ -101,5 +102,5 @@ contain the marker).
 `tools/cbomactual/cbomactual_test.go` builds a tiny module: the clean variant is green
 (a declared hash and cipher, an allowlisted MD5, a `_test.go` using RC4 that must not
 count), the planted variant adds an undeclared SHA-512, a SHA-1, a 1024-bit RSA key and
-a TLS 1.0 floor, and each must be reported. Disabling the undeclared check or the
+a TLS 1.0 floor and a DSA call, and each must be reported. Disabling the undeclared check or the
 allowlist check turns the planted test red.

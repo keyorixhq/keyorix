@@ -22,7 +22,7 @@ func main() {
 	extra := flag.String("extra", "tools/cbomactual/declared-extra.tsv", "published-doc declarations (token, source doc, note)")
 	allow := flag.String("allow", "tools/cbomactual/weak-allow.d", "weak-primitive allow fragments, one *.tsv per source file (file, func, token, reason)")
 	listRefs := flag.Bool("refs", false, "also print every reference")
-	strict := flag.Bool("strict", false, "exit 1 on UNDECLARED, UNLISTED-WEAK or STALE-ALLOW")
+	strict := flag.Bool("strict", false, "exit 1 on UNDECLARED, UNLISTED-WEAK, STALE-ALLOW or a package load error")
 	flag.Parse()
 	abs, err := filepath.Abs(*root)
 	if err != nil {
@@ -46,13 +46,20 @@ func main() {
 	}
 	res := Evaluate(refs, declared, ex, al)
 	report(res, refs, unm, npkg, loadErrs, *listRefs)
-	if *strict && (len(res.Undeclared) > 0 || len(res.UnlistedWeak) > 0 || len(res.StaleAllow) > 0) {
+	if *strict && strictFails(res, loadErrs) {
 		os.Exit(1)
 	}
 }
 
+// strictFails reports whether -strict exits 1. A load error counts: a package
+// that fails to type-check can hide references.
+func strictFails(res Result, loadErrs int) bool {
+	return len(res.Undeclared) > 0 || len(res.UnlistedWeak) > 0 || len(res.StaleAllow) > 0 || loadErrs > 0
+}
+
 func optional[T any](f func(string) ([]T, error), p string) ([]T, error) {
 	if _, err := os.Stat(p); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "cbomactual: skipping %s: %v\n", p, err)
 		return nil, nil
 	}
 	return f(p)

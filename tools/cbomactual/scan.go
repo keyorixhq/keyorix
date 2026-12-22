@@ -29,7 +29,7 @@ type Ref struct {
 // the table does not classify; it keeps the table honest.
 type Unmapped struct{ File, Func, Symbol string }
 
-var toolingPrefix = []string{"fuzz/", "fuzzkit/", "devtools/", "scripts/", "tools/", "cmd/statemapgen/", "internal/faultstorage/", "cli/internal/apiclient/testpki/", "cli/internal/sigverify/sigtest/", "internal/acmecert/acmefake/"}
+var toolingPrefix = []string{"fuzz/", "fuzzkit/", "devtools/", "scripts/", "tools/", "cmd/statemapgen/", "internal/faultstorage/", "cli/internal/apiclient/testpki/", "cli/internal/sigverify/sigtest/", "internal/acmecert/acmefake/", "internal/fuzzutil/"}
 
 func scopeOf(rel string) string {
 	for _, p := range toolingPrefix {
@@ -56,6 +56,8 @@ var pkgToken = map[string]string{
 	"golang.org/x/crypto/chacha20poly1305": "ChaCha20-Poly1305", "golang.org/x/crypto/ssh": "SSH",
 	"golang.org/x/crypto/acme": "ACME", "golang.org/x/crypto/acme/autocert": "ACME",
 	"github.com/pquerna/otp/totp": "TOTP", "github.com/pquerna/otp/hotp": "HOTP",
+	"crypto/dsa": "DSA", "golang.org/x/crypto/md4": "MD4", "golang.org/x/crypto/blowfish": "Blowfish",
+	"golang.org/x/crypto/cast5": "CAST5",
 }
 
 // shaPkgs: the hash family of the package is the token, the digest size
@@ -164,6 +166,12 @@ func digits(s string) string {
 	return d
 }
 
+// inRoot reports whether abs is a file below root (not a sibling such as
+// root+"x").
+func inRoot(abs, root string) bool {
+	return strings.HasPrefix(abs, strings.TrimSuffix(root, "/")+"/")
+}
+
 // ScanPackages walks every non-test file of the loaded packages.
 func ScanPackages(pkgs []*packages.Package, root string) (refs []Ref, unm []Unmapped) {
 	seen := map[string]bool{}
@@ -176,7 +184,7 @@ func ScanPackages(pkgs []*packages.Package, root string) (refs []Ref, unm []Unma
 				continue
 			}
 			abs := p.CompiledGoFiles[i]
-			if strings.HasSuffix(abs, "_test.go") || !strings.HasPrefix(abs, root) {
+			if strings.HasSuffix(abs, "_test.go") || !inRoot(abs, root) {
 				continue
 			}
 			rel := strings.TrimPrefix(strings.TrimPrefix(abs, root), "/")
