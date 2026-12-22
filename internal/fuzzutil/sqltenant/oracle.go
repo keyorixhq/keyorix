@@ -22,6 +22,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -244,6 +245,9 @@ func toInt64(v any) (int64, bool) {
 	case int32:
 		return int64(x), true
 	case uint64:
+		if x > math.MaxInt64 {
+			return 0, false
+		}
 		return int64(x), true
 	case []byte:
 		n, err := strconv.ParseInt(string(x), 10, 64)

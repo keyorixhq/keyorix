@@ -127,7 +127,7 @@ func Run(m func() int, models func() []any, drivers ...string) int {
 }
 
 func writeReport(dir string, r Report) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil { // #nosec G703 -- the fuzz run's own report dir, set by the operator in the environment
 		return err
 	}
 	b, err := json.MarshalIndent(r, "", "  ")
@@ -135,7 +135,7 @@ func writeReport(dir string, r Report) error {
 		return err
 	}
 	name := fmt.Sprintf("%s-%d.json", filepath.Base(os.Args[0]), os.Getpid())
-	return os.WriteFile(filepath.Join(dir, name), b, 0o644)
+	return os.WriteFile(filepath.Join(dir, name), b, 0o600) // #nosec G703 -- see MkdirAll above
 }
 
 // DefaultAllowList is the allow-list the retrofit runs with. It starts empty: a
