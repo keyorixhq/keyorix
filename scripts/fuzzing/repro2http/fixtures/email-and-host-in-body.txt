@@ -1,0 +1,5 @@
+go test fuzz v1
+string("POST")
+string("/auth/login")
+[]byte("{\"username\":\"planted.user@corp-planted.example\",\"callback\":\"https://kx-planted-host.internal.example/cb\"}")
+string("")
