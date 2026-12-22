@@ -219,8 +219,9 @@ func TestNewWebhook_RejectsNonHTTPSEndpoint(t *testing.T) {
 	assert.Contains(t, err.Error(), "https")
 
 	// Loopback http is allowed (local testing).
-	_, err = NewWebhook(WebhookConfig{Endpoint: "http://127.0.0.1:9000/hook"})
+	loopback, err := NewWebhook(WebhookConfig{Endpoint: "http://127.0.0.1:9000/hook"})
 	require.NoError(t, err)
+	t.Cleanup(loopback.Close)
 
 	// #130: InsecureSkipVerify (a TLS-certificate-trust decision) must NOT also
 	// bypass the https/SSRF guard — that coupling was the bug. Only the dedicated
@@ -241,8 +242,9 @@ func TestNewWebhook_RejectsNonHTTPSEndpoint(t *testing.T) {
 	lookupIPAddr = func(_ string) ([]net.IPAddr, error) {
 		return []net.IPAddr{{IP: net.ParseIP("203.0.113.5")}}, nil // public TEST-NET-3
 	}
-	_, err = NewWebhook(WebhookConfig{Endpoint: "http://siem.example.com/hook", AllowInsecureTransport: true})
+	optIn, err := NewWebhook(WebhookConfig{Endpoint: "http://siem.example.com/hook", AllowInsecureTransport: true})
 	require.NoError(t, err, "AllowInsecureTransport is the dedicated opt-in for a non-https target")
+	t.Cleanup(optIn.Close)
 }
 
 // TestNewWebhook_InsecureSkipVerifyWarningRedactsEndpoint is #G30: the endpoint
@@ -264,11 +266,12 @@ func TestNewWebhook_InsecureSkipVerifyWarningRedactsEndpoint(t *testing.T) {
 	log.SetOutput(&buf)
 	defer log.SetOutput(origOut)
 
-	_, err := NewWebhook(WebhookConfig{
+	sink, err := NewWebhook(WebhookConfig{
 		Endpoint:           "https://siem.example.com/services/T000/B000/" + token,
 		InsecureSkipVerify: true,
 	})
 	require.NoError(t, err)
+	t.Cleanup(sink.Close)
 
 	logged := buf.String()
 	assert.Contains(t, logged, "siem.example.com", "host should be kept for diagnostic value")
@@ -295,8 +298,9 @@ func TestNewWebhook_RejectsHostnameResolvingToPrivateIP(t *testing.T) {
 	require.Error(t, err, "a hostname resolving to a link-local address must be rejected")
 	assert.Contains(t, err.Error(), "private/link-local")
 
-	_, err = NewWebhook(WebhookConfig{Endpoint: "https://normal.example.com/hook"})
+	normal, err := NewWebhook(WebhookConfig{Endpoint: "https://normal.example.com/hook"})
 	require.NoError(t, err, "a hostname resolving to a public address is unaffected")
+	t.Cleanup(normal.Close)
 }
 
 // TestWebhookSink_DialTimeRefusesDNSRebind is the G48 regression: a hostname
