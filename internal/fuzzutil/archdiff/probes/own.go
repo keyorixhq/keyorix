@@ -270,9 +270,44 @@ func ownProbes() []archdiff.Probe {
 			Corpora: []string{"internal/netutil/testdata/fuzz/FuzzSSRFGuardDifferential"},
 			Run: func(s *archdiff.Seed, o *archdiff.Observer) {
 				o.Str(netutil.RedactURLHost(s.Str(0)))
-				o.Err(netutil.ValidateAdminDSNSingleHost(s.Str(0)))
-				o.Err(netutil.ValidateAdminDSNHosts(strings.Split(s.Str(0), ",")))
+				// Hostnames are never passed to the validators: they would resolve
+				// them, and a DNS answer depends on the host's resolver, not on the
+				// architecture.
+				if resolvesWithoutLookup(s.Str(0)) {
+					o.Err(netutil.ValidateAdminDSNSingleHost(s.Str(0)))
+				} else {
+					o.Label("hostname-unresolved")
+				}
+				var hosts []string
+				for h := range strings.SplitSeq(s.Str(0), ",") {
+					if resolvesWithoutLookup(h) {
+						hosts = append(hosts, h)
+					} else {
+						o.Label("hostname-unresolved")
+					}
+				}
+				o.Err(netutil.ValidateAdminDSNHosts(hosts))
 			},
 		},
 	}
+}
+
+// resolvesWithoutLookup reports whether netutil.ValidateAdminDSNSingleHost can
+// decide on host without a DNS query: an empty host, an IP literal or a
+// zone-qualified IP literal.
+func resolvesWithoutLookup(host string) bool {
+	h := host
+	if hh, _, err := net.SplitHostPort(host); err == nil {
+		h = hh
+	}
+	if strings.Trim(h, "[] \t") == "" {
+		return true
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	if zoneHost, _, hasZone := strings.Cut(host, "%"); hasZone && net.ParseIP(zoneHost) != nil {
+		return true
+	}
+	return false
 }

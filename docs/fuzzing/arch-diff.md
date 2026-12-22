@@ -42,6 +42,7 @@ target replays, because several committed corpora are thin.
 | NaN sign and payload (`Float`) | the CPU picks them (x86 negative quiet NaN, arm64 positive); the Go spec leaves them unspecified. `FloatBits` keeps them for probes that want to see them |
 | `unable to` vs `cannot` in error text | `encoding/json/v2` picks the wording at random per call; found as a same-machine flake by the self-consistency gate |
 | temporary directory path in an error | the keyfiles probe replaces the per-run directory with `<dir>` |
+| hostnames (`netutil.redact-url`) | never resolved, the probe records `hostname-unresolved`: a DNS answer depends on the host's resolver and network, not on the architecture |
 | time, pid, random output, operating-system error text | never recorded; a probe uses `ErrClass` or leaves it out |
 
 A new mask needs a reason that is true on one machine too: the self-consistency gate below

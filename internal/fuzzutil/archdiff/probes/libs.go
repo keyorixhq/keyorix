@@ -127,7 +127,7 @@ func libProbes() []archdiff.Probe {
 				var v any
 				o.Err(json.Unmarshal(s.Bytes(0), &v))
 				o.Any(v)
-				dec := json.NewDecoder(bytes.NewReader(s.Bytes(0))) // nosemgrep: keyorix-unbounded-json-decoder -- the source is an in-memory corpus seed, not a stream; the decoder only exercises UseNumber and DisallowUnknownFields
+				dec := json.NewDecoder(io.LimitReader(bytes.NewReader(s.Bytes(0)), 1<<20))
 				dec.UseNumber()
 				dec.DisallowUnknownFields()
 				var w any

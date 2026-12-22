@@ -249,7 +249,7 @@ func (o *Observer) value(v reflect.Value) {
 	}
 }
 
-// Sum returns the hex SHA-256 of everything recorded so far.
+// Sum returns the hex 256-bit FNV digest of everything recorded so far.
 func (o *Observer) Sum() string {
 	return hex.EncodeToString(o.h[0].Sum(o.h[1].Sum(nil)))
 }

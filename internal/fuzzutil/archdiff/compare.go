@@ -106,6 +106,9 @@ func contextWarnings(a, b Digests) []string {
 	if join(cA) != join(cB) || len(cA) > 1 {
 		w = append(w, fmt.Sprintf("commit differs or is mixed: A=%s B=%s", join(cA), join(cB)))
 	}
+	if join(oA) != join(oB) {
+		w = append(w, fmt.Sprintf("GOOS differs: A=%s B=%s: a difference may be OS-dependent, not architecture-dependent", join(oA), join(oB)))
+	}
 	if join(aA) == join(aB) && join(oA) == join(oB) && len(aA) == 1 {
 		w = append(w, fmt.Sprintf("both sides ran on GOOS=%s GOARCH=%s: nothing architecture-related can differ", join(oA), join(aA)))
 	}
