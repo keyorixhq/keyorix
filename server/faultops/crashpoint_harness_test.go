@@ -481,12 +481,25 @@ var _ corestorage.Storage = (*store.LocalStorage)(nil)
 // migrations again (both dominate a world's cost under coverage instrumentation).
 // The first world of a level builds it the slow way and publishes a checkpointed
 // copy; every later world starts from that copy. The directory outlives the test
-// that built it on purpose and is removed by TestMain-free means: it lives under
-// os.TempDir() (tmpfs on the runner) and is small.
+// that built it on purpose; TestMain removes every template directory through
+// cpRemoveTemplates once the package's tests have finished.
 var (
 	cpTemplateMu   sync.Mutex
 	cpTemplatePath = map[string]string{}
+	cpTemplateDirs []string
 )
+
+// cpRemoveTemplates deletes every template directory cpPublishTemplate created.
+// It is called from TestMain, after m.Run.
+func cpRemoveTemplates() {
+	cpTemplateMu.Lock()
+	defer cpTemplateMu.Unlock()
+	for _, d := range cpTemplateDirs {
+		_ = os.RemoveAll(d)
+	}
+	cpTemplateDirs = nil
+	cpTemplatePath = map[string]string{}
+}
 
 // cpTemplateFor returns the template path for level, or "" when none exists yet
 // (the caller then bootstraps and calls cpPublishTemplate).
@@ -511,5 +524,6 @@ func cpPublishTemplate(t testing.TB, ls *store.LocalStorage, path, durability st
 	cpCopy(t, path, dst, false)
 	cpTemplateMu.Lock()
 	cpTemplatePath[durability] = dst
+	cpTemplateDirs = append(cpTemplateDirs, dir)
 	cpTemplateMu.Unlock()
 }

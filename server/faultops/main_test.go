@@ -20,5 +20,7 @@ import (
 func TestMain(m *testing.M) {
 	core.SetBcryptCostForTesting(bcrypt.MinCost)
 	finalizeRegisteredOps() // registry_test.go: registered ops join opCatalog after every init()
-	os.Exit(reachcheck.Run(m.Run))
+	code := reachcheck.Run(m.Run)
+	cpRemoveTemplates() // crashpoint_harness_test.go: the cached bootstrapped databases
+	os.Exit(code)
 }
