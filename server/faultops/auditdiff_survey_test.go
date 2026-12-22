@@ -88,10 +88,12 @@ func firstN(s string, n int) string {
 	return s
 }
 
-// TestAuditDiffKnownHitsStillHit runs each registered operation once and fails on a
-// registry row whose hit no longer reproduces (a stale classification would otherwise
-// silently switch the oracle off for that operation). A row that stops hitting
-// means the behaviour changed: remove the row.
+// TestAuditDiffKnownHitsStillHit runs each registered operation once, as the survey did,
+// and fails on a registry row whose hit no longer reproduces, or whose PHANTOM-AUDIT event
+// type is no longer the one claiming success (a stale classification would otherwise
+// silently switch the oracle off for that operation). A row that stops hitting means
+// the behaviour changed: remove the row. A row whose operation can no longer be observed
+// fails too, rather than going stale unseen.
 func TestAuditDiffKnownHitsStillHit(t *testing.T) {
 	byKey := map[string]operation{}
 	for _, op := range opCatalog {
@@ -99,24 +101,36 @@ func TestAuditDiffKnownHitsStillHit(t *testing.T) {
 	}
 	ctx := context.Background()
 	for _, hk := range adSortedKeys(adKnownHits) {
-		class, key, _ := strings.Cut(hk, "|")
+		class, rest, _ := strings.Cut(hk, "|")
+		gen, key, _ := strings.Cut(rest, "|")
 		op, ok := byKey[key]
-		if !ok {
+		if !ok || gen != adGenCatalog {
 			t.Errorf("registry row %q names no opCatalog key", hk)
 			continue
 		}
+		hit := adKnownHits[hk]
 		t.Run(hk, func(t *testing.T) {
 			w := newFaultWorld(t, nil)
 			o, err := adObserve(ctx, w, adCatalogStep(w, op))
 			if err != nil {
-				t.Skipf("not observable: %v", err)
+				t.Fatalf("registered %s hit on %s is no longer observable: %v", class, key, err)
 			}
+			events := map[string]bool{}
+			found := false
 			for _, f := range adClassify(o) {
 				if string(f.Class) == class {
-					return
+					found = true
+					events[f.Event] = true
 				}
 			}
-			t.Errorf("registered %s hit on %s no longer reproduces: remove the row (reason was: %s)", class, key, adKnownHits[hk])
+			if !found {
+				t.Fatalf("registered %s hit on %s no longer reproduces: remove the row (reason was: %s)", class, key, hit.Reason)
+			}
+			for _, e := range hit.Events {
+				if !events[e] {
+					t.Errorf("registered %s event %q on %s no longer claims success (seen: %v): update the row", class, e, key, events)
+				}
+			}
 		})
 	}
 }

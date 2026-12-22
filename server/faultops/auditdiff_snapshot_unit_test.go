@@ -69,7 +69,7 @@ func mustSnap(t *testing.T, w *faultWorld) keyedSnapshot {
 }
 
 // TestAuditDiffExemptModelsAreReal fails on an exempt entry that names no model: a typo
-// would silently widen the in-scope set.
+// would leave the intended model in scope and keep a dead entry in the exempt list.
 func TestAuditDiffExemptModelsAreReal(t *testing.T) {
 	known := map[string]bool{}
 	for _, m := range worldModels() {

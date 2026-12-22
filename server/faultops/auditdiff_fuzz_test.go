@@ -2,8 +2,9 @@ package faultops
 
 import "testing"
 
-// auditDiffSeeds are the sequences the survey (auditdiff_survey_test.go) commits: one
-// byte for the length, then (generator+principal, op index, project) triples.
+// auditDiffSeeds are hand-picked starting sequences: one byte for the length, then
+// (generator+principal, op index, project) triples. Minimised fuzz findings live in
+// testdata/fuzz/FuzzAuditStateDiff.
 var auditDiffSeeds = [][]byte{
 	{0, 0, 0, 0},
 	{1, 0, 3, 0, 0, 4, 0},

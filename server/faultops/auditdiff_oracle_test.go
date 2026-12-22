@@ -12,8 +12,10 @@ package faultops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -28,9 +30,17 @@ const (
 	adChainBroken       adClass = "CHAIN-BROKEN"
 )
 
+// Generators of a step. Known hits are surveyed with the catalog generator only
+// (TestAuditDiffSurvey's cat rows), so they suppress findings of catalog steps only.
+const (
+	adGenCatalog = "cat"
+	adGenM1      = "m1"
+)
+
 // adStep is one request of a sequence.
 type adStep struct {
 	Key         string
+	Gen         string // adGenCatalog, adGenM1, or empty for a planted step
 	Mutating    bool
 	ModelDenied bool // an independent model says this principal must be refused
 	Setup       func(ctx context.Context) error
@@ -69,10 +79,19 @@ type adObservation struct {
 type adFinding struct {
 	Class  adClass
 	Key    string
+	Event  string // PHANTOM-AUDIT only: the event type of the row that claims success
 	Detail string
 }
 
 func (f adFinding) String() string { return fmt.Sprintf("%s %s: %s", f.Class, f.Key, f.Detail) }
+
+// adStatus is the status part of an opResult detail ("HTTP 200", a gRPC code). Findings
+// carry only this: the body can hold fixture secret values and TOTP URIs, which do not
+// belong in CI logs or filed issues.
+func adStatus(detail string) string {
+	st, _, _ := strings.Cut(detail, ":")
+	return firstN(st, 60)
+}
 
 // adDenyRecordRequired lists operations whose refusal must write a Success=false audit
 // row. An entry is added only where the code or docs say the refusal is recorded; see
@@ -96,10 +115,10 @@ func adReadLikeEvent(t string) bool {
 // exercise directly.
 func adClassify(o adObservation) []adFinding {
 	var out []adFinding
-	add := func(c adClass, d string) { out = append(out, adFinding{c, o.Step.Key, d}) }
+	add := func(c adClass, ev, d string) { out = append(out, adFinding{c, o.Step.Key, ev, d}) }
 
 	if !o.ChainValid {
-		add(adChainBroken, o.ChainNote)
+		add(adChainBroken, "", o.ChainNote)
 	}
 	changed := len(o.Diff) > 0
 	if changed {
@@ -110,20 +129,23 @@ func adClassify(o adObservation) []adFinding {
 			}
 		}
 		if !explained && !knownUnauditedOperations[o.Step.Key] {
-			add(adUnexplainedChange, fmt.Sprintf("in-scope rows changed (%s) with %d audit row(s), none naming actor and action; result=%q",
-				o.Diff, len(o.Audit), o.Result.Detail))
+			add(adUnexplainedChange, "", fmt.Sprintf("in-scope rows changed (%s) with %d audit row(s), none naming actor and action; result=%q",
+				o.Diff, len(o.Audit), adStatus(o.Result.Detail)))
 		}
 	}
 	if o.Step.Mutating && !changed {
+		// One finding per event type: known hits are classified per event type, so a
+		// second, unregistered success row of the same request is still reported.
+		seen := map[string]bool{}
 		for _, r := range o.Audit {
-			if (r.Success == nil || !*r.Success) && r.Success != nil {
+			if r.failure() {
 				continue // an explicit failure record needs no change
 			}
-			if adReadLikeEvent(r.EventType) {
+			if adReadLikeEvent(r.EventType) || seen[r.EventType] {
 				continue
 			}
-			add(adPhantomAudit, fmt.Sprintf("audit row %d %q claims success but no in-scope row changed; result=%q", r.ID, r.EventType, o.Result.Detail))
-			break
+			seen[r.EventType] = true
+			add(adPhantomAudit, r.EventType, fmt.Sprintf("audit row %d %q claims success but no in-scope row changed; result=%q", r.ID, r.EventType, adStatus(o.Result.Detail)))
 		}
 	}
 	if o.Step.ModelDenied && !o.Result.Success {
@@ -133,26 +155,41 @@ func adClassify(o adObservation) []adFinding {
 				has = has || r.failure()
 			}
 			if !has {
-				add(adMissingDeny, fmt.Sprintf("refused (%q) with no Success=false audit row; %d row(s) written", o.Result.Detail, len(o.Audit)))
+				add(adMissingDeny, "", fmt.Sprintf("refused (%q) with no Success=false audit row; %d row(s) written", adStatus(o.Result.Detail), len(o.Audit)))
 			}
 		}
 	}
 	return out
 }
 
-func adAuditRowsSince(w *faultWorld, sinceID uint) []adAuditRow {
+// adAuditRowsSince fails on a query error: an empty result would silence PHANTOM-AUDIT
+// and MISSING-DENY for the request (fail-open).
+func adAuditRowsSince(w *faultWorld, sinceID uint) ([]adAuditRow, error) {
 	var rows []adAuditRow
-	w.db.Table("audit_events").Where("id > ?", sinceID).Order("id asc").
+	err := w.db.Table("audit_events").Where("id > ?", sinceID).Order("id asc").
 		Select("id", "event_type", "success", "user_id", "machine_identity_id", "actor_type", "project_id", "secret_node_id", "description").
-		Find(&rows)
-	return rows
+		Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("reading audit rows: %w", err)
+	}
+	return rows, nil
 }
+
+// errADSetup and errADTransport mark adObserve errors where the step did not complete:
+// its fixture cannot be built in this sequence state (the request was never sent), or
+// the request failed in transport. The fuzzer skips such a step. Every other adObserve
+// error (a panic, a failed snapshot or audit read) means the oracle could not observe a
+// request that ran, and fails.
+var (
+	errADSetup     = errors.New("setup")
+	errADTransport = errors.New("transport")
+)
 
 // adObserve runs one step against w and records what the oracle compares.
 func adObserve(ctx context.Context, w *faultWorld, s adStep) (adObservation, error) {
 	if s.Setup != nil {
 		if err := s.Setup(ctx); err != nil {
-			return adObservation{}, fmt.Errorf("setup: %w", err)
+			return adObservation{}, fmt.Errorf("%w: %w", errADSetup, err)
 		}
 	}
 	drainAllBackgroundGoroutines()
@@ -162,24 +199,31 @@ func adObserve(ctx context.Context, w *faultWorld, s adStep) (adObservation, err
 	}
 	maxID := maxAuditEventID(w)
 	var res opResult
-	var runErr error
+	var runErr, panicErr error
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				runErr = fmt.Errorf("panic: %v", r)
+				panicErr = fmt.Errorf("panic: %v", r)
 			}
 		}()
 		res, runErr = s.Run(ctx)
 	}()
+	if panicErr != nil {
+		return adObservation{}, fmt.Errorf("run: %w", panicErr)
+	}
 	if runErr != nil {
-		return adObservation{}, fmt.Errorf("run: %w", runErr)
+		return adObservation{}, fmt.Errorf("%w: %w", errADTransport, runErr)
 	}
 	drainAllBackgroundGoroutines()
 	after, err := takeKeyedSnapshot(w.db)
 	if err != nil {
 		return adObservation{}, err
 	}
-	o := adObservation{Step: s, Result: res, Diff: diffKeyedSnapshots(before, after).inScope(), Audit: adAuditRowsSince(w, maxID)}
+	audit, err := adAuditRowsSince(w, maxID)
+	if err != nil {
+		return adObservation{}, err
+	}
+	o := adObservation{Step: s, Result: res, Diff: diffKeyedSnapshots(before, after).inScope(), Audit: audit}
 	ver, err := w.core.VerifyAuditChain(ctx)
 	switch {
 	case err != nil:
@@ -210,7 +254,7 @@ func adMutatingKey(key string) bool {
 func adCatalogStep(w *faultWorld, op operation) adStep {
 	var state any
 	return adStep{
-		Key: op.Key, Mutating: adMutatingKey(op.Key),
+		Key: op.Key, Gen: adGenCatalog, Mutating: adMutatingKey(op.Key),
 		Setup: func(ctx context.Context) error {
 			if op.Setup == nil {
 				return nil
@@ -228,7 +272,7 @@ func adM1Step(w *faultWorld, mw *m1World, p principalFixture, op m1Op, tp uint) 
 	var state any
 	deny, ok := modelVerdict(p, op, mw, tp)
 	return adStep{
-		Key: op.key, Mutating: adMutatingKey(op.key), ModelDenied: ok && deny,
+		Key: op.key, Gen: adGenM1, Mutating: adMutatingKey(op.key), ModelDenied: ok && deny,
 		Setup: func(ctx context.Context) error {
 			if op.setup == nil {
 				return nil
@@ -271,7 +315,7 @@ func adSequence(ctx context.Context, w *faultWorld, data []byte) ([]adStep, erro
 	return steps, nil
 }
 
-// adRunSequence returns every unregistered finding of data's sequence.
+// adRunSequence returns every finding of data's sequence and the unregistered ones.
 func adRunSequence(t *testing.T, data []byte) (all, unknown []adFinding) {
 	t.Helper()
 	ctx := context.Background()
@@ -280,15 +324,39 @@ func adRunSequence(t *testing.T, data []byte) (all, unknown []adFinding) {
 	if err != nil {
 		t.Skipf("sequence not built: %v", err)
 	}
+	return adRunSteps(ctx, t, w, steps)
+}
+
+// adRunSteps observes steps in order over w. A step whose op key already ran earlier in
+// the sequence gets no PHANTOM-AUDIT: the earlier run already stored the value, so an
+// unchanged state on the repeat says nothing about the audit row (enrolling MFA twice
+// leaves the presence-only TOTP column unchanged). Its other classes still apply, and
+// the first run of every key is checked in full.
+func adRunSteps(ctx context.Context, t *testing.T, w *faultWorld, steps []adStep) (all, unknown []adFinding) {
+	t.Helper()
+	ran := map[string]bool{}
 	for _, s := range steps {
 		o, err := adObserve(ctx, w, s)
 		if err != nil {
+			switch {
+			case errors.Is(err, errADSetup):
+			case errors.Is(err, errADTransport):
+				ran[s.Key] = true // the request may have reached the server
+			default:
+				t.Errorf("step %s not observable: %v", s.Key, err)
+				continue
+			}
 			t.Logf("step %s skipped: %v", s.Key, err)
 			continue
 		}
+		repeat := ran[s.Key]
+		ran[s.Key] = true
 		for _, f := range adClassify(o) {
+			if repeat && f.Class == adPhantomAudit {
+				continue
+			}
 			all = append(all, f)
-			if _, known := adKnownHits[adHitKey(f.Class, f.Key)]; !known {
+			if !adKnown(f, s.Gen) {
 				unknown = append(unknown, f)
 			}
 		}
@@ -296,15 +364,40 @@ func adRunSequence(t *testing.T, data []byte) (all, unknown []adFinding) {
 	return all, unknown
 }
 
-func adHitKey(c adClass, key string) string { return string(c) + "|" + key }
+func adHitKey(c adClass, gen, key string) string { return string(c) + "|" + gen + "|" + key }
 
-// adKnownHits maps "CLASS|op key" to the classification and reason of a surveyed hit.
-// Rows are added by registerAuditDiffKnown from an init() in auditdiff_known_test.go.
-var adKnownHits = map[string]string{}
+// adKnownHit is the classification of a surveyed hit. For PHANTOM-AUDIT it names the
+// event types the survey saw: a success row of any other event type on the same
+// operation is still a finding.
+type adKnownHit struct {
+	Events []string
+	Reason string
+}
 
-func registerAuditDiffKnown(c adClass, key, reason string) { adKnownHits[adHitKey(c, key)] = reason }
+// adKnownHits maps "CLASS|generator|op key" to a surveyed hit. Rows are added by
+// registerAuditDiffKnown from an init() in auditdiff_known_test.go.
+var adKnownHits = map[string]adKnownHit{}
 
-func adSortedKeys(m map[string]string) []string {
+// registerAuditDiffKnown registers a hit of the catalog survey (single step, fresh world,
+// admin principal); it suppresses findings of catalog steps only. A PHANTOM-AUDIT row
+// must name its event types.
+func registerAuditDiffKnown(c adClass, key string, events []string, reason string) {
+	if c == adPhantomAudit && len(events) == 0 {
+		panic("registerAuditDiffKnown: PHANTOM-AUDIT row without event types: " + key)
+	}
+	adKnownHits[adHitKey(c, adGenCatalog, key)] = adKnownHit{Events: events, Reason: reason}
+}
+
+// adKnown reports whether f, found on a step of generator gen, is a registered hit.
+func adKnown(f adFinding, gen string) bool {
+	h, ok := adKnownHits[adHitKey(f.Class, gen, f.Key)]
+	if !ok {
+		return false
+	}
+	return f.Class != adPhantomAudit || slices.Contains(h.Events, f.Event)
+}
+
+func adSortedKeys[V any](m map[string]V) []string {
 	k := make([]string, 0, len(m))
 	for x := range m {
 		k = append(k, x)

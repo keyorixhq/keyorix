@@ -28,6 +28,9 @@ request, and `A` the audit rows written during it.
    the event type is a read-like event (`.read`, `.view`, `.export`, `.download`, login and
    verification events), which is audited for disclosure, not for change. Violation:
    `PHANTOM-AUDIT`.
+   Not applied to a request whose operation already ran earlier in the same sequence:
+   the earlier run stored the value, so an unchanged state on the repeat says nothing
+   about the row (enrolling MFA twice leaves the presence-only TOTP column unchanged).
 4. **Denials.** Keyorix does not audit every authorization refusal (baseline recorded by
    `TestDeniedOpAuditCensus`). A denied mutating request must write a `Success=false`
    row **only** for the operations in the `adDenyRecordRequired` registry; an operation is
@@ -39,7 +42,12 @@ request, and `A` the audit rows written during it.
 
 Documented-by-design silence: `knownUnauditedOperations` (see
 `audit_completeness_fuzz_test.go`) is honoured; the survey's own expected hits live in
-`adKnownHits` (`auditdiff_known_test.go`), each with a reason.
+`adKnownHits` (`auditdiff_known_test.go`), each with a reason. A known hit comes from the
+catalog survey (one step, fresh world, admin) and is scoped to it: it suppresses its class
+on catalog steps only, never on mixed-principal steps, and a `PHANTOM-AUDIT` row covers
+only the event types the survey saw (for example bulk-rotate's unconditional
+`secret.bulk_rotate_attempted` summary, not a `secret.rotated` row that changed nothing).
+`TestAuditDiffKnownHitsStillHit` fails on a row or event type that no longer hits.
 
 ## Tables
 
