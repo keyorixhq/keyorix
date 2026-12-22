@@ -1,0 +1,1 @@
+tools/cbomactual/cbomactual_test.go	!go.mod	builds a synthetic module in a temp dir; the go.mod string is fixture content; reads docs/post-quantum-transport.md and the two tsv ledgers beside the tool
