@@ -1,0 +1,1 @@
+K8SSYNC-403-NEVER-GONE	./internal/k8ssync	TestReconcile_ForbiddenNeverPrunes	default-ci	pending-merge	5593	A 403 of any body, a forged reason included, was ErrUpstreamGone and deleted a live one-target Secret under pruneOnRevoke; it is now a plain error that skips the whole target, so the Secret is never touched.

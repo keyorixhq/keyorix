@@ -42,7 +42,7 @@ helm install kx-sync deploy/helm/keyorix-k8s-sync \
 | `keyorix.interval` | Reconcile cadence (Go duration; default `5m`) |
 | `cleanup` | Reap orphaned owned Secrets when a mapping is removed (default `false`) |
 | `onSuspend` | What happens to a target Secret while its Keyorix source is suspended: `retain` (default) keeps that source's key as is (the other keys keep syncing), `clear` empties that source's key (never deletes the Secret). A suspension that asked to clear the synced copies (the "Also clear copies synced to Kubernetes clusters" choice) empties that source's key whatever `onSuspend` says, until the secret is resumed. An expired source's key is always retained. See [Suspended and expired sources](../../../docs/k8s-sync.md#suspended-and-expired-sources) |
-| `pruneOnRevoke` | Actually delete/trim a Secret when its upstream Keyorix reference is confirmed gone or access is revoked, instead of leaving the last-known value untouched (default `true` — the secure default; bounded by the mass-revocation circuit breaker, see [Failure modes](#failure-modes)) |
+| `pruneOnRevoke` | Actually delete/trim a Secret when Keyorix confirms its upstream reference is gone (a 404 with `details.reason: secret_not_found`; never a 403), instead of leaving the last-known value untouched (default `true` — the secure default; bounded by the mass-revocation circuit breaker, see [Failure modes](#failure-modes)) |
 | `massPruneAck` | RFC3339 timestamp acknowledging a suspected mass revocation, valid for 1 hour (default empty — see [Failure modes](#failure-modes)) |
 | `keyorix.tokenSecret.name` | Existing Secret holding the Keyorix token (**required**) |
 | `keyorix.tokenSecret.key` | Key within that Secret (default `token`) |
@@ -108,20 +108,30 @@ kubectl -n <namespace> describe networkpolicy <release>-keyorix-k8s-sync
   never written with a missing/partial value — and retried at the next pass
   (see "Retry cadence" below for the backoff this now applies on repeated
   failure).
-- **A specific secret is deleted upstream, or a token is revoked/expired:**
-  detected (Keyorix returns 401/403/404). By default (`pruneOnRevoke: true`
-  — the secure default) the target Secret is actively wiped/trimmed the
-  moment its reference is confirmed gone/revoked, counted as `revoked` —
-  visible via `/status`'s `revoked` field and the
-  `keyorix_k8s_sync_secrets_total{outcome="revoked"}` metric. Set
-  `pruneOnRevoke: false` to opt OUT and leave the target Secret's last-known
-  value untouched instead, for deployments that prefer availability over
-  immediate reap.
-- **Mass-revocation circuit breaker:** a revoked or expired agent token reads
-  as the exact same failure on *every* mapping's fetch, not just one — with
+- **A specific secret is deleted upstream:** detected only when Keyorix
+  answers the by-name lookup or the value read with a 404 whose JSON body
+  carries `details.reason: "secret_not_found"`. By default
+  (`pruneOnRevoke: true` — the secure default) the target Secret is then
+  wiped/trimmed, counted as `revoked` — visible via `/status`'s `revoked`
+  field and the `keyorix_k8s_sync_secrets_total{outcome="revoked"}` metric.
+  Set `pruneOnRevoke: false` to opt OUT and leave the target Secret's
+  last-known value untouched instead, for deployments that prefer
+  availability over immediate reap.
+- **Access denied, or a misconfigured or unrecognised answer:** a 401 (the
+  agent's own token rejected), a 403 of any kind (a missing grant, a network
+  rule, a proxy or ingress), a 404 without that reason, and an environment
+  list that is a 404, lacks the configured environment or is not a
+  well-formed list (an HTML login page, another JSON shape) **never** modify
+  or delete the target Secret. The target is counted `failed`, retried with
+  backoff, and every pass logs `nothing was removed` and what to check. To
+  remove a cluster copy after revoking the agent's access, delete the secret
+  in Keyorix or remove the mapping (with `cleanup` on).
+- **Mass-revocation circuit breaker:** one shared event (a project or
+  environment emptied at once) reads as the same answer on *every* mapping's
+  fetch, not just one — with
   `pruneOnRevoke` on by default, an unconditional wipe would otherwise delete
   or trim every Secret the agent manages in a single pass, triggered by
-  nothing more than a routine credential rotation. When a SINGLE reconcile
+  nothing more than a bulk deletion or a wrong project. When a SINGLE reconcile
   pass would wipe more than one target AND more than 20% of everything this
   agent manages, none of them are wiped: the pass instead reports "MASS
   REVOCATION SUSPECTED" — visible via `/status`'s `suspected` field and the

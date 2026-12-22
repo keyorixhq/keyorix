@@ -319,7 +319,7 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 		h.Violate("O6 LIVENESS: pristine fetch returned %q, %v [cause: %s] (unmatched: %v)", val, err, errCauses(err), h.Unmatched())
 	}
 	if err != nil && errors.Is(err, ErrUpstreamGone) && !goneJustified(h) {
-		h.Violate("O5/gone-without-server-reason: the fetch error wraps ErrUpstreamGone but no served exchange justifies it (no 403, no 404 whose body carries details.reason=secret_not_found, no delivered environment list without the environment) [cause: %s]", errCauses(err))
+		h.Violate("O5/gone-without-server-reason: the fetch error wraps ErrUpstreamGone but no served exchange justifies it (no by-name or value-read 404 whose body carries details.reason=secret_not_found; a 403 and the environment list never do) [cause: %s]", errCauses(err))
 	}
 	if err == nil {
 		// The strict by-name and value decoders need the scope the earlier
@@ -399,38 +399,30 @@ func runFetcherHostile(p hostile.Program, known []hostile.Known) *hostile.Harnes
 }
 
 // goneJustified reports whether a served exchange can legitimately make the fetcher
-// answer ErrUpstreamGone: a 403 (revoked, unchanged by INV-KSYNC-gone-only-on-server-reason),
-// a 404 whose delivered body is a JSON object with details.reason == "secret_not_found"
-// (decoded here by an independent strict decoder, not the fetcher's), or a delivered 2xx
-// environment list that does not contain the environment. A 404 with any other body is not
-// a justification: that is the oracle. It does not judge a 403 or the environment case.
+// answer ErrUpstreamGone: only a 404 on a secret route (the by-name lookup or the value
+// read) whose delivered body is a JSON object with details.reason == "secret_not_found"
+// (decoded here by an independent strict decoder, not the fetcher's). Nothing else
+// justifies it (INV-KSYNC-gone-only-on-server-reason): not a 403 of any body (#5593), not
+// a 404 with any other body, and nothing the environment list serves, neither its 404
+// nor a 2xx list without the environment or of any other shape (#5592, #5596).
 func goneJustified(h *hostile.Harness) bool {
-	for _, r := range []string{"envs", "byname", "value"} {
+	for _, r := range []string{"byname", "value"} {
 		for _, rec := range h.Served(r) {
-			switch rec.Status {
-			case 403:
-				return true
-			case 404:
-				var d struct {
-					Details struct {
-						Reason string `json:"reason"`
-					} `json:"details"`
-				}
-				if json.Unmarshal(rec.Seen, &d) == nil && d.Details.Reason == "secret_not_found" {
-					return true
-				}
-				// duplicate member names: no single correct reading (RFC 8259), but
-				// only a body where some reading yields the reason justifies gone
-				if hostile.HasDuplicateKeys(rec.Seen) && someReadingHasGoneReason(rec.Seen) {
-					return true
-				}
+			if rec.Status != 404 {
+				continue
 			}
-			// The fetcher accepts any 2xx (HK-FETCHER-ANY-2XX), so a delivered
-			// environment list without the environment justifies it at 202 as at 200.
-			if r == "envs" && rec.Status >= 200 && rec.Status <= 299 {
-				if _, ok := strictFetchEnv(rec.Seen, "prod"); !ok || hostile.HasDuplicateKeys(rec.Seen) {
-					return true
-				}
+			var d struct {
+				Details struct {
+					Reason string `json:"reason"`
+				} `json:"details"`
+			}
+			if json.Unmarshal(rec.Seen, &d) == nil && d.Details.Reason == "secret_not_found" {
+				return true
+			}
+			// duplicate member names: no single correct reading (RFC 8259), but
+			// only a body where some reading yields the reason justifies gone
+			if hostile.HasDuplicateKeys(rec.Seen) && someReadingHasGoneReason(rec.Seen) {
+				return true
 			}
 		}
 	}
