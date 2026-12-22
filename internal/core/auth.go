@@ -1181,7 +1181,8 @@ func (c *KeyorixCore) sessionRowLiveForToken(storedHash string, rotatedAt, expir
 //     liveness check existed has none; the caller skips the check then).
 //   - SessionErr / SessionLive: SessionLiveForToken's (live, err): SessionErr nil
 //     and SessionLive false is a DEFINITIVE "not live" (row gone, hash mismatch,
-//     rotated, expired); SessionErr non-nil is a failed lookup.
+//     rotated, expired, or the row belongs to another user than userID);
+//     SessionErr non-nil is a failed lookup.
 type SessionCacheHitCheck struct {
 	AccountErr     error
 	AccountUsable  bool
@@ -1229,6 +1230,10 @@ func (c *KeyorixCore) SessionCacheHitLiveness(ctx context.Context, userID uint, 
 		out.SessionErr = res.SessionErr
 	case res.Session == nil:
 		out.SessionErr = errors.New("no session row")
+	case res.Session.UserID != userID:
+		// Definitive: the row belongs to another account than the cached one,
+		// whose state was just read; the slow path (ValidateSessionToken) reads
+		// the account through the row's own user_id (#5785).
 	default:
 		out.SessionLive = c.sessionRowLiveForToken(res.Session.SessionToken, res.Session.RotatedAt,
 			res.Session.ExpiresAt, res.Session.AbsoluteExpiresAt, token)

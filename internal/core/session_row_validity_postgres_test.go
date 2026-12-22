@@ -76,3 +76,14 @@ func TestSessionNullAccessWindow_IsNotValidNorLive_Postgres(t *testing.T) {
 	assert.NoError(t, err)
 	assert.False(t, live)
 }
+
+// #5785: the cache hit reads the account by the cached id; a row of another
+// account must not keep that cached entry live.
+func TestSessionCacheHitLiveness_RowOfAnotherUserIsNotLive_Postgres(t *testing.T) {
+	w := newSRVPGWorld(t)
+	hit := w.c.SessionCacheHitLiveness(context.Background(), w.erin.ID, &w.sid, w.tok)
+	assert.NoError(t, hit.AccountErr)
+	assert.True(t, hit.AccountUsable, "precondition: the cached account itself is usable")
+	assert.NoError(t, hit.SessionErr, "a row of another account is a verdict, not a failed read")
+	assert.False(t, hit.SessionLive, "a session row owned by another user must not keep the cached user's entry live")
+}

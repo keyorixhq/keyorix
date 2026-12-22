@@ -5,6 +5,10 @@
 // liveness check (SessionCacheHitLiveness, SessionLiveForToken, SessionStillLive)
 // reads it as not live. No session writer leaves it NULL.
 //
+// #5785: SessionCacheHitLiveness reads the account by the CACHED user id and the
+// session by its row id; a row whose user_id is another account is not live,
+// even when the cached account itself is usable.
+//
 // Control: the same fixture's untouched session validates and is live.
 package core
 
@@ -52,3 +56,21 @@ func TestSessionNullAccessWindow_IsNotValidNorLive(t *testing.T) {
 	assert.False(t, live)
 }
 
+func TestSessionCacheHitLiveness_RowOfAnotherUserIsNotLive(t *testing.T) {
+	ctx := context.Background()
+	f := newFOAuthFixture(t)
+	tok, sid := f.session.SessionToken, f.session.ID
+
+	other, err := f.real.CreateUser(ctx, &models.User{Username: "carol", UsernameFolded: "carol",
+		Email: "carol@example.com", EmailFolded: "carol@example.com", AccountState: "active", IsActive: true})
+	require.NoError(t, err)
+
+	// Control: the row's own owner is live.
+	require.True(t, f.c.SessionCacheHitLiveness(ctx, f.user.ID, &sid, tok).SessionLive)
+
+	hit := f.c.SessionCacheHitLiveness(ctx, other.ID, &sid, tok)
+	assert.NoError(t, hit.AccountErr)
+	assert.True(t, hit.AccountUsable, "precondition: the cached account itself is usable")
+	assert.NoError(t, hit.SessionErr, "a row of another account is a verdict, not a failed read")
+	assert.False(t, hit.SessionLive, "a session row owned by another user must not keep the cached user's entry live")
+}
