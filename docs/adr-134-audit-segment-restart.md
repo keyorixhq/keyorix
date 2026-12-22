@@ -725,6 +725,77 @@ Nothing else breaks: chains without a segment restart verify as they do under ha
   fail-closed class. Its audit row (the genesis row) is written in the record's own
   transaction, so the record cannot exist without it.
 
+### 10.2 State table
+
+Every state and event has exactly one result. Where completing the operation would need a
+rule this ADR does not define, the result is a refusal with a named reason.
+
+**States.**
+
+| State | Meaning | Verdict |
+|---|---|---|
+| S0 | no segment restart, chain intact | VALID, SEALED or REPAIRED |
+| S1 | no segment restart, chain broken | BROKEN (or INDETERMINATE) |
+| S2 | a segment restart is **unfinished**: record and genesis committed, but a checkpoint, the high-water mark, the witness or the verification state is still under the older seal list (§4.4) | BROKEN ("unfinished") |
+| S3 | restarted, every closed segment as recorded or purged whole, current segment intact | RESTARTED |
+| S4 | restarted, current segment broken (closed segments as recorded) | BROKEN |
+| S5 | restarted, a closed segment changed after its record, or cut by a purge | BROKEN |
+| S6 | a segment restart record does not authenticate, or a genesis row is missing or does not match its record | BROKEN |
+
+**Events.**
+
+| # | State | Event | Result | State after |
+|---|---|---|---|---|
+| 1 | S0 | `restart-chain` (plan or confirm) | refused: "nothing to restart" | S0 |
+| 2 | S1 | `restart-chain` plan | plan and digest printed, nothing written | S1 |
+| 3 | S1 | `restart-chain --confirm` with the current plan digest | record and genesis, then steps 2 to 4 of §4.4 | S3 |
+| 4 | S1 | `--confirm` with a stale plan digest, or a first broken id that differs | refused; the new plan is printed | S1 |
+| 5 | S1 | `restart-chain` when `accept-loss` or `repair-row` takes every break | refused, names the command | S1 |
+| 6 | S1 | `restart-chain` with a modified row whose original is pinned, without `--no-original-available` for it | refused, names `repair-row` and the row | S1 |
+| 7 | S1 | `restart-chain` with an `unknown_version` break newer than this binary | refused: "upgrade first" | S1 |
+| 8 | S1 | `restart-chain` with no anchor directory, anchor file or witness, without `--no-anchor-dir-acknowledged` | refused | S1 |
+| 9 | S1 | crash or error before the transaction of step 1 commits | nothing written | S1 |
+| 10 | S1 | crash or error after step 1, before or during step 2 or step 4 | record and genesis exist | S2 |
+| 11 | S1 | anchor publication (step 3) fails | WARNING; the command completes | S3 |
+| 12 | S2 | `restart-chain --resume-seal <digest>`, new segment walks cleanly | steps 2 to 4 over the current head, rows appended in between certified | S3 |
+| 13 | S2 | `--resume-seal` with a wrong digest, or the record does not authenticate | refused | S2 (or S6) |
+| 14 | S2 | `--resume-seal` when the new segment is broken (a row appended in between changed) | refused: "segment k is broken: run restart-chain" | S2 |
+| 15 | S2 | `restart-chain` (new record) when the new segment is broken | allowed: a record over the unfinished one closes segment k as found; the unfinished record's binding is superseded by the new seal list | S3 |
+| 16 | S2 | `restart-chain` when the new segment is intact | refused: "run --resume-seal" | S2 |
+| 17 | S2 | server start | starts, reads BROKEN, appends rows, takes no checkpoint | S2 |
+| 18 | S2 | `accept-loss`, `repair-row` | refused: "segment restart #k is unfinished" | S2 |
+| 19 | S2 | retention purge (scheduled or `admin audit purge`), partition drop | refused: "segment restart #k is unfinished" | S2 |
+| 20 | S2 | `rotate-kek`, `migrate-provider` | refused: "segment restart #k is unfinished" | S2 |
+| 21 | S2 | `admin backup` | allowed; the archive restores to S2 | S2 |
+| 22 | S3 | `restart-chain` | refused: "nothing to restart" | S3 |
+| 23 | S3 | server start on a binary that knows version 4 | starts; checkpoints resume | S3 |
+| 24 | S3 | server start or `verify-audit` on an older binary | reads BROKEN (seal `v: 3`, hash version 4); takes no checkpoint | S3 (read as BROKEN) |
+| 25 | S3 | `accept-loss` or `repair-row` on a target in the current segment | as today | S3 |
+| 26 | S3 | `accept-loss` or `repair-row` on a closed-segment row, the genesis row, or a gap across a closed tail and a genesis row | refused, named reason (§7) | S3 |
+| 27 | S3 | retention purge whose prefix ends inside a closed segment | capped before that segment (§10.1 rule 1) | S3 |
+| 28 | S3 | retention purge past a closed tail and its genesis row | allowed; anchor count rises by `closed.rows` | S3 |
+| 29 | S3 | retention purge that leaves a genesis row first | allowed; ordinary anchor with the derived `prev_hash` | S3 |
+| 30 | S3 | retention purge that empties the table | allowed; #4351 restart anchor; next row v3 off the genesis constant | S3 |
+| 31 | S3 | `admin backup` | allowed | S3 |
+| 32 | S3 | `admin restore` of an archive in S3 | accepted, prints RESTARTED | S3 |
+| 33 | S3 | `admin restore` of an archive from before the segment restart, anchors from after it | refused as a rollback without `--allow-rollback`; with it, S1 | S3 or S1 |
+| 34 | S3 | `rotate-kek`, `migrate-provider` | record re-MAC'd in the key transition; digest, genesis and checkpoint binding unchanged | S3 |
+| 35 | S3 | a row of the current segment is changed or cut | BROKEN as today | S4 |
+| 36 | S3 | a row of a closed segment is edited, inserted or deleted | BROKEN at the next full or rolling verification online, at once offline | S5 |
+| 37 | S3 | the record or the genesis row is edited or deleted | BROKEN | S6 |
+| 38 | any | `verify-audit` without the checkpoint key | BROKEN: "seal records cannot be authenticated" | unchanged |
+| 39 | S4 | `accept-loss` or `repair-row` takes every break of the current segment | allowed | S3 |
+| 40 | S4 | `restart-chain` | allowed (rows 2 to 11, with segment k+1) | S3 |
+| 41 | S4, S5, S1 | retention purge | the rule of issue #5926 (§10.1 rule 7); until it is fixed, the segment restart command does not ship | per #5926 |
+| 42 | S5 | `restart-chain` | a reclose (F9): `reclosed[]` records the changed segment as found and the current segment is closed too | S3 |
+| 43 | S5 | `accept-loss` or `repair-row` on the changed closed segment | refused (§7) | S5 |
+| 44 | S6 | `restart-chain`, `--resume-seal`, `accept-loss`, `repair-row`, purge, key change | refused: "a segment restart record is altered: restore a backup" (runbook option 2) | S6 |
+| 45 | S6 | `admin restore --allow-rollback` of a good archive | as any restore | the archive's state |
+
+Row 15 is the only place a segment restart is taken over an unfinished one. Without it a
+deployment with a broken new segment in S2 could neither resume (row 14) nor restart (row
+16). The superseded record stays in the seal list and its genesis row in the closed segment.
+
 ## 11. Red-first tests and the sessions to build it
 
 Every test runs on SQLite and PostgreSQL (`kpg`; `closures-pg` in CI) unless it is pure
