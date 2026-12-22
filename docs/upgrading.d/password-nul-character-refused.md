@@ -13,6 +13,9 @@ re-authentication, so the account could not change its password or pass those ch
 
 **Action for existing installs:** none unless a user already has such a password.
 That user still signs in only if their client can send the NUL; if they are locked
-out of change-password or re-authentication, an administrator resets their password
-(admin reset), which sets a new password through the refusing policy. No data
-migration is needed or performed.
+out of change-password or re-authentication, an administrator issues them a new
+server-generated one-time password with `keyorix user reissue-one-time-password <user>`.
+They sign in with it and must change their password at that login, and the new
+password goes through the refusing policy. An administrator stuck on their own
+account uses `keyorix-server admin recover-admin`. No data migration is needed or
+performed.

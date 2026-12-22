@@ -79,7 +79,7 @@ func probeSSOProviders(sso config.SSOConfig) []string {
 			continue
 		}
 		if err := probeJWKS(disc.JWKSURI); err != nil {
-			findings = append(findings, fmt.Sprintf("SSO provider %q jwks fetch failed: %s: logins through it will fail until the key set is reachable", pc.Name, describeSSOFailure(err)))
+			findings = append(findings, fmt.Sprintf("SSO provider %q jwks check failed: %s: logins through it will fail until the key set is reachable", pc.Name, describeSSOFailure(err)))
 		}
 	}
 	return findings

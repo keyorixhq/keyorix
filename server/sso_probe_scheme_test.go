@@ -84,7 +84,7 @@ func TestProbeSSOProviders_PlaintextNonLoopbackJWKSURIIsReported(t *testing.T) {
 				return
 			}
 			require.Len(t, findings, 1, "%v", findings)
-			assert.Contains(t, findings[0], `SSO provider "corp" jwks fetch failed`)
+			assert.Contains(t, findings[0], `SSO provider "corp" jwks check failed`)
 			assert.Contains(t, findings[0], "must use https")
 		})
 	}
