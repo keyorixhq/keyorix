@@ -37,13 +37,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
+	"golang.org/x/oauth2"
 	iamcredentials "google.golang.org/api/iamcredentials/v1"
+	"google.golang.org/api/option"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 const gcpDefaultScope = "https://www.googleapis.com/auth/cloud-platform"
+
+// gcpHTTPTimeout bounds every IAM Credentials call end to end (headers and body), like the
+// gcp-service-account rotation executor's. A variable only so a test can shorten it; nothing
+// else assigns it.
+var gcpHTTPTimeout = 30 * time.Second
 
 // gcpTokenMinter is the slice of GCP the engine uses — an interface seam so the
 // engine is unit-tested with a fake and the SDK stays contained here.
@@ -54,6 +64,8 @@ type gcpTokenMinter interface {
 // GCPEngine mints short-lived GCP service-account access tokens.
 type GCPEngine struct {
 	minter gcpTokenMinter // nil uses the real IAM Credentials client
+	// test is the zero value in production; see gcpTestEndpoint.
+	test gcpTestEndpoint
 }
 
 func (e *GCPEngine) BackendType() string        { return "gcp" }
@@ -87,7 +99,7 @@ func (e *GCPEngine) Issue(ctx context.Context, adminDSN, _ string, ttl time.Dura
 
 	minter := e.minter
 	if minter == nil {
-		m, err := newRealGCPMinter(ctx)
+		m, err := newRealGCPMinter(ctx, connect.HardenedTransport(), e.test)
 		if err != nil {
 			return Credential{}, "", err
 		}
@@ -128,12 +140,36 @@ func (e *GCPEngine) Renew(_ context.Context, _, _ string, _ time.Time) error {
 // realGCPMinter calls the GCP IAM Credentials API via Application Default Credentials.
 type realGCPMinter struct{ svc *iamcredentials.Service }
 
-func newRealGCPMinter(ctx context.Context) (*realGCPMinter, error) {
-	svc, err := iamcredentials.NewService(ctx)
+// newRealGCPMinter builds the IAM Credentials service over base with the shared Google REST
+// client (connect.GoogleAPIHTTPClient: Google credentials layered over base, a timeout, no
+// redirects), not the SDK default client, which had no timeout, followed redirects with the
+// credentialed request and inflated a reply without a limit. The reply is a freshly minted
+// access token.
+func newRealGCPMinter(ctx context.Context, base http.RoundTripper, test gcpTestEndpoint) (*realGCPMinter, error) {
+	authOpts := []option.ClientOption{option.WithScopes(iamcredentials.CloudPlatformScope)}
+	svcOpts := []option.ClientOption{}
+	if test.tokenSource != nil {
+		authOpts = append(authOpts, option.WithTokenSource(test.tokenSource))
+	}
+	if test.endpoint != "" {
+		svcOpts = append(svcOpts, option.WithEndpoint(test.endpoint))
+	}
+	hc, err := connect.GoogleAPIHTTPClient(ctx, base, gcpHTTPTimeout, authOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("gcp: create IAM credentials client (check ADC): %w", err)
+	}
+	svc, err := iamcredentials.NewService(ctx, append(svcOpts, option.WithHTTPClient(hc))...)
 	if err != nil {
 		return nil, fmt.Errorf("gcp: create IAM credentials client (check ADC): %w", err)
 	}
 	return &realGCPMinter{svc: svc}, nil
+}
+
+// gcpTestEndpoint is the zero value in production. Tests set it to aim the real client at an
+// httptest IAM Credentials endpoint with a fixed token source; the transport stays the hardened one.
+type gcpTestEndpoint struct {
+	endpoint    string
+	tokenSource oauth2.TokenSource
 }
 
 func (m *realGCPMinter) mintAccessToken(ctx context.Context, serviceAccount string, scopes []string, lifetime time.Duration) (string, time.Time, error) {

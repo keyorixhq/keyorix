@@ -285,6 +285,15 @@ func newConnectHardenedTransport(base *http.Transport) http.RoundTripper {
 	return targetGuardRoundTripper{Transport: sizeCappedRoundTripper{Transport: base, MaxBytes: connectMaxResponseBytes}}
 }
 
+// HardenedTransport is newConnectHardenedTransport over a clone of Go's default
+// transport (link-local-refusing dialer, post-decompression response cap, literal
+// link-local target check), for outbound callers outside this package whose SDK takes
+// a plain http.RoundTripper: the gcp-service-account rotation executor builds the
+// Google auth layer over it via GoogleAPIHTTPClient (issue #5821).
+func HardenedTransport() http.RoundTripper {
+	return newConnectHardenedTransport(vaultBaseTransport())
+}
+
 // errorBodyScrubRoundTripper replaces the body of every response whose status
 // is not 200 OK with a short, fixed JSON body before the SDK sees it. Azure's
 // azcore parses any unexpected-status response body as nested JSON and builds a
