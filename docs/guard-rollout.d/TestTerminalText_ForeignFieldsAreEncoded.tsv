@@ -1,1 +1,1 @@
-TestTerminalText_ForeignFieldsAreEncoded	cli/cmd	#0000	new CLI guard: server-supplied string fields reach the terminal only through cliout.SanitizeForTerminal; report-only until the first green nightly on main.
+TestTerminalText_ForeignFieldsAreEncoded	cli/cmd	#5932	new CLI guard: server-supplied string fields reach the terminal only through cliout.SanitizeForTerminal; report-only until the first green nightly on main.

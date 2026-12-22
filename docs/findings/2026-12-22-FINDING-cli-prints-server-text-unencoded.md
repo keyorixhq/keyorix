@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-22
 **Component:** `cli/cmd` (print sites across the command files)
-**Status:** Fixed (branch `kxsan-2/cli-print-sites-encoded`)
+**Status:** Fixed (PR #5932, branch `kxsan-2/cli-print-sites-encoded`)
 **Regression test:** `TestTerminalText_ProjectListEncodesServerText` `TestTerminalText_GroupRoleTableEncodesServerText` `TestTerminalText_ForeignFieldsAreEncoded` (`cli/cmd`)
 **Severity:** Medium
 
