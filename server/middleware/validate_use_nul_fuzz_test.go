@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,10 +33,8 @@ func decodedHasNUL(v any) bool {
 	case string:
 		return strings.IndexByte(x, 0) >= 0
 	case []any:
-		for _, e := range x {
-			if decodedHasNUL(e) {
-				return true
-			}
+		if slices.ContainsFunc(x, decodedHasNUL) {
+			return true
 		}
 	case map[string]any:
 		for k, e := range x {
