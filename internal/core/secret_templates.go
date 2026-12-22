@@ -89,6 +89,9 @@ func (c *KeyorixCore) CreateSecretTemplate(ctx context.Context, req *CreateSecre
 	if err := validateNameLength("template name", req.Name); err != nil {
 		return nil, secretInvalidInput(fmt.Errorf("%s: %w", i18n.T("ErrorValidation", nil), err))
 	}
+	if err := checkNameText("template name", "name", req.Name); err != nil {
+		return nil, secretInvalidInput(fmt.Errorf("%s: %w", i18n.T("ErrorValidation", nil), err))
+	}
 	if err := validateTemplateClassification(req.DefaultClassification); err != nil {
 		return nil, err
 	}
@@ -164,6 +167,11 @@ func (c *KeyorixCore) UpdateSecretTemplate(ctx context.Context, id uint, req *Up
 	}
 	if err := validateNameLength("template name", req.Name); err != nil {
 		return nil, secretInvalidInput(fmt.Errorf("%s: %w", i18n.T("ErrorValidation", nil), err))
+	}
+	if req.Name != tmpl.Name {
+		if err := checkNameText("template name", "name", req.Name); err != nil {
+			return nil, secretInvalidInput(fmt.Errorf("%s: %w", i18n.T("ErrorValidation", nil), err))
+		}
 	}
 	if err := validateTemplateClassification(req.DefaultClassification); err != nil {
 		return nil, err

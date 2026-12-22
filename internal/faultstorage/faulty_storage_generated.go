@@ -3261,6 +3261,23 @@ func (w *FaultyStorage) GetRoleByName(ctx context.Context, name string) (*models
 	return w.real.GetRoleByName(ctx, name)
 }
 
+func (w *FaultyStorage) GetRoleByNameFolded(ctx context.Context, name string) (*models.Role, error) {
+	fire, kind, injected := w.check("GetRoleByNameFolded")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 *models.Role
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.GetRoleByNameFolded(ctx, name)
+			return rv1, injected
+		}
+	}
+	return w.real.GetRoleByNameFolded(ctx, name)
+}
+
 func (w *FaultyStorage) GetRolePermissions(ctx context.Context, roleID uint) ([]*models.Permission, error) {
 	fire, kind, injected := w.check("GetRolePermissions")
 	if fire {

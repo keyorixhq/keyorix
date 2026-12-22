@@ -73,6 +73,9 @@ func (c *KeyorixCore) CreateRotationPolicy(ctx context.Context, actorID uint, re
 	if err := validateDescription(req.Description); err != nil {
 		return nil, err
 	}
+	if err := checkNameText("rotation policy name", "name", req.Name); err != nil {
+		return nil, invalidInput(err)
+	}
 
 	// When an environment is given, resolve its true owning project and use that
 	// to populate/validate ProjectID — never trust a caller-supplied ProjectID on
@@ -150,6 +153,11 @@ func (c *KeyorixCore) UpdateRotationPolicy(ctx context.Context, actorID uint, re
 	policy, err := c.storage.GetRotationPolicy(ctx, req.ID)
 	if err != nil {
 		return nil, classifyTypedRead(fmt.Errorf("failed to get rotation policy: %w", err), storage.ErrRotationPolicyNotFound)
+	}
+	if req.Name != policy.Name {
+		if err := checkNameText("rotation policy name", "name", req.Name); err != nil {
+			return nil, invalidInput(err)
+		}
 	}
 
 	// #2700: a column-scoped write of the six fields this request owns, onto a
