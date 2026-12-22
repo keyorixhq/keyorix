@@ -17915,6 +17915,7 @@ func (r GetAuthProfileResponse) StatusCode() int {
 type UpdateAuthProfileResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON401      *Error
 	JSON409      *Error
 }
 
@@ -17940,6 +17941,7 @@ type ListPATsResponse struct {
 	JSON200      *struct {
 		Data *[]PATToken `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -17972,6 +17974,7 @@ type CreatePATResponse struct {
 		} `json:"data,omitempty"`
 	}
 	JSON400 *Error
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -17994,6 +17997,7 @@ func (r CreatePATResponse) StatusCode() int {
 type BulkRevokeExpiredPATsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON401      *Error
 	JSON403      *Error
 }
 
@@ -18019,6 +18023,7 @@ type ListExpiredPATsResponse struct {
 	JSON200      *struct {
 		Data *[]PATToken `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -18041,6 +18046,7 @@ func (r ListExpiredPATsResponse) StatusCode() int {
 type RevokePATResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON401      *Error
 	JSON404      *Error
 }
 
@@ -19266,6 +19272,7 @@ type GetMachineAuditReportResponse struct {
 		// Data Deployment-wide machine identity audit report (GET /machine-identities/audit).
 		Data *MachineAuditReport `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -19293,6 +19300,7 @@ type MachineTokenHygieneResponse struct {
 			Tokens *[]MachineTokenHygieneRow `json:"tokens,omitempty"`
 		} `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -19567,6 +19575,7 @@ type PatHygieneResponse struct {
 			Tokens *[]PATHygieneRow `json:"tokens,omitempty"`
 		} `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -23472,6 +23481,7 @@ func (r ListSoDViolationsResponse) StatusCode() int {
 type GetSystemInfoResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON401      *Error
 	JSON403      *Error
 }
 
@@ -28177,6 +28187,13 @@ func ParseUpdateAuthProfileResponse(rsp *http.Response) (*UpdateAuthProfileRespo
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -28211,6 +28228,13 @@ func ParseListPATsResponse(rsp *http.Response) (*ListPATsResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
@@ -28260,6 +28284,13 @@ func ParseCreatePATResponse(rsp *http.Response) (*CreatePATResponse, error) {
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -28286,6 +28317,13 @@ func ParseBulkRevokeExpiredPATsResponse(rsp *http.Response) (*BulkRevokeExpiredP
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -28321,6 +28359,13 @@ func ParseListExpiredPATsResponse(rsp *http.Response) (*ListExpiredPATsResponse,
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -28347,6 +28392,13 @@ func ParseRevokePATResponse(rsp *http.Response) (*RevokePATResponse, error) {
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -30442,6 +30494,13 @@ func ParseGetMachineAuditReportResponse(rsp *http.Response) (*GetMachineAuditRep
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -30478,6 +30537,13 @@ func ParseMachineTokenHygieneResponse(rsp *http.Response) (*MachineTokenHygieneR
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
@@ -31002,6 +31068,13 @@ func ParsePatHygieneResponse(rsp *http.Response) (*PatHygieneResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
@@ -38109,6 +38182,13 @@ func ParseGetSystemInfoResponse(rsp *http.Response) (*GetSystemInfoResponse, err
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {

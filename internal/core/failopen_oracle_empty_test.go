@@ -60,7 +60,7 @@ func registerEmptyValueInput(in emptyValueInput) { emptyValueInputs = append(emp
 // (failopen_known_open_entry_<slug>_test.go calling registerEmptyValueKnownOpen).
 var emptyValueKnownOpen = map[string]string{}
 
-func registerEmptyValueKnownOpen(fn, input, kind, issue string) {
+func registerEmptyValueKnownOpen(fn, input, kind, issue string) { //nolint:unused // empty since OUTAGE-CLASS-1; the next row is a new file, see REGISTRY-ENTRIES.md
 	k := fn + "/" + input + "|" + kind
 	if _, dup := emptyValueKnownOpen[k]; dup {
 		panic("duplicate empty-value known-open entry " + k)

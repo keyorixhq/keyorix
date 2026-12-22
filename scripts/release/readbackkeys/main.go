@@ -2,6 +2,8 @@
 // string variables, one per line, for binary-readback.sh keys (READBACK-KEYS-1).
 //
 //	go run ./scripts/release/readbackkeys BINARY
+//	go run ./scripts/release/readbackkeys purpose CLI UPDATE_SPEC LICENSE_SPEC        (probe.go)
+//	go run ./scripts/release/readbackkeys probes CLI PROBE_DIR UPDATE_SPEC LICENSE_SPEC (probe.go)
 //
 // pkg/trust's updateKeysB64 and licenseKeysB64 are set by -X ldflags: the linker stores the text in
 // read-only data and a string header {pointer, length} for each variable in a writable data
@@ -172,6 +174,12 @@ func checkSuffixes(list string) string {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "purpose" {
+		return runPurpose(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "probes" {
+		return runProbes(args[1:], stdout, stderr)
+	}
 	if len(args) != 1 {
 		_, _ = fmt.Fprintln(stderr, "usage: readbackkeys BINARY")
 		return 2
