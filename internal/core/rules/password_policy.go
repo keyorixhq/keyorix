@@ -58,6 +58,7 @@ const (
 	ReqSpecial
 	ReqNoPersonalInfo
 	ReqNotCommon
+	ReqNoNUL
 )
 
 // effectiveMinLength is the length floor Validate enforces.
@@ -94,6 +95,8 @@ func (p PasswordPolicy) Describe(r Requirement) string {
 		return "not contain your username, email, or display name"
 	case ReqNotCommon:
 		return "not be a commonly-used password"
+	case ReqNoNUL:
+		return "not contain a NUL (null) character"
 	}
 	return ""
 }
@@ -148,6 +151,14 @@ func (p PasswordPolicy) Unmet(pw string, user *models.User) []Requirement { // N
 
 	if p.RejectCommonPasswords && isCommonPassword(pw) {
 		unmet = append(unmet, ReqNotCommon)
+	}
+
+	// Unconditional, not a configurable rule: the NUL-rejecting body middleware
+	// (server/middleware/reject_nul.go) answers 400 for a NUL anywhere in a JSON
+	// body, so a password set with one could never be sent again (change-password
+	// current_password, MFA/WebAuthn re-auth) and the account would be stuck (#5812).
+	if strings.ContainsRune(pw, 0) {
+		unmet = append(unmet, ReqNoNUL)
 	}
 	return unmet
 }
