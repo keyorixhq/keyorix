@@ -160,7 +160,9 @@ func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, 
 		case "cl-too-short":
 			if n := len(pl.wire); n > 0 {
 				k := min(1+n/4, n)
-				if pl.enc == "" {
+				if pl.enc == "" || pl.enc == "br" {
+					// br is an unknown label on raw bytes: net/http does not decode it, so the
+					// client reads a self-consistent shorter body and sees no error.
 					pl.seen = pl.wire[:n-k]
 				} else {
 					pl.seen, pl.complete = nil, false

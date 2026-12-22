@@ -343,23 +343,10 @@ func FuzzCLIComplianceForceHostile(f *testing.F) {
 //
 // (HK-CBOM-SHAPE, #5621, was fixed by checkCBOMDownload and its entry deleted; its
 // reproducer lives on as TestForceHostile_CBOMWithoutMarkerKeepsFile.)
-var forceHostileKnown = []hostile.Known{{
-	// HK-HARNESS-CLSHORT (class ARTIFACT): enc=br-label (an unknown Content-Encoding label on
-	// raw bytes, which net/http passes through undecoded) combined with frame=cl-too-short
-	// (a Content-Length shorter than the body). The harness models that exchange as
-	// Complete=false, Seen=nil (the same branch as a truncated gzip stream), but for an
-	// undecoded label the client reads a self-consistent, shorter body with no error, so
-	// the CLI replaces the file from a header-intact CSV prefix. Minimised (3 runs) to
-	// {Enc: 4, Frame: 3} on the CSV route. Not a CLI defect: a short body with a matching
-	// Content-Length is undetectable. Harness issue: #5625 (hostile server.go:157-165).
-	ID: "HK-HARNESS-CLSHORT", Class: "ARTIFACT",
-	Prefix: "O5/replaced-on-bad",
-	When: func(h *hostile.Harness) bool {
-		p := h.Program()
-		return p.Enc == 4 && p.Frame == 3
-	},
-	Repro: hostile.Program{Route: hfRouteCSV, Enc: 4, Frame: 3},
-}}
+//
+// (HK-HARNESS-CLSHORT, #5625, was a harness model error for enc=br-label with
+// frame=cl-too-short, fixed in the hostile server; its entry is deleted.)
+var forceHostileKnown []hostile.Known
 
 func TestForceHostile_KnownFindingsReproduce(t *testing.T) {
 	for _, k := range forceHostileKnown {
@@ -374,6 +361,15 @@ func TestForceHostile_KnownFindingsReproduce(t *testing.T) {
 // Known entry, so any violation is fatal.
 func TestForceHostile_CBOMWithoutMarkerKeepsFile(t *testing.T) {
 	h := runForceHostile(t, hostile.Program{Route: hfRouteCBOM, Ops: []hostile.Op{{Code: 1, A: 1}}}, nil)
+	defer h.Close()
+	h.Finish(t.Fatalf)
+}
+
+// TestForceHostile_UndecodedLabelShortBodyIsNotAViolation is the former HK-HARNESS-CLSHORT
+// reproducer (#5625): br-label with a short Content-Length is a complete, shorter body to the
+// client. Run with no Known entry, so any violation is fatal.
+func TestForceHostile_UndecodedLabelShortBodyIsNotAViolation(t *testing.T) {
+	h := runForceHostile(t, hostile.Program{Route: hfRouteCSV, Enc: 4, Frame: 3}, nil)
 	defer h.Close()
 	h.Finish(t.Fatalf)
 }
