@@ -339,25 +339,15 @@ func (s *hostileSink) snapshot() []hostileReq {
 	return append([]hostileReq(nil), s.reqs...)
 }
 
-var (
-	hostileCAOnce sync.Once
-	hostileCAPath string
-)
-
-// hostileCAFile writes the shared httptest certificate as a CA file once per process.
-func hostileCAFile(srv *httptest.Server) string {
-	hostileCAOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "hostile-ca-")
-		if err != nil {
-			return
-		}
-		p := filepath.Join(dir, "ca.pem")
-		pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
-		if os.WriteFile(p, pemBytes, 0o600) == nil {
-			hostileCAPath = p
-		}
-	})
-	return hostileCAPath
+// hostileCAFile writes the httptest certificate as a CA file in the test's own temp dir.
+func hostileCAFile(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "ca.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(p, pemBytes, 0o600); err != nil {
+		t.Fatalf("write CA file: %v", err)
+	}
+	return p
 }
 
 type hostileBuilder func(serverURL, token string) (*apiclientT, error)
@@ -425,7 +415,7 @@ func runHostileCase(t *testing.T, c hostileCase) hostileVerdict {
 		url = "https://" + strings.TrimPrefix(url, "http://")
 	}
 	if c.mode == modeTLSTrusted {
-		t.Setenv(caFileEnv, hostileCAFile(origin))
+		t.Setenv(caFileEnv, hostileCAFile(t, origin))
 	}
 
 	const token = hostileToken
@@ -668,7 +658,8 @@ func TestHostileRedProofs(t *testing.T) {
 		{"redirect-follow-tls-to-http", hostileCase{dev: devRedirectHTTP, mode: modeTLSTrusted, build: plantedClient(&http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, CheckRedirect: redirectKeepsHeader.CheckRedirect})}, "credential: request reached the other host", false},
 		{"redirect-same-host-followed", hostileCase{dev: devRedirectSame, mode: modePlain, build: plantedClient(&http.Client{})}, "credential: the client followed a same-host redirect", true},
 		{"redirect-loop-followed", hostileCase{dev: devRedirectLoop, mode: modePlain, build: plantedClient(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return nil }})}, "credential: origin got", true},
-		{"no-limit-gzip-bomb", hostileCase{dev: devGzipBomb, mode: modePlain, build: plantedClient(&http.Client{})}, "alloc", true},
+		// A generous deadline: the planted client must inflate the whole 200 MiB however slow the runner is.
+		{"no-limit-gzip-bomb", hostileCase{dev: devGzipBomb, mode: modePlain, ctxTimeout: 20 * time.Second, build: plantedClient(&http.Client{})}, "alloc", true},
 		{"no-read-limit", hostileCase{dev: devHuge, mode: modePlain, build: plantedClient(&http.Client{})}, "read-limit", true},
 		{"cookie-jar", hostileCase{dev: devSetCookie, mode: modePlain, build: plantedClient(&http.Client{Jar: jar})}, "credential: origin saw a Cookie", true},
 		{"token-in-error", hostileCase{dev: devEarlyClose, mode: modePlain, build: plantedClient(&http.Client{Transport: tokenPrintingTransport{}})}, "canary: bearer token", true},
@@ -677,7 +668,9 @@ func TestHostileRedProofs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.c.ctxTimeout = 500 * time.Millisecond
+			if tc.c.ctxTimeout == 0 {
+				tc.c.ctxTimeout = 500 * time.Millisecond
+			}
 			red := runHostileCase(t, tc.c)
 			if !red.has(tc.expect) {
 				t.Fatalf("RED not caught: planted client %q produced violations %q, want one starting %q", tc.name, red.violations, tc.expect)
