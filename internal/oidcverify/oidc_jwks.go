@@ -365,7 +365,7 @@ func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string) (map[strin
 	var doc struct {
 		Keys []jwk `json:"keys"`
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
+	dec := json.NewDecoder(io.LimitReader(bytes.NewReader(body), maxJWKSBytes))
 	if err := dec.Decode(&doc); err != nil {
 		return nil, nil, fmt.Errorf("jwks decode: %w", err)
 	}
