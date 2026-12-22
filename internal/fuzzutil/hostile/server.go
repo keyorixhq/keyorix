@@ -604,6 +604,13 @@ func rawHead(status int, ct, enc, loc string, extra ...string) []byte {
 	return b.Bytes()
 }
 
+// rstPartialMax caps the partial body written before an rst-mid-body reset. The reset is only
+// delivered reliably when everything written before it fits in the socket buffers: after a
+// larger partial body (a mutated body can reach 1 MB) the peer is sometimes left blocked in its
+// body read with no reset ever observed (#5646). The head still announces more bytes than were
+// written, so the client always sees a reset in the middle of a body.
+const rstPartialMax = 32 << 10
+
 func rst(c net.Conn) {
 	type unwrap interface{ NetConn() net.Conn }
 	for {
@@ -676,7 +683,7 @@ func (h *Harness) writeRaw(w http.ResponseWriter, pl plan) {
 		return
 	case "rst-mid-body":
 		wr(head(cl(len(body) + 10)))
-		wr(body[:len(body)/2])
+		wr(body[:min(len(body)/2, rstPartialMax)])
 		rst(c)
 		return
 	case "hang":

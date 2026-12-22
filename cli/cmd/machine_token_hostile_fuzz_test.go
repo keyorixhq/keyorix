@@ -34,9 +34,8 @@ package cmd
 // number (only that an error is returned); the hang oracle for faults that never
 // answer (the CLI's round trip has its own 60 s timeout and takes no caller
 // context, so programs with the `hang`, `slow-drip` and `partial-headers-hang`
-// faults are folded into the pristine fault; `rst-mid-body` is folded too until
-// issue #5646 is fixed: the harness can fail to deliver the reset after a large
-// partial body, which no HTTP client can tell from a slow server); TLS; the interactive revoke prompt (--force);
+// faults are folded into the pristine fault; `rst-mid-body` is not folded: the
+// harness caps its partial body so the reset is always delivered); TLS; the interactive revoke prompt (--force);
 // the table and JSON output of list beyond "an error or a decoded array".
 
 import (
@@ -462,7 +461,7 @@ func hostileMTShown(out, tok string) bool {
 // hostileMTFold removes the programs the CLI cannot be judged on (see header).
 func hostileMTFold(p hostile.Program) hostile.Program {
 	switch p.Fault {
-	case 2, 4, 5, 9: // rst-mid-body (harness, #5646), hang, slow-drip, partial-headers-hang: the CLI's 60 s timeout, no caller context
+	case 4, 5, 9: // hang, slow-drip, partial-headers-hang: the CLI's 60 s timeout, no caller context
 		p.Fault = 0
 	}
 	return p
