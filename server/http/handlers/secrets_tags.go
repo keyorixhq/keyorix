@@ -52,16 +52,23 @@ func (h *SecretHandler) SetTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Tags []string `json:"tags"`
+		Tags *[]string `json:"tags"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		h.sendError(w, "BadRequest", "Invalid request body", http.StatusBadRequest, nil)
 		return
 	}
+	// The spec requires tags and declares it non-nullable. An absent or null member
+	// used to read as an empty list and wiped the existing tags (#5791); an explicit
+	// [] still clears them.
+	if body.Tags == nil {
+		h.sendError(w, "BadRequest", "tags is required and must not be null", http.StatusBadRequest, nil)
+		return
+	}
 	// The recorder tells a permission refusal core reached through a storage outage of
 	// the permission lookup from a verdict (#3873).
 	ctx, faults := core.WithAuthorizeFaultRecorder(r.Context())
-	tags, err := h.coreService.SetSecretTags(ctx, uint(id), userCtx.UserID, body.Tags)
+	tags, err := h.coreService.SetSecretTags(ctx, uint(id), userCtx.UserID, *body.Tags)
 	if err != nil {
 		h.tagError(w, r, faults, err, "Failed to set tags")
 		return
