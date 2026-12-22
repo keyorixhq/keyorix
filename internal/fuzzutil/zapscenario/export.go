@@ -232,5 +232,33 @@ func ParseScenario(b []byte) (*Scenario, error) {
 	if sc.Schema != SchemaVersion {
 		return nil, fmt.Errorf("schema %q, want %q", sc.Schema, SchemaVersion)
 	}
+	for _, st := range sc.Steps {
+		if err := checkStep(st); err != nil {
+			return nil, fmt.Errorf("step %d: %w", st.N, err)
+		}
+	}
 	return &sc, nil
+}
+
+// secretInPathRe matches a placeholder that resolves to a credential. Those
+// belong in Body, Bearer or Cookies only: a path ends up in URLs and error text.
+var secretInPathRe = regexp.MustCompile(`\$\{(TOKEN|PASSWORD|BADPASSWORD|NEWPASSWORD|TOTP|BADTOTP):`)
+
+// checkStep rejects what the runner cannot send safely. The path must start
+// with "/" (base+path with a path like "@host/x" would address another host
+// and carry the substituted secrets there), must not hold a secret placeholder,
+// and the jar must be one of the runner's own.
+func checkStep(st Step) error {
+	if !strings.HasPrefix(st.Path, "/") {
+		return fmt.Errorf("path %q does not start with /", st.Path)
+	}
+	if secretInPathRe.MatchString(st.Path) {
+		return fmt.Errorf("path %q holds a secret placeholder", st.Path)
+	}
+	switch st.Jar {
+	case "", "main", "other":
+	default:
+		return fmt.Errorf("jar %q, want main, other or empty", st.Jar)
+	}
+	return nil
 }

@@ -17,6 +17,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -141,6 +142,19 @@ func (j jarClient) Do(r *http.Request) (*http.Response, error) {
 	return j.c.Do(r) // #nosec G704 -- replay tool: the target is the operator's -base flag
 }
 
+// warnCleartext tells the operator that real passwords and the ops token go
+// over plain HTTP when -base is an http URL for a host that is not loopback.
+func warnCleartext(base string) {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" {
+		return
+	}
+	if h := u.Hostname(); h == "localhost" || net.ParseIP(h).IsLoopback() {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "learner2zap: warning: -base %s is plain http to a non-loopback host; passwords and the ops token are sent in cleartext\n", u.Host)
+}
+
 func replay(args []string) error {
 	fs := flag.NewFlagSet("replay", flag.ExitOnError)
 	base := fs.String("base", "", "server base URL")
@@ -149,6 +163,7 @@ func replay(args []string) error {
 	if *base == "" || fs.NArg() == 0 {
 		return fmt.Errorf("usage: replay -base URL [-proxy URL] FILE.json [FILE.json ...]")
 	}
+	warnCleartext(*base)
 	tr := &http.Transport{}
 	if *proxy != "" {
 		u, err := url.Parse(*proxy)
