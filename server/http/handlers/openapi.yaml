@@ -3382,6 +3382,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
     delete:
       tags: [Secrets]
       summary: Delete a secret
@@ -3404,6 +3405,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/acl:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}, description: Secret ID}
@@ -3472,6 +3474,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/acl/{aclId}:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}, description: Secret ID}
@@ -3499,6 +3502,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/classification:
     patch:
       tags: [Secrets]
@@ -3679,6 +3683,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/versions/{versionId}/comments/{commentId}:
     delete:
       tags: [Secrets]
@@ -3695,6 +3700,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/tags:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}}
@@ -3750,6 +3756,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/description:
     patch:
       tags: [Secrets]
@@ -3783,6 +3790,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/move:
     post:
       tags: [Secrets]
@@ -3815,6 +3823,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/copy:
     post:
       tags: [Secrets]
@@ -4078,6 +4087,8 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
     delete:
       tags: [Secrets]
       summary: Remove a secret's temporal access schedule
@@ -4088,6 +4099,7 @@ paths:
         '200': {description: 'Schedule removed (or none was set). Envelope `{data: {deleted: true}, message: "schedule removed"}`; the handler has always answered 200, not 204 (#3173).'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/suspend:
     post:
       tags: [Secrets]
@@ -4142,6 +4154,7 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '500': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/resume:
     post:
       tags: [Secrets]
@@ -4166,6 +4179,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/rollback:
     post:
       tags: [Secrets]
@@ -4201,6 +4215,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/restore:
     post:
       tags: [Secrets]
@@ -4231,6 +4246,7 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/projects/{id}/secrets/deleted:
     get:
       tags: [Secrets]
@@ -4465,6 +4481,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/rotation/simulate:
     post:
       tags: [Secrets]
@@ -4488,6 +4505,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/auto-rotate:
     patch:
       tags: [Secrets]
@@ -8565,7 +8583,8 @@ components:
         idempotent request.
         (4) A storage read other than the permission check failed (template render,
         `GET /api/v1/secrets/{id}`, secret copy, folder create, dynamic-secret
-        config routes): `error` `storage_unavailable`, `message` "storage
+        config routes, the project's MFA policy on project-scoped routes):
+        `error` `storage_unavailable`, `message` "storage
         temporarily unavailable, please retry".
       headers:
         Retry-After:

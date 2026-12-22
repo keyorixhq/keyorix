@@ -194,9 +194,8 @@ func TestSetSecretSchedule_StorageError(t *testing.T) {
 	))
 	w := httptest.NewRecorder()
 	h.SetSecretSchedule(w, req)
-	// A plain DB error is not ErrAccessOutsideSchedule, so isScheduleValidationError
-	// returns true and the handler responds with 400.
-	assert.Equal(t, http.StatusBadRequest, w.Code)
+	// #5789: a storage error is the server's fault, never the caller's 400.
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
 	// G50: the raw driver error ("no such table: secret_access_schedules")
 	// is not one of validateScheduleParams' deliberately-safe messages, so it
@@ -303,11 +302,4 @@ func TestDeleteSecretSchedule_HappyPath(t *testing.T) {
 	h.DeleteSecretSchedule(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "schedule removed")
-}
-
-func TestIsScheduleValidationError(t *testing.T) {
-	t.Parallel()
-	assert.True(t, isScheduleValidationError(fmt.Errorf("end_hour must be greater than start_hour")))
-	assert.False(t, isScheduleValidationError(core.ErrAccessOutsideSchedule))
-	assert.False(t, isScheduleValidationError(nil))
 }

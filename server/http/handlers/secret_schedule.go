@@ -12,6 +12,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -77,18 +78,16 @@ func (h *SecretHandler) SetSecretSchedule(w http.ResponseWriter, r *http.Request
 			h.sendError(w, "Conflict", err.Error(), http.StatusConflict, nil)
 			return
 		}
-		status := http.StatusBadRequest
-		if !isScheduleValidationError(err) {
-			status = http.StatusInternalServerError
+		// Only validateScheduleParams' refusals are the caller's fault (400, their
+		// own text). Anything else is the server's: a storage error used to be
+		// answered 400 too, telling the caller to fix a valid request during an
+		// outage (#5789). The classifier answers it 500 (clientSafe text, cause
+		// logged) or 503 for a read fault.
+		if errors.Is(err, core.ErrValidation) {
+			h.sendError(w, "Error", err.Error(), http.StatusBadRequest, nil)
+			return
 		}
-		// Only validateScheduleParams' refusals carry their own text; anything else
-		// (a storage error, whose driver text can contain the same words) is logged.
-		msg := err.Error()
-		if !errors.Is(err, core.ErrValidation) {
-			log.Printf("SetSecretSchedule error for secret %d: %v", uint(secretID), err)
-			msg = clientSafe(err)
-		}
-		h.sendError(w, "Error", msg, status, nil)
+		answerCoreError(w, r, err, coreErrorAnswer{op: fmt.Sprintf("setting the schedule of secret %d", uint(secretID))})
 		return
 	}
 	h.sendSuccess(w, sched, "schedule set")
@@ -116,9 +115,4 @@ func (h *SecretHandler) DeleteSecretSchedule(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	h.sendSuccess(w, map[string]bool{"deleted": true}, "schedule removed")
-}
-
-// isScheduleValidationError returns true when err originates from validateScheduleParams.
-func isScheduleValidationError(err error) bool {
-	return err != nil && !errors.Is(err, core.ErrAccessOutsideSchedule)
 }
