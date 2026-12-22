@@ -173,7 +173,7 @@ func runFromBytes(t *testing.T, data []byte, wrap routerWrap) (postureOutcome, [
 	if sel := src.next(); sel%3 == 0 && len(postureSamples()) > 0 {
 		// One run in three overlays the random keys on a shipped sample.
 		samples := postureSamples()
-		raw = mergeMaps(cloneTree(samples[int(sel/3)%len(samples)].tree), genStruct(reflect.TypeOf(config.Config{}), src, 0, 8+src.pick(20)))
+		raw = mergeMaps(cloneTree(samples[int(sel/3)%len(samples)].tree), genStruct(reflect.TypeFor[config.Config](), src, 0, 8+src.pick(20)))
 	} else {
 		raw = genConfigMap(src)
 	}

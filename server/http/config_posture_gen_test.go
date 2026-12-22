@@ -45,7 +45,7 @@ var genStrings = []string{
 var genInts = []int64{0, 1, -1, 8080, 65535, 65536, 1 << 20, 300}
 var genDurations = []string{"0s", "1s", "-1s", "24h", "bogus", ""}
 
-var durationType = reflect.TypeOf(time.Duration(0))
+var durationType = reflect.TypeFor[time.Duration]()
 
 // genBase is the minimal accepted configuration every generated one overlays,
 // so a useful fraction of generated configurations survives Validate.
@@ -119,8 +119,7 @@ func genValue(t reflect.Type, src *byteSrc, depth int) (any, bool) {
 // genStruct includes each field with probability 1/oneIn.
 func genStruct(t reflect.Type, src *byteSrc, depth, oneIn int) map[string]any {
 	m := map[string]any{}
-	for i := range t.NumField() {
-		f := t.Field(i)
+	for f := range t.Fields() {
 		name, ok := yamlName(f)
 		if !ok {
 			continue
@@ -139,7 +138,7 @@ func genStruct(t reflect.Type, src *byteSrc, depth, oneIn int) map[string]any {
 // genBase. The first byte selects how dense the overlay is.
 func genConfigMap(src *byteSrc) map[string]any {
 	density := 6 + src.pick(20) // 1 in 6 .. 1 in 25 keys per level
-	over := genStruct(reflect.TypeOf(config.Config{}), src, 0, density)
+	over := genStruct(reflect.TypeFor[config.Config](), src, 0, density)
 	return mergeMaps(genBase(), over)
 }
 

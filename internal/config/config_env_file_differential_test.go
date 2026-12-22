@@ -131,7 +131,9 @@ func TestEnvFormEqualsFileForm_Secrets(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv(p.env, "")
-			os.Unsetenv(p.env)
+			if err := os.Unsetenv(p.env); err != nil {
+				t.Fatal(err)
+			}
 			t.Setenv(p.env+"_FILE", secretFile)
 			envFile := loadEffective(t, dir, withPath([]string{"locale", "language"}, "en"), p)
 
@@ -144,7 +146,9 @@ func TestEnvFormEqualsFileForm_Secrets(t *testing.T) {
 
 			// Precedence: with both set, the environment wins over a file literal.
 			t.Setenv(p.env+"_FILE", "")
-			os.Unsetenv(p.env + "_FILE")
+			if err := os.Unsetenv(p.env + "_FILE"); err != nil {
+				t.Fatal(err)
+			}
 			t.Setenv(p.env, diffSecret)
 			both := loadEffective(t, dir, withPath(p.path, "file-literal-loses"), p)
 			if both.value != diffSecret {
