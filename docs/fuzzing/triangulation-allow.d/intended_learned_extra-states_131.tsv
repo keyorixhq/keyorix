@@ -1,0 +1,1 @@
+intended~learned:extra-states:131	MODEL-WRONG	derived from the plain model's transition rows (reviewed amendments D3..D8, auth_fsm_intended_test.go) plus the impersonation forced-reset row (#5906)

@@ -1,1 +1,0 @@
-rest-grpc	login-ok	2xx/s=unauth,p=-	2xx/s=forbidden,p=-	known-open	#5780: as the forced-reset session row; with MFA login-ok only returns a challenge and sets no cookie, so the probe still reads the pre-reset session (REST negative cache entry 401, gRPC restricted session 403), not a fresh token
