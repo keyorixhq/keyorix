@@ -98,7 +98,7 @@ func CanonJSON(b []byte) string {
 	if len(bytes.TrimSpace(b)) == 0 {
 		return "<empty>"
 	}
-	dec := json.NewDecoder(bytes.NewReader(b))
+	dec := json.NewDecoder(bytes.NewReader(b)) // nosemgrep: keyorix-unbounded-json-decoder -- b is an in-memory response body already held by the caller, not a stream
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
@@ -134,7 +134,7 @@ func maskIDs(v any) any {
 // Shape reduces a response body to its key structure (values dropped), for
 // "response shape after masks" comparison.
 func Shape(b []byte) string {
-	dec := json.NewDecoder(bytes.NewReader(b))
+	dec := json.NewDecoder(bytes.NewReader(b)) // nosemgrep: keyorix-unbounded-json-decoder -- b is an in-memory response body already held by the caller, not a stream
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return "<non-json>"
