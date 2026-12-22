@@ -57,7 +57,7 @@ func refIsExact(pattern string) bool {
 // refKey is the ranking key: first wildcard offset, exactness of the ending, plus count, length.
 func refFirstWildcard(pattern string) int {
 	off := 0
-	for _, s := range strings.Split(pattern, "/") {
+	for _, s := range strings.SplitSeq(pattern, "/") {
 		if s == "+" {
 			return off
 		}
@@ -71,7 +71,7 @@ func refFirstWildcard(pattern string) int {
 
 func refPlus(pattern string) int {
 	n := 0
-	for _, s := range strings.Split(pattern, "/") {
+	for _, s := range strings.SplitSeq(pattern, "/") {
 		if s == "+" {
 			n++
 		}

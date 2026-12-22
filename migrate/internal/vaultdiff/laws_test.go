@@ -263,8 +263,7 @@ func refinements(parent string) []string {
 			}
 		}
 	}
-	if strings.HasSuffix(parent, "*") {
-		head := strings.TrimSuffix(parent, "*")
+	if head, ok := strings.CutSuffix(parent, "*"); ok {
 		for _, suf := range []string{"", "a", "b", "/a", "/a/b", "/b/*", "ab*", "/+", "/+/*"} {
 			if strings.HasSuffix(head, "/") && strings.HasPrefix(suf, "/") {
 				continue
