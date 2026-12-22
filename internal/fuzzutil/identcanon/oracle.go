@@ -92,15 +92,17 @@ func Violations(o Obs) []Violation {
 	add := func(class, detail string) {
 		out = append(out, Violation{class, o.Kind, o.VClass, o.X, o.Y, detail})
 	}
-	yFindsX := o.YBefore.OK && o.YBefore.ID == o.XID
+	// Y may legitimately collide with an object other than X (a raw spelling a
+	// shared world already holds), so the rule is about lookup versus uniqueness,
+	// not about X in particular.
 	switch o.YOutcome {
 	case Created:
-		if yFindsX {
-			add(SplitIdentity, "uniqueness treats Y as new but lookup of Y finds X")
+		if o.YBefore.OK {
+			add(SplitIdentity, fmt.Sprintf("uniqueness treats Y as new but lookup of Y finds object %d (X is %d)", o.YBefore.ID, o.XID))
 		}
 	case Duplicate:
-		if !yFindsX {
-			add(SplitIdentity, "uniqueness treats Y as equal to an existing name but lookup of Y does not find X")
+		if !o.YBefore.OK {
+			add(SplitIdentity, "uniqueness treats Y as equal to an existing name but lookup of Y finds nothing")
 		}
 	}
 	if o.DeniedY.Applicable && o.DeniedY.Allowed && o.DeniedY.Resolved == o.XID {
