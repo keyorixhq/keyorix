@@ -131,6 +131,7 @@ func FuzzJWKSHostileIdP(f *testing.F) {
 		{Redir: 2},             // redirect loop
 		{Fault: 2}, {Fault: 5}, // network faults
 		{Enc: 2}, {Trunc: 17}, // gzip bomb, truncation
+		{Enc: 3}, // corrupt gzip trailer: was Known HK-JWKS-TRAILING-TRANSPORT-ERROR, fixed by reading the body to EOF
 		{Ops: []hostile.Op{{Code: 14, A: 3, B: 6}}}, // crossover
 	} {
 		f.Add(hostile.Encode(p))
@@ -154,19 +155,12 @@ func FuzzJWKSHostileIdP(f *testing.F) {
 }
 
 // jwksKnown lists this target's triaged, still-open findings (hostile.Known;
-// issue-ready text in the m32 report). Each has a reproducer test below.
-var jwksKnown = []hostile.Known{{
-	// HARDENING (H-006): the JWKS fetch decodes ONE JSON value and never reads
-	// to EOF, so a transport/integrity error after the complete key set
-	// (corrupt gzip CRC, short body against Content-Length, huge or
-	// unterminated chunk) is never seen. Delivery has already checked that the
-	// delivered key set strictly publishes the signing key.
-	ID:     "HK-JWKS-TRAILING-TRANSPORT-ERROR",
-	Class:  "HARDENING",
-	Prefix: "O5/transport-error-ignored: a token verified",
-	// Input 8bcc40bd3cf4ff3f: enc=gzip-corrupt.
-	Repro: hostile.Program{Enc: 3},
-}}
+// issue-ready text in the m32 report). Each has a reproducer test below. Empty:
+// HK-JWKS-TRAILING-TRANSPORT-ERROR (H-006, the fetch decoded one JSON value and
+// never read to EOF, so a corrupt gzip CRC after a complete key set went unseen)
+// was fixed by reading the whole body before decoding; its program {Enc: 3} is a
+// seed of FuzzJWKSHostileIdP and the O5 oracle now asserts it.
+var jwksKnown []hostile.Known
 
 // TestJWKSHostileKnownFindingsReproduce replays every jwksKnown entry with the
 // entry NOT applied; it goes red when a finding is fixed.

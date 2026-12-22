@@ -7,8 +7,10 @@
 package oidcverify
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -97,6 +99,33 @@ type HTTPJWKSResolver struct {
 type jwksEntry struct {
 	keys      map[string]any // kid -> public key
 	fetchedAt time.Time
+	// carriedUntil holds, for a key kept from an earlier fetch because the issuer
+	// still lists its kid but the new entry does not parse (see carryOver), the
+	// end of that key's life: its original fetch time plus jwksCacheTTL plus
+	// jwksStaleGrace. Keys not in this map live by fetchedAt alone.
+	carriedUntil map[string]time.Time
+}
+
+// key returns the cached key for kid, treating a carried key past its
+// carriedUntil deadline as absent.
+func (e *jwksEntry) key(kid string, now time.Time) (any, bool) {
+	k, ok := e.keys[kid]
+	if !ok {
+		return nil, false
+	}
+	if until, carried := e.carriedUntil[kid]; carried && !now.Before(until) {
+		return nil, false
+	}
+	return k, true
+}
+
+// deadline is the last instant the key for kid may be served from e at all,
+// stale grace included.
+func (e *jwksEntry) deadline(kid string) time.Time {
+	if until, carried := e.carriedUntil[kid]; carried {
+		return until
+	}
+	return e.fetchedAt.Add(jwksCacheTTL + jwksStaleGrace)
 }
 
 // NewHTTPJWKSResolver builds a resolver over the issuer->jwks_uri map. Each
@@ -187,7 +216,7 @@ func (r *HTTPJWKSResolver) Key(ctx context.Context, issuer, kid string) (any, er
 	entry := r.cache[issuer]
 	fresh := entry != nil && time.Since(entry.fetchedAt) < jwksCacheTTL
 	if fresh {
-		if k, ok := entry.keys[kid]; ok {
+		if k, ok := entry.key(kid, time.Now()); ok {
 			r.mu.Unlock()
 			return k, nil
 		}
@@ -223,7 +252,7 @@ func (r *HTTPJWKSResolver) Key(ctx context.Context, issuer, kid string) (any, er
 		// entry is nil on the cold-start path (no fetch has ever succeeded), so
 		// this is skipped there and we fall through to the rate-limited error.
 		if entry != nil && time.Since(entry.fetchedAt) < jwksCacheTTL+jwksStaleGrace {
-			if k, ok := entry.keys[kid]; ok {
+			if k, ok := entry.key(kid, time.Now()); ok {
 				return k, nil
 			}
 		}
@@ -239,7 +268,7 @@ func (r *HTTPJWKSResolver) Key(ctx context.Context, issuer, kid string) (any, er
 		// compromised) key cannot be honoured indefinitely while the issuer is
 		// unreachable. Beyond the window, fail closed.
 		if entry != nil && time.Since(entry.fetchedAt) < jwksCacheTTL+jwksStaleGrace {
-			if k, ok := entry.keys[kid]; ok {
+			if k, ok := entry.key(kid, time.Now()); ok {
 				return k, nil
 			}
 		}
@@ -256,14 +285,16 @@ func (r *HTTPJWKSResolver) Key(ctx context.Context, issuer, kid string) (any, er
 // callers for the same issuer into a single outbound request via singleflight.
 func (r *HTTPJWKSResolver) fetchAndCache(ctx context.Context, issuer, jwksURI string) (map[string]any, error) {
 	v, err, _ := r.group.Do(issuer, func() (any, error) {
-		keys, err := r.fetch(ctx, jwksURI)
+		keys, unparsed, err := r.fetch(ctx, jwksURI)
 		if err != nil {
 			return nil, err
 		}
+		now := time.Now()
 		r.mu.Lock()
-		r.cache[issuer] = &jwksEntry{keys: keys, fetchedAt: time.Now()}
+		entry := carryOver(r.cache[issuer], keys, unparsed, now)
+		r.cache[issuer] = entry
 		r.mu.Unlock()
-		return keys, nil
+		return entry.keys, nil
 	})
 	if err != nil {
 		return nil, err
@@ -271,39 +302,91 @@ func (r *HTTPJWKSResolver) fetchAndCache(ctx context.Context, issuer, jwksURI st
 	return v.(map[string]any), nil
 }
 
-func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string) (map[string]any, error) {
+// carryOver builds the cache entry for a successful fetch. keys are the keys the
+// new set published; unparsed are the kids the new set still lists as signing
+// keys although none of their entries parsed. For such a kid the key cached from
+// an earlier fetch is kept (#5607: one malformed entry must not evict a good
+// cached key), but never past that key's original deadline (fetch time plus
+// jwksCacheTTL plus jwksStaleGrace), so a repeatedly malformed entry cannot keep
+// a key alive. A kid absent from the new set, or listed with a use other than
+// sig, is not in unparsed and is dropped.
+func carryOver(prev *jwksEntry, keys map[string]any, unparsed map[string]bool, now time.Time) *jwksEntry {
+	entry := &jwksEntry{keys: keys, fetchedAt: now}
+	if prev == nil {
+		return entry
+	}
+	for kid := range unparsed {
+		k, ok := prev.key(kid, now)
+		if !ok {
+			continue
+		}
+		until := prev.deadline(kid)
+		if !now.Before(until) {
+			continue
+		}
+		if entry.carriedUntil == nil {
+			entry.carriedUntil = map[string]time.Time{}
+		}
+		entry.keys[kid] = k
+		entry.carriedUntil[kid] = until
+	}
+	return entry
+}
+
+// fetch returns the usable signing keys of the issuer's JWKS and the kids that
+// the set lists as signing keys but whose entries all fail to parse (see
+// carryOver). Any error leaves the cache untouched, so the caller falls back to
+// its bounded stale-grace path.
+func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string) (map[string]any, map[string]bool, error) { // NOSONAR -- cognitive complexity, suppress go:S3776
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURI, nil)
 	if err != nil {
-		return nil, fmt.Errorf("jwks request: %w", err)
+		return nil, nil, fmt.Errorf("jwks request: %w", err)
 	}
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jwks fetch: %w", err)
+		return nil, nil, fmt.Errorf("jwks fetch: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("jwks fetch: status %d", resp.StatusCode)
+		return nil, nil, fmt.Errorf("jwks fetch: status %d", resp.StatusCode)
 	}
 
+	// Read the whole body, bounded so a compromised/MITM'd issuer can't OOM us,
+	// before decoding: a body whose transfer or content encoding fails at the end
+	// (a corrupt gzip trailer, a reset connection) is incomplete and must not
+	// replace the cached set, even if its first JSON value already decoded.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJWKSBytes+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("jwks read: %w", err)
+	}
+	if len(body) > maxJWKSBytes {
+		return nil, nil, fmt.Errorf("jwks fetch: body exceeds %d bytes", maxJWKSBytes)
+	}
 	var doc struct {
 		Keys []jwk `json:"keys"`
 	}
-	// Bound the body we read so a compromised/MITM'd issuer can't OOM us with a huge
-	// response; the LimitReader yields a decode error past the cap rather than reading on.
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJWKSBytes)).Decode(&doc); err != nil {
-		return nil, fmt.Errorf("jwks decode: %w", err)
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if err := dec.Decode(&doc); err != nil {
+		return nil, nil, fmt.Errorf("jwks decode: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, nil, fmt.Errorf("jwks decode: data after the key set")
 	}
 
 	out := make(map[string]any, len(doc.Keys))
+	unparsed := map[string]bool{}
+	otherUse := map[string]bool{}
 	for _, k := range doc.Keys {
 		if len(out) >= maxJWKSKeys {
 			break // cap retained keys so a pathological JWKS can't bloat the cache
 		}
 		if k.Use != "" && k.Use != "sig" {
+			otherUse[k.Kid] = true
 			continue // not a signing key
 		}
 		key, err := parseJWK(k)
 		if err != nil {
+			unparsed[k.Kid] = true
 			continue // skip keys we can't parse rather than failing the whole set
 		}
 		if k.Kid != "" {
@@ -311,7 +394,12 @@ func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string) (map[strin
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("jwks contained no usable signing keys")
+		return nil, nil, fmt.Errorf("jwks contained no usable signing keys")
 	}
-	return out, nil
+	for kid := range unparsed {
+		if _, ok := out[kid]; ok || kid == "" || otherUse[kid] {
+			delete(unparsed, kid)
+		}
+	}
+	return out, unparsed, nil
 }
