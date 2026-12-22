@@ -1,1 +1,1 @@
-internal/fuzzutil/identcanon	none	-	KCANON-1 (kcanon-1/identifier-canon): test-only variant generator and canonicalisation oracle, imported only by _test.go files; no production import, no auth, storage or crypto code.
+internal/fuzzutil/identcanon	none	-	KCANON-1 (kcanon-1/identifier-canon): test-only variant generator and canonicalisation oracle, imported only by _test.go files; no production import, no auth, storage or crypto code.	test-helper
