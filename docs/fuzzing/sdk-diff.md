@@ -84,7 +84,8 @@ Consequences for the comparison:
 * An SDK sends **extra lookup requests** (projects, environments, secrets list)
   that the raw leg does not. Only non-GET requests are compared in full; of the
   GET requests only the last one that targets the operation's own path (the
-  intent request) is compared, and only its `include_value` query.
+  intent request) is compared, and only its `include_value`, `project_id` and
+  `environment_id` query (paging is dropped).
 * An SDK that cannot find the secret by name sends no mutating request where
   raw sends one to the (unknown) id. When the outcome class is the same
   non-success class, this is not a difference; the server's record of the
@@ -108,7 +109,10 @@ Value pools (`NamePool`, `ValuePool`, `DescPool`, `RolePool`, `ScopePool`) hold
 the shapes a serialiser could treat differently: empty and boundary-length
 strings (255/256 name, 1024/1025 description), quoting and backslashes, control
 characters, multi-byte text, path- and query-significant names (`a/b`, `a?b=c`,
-`%41`, `../up`), JSON-looking values, and two project/environment scopes.
+`%41`, `../up`), JSON-looking values, and two project/environment scopes. The
+role pool holds two seeded project roles (`project_viewer`, `project_admin`) the
+server grants, and two it refuses; `TestFlowsActuallySucceed` fails if a flow's
+valid case stops reaching its goal.
 
 ## Legs
 
@@ -132,7 +136,8 @@ handlers, core, crypto and SQLite), so ids and state start the same. A leg that
 is not runnable is skipped with the reason; the survey report lists the skipped
 legs. Probes: `LookPath` plus a version call for the runtimes, then the
 presence of the SDK file the stub needs. The checkout is found through
-`SDKDIFF_SDKS_DIR`, else a sibling `keyorix-sdks*` directory of the repository.
+`SDKDIFF_SDKS_DIR` only (a sibling clone is not picked up, so a plain
+`go test ./...` never builds or runs SDK code by accident).
 
 **Deviation from "in-process Go SDK".** The Go SDK lives in another module and
 repository, so the Go leg is a subprocess stub like the other three rather than
@@ -149,6 +154,11 @@ masks (keys and JSON types). After the sequence: the final state (secrets with
 their versions, soft-deleted flag and a hash of the value; personal access
 tokens; the member's roles) and the audit entries (event type, success, whether
 a secret is attached, actor type; ids and times excluded).
+
+What the client handed back: for `getSecret` a hash of the value, for
+`listSecrets` the number of secrets. The raw leg reads them from the response;
+an SDK leg reports what the SDK decoded (`value_sha`, `count` in the stub
+reply). A difference is `SDK-DIVERGES`, kind `read-result`.
 
 Not compared: `User-Agent`, `Content-Length`, `Accept-Encoding`, timestamps,
 ids, response bodies beyond their shape.
@@ -174,8 +184,9 @@ go test ./scripts/fuzzing/sdkdiff -run xxx -fuzz FuzzSequence -fuzztime 10m
 
 `TestSurvey` is opt-in (`SDKDIFF_SURVEY=1`, minutes per run) and never fails on a difference; it logs counts, and with
 `SDKDIFF_REPORT` writes the detail to a file. `FuzzSequence` fails on any
-`SDK-DIVERGES` or `SERVER-DIVERGES`. Without an SDK checkout it compares the raw
-leg with its own control only.
+`SDK-DIVERGES` or `SERVER-DIVERGES`, and on any difference between the raw leg
+and its own control (the raw leg run twice must agree). Without an SDK checkout
+that determinism check is all it asserts.
 
 ## Proof that the comparator can fail
 
@@ -184,6 +195,10 @@ directory, renames the `environment_id` JSON tag in the copy, builds the stub
 against the copy and requires an `SDK-DIVERGES` finding on the create request
 that names `environment_id`; the unmodified copy must produce none. The test
 skips with a message when no checkout is present.
+
+`TestPlantedDroppedScopeIsReported` does the same for the read side: it makes
+the copy's `ListSecretsScoped` send `dropped_env=` instead of `environment_id=`
+and requires an `SDK-DIVERGES` finding on the list step.
 
 ## Known limits
 

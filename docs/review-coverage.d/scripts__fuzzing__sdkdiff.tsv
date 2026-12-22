@@ -1,1 +1,1 @@
-scripts/fuzzing/sdkdiff	none	-	-	test-helper
+scripts/fuzzing/sdkdiff	none	-	test-only harness; non-test files are pure logic used only by its tests	test-helper

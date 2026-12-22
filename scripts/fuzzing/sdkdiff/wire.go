@@ -65,23 +65,24 @@ func Normalise(r RawReq) WireReq {
 	}
 }
 
-// normQuery keeps the whole sorted query for mutating requests and only
-// include_value for reads: list/lookup paging is an SDK implementation detail
-// (a lookup the raw leg does not make), not part of the intent.
+// readKeep is the query of a read that is part of the intent: whether the value
+// is returned and which project and environment a list is scoped to. The ids are
+// identical across fresh worlds. Paging is an SDK implementation detail, as are
+// the lookups the raw leg does not make, so it is dropped.
+var readKeep = map[string]bool{"include_value": true, "project_id": true, "environment_id": true}
+
+// normQuery keeps the whole sorted query for mutating requests and only the
+// readKeep keys for reads.
 func normQuery(method, raw string) string {
 	q, err := url.ParseQuery(raw)
 	if err != nil {
 		return "!unparseable"
 	}
-	if method == "GET" {
-		if v, ok := q["include_value"]; ok {
-			return "include_value=" + strings.Join(v, ",")
-		}
-		return ""
-	}
 	keys := make([]string, 0, len(q))
 	for k := range q {
-		keys = append(keys, k)
+		if method != "GET" || readKeep[k] {
+			keys = append(keys, k)
+		}
 	}
 	sort.Strings(keys)
 	var parts []string

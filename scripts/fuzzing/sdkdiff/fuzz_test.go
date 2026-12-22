@@ -4,8 +4,9 @@ import "testing"
 
 // FuzzSequence mutates the sequence parameters (flow, scope, pool entries,
 // which optional steps run). Every present leg runs the sequence in a fresh
-// world and is compared with the raw leg; the raw leg alone always runs, the
-// SDK legs run when their runtime and checkout are present.
+// world and is compared with the raw leg; the raw leg alone always runs and is
+// checked against its own control (a determinism oracle), the SDK legs run when
+// their runtime and checkout are present.
 func FuzzSequence(f *testing.F) {
 	spec := loadSpec(f)
 	raw, sdkLegs := allLegs(f)
@@ -20,10 +21,8 @@ func FuzzSequence(f *testing.F) {
 			t.Fatalf("generator output does not match the OpenAPI document: %v", err)
 		}
 		o := differential(t, spec, seq, raw, sdkLegs)
-		for _, fi := range o.Findings {
-			if fi.Class != Artefact {
-				t.Errorf("%s flow: %s", seq.Flow, fi)
-			}
+		for _, p := range o.Problems() {
+			t.Errorf("%s flow: %s", seq.Flow, p)
 		}
 	})
 }

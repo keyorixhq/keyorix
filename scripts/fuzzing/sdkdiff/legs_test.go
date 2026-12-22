@@ -49,19 +49,13 @@ func stubsDir() string { return filepath.Join(repoRoot(), "scripts", "fuzzing", 
 
 func isFile(p string) bool { st, err := os.Stat(p); return err == nil && st.Mode().IsRegular() }
 
-// findSDKs locates a keyorix-sdks checkout: SDKDIFF_SDKS_DIR, else a sibling
-// clone of this repository (the layout `kclone keyorix-sdks` produces). "" when
-// there is none; the SDK legs are then skipped.
+// findSDKs returns the keyorix-sdks checkout named by SDKDIFF_SDKS_DIR, "" when
+// it is unset (the SDK legs are then skipped). It is opt-in: a sibling clone is
+// not picked up, so a plain `go test ./...` never builds or runs foreign code.
 func findSDKs() string {
 	if d := os.Getenv("SDKDIFF_SDKS_DIR"); d != "" {
 		if a, err := filepath.Abs(d); err == nil {
 			return a
-		}
-	}
-	m, _ := filepath.Glob(filepath.Join(filepath.Dir(repoRoot()), "keyorix-sdks*"))
-	for _, d := range m {
-		if isFile(filepath.Join(d, "go", "keyorix.go")) {
-			return d
 		}
 	}
 	return ""
@@ -260,9 +254,11 @@ func (rs *runState) step(st Step) StepObs {
 	before := w.logLen()
 	delegated := true
 	sdkClass := ""
+	var resp stubResp
 	if req, ok := rs.sdkReq(st); ok && rs.leg.call != nil {
 		delegated = false
-		resp, err := rs.leg.call(req)
+		var err error
+		resp, err = rs.leg.call(req)
 		if err != nil {
 			rs.tb.Fatalf("%s leg, %s: %v", rs.leg.name, st.Op, err)
 		}
@@ -284,7 +280,7 @@ func (rs *runState) step(st Step) StepObs {
 
 	so := StepObs{Op: st.Op, Delegated: delegated}
 	want := tplParam.ReplaceAllString(op.Path, "{n}")
-	var last RawReq
+	var last, intent RawReq
 	for _, r := range w.logSince(before) {
 		n := Normalise(r)
 		if r.Method != "GET" {
@@ -294,16 +290,26 @@ func (rs *runState) step(st Step) StepObs {
 		// the intent request is the last one that targets the operation's path;
 		// an SDK's name-resolution lookups before it are not part of the intent
 		if r.Method == op.Method && n.Path == want {
-			so.Final, so.Shape = n, Shape(r.Resp)
+			so.Final, so.Shape, intent = n, Shape(r.Resp), r
 		}
 	}
 	if so.Final == (WireReq{}) && delegated {
-		so.Final, so.Shape = Normalise(last), Shape(last.Resp)
+		so.Final, so.Shape, intent = Normalise(last), Shape(last.Resp), last
 	}
 	so.Status = so.Final.Status
 	so.Class = ClassFor(so.Status)
 	if !delegated {
 		so.Class = sdkClass
+	}
+	// What the client handed back to its caller: for the raw leg, what it read
+	// from the response; for an SDK leg, what the stub reports the SDK decoded.
+	switch {
+	case !delegated:
+		so.ValueSha, so.Count = resp.ValueSha, resp.Count
+	case st.Op == "getSecret" && so.Class == "ok":
+		so.ValueSha = valueOf(intent.Resp)
+	case st.Op == "listSecrets" && so.Class == "ok":
+		so.Count = listCount(intent.Resp)
 	}
 	return so
 }

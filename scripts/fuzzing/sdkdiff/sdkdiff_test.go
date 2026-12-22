@@ -23,8 +23,28 @@ func loadSpec(tb testing.TB) *Spec {
 type outcome struct {
 	Seq      Sequence
 	Findings []Finding
-	Ran      []string
-	Skipped  map[string]string
+	// RawNondeterminism is raw against its own control: any entry means the
+	// server (or the harness) gave two different answers to one sequence, which
+	// is the only property checked when no SDK leg is present.
+	RawNondeterminism []Finding
+	Ran               []string
+	Skipped           map[string]string
+}
+
+// Problems lists what FuzzSequence fails on: every raw-against-control
+// difference (nothing downgrades those: both sides are the same client against
+// the same server) and every SDK finding not already seen as noise.
+func (o outcome) Problems() []string {
+	var p []string
+	for _, f := range o.RawNondeterminism {
+		p = append(p, "raw leg differs from its own control: "+f.String())
+	}
+	for _, f := range o.Findings {
+		if f.Class != Artefact {
+			p = append(p, f.String())
+		}
+	}
+	return p
 }
 
 // differential runs seq through the raw leg (twice: the second run is the
@@ -34,7 +54,7 @@ func differential(tb testing.TB, spec *Spec, seq Sequence, raw *leg, sdkLegs []*
 	tb.Helper()
 	ref := runSequence(tb, spec, seq, raw)
 	control := runSequence(tb, spec, seq, raw)
-	out := outcome{Seq: seq, Ran: []string{"raw"}, Skipped: map[string]string{}}
+	out := outcome{Seq: seq, Ran: []string{"raw"}, Skipped: map[string]string{}, RawNondeterminism: diff(ref, control)}
 	for _, l := range sdkLegs {
 		obs := runSequence(tb, spec, seq, l)
 		if obs.Skipped != "" {
@@ -114,6 +134,10 @@ func TestSurvey(t *testing.T) {
 			ran[r] = true
 		}
 		maps.Copy(skippedBy, o.Skipped)
+		counts["RAW-NONDETERMINISM"] += len(o.RawNondeterminism)
+		for _, f := range o.RawNondeterminism {
+			fmt.Fprintf(&rep, "[RAW-NONDETERMINISM] %s seq=%+v\n  %s\n", seq.Flow, p, f.String())
+		}
 		for _, f := range o.Findings {
 			counts[f.Class]++
 			fmt.Fprintf(&rep, "[%s] %s seq=%+v\n  %s\n", f.Class, seq.Flow, p, f.String())

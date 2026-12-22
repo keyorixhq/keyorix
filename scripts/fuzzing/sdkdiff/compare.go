@@ -24,6 +24,8 @@ type StepObs struct {
 	Mutating  []WireReq // all non-GET requests of the step, in order
 	Final     WireReq   // the last request of the step (the intent request)
 	Shape     string    // response shape of the intent request
+	ValueSha  string    // getSecret: short hash of the value the client handed back ("" otherwise)
+	Count     int       // listSecrets: number of secrets the client handed back
 }
 
 // Observation is one leg's complete result for one sequence.
@@ -115,6 +117,10 @@ func diff(ref, obs Observation) []Finding {
 		}
 		if a.Class != b.Class {
 			add(SDKDiverges, i, "error-mapping", fmt.Sprintf("%s: ref %s(%d) vs leg %s(%d)", a.Op, a.Class, a.Status, b.Class, b.Status))
+		}
+		if a.ValueSha != b.ValueSha || a.Count != b.Count {
+			// what the SDK decoded from the response, against what the raw client read
+			add(SDKDiverges, i, "read-result", fmt.Sprintf("%s: value_sha %q vs %q, count %d vs %d", a.Op, a.ValueSha, b.ValueSha, a.Count, b.Count))
 		}
 		if a.Shape != b.Shape && a.Final == b.Final {
 			add(ServerDiverges, i, "response-shape", fmt.Sprintf("%s: %s vs %s", a.Op, a.Shape, b.Shape))

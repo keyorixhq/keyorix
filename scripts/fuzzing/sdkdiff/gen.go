@@ -63,7 +63,9 @@ var (
 		"", "note", "ünï-çödé note", strings.Repeat("d", 1024), strings.Repeat("d", 1025),
 		" ", "multi\nline note",
 	}
-	RolePool   = []string{"reader", "editor", "admin", "nonexistent-role", ""}
+	// project_viewer and project_admin are seeded project roles the server
+	// grants; the last two are refused (400) and keep the refusal path covered.
+	RolePool   = []string{"project_viewer", "project_admin", "nonexistent-role", ""}
 	ScopePool  = []Scope{{"proja", "prod"}, {"projb", "prod"}}
 	FlowNames  = []string{"secret-lifecycle", "token-lifecycle", "membership"}
 	flowsCount = len(FlowNames)

@@ -200,6 +200,16 @@ func (w *world) call(token, method, path string, body any) (int, []byte) {
 	return resp.StatusCode, b
 }
 
+// query runs a read-only SQL statement into dest. A failing query (a renamed
+// column, say) stops the test: it would otherwise leave an empty state on every
+// leg, and identical empty states compare equal.
+func (w *world) query(dest any, sql string, args ...any) {
+	w.t.Helper()
+	if err := w.db.Raw(sql, args...).Scan(dest).Error; err != nil {
+		w.t.Fatalf("snapshot query failed: %v", err)
+	}
+}
+
 // snapshot is the final server state and audit trail, with ids, timestamps
 // and the secret values masked or hashed. Logging is off while it reads.
 func (w *world) snapshot() (string, []string) {
@@ -218,11 +228,11 @@ func (w *world) snapshot() (string, []string) {
 		ProjectID, EnvironmentID uint
 		Deleted                  bool
 	}
-	w.db.Raw("SELECT id, name, type, description, project_id, environment_id, (deleted_at IS NOT NULL) AS deleted FROM secret_nodes ORDER BY id").Scan(&rows)
+	w.query(&rows, "SELECT id, name, type, description, project_id, environment_id, (deleted_at IS NOT NULL) AS deleted FROM secret_nodes ORDER BY id")
 	var secrets []secret
 	for _, r := range rows {
 		s := secret{Name: r.Name, Type: r.Type, Description: r.Description, Project: r.ProjectID, Env: r.EnvironmentID, Deleted: r.Deleted}
-		w.db.Raw("SELECT COUNT(*) FROM secret_versions WHERE secret_node_id = ?", r.ID).Scan(&s.Versions)
+		w.query(&s.Versions, "SELECT COUNT(*) FROM secret_versions WHERE secret_node_id = ?", r.ID)
 		if !r.Deleted {
 			code, b := w.call(w.admin, "GET", fmt.Sprintf("/api/v1/secrets/%d?include_value=true", r.ID), nil)
 			s.Value = fmt.Sprintf("%d:%s", code, valueOf(b))
@@ -234,9 +244,9 @@ func (w *world) snapshot() (string, []string) {
 		Revoked bool
 		Scopes  string
 	}
-	w.db.Raw("SELECT name, revoked, scopes FROM personal_access_tokens ORDER BY id").Scan(&pats)
+	w.query(&pats, "SELECT name, revoked, scopes FROM personal_access_tokens ORDER BY id")
 	var members []string
-	w.db.Raw("SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ? ORDER BY r.name, ur.project_id", w.memberID).Scan(&members)
+	w.query(&members, "SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ? ORDER BY r.name, ur.project_id", w.memberID)
 	state, _ := json.Marshal(map[string]any{"secrets": secrets, "pats": pats, "member_roles": members})
 
 	var ev []struct {
@@ -245,7 +255,7 @@ func (w *world) snapshot() (string, []string) {
 		HasSecret bool
 		ActorType string
 	}
-	w.db.Raw("SELECT event_type, COALESCE(success, 1) AS success, (secret_node_id IS NOT NULL) AS has_secret, actor_type FROM audit_events WHERE id > ? ORDER BY id", w.auditBase).Scan(&ev)
+	w.query(&ev, "SELECT event_type, COALESCE(success, 1) AS success, (secret_node_id IS NOT NULL) AS has_secret, actor_type FROM audit_events WHERE id > ? ORDER BY id", w.auditBase)
 	audit := make([]string, 0, len(ev))
 	for _, e := range ev {
 		audit = append(audit, fmt.Sprintf("%s/ok=%t/secret=%t/%s", e.EventType, e.Success, e.HasSecret, e.ActorType))
@@ -265,4 +275,17 @@ func valueOf(b []byte) string {
 		return "<unparsed>"
 	}
 	return sha(r.Data.Value)
+}
+
+// listCount is the number of secrets in a list response (-1 when unparsable).
+func listCount(b []byte) int {
+	var r struct {
+		Data struct {
+			Secrets []json.RawMessage `json:"secrets"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(b, &r) != nil {
+		return -1
+	}
+	return len(r.Data.Secrets)
 }
