@@ -2,6 +2,7 @@ package tamperbind
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -137,14 +138,7 @@ func isPlaintextMarker(raw []byte) bool {
 func staleClasses(vs []violation, classes []excludedClass) []string {
 	var stale []string
 	for _, g := range classes {
-		fired := false
-		for _, v := range vs {
-			if g.matches(v) {
-				fired = true
-				break
-			}
-		}
-		if !fired {
+		if !slices.ContainsFunc(vs, g.matches) {
 			stale = append(stale, g.name)
 		}
 	}
