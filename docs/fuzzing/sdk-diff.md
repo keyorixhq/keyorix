@@ -165,7 +165,7 @@ noise.
 ```
 go test ./scripts/fuzzing/sdkdiff                       # generator, unit tests, red proof, fuzz seeds
 SDKDIFF_SDKS_DIR=<keyorix-sdks clone> go test ./scripts/fuzzing/sdkdiff
-SDKDIFF_SURVEY=1 SDKDIFF_REPORT=<file> go test ./scripts/fuzzing/sdkdiff -run TestSurvey -timeout 30m   # whole grid, full detail of any difference
+SDKDIFF_SURVEY=1 SDKDIFF_REPORT=<absolute file> go test ./scripts/fuzzing/sdkdiff -run TestSurvey -timeout 30m   # whole grid, full detail of any difference
 go test ./scripts/fuzzing/sdkdiff -run xxx -fuzz FuzzSequence -fuzztime 10m
 ```
 
