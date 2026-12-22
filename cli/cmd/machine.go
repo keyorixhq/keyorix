@@ -10,8 +10,12 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -399,10 +403,42 @@ func runMachineGrantRole(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to grant role: %w", err)
 	}
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
-		return apiError("grant machine role", resp.StatusCode(), resp.Body)
+		return machineGrantRoleStatusError("grant machine role", resp.StatusCode(), resp.Body)
 	}
 	fmt.Printf("Granted role '%s' to machine identity '%s'\n", machineGrantRoleName, derefStr(m.Name))
 	return nil
+}
+
+// agentRefusalTexts are the reasons the server gives when it refuses to let an `agent` identity
+// hold an administrative role or permission (core.ErrAgentAdminRoleDenied and
+// core.ErrAgentRoleWideningDenied, ADR-061 Amendment 1). The CLI is a separate module and cannot
+// import them, so the match is on their text; TestAgentRefusalTextsMatchTheServer pins it.
+var agentRefusalTexts = []string{
+	"an agent identity cannot hold an administrative role",
+	"an agent identity cannot hold an administrative permission",
+}
+
+// machineGrantRoleStatusError is apiError with the generic 403 hint dropped for an agent
+// refusal. The caller has the permission; it is the target identity type that cannot hold the
+// role, so "ask a project admin" is misleading. The server's own reason already names what to
+// grant instead and is kept as it is. Only the generic 403 hint is replaced, so a hint chosen
+// from the server's error code is kept, and any other 403 keeps the generic hint.
+func machineGrantRoleStatusError(what string, status int, body []byte) error {
+	err := apiError(what, status, body)
+	generic := statusHint(what, status)
+	if status != http.StatusForbidden || generic == "" || !strings.HasSuffix(err.Error(), generic) {
+		return err
+	}
+	var eb apiErrorBody
+	if json.Unmarshal(body, &eb) != nil {
+		return err
+	}
+	for _, reason := range agentRefusalTexts {
+		if strings.Contains(eb.Message, reason) {
+			return withExitCode(statusExitCode(status), errors.New(strings.TrimSuffix(err.Error(), generic)))
+		}
+	}
+	return err
 }
 
 var machineRevokeRoleCmd = &cobra.Command{
