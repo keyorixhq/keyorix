@@ -1,0 +1,2 @@
+### Fixed
+- **`learner2zap replay` sends requests.** The runner set `RequestURI` on client requests, which `net/http.Client` refuses, so every live replay failed on its first step. It also refuses scenario files whose step path does not start with `/`, holds a credential placeholder or names an unknown cookie jar, reads at most 1 MiB of a response, and warns when `-base` is plain http to a non-loopback host. Test tooling only; no server change.
