@@ -90,7 +90,7 @@ func publishedTOTPPairs() []publishedTOTPPair {
 // last second of steps 0..11 and the published times themselves.
 func publishedTOTPClocks() []int64 {
 	var out []int64
-	for s := int64(0); s < 12; s++ {
+	for s := range int64(12) {
 		out = append(out, s*rfcTOTPPeriod, s*rfcTOTPPeriod+rfcTOTPPeriod-1)
 	}
 	for _, v := range rfc6238AppendixBSHA1 {
