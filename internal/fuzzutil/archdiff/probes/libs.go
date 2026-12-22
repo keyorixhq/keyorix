@@ -108,7 +108,7 @@ func libProbes() []archdiff.Probe {
 				var v any
 				o.Err(json.Unmarshal(s.Bytes(0), &v))
 				o.Any(v)
-				dec := json.NewDecoder(bytes.NewReader(s.Bytes(0)))
+				dec := json.NewDecoder(bytes.NewReader(s.Bytes(0))) // nosemgrep: keyorix-unbounded-json-decoder -- the source is an in-memory corpus seed, not a stream; the decoder only exercises UseNumber and DisallowUnknownFields
 				dec.UseNumber()
 				dec.DisallowUnknownFields()
 				var w any
@@ -271,10 +271,10 @@ func libProbes() []archdiff.Probe {
 				f32, err := strconv.ParseFloat(in, 32)
 				o.Err(err)
 				o.Str(strconv.FormatFloat(f32, 'g', -1, 32))
-				i, err := strconv.ParseInt(in, 0, 64)
+				i, err := strconv.ParseInt(in, 0, 64) // nosemgrep: trailofbits.go.string-to-int-signedness-cast.string-to-int-signedness-cast -- the probe compares parse and narrowing results across architectures; the narrowing is the behaviour under test
 				o.Int(i)
 				o.Err(err)
-				u, err := strconv.ParseUint(in, 0, 64)
+				u, err := strconv.ParseUint(in, 0, 64) // nosemgrep: trailofbits.go.string-to-int-signedness-cast.string-to-int-signedness-cast -- the probe compares parse and narrowing results across architectures; the narrowing is the behaviour under test
 				o.Uint(u)
 				o.Err(err)
 				i32, err := strconv.ParseInt(in, 10, 32)
@@ -380,7 +380,7 @@ func libProbes() []archdiff.Probe {
 			Target: "crypto-hash.digests",
 			Run: func(s *archdiff.Seed, o *archdiff.Observer) {
 				b := s.Bytes(0)
-				h1 := sha1.Sum(b) // #nosec G401 -- the probe compares SHA-1 output across architectures, no security use
+				h1 := sha1.Sum(b) // nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-sha1 // #nosec G401 --the probe compares SHA-1 output across architectures, no security use
 				h256 := sha256.Sum256(b)
 				h512 := sha512.Sum512(b)
 				b2 := blake2b.Sum512(b)
