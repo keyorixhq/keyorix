@@ -14,16 +14,20 @@ package core
 // not a verdict):
 //   - Subject: the NameID text, byte for byte (CompleteSAML never trims it); the
 //     account route is the stored external id "sso:corp:<NameID>", compared exactly.
-//   - Email: extractAssertion takes the first non-blank (trimmed) value of the LAST
-//     attribute named like the email attribute; other values and attributes are
-//     ignored. The oracle does not copy that: it accepts a link by email only when SOME
+//   - Email: extractAssertion refuses the assertion when the email-named attributes
+//     carry two non-blank (trimmed) values that differ after NFC and lower case (#5674)
+//     and otherwise uses the first value. The oracle does not copy that: it accepts a
+//     link by email only when SOME
 //     email value of an email-named attribute names the account under the documented
 //     key (INV-CORE-sso-scim-external-identity-folded-at-boundary: NFC + lowercase;
 //     NFKC variants stay distinct), computed here with an independent fold
 //     (full Unicode lowercase, cases.Lower, over NFC; not the PRECIS profile production
 //     uses). A match the oracle's fold does not accept is a "fold-only link".
-//   - When two or more DISTINCT email values are asserted the code silently picks one;
-//     a link on such an assertion is reported as "ambiguous email" (see srKnown).
+//   - A session of ANY route (subject or email) minted on an assertion carrying two
+//     email values that are different addresses is an "ambiguous email" violation.
+//     "Different" is judged with srSameAddress (per-code-point lower case, no final-sigma
+//     context, with NFC before or after it), so a pair the documented key merges is never
+//     reported, whichever order the fold applies its steps in.
 //
 // What it does NOT verify: signature/audience/time validity (internal/saml targets),
 // the gates after the link (see FuzzSSOLoginGatesMatchPasswordLogin), auto-provisioning,
@@ -370,8 +374,36 @@ func srFold(s string) string { return cases.Lower(language.Und).String(norm.NFC.
 // Each has a reproducer test that goes red when the class stops reproducing.
 type srKnownEntry struct{ id, class, prefix string }
 
-var srKnown = []srKnownEntry{
-	{"ESAML2-K1", "HARDENING", "ambiguous email:"}, // #5674
+// Empty: ESAML2-K1 (several distinct emails, last attribute won) was fixed by #5674;
+// the oracle now fails on it and TestSAMLRealSeeds_Behaviour pins the refusal.
+var srKnown []srKnownEntry
+
+// srSameAddress reports whether two asserted email values name one address under
+// NFC + lower case. Lower case is per code point (no final-sigma context: a mailbox
+// is not a word), and NFC is tried before and after it, so the oracle never calls
+// two values different that a correct NFC+lowercase key would merge.
+func srSameAddress(a, b string) bool {
+	lower := cases.Lower(language.Und, cases.HandleFinalSigma(false))
+	if lower.String(norm.NFC.String(a)) == lower.String(norm.NFC.String(b)) {
+		return true
+	}
+	return norm.NFC.String(lower.String(a)) == norm.NFC.String(lower.String(b))
+}
+
+// srAmbiguous reports whether the email-named attributes carry two different addresses.
+func srAmbiguous(emailVals [][]string) bool {
+	var all []string
+	for _, vs := range emailVals {
+		all = append(all, vs...)
+	}
+	for i := range all {
+		for j := i + 1; j < len(all); j++ {
+			if !srSameAddress(all[i], all[j]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // srVerdict is the oracle ("" = no violation). Specification, not a copy of the code.
@@ -390,6 +422,9 @@ func srVerdict(in srIn, obs srObs) string {
 	}
 	if obs.user == 0 {
 		return ""
+	}
+	if srAmbiguous(emailVals) {
+		return fmt.Sprintf("ambiguous email: session for user %d minted on an assertion carrying several distinct email values", obs.user)
 	}
 	pre := obs.extPre[obs.user]
 	// Subject route: exact, case-sensitive, NameID only.
@@ -418,10 +453,9 @@ func srVerdict(in srIn, obs srObs) string {
 	if pre != "" && !strings.HasPrefix(pre, "sso:corp:") && strings.HasPrefix(pre, "sso:") {
 		return fmt.Sprintf("session for user %d bound to another provider (%q)", obs.user, pre)
 	}
-	matched, distinct := false, map[string]bool{}
+	matched := false
 	for _, vs := range emailVals {
 		for _, v := range vs {
-			distinct[srFold(v)] = true
 			if srFold(v) == srFold(stored) {
 				matched = true
 			}
@@ -429,9 +463,6 @@ func srVerdict(in srIn, obs srObs) string {
 	}
 	if !matched {
 		return fmt.Sprintf("fold-only link: session for user %d whose email %q matches no asserted email value under NFC+lowercase", obs.user, stored)
-	}
-	if len(distinct) > 1 {
-		return "ambiguous email: session minted on an assertion carrying several distinct email values"
 	}
 	return ""
 }
@@ -468,18 +499,21 @@ func FuzzSAMLRealParserAccountLinking(f *testing.F) {
 		{true, "new-sub", "ｖictim@x.io", "", "", 0, 0, 0},
 		{true, "new-sub", "émile@x.io", "", "", 0, 5, 0}, // NFD of the stored NFC address
 		{true, "new-sub", "other@y.io", v, "", 1, 0, 0},   // second value is the victim
-		{true, "new-sub", v, "", "other@y.io", 4, 0, 0},   // later attribute wins in the parser
+		{true, "new-sub", v, "", "other@y.io", 4, 0, 0},   // two distinct email attributes: refused (#5674)
 		{true, "new-sub", "other@y.io", "", v, 4 | 32, 0, 0},
-		{true, "new-sub", "other@y.io", "", v, 4, 0, 0},  // the later attribute names the victim: it wins
-		{true, "new-sub", "", v, "", 8, 0, 0},            // decoy "mail" attribute
-		{true, "new-sub", "", "", "", 2 | 16, 0, 0},      // subject-id attribute names another user
-		{true, "", v, "", "", 0, 0, 0},                   // empty NameID
-		{true, "a:b", "", "", "", 2, 0, 0},               // scope-confusing subject, legitimately bound
-		{true, "other:o-sub", v, "", "", 0, 0, 0},        // looks like a provider-scoped id
-		{true, "sso:corp:bound-sub", v, "", "", 0, 0, 0}, // the whole external id as subject
-		{true, "new-sub", v, "", "", 0, 0, 1},            // victim bound to another provider
-		{true, "new-sub", v, "", "", 0, 0, 3},            // victim stamped by an earlier subject-less claim
-		{true, "new-sub", v, "", "", 0, 0, 2},            // bare SCIM id
+		{true, "new-sub", "other@y.io", "", v, 4, 0, 0},      // the later attribute names the victim: still refused
+		{true, "new-sub", v, "", "VICTIM@x.io", 4, 0, 0},     // one address in two spellings: links
+		{true, "bound-sub", "other@y.io", "", v, 4, 0, 0},    // ambiguous emails refuse the subject route too
+		{true, "new-sub", "ΑΣ@x.io", "", "ασ@x.io", 4, 0, 0}, // final sigma: one address per code point
+		{true, "new-sub", "", v, "", 8, 0, 0},                // decoy "mail" attribute
+		{true, "new-sub", "", "", "", 2 | 16, 0, 0},          // subject-id attribute names another user
+		{true, "", v, "", "", 0, 0, 0},                       // empty NameID
+		{true, "a:b", "", "", "", 2, 0, 0},                   // scope-confusing subject, legitimately bound
+		{true, "other:o-sub", v, "", "", 0, 0, 0},            // looks like a provider-scoped id
+		{true, "sso:corp:bound-sub", v, "", "", 0, 0, 0},     // the whole external id as subject
+		{true, "new-sub", v, "", "", 0, 0, 1},                // victim bound to another provider
+		{true, "new-sub", v, "", "", 0, 0, 3},                // victim stamped by an earlier subject-less claim
+		{true, "new-sub", v, "", "", 0, 0, 2},                // bare SCIM id
 	} {
 		f.Add(s.trust, s.nameID, s.e1, s.e2, s.e3, s.shape, s.vm, s.ve)
 	}
@@ -576,7 +610,9 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 			o.extAfter[srBound] = "sso:corp:new-sub"
 			return o
 		}()},
-		"ambiguous email":        {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}, linked()},
+		"ambiguous email": {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}, linked()},
+		"ambiguous email, subject route": {srIn{trust: false, nameID: "bound-sub", e1: "other@y.io", e2: "bound@x.io", shape: 1},
+			srObs{user: srBound, extPre: pre, extAfter: pre}},
 		"user outside the world": {base, srObs{user: 99, extPre: pre, extAfter: pre}},
 	} {
 		if srVerdict(c.in, c.obs) == "" {
@@ -618,11 +654,13 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 	if msg := srVerdict(lie, obs); !strings.HasPrefix(msg, "write:") {
 		t.Errorf("wrong-subject claim not caught: %q", msg)
 	}
-	// 4. The ambiguity class reproduces on the real code (Known ESAML2-K1 goes red when fixed).
-	amb := srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}
-	amb.clean()
-	if msg := srVerdict(amb, srRun(t, amb)); !strings.HasPrefix(msg, srKnown[0].prefix) {
-		t.Errorf("Known ESAML2-K1 no longer reproduces (fixed?): %q", msg)
+	// 4. Equal spellings of one address are not ambiguous; different addresses are.
+	if srAmbiguous([][]string{{"Victim@X.io"}, {"victim@x.io", "VICTIM@x.io"}}) ||
+		srAmbiguous([][]string{{"re\u0301my@x.io", "r\u00e9my@x.io"}}) {
+		t.Errorf("oracle calls spellings of one address ambiguous")
+	}
+	if !srAmbiguous([][]string{{"other@y.io"}, {v}}) || !srAmbiguous([][]string{{"other@y.io", v}}) {
+		t.Errorf("oracle misses two different addresses")
 	}
 }
 
@@ -641,8 +679,11 @@ func TestSAMLRealSeeds_Behaviour(t *testing.T) {
 		"subject login":                    {srIn{trust: false, nameID: "bound-sub", shape: 2}, srBound},
 		"subject case variant is the twin": {srIn{trust: false, nameID: "Bound-Sub", shape: 2}, srTwin},
 		"colon subject":                    {srIn{trust: false, nameID: "a:b", shape: 2}, srColon},
-		"later email attribute wins":       {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}, srVictim},
-		"first attribute loses":            {srIn{trust: true, nameID: "new-sub", e1: v, e3: "other@y.io", shape: 4}, 0},
+		"distinct emails, victim last":     {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}, 0},
+		"distinct emails, victim first":    {srIn{trust: true, nameID: "new-sub", e1: v, e3: "other@y.io", shape: 4}, 0},
+		"distinct values in one attribute": {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e2: v, shape: 1}, 0},
+		"distinct emails, subject login":   {srIn{trust: false, nameID: "bound-sub", e1: "other@y.io", e3: "bound@x.io", shape: 4}, 0},
+		"one address in two spellings":     {srIn{trust: true, nameID: "new-sub", e1: v, e3: "VICTIM@X.io", shape: 4}, srVictim},
 		"decoy mail attribute":             {srIn{trust: true, nameID: "new-sub", e2: v, shape: 2 | 8}, 0},
 		"subject-id attribute":             {srIn{trust: true, nameID: "new-sub", shape: 2 | 16}, 0},
 		"victim on another provider":       {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 1}, 0},

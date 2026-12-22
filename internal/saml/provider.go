@@ -29,6 +29,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
+	"github.com/keyorixhq/keyorix/internal/identity"
 )
 
 // Default attribute names (used when a Config field is empty). These cover the common
@@ -279,7 +280,12 @@ func (p *Provider) ParseResponse(r *http.Request, possibleRequestIDs []string) (
 		log.Printf("saml: provider %q: response validation failed: library NameID differs from the namespace-strict NameID", p.name)
 		return nil, errInvalidSAMLResponse
 	}
-	return extractAssertion(assertion, p.emailAttr, p.nameAttr, p.groupsAttr), nil
+	info, err := extractAssertion(assertion, p.emailAttr, p.nameAttr, p.groupsAttr)
+	if err != nil {
+		log.Printf("saml: provider %q: response refused: %v", p.name, err)
+		return nil, errInvalidSAMLResponse
+	}
+	return info, nil
 }
 
 // parseResponseRecovered calls the library's ParseResponse and turns a panic inside it
@@ -482,10 +488,29 @@ func strictAssertionShape(r *http.Request) (string, error) {
 	return nameID, nil
 }
 
+// errAmbiguousEmail refuses an assertion whose email attributes name more than one
+// address. Without it the account was chosen by attribute order (#5674). The text
+// is for the log; it never carries the addresses.
+var errAmbiguousEmail = errors.New("saml: assertion carries several distinct email values (after NFC and lower case) in its email attributes; the IdP must send one address")
+
+// emailKey folds an email value the way the account lookup folds it (identity:
+// NFC + lower case). A value the profile refuses keeps its raw form behind a
+// prefix no folded value has, so it equals only an identical raw value.
+func emailKey(v string) string {
+	if n, err := identity.NewFoldedName(v); err == nil {
+		return n.Folded()
+	}
+	return "\x00raw:" + v
+}
+
 // extractAssertion maps a validated assertion to identity fields. Split out so the
-// mapping is unit-tested without needing a signed response.
-func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string) *AssertionInfo {
+// mapping is unit-tested without needing a signed response. It refuses
+// (errAmbiguousEmail) when the email attributes, across attributes and within one
+// multi-valued attribute, carry two values that differ after NFC and lower case;
+// equal values are accepted and the first one is used.
+func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string) (*AssertionInfo, error) {
 	info := &AssertionInfo{}
+	emailFolded := ""
 	if a.Subject != nil && a.Subject.NameID != nil {
 		info.Subject = a.Subject.NameID.Value
 	}
@@ -503,7 +528,14 @@ func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string
 			}
 			switch {
 			case attrMatches(attr, emailAttr):
-				info.Email = vals[0]
+				for _, v := range vals {
+					k := emailKey(v)
+					if info.Email == "" {
+						info.Email, emailFolded = v, k
+					} else if k != emailFolded {
+						return nil, errAmbiguousEmail
+					}
+				}
 			case attrMatches(attr, nameAttr):
 				info.Name = vals[0]
 			case attrMatches(attr, groupsAttr):
@@ -511,7 +543,7 @@ func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string
 			}
 		}
 	}
-	return info
+	return info, nil
 }
 
 // attrMatches reports whether the attribute is the one named by want (by Name or

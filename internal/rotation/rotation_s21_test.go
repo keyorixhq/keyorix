@@ -292,7 +292,7 @@ func (r *rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 func TestAzureGraphClient_S21_AddPassword_Success(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"secretText": "s3cr3t-value"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"secretText": "s3cr3t-value", "keyId": "kid-1"})
 	}))
 	defer srv.Close()
 
@@ -301,9 +301,10 @@ func TestAzureGraphClient_S21_AddPassword_Success(t *testing.T) {
 		http:        &http.Client{Transport: &rewriteTransport{target: srv.URL, inner: srv.Client().Transport}},
 	}
 
-	secret, err := c.AddPassword(context.Background(), "test-app-id")
+	keyID, secret, err := c.AddPassword(context.Background(), "test-app-id")
 	require.NoError(t, err)
 	assert.Equal(t, "s3cr3t-value", secret)
+	assert.Equal(t, "kid-1", keyID)
 }
 
 // ---------------------------------------------------------------------------
