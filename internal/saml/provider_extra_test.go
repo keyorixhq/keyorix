@@ -78,7 +78,8 @@ func TestExtractAssertion_NilSubject(t *testing.T) {
 			},
 		}},
 	}
-	info := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	info, err := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	require.NoError(t, err)
 	assert.Empty(t, info.Subject, "nil Subject must not panic")
 	assert.Equal(t, "user@example.com", info.Email)
 }
@@ -88,7 +89,8 @@ func TestExtractAssertion_NilNameID(t *testing.T) {
 	a := &csaml.Assertion{
 		Subject: &csaml.Subject{NameID: nil},
 	}
-	info := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	info, err := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	require.NoError(t, err)
 	assert.Empty(t, info.Subject)
 }
 
@@ -98,7 +100,8 @@ func TestExtractAssertion_NoAttributeStatements(t *testing.T) {
 	a := &csaml.Assertion{
 		Subject: &csaml.Subject{NameID: &csaml.NameID{Value: "uid=alice"}},
 	}
-	info := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	info, err := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	require.NoError(t, err)
 	assert.Equal(t, "uid=alice", info.Subject)
 	assert.Empty(t, info.Email)
 	assert.Empty(t, info.Name)
@@ -122,7 +125,8 @@ func TestExtractAssertion_MultipleGroups(t *testing.T) {
 			},
 		}},
 	}
-	info := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	info, err := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	require.NoError(t, err)
 	assert.Equal(t, []string{"group1", "group2", "group3"}, info.Groups)
 }
 
@@ -139,7 +143,8 @@ func TestExtractAssertion_MultipleStatements(t *testing.T) {
 			}},
 		},
 	}
-	info := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	info, err := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	require.NoError(t, err)
 	assert.Equal(t, "a@b.com", info.Email)
 	assert.Equal(t, "Alice", info.Name)
 }
@@ -436,7 +441,8 @@ func TestExtractAssertion_AllBlankValues(t *testing.T) {
 			},
 		}},
 	}
-	info := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	info, err := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	require.NoError(t, err)
 	assert.Empty(t, info.Email, "attribute with all-blank values must be skipped")
 	assert.Equal(t, "Alice", info.Name)
 }
@@ -481,7 +487,8 @@ func TestExtractAssertion_GroupsPresenceIsDistinctFromEmptiness(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &csaml.Assertion{AttributeStatements: []csaml.AttributeStatement{{Attributes: tc.attrs}}}
-			info := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+			info, err := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+			require.NoError(t, err)
 			assert.Equal(t, tc.wantPresent, info.GroupsPresent)
 			assert.Equal(t, tc.wantGroups, info.Groups)
 		})
