@@ -21,8 +21,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	yaml "go.yaml.in/yaml/v4"
@@ -36,6 +38,7 @@ type postureOutcome struct {
 	Err        string
 	Violations []postureViolation
 	Relaxed    []string // registry names in effect (informational)
+	Implicit   []string // subset of Relaxed where no SourcePaths key is written: the DEFAULT is the weak state
 	Routes     int
 }
 
@@ -102,6 +105,12 @@ func runPosture(t *testing.T, raw map[string]any, env map[string]string, conflic
 	if err != nil {
 		return postureOutcome{Stage: "load", Err: "marshal: " + err.Error()}, nil
 	}
+	return runPostureYAML(t, data, raw, env, conflict, wrap)
+}
+
+// runPostureYAML is runPosture over configuration bytes as they would sit in a file.
+func runPostureYAML(t *testing.T, data []byte, raw map[string]any, env map[string]string, conflict bool, wrap routerWrap) (postureOutcome, []byte) {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "keyorix.yaml")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
@@ -138,6 +147,15 @@ func runPosture(t *testing.T, raw map[string]any, env map[string]string, conflic
 	for _, s := range config.InsecureSettingsRegistry {
 		if s.InEffect != nil && s.InEffect(cfg) {
 			out.Relaxed = append(out.Relaxed, s.Name)
+			explicit := false
+			for _, sp := range s.SourcePaths {
+				if hasPath(raw, strings.Split(sp, ".")...) {
+					explicit = true
+				}
+			}
+			if !explicit {
+				out.Implicit = append(out.Implicit, s.Name)
+			}
 		}
 	}
 	return out, data
@@ -151,7 +169,14 @@ func postureBytes(seed int64, n int) []byte {
 
 func runFromBytes(t *testing.T, data []byte, wrap routerWrap) (postureOutcome, []byte) {
 	src := &byteSrc{b: data}
-	raw := genConfigMap(src)
+	var raw map[string]any
+	if sel := src.next(); sel%3 == 0 && len(postureSamples()) > 0 {
+		// One run in three overlays the random keys on a shipped sample.
+		samples := postureSamples()
+		raw = mergeMaps(cloneTree(samples[int(sel/3)%len(samples)].tree), genStruct(reflect.TypeOf(config.Config{}), src, 0, 8+src.pick(20)))
+	} else {
+		raw = genConfigMap(src)
+	}
 	env, conflict := genEnv(src)
 	return runPosture(t, raw, env, conflict, wrap)
 }
@@ -173,6 +198,7 @@ func TestConfigPostureOracle_Seeded(t *testing.T) {
 	const n = 150
 	stages := map[string]int{}
 	refusals := map[string]int{}
+	implicit := map[string]int{}
 	for seed := int64(1); seed <= n; seed++ {
 		// A subtest per seed: t.Setenv is restored when the subtest ends, so one
 		// configuration's environment never leaks into the next.
@@ -184,12 +210,16 @@ func TestConfigPostureOracle_Seeded(t *testing.T) {
 			}
 			if o.Stage == "accepted" {
 				reportUnsafe(t, o, data)
+				for _, n := range o.Implicit {
+					implicit[n]++
+				}
 			}
 		})
 	}
 	for e, c := range refusals {
 		t.Logf("refusal x%d: %.150s", c, e)
 	}
+	t.Logf("accepted configurations whose weak state is the DEFAULT (key not written): %v", implicit)
 	t.Logf("stages over %d generated configurations: %v", n, stages)
 	// Anti-vacuity: an oracle that refuses everything proves nothing.
 	if stages["accepted"] < n/10 {
@@ -379,5 +409,80 @@ func TestStructuralChecksWatchedFailing(t *testing.T) {
 		if len(structuralChecks(c)) == 0 {
 			t.Errorf("%s: known-bad struct not flagged", name)
 		}
+	}
+}
+
+// ---- survey: the shipped samples as seeds (item 6) ----
+
+type postureSample struct {
+	name string
+	data []byte
+	tree map[string]any // nil when the file is not a plain YAML document
+}
+
+var postureSampleFiles = []string{
+	"../../configs/dev.yaml",
+	"../../configs/test.yaml",
+	"../../configs/keyorix.yaml.tpl",
+	"../config/production.yaml",
+	"../config/web-enabled.yaml",
+}
+
+var (
+	postureSamplesOnce sync.Once
+	postureSamplesVal  []postureSample
+)
+
+// postureSamples returns the samples that parse as a YAML mapping.
+func postureSamples() []postureSample {
+	postureSamplesOnce.Do(func() {
+		for _, f := range postureSampleFiles {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				continue
+			}
+			var tree map[string]any
+			if yaml.Unmarshal(data, &tree) != nil || tree == nil {
+				continue
+			}
+			postureSamplesVal = append(postureSamplesVal, postureSample{name: filepath.Base(f), data: data, tree: tree})
+		}
+	})
+	return postureSamplesVal
+}
+
+func cloneTree(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		if sub, ok := v.(map[string]any); ok {
+			out[k] = cloneTree(sub)
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// TestConfigPostureSurvey loads every shipped sample as written and reports,
+// per sample, the stage it reached and any posture violation. Classification of
+// a violation is a reviewer decision recorded outside the repository; this test
+// only fails on CONFIG-ACCEPTED-UNSAFE for a sample the doc does not already
+// expect (none today).
+func TestConfigPostureSurvey(t *testing.T) {
+	if err := i18n.InitializeForTesting(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(i18n.ResetForTesting)
+	if len(postureSamples()) == 0 {
+		t.Fatal("no sample parsed; the survey would be vacuous")
+	}
+	for _, s := range postureSamples() {
+		t.Run(s.name, func(t *testing.T) {
+			o, _ := runPostureYAML(t, s.data, s.tree, nil, false, nil)
+			t.Logf("SURVEY %s: stage=%s implicit=%v relaxed=%v routes=%d violations=%v err=%.120s", s.name, o.Stage, o.Implicit, o.Relaxed, o.Routes, o.Violations, o.Err)
+			if o.Stage == "accepted" {
+				reportUnsafe(t, o, s.data)
+			}
+		})
 	}
 }
