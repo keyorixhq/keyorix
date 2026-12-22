@@ -28,10 +28,13 @@ public class Verify {
         }
         TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         tmf.init(ks);
-        SSLContext ctx = SSLContext.getInstance("TLS");
+        SSLContext ctx = SSLContext.getInstance("TLSv1.3");
         ctx.init(null, tmf.getTrustManagers(), null);
         int port = Integer.parseInt(a[1]);
         String host = a[2];
+        // The plain socket is only the TCP leg, layered with TLS at once below: it pins the
+        // connection to 127.0.0.1 while keeping <hostname> for SNI and identity checks.
+        // nosemgrep: java.lang.security.audit.crypto.unencrypted-socket.unencrypted-socket
         try (Socket plain = new Socket(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), port);
              SSLSocket s = (SSLSocket) ctx.getSocketFactory().createSocket(plain, host, port, true)) {
             SSLParameters p = s.getSSLParameters();

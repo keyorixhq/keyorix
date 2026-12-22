@@ -232,7 +232,7 @@ func serve(dir string, base int) {
 		blk, _ := pem.Decode(kb)
 		k, err := x509.ParsePKCS8PrivateKey(blk.Bytes)
 		check(err)
-		cfg := &tls.Config{Certificates: []tls.Certificate{{Certificate: chain, PrivateKey: k}}, NextProtos: []string{"http/1.1"}}
+		cfg := &tls.Config{Certificates: []tls.Certificate{{Certificate: chain, PrivateKey: k}}, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12}
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", base+idx))
 		check(err)
 		go func() { _ = (&http.Server{Handler: h, TLSConfig: cfg}).ServeTLS(ln, "", "") }()
@@ -247,7 +247,7 @@ func goverify(trust, addr, name string) {
 	b, err := os.ReadFile(trust)
 	check(err)
 	pool.AppendCertsFromPEM(b)
-	c, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, &tls.Config{RootCAs: pool, ServerName: name})
+	c, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, &tls.Config{RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS12})
 	if err != nil {
 		fmt.Println("reject:", err)
 		os.Exit(1)
@@ -258,7 +258,7 @@ func goverify(trust, addr, name string) {
 
 func fetch(addr, name, out string) {
 	check(os.MkdirAll(out, 0o700))
-	c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true, ServerName: name}) //nolint:gosec // collects the presented chain only; every verdict comes from a verifier
+	c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true, ServerName: name, MinVersion: tls.VersionTLS12}) //nolint:gosec // collects the presented chain only; every verdict comes from a verifier // nosemgrep: problem-based-packs.insecure-transport.go-stdlib.bypass-tls-verification.bypass-tls-verification
 	check(err)
 	defer c.Close()
 	n := 0
