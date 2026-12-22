@@ -14,12 +14,15 @@ import (
 // knownCanonGap names the one divergence the oracle reports on the current tree and
 // that the code documents as a filed follow-up (storage.GetRoleByName reads the
 // raw name column, while role creation enforces uniqueness on the folded name).
-// The lookup then answers "not found", it never answers with another role. The
+// The lookup then answers "not found", it never answers with another role, so only
+// the Duplicate direction is excused; "created, yet lookup finds another role" is
+// never excused. Tracked in https://github.com/keyorixhq/keyorix/issues/5909. The
 // test requires the gap to be present: when it is fixed, this entry must go.
 func knownCanonGap(v identcanon.Violation) bool {
 	// "raw" fuzz spellings land here when they collide, by case, with a role an
 	// earlier input made in the same world; the lookup is the exact-case one.
 	return v.Kind == "role" && v.Class == identcanon.SplitIdentity &&
+		v.YOutcome == identcanon.Duplicate &&
 		(strings.HasPrefix(v.VClass, "case-") || v.VClass == "raw")
 }
 
@@ -166,7 +169,9 @@ var (
 // subset of inputs) a raw variant from the input bytes and runs the oracle.
 // byte 0: kind; bytes 1-2: variant index; with byte 3 odd, bytes 4.. are the
 // variant itself (capped), so arbitrary spellings are tried as well as the
-// generated ones. A violation outside the documented gap fails the input.
+// generated ones. A violation outside the documented gap fails the input. The
+// world of each kind is shared across inputs, so a saved crasher may depend on
+// objects earlier inputs created and not reproduce on its own.
 func FuzzIdentCanon(f *testing.F) {
 	for k := range canonKinds {
 		for _, v := range []byte{0, 3, 20, 40, 60, 90, 110} {

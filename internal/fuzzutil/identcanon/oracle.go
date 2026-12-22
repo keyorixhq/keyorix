@@ -61,6 +61,10 @@ type Violation struct {
 	VClass string // variant class
 	X, Y   string
 	Detail string
+	// YOutcome is what the create of Y did, so a tolerance can name the direction
+	// of a split (Duplicate: uniqueness folds, lookup misses; Created: lookup
+	// answers another object).
+	YOutcome Outcome
 }
 
 func (v Violation) String() string {
@@ -90,7 +94,7 @@ type Obs struct {
 func Violations(o Obs) []Violation {
 	var out []Violation
 	add := func(class, detail string) {
-		out = append(out, Violation{class, o.Kind, o.VClass, o.X, o.Y, detail})
+		out = append(out, Violation{class, o.Kind, o.VClass, o.X, o.Y, detail, o.YOutcome})
 	}
 	// Y may legitimately collide with an object other than X (a raw spelling a
 	// shared world already holds), so the rule is about lookup versus uniqueness,

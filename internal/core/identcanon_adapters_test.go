@@ -66,7 +66,7 @@ func classify(err error) identcanon.Outcome {
 	return identcanon.Failed
 }
 
-// lastOutcomeErr keeps the most recent unclassified error for the report.
+// canonFailedSamples keeps the most recent unclassified error for the report.
 var canonFailedSamples = map[string]string{}
 
 type canonAdapter struct {
