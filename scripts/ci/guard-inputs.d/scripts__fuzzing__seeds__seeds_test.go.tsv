@@ -1,0 +1,1 @@
+scripts/fuzzing/seeds/seeds_test.go	docs/formal/smt-decisions/witnesses.json,docs/fuzzing/adr-temporal-claims.tsv,internal/core/rules/pat_authz_metamorphic_fuzz_test.go	generator tests read the SMT witnesses, the ADR claims table and the PAT fuzz vocabulary
