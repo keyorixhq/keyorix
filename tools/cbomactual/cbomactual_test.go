@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -195,14 +196,7 @@ func TestCanon(t *testing.T) {
 	}
 }
 
-func contains(s []string, x string) bool {
-	for _, e := range s {
-		if e == x {
-			return true
-		}
-	}
-	return false
-}
+func contains(s []string, x string) bool { return slices.Contains(s, x) }
 
 // The checked-in declarations and allowlist must be well formed, every
 // declared-extra row must be backed by its document, and every allowlist row
