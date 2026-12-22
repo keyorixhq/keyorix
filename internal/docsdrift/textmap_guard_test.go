@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -43,12 +44,7 @@ var (
 )
 
 func textmapIn(set []string, s string) bool {
-	for _, v := range set {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(set, s)
 }
 
 func textmapIsString(e ast.Expr) bool {
