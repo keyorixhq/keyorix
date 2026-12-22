@@ -53,6 +53,11 @@ const MaxGraceHours = int(MaxGrace / time.Hour)
 // licence existed.
 const issuedAtSkew = 24 * time.Hour
 
+// ClockMarkSkew is how far the host clock may run behind the clock high-water mark (the
+// latest time the deployment has recorded, EvaluateWithClockMark) before the clock counts as
+// set back. It is issuedAtSkew: replicas whose clocks disagree by up to a day do not flap.
+const ClockMarkSkew = issuedAtSkew
+
 // unboundNote is the Status.Reason text for a feature-granting licence without
 // deployment_id: the verifier cannot tell one install from another for such a licence.
 const unboundNote = "license is not bound to a deployment (no deployment_id): it grants its features on any install that trusts its signing key"
@@ -225,7 +230,19 @@ func parseToken(token string) (payload, sig []byte, lic *License, err error) {
 // any install and says so in Reason. grace is the post-expiry tolerance window, capped at
 // MaxGrace. A clock more than a day before the licence's issued_at (wrong, or set back to
 // revive an expired licence) degrades to the baseline as invalid; it does not stop the server.
+// Evaluate has no memory of earlier times: a clock set back to any time after issued_at is
+// trusted. The server passes its recorded high-water mark through EvaluateWithClockMark.
 func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now time.Time, grace time.Duration) Status {
+	return EvaluateWithClockMark(token, reg, deploymentID, now, grace, time.Time{})
+}
+
+// EvaluateWithClockMark is Evaluate with the clock high-water mark: the latest time this
+// deployment is known to have seen (the server keeps it in its database, internal/license
+// ClockMark). A clock more than ClockMarkSkew behind mark is wrong or was set back, so a
+// validly signed licence degrades to the baseline as invalid, exactly like a clock before
+// issued_at; it does not stop the server. A zero mark (none recorded) is Evaluate. This
+// package reads no storage: the caller owns the mark.
+func EvaluateWithClockMark(token string, reg *trust.KeyRegistry, deploymentID string, now time.Time, grace time.Duration, mark time.Time) Status {
 	grace = min(grace, MaxGrace)
 	if strings.TrimSpace(token) == "" {
 		return Status{State: StateNone, Reason: "no license installed — running the community baseline"}
@@ -266,6 +283,13 @@ func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now tim
 		base.State = StateInvalid
 		base.Reason = fmt.Sprintf("this host's clock (%s) is before the license was issued (%s): the clock is wrong or was set back; correct the clock — running the community baseline",
 			now.UTC().Format(time.RFC3339), lic.IssuedAt.UTC().Format(time.RFC3339))
+		return base
+	}
+
+	if !mark.IsZero() && now.Before(mark.Add(-ClockMarkSkew)) {
+		base.State = StateInvalid
+		base.Reason = fmt.Sprintf("this host's clock (%s) is more than a day behind the latest time this deployment has recorded (%s): the clock is wrong or was set back; correct the clock — running the community baseline (if the recorded time itself is wrong, see keyorix-server admin license-clock-reset)",
+			now.UTC().Format(time.RFC3339), mark.UTC().Format(time.RFC3339))
 		return base
 	}
 
@@ -347,6 +371,7 @@ type Gate struct {
 	deploymentID string
 	grace        time.Duration
 	now          func() time.Time // injectable for tests; defaults to time.Now
+	mark         func() time.Time // clock high-water mark; nil = none (Evaluate)
 }
 
 // NewGate builds a gate over an installed token. A nil registry or empty token still yields
@@ -356,6 +381,13 @@ func NewGate(token string, reg *trust.KeyRegistry, deploymentID string, grace ti
 		grace = 14 * 24 * time.Hour
 	}
 	return &Gate{token: token, reg: reg, deploymentID: deploymentID, grace: grace, now: time.Now}
+}
+
+// SetClockMark makes Status evaluate with the clock high-water mark that mark returns
+// (EvaluateWithClockMark). mark is called on every Status, so it must be cheap and must not
+// block (the server's returns an in-memory value). Call it before the gate is shared.
+func (g *Gate) SetClockMark(mark func() time.Time) {
+	g.mark = mark
 }
 
 // Status evaluates the license against the current time. It never errors — a degraded
@@ -372,7 +404,11 @@ func (g *Gate) Status() Status {
 	if g.now != nil {
 		now = g.now
 	}
-	return Evaluate(g.token, reg, g.deploymentID, now(), g.grace)
+	var mark time.Time
+	if g.mark != nil {
+		mark = g.mark()
+	}
+	return EvaluateWithClockMark(g.token, reg, g.deploymentID, now(), g.grace, mark)
 }
 
 // HasFeature reports whether commercial feature f is currently granted. This is the single

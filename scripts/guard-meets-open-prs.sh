@@ -132,18 +132,25 @@ self_test() {
 	cat >"$d/gobin/go" <<'EOF'
 #!/bin/sh
 printf 'GOFLAGS=[%s]\n' "${GOFLAGS-unset}" >"$GMOP_GO_LOG"
+printf 'RUN dir=[%s] gowork=[%s] args=[%s]\n' "$(basename "$PWD")" "${GOWORK-unset}" "$*" >>"$GMOP_GO_LOG"
+[ -z "${GMOP_GO_FAIL-}" ] || { echo "build failed: no test output"; exit 1; }
 EOF
 	chmod +x "$d/gobin/go"
 	printf '[]' >"$d/none.json"
 	git init -q -b main "$d/repo"
 	git -C "$d/repo" -c user.name=selftest -c user.email=selftest@example.invalid commit -q --allow-empty -m base
+	mkdir -p "$d/repo/cli"
+	: >"$d/repo/cli/keep"
+	git -C "$d/repo" add cli/keep
+	git -C "$d/repo" -c user.name=selftest -c user.email=selftest@example.invalid commit -q -m cli
 	git -C "$d/repo" remote add origin "$d/repo"
+	local selftest_pkg=./x
 	check_goflags() { # check_goflags <name> <want-rc> <want-go-log-regex> <env args...>
 		local name=$1 want=$2 pat=$3 rc=0
 		shift 3
 		rm -f "$d/go.log"
 		(cd "$d/repo" && env "$@" GMOP_GO_LOG="$d/go.log" PATH="$d/gobin:$PATH" TMPDIR="$d" \
-			"$BASH" "$self" -f "$d/none.json" -p ./x -r X >"$d/out.txt" 2>"$d/err.txt") || rc=$?
+			"$BASH" "$self" -f "$d/none.json" -p "$selftest_pkg" -r X >"$d/out.txt" 2>"$d/err.txt") || rc=$?
 		if [ "$rc" -eq "$want" ] && grep -Eq -- "$pat" "$d/go.log" 2>/dev/null; then
 			echo "ok   $name"
 		else
@@ -153,6 +160,17 @@ EOF
 	}
 	check_goflags "GOFLAGS unset: no unbound variable, go test runs with it empty" 0 '^GOFLAGS=\[\]$' -u GOFLAGS
 	check_goflags "GOFLAGS set: -trimpath is stripped, the rest is kept" 0 '^GOFLAGS=\[ -mod=mod\]$' 'GOFLAGS=-trimpath -mod=mod'
+	check_goflags "a root package is tested from the root, GOWORK untouched" 0 'RUN dir=\[t\] gowork=\[unset\].* \./x\]$' -u GOFLAGS
+	selftest_pkg=./cli/cmd
+	check_goflags "a ./cli/ package is tested inside cli/ with GOWORK=off and a cli-relative path" 0 'RUN dir=\[cli\] gowork=\[off\].* \./cmd\]$' -u GOFLAGS
+	# A failing run with no FAIL/_test.go line in its output (a build error) still prints
+	# the table and exits 1; it used to abort silently on the empty detail grep.
+	selftest_pkg=./x
+	check_goflags "failing run without a detail line: exit 1" 1 'RUN dir=\[t\]' GMOP_GO_FAIL=1
+	if ! grep -q '| FAIL |' "$d/out.txt"; then
+		echo "FAIL failing run without a detail line: the result table was not printed"
+		fails=$((fails + 1))
+	fi
 	[ "$fails" -eq 0 ]
 }
 
@@ -203,17 +221,22 @@ fails=0
 printf '| target | tree | result | detail |\n|---|---|---|---|\n' >"$work/table.md"
 run_one() { # run_one <label> <commit>
 	local label=$1 ref=$2 dir="$work/t" sha detail rc=0 goflags=${GOFLAGS:-} # unset is legal under set -u
+	local gdir=$dir gpkg=$pkg
+	local -a genv=()
 	sha=$(git rev-parse --short=9 "$ref^{tree}")
 	rm -rf "$dir"
 	mkdir -p "$dir"
 	git archive "$ref" | tar -x -C "$dir"
+	if [[ "$pkg" == ./cli/* ]]; then # cli/ is a separate Go module (not in go.work): test it from its own directory
+		gdir=$dir/cli gpkg=./${pkg#./cli/} genv=(GOWORK=off)
+	fi
 	echo "guard-meets-open-prs: $label (tree $sha): go test -run '$rx' $pkg" >&2
-	(cd "$dir" && KEYORIX_GUARD_ROLLOUT=enforce GOFLAGS="${goflags//-trimpath/}" go test -count=1 -run "$rx" "$pkg" >"$work/out.log" 2>&1) || rc=$?
+	(cd "$gdir" && env ${genv[@]+"${genv[@]}"} KEYORIX_GUARD_ROLLOUT=enforce GOFLAGS="${goflags//-trimpath/}" go test -count=1 -run "$rx" "$gpkg" >"$work/out.log" 2>&1) || rc=$?
 	if [ "$rc" -eq 0 ]; then
 		printf '| %s | %s | PASS | |\n' "$label" "$sha" >>"$work/table.md"
 	else
 		fails=$((fails + 1))
-		detail=$(grep -E -- '--- FAIL|_test\.go:[0-9]+' "$work/out.log" | grep -v 'guard rollout:' | head -3 | tr '\n|' ' /' | cut -c1-300)
+		detail=$(grep -E -- '--- FAIL|_test\.go:[0-9]+' "$work/out.log" | grep -v 'guard rollout:' | head -3 | tr '\n|' ' /' | cut -c1-300) || true # no matching line (build error, panic) is not a reason to abort the table
 		printf '| %s | %s | FAIL | %s |\n' "$label" "$sha" "$detail" >>"$work/table.md"
 	fi
 }

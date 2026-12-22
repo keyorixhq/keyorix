@@ -1,1 +1,0 @@
-prop:reviewed~learned:restricted-session-no-data	UNCLEAR	property restricted-session-no-data forbids use-pat 2xx from a restricted state; the learned machine holds it only inside the cache refusal window, and the written sources (ADR-025 as quoted in account_state.go) do not settle the profile read for this case; decision owner: the auth maintainers

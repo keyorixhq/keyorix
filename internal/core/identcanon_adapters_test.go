@@ -192,7 +192,9 @@ func (w *canonWorld) roleAdapter() *canonAdapter {
 			return r.ID, nil
 		},
 		lookup: func(name string) (identcanon.Found, error) {
-			r, err := w.st.GetRoleByName(ctx, name)
+			// The read route's lookup (folds). The grant paths use the exact
+			// GetRoleByName on purpose; see identcanon_gap_test.go.
+			r, err := w.st.GetRoleByNameFolded(ctx, name)
 			if err != nil {
 				return notFound(err)
 			}

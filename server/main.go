@@ -459,6 +459,7 @@ var schedulerStarts = []schedulerStart{
 	startExpiryReminderScheduler,
 	startCertificateExpiryScheduler,
 	startLicenseExpiryScheduler,
+	startLicenseClockScheduler,
 	startAutoRotationScheduler,
 	startComplianceDigestScheduler,
 	startRecertificationScheduler,

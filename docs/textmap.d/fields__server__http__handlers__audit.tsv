@@ -1,0 +1,19 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:AuditExportEntry.ActingAs	names
+server/http/handlers:AuditExportEntry.Actor	names
+server/http/handlers:AuditExportEntry.ActorKindDisplay	system
+server/http/handlers:AuditExportEntry.ActorType	system
+server/http/handlers:AuditExportEntry.Description	free-text
+server/http/handlers:AuditExportEntry.EntryHash	system
+server/http/handlers:AuditExportEntry.EventType	system
+server/http/handlers:AuditExportEntry.IPAddress	claims
+server/http/handlers:AuditExportEntry.ImpersonatedBy	names
+server/http/handlers:AuditExportEntry.PrevHash	system
+server/http/handlers:AuditExportEntry.RequestID	claims
+server/http/handlers:AuditLogEntry.ActingAs	names
+server/http/handlers:AuditLogEntry.Actor	names
+server/http/handlers:AuditLogEntry.ActorType	system
+server/http/handlers:AuditLogEntry.Description	free-text
+server/http/handlers:AuditLogEntry.EventType	system
+server/http/handlers:AuditLogEntry.ImpersonatedBy	names
+server/http/handlers:AuditLogEntry.RequestID	claims

@@ -335,10 +335,13 @@ func cacheSetValidatedGen(key string, userCtx *UserContext, validatedAt time.Tim
 	if existing, ok := tokenCache[key]; ok && existing.revokedAt.After(validatedAt) {
 		return // revoked during our validation — do not re-cache the now-stale positive
 	}
-	if ca, ok := clearedAt[key]; ok && ca.After(validatedAt) {
+	if ca, ok := clearedAt[key]; ok && !ca.Before(validatedAt) {
 		return // cleared (ClearTokenCacheIfCached) during our validation — same refusal,
 		// via the separate clearedAt map since a clear's own tokenCache marker (if any)
 		// does not survive an intervening cacheGet long enough to check here directly.
+		// A tie counts as cleared, as in userEvictedDuringLocked: a validation that
+		// began on the clear's own clock tick cannot be ordered after it, and dropping
+		// the write only costs one more slow-path read.
 	}
 	if userEvictedDuringLocked(userCtx, validatedAt) {
 		return // the user's cache entries were evicted (InvalidateUserTokenCache) during our validation
@@ -623,7 +626,7 @@ func serveAuthCacheHit(next http.Handler, w http.ResponseWriter, r *http.Request
 	if coreService != nil {
 		switch {
 		case strings.HasPrefix(token, patTokenPrefix):
-			fresh, err := coreService.CurrentPATRestriction(r.Context(), token)
+			fresh, state, err := coreService.CurrentPATAccess(r.Context(), token)
 			switch {
 			// ErrPATOwnerNotActive: the owning account was suspended,
 			// deactivated or deleted after this entry was cached. The same
@@ -637,7 +640,10 @@ func serveAuthCacheHit(next http.Handler, w http.ResponseWriter, r *http.Request
 				refuseUnverifiedCacheHit(w)
 				return
 			}
-			effective = cloneUserContextWithRestriction(entry.userCtx, fresh)
+			// The owner's AccountState/Restricted too, as the session branch
+			// below does (#5780): a restricting change made on another replica
+			// never evicts this replica's entry.
+			effective = cloneUserContextWithRestriction(cloneUserContextWithAccountState(entry.userCtx, state), fresh)
 		case strings.HasPrefix(token, machineTokenPrefix):
 			// PERF-LEVER2: the same re-check, asked to read the requested
 			// secret's node in its statement too (credential_read_fold.go).

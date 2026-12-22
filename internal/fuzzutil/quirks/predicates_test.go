@@ -129,6 +129,26 @@ func TestStdlibCollapsesFoldedAddress(t *testing.T) {
 		"a fold in the display name does not excuse a changed address")
 }
 
+// TestStdlibCollapsesFoldedAddressUnicodeSpace pins the trim: net/textproto strips
+// only space and tab from a continuation line, so a Unicode space (U+2000) that
+// ends a folded line survives the read and stays in the address. A predicate that
+// trims with unicode.IsSpace models a collapse textproto never performs and
+// misses this header.
+func TestStdlibCollapsesFoldedAddressUnicodeSpace(t *testing.T) {
+	t.Parallel()
+	want := &mail.Address{Address: "aaaa   @example.test"}
+	got := &mail.Address{Address: "aaaa  @example.test"}
+	folded := []byte("Date: x\r\nTo: <\"aaaa  \r\n \"@example.test>\r\nSubject: s\r\n\r\nbody")
+	foldedLeading := []byte("Date: x\r\nTo: <\"aaaa \r\n   \"@example.test>\r\nSubject: s\r\n\r\nbody")
+
+	assert.True(t, StdlibCollapsesFoldedAddress(want, got, folded), "U+2000 before the fold is kept by textproto")
+	assert.False(t, StdlibCollapsesFoldedAddress(want, &mail.Address{Address: "aaaa  @example.test"}, folded),
+		"a dropped U+2000 is not textproto's doing")
+	assert.True(t, StdlibCollapsesFoldedAddress(
+		&mail.Address{Address: "aaaa    @example.test"}, &mail.Address{Address: "aaaa   @example.test"}, foldedLeading),
+		"U+2000 at the start of the continuation line is kept by textproto")
+}
+
 // TestNormFolding_Fixtures: KFZ-2026-217 compared a display name byte for byte; a
 // fold inside a run of spaces comes back one shorter. Equal up to folding
 // whitespace, but not up to anything else.

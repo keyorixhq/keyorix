@@ -57,6 +57,13 @@ func (hs *HookStore) GetRoleByName(ctx context.Context, name string) (*models.Ro
 	return hs.Storage.GetRoleByName(ctx, name)
 }
 
+func (hs *HookStore) GetRoleByNameFolded(ctx context.Context, name string) (*models.Role, error) {
+	if hk := hs.h.GetRoleByNameFolded; hk != nil {
+		return hk(hs.Storage, ctx, name)
+	}
+	return hs.Storage.GetRoleByNameFolded(ctx, name)
+}
+
 func (hs *HookStore) GetRolePermissions(ctx context.Context, roleID uint) ([]*models.Permission, error) {
 	if hk := hs.h.GetRolePermissions; hk != nil {
 		return hk(hs.Storage, ctx, roleID)
