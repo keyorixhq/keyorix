@@ -148,9 +148,6 @@ func FuzzDrainGzipLimitArithmetic(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, limit int64, n uint16, damage bool) {
-		if reason := knownOpenDrain(limit); reason != "" {
-			t.Skip(reason)
-		}
 		if err := drainGzipViolation(DrainGzip, limit, int(n%4096), damage); err != nil {
 			t.Fatal(err)
 		}
@@ -172,9 +169,6 @@ func FuzzReadCappedArithmetic(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, limit, maxTotal, totalRead0 int64, n uint16) {
 		if reason := outsideReadCappedDomain(maxTotal, totalRead0); reason != "" {
-			t.Skip(reason)
-		}
-		if reason := knownOpenReadCapped(limit, maxTotal, totalRead0); reason != "" {
 			t.Skip(reason)
 		}
 		if err := readCappedViolation(readCapped, limit, maxTotal, totalRead0, int(n%4096)); err != nil {
