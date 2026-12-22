@@ -123,8 +123,11 @@ func (liveEnv) Secret(kind, principal string, n int) (string, error) {
 	case "NEWPASSWORD":
 		base, err := get("NEWPASSWORD")
 		return fmt.Sprintf("%s-%d", base, n), err
+	case "USER", "ID", "TOKEN", "PASSWORD", "BADPASSWORD":
+		return get(kind)
 	}
-	return get(kind)
+	// Any other kind (TOTPSECRET above all) is read only by the branches above.
+	return "", fmt.Errorf("placeholder kind %q is not resolvable from the environment", kind)
 }
 
 func atoi(s string) int {

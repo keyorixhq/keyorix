@@ -240,20 +240,61 @@ func ParseScenario(b []byte) (*Scenario, error) {
 	return &sc, nil
 }
 
-// secretInPathRe matches a placeholder that resolves to a credential. Those
-// belong in Body, Bearer or Cookies only: a path ends up in URLs and error text.
-var secretInPathRe = regexp.MustCompile(`\$\{(TOKEN|PASSWORD|BADPASSWORD|NEWPASSWORD|TOTP|BADTOTP):`)
+// placeholderKinds is every kind the runner substitutes. Anything else (for
+// example TOTPSECRET, the MFA seed the live environment holds) is refused, so a
+// kind that merely resolves from the environment can never reach a request.
+var placeholderKinds = map[string]bool{
+	"CAPTURE": true, "SEQ": true, "USER": true, "ID": true,
+	"TOKEN": true, "PASSWORD": true, "BADPASSWORD": true, "NEWPASSWORD": true,
+	"TOTP": true, "BADTOTP": true,
+}
+
+// pathPlaceholderOK is the allowlist for a path, which ends up in URLs, access
+// logs, proxy history and error text: identifiers only. A CAPTURE qualifies
+// only when its name ends in _id; other captures hold session cookies, PATs and
+// MFA challenges.
+func pathPlaceholderOK(kind, name string) bool {
+	switch kind {
+	case "ID", "USER", "SEQ":
+		return true
+	case "CAPTURE":
+		return strings.HasSuffix(name, "_id")
+	}
+	return false
+}
+
+// checkPlaceholders refuses a placeholder kind the runner does not define in s.
+func checkPlaceholders(field, s string) error {
+	for _, g := range phRe.FindAllStringSubmatch(s, -1) {
+		if !placeholderKinds[g[1]] {
+			return fmt.Errorf("%s: unknown placeholder kind %s", field, g[1])
+		}
+	}
+	return nil
+}
 
 // checkStep rejects what the runner cannot send safely. The path must start
 // with "/" (base+path with a path like "@host/x" would address another host
-// and carry the substituted secrets there), must not hold a secret placeholder,
-// and the jar must be one of the runner's own.
+// and carry the substituted secrets there), may hold only identifier
+// placeholders, no field may hold a placeholder kind the runner does not
+// define, and the jar must be one of the runner's own.
 func checkStep(st Step) error {
 	if !strings.HasPrefix(st.Path, "/") {
 		return fmt.Errorf("path %q does not start with /", st.Path)
 	}
-	if secretInPathRe.MatchString(st.Path) {
-		return fmt.Errorf("path %q holds a secret placeholder", st.Path)
+	fields := []struct{ name, val string }{{"path", st.Path}, {"body", st.Body}, {"bearer", st.Bearer}}
+	for k, v := range st.Cookies {
+		fields = append(fields, struct{ name, val string }{"cookie " + k, v})
+	}
+	for _, f := range fields {
+		if err := checkPlaceholders(f.name, f.val); err != nil {
+			return err
+		}
+	}
+	for _, g := range phRe.FindAllStringSubmatch(st.Path, -1) {
+		if !pathPlaceholderOK(g[1], g[2]) {
+			return fmt.Errorf("path %q: placeholder %s is not allowed in a path (only ID, USER, SEQ and CAPTURE names ending _id are); a secret placeholder belongs in body, bearer or cookies", st.Path, g[0])
+		}
 	}
 	switch st.Jar {
 	case "", "main", "other":

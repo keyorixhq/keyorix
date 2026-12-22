@@ -134,8 +134,12 @@ and a server with the default policy gives a different class; run against a
 throwaway instance. `replay` warns on stderr when `-base` is plain `http` to a
 host that is not loopback, because real passwords and the ops token are sent
 (`TestCleartextWarning`), and refuses a scenario file with a step path that does
-not start with `/`, holds a credential placeholder, or names an unknown jar
-(`TestParseScenarioRejectsUnsendableSteps`).
+not start with `/`, holds any placeholder in the path other than an identifier
+(`ID`, `USER`, `SEQ`, or a `CAPTURE` whose name ends in `_id`), names an unknown
+jar (`TestParseScenarioRejectsUnsendableSteps`), or uses a placeholder kind the
+runner does not define in any field (`TestParseScenarioRejectsUnknownPlaceholderKinds`).
+The live environment resolves only the kinds the runner defines, so the TOTP
+seed is never a placeholder value (`TestLiveEnvNeverResolvesTheTOTPSeedAsAPlaceholder`).
 
 For ZAP's own scripting, each step maps to one request in a Zest script or an
 HTTP Sender / authentication script: send `method`, `path`, `body` with the

@@ -22,6 +22,9 @@ func TestParseScenarioRejectsUnsendableSteps(t *testing.T) {
 		{"token-in-path", "/x/${TOKEN:ops}", "", "secret placeholder"},
 		{"password-in-path", "/x?p=${PASSWORD:user-a}", "", "secret placeholder"},
 		{"totp-in-path", "/x/${TOTP:user-a}", "", "secret placeholder"},
+		{"totpseed-in-path", "/x/${TOTPSECRET:user-a}", "", "placeholder"},
+		{"session-capture-in-path", "/x/${CAPTURE:first_session}", "", "placeholder"},
+		{"pat-capture-in-path", "/x/${CAPTURE:pat}", "", "placeholder"},
 		{"unknown-jar", "/x", "x", "jar"},
 	}
 	for _, c := range cases {
@@ -32,10 +35,35 @@ func TestParseScenarioRejectsUnsendableSteps(t *testing.T) {
 			}
 		})
 	}
-	for _, ok := range []struct{ path, jar string }{{"/x", ""}, {"/x/${ID:user-b}", "main"}, {"/x/${CAPTURE:a|1}", "other"}} {
+	for _, ok := range []struct{ path, jar string }{{"/x", ""}, {"/x/${ID:user-b}", "main"}, {"/x/${CAPTURE:pat_id|1}", "other"}, {"/x/${USER:user-a}/${SEQ:n}", ""}} {
 		if _, err := ParseScenario(scenarioJSON(ok.path, ok.jar)); err != nil {
 			t.Errorf("ParseScenario(%q, jar %q): %v", ok.path, ok.jar, err)
 		}
+	}
+}
+
+// TestParseScenarioRejectsUnknownPlaceholderKinds: a placeholder kind the
+// runner does not define (TOTPSECRET is the MFA seed the live environment
+// holds) is refused in every field that is substituted, not only in the path.
+func TestParseScenarioRejectsUnknownPlaceholderKinds(t *testing.T) {
+	const seed = "${TOTPSECRET:user-a}"
+	cases := []struct{ name, field string }{
+		{"body", `"body":"{\"s\":\"` + seed + `\"}"`},
+		{"bearer", `"bearer":"` + seed + `"`},
+		{"cookie", `"cookies":{"c":"` + seed + `"}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc := fmt.Sprintf(`{"schema":%q,"id":"T-1","steps":[{"n":1,"symbol":"s","method":"POST","path":"/x",%s,"expect":{}}]}`, SchemaVersion, c.field)
+			_, err := ParseScenario([]byte(doc))
+			if err == nil || !strings.Contains(err.Error(), "TOTPSECRET") {
+				t.Fatalf("ParseScenario with %s = %v, want an error naming TOTPSECRET", c.name, err)
+			}
+		})
+	}
+	doc := fmt.Sprintf(`{"schema":%q,"id":"T-1","steps":[{"n":1,"symbol":"s","method":"POST","path":"/x","body":"{\"t\":\"${TOTP:user-a}\"}","bearer":"${TOKEN:ops}","expect":{}}]}`, SchemaVersion)
+	if _, err := ParseScenario([]byte(doc)); err != nil {
+		t.Errorf("known credential kinds in body and bearer must stay accepted: %v", err)
 	}
 }
 
