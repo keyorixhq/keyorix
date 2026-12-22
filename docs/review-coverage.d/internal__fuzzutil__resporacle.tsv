@@ -1,0 +1,1 @@
+internal/fuzzutil/resporacle	none	-	ZAPORACLE1: passive response checks (one function per rule) over a recorded request/response, imported only by _test.go files in server/http; no production import, not linked into any shipped binary; planted-response tests cover every rule class and findings carry no response bytes	test-helper
