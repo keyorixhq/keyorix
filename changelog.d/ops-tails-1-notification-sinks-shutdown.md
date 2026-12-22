@@ -1,0 +1,2 @@
+### Fixed
+- **Queued and retrying notifications are no longer dropped silently on SIGTERM.** The server now closes the webhook, email, Slack and Teams notification sinks at graceful shutdown, before the storage closes: events still queued are delivered, and the wait is capped at 5 seconds so a dead webhook cannot hold shutdown. Each event not delivered in that time is logged as dropped with the channel type and event type (never the webhook URL, a token or the event text). Fixes #5818.

@@ -204,3 +204,12 @@ func (s *EmailSink) Close() {
 	}
 	s.d.close()
 }
+
+// CloseContext is Close bounded by ctx: events still queued or in flight when it
+// ends are logged as dropped (channel and event type only). Idempotent.
+func (s *EmailSink) CloseContext(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.d.closeContext(ctx)
+}
