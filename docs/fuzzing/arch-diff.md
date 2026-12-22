@@ -1,10 +1,10 @@
 # Cross-architecture differential (ARCHDIFF-1)
 
 The committed seed corpus is replayed on two CPU architectures (arm64 and amd64). For every
-(target, seed) a SHA-256 digest of the observable result is written; two digest directories
+(target, seed) a 256-bit digest of the observable result is written; two digest directories
 are then compared. A difference points at an endianness, `unsafe`, alignment, float,
 platform-size or map-order assumption. No seed bytes and no result bytes are ever written:
-a record names the target, the seed's sha256 and the result's sha256 only.
+a record names the target, the seed's sha256 and the result digest only.
 
 ## What is digested
 
@@ -13,7 +13,7 @@ helper of the determinism oracle (DETERM-1, not merged when this was written), k
 separate tiny helper so the two do not depend on each other; they can be unified once
 DETERM-1 lands.
 
-The digest is a SHA-256 over a canonical stream: every value carries a type tag and a
+The digest is a 256-bit non-cryptographic hash (two FNV-128 hashes, compared for equality only) over a canonical stream: every value carries a type tag and a
 length prefix, so it never depends on host byte order, word size or map iteration order.
 
 - integers of any width are recorded as 64 bits (`int32(-5)` and `int64(-5)` agree);

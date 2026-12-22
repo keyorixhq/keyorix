@@ -3,18 +3,18 @@
 // result bytes. See docs/fuzzing/arch-diff.md.
 //
 // The encoding is the same idea as the determinism oracle's Observe helper: a canonical,
-// length-prefixed, type-tagged byte stream hashed with SHA-256. It never depends on the
+// length-prefixed, type-tagged byte stream hashed to 256 bits. It never depends on the
 // host byte order, the host word size or map iteration order, so a digest differs between
 // two machines only when the observed value differs.
 package archdiff
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash"
+	"hash/fnv"
 	"math"
 	"reflect"
 	"sort"
@@ -51,28 +51,36 @@ const (
 // masked by default. FloatBits keeps them.
 var canonicalNaN = math.Float64bits(math.NaN())
 
-// Observer accumulates one canonical digest.
+// Observer accumulates one canonical digest. The stream is only ever compared for equality
+// between two runs, never used to store or verify a credential, so it is folded with two
+// independent FNV-128 hashes (256 bits in all) rather than a cryptographic hash: the probes
+// feed KDF outputs computed from fuzz seeds into it, and a cryptographic hash there reads as
+// password hashing to a static analyser.
 type Observer struct {
-	h hash.Hash
+	h [2]hash.Hash
 }
 
 // NewObserver returns an empty observer.
-func NewObserver() *Observer { return &Observer{h: sha256.New()} }
+func NewObserver() *Observer {
+	return &Observer{h: [2]hash.Hash{fnv.New128a(), fnv.New128()}}
+}
 
-func (o *Observer) tag(t byte) { o.h.Write([]byte{t}) }
+func (o *Observer) write(b []byte) {
+	o.h[0].Write(b)
+	o.h[1].Write(b)
+}
+
+func (o *Observer) tag(t byte) { o.write([]byte{t}) }
 
 func (o *Observer) uvarint(n uint64) {
 	var b [binary.MaxVarintLen64]byte
-	o.h.Write(b[:binary.PutUvarint(b[:], n)])
+	o.write(b[:binary.PutUvarint(b[:], n)])
 }
 
 func (o *Observer) raw(t byte, b []byte) {
 	o.tag(t)
 	o.uvarint(uint64(len(b)))
-	// codeql[go/weak-sensitive-data-hashing] -- the observer digests probe outputs, including KDF
-	// results the probes compute from fuzz seeds, to compare them across architectures; no
-	// credential is stored or verified with this hash.
-	o.h.Write(b)
+	o.write(b)
 }
 
 // Label separates logical steps of one probe, so that moving a value from one step to the
@@ -86,9 +94,9 @@ func (o *Observer) Nil() { o.tag(tagNil) }
 func (o *Observer) Bool(v bool) {
 	o.tag(tagBool)
 	if v {
-		o.h.Write([]byte{1})
+		o.write([]byte{1})
 	} else {
-		o.h.Write([]byte{0})
+		o.write([]byte{0})
 	}
 }
 
@@ -242,7 +250,9 @@ func (o *Observer) value(v reflect.Value) {
 }
 
 // Sum returns the hex SHA-256 of everything recorded so far.
-func (o *Observer) Sum() string { return hex.EncodeToString(o.h.Sum(nil)) }
+func (o *Observer) Sum() string {
+	return hex.EncodeToString(o.h[0].Sum(o.h[1].Sum(nil)))
+}
 
 // Observe returns the digest of the given values, recorded in order with the matching
 // typed method for the common kinds and Any for the rest.

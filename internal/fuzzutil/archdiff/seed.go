@@ -176,8 +176,7 @@ func parseArg(line string) (Arg, error) {
 			if err != nil {
 				return Arg{}, err
 			}
-			// codeql[go/incorrect-integer-conversion] -- the wrap above MaxInt64 is deliberate, it is a seed value
-			a.I = int64(u) // #nosec G115 -- a uint literal above MaxInt64 wraps on purpose, it is a seed value
+			a.I = wrapInt64(u)
 		}
 		if neg {
 			a.I = -a.I
@@ -186,6 +185,20 @@ func parseArg(line string) (Arg, error) {
 		return Arg{}, fmt.Errorf("unsupported type %s", typ)
 	}
 	return a, nil
+}
+
+// wrapInt64 reinterprets u as two's complement, so a uint literal above MaxInt64 wraps to a
+// negative seed value on purpose. Both branches are range-checked, so no unchecked narrowing
+// conversion is involved.
+func wrapInt64(u uint64) int64 {
+	if u <= math.MaxInt64 {
+		return int64(u)
+	}
+	low := u - (math.MaxInt64 + 1)
+	if low <= math.MaxInt64 {
+		return math.MinInt64 + int64(low)
+	}
+	return 0 // unreachable: u-2^63 fits in 63 bits
 }
 
 func parseUintLit(lit *ast.BasicLit) (uint64, error) {

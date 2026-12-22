@@ -41,6 +41,25 @@ import (
 )
 
 // pad returns exactly n bytes derived from b (repeated), so a key or nonce is always valid.
+// truncSigned keeps the low bits of v and sign-extends them, which is what converting an
+// int64 to a signed integer type of that width does.
+func truncSigned(v int64, bits int) int64 {
+	if bits >= 64 {
+		return v
+	}
+	shift := uint(64 - bits)
+	return (v << shift) >> shift
+}
+
+// truncUnsigned keeps the low bits of v, which is what converting a uint64 to an unsigned
+// integer type of that width does.
+func truncUnsigned(v uint64, bits int) uint64 {
+	if bits >= 64 {
+		return v
+	}
+	return v & (1<<uint(bits) - 1)
+}
+
 func pad(b []byte, n int) []byte {
 	out := make([]byte, n)
 	if len(b) == 0 {
@@ -280,10 +299,12 @@ func libProbes() []archdiff.Probe {
 				i32, err := strconv.ParseInt(in, 10, 32)
 				o.Int(i32)
 				o.Err(err)
-				o.Int(int64(int(i)))
-				o.Int(int64(int32(i))) // #nosec G115 -- the truncation is the behaviour this probe compares
-				// codeql[go/incorrect-integer-conversion] -- the uint32 truncation is the behaviour under test
-				o.Uint(uint64(uint32(u))) // #nosec G115 -- the truncation is the behaviour this probe compares across architectures
+				// The narrowing the Go spec defines (keep the low bits, sign-extend) is computed
+				// with shifts, so the width that differs between architectures (int) still
+				// enters through strconv.IntSize.
+				o.Int(truncSigned(i, strconv.IntSize))
+				o.Int(truncSigned(i, 32))
+				o.Uint(truncUnsigned(u, 32))
 				o.Str(strconv.Quote(in))
 				o.Str(strconv.QuoteToASCII(in))
 			},

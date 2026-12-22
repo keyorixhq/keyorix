@@ -49,7 +49,7 @@ func ParseLine(s string) (Line, error) {
 		return Line{}, fmt.Errorf("seed is not a sha256")
 	}
 	if !hexRE.MatchString(l.Digest) {
-		return Line{}, fmt.Errorf("digest is not a sha256")
+		return Line{}, fmt.Errorf("digest is not 64 hex digits")
 	}
 	return l, nil
 }
