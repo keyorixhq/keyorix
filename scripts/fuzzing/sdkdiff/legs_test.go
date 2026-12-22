@@ -102,8 +102,9 @@ func runStub(mk func(ctx context.Context) *exec.Cmd, req map[string]any) (stubRe
 }
 
 // goLeg builds the Go stub against the SDK in sdkGoDir (a checkout, or a copy
-// with a planted defect) and returns the leg. The stub is its own module; a
-// temporary -modfile points its replace directive at sdkGoDir.
+// with a planted defect) and returns the leg. The stub is built as its own
+// module in a temporary directory (the repository keeps only stubs/go/main.go.txt,
+// so no nested go.mod is tracked) whose replace directive names sdkGoDir.
 func goLeg(tb testing.TB, sdkGoDir string) *leg {
 	tb.Helper()
 	const name = "go"
@@ -114,15 +115,25 @@ func goLeg(tb testing.TB, sdkGoDir string) *leg {
 		return skipped(name, "no Go SDK checkout (set SDKDIFF_SDKS_DIR to a keyorix-sdks clone)")
 	}
 	dir := tb.TempDir()
-	modfile := filepath.Join(dir, "stub.mod")
+	src := filepath.Join(dir, "src")
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		tb.Fatalf("create stub build dir: %v", err)
+	}
+	code, err := os.ReadFile(filepath.Join(stubsDir(), "go", "main.go.txt"))
+	if err != nil {
+		tb.Fatalf("read Go stub source: %v", err)
+	}
 	mod := "module sdkdiff-stub-go\n\ngo 1.26.2\n\nrequire github.com/keyorixhq/keyorix-sdks/go v0.0.0\n\n" +
 		"replace github.com/keyorixhq/keyorix-sdks/go => " + sdkGoDir + "\n"
-	if err := os.WriteFile(modfile, []byte(mod), 0o600); err != nil {
-		tb.Fatalf("write modfile: %v", err)
+	if err := os.WriteFile(filepath.Join(src, "main.go"), code, 0o600); err != nil {
+		tb.Fatalf("write stub source: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "go.mod"), []byte(mod), 0o600); err != nil {
+		tb.Fatalf("write go.mod: %v", err)
 	}
 	bin := filepath.Join(dir, "stub")
-	cmd := exec.Command("go", "build", "-modfile="+modfile, "-o", bin, ".")
-	cmd.Dir = filepath.Join(stubsDir(), "go")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	cmd.Dir = src
 	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOWORK=off", "GOTOOLCHAIN=local")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		tb.Fatalf("building the Go stub against %s failed: %v\n%s", filepath.Base(sdkGoDir), err, firstLines(string(out), 15))
@@ -181,7 +192,16 @@ func javaLeg(tb testing.TB, sdks string) *leg {
 		return skipped(name, "no java SDK checkout (set SDKDIFF_SDKS_DIR to a keyorix-sdks clone)")
 	}
 	out := tb.TempDir()
-	cmd := exec.Command(javac, "-d", out, "-sourcepath", src, filepath.Join(stubsDir(), "java", "Stub.java"))
+	// The repository keeps the stub as Stub.java.txt; javac needs the .java name.
+	stubSrc := filepath.Join(out, "Stub.java")
+	code, err := os.ReadFile(filepath.Join(stubsDir(), "java", "Stub.java.txt"))
+	if err != nil {
+		tb.Fatalf("read Java stub source: %v", err)
+	}
+	if err := os.WriteFile(stubSrc, code, 0o600); err != nil {
+		tb.Fatalf("write Java stub source: %v", err)
+	}
+	cmd := exec.Command(javac, "-d", out, "-sourcepath", src, stubSrc)
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return skipped(name, "compiling the Java stub failed: "+firstLines(string(b), 3))
 	}

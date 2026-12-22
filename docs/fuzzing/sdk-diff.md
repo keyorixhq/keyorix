@@ -112,10 +112,10 @@ characters, multi-byte text, path- and query-significant names (`a/b`, `a?b=c`,
 | leg | how it runs | when |
 |---|---|---|
 | raw | the OpenAPI-described request, sent by the harness | always |
-| go | `stubs/go`, a separate module built against the SDK checkout (`-modfile` with a `replace`), one subprocess call per step | `go` and a checkout present |
+| go | `stubs/go/main.go.txt`, built in a temporary directory as its own module whose `replace` names the SDK checkout (no `go.mod` is tracked in this repository), one subprocess call per step | `go` and a checkout present |
 | node | `node stubs/node/stub.js` | `node` and a checkout present |
 | python | `python3 -I stubs/python/stub.py` | `python3` and a checkout present |
-| java | `javac` compiles `stubs/java/Stub.java` against the SDK sources, `java` runs it | `java` with a working runtime, `javac` and a checkout present |
+| java | `javac` compiles `stubs/java/Stub.java.txt` (copied to a temporary `Stub.java`) against the SDK sources, `java` runs it | `java` with a working runtime, `javac` and a checkout present |
 
 Each stub reads one JSON object on stdin and writes one on stdout (`op`,
 `server`, `token`, project/environment/name/value/description in; `status`,
