@@ -1,0 +1,107 @@
+{
+  "schema": "learner-zap/1",
+  "id": "MS-028",
+  "source": "model",
+  "origin": "anon,pat",
+  "description": "access sequence to intended-model state anon,pat: every step holds the model's status class and who-am-I label",
+  "claim_status": "enforced",
+  "sequence": [
+    "login-ok",
+    "mfa-ok",
+    "pat-create",
+    "logout"
+  ],
+  "audit": "not asserted: neither the learner nor the claim table observes audit rows",
+  "conventions": {
+    "session_cookie": "kx_session",
+    "admin_session_cookie": "kx_admin_session",
+    "csrf_cookie": "csrf_token",
+    "csrf_header": "X-CSRF-Token"
+  },
+  "principals": [
+    {
+      "name": "user-a",
+      "role": "the subject: admin with TOTP enrolled",
+      "placeholders": [
+        "${USER:user-a}",
+        "${PASSWORD:user-a}",
+        "${BADPASSWORD:user-a}",
+        "${NEWPASSWORD:user-a}",
+        "${TOTP:user-a}",
+        "${BADTOTP:user-a}",
+        "${ID:user-a}"
+      ]
+    },
+    {
+      "name": "user-b",
+      "role": "impersonation target / suspend-bob target: default grants only",
+      "placeholders": [
+        "${USER:user-b}",
+        "${ID:user-b}"
+      ]
+    },
+    {
+      "name": "ops",
+      "role": "operator holding the subject's global roles; drives forced-reset and suspend",
+      "placeholders": [
+        "${TOKEN:ops}"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "symbol": "login-ok",
+      "method": "POST",
+      "path": "/auth/login",
+      "body": "{\"username\":\"${USER:user-a}\",\"password\":\"${PASSWORD:user-a}\"}",
+      "jar": "main",
+      "capture": {
+        "challenge": "json:data.mfa_challenge"
+      },
+      "expect": {
+        "status_class": "2xx",
+        "probe": "anon"
+      }
+    },
+    {
+      "n": 2,
+      "symbol": "mfa-ok",
+      "method": "POST",
+      "path": "/auth/mfa/verify",
+      "body": "{\"mfa_challenge\":\"${CAPTURE:challenge|no-challenge-held}\",\"code\":\"${TOTP:user-a}\"}",
+      "jar": "main",
+      "expect": {
+        "status_class": "2xx",
+        "probe": "admin"
+      }
+    },
+    {
+      "n": 3,
+      "symbol": "pat-create",
+      "method": "POST",
+      "path": "/api/v1/auth/tokens",
+      "body": "{\"name\":\"zap-${SEQ:n}\"}",
+      "jar": "main",
+      "capture": {
+        "pat": "json:data.token",
+        "pat_id": "json:data.pat.id"
+      },
+      "expect": {
+        "status_class": "2xx",
+        "probe": "admin"
+      }
+    },
+    {
+      "n": 4,
+      "symbol": "logout",
+      "method": "POST",
+      "path": "/auth/logout",
+      "jar": "main",
+      "expect": {
+        "status_class": "2xx",
+        "probe": "anon"
+      }
+    }
+  ]
+}
