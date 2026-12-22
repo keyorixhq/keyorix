@@ -90,7 +90,9 @@ applies to it too. (Read from the web source, not driven in a browser for this p
 ## Add a CI identity
 
 A CI job should not use a person's login. Give it its own identity in the project, a role, and
-a token. Three commands, in this order:
+a token. (An AI assistant is not a CI job: it needs an identity of type `agent`, which gets no
+secret values until an administrator grants them. See [howto-enable-mcp.md](howto-enable-mcp.md).)
+Three commands, in this order:
 
 ```bash
 keyorix machine create --project payments --name ci-deployer --type ci
