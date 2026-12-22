@@ -1,0 +1,5 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+internal/storage/models:MFAResetRequest.Evidence	free-text
+internal/storage/models:MFAResetRequest.Reason	free-text
+internal/storage/models:MFAResetRequest.Status	system
+internal/storage/models:MFAResetRequest.VerifiedBy	names

@@ -1,0 +1,4 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+internal/storage/models:ACMECacheEntry.DirectoryHost	system
+internal/storage/models:ACMECacheEntry.DirectoryID	system
+internal/storage/models:ACMECacheEntry.Name	names

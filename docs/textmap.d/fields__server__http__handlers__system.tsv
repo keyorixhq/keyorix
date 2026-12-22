@@ -1,0 +1,16 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:DatabaseInfo.Type	system
+server/http/handlers:DatabaseInfo.Version	system
+server/http/handlers:SecurityInfo.AccessLogOnSinkStall	system
+server/http/handlers:SecurityInfo.AuditDurability	system
+server/http/handlers:SecurityInfo.EncryptionMethod	system
+server/http/handlers:SecurityInfo.SCIMJITUnmanaged	system
+server/http/handlers:SystemInfo.Arch	system
+server/http/handlers:SystemInfo.BuildTime	system
+server/http/handlers:SystemInfo.Environment	names
+server/http/handlers:SystemInfo.GitCommit	system
+server/http/handlers:SystemInfo.GoVersion	system
+server/http/handlers:SystemInfo.OS	system
+server/http/handlers:SystemInfo.Uptime	system
+server/http/handlers:SystemInfo.Version	system
+server/http/handlers:SystemMetrics.Uptime	system

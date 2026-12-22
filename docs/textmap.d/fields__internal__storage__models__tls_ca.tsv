@@ -1,0 +1,5 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+internal/storage/models:TLSCA.ID	system
+internal/storage/models:TLSCA.Names	names
+internal/storage/models:TLSCA.RootKeyExportPath	system
+internal/storage/models:TLSCA.RootKeyMode	system
