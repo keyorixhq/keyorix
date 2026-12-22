@@ -539,3 +539,33 @@ func FuzzNonInterference(f *testing.F) {
 		}
 	})
 }
+
+// TestNonInterference_Sweep is the deterministic survey: every single operation with each
+// argument, then fixed-seed random sequences. Uninstrumented it is ~6x cheaper per run than
+// the fuzz target, which is why it exists next to it.
+func TestNonInterference_Sweep(t *testing.T) {
+	if testing.Short() {
+		t.Skip("sweep is ~1-2 minutes")
+	}
+	w := niTemplate(t)
+	var programs [][]byte
+	for op := byte(0); op < 9; op++ {
+		for arg := byte(0); arg < 4; arg++ {
+			programs = append(programs, []byte{op, arg})
+		}
+	}
+	rng := uint32(1)
+	next := func() byte { rng = rng*1664525 + 1013904223; return byte(rng >> 24) }
+	for range 60 {
+		p := make([]byte, 2*(2+int(next()%5)))
+		for i := range p {
+			p[i] = next()
+		}
+		programs = append(programs, p)
+	}
+	for _, p := range programs {
+		if fs, _ := niCompare(t, w, p, nil); len(fs) > 0 {
+			t.Errorf("program %x:\n%s", p, niReport(fs))
+		}
+	}
+}
