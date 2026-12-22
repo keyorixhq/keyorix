@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // Process exit codes. They are part of the CLI's contract (scripts branch on them) and
@@ -132,6 +133,8 @@ func Run(args []string, stderr io.Writer) (code int) {
 		return exitOK
 	}
 	code, msg := classifyError(err, bodyStarted)
+	// msg can quote server-supplied names (a secret, a project) and remote error text.
+	msg = cliout.SanitizeBlockForTerminal(msg)
 	_, _ = fmt.Fprintln(stderr, "Error:", msg)
 	if code == exitUsage && !strings.Contains(msg, "--help") {
 		_, _ = fmt.Fprintln(stderr, "Run with --help for usage.")

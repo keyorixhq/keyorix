@@ -345,6 +345,50 @@ func TestAuditExportCSVRejectsNonEvent(t *testing.T) {
 	}
 }
 
+// A CSV event that lacks event_type, timestamp or success (absent or null) is refused after
+// the usual flush-and-incomplete handling: an empty column or a made-up "false" success would
+// pass for audit evidence. The real server always sends all three, so a present-but-empty
+// event_type is still exported. NDJSON stays a pass-through of the server's object.
+func TestAuditExportCSVRejectsEventMissingRequiredField(t *testing.T) {
+	header := "id,event_time,event_type,actor,actor_type,user_id,project_id,secret_id,ip_address,success,description,request_id\n"
+	row1 := fmt.Sprintf("1,2026-06-01T10:00:00Z,secret.read,alice,user,7,3,,192.0.2.9,true,read %s,req-1\n", aeCanary)
+	drop := func(field string) func(string) string {
+		return func(s string) string {
+			return regexp.MustCompile(`"`+field+`":("[^"]*"|true|false),`).ReplaceAllString(s, "")
+		}
+	}
+	nullify := func(field string) func(string) string {
+		return func(s string) string {
+			return regexp.MustCompile(`"`+field+`":("[^"]*"|true|false),`).ReplaceAllString(s, `"`+field+`":null,`)
+		}
+	}
+	for _, field := range []string{"event_type", "timestamp", "success"} {
+		for name, mod := range map[string]func(string) string{"absent": drop(field), "null": nullify(field)} {
+			bad := aeEv(2, mod)
+			if (name == "absent" && strings.Contains(bad, `"`+field+`"`)) || (name == "null" && !strings.Contains(bad, `"`+field+`":null`)) {
+				t.Fatalf("test setup: %s %s not produced in %s", field, name, bad)
+			}
+			out, _, _, err := aeExport(t, true, false, nil, aeReply{200, aePageJSON("null", aeEv(1, nil), bad)})
+			if err == nil || !strings.Contains(err.Error(), "event 2") || !strings.Contains(err.Error(), "incomplete") || strings.Contains(err.Error(), aeCanary) {
+				t.Fatalf("%s %s must fail naming event 2 without field values: %v (output %q)", field, name, err, out)
+			}
+			if out != header+row1 {
+				t.Fatalf("only event 1 may be written before the failure of %s %s: %q", field, name, out)
+			}
+			// NDJSON is a deliberate pass-through: the same event is relayed unchanged.
+			nd, _, _, err := aeExport(t, false, false, nil, aeReply{200, aePageJSON("null", bad)})
+			if err != nil || nd != bad+"\n" {
+				t.Fatalf("NDJSON must relay %s %s unchanged: err=%v out=%q", field, name, err, nd)
+			}
+		}
+	}
+	empty := aeEv(1, func(s string) string { return strings.Replace(s, `"event_type":"secret.read"`, `"event_type":""`, 1) })
+	out, _, _, err := aeExport(t, true, false, nil, aeReply{200, aePageJSON("null", empty)})
+	if err != nil || !strings.Contains(out, "1,2026-06-01T10:00:00Z,,alice,") {
+		t.Fatalf("present-but-empty event_type must still export: err=%v out=%q", err, out)
+	}
+}
+
 // Success path byte for byte (pre-fix output): a correct export is unchanged.
 func TestAuditExportGoldenOutput(t *testing.T) {
 	replies := []aeReply{
