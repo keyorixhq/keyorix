@@ -173,8 +173,7 @@ func (h *RotationPolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Per-project MFA policy (ADR-037), same as the scoped-permission middleware.
-	if middleware.ProjectMFABlocked(r, h.coreService, scope.ProjectID) {
-		middleware.WriteProjectMFARequired(w)
+	if middleware.RefuseProjectMFA(w, r, h.coreService, scope.ProjectID) {
 		return
 	}
 

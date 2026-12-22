@@ -1252,10 +1252,9 @@ func finishScopedPermissionRequest(next http.Handler, w http.ResponseWriter, r *
 		return
 	}
 	// Per-project MFA policy (ADR-037): deny an interactive session without a
-	// second factor access to a project that requires MFA.
-	if ProjectMFABlocked(r, cs, scope.ProjectID) {
-		core.NoteSecretReadDenial(r.Context(), core.SecretReadDeniedMFARequired)
-		projectMFARequiredResponse(w)
+	// second factor access to a project that requires MFA. A policy that could not
+	// be read is refused as an outage, not as "MFA required" (#5787).
+	if RefuseProjectMFA(w, r, cs, scope.ProjectID) {
 		return
 	}
 	next.ServeHTTP(w, r)
@@ -1273,7 +1272,7 @@ func RequirePermission(permission string) func(next http.Handler) http.Handler {
 // It is for list routes whose handler narrows the answer to what the caller may see
 // (GET /api/v1/shares/owned): the gate only refuses callers with no such grant
 // anywhere. Denials are 403 with the default or DenyMessage text. No per-project MFA
-// check here: there is no one project; the handler applies ProjectsMFABlocked over the
+// check here: there is no one project; the handler applies RefuseProjectsMFA over the
 // projects its answer touches.
 func RequirePermissionInAnyScope(permission string, opts ...ScopedGateOption) func(http.Handler) http.Handler {
 	cfg := scopedGateConfig{denyMessage: defaultDenyMessage}
@@ -2084,15 +2083,16 @@ func forbiddenResponse(w http.ResponseWriter, message string) {
 	})
 }
 
-// ProjectMFABlocked reports whether the request must be denied by a project's
+// projectMFABlocked reports whether the request must be denied by a project's
 // per-project MFA policy (ADR-037): true only when the caller is an interactive
 // session WITHOUT a second factor on the session itself (F-037-1) and the
 // scoped project requires MFA. The
 // project lookup is skipped unless the caller could actually be subject to the
 // policy, so MFA-backed and non-interactive (PAT / machine / OIDC) callers pay no
 // cost and stay exempt — consistent with EnforceAccountSetup. Handlers that
-// authorize in-handler (not via RequireScopedPermission) call this too, so the
-// policy is enforced uniformly across every project-scoped path.
+// authorize in-handler (not via RequireScopedPermission) apply it too, through
+// RefuseProjectMFA, so the policy is enforced uniformly across every
+// project-scoped path.
 //
 // #G17: fails CLOSED (blocks) on a genuine ProjectRequiresMFA lookup error —
 // matching the gRPC-side enforceProjectMFA fix. A lookup error used to fall
@@ -2108,53 +2108,118 @@ func forbiddenResponse(w http.ResponseWriter, message string) {
 // MFA-policy question — blocking it here would mask the handler's own
 // existence check (e.g. a project-health probe for an unknown ID) behind a
 // misleading "MFA required" response instead of its real 404/403.
-func ProjectMFABlocked(r *http.Request, cs *core.KeyorixCore, projectID uint) bool {
+//
+// It is unexported on purpose (#5787): a bool cannot say WHY the request is
+// refused, and the handlers that paired it with the 403 ProjectMFARequired
+// answer told a caller "enrol a second factor" during a database outage. Every
+// caller outside this package goes through RefuseProjectMFA / RefuseProjectsMFA
+// or ProjectMFAVerdict + WriteProjectMFARefusal, which keep the two apart.
+func projectMFABlocked(r *http.Request, cs *core.KeyorixCore, projectID uint) bool {
+	blocked, fault := ProjectMFAVerdict(r, cs, projectID)
+	return blocked || fault != nil
+}
+
+// ProjectMFAVerdict is projectMFABlocked with the cause kept: blocked is true
+// when the project requires MFA the session lacks (a policy verdict, answered 403
+// ProjectMFARequired); fault is non-nil when the project's policy could not be
+// read (a storage fault, answered as an outage: 503 storage_unavailable). The
+// request must be refused when either is set. A nonexistent project is neither
+// (see projectMFABlocked's doc comment).
+func ProjectMFAVerdict(r *http.Request, cs *core.KeyorixCore, projectID uint) (blocked bool, fault error) {
 	if projectID == 0 || cs == nil {
-		return false
+		return false, nil
 	}
 	userCtx := GetUserFromContext(r.Context())
 	// F-037-1: the session's own second factor, not the account's enrolment: an
 	// SSO login or an impersonation session of an enrolled account did none.
 	if userCtx == nil || !userCtx.SessionAuth || userCtx.SessionSecondFactor {
-		return false
+		return false, nil
 	}
 	req, err := cs.ProjectRequiresMFA(r.Context(), projectID)
 	if err != nil {
 		// ERRLOSS-MFA-1: classify by sentinel, never by text — any storage
 		// error whose message merely contained "not found" used to skip MFA.
-		return !storage.IsProjectNotFound(err)
+		if storage.IsProjectNotFound(err) {
+			return false, nil
+		}
+		return false, err
 	}
-	return req
+	return req, nil
 }
 
-// ProjectsMFABlocked generalizes ProjectMFABlocked across a set of project IDs
-// disclosed by an aggregate/global-scope response — true if ANY project in the
-// set requires MFA the caller's session lacks (or whose policy can't be
-// verified). See ProjectMFABlocked's doc comment for the exemption rules.
-//
-// #G17: an aggregate endpoint (e.g. GET /rotation-plan, GET /shares,
-// GET /shared-secrets) is gated only by a global RequirePermission check, which
-// never scopes to any one project — so ProjectMFABlocked's own per-project gate
-// is never reached for these routes regardless of which specific projects' data
-// the response actually discloses. Call this with every project ID the response
-// discloses before writing it out.
-func ProjectsMFABlocked(r *http.Request, cs *core.KeyorixCore, projectIDs []uint) bool {
+// ProjectsMFAVerdict is ProjectMFAVerdict over every distinct non-zero project
+// ID in projectIDs: the first fault or MFA-required project decides.
+func ProjectsMFAVerdict(r *http.Request, cs *core.KeyorixCore, projectIDs []uint) (blocked bool, fault error) {
 	seen := make(map[uint]bool, len(projectIDs))
 	for _, id := range projectIDs {
 		if id == 0 || seen[id] {
 			continue
 		}
 		seen[id] = true
-		if ProjectMFABlocked(r, cs, id) {
-			return true
+		if blocked, fault := ProjectMFAVerdict(r, cs, id); blocked || fault != nil {
+			return blocked, fault
 		}
 	}
-	return false
+	return false, nil
 }
 
-// WriteProjectMFARequired writes the 403 ProjectMFARequired response (exported so
-// in-handler authorizers can emit the same body as the scoped-permission path).
-func WriteProjectMFARequired(w http.ResponseWriter) { projectMFARequiredResponse(w) }
+// RefuseProjectMFA applies the per-project MFA policy to projectID and, when the
+// request must be refused, writes the answer and returns true: 503
+// storage_unavailable when the policy could not be read, 403 ProjectMFARequired
+// when the project requires a second factor the session lacks.
+func RefuseProjectMFA(w http.ResponseWriter, r *http.Request, cs *core.KeyorixCore, projectID uint) bool {
+	blocked, fault := ProjectMFAVerdict(r, cs, projectID)
+	return refuseOnProjectMFAVerdict(w, r, blocked, fault)
+}
+
+// RefuseProjectsMFA is RefuseProjectMFA for an aggregate response that discloses
+// every project in projectIDs (#G17, see projectsMFABlocked).
+func RefuseProjectsMFA(w http.ResponseWriter, r *http.Request, cs *core.KeyorixCore, projectIDs []uint) bool {
+	blocked, fault := ProjectsMFAVerdict(r, cs, projectIDs)
+	return refuseOnProjectMFAVerdict(w, r, blocked, fault)
+}
+
+func refuseOnProjectMFAVerdict(w http.ResponseWriter, r *http.Request, blocked bool, fault error) bool {
+	switch {
+	case fault != nil:
+		core.NoteSecretReadDenial(r.Context(), core.SecretReadDeniedInternalError)
+	case blocked:
+		core.NoteSecretReadDenial(r.Context(), core.SecretReadDeniedMFARequired)
+	default:
+		return false
+	}
+	WriteProjectMFARefusal(w, fault)
+	return true
+}
+
+// WriteProjectMFARefusal writes the refusal of a ProjectMFAVerdict that refused:
+// fault nil is the policy verdict (403 ProjectMFARequired, unchanged text), a
+// non-nil fault is a storage outage (503 storage_unavailable + Retry-After, the
+// same fixed text as every other failed read; the cause goes to the server log
+// only, so the body names no project, row, DSN or SQL).
+func WriteProjectMFARefusal(w http.ResponseWriter, fault error) {
+	if fault != nil {
+		storageUnavailableResponse(w, fault)
+		return
+	}
+	projectMFARequiredResponse(w)
+}
+
+// projectsMFABlocked generalizes projectMFABlocked across a set of project IDs
+// disclosed by an aggregate/global-scope response — true if ANY project in the
+// set requires MFA the caller's session lacks (or whose policy can't be
+// verified). See projectMFABlocked's doc comment for the exemption rules.
+//
+// #G17: an aggregate endpoint (e.g. GET /rotation-plan, GET /shares,
+// GET /shared-secrets) is gated only by a global RequirePermission check, which
+// never scopes to any one project — so the per-project gate's own per-project gate
+// is never reached for these routes regardless of which specific projects' data
+// the response actually discloses. Call this with every project ID the response
+// discloses before writing it out.
+func projectsMFABlocked(r *http.Request, cs *core.KeyorixCore, projectIDs []uint) bool {
+	blocked, fault := ProjectsMFAVerdict(r, cs, projectIDs)
+	return blocked || fault != nil
+}
 
 // projectMFARequiredResponse sends a 403 with a distinct code so the client can
 // prompt the user to enrol a second factor (ADR-037 per-project MFA policy).

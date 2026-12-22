@@ -191,12 +191,12 @@ func TestProjectsMFABlocked_DuplicateIDsDeduped(t *testing.T) {
 	// Project 2 (no MFA requirement) repeated, plus project 0 (must be skipped
 	// outright) mixed in — exercises both the `id == 0` and `seen[id]` arms of
 	// the same `continue` condition.
-	assert.False(t, ProjectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{2, 2, 0, 2}),
+	assert.False(t, projectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{2, 2, 0, 2}),
 		"repeated/zero IDs must be deduped, not cause a spurious block")
 
 	// Same duplication pattern but with an MFA-required project included once —
 	// still must block.
-	assert.True(t, ProjectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{1, 1, 2}),
+	assert.True(t, projectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{1, 1, 2}),
 		"a duplicated MFA-required project ID must still block")
 }
 
