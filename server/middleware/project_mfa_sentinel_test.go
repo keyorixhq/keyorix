@@ -89,11 +89,12 @@ func TestProjectMFABlocked_LookalikeNotFoundErrorDenies(t *testing.T) {
 		code, reached := servePMS(cs, 1)
 		require.True(t, fs.Fired(), "precondition: the MFA lookup must hit the injected fault")
 		assert.False(t, reached, "a storage error that only says \"not found\" must not let the request through")
-		assert.Equal(t, http.StatusForbidden, code)
+		// #5787: refused as an outage (503 storage_unavailable), not "MFA required".
+		assert.Equal(t, http.StatusServiceUnavailable, code)
 
 		fs.Arm(&faultstorage.FaultSpec{Method: "GetProject", NthCall: 1, Kind: faultstorage.KindError, Err: errLookalikeNotFound})
 		sessionNoMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: false}
-		assert.True(t, ProjectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{1}),
+		assert.True(t, projectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{1}),
 			"the aggregate gate must deny on the same lookalike error")
 	})
 }

@@ -354,11 +354,18 @@ func (c *KeyorixCore) updateProjectSplit(ctx context.Context, id uint, name, des
 }
 
 // ProjectRequiresMFA reports whether the project enforces a per-project MFA
-// requirement (ADR-037). A missing project is treated as not requiring MFA.
+// requirement (ADR-037). A missing project returns the storage error, which
+// matches storage.IsProjectNotFound (the transports treat it as not requiring
+// MFA). Any other read failure is an ErrStorageReadUnavailable (the driver cause
+// stays in errors.Unwrap for the log): the policy is unknown, so the transports
+// refuse with an outage answer, never with the "MFA required" verdict (#5787).
 func (c *KeyorixCore) ProjectRequiresMFA(ctx context.Context, projectID uint) (bool, error) {
 	project, err := c.storage.GetProject(ctx, projectID)
 	if err != nil {
-		return false, err
+		if storage.IsProjectNotFound(err) {
+			return false, err
+		}
+		return false, &storageReadFault{cause: err}
 	}
 	return project.RequireMFA, nil
 }
