@@ -1,0 +1,1 @@
+server/http/zap_scenarios_test.go	docs/fuzzing/zap-scenarios/*.json,docs/fuzzing/zap-scenarios/model-sequences.tsv,docs/fuzzing/zap-scenarios/NON-EXPORTABLE.tsv	learner2zap: the exported scenario files must equal what the exporter generates and every scenario must replay in-process; a changed scenario or table must run this test
