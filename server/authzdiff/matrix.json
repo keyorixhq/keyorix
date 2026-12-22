@@ -3375,7 +3375,7 @@
         "Storage"
       ],
       "raw_storage": [
-        "GetRoleByName"
+        "GetRoleByNameFolded"
       ]
     },
     {

@@ -2,7 +2,7 @@
 //
 // Covers: CreatePermission, AssignPermissionToRole,
 //
-//	CreateRole, GetRole, GetRoleByName, UpdateRole, DeleteRole, ListRoles,
+//	CreateRole, GetRole, GetRoleByName, GetRoleByNameFolded, UpdateRole, DeleteRole, ListRoles,
 //	AssignRole, RemoveRole, GetUserRoles, GetUserPermissions.
 //
 // All operations use direct GORM queries.
@@ -178,27 +178,23 @@ func (ls *LocalStorage) LockRoleForUpdate(ctx context.Context, id uint) (*models
 	return &role, nil
 }
 
-// GetRoleByName looks up a role by its exact display name.
+// GetRoleByName looks up a role by its exact stored name. It does NOT fold case,
+// and that is the rule, not a gap (#5909).
 //
-// #1642 follow-up (filed, not fixed here): this queries the raw `name`
-// column, not `name_folded`, so it does NOT benefit from the case-insensitive
-// fold CreateRole/ensureRoleNameIndex enforce at write time — a lookup for
-// "Admin" will not find a role created as "admin". This is the same
-// write-without-read-fold shape already fixed for GetUserByEmail/
-// GetUserByUsername, and the human-facing exposure (GET
-// /api/v1/roles/by-name?name=) has the same theoretical gap. It is left
-// unfixed in this change because roleSetContainsAdmin (authz.go) calls this
-// method internally, on every authorization check, with the four fixed
-// adminRoleNames literals — switching this query to name_folded requires
-// every test fixture across the repo that seeds a `models.Role{Name: "..."}`
-// row directly (bypassing CreateRole, and so leaving NameFolded empty) to
-// also set NameFolded, and that pattern is used by roughly 100 call sites
-// across internal/core, internal/cli, internal/storage/store,
-// server/grpc/services, and server/http(/handlers) — a fixture sweep at
-// least as large as the User/Group one already done for #1642, disproportionate
-// to what is a UX papercut (case-variant role-name search misses a match) with
-// no security stake, unlike CreateRole's charset bypass. Track as a separate
-// follow-up rather than expand this change further.
+// Role names are unique ignoring case (CreateRole and uniq_roles_name_folded
+// enforce it on name_folded), so "Admin" cannot be created next to "admin". The
+// lookup is nevertheless exact on purpose: this method is what every grant,
+// invitation, SSO role mapping, break-glass role and the admin-role check in
+// roleSetContainsAdmin (on every authorisation) resolve a configured or typed
+// name with. A mapping or grant that says "Admin" resolves to nothing today and
+// fails closed; if this method folded, the same text would silently become the
+// admin role. Anything that wants "the role this person meant" must go through
+// GetRoleByNameFolded, which is read-only presentation (GET /api/v1/roles/by-name)
+// and whose answer a caller may use only by its id or stored name, never by the
+// typed text.
+//
+// Fixtures that insert a models.Role directly leave NameFolded empty, so this
+// exact column is also the one every such test relies on.
 func (ls *LocalStorage) GetRoleByName(ctx context.Context, name string) (*models.Role, error) {
 	var role models.Role
 	if err := ls.db.WithContext(ctx).Where("name = ?", name).First(&role).Error; err != nil {
@@ -216,6 +212,32 @@ func (ls *LocalStorage) GetRoleByName(ctx context.Context, name string) (*models
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
 	return &role, nil
+}
+
+// GetRoleByNameFolded is the read-only twin of GetRoleByName for display
+// lookups: an exact match on name wins; otherwise the role whose name_folded
+// equals identity.NewFoldedName(name) is returned, with its STORED spelling in
+// Name. uniq_roles_name_folded makes that match unique. A name the fold rejects
+// cannot match a stored role and is reported as storage.ErrRoleNotFound. Never
+// use this to resolve a name into a grant, invitation, SSO mapping or admin
+// check (see GetRoleByName); use the returned ID or Name.
+func (ls *LocalStorage) GetRoleByNameFolded(ctx context.Context, name string) (*models.Role, error) {
+	role, err := ls.GetRoleByName(ctx, name)
+	if err == nil || !errors.Is(err, storage.ErrRoleNotFound) {
+		return role, err
+	}
+	folded, ferr := identity.NewFoldedName(name)
+	if ferr != nil {
+		return nil, err
+	}
+	var byFold models.Role
+	if qerr := ls.db.WithContext(ctx).Where("name_folded = ?", folded.Folded()).First(&byFold).Error; qerr != nil {
+		if errors.Is(qerr, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), qerr)
+	}
+	return &byFold, nil
 }
 
 // UpdateRole writes the columns a role update may change, description and
