@@ -23,6 +23,10 @@
 #        OPENSSL_BINS="a b"   OpenSSL binaries to run (default: openssl@3 from Homebrew
 #                             if present, and `openssl` from PATH)
 #        JAVA_BIN=<path>      java (default: PATH, then Homebrew openjdk)
+#        TLS_MATRIX_SELFTEST=1  add `selftest-closed-port`: a reject row aimed at a port
+#                             nothing listens on. It must come out INVALID and the
+#                             verdict MATRIX FAIL for every verifier that ran (proves a
+#                             harness error is never counted as a verifier rejection).
 #        REAL_PORT, GRPC_PORT, BASE_PORT   loopback ports (default 18126, 19126, 18130..)
 # Exit:  0 MATRIX PASS, 1 MATRIX FAIL, 3 MATRIX INCOMPLETE (every row that ran passed,
 #        some are NOT RUN).
@@ -132,6 +136,12 @@ CASES="$WORK/cases.tsv"
         [ "$layout" = "B" ] && scope=info
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$CH/$id/root.pem" "$((BASE_PORT + idx))" "$host" "$expect" "$scope" "$CH/$id"
     done <"$CH/manifest.tsv"
+    # self-test of the harness itself: a port nothing listens on. The verifier cannot
+    # reach a TLS server, so the only honest outcome is INVALID (and MATRIX FAIL); a PASS
+    # here means a harness error is being counted as a verifier rejection.
+    if [ "${TLS_MATRIX_SELFTEST:-}" = "1" ]; then
+        printf 'selftest-closed-port\t%s\t%s\t%s\treject\tgate\t%s\n' "$CA_PEM" "$((BASE_PORT + 90))" "$DNS_NAME" "$WORK/real"
+    fi
 } >"$CASES"
 
 # ---- 4. verifiers --------------------------------------------------------------------
