@@ -28,6 +28,9 @@ func TestDoctor_AuthCheckByTokenKind(t *testing.T) {
 		{"PAT, profile 404", "kx_pat_abc123def456", 404, notFound, doctorFail, "HTTP 404"},
 		{"user login, profile 200", "session-token-value", 200, `{"data":{"username":"alice","roles":["admin"]}}`, doctorPass, "logged in as alice"},
 		{"PAT, profile 200", "kx_pat_abc123def456", 200, `{"data":{"username":"alice","roles":["admin"]}}`, doctorPass, "logged in as alice"},
+		// A gateway that repeats the Authorization header in its error body must not put the token on the report.
+		{"PAT, 403 repeats the token", "kx_pat_abc123def456", 403, `{"error":"Forbidden","message":"denied for Bearer kx_pat_abc123def456"}`, doctorFail, "denied for [redacted]"},
+		{"PAT, MFA-enrolment 403 repeats the token", "kx_pat_abc123def456", 403, `{"error":"MFAEnrollmentRequired","message":"denied for Bearer kx_pat_abc123def456"}`, doctorWarn, "denied for [redacted]"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
