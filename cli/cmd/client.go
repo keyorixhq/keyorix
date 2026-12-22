@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
@@ -336,8 +337,28 @@ func configuredToken() string {
 // never reaches the sanitiser with the token in it; after, because removing control bytes
 // can join the pieces of a token a server split with them.
 func serverText(msg string) string {
-	token := configuredToken()
-	return redactToken(cliout.SanitizeForTerminal(redactToken(msg, token)), token)
+	return serverTextFor(msg, configuredToken())
+}
+
+// serverTextFor is serverText for a command that already holds the token it sent (doctor),
+// so the redaction uses exactly that token instead of resolving it again.
+//
+// A token split with invisible format characters (zero-width space or joiner, soft hyphen)
+// survives the sanitiser and looks unchanged on a terminal. Those characters are dropped only
+// when doing so exposes the token, so ordinary text that holds them (an emoji sequence) is
+// printed as the server sent it.
+func serverTextFor(msg, token string) string {
+	out := redactToken(cliout.SanitizeForTerminal(redactToken(msg, token)), token)
+	stripped := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, out)
+	if redacted := redactToken(stripped, token); redacted != stripped {
+		return redacted
+	}
+	return out
 }
 
 // hintFor picks the " Next step: ..." suffix for a failed call: the server's own error

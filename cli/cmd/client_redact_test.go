@@ -112,3 +112,19 @@ func TestErrorTextWithoutToken(t *testing.T) {
 		t.Fatalf("error = %q, want prefix %q", got, want)
 	}
 }
+
+// TestServerTextForInvisibleFormatCharacters: a token split with zero-width or soft-hyphen
+// characters is redacted, and text that holds such characters but no token is left as sent.
+func TestServerTextForInvisibleFormatCharacters(t *testing.T) {
+	for _, sep := range []string{"\u200b", "\u200d", "\u00ad"} {
+		split := redactTestToken[:10] + sep + redactTestToken[10:]
+		got := serverTextFor("denied for "+split, redactTestToken)
+		if got != "denied for [redacted]" {
+			t.Errorf("separator %U: got %q, want %q", []rune(sep)[0], got, "denied for [redacted]")
+		}
+	}
+	const emoji = "family \U0001F468\u200d\U0001F469\u200d\U0001F467 denied"
+	if got := serverTextFor(emoji, redactTestToken); got != emoji {
+		t.Errorf("token-free text changed: got %q, want %q", got, emoji)
+	}
+}
