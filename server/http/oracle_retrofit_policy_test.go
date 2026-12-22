@@ -15,6 +15,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -32,6 +33,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/resporacle"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/retrofit"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/identity"
@@ -50,6 +52,7 @@ type policyWorld struct {
 	adminTok           string
 	lowTok, foreignTok string
 	projA              uint
+	respHits           []string // resporacle findings of the replay; classes, locations and digests only
 }
 
 func newPolicyWorld(t *testing.T) *policyWorld {
@@ -107,6 +110,12 @@ func (w *policyWorld) do(tok, path string) retrofit.Exchange {
 	res := srv.Result()
 	defer func() { _ = res.Body.Close() }()
 	body, _ := io.ReadAll(res.Body)
+	if m := respOracleMode(); m != "" && m != "0" { // KX_RESPONSE_ORACLE, default off: passive checks on the replayed answer
+		res.Body = io.NopCloser(bytes.NewReader(body))
+		for _, f := range resporacle.Check(req, res) {
+			w.respHits = append(w.respHits, f.Class+"\t"+f.Severity+"\tGET "+path+"\t"+f.Where+"\t"+f.Digest)
+		}
+	}
 	ex := retrofit.Exchange{Status: res.StatusCode, Body: body, Dur: time.Since(start)}
 	for k := range res.Header {
 		ex.HeaderKeys = append(ex.HeaderKeys, k)
@@ -181,6 +190,9 @@ func TestOracleRetrofitPolicyOracles(t *testing.T) {
 	require.NotZero(t, steps, "no project-scoped GET route succeeded for the admin: the generated steps are empty")
 	for _, q := range questions {
 		t.Logf("QUESTION (ADR-096 does not cover a non-403 pair): %s", q)
+	}
+	for _, h := range w.respHits {
+		t.Logf("RESPONSE-ORACLE %s", h)
 	}
 	t.Logf("policy oracles: steps=%d identity-swap calls=%d failures=%d; existence-leak pairs=%d failures=%d questions=%d",
 		steps, swaps, swapBad, leakPairs, leakBad, len(questions))

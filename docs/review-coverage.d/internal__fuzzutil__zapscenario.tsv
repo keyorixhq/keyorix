@@ -1,0 +1,1 @@
+internal/fuzzutil/zapscenario	none	-	learner2zap: tool-neutral scenario types, exporter and in-process replayer for auth event sequences; imported only by scripts/fuzzing/learner2zap and _test.go files; no production import, not linked into any shipped binary; credential-free by construction (placeholders only), drift and planted-regression tests in server/http	test-helper
