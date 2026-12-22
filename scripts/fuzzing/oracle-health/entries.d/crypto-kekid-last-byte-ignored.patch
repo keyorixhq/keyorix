@@ -1,0 +1,10 @@
+diff --git a/internal/crypto/tpm_blob.go b/internal/crypto/tpm_blob.go
+--- a/internal/crypto/tpm_blob.go
++++ b/internal/crypto/tpm_blob.go
+@@ -150,5 +150,5 @@
+ // kekIDMatches reports whether kek is the key the blob's kek_id was made from.
+ func kekIDMatches(kek, want []byte) bool {
+ 	got, err := tpmKEKID(kek)
+-	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
++	return err == nil && len(want) == len(got) && subtle.ConstantTimeCompare(got[:len(got)-1], want[:len(got)-1]) == 1
+ }

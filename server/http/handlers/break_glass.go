@@ -153,8 +153,7 @@ func (h *CatalogHandler) ListBreakGlassActivations(w http.ResponseWriter, r *htt
 		}
 		return
 	}
-	if middleware.ProjectMFABlocked(r, h.coreService, uint(id)) {
-		middleware.WriteProjectMFARequired(w)
+	if middleware.RefuseProjectMFA(w, r, h.coreService, uint(id)) {
 		return
 	}
 	s := h.coreService.BreakGlassSettings()
