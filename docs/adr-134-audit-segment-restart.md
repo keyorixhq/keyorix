@@ -799,51 +799,117 @@ deployment with a broken new segment in S2 could neither resume (row 14) nor res
 ## 11. Red-first tests and the sessions to build it
 
 Every test runs on SQLite and PostgreSQL (`kpg`; `closures-pg` in CI) unless it is pure
-encoding. Each one fails on main before its code exists (compile-only red for a new symbol is
-said so in the PR).
+encoding. Each one fails on main before its code exists. When the red is compile-only (a new
+symbol), the PR says so. The review findings F1, F2, F3, F6, F9 and F10 each have at least
+one test whose red is behavioural: it is written against the code of the session before and
+shows the wrong result there.
 
-| Test | Package | Shows |
-|---|---|---|
-| `TestHashV4_GoldenBytes_StoreEqualsAuditverify` | `internal/auditverify` | the v4 encoder and the genesis derivation match byte for byte |
-| `TestHashVersion_NullAfterAnyVersion_Broken` | `internal/auditverify` | the widened monotonic rule |
-| `TestParseSeals_RestartV3_OlderParserRefuses` | `internal/auditverify` | an older reader reads BROKEN |
-| `TestRestartChain_ModifiedRowNoOriginal_Restarted` (UPDATE row 18, restart, full verification twice, server restart) | `internal/core`, `server/admin` | RESTARTED, exit 7, never VALID; checkpoints resume |
-| `TestRestartChain_RefusedWhenAcceptLossOrRepairTakesIt` | `internal/core` | requirement 6 |
-| `TestRestartChain_RefusesValidSealedRepairedIndeterminate` | `internal/core` | nothing to restart |
-| `TestRestartChain_ExpectFirstBrokenIDMismatch_Refused` | `server/admin` | stale-report guard |
-| `TestRestartChain_RequiresRecoveryKeyAndTwoNames` | `server/admin` | section 4.1 |
-| `TestRestartChain_NoOnlineRoute` | `server/admin` | requirement 4 |
-| `TestRestartChain_ForgedRecordNoKey_Broken`, `..._Version4RowWithoutRecord_Broken`, `..._RecordFromOtherDeployment_Broken`, `..._RecordAndGenesisDeleted_Broken` | `internal/auditverify`, `internal/core` | section 8, rows without the key |
-| `TestRestartChain_ClosedSegmentEditedAfterRestart_Broken` (edit with and without recomputed hashes, a listed row and an unlisted row) | `internal/auditverify` | requirement 2 |
-| `TestRestartChain_RowBetweenTailAndGenesis_Broken` | `internal/auditverify` | walk rule |
-| `TestRestartChain_BreakInNewSegment_Broken`, `..._AcceptLossInNewSegment_Restarted` | `internal/auditverify` | per-segment verdicts |
-| `TestRestartChain_CrashAtEachStep_ReadsBrokenThenResumes` | `internal/core` | section 4.4 order |
-| `TestRestartChain_RollbackPastRestart_AnchorDirRefuses` | `server/admin` | section 7 |
-| `TestRestartChain_RetentionPurgesClosedSegment_StillRestarted` | `internal/core` | D5 (a) |
-| `TestRestartChain_CarriedOverRotateKEK` | `internal/encryptionops` | key changes |
-| `TestRestore_AcceptsRestartedArchive` | `server/admin` | backup and restore |
-| `TestDifferential_RestartSeal` (core against `auditverify` over seeded databases) | `internal/auditverify` | the two implementations agree |
-| `TestAuditVerify_RestartedExit7` | `cli/cmd` | CLI exit and text |
-| a new restart drill next to `scripts/drills/repair-row.sh` | both backends | the operator path with the real binaries |
+**Format and walk (AUDIT-RESTART-FORMAT-1).**
 
-New invariants with the implementation: a restarted chain is never valid; a closed segment
-is frozen at restart time; a version 4 row exists only with its record; the genesis is never
-written through the server's append path.
+| Test | Package | Finding | Shows |
+|---|---|---|---|
+| `TestHashV4_GoldenBytes_StoreEqualsAuditverify` | `internal/auditverify` | F13 | the v4 encoder and the genesis derivation match byte for byte |
+| `TestHashVersion_Registry_UnknownAndReservedBroken` (1, 2, 5, 6, 0, -1) | `internal/auditverify` | F13 | the registry's "any other value" rule |
+| `TestHashVersion_NullAfterGenesis_Broken` | `internal/auditverify` | F13 | the widened monotonic rule |
+| `TestParseSeals_RestartV3_OlderParserRefuses` | `internal/auditverify` | | an older reader reads BROKEN |
+| `TestCanonRowV1_CoversEveryColumn` (reflection over the model) | `internal/auditverify` | F5 | a new column fails until `canon` is bumped |
+| `TestRestart_UnhashedColumnEditedInClosedSegment_Broken` (`request_id`, `machine_identity_id` on a NULL row) | `internal/auditverify`, `internal/core` | F5 | every column is committed |
+| `TestRestart_RowInBreakListRewrittenAfterRestart_Broken` | `internal/auditverify`, `internal/core` | F3 | a listed row recomputed and rewritten reads BROKEN |
+| `TestRestart_RowPastBreak1000RewrittenAfterRestart_Broken` | `internal/auditverify` | F3 | no unchecked span past entry 1,000 |
+| `TestRestart_ClosedSegmentRowInsertedOrDeleted_Broken` | `internal/auditverify` | F3 | `closed.rows` and `rows_digest` |
+| `TestRestart_GenesisIsLowestIDAfterTail_IDGap_Restarted` | `internal/auditverify` | F15 | a PostgreSQL id gap between tail and genesis |
+| `TestRestart_RowBetweenTailAndGenesis_Broken` | `internal/auditverify` | F15 | walk rule |
+| `TestRestart_ForgedRecordNoKey_Broken`, `..._Version4RowWithoutRecord_Broken`, `..._RecordFromOtherDeployment_Broken`, `..._RecordAndGenesisDeleted_Broken` | `internal/auditverify`, `internal/core` | | §8 rows without the key |
+| `TestRestart_VerifyWithoutCheckpointKey_BrokenExit1` | `internal/auditverify` | F16 | the D3 row |
+| `TestRestart_BreakInCurrentSegment_Broken`, `..._AcceptLossInCurrentSegment_Restarted` | `internal/auditverify` | | per-segment verdicts |
+| `TestRestart_EveryBreakListed` (three breaks of three kinds) | `internal/auditverify`, `internal/core` | F14 | both walks go past the first break |
+| `TestRestart_LostRowsLowerHighWaterAndWitness` | `internal/core` | F10 | `lost_events`, the count of §6.1, the high-water mark and the witness |
+| `TestRestart_CountAfterWholeSegmentPurge_Matches` | `internal/core`, `internal/auditverify` | F10 | `closed.purged_before` check |
+| `TestDifferential_RestartSeal` (core against `auditverify` over seeded databases) | `internal/auditverify` | | the two implementations agree |
 
-Sessions, in order, each one PR based on main:
+**Retention (AUDIT-RESTART-FORMAT-1 for the verifier, AUDIT-RESTART-CMD-1 for the cap).**
 
-1. **AUDIT-HASH-MACHINE-ID-1 re-run** (Opus): hash v3, after #5448 and OPT-AUDIT-RT-1.
-2. **AUDIT-RESTART-FORMAT-1** (Opus): the registry gains version 4, the genesis derivation, seal
-   `v: 3` kind `restart` in `internal/core` and `internal/auditverify`, golden and
-   differential tests, the walk rules and the RESTARTED verdict in `auditverify`. No command.
-3. **AUDIT-RESTART-CMD-1** (Opus): the planner and writer in `internal/core`, the store's
-   genesis append, `admin audit restart-chain`, the verification state, the online status,
-   restore acceptance, key-change carry-over, the drill. Coordinate the store part with the
-   audit write path owner; the CLI exit code needs the `cli/` owner (CLI-UX-2) or its own small
-   PR.
-4. **AUDIT-RESTART-DOCS-1** (Sonnet, Opus review): runbook, known limitations, pilot gaps,
+| Test | Package | Finding | Shows |
+|---|---|---|---|
+| `TestRestart_PurgeThroughGenesis_StaysRestarted` | `internal/core` | F1 | rule 2: a purged genesis row is not required |
+| `TestRestart_PurgeCappedAtClosedSegment` | `internal/core` | F1 | rule 1: the cap |
+| `TestRestart_PurgeCutIntoClosedSegment_Broken` (anchor written by hand inside the segment) | `internal/auditverify` | F1 | a cut is BROKEN |
+| `TestRestart_PurgeLeavesGenesisFirst_OrdinaryAnchor` | `internal/core`, `internal/storage/store` | F1 | rule 3: no new anchor form |
+| `TestRestart_PurgeEmptiesTable_StaysRestarted` | `internal/core` | F1 | rule 4 |
+| `TestRestart_PurgeWhileUnfinished_Refused` | `internal/core` | | rule 6 |
+
+**Command (AUDIT-RESTART-CMD-1).**
+
+| Test | Package | Finding | Shows |
+|---|---|---|---|
+| `TestRestartChain_ModifiedRowNoOriginal_Restarted` (UPDATE row 18, segment restart, full verification twice, server restart) | `internal/core`, `server/admin` | | RESTARTED, exit 7, never VALID; checkpoints resume |
+| `TestRestartChain_RecordAndGenesisOneTransaction_CrashLeavesNeither` (fault after the record insert) | `internal/core`, `internal/storage/store` | F2 | step 1 is one transaction |
+| `TestRestartChain_ServerAppendsWhileUnfinished_ResumeCompletes` | `internal/core` | F2 | rows appended in S2 are certified by `--resume-seal` |
+| `TestRestartChain_CrashAtEachStep_ReadsBrokenThenResumes` | `internal/core` | F2 | §4.4 order, rows 9 to 12 of §10.2 |
+| `TestRestartChain_UnfinishedWithBrokenNewSegment_RestartAllowed` | `internal/core` | | §10.2 row 15 |
+| `TestRestartChain_ConfirmWithStalePlanDigest_Refused` (a row changed between plan and confirm) | `server/admin`, `internal/core` | F6 | the plan digest |
+| `TestRestartChain_PinnedOriginal_RequiresNoOriginalAvailable` | `internal/core` | F7 | the repairable notice and refusal |
+| `TestRestartChain_NoAnchorSource_RequiresAcknowledgement` | `server/admin` | F8 | `rollback_check: none` |
+| `TestRestartChain_RollbackPastRestart_AnchorDirRefuses` | `server/admin` | F8 | §7 |
+| `TestRestartChain_ClosedSegmentChangedAfterRestart_RecloseRestarts` | `internal/core`, `internal/auditverify` | F9 | `reclosed[]`; BROKEN before, RESTARTED after |
+| `TestAcceptLoss_ClosedSegmentRow_Refused`, `TestRepairRow_ClosedSegmentRow_Refused`, `TestRepairRow_GenesisRow_Refused`, `TestAcceptLoss_GapAcrossTailAndGenesis_Refused` | `internal/core` | F9 | the refusals of §7 |
+| `TestRestartChain_NewerUnknownVersion_RefusedUpgradeFirst` | `internal/core` | F12 | the guard of D2 |
+| `TestRestartChain_RecordsRecoveryKeyGeneration` (rotate, then segment restart) | `server/admin` | F4 | the generation in the record and the report |
+| `TestRestartChain_RefusedWhenAcceptLossOrRepairTakesIt` | `internal/core` | | requirement 6 |
+| `TestRestartChain_RefusesValidSealedRepairedIndeterminate` | `internal/core` | | nothing to restart |
+| `TestRestartChain_ExpectFirstBrokenIDMismatch_Refused` | `server/admin` | | stale-report guard |
+| `TestRestartChain_RequiresRecoveryKeyAndTwoNames` | `server/admin` | | §4.1 |
+| `TestRestartChain_NoOnlineRoute` | `server/admin` | | requirement 4 |
+| `TestRotateKEK_WhileRestartUnfinished_Refused`, `TestMigrateProvider_WhileRestartUnfinished_Refused` | `internal/encryptionops` | | §10.1 key changes |
+| `TestRestartChain_CarriedOverRotateKEK` | `internal/encryptionops` | | key changes |
+| `TestRestore_AcceptsRestartedArchive` | `server/admin` | | backup and restore |
+| `TestAuditVerify_RestartedExit7` | `cli/cmd` | | CLI exit and text |
+| a segment restart drill next to `scripts/drills/repair-row.sh` | both backends | | the operator path with the real binaries |
+
+**Notice (AUDIT-RESTART-NOTICE-1).** `TestAuditList_ClosedSegmentNotice` (`server/http`),
+`TestAuditLogs_ClosedSegmentNoticeOnStderr` (`cli/cmd`), `TestEvidencePack_CarriesSegments`
+(`internal/core`), `TestAuditExport_ClosedSegmentNotice`, and a web unit test for the banner.
+
+New invariants with the implementation (as `INVARIANTS.d/` fragments):
+- a restarted chain is never valid;
+- a closed segment is committed byte for byte by its record;
+- a version 4 row exists only with its record, and the two are written in one transaction;
+- the genesis is never written through the server's append path;
+- a purge never ends inside a closed segment.
+
+**Sessions, in order.** Each is one PR based on main.
+
+1. **AUDIT-HASH-MACHINE-ID-1 re-run** (Opus): hash v3 and the version registry of the ADR-029
+   amendment, after #5448 and OPT-AUDIT-RT-1 free the append path. Everything below depends on
+   it.
+2. **#5926 fix** (Opus): a purge on a BROKEN chain must not bring the verdict back to VALID.
+   It is independent of this ADR and can run in parallel with session 1. It must land before
+   session 4, because rule 7 of §10.1 uses its result.
+3. **AUDIT-RESTART-FORMAT-1** (Opus):
+   - registry entry 4, the genesis derivation, canonical row bytes v1;
+   - seal `v: 3` kind `restart` in `internal/core` and `internal/auditverify`;
+   - the walk rules, enumeration of every break in both walks, the count;
+   - the verifier's retention rules and the RESTARTED verdict;
+   - golden and differential tests.
+
+   No command.
+4. **AUDIT-RESTART-CMD-1** (Opus):
+   - the planner and writer in `internal/core`: plan digest, the F7 and F12 guards,
+     `reclosed[]`;
+   - the store's one-transaction append of record and genesis;
+   - `admin audit restart-chain` with `--resume-seal`;
+   - the purge cap and the refusals while unfinished;
+   - the verification state, the online status, restore acceptance, key-change carry-over and
+     refusal;
+   - the drill.
+
+   Coordinate the store part with the audit write path owner. The CLI exit code needs the
+   `cli/` owner (CLI-UX-2) or its own small PR.
+5. **AUDIT-RESTART-NOTICE-1** (Sonnet, Opus review): the D7 notice on the API list, the web
+   banner, `keyorix audit logs`, exports and the evidence pack.
+6. **AUDIT-RESTART-DOCS-1** (Sonnet, Opus review): runbook, known limitations, pilot gaps,
    the metric label (`kind="restart"`, the observability owner), an `upgrading.d` note.
-   Container and Kubernetes checks: pending e2e VM.
+   Container and Kubernetes checks wait for the e2e VM.
 
 ## 12. Docs that change when it is built
 
