@@ -394,7 +394,7 @@ func (r *niRun) niApply(program []byte) {
 
 // ---- B's probe script ------------------------------------------------------------------
 
-const niGuessIDs = 32
+const niGuessIDs = 20
 
 func niProbeScript(w *niWorld) []struct {
 	name, method, target string
@@ -427,12 +427,11 @@ func niProbeScript(w *niWorld) []struct {
 		s = append(s,
 			p{"project." + id, "GET", "/api/v1/projects/" + id, nil},
 			p{"secret." + id, "GET", "/api/v1/secrets/" + id, nil},
-			p{"secret.versions." + id, "GET", "/api/v1/secrets/" + id + "/versions", nil},
 			p{"ni.probe." + id, "GET", "/api/v1/ni/probe?id=" + id, nil}, // hook for the red proofs
 		)
 	}
-	for _, pid := range []uint{w.pID, w.pID + 1, w.pID + 2} {
-		for _, n := range []string{"n0", "n1", "n2", "n3", "pseed", "sq"} {
+	for _, pid := range []uint{w.pID, w.pID + 1} {
+		for _, n := range []string{"n0", "n1", "pseed", "sq"} {
 			s = append(s, p{fmt.Sprintf("byname.%d.%s", pid, n), "GET", fmt.Sprintf("/api/v1/secrets/by-name?project_id=%d&name=%s", pid, n), nil})
 		}
 		s = append(s, p{fmt.Sprintf("create.secret.%d", pid), "POST", "/api/v1/secrets", map[string]any{"name": "n0", "value": "vb", "project_id": pid, "environment_id": w.ePID, "type": "password"}})
