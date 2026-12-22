@@ -241,6 +241,7 @@ Tier is from the signals above; "Why concurrent" names the strongest signal.
 | Harness | Tier | Why concurrent | Slowdown | Seed replay under -race |
 |---|---|---|---|---|
 | `FuzzRESP3BulkDeclared` | T1 | in-process server/listener | fast | PASS |
+| `FuzzRedisHandshake` | T1 | starts goroutines, in-process server/listener | fast | PASS |
 | `FuzzRedisReply` | T1 | starts goroutines, in-process server/listener | fast | PASS |
 
 ### `./fuzz/thirdparty/smtp`

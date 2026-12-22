@@ -67,7 +67,8 @@ type Sink interface {
 // Secrets (not individual keys); Failed counts targets skipped due to an error;
 // Deleted counts orphaned Secrets reaped by cleanup (or that WOULD be, in dry-run).
 // Revoked counts targets whose materialized Secret was actually wiped/trimmed
-// because the upstream value is definitively gone (deleted or access revoked) —
+// because the server confirmed the upstream value is gone (a 404 carrying
+// details.reason secret_not_found; never a 403, INV-KSYNC-gone-only-on-server-reason) —
 // #140. Suspected counts targets whose confirmed-gone/revoked state was detected
 // but NOT acted on because the mass-revocation circuit breaker tripped (coordinator
 // decision, 2026-09-25 inbox item 1) and no valid mass_prune_ack was present — see
@@ -171,8 +172,8 @@ func (e *Engine) Reconcile(ctx context.Context, mappings []SecretMapping) (Resul
 	// 1, restoring the secure default reverted below): more than massPruneMinCount
 	// targets AND more than massPruneFraction of ALL targets in this SAME pass
 	// confirmed gone/revoked looks like one shared credential rotation/revocation —
-	// e.g. the agent's own machine-identity token was rotated, which reads as a
-	// 401/403 on every mapping's fetch at once — not N unrelated per-secret events.
+	// e.g. a project or environment emptied at once, which reads as the same 404 on
+	// every mapping's fetch — not N unrelated per-secret events.
 	// Tripped means none of them are wiped this pass, no matter how confidently each
 	// one individually looks gone, until massPruneAckValid says an operator
 	// explicitly acknowledged it via mass_prune_ack. A single revocation (or a few,
@@ -240,8 +241,9 @@ func (e *Engine) Reconcile(ctx context.Context, mappings []SecretMapping) (Resul
 				continue
 			default:
 				// #140 / G05: a DEFINITIVE failure for one or more mappings (the
-				// upstream secret was deleted, or this agent's access to it was
-				// revoked — 404/401/403, never a transient network/5xx error) must
+				// server said the upstream secret does not exist for this agent — a 404
+				// with details.reason secret_not_found; never a 401/403, the environment
+				// list or a transient network/5xx error) must
 				// propagate to the cluster rather than being left at its last-known,
 				// possibly-compromised or now-unauthorized value indefinitely (skip
 				// and retry never converges, since the SAME definitive failure

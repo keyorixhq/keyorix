@@ -17,6 +17,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -122,8 +123,11 @@ func (liveEnv) Secret(kind, principal string, n int) (string, error) {
 	case "NEWPASSWORD":
 		base, err := get("NEWPASSWORD")
 		return fmt.Sprintf("%s-%d", base, n), err
+	case "USER", "ID", "TOKEN", "PASSWORD", "BADPASSWORD":
+		return get(kind)
 	}
-	return get(kind)
+	// Any other kind (TOTPSECRET above all) is read only by the branches above.
+	return "", fmt.Errorf("placeholder kind %q is not resolvable from the environment", kind)
 }
 
 func atoi(s string) int {
@@ -141,6 +145,20 @@ func (j jarClient) Do(r *http.Request) (*http.Response, error) {
 	return j.c.Do(r) // #nosec G704 -- replay tool: the target is the operator's -base flag
 }
 
+// cleartextWarning returns a warning when real passwords and the ops token
+// would go over plain HTTP: -base is an http URL for a host that is not
+// loopback. It returns "" otherwise.
+func cleartextWarning(base string) string {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	if h := u.Hostname(); h == "localhost" || net.ParseIP(h).IsLoopback() {
+		return ""
+	}
+	return fmt.Sprintf("learner2zap: warning: -base %s is plain http to a non-loopback host; passwords and the ops token are sent in cleartext", u.Host)
+}
+
 func replay(args []string) error {
 	fs := flag.NewFlagSet("replay", flag.ExitOnError)
 	base := fs.String("base", "", "server base URL")
@@ -148,6 +166,9 @@ func replay(args []string) error {
 	_ = fs.Parse(args)
 	if *base == "" || fs.NArg() == 0 {
 		return fmt.Errorf("usage: replay -base URL [-proxy URL] FILE.json [FILE.json ...]")
+	}
+	if w := cleartextWarning(*base); w != "" {
+		fmt.Fprintln(os.Stderr, w)
 	}
 	tr := &http.Transport{}
 	if *proxy != "" {

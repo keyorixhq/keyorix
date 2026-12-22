@@ -71,6 +71,7 @@ TARGETS='
 ./fuzz/thirdparty/pools FuzzGormTxnLinearizable
 ./fuzz/thirdparty/pools FuzzPgxPoolLinearizable
 ./fuzz/thirdparty/pools FuzzSQLitePoolLinearizable
+./fuzz/thirdparty/redis FuzzRedisHandshake
 ./fuzz/thirdparty/redis FuzzRedisReply
 ./fuzz/thirdparty/redis FuzzRESP3BulkDeclared
 ./fuzz/thirdparty/smtp FuzzSMTPDialogue

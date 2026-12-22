@@ -65,6 +65,10 @@ type runner struct {
 	users map[string]string // username -> label
 }
 
+// maxResponseBody bounds what a step reads of a response: the runner only
+// looks for a few JSON fields.
+const maxResponseBody = 1 << 20
+
 var phRe = regexp.MustCompile(`\$\{([A-Z]+):([^}|]*)(?:\|([^}]*))?\}`)
 
 func (r *runner) subst(s string) (string, error) {
@@ -129,7 +133,6 @@ func (r *runner) send(method, path, body, bearer, jar string, extra map[string]s
 	if err != nil {
 		return nil, err
 	}
-	req.RequestURI = path
 	req.Header.Set("Content-Type", "application/json")
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
@@ -155,7 +158,7 @@ func (r *runner) send(method, path, body, bearer, jar string, extra map[string]s
 	}
 	defer res.Body.Close() //nolint:errcheck
 	out := &response{status: res.StatusCode, cookies: res.Cookies()}
-	raw, _ := io.ReadAll(res.Body)
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxResponseBody))
 	_ = json.Unmarshal(raw, &out.body)
 	if jar != "" {
 		j := r.jars[jar]

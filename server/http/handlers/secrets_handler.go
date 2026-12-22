@@ -66,8 +66,8 @@ func (h *SecretHandler) sendError(w http.ResponseWriter, errorType, message stri
 // that means "this secret does not exist (for you)". The k8s-sync agent and the operator
 // read a 404 as "the secret is gone" ONLY with this reason (INV-KSYNC- and
 // INV-KOP-gone-only-on-server-reason); the router's generic 404 and every other 404 carry
-// none. The by-ref route's 404 comes from the scope gate (middleware), hence the shared
-// constant. Additive: error, message and code
+// none. The by-ref route's 404 and the by-id scope gate's 404 (global holders only) come
+// from the middleware, hence the shared constant. Additive: error, message and code
 // keep their values.
 const secretNotFoundReason = middleware.SecretNotFoundReason
 

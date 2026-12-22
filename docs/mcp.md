@@ -6,6 +6,12 @@ of pasting a secret into a prompt or baking a broad token into an agent's enviro
 agent calls a tool and Keyorix serves the value *through* its normal controls — scoped
 `secrets.read`, `max_reads`, suspension, and audit logging all apply (ADR-061).
 
+**Safe by default (ADR-061 Amendment 1).** `keyorix-mcp` needs a machine identity of type
+`agent`, and an agent identity is **not given a static secret's value** unless an administrator
+has explicitly granted it the role `project_agent_static_values`. Without that grant it gets the
+secret's metadata and the command to ask for it. Step by step, with real output:
+[howto-enable-mcp.md](howto-enable-mcp.md).
+
 It speaks MCP over **stdio** (JSON-RPC 2.0): the agent client spawns the binary and talks
 to it over stdin/stdout. There is no network listener and no inbound surface.
 
@@ -13,8 +19,8 @@ to it over stdin/stdout. There is no network listener and no inbound surface.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `keyorix_get_secret` | `ref` — `project/environment/name` | The secret's current value (text). |
-| `keyorix_list_secrets` | `environment` *(optional)* | The references the token can see (metadata only, **no values**). |
+| `keyorix_get_secret` | `ref` — `project/environment/name` | The secret's current value (text), **only if the agent identity holds the release grant**; otherwise a refusal text (see Troubleshooting). |
+| `keyorix_list_secrets` | `project` *(optional when the token is scoped to one project)*, `environment` *(optional)* | The references the token can see (metadata only, **no values**). |
 
 There are deliberately **no** write/rotate/delete tools — handing an agent the ability to
 mutate secrets is out of scope for v1.
@@ -27,9 +33,12 @@ The server needs two environment variables:
   `https://` — `http://` is rejected unless the host is loopback (`localhost`/`127.0.0.1`/
   `::1`, for local development), since the bearer token and every secret value read
   through it would otherwise travel in cleartext.
-- `KEYORIX_TOKEN` — a **least-privilege machine-identity token** (ADR-030) with
-  `secrets.read` only for the secrets the agent should reach. Create one with
-  `keyorix machine create …`. The token is read from the environment, never from a tool
+- `KEYORIX_TOKEN` — the token of an **`agent` machine identity** (ADR-030), with the role
+  `project_agent` and, only where a value must be released, `project_agent_static_values`.
+  Create one with `keyorix machine create --type agent …`
+  ([howto-enable-mcp.md](howto-enable-mcp.md)). A token of any other type — CI, service,
+  automation, a personal token — is refused by the server when it arrives through
+  `keyorix-mcp`. The token is read from the environment, never from a tool
   argument, so the model can't coax it out.
 - `KEYORIX_TOKEN_FILE` — instead of `KEYORIX_TOKEN`, the path of a file holding the token
   (a Docker secret or a Kubernetes Secret volume), so it does not sit in the process
@@ -95,14 +104,21 @@ docker run --rm -i \
 ## Security
 
 - **Least-privilege by construction.** The agent can only reach what its
-  `KEYORIX_TOKEN`'s machine identity is allowed to read. Revoke the identity to cut the
-  agent off immediately.
+  `KEYORIX_TOKEN`'s machine identity is allowed to read, and it gets a static value only
+  where the identity holds `project_agent_static_values`. That role is separate from
+  `project_agent`, additive, and never implied by an administrative role: an `agent`
+  identity cannot be granted `project_admin`, `system_admin` or any role with the admin
+  bypass, and the release check does not honour the bypass flag. Removing the role stops
+  the next read; revoke the identity to cut the agent off immediately. A `restricted`
+  secret is never released to an agent while a restricted-secret gate is on.
 - **HTTPS enforced.** `KEYORIX_URL` must be `https://` (loopback `http://` allowed for
   local dev) — the bearer token and every returned value would otherwise be sent/received
   in cleartext.
 - **Every read is audited.** Each `keyorix_get_secret` is an ordinary authorized Keyorix
   read — it appears in the audit log with the machine identity as actor, and counts
-  against any `max_reads` cap.
+  against any `max_reads` cap. A released read carries `{"release":"agent_permission"}` in the
+  row's detail; a refused read is a failed `secret.read` whose reason is
+  `agent_value_not_released`, `mcp_requires_agent_identity` or `classification_gate`.
 - **No values are logged.** The server writes only diagnostics (to stderr); values flow
   solely into the tool result the agent requested.
 - **No inbound surface.** stdio only — the binary is launched by the agent client, not a
@@ -133,6 +149,11 @@ docker run --rm -i \
 > read every other ref it can see). Once returned, that text is in the agent's context like
 > any other tool result; this server cannot detect or block the agent *acting* on it.
 
+The release grant decides *whether* a value reaches the agent; it cannot decide what the
+agent does with it afterwards. Granting `project_agent_static_values` puts every static
+secret in that project into the model's context on request, and taking the grant back does
+not remove what the model already read.
+
 `KEYORIX_MCP_ALLOWED_REFS` and `KEYORIX_MCP_MAX_READS` (see Configure) are the available
 mitigations: an allowlist bounds *which* refs a manipulated agent could reach at all, and a
 read cap bounds *how many* it can sweep even within the allowlist, before this server
@@ -145,7 +166,7 @@ remain the primary controls.
 | Symptom | Likely cause |
 |---|---|
 | Server exits immediately | `KEYORIX_URL` or `KEYORIX_TOKEN` unset, both `KEYORIX_TOKEN` and `KEYORIX_TOKEN_FILE` set, the token file too open or owned by another account, `KEYORIX_URL` is not https (and not loopback), `KEYORIX_MCP_MAX_READS` is not a positive integer, or `KEYORIX_MCP_ALLOWED_REFS` is set but has no usable patterns after parsing — it logs which to stderr. |
-| `could not read the requested secret` from `keyorix_get_secret` | The token lacks `secrets.read` for that ref, the ref doesn't exist, the ref is outside `KEYORIX_MCP_ALLOWED_REFS`, or the request failed in transit — check stderr for the specific reason. |
+| `could not read the requested secret` from `keyorix_get_secret` | The token lacks `secrets.read` for that ref, the ref doesn't exist, the ref is `restricted` and a restricted-secret gate is on, the ref is outside `KEYORIX_MCP_ALLOWED_REFS`, the identity is revoked, or the request failed in transit — check stderr for the specific reason. |
 | `The value of "…" is not released to agents.` | The token is an agent identity that may read the secret but holds no role that releases static values. The text names the `keyorix machine grant-role` command a project admin runs. |
 | `this token is not an agent identity; …` | `KEYORIX_TOKEN` belongs to a CI, service or personal identity. Create an agent identity and use its token. |
 | `the Keyorix server is older than this keyorix-mcp; upgrade the server` | The server does not enforce the agent release policy, so no value is passed to the agent. Upgrade the server. |
