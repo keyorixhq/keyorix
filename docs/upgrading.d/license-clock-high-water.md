@@ -2,7 +2,9 @@
 
 - The server now records the latest time it has seen in `system_metadata`
   (`license_clock_high_water`), at start and then hourly on every replica (the
-  `license_clock` background job). No new table and no configuration key.
+  `license_clock` background job). The recorded time also advances by the time the server
+  has actually run, so holding a set-back clock does not stop it. No new table and no
+  configuration key.
 - A host clock more than 24 hours behind that recorded time makes the licence `invalid`:
   commercial features are off until the clock is corrected. The server still starts, and
   secrets access and features that need no licence are not affected. The startup line

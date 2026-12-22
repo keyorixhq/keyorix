@@ -22,6 +22,12 @@ What this changes, and what it never touches:
 - Each replica writes it at start and then once an hour (the `license_clock` background job, with run times under
   `GET /api/v1/admin/scheduler-metrics`). The write is a compare-and-set that only moves the mark
   forward, so no replica, restart or set-back clock can lower it.
+- The mark also moves forward by the time the server has actually been running (its
+  monotonic clock), whatever the wall clock says. A clock that is set back and then held
+  there, for example stepped back again from cron before it reaches the mark, therefore
+  falls more than a day behind within a day and the licence degrades. Each replica adds only
+  the time it has run since it last read the shared mark, so replicas never count the same
+  time twice.
 - The licence check uses the replica's in-memory copy and never reads the database.
 
 ## When the licence degrades
@@ -84,6 +90,10 @@ refuses and changes nothing.
   wins). After an offline restore and a restart, the protection is weaker by the backup's age
   until the mark catches up: at once if the backup is less than 7 days old, otherwise after a
   day of running.
+- **Monotonic clock limits.** Time the host spends suspended is not counted, so the mark
+  lags behind, which only weakens the protection and never degrades a valid licence. An
+  operator who slows the kernel clock tick (`adjtimex`) also slows the monotonic clock, by up
+  to about 10 %.
 - **What it does not stop.** Anyone who can write the database can delete or lower the mark;
   after a restart that gives the behaviour before #5820. They can also raise it far ahead,
   which degrades commercial features only and is undone with `license-clock-reset`. Root on

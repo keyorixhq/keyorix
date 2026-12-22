@@ -218,12 +218,13 @@ func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 	if !store.stored(t).Equal(t0.Add(time.Hour)) {
 		t.Fatalf("hourly record: stored %s", store.stored(t))
 	}
-	// A small step back (NTP correction of 30 minutes) changes nothing.
+	// A small step back (NTP correction of 30 minutes) does not lower it; the mark moves on
+	// by the hour that really passed.
 	h.wall = h.wall.Add(-30 * time.Minute)
 	h.mono += ClockMarkInterval
 	observe(t, k)
-	if !store.stored(t).Equal(t0.Add(time.Hour)) {
-		t.Fatalf("a clock behind the mark must not lower it: %s", store.stored(t))
+	if !store.stored(t).Equal(t0.Add(2 * time.Hour)) {
+		t.Fatalf("a clock behind the mark must not lower it: stored %s, want %s", store.stored(t), t0.Add(2*time.Hour))
 	}
 }
 
@@ -243,8 +244,9 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 			observe(t, k)
 			h.advance(ClockMarkInterval)
 		}
-		if !store.stored(t).Before(t0.Add(2 * time.Hour)) {
-			t.Fatalf("an unconfirmed jump must not be recorded: stored %s", store.stored(t))
+		// Only the 20 hours that really passed are recorded, never the jumped clock.
+		if !store.stored(t).Equal(t0.Add(20 * time.Hour)) {
+			t.Fatalf("an unconfirmed jump must not be recorded: stored %s, want %s", store.stored(t), t0.Add(20*time.Hour))
 		}
 		h.wall = h.wall.Add(-5 * 365 * 24 * time.Hour) // corrected
 		observe(t, k)
@@ -263,8 +265,8 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 		observe(t, k)
 		h.advance(ClockMarkInterval)
 		observe(t, k)
-		if !store.stored(t).Equal(t0) {
-			t.Fatalf("a far-future start clock must not be recorded at once: stored %s", store.stored(t))
+		if !store.stored(t).Equal(t0.Add(time.Hour)) {
+			t.Fatalf("a far-future start clock must not be recorded at once (only the elapsed hour): stored %s", store.stored(t))
 		}
 		h2 := &fakeHost{wall: t0.Add(2 * time.Hour)}
 		k2 := h2.keeper(store)
@@ -456,8 +458,8 @@ func TestClockMark_RestoredOlderMarkIsRaised(t *testing.T) {
 	h.wall = h.wall.Add(-48 * time.Hour)    // and a clock behind both, so only memory is higher
 	h.mono += ClockMarkInterval
 	observe(t, k)
-	if !store.stored(t).Equal(high) {
-		t.Fatalf("restored older mark: stored %s, want the higher in-memory %s", store.stored(t), high)
+	if want := high.Add(ClockMarkInterval); !store.stored(t).Equal(want) {
+		t.Fatalf("restored older mark: stored %s, want the higher in-memory %s plus the elapsed hour", store.stored(t), want)
 	}
 }
 
@@ -487,5 +489,116 @@ func TestClockMark_MarkNeverTouchesStorage(t *testing.T) {
 	var nilKeeper *ClockMark
 	if !nilKeeper.Mark().IsZero() {
 		t.Fatal("nil keeper: want no mark")
+	}
+}
+
+// TestClockMark_HeldSetBackClockDegrades: the mark also counts the monotonic time that
+// really passed, so a clock that is set back and then held there (stepped back again
+// before it reaches the mark, by cron or with NTP stopped) cannot keep a licence in date
+// or in grace; and a server restarted more often than ClockMarkJumpConfirm after a long
+// shutdown still moves the mark forward by its uptime instead of freezing it.
+func TestClockMark_HeldSetBackClockDegrades(t *testing.T) {
+	setupLicence(t)
+	expiry := t0.Add(90 * 24 * time.Hour) // testLicence's not_after
+	t.Run("clock held a day back", func(t *testing.T) {
+		store := &memStore{}
+		h := &fakeHost{wall: t0}
+		k := h.keeper(store)
+		observe(t, k)
+		for h.wall.Before(expiry.Add(3 * 24 * time.Hour)) {
+			h.advance(ClockMarkInterval)
+			observe(t, k)
+		}
+		if got := status(h, k); got != licenseverify.StateExpiringSoon {
+			t.Fatalf("premise: three days past not_after the licence is in grace, got %s", got)
+		}
+		reached := store.stored(t)
+		held := expiry.Add(2 * 24 * time.Hour)
+		if st := licenseverify.EvaluateWithClockMark(testTok, testReg, "dep-1", held, 14*24*time.Hour, reached); !st.Grants() {
+			t.Fatalf("premise: a clock one day behind the mark is tolerated, got %s", st.State)
+		}
+		for range 48 { // two days of monotonic time, the wall clock stepped back every hour
+			h.mono += ClockMarkInterval
+			h.wall = held
+			observe(t, k)
+		}
+		if got := status(h, k); got != licenseverify.StateInvalid {
+			t.Fatalf("clock held at %s for two days: state %s, want invalid (mark %s)", held, got, k.Mark())
+		}
+		if want := reached.Add(48 * ClockMarkInterval); !store.stored(t).Equal(want) {
+			t.Fatalf("stored mark %s, want %s (the elapsed monotonic time)", store.stored(t), want)
+		}
+		h2 := &fakeHost{wall: held}
+		k2 := h2.keeper(store)
+		observe(t, k2)
+		if got := status(h2, k2); got != licenseverify.StateInvalid {
+			t.Fatalf("restart with the held clock: state %s, want invalid", got)
+		}
+	})
+	t.Run("restart loop after a long shutdown", func(t *testing.T) {
+		store := &memStore{}
+		store.set(t0)
+		const uptime = 22 * time.Hour // each process lives less than ClockMarkJumpConfirm
+		for i := 1; i <= 5; i++ {
+			h := &fakeHost{wall: t0.Add(30*24*time.Hour + time.Duration(i-1)*23*time.Hour)}
+			k := h.keeper(store)
+			observe(t, k)
+			for h.mono < uptime {
+				h.advance(ClockMarkInterval)
+				observe(t, k)
+			}
+			if want := t0.Add(time.Duration(i) * uptime); !store.stored(t).Equal(want) {
+				t.Fatalf("restart %d: stored mark %s, want %s (the uptime so far)", i, store.stored(t), want)
+			}
+		}
+	})
+}
+
+// stallStore is a ClockMarkStore whose reads block until release is closed: a stalled
+// database under a running Observe.
+type stallStore struct {
+	val     string
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *stallStore) GetSystemMetadata(context.Context, string) (string, bool, error) {
+	s.entered <- struct{}{}
+	<-s.release
+	return s.val, true, nil
+}
+
+func (s *stallStore) CompareAndSetSystemMetadata(context.Context, string, string, bool, string) (bool, error) {
+	return true, nil
+}
+
+// TestClockMark_MarkDoesNotWaitForStorage: the gate reads Mark on every licence check, so
+// an Observe stuck in a storage call must not block it; Mark keeps returning the last
+// known mark until that Observe finishes.
+func TestClockMark_MarkDoesNotWaitForStorage(t *testing.T) {
+	store := &stallStore{val: t0.Format(time.RFC3339Nano), entered: make(chan struct{}, 1), release: make(chan struct{})}
+	close(store.release)
+	h := &fakeHost{wall: t0}
+	k := h.keeper(store)
+	observe(t, k)
+	<-store.entered
+	store.release = make(chan struct{})
+
+	done := make(chan error, 1)
+	go func() { done <- k.Observe(context.Background()) }()
+	<-store.entered // Observe now holds its lock inside the storage read
+	got := make(chan time.Time, 1)
+	go func() { got <- k.Mark() }()
+	select {
+	case m := <-got:
+		if !m.Equal(t0) {
+			t.Fatalf("Mark during a stalled Observe: %s, want the last known %s", m, t0)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Mark blocked behind an Observe stuck in storage")
+	}
+	close(store.release)
+	if err := <-done; err != nil {
+		t.Fatalf("Observe: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -16,6 +17,10 @@ import (
 //
 // Rules, each enforced in Observe:
 //   - The mark only moves forward, by compare-and-set, so replicas never lower it.
+//   - The mark also moves forward by the monotonic time this process has run since it
+//     last learned the mark, whatever the wall clock says, so a clock that is set back and
+//     held there (or a server restarted more often than ClockMarkJumpConfirm) cannot stop
+//     it. Each replica credits only its own elapsed time since it read the shared value.
 //   - It is written at start and then once an hour per replica (ClockMarkInterval).
 //   - A forward step that the process cannot account for is a jump: at start, more than
 //     ClockMarkMaxStartStep past the mark; while running, a wall clock that moved more than
@@ -62,9 +67,14 @@ type ClockMark struct {
 	mono  func() time.Duration // monotonic time since construction
 	logf  func(format string, args ...any)
 
+	// published is the mark the gate reads (Mark). It is separate from mu, which Observe
+	// holds across storage I/O, so a slow database never blocks a licence check.
+	published atomic.Pointer[time.Time]
+
 	mu       sync.Mutex
-	mark     time.Time // highest mark known (stored or recorded here)
-	haveLast bool      // an observation of this process was taken without a jump
+	mark     time.Time     // highest mark known (stored, recorded or credited here)
+	baseMono time.Duration // monotonic time when mark last changed: mark+(mono-baseMono) has passed
+	haveLast bool          // an observation of this process was taken without a jump
 	lastWall time.Time
 	lastMono time.Duration
 	pending  bool // a forward jump is being confirmed
@@ -88,9 +98,28 @@ func (c *ClockMark) Mark() time.Time {
 	if c == nil {
 		return time.Time{}
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.mark
+	if p := c.published.Load(); p != nil {
+		return *p
+	}
+	return time.Time{}
+}
+
+// raise moves the in-memory mark up to t (never down), restarts the monotonic credit from
+// it, and publishes it to the gate. Callers hold c.mu.
+func (c *ClockMark) raise(t time.Time, mono time.Duration) {
+	if !t.After(c.mark) {
+		return
+	}
+	c.mark, c.baseMono = t, mono
+	c.published.Store(&t)
+}
+
+// credit raises the mark by the monotonic time elapsed since it last changed. Callers hold
+// c.mu.
+func (c *ClockMark) credit(mono time.Duration) {
+	if !c.mark.IsZero() && mono > c.baseMono {
+		c.raise(c.mark.Add(mono-c.baseMono), mono)
+	}
 }
 
 // Observe reads the stored mark, merges it into memory, and records the host clock (or the
@@ -100,13 +129,14 @@ func (c *ClockMark) Observe(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now, mono := c.wall().UTC(), c.mono()
+	c.credit(mono)
 
 	raw, found, stored, err := c.read(ctx)
 	if err != nil {
 		c.logf("License clock mark: cannot read the recorded mark: %v (keeping the last known mark %s)", err, fmtMark(c.mark))
 		return err
 	}
-	c.mark = maxTime(c.mark, stored)
+	c.raise(stored, mono)
 	target := maxTime(c.mark, c.decide(now, mono))
 	// Two tries: a lost swap means another replica wrote; re-read and write only if still higher.
 	for range 2 {
@@ -116,22 +146,22 @@ func (c *ClockMark) Observe(ctx context.Context) error {
 		swapped, werr := c.store.CompareAndSetSystemMetadata(ctx, ClockMarkKey, raw, found, target.Format(time.RFC3339Nano))
 		if werr != nil {
 			c.logf("License clock mark: cannot record %s: %v (kept in memory)", fmtMark(target), werr)
-			c.mark = target
+			c.raise(target, mono)
 			return werr
 		}
 		if swapped {
-			c.mark = target
+			c.raise(target, mono)
 			return nil
 		}
 		if raw, found, stored, err = c.read(ctx); err != nil {
 			c.logf("License clock mark: cannot re-read the recorded mark: %v (kept %s in memory)", err, fmtMark(target))
-			c.mark = target
+			c.raise(target, mono)
 			return err
 		}
-		c.mark = maxTime(c.mark, stored)
+		c.raise(stored, mono)
 		target = maxTime(target, c.mark)
 	}
-	c.mark = target // two lost swaps: keep it here, the next observation writes it
+	c.raise(target, mono) // two lost swaps: keep it here, the next observation writes it
 	return nil
 }
 
