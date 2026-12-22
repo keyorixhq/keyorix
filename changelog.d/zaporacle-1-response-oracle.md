@@ -1,0 +1,2 @@
+### Testing
+- **Passive response checks for the fuzz harness.** `internal/fuzzutil/resporacle` checks a recorded request/response pair against a list of response-shape rules (documented in `docs/fuzzing/response-oracles.md`, each with what it does not verify). The canary sweep and the retrofit policy replay can run it behind `KX_RESPONSE_ORACLE` (unset or `0` = off, `1` = record, `fail` = a high-severity check fails the target). Findings keep only a class, a location and a short digest, never response bytes.
