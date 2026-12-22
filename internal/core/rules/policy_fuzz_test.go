@@ -75,7 +75,9 @@ func FuzzSecretValuePolicyValidate(f *testing.F) {
 //
 // Invariants: (a) never panics; (b) the effective minimum length cannot be
 // disabled (a non-positive MinLength falls back to the built-in default), so any
-// password shorter than the default minimum in BYTES must be rejected.
+// password shorter than the default minimum in BYTES must be rejected; (c) a
+// password containing U+0000 is always rejected (#5812, unconditional rule), so
+// the independent reference treats it as non-compliant whatever its classes.
 func FuzzPasswordPolicyValidate(f *testing.F) {
 	policy := DefaultPasswordPolicy()
 	effectiveMin := policy.MinLength // 16, and > 0 so it is honored as-is
@@ -90,6 +92,8 @@ func FuzzPasswordPolicyValidate(f *testing.F) {
 		"Xx-Alice-Sec-9!-Zzzzzz", "Xq7!vR2#mL9$wT4%",
 		// Boundary: 15 bytes with every class (just under the floor), and a space as the only special.
 		"Xq7!vR2#mL9$wT4", "Xq7 vR2mL9wT4abc", "Xq7\tvR2mL9wT4abc",
+		// NUL is refused unconditionally (#5812): fuzz-found input that met every other rule.
+		"00\x000000000000aA ",
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -127,10 +131,11 @@ func FuzzPasswordPolicyValidate(f *testing.F) {
 		fuzzutil.Guard(t.Fatalf, "PasswordPolicy.Validate(user)", func() {
 			errAccept = acceptPolicy.Validate(pw, refUser)
 		})
-		wantOK := len(pw) >= effectiveMin && up && lo && dg && sp && !personal
+		hasNUL := strings.ContainsRune(pw, 0)
+		wantOK := len(pw) >= effectiveMin && up && lo && dg && sp && !personal && !hasNUL
 		switch {
 		case !wantOK && errAccept == nil:
-			t.Fatalf("PASSWORD POLICY accepted %q (len=%d upper=%v lower=%v digit=%v special=%v personal=%v)", pw, len(pw), up, lo, dg, sp, personal)
+			t.Fatalf("PASSWORD POLICY accepted %q (len=%d upper=%v lower=%v digit=%v special=%v personal=%v nul=%v)", pw, len(pw), up, lo, dg, sp, personal, hasNUL)
 		case wantOK && errAccept != nil:
 			t.Fatalf("PASSWORD POLICY rejected a compliant password %q: %v", pw, errAccept)
 		}

@@ -58,14 +58,18 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/netutil"
@@ -212,6 +216,9 @@ func (e *KubernetesEngine) Issue(ctx context.Context, adminDSN, _ string, ttl ti
 	var bound *boundObjectRef
 	if cfg.Revocable {
 		uid, err := minter.createBoundSecret(ctx, cfg.Namespace, label)
+		if errors.Is(err, errBoundSecretMaybeCreated) {
+			return Credential{}, "", cleanupMaybeCreatedBoundSecret(ctx, minter, cfg.Namespace, label, err)
+		}
 		if err != nil {
 			return Credential{}, "", fmt.Errorf("kubernetes: create bound secret for revocation: %w", err)
 		}
@@ -221,15 +228,52 @@ func (e *KubernetesEngine) Issue(ctx context.Context, adminDSN, _ string, ttl ti
 	token, expiry, err := minter.mintToken(ctx, cfg.Namespace, cfg.ServiceAccount, cfg.Audiences, expiration, bound)
 	if err != nil {
 		if bound != nil {
-			// The TokenRequest failed after the Secret was created — clean it up
-			// (best-effort) rather than leave an orphaned bound object nothing was
-			// ever minted against.
-			_ = minter.deleteBoundSecret(ctx, cfg.Namespace, bound.Name)
+			// The TokenRequest failed after the Secret was created: delete it on a fresh
+			// context (the caller's may be the reason it failed) rather than leave an
+			// orphaned bound object nothing was ever minted against.
+			if derr := deleteBoundSecretDetached(ctx, minter, cfg.Namespace, bound.Name); derr != nil {
+				log.Printf("kubernetes: bound Secret %s/%s was created but the token request failed and the Secret could not be deleted; delete it manually: %s",
+					cfg.Namespace, bound.Name, SanitizeErrorMessage(derr))
+				return Credential{}, "", fmt.Errorf("kubernetes: request token: %w; Secret %s/%s may exist and could not be deleted (delete it manually): %w",
+					err, cfg.Namespace, bound.Name, derr)
+			}
 		}
 		return Credential{}, "", fmt.Errorf("kubernetes: request token: %w", err)
 	}
 
 	return Credential{Fields: k8sCredentialFields(cfg, token, expiry)}, label, nil
+}
+
+// k8sBoundSecretCleanupTimeout bounds the delete of a bound Secret whose create reply was lost.
+const k8sBoundSecretCleanupTimeout = 10 * time.Second
+
+// errBoundSecretMaybeCreated marks a createBoundSecret failure after which the Secret may exist
+// on the cluster: the request was sent and the answer was a 2xx that could not be read, or never
+// arrived (#5790), or a 504 Gateway Timeout, which Kubernetes documents as "the request may still
+// be processing". A definite refusal (401/403, 409 AlreadyExists, any other non-2xx, a refused
+// redirect, a request that never left) does not carry it.
+var errBoundSecretMaybeCreated = errors.New("the Secret may have been created")
+
+// deleteBoundSecretDetached deletes a bound Secret by the name Issue generated, on a fresh
+// context: the caller's may already be cancelled.
+func deleteBoundSecretDetached(ctx context.Context, minter k8sTokenMinter, namespace, name string) error {
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), k8sBoundSecretCleanupTimeout)
+	defer cancel()
+	return minter.deleteBoundSecret(dctx, namespace, name)
+}
+
+// cleanupMaybeCreatedBoundSecret deletes, by the name Issue generated, a bound Secret whose create
+// outcome is unknown, on a fresh context: the caller's may already be cancelled. The name is
+// random per lease, so the Secret cannot be someone else's. If the delete fails, the error and
+// the log name namespace and Secret so an operator can remove it; no token exists yet.
+func cleanupMaybeCreatedBoundSecret(ctx context.Context, minter k8sTokenMinter, namespace, name string, cerr error) error {
+	if derr := deleteBoundSecretDetached(ctx, minter, namespace, name); derr != nil {
+		log.Printf("kubernetes: bound Secret %s/%s may exist after an unreadable create reply and could not be deleted; delete it manually: %s",
+			namespace, name, SanitizeErrorMessage(derr))
+		return fmt.Errorf("kubernetes: create bound secret for revocation: %w; Secret %s/%s may exist and could not be deleted (delete it manually): %w",
+			cerr, namespace, name, derr)
+	}
+	return fmt.Errorf("kubernetes: create bound secret for revocation: %w (Secret %s/%s deleted)", cerr, namespace, name)
 }
 
 // Revoke is a no-op unless the lease's config set "revocable":true, in which case
@@ -510,28 +554,44 @@ func (m *realK8sMinter) createBoundSecret(ctx context.Context, namespace, name s
 	req.Header.Set("Content-Type", mimeJSON)
 	req.Header.Set("Accept", mimeJSON)
 
+	// wrote records that the request left in full, so a transport error after it is ambiguous
+	// (the API server may have created the Secret) and one before it is a definite failure.
+	var wrote atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(i httptrace.WroteRequestInfo) { wrote.Store(i.Err == nil) },
+	}))
 	resp, err := m.hc.Do(req)
 	if err != nil {
+		// A response with an error is a refused redirect: the server answered 3xx, no create.
+		if resp == nil && wrote.Load() {
+			return "", fmt.Errorf("request failed after it was sent: %w: %w", netutil.SafeTransportError(err), errBoundSecretMaybeCreated)
+		}
 		return "", fmt.Errorf("request failed: %w", netutil.SafeTransportError(err))
 	}
 	defer drainAndClose(resp)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return "", fmt.Errorf("not authorized (HTTP %d) — the caller needs create on secrets in %s (required when revocable is true)", resp.StatusCode, namespace)
 	}
+	if resp.StatusCode == http.StatusGatewayTimeout {
+		// The API server gave up waiting, but the create may still be processed.
+		return "", fmt.Errorf("create Secret returned HTTP %d: %w", resp.StatusCode, errBoundSecretMaybeCreated)
+	}
 	if !isK8sSuccess(resp.StatusCode) {
 		return "", fmt.Errorf("create Secret returned HTTP %d", resp.StatusCode)
 	}
 
+	// From here the API server answered 2xx: the Secret exists, so an unreadable reply is
+	// errBoundSecretMaybeCreated and Issue deletes it.
 	var out struct {
 		Metadata struct {
 			UID string `json:"uid"`
 		} `json:"metadata"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxK8sAPIResponseBytes)).Decode(&out); err != nil {
-		return "", fmt.Errorf("decode Secret response: %s", netutil.TextMalformedJSON)
+		return "", fmt.Errorf("decode Secret response: %s: %w", netutil.TextMalformedJSON, errBoundSecretMaybeCreated)
 	}
 	if out.Metadata.UID == "" {
-		return "", fmt.Errorf("create Secret returned no uid")
+		return "", fmt.Errorf("create Secret returned no uid: %w", errBoundSecretMaybeCreated)
 	}
 	return out.Metadata.UID, nil
 }

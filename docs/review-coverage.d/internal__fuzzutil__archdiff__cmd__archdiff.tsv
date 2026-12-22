@@ -1,0 +1,1 @@
+internal/fuzzutil/archdiff/cmd/archdiff	none	-	ARCHDIFF-1: test-only command (digest, compare, list) behind scripts/fuzz/oracle-retrofit.sh --digest and scripts/fuzzing/archdiff-compare.sh; not part of any shipped build; no auth, storage or network decisions in the product	test-helper

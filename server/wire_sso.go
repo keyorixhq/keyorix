@@ -312,7 +312,7 @@ func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core
 			continue
 		}
 		if err := probeJWKS(disc.JWKSURI); err != nil {
-			log.Printf("SSO provider %q jwks fetch failed: %s; the provider stays configured, logins through it fail until the key set is reachable", pc.Name, describeSSOFailure(err))
+			log.Printf("SSO provider %q jwks check failed: %s; the provider stays configured, logins through it fail until the key set is reachable", pc.Name, describeSSOFailure(err))
 		}
 		completeURL, err := ssoCompleteURL(pc.RedirectURL)
 		if err != nil {

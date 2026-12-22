@@ -34,7 +34,7 @@ const (
 // stay open, as route -> mutation -> tracking id.
 var k8sReplyKnownOpen = map[string]map[string]string{}
 
-func registerK8sReplyKnownOpen(target, mutation, id string) {
+func registerK8sReplyKnownOpen(target, mutation, id string) { //nolint:unused // registration hook; empty since #5790 closed the bound-secret rows, the next row is a new file
 	if k8sReplyKnownOpen[target] == nil {
 		k8sReplyKnownOpen[target] = map[string]string{}
 	}

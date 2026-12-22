@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 )
@@ -148,6 +149,16 @@ func ExtractArchive(r io.Reader, stagingDir string, maxEntryBytes, maxTotalBytes
 	return manifest, nil
 }
 
+// capPlusOne is the bound for a reader that must notice one byte past limit.
+// It saturates at MaxInt64: limit+1 would wrap negative there, and
+// io.LimitReader treats a negative bound as "read nothing" (#5844).
+func capPlusOne(limit int64) int64 {
+	if limit < math.MaxInt64 {
+		return limit + 1
+	}
+	return limit
+}
+
 // DrainGzip reads gz to EOF, discarding at most limit bytes, and refuses a
 // stream whose gzip checksum or framing is damaged (gzip.ErrChecksum,
 // gzip.ErrHeader, a truncated stream) or that keeps inflating past limit.
@@ -155,7 +166,7 @@ func ExtractArchive(r io.Reader, stagingDir string, maxEntryBytes, maxTotalBytes
 // reader shares it), since archive/tar never reads entry padding or anything
 // past the end-of-archive marker.
 func DrainGzip(gz *gzip.Reader, limit int64) error {
-	n, err := io.Copy(io.Discard, io.LimitReader(gz, limit+1))
+	n, err := io.Copy(io.Discard, io.LimitReader(gz, capPlusOne(limit)))
 	switch {
 	case err != nil && errors.Is(err, gzip.ErrChecksum):
 		return fmt.Errorf("archive gzip checksum mismatch -- the archive is corrupted or has been tampered with: %w", err)
@@ -191,7 +202,7 @@ func manifestEntryFor(manifest Manifest, tarName string) (size int64, sha256 str
 func readCapped(tr *tar.Reader, limit, maxTotalBytes int64, totalRead *int64, name string) ([]byte, error) {
 	remaining := max(maxTotalBytes-*totalRead, 0)
 	effLimit := min(remaining, limit)
-	data, err := io.ReadAll(io.LimitReader(tr, effLimit+1))
+	data, err := io.ReadAll(io.LimitReader(tr, capPlusOne(effLimit)))
 	if err != nil {
 		return nil, fmt.Errorf("read tar entry %q: %w", name, err)
 	}
@@ -256,7 +267,7 @@ func stageEntry(tr io.Reader, stagingDir, name string, declaredSize int64, decla
 	remaining := max(maxTotalBytes-*totalRead, 0)
 	effLimit := min(remaining, declaredSize)
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(tr, effLimit+1))
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(tr, capPlusOne(effLimit)))
 	if err != nil {
 		return fmt.Errorf("read tar entry %q: %w", name, err)
 	}

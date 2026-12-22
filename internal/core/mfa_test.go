@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/encryption"
@@ -27,6 +29,50 @@ func newMFATestCore(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	return newMFATestCoreOn(t, db)
+}
+
+// mfaCoreFactory builds a fresh newMFATestCore-shaped world; each call is an empty database.
+type mfaCoreFactory func(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time)
+
+// newMFATestCoreFileSQLite is newMFATestCore over a file-backed SQLite database. A second
+// pooled connection sees the same tables, which an ":memory:" pool does not (each
+// connection there is its own empty database, so a row written outside the open transaction
+// fails with "no such table" and is silently lost). The file uses the production pragmas.
+func newMFATestCoreFileSQLite(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "mfa.db")
+	db, err := gorm.Open(sqlite.Open("file:"+path+sqliteProdPragmas), &gorm.Config{Logger: logger.Discard})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	return newMFATestCoreOn(t, db)
+}
+
+// newMFATestCorePostgres is newMFATestCore over a fresh schema of the real Postgres server
+// (KEYORIX_TEST_PG_DSN; skips without it). A row written outside the open transaction
+// commits on its own connection and is visible, as in production.
+func newMFATestCorePostgres(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time) {
+	t.Helper()
+	db := pgOpen(t, pgIsolatedSchemaDSN(t, pgTestDSN(t)))
+	return newMFATestCoreOn(t, db)
+}
+
+// forMFAParityBackends runs fn once per backend that can see an out-of-transaction write:
+// file-backed SQLite and Postgres (#5613 point 1). The Postgres leg skips without
+// KEYORIX_TEST_PG_DSN.
+func forMFAParityBackends(t *testing.T, fn func(t *testing.T, mk mfaCoreFactory)) {
+	t.Helper()
+	t.Run("sqlite-file", func(t *testing.T) { fn(t, newMFATestCoreFileSQLite) })
+	t.Run("postgres", func(t *testing.T) { fn(t, newMFATestCorePostgres) })
+}
+
+// newMFATestCoreOn is newMFATestCore over an already opened empty database.
+func newMFATestCoreOn(t *testing.T, db *gorm.DB) (*KeyorixCore, *gorm.DB, time.Time) {
+	t.Helper()
 	// #2841: the RBAC tables are part of this harness's minimum schema now.
 	// VerifyMFALogin resolves the response identity (GetUserRoles +
 	// GetUserPermissions) BEFORE minting the session and the user-scoped

@@ -199,7 +199,7 @@ func TestAzureGraphClient_AddPassword_TokenError(t *testing.T) {
 		tokenSource: &fakeTokenCredential{err: fmt.Errorf("no creds")},
 		http:        srv.Client(),
 	}
-	_, err := c.AddPassword(context.Background(), "app-id")
+	_, _, err := c.AddPassword(context.Background(), "app-id")
 	require.Error(t, err)
 }
 

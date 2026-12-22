@@ -121,6 +121,7 @@ internal/encryptionops/migrate_provider.go (securefiles.SecureCreateFileSync)	fi
 internal/encryptionops/migrate_provider.go (securefiles.SecureWriteFileSync)	file_write	internal/encryptionops	1
 internal/encryptionops/shamir_split.go (securefiles.SecureCreateFileSync)	file_write	internal/encryptionops	2
 internal/faultstorage/gen/main.go (os.WriteFile)	file_write	internal/faultstorage/gen	2
+internal/fuzzutil/archdiff/probes/own.go (os.WriteFile)	file_write	internal/fuzzutil/archdiff/probes	1
 internal/fuzzutil/persist/persist.go (os.OpenFile)	file_write	internal/fuzzutil/persist	1
 internal/fuzzutil/resguard/budget.go (os.WriteFile)	file_write	internal/fuzzutil/resguard	1
 internal/fuzzutil/retrofit/retrofit.go (os.OpenFile)	file_write	internal/fuzzutil/retrofit	1
@@ -171,6 +172,7 @@ scripts/fuzzing/invariant-map/main.go (os.WriteFile)	file_write	scripts/fuzzing/
 scripts/fuzzing/learner2zap/main.go (os.WriteFile)	file_write	scripts/fuzzing/learner2zap	1
 scripts/fuzzing/reachgen/cmd/reachgen/main.go (os.WriteFile)	file_write	scripts/fuzzing/reachgen/cmd/reachgen	2
 scripts/fuzzing/reencode-seeds.go (os.WriteFile)	file_write	scripts/fuzzing	1
+scripts/fuzzing/repro2http/render.go (os.WriteFile)	file_write	scripts/fuzzing/repro2http	2
 scripts/fuzzing/resguardmeasure/main.go (os.Create)	file_write	scripts/fuzzing/resguardmeasure	1
 scripts/fuzzing/resguardmeasure/main.go (os.WriteFile)	file_write	scripts/fuzzing/resguardmeasure	2
 scripts/fuzzing/resguardmeasure/report.go (os.WriteFile)	file_write	scripts/fuzzing/resguardmeasure	1
@@ -186,6 +188,8 @@ scripts/powercut-pg/main.go (os.OpenFile)	file_write	scripts/powercut-pg	1
 scripts/powercut/main.go (os.OpenFile)	file_write	scripts/powercut	1
 scripts/refactor/coretestclass/main.go (os.WriteFile)	file_write	scripts/refactor/coretestclass	1
 scripts/release/readbackkeys/probe.go (os.WriteFile)	file_write	scripts/release/readbackkeys	3
+scripts/tls-matrix/chains.go (os.Create)	file_write	scripts/tls-matrix	1
+scripts/tls-matrix/chains.go (os.WriteFile)	file_write	scripts/tls-matrix	2
 server/admin/audit_export_checkpoint.go (os.OpenFile)	file_write	server/admin	1
 server/admin/audit_export_checkpoint_key.go (os.OpenFile)	file_write	server/admin	1
 server/admin/audit_repair_row_original.go (os.OpenFile)	file_write	server/admin	1
