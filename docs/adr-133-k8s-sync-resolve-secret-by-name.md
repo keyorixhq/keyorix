@@ -98,3 +98,32 @@ A server claiming millions of list pages: 1,001 requests before, then an error (
 - A human token with a global grant that asks for an absent id gets the scope middleware's 404 `Resource not found` (no reason). The agent uses a machine token, which cannot hold the global grant; it would get 403 for such an id.
 
 **What this does NOT cover.** The 403 mapping (a 403 is still "gone", also from a proxy or a stale grant): not changed here, a separate decision. A proxy or middlebox that rewrites a 404 body to add the reason, or forges one: out of scope, the agent trusts the server's body as it trusts its values. A server that adds the reason to a wrong 404: the invariant test of the server (`TestSecretNotFound404CarriesReason`) covers only the two routes' missing-secret paths, not that no other 404 path of those handlers can claim it; the reason is attached at one helper (`sendSecretNotFound`) that is called only from the two not-found branches. Not verified: end to end against a running server; both halves are tested separately with fakes and handler tests.
+
+## Amendment (2026-12-21): no 403 and no environment-list answer is gone
+
+Supersedes the 403 line of "Status mapping" above and the environment-list notes of the 2026-12-12 amendment (#5592, #5593, #5595, #5596). Owner policy (2026-10-13): a fetch error never touches the k8s Secret.
+
+**Inventory: every 403 a machine token can get on the three routes the agent calls** (environment list, by-name, value read by id), `origin/main` 2f41e62d6:
+
+| Source | Condition | Proves a revocation? |
+| --- | --- | --- |
+| `tokenNetworkAllowed` (`auth.go`) | token used outside its allowed networks | No: network now |
+| `requireUserAndCore` | core service missing | No: server fault |
+| `RequireScopedPermission` (list, by-name) | `AuthorizePrincipal` false or a non-transient authorize error | No: never granted, removed, wrong project or environment scope all look the same |
+| `RequireScopedSecretPermission` (by id) | secret absent and caller not a global holder (anti-enumeration) | No: the secret may never have existed |
+| same | storage read fault, caller not a global holder | No: storage fault |
+| same | authorize false or error | No: as above |
+| `GetSecret` / `isPermissionRefusal` | machine fallback mismatch, `core.ErrPermissionDenied` | No: denied now |
+| `sendSecretReadRefusal` | `SecretAccessOutsideSchedule`, `SecretMaxReadsExhausted` | No: time or budget (already plain) |
+| Proxy, ingress, WAF | anything | No: not the server |
+
+Not on these routes for a machine token: MFA and account-setup gates (interactive sessions only), CSRF (cookie sessions, non-GET), restricted-PAT write gate (writes), share elevation (users). A revoked, suspended or disabled token answers 401, already never gone. Suspended and expired secrets answer 409, unchanged.
+
+**Decision.**
+- Agent: a 403 is never `ErrUpstreamGone`, whatever its body; the reason helper (`serverReason` / `goneReasons`) has no 403 entry. No row above proves a revocation, so the server emits no `access_revoked` reason.
+- Agent: the environment list is never gone. A 404 on it (any body), a 2xx list without the configured environment, and an answer that is not strictly a list (`data.environments` an array of entries with a non-zero id and a name) are plain errors that say nothing was removed and what to check.
+- Server: the by-id scope gate's 404 for a missing secret also carries `details.reason: secret_not_found`. That 404 reaches only global holders, as before; every other caller keeps the same 403 for a missing and a denied secret, so it adds no existence signal. (A machine token cannot hold the global grant, so the agent still sees the handler's 404 or the gate's 403; the change makes every missing-secret 404 on the secret routes say so.)
+
+**Consequences.** The only answer that removes a synced copy is a 404 with `secret_not_found` on by-name or the value read. Revoking an agent's grant no longer clears the cluster copy: delete the secret in Keyorix, or remove the mapping (with `cleanup`). Non-blocking owner ask K8SSYNC-GONE-1-403 (recommendation: keep the copy).
+
+**Does NOT cover.** A server that forges `secret_not_found` (trusted like its values), the operator (`operator/internal/keyorix/client.go` still maps 403 to `ErrSecretGone`; follow-up), end to end against a live cluster.

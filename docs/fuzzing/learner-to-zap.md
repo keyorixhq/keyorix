@@ -131,7 +131,15 @@ Notes for a live server: every MFA code waits for the next 30 s step (so
 `mfa-ok` scenarios take about 30 s each); login-lockout scenarios (`login-bad`,
 `mfa-fail`) assume the learner's 2-attempt lockout (the `preconditions` field),
 and a server with the default policy gives a different class; run against a
-throwaway instance.
+throwaway instance. `replay` warns on stderr when `-base` is plain `http` to a
+host that is not loopback, because real passwords and the ops token are sent
+(`TestCleartextWarning`), and refuses a scenario file with a step path that does
+not start with `/`, holds any placeholder in the path other than an identifier
+(`ID`, `USER`, `SEQ`, or a `CAPTURE` whose name ends in `_id`), names an unknown
+jar (`TestParseScenarioRejectsUnsendableSteps`), or uses a placeholder kind the
+runner does not define in any field (`TestParseScenarioRejectsUnknownPlaceholderKinds`).
+The live environment resolves only the kinds the runner defines, so the TOTP
+seed is never a placeholder value (`TestLiveEnvNeverResolvesTheTOTPSeedAsAPlaceholder`).
 
 For ZAP's own scripting, each step maps to one request in a Zest script or an
 HTTP Sender / authentication script: send `method`, `path`, `body` with the
@@ -147,6 +155,9 @@ auth-FSM tests' in-process server (fresh SQLite world, fake clock, 2-attempt
 lockout) and requires each to behave as its status says.
 `TestZapScenarios_ExportMatchesCommitted` regenerates everything and fails if a
 committed file differs (`KEYORIX_ZAP_UPDATE=1` rewrites).
+`TestZapScenarios_ReplayOverRealClient` sends one scenario through a real
+`*http.Client` to a loopback server, the path `replay` uses (the in-process
+replay never goes through a client).
 `TestZapScenarios_RedProof` wraps the router so that PAT revocation, or
 `POST /auth/logout`, answers 200 and does nothing; the scenarios that depend on
 the revoke (AT-027-02) and on the logout (AT-112-01, AT-115-01) must then fail,
