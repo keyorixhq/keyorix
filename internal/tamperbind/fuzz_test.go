@@ -83,9 +83,7 @@ func fuzzSeeds(f *testing.F) {
 
 func FuzzTamper(f *testing.F) {
 	fuzzSeeds(f)
-	if fuzzW == nil {
-		fuzzW = newWorld(f) // once per fuzz worker process; every case restores its cell
-	}
+	fuzzW = newWorld(f) // once per FuzzTamper invocation (its TempDir dies with it); every case restores its cell
 	f.Fuzz(func(t *testing.T, in []byte) {
 		if len(in) < 6 {
 			t.Skip()

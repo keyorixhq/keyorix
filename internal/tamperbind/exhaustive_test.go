@@ -93,22 +93,27 @@ func newForeign(t *testing.T) *encryption.Service {
 }
 
 // excludedClass names a class of reported cases that is left out of the
-// exhaustive runs while it is under review. The classes are tracked privately;
-// every other case must be clean.
+// exhaustive runs while it is under review. The classes are tracked privately
+// under ref, an opaque tracker id; every other case must be clean. A class that
+// stops firing must be removed together with its ref (TestExcludedClassesStillFire).
 type excludedClass struct {
 	name    string
+	ref     string
 	matches func(v violation) bool
 }
 
 var excludedClasses = []excludedClass{
 	{
 		name: "class-a-metadata-shape",
+		ref:  "KTAMPER-1-A",
 		matches: func(v violation) bool {
-			return v.col.String() == "secret_versions.encryption_metadata" && v.path == "secret-read" && isPlaintextMarker(v.dmg.raw)
+			return v.col.String() == "secret_versions.encryption_metadata" && v.path == "secret-read" &&
+				isPlaintextMarker(v.dmg.raw) && strings.Contains(v.msg, "returned different plaintext")
 		},
 	},
 	{
 		name: "class-b-version-label",
+		ref:  "KTAMPER-1-B",
 		matches: func(v violation) bool {
 			return (v.col.String() == "secret_versions.version_number" || v.col.String() == "secret_versions.secret_node_id") &&
 				v.path == "secret-read" && strings.Contains(v.msg, rollbackPrefix)
@@ -124,6 +129,57 @@ func isPlaintextMarker(raw []byte) bool {
 	}
 	var m map[string]json.RawMessage
 	return json.Unmarshal(raw, &m) == nil && len(m) == 0
+}
+
+// staleClasses names every class in classes that matches none of vs. A class that
+// no longer fires hides nothing today and would absorb a later regression of the
+// same shape, so it has to be removed (with its ref) by the PR that fixes it.
+func staleClasses(vs []violation, classes []excludedClass) []string {
+	var stale []string
+	for _, g := range classes {
+		fired := false
+		for _, v := range vs {
+			if g.matches(v) {
+				fired = true
+				break
+			}
+		}
+		if !fired {
+			stale = append(stale, g.name)
+		}
+	}
+	return stale
+}
+
+// TestExcludedClassesStillFire runs the secret_versions columns once and requires
+// every excluded class to match at least one reported violation.
+func TestExcludedClassesStillFire(t *testing.T) {
+	var all []violation
+	for _, col := range protected {
+		if col.table != "secret_versions" && col.table != "secret_nodes" {
+			continue
+		}
+		w := newWorld(t)
+		all = append(all, w.runColumn(col, realVerifiers, foreignKeySeal(w, newForeign(t)))...)
+	}
+	for _, g := range excludedClasses {
+		require.NotEmpty(t, g.ref, "class %s has no tracking ref", g.name)
+	}
+	for _, name := range staleClasses(all, excludedClasses) {
+		t.Errorf("class %s no longer fires: remove it (and its ref) in the fixing PR", name)
+	}
+}
+
+// TestStaleClassesDetectsDeadClass is the self-test of the staleness helper: a
+// class that matches nothing is reported, a live one is not.
+func TestStaleClassesDetectsDeadClass(t *testing.T) {
+	vs := []violation{{msg: "x"}}
+	classes := []excludedClass{
+		{name: "dead", ref: "R", matches: func(violation) bool { return false }},
+		{name: "live", ref: "R", matches: func(violation) bool { return true }},
+	}
+	require.Equal(t, []string{"dead"}, staleClasses(vs, classes))
+	require.Empty(t, staleClasses(nil, nil))
 }
 
 func unexplained(vs []violation) []violation {
