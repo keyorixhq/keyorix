@@ -175,6 +175,7 @@ scripts/fuzzing/resguardmeasure/main.go (os.Create)	file_write	scripts/fuzzing/r
 scripts/fuzzing/resguardmeasure/main.go (os.WriteFile)	file_write	scripts/fuzzing/resguardmeasure	2
 scripts/fuzzing/resguardmeasure/report.go (os.WriteFile)	file_write	scripts/fuzzing/resguardmeasure	1
 scripts/fuzzing/sinkmap/main.go (os.WriteFile)	file_write	scripts/fuzzing/sinkmap	2
+scripts/fuzzing/statevocab/main.go (os.WriteFile)	file_write	scripts/fuzzing/statevocab	3
 scripts/metrics/cfgkeys/main.go (os.WriteFile)	file_write	scripts/metrics/cfgkeys	1
 scripts/metrics/surfacewalk/startup.go (os.Create)	file_write	scripts/metrics/surfacewalk	1
 scripts/migrate/rssrun/main.go (os.Create)	file_write	scripts/migrate/rssrun	1
