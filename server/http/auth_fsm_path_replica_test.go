@@ -19,15 +19,24 @@ import (
 // an independent database connection with no cache wiring, so nothing evicts
 // this process's entry). The cached HTTP answer must be the very status the
 // storage HTTP path gives, and both must agree with gRPC on authentication.
-// A suspended account or a revoked credential is refused on every path.
+// A suspended account or a revoked credential is refused on every path, and so
+// is a session a one-time-password reissue deleted, while the reissued
+// account's PAT stays a restricted credential on every path (#5908).
 func TestAuthFSM_PathConsistencyAcrossReplicas(t *testing.T) {
 	ctx := context.Background()
 	type change struct {
 		name  string
 		apply func(t *testing.T, actor *core.KeyorixCore, w *authPathWorld, cred authPathCred)
-		want  string
+		want  string // "" = by kind: a session is unauthenticated, a PAT authenticated
 	}
 	changes := []change{
+		// #5908: every session is deleted (refused everywhere), the PATs stay valid as
+		// restricted credentials (authenticated, gated reads 403).
+		{"reissue-otp", func(t *testing.T, a *core.KeyorixCore, w *authPathWorld, _ authPathCred) {
+			if _, err := a.ReissueOneTimePassword(ctx, w.adminID, w.bobID); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
 		{"require-password-reset", func(t *testing.T, a *core.KeyorixCore, w *authPathWorld, _ authPathCred) {
 			if err := a.RequirePasswordReset(ctx, w.adminID, w.bobID); err != nil {
 				t.Fatal(err)
@@ -93,8 +102,15 @@ func TestAuthFSM_PathConsistencyAcrossReplicas(t *testing.T) {
 					if cached != stored {
 						t.Fatalf("cached HTTP path answers %d, storage HTTP path %d", cached, stored)
 					}
-					if got := authPathClass(stored); got != grpcAns || got != ch.want {
-						t.Fatalf("HTTP answers %d (%s), gRPC %s, want %s", stored, got, grpcAns, ch.want)
+					want := ch.want
+					if want == "" {
+						want = authPathAuthenticated
+						if kind == "session" {
+							want = authPathUnauthenticated
+						}
+					}
+					if got := authPathClass(stored); got != grpcAns || got != want {
+						t.Fatalf("HTTP answers %d (%s), gRPC %s, want %s", stored, got, grpcAns, want)
 					}
 				})
 			}
