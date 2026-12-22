@@ -1,0 +1,1 @@
+scripts/fuzzing/sdkdiff/coverage_test.go	docs/fuzzing/sdk-diff.md,server/http/handlers/openapi.yaml	the operation x SDK table in docs/fuzzing/sdk-diff.md (checked against the Coverage map; the rest of the document is not read) and the OpenAPI document the Coverage operation ids are checked against

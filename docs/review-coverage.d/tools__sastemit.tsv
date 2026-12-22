@@ -1,0 +1,1 @@
+tools/sastemit	none	-	developer tool: reads the sink inventory and source, writes ranked tuples and inert draft fuzz files under a go-tool-skipped directory; never wired into a target; not part of any shipped build	test-helper
