@@ -69,16 +69,14 @@ func runAccessRequestPendingRace(t *testing.T, f *ctaReview) {
 		errs := make([]error, n)
 		start := make(chan struct{})
 		for i := range n {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				c := f.coreA
 				if i%2 == 1 {
 					c = f.coreB
 				}
 				<-start
 				_, errs[i] = c.RequestProjectAccess(f.ctx, f.projectID, u.ID, "", "burst")
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()
