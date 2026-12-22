@@ -3,7 +3,12 @@
 // failing channel cannot affect the others (each Deliver is itself non-blocking).
 package notifychan
 
-import "github.com/keyorixhq/keyorix/internal/core"
+import (
+	"context"
+	"sync"
+
+	"github.com/keyorixhq/keyorix/internal/core"
+)
 
 // MultiSink delivers each event to every wrapped sink.
 type MultiSink struct {
@@ -28,6 +33,29 @@ func NewMulti(sinks ...core.NotificationSink) core.NotificationSink {
 	default:
 		return &MultiSink{sinks: live}
 	}
+}
+
+// ContextCloser is implemented by every sink this package builds (and by
+// MultiSink): CloseContext stops accepting events and delivers what is queued
+// until ctx ends, then logs the rest as dropped. It is the shutdown path;
+// core.NotificationSink itself declares only Deliver.
+type ContextCloser interface {
+	CloseContext(ctx context.Context)
+}
+
+// CloseContext closes every wrapped sink that can be closed, all at once so one
+// dead destination cannot use up the time the others need. It returns when all
+// have returned, which is at most ctx plus shutdownGrace after the call.
+func (m *MultiSink) CloseContext(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, s := range m.sinks {
+		cl, ok := s.(ContextCloser)
+		if !ok {
+			continue
+		}
+		wg.Go(func() { cl.CloseContext(ctx) })
+	}
+	wg.Wait()
 }
 
 // Deliver fans the event out to every wrapped sink. It reports whether ANY wrapped

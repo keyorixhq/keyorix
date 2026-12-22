@@ -222,13 +222,6 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 			in = in[1:]
 		}
 		prog := hostile.Decode(in)
-		// ARTIFACT (harness, internal/fuzzutil/hostile, outside this PR's scope): the slow-drip
-		// fault (Fault 5) writes a well-framed Content-Length answer whatever Frame says, but
-		// the plan still records the frame fault's "incomplete" verdict, so a delivered,
-		// acknowledged answer is counted as undelivered. Normalise the contradictory pair.
-		if prog.Fault == 5 {
-			prog.Frame = 0
-		}
 		h := runSIEMHostile(prov, prog, nil)
 		defer h.Close()
 		h.Finish(t.Fatalf)

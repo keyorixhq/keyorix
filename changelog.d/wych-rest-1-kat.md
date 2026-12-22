@@ -1,0 +1,2 @@
+### Testing
+- **Published-vector oracles for TOTP and bcrypt.** `validateTOTPStep` is checked against the RFC 4226 Appendix D and RFC 6238 Appendix B (SHA-1) values, and `kdfmeter.CompareHashAndPassword` against the bcrypt vectors of the pinned `golang.org/x/crypto` test file, each with a fuzz target that mutates the vector inputs and planted-defect tests showing the oracle fails on a loosened verifier. `docs/fuzzing/wycheproof-coverage.md` lists every crypto primitive with its vector source and the ones that still need vectors.

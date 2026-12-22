@@ -196,6 +196,15 @@ func (s *WebhookSink) Close() {
 	s.d.close()
 }
 
+// CloseContext is Close bounded by ctx: events still queued or in flight when it
+// ends are logged as dropped (channel and event type only). Idempotent.
+func (s *WebhookSink) CloseContext(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.d.closeContext(ctx)
+}
+
 // minSigningSecretLen is the shortest HMAC key, in bytes (112 bits), that Go's
 // FIPS 140-only mode accepts; crypto/hmac panics on a shorter one there. It
 // equals config.MinWebhookSigningSecretLen (TestMinSigningSecretLen_MatchesConfig).

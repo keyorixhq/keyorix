@@ -1,0 +1,12 @@
+diff --git a/server/http/router.go b/server/http/router.go
+--- a/server/http/router.go
++++ b/server/http/router.go
+@@ -1659,7 +1659,7 @@
+ 	}
+ 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+ 		auth := req.Header.Get("Authorization")
+-		if len(auth) < 8 || auth[:7] != "Bearer " || subtle.ConstantTimeCompare([]byte(auth[7:]), []byte(tok)) != 1 {
++		if len(auth) < 8 || auth[:7] != "Bearer " || subtle.ConstantTimeCompare([]byte(auth[7:8]), []byte(tok[:1])) != 1 {
+ 			writeJSONError(w, http.StatusUnauthorized, "Unauthorized", "unauthorized")
+ 			return
+ 		}

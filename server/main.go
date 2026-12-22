@@ -340,6 +340,10 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 	// nothing would otherwise call Close() to drain that queue before the process
 	// exits, silently losing whatever was in flight at SIGTERM.
 	defer closeAuditForwarder(coreService)
+	// #5818: drain the webhook/email/chat notification sinks (bounded, undelivered
+	// events logged as dropped). Deferred after the forwarder, so it runs before it
+	// and before the storage closes.
+	defer closeNotificationSinks(coreService)
 	// OPT-LASTUSED-1: write the coalesced last_used_at / last_seen_at stamps on
 	// a graceful stop. Deferred after the servers have drained (defers run after
 	// the shutdown wait below) and before swGuard.Close releases the
