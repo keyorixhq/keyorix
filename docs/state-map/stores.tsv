@@ -125,6 +125,7 @@ internal/fuzzutil/archdiff/probes/own.go (os.WriteFile)	file_write	internal/fuzz
 internal/fuzzutil/persist/persist.go (os.OpenFile)	file_write	internal/fuzzutil/persist	1
 internal/fuzzutil/resguard/budget.go (os.WriteFile)	file_write	internal/fuzzutil/resguard	1
 internal/fuzzutil/retrofit/retrofit.go (os.OpenFile)	file_write	internal/fuzzutil/retrofit	1
+internal/fuzzutil/sqltenant/install.go (os.WriteFile)	file_write	internal/fuzzutil/sqltenant	1
 internal/fuzzutil/stall.go (os.OpenFile)	file_write	internal/fuzzutil	1
 internal/guardrules/expiry.go (os.OpenFile)	file_write	internal/guardrules	1
 internal/guardrules/rollout.go (os.OpenFile)	file_write	internal/guardrules	1
