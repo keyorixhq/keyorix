@@ -169,6 +169,7 @@ scripts/fuzzing/configspace/runner.go (os.Create)	file_write	scripts/fuzzing/con
 scripts/fuzzing/configspace/runner.go (os.WriteFile)	file_write	scripts/fuzzing/configspace	2
 scripts/fuzzing/depmatrix/report.go (os.WriteFile)	file_write	scripts/fuzzing/depmatrix	2
 scripts/fuzzing/invariant-map/main.go (os.WriteFile)	file_write	scripts/fuzzing/invariant-map	1
+scripts/fuzzing/learner2zap/main.go (os.WriteFile)	file_write	scripts/fuzzing/learner2zap	1
 scripts/fuzzing/reachgen/cmd/reachgen/main.go (os.WriteFile)	file_write	scripts/fuzzing/reachgen/cmd/reachgen	2
 scripts/fuzzing/reencode-seeds.go (os.WriteFile)	file_write	scripts/fuzzing	1
 scripts/fuzzing/resguardmeasure/main.go (os.Create)	file_write	scripts/fuzzing/resguardmeasure	1
