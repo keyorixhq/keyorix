@@ -64,7 +64,7 @@ func TestClassify(t *testing.T) {
 		{"tenant in list negated", "SELECT * FROM secret_nodes WHERE project_id NOT IN (?)", want{Unknown, KindSelect, false, nil, "tenant-column-in-compound-predicate"}},
 		{"tenant in list then arithmetic", "SELECT * FROM secret_nodes WHERE project_id = ? + 1", want{Unknown, KindSelect, false, nil, "tenant-column-in-compound-predicate"}},
 		{"tenant after and, qualified", "SELECT * FROM secret_nodes WHERE id = ? AND secret_nodes.project_id = ?", want{Judged, KindSelect, false, []string{"id", "project_id"}, ""}},
-		{"update with subselect","UPDATE secret_nodes SET name = (SELECT name FROM users WHERE id = ?) WHERE id = ?", want{Unknown, KindUpdate, false, nil, "subselect"}},
+		{"update with subselect", "UPDATE secret_nodes SET name = (SELECT name FROM users WHERE id = ?) WHERE id = ?", want{Unknown, KindUpdate, false, nil, "subselect"}},
 		{"insert select", "INSERT INTO secret_nodes (name, project_id) SELECT name, project_id FROM environments", want{Unknown, KindInsert, false, nil, "subselect"}},
 		{"insert without column list", "INSERT INTO secret_nodes VALUES (?, ?)", want{Unknown, KindInsert, false, nil, "insert-without-column-list"}},
 
