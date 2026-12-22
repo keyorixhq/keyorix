@@ -64,7 +64,7 @@ type errorClassKnownRow struct {
 // (registered by registerErrorClassKnownOpen from init(), one file per row).
 var errorClassKnownOpen []errorClassKnownRow
 
-func registerErrorClassKnownOpen(op, what, id string) {
+func registerErrorClassKnownOpen(op, what, id string) { //nolint:unused // empty since OUTAGE-CLASS-1; the next row is a new file, see REGISTRY-ENTRIES.md
 	errorClassKnownOpen = append(errorClassKnownOpen, errorClassKnownRow{op: op, what: what, id: id})
 }
 

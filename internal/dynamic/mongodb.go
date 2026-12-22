@@ -2,6 +2,7 @@ package dynamic
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/ocsp"
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/topology"
 
 	"github.com/keyorixhq/keyorix/internal/core/dsn"
@@ -306,14 +308,24 @@ func connectMongoTracked(ctx context.Context, adminDSN string, allowPrivateNetwo
 		}
 		log.Printf("WARNING: mongodb admin_dsn host %q has tlsInsecure=true: the server certificate is not verified; dynamic_secrets.insecure_allow_plaintext_dynamic_secret_transport is explicitly enabled", u.Hostname())
 	}
-	switch {
-	case !allowPrivateNetwork:
-		opts = opts.SetDialer(DialerFunc(tracker.Wrap(guard.Dial.DialContext)))
-	case tracker != nil:
-		// The driver's own default dialer, unchanged (no SSRF guard: the operator allowed
-		// private networks); installed only so the tracker sees the connections.
-		opts = opts.SetDialer(DialerFunc(tracker.Wrap(topology.DefaultDialer.DialContext)))
+	// The driver's own default dialer when the operator allowed private networks (no
+	// SSRF guard), the egress-guarded one otherwise.
+	dial := topology.DefaultDialer.DialContext
+	if !allowPrivateNetwork {
+		dial = guard.Dial.DialContext
 	}
+	// The wire guard bounds the message length the server announces. The driver starts
+	// TLS itself on the connection its dialer returns, so with TLS on a guard inside the
+	// dialer would see TLS records: the guard dialer terminates TLS with the driver's
+	// own config and revocation check, and the driver is told not to add a second layer.
+	if opts.TLSConfig != nil {
+		tlsConfig := opts.TLSConfig
+		opts.TLSConfig = nil
+		dial = netutil.MongoGuardDialerTLS(dial, tlsConfig, netutil.MongoLimits{}, mongoRevocationCheck(opts, tlsConfig))
+	} else {
+		dial = netutil.MongoGuardDialer(dial, netutil.MongoLimits{})
+	}
+	opts = opts.SetDialer(DialerFunc(tracker.Wrap(dial)))
 	client, err := mongo.Connect(opts)
 	if err != nil {
 		return nil, fmt.Errorf("invalid mongodb admin URI: %w", err)
@@ -323,6 +335,25 @@ func connectMongoTracked(ctx context.Context, adminDSN string, allowPrivateNetwo
 		return nil, fmt.Errorf("connect to target: %w", err)
 	}
 	return client, nil
+}
+
+// mongoRevocationCheck returns the certificate revocation check the driver runs after
+// its own TLS handshake (stapled response, then the responders, unless the options
+// turn either off), for the guard dialer that now performs that handshake. It returns
+// nil in the cases where the driver runs no check: verification skipped, or revocation
+// checking disabled.
+func mongoRevocationCheck(opts *options.ClientOptions, tlsConfig *tls.Config) func(context.Context, tls.ConnectionState) error {
+	if tlsConfig.InsecureSkipVerify || (opts.DisableCertificateRevocationCheck != nil && *opts.DisableCertificateRevocationCheck) {
+		return nil
+	}
+	verifyOpts := &ocsp.VerifyOptions{
+		Cache:                   ocsp.NewCache(),
+		DisableEndpointChecking: opts.DisableOCSPEndpointCheck != nil && *opts.DisableOCSPEndpointCheck,
+		HTTPClient:              opts.HTTPClient,
+	}
+	return func(ctx context.Context, cs tls.ConnectionState) error {
+		return ocsp.Verify(ctx, cs, verifyOpts)
+	}
 }
 
 // mongoTLSEnabled reports whether adminURI's connection will use TLS:

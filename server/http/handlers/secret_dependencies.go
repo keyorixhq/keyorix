@@ -245,8 +245,7 @@ func (h *SecretHandler) GetDeploymentRotationPlan(w http.ResponseWriter, r *http
 	for _, p := range plan.Projects {
 		projectIDs = append(projectIDs, p.ProjectID)
 	}
-	if middleware.ProjectsMFABlocked(r, h.coreService, projectIDs) {
-		middleware.WriteProjectMFARequired(w)
+	if middleware.RefuseProjectsMFA(w, r, h.coreService, projectIDs) {
 		return
 	}
 	h.sendSuccess(w, plan, "")

@@ -52,6 +52,15 @@ func (e *storageReadFault) Error() string { return StorageReadUnavailableMessage
 
 func (e *storageReadFault) Unwrap() []error { return []error{ErrStorageReadUnavailable, e.cause} }
 
+// authorizeReadFault is a storageReadFault on an authorization lookup itself (a
+// per-secret ACL row, #5788), not on the target of the request. IsAuthorizeTransient
+// recognises it, so the permission gates answer 503 / Unavailable instead of the
+// 403 / PermissionDenied of "no grant". A plain storageReadFault stays out of
+// IsAuthorizeTransient on purpose: a fault reading the TARGET keeps the scope
+// resolvers' uniform 403 for callers who do not hold the permission globally
+// (STORAGE-ERR-CLASS-4).
+type authorizeReadFault struct{ storageReadFault }
+
 // isPositiveNotFound reports whether a storage read error is a definitive "no such
 // row": gorm.ErrRecordNotFound (which LocalStorage's getters wrap with %w even when
 // they prefix their own text) or one of the typed not-found sentinels. Anything
@@ -126,6 +135,9 @@ func StorageReadFaultDetail(err error) string {
 	var f *storageReadFault
 	if errors.As(err, &f) && f.cause != nil {
 		return f.cause.Error()
+	}
+	if af, ok := errors.AsType[*authorizeReadFault](err); ok && af.cause != nil {
+		return af.cause.Error()
 	}
 	return err.Error()
 }
