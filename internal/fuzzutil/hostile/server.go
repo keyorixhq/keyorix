@@ -147,7 +147,10 @@ func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, 
 			pl.enc, pl.seen, pl.complete = "gzip", nil, false
 		}
 	}
-	if active && p.Frame > 0 {
+	// slow-drip answers with its own well-formed Content-Length framing (writeRaw), so the
+	// frame fault is never written and must not leave its verdict in the plan.
+	slowDrip := active && p.Fault > 0 && faults[p.Fault-1] == "slow-drip"
+	if active && p.Frame > 0 && !slowDrip {
 		pl.frame = frames[p.Frame-1]
 		switch pl.frame {
 		case "cl-too-long", "chunk-unterminated", "chunk-huge-size":
