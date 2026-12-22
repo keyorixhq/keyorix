@@ -219,13 +219,7 @@ var pairRegisters = []*pairRegister{
 				return cpCreated(err, err != nil && strings.Contains(err.Error(), "already have a pending access request")), true
 			})
 		},
-		probe: cpProbePending,
-		// Known-open: the one-pending-request rule is a read followed by an insert,
-		// so concurrent requests can each pass the read. Tolerated as exactly that
-		// shape (every create succeeds or answers the duplicate refusal, the count
-		// grows by the creates that succeeded); remove when the rule is enforced
-		// at the insert (#5781).
-		knownOpen: &cpKnownOpen{shape: "#5781 concurrent requests each pass the one-pending check", model: cpCountingModel()}},
+		probe: cpProbePending},
 	{name: "pat-revoke-use", model: linearize.RevocableModel,
 		prepare: cpPreparePAT,
 		op: func(w *clWorld, fx *cpFixture, rec *linearize.Recorder, gi int, sel byte) {
@@ -276,33 +270,6 @@ func cpDecided(err error) string {
 		return "refused"
 	}
 	return linearize.Unexpected(err)
-}
-
-// cpCountingModel is the known-open fingerprint for duplicate creates: the state
-// is the row count; a create may succeed at any count (the tolerated shape) and
-// adds one, a refusal needs a row, and a probe must report the exact count.
-func cpCountingModel() porcupine.Model {
-	return porcupine.Model{
-		Init: func() any { return 0 },
-		Step: func(state, input, output any) (bool, any) {
-			n, out := state.(int), output.(string)
-			if input.(linearize.SetOp) == linearize.SetCreate {
-				switch out {
-				case "created":
-					return true, n + 1
-				case "exists":
-					return n > 0, n
-				}
-				return false, n
-			}
-			want := map[int]string{0: "absent", 1: "present"}[n]
-			if n > 1 {
-				want = fmt.Sprintf("unexpected: %d rows", n)
-			}
-			return out == want, n
-		},
-		DescribeOperation: func(in, out any) string { return fmt.Sprintf("%v -> %v", in, out) },
-	}
 }
 
 // cpCount maps a row count to the Set model's probe outcomes.
