@@ -156,6 +156,21 @@ not_run() {
     log "NOT RUN: $1: $3"
 }
 
+# rejected_by_verification <verifier-key> <exit code> <output>: succeeds only when the
+# failure is the verifier refusing the certificate chain or name, not a connect error.
+rejected_by_verification() {
+    local key="$1" rc="$2" out="$3"
+    case "$key" in
+    go) grep -Eq 'x509:|tls: failed to verify' <<<"$out" ;;
+    openssl:*) grep -Eq 'verify error|certificate verify failed|Verify return code: [1-9]' <<<"$out" ;;
+    curl) [ "$rc" -eq 60 ] || { [ "$rc" -eq 35 ] && grep -Eiq 'certificate|SSL' <<<"$out"; } ;;
+    java) grep -Eq 'CertificateException|CertPathValidatorException|PKIX path|No subject alternative' <<<"$out" ;;
+    python-*) grep -Eq 'SSLCertVerificationError|CertificateError|certificate verify failed' <<<"$out" ;;
+    macos) grep -Eq 'Cert Verify Result|CSSMERR_' <<<"$out" ;;
+    *) return 1 ;;
+    esac
+}
+
 # run_one <verifier-key> <label> <version> <case line fields...>
 run_one() {
     local key="$1" label="$2" ver="$3" id="$4" trust="$5" port="$6" host="$7" expect="$8" scope="$9" chain="${10}"
@@ -179,10 +194,15 @@ run_one() {
     esac
     local out rc=0 actual
     out="$("${cmd[@]}" </dev/null 2>&1)" || rc=$?
-    if [ "$rc" -eq 0 ]; then actual=accept; else actual=reject; fi
     if [ "$key" = python-requests ] && [ "$rc" -eq 3 ]; then
         return 3
     fi
+    # A non-zero exit is a "reject" only when the output shows that certificate
+    # verification itself failed. Anything else (connection refused, timeout, a server
+    # that died, a wrong argument) is a harness error: "error", which becomes INVALID.
+    if [ "$rc" -eq 0 ]; then actual=accept
+    elif rejected_by_verification "$key" "$rc" "$out"; then actual=reject
+    else actual=error; fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$ver" "$id" "$scope" "$expect" "$actual" \
         "$(printf '%s ' "${cmd[@]}" | clean)" "$(printf '%s' "$out" | clean)" >>"$RAW"
 }
@@ -194,6 +214,14 @@ run_verifier() { # <key> <label> <version>
         run_one "$key" "$label" "$ver" "$id" "$trust" "$port" "$host" "$expect" "$scope" "$chain" || rc=$?
         [ "$rc" -eq 3 ] && break
     done <"$CASES"
+    # the verifier's own control again after every case: a server that died or a
+    # verifier that broke between rows makes the whole verifier INVALID (see section 5)
+    if [ "$rc" -ne 3 ]; then
+        local post
+        post="$(awk -F'\t' '$1 == "A-control" {print; exit}' "$CASES")"
+        IFS=$'\t' read -r id trust port host expect scope chain <<<"$post"
+        run_one "$key" "$label" "$ver" "A-control-post" "$trust" "$port" "$host" "$expect" "$scope" "$chain" || rc=$?
+    fi
     return "$rc"
 }
 
@@ -264,16 +292,21 @@ not_run "Firefox" "-" "browser run not automated here: needs Playwright and Fire
 not_run "Safari" "-" "Safari's UI cannot be driven from a session"
 not_run "Windows CryptoAPI" "-" "no Windows host available"
 
-# ---- 5. results: PASS/FAIL, INVALID when a verifier's own positive control failed --------
+# ---- 5. results: PASS/FAIL; INVALID when the row was a harness error (actual "error"),
+# when a verifier's own positive control failed (its rejects prove nothing) or when its
+# control failed again after the case loop (the whole verifier is INVALID) --------------
 RES="$WORK/results.tsv"
 awk -F'\t' -v OFS='\t' '
 NR == FNR {
     if ($3 ~ /^(real-dns|real-ip|A-control|B-control)$/ && $6 != "accept") bad[$1] = 1
+    if ($3 == "A-control-post" && $6 != "accept") broke[$1] = 1
     next
 }
 {
     r = $6
     if ($6 == "NOT RUN") res = "NOT RUN"
+    else if ($1 in broke) res = "INVALID"
+    else if ($6 == "error") res = "INVALID"
     else if ($6 == $5) res = (($1 in bad) && $5 == "reject") ? "INVALID" : "PASS"
     else res = "FAIL"
     if ($6 == "NOT RUN") { actual = "-" } else { actual = $6 }
