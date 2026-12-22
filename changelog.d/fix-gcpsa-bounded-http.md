@@ -1,0 +1,3 @@
+### Fixed
+
+- The `gcp-service-account` rotation executor no longer uses the Google SDK's default HTTP client for IAM calls. The client now has a 30 s timeout, refuses redirects, refuses link-local dials and caps the inflated response body at 1 MiB, so a hostile or compromised endpoint can no longer hang a rotation, bounce the credentialed request elsewhere or exhaust memory with a gzip bomb. Google credentials still attach to every request. Because the SDK default client is replaced, custom HTTP settings applied to it no longer affect IAM calls; the transport still honours `HTTPS_PROXY`. Fixes #5821.

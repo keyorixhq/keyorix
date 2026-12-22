@@ -15,10 +15,21 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net/http"
 	"strings"
+	"time"
 
+	"golang.org/x/oauth2"
 	iam "google.golang.org/api/iam/v1"
+	"google.golang.org/api/option"
+	htransport "google.golang.org/api/transport/http"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
+
+// gcpHTTPTimeout bounds every IAM call end to end (headers and body), like azureHTTPTimeout.
+// A variable only so a test can shorten it; nothing else assigns it.
+var gcpHTTPTimeout = 30 * time.Second
 
 // gcpServiceAccountMaxKeys is GCP's per-account limit on user-managed keys; free a slot
 // before creating when already at the limit.
@@ -48,6 +59,8 @@ type GCPServiceAccountKeyExecutor struct {
 	name        string
 	allowedRefs []string
 	newClient   func(ctx context.Context) (gcpKeyAPI, error)
+	// test is the zero value in production; see gcpTestEndpoint.
+	test gcpTestEndpoint
 }
 
 // NewGCPServiceAccountKeyExecutor builds a GCP service-account key rotation executor.
@@ -74,11 +87,49 @@ func (e *GCPServiceAccountKeyExecutor) client(ctx context.Context) (gcpKeyAPI, e
 	if e.newClient != nil {
 		return e.newClient(ctx)
 	}
-	svc, err := iam.NewService(ctx)
+	svc, err := newGCPIAMService(ctx, connect.HardenedTransport(), e.test)
 	if err != nil {
 		return nil, fmt.Errorf("gcp-service-account: new client: %w", err)
 	}
 	return &gcpIAMClient{svc: svc}, nil
+}
+
+// newGCPIAMService builds the IAM service over base (issue #5821): a client with a timeout
+// and no redirects, over the connect package's hardened transport (post-decompression
+// response cap, link-local-refusing dialer) instead of the SDK default.
+//
+// option.WithHTTPClient would REPLACE the SDK's authenticated transport, so the client is
+// not handed over as-is: htransport.NewTransport layers the Application Default Credentials
+// (OAuth2 bearer token, user agent, quota project) on top of base, and that authenticated
+// transport is what the http.Client carries. The credential lookup and token refresh keep
+// using their own HTTP client (the metadata server, the OAuth2 token endpoint); only the
+// IAM API calls go through base.
+func newGCPIAMService(ctx context.Context, base http.RoundTripper, test gcpTestEndpoint) (*iam.Service, error) {
+	authOpts := []option.ClientOption{option.WithScopes(iam.CloudPlatformScope)}
+	svcOpts := []option.ClientOption{}
+	if test.tokenSource != nil {
+		authOpts = append(authOpts, option.WithTokenSource(test.tokenSource))
+	}
+	if test.noAuth {
+		authOpts = append(authOpts, option.WithoutAuthentication())
+	}
+	if test.endpoint != "" {
+		svcOpts = append(svcOpts, option.WithEndpoint(test.endpoint))
+	}
+	authed, err := htransport.NewTransport(ctx, base, authOpts...)
+	if err != nil {
+		return nil, err
+	}
+	hc := &http.Client{Transport: authed, Timeout: gcpHTTPTimeout, CheckRedirect: connect.RefuseRedirect}
+	return iam.NewService(ctx, append(svcOpts, option.WithHTTPClient(hc))...)
+}
+
+// gcpTestEndpoint is the zero value in production. Tests set it to aim the real client at an
+// httptest IAM endpoint with a fixed token source; the transport stays the hardened one.
+type gcpTestEndpoint struct {
+	endpoint    string
+	tokenSource oauth2.TokenSource
+	noAuth      bool // the hostile-fuzz harness has no credentials to attach
 }
 
 // isServiceAccountEmail reports whether ref has the shape of a GCP service-account
