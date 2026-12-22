@@ -56,9 +56,10 @@ type niObs struct {
 }
 
 var (
-	niTSRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}`)
-	niIDKeys = regexp.MustCompile(`(?i)^(id|.*_id|.*Id|request_id|trace_id)$`)
+	niIDKeys = regexp.MustCompile(`^(id|ID|.*_id|[a-z]+Id|request_id|trace_id)$`)
 	niTSKeys = regexp.MustCompile(`(?i)(_at|_time|timestamp|expires|expiry)$`)
+	// niCountKeys picks the numeric fields niShape records by path.
+	niCountKeys = regexp.MustCompile(`(?i)(total|count|page|size|limit|offset|next)`)
 )
 
 // niMaskedKeys lists deployment-wide counters that legitimately differ, each with the design
@@ -87,9 +88,6 @@ func niMask(v any, key string) any {
 		if niIDKeys.MatchString(key) {
 			return "<id>"
 		}
-		if s, ok := x.(string); ok && (niTSRe.MatchString(s) || niTSKeys.MatchString(key)) {
-			return "<ts>"
-		}
 		if niTSKeys.MatchString(key) {
 			return "<ts>"
 		}
@@ -112,7 +110,7 @@ func niShape(v any, path string, out map[string]float64) {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, e := range x {
-			if n, ok := e.(float64); ok && regexp.MustCompile(`(?i)(total|count|page|size|limit|offset|next)`).MatchString(k) {
+			if n, ok := e.(float64); ok && niCountKeys.MatchString(k) {
 				out[path+"."+k] = n
 			}
 			niShape(e, path+"."+k, out)
@@ -178,6 +176,7 @@ type niWorld struct {
 	bobTok, nobodyTok            string
 	adminID, carolID, memberRole uint
 	pID, ePID, qID, eQID         uint
+	sqID                         uint // secret "sq" in project Q (B's own project)
 }
 
 func niBuildTemplate(tb testing.TB) *niWorld {
@@ -221,8 +220,12 @@ func niBuildTemplate(tb testing.TB) *niWorld {
 		name      string
 		proj, env uint
 	}{{"sq", w.qID, w.eQID}, {"pseed", w.pID, w.ePID}} {
-		if _, err := c.CreateSecret(ctx, &core.CreateSecretRequest{Name: s.name, Value: []byte("v-" + s.name), ProjectID: s.proj, EnvironmentID: s.env, Type: "password", CreatedBy: "testadmin", OwnerID: admin.ID}); err != nil {
+		sec, err := c.CreateSecret(ctx, &core.CreateSecretRequest{Name: s.name, Value: []byte("v-" + s.name), ProjectID: s.proj, EnvironmentID: s.env, Type: "password", CreatedBy: "testadmin", OwnerID: admin.ID})
+		if err != nil {
 			tb.Fatalf("secret %s: %v", s.name, err)
+		}
+		if s.name == "sq" {
+			w.sqID = sec.ID
 		}
 	}
 	// member role: secrets.read + secrets.write
@@ -284,6 +287,7 @@ type niRun struct {
 	router  http.Handler
 	seq     int
 	applied int
+	hooks   bool // red-proof hook probes are part of the script (a plant is installed)
 }
 
 func niOpen(tb testing.TB, w *niWorld, plant niPlant) *niRun {
@@ -303,7 +307,7 @@ func niOpen(tb testing.TB, w *niWorld, plant niPlant) *niRun {
 	if plant != nil {
 		h = plant(h, db)
 	}
-	return &niRun{w: w, db: db, c: c, router: h}
+	return &niRun{w: w, db: db, c: c, router: h, hooks: plant != nil}
 }
 
 func (r *niRun) close() {
@@ -396,7 +400,9 @@ func (r *niRun) niApply(program []byte) {
 
 const niGuessIDs = 20
 
-func niProbeScript(w *niWorld) []struct {
+// niProbeScript is B's fixed script. hooks adds the probes that only the red-proof plants
+// answer (the real router answers 404 on them), so production passes do not pay for them.
+func niProbeScript(w *niWorld, hooks bool) []struct {
 	name, method, target string
 	body                 any
 } {
@@ -411,24 +417,35 @@ func niProbeScript(w *niWorld) []struct {
 		{"secrets.page", "GET", "/api/v1/secrets/?page=1&page_size=1", nil},
 		{"secrets.search", "GET", "/api/v1/secrets/?search=n", nil},
 		{"secrets.search2", "GET", "/api/v1/secrets/?search=pseed", nil},
-		{"users.search", "GET", "/api/v1/users/search?q=ni", nil},
 		{"environments", "GET", "/api/v1/environments", nil},
+		// reachable by B (project member of Q, or holder of system.read): per-caller aggregates
+		// and audit views that could carry P's activity. niMustBe2xx pins them as reachable.
+		{"dashboard.stats", "GET", "/api/v1/dashboard/stats", nil},
+		{"secret.audit.q", "GET", fmt.Sprintf("/api/v1/secrets/%d/audit", w.sqID), nil},
+		{"export.inventory.q", "GET", fmt.Sprintf("/api/v1/projects/%d/secrets/inventory.csv", w.qID), nil},
+		{"notifications", "GET", "/api/v1/notifications", nil},
+		// uniform-denial only: gated on a global grant (users.read / audit.read), which makes
+		// the holder not a non-member, so B always gets the same constant 403 here.
+		{"users.search", "GET", "/api/v1/users/search?q=ni", nil},
 		{"audit.logs", "GET", "/api/v1/audit/logs", nil},
 		{"audit.search", "GET", "/api/v1/audit/search?q=secret", nil},
 		{"export.inventory", "GET", "/api/v1/secrets/inventory.csv", nil},
-		{"notifications", "GET", "/api/v1/notifications", nil},
 		{"create.project.collide.orig", "POST", "/api/v1/projects", map[string]any{"name": "projp"}},
 		{"create.project.collide.renamed", "POST", "/api/v1/projects", map[string]any{"name": "pp0"}},
 		{"create.project.collide.new", "POST", "/api/v1/projects", map[string]any{"name": "px0"}},
-		{"ni.summary", "GET", "/api/v1/ni/projects-summary", nil}, // hook for the red proofs
+	}
+	if hooks {
+		s = append(s, p{"ni.summary", "GET", "/api/v1/ni/projects-summary", nil})
 	}
 	for i := 1; i <= niGuessIDs; i++ {
 		id := strconv.Itoa(i)
 		s = append(s,
 			p{"project." + id, "GET", "/api/v1/projects/" + id, nil},
 			p{"secret." + id, "GET", "/api/v1/secrets/" + id, nil},
-			p{"ni.probe." + id, "GET", "/api/v1/ni/probe?id=" + id, nil}, // hook for the red proofs
 		)
+		if hooks {
+			s = append(s, p{"ni.probe." + id, "GET", "/api/v1/ni/probe?id=" + id, nil})
+		}
 	}
 	for _, pid := range []uint{w.pID, w.pID + 1} {
 		for _, n := range []string{"n0", "n1", "pseed", "sq"} {
@@ -436,6 +453,10 @@ func niProbeScript(w *niWorld) []struct {
 		}
 		s = append(s, p{fmt.Sprintf("create.secret.%d", pid), "POST", "/api/v1/secrets", map[string]any{"name": "n0", "value": "vb", "project_id": pid, "environment_id": w.ePID, "type": "password"}})
 	}
+	// B's own write path in Q (bob holds secrets.write there; nobody gets a denial). A 2xx
+	// makes B's own activity part of what is observed. The name is unique per run, so it
+	// cannot collide with anything A did in P.
+	s = append(s, p{"create.secret.q", "POST", "/api/v1/secrets", map[string]any{"name": "nib-own", "value": "vb", "project_id": w.qID, "environment_id": w.eQID, "type": "password"}})
 	for _, pn := range []string{"projp", "pp0", "pp1", "pp2", "pp3", "px0", "px1"} {
 		for _, n := range []string{"n0", "pseed"} {
 			s = append(s, p{"ref." + pn + "." + n, "GET", "/api/v1/secrets/value?ref=" + pn + "/prod/" + n, nil})
@@ -446,7 +467,7 @@ func niProbeScript(w *niWorld) []struct {
 
 func (r *niRun) probe(tok string) []niObs {
 	var out []niObs
-	for _, p := range niProbeScript(r.w) {
+	for _, p := range niProbeScript(r.w, r.hooks) {
 		code, body := r.do(tok, p.method, p.target, p.body)
 		out = append(out, niObs{probe: p.name, status: code, body: body})
 	}
@@ -503,6 +524,33 @@ var niSeeds = map[string][]byte{
 	"revoke":  {6, 0, 7, 0},
 	"restore": {3, 0, 4, 0, 1, 2},
 	"mixed":   {0, 1, 1, 3, 5, 0, 6, 0, 8, 1, 7, 0, 2, 0, 3, 0, 4, 0},
+}
+
+// niMustBe2xx are the probes B can reach. They carry the claim: a probe that is a constant
+// denial for both profiles proves nothing about non-interference, so these must answer 2xx.
+var niMustBe2xx = []string{
+	"projects", "secrets", "environments", "notifications",
+	"dashboard.stats", "secret.audit.q", "export.inventory.q", "create.secret.q",
+}
+
+// TestNonInterference_ProbesReachable is the non-vacuity guard: it runs the script once as
+// bob on the template and fails unless every niMustBe2xx probe answers 2xx. It does not
+// check that the denial-only probes are denied, nor that the answers are right.
+func TestNonInterference_ProbesReachable(t *testing.T) {
+	w := niTemplate(t)
+	run := niOpen(t, w, nil)
+	defer run.close()
+	got := map[string]int{}
+	for _, o := range run.probe(w.bobTok) {
+		got[o.probe] = o.status
+	}
+	for _, name := range niMustBe2xx {
+		if code, ok := got[name]; !ok {
+			t.Errorf("probe %q is not in the script", name)
+		} else if code < 200 || code >= 300 {
+			t.Errorf("probe %q answers %d to bob; a probe B cannot reach tests nothing", name, code)
+		}
+	}
 }
 
 func TestNonInterference_Seeds(t *testing.T) {

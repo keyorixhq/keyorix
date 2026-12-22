@@ -31,23 +31,33 @@ For every probe the observation is the tuple
 | pagination (page, page size, totals, next markers) | exact |
 | error strings | exact (as part of the body) |
 | order of list items | exact |
-| audit entries visible to B | the body of B's audit reads |
+| audit entries visible to B | the body of B's project-scoped secret audit read |
 
 Probes (fixed script, fed only with B's token): project list, project get by guessed
 ids, secret list (plain, paginated, with a search term), secret get by guessed ids,
 by-name and by-ref lookups of guessed names, create with names that collide with
-what A may have made (project and secret), user search, environments list,
-audit list/search, notifications list, an export (`/secrets/inventory.csv`).
+what A may have made (project and secret), B's own create in its own project,
+environments list, notifications list, dashboard stats, the audit view of a secret
+in B's project (`/secrets/{id}/audit`) and the inventory export of B's project
+(`/projects/{id}/secrets/inventory.csv`).
+
+User search, the deployment-wide audit list/search and the global inventory export
+(`/secrets/inventory.csv`) need a global grant (`users.read`, `audit.read`). A holder of
+one is not a non-member, so B always gets the same constant 403 there: those probes
+are compared as a **uniform denial only** and say nothing about audit or export
+content. `TestNonInterference_ProbesReachable` fails unless the probes that carry the
+claim answer 2xx to B, so a probe cannot silently become a constant denial.
 
 ## Masking rule (what may legitimately differ)
 
 Shared state exists, and a difference that is only the shared state is not a leak:
 
 1. **Id sequences.** Auto-increment ids that A's actions consume. Values of keys
-   `id`, `*_id`, `ID`, `request_id`, `trace_id` are replaced with `<id>`.
+   `id`, `ID`, `*_id`, camelCase `*Id` (lower-case prefix), `request_id`, `trace_id` are replaced with `<id>`.
    Ids B asks about (the guessed ids) are part of the probe, not of the response.
-2. **Timestamps.** RFC 3339 values and unix-epoch-looking values under keys ending
-   `_at`, `_time`, `timestamp`, `expires`, are replaced with `<ts>`.
+2. **Timestamps.** Values under keys ending `_at`, `_time`, `timestamp`, `expires`,
+   `expiry` (case-insensitive) are replaced with `<ts>`; a date-looking value under any
+   other key is compared.
 3. **Global counters** that count the whole deployment by design are listed in the
    `niMaskedKeys` table of the harness with the design reason; none is listed today.
 
