@@ -11,7 +11,6 @@ type fake struct {
 	uniq, look func(a, b string) bool
 	denyMatch  func(a, b string) bool // does a deny-list entry match this name
 	names      []string               // created, id = index+1
-	allowAll   bool                   // planted: deny-list miss means allow
 }
 
 func exact(a, b string) bool { return a == b }
