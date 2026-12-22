@@ -134,11 +134,11 @@ func (inv Inventory) CBOM(opts CBOMOptions) ([]byte, error) {
 	seen := map[string]bool{}
 	for _, a := range inv.Assets {
 		r := assetRef(a.ID)
-		if seen[r] {
-			// A duplicate bom-ref makes the document schema-invalid (#5676).
+		if seen[refKey(r)] {
+			// A duplicate bom-ref (as encoded, see refKey) makes the document schema-invalid (#5676).
 			return nil, fmt.Errorf("duplicate asset id %q: two assets would share bom-ref %q", a.ID, r)
 		}
-		seen[r] = true
+		seen[refKey(r)] = true
 		algoRes.add(algoRef(a), algorithmComponent(a, ""))
 		if a.Certificate != nil && a.Certificate.SignatureAlgorithm != "" {
 			sigRes.add(sigAlgoRef(a.Certificate.SignatureAlgorithm), signatureAlgorithmComponent(a.Certificate.SignatureAlgorithm, ""))
