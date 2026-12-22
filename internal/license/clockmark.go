@@ -1,0 +1,201 @@
+package license
+
+import (
+	"context"
+	"log"
+	"sync"
+	"time"
+)
+
+// The clock high-water mark (LICENCE-CLOCK-HWM-1, #5820): the latest wall-clock time this
+// deployment has recorded, kept in system_metadata so every replica and every restart shares
+// it. The licence gate evaluates with it (licenseverify.EvaluateWithClockMark): a host clock
+// more than a day behind the mark was set back, and a validly signed licence degrades to the
+// community baseline, as for a clock before issued_at. The mark never touches start-up,
+// secrets access or unlicensed features; it only changes what the licence grants.
+//
+// Rules, each enforced in Observe:
+//   - The mark only moves forward, by compare-and-set, so replicas never lower it.
+//   - It is written at start and then once an hour per replica (ClockMarkInterval).
+//   - A forward step that the process cannot account for is a jump: at start, more than
+//     ClockMarkMaxStartStep past the mark; while running, a wall clock that moved more than
+//     clockMarkSlack beyond the monotonic clock since the last observation. A jump is not
+//     recorded until the wall clock has kept tracking the monotonic clock from it for
+//     ClockMarkJumpConfirm, so a bad NTP answer or a wrong BIOS date that is corrected
+//     within a day leaves no trace. A jump that held longer is recorded; the offline
+//     recovery is `keyorix-server admin license-clock-reset`.
+//   - A storage fault never grants more than before and never degrades a valid licence: the
+//     last known mark stays in memory (zero until one was read, which is Evaluate's
+//     behaviour) and the fault is logged.
+//   - A stored mark lower than the one in memory (an older backup restored under a running
+//     server) is raised back to the in-memory value: the higher one wins.
+
+// ClockMarkKey is the system_metadata key of the mark (an RFC 3339 UTC time).
+const ClockMarkKey = "license_clock_high_water"
+
+// ClockMarkInterval is how often a running server records the mark.
+const ClockMarkInterval = time.Hour
+
+// ClockMarkMaxStartStep is the largest forward step past the mark a starting server records
+// at once; a larger one (a long shutdown, or a clock far ahead) waits ClockMarkJumpConfirm.
+const ClockMarkMaxStartStep = 7 * 24 * time.Hour
+
+// ClockMarkJumpConfirm is how long a forward jump must hold before it is recorded.
+const ClockMarkJumpConfirm = 24 * time.Hour
+
+// clockMarkSlack is the wall-vs-monotonic drift tolerated between observations (NTP slews,
+// scheduling delay) before a forward move counts as a jump.
+const clockMarkSlack = time.Hour
+
+// ClockMarkStore is the storage the mark needs: the system_metadata reads and
+// compare-and-set writes of internal/core/storage.Storage.
+type ClockMarkStore interface {
+	GetSystemMetadata(ctx context.Context, key string) (string, bool, error)
+	CompareAndSetSystemMetadata(ctx context.Context, key, old string, oldFound bool, value string) (bool, error)
+}
+
+// ClockMark keeps the mark: the last known value in memory for the gate, and the
+// observation state that decides when the wall clock may move it.
+type ClockMark struct {
+	store ClockMarkStore
+	wall  func() time.Time     // wall clock
+	mono  func() time.Duration // monotonic time since construction
+	logf  func(format string, args ...any)
+
+	mu       sync.Mutex
+	mark     time.Time // highest mark known (stored or recorded here)
+	haveLast bool      // an observation of this process was taken without a jump
+	lastWall time.Time
+	lastMono time.Duration
+	pending  bool // a forward jump is being confirmed
+	pendWall time.Time
+	pendMono time.Duration
+}
+
+// NewClockMark returns a keeper over store using the host clock. Call Observe at start and
+// every ClockMarkInterval; hand Mark to licenseverify.Gate.SetClockMark.
+func NewClockMark(store ClockMarkStore) *ClockMark {
+	start := time.Now()
+	return newClockMark(store, time.Now, func() time.Duration { return time.Since(start) }, log.Printf)
+}
+
+func newClockMark(store ClockMarkStore, wall func() time.Time, mono func() time.Duration, logf func(string, ...any)) *ClockMark {
+	return &ClockMark{store: store, wall: wall, mono: mono, logf: logf}
+}
+
+// Mark returns the last known mark (zero when none was read yet). It never touches storage.
+func (c *ClockMark) Mark() time.Time {
+	if c == nil {
+		return time.Time{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.mark
+}
+
+// Observe reads the stored mark, merges it into memory, and records the host clock (or the
+// higher in-memory mark) when the rules allow. A storage fault is logged and returned (for
+// the scheduler's outcome); the licence gate keeps the last known mark either way.
+func (c *ClockMark) Observe(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now, mono := c.wall().UTC(), c.mono()
+
+	raw, found, stored, err := c.read(ctx)
+	if err != nil {
+		c.logf("License clock mark: cannot read the recorded mark: %v (keeping the last known mark %s)", err, fmtMark(c.mark))
+		return err
+	}
+	c.mark = maxTime(c.mark, stored)
+	target := maxTime(c.mark, c.decide(now, mono))
+	// Two tries: a lost swap means another replica wrote; re-read and write only if still higher.
+	for range 2 {
+		if !target.After(stored) {
+			return nil
+		}
+		swapped, werr := c.store.CompareAndSetSystemMetadata(ctx, ClockMarkKey, raw, found, target.Format(time.RFC3339Nano))
+		if werr != nil {
+			c.logf("License clock mark: cannot record %s: %v (kept in memory)", fmtMark(target), werr)
+			c.mark = target
+			return werr
+		}
+		if swapped {
+			c.mark = target
+			return nil
+		}
+		if raw, found, stored, err = c.read(ctx); err != nil {
+			c.logf("License clock mark: cannot re-read the recorded mark: %v (kept %s in memory)", err, fmtMark(target))
+			c.mark = target
+			return err
+		}
+		c.mark = maxTime(c.mark, stored)
+		target = maxTime(target, c.mark)
+	}
+	c.mark = target // two lost swaps: keep it here, the next observation writes it
+	return nil
+}
+
+// read returns the stored raw value and its time. An unparseable value counts as no mark
+// (it is replaced by the next write), and is logged.
+func (c *ClockMark) read(ctx context.Context) (raw string, found bool, t time.Time, err error) {
+	raw, found, err = c.store.GetSystemMetadata(ctx, ClockMarkKey)
+	if err != nil || !found {
+		return raw, found, time.Time{}, err
+	}
+	t, perr := time.Parse(time.RFC3339Nano, raw)
+	if perr != nil {
+		c.logf("License clock mark: the recorded value is not a time (%d bytes); treating it as unset", len(raw))
+		return raw, found, time.Time{}, nil
+	}
+	return raw, found, t.UTC(), nil
+}
+
+// decide applies the jump rules to the host clock reading and returns the time to record,
+// or zero for none.
+func (c *ClockMark) decide(now time.Time, mono time.Duration) time.Time {
+	var jump bool
+	if c.haveLast {
+		jump = now.Sub(c.lastWall)-(mono-c.lastMono) > clockMarkSlack
+	} else {
+		jump = !c.mark.IsZero() && now.Sub(c.mark) > ClockMarkMaxStartStep
+	}
+	if !jump {
+		c.pending = false
+		c.haveLast, c.lastWall, c.lastMono = true, now, mono
+		if now.After(c.mark) {
+			return now
+		}
+		return time.Time{}
+	}
+	if c.pending {
+		drift := now.Sub(c.pendWall) - (mono - c.pendMono)
+		if drift <= clockMarkSlack && drift >= -clockMarkSlack {
+			if mono-c.pendMono < ClockMarkJumpConfirm {
+				return time.Time{}
+			}
+			c.logf("License clock mark: the host clock has stayed %s ahead of the recorded mark %s for %s; recording it",
+				now.Sub(c.mark).Round(time.Minute), fmtMark(c.mark), ClockMarkJumpConfirm)
+			c.pending = false
+			c.haveLast, c.lastWall, c.lastMono = true, now, mono
+			return now
+		}
+	}
+	c.pending, c.pendWall, c.pendMono = true, now, mono
+	c.logf("License clock mark: the host clock (%s) jumped ahead of the recorded mark %s; it is recorded only if it holds for %s",
+		fmtMark(now), fmtMark(c.mark), ClockMarkJumpConfirm)
+	return time.Time{}
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+func fmtMark(t time.Time) string {
+	if t.IsZero() {
+		return "(none)"
+	}
+	return t.UTC().Format(time.RFC3339)
+}
