@@ -135,7 +135,7 @@ func runPostureYAML(t *testing.T, data []byte, raw map[string]any, env map[strin
 	c := newTestCore(t)
 	h, err := NewRouter(cfg, c)
 	if err != nil {
-		return postureOutcome{Stage: "router", Err: "router refused"}, data
+		return postureOutcome{Stage: "router", Err: err.Error()}, data
 	}
 	walk := h
 	if wrap != nil {
@@ -195,17 +195,20 @@ func TestConfigPostureOracle_Seeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(i18n.ResetForTesting)
-	const n = 150
+	n := 150
+	if v, err := strconv.Atoi(os.Getenv("KPOSTURE_SEEDS")); err == nil && v > 0 {
+		n = v // wider survey; the default keeps the test fast
+	}
 	stages := map[string]int{}
 	refusals := map[string]int{}
 	implicit := map[string]int{}
-	for seed := int64(1); seed <= n; seed++ {
+	for seed := int64(1); seed <= int64(n); seed++ {
 		// A subtest per seed: t.Setenv is restored when the subtest ends, so one
 		// configuration's environment never leaks into the next.
 		t.Run("seed"+strconv.FormatInt(seed, 10), func(t *testing.T) {
 			o, data := runFromBytes(t, postureBytes(seed, 4096), nil)
 			stages[o.Stage]++
-			if o.Stage == "validate" || o.Stage == "load" {
+			if o.Stage != "accepted" {
 				refusals[o.Err]++
 			}
 			if o.Stage == "accepted" {

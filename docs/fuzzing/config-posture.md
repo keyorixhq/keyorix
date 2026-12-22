@@ -12,7 +12,7 @@ below.** Nothing used to enumerate configuration combinations; this oracle does.
    per-principal rate-limit defaults, `${VAR}` expansion in exactly two fields
    (`server.http.domain`, `server.http.allowed_origins`), relative-path anchoring.
 2. `Config.Validate()`: the ordered `configValidators` list; first error wins.
-3. `internal/startup.ValidateStartup*`: file permissions, encryption material,
+3. `internal/startup` (`ValidateStartup` and its tolerant/read-only variants): file permissions, encryption material,
    database. `server`'s `checkTransportTLSPosture`: TLS/cipher/require-TLS.
 4. `server/http.NewRouter(cfg, core)`: the running HTTP surface.
 
@@ -55,3 +55,28 @@ is not a registry entry.
   behaviour behind real proxies, or any deployment manifest (Helm/compose) being
   rendered. File-permission and wrapped-key checks need a real filesystem layout
   and are not generated.
+
+## Where the pieces are
+
+| Piece | Location |
+|---|---|
+| Checker (P1, P5, P6, P8 by request) | `server/http/config_posture_checker_test.go` |
+| Generator from the real structs | `server/http/config_posture_gen_test.go` |
+| Oracle, fuzz target, red proofs, survey | `server/http/config_posture_oracle_test.go` |
+| P2/P3/P10 pure-function oracle (pre-existing) | `server/config_posture_fuzz_test.go` (`FuzzConfigSecurityPosture`) |
+| Environment form vs file form | `internal/config/config_env_file_differential_test.go` |
+
+`KPOSTURE_SEEDS=<n>` widens the seeded population (default 150).
+
+## Switches not covered
+
+Posture is judged against `InsecureSettingsRegistry`; a registry entry is "in
+effect" by default when its key is absent (for example an empty metrics token, or
+`security.require_transport_tls` unset). The oracle therefore accepts those weak
+defaults as relaxed-by-registry and reports how often the weak state came from a
+default rather than a written key. It does not judge whether a given default
+ought to be refused.
+Not covered at all: `security.recover_admin.*` and the bootstrap route (P9), key
+providers and KMS settings (P7), SSO/SAML provider switches, SIEM/webhook/notify
+transport switches, database TLS settings, and anything that needs a real file or
+a live database.
