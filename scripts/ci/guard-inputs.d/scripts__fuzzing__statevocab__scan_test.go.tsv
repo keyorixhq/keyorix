@@ -1,0 +1,1 @@
+scripts/fuzzing/statevocab/scan_test.go	!**	scans only its own testdata fixture package (type-checked by explicit path)
