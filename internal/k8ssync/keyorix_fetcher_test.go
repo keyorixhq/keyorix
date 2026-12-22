@@ -303,8 +303,9 @@ func TestKeyorixFetcher_BadRef(t *testing.T) {
 }
 
 // TestKeyorixFetcher_EnvironmentNotFound verifies that an environment name absent
-// from this fetcher's project resolves to an ErrUpstreamGone "not found", rather than
-// e.g. panicking or silently matching some other project's environment (there is no
+// from this fetcher's project is a plain error that is NOT ErrUpstreamGone (#5596: an
+// absent name never prunes), rather than e.g. panicking or silently matching some other
+// project's environment (there is no
 // other project reachable from a single fetcher instance at all — see Bug1 tests
 // below for the same-name-different-environment case).
 func TestKeyorixFetcher_EnvironmentNotFound(t *testing.T) {
@@ -317,7 +318,7 @@ func TestKeyorixFetcher_EnvironmentNotFound(t *testing.T) {
 
 	_, err := f.Fetch(context.Background(), "staging/db-password")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrUpstreamGone)
+	assert.NotErrorIs(t, err, ErrUpstreamGone)
 	assert.Contains(t, err.Error(), "environment")
 }
 

@@ -5,6 +5,10 @@
   scenarios fail. Why: LEARNER-ZAP-1; the request shapes in `alphabet.go` are a
   second copy of `fsmClient.act`, so a drift would silently scan the wrong
   sequences. Guard: `TestZapScenarios_Replay`, `TestZapScenarios_ExportMatchesCommitted`
-  and `TestZapScenarios_RedProof` in `server/http/zap_scenarios_test.go`; red proof
-  watched failing with the plant switched to match nothing. NOT covered: audit
-  rows, clock-dependent orders, what ZAP itself sends.
+  `TestZapScenarios_ReplayOverRealClient` (scenario AT-027-02 through a real
+  `net/http.Client` against an `httptest` server) and `TestZapScenarios_RedProof`
+  in `server/http/zap_scenarios_test.go`; red proof watched failing with the plant
+  switched to match nothing. NOT covered: audit rows, clock-dependent orders,
+  what ZAP itself sends, the `learner2zap replay` command itself (its
+  environment-backed secrets, flags and TLS) against a running server: the real
+  client test uses the in-process secrets and one scenario.

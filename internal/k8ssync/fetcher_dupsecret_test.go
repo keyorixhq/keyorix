@@ -100,7 +100,7 @@ func TestFetcher_ByNameStatusMapping(t *testing.T) {
 		isNot  []error
 	}{
 		{"404 with the server's reason", 404, goneNotFoundBody, ErrUpstreamGone, nil},
-		{"403", 403, `{"error":"Forbidden","message":"Access denied","code":403}`, ErrUpstreamGone, nil},
+		{"403", 403, `{"error":"Forbidden","message":"Access denied","code":403}`, nil, []error{ErrUpstreamGone}},
 		{"409 expired", 409, `{"error":"SecretExpired","message":"expired","code":409}`, ErrSourceExpired, []error{ErrUpstreamGone}},
 		{"409 suspended", 409, `{"error":"SecretSuspended","message":"suspended","code":409}`, ErrSourceSuspended, []error{ErrUpstreamGone}},
 		{"401", 401, `{"error":"Unauthorized"}`, ErrUnauthorized, []error{ErrUpstreamGone}},
@@ -110,7 +110,10 @@ func TestFetcher_ByNameStatusMapping(t *testing.T) {
 			var calls atomic.Int32
 			srv := byNameServer(t, tc.status, tc.body, &calls)
 			_, err := NewKeyorixFetcher(srv.URL, "tok", 7).Fetch(context.Background(), "production/db")
-			if !errors.Is(err, tc.is) {
+			if err == nil {
+				t.Fatal("want an error")
+			}
+			if tc.is != nil && !errors.Is(err, tc.is) {
 				t.Fatalf("want %v in chain, got %v", tc.is, err)
 			}
 			for _, n := range tc.isNot {

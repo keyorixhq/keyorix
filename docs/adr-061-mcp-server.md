@@ -2,8 +2,11 @@
 
 ## Status
 
-Accepted. Amendment 1 (2026-12-17, PROPOSED) replaces the value-release rule of
-`keyorix_get_secret` and adds a lease tool; see the end of this ADR.
+Accepted. Amendment 1 (2026-12-17, accepted 2026-12-18, #5689) replaces the value-release
+rule of `keyorix_get_secret`; see the end of this ADR. The release rule is implemented
+(§7 PRs 1 to 4: #5689, #5723 with #5852, #5853, #5854). The lease tool and the "what can I
+access" tool (§7 PRs 5 and 6) and the CLI `--environment` flag and web identity type list
+(§7 PR 8) are not built. §7 PR 7 is the documentation, without the lease part.
 
 ## Context
 
@@ -71,7 +74,7 @@ agent over stdio.
   machine identity to cut the agent off; read it back in the audit log.
 - v1 is read-only; write tools and non-stdio transports are deliberate future decisions.
 
-## Amendment 1 (2026-12-17, PROPOSED — needs Andrei's OK): safe by default, a static value reaches an agent only by explicit grant
+## Amendment 1 (2026-12-17, accepted 2026-12-18): safe by default, a static value reaches an agent only by explicit grant
 
 Plan item A1 ("safe MCP by default") of the agent-ready plan. Andrei decided on
 2026-12-16: **one behaviour, no mode or switch.** The plain value of a static
@@ -79,8 +82,15 @@ secret goes to an agent only by an explicit grant; dynamic secrets are handed ou
 as a short lease; a breaking change before 1.0 is acceptable (no customers yet);
 everything here is in the free edition, nothing is behind a licence. Code facts
 come from the read-only audit MCP-AUDIT-1 and were re-checked at `origin/main`
-`bba8fd34e` (2026-12-18). **Nothing below is implemented.** Until the code PRs in
-§7 merge, the "Decision" section above describes what ships.
+`bba8fd34e` (2026-12-18). **Implementation status (2026-12-22):** the release rule
+(§2 to §4, §7 PRs 2 to 4) is on `main`: the `agent` identity type and roles (#5723),
+the refusal to widen a role an agent holds to an admin tier (#5852), the release gate
+(#5853) and the `keyorix-mcp` client header, refusal texts and old-server check (#5854).
+Not built: the lease and the "what can I access" route and tool (§7 PRs 5 and 6), and
+§7 PR 8 (`--environment` for `grant-role`, the web identity type list). The "Decision"
+section above is the original v1 text; where it says a value is returned to any token
+that may read it, the rule in this amendment replaces it. The sections below are
+unchanged and describe the decision; they are not all in force until PRs 5, 6 and 8 land.
 
 ### 1. What ships today
 

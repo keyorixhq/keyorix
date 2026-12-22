@@ -10,6 +10,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/sqltenant"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
 // TestMain exists solely to lower the bcrypt work factor for this package's
@@ -33,5 +34,5 @@ func TestMain(m *testing.M) {
 	core.SetBcryptCostForTesting(bcrypt.MinCost)
 	// KEYORIX_SQLTENANT_ORACLE (docs/fuzzing/sql-tenant-oracle.md) watches every
 	// SQL statement below storage; unset, this is m.Run unchanged.
-	os.Exit(reachcheck.Run(func() int { return sqltenant.Run(m.Run, models.AllTestModels) }))
+	os.Exit(reachcheck.Run(func() int { return leakcheck.Check(sqltenant.Run(m.Run, models.AllTestModels)) }))
 }

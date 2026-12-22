@@ -348,6 +348,7 @@ paths:
                 email: {type: string, format: email}
       responses:
         '200': {description: Profile updated}
+        '401': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
   /api/v1/auth/change-password:
     post:
@@ -398,6 +399,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'Active sessions; the request own session is flagged current'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/auth/sessions/{id}:
     delete:
@@ -409,6 +411,7 @@ paths:
       parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
       responses:
         '204': {description: Session revoked}
+        '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
   /api/v1/auth/tokens:
     get:
@@ -426,6 +429,7 @@ paths:
                 type: object
                 properties:
                   data: {type: array, items: {$ref: '#/components/schemas/PATToken'}}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
     post:
       tags: [Auth]
@@ -461,6 +465,7 @@ paths:
                       token: {type: string, description: 'Plaintext token, shown only in this response'}
                       pat: {$ref: '#/components/schemas/PATToken'}
         '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/auth/tokens/expired:
     get:
@@ -478,6 +483,7 @@ paths:
                 type: object
                 properties:
                   data: {type: array, items: {$ref: '#/components/schemas/PATToken'}}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Auth]
@@ -487,6 +493,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '204': {description: All expired tokens revoked.}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/pat-hygiene:
     get:
@@ -511,6 +518,7 @@ paths:
                     type: object
                     properties:
                       tokens: {type: array, items: {$ref: '#/components/schemas/PATHygieneRow'}}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/auth/tokens/{id}:
     delete:
@@ -522,6 +530,7 @@ paths:
       parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
       responses:
         '204': {description: Token revoked}
+        '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
   /api/v1/auth/mfa/enroll:
     post:
@@ -720,6 +729,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: Impersonation ended}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/system/info:
     get:
@@ -730,6 +740,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'System info (version, build, db, security features)'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/system/metrics:
     get:
@@ -740,6 +751,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'Runtime, HTTP, database, and secrets metrics'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/system/auth-config:
     get:
@@ -753,6 +765,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'Authentication configuration summary'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/system/encryption-config:
     get:
@@ -763,6 +776,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'Encryption configuration summary'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/admin/jobs/role-expiry-check:
     post:
@@ -2832,6 +2846,7 @@ paths:
                     type: object
                     properties:
                       tokens: {type: array, items: {$ref: '#/components/schemas/MachineTokenHygieneRow'}}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/machine-identities/audit:
     get:
@@ -2851,6 +2866,7 @@ paths:
                 type: object
                 properties:
                   data: {$ref: '#/components/schemas/MachineAuditReport'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   # docs/cli-split-inventory.md §7 PR 5 -- secret bulk/rotation/export/import/scan/hygiene.
   /api/v1/projects/{id}/secrets/expiring:
@@ -8579,8 +8595,9 @@ components:
     SecretNotFound:
       description: >-
         The secret does not exist (for this caller). Same envelope as `Error` (`error`
-        "NotFound", `message` "Secret not found", or "Resource not found" on
-        getSecretValueByRef) plus `details.reason` = `secret_not_found`, the stable marker
+        "NotFound", `message` "Secret not found", or "Resource not found" from the scope
+        check of getSecretValueByRef and of getSecret, sent to callers holding the read
+        permission globally) plus `details.reason` = `secret_not_found`, the stable marker
         the k8s-sync agent and the Kubernetes operator require before they read a 404 as
         "the secret is gone". Any other 404 (the router's generic "not found", a proxy's,
         a 404 from another route's scope check) carries no such reason and means only

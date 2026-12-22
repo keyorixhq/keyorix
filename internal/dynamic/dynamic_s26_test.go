@@ -62,6 +62,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 // ─────────────────────────── kubernetes.go: validateAPIServerHost ─────────────
@@ -434,7 +436,7 @@ func TestAzureEngine_Issue_NilMinter_CredentialBuildFails(t *testing.T) {
 // can parse it successfully; it is never used to make a real authenticated call.
 func writeFakeGCPServiceAccountKey(t *testing.T) string {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 2048) // nosemgrep: go.lang.security.audit.crypto.use_of_weak_rsa_key.use-of-weak-rsa-key -- throwaway fake service-account key for ADC parsing, never used for a real call
 	require.NoError(t, err)
 	der := x509.MarshalPKCS1PrivateKey(key)
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: der})
@@ -463,7 +465,7 @@ func TestNewRealGCPMinter_Success(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	m, err := newRealGCPMinter(ctx)
+	m, err := newRealGCPMinter(ctx, connect.HardenedTransport(), gcpTestEndpoint{})
 	require.NoError(t, err)
 	require.NotNil(t, m)
 	assert.NotNil(t, m.svc)

@@ -20,6 +20,7 @@ internal/auditverify/db.go	E01	Opens the operator's database (SQLite file or Pos
 internal/connect/awssm.go	E10	AWS Secrets Manager connector (build tag !noaws)
 internal/connect/azurekv.go	E10	Azure Key Vault connector (build tag !noazure)
 internal/connect/gcpsm.go	E10	GCP Secret Manager connector (build tag !nogcp)
+internal/connect/googleapi_client.go	E12	Shared Google REST client builder (hardened transport, timeout, no redirects) for the gcp-service-account rotation (E12) and GCP dynamic-secret (E13) backends (build tag !nogcp)
 internal/connect/hardened_client.go	E10	Shared hardened transport for the Vault and Azure connectors
 internal/connect/vault.go	E10	HashiCorp Vault connector (build tag !novault)
 internal/core/alert_escalation.go	E03	Webhook/Slack POST of an escalated anomaly alert to an admin-created notification channel

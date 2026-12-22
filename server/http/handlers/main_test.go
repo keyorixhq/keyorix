@@ -7,6 +7,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/i18n"
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 	"github.com/keyorixhq/keyorix/server/http/handlers/contracttest"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -25,7 +26,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	code := m.Run()
+	code := leakcheck.Run(m)
 
 	// Runs after every test has completed, so it sees the full set of
 	// operations AssertOpenAPIResponse recorded as exercised -- see

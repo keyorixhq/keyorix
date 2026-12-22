@@ -15,7 +15,8 @@ import (
 // carries details.reason = "secret_not_found", additively: error, message and code keep
 // their values. The k8s-sync agent reads a 404 as "the secret is gone" only with this
 // reason. Not verified here: the middleware's own "Resource not found" 404 for a human
-// with a global grant (a different body, no reason), and the router's generic 404
+// with a global grant (a different message, the same reason since #5595; verified by
+// TestScopedSecretIDNotFoundCarriesReason in server/middleware), and the router's generic 404
 // (TestRouterNotFoundCarriesNoReason in server/http).
 
 type notFoundBody struct {

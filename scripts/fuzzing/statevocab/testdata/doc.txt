@@ -1,0 +1,8 @@
+# fixture comparison rows
+account	scripts/fuzzing/statevocab/testdata/fixture.Status	state	pending	ADR-X	pending
+account	scripts/fuzzing/statevocab/testdata/fixture.Status	state	active	ADR-X	active
+account	scripts/fuzzing/statevocab/testdata/fixture.Status	state	revoked	ADR-X	revoked
+account	scripts/fuzzing/statevocab/testdata/fixture.Status	transition	pending>active	ADR-X	pending to active
+account	scripts/fuzzing/statevocab/testdata/fixture.Status	transition	active>revoked	ADR-X	active to revoked
+account	scripts/fuzzing/statevocab/testdata/fixture.Status	transition	pending>revoked	ADR-X	pending to revoked
+ghost	-	state	limbo	ADR-X	limbo

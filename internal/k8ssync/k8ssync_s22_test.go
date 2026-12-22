@@ -366,9 +366,9 @@ func TestKeyorixFetcher_S22_EmptyDataEnvelope(t *testing.T) {
 	assert.Contains(t, err.Error(), "empty data")
 }
 
-// TestKeyorixFetcher_S22_ForbiddenWrapsErrUpstreamGone verifies that a 403
-// response wraps ErrUpstreamGone so the caller can distinguish it from transient.
-func TestKeyorixFetcher_S22_ForbiddenWrapsErrUpstreamGone(t *testing.T) {
+// TestKeyorixFetcher_S22_ForbiddenIsNotGone verifies that a bare 403 (a proxy, a
+// network rule, a missing grant) is a plain error, never ErrUpstreamGone (#5593).
+func TestKeyorixFetcher_S22_ForbiddenIsNotGone(t *testing.T) {
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
@@ -377,7 +377,8 @@ func TestKeyorixFetcher_S22_ForbiddenWrapsErrUpstreamGone(t *testing.T) {
 	f := NewKeyorixFetcher(bad.URL, "tok", 1)
 	_, err := f.Fetch(context.Background(), "prod/secret")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrUpstreamGone)
+	assert.NotErrorIs(t, err, ErrUpstreamGone)
+	assert.Contains(t, err.Error(), "nothing was removed")
 }
 
 // TestReconcile_S22_DryRunWithCleanupShowsOrphan verifies the dry-run + cleanup
