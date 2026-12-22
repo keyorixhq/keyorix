@@ -40,6 +40,8 @@ package cmd
 // a malicious server reached through a proxy configured in the environment.
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/pem"
@@ -86,20 +88,21 @@ const (
 	devEchoToken                       // 401 whose message repeats the Authorization header
 	devHugeHeader                      // ~12 MiB of response headers
 	devRawWire                         // the fuzz input is written to the socket as the whole reply
+	devGzipBomb                        // gzip body that inflates to 200 MiB
 	devCount
 )
 
 var hostileDevNames = [...]string{"none", "huge", "endless", "slow-drip", "cl-short", "cl-long",
 	"invalid-json", "deep-json", "missing-fields", "wrong-types", "empty-body", "redirect-same",
 	"redirect-other", "redirect-loop", "redirect-http", "early-close", "interim-1xx", "set-cookie",
-	"echo-token", "huge-header", "raw-wire"}
+	"echo-token", "huge-header", "raw-wire", "gzip-bomb"}
 
 // hostileMustFail: deviations after which the version check must NOT report success.
 var hostileMustFail = map[hostileDev]bool{
 	devHuge: true, devEndless: true, devSlowDrip: true, devCLShort: true, devCLLong: true,
 	devInvalidJSON: true, devDeepJSON: true, devWrongTypes: true, devEmptyBody: true,
 	devRedirectSame: true, devRedirectOther: true, devRedirectLoop: true, devRedirectHTTP: true,
-	devEarlyClose: true, devHugeHeader: true, devEchoToken: true,
+	devEarlyClose: true, devHugeHeader: true, devEchoToken: true, devGzipBomb: true,
 }
 
 // hostileKnown lists a deviation whose violation is a CONFIRMED, tracked behaviour of the
@@ -278,12 +281,37 @@ func (f *hostileFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = f.emit(w, []byte(hostileGoodBody))
+	case devGzipBomb:
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		_ = f.emit(w, hostileGzipBomb())
 	case devRawWire:
 		if conn, ok := f.hijack(w); ok {
 			defer func() { _ = conn.Close() }()
 			_ = f.emit(conn, f.raw)
 		}
 	}
+}
+
+var (
+	hostileBombOnce sync.Once
+	hostileBombData []byte
+)
+
+// hostileGzipBomb is `{"api_version":1,"pad":"` + 200 MiB of 'a', gzip-compressed (~200 KiB).
+func hostileGzipBomb() []byte {
+	hostileBombOnce.Do(func() {
+		var b bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&b, gzip.BestSpeed)
+		_, _ = zw.Write([]byte(`{"api_version":1,"pad":"`))
+		chunk := bytes.Repeat([]byte("a"), 1<<20)
+		for i := 0; i < 200; i++ {
+			_, _ = zw.Write(chunk)
+		}
+		_ = zw.Close()
+		hostileBombData = b.Bytes()
+	})
+	return hostileBombData
 }
 
 // hostileSink is the "other host": plain http, records every request and credential.
@@ -653,6 +681,7 @@ func TestHostileRedProofs(t *testing.T) {
 		{"redirect-follow-tls-to-http", hostileCase{dev: devRedirectHTTP, mode: modeTLSTrusted, build: plantedClient(&http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, CheckRedirect: redirectKeepsHeader.CheckRedirect})}, "credential: request reached the other host", false},
 		{"redirect-same-host-followed", hostileCase{dev: devRedirectSame, mode: modePlain, build: plantedClient(&http.Client{})}, "credential: the client followed a same-host redirect", true},
 		{"redirect-loop-followed", hostileCase{dev: devRedirectLoop, mode: modePlain, build: plantedClient(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return nil }})}, "credential: origin got", true},
+		{"no-limit-gzip-bomb", hostileCase{dev: devGzipBomb, mode: modePlain, build: plantedClient(&http.Client{})}, "alloc", true},
 		{"no-read-limit", hostileCase{dev: devHuge, mode: modePlain, build: plantedClient(&http.Client{})}, "read-limit", true},
 		{"cookie-jar", hostileCase{dev: devSetCookie, mode: modePlain, build: plantedClient(&http.Client{Jar: jar})}, "credential: origin saw a Cookie", true},
 		{"token-in-error", hostileCase{dev: devEarlyClose, mode: modePlain, build: plantedClient(&http.Client{Transport: leakyTransport{}})}, "canary: bearer token", true},
