@@ -1,0 +1,2 @@
+### Changed
+- **Resource names refuse control characters.** Creating or renaming a secret, folder, rotation policy, notification channel, dynamic-secret config, secret template or rejection reason template now fails with a validation error when the name holds a control character, a bidirectional formatting character or invalid UTF-8; the name is never rewritten. Existing rows keep their names and can still be edited while the name is unchanged. Secret values are stored byte for byte as before.

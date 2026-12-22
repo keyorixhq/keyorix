@@ -119,6 +119,12 @@ func (c *KeyorixCore) BulkRenameSecrets(ctx context.Context, projectID uint, ren
 		// newName must never be what actually gets written, or the stored
 		// row would end up in whatever form the caller happened to submit
 		// instead of the canonical NFC form CreateSecret always stores.
+		// Before normalisation: NewAddressName turns invalid UTF-8 into U+FFFD, which
+		// would let a malformed name through as a rewritten one.
+		if verr := checkNameText("secret name", "new_name", newName); verr != nil {
+			skip(rn.ID, "", newName, verr.Error())
+			continue
+		}
 		normalizedName, nerr := identity.NewAddressName(newName)
 		if nerr != nil {
 			skip(rn.ID, "", newName, "invalid name: "+nerr.Error())
