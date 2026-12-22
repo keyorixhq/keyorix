@@ -32,3 +32,4 @@ pkg-bundleverify__FuzzBundleVerify.conf	low
 pkg-bundleverify__FuzzComponentPathContainment.conf	low
 server-http__FuzzCanaryRouteSweep.conf	high
 server-faultops__FuzzMixedPrincipalAuthorityMilestones.conf	low
+server-http__FuzzKeyorixOperationLawsPlanted.conf	low

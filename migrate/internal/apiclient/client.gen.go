@@ -2040,6 +2040,7 @@ type ListPATsResponse struct {
 	JSON200      *struct {
 		Data *[]PATToken `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -2072,6 +2073,7 @@ type CreatePATResponse struct {
 		} `json:"data,omitempty"`
 	}
 	JSON400 *Error
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -3109,6 +3111,13 @@ func ParseListPATsResponse(rsp *http.Response) (*ListPATsResponse, error) {
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -3156,6 +3165,13 @@ func ParseCreatePATResponse(rsp *http.Response) (*CreatePATResponse, error) {
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error

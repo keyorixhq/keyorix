@@ -25,6 +25,12 @@
 #      unreadable is a FAIL leg; the air-gapped server leg fails for a server that does not start,
 #      accepts ACME certificates or a cloud KMS, differs from checksums.txt, is not published, and (in
 #      a real network namespace, Linux only) one that dials out; a binary changed during the run is a FAIL.
+#   9. the trust legs (TRUST-PROBE-1, through a stub binary-readback.sh): both are REQUIRED and never
+#      SKIP; no --probes DIR, a failing probe or a failing readback is a FAIL; a blocked gate makes them
+#      FAIL "not run"; the result records the key-file hashes and one "# probe" row per probe, and
+#      --check-result refuses a result without them, without a probe for each purpose, or (--probes
+#      DIR) whose probes are not the files in DIR. binary-readback.sh itself is calibrated with real
+#      CLI builds and in-memory keys by TestTrustProbeKeysAndProbes (trust_probe_test.go);
 #   7. a result that cannot lie (F-09/F-10): every hook that was set is recorded with its value, the
 #      candidate's checksums.txt SHA-256 is recorded, --check-result refuses a result made through
 #      any hook, one with no hooks line or no well-formed checksum line, and (--checksums FILE) one
@@ -165,12 +171,45 @@ EOF
 done
 chmod +x "$WORK/stub/verify.sh"
 
+# stub binary-readback.sh: keys and probes, as far as the gate reads them
+cat >"$WORK/stub/readback.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$STUB_RECORD_DIR/readback.args"
+case $1 in
+    keys)
+        case ${STUB_READBACK_KEYS:-pass} in
+            pass) ;;
+            nopurpose) echo "binary-readback: keys OK: $(basename "$2") stub"
+                echo "binary-readback: keys: purpose not read for $(basename "$2") (built for darwin/arm64, this host is linux/amd64, so it cannot run here): stub"
+                exit 0 ;;
+            *) echo "binary-readback: keys DIFFER for $(basename "$2") stub" >&2; exit 1 ;;
+        esac
+        echo "binary-readback: keys OK: $(basename "$2") stub"
+        case $(basename "$2") in keyorix_*) echo "binary-readback: keys purpose OK: $(basename "$2") trusts every update key for update only and every license key for license only (stub)" ;; esac ;;
+    probes)
+        [ "${STUB_READBACK_PROBES:-pass}" = pass ] || { echo "FAIL probe: update-2026.bundle (update key update-2026): bad signature stub" >&2; exit 1; }
+        for f in "$3"/*; do
+            n=$(basename "$f"); p=update
+            case $n in *.token) p=license ;; esac
+            printf 'probe\t%s\t%s\t%s\t%s\n' "$p" "${n%.*}" "$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d' ' -f1)" "$n"
+        done ;;
+    *) exit 2 ;;
+esac
+EOF
+chmod +x "$WORK/stub/readback.sh"
+mkdir -p "$WORK/trust" "$WORK/probes"
+echo 'update-2026=stub' >"$WORK/trust/update.pub"
+echo 'license-2026=stub' >"$WORK/trust/license.pub"
+echo 'bundle probe' >"$WORK/probes/update-2026.bundle"
+echo 'token probe' >"$WORK/probes/license-2026.token"
+
 # gate NAME [VAR=value ...] [-- rc-gate arguments]: runs the gate against the fixtures; sets GRC (exit
 # status), GOUT (stdout file), REC (what the stubs recorded) and TSV
 gate() {
     local name="$1"
     shift
-    local -a envs=()
+    local -a envs=() probes=(--probes "$WORK/probes")
+    [ -z "${NO_PROBES:-}" ] || probes=()
     while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
     [ $# -eq 0 ] || shift
     REC="$WORK/rec-$name"
@@ -182,8 +221,9 @@ gate() {
         RC_GATE_ASSET_BASE="$WORK/assets" RC_GATE_PLATFORM="${STUB_PLATFORM:-$PLAT}" RC_GATE_VERIFY_SCRIPT="$WORK/stub/verify.sh" \
         RC_GATE_DRILLS_DIR="$WORK/stub/drills" RC_GATE_RELEASES_JSON="$WORK/releases.json" \
         RC_GATE_PG_DSN_DIR="$WORK/pg" STUB_RECORD_DIR="$REC" DRILL_PG_DSN_FILE=/leak/must-not-reach-sqlite \
+        RC_GATE_READBACK_SCRIPT="$WORK/stub/readback.sh" RC_GATE_TRUST_DIR="$WORK/trust" \
         ${envs[@]+"${envs[@]}"} \
-        "$GATE" --dir "$WORK/dir-$name" "$@" >"$GOUT" 2>"$WORK/err-$name.txt" || GRC=$?
+        "$GATE" --dir "$WORK/dir-$name" ${probes[@]+"${probes[@]}"} "$@" >"$GOUT" 2>"$WORK/err-$name.txt" || GRC=$?
 }
 leg_status() { awk -F'\t' -v l="$1" '$1 == l { s = $2 } END { print s }' "$TSV"; } # LEG -> PASS|FAIL|SKIP|""
 leg_detail() { awk -F'\t' -v l="$1" '$1 == l { s = $3 } END { print s }' "$TSV"; }
@@ -193,7 +233,7 @@ drills_started() { find "$REC" -name 'upgrade.*' -o -name 'backup-restore.*' | w
 gate green -- "$CAND"
 rc=0
 [ "$GRC" -eq 0 ] || rc=1
-for leg in cosign download verify-release previous.checksum upgrade.sqlite upgrade.postgres backup-restore.sqlite backup-restore.postgres airgap.server binaries; do
+for leg in cosign download verify-release previous.checksum trust.readback trust.probe upgrade.sqlite upgrade.postgres backup-restore.sqlite backup-restore.postgres airgap.server binaries; do
     [ "$(leg_status "$leg")" = PASS ] || { echo "  $leg: '$(leg_status "$leg")'"; rc=1; }
 done
 grep -q '^RC GATE PASSED' "$GOUT" || rc=1
@@ -285,6 +325,60 @@ rc=0
 [ "$(leg_status backup-restore.sqlite)" = FAIL ] || rc=1
 leg_detail backup-restore.sqlite | grep -q 'neither' || rc=1
 check "red: a drill that exits 0 without PASSED or SKIP is a FAIL (fail closed, exit $GRC)" "$rc"
+
+# --- 2b. trust legs (TRUST-PROBE-1) ------------------------------------------------------------------
+rc=0
+grep -qx "keys $WORK/dir-green/$CAND/keyorix_$PLAT $WORK/trust" "$WORK/rec-green/readback.args" || { cat "$WORK/rec-green/readback.args"; rc=1; }
+grep -qx "keys $WORK/dir-green/$CAND/keyorix-server_$PLAT $WORK/trust" "$WORK/rec-green/readback.args" || rc=1
+grep -qx "probes $WORK/dir-green/$CAND/keyorix_$PLAT $WORK/probes $WORK/trust" "$WORK/rec-green/readback.args" || rc=1
+check "green: trust.readback reads the candidate CLI and server, trust.probe verifies the probes with the candidate CLI" "$rc"
+
+rc=0
+TSV="$WORK/dir-green/rc-gate-result.tsv"
+[ "$(grep -c '^# probe	' "$TSV")" = 2 ] || { grep '^# probe' "$TSV"; rc=1; }
+grep -q "^# probe	license	license-2026	$(sha256_of "$WORK/probes/license-2026.token")	license-2026.token\$" "$TSV" || rc=1
+grep -q "^# trust-keys	update.pub=$(sha256_of "$WORK/trust/update.pub")	license.pub=$(sha256_of "$WORK/trust/license.pub")\$" "$TSV" || rc=1
+check "green: the result records the key-file hashes and one '# probe' row (purpose, id, sha256, file) per probe" "$rc"
+
+NO_PROBES=1 gate red-noprobes -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status trust.probe)" = FAIL ] || rc=1
+leg_detail trust.probe | grep -q 'no --probes DIR' || rc=1
+[ "$(leg_status upgrade.sqlite)" = PASS ] || rc=1
+check "red: no --probes DIR is a trust.probe FAIL, never a SKIP, exit 1 (exit $GRC)" "$rc"
+
+gate red-probe STUB_READBACK_PROBES=fail -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status trust.probe)" = FAIL ] || rc=1
+leg_detail trust.probe | grep -q 'bad signature' || rc=1
+grep -q '^# probe' "$TSV" && { echo "  a failed probe leg recorded probe rows"; rc=1; }
+check "red: a probe the candidate CLI does not verify is a trust.probe FAIL naming the reason, no probe row recorded (exit $GRC)" "$rc"
+
+gate red-readback STUB_READBACK_KEYS=fail -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status trust.readback)" = FAIL ] || rc=1
+leg_detail trust.readback | grep -q 'DIFFER' || rc=1
+check "red: embedded keys that differ from the key files (or the wrong purpose) are a trust.readback FAIL (exit $GRC)" "$rc"
+
+gate red-nopurpose STUB_READBACK_KEYS=nopurpose -- "$CAND" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status trust.readback)" = FAIL ] || rc=1
+leg_detail trust.readback | grep -q 'purpose not read' || rc=1
+check "red: a readback that passed without reading the candidate CLI's key purpose is a trust.readback FAIL (exit $GRC)" "$rc"
+
+rc=0
+TSV="$WORK/dir-red-verify/rc-gate-result.tsv"
+[ "$(leg_status trust.readback)" = FAIL ] || rc=1
+[ "$(leg_status trust.probe)" = FAIL ] || rc=1
+leg_detail trust.probe | grep -q 'not run: verify-release FAILED' || rc=1
+[ ! -e "$WORK/rec-red-verify/readback.args" ] || { echo "  the downloaded CLI was run after verify-release FAILED"; rc=1; }
+TSV="$WORK/dir-red-missing/rc-gate-result.tsv"
+[ "$(leg_status trust.probe)" = FAIL ] || rc=1
+check "red: a blocked gate (verify-release or download FAILED) makes both trust legs FAIL 'not run', no binary is run" "$rc"
 
 # --- 3. SKIP ----------------------------------------------------------------------------------------
 gate skip-pg RC_GATE_PG_DSN_DIR= -- "$CAND" "$PREV"
@@ -424,7 +518,7 @@ check "--check-result refuses a result made through test hooks (F-10: ASSET_BASE
 
 rc=0
 hl=$(grep '^# hooks' "$HOOKED" || true)
-for h in RC_GATE_ASSET_BASE RC_GATE_VERIFY_SCRIPT RC_GATE_DRILLS_DIR RC_GATE_RELEASES_JSON; do
+for h in RC_GATE_ASSET_BASE RC_GATE_VERIFY_SCRIPT RC_GATE_DRILLS_DIR RC_GATE_RELEASES_JSON RC_GATE_READBACK_SCRIPT RC_GATE_TRUST_DIR; do
     case $hl in *"$h="*) ;; *) echo "  $h not in: $hl"; rc=1 ;; esac
 done
 gate hook-args RC_GATE_VERIFY_ARGS=--skip-images -- "$CAND" "$PREV"
@@ -461,6 +555,41 @@ chk "$WORK/no-sum.tsv" "$CAND" && rc=1
 awk -F'\t' 'BEGIN { OFS = "\t" } /^# checksums-sha256/ { $2 = "nothex" } { print }' "$GREEN" >"$WORK/bad-sum.tsv"
 chk "$WORK/bad-sum.tsv" "$CAND" && rc=1
 check "--check-result refuses a result without a (well-formed) candidate checksum" "$rc"
+
+# TRUST-PROBE-1: the probe leg and its records are required for sign-off
+rc=0
+for leg in trust.readback trust.probe; do
+    grep -v "^$leg	" "$GREEN" >"$WORK/no-$leg.tsv"
+    chk "$WORK/no-$leg.tsv" "$CAND" && { echo "  accepted without $leg"; rc=1; }
+done
+clean_of "$WORK/dir-red-noprobes/rc-gate-result.tsv" "$WORK/noprobes-clean.tsv"
+chk --allow-skip "$WORK/noprobes-clean.tsv" "$CAND" && { echo "  accepted a run without probes"; rc=1; }
+check "--check-result refuses a result without a trust leg, or made without probes (even with --allow-skip)" "$rc"
+
+rc=0
+grep -v '^# probe	' "$GREEN" >"$WORK/no-probe-rows.tsv"
+chk "$WORK/no-probe-rows.tsv" "$CAND" && { echo "  accepted with no probe rows"; rc=1; }
+grep -v '^# probe	license	' "$GREEN" >"$WORK/update-only.tsv"
+chk "$WORK/update-only.tsv" "$CAND" && { echo "  accepted with update probes only"; rc=1; }
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "# probe" { $4 = "nothex" } { print }' "$GREEN" >"$WORK/bad-probe-row.tsv"
+chk "$WORK/bad-probe-row.tsv" "$CAND" && { echo "  accepted a malformed probe row"; rc=1; }
+grep -v '^# trust-keys' "$GREEN" >"$WORK/no-trust-keys.tsv"
+chk "$WORK/no-trust-keys.tsv" "$CAND" && { echo "  accepted with no trust-keys line"; rc=1; }
+awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "# trust-keys" { $2 = "update.pub=missing" } { print }' "$GREEN" >"$WORK/missing-key-file.tsv"
+chk "$WORK/missing-key-file.tsv" "$CAND" && { echo "  accepted with a missing update.pub"; rc=1; }
+check "--check-result refuses a result without probe rows, without a license probe, with a malformed row, or without the key-file hashes" "$rc"
+
+rc=0
+chk_probes() { "$GATE" --probes "$1" --check-result "$2" "$CAND" >"$WORK/chk.out" 2>"$WORK/chk.err"; }
+chk_probes "$WORK/probes" "$GREEN" || { cat "$WORK/chk.err"; rc=1; }
+cp -R "$WORK/probes" "$WORK/probes-changed"
+echo 'another signature' >>"$WORK/probes-changed/update-2026.bundle"
+chk_probes "$WORK/probes-changed" "$GREEN" && { echo "  accepted another probe file"; rc=1; }
+cp -R "$WORK/probes" "$WORK/probes-extra"
+echo 'x' >"$WORK/probes-extra/update-2027.bundle"
+chk_probes "$WORK/probes-extra" "$GREEN" && { echo "  accepted a directory with an unverified probe"; rc=1; }
+chk_probes "$WORK/no-such-dir" "$GREEN" && { echo "  accepted a missing directory"; rc=1; }
+check "--check-result --probes DIR accepts the probes that were verified, refuses a changed, an extra or a missing one" "$rc"
 
 rc=0
 printf 'leg\tstatus\tdetail\nupgrade.sqlite\tPASS\tx\n' >"$WORK/not-a-result.tsv"
