@@ -11,10 +11,12 @@ package http
 //
 //  1. goroutine count          -- runtime.NumGoroutine after quiescing async writers
 //  2. open file descriptors    -- entries in /proc/self/fd (Linux; skipped elsewhere)
-//  3. heap in use after GC     -- runtime.MemStats.HeapInuse after two GCs. SQLite is
-//     FILE-backed on purpose: an in-memory DB keeps its pages in the Go heap, so
-//     legitimate audit/version growth would masquerade as a heap leak. On disk, the
-//     heap reflects only Go-side state (caches, goroutine stacks, un-pruned maps).
+//  3. live heap                -- runtime.MemStats.HeapAlloc after two GCs: the bytes
+//     of reachable objects, not HeapInuse (whole spans, which move in steps with
+//     fragmentation and were the noise of every heap failure in the merge queue).
+//     SQLite is FILE-backed on purpose: an in-memory DB keeps its pages in the Go
+//     heap, so legitimate audit/version growth would masquerade as a heap leak. On
+//     disk, the heap reflects only Go-side state (caches, goroutine stacks, maps).
 //  4. DB + WAL size per logical record -- on-disk bytes (db+wal+shm on SQLite,
 //     pg_total_relation_size on PG) divided by logical rows (audit_events +
 //     secret_versions + sessions + projects + environments). Flat if no per-op leak.
@@ -22,10 +24,15 @@ package http
 //     the verified chain (ChainedEvents+UnchainedEvents == COUNT), and the event
 //     count never shrinks and is >= the number of mutations we drove (no skipped or
 //     dropped audit write -- the property a RED plant of a missing audit trips).
-//  6. latency drift            -- p95 of a FIXED probe read (a stable pre-created
-//     secret), late vs early, within a tolerance.
+//  6. latency drift            -- p50 of a FIXED probe read (a stable pre-created
+//     secret) in units of the p50 of a control request served by a separate,
+//     constant-cost handler, both measured interleaved in the same window: late vs
+//     early, within a tolerance. A slow runner slows both; a server that does more
+//     work per request slows only the probe.
 //
-// Growth oracles (1-4) fit a least-squares line over the SECOND HALF of the samples
+// The heap oracle (3) is a Theil-Sen rate in bytes per operation over the second
+// half; over the limit it drives more operations on the same state and fails only
+// when the extension grows at that rate too. Growth oracles 1, 2 and 4 fit a least-squares line over the SECOND HALF of the samples
 // and fail ONLY when the slope-per-10k-ops exceeds a calibrated threshold AND the
 // trend is monotonic (a solid majority of consecutive second-half deltas are
 // positive) -- so a one-off spike or oscillation does not fail the run. Thresholds
@@ -44,8 +51,10 @@ package http
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded, reproducible soak op stream (KEYORIX_SOAK_SEED), not a security context
 	"net/http"
@@ -53,6 +62,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,39 +92,54 @@ const (
 	soakMaxGoroutineSlopePer10k = 8.0
 	// file descriptors: likewise flat; a leaked fd per request swamps this.
 	soakMaxFDSlopePer10k = 8.0
-	// heap in use after GC (bytes per 10k ops). Go-side caches settle; the
-	// ceiling alone flags a leak above ~0.63 KiB/op (6 MiB per 10k ops), but on
-	// the default 1.5k-op CI run the noise floor below binds first: there a heap
-	// verdict needs ~2.8 KiB/op (2 MiB over the ~750-op fit). The ceiling alone
-	// binds only from a ~3.3k-op fit span (KEYORIX_SOAK_OPS >= ~6700). It is set
-	// above the worst warm-up-contaminated SHORT-run second-half slope observed at baseline (~2.5 MiB/10k over 1.5k ops, where warm-up still
-	// bleeds into the second half); on a long run the steady-state slope is ~0
-	// (baseline run), so this comfortably catches a real per-request leak
-	// while staying green on an honest run of any length.
-	soakMaxHeapSlopePer10kBytes = 6 << 20 // 6 MiB
-	// heap noise floor (#4389): HeapInuse after two GCs still moves by a few
-	// hundred KiB between samples (span reuse, a late GC, caches filling). On the
-	// default 1.5k-op run the fit spans ~750 ops, so 0.7-0.9 MiB of that noise
-	// extrapolates to 7-9 MiB/10k and tripped the slope check on main four times
-	// after the 2026-11-17 latency fix, while the same run at 6k ops measured
-	// +1.2 MiB/10k (flat). A heap verdict therefore also needs the fitted rise
-	// over the second half to exceed this floor. A 3 KiB/op leak still fails the
-	// default run (2.2 MiB over 750 ops, TestSoakHeapOracle_FloorBoundary). A
-	// slower leak (below ~2.8 KiB/op) is NOT covered in CI: no workflow runs a
-	// long soak today; only a manual KEYORIX_SOAK_OPS >= ~6700 run sees it.
-	soakHeapMinRiseBytes = 2 << 20 // 2 MiB
+	// live heap (HeapAlloc after two GCs), bytes per operation, Theil-Sen rate over
+	// the second half (CALIBRATION below).
+	soakMaxLiveHeapBytesPerOp = 300
 	// DB+WAL bytes per logical record (bytes-per-record slope per 10k ops). Flat
 	// means storage grows only with legitimate content; a positive slope means
 	// each record is costing more over time (orphan rows, un-checkpointed WAL).
 	soakMaxDBBytesPerRecordSlopePer10k = 64.0
-	// latency drift: late p95 may be at most this multiple of early p95.
-	soakLatencyDriftTolerance = 4.0
-	// below this early p95 the drift ratio is too noisy to assert (sub-threshold).
+	// latency drift: a late/early ratio of the probe latency in control units over
+	// Suspect makes the oracle drive more operations; the Theil-Sen line through the
+	// run and those operations may end at most Tolerance times its start
+	// (CALIBRATION below).
+	soakLatencyDriftSuspect   = 1.15
+	soakLatencyDriftTolerance = 2.0
+	// below this early probe p50 the drift ratio is too noisy to assert.
 	soakLatencyDriftFloor = 30 * time.Microsecond
 	// fraction of positive consecutive second-half deltas required to call a
 	// growth trend "monotonic" (and therefore a candidate failure).
 	soakMonotonicFraction = 0.6
 )
+
+// CALIBRATION (SOAK-FLAKE-1, 2026-12-22; the default 1.5k-op run, both backends).
+//
+// Live heap. A healthy server is not flat at this length: the store's secret
+// metadata cache and the auth token cache fill as the run creates secrets and
+// tokens (~140 B/op over the second half; 89% of the growth in a heap profile
+// diff is store.(*LocalStorage).GetSecret, setNode, setVersion and
+// cloneSecretVersion). Both caches are capped (10k entries per map, 50k tokens):
+// on a 140k-op SQLite run the live heap grows to 16.6 MB by op 80k and stays
+// there. Over 40 healthy runs (20 under 10 CPU burners) the second-half rate was
+// 68-167 B/op on Postgres and 127-227 B/op on SQLite. A planted leak of 200 B per
+// request (KEYORIX_SOAK_PLANT=heap) read 347-498 B/op on 40 of 40 backend runs. The
+// limit of 300 B/op sits between them, so a leak of ~75-230 B/op on top of the
+// cache fill is caught on the default run (the HeapInuse oracle it replaces
+// missed anything under ~2.8 KiB/op: a 2 MiB fitted-rise floor over 750 ops).
+//
+// Latency. On 70 healthy runs (50 under 10 CPU burners) the late/early ratio of
+// probe/control was 0.57-2.01. Over runs extended by 750 ops, the Theil-Sen line
+// through the run and the extension ended 0.79-1.39x its start, and 1.85x on one
+// healthy SQLite run whose early windows were fast and which stepped up once (its
+// extension median was 1.55x early). A planted slowdown of 1% per 10 requests
+// (KEYORIX_SOAK_PLANT=latency) read 1.29-5.08 over the run and a line of 2.24-5.50x
+// on 31 of 32 backend runs; the miss was a SQLite run that started as 10 CPU
+// burners stopped, whose request cost fell 2.5x over the run while the control's
+// did not (Postgres failed that run). Suspect 1.15 extends the healthy runs that
+// reach it; tolerance 2.0 sits between 1.85 and 2.24. Re-probing the idle server
+// after the run instead read up to 1.66x early on healthy Postgres runs. The raw
+// probe p95 that the previous oracle compared (at 4x) moved up to 13.7x on a
+// healthy run under load and 1.17-4.22x under the planted slowdown.
 
 type soakConfig struct {
 	maxOps      int
@@ -170,6 +195,7 @@ func soakConfigFromEnv(tb testing.TB) soakConfig {
 type soakWorld struct {
 	backend       string
 	srv           *httptest.Server
+	ctrl          *httptest.Server // control server for the latency oracle
 	client        *http.Client
 	db            *gorm.DB
 	c             *core.KeyorixCore
@@ -272,12 +298,15 @@ func buildSoakWorld(tb testing.TB, backend string, db *gorm.DB, dbPath string) *
 	if err != nil {
 		tb.Fatalf("router (%s): %v", backend, err)
 	}
-	srv := httptest.NewServer(router)
+	srv := httptest.NewServer(soakPlant(tb, router, fmt.Sprintf("/api/v1/secrets/%d", probe.ID)))
 	tb.Cleanup(srv.Close)
+	ctrl := httptest.NewServer(http.HandlerFunc(soakControlHandler))
+	tb.Cleanup(ctrl.Close)
 
 	return &soakWorld{
 		backend:       backend,
 		srv:           srv,
+		ctrl:          ctrl,
 		client:        &http.Client{Timeout: 30 * time.Second},
 		db:            db,
 		c:             c,
@@ -488,10 +517,13 @@ type soakSample struct {
 	goroutines  int
 	fds         int // -1 when not measurable (non-Linux)
 	heapInuse   uint64
+	heapLive    uint64 // HeapAlloc after two GCs: bytes of reachable objects only
 	dbBytes     uint64
 	logicalRows int64
 	auditEvents int64
 	probeP95    time.Duration
+	probeP50    time.Duration
+	ctrlP50     time.Duration // median of the control request, measured interleaved with the probe
 }
 
 // quiesce waits for transient async workers (the handlers fire audit writes in a
@@ -524,11 +556,16 @@ func (w *soakWorld) capture(tb testing.TB, ops int, probeIters int) soakSample {
 		goroutines:  runtime.NumGoroutine(),
 		fds:         countOpenFDs(),
 		heapInuse:   ms.HeapInuse,
+		heapLive:    ms.HeapAlloc,
 		dbBytes:     w.dbSizeBytes(),
 		logicalRows: w.logicalRows(),
 		auditEvents: w.countRows("audit_events"),
-		probeP95:    w.probeLatencyP95(probeIters),
 	}
+	if dir := os.Getenv("KEYORIX_SOAK_HEAPPROFILE_DIR"); dir != "" {
+		writeSoakHeapProfile(tb, filepath.Join(dir, fmt.Sprintf("%s-%06d.pb.gz", w.backend, ops)))
+	}
+	pr := w.probeLatency(probeIters)
+	s.probeP95, s.probeP50, s.ctrlP50 = pr.p95, pr.p50, pr.ctrlP50
 	return s
 }
 
@@ -577,25 +614,73 @@ func (w *soakWorld) dbSizeBytes() uint64 {
 	return total
 }
 
-// probeLatencyP95 reads the fixed probe secret probeIters times and returns the
-// p95 of the per-request wall time.
-func (w *soakWorld) probeLatencyP95(iters int) time.Duration {
+type soakProbe struct {
+	p95, p50 time.Duration
+	ctrlP50  time.Duration
+}
+
+// probeLatency reads the fixed probe secret iters times and, after each read, sends
+// one control request (fixed CPU work on a separate server, no Keyorix code, the same
+// client). It returns the probe's p95 and p50 and the control's p50: a slow runner
+// slows both, a server that gets slower per request slows only the probe.
+func (w *soakWorld) probeLatency(iters int) soakProbe {
 	if iters <= 0 {
-		return 0
+		return soakProbe{}
 	}
 	path := fmt.Sprintf("/api/v1/secrets/%d?include_value=true", w.probeSecretID)
 	ds := make([]time.Duration, 0, iters)
+	cs := make([]time.Duration, 0, iters)
 	for range iters {
 		t0 := time.Now()
 		w.do(http.MethodGet, path, w.adminTok, "")
 		ds = append(ds, time.Since(t0))
+		t0 = time.Now()
+		w.doControl()
+		cs = append(cs, time.Since(t0))
 	}
 	slices.Sort(ds)
+	slices.Sort(cs)
 	idx := max(int(math.Ceil(0.95*float64(len(ds))))-1, 0)
 	if idx >= len(ds) {
 		idx = len(ds) - 1
 	}
-	return ds[idx]
+	return soakProbe{p95: ds[idx], p50: ds[(len(ds)-1)/2], ctrlP50: cs[(len(cs)-1)/2]}
+}
+
+func (w *soakWorld) doControl() {
+	resp, err := w.client.Get(w.ctrl.URL)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+}
+
+// soakControlBlock is hashed soakControlRounds times per control request: fixed
+// work of the same order as the probe read, so CPU contention moves both alike.
+var soakControlBlock = make([]byte, 16<<10)
+
+const soakControlRounds = 64
+
+func soakControlHandler(rw http.ResponseWriter, _ *http.Request) {
+	h := sha256.New()
+	for range soakControlRounds {
+		h.Write(soakControlBlock)
+	}
+	_, _ = rw.Write(h.Sum(nil))
+}
+
+func writeSoakHeapProfile(tb testing.TB, path string) {
+	tb.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		tb.Logf("heap profile %s: %v", path, err)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	if err := pprof.Lookup("heap").WriteTo(f, 0); err != nil {
+		tb.Logf("heap profile %s: %v", path, err)
+	}
 }
 
 // fitSlopePer10k fits y = a + b*x (x = ops) over the second half of samples by
@@ -710,118 +795,231 @@ func (w *soakWorld) verifyAuditChain(tb testing.TB, samples []soakSample, audite
 		v.Valid, v.ChainedEvents, v.UnchainedEvents, total, mutEvents, auditedMutations)
 }
 
-// soakLatencyConfirm* bound the persistence check of a suspected latency drift: up
-// to Attempts re-probes, Wait apart. A drift in per-request cost (state growth)
-// persists once the load stops; a burst on a shared runner does not. #5061: the
-// http-5 queue leg failed on a table flat at 4-6 ms for 1050 ops, then 66, 24 and
-// 62 ms in the last three samples, with every growth check (heap, fds, goroutines,
-// db bytes) flat; the oracle had no way to tell that burst from a drift.
-var (
-	soakLatencyConfirmAttempts = 5
-	soakLatencyConfirmWait     = 2 * time.Second
-)
+// norm is the probe's median latency in units of the control's median latency,
+// both measured interleaved in the same window: a runner that is slow for a while
+// slows both and leaves norm alone; a server that does more work per request
+// raises it. 0 when there is no control measurement.
+func (p soakProbe) norm() float64 {
+	if p.ctrlP50 <= 0 {
+		return 0
+	}
+	return float64(p.p50) / float64(p.ctrlP50)
+}
 
-// checkLatencyDrift asserts oracle 6: late p95 within tolerance of early p95. When
-// the late window is over tolerance it re-probes (confirm, the same fixed read) and
-// reports a drift only if the latency is still over tolerance on every re-probe; a
-// nil confirm reports without confirming.
-func checkLatencyDrift(tb testing.TB, samples []soakSample, confirm func() time.Duration) {
+func (s soakSample) norm() float64 {
+	return soakProbe{p50: s.probeP50, ctrlP50: s.ctrlP50}.norm()
+}
+
+// checkLatencyDrift asserts oracle 6 on the normalised probe latency (norm). The
+// median of the last windows over soakLatencyDriftSuspect times the median of the
+// first windows after the op-0 warm-up sample makes a drift suspected; extend then
+// drives more operations on the same state and returns their samples. The drift is
+// reported when the Theil-Sen line through norm over the run and the extension
+// ends more than soakLatencyDriftTolerance times higher than it starts. A drift in
+// per-request cost keeps growing with operations and keeps the line climbing; a
+// burst on a shared runner does not come back in the next windows, and a one-off
+// step (a healthy SQLite run whose early windows were fast) stays flat in them, so
+// the median slope stays small. Comparing the extension's median with the early
+// median instead failed that healthy run at 1.55x against 1.76x for the weakest
+// planted drift (SOAK-FLAKE-1); re-probing an idle server after the run read up to
+// 1.66x early on a healthy Postgres run.
+func checkLatencyDrift(tb testing.TB, samples []soakSample, extend func() []soakSample) {
+	tb.Helper()
+	if len(samples) < 5 {
+		return
+	}
+	// The op-0 sample is the warm-up (cold caches, first connections): it is the
+	// slowest of the run more often than not and would hide a drift.
+	run := samples[1:]
+	// At least three samples per window, so one slow window cannot decide (#4389).
+	q := min(max(len(run)/4, 3), len(run)/2)
+	early := medianOf(run[:q], soakSample.norm)
+	late := medianOf(run[len(run)-q:], soakSample.norm)
+	earlyP50 := time.Duration(medianOf(run[:q], func(s soakSample) float64 { return float64(s.probeP50) }))
+	tb.Logf("LATENCY probe/control early=%.3f late=%.3f ratio=%.2f suspect=%.2fx tolerance=%.2fx (probe p50 early %v)",
+		early, late, late/max(early, 1e-9), soakLatencyDriftSuspect, soakLatencyDriftTolerance, earlyP50)
+	if early <= 0 || earlyP50 < soakLatencyDriftFloor {
+		tb.Logf("LATENCY: early probe p50 %v below floor %v or no control -- drift ratio too noisy to assert", earlyP50, soakLatencyDriftFloor)
+		return
+	}
+	if late <= early*soakLatencyDriftSuspect {
+		return
+	}
+	ext := extend()
+	all := append(slices.Clone(run), ext...)
+	a, b := theilSen(all, soakSample.norm)
+	start, end := a+b*float64(all[0].ops), a+b*float64(all[len(all)-1].ops)
+	drift := end / start
+	if start <= 0 {
+		drift = math.Inf(1)
+	}
+	tb.Logf("LATENCY confirmation over %d more ops: probe/control median %.3f; line over ops %d-%d %.3f -> %.3f = %.2fx (tolerance %.2fx)",
+		ext[len(ext)-1].ops-run[len(run)-1].ops, medianOf(ext, soakSample.norm), all[0].ops, all[len(all)-1].ops, start, end, drift, soakLatencyDriftTolerance)
+	if drift <= soakLatencyDriftTolerance {
+		tb.Logf("LATENCY: late %.2fx early did not keep climbing over more operations: a burst or a step, not a drift", late/early)
+		return
+	}
+	tb.Errorf("LATENCY DRIFT: probe latency in control units grew from %.3f to %.3f and keeps climbing over more operations (line %.2fx > %.2fx)",
+		early, late, drift, soakLatencyDriftTolerance)
+}
+
+// theilSen fits y = a + b*ops through ss: b is the median of the slopes between
+// every pair of samples and a the median of y - b*ops, so a single sample that
+// jumps moves only the pairs it is in, not the line.
+func theilSen(ss []soakSample, get func(soakSample) float64) (a, b float64) {
+	var slopes []float64
+	for i := range ss {
+		for j := i + 1; j < len(ss); j++ {
+			if dx := ss[j].ops - ss[i].ops; dx > 0 {
+				slopes = append(slopes, (get(ss[j])-get(ss[i]))/float64(dx))
+			}
+		}
+	}
+	if len(slopes) == 0 {
+		return 0, 0
+	}
+	slices.Sort(slopes)
+	b = slopes[(len(slopes)-1)/2]
+	rest := make([]float64, len(ss))
+	for i, s := range ss {
+		rest[i] = get(s) - b*float64(s.ops)
+	}
+	slices.Sort(rest)
+	return rest[(len(rest)-1)/2], b
+}
+
+func medianOf(ss []soakSample, get func(soakSample) float64) float64 {
+	vs := make([]float64, 0, len(ss))
+	for _, s := range ss {
+		vs = append(vs, get(s))
+	}
+	slices.Sort(vs)
+	return vs[(len(vs)-1)/2] // the lower median: an even count must not return its maximum
+}
+
+// liveHeapRate is the growth of the live heap in bytes per operation over ss, as
+// the Theil-Sen slope: a single sample that jumps (a late GC, a burst of garbage
+// still referenced by a parked goroutine) moves only the pairs it is in.
+func liveHeapRate(ss []soakSample) float64 {
+	_, b := theilSen(ss, func(s soakSample) float64 { return float64(s.heapLive) })
+	return b
+}
+
+// checkLiveHeap asserts oracle 3. The rate of the live heap over the second half
+// of the run must stay at or under soakMaxLiveHeapBytesPerOp. Over it, extend
+// drives more operations on the same state and returns their samples (with the
+// last sample before them first): a leak keeps growing at its rate, noise and a
+// one-off step do not, so a leak is reported only when the extension's rate is
+// over the limit too. A nil extend reports without confirming.
+func checkLiveHeap(tb testing.TB, label string, samples []soakSample, extend func() []soakSample) {
 	tb.Helper()
 	if len(samples) < 4 {
 		return
 	}
-	// At least three samples per window: with two, the "median" was the larger of
-	// them, so one slow sample at either end decided the run (#4389: a queue run
-	// failed at 141 ms vs 24 ms with 1200 and 1350 ops at 52 and 23 ms).
-	q := min(max(len(samples)/4, 3), len(samples)/2)
-	early := medianP95(samples[:q])
-	late := medianP95(samples[len(samples)-q:])
-	tb.Logf("LATENCY probe p95 early=%v late=%v tolerance=%.1fx", early, late, soakLatencyDriftTolerance)
-	if early < soakLatencyDriftFloor {
-		tb.Logf("LATENCY: early p95 %v below floor %v -- drift ratio too noisy to assert", early, soakLatencyDriftFloor)
+	rate := liveHeapRate(samples[len(samples)/2:])
+	tb.Logf("GROWTH %-26s rate=%+.0f B/op limit=%d B/op", label, rate, soakMaxLiveHeapBytesPerOp)
+	if rate <= soakMaxLiveHeapBytesPerOp {
 		return
 	}
-	limit := time.Duration(float64(early) * soakLatencyDriftTolerance)
-	if late <= limit {
-		return
-	}
-	if confirm != nil {
-		for i := 1; i <= soakLatencyConfirmAttempts; i++ {
-			time.Sleep(soakLatencyConfirmWait)
-			again := confirm()
-			tb.Logf("LATENCY confirm %d/%d: probe p95 %v (limit %v)", i, soakLatencyConfirmAttempts, again, limit)
-			if again <= limit {
-				tb.Logf("LATENCY: late p95 %v was a burst, not a drift: back to %v after the run", late, again)
-				return
-			}
+	if extend != nil {
+		ext := extend()
+		again := liveHeapRate(ext)
+		tb.Logf("GROWTH %-26s confirmation over %d more ops: rate=%+.0f B/op", label, ext[len(ext)-1].ops-ext[0].ops, again)
+		if again <= soakMaxLiveHeapBytesPerOp {
+			tb.Logf("GROWTH %s: %+.0f B/op did not persist (%+.0f B/op over the extension): not a leak", label, rate, again)
+			return
 		}
+		rate = min(rate, again)
 	}
-	tb.Errorf("LATENCY DRIFT: probe p95 grew from %v to %v (> %.1fx)", early, late, soakLatencyDriftTolerance)
+	tb.Errorf("BOUNDED-GROWTH VIOLATION [%s]: the live heap grows %+.0f B/op (limit %d B/op), confirmed over more operations",
+		label, rate, soakMaxLiveHeapBytesPerOp)
 }
 
-func medianP95(ss []soakSample) time.Duration {
-	ds := make([]time.Duration, 0, len(ss))
-	for _, s := range ss {
-		ds = append(ds, s.probeP95)
-	}
-	slices.Sort(ds)
-	return ds[(len(ds)-1)/2] // the lower median: an even count must not return its maximum
+// soakRun is one seeded operation stream and its samples. It can be resumed
+// (more) after the run, so an oracle can drive extra operations to confirm a
+// suspected leak on the same state.
+type soakRun struct {
+	w       *soakWorld
+	cfg     soakConfig
+	rng     *rand.Rand
+	live    []uint
+	stats   *soakStats
+	ops     int
+	samples []soakSample
 }
 
-// runSoak drives the op loop with periodic sampling and returns the samples +
-// stats. Shared by TestSoakBoundedGrowth and the fuzz target.
-func (w *soakWorld) runSoak(tb testing.TB, cfg soakConfig) ([]soakSample, *soakStats) {
+// runSoak drives the op loop with periodic sampling.
+func (w *soakWorld) runSoak(tb testing.TB, cfg soakConfig) *soakRun {
 	tb.Helper()
-	rng := rand.New(rand.NewSource(int64(cfg.seed))) //nolint:gosec // deterministic replay, not security
-	stats := &soakStats{byKind: map[string]int{}}
-	live := make([]uint, 0, cfg.targetLive*2)
-
-	var samples []soakSample
+	r := &soakRun{
+		w:     w,
+		cfg:   cfg,
+		rng:   rand.New(rand.NewSource(int64(cfg.seed))), //nolint:gosec // deterministic replay, not security
+		live:  make([]uint, 0, cfg.targetLive*2),
+		stats: &soakStats{byKind: map[string]int{}},
+	}
 	// Warm-up sample at op 0 so the first interval's transients are excluded.
-	samples = append(samples, w.capture(tb, 0, cfg.probeIters))
-
+	r.samples = append(r.samples, w.capture(tb, 0, cfg.probeIters))
 	var deadline time.Time
 	if cfg.duration > 0 {
 		deadline = time.Now().Add(cfg.duration)
 	}
-	ops := 0
-	for ops < cfg.maxOps {
+	r.more(tb, cfg.maxOps, deadline)
+	return r
+}
+
+// more drives up to n further operations, sampling every cfg.sampleEvery and once
+// at the end, and returns the samples it took.
+func (r *soakRun) more(tb testing.TB, n int, deadline time.Time) []soakSample {
+	tb.Helper()
+	first := len(r.samples)
+	for end := r.ops + n; r.ops < end; {
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			break
 		}
-		w.step(rng, &live, stats, cfg)
-		ops++
-		if ops%cfg.sampleEvery == 0 {
-			samples = append(samples, w.capture(tb, ops, cfg.probeIters))
+		r.w.step(r.rng, &r.live, r.stats, r.cfg)
+		r.ops++
+		if r.ops%r.cfg.sampleEvery == 0 {
+			r.samples = append(r.samples, r.w.capture(tb, r.ops, r.cfg.probeIters))
 		}
 	}
-	if samples[len(samples)-1].ops != ops {
-		samples = append(samples, w.capture(tb, ops, cfg.probeIters))
+	if r.samples[len(r.samples)-1].ops != r.ops {
+		r.samples = append(r.samples, r.w.capture(tb, r.ops, r.cfg.probeIters))
 	}
-	return samples, stats
+	return r.samples[first:]
 }
 
 // logGrowthTable prints the full per-sample table.
 func logGrowthTable(tb testing.TB, backend string, samples []soakSample, stats *soakStats) {
 	tb.Helper()
 	tb.Logf("=== SOAK growth table (%s) === ops=%d  op-mix=%v", backend, samples[len(samples)-1].ops, stats.byKind)
-	tb.Logf("%8s %6s %5s %12s %12s %8s %12s %10s", "ops", "gor", "fds", "heapInuse", "dbBytes", "rows", "b/rec", "probeP95")
+	tb.Logf("%8s %6s %5s %12s %12s %12s %8s %12s %10s %10s %10s", "ops", "gor", "fds", "heapInuse", "heapLive", "dbBytes", "rows", "b/rec", "probeP95", "probeP50", "ctrlP50")
 	for _, s := range samples {
 		var bpr float64
 		if s.logicalRows > 0 {
 			bpr = float64(s.dbBytes) / float64(s.logicalRows)
 		}
-		tb.Logf("%8d %6d %5d %12d %12d %8d %12.1f %10v",
-			s.ops, s.goroutines, s.fds, s.heapInuse, s.dbBytes, s.logicalRows, bpr, s.probeP95)
+		tb.Logf("%8d %6d %5d %12d %12d %12d %8d %12.1f %10v %10v %10v",
+			s.ops, s.goroutines, s.fds, s.heapInuse, s.heapLive, s.dbBytes, s.logicalRows, bpr,
+			s.probeP95.Round(time.Microsecond), s.probeP50.Round(time.Microsecond), s.ctrlP50.Round(time.Microsecond))
 	}
 }
 
 // runAndAssert runs one backend's soak and applies every oracle.
 func runAndAssert(tb testing.TB, w *soakWorld, cfg soakConfig) {
 	tb.Helper()
-	samples, stats := w.runSoak(tb, cfg)
-	logGrowthTable(tb, w.backend, samples, stats)
+	run := w.runSoak(tb, cfg)
+	logGrowthTable(tb, w.backend, run.samples, run.stats)
 
+	// The heap oracle runs first: on a suspected leak it drives more operations,
+	// and every later oracle then judges the longer run.
+	checkLiveHeap(tb, "heap-live/"+w.backend, run.samples, func() []soakSample {
+		before := run.samples[len(run.samples)-1]
+		ext := run.more(tb, max(cfg.maxOps/2, 4*cfg.sampleEvery), time.Time{})
+		logGrowthTable(tb, w.backend+" heap confirmation", ext, run.stats)
+		return append([]soakSample{before}, ext...)
+	})
+	samples, stats := run.samples, run.stats
 	checkGrowth(tb, "goroutines/"+w.backend, samples, soakMaxGoroutineSlopePer10k,
 		func(s soakSample) float64 { return float64(s.goroutines) })
 	if samples[0].fds >= 0 {
@@ -830,8 +1028,6 @@ func runAndAssert(tb testing.TB, w *soakWorld, cfg soakConfig) {
 	} else {
 		tb.Logf("GROWTH open-fds/%s: not measurable on this platform, skipped", w.backend)
 	}
-	checkGrowthMinRise(tb, "heap-inuse/"+w.backend, samples, soakMaxHeapSlopePer10kBytes, soakHeapMinRiseBytes,
-		func(s soakSample) float64 { return float64(s.heapInuse) })
 	checkGrowth(tb, "db-bytes-per-record/"+w.backend, samples, soakMaxDBBytesPerRecordSlopePer10k,
 		func(s soakSample) float64 {
 			if s.logicalRows == 0 {
@@ -840,7 +1036,11 @@ func runAndAssert(tb testing.TB, w *soakWorld, cfg soakConfig) {
 			return float64(s.dbBytes) / float64(s.logicalRows)
 		})
 	w.verifyAuditChain(tb, samples, stats.auditedMutations)
-	checkLatencyDrift(tb, samples, func() time.Duration { return w.probeLatencyP95(cfg.probeIters) })
+	checkLatencyDrift(tb, samples, func() []soakSample {
+		ext := run.more(tb, max(cfg.maxOps/2, 4*cfg.sampleEvery), time.Time{})
+		logGrowthTable(tb, w.backend+" latency confirmation", ext, run.stats)
+		return ext
+	})
 }
 
 func TestSoakBoundedGrowth(t *testing.T) {
