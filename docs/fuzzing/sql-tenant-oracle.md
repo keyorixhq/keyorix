@@ -194,7 +194,8 @@ The committed seed replay of every fuzz target runs as part of the package's nor
 
 ### What a report holds
 
-Counts and normalised statement shapes (literals replaced by `?`), never a row value.
+Counts and normalised statement shapes (string and number literals replaced by `?`, see Limits
+for double-quoted tokens), never a row value.
 `untouched` is a statement that names no tenant table, `judged` a simple single-table
 statement the oracle could decide, `unknown` one it will not guess at (join,
 subselect, CTE, set operation, compound predicate, INSERT without a column list).
@@ -222,6 +223,14 @@ that decides ownership above storage has been read for that call site.
 - On PostgreSQL the wrapper hides the pgx `*stdlib.Conn` that the audit-chain pipeline
   asserts, so that path uses its fallback while the oracle is on.
 - Tables classed as indirect or F in the inventory carry no tenant column and are not judged.
+- A tenant comparison counts as a predicate only when it is a whole top-level `AND` conjunct
+  (`project_id = ?`, `project_id IN (...)`, `project_id = ANY(...)`). `NOT`, `CASE`, `IS`,
+  arithmetic or an `OR` around it make the statement UNKNOWN, never judged as scoped.
+- `UPDATE t SET project_id = ? WHERE ...` (moving a row to another tenant) is judged on its
+  WHERE clause only, not on the new tenant value.
+- Normalisation replaces string literals and numbers with `?`, but a double-quoted token is kept
+  as an identifier. A dialect that accepts double-quoted string literals (SQLite) could carry
+  one into a report's example; the GORM layer emits bind parameters only, so none is expected.
 
 ### Red proof
 

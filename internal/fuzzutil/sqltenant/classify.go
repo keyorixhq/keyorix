@@ -285,7 +285,8 @@ func classifyWhere(toks []token, st *Stmt) {
 		}
 		ok := depth == 0 && (next.isPunct("=") || next.is("in")) && k+2 < len(where) &&
 			(where[k+2].kind == tParam || where[k+2].kind == tNumber || where[k+2].kind == tString ||
-				where[k+2].isPunct("(") || where[k+2].is("any"))
+				where[k+2].isPunct("(") || where[k+2].is("any")) &&
+			isWholeConjunct(where, k)
 		if ok {
 			pred = true
 		} else {
@@ -304,6 +305,54 @@ func classifyWhere(toks []token, st *Stmt) {
 	default:
 		st.NoPredicate = !pred
 	}
+}
+
+// isWholeConjunct reports whether the tenant comparison whose column token is
+// where[k] is a complete top-level conjunct: preceded by the start of the WHERE
+// (or AND/OR, the latter downgraded by the caller) and followed by its end or
+// AND/OR. NOT, CASE, IS, arithmetic and the like around the comparison make it
+// something other than "this row's tenant equals the value", so the caller
+// treats those as unknown.
+func isWholeConjunct(where []token, k int) bool {
+	p := k - 1
+	if p >= 1 && where[p].isPunct(".") && where[p-1].kind == tIdent {
+		p -= 2 // skip the table qualifier
+	}
+	if p >= 0 && !where[p].is("and") && !where[p].is("or") {
+		return false
+	}
+	j := k + 2 // first token of the value
+	switch {
+	case where[j].isPunct("("):
+		j = closingParen(where, j)
+	case where[j].is("any"):
+		if j+1 >= len(where) || !where[j+1].isPunct("(") {
+			return false
+		}
+		j = closingParen(where, j+1)
+	}
+	if j < 0 {
+		return false
+	}
+	return j+1 >= len(where) || where[j+1].is("and") || where[j+1].is("or")
+}
+
+// closingParen returns the index of the parenthesis closing the one at open,
+// or -1 when it is unbalanced.
+func closingParen(toks []token, open int) int {
+	depth := 0
+	for i := open; i < len(toks); i++ {
+		switch {
+		case toks[i].isPunct("("):
+			depth++
+		case toks[i].isPunct(")"):
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func classifyInsert(toks []token, at int, st *Stmt) {

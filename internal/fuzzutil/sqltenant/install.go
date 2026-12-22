@@ -37,9 +37,15 @@ func Active() *Oracle { return active.Load() }
 // Install makes o the oracle that DriverName and WrapConnector hook, and registers
 // a wrapped copy of each named database/sql driver under name+Suffix. A driver name
 // that is not registered is skipped and returned in skipped, so a caller can log it.
+// Install is once-only per process for a given oracle: the registered wrapped
+// drivers stay bound to the first oracle, so installing a different one panics
+// rather than leaving DriverName connections feeding the old one.
 func Install(o *Oracle, names ...string) (skipped []string) {
 	regMu.Lock()
 	defer regMu.Unlock()
+	if prev := active.Load(); prev != nil && prev != o {
+		panic("sqltenant: Install called a second time with a different oracle")
+	}
 	active.Store(o)
 	for _, n := range names {
 		if wrapNames[n] {
@@ -85,6 +91,10 @@ func Run(m func() int, models func() []any, drivers ...string) int {
 	mode := os.Getenv(EnvMode)
 	if mode == "" || mode == "0" {
 		return m()
+	}
+	if mode != "report" && mode != "1" && mode != "enforce" {
+		fmt.Fprintf(os.Stderr, "sqltenant: %s=%q is not one of report, 1, enforce, 0 or unset: refusing to run with an oracle mode that is not understood\n", EnvMode, mode)
+		return 1
 	}
 	sc, err := DeriveSchema(models())
 	if err != nil {
