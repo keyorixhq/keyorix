@@ -384,8 +384,9 @@ an admin chooses what the agent may see.
   `keyorix machine create --name <name> --type agent --project <p>`, `grant-role ...
   --role project_agent`, add `project_agent_static_values` only where a static
   value is really needed, mint a token, replace `KEYORIX_TOKEN`.
-- `scripts/demo/scenario-mcp-readonly.sh` (creates the assistant as
-  `--type service`) shows the refusal first, then the grant, then the read.
+- `scripts/demo/scenario-mcp-readonly.sh` (creates the assistant with
+  `--type agent` and `project_agent`) shows the refusal first, then the
+  `project_agent_static_values` grant, then the read.
 
 Changelog wording (for the code PR, `changelog.d/<PR>-mcp-safe-by-default.md`):
 
