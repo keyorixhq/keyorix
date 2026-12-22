@@ -626,7 +626,7 @@ func serveAuthCacheHit(next http.Handler, w http.ResponseWriter, r *http.Request
 	if coreService != nil {
 		switch {
 		case strings.HasPrefix(token, patTokenPrefix):
-			fresh, err := coreService.CurrentPATRestriction(r.Context(), token)
+			fresh, state, err := coreService.CurrentPATAccess(r.Context(), token)
 			switch {
 			// ErrPATOwnerNotActive: the owning account was suspended,
 			// deactivated or deleted after this entry was cached. The same
@@ -640,7 +640,10 @@ func serveAuthCacheHit(next http.Handler, w http.ResponseWriter, r *http.Request
 				refuseUnverifiedCacheHit(w)
 				return
 			}
-			effective = cloneUserContextWithRestriction(entry.userCtx, fresh)
+			// The owner's AccountState/Restricted too, as the session branch
+			// below does (#5780): a restricting change made on another replica
+			// never evicts this replica's entry.
+			effective = cloneUserContextWithRestriction(cloneUserContextWithAccountState(entry.userCtx, state), fresh)
 		case strings.HasPrefix(token, machineTokenPrefix):
 			// PERF-LEVER2: the same re-check, asked to read the requested
 			// secret's node in its statement too (credential_read_fold.go).
