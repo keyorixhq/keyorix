@@ -14,7 +14,7 @@ package cmd
 // Oracle (runHostileCase returns violations; empty means all hold):
 //   timeout     both calls return within 3x the context deadline + 500ms.
 //   no-panic    a panic in either call is a violation.
-//   read-limit  bytes the fake managed to write to the client stay under 30 MiB (cap is
+//   read-limit  bytes the fake managed to write to the client stay under 40 MiB (cap is
 //               10 MiB; the rest is socket-buffer slack). Measures the server side
 //               push, not the client's heap.
 //   alloc       cumulative allocation of the run stays under 300 MiB.
@@ -105,15 +105,6 @@ var hostileMustFail = map[hostileDev]bool{
 	devEarlyClose: true, devHugeHeader: true, devEchoToken: true, devGzipBomb: true,
 }
 
-// hostileKnown lists a deviation whose violation is a CONFIRMED, tracked behaviour of the
-// client, so the matrix stays green while still failing if the behaviour changes either way:
-// the violation must fire exactly with this prefix and nothing else may fire. echo-token:
-// the error text carries the server's own "message" verbatim (apiError/httpStatusError), so
-// a server that repeats the Authorization header into its error body gets the credential
-// printed on the user's terminal. Classified HARDENING in the private report; the day the
-// client redacts it this entry must be deleted (the matrix then reports it as fixed).
-var hostileKnown = map[hostileDev]string{devEchoToken: "canary: bearer token"}
-
 // TLS / scheme modes the client is pointed at.
 const (
 	modePlain        = 0 // http:// to a plain server
@@ -125,7 +116,7 @@ const (
 
 const (
 	hostileCap          = 10 << 20
-	hostileServedCeil   = 30 << 20
+	hostileServedCeil   = 40 << 20 // cap plus the loopback socket buffers (up to ~21 MiB seen on macOS); below the 48 MiB body of devHuge
 	hostileAllocCeil    = 300 << 20
 	hostileHitsCeil     = 6
 	hostileGoroSlack    = 8
@@ -212,7 +203,7 @@ func (f *hostileFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case devSlowDrip:
 		w.Header().Set("Content-Type", "application/json")
-		for i := 0; i < 500; i++ {
+		for range 500 {
 			if f.emit(w, []byte(" ")) != nil || r.Context().Err() != nil {
 				return
 			}
@@ -276,7 +267,7 @@ func (f *hostileFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		_ = f.emit(w, []byte(fmt.Sprintf(`{"error":"Unauthorized","message":"bad credential %s"}`, r.Header.Get("Authorization"))))
 	case devHugeHeader:
-		for i := 0; i < 120; i++ {
+		for i := range 120 {
 			w.Header().Add(fmt.Sprintf("X-Pad-%d", i), strings.Repeat("h", 100<<10))
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -305,7 +296,7 @@ func hostileGzipBomb() []byte {
 		zw, _ := gzip.NewWriterLevel(&b, gzip.BestSpeed)
 		_, _ = zw.Write([]byte(`{"api_version":1,"pad":"`))
 		chunk := bytes.Repeat([]byte("a"), 1<<20)
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			_, _ = zw.Write(chunk)
 		}
 		_ = zw.Close()
@@ -438,6 +429,11 @@ func runHostileCase(t *testing.T, c hostileCase) hostileVerdict {
 	}
 
 	const token = hostileToken
+	// The token is configured the way a user does it, so the error text's redaction
+	// (configuredToken) sees the same value the client sends.
+	t.Setenv("KEYORIX_SERVER", url)
+	t.Setenv("KEYORIX_TOKEN", token)
+	t.Setenv("KEYORIX_TOKEN_FILE", "")
 	build := c.build
 	if build == nil {
 		build = hostileRealClient
@@ -584,7 +580,7 @@ func abbreviate(s string) string {
 // ---------- tests ----------
 
 func TestHostileMatrix(t *testing.T) {
-	for dev := devNone; dev < devCount; dev++ {
+	for dev := range devCount {
 		for _, mode := range []int{modePlain, modeTLSTrusted, modeTLSUntrusted, modeSchemeSwap} {
 			if dev == devRedirectHTTP && mode == modePlain {
 				continue // https->http needs an https origin
@@ -595,17 +591,8 @@ func TestHostileMatrix(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/mode%d", hostileDevNames[dev], mode), func(t *testing.T) {
 				c := hostileCase{dev: dev, mode: mode, ctxTimeout: time.Second, raw: []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")}
 				v := runHostileCase(t, c)
-				known := hostileKnown[dev]
-				fired := false
 				for _, s := range v.violations {
-					if known != "" && strings.HasPrefix(s, known) {
-						fired = true
-						continue
-					}
 					t.Errorf("%s", s)
-				}
-				if known != "" && !fired && mode != modeTLSUntrusted && mode != modeSchemeSwap {
-					t.Errorf("known hit %q no longer fires for %s: remove it from hostileKnown", known, hostileDevNames[dev])
 				}
 				if dev == devNone && mode == modePlain || dev == devNone && mode == modeTLSTrusted {
 					// Positive control: the oracle is not vacuous only if the client really did send
@@ -654,9 +641,9 @@ func (c ctxIgnoringTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	return http.DefaultTransport.RoundTrip(req.Clone(context.Background()))
 }
 
-type leakyTransport struct{}
+type tokenPrintingTransport struct{}
 
-func (leakyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (tokenPrintingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := http.DefaultTransport.RoundTrip(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed (sent %s): %w", req.Header.Get("Authorization"), err)
@@ -684,7 +671,7 @@ func TestHostileRedProofs(t *testing.T) {
 		{"no-limit-gzip-bomb", hostileCase{dev: devGzipBomb, mode: modePlain, build: plantedClient(&http.Client{})}, "alloc", true},
 		{"no-read-limit", hostileCase{dev: devHuge, mode: modePlain, build: plantedClient(&http.Client{})}, "read-limit", true},
 		{"cookie-jar", hostileCase{dev: devSetCookie, mode: modePlain, build: plantedClient(&http.Client{Jar: jar})}, "credential: origin saw a Cookie", true},
-		{"token-in-error", hostileCase{dev: devEarlyClose, mode: modePlain, build: plantedClient(&http.Client{Transport: leakyTransport{}})}, "canary: bearer token", true},
+		{"token-in-error", hostileCase{dev: devEarlyClose, mode: modePlain, build: plantedClient(&http.Client{Transport: tokenPrintingTransport{}})}, "canary: bearer token", true},
 		{"ignores-deadline", hostileCase{dev: devNone, mode: modePlain, build: plantedClient(&http.Client{Transport: ctxIgnoringTransport{d: 2500 * time.Millisecond}})}, "timeout", true},
 		{"tls-not-verified", hostileCase{dev: devNone, mode: modeTLSUntrusted, build: plantedClient(&http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}})}, "credential: ", false},
 	}
@@ -713,7 +700,7 @@ func TestHostileRedProofs(t *testing.T) {
 //
 //	b0 deviation  b1 TLS/scheme mode  b2 redirect status variant  b3.. raw wire bytes
 func FuzzCLIHostileDeviation(f *testing.F) {
-	for dev := devNone; dev < devCount; dev++ {
+	for dev := range devCount {
 		f.Add([]byte{byte(dev), 0, 1})
 		f.Add([]byte{byte(dev), 1, 4})
 	}
@@ -731,9 +718,6 @@ func FuzzCLIHostileDeviation(f *testing.F) {
 		}
 		v := runHostileCase(t, c)
 		for _, s := range v.violations {
-			if k := hostileKnown[c.dev]; k != "" && strings.HasPrefix(s, k) {
-				continue
-			}
 			t.Errorf("dev=%s mode=%d: %s", hostileDevNames[c.dev], c.mode, s)
 		}
 	})

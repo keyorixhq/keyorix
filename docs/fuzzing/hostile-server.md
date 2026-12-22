@@ -49,16 +49,7 @@ the server URL from flag, environment or stored login.
 | TLS certificate nobody trusts | handshake fails, no request (no `Authorization`) leaves | `apiclient` TLS config |
 | `https://` URL to a plain-http server | error, no request sent | net/http |
 | Error body with control characters | stripped before printing | `cliout.SanitizeForTerminal` |
-| Error body that repeats the token | **printed verbatim** (see below) | `apiError`, `httpStatusError` |
-
-### Known behaviour: server message is printed verbatim
-
-`apiError` and `httpStatusError` print the server's `message` field (terminal-sanitised, but
-not redacted). A server or gateway that repeats the `Authorization` header in its error body
-therefore causes the token to appear in the command's error output (and so in CI logs). The
-server already holds the token, so this is not a disclosure to a new party; it is a hardening
-gap. The matrix test pins the current behaviour in `hostileKnown` so that it fails the day the
-behaviour changes, in either direction.
+| Error body that repeats the token | the token is replaced by `[redacted]` | `apiError`, `httpStatusError` |
 
 ## The oracle (`runHostileCase`)
 
@@ -66,7 +57,7 @@ Applied to every case by the matrix test, the fuzz target and the red proofs:
 
 1. **timeout** — both calls return within 3x the context deadline plus 500 ms.
 2. **no-panic** — a panic in either call is a violation.
-3. **read-limit** — the fake could push at most 30 MiB into the client (cap 10 MiB plus socket
+3. **read-limit** — the fake could push at most 40 MiB into the client (cap 10 MiB plus socket
    buffers).
 4. **alloc** — less than 300 MiB cumulative allocation.
 5. **credential** — the "other host" sink receives no request and no credential header; the
