@@ -8,6 +8,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
 // TestMain exists solely to lower the bcrypt work factor for this package's
@@ -29,5 +30,5 @@ import (
 // before m.Run(), is the contract being honoured rather than relied upon.
 func TestMain(m *testing.M) {
 	core.SetBcryptCostForTesting(bcrypt.MinCost)
-	os.Exit(reachcheck.Run(m.Run))
+	os.Exit(reachcheck.Run(func() int { return leakcheck.Run(m) }))
 }

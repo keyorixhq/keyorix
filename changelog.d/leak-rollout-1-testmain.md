@@ -1,0 +1,2 @@
+### Changed
+- The opt-in goroutine-leak check (`KX_LEAKCHECK=1`) now covers 15 more test packages (`internal/serverguard`, `k8ssync`, `netutil`, `dynamic`, `rotation`, `notifychan`, `encryption`, `config`, `oidcverify`, `evidencesink`, `connect`, `auditanchor`, `server/middleware`, `server/http`, `server/http/handlers`). Two test fixtures that left workers running were fixed; production code is unchanged and a normal `go test` behaves as before. See `docs/fuzzing/leak-rollout.md`.
