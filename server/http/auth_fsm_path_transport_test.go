@@ -47,6 +47,7 @@ type authPathWorld struct {
 	adminID uint
 	bobID   uint
 	bobMail string
+	bobRole string // set by grantBobRole
 }
 
 const authPathBobPassword = "Pq-Pw-3#Vn6$Hs9w"
@@ -163,60 +164,30 @@ func authPathGRPC(t *testing.T, conn *grpc.ClientConn, token string) string {
 	switch status.Code(err) {
 	case codes.Unauthenticated:
 		return authPathUnauthenticated
+	case codes.ResourceExhausted:
+		// The per-peer failed-auth budget (bufconn gives every call one peer):
+		// answered only after the token failed validation.
+		if status.Convert(err).Message() == "too many invalid token attempts" {
+			return authPathUnauthenticated
+		}
 	case codes.Unavailable, codes.DeadlineExceeded, codes.Unimplemented:
 		t.Fatalf("grpc transport: %v", err)
 	}
 	return authPathAuthenticated
 }
 
-// authPathTolerance is the one documented reason the paths may disagree.
-type authPathTolerance struct {
-	name   string
-	reason string
-	// applies reports whether the observation is inside it: the last account
-	// event restricted the account, and only the cache path refuses.
-	applies func(lastEvent string, paths map[string]string) bool
-}
-
-const authPathEventRestrict = "restrict"
-
-// authPathTombstoneWindow: a restricting account change writes a negative
-// auth-cache entry for the account's sessions (invalidTokenTTL, 10 s of real
-// time). Until it expires the cache path answers unauthenticated while the
-// storage path authenticates the session as restricted. The window ends on
-// its own; a test cannot leave it without sleeping, so the oracle tolerates it
-// and TestAuthFSM_KnownOpen_RestrictedSessionCacheWindow pins it (#5780).
-var authPathTombstoneWindow = authPathTolerance{
-	name:   "restricting-change negative cache window",
-	reason: "negative auth-cache entry after a restricting account change, up to invalidTokenTTL (10 s)",
-	applies: func(lastEvent string, paths map[string]string) bool {
-		if lastEvent != authPathEventRestrict || paths["http-cache"] != authPathUnauthenticated {
-			return false
-		}
-		for p, v := range paths {
-			if p != "http-cache" && v != authPathAuthenticated {
-				return false
-			}
-		}
-		return true
-	},
-}
-
-// authPathCheck returns "" when every path agrees, the tolerance's name when
-// the disagreement is the tolerated one, or a description of the disagreement.
-func authPathCheck(lastEvent string, paths map[string]string) (disagreement, tolerated string) {
+// authPathCheck returns "" when every path agrees, or a description of the
+// disagreement.
+func authPathCheck(paths map[string]string) string {
 	first := ""
 	for _, v := range paths {
 		if first == "" {
 			first = v
 		} else if v != first {
-			if authPathTombstoneWindow.applies(lastEvent, paths) {
-				return "", authPathTombstoneWindow.name
-			}
-			return fmtPaths(paths), ""
+			return fmtPaths(paths)
 		}
 	}
-	return "", ""
+	return ""
 }
 
 func fmtPaths(paths map[string]string) string {
@@ -232,7 +203,7 @@ func fmtPaths(paths map[string]string) string {
 // TestAuthFSM_PathHTTPCacheAgreesWithGRPC covers the credential-lifecycle
 // events that must not leave a stale answer in the HTTP auth cache: a role
 // grant and removal before and after the session's first use, and a
-// suspension. None ends on a restricting change, so no tolerance applies.
+// suspension.
 func TestAuthFSM_PathHTTPCacheAgreesWithGRPC(t *testing.T) {
 	ctx := context.Background()
 	roleChurn := func(t *testing.T, w *authPathWorld) {
@@ -279,8 +250,8 @@ func TestAuthFSM_PathHTTPCacheAgreesWithGRPC(t *testing.T) {
 				tc.event(t, w)
 			}
 			paths := map[string]string{"http-cache": w.httpAuth(token), "grpc": w.grpcAuth(t, token)}
-			if d, tol := authPathCheck("", paths); d != "" || tol != "" {
-				t.Fatalf("transports disagree on the same session: %s%s", d, tol)
+			if d := authPathCheck(paths); d != "" {
+				t.Fatalf("transports disagree on the same session: %s", d)
 			}
 			if paths["grpc"] != tc.want {
 				t.Fatalf("both transports answer %s, want %s", paths["grpc"], tc.want)
