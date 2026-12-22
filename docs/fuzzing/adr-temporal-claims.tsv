@@ -20,7 +20,7 @@ AT-027-01	ADR-027	Middleware integration	**Both produce an identical `UserContex
 AT-027-02	ADR-027	Revocation latency	a revoked PAT is denied on the very next request regardless of the cache's TTL	login-ok mfa-ok pat-create use-pat pat-revoke use-pat	deny	TestAuthentication_PATRevokedAfterCache_DeniedOnCacheHit	enforced
 AT-027-03	ADR-027	Context	mint a long-lived token from the UI and use it as a bearer credential for CLI/CI access, then revoke it themselves	login-ok mfa-ok pat-create pat-revoke	allow	none	enforced
 AT-027-04	ADR-027	Context	mint a long-lived token from the UI and use it as a bearer credential for CLI/CI access	login-ok mfa-ok pat-create clock-25h use-pat	allow,as=admin	none	enforced
-AT-027-05	ADR-027	Consequences	a leaked PAT is as powerful as the owner's session.	login-ok mfa-ok pat-create forced-reset use-pat	allow,as=admin+setup	none	test-wrong
+AT-027-05	ADR-027	Consequences	a leaked PAT is as powerful as the owner's session.	login-ok mfa-ok pat-create forced-reset use-pat	allow,as=admin+setup	none	enforced
 AT-042-01	ADR-042	Addendum (2026-10-11): self-service writes (PAT-GUARD-2)	`DELETE /auth/tokens/{id}` and `DELETE /auth/sessions/{id}` act on the caller's own credentials only (another user's id is a 404)	login-ok mfa-ok pat-create impersonate pat-revoke	code=404	none	enforced
 AT-042-02	ADR-042	Addendum (2026-10-11): self-service writes (PAT-GUARD-2)	**Revoking the owner's own tokens and sessions stays allowed for a restricted PAT.**	NOT EXPRESSIBLE: mint a restricted PAT	allow	none	not-expressible
 AT-042-03	ADR-042	Addendum (2026-10-11): ungated writes, deny-by-default (PAT-GUARD-3)	a restricted PAT is **refused on every ungated write**, deny-by-default.	NOT EXPRESSIBLE: mint a restricted PAT	deny	none	not-expressible

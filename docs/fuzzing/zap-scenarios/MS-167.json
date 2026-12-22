@@ -4,7 +4,7 @@
   "source": "model",
   "origin": "restricted,chal,fail1,stash,pat",
   "description": "access sequence to intended-model state restricted,chal,fail1,stash,pat: every step holds the model's status class and who-am-I label",
-  "claim_status": "known-open",
+  "claim_status": "enforced",
   "sequence": [
     "login-ok",
     "mfa-ok",

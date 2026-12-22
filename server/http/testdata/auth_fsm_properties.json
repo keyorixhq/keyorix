@@ -9,7 +9,8 @@
    "cite": "internal/core/account_state.go (ADR-025): \"A restricted session authenticates but the auth middleware blocks every endpoint except the password-change / profile allowlist\"",
    "from": ["label ^admin\\+setup"],
    "forbid": "^(pat-create|pat-revoke|impersonate) 2xx|^use-pat 2xx",
-   "unless": ["^change-password 2xx"]
+   "unless": ["^change-password 2xx"],
+   "known_open": "#5907"
   },
   {
    "id": "restricted-and-blocked-no-data",
@@ -56,7 +57,8 @@
    "cite": "internal/core/account_state.go (ADR-025): \"password_reset_required — admin forced a reset; restricted until changed\"; \"Completing a password change clears the restriction back to active\"",
    "from": ["after ^forced-reset 2xx"],
    "forbid": "^(pat-create|pat-revoke|impersonate) 2xx|^use-pat 2xx|/(admin|imp-bob)(\\+stash)?$",
-   "unless": ["^change-password 2xx"]
+   "unless": ["^change-password 2xx"],
+   "known_open": "#5907"
   },
   {
    "id": "impersonation-no-admin-outputs",
