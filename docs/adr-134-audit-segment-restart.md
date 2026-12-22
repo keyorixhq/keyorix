@@ -1,15 +1,15 @@
 # ADR-134: Segment restart of the audit chain after a break, with a signed marker
 
-**Status:** Proposed (2026-12-18). Andrei decided on 2026-12-10 to build this ("do it",
-#4824); the design choices marked **Decision for Andrei** below are still open. Nothing is
-built.
-**Date:** 2026-12-18
-**Related:** ADR-029 and its Proposed hash-v3 amendment (the row `hash_version` this ADR
-extends), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors), ADR-129 (witness for
-`admin restore` and `accept-loss`), ADR-131 (append scaling), ADR-132 (retention
-partitioning), the [modified-row repair draft](adr-draft-audit-modified-row-repair.md)
+**Status:** Accepted (Andrei, 2026-12-22). Andrei decided on 2026-12-10 to build this ("do
+it", #4824) and on 2026-12-22 accepted decisions D1 to D7 (§13) together with the
+FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. Nothing is built.
+**Date:** 2026-12-18, revised 2026-12-22
+**Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
+version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),
+ADR-129 (witness for `admin restore` and `accept-loss`), ADR-131 (append scaling), ADR-132
+(retention partitioning), the [modified-row repair draft](adr-draft-audit-modified-row-repair.md)
 (built as `admin audit repair-row`), [runbook](operator/audit-chain-break-runbook.md)
-sections 7 and 8, issue #4824.
+sections 7 and 8, issues #4824 and #5926.
 
 ## 1. The question
 
@@ -36,7 +36,8 @@ Nothing is rewritten or deleted.
 
 - **Segment restart**: what this ADR adds. It is the command `admin audit restart-chain`, its
   seal record (kind `restart`, the **segment restart record**), its first row (the
-  **genesis row**) and the verdict `RESTARTED`. This ADR never says "restart" alone.
+  **genesis row**) and the verdict `RESTARTED`. Wherever the noun could be confused with
+  the restart anchor below, this ADR says "segment restart", not "restart" alone.
 - **Restart anchor**: an existing, unrelated object (#4351). It is the retention anchor a
   purge writes when it empties the table or when the survivors start at the genesis constant:
   genesis `prev_hash`, no `entry_hash` (`isRestartAnchor`, `internal/core/audit_retention.go`).
@@ -148,7 +149,7 @@ of the running server reaches it.
 > - How it can be noticed afterwards: the record stores the recovery-key generation it was
 >   checked against (`recovery_key_generation`). A rotation shortly before the segment
 >   restart shows in the chain as `admin.recovery_key.rotated` ("rotated the recovery key (now
->   generation N)"). That event lands in the segment that the restart closes, where it stays
+>   generation N)"). That event lands in the segment that the segment restart closes, where it stays
 >   readable and is covered by the record's digest. Every verify report prints the
 >   generation next to the names.
 >
@@ -913,30 +914,67 @@ New invariants with the implementation (as `INVARIANTS.d/` fragments):
 
 ## 12. Docs that change when it is built
 
-- [Runbook](operator/audit-chain-break-runbook.md): a section 3d for RESTARTED next to 3b and
-  3c; section 7 gains option 5 (the restart) with the command, the plan and the custody note;
-  section 8's bullet "A modified row with no surviving copy ... stays BROKEN" becomes the
-  restart; the "verification state discontinuity ... cannot be accepted" bullet likewise if
-  D2 is (a).
+- [Runbook](operator/audit-chain-break-runbook.md):
+  - a section 3d for RESTARTED, next to 3b and 3c;
+  - section 7 gains option 5 (the segment restart), with the command, the plan, the plan
+    digest and the custody note of §4.1;
+  - section 8's bullet "A modified row with no surviving copy ... stays BROKEN" becomes the
+    segment restart, and so does the bullet "verification state discontinuity ... cannot be
+    accepted" (D2);
+  - a note for the unfinished state and `--resume-seal`.
 - [Known limitations](operator/known-limitations.md), "No restart after a break caused by a
-  modified row": the remaining "still stays BROKEN" sentence is replaced by the restart and
-  its proof; a new line: a restarted deployment is never valid again and cannot run an older
-  binary.
+  modified row": the remaining "still stays BROKEN" sentence is replaced by the segment
+  restart and its proof. New lines:
+  - a restarted deployment is never valid again and cannot run an older binary;
+  - the names in the record are typed, not authenticated (§4.1).
 - [Pilot runbook gaps](operator/pilot-runbook-gaps.md) row 5c: the no-original case becomes
-  "works" with the drill and the tests.
-- An `upgrading.d` note: exit 7, the new verdict and status, upgrade every replica before the
-  first start after a restart.
+  "works", with the drill and the tests.
+- An `upgrading.d` note: exit 7, the new verdict and status, and upgrade every replica before
+  the first start after a segment restart.
 
-Until then these documents point at this ADR as the proposed design.
+Until then these documents point at this ADR as the accepted design, not yet built.
 
-## 13. Decisions for Andrei (summary)
+## 13. Decisions (Andrei, 2026-12-22)
 
-| # | Question | Options | Recommendation |
+All seven were accepted as option (a), with the changes below. The reasons are in the
+sections named.
+
+| # | Question | Decision | Reason |
 |---|---|---|---|
-| D1 | Who may restart | (a) offline, passphrase + recovery key + two names; (b) online admin with step-up | (a) |
-| D2 | Which breaks | (a) every break the other two commands refuse; (b) modified rows only | (a) |
-| D3 | Verdict | (a) new RESTARTED, exit 7; (b) reuse SEALED | (a) |
-| D4 | Landing order | (a) hash v3 first; (b) restart first | (a) |
-| D5 | Retention of a closed segment | (a) normal retention and legal hold; (b) implicit hold | (a) |
-| D6 | Marker authentication | (a) seal HMAC; (b) plus an asymmetric signature | (a) |
-| D7 | Per-row flag in read views | (a) none in the first version; (b) a field on every read surface | (a) |
+| D1 | Who may run a segment restart | Offline only: exclusive lock, passphrase, recovery key, two typed names. Custody is **one** secret, the passphrase. The recovery key is a ceremony that can be replaced on the host without the old key. The record stores the recovery-key generation. Real two-person control is future work (§14) | A token or session must never end an alarm; claiming two-person control the code does not enforce would mislead (§4.1) |
+| D2 | Which breaks | Every standing break that `accept-loss` and `repair-row` refuse, with three guards: the plan digest (F6), the notice and refusal when a repair is still possible (F7), the refusal of rows written by a newer binary (F12) | One mechanism for every permanent alarm, without letting the wide scope record unseen changes, replace a possible repair or freeze newer valid rows (§4.3) |
+| D3 | Verdict | New `RESTARTED`, exit 7 in both tools, online `restarted`; a verification without the checkpoint key reads BROKEN, exit 1 (F16) | `SEALED` means "the rest is authentic", which a closed segment is not; 6 is taken in the CLI (§6.2) |
+| D4 | Landing order | Hash v3 first. The ADR-029 amendment is accepted first and holds the version registry, with 4 reserved for the genesis row (F13) | Version 4 is defined over the v3 input, and both texts must agree on what "v4" means (§9) |
+| D5 | Retention of a closed segment | Normal retention and legal hold, with the purge rules of §10.1 (F1): a closed segment goes whole or not at all, a purge may pass a genesis row, an emptied table stays RESTARTED | Without these rules, retention would turn a restarted deployment BROKEN for good or make the closed segment uncheckable (§10.1) |
+| D6 | Marker authentication | The HMAC of every seal record, no asymmetric signature | Every other audit artifact is authenticated the same way (§5.3) |
+| D7 | Read views | No per-row flag. One notice per response naming the ranges of closed, broken segments | Once the alarm is off, a reader of those rows must still be told, without a per-row field every surface would have to carry (§6.4) |
+
+Decided in this revision without a separate question to Andrei (they follow from D1 to D7 or
+from the review), listed so that they can be reviewed:
+
+- canonical row bytes v1 cover every column, and one `rows_digest` covers every row of the
+  closed segment (F3, F5);
+- a closed segment is purged whole or not at all (needed by F3 under D5);
+- a reclose (F9) also closes the current segment, so that every record has exactly one
+  genesis row;
+- in the unfinished state, a segment restart is allowed when the new segment is broken
+  (§10.2 row 15);
+- purge, `rotate-kek` and `migrate-provider` refuse while a segment restart is unfinished;
+- the #5926 fix is its own session and lands before the command;
+- the D7 notice covers the API list, the web banner, `keyorix audit logs`, exports and the
+  evidence pack, not SIEM delivery.
+
+## 14. Future work
+
+- **Real two-person control** (D1). Not designed now; to be opened when a customer asks.
+  Two directions, from the review (F4):
+  1. `restart-chain` and `repair-row` refuse when the recovery key was rotated after the
+     newest pin (or within a set time before the command), so that a rotation by the same
+     person cannot stand in for a second holder.
+  2. The record carries a second MAC under a key derived from the recovery key, so that the
+     record does not authenticate without it. Rotating the recovery key would then need the
+     old key or a witnessed ceremony.
+
+  Either one needs its own ADR, because it changes `admin recovery-key rotate`.
+- **Asymmetric verification of audit artifacts** for auditors without the KEK (D6). That is a
+  question for the whole anchor format, not for this record.
