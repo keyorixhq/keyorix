@@ -49,15 +49,32 @@ func (h *SecretHandler) SetSecretSchedule(w http.ResponseWriter, r *http.Request
 		h.sendError(w, "InvalidParameter", errInvalidSecretID, http.StatusBadRequest, nil)
 		return
 	}
+	// The spec requires allowed_days, start_hour and end_hour and declares them
+	// non-nullable. Pointers tell an absent or null member from an explicit zero
+	// value: a missing start_hour used to read as 0 and open the window at
+	// midnight (#5791). An explicit start_hour of 0 stays valid.
 	var body struct {
-		AllowedDays string `json:"allowed_days"`
-		StartHour   int    `json:"start_hour"`
-		EndHour     int    `json:"end_hour"`
-		Timezone    string `json:"timezone"`
+		AllowedDays *string `json:"allowed_days"`
+		StartHour   *int    `json:"start_hour"`
+		EndHour     *int    `json:"end_hour"`
+		Timezone    string  `json:"timezone"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		h.sendError(w, "InvalidJSON", errInvalidJSON, http.StatusBadRequest, nil)
 		return
+	}
+	for _, missing := range []struct {
+		name string
+		set  bool
+	}{
+		{"allowed_days", body.AllowedDays != nil},
+		{"start_hour", body.StartHour != nil},
+		{"end_hour", body.EndHour != nil},
+	} {
+		if !missing.set {
+			h.sendError(w, "InvalidParameter", missing.name+" is required and must not be null", http.StatusBadRequest, nil)
+			return
+		}
 	}
 	if body.Timezone == "" {
 		body.Timezone = "UTC"
@@ -68,7 +85,7 @@ func (h *SecretHandler) SetSecretSchedule(w http.ResponseWriter, r *http.Request
 	}
 	// Tagged: core writes the secret.schedule_set row inside the write's
 	// transaction (owed for a first schedule, fail closed for a replacement).
-	sched, err := h.coreService.SetSecretSchedule(core.WithMutationAuditActor(r.Context(), actorID), uint(secretID), body.AllowedDays, body.StartHour, body.EndHour, body.Timezone)
+	sched, err := h.coreService.SetSecretSchedule(core.WithMutationAuditActor(r.Context(), actorID), uint(secretID), *body.AllowedDays, *body.StartHour, *body.EndHour, body.Timezone)
 	if err != nil {
 		if sendAuditUnavailable(w, err) {
 			return

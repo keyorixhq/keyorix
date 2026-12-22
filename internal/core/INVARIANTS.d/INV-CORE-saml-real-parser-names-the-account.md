@@ -4,9 +4,10 @@
   `TrustAssertedEmail`, to an account one of the asserted email-attribute values names under
   NFC + lowercase (`GetUserByEmail`'s fold) and which is not bound to another provider; a decoy
   attribute (another name, a subject-id attribute) never drives either route; the only write is
-  the first-federation claim `sso:<provider>:<NameID>` of a never-federated account. Guard:
-  `FuzzSAMLRealParserAccountLinking` (oracle red-proofed by `TestSAMLRealOracle_RedProof`, world
-  pinned by `TestSAMLRealSeeds_Behaviour`). Known, open: an assertion carrying several DISTINCT
-  email values links by the first value of the LAST email attribute and ignores the rest
-  (ESAML2-K1, HARDENING). Not guarded: signature/time (internal/saml), Postgres collation,
+  the first-federation claim `sso:<provider>:<NameID>` of a never-federated account. An assertion
+  whose email-named attributes carry two values that are different addresses under NFC +
+  lowercase (across attributes or within one) mints no session on either route (#5674); spellings
+  of one address stay accepted. Guard: `FuzzSAMLRealParserAccountLinking` (oracle red-proofed by
+  `TestSAMLRealOracle_RedProof`, world pinned by `TestSAMLRealSeeds_Behaviour`), and
+  `TestExtractAssertion_AmbiguousEmailRefused` (internal/saml). Not guarded: signature/time (internal/saml), Postgres collation,
   XML-invalid characters (cannot be encoded), OIDC.

@@ -32,7 +32,7 @@ func TestJWKSResolver_HostlessHTTPSNeverDials(t *testing.T) {
 				dials.Add(1)
 				return nil, net.ErrClosed
 			}}
-			if _, err := r.fetch(context.Background(), f.URL); err == nil {
+			if _, _, err := r.fetch(context.Background(), f.URL); err == nil {
 				t.Fatalf("fetch of %q succeeded", f.URL)
 			}
 			if n := dials.Load(); n != 0 {
