@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"log"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/license"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
@@ -42,9 +45,35 @@ func wireLicenseGate(cw *coreWiring) error {
 	}
 	token := loadLicenseToken(cfg.License.Path)
 	gate := license.NewGate(token, reg, cfg.License.DeploymentID, cfg.LicenseGrace())
+	if cw.store != nil {
+		// The clock high-water mark (#5820): a clock set back more than a day behind the
+		// latest recorded time degrades the licence, never the server.
+		mark := startLicenseClockMark(cw.store)
+		gate.SetClockMark(mark.Mark)
+		licenseClockMark.Store(mark)
+	}
 	coreService.SetLicenseGate(gate)
 	logLicenseStatus(gate.Status())
 	return nil
+}
+
+// licenseClockMark is the keeper wireLicenseGate built; startLicenseClockScheduler records
+// it every license.ClockMarkInterval. nil when no storage was wired.
+var licenseClockMark atomic.Pointer[license.ClockMark]
+
+// licenseClockMarkStartTimeout bounds the start observation, so a slow database delays the
+// boot by at most this much; on a timeout the gate starts without a mark (Evaluate's
+// behaviour) and the scheduler retries.
+const licenseClockMarkStartTimeout = 10 * time.Second
+
+// startLicenseClockMark builds the clock-mark keeper over store and takes its start
+// observation (read the recorded mark, record this host's clock when the rules allow).
+func startLicenseClockMark(store license.ClockMarkStore) *license.ClockMark {
+	mark := license.NewClockMark(store)
+	ctx, cancel := context.WithTimeout(context.Background(), licenseClockMarkStartTimeout)
+	defer cancel()
+	_ = mark.Observe(ctx) // a fault is logged by Observe; the boot goes on
+	return mark
 }
 
 // logLicenseStatus writes the one startup line that says what the licence evaluated to. A

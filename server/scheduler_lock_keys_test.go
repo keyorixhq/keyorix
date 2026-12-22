@@ -58,8 +58,14 @@ func TestSchedulerLockKeysAreDistinct(t *testing.T) {
 			}
 		}
 	}
-	if len(byValue) < len(schedulerStarts) {
-		t.Fatalf("found %d schedLock* keys for %d scheduled jobs: a key is declared in a shape this guard does not recognise",
-			len(byValue), len(schedulerStarts))
+	if len(byValue) < len(schedulerStarts)-len(lockFreeSchedulers) {
+		t.Fatalf("found %d schedLock* keys for %d scheduled jobs (%d lock-free): a key is declared in a shape this guard does not recognise",
+			len(byValue), len(schedulerStarts), len(lockFreeSchedulers))
 	}
+}
+
+// lockFreeSchedulers are the jobs that deliberately run on every replica without an
+// ADR-039 lock key, with the reason; the count floor above subtracts them.
+var lockFreeSchedulers = map[string]string{
+	"startLicenseClockScheduler": "each replica refreshes its own in-memory licence clock mark; the write is a forward-only compare-and-set (#5820)",
 }
