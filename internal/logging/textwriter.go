@@ -44,14 +44,14 @@ func (w *textWriter) Write(p []byte) (int, error) {
 		return w.dst.Write(p)
 	}
 	rec := strings.TrimSuffix(string(p), "\n")
-	return w.emit(appendRecord(make([]byte, 0, len(p)+16), rec), len(p))
+	return w.emit(appendRecord(make([]byte, 0, len(p)), rec), len(p))
 }
 
 func (w *textWriter) WriteLines(p []byte) (int, error) {
 	if i := bytes.IndexByte(p, '\n'); i == len(p)-1 && plainLine(p[:i]) {
 		return w.dst.Write(p) // a batch of one clean line
 	}
-	out := make([]byte, 0, len(p)+16)
+	out := make([]byte, 0, len(p))
 	for s := string(p); len(s) > 0; {
 		var line string
 		line, s, _ = strings.Cut(s, "\n")
