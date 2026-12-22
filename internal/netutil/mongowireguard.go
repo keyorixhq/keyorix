@@ -96,7 +96,7 @@ func (s *mongoScanner) feed(p []byte) error {
 			continue
 		}
 		s.hn = 0
-		n := int32(binary.LittleEndian.Uint32(s.hdr[:]))
+		n := int32(binary.LittleEndian.Uint32(s.hdr[:])) // #nosec G115 -- messageLength is an int32 on the wire; a value with the high bit set reads as negative and is rejected by the n < mongoMinMessageBytes check below
 		if n < mongoMinMessageBytes {
 			return &mongoLimitError{fmt.Sprintf("announced message length %d is below the %d-byte header", n, mongoMinMessageBytes)}
 		}
