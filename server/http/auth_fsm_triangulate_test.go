@@ -149,35 +149,22 @@ func TestTriangulate_LintFailsOnNewDisagreement(t *testing.T) {
 	t.Logf("red proof: %d unlisted after the mutation, first %s", len(unlisted), unlisted[0])
 }
 
-// TestTriangulate_ReviewedVsLearnedAgreeWithoutForcedReset is the evidence
-// behind the allow-list rows of the reviewed~learned pair: replace the
-// forced-reset column of both machines with an identical self-loop and the
-// reviewed model and the committed learned machine have no difference left
-// (transitions or states). So every disagreement of that pair is downstream of
-// that one input, the restricted-session cache window. Red when the neutralised
-// column is left out (the pair then has rows; see the allow-list).
-func TestTriangulate_ReviewedVsLearnedAgreeWithoutForcedReset(t *testing.T) {
+// TestTriangulate_ReviewedVsLearnedAgree is the evidence that the reviewed~learned
+// pair has no allow-list rows: the reviewed model and the committed learned
+// machine have no difference (transitions or states). Until #5906 the
+// impersonating admin's forced reset was the one input they disagreed on (the
+// model kept the impersonation session, the server refuses it); the model now
+// ends it, so any difference here is new and needs reading, not a row.
+func TestTriangulate_ReviewedVsLearnedAgree(t *testing.T) {
 	learned, err := readAuthFSMBaseline(t).Machine()
 	if err != nil {
 		t.Fatal(err)
 	}
-	reviewed := reviewedAuthFSM()
-	a := -1
-	for i, s := range reviewed.Inputs {
-		if s == symForcedReset {
-			a = i
-		}
-	}
-	for _, m := range []*mealy.Machine{learned, reviewed} {
-		for s := range m.Next {
-			m.Next[s][a], m.Out[s][a] = s, "2xx/-"
-		}
-	}
-	d, err := triangulate.MachineDiffs("reviewed~learned", "learned", "reviewed", learned, reviewed)
+	d, err := triangulate.MachineDiffs("reviewed~learned", "learned", "reviewed", learned, reviewedAuthFSM())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, x := range d {
-		t.Errorf("difference left without forced-reset: %s", x.Subject)
+		t.Errorf("reviewed model and learned machine differ: %s (witness %s)", x.Subject, x.Witness)
 	}
 }

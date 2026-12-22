@@ -140,21 +140,33 @@ func TestReissueOneTimePassword_EndsSessionsAndClearsLockout(t *testing.T) {
 }
 
 // PATs: the reissue follows what an admin-forced password reset already does
-// (RequirePasswordReset): the account becomes restricted and every PAT is evicted from
-// the auth cache so it stops working at once, but PATs are not deleted -- they are
-// revoked when the user replaces the one-time password (applyNewPassword).
+// (RequirePasswordReset): the account becomes restricted and every PAT's cached entry
+// is cleared so the restriction applies at once, but PATs are not deleted -- they are
+// revoked when the user replaces the one-time password (applyNewPassword). #5908: the
+// PAT stays valid as a restricted credential, so it is cleared, never tombstoned (a
+// tombstone answered 401 on the cached path while storage answered 403); the deleted
+// sessions are tombstoned and never only cleared.
 func TestReissueOneTimePassword_PATsFollowAdminPasswordReset(t *testing.T) {
 	f := newReissueFixture(t)
 	ctx := context.Background()
 	_, err := f.st.CreatePersonalAccessToken(ctx, &models.PersonalAccessToken{UserID: f.target.ID, Name: "ci", TokenHash: "pat-hash-1", CreatedAt: time.Now()})
 	require.NoError(t, err)
-	var evicted []string
+	expires := time.Now().Add(time.Hour)
+	_, err = f.st.CreateSession(ctx, &models.Session{UserID: f.target.ID, SessionToken: "reissue-pat-test-sess", CreatedAt: time.Now(), ExpiresAt: &expires})
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte("reissue-pat-test-sess"))
+	sessHash := hex.EncodeToString(sum[:])
+	var evicted, cleared []string
 	f.c.SetTokenCacheInvalidator(func(h string) { evicted = append(evicted, h) })
+	f.c.SetTokenCacheClearer(func(h string) { cleared = append(cleared, h) })
 
 	_, err = f.c.ReissueOneTimePassword(ctx, f.admin.ID, f.target.ID)
 	require.NoError(t, err)
 
-	assert.Contains(t, evicted, "pat-hash-1", "the PAT is evicted from the auth cache so the restriction applies to it immediately")
+	assert.Contains(t, cleared, "pat-hash-1", "the PAT's cached entry is cleared so the restriction applies to it immediately")
+	assert.NotContains(t, evicted, "pat-hash-1", "the PAT stays valid as a restricted credential: no tombstone (#5908)")
+	assert.Contains(t, evicted, sessHash, "the deleted session is tombstoned")
+	assert.NotContains(t, cleared, sessHash, "the deleted session is never only cleared")
 	pats, err := f.st.ListPersonalAccessTokensByUser(ctx, f.target.ID)
 	require.NoError(t, err)
 	require.Len(t, pats, 1)
@@ -304,4 +316,32 @@ func TestReissueOneTimePassword_LockFaultIsNotUserNotFound(t *testing.T) {
 
 	_, err = f.c.ReissueOneTimePassword(ctx, f.admin.ID, 99999)
 	require.ErrorIs(t, err, storage.ErrUserNotFound, "a real missing user keeps the typed sentinel")
+}
+
+// TestSplitReissueEvictions (#5908): sessions (the listing right before the delete)
+// are tombstoned, every other collected hash (the PATs) is cleared; the collecting
+// call's own listing failures stay on the side that reports them. When the session
+// listing fails nothing can be told apart, so everything is tombstoned, as before the
+// fix, and the failure is carried for the per-user sweep and the audit row.
+func TestSplitReissueEvictions(t *testing.T) {
+	patErr, sessErr, firstErr := errors.New("pat list"), errors.New("session list"), errors.New("first list")
+	all := sessionEvictions{Hashes: []string{"s1", "s2", "p1"}, PATListErr: patErr}
+
+	tomb, narrow := splitReissueEvictions(all, sessionEvictions{Hashes: []string{"s1", "s2", "s3"}})
+	assert.Equal(t, []string{"s1", "s2", "s3"}, tomb.Hashes, "every session the delete ends is tombstoned, also one created after the first listing")
+	assert.Equal(t, []string{"p1"}, narrow.Hashes)
+	assert.ErrorIs(t, narrow.PATListErr, patErr, "a failed PAT listing is reported with the PATs")
+	assert.False(t, tomb.listFailed())
+
+	all.ListErr = firstErr
+	tomb, _ = splitReissueEvictions(all, sessionEvictions{Hashes: []string{"s1"}})
+	assert.ErrorIs(t, tomb.ListErr, firstErr, "the first session listing's failure is still reported")
+
+	tomb, narrow = splitReissueEvictions(all, sessionEvictions{ListErr: sessErr})
+	assert.Equal(t, all.Hashes, tomb.Hashes, "unclassifiable: everything is tombstoned")
+	assert.ErrorIs(t, tomb.ListErr, sessErr)
+	assert.ErrorIs(t, tomb.ListErr, firstErr)
+	assert.ErrorIs(t, tomb.PATListErr, patErr)
+	assert.Empty(t, narrow.Hashes)
+	assert.False(t, narrow.listFailed())
 }

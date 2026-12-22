@@ -127,6 +127,16 @@ were changed in review because the property was too strong, not the code:
 read (own session and token), the cells the setup allowlist serves on purpose.
 The impersonation session's profile read is compared, as in DIFF-1.
 
+A restricted account's token may read its own profile (owner decision
+2026-12-22, #5907): `restricted-session-no-data` and
+`forced-reset-blocks-until-change` accept `use-pat 2xx=admin+setup` and forbid
+every other successful token read, plus token creation, revocation and
+impersonation. The learned alphabet has no gated read for a token, so a
+restricted token that passed one shows there as `2xx=admin` (no pending setup
+steps); `restricted-and-blocked-no-data` checks the gated token list itself on
+the `account-states` machine. `TestAuthFSM_RestrictedPATPropertiesCatchPlantedDefect`
+plants both defects and requires the properties to go red.
+
 ## Adding or changing a property
 
 Add an entry with a citation a reviewer can open. Run
