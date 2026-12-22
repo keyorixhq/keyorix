@@ -154,7 +154,7 @@ func printSecretTags(tags []string) {
 		fmt.Println("(no tags)")
 		return
 	}
-	fmt.Println(strings.Join(tags, ", "))
+	fmt.Println(cliout.SanitizeForTerminal(strings.Join(tags, ", ")))
 }
 
 func splitSecretTags(v string) []string {

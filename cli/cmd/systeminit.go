@@ -161,7 +161,7 @@ func runSystemInit(cmd *cobra.Command, _ []string) error {
 	fmt.Printf("Keyorix initialised successfully\n\n")
 	fmt.Printf("Your workspace is ready:\n")
 	fmt.Printf("  +-- Project: %s\n", cliout.SanitizeForTerminal(project))
-	fmt.Printf("  +-- Environments: %s\n", envList)
+	fmt.Printf("  +-- Environments: %s\n", cliout.SanitizeForTerminal(envList))
 	fmt.Printf("  +-- Admin user: %s (change password after first login)\n", cliout.SanitizeForTerminal(username))
 	fmt.Printf("\nNext steps:\n")
 	// A CA given with --ca-file applied to this command only: carry it into the login

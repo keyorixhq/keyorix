@@ -64,7 +64,7 @@ func printProvisionResult(prov *apiclient.ProvisionSetupResult) {
 		return
 	}
 	if prov.Delivered != nil && *prov.Delivered {
-		fmt.Printf("Setup link delivered to %s via %s.\n", cliout.SanitizeForTerminal(derefStr(prov.Email)), derefProvisionChannel(prov.Channel))
+		fmt.Printf("Setup link delivered to %s via %s.\n", cliout.SanitizeForTerminal(derefStr(prov.Email)), cliout.SanitizeForTerminal(derefProvisionChannel(prov.Channel)))
 		return
 	}
 	fmt.Printf("Setup link (relay this to %s securely — it is single-use and expires):\n  %s\n", cliout.SanitizeForTerminal(derefStr(prov.Email)), cliout.SanitizeForTerminal(derefStr(prov.LinkForAdmin)))
@@ -241,7 +241,7 @@ func printInvitations(invitations []apiclient.ProjectInvitation) {
 	fmt.Printf("%-6s %-30s %-16s %-10s %s\n", "ID", "EMAIL", "ROLE", "STATE", "EXPIRES")
 	for _, inv := range invitations {
 		fmt.Printf("%-6d %-30s %-16s %-10s %s\n",
-			derefInt(inv.ID), cliout.SanitizeForTerminal(derefStr(inv.Email)), cliout.SanitizeForTerminal(derefStr(inv.Role)), derefInviteState(inv.State), fmtInviteTime(inv.ExpiresAt))
+			derefInt(inv.ID), cliout.SanitizeForTerminal(derefStr(inv.Email)), cliout.SanitizeForTerminal(derefStr(inv.Role)), cliout.SanitizeForTerminal(derefInviteState(inv.State)), fmtInviteTime(inv.ExpiresAt))
 	}
 }
 

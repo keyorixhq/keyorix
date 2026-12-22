@@ -620,7 +620,7 @@ func printProjectHealthTable(projectName string, s *projectHealthSummary) {
 			name = name[:27] + "..."
 		}
 		fmt.Printf("%-30s  %5d  %-8s  %s\n",
-			cliout.SanitizeForTerminal(name), rs.Score, strings.ToUpper(rs.Band), topFactor)
+			cliout.SanitizeForTerminal(name), rs.Score, cliout.SanitizeForTerminal(strings.ToUpper(rs.Band)), cliout.SanitizeForTerminal(topFactor))
 	}
 }
 

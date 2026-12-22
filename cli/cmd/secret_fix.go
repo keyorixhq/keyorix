@@ -77,8 +77,8 @@ func runSecretFix(_ *cobra.Command, args []string) error {
 	fmt.Printf("Fix plan for %s:\n\n", keyName)
 	for _, plan := range plans {
 		fmt.Printf("  File: %s (line %d)\n", cliout.SanitizeForTerminal(plan.File), plan.Line)
-		fmt.Printf("  Before: %s\n", strings.TrimSpace(plan.OriginalLine))
-		fmt.Printf("  After:  %s\n", strings.TrimSpace(plan.NewLine))
+		fmt.Printf("  Before: %s\n", cliout.SanitizeForTerminal(strings.TrimSpace(plan.OriginalLine)))
+		fmt.Printf("  After:  %s\n", cliout.SanitizeForTerminal(strings.TrimSpace(plan.NewLine)))
 		fmt.Println()
 	}
 

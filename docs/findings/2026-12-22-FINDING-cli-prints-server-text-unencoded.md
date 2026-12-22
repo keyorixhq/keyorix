@@ -3,7 +3,7 @@
 **Date:** 2026-12-22
 **Component:** `cli/cmd` (print sites across the command files)
 **Status:** Fixed (PR #5932, branch `kxsan-2/cli-print-sites-encoded`)
-**Regression test:** `TestTerminalText_ProjectListEncodesServerText` `TestTerminalText_GroupRoleTableEncodesServerText` `TestTerminalText_ForeignFieldsAreEncoded` (`cli/cmd`)
+**Regression test:** `TestTerminalText_ProjectListEncodesServerText` `TestTerminalText_GroupRoleTableEncodesServerText` `TestTerminalText_RequestListEncodesServerText` `TestTerminalText_DependencyNoteEncoded` `TestTerminalText_SecretTagsEncoded` `TestTerminalText_DotenvRefusesUnsafeNames` `TestTerminalText_ForeignFieldsAreEncoded` (`cli/cmd`)
 **Severity:** Medium
 
 ## Summary
@@ -26,8 +26,15 @@ and nothing kept new sites from repeating the pattern.
 Every string-typed field printed with `fmt` in `cli/cmd` goes through
 `cliout.SanitizeForTerminal` (backed by `pkg/textsafety`). Output that must stay byte for
 byte (secret values, one-time credentials, dotenv export) carries a
-`//textsafety:raw <reason>` marker. `TestTerminalText_ForeignFieldsAreEncoded` type-checks
-the package and reports any unencoded, unmarked string field passed to a `fmt` print call.
+`//textsafety:raw <reason>` marker; `secret export --format dotenv` refuses a name with
+control or bidirectional formatting characters instead of writing it raw.
+`TestTerminalText_ForeignFieldsAreEncoded` type-checks the package and reports any
+unencoded, unmarked string field passed to a `fmt` print call, directly or through `+`,
+a slice, a `strings.*` function or a same-package helper (`dashIfEmpty(req.Reason)`, the
+access-request reason an approver reads). It does not follow function parameters, loop
+variables, struct values handed to a helper, values a helper fetches itself (the
+requester's username in `request list`), `fmt.Sprintf` or method calls; those sites are
+encoded by hand and pinned by the end-to-end tests listed above.
 
 ## Severity
 

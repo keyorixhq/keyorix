@@ -155,7 +155,7 @@ func printLicenseStatus(st licenseverify.Status) {
 		fmt.Printf("  expires:  %s\n", st.NotAfter.UTC().Format(time.RFC3339))
 	}
 	if st.Grants() && len(st.Features) > 0 {
-		fmt.Printf("  features: %s\n", strings.Join(st.Features, ", "))
+		fmt.Printf("  features: %s\n", cliout.SanitizeForTerminal(strings.Join(st.Features, ", ")))
 	} else {
 		fmt.Printf("  features: (community baseline -- no commercial features)\n")
 	}

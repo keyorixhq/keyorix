@@ -106,7 +106,7 @@ func runSecretBulkRotate(_ *cobra.Command, _ []string) error {
 			if label == "" {
 				label = fmt.Sprintf("id:%d", derefInt(f.SecretId))
 			}
-			fmt.Printf("  %-30s %s\n", label+":", cliout.SanitizeForTerminal(derefStr(f.Error)))
+			fmt.Printf("  %-30s %s\n", cliout.SanitizeForTerminal(label)+":", cliout.SanitizeForTerminal(derefStr(f.Error)))
 		}
 	}
 	return nil

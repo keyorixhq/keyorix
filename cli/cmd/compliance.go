@@ -629,8 +629,8 @@ var complianceControlsCmd = &cobra.Command{
 			fmt.Printf("[%s] %s (%s)\n", statusMark(ctrl.Status), cliout.SanitizeForTerminal(ctrl.Name), cliout.SanitizeForTerminal(ctrl.Area))
 			fmt.Printf("        %s\n", cliout.SanitizeForTerminal(ctrl.Detail))
 			fmt.Printf("        ISO: %s | SOC2: %s | NIS2: %s | DORA: %s\n",
-				joinRefs(ctrl.Frameworks.ISO27001), joinRefs(ctrl.Frameworks.SOC2),
-				joinRefs(ctrl.Frameworks.NIS2), joinRefs(ctrl.Frameworks.DORA))
+				cliout.SanitizeForTerminal(joinRefs(ctrl.Frameworks.ISO27001)), cliout.SanitizeForTerminal(joinRefs(ctrl.Frameworks.SOC2)),
+				cliout.SanitizeForTerminal(joinRefs(ctrl.Frameworks.NIS2)), cliout.SanitizeForTerminal(joinRefs(ctrl.Frameworks.DORA)))
 		}
 		return nil
 	},
@@ -794,7 +794,7 @@ Requires audit.read.`,
 			fmt.Printf("%-22s  %-16s  %-16s  %-16s  %-20s  %s\n",
 				e.ChangedAt.UTC().Format(compliancePermChangeTimeFormat),
 				truncateRunes(cliout.SanitizeForTerminal(e.ActorName), 16),
-				truncateRunes(e.Action, 16),
+				truncateRunes(cliout.SanitizeForTerminal(e.Action), 16),
 				truncateRunes(cliout.SanitizeForTerminal(e.TargetUser), 16),
 				truncateRunes(cliout.SanitizeForTerminal(e.RoleName), 20),
 				cliout.SanitizeForTerminal(e.Scope),

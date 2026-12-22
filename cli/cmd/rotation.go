@@ -427,9 +427,9 @@ func printProjectPlan(plan *apiclient.RotationPlan, indent string) {
 			continue
 		}
 		for _, s := range *w.Secrets {
-			fmt.Printf("%s  %-26s %-9s %s%s\n", indent, cliout.SanitizeForTerminal(derefStr(s.SecretName)), rotStatusLabel(s), rotRiskLabel(derefStr(s.RiskBand)), rotAutoRotateLabel(derefBool(s.AutoRotate)))
+			fmt.Printf("%s  %-26s %-9s %s%s\n", indent, cliout.SanitizeForTerminal(derefStr(s.SecretName)), rotStatusLabel(s), cliout.SanitizeForTerminal(rotRiskLabel(derefStr(s.RiskBand))), rotAutoRotateLabel(derefBool(s.AutoRotate)))
 			if s.Reasons != nil && len(*s.Reasons) > 0 {
-				fmt.Printf("%s      ↳ %s\n", indent, strings.Join(*s.Reasons, " · "))
+				fmt.Printf("%s      ↳ %s\n", indent, cliout.SanitizeForTerminal(strings.Join(*s.Reasons, " · ")))
 			}
 		}
 	}

@@ -166,14 +166,14 @@ func printSecretDependencies(v *apiclient.SecretDependencies) {
 		fmt.Println("  (none -- this secret stands alone)")
 	}
 	for _, e := range dependsOn {
-		fmt.Printf("  edge %-5d -> secret %-5d %s%s\n", derefSecretInt(e.Id), derefSecretInt(e.SecretId), cliout.SanitizeForTerminal(derefStr(e.SecretName)), depNoteSuffix(derefStr(e.Note)))
+		fmt.Printf("  edge %-5d -> secret %-5d %s%s\n", derefSecretInt(e.Id), derefSecretInt(e.SecretId), cliout.SanitizeForTerminal(derefStr(e.SecretName)), cliout.SanitizeForTerminal(depNoteSuffix(derefStr(e.Note))))
 	}
 	fmt.Printf("Used by (%d):\n", len(dependents))
 	if len(dependents) == 0 {
 		fmt.Println("  (none)")
 	}
 	for _, e := range dependents {
-		fmt.Printf("  edge %-5d <- secret %-5d %s%s\n", derefSecretInt(e.Id), derefSecretInt(e.SecretId), cliout.SanitizeForTerminal(derefStr(e.SecretName)), depNoteSuffix(derefStr(e.Note)))
+		fmt.Printf("  edge %-5d <- secret %-5d %s%s\n", derefSecretInt(e.Id), derefSecretInt(e.SecretId), cliout.SanitizeForTerminal(derefStr(e.SecretName)), cliout.SanitizeForTerminal(depNoteSuffix(derefStr(e.Note))))
 	}
 }
 

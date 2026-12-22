@@ -51,7 +51,7 @@ implicit access and are not listed. Requires secrets.read.`,
 				if r.Grants != nil && len(*r.Grants) > 0 {
 					grants = strings.Join(*r.Grants, ", ")
 				}
-				fmt.Printf("%-24s %-10s %-24s %s\n", cliout.SanitizeForTerminal(derefStr(r.Username)), cliout.SanitizeForTerminal(derefStr(r.Permission)), cliout.SanitizeForTerminal(derefStr(r.Source)), grants)
+				fmt.Printf("%-24s %-10s %-24s %s\n", cliout.SanitizeForTerminal(derefStr(r.Username)), cliout.SanitizeForTerminal(derefStr(r.Permission)), cliout.SanitizeForTerminal(derefStr(r.Source)), cliout.SanitizeForTerminal(grants))
 			}
 		}
 		printAccessListDegraded(data.Degraded, data.DegradedReasons)

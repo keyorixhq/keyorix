@@ -822,7 +822,7 @@ func printAuditLogTable(logs []logEntry, footer auditPageFooter) {
 			actor = e.ImpersonatedBy + "→" + e.Actor
 		}
 		fmt.Printf("%-6d %-20s %-16s %-9s %-*s %s%s\n",
-			e.ID, shortTime(e.Timestamp), auditTruncate(cliout.SanitizeForTerminal(actor), 16), cliout.SanitizeForTerminal(e.ActorType),
+			e.ID, cliout.SanitizeForTerminal(shortTime(e.Timestamp)), auditTruncate(cliout.SanitizeForTerminal(actor), 16), cliout.SanitizeForTerminal(e.ActorType),
 			evW, auditTruncate(cliout.SanitizeForTerminal(e.EventType), evW), reqCol(e.RequestID), cliout.SanitizeForTerminal(e.Description))
 	}
 	switch {

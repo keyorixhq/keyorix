@@ -197,7 +197,7 @@ func runDynRefusedDSN(_ *cobra.Command, _ []string) error {
 				opts = *c.RefusedOptions
 			}
 			fmt.Printf("%-5d %-24s %-10s %-7d %s\n", derefInt(c.Id), cliout.SanitizeForTerminal(derefStr(c.Name)), cliout.SanitizeForTerminal(derefStr(c.BackendType)),
-				derefInt(c.LiveLeases), strings.Join(opts, ", "))
+				derefInt(c.LiveLeases), cliout.SanitizeForTerminal(strings.Join(opts, ", ")))
 		}
 		fmt.Printf("\nFix each with: keyorix dynamic-secret set-admin-dsn <config-id>\n")
 		return nil

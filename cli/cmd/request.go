@@ -168,7 +168,7 @@ func requestUserLabel(ctx context.Context, client *apiclient.ClientWithResponses
 	if err != nil || u.ID == 0 {
 		return fmt.Sprintf("#%d", userID)
 	}
-	return fmt.Sprintf("%s (#%d)", u.Username, userID)
+	return fmt.Sprintf("%s (#%d)", cliout.SanitizeForTerminal(u.Username), userID)
 }
 
 func dashIfEmpty(s string) string {
@@ -266,7 +266,7 @@ func runRequestAccess(_ *cobra.Command, _ []string) error {
 		confirmProject = fmt.Sprintf("id=%d", req.ProjectID)
 	}
 	fmt.Printf("Access requested: id=%d project=%s requester=user#%d suggested-role=%s state=%s\n",
-		req.ID, confirmProject, req.UserID, dashIfEmpty(req.SuggestedRole), cliout.SanitizeForTerminal(req.State))
+		req.ID, confirmProject, req.UserID, cliout.SanitizeForTerminal(dashIfEmpty(req.SuggestedRole)), cliout.SanitizeForTerminal(req.State))
 	return nil
 }
 
@@ -321,8 +321,8 @@ func runRequestList(_ *cobra.Command, _ []string) error {
 				secretCol = fmt.Sprintf("#%d", *req.SecretID)
 			}
 			fmt.Printf("%-6d %-24s %-14s %-14s %-11s %-10s %s\n",
-				req.ID, requestUserLabel(ctx, client, req.UserID), dashIfEmpty(req.SuggestedRole),
-				dashIfEmpty(req.GrantedRole), cliout.SanitizeForTerminal(req.State), secretCol, dashIfEmpty(req.Reason))
+				req.ID, requestUserLabel(ctx, client, req.UserID), cliout.SanitizeForTerminal(dashIfEmpty(req.SuggestedRole)),
+				cliout.SanitizeForTerminal(dashIfEmpty(req.GrantedRole)), cliout.SanitizeForTerminal(req.State), secretCol, cliout.SanitizeForTerminal(dashIfEmpty(req.Reason)))
 		}
 		return nil
 	})

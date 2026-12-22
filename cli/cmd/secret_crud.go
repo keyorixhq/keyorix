@@ -989,7 +989,7 @@ func displaySecretsTable(secrets []apiclient.SecretListEntry, total int64, page,
 			created = s.CreatedAt.UTC().Format("2006-01-02 15:04")
 		}
 		fmt.Printf("%-5d %-20s %-12s %-8s %-20s %-20s\n",
-			derefSecretInt(s.Id), truncateSecretString(derefStr(s.Name), 20), truncateSecretString(derefStr(s.Type), 12),
+			derefSecretInt(s.Id), truncateSecretString(cliout.SanitizeForTerminal(derefStr(s.Name)), 20), truncateSecretString(cliout.SanitizeForTerminal(derefStr(s.Type)), 12),
 			cliout.SanitizeForTerminal(derefStr(s.Status)), created, truncateSecretString(expires, 20))
 	}
 	if total > int64(pageSize) {

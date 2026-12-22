@@ -109,7 +109,7 @@ func runAnomalyList(_ *cobra.Command, _ []string) error {
 			if a.Acknowledged {
 				ack = " [ACK]"
 			}
-			fmt.Printf("[%d] %s | %s | %s%s\n", a.ID, cliout.SanitizeForTerminal(a.Severity), cliout.SanitizeForTerminal(a.AlertType), a.DetectedAt[:min(16, len(a.DetectedAt))], ack)
+			fmt.Printf("[%d] %s | %s | %s%s\n", a.ID, cliout.SanitizeForTerminal(a.Severity), cliout.SanitizeForTerminal(a.AlertType), cliout.SanitizeForTerminal(a.DetectedAt[:min(16, len(a.DetectedAt))]), ack)
 			// #G69: secret name/accessed-by/description are all attacker-controlled
 			// free text -- they must not be able to hide or spoof their own alert row.
 			fmt.Printf("    Secret: %s | User: %s | IP: %s\n",

@@ -16,6 +16,7 @@ import (
 	yaml "go.yaml.in/yaml/v4"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 const fmtEncryptedJSON = "encrypted-json"
@@ -244,6 +245,9 @@ var dotenvPlainSafe = regexp.MustCompile(`^[A-Za-z0-9_.,:/@+-]*$`)
 //   - A VALUE containing an embedded newline: parseDotenv reads the file line by line,
 //     so an embedded '\n' splits one logical KEY=VALUE entry across two scanned lines
 //     no matter how the value portion is quoted.
+//   - A KEY holding control, bidirectional formatting or invalid UTF-8 characters: the
+//     line is written byte for byte (often to a terminal), so such a name would carry
+//     escape sequences there, and it is no valid environment variable name anyway.
 func writeDotenv(w io.Writer, secrets []exportedSecret) error {
 	for _, s := range secrets {
 		if strings.ContainsAny(s.Name, "\r\n") {
@@ -254,6 +258,9 @@ func writeDotenv(w io.Writer, secrets []exportedSecret) error {
 		}
 		if s.Name != strings.TrimSpace(s.Name) {
 			return fmt.Errorf("secret %q (id=%d) has a name with leading or trailing whitespace, which is stripped by dotenv parsers on reimport — rename the secret before exporting to dotenv format", s.Name, s.ID)
+		}
+		if cliout.SanitizeForTerminal(s.Name) != s.Name {
+			return fmt.Errorf("secret %q (id=%d) has a name containing control, bidirectional formatting or invalid UTF-8 characters, which would reach the terminal raw and is not a valid environment variable name — rename the secret before exporting to dotenv format", s.Name, s.ID)
 		}
 		if strings.HasPrefix(s.Name, "#") {
 			return fmt.Errorf("secret %q (id=%d) has a name starting with '#', which would be silently skipped as a comment on reimport — rename the secret before exporting to dotenv format", s.Name, s.ID)

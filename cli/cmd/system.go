@@ -99,9 +99,9 @@ Requires a connection to a server and system.read.`,
 			return err
 		}
 
-		fmt.Printf("Version:     %s\n", buildValue(info.Version))
-		fmt.Printf("Commit:      %s\n", buildValue(info.GitCommit))
-		fmt.Printf("Built:       %s\n", buildValue(info.BuildTime))
+		fmt.Printf("Version:     %s\n", cliout.SanitizeForTerminal(buildValue(info.Version)))
+		fmt.Printf("Commit:      %s\n", cliout.SanitizeForTerminal(buildValue(info.GitCommit)))
+		fmt.Printf("Built:       %s\n", cliout.SanitizeForTerminal(buildValue(info.BuildTime)))
 		fmt.Printf("CLI:         %s\n", buildValue(cliversion.Version))
 		fmt.Printf("Go:          %s\n", cliout.SanitizeForTerminal(info.GoVersion))
 		fmt.Printf("Platform:    %s/%s\n", cliout.SanitizeForTerminal(info.OS), cliout.SanitizeForTerminal(info.Arch))

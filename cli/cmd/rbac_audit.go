@@ -251,7 +251,7 @@ func writeMatrixTable(out io.Writer, rows []apiclient.PermissionMatrixRow) error
 	for _, r := range rows {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			cliout.SanitizeForTerminal(derefStr(r.Username)), cliout.SanitizeForTerminal(derefStr(r.Email)), cliout.SanitizeForTerminal(derefStr(r.RoleName)), cliout.SanitizeForTerminal(derefStr(r.PermissionName)),
-			derefMatrixScope(r.Scope), cliout.SanitizeForTerminal(derefStr(r.ProjectName)), matrixExpiresAt(r.ExpiresAt))
+			cliout.SanitizeForTerminal(derefMatrixScope(r.Scope)), cliout.SanitizeForTerminal(derefStr(r.ProjectName)), matrixExpiresAt(r.ExpiresAt))
 	}
 	return tw.Flush()
 }
