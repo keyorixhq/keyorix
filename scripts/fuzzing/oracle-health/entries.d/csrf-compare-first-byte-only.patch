@@ -1,0 +1,12 @@
+diff --git a/server/middleware/csrf.go b/server/middleware/csrf.go
+--- a/server/middleware/csrf.go
++++ b/server/middleware/csrf.go
+@@ -51,7 +51,7 @@
+ 			return
+ 		}
+
+-		if subtle.ConstantTimeCompare([]byte(headerValue), []byte(csrfCookie.Value)) != 1 {
++		if subtle.ConstantTimeCompare([]byte(headerValue[:1]), []byte(csrfCookie.Value[:1])) != 1 {
+ 			forbiddenResponse(w, "CSRF token mismatch")
+ 			return
+ 		}

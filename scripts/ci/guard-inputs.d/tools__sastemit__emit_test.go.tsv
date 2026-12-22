@@ -1,0 +1,1 @@
+tools/sastemit/emit_test.go	!go.mod,!scripts/fuzzing/targets.d/**/*.tsv	runs go vet on a fixture package under tools/sastemit/testdata inside the module (an overlay adds the rendered drafts); the go.mod and scripts/fuzzing strings are the module the vet resolves and an output path the test expects to be refused, no repo file is read or changed
