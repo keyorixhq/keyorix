@@ -1,0 +1,16 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:CreateRoleRequest.AssignableScope	system
+server/http/handlers:CreateRoleRequest.Description	free-text
+server/http/handlers:CreateRoleRequest.Name	names
+server/http/handlers:CreateRoleRequest.Permissions	system
+server/http/handlers:Role.CreatedAt	system
+server/http/handlers:Role.Description	free-text
+server/http/handlers:Role.Name	names
+server/http/handlers:Role.Permissions	system
+server/http/handlers:Role.UpdatedAt	system
+server/http/handlers:UpdateRoleRequest.AssignableScope	system
+server/http/handlers:UpdateRoleRequest.Description	free-text
+server/http/handlers:UpdateRoleRequest.Permissions	system
+server/http/handlers:UserRole.CreatedAt	system
+server/http/handlers:UserRole.RoleName	names
+server/http/handlers:UserRole.Username	names
