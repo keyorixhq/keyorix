@@ -343,7 +343,9 @@ func TestChangePassword_ClearsRestriction(t *testing.T) {
 // PAT token hashes from the auth cache, not only session hashes (#r125-H2). Without
 // this eviction, a cached PAT request would bypass the password_reset_required
 // restriction for up to validTokenTTL (30 s) — the cache fast-path returns the
-// old, unrestricted identity without re-reading the DB.
+// old, unrestricted identity without re-reading the DB. Since #5780 the eviction is
+// a clear, not a tombstone: the PAT stays valid as a restricted credential, so a
+// tombstone would answer 401 where storage and gRPC answer it restricted.
 func TestRequirePasswordReset_EvictsPATCache(t *testing.T) {
 	t.Parallel()
 	store := new(MockStorage)
@@ -369,13 +371,15 @@ func TestRequirePasswordReset_EvictsPATCache(t *testing.T) {
 	})).Return(nil)
 	store.On("CreatePendingAuditEvent", mock.Anything, mock.Anything).Return(nil).Maybe() // AUDIT-TX-3: a revocation owes its audit row
 
-	var evicted []string
-	c.SetTokenCacheInvalidator(func(h string) { evicted = append(evicted, h) })
+	var cleared, tombstoned []string
+	c.SetTokenCacheClearer(func(h string) { cleared = append(cleared, h) })
+	c.SetTokenCacheInvalidator(func(h string) { tombstoned = append(tombstoned, h) })
 
 	require.NoError(t, c.RequirePasswordReset(ctx, 1, userID))
 
 	// The PAT hash must have been evicted so the next PAT request re-reads the DB
 	// and observes the new password_reset_required restriction.
-	assert.Contains(t, evicted, patHash, "RequirePasswordReset must evict PAT hashes from auth cache")
+	assert.Contains(t, cleared, patHash, "RequirePasswordReset must evict PAT hashes from auth cache")
+	assert.NotContains(t, tombstoned, patHash, "a restricted PAT is still valid: clear it, never tombstone it (#5780)")
 	store.AssertExpectations(t)
 }
