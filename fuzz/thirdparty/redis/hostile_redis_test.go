@@ -144,19 +144,8 @@ func newClient(addr string) *redis.Client {
 }
 
 func runWithOracles(t *testing.T, fn func(ctx context.Context)) {
-	done := make(chan struct{})
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	go func() {
-		defer close(done)
-		defer func() {
-			if r := recover(); r != nil {
-				t.Errorf("ORACLE panic escaped driver error path: %v", r)
-			}
-		}()
-		fn(ctx)
-	}()
-	hostile.WaitBounded(t, done, 6*time.Second, "ORACLE bounded-time: driver call did not return within 6s of a hostile reply")
+	t.Helper()
+	runBounded(t, 6*time.Second, fn)
 }
 
 // FuzzRedisReply fuzzes the server reply delivered to client.Do("ACL", ...): RESP2/RESP3

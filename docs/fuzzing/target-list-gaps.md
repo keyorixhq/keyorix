@@ -137,6 +137,7 @@ Does NOT verify: compilation, the rig passing the tags, files excluded on linux/
 | fuzz/thirdparty/pools | `FuzzSQLitePoolLinearizable` | - | yes | blocked |
 | fuzz/thirdparty/precis | `FuzzPrecisProfileIdempotent` | - | yes | yes |
 | fuzz/thirdparty/redis | `FuzzRESP3BulkDeclared` | - | yes | yes |
+| fuzz/thirdparty/redis | `FuzzRedisHandshake` | - | yes | yes |
 | fuzz/thirdparty/redis | `FuzzRedisReply` | - | yes | yes |
 | fuzz/thirdparty/smtp | `FuzzSMTPDialogue` | - | yes | yes |
 | fuzz/thirdparty/spf13pflag | `FuzzPflagParse` | - | yes | yes |

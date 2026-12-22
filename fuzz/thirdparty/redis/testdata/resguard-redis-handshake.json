@@ -1,0 +1,18 @@
+{
+  "target": "redis_handshake",
+  "platform": "unsupported",
+  "factor": 4,
+  "seeds": 18,
+  "meters": {
+    "alloc_bytes": {
+      "floor": 322328,
+      "per_byte": 21488.533333333333,
+      "abs_max": 1289312
+    },
+    "mallocs": {
+      "floor": 965,
+      "per_byte": 56.266666666666666,
+      "abs_max": 3860
+    }
+  }
+}

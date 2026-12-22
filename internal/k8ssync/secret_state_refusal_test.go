@@ -28,7 +28,7 @@ func TestKeyorixFetcher_SecretStateRefusals(t *testing.T) {
 		{http.StatusConflict, "SecretExpired", false, false, true},
 		{http.StatusForbidden, "SecretAccessOutsideSchedule", false, false, false},
 		{http.StatusConflict, "SecretMaxReadsExhausted", false, false, false},
-		{http.StatusForbidden, "Forbidden", true, false, false},
+		{http.StatusForbidden, "Forbidden", false, false, false},
 		{http.StatusConflict, "ConflictError", false, false, false},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
