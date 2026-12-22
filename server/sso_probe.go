@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/oidcverify"
 	"github.com/keyorixhq/keyorix/server/admin"
 )
 
@@ -34,6 +35,11 @@ func describeSSOFailure(err error) string {
 // It reports reachability and trust only; token verification still goes through
 // core's own JWKS resolver.
 func probeJWKS(jwksURI string) error {
+	// The real resolver refuses a plaintext non-loopback jwks_uri, so a probe
+	// that fetched it would report a provider as healthy that cannot log anyone in.
+	if err := oidcverify.ValidateJWKSScheme(jwksURI); err != nil {
+		return err
+	}
 	resp, err := ssoIdPHTTPClient().Get(jwksURI) // #nosec G107 -- jwks_uri host was matched to the operator-configured issuer by discoverOIDC
 	if err != nil {
 		return err
