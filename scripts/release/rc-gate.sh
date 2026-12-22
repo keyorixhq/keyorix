@@ -2,8 +2,8 @@
 # rc-gate.sh -- the release-candidate gate: one command that proves a RELEASED candidate can be
 # upgraded to from the previous release and rolled back by restore, on SQLite and PostgreSQL.
 #
-#   scripts/release/rc-gate.sh [options] CANDIDATE-TAG [PREVIOUS-TAG]     e.g. v0.97.0-rc.1
-#   scripts/release/rc-gate.sh --check-result FILE [--allow-skip] [--checksums FILE] [--commit SHA] [CANDIDATE-TAG]
+#   scripts/release/rc-gate.sh [options] --probes DIR CANDIDATE-TAG [PREVIOUS-TAG]     e.g. v0.97.0-rc.1
+#   scripts/release/rc-gate.sh --check-result FILE [--allow-skip] [--checksums FILE] [--commit SHA] [--probes DIR] [CANDIDATE-TAG]
 #
 # What it does (cosign is checked first; it stops before the drills if a step before them fails):
 #   1. download     both tags' host-platform server and CLI binaries and checksums.txt (+ .sig/.pem),
@@ -13,22 +13,34 @@
 #   2. verify-release   scripts/release/verify-release.sh against the candidate with --assets-dir.
 #   3. previous.checksum  the previous server and CLI binaries hashed against the previous
 #                   checksums.txt (the signature of the previous release is NOT checked here).
-#   4. four drill legs with DRILL_OLD_SERVER_BIN = previous release server, DRILL_SERVER_BIN and
+#   4. trust.readback  (T-17) scripts/release/binary-readback.sh keys on the candidate's CLI and server
+#                   against deploy/trust of this checkout: each binary embeds exactly the committed
+#                   update and license lists, and the CLI trusts every update key for update only and
+#                   every license key for license only (asked by behaviour; a server binary has no
+#                   offline verify command, so for it only the two lists are compared).
+#      trust.probe  (T-01) binary-readback.sh probes: the candidate's CLI verifies one probe per
+#                   committed key, active and standby, signed at the key ceremony with the private
+#                   key (<update-id>.bundle, <license-id>.token in --probes DIR). This is what proves
+#                   the committed public keys are the halves of the private keys. Without --probes, a
+#                   missing or failing probe, a probe under the wrong purpose or an expired key, the
+#                   leg is FAIL, never SKIP. Both trust legs run only after steps 2 and 3 passed (the
+#                   downloaded CLI is executed); otherwise they are FAIL "not run".
+#   5. four drill legs with DRILL_OLD_SERVER_BIN = previous release server, DRILL_SERVER_BIN and
 #      DRILL_CLI_BIN = the candidate's release binaries:
 #        upgrade.sqlite  upgrade.postgres        scripts/drills/upgrade.sh (downgrade probe and
 #                                                restore-as-rollback included)
 #        backup-restore.sqlite  backup-restore.postgres   scripts/drills/backup-restore.sh
 #
-#   5. cosign       cosign >= 3 must be installed: without it the image and chart signatures cannot be
+#   6. cosign       cosign >= 3 must be installed: without it the image and chart signatures cannot be
 #                   checked, which is a FAIL of the gate (leg `cosign`), not a quiet SKIP.
-#   6. airgap.server  the candidate's keyorix-server-airgap_<platform> binary, the one an air-gapped
+#   7. airgap.server  the candidate's keyorix-server-airgap_<platform> binary, the one an air-gapped
 #                   customer installs, is run inside a network namespace that has only loopback: it
 #                   starts (--version, and /health answers), it refuses a config asking for ACME
 #                   certificates and one asking for a cloud KMS (exit 78, the error text), and the
 #                   kernel's no-route counters (Ip/Ip6 OutNoRoutes) do not move while it runs. The
 #                   counters are first shown to move for a deliberate dial-out, so a blind witness is
 #                   a FAIL. Needs Linux, `unshare` and `ip`; unprivileged user namespaces (or root).
-#   7. binaries     the SHA-256 of every binary drilled is recorded before the drills and compared
+#   8. binaries     the SHA-256 of every binary drilled is recorded before the drills and compared
 #                   again after them (`# binary` lines).
 #
 # Output: one "PASS|FAIL|SKIP  <leg>  <detail>" line per leg on stdout, progress on stderr, and the
@@ -39,6 +51,14 @@
 # under --strict, 3 usage or missing tool. A SKIP always names its reason in the detail column.
 # --check-result re-reads a TSV and exits 0 only if it names every leg, has no FAIL and no SKIP
 # (--allow-skip tolerates SKIP): that is what the release checklist asks for before a final tag.
+# The result records the SHA-256 of deploy/trust/update.pub and license.pub (`# trust-keys`) and one
+# `# probe` row per verified probe (purpose, key id, SHA-256, file); --check-result refuses a result
+# without them, and with --probes DIR one whose probe files differ from those in DIR.
+# What a green result proves about the keys: the candidate binaries embed the committed lists, the
+# CLI uses each for its own purpose, and the private half of every committed key signed a probe the
+# candidate CLI accepts. What it cannot prove: who holds the private keys or how they are kept, that
+# a key is not also known to someone else, the purpose mapping inside the server binary (no offline
+# verify there), or anything about binaries other than this platform's CLI and server.
 # A result also says what it was made with, so it cannot lie about it: `# hooks` lists every test
 # hook that was set with its value (`none` for a real run) and `# checksums-sha256` is the SHA-256 of
 # the candidate's checksums.txt. --check-result refuses a result with any hook, without either line,
@@ -69,8 +89,10 @@
 # (seconds per download). Test hooks used by rc-gate-selftest.sh: RC_GATE_ASSET_BASE (a directory
 # laid out <base>/<tag>/<asset>, or an https base URL), RC_GATE_RELEASES_JSON, RC_GATE_VERIFY_SCRIPT,
 # RC_GATE_DRILLS_DIR, RC_GATE_API_BASE, RC_GATE_AIRGAP_NETNS=none (run the airgap.server leg
-# without the network namespace, so no egress is measured), RC_GATE_AIRGAP_PORT; RC_GATE_VERIFY_ARGS,
-# a non-default RC_GATE_REPO and RC_GATE_AIRGAP_NETNS count as hooks too: a result made with any of them is not eligible for sign-off.
+# without the network namespace, so no egress is measured), RC_GATE_AIRGAP_PORT, RC_GATE_READBACK_SCRIPT,
+# RC_GATE_TRUST_DIR (key files instead of deploy/trust); RC_GATE_VERIFY_ARGS, a non-default
+# RC_GATE_REPO, RC_GATE_AIRGAP_NETNS, RC_GATE_READBACK_SCRIPT and RC_GATE_TRUST_DIR count as hooks
+# too: a result made with any of them is not eligible for sign-off.
 set -u -o pipefail
 export LC_ALL=C
 
@@ -80,6 +102,8 @@ REPO_ROOT=$(cd "$SELF_DIR/../.." && pwd)
 REPO=${RC_GATE_REPO:-keyorixhq/keyorix}
 VERIFY=${RC_GATE_VERIFY_SCRIPT:-$SELF_DIR/verify-release.sh}
 DRILLS=${RC_GATE_DRILLS_DIR:-$REPO_ROOT/scripts/drills}
+READBACK=${RC_GATE_READBACK_SCRIPT:-$SELF_DIR/binary-readback.sh}
+TRUST_DIR=${RC_GATE_TRUST_DIR:-$REPO_ROOT/deploy/trust}
 ASSET_BASE=${RC_GATE_ASSET_BASE:-https://github.com/$REPO/releases/download}
 API_BASE=${RC_GATE_API_BASE:-https://api.github.com}
 CURL_TIMEOUT=${RC_GATE_CURL_TIMEOUT:-900}
@@ -96,6 +120,7 @@ CHECK_FILE=""
 CHECKSUMS_FILE=""
 COMMIT_WANT=""
 BIN_LIST=""
+PROBES_DIR=""
 N_PASS=0
 N_FAIL=0
 N_SKIP=0
@@ -150,7 +175,7 @@ sha256_of() { # FILE -> hex
 # hooks_in_use: "NAME=value; ..." for every test hook set in this environment, "none" otherwise
 hooks_in_use() {
   local out="" n v
-  for n in RC_GATE_ASSET_BASE RC_GATE_API_BASE RC_GATE_RELEASES_JSON RC_GATE_VERIFY_SCRIPT RC_GATE_DRILLS_DIR RC_GATE_VERIFY_ARGS; do
+  for n in RC_GATE_ASSET_BASE RC_GATE_API_BASE RC_GATE_RELEASES_JSON RC_GATE_VERIFY_SCRIPT RC_GATE_DRILLS_DIR RC_GATE_VERIFY_ARGS RC_GATE_READBACK_SCRIPT RC_GATE_TRUST_DIR; do
     v=${!n:-}
     [ -n "$v" ] && out="$out${out:+; }$n=$v"
   done
@@ -602,6 +627,76 @@ run_all_drills() {
   fi
 }
 
+# ----------------------------------------------------------------- trust legs
+# The trust legs are never SKIP: a key the release cannot prove is a release that must not ship.
+fail_trust() { # REASON
+  emit trust.readback FAIL "not run: $1"
+  emit trust.probe FAIL "not run: $1"
+}
+
+trust_key_sums() { # -> "update.pub=<sha|missing><TAB>license.pub=<sha|missing>"
+  local p out=""
+  for p in update license; do
+    if [ -f "$TRUST_DIR/$p.pub" ]; then out="$out${out:+$'\t'}$p.pub=$(sha256_of "$TRUST_DIR/$p.pub")"
+    else out="$out${out:+$'\t'}$p.pub=missing"; fi
+  done
+  printf '%s\n' "$out"
+}
+
+run_trust() {
+  local cli=$OUT/$CAND/keyorix_$PLATFORM srv=$OUT/$CAND/keyorix-server_$PLATFORM logf=$OUT/legs/trust.readback.log b bad="" n
+  mkdir -p "$OUT/legs"
+  printf '# trust-keys\t%s\n' "$(trust_key_sums)" >>"$TSV"
+  log "==> trust.readback (binary-readback.sh keys, against $TRUST_DIR); log: $logf"
+  : >"$logf"
+  for b in "$cli" "$srv"; do
+    bash "$READBACK" keys "$b" "$TRUST_DIR" >>"$logf" 2>&1 || bad="$bad $(basename "$b")"
+  done
+  # keys passes a CLI whose purpose it could not read (another platform, no key); the gate does not
+  if [ -z "$bad" ] && ! grep -q "^binary-readback: keys purpose OK: $(basename "$cli") " "$logf"; then
+    bad=" $(basename "$cli") (purpose not read: $(grep -E 'purpose not read|no purpose' "$logf" | head -n 1 | cut -c1-160))"
+  fi
+  if [ -z "$bad" ]; then
+    emit trust.readback PASS "CLI and server embed exactly the update and license lists of deploy/trust; the CLI trusts each key for its own purpose only (server: lists compared, purpose not readable offline) (log: $logf)"
+  else
+    emit trust.readback FAIL "embedded keys differ from deploy/trust or a key is trusted for the wrong purpose in:$bad: $(grep -E 'DIFFER|^FAIL|cannot' "$logf" | head -n 2 | tr '\n' ' ' | cut -c1-240) (log: $logf)"
+  fi
+
+  logf=$OUT/legs/trust.probe.log
+  if [ -z "$PROBES_DIR" ]; then
+    emit trust.probe FAIL "no --probes DIR: the probes signed at the key ceremony (one per committed key, active and standby) are required; without them nothing proves the committed public keys match the private keys"
+    return
+  fi
+  log "==> trust.probe (binary-readback.sh probes $PROBES_DIR); log: $logf"
+  if bash "$READBACK" probes "$cli" "$PROBES_DIR" "$TRUST_DIR" >"$OUT/legs/trust.probe.out" 2>"$logf"; then
+    n=0
+    while IFS=$'\t' read -r kind purpose id sum file; do
+      [ "$kind" = probe ] || continue
+      printf '# probe\t%s\t%s\t%s\t%s\n' "$purpose" "$id" "$sum" "$file" >>"$TSV"
+      n=$((n + 1))
+    done <"$OUT/legs/trust.probe.out"
+    if [ "$n" -gt 0 ]; then
+      emit trust.probe PASS "$n probe(s) in $PROBES_DIR verified by the candidate CLI, each by its own key and purpose: $(awk -F'\t' '$1 == "probe" { printf "%s/%s ", $2, $3 }' "$OUT/legs/trust.probe.out")"
+    else
+      emit trust.probe FAIL "binary-readback.sh probes exited 0 but reported no probe (log: $logf)"
+    fi
+  else
+    emit trust.probe FAIL "$(grep -E '^FAIL|binary-readback:' "$logf" | head -n 3 | tr '\n' ' ' | cut -c1-300) (log: $logf)"
+  fi
+}
+
+# probe_rows FILE: the "purpose<TAB>id<TAB>sha256<TAB>file" rows a result records, sorted
+probe_rows() { awk -F'\t' 'BEGIN { OFS = "\t" } $1 == "# probe" { print $2, $3, $4, $5 }' "$1" | sort; }
+
+# probes_dir_rows DIR: "sha256<TAB>file" of every regular file in DIR, sorted
+probes_dir_rows() {
+  local f
+  for f in "$1"/* "$1"/.[!.]*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    printf '%s\t%s\n' "$(sha256_of "$f" 2>/dev/null || echo unreadable)" "$(basename "$f")"
+  done | sort
+}
+
 skip_drills() { # REASON
   emit upgrade.sqlite SKIP "not run: $1"
   emit upgrade.postgres SKIP "not run: $1"
@@ -612,7 +707,7 @@ skip_drills() { # REASON
 }
 
 # ------------------------------------------------------------- result checking
-REQUIRED_LEGS="cosign download verify-release previous.checksum upgrade.sqlite upgrade.postgres backup-restore.sqlite backup-restore.postgres airgap.server binaries"
+REQUIRED_LEGS="cosign download verify-release previous.checksum trust.readback trust.probe upgrade.sqlite upgrade.postgres backup-restore.sqlite backup-restore.postgres airgap.server binaries"
 SIGNOFF_PLATFORM=linux_amd64
 
 # check_result FILE [CANDIDATE]: 0 only for a complete TSV with no FAIL (and no SKIP unless allowed)
@@ -692,6 +787,29 @@ check_result() {
       fi
     fi
   done
+  if ! awk -F'\t' '$1 == "# trust-keys" && $2 ~ /^update\.pub=[0-9a-f]{64}$/ && $3 ~ /^license\.pub=[0-9a-f]{64}$/ { ok = 1 } END { exit !ok }' "$f"; then
+    log "rc-gate: $f records no SHA-256 of deploy/trust/update.pub and license.pub ('# trust-keys' line missing or malformed); rerun the gate"
+    return 1
+  fi
+  local p rows
+  rows=$(probe_rows "$f")
+  if printf '%s\n' "$rows" | awk -F'\t' 'NF && !($1 ~ /^(update|license)$/ && $2 ~ /^[A-Za-z0-9._-]+$/ && $3 ~ /^[0-9a-f]{64}$/ && $4 ~ /^[A-Za-z0-9._-]+\.(bundle|token)$/) { bad = 1 } END { exit !bad }'; then
+    log "rc-gate: $f holds a malformed '# probe' row; rerun the gate"
+    return 1
+  fi
+  for p in update license; do
+    if ! printf '%s\n' "$rows" | awk -F'\t' -v p="$p" '$1 == p { ok = 1 } END { exit !ok }'; then
+      log "rc-gate: $f records no verified $p probe ('# probe' rows from the trust.probe leg); rerun the gate with --probes DIR"
+      return 1
+    fi
+  done
+  if [ -n "$PROBES_DIR" ]; then
+    [ -d "$PROBES_DIR" ] || { log "rc-gate: no such probe directory: $PROBES_DIR"; return 1; }
+    if [ "$(printf '%s\n' "$rows" | awk -F'\t' 'NF { print $3 "\t" $4 }' | sort)" != "$(probes_dir_rows "$PROBES_DIR")" ]; then
+      log "rc-gate: the probes recorded in $f are not the files in $PROBES_DIR (recorded: $(printf '%s\n' "$rows" | awk -F'\t' 'NF { printf "%s ", $4 }'))"
+      return 1
+    fi
+  fi
   if [ -n "$want" ]; then
     case $head in *"candidate=$want"$'\t'*) ;; *) log "rc-gate: $f is for another candidate (header: $head)"; return 1 ;; esac
   fi
@@ -720,6 +838,7 @@ main() {
       --check-result) CHECK_FILE=${2:?--check-result needs FILE}; shift 2 ;;
       --checksums) CHECKSUMS_FILE=${2:?--checksums needs FILE}; shift 2 ;;
       --commit) COMMIT_WANT=${2:?--commit needs a 40-character commit SHA}; shift 2 ;;
+      --probes) PROBES_DIR=${2:?--probes needs DIR}; shift 2 ;;
       --airgap-probe) airgap_probe "${2:?BIN}" "${3:?DIR}"; exit $? ;; # internal: runs inside the namespace
       -h | --help) usage; exit 0 ;;
       -*) usage >&2; die "unknown option: $1" ;;
@@ -746,10 +865,15 @@ main() {
   [ "$CAND" != "$PREV" ] || die "candidate and previous are the same tag"
   [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "RC_GATE_REPO must be OWNER/NAME"
   local t
-  for t in curl jq awk bash; do have "$t" || die "required tool missing: $t"; done
+  for t in curl jq awk bash go; do have "$t" || die "required tool missing: $t"; done
   have sha256sum || have shasum || die "required tool missing: sha256sum (or shasum)"
   [ -f "$VERIFY" ] || die "verify-release script not found: $VERIFY"
   [ -d "$DRILLS" ] || die "drills directory not found: $DRILLS"
+  [ -f "$READBACK" ] || die "binary-readback script not found: $READBACK"
+  if [ -n "$PROBES_DIR" ]; then
+    [ -d "$PROBES_DIR" ] || die "no such probe directory: $PROBES_DIR"
+    PROBES_DIR=$(cd "$PROBES_DIR" && pwd)
+  fi
   PLATFORM=$(host_platform) || die "unsupported host $(uname -sm); set RC_GATE_PLATFORM (linux_amd64, linux_arm64, darwin_amd64, darwin_arm64)"
 
   [ -n "$OUT" ] || OUT=$REPO_ROOT/tmp/rc-gate-$CAND
@@ -787,6 +911,7 @@ main() {
     printf '# checksums-sha256\t%s\n' "$CAND_SUM" >>"$TSV"
   else
     emit download FAIL "${DL_ERR:-download failed}"
+    fail_trust "download FAILED"
     skip_drills "download FAILED"
     summary # exits
   fi
@@ -807,6 +932,7 @@ main() {
   fi
 
   if [ -n "$GATE_BLOCK" ]; then
+    fail_trust "$GATE_BLOCK, the downloaded binaries were not executed"
     skip_drills "$GATE_BLOCK, no drill started"
     summary # exits
   fi
@@ -823,6 +949,7 @@ main() {
   record_binary candidate-cli "keyorix_$PLATFORM" "$OUT/$CAND/keyorix_$PLATFORM"
   record_binary previous-server "keyorix-server_$PLATFORM" "$OUT/$PREV/keyorix-server_$PLATFORM"
   [ ! -f "$OUT/$CAND/keyorix-server-airgap_$PLATFORM" ] || record_binary candidate-airgap-server "keyorix-server-airgap_$PLATFORM" "$OUT/$CAND/keyorix-server-airgap_$PLATFORM"
+  run_trust # always the candidate's own release CLI, never --cli-bin
   run_all_drills
   airgap_leg
   verify_binaries
