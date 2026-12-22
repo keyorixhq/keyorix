@@ -7,20 +7,20 @@
 package rotation
 
 import (
+	"context"
+	"maps"
 	"regexp"
 	"slices"
 	"testing"
 )
 
 // legacyDeleteBeforeStore lists the registered generate-upstream backends that still
-// delete the prior credential before core stores the new one (INV-ROTATION-commit-before-delete,
-// "Not covered"), each with the issue that tracks moving it to CommitAwareGenerator. The
-// list may only shrink: TestCommitAwareGeneratorRatchet fails when a generating backend is
-// missing from it and not commit-aware, and when an entry here is already commit-aware.
-var legacyDeleteBeforeStore = map[string]string{
-	"gcp-service-account": "#5617",
-	"azure-app":           "#5617",
-}
+// delete the prior credential before core stores the new one (INV-ROTATION-commit-before-delete),
+// each with the issue that tracks moving it to CommitAwareGenerator. Empty since #5617 moved
+// gcp-service-account and azure-app; it must stay empty: TestCommitAwareGeneratorRatchet fails
+// when a generating backend is missing from it and not commit-aware, and when an entry here is
+// already commit-aware.
+var legacyDeleteBeforeStore = map[string]string{}
 
 var issueRef = regexp.MustCompile(`^#[0-9]+$`)
 
@@ -73,8 +73,19 @@ func TestCommitAwareGeneratorRatchet(t *testing.T) {
 	}
 }
 
+// plantedLegacyGenerator generates upstream but is not a CommitAwareGenerator: the shape of
+// a new backend that would delete the prior credential before core stores the new one.
+type plantedLegacyGenerator struct{}
+
+func (plantedLegacyGenerator) Name() string                                 { return "planted" }
+func (plantedLegacyGenerator) Type() string                                 { return "planted-legacy" }
+func (plantedLegacyGenerator) Rotate(context.Context, string, string) error { return nil }
+func (plantedLegacyGenerator) GenerateUpstream(context.Context, string) (string, error) {
+	return "", nil
+}
+
 // TestCommitAwareGeneratorRatchet_GoesRed proves the ratchet fails on the shapes it exists to
-// catch, using the real executors and a modified allowlist.
+// catch, using the real executors, a planted legacy backend and modified allowlists.
 func TestCommitAwareGeneratorRatchet_GoesRed(t *testing.T) {
 	execs := map[string]Executor{
 		"aws-iam":             NewAWSIAMExecutor("a", "us-east-1", []string{"x"}),
@@ -85,14 +96,24 @@ func TestCommitAwareGeneratorRatchet_GoesRed(t *testing.T) {
 	if got := commitAwareRatchetViolations(execs, legacyDeleteBeforeStore); len(got) != 0 {
 		t.Fatalf("baseline must be clean, got %q", got)
 	}
-	cases := map[string]map[string]string{
-		"legacy backend dropped from the list": {"gcp-service-account": "#5617"},
-		"commit-aware backend still listed":    {"gcp-service-account": "#5617", "azure-app": "#5617", "aws-iam": "#5617"},
-		"non-generating backend listed":        {"gcp-service-account": "#5617", "azure-app": "#5617", "mysql": "#5617"},
-		"entry without an issue":               {"gcp-service-account": "#5617", "azure-app": "TODO-ISSUE"},
+	withPlanted := map[string]Executor{"planted-legacy": plantedLegacyGenerator{}}
+	maps.Copy(withPlanted, execs)
+	if got := commitAwareRatchetViolations(withPlanted, map[string]string{"planted-legacy": "#5617"}); len(got) != 0 {
+		t.Fatalf("a listed legacy backend must pass, got %q", got)
 	}
-	for name, legacy := range cases {
-		if got := commitAwareRatchetViolations(execs, legacy); len(got) != 1 {
+	cases := map[string]struct {
+		execs  map[string]Executor
+		legacy map[string]string
+	}{
+		"planted legacy backend not listed": {withPlanted, legacyDeleteBeforeStore},
+		"gcp still listed after #5617":      {execs, map[string]string{"gcp-service-account": "#5617"}},
+		"azure still listed after #5617":    {execs, map[string]string{"azure-app": "#5617"}},
+		"commit-aware aws-iam listed":       {execs, map[string]string{"aws-iam": "#5617"}},
+		"non-generating backend listed":     {execs, map[string]string{"mysql": "#5617"}},
+		"legacy entry without an issue":     {withPlanted, map[string]string{"planted-legacy": "TODO-ISSUE"}},
+	}
+	for name, tc := range cases {
+		if got := commitAwareRatchetViolations(tc.execs, tc.legacy); len(got) != 1 {
 			t.Errorf("%s: want exactly one violation, got %q", name, got)
 		}
 	}

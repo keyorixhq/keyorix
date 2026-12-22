@@ -30,6 +30,9 @@ import (
 // A variable only so a test can shorten it; nothing else assigns it.
 var gcpHTTPTimeout = 30 * time.Second
 
+// gcpRollbackTimeout bounds the delete of a newly created key after its store failed.
+const gcpRollbackTimeout = 30 * time.Second
+
 // gcpServiceAccountMaxKeys is GCP's per-account limit on user-managed keys; free a slot
 // before creating when already at the limit.
 const gcpServiceAccountMaxKeys = 10
@@ -163,6 +166,26 @@ func allBytesIn(s, extra string) bool {
 // key limit, mint a fresh user-managed key, delete the prior user-managed keys, and
 // return the new key file JSON.
 func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref string) (string, error) {
+	return e.generate(ctx, ref, nil)
+}
+
+// GenerateUpstreamCommit is GenerateUpstream with the order #5617 requires: the new key file
+// is handed to commit (core stores it) BEFORE any prior key is deleted. A commit error deletes
+// only the key created in this call and returns the commit error wrapped; the prior keys are
+// untouched. After a nil commit the prior keys are deleted, a failure there is a
+// *PartialRotationError whose Value is already stored. The only delete before the commit is
+// the at-cap eviction of a Disabled key, unchanged (INV-ROTATION-cloud-delete-ordering).
+func (e *GCPServiceAccountKeyExecutor) GenerateUpstreamCommit(ctx context.Context, ref string, commit func(string) error) error {
+	if commit == nil {
+		return fmt.Errorf("gcp-service-account: GenerateUpstreamCommit requires a commit callback")
+	}
+	_, err := e.generate(ctx, ref, commit)
+	return err
+}
+
+// generate is the shared body. commit == nil is the legacy order (delete priors, return the
+// value for the caller to store); otherwise the value goes to commit before any prior delete.
+func (e *GCPServiceAccountKeyExecutor) generate(ctx context.Context, ref string, commit func(string) error) (string, error) { // NOSONAR -- cognitive complexity, suppress go:S3776
 	if ref == "" {
 		return "", fmt.Errorf("gcp-service-account: service-account email (ref) is required")
 	}
@@ -211,12 +234,23 @@ func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref
 		prior = removeKeyByName(prior, victim)
 	}
 
-	_, keyJSON, err := cl.CreateKey(ctx, saName)
+	newName, keyJSON, err := cl.CreateKey(ctx, saName)
 	if err != nil {
 		return "", fmt.Errorf("gcp-service-account: create key for %q: %w", ref, err)
 	}
 	if keyJSON == "" {
 		return "", fmt.Errorf("gcp-service-account: create key for %q returned no key material", ref)
+	}
+
+	// INV-ROTATION-commit-before-delete: store the new key first. If that fails the prior
+	// keys stay (the operator keeps the working credential) and only the key created here is
+	// removed; if even that delete fails, name the orphaned key in the error (its resource
+	// name, never the key material). The rollback ignores ctx cancellation: a store that
+	// failed because ctx was cancelled must still remove the key it would otherwise orphan.
+	if commit != nil {
+		if cerr := commit(keyJSON); cerr != nil {
+			return "", e.rollbackNewKey(ctx, cl, ref, newName, cerr)
+		}
 	}
 
 	// Remove every prior user-managed key so only the freshly-minted one remains.
@@ -243,6 +277,22 @@ func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref
 		}
 	}
 	return keyJSON, nil
+}
+
+// rollbackNewKey deletes the key created in this call after commit failed, on a context that
+// survives the caller's cancellation, and returns the error to report: always wrapping cerr,
+// and naming the key (resource name only) when it could not be removed.
+func (e *GCPServiceAccountKeyExecutor) rollbackNewKey(ctx context.Context, cl gcpKeyAPI, ref, newName string, cerr error) error {
+	if newName == "" {
+		return fmt.Errorf("gcp-service-account: storing the new key for %q failed and the create reply carried no key name, so the new key could not be removed (it is live but unrecorded; delete the newest user-managed key of this account in GCP IAM): %w", ref, cerr)
+	}
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gcpRollbackTimeout)
+	defer cancel()
+	if derr := cl.DeleteKey(rbCtx, newName); derr != nil {
+		return fmt.Errorf("gcp-service-account: storing the new key for %q failed and the new key %s could not be removed (it is live but unrecorded; delete it in GCP IAM): %w: %w",
+			ref, newName, derr, cerr)
+	}
+	return fmt.Errorf("gcp-service-account: storing the new key for %q failed; the new key was removed and the prior keys were kept: %w", ref, cerr)
 }
 
 // evictableServiceAccountKey picks the key to remove when freeing a slot at the

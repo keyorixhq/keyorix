@@ -51,6 +51,7 @@ type fakeAzure struct {
 	listErr   error
 	removed   []string
 	addedFor  string
+	newKeyID  string // keyId the add reply carries (empty: none)
 }
 
 func (f *fakeAzure) ListPasswordKeyIDs(_ context.Context, _ string) ([]string, error) {
@@ -59,12 +60,12 @@ func (f *fakeAzure) ListPasswordKeyIDs(_ context.Context, _ string) ([]string, e
 	}
 	return append([]string(nil), f.existing...), nil
 }
-func (f *fakeAzure) AddPassword(_ context.Context, appID string) (string, error) {
+func (f *fakeAzure) AddPassword(_ context.Context, appID string) (string, string, error) {
 	if f.addErr != nil {
-		return "", f.addErr
+		return "", "", f.addErr
 	}
 	f.addedFor = appID
-	return f.newSecret, nil
+	return f.newKeyID, f.newSecret, nil
 }
 func (f *fakeAzure) RemovePassword(_ context.Context, _, keyID string) error {
 	f.removed = append(f.removed, keyID)
