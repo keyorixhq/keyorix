@@ -133,3 +133,21 @@ func TestSoakLatencyDriftOracle_Calibration(t *testing.T) {
 		})
 	}
 }
+
+// TestSoakRun_ExtensionOpsIsBoundedByOpsDriven pins MEDIUM-1 of the PR review: in
+// duration mode cfg.maxOps is 1<<30, and a confirmation extension sized from it
+// never ends. The size must follow the operations actually driven.
+func TestSoakRun_ExtensionOpsIsBoundedByOpsDriven(t *testing.T) {
+	cfg := soakConfig{maxOps: 1 << 30, sampleEvery: 150, duration: 10 * time.Second}
+	for _, driven := range []int{1500, 20000, 5_000_000} {
+		r := &soakRun{cfg: cfg, ops: driven}
+		if got := r.extensionOps(); got > driven {
+			t.Fatalf("ops=%d: extension of %d ops exceeds the ops driven", driven, got)
+		}
+	}
+	// The default run keeps exactly the size it had before the fix.
+	def := &soakRun{cfg: soakConfig{maxOps: 1500, sampleEvery: 150}, ops: 1500}
+	if got := def.extensionOps(); got != 750 {
+		t.Fatalf("default run extension = %d ops, want 750", got)
+	}
+}

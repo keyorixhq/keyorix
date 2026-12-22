@@ -635,8 +635,11 @@ func (w *soakWorld) probeLatency(iters int) soakProbe {
 		w.do(http.MethodGet, path, w.adminTok, "")
 		ds = append(ds, time.Since(t0))
 		t0 = time.Now()
-		w.doControl()
-		cs = append(cs, time.Since(t0))
+		// A failed control request returns in microseconds; timing it would shrink
+		// ctrlP50 and inflate norm, so only successful requests are kept.
+		if w.doControl() {
+			cs = append(cs, time.Since(t0))
+		}
 	}
 	slices.Sort(ds)
 	slices.Sort(cs)
@@ -644,16 +647,22 @@ func (w *soakWorld) probeLatency(iters int) soakProbe {
 	if idx >= len(ds) {
 		idx = len(ds) - 1
 	}
-	return soakProbe{p95: ds[idx], p50: ds[(len(ds)-1)/2], ctrlP50: cs[(len(cs)-1)/2]}
+	pr := soakProbe{p95: ds[idx], p50: ds[(len(ds)-1)/2]}
+	if len(cs) > 0 {
+		pr.ctrlP50 = cs[(len(cs)-1)/2]
+	}
+	return pr
 }
 
-func (w *soakWorld) doControl() {
+// doControl reports whether the control request completed.
+func (w *soakWorld) doControl() bool {
 	resp, err := w.client.Get(w.ctrl.URL)
 	if err != nil {
-		return
+		return false
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
+	return true
 }
 
 // soakControlBlock is hashed soakControlRounds times per control request: fixed
@@ -989,6 +998,24 @@ func (r *soakRun) more(tb testing.TB, n int, deadline time.Time) []soakSample {
 	return r.samples[first:]
 }
 
+// extensionOps is how many further operations a confirmation extension drives:
+// half of what was actually driven, never the cap. In duration mode cfg.maxOps is
+// 1<<30, so sizing from it would never end.
+func (r *soakRun) extensionOps() int {
+	return max(r.ops/2, 4*r.cfg.sampleEvery)
+}
+
+// extend drives one confirmation extension. In duration mode it also stops after
+// half the configured duration, so a suspicion always ends in a verdict.
+func (r *soakRun) extend(tb testing.TB) []soakSample {
+	tb.Helper()
+	var deadline time.Time
+	if r.cfg.duration > 0 {
+		deadline = time.Now().Add(r.cfg.duration / 2)
+	}
+	return r.more(tb, r.extensionOps(), deadline)
+}
+
 // logGrowthTable prints the full per-sample table.
 func logGrowthTable(tb testing.TB, backend string, samples []soakSample, stats *soakStats) {
 	tb.Helper()
@@ -1015,7 +1042,7 @@ func runAndAssert(tb testing.TB, w *soakWorld, cfg soakConfig) {
 	// and every later oracle then judges the longer run.
 	checkLiveHeap(tb, "heap-live/"+w.backend, run.samples, func() []soakSample {
 		before := run.samples[len(run.samples)-1]
-		ext := run.more(tb, max(cfg.maxOps/2, 4*cfg.sampleEvery), time.Time{})
+		ext := run.extend(tb)
 		logGrowthTable(tb, w.backend+" heap confirmation", ext, run.stats)
 		return append([]soakSample{before}, ext...)
 	})
@@ -1037,7 +1064,7 @@ func runAndAssert(tb testing.TB, w *soakWorld, cfg soakConfig) {
 		})
 	w.verifyAuditChain(tb, samples, stats.auditedMutations)
 	checkLatencyDrift(tb, samples, func() []soakSample {
-		ext := run.more(tb, max(cfg.maxOps/2, 4*cfg.sampleEvery), time.Time{})
+		ext := run.extend(tb)
 		logGrowthTable(tb, w.backend+" latency confirmation", ext, run.stats)
 		return ext
 	})
