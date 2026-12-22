@@ -1,0 +1,2 @@
+### Testing
+- Add an audit-vs-state differential to `server/faultops`: a keyed row-level snapshot and differ, an oracle that sets each request's row diff beside the audit rows it wrote (classes UNEXPLAINED-CHANGE, PHANTOM-AUDIT, MISSING-DENY, CHAIN-BROKEN), planted-defect red proofs, a sequence fuzz target `FuzzAuditStateDiff` and a classified survey; rule and exemptions in `docs/fuzzing/audit-state-diff.md`.

@@ -1,0 +1,2 @@
+### Testing
+- **Identifier canonicalisation oracle.** A variant generator (case, Unicode forms, separators, dot segments, percent-encoding, invisible and control characters, edge whitespace, length limits) and an oracle that compares uniqueness, lookup and by-name authorisation for names that look alike, over usernames, emails, project, role and secret names in the in-process core API, with planted-defect proofs, a fuzz target (`FuzzIdentCanon`) and `docs/fuzzing/identifier-canon.md`.
