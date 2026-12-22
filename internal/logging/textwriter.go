@@ -84,8 +84,8 @@ func appendRecord(out []byte, rec string) []byte {
 // plainLine reports whether s is printable ASCII (plus TAB) on one line: the common case,
 // which needs no encoding and no allocation.
 func plainLine(s []byte) bool {
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; (c < 0x20 && c != '\t') || c >= 0x7f {
+	for _, c := range s {
+		if (c < 0x20 && c != '\t') || c >= 0x7f {
 			return false
 		}
 	}
