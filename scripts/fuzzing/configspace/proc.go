@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,7 +67,28 @@ func niceCmd(ctx context.Context, bin string, c *Case, args ...string) *exec.Cmd
 	cmd.Dir = c.Dir
 	cmd.Env = procEnv(c)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A child the server leaves behind (same process group, same stdout/stderr pipe) must
+	// not keep Wait blocked after the server itself has exited: Wait gives the pipe
+	// this long after the exit, then closes it and returns exec.ErrWaitDelay.
+	cmd.WaitDelay = procPipeGrace
 	return cmd
+}
+
+// procPipeGrace is how long after the server's exit RunProc still collects its output
+// from a pipe that a left-behind child holds open.
+const procPipeGrace = 2 * time.Second
+
+// waitProc is cmd.Wait for a server started by niceCmd. A server that exited cleanly but
+// left a child holding the output pipe (exec.ErrWaitDelay) is reported as that clean
+// exit, and the left-over process group is killed so nothing outlives the case. The group
+// is only signalled in that case: the pipe holder proves the group id is still in use.
+func waitProc(cmd *exec.Cmd) error {
+	err := cmd.Wait()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return nil
+	}
+	return err
 }
 
 // RunProc starts the real server for the case, probes it, stops it with SIGTERM, then
@@ -88,7 +110,7 @@ func RunProc(bin string, c *Case, enabledHTTP, enabledGRPC bool, startWait, stop
 	}
 	pid := cmd.Process.Pid
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- waitProc(cmd) }()
 
 	want := 0
 	if enabledHTTP {
@@ -127,7 +149,7 @@ poll:
 	}
 	if !res.Started {
 		res.TimedOut = true
-		_ = cmd.Process.Signal(syscall.SIGKILL)
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
 		<-done //nolint:errcheck // killed on purpose: the wait error is the kill
 		res.Log = buf.String()
 		return res
@@ -149,7 +171,7 @@ poll:
 		res.Exit, res.Signal = exitInfo(waitErr)
 		res.ShutdownOK = res.Exit == 0
 	case <-time.After(stopWait):
-		_ = syscall.Kill(pid, syscall.SIGKILL)
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
 		<-done //nolint:errcheck // killed on purpose: the wait error is the kill
 		res.TimedOut = true
 	}
