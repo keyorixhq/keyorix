@@ -183,6 +183,8 @@ scripts/mutation-testing/survivor-fuzz/mutate/main.go (os.WriteFile)	file_write	
 scripts/powercut-pg/main.go (os.OpenFile)	file_write	scripts/powercut-pg	1
 scripts/powercut/main.go (os.OpenFile)	file_write	scripts/powercut	1
 scripts/refactor/coretestclass/main.go (os.WriteFile)	file_write	scripts/refactor/coretestclass	1
+scripts/tls-matrix/chains.go (os.Create)	file_write	scripts/tls-matrix	1
+scripts/tls-matrix/chains.go (os.WriteFile)	file_write	scripts/tls-matrix	2
 server/admin/audit_export_checkpoint.go (os.OpenFile)	file_write	server/admin	1
 server/admin/audit_export_checkpoint_key.go (os.OpenFile)	file_write	server/admin	1
 server/admin/audit_repair_row_original.go (os.OpenFile)	file_write	server/admin	1
