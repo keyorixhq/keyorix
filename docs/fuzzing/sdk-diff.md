@@ -59,8 +59,11 @@ name and scope, the document by id, so one SDK method wraps several requests.
 
 ## How each SDK serialises a request
 
-Read from the sources of the checkout the survey ran against; the comparator
-checks the request side of each row below on every run.
+Read from the sources of the checkout the survey ran against. Only the rows
+about create, update, delete and the name lookup are exercised by the legs (and
+so compared on every run); the remaining rows (deleted list, `Accept`, error
+mapping for codes the flows do not provoke) are reading notes, not checked
+claims.
 
 | aspect | Go | Node | Python | Java |
 |---|---|---|---|---|
