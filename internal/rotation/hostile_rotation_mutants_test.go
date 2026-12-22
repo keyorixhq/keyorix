@@ -27,7 +27,7 @@ func (m *azureRemoveBeforeAdd) ListPasswordKeyIDs(ctx context.Context, appID str
 	return ids, err
 }
 
-func (m *azureRemoveBeforeAdd) AddPassword(ctx context.Context, appID string) (string, error) {
+func (m *azureRemoveBeforeAdd) AddPassword(ctx context.Context, appID string) (string, string, error) {
 	for _, id := range m.prior {
 		_ = m.azureGraphAPI.RemovePassword(ctx, appID, id)
 	}
@@ -37,12 +37,12 @@ func (m *azureRemoveBeforeAdd) AddPassword(ctx context.Context, appID string) (s
 // azureRemoveDespiteAddError removes the prior secrets after the add even when it failed.
 type azureRemoveDespiteAddError struct{ azureRemoveBeforeAdd }
 
-func (m *azureRemoveDespiteAddError) AddPassword(ctx context.Context, appID string) (string, error) {
-	s, err := m.azureGraphAPI.AddPassword(ctx, appID)
+func (m *azureRemoveDespiteAddError) AddPassword(ctx context.Context, appID string) (string, string, error) {
+	k, s, err := m.azureGraphAPI.AddPassword(ctx, appID)
 	for _, id := range m.prior {
 		_ = m.azureGraphAPI.RemovePassword(ctx, appID, id)
 	}
-	return s, err
+	return k, s, err
 }
 
 // azureSkipRemove reports every removePassword as done without sending it.
@@ -53,12 +53,12 @@ func (azureSkipRemove) RemovePassword(context.Context, string, string) error { r
 // azureRemoveNew also removes the freshly added secret after the add.
 type azureRemoveNew struct{ azureGraphAPI }
 
-func (m azureRemoveNew) AddPassword(ctx context.Context, appID string) (string, error) {
-	s, err := m.azureGraphAPI.AddPassword(ctx, appID)
+func (m azureRemoveNew) AddPassword(ctx context.Context, appID string) (string, string, error) {
+	k, s, err := m.azureGraphAPI.AddPassword(ctx, appID)
 	if err == nil {
 		_ = m.azureGraphAPI.RemovePassword(ctx, appID, azureHostileNewKey)
 	}
-	return s, err
+	return k, s, err
 }
 
 // gcpDeleteBeforeCreate deletes the prior keys inside CreateKey, before the request.

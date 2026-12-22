@@ -126,6 +126,10 @@ func TestVerifyMFALogin_RecoveryCodeLoginRefusedWhenItsRowsAreRefused(t *testing
 // of factor matched.
 func TestVerifyMFALogin_RecoveryCodeRefusalMatchesTheTOTPRefusal(t *testing.T) {
 	t.Parallel()
+	forMFAParityBackends(t, recoveryCodeRefusalMatchesTheTOTPRefusal)
+}
+
+func recoveryCodeRefusalMatchesTheTOTPRefusal(t *testing.T, mk mfaCoreFactory) {
 	type outcome struct {
 		errText      string
 		isAuditDown  bool
@@ -137,7 +141,7 @@ func TestVerifyMFALogin_RecoveryCodeRefusalMatchesTheTOTPRefusal(t *testing.T) {
 	}
 	leg := func(t *testing.T, recovery bool) outcome {
 		t.Helper()
-		c, db, fixed := newMFATestCore(t)
+		c, db, fixed := mk(t)
 		c.SetLoginLockoutPolicy(postVerdictParityPolicy)
 		ctx := context.Background()
 		_, secret, err := c.BeginMFAEnrollment(ctx, 1)
@@ -204,9 +208,13 @@ func TestVerifyMFALogin_RecoveryCodeRefusalMatchesTheTOTPRefusal(t *testing.T) {
 // audit log refuses. Whether the account locks must not tell the two apart.
 func TestVerifyMFALogin_RecoveryRowRefusedCostsTheSameAsAWrongCode(t *testing.T) {
 	t.Parallel()
+	forMFAParityBackends(t, recoveryRowRefusedCostsTheSameAsAWrongCode)
+}
+
+func recoveryRowRefusedCostsTheSameAsAWrongCode(t *testing.T, mk mfaCoreFactory) {
 	ctx := context.Background()
 
-	cc, cdb, cfixed := newMFATestCore(t)
+	cc, cdb, cfixed := mk(t)
 	cc.SetLoginLockoutPolicy(postVerdictParityPolicy)
 	activateMFAForTest(t, cc, cfixed)
 	putAtThresholdMinusOne(t, cdb, 1)
@@ -218,7 +226,7 @@ func TestVerifyMFALogin_RecoveryRowRefusedCostsTheSameAsAWrongCode(t *testing.T)
 	require.NotNil(t, cuser, "control: the transport names the account")
 	control := readLockoutState(t, cdb, 1)
 
-	pc, pdb, pfixed := newMFATestCore(t)
+	pc, pdb, pfixed := mk(t)
 	pc.SetLoginLockoutPolicy(postVerdictParityPolicy)
 	_, codes := activateMFAForTest(t, pc, pfixed)
 	require.NotEmpty(t, codes)

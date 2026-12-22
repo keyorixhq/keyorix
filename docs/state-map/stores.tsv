@@ -121,6 +121,7 @@ internal/encryptionops/migrate_provider.go (securefiles.SecureCreateFileSync)	fi
 internal/encryptionops/migrate_provider.go (securefiles.SecureWriteFileSync)	file_write	internal/encryptionops	1
 internal/encryptionops/shamir_split.go (securefiles.SecureCreateFileSync)	file_write	internal/encryptionops	2
 internal/faultstorage/gen/main.go (os.WriteFile)	file_write	internal/faultstorage/gen	2
+internal/fuzzutil/archdiff/probes/own.go (os.WriteFile)	file_write	internal/fuzzutil/archdiff/probes	1
 internal/fuzzutil/persist/persist.go (os.OpenFile)	file_write	internal/fuzzutil/persist	1
 internal/fuzzutil/resguard/budget.go (os.WriteFile)	file_write	internal/fuzzutil/resguard	1
 internal/fuzzutil/retrofit/retrofit.go (os.OpenFile)	file_write	internal/fuzzutil/retrofit	1

@@ -41,8 +41,7 @@ package cmd
 // What this target does NOT verify: the request the CLI sends beyond after_id; the exit
 // code number; TLS; the `count` field; Content-Type (the CLI never reads it); hang faults
 // (the CLI's HTTP client has its own timeout and takes no caller context, so faults
-// hang/slow-drip/partial-headers-hang and rst-mid-body (harness issue #5646) are folded
-// out); the order of ids inside a page; terminal escapes inside an event (JSON escapes
+// hang/slow-drip/partial-headers-hang are folded out); the order of ids inside a page; terminal escapes inside an event (JSON escapes
 // them); real disk-full behaviour (a writer that fails after K bytes stands in for it).
 
 import (
@@ -307,11 +306,7 @@ type aeRun struct {
 var aeSummary = regexp.MustCompile(`exported (\d+) event\(s\); (caught up|resume with --after-id (\d+))`)
 
 func aeFold(p hostile.Program) hostile.Program {
-	p = hostileNoHang(p)
-	if p.Fault == 2 { // rst-mid-body: harness issue #5646, as in the machine-token target
-		p.Fault = 0
-	}
-	return p
+	return hostileNoHang(p)
 }
 
 func runAuditExportHostile(t testing.TB, sc aeScenario, p hostile.Program, known []hostile.Known) *aeRun {
