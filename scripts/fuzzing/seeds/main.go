@@ -50,10 +50,10 @@ func run(root, out string, into bool, only string) error {
 			return fmt.Errorf("%s %s: seed of %d bytes, limit %d", s.Target, s.Name(), len(b), MaxSeedBytes)
 		}
 		dir := filepath.Join(base, s.Dir, "testdata", "fuzz", s.Target)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- committed corpus directory, not secret material
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, s.Name()), b, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, s.Name()), b, 0o644); err != nil { // #nosec G306 -- committed corpus file, world-readable like the rest of the repo
 			return err
 		}
 		counts[s.Target]++

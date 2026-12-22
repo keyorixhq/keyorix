@@ -130,7 +130,7 @@ var patVocab = []string{
 const maxPATSeeds = 80
 
 func smtSeeds(path string) ([]Seed, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- operator-named spec file of this generator
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +223,7 @@ const (
 // applies to. The row byte is the claim's index among the enforced rows in
 // table order, as FuzzADRTemporalSequence selects it.
 func adrSeeds(path string) ([]Seed, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- operator-named spec file of this generator
 	if err != nil {
 		return nil, err
 	}
