@@ -50,6 +50,7 @@ var coreProductionKeyorixDeps = []string{
 	"internal/storage/models",
 	"pkg/licenseverify",
 	"pkg/machinetypes",
+	"pkg/textsafety",
 	"pkg/trust",
 }
 
@@ -84,6 +85,9 @@ var coreDepsBeforeSplit = []string{
 	// LICENCE-DIAG-1: the machine-type name list shared with the CLI --type help so the two
 	// cannot drift; a leaf of constants that never held core code.
 	"pkg/machinetypes",
+	// KXSAN-4: text-mode log record encoder in internal/logging uses the shared sanitizer; a
+	// standalone leaf that never held core code.
+	"pkg/textsafety",
 	"pkg/trust",
 }
 
