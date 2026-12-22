@@ -335,10 +335,13 @@ func cacheSetValidatedGen(key string, userCtx *UserContext, validatedAt time.Tim
 	if existing, ok := tokenCache[key]; ok && existing.revokedAt.After(validatedAt) {
 		return // revoked during our validation — do not re-cache the now-stale positive
 	}
-	if ca, ok := clearedAt[key]; ok && ca.After(validatedAt) {
+	if ca, ok := clearedAt[key]; ok && !ca.Before(validatedAt) {
 		return // cleared (ClearTokenCacheIfCached) during our validation — same refusal,
 		// via the separate clearedAt map since a clear's own tokenCache marker (if any)
 		// does not survive an intervening cacheGet long enough to check here directly.
+		// A tie counts as cleared, as in userEvictedDuringLocked: a validation that
+		// began on the clear's own clock tick cannot be ordered after it, and dropping
+		// the write only costs one more slow-path read.
 	}
 	if userEvictedDuringLocked(userCtx, validatedAt) {
 		return // the user's cache entries were evicted (InvalidateUserTokenCache) during our validation
