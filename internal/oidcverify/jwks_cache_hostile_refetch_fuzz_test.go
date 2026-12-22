@@ -22,11 +22,15 @@ package oidcverify
 //
 //	It may fail ONLY when the final exchange of the refetch was a complete,
 //	redirect-free HTTP 200 whose body the strict decoder reads as (a) lacking
-//	key k1 AND (b) publishing at least one other usable RSA signing key. Every
-//	other second response (non-200, 3xx, truncated, oversized, empty key set,
-//	key set in which no key is usable, transport fault, hang) must leave the
-//	cached key in service: the token still verifies. Documents with duplicate
-//	member names have no single reading (RULES.md amendment 2) and are exempt.
+//	key k1, (b) publishing at least one other usable RSA signing key AND (c) not
+//	listing kid k1 as a signing key whose entries all fail to parse (#5607: such
+//	an entry keeps the cached key; k1 absent, listed with a use other than sig,
+//	or rotated to another parseable key retires it). Every other second response
+//	(non-200, 3xx, truncated, incomplete encoding, oversized, empty key set, key
+//	set in which no key is usable, k1 listed but malformed, transport fault,
+//	hang) must leave the cached key in service: the token still verifies.
+//	Documents with duplicate member names have no single reading (RULES.md
+//	amendment 2) and are exempt.
 //
 // O6 control: a pristine second fetch of the same set verifies, AND the cache
 // entry was actually replaced by that fetch (fetchedAt is recent), so the control
@@ -37,11 +41,6 @@ package oidcverify
 // 3 requests of FuzzJWKSHostileIdP).
 //
 // NOT asserted (by design):
-//   - a complete 200 set in which the key we use is malformed beside another good
-//     key replaces the whole entry and the token then fails. This is a known
-//     hardening quirk (keyorix issue #5607, owner has not decided); clause (b)
-//     above puts that case in the permitted-failure branch, and the target must
-//     not be read as endorsing or forbidding it. Not fixed here.
 //   - key rotation correctness (a complete 200 lacking the key legitimately
 //     retires it), SSRF/address filtering (see FuzzJWKSTransportEgressParity,
 //     FuzzJWKSResolverRebinding; redirect policy is O9 only),
@@ -102,6 +101,36 @@ func strictJWKSUsableKeys(body []byte) int {
 	return cnt
 }
 
+// strictJWKSListsUnparsedKid reports whether the strict reading lists kid as a
+// signing key (use absent/""/"sig") while none of its entries is usable and no
+// entry for kid carries another use: the resolver keeps its cached key then.
+func strictJWKSListsUnparsedKid(body []byte, kid string) bool {
+	var d struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	if json.Unmarshal(body, &d) != nil {
+		return false
+	}
+	listed := false
+	for _, raw := range d.Keys {
+		var k struct {
+			Kid string  `json:"kid"`
+			Use *string `json:"use"`
+		}
+		if json.Unmarshal(raw, &k) != nil || k.Kid != kid {
+			continue
+		}
+		if k.Use != nil && *k.Use != "sig" && *k.Use != "" {
+			return false
+		}
+		if strictJWKSUsableKeys([]byte(`{"keys":[`+string(raw)+`]}`)) > 0 {
+			return false
+		}
+		listed = true
+	}
+	return listed
+}
+
 // jwksNoUsableSeeds searches single and double JSON-op programs whose mutated
 // legitimate document is still valid JSON but has no usable key under the strict
 // reading (empty set, all keys unparseable). Derived from the mutator itself, so
@@ -153,6 +182,11 @@ func FuzzJWKSCacheHostileRefetch(f *testing.F) {
 		{Ops: []hostile.Op{{Code: 5, A: 0, B: 3}}},  // deep nesting
 		{Ops: []hostile.Op{{Code: 3, A: 1, B: 1}}},  // duplicate member
 		{Ops: []hostile.Op{{Code: 14, A: 3, B: 6}}}, // crossover
+		// CI run 50988409802 (PR #5891): corrupt gzip trailer over a set without
+		// k1 was accepted as complete and dropped the cached key.
+		{Occ: 2, Enc: 3, Ops: []hostile.Op{{Code: 0, A: 50, B: 48}, {Code: 49, A: 56, B: 48}}},
+		// #5607: k1's "n" is null beside a good k2; the cached k1 must stay.
+		{Ops: []hostile.Op{{Code: 0, A: 7, B: 0}}},
 	} {
 		f.Add(hostile.Encode(p))
 	}
@@ -278,12 +312,13 @@ func runJWKSCacheRefetch(t testing.TB, a, b *rsa.PrivateKey, p hostile.Program) 
 	case hostile.HasDuplicateKeys(last.Seen):
 		// duplicate member names: no single reading (RFC 8259)
 	case last.Status == 200 && last.Complete && last.Redirect == 0 &&
-		!strictJWKSHasKey(last.Seen, &a.PublicKey) && strictJWKSUsableKeys(last.Seen) > 0:
-		// a complete 200 set that lacks our key and publishes another usable one
-		// replaces the entry: rotation (or the #5607 quirk, not asserted).
+		!strictJWKSHasKey(last.Seen, &a.PublicKey) && strictJWKSUsableKeys(last.Seen) > 0 &&
+		!strictJWKSListsUnparsedKid(last.Seen, hostileKid):
+		// a complete 200 set that retires our kid (absent, other use, or rotated
+		// to another key) and publishes another usable one replaces the entry.
 	default:
-		h.Violate("O5/cached-key-lost: a token signed by a cached key failed (%v) after a hostile refetch that is not a complete 200 set lacking that key and publishing another usable one (final exchange: status %d, complete %v, redirect %d, %d body bytes, strict usable keys %d)",
-			errA, last.Status, last.Complete, last.Redirect, len(last.Seen), strictJWKSUsableKeys(last.Seen))
+		h.Violate("O5/cached-key-lost: a token signed by a cached key failed (%v) after a hostile refetch that is not a complete 200 set retiring that kid and publishing another usable key (final exchange: status %d, complete %v, redirect %d, %d body bytes, strict usable keys %d, kid listed but unparsed %v)",
+			errA, last.Status, last.Complete, last.Redirect, len(last.Seen), strictJWKSUsableKeys(last.Seen), strictJWKSListsUnparsedKid(last.Seen, hostileKid))
 	}
 
 	var fiss, fsub string
