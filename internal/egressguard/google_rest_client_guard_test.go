@@ -23,25 +23,21 @@ package egressguard
 // closed, accept it with the marker), the gRPC Google clients (cloud.google.com/go/...,
 // which do not use net/http), and the auth library's own token/metadata client.
 //
-// Rollout: report-only on its first day (docs/guard-rollout.d/TestGoogleRESTServicesUseAHardenedHTTPClient.tsv).
+// The tree walk and the test itself live in egress_inventory_guard_test.go, next to the
+// egress inventory walk whose skip rules and guard-inputs row they share; this file holds the
+// per-file scanner and its cases. Rollout: report-only on its first day
+// (docs/guard-rollout.d/TestGoogleRESTServicesUseAHardenedHTTPClient.tsv).
 
 import (
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/keyorixhq/keyorix/internal/guardrules"
-	"github.com/keyorixhq/keyorix/internal/testutil/srcpath"
 )
 
 // googleRESTServicePkg matches a generated Google REST service package, e.g.
@@ -132,57 +128,6 @@ func withHTTPClientProblem(names map[string]string, args []ast.Expr) string {
 		return "option.WithHTTPClient(http.DefaultClient) is the default client"
 	}
 	return ""
-}
-
-// scanGoogleRESTTree parses every non-test Go file under root.
-func scanGoogleRESTTree(root string) ([]googleRESTSite, error) {
-	var all []googleRESTSite
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if p != root && skipDir(root, p) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		src, err := os.ReadFile(p) // #nosec G304 -- a .go file found by walking the repository root
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(string(src), "google.golang.org/api/") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution|parser.ParseComments)
-		if err != nil {
-			return fmt.Errorf("parse %s: %w", p, err)
-		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-		all = append(all, scanGoogleREST(fset, f, filepath.ToSlash(rel))...)
-		return nil
-	})
-	return all, err
-}
-
-func TestGoogleRESTServicesUseAHardenedHTTPClient(t *testing.T) {
-	g := guardrules.Rollout(t)
-	sites, err := scanGoogleRESTTree(srcpath.RepoRoot())
-	require.NoError(g, err)
-	require.NotEmpty(g, sites, "the scan found no Google REST service constructor at all: the scanner is broken, not the tree clean")
-	for _, s := range sites {
-		if s.Problem != "" {
-			g.Errorf("%s:%d: %s: %s; build the service with option.WithHTTPClient(connect.GoogleAPIHTTPClient(ctx, connect.HardenedTransport(), timeout, authOpts...)) (issue #5821), or mark the line `// %s <reason>`",
-				s.File, s.Line, s.Call, s.Problem, googleRESTClientMark)
-		}
-	}
 }
 
 // The scanner is green on the compliant shapes and red on the defective ones.
