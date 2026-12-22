@@ -148,6 +148,7 @@ cli	keyorix legal-hold status	cli/cmd/legalhold.go	<expr>	D	legalhold.go:36-68 i
 cli	keyorix license	cli/cmd/license.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
 cli	keyorix license install	cli/cmd/license.go	runLicenseInstall	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix license status	cli/cmd/license.go	runLicenseStatus	none	single/no write-shaped call found by a 1-hop scan of the handler body
+cli	keyorix license-clock-reset	server/admin/license_clock_reset.go	runLicenseClockReset	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix login	cli/cmd/login.go	runLogin	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix logout	cli/cmd/logout.go	runLogout	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix machine	cli/cmd/machine.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
@@ -473,6 +474,7 @@ job	dynamic_secret_sweep	server/scheduler_dynamic_secret_sweep.go		none	single/n
 job	evidence_delivery	server/scheduler_evidence_delivery.go		none	single/no write-shaped call found by a 1-hop scan of the handler body
 job	expiry_reminder	server/scheduler_expiry_reminder.go		none	single/no write-shaped call found by a 1-hop scan of the handler body
 job	jit_access_expiry	server/scheduler_jit_access_expiry.go		C	server/scheduler_jit_access_expiry.go startJITAccessExpiryScheduler: inside legalHoldBlocks and the ADR-039 lockedRun (one replica per tick) it calls core.RemoveExpiredRoleGrants then core.RemoveExpiredShares (internal/core/jit_access.go), two independent sweeps over different tables. Each runs in its own withOwedAuditMutation transaction (DeleteExpiredRoleGrants / DeleteExpiredShareRecords, role.expired / share.expired audit rows owed per removed row) and is idempotent. Expired grants and shares already stop authorizing at read time via expiry-filtered auth queries, so the sweep only reclaims rows and writes the audit trail; if the shares sweep fails or the process dies between the two, the grants sweep stays committed and the remaining expired rows are swept on the next tick.
+job	license_clock	server/scheduler_license_clock.go		none	single/no write-shaped call found by a 1-hop scan of the handler body
 job	license_expiry	server/scheduler_license_expiry.go		none	single/no write-shaped call found by a 1-hop scan of the handler body
 job	login_attempt_prune	server/scheduler_login_attempt_prune.go		none	single/no write-shaped call found by a 1-hop scan of the handler body
 job	mfa_stepup_grant_prune	server/scheduler_mfa_stepup_grant_prune.go		none	single/no write-shaped call found by a 1-hop scan of the handler body
