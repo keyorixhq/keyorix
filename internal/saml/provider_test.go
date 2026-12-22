@@ -97,7 +97,8 @@ func TestExtractAssertion(t *testing.T) {
 			{Name: defaultGroupsAttr, Values: []csaml.AttributeValue{{Value: "admins"}, {Value: "  "}, {Value: "devs"}}},
 		}}},
 	}
-	info := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	info, err := extractAssertion(a, defaultEmailAttr, defaultNameAttr, defaultGroupsAttr)
+	require.NoError(t, err)
 	assert.Equal(t, "user@corp.example", info.Subject)
 	assert.Equal(t, "user@corp.example", info.Email)
 	assert.Equal(t, "User Corp", info.Name)
@@ -111,7 +112,8 @@ func TestExtractAssertion_FriendlyNameAndMissing(t *testing.T) {
 			{FriendlyName: "mail", Values: []csaml.AttributeValue{{Value: "a@b.com"}}},
 		}}},
 	}
-	info := extractAssertion(a, "mail", "displayName", "groups")
+	info, err := extractAssertion(a, "mail", "displayName", "groups")
+	require.NoError(t, err)
 	assert.Equal(t, "a@b.com", info.Email)
 	assert.Empty(t, info.Subject)
 	assert.Empty(t, info.Name)

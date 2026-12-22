@@ -13,5 +13,6 @@
   or fails on a NUL); `nul_input_pg_test.go` (`TestNULInput_PostgresRoutesAnswer400`,
   PostgreSQL, bodies with application/json, no type, text/plain and form type);
   `server/middleware/reject_nul_test.go`; `nul_input_test.go` (`TestSecretValueBodyRoute`).
-  Not covered: headers, gRPC string fields, routes outside `/api/v1` (probes, metrics,
+  gRPC has its own screen (`INV-GRPC-nul-input-refused-before-handler`). Not covered:
+  headers, routes outside `/api/v1` (probes, metrics,
   SCIM, public auth), other string fields on the three secret-value routes.
