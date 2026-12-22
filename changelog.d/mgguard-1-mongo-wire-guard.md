@@ -1,0 +1,2 @@
+### Security
+- **Replies from a MongoDB target are now size-bounded before the driver allocates for them.** A MongoDB dynamic-secrets connection now fails with an error when the server announces a message length below 16 bytes or above 16 MiB + 16 KiB, instead of letting the driver reserve whatever the announced length says, as the Redis and MySQL connections already do. Normal replies are unaffected; TLS connections keep certificate verification and the driver's revocation check.
