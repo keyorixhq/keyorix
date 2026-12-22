@@ -1,0 +1,2 @@
+### Fixed
+- **A revocable Kubernetes dynamic secret no longer leaves its bound Secret behind when the token request fails on a cancelled request, or when the API server answers 504 to the Secret create.** The cleanup after a failed TokenRequest now runs on its own 10 s context and, if it fails, the error and the log name the namespace and Secret to delete by hand (never a token). A 504 Gateway Timeout on the Secret create ("may still be processing") is now treated like an unreadable reply and the generated Secret is deleted; 409 AlreadyExists still deletes nothing.

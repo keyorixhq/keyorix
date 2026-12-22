@@ -50,6 +50,7 @@ package storage
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -608,7 +609,11 @@ func TestCreateLocalStorage_S27_InvalidPath(t *testing.T) {
 
 	cfg := &config.Config{}
 	cfg.Storage.Type = "local"
-	cfg.Storage.Database.Path = "/nonexistent_dir_s27/should_fail.db"
+	// The parent is a regular file, so MkdirAll fails even when the test runs
+	// as root (a "/nonexistent" path is simply created for root).
+	blocker := filepath.Join(t.TempDir(), "not_a_dir")
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+	cfg.Storage.Database.Path = filepath.Join(blocker, "sub", "should_fail.db")
 
 	_, err := NewStorageFactory().CreateStorage(cfg)
 	require.Error(t, err, "opening a DB in a non-existent directory must fail")

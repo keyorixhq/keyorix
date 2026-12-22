@@ -141,7 +141,10 @@ func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, 
 			pl.enc, pl.seen, pl.complete = "gzip", nil, false
 		}
 	}
-	if active && p.Frame > 0 {
+	// slow-drip answers with its own well-formed Content-Length framing (writeRaw), so the
+	// frame fault is never written and must not leave its verdict in the plan.
+	slowDrip := active && p.Fault > 0 && faults[p.Fault-1] == "slow-drip"
+	if active && p.Frame > 0 && !slowDrip {
 		pl.frame = frames[p.Frame-1]
 		switch pl.frame {
 		case "cl-too-long", "chunk-unterminated", "chunk-huge-size":
@@ -151,7 +154,9 @@ func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, 
 		case "cl-too-short":
 			if n := len(pl.wire); n > 0 {
 				k := min(1+n/4, n)
-				if pl.enc == "" {
+				if pl.enc == "" || pl.enc == "br" {
+					// br is an unknown label on raw bytes: net/http does not decode it, so the
+					// client reads a self-consistent shorter body and sees no error.
 					pl.seen = pl.wire[:n-k]
 				} else {
 					pl.seen, pl.complete = nil, false
@@ -578,6 +583,13 @@ func rawHead(status int, ct, enc, loc string, extra ...string) []byte {
 	return b.Bytes()
 }
 
+// rstPartialMax caps the partial body written before an rst-mid-body reset. The reset is only
+// delivered reliably when everything written before it fits in the socket buffers: after a
+// larger partial body (a mutated body can reach 1 MB) the peer is sometimes left blocked in its
+// body read with no reset ever observed (#5646). The head still announces more bytes than were
+// written, so the client always sees a reset in the middle of a body.
+const rstPartialMax = 32 << 10
+
 func rst(c net.Conn) {
 	type unwrap interface{ NetConn() net.Conn }
 	for {
@@ -650,7 +662,7 @@ func (h *Harness) writeRaw(w http.ResponseWriter, pl plan) {
 		return
 	case "rst-mid-body":
 		wr(head(cl(len(body) + 10)))
-		wr(body[:len(body)/2])
+		wr(body[:min(len(body)/2, rstPartialMax)])
 		rst(c)
 		return
 	case "hang":
