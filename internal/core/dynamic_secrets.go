@@ -239,8 +239,8 @@ func (c *KeyorixCore) CreateDynamicSecretConfig(ctx context.Context, req *Create
 		if err := tx.SetDynamicSecretConfigAdminDSN(ctx, row.ID, row.AdminDSNEnc, row.AdminDSNMeta); err != nil {
 			return fmt.Errorf("failed to persist encrypted admin DSN: %w", err)
 		}
-		pid := row.ProjectID
-		c.writeAuditEventFullOn(ctx, tgt, "dynamic_secret.config_created", nil, nil, &pid, "",
+		pid, actor := row.ProjectID, req.ActorID
+		c.writeAuditEventFullOn(ctx, tgt, "dynamic_secret.config_created", &actor, nil, &pid, "",
 			fmt.Sprintf("dynamic-secret config %q (%s) created in project %d", row.Name, row.BackendType, row.ProjectID))
 		c.auditAdminDSNTransportAllowedOnSave(ctx, tgt, req.ActorID, row, transportWeakness)
 		cfg = row
