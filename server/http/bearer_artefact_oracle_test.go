@@ -28,6 +28,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -421,10 +422,8 @@ func (r *bearerRun) judge(m bearerMutation, got bearerSent) (verdict, class stri
 	case got.effective == r.s.value:
 		return "", "equivalent"
 	case got.effective == "":
-		for _, a := range r.absent {
-			if got.resp == a {
-				return "", "refused"
-			}
+		if slices.Contains(r.absent, got.resp) {
+			return "", "refused"
 		}
 		return fmt.Sprintf("%s/%s: no credential parsed but answer %s differs from the no-credential answers %v", m.Family, m.Name, got.resp, r.absent), "refused-differs"
 	case got.resp == r.unknown:
@@ -559,11 +558,11 @@ func plantPrefixCompare(value string) func([]byte) []byte {
 
 // fixContentLength re-states Content-Length after a plant changed the body size.
 func fixContentLength(raw []byte) []byte {
-	i := bytes.Index(raw, []byte("\r\n\r\n"))
-	if i < 0 {
+	headB, body, ok := bytes.Cut(raw, []byte("\r\n\r\n"))
+	if !ok {
 		return raw
 	}
-	head, body := string(raw[:i]), raw[i+4:]
+	head := string(headB)
 	lines := strings.Split(head, "\r\n")
 	for j, l := range lines {
 		if strings.HasPrefix(l, "Content-Length: ") {
