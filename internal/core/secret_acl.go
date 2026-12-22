@@ -239,10 +239,13 @@ func (c *KeyorixCore) aclGrantsPermission(ctx context.Context, nodeID, userID ui
 		// cancelled context) propagates and denies with an error: matching the
 		// error text made an outage a silent "no grant" in English and a 500 in
 		// other locales (ERRLOSS-ACL-1).
+		// The row could not be read: an ErrStorageReadUnavailable, so the gates
+		// answer an outage (503 / Unavailable), never the 403 / PermissionDenied of
+		// "no grant" (#5788). Still a denial: the error stops the walk.
 		if storage.IsSecretACLNotFound(err) {
 			return false, nil
 		}
-		return false, err
+		return false, &authorizeReadFault{storageReadFault{cause: err}}
 	}
 	perms := DecodeSecretACLPerms(acl.Permissions)
 	if !slices.Contains(perms, perm) {

@@ -171,9 +171,11 @@ scripts/fuzzing/invariant-map/main.go (os.WriteFile)	file_write	scripts/fuzzing/
 scripts/fuzzing/learner2zap/main.go (os.WriteFile)	file_write	scripts/fuzzing/learner2zap	1
 scripts/fuzzing/reachgen/cmd/reachgen/main.go (os.WriteFile)	file_write	scripts/fuzzing/reachgen/cmd/reachgen	2
 scripts/fuzzing/reencode-seeds.go (os.WriteFile)	file_write	scripts/fuzzing	1
+scripts/fuzzing/repro2http/render.go (os.WriteFile)	file_write	scripts/fuzzing/repro2http	2
 scripts/fuzzing/resguardmeasure/main.go (os.Create)	file_write	scripts/fuzzing/resguardmeasure	1
 scripts/fuzzing/resguardmeasure/main.go (os.WriteFile)	file_write	scripts/fuzzing/resguardmeasure	2
 scripts/fuzzing/resguardmeasure/report.go (os.WriteFile)	file_write	scripts/fuzzing/resguardmeasure	1
+scripts/fuzzing/seeds/main.go (os.WriteFile)	file_write	scripts/fuzzing/seeds	1
 scripts/fuzzing/sinkmap/main.go (os.WriteFile)	file_write	scripts/fuzzing/sinkmap	2
 scripts/fuzzing/statevocab/main.go (os.WriteFile)	file_write	scripts/fuzzing/statevocab	3
 scripts/metrics/cfgkeys/main.go (os.WriteFile)	file_write	scripts/metrics/cfgkeys	1
@@ -200,6 +202,7 @@ tools/oraclehealth/copy.go (os.OpenFile)	file_write	tools/oraclehealth	1
 tools/oraclehealth/main.go (os.WriteFile)	file_write	tools/oraclehealth	3
 tools/sast2fuzz/cmd/sast2fuzz/main.go (os.WriteFile)	file_write	tools/sast2fuzz/cmd/sast2fuzz	1
 tools/sast2fuzz/emit.go (os.WriteFile)	file_write	tools/sast2fuzz	1
+tools/sastemit/emit.go (os.WriteFile)	file_write	tools/sastemit	2
 tools/sinkinv/main.go (os.Create)	file_write	tools/sinkinv	2
 #
 # --- hand-curated: in-memory state that must agree with the DB, and external systems ---

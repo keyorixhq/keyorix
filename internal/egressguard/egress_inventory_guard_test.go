@@ -1262,3 +1262,57 @@ func TestEgressDependencyTable_ClientEntriesAreAllDetected(t *testing.T) {
 	sort.Strings(bad)
 	assert.Empty(t, bad, "classified client but not recognised by the scanner")
 }
+
+// scanGoogleRESTTree parses every non-test Go file under root.
+func scanGoogleRESTTree(root string) ([]googleRESTSite, error) {
+	var all []googleRESTSite
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != root && skipDir(root, p) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(p) // #nosec G304 -- a .go file found by walking the repository root
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(src), "google.golang.org/api/") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution|parser.ParseComments)
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", p, err)
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		all = append(all, scanGoogleREST(fset, f, filepath.ToSlash(rel))...)
+		return nil
+	})
+	return all, err
+}
+
+// TestGoogleRESTServicesUseAHardenedHTTPClient: every Google REST SDK service constructor in
+// the tree passes option.WithHTTPClient (issue #5821; scanner and limits in
+// google_rest_client_guard_test.go).
+func TestGoogleRESTServicesUseAHardenedHTTPClient(t *testing.T) {
+	g := guardrules.Rollout(t)
+	sites, err := scanGoogleRESTTree(srcpath.RepoRoot())
+	require.NoError(g, err)
+	require.NotEmpty(g, sites, "the scan found no Google REST service constructor at all: the scanner is broken, not the tree clean")
+	for _, s := range sites {
+		if s.Problem != "" {
+			g.Errorf("%s:%d: %s: %s; build the service with option.WithHTTPClient(connect.GoogleAPIHTTPClient(ctx, connect.HardenedTransport(), timeout, authOpts...)) (issue #5821), or mark the line `// %s <reason>`",
+				s.File, s.Line, s.Call, s.Problem, googleRESTClientMark)
+		}
+	}
+}
