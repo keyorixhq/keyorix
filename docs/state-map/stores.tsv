@@ -168,6 +168,7 @@ scripts/fuzzing/configspace/runner.go (os.Create)	file_write	scripts/fuzzing/con
 scripts/fuzzing/configspace/runner.go (os.WriteFile)	file_write	scripts/fuzzing/configspace	2
 scripts/fuzzing/depmatrix/report.go (os.WriteFile)	file_write	scripts/fuzzing/depmatrix	2
 scripts/fuzzing/invariant-map/main.go (os.WriteFile)	file_write	scripts/fuzzing/invariant-map	1
+scripts/fuzzing/learner2zap/main.go (os.WriteFile)	file_write	scripts/fuzzing/learner2zap	1
 scripts/fuzzing/reachgen/cmd/reachgen/main.go (os.WriteFile)	file_write	scripts/fuzzing/reachgen/cmd/reachgen	2
 scripts/fuzzing/reencode-seeds.go (os.WriteFile)	file_write	scripts/fuzzing	1
 scripts/fuzzing/resguardmeasure/main.go (os.Create)	file_write	scripts/fuzzing/resguardmeasure	1
@@ -197,7 +198,7 @@ tools/oraclehealth/copy.go (os.OpenFile)	file_write	tools/oraclehealth	1
 tools/oraclehealth/main.go (os.WriteFile)	file_write	tools/oraclehealth	3
 tools/sast2fuzz/cmd/sast2fuzz/main.go (os.WriteFile)	file_write	tools/sast2fuzz/cmd/sast2fuzz	1
 tools/sast2fuzz/emit.go (os.WriteFile)	file_write	tools/sast2fuzz	1
-tools/sinkinv/main.go (os.Create)	file_write	tools/sinkinv	1
+tools/sinkinv/main.go (os.Create)	file_write	tools/sinkinv	2
 #
 # --- hand-curated: in-memory state that must agree with the DB, and external systems ---
 session/permission token cache	memory	server/middleware (authcache)	1
