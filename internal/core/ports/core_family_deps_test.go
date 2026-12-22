@@ -50,6 +50,7 @@ var coreProductionKeyorixDeps = []string{
 	"internal/storage/models",
 	"pkg/licenseverify",
 	"pkg/machinetypes",
+	"pkg/textsafety",
 	"pkg/trust",
 }
 
@@ -84,6 +85,9 @@ var coreDepsBeforeSplit = []string{
 	// LICENCE-DIAG-1: the machine-type name list shared with the CLI --type help so the two
 	// cannot drift; a leaf of constants that never held core code.
 	"pkg/machinetypes",
+	// KXSAN-3: the text-safety rune sets shared with the CLI (audit descriptions drop the
+	// same bidi formatting runes the CLI encodes); a stdlib-only leaf that never held core code.
+	"pkg/textsafety",
 	"pkg/trust",
 }
 
