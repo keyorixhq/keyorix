@@ -58,7 +58,8 @@ func TestEnforceProjectMFA_LookalikeNotFoundErrorDenies(t *testing.T) {
 		require.True(t, fs.Fired(), "precondition: the MFA lookup must hit the injected fault")
 		require.Error(t, err, "a storage error that only says \"not found\" must not skip the MFA gate")
 		assert.Nil(t, plan)
-		assert.Equal(t, codes.Internal, status.Code(err))
+		// #5787: denied as an outage (Unavailable), not Internal or PermissionDenied.
+		assert.Equal(t, codes.Unavailable, status.Code(err))
 		assert.NotContains(t, status.Convert(err).Message(), "replica", "the storage error text must not reach the caller")
 	})
 }
