@@ -1,0 +1,7 @@
+# token	source document	marker text that must appear in it	note
+# A declaration made in a published document rather than in internal/cryptoinventory. Each row is checked: the document must contain the marker.
+X25519	docs/post-quantum-transport.md	X25519MLKEM768	transport key-exchange group published in the post-quantum transport page
+ML-KEM-768	docs/post-quantum-transport.md	ML-KEM-768	transport hybrid key exchange published in the post-quantum transport page
+ML-KEM-1024	docs/post-quantum-transport.md	SecP384r1MLKEM1024	group list in the post-quantum transport page
+P-384	docs/post-quantum-transport.md	P-384	group list in the post-quantum transport page
+TLS1.3	docs/post-quantum-transport.md	TLS 1.3	transport protocol version named in the post-quantum transport page

@@ -74,8 +74,13 @@ var bundleVerifyCmd = &cobra.Command{
 }
 
 var bundleImportCmd = &cobra.Command{
-	Use:          "import <bundle>",
-	Short:        "Verify a bundle offline and stage its artifacts into a directory",
+	Use:   "import <bundle>",
+	Short: "Verify a bundle offline and stage its artifacts into a directory",
+	Long: `Verify a bundle offline and stage its artifacts into a directory.
+
+Import is a commercial feature: the license passed with --license must grant it. The
+license is judged by this host's clock alone; unlike the server, this command reads no
+recorded server time, so it does not detect a clock that was set back.`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runBundleImport,
