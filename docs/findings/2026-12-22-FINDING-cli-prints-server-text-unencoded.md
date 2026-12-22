@@ -3,7 +3,7 @@
 **Date:** 2026-12-22
 **Component:** `cli/cmd` (print sites across the command files)
 **Status:** Fixed (PR #5932, branch `kxsan-2/cli-print-sites-encoded`)
-**Regression test:** `TestTerminalText_ProjectListEncodesServerText` `TestTerminalText_GroupRoleTableEncodesServerText` `TestTerminalText_RequestListEncodesServerText` `TestTerminalText_DependencyNoteEncoded` `TestTerminalText_SecretTagsEncoded` `TestTerminalText_DotenvRefusesUnsafeNames` `TestTerminalText_ForeignFieldsAreEncoded` (`cli/cmd`)
+**Regression test:** `TestTerminalText_ProjectListEncodesServerText` `TestTerminalText_GroupRoleTableEncodesServerText` `TestTerminalText_RequestListEncodesServerText` `TestTerminalText_DependencyNoteEncoded` `TestTerminalText_SecretTagsEncoded` `TestTerminalText_DotenvRefusesUnsafeNames` `TestTerminalText_SecretInfoAndDiffEncodeServerText` `TestTerminalText_ForeignFieldsAreEncoded` (`cli/cmd`)
 **Severity:** Medium
 
 ## Summary

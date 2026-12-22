@@ -144,3 +144,29 @@ func TestTerminalText_DotenvRefusesUnsafeNames(t *testing.T) {
 		t.Fatalf("plain name: err=%v out=%q", err, b.String())
 	}
 }
+
+// secret info prints every field through a local closure, and secret diff through a
+// parameter: both paths the guard does not follow.
+func TestTerminalText_SecretInfoAndDiffEncodeServerText(t *testing.T) {
+	h := jsonEscapeControls(fmt.Sprintf("%q", hostileServerText))
+	srv := secretOpsServer(t,
+		secretJSONRoute(http.MethodGet, "/api/v1/secrets/1", fmt.Sprintf(`{"data":{"id":1,"name":"s","type":%[1]s,"status":%[1]s,"classification":%[1]s,"owner_id":9,"created_by":%[1]s,"description":%[1]s}}`, h)),
+		secretJSONRoute(http.MethodGet, "/api/v1/secrets/1/tags", fmt.Sprintf(`{"data":{"tags":[%s]}}`, h)),
+	)
+	setPATCreds(t, srv)
+	secretInfoID = 1
+	t.Cleanup(func() { secretInfoID = 0 })
+
+	out := captureStdout(t, func() {
+		if err := secretInfoCmd.RunE(secretInfoCmd, nil); err != nil {
+			t.Fatalf("secretInfoCmd: %v", err)
+		}
+		printSecretDiff(hostileServerText, 1, 2, nil, nil, false)
+	})
+	if what, bad := unsafeOnTerminal(out); bad {
+		t.Fatalf("secret info / diff printed %s from server text: %q", what, out)
+	}
+	if !strings.Contains(out, "titleForged: line") {
+		t.Fatalf("printable part of the server text lost: %q", out)
+	}
+}

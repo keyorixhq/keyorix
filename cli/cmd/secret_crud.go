@@ -839,11 +839,11 @@ func findRemoteSecretByName(ctx context.Context, client *apiclient.ClientWithRes
 
 func confirmSecretDeletion(secretName string) bool {
 	reader := stdinReader()
-	fmt.Printf("Type the secret name '%s' to confirm deletion: ", secretName)
+	fmt.Printf("Type the secret name '%s' to confirm deletion: ", cliout.SanitizeForTerminal(secretName))
 	input, _ := reader.ReadString('\n')
 	input = strings.TrimSpace(input)
 	if input != secretName {
-		fmt.Printf("Name mismatch. Expected '%s', got '%s'\n", secretName, input)
+		fmt.Printf("Name mismatch. Expected '%s', got '%s'\n", cliout.SanitizeForTerminal(secretName), cliout.SanitizeForTerminal(input))
 		return false
 	}
 	fmt.Print("Are you absolutely sure? (yes/no): ")

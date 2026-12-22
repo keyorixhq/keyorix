@@ -229,7 +229,7 @@ func runSecretDiff(_ *cobra.Command, args []string) error {
 }
 
 func printSecretDiff(secretName string, fromV, toV int, changes []apiclient.SecretVersionDiffChange, aclUserIDs []int, degraded bool) {
-	fmt.Printf("Secret: %s  (v%d -> v%d)\n\n", secretName, fromV, toV)
+	fmt.Printf("Secret: %s  (v%d -> v%d)\n\n", cliout.SanitizeForTerminal(secretName), fromV, toV)
 	if len(changes) == 0 {
 		fmt.Printf("No metadata changes between v%d and v%d.\n", fromV, toV)
 	} else {

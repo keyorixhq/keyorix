@@ -53,7 +53,7 @@ value. Requires secrets.read at the secret's scope.`,
 			if val == "" {
 				val = "—"
 			}
-			fmt.Printf("  %-14s %s\n", label, val)
+			fmt.Printf("  %-14s %s\n", label, cliout.SanitizeForTerminal(val))
 		}
 		fmt.Printf("Secret %d: %s\n", derefSecretInt(v.Id), cliout.SanitizeForTerminal(derefStr(v.Name)))
 		line("type", derefStr(v.Type))
