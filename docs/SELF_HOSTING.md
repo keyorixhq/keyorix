@@ -499,7 +499,11 @@ stale backup are all refused. See [operator/drill-backup-restore.md](operator/dr
 The `docker compose` commands above are the same operations in containers. On the
 e2e VM with the published images, the live backup and its copy-out ran, the DEK
 rotation ran, and so did the in-place restore into an emptied database. The
-fresh-volume restore after `down -v` has not been re-run in containers.
+fresh-volume restore after `down -v` was re-run in containers on 2026-12-22 with
+images built from `main` (`f29b6c1e0b`), on the bundled PostgreSQL 15 and 16: the commands
+above, as written, restored, `verify-audit` reported `VALID`, and MFA login, a secret read
+and `keyorix audit verify` all worked afterwards
+([pg-pilot-proof.md §6.1a](operations/pg-pilot-proof.md#61a-restore-into-wiped-volumes-re-run-pg-container-drill-3-2026-12-22)).
 
 **Manual `pg_dump`/`psql`** is still a reasonable choice if you already have
 a Postgres backup pipeline built around it and don't need the archive's
