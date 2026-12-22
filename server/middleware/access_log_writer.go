@@ -128,7 +128,7 @@ func (w *accessLogWriter) Print(v ...any) {
 		w.pending = w.spare[:0]
 		w.condLocked().Broadcast() // the queue just emptied: wake blocked callers
 		w.mu.Unlock()
-		_, _ = w.sink().Write(batch) // a failing sink loses lines, as with log.Logger
+		w.flush(w.sink(), batch)
 		w.mu.Lock()
 		w.spare = batch[:0]
 	}
@@ -138,6 +138,17 @@ func (w *accessLogWriter) Print(v ...any) {
 	if recovered {
 		go w.report("access log sink recovered, %d lines dropped in total", total)
 	}
+}
+
+// flush writes a batch of whole lines. A text-mode log sink that encodes records (it
+// implements WriteLines) takes the batch as separate records, not as one record whose
+// later lines are continuations. A failing sink loses lines, as with log.Logger.
+func (w *accessLogWriter) flush(sink io.Writer, batch []byte) {
+	if lw, ok := sink.(interface{ WriteLines([]byte) (int, error) }); ok {
+		_, _ = lw.WriteLines(batch)
+		return
+	}
+	_, _ = sink.Write(batch)
 }
 
 func (w *accessLogWriter) condLocked() *sync.Cond {
