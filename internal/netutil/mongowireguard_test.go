@@ -11,10 +11,7 @@ import (
 	"time"
 )
 
-const (
-	mongoOpMsg        = 2013
-	mongoOpCompressed = 2012
-)
+const mongoOpMsg = 2013
 
 // mongoMsg returns a wire message whose announced length is announced and whose real
 // size is realBody bytes after the 16-byte header (announced and real size differ when
@@ -132,6 +129,90 @@ func TestMongoScannerChecksCompressedLengthLikeAnyOther(t *testing.T) {
 	}
 }
 
+// mongoCompressedMsg returns a well-formed OP_COMPRESSED message announcing total bytes
+// (total >= 25) whose uncompressedSize field is uncompressed.
+func mongoCompressedMsg(total int32, uncompressed int32) []byte {
+	b := mongoMsg(total, mongoOpCompressed, int(total)-16)
+	binary.LittleEndian.PutUint32(b[16:], mongoOpMsg)
+	binary.LittleEndian.PutUint32(b[20:], uint32(uncompressed))
+	b[24] = 2 // zlib
+	return b
+}
+
+// The driver sizes its decompression buffer from the uncompressedSize field, so it is
+// bounded by the same limit as messageLength, however the bytes arrive.
+func TestMongoScannerBoundsCompressedUncompressedSize(t *testing.T) {
+	const limit = 4096
+	l := MongoLimits{MaxMessageBytes: limit}
+	for _, tc := range []struct {
+		name         string
+		uncompressed int32
+		bad          bool
+	}{
+		{"zero", 0, false},
+		{"at the limit", limit, false},
+		{"one over the limit", limit + 1, true},
+		{"negative one", -1, true},
+		{"most negative int32", -1 << 31, true},
+		{"max int32", 1<<31 - 1, true},
+	} {
+		// Every fragmentation, which includes splits inside each of bytes 16..23.
+		for _, chunk := range []int{1, 2, 3, 5, 8, 24, 1 << 20} {
+			err := feedMongoChunks(l, mongoCompressedMsg(64, tc.uncompressed), chunk)
+			if tc.bad && !errors.Is(err, ErrMongoLimit) {
+				t.Errorf("%s, chunk %d: err = %v, want ErrMongoLimit", tc.name, chunk, err)
+			}
+			if !tc.bad && err != nil {
+				t.Errorf("%s, chunk %d: err = %v, want nil", tc.name, chunk, err)
+			}
+		}
+	}
+	// A guarded message is followed by more messages: the header prefix must not eat
+	// bytes of the next message.
+	stream := append(mongoCompressedMsg(30, 100), mongoMsg(16, mongoOpMsg, 0)...)
+	stream = append(stream, mongoCompressedMsg(25, 1)...)
+	stream = append(stream, mongoMsg(1<<30, mongoOpMsg, 0)...)
+	for _, chunk := range []int{1, 2, 3, 7, 1 << 20} {
+		if err := feedMongoChunks(l, stream, chunk); !errors.Is(err, ErrMongoLimit) {
+			t.Errorf("back to back, chunk %d: err = %v, want the oversized last message rejected", chunk, err)
+		}
+		if err := feedMongoChunks(l, stream[:len(stream)-16], chunk); err != nil {
+			t.Errorf("back to back, chunk %d: valid messages rejected: %v", chunk, err)
+		}
+	}
+	// An OP_COMPRESSED too short to carry originalOpcode, uncompressedSize and
+	// compressorId is malformed.
+	for _, total := range []int32{16, 20, 24} {
+		if err := feedMongoChunks(l, mongoMsg(total, mongoOpCompressed, int(total)-16), 1); !errors.Is(err, ErrMongoLimit) {
+			t.Errorf("OP_COMPRESSED of %d bytes: err = %v, want ErrMongoLimit", total, err)
+		}
+	}
+}
+
+// The chunk that completes uncompressedSize is the one withheld, so the driver never
+// holds the whole message.
+func TestMongoGuardConnFailsTheReadThatCompletesUncompressedSize(t *testing.T) {
+	g, s := mongoGuardedPipe(t, MongoLimits{MaxMessageBytes: 4096})
+	msg := mongoCompressedMsg(64, 1<<30)
+	go func() { _, _ = s.Write(msg) }()
+	buf := make([]byte, len(msg))
+	got := 0
+	for got < 24 {
+		n, err := g.Read(buf[got:])
+		got += n
+		if err != nil {
+			if !errors.Is(err, ErrMongoLimit) {
+				t.Fatalf("err = %v, want ErrMongoLimit", err)
+			}
+			if got >= 24 {
+				t.Fatalf("the read completing uncompressedSize delivered %d bytes", got)
+			}
+			return
+		}
+	}
+	t.Fatal("no error before the driver held all of the uncompressedSize field")
+}
+
 // mongoGuardedPipe returns the client end of a guarded connection and the server end.
 func mongoGuardedPipe(t *testing.T, l MongoLimits) (client, server net.Conn) {
 	t.Helper()
@@ -238,7 +319,7 @@ func tlsMongoServer(t *testing.T, payload []byte) func(ctx context.Context, netw
 }
 
 func TestMongoGuardDialerTLSGuardsThePlaintext(t *testing.T) {
-	skip := &tls.Config{InsecureSkipVerify: true}
+	skip := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
 
 	dial := MongoGuardDialerTLS(tlsMongoServer(t, mongoMsg(900_000_000, mongoOpMsg, 0)), skip, MongoLimits{}, nil)
 	conn, err := dial(context.Background(), "tcp", "hostile.test:27017")
@@ -275,7 +356,7 @@ func TestMongoGuardDialerTLSVerifiesTheServer(t *testing.T) {
 
 func TestMongoGuardDialerTLSServerNameDefaultsToTheHost(t *testing.T) {
 	var gotName string
-	cfg := &tls.Config{InsecureSkipVerify: true}
+	cfg := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
 	dial := MongoGuardDialerTLS(tlsMongoServer(t, mongoMsg(16, mongoOpMsg, 0)), cfg, MongoLimits{}, func(_ context.Context, cs tls.ConnectionState) error {
 		gotName = cs.ServerName
 		return nil
@@ -295,7 +376,7 @@ func TestMongoGuardDialerTLSServerNameDefaultsToTheHost(t *testing.T) {
 
 func TestMongoGuardDialerTLSVerifyRefusalClosesTheConnection(t *testing.T) {
 	refuse := errors.New("revoked")
-	dial := MongoGuardDialerTLS(tlsMongoServer(t, mongoMsg(16, mongoOpMsg, 0)), &tls.Config{InsecureSkipVerify: true}, MongoLimits{}, func(context.Context, tls.ConnectionState) error { return refuse })
+	dial := MongoGuardDialerTLS(tlsMongoServer(t, mongoMsg(16, mongoOpMsg, 0)), &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, MongoLimits{}, func(context.Context, tls.ConnectionState) error { return refuse })
 	if conn, err := dial(context.Background(), "tcp", "hostile.test:27017"); !errors.Is(err, refuse) || conn != nil {
 		t.Fatalf("conn=%v err=%v, want the verify error and no connection", conn, err)
 	}

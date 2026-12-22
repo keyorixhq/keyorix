@@ -40,7 +40,33 @@ const (
 type wgServer struct {
 	tls         *tls.Config
 	hostilePing bool
-	chunk       int // write replies in pieces of this many bytes (0: whole)
+	// hostileCompressed, when non-zero, answers ping with a tiny OP_COMPRESSED message
+	// using this compressor ID whose uncompressedSize field claims wgHostileAnnounce.
+	hostileCompressed byte
+	chunk             int // write replies in pieces of this many bytes (0: whole)
+}
+
+const wgOpCompressed = 2012
+
+// wgHostileCompressedReply is an OP_COMPRESSED message a few dozen bytes long whose
+// uncompressedSize field claims wgHostileAnnounce bytes; the driver sizes its
+// decompression buffer from that field.
+func wgHostileCompressedReply(respTo int32, compressor byte) []byte {
+	var payload []byte
+	switch compressor {
+	case 1: // snappy: the payload starts with the varint decoded length
+		payload = binary.AppendUvarint(nil, wgHostileAnnounce)
+		payload = append(payload, 0, 0)
+	case 2: // zlib: a valid header, then a truncated stream
+		payload = []byte{0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01}
+	default: // zstd (3): never decoded before the buffer is allocated
+		payload = []byte{0x28, 0xb5, 0x2f, 0xfd, 0, 0, 0, 0}
+	}
+	b := wgHeader(16+4+4+1+len(payload), respTo, wgOpCompressed)
+	b = binary.LittleEndian.AppendUint32(b, wgOpMsg)
+	b = binary.LittleEndian.AppendUint32(b, wgHostileAnnounce)
+	b = append(b, compressor)
+	return append(b, payload...)
 }
 
 func wgBSON(t *testing.T, d bson.D) []byte {
@@ -159,6 +185,11 @@ func (s *wgServer) serve(t *testing.T, raw net.Conn) {
 		case "hello", "ismaster":
 			reply = hello
 		case "ping":
+			if s.hostileCompressed != 0 {
+				s.write(c, wgHostileCompressedReply(reqID, s.hostileCompressed))
+				_, _ = io.Copy(io.Discard, c)
+				return
+			}
 			if s.hostilePing {
 				var l [4]byte
 				binary.LittleEndian.PutUint32(l[:], wgHostileAnnounce)
@@ -259,6 +290,50 @@ func TestConnectMongoBoundsAnnouncedMessageLength(t *testing.T) {
 				t.Fatalf("took %s", elapsed)
 			}
 		})
+	}
+}
+
+// An OP_COMPRESSED reply with a tiny messageLength but a huge uncompressedSize must
+// not make the driver allocate that size: the driver decompresses any OP_COMPRESSED
+// reply whether or not compression was negotiated, and sizes its buffer from the
+// server-supplied field.
+func TestConnectMongoBoundsCompressedUncompressedSize(t *testing.T) {
+	for _, comp := range []struct {
+		name string
+		id   byte
+	}{{"snappy", 1}, {"zlib", 2}, {"zstd", 3}} {
+		for _, tc := range []struct {
+			name string
+			tls  bool
+		}{{"plain", false}, {"tls", true}} {
+			t.Run(comp.name+" "+tc.name, func(t *testing.T) {
+				srv := &wgServer{hostileCompressed: comp.id}
+				uri := "mongodb://%s/?" + wgQuick
+				if tc.tls {
+					srv.tls = wgTLSConfig(t)
+					uri += "&tls=true&tlsInsecure=true"
+				}
+				addr := srv.start(t)
+				var client *mongo.Client
+				var err error
+				grew := wgAllocated(func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+					defer cancel()
+					client, err = connectMongoTracked(ctx, strings.Replace(uri, "%s", addr, 1), true, true, nil)
+				})
+				if client != nil {
+					_ = client.Disconnect(context.Background())
+					t.Fatal("connectMongo succeeded against a server whose reply claims an oversized uncompressedSize")
+				}
+				t.Logf("allocated %d KiB while handling a claimed %d MiB uncompressedSize", grew>>10, wgHostileAnnounce>>20)
+				if grew > 64<<20 {
+					t.Errorf("allocated %d MiB; the guard should stop it near zero", grew>>20)
+				}
+				if err == nil || !strings.Contains(err.Error(), "MongoDB wire message rejected") {
+					t.Fatalf("error = %v, want the wire guard's rejection", err)
+				}
+			})
+		}
 	}
 }
 

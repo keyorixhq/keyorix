@@ -13,11 +13,12 @@ package netutil
 // length in the byte stream, failing the connection with an error before the client
 // sees the four length bytes of an oversized or malformed message.
 //
-// The guard is a flat scanner like respguard.go: it only needs (1) each message's
-// announced length and (2) where each message ends so the next header is found. It
-// does not look at the opcode, so OP_COMPRESSED is checked the same way as any other
-// message (the announced length covers the compressed bytes; the guard decompresses
-// nothing).
+// The guard is a flat scanner like respguard.go: it needs (1) each message's announced
+// length, (2) where each message ends so the next header is found, and (3) for an
+// OP_COMPRESSED message, its uncompressedSize field. The driver decompresses every
+// OP_COMPRESSED reply, whether or not compression was negotiated, into a buffer it
+// sizes from that field (up to 2 GiB), so the field is bounded by the same limit as
+// messageLength. The guard itself decompresses nothing.
 
 import (
 	"context"
@@ -44,6 +45,15 @@ const (
 	mongoMinMessageBytes int32 = 16
 
 	mongoLengthBytes = 4
+
+	// Message layout: messageLength(4) requestID(4) responseTo(4) opCode(4), then for
+	// OP_COMPRESSED originalOpcode(4) uncompressedSize(4) compressorId(1) and the payload.
+	mongoHeaderBytes            = 16
+	mongoOpcodeOffset           = 12
+	mongoUncompressedSizeOffset = 20
+	mongoCompressedPrefixBytes  = 24 // header + originalOpcode + uncompressedSize
+	mongoMinCompressedBytes     = 25 // ... + compressorId
+	mongoOpCompressed           = 2012
 )
 
 // MongoLimits configures MongoGuardDialer. Zero values select the defaults.
@@ -71,16 +81,19 @@ func (e *mongoLimitError) Is(t error) bool { return t == ErrMongoLimit }
 // mongoScanner is the streaming state machine. It is not safe for concurrent use.
 type mongoScanner struct {
 	lim  MongoLimits
-	hdr  [mongoLengthBytes]byte
-	hn   int   // length bytes collected so far
+	hdr  [mongoCompressedPrefixBytes]byte
+	hn   int   // header bytes of the current message collected so far
+	need int   // header bytes to collect before the message body is skipped (0: not started)
 	skip int64 // bytes of the current message still to come
+	msgN int32 // announced length of the current message
 }
 
 func newMongoScanner(l MongoLimits) *mongoScanner { return &mongoScanner{lim: l.withDefaults()} }
 
 // feed scans p, which holds the next bytes of the server stream, and returns an error
-// at the first announced length outside [16, MaxMessageBytes]. After an error the
-// scanner must not be reused.
+// at the first announced length outside [16, MaxMessageBytes] or the first OP_COMPRESSED
+// whose uncompressedSize is outside [0, MaxMessageBytes]. After an error the scanner
+// must not be reused.
 func (s *mongoScanner) feed(p []byte) error {
 	for len(p) > 0 {
 		if s.skip > 0 {
@@ -89,21 +102,45 @@ func (s *mongoScanner) feed(p []byte) error {
 			p = p[n:]
 			continue
 		}
+		if s.need == 0 {
+			s.need = mongoLengthBytes
+		}
 		s.hdr[s.hn] = p[0]
 		s.hn++
 		p = p[1:]
-		if s.hn < mongoLengthBytes {
+		if s.hn < s.need {
 			continue
 		}
-		s.hn = 0
-		n := int32(binary.LittleEndian.Uint32(s.hdr[:])) // #nosec G115 -- messageLength is an int32 on the wire; a value with the high bit set reads as negative and is rejected by the n < mongoMinMessageBytes check below
-		if n < mongoMinMessageBytes {
-			return &mongoLimitError{fmt.Sprintf("announced message length %d is below the %d-byte header", n, mongoMinMessageBytes)}
+		switch s.hn {
+		case mongoLengthBytes:
+			n := int32(binary.LittleEndian.Uint32(s.hdr[:mongoLengthBytes])) // #nosec G115 -- messageLength is an int32 on the wire; a value with the high bit set reads as negative and is rejected by the n < mongoMinMessageBytes check below
+			if n < mongoMinMessageBytes {
+				return &mongoLimitError{fmt.Sprintf("announced message length %d is below the %d-byte header", n, mongoMinMessageBytes)}
+			}
+			if n > s.lim.MaxMessageBytes {
+				return &mongoLimitError{fmt.Sprintf("announced message length %d exceeds the %d-byte limit", n, s.lim.MaxMessageBytes)}
+			}
+			s.msgN = n
+			s.need = mongoHeaderBytes // the opcode is the last header field
+			continue
+		case mongoHeaderBytes:
+			if binary.LittleEndian.Uint32(s.hdr[mongoOpcodeOffset:mongoHeaderBytes]) == mongoOpCompressed {
+				// The driver decompresses any OP_COMPRESSED reply, negotiated or not, into a
+				// buffer sized from uncompressedSize, which the server controls.
+				if s.msgN < mongoMinCompressedBytes {
+					return &mongoLimitError{fmt.Sprintf("announced OP_COMPRESSED length %d is below the %d-byte compressed header", s.msgN, mongoMinCompressedBytes)}
+				}
+				s.need = mongoCompressedPrefixBytes
+				continue
+			}
+		case mongoCompressedPrefixBytes:
+			u := int32(binary.LittleEndian.Uint32(s.hdr[mongoUncompressedSizeOffset:mongoCompressedPrefixBytes])) // #nosec G115 -- uncompressedSize is an int32 on the wire; a value with the high bit set reads as negative and is rejected below
+			if u < 0 || u > s.lim.MaxMessageBytes {
+				return &mongoLimitError{fmt.Sprintf("OP_COMPRESSED uncompressedSize %d is outside [0, %d]", u, s.lim.MaxMessageBytes)}
+			}
 		}
-		if n > s.lim.MaxMessageBytes {
-			return &mongoLimitError{fmt.Sprintf("announced message length %d exceeds the %d-byte limit", n, s.lim.MaxMessageBytes)}
-		}
-		s.skip = int64(n) - mongoLengthBytes
+		s.skip = int64(s.msgN) - int64(s.hn)
+		s.hn, s.need = 0, 0
 	}
 	return nil
 }
@@ -138,8 +175,10 @@ func (c *mongoGuardConn) Read(p []byte) (int, error) {
 		}
 		c.mu.Unlock()
 		if verr != nil {
-			// Withhold the whole chunk: the client allocates only once it holds all four
-			// length bytes, and the chunk that completes them is the one withheld. The
+			// Withhold the whole chunk: the client allocates the message buffer only once
+			// it holds all four length bytes and sizes a decompression buffer only after
+			// the whole OP_COMPRESSED message, so the chunk that completes the checked
+			// field (the length, or uncompressedSize) is withheld before either. The
 			// bytes already sit in the caller's buffer, so clear them too.
 			clear(p[:n])
 			_ = c.Conn.Close()
