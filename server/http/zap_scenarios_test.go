@@ -186,6 +186,7 @@ func zapDoer(h http.Handler) zapscenario.Doer {
 	seq := 0
 	return zapscenario.DoerFunc(func(req *http.Request) (*http.Response, error) {
 		seq++
+		req.RequestURI = req.URL.RequestURI() // a client request has none; the server middleware reads it
 		req.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:40000", 1+seq/65536, (seq/256)%256, seq%256)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -266,6 +267,34 @@ func TestZapScenarios_Replay(t *testing.T) {
 	if len(scs) < 20 {
 		t.Errorf("%d scenarios, want at least 20", len(scs))
 	}
+}
+
+// TestZapScenarios_ReplayOverRealClient: the live path (what learner2zap
+// replay does) sends through a real *http.Client, which refuses a request
+// whose RequestURI is set. The in-process Doer cannot see that, so one
+// scenario goes over a loopback server. One only: the per-IP limiters see a
+// single address here.
+func TestZapScenarios_ReplayOverRealClient(t *testing.T) {
+	tpl, t0 := fsmSetup(t)
+	for _, sc := range zapLoad(t) {
+		if sc.ID != "AT-027-02" {
+			continue
+		}
+		cl := newFSMClient(t, tpl, t0)
+		defer cl.closeDB()
+		srv := httptest.NewServer(cl.router)
+		defer srv.Close()
+		hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		rs, err := zapscenario.Run(sc, zapEnv(cl), hc, srv.URL)
+		if err != nil {
+			t.Fatalf("%s: runner over a real client: %v", sc.ID, err)
+		}
+		if f := zapscenario.Failed(rs); f != nil {
+			t.Fatalf("%s step %d (%s): %v", sc.ID, f.N, f.Symbol, f.Err)
+		}
+		return
+	}
+	t.Fatal("AT-027-02 not found in the committed scenarios")
 }
 
 // TestZapScenarios_RedProof: planted regressions are caught by exactly the

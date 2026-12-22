@@ -19,15 +19,15 @@ import (
 	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
-// ErrUpstreamGone is a sentinel a Fetch error wraps when the failure is DEFINITIVE —
-// the secret no longer exists upstream (a 404 carrying the server's
-// details.reason "secret_not_found", or absent from the environment listing)
-// or access to it has been revoked (403) — as opposed to a transient failure
-// (network error, timeout, 5xx) that might clear on the next reconcile pass. #140:
-// the sync loop uses this distinction to actively remove a de-authorized/deleted
-// secret's stale materialized value from the cluster, rather than leaving it as-is
-// indefinitely (which a plain, unclassified fetch error did).
-var ErrUpstreamGone = errors.New("k8ssync: secret not found or access revoked upstream")
+// ErrUpstreamGone is a sentinel a Fetch error wraps only when the server said explicitly
+// that the secret does not exist (for this agent): a 404 on the by-name lookup or the
+// value read whose body carries details.reason "secret_not_found"
+// (INV-KSYNC-gone-only-on-server-reason). Nothing else wraps it: not a 403 (no server
+// path proves a revocation, see forbiddenError), not the environment list in any form
+// (environmentListError), not a transient failure (network error, timeout, 5xx). #140:
+// the sync loop uses it to remove a deleted secret's stale materialized value from the
+// cluster; every other failure leaves the target Secret as it is.
+var ErrUpstreamGone = errors.New("k8ssync: secret not found upstream")
 
 // ErrUnauthorized is what a Fetch error wraps on HTTP 401, classified from the response
 // status alone: the agent's OWN bearer token was rejected (invalid, expired or rotated).
@@ -185,21 +185,52 @@ func secretStateRefusal(resp *http.Response) error {
 // live secret's synced copy.
 const secretNotFoundReason = "secret_not_found"
 
-// notFoundError classifies a 404. It is ErrUpstreamGone only when the body, read through
-// the same bounded reader as secretStateRefusal, is a JSON object whose details.reason is
-// exactly secretNotFoundReason; every other 404 is a plain error that is not gone and
-// says so. The body is never printed.
-func notFoundError(resp *http.Response) error {
+// serverReason returns details.reason of an error body, read through the same bounded
+// reader as secretStateRefusal, or "" when the body is not a JSON object whose details
+// is an object with a string reason. It is the only place a gone decision reads the
+// server's reason from (INV-KSYNC-gone-only-on-server-reason). The body is never printed.
+func serverReason(resp *http.Response) string {
 	var env struct {
 		Details json.RawMessage `json:"details"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, maxResponseBodyBytes)).Decode(&env) == nil && len(env.Details) > 0 {
-		var details struct {
-			Reason string `json:"reason"`
-		}
-		if json.Unmarshal(env.Details, &details) == nil && details.Reason == secretNotFoundReason {
-			return fmt.Errorf("not found (HTTP 404, reason %s): %w", secretNotFoundReason, ErrUpstreamGone)
-		}
+	if json.NewDecoder(io.LimitReader(resp.Body, maxResponseBodyBytes)).Decode(&env) != nil || len(env.Details) == 0 {
+		return ""
+	}
+	var details struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(env.Details, &details) != nil {
+		return ""
+	}
+	return details.Reason
+}
+
+// goneReasons maps an HTTP status to the server reasons that make it ErrUpstreamGone on
+// a secret route. A 403 has none: on the routes the agent calls the server answers 403
+// for a grant that is missing now (never granted, removed, or scoped to another
+// environment), for a secret that does not exist when the caller does not hold the read
+// permission globally (anti-enumeration), for a storage read fault seen by such a
+// caller, for a token used outside its allowed networks and for a server without its
+// core service, and a proxy or ingress answers 403 too. None of them proves a
+// revocation, so no 403 prunes (docs/adr-133-k8s-sync-resolve-secret-by-name.md,
+// 2026-12-21 amendment). A reason a 403 carries anyway is ignored.
+var goneReasons = map[int]string{
+	http.StatusNotFound: secretNotFoundReason,
+}
+
+// isGone reports whether resp, an answer on a secret route, carries the one server
+// reason that makes its status ErrUpstreamGone.
+func isGone(resp *http.Response) bool {
+	want, ok := goneReasons[resp.StatusCode]
+	return ok && serverReason(resp) == want
+}
+
+// notFoundError classifies a 404 on a secret route. It is ErrUpstreamGone only when the
+// body carries secretNotFoundReason (isGone); every other 404 is a plain error that is
+// not gone and says so.
+func notFoundError(resp *http.Response) error {
+	if isGone(resp) {
+		return fmt.Errorf("not found (HTTP 404, reason %s): %w", secretNotFoundReason, ErrUpstreamGone)
 	}
 	return errors.New("the server did not recognise the request (HTTP 404 without the " + secretNotFoundReason +
 		" reason): nothing was removed; the agent and the server must come from the same release")
@@ -375,8 +406,9 @@ func parseRef(ref string) (env, name string, err error) {
 //
 // Statuses are mapped by getJSON as for every other call: 404 is ErrUpstreamGone only
 // with the server's details.reason "secret_not_found" (any other 404, such as an older
-// server's route-not-found, is a plain error that removes nothing), 403 is ErrUpstreamGone, 409 SecretExpired/SecretSuspended wrap their
-// sentinels, 5xx is ErrServerError.
+// server's route-not-found, is a plain error that removes nothing), 403 is a plain error
+// that removes nothing, 409 SecretExpired/SecretSuspended wrap their sentinels, 5xx is
+// ErrServerError.
 func (f *KeyorixFetcher) resolveID(ctx context.Context, env, name string) (id, envID uint, err error) {
 	envID, err = f.resolveEnvironmentID(ctx, env)
 	if err != nil {
@@ -421,6 +453,12 @@ func (f *KeyorixFetcher) resolveID(ctx context.Context, env, name string) (id, e
 // belonging to a different project). The full list is fetched once and cached for the
 // life of the fetcher; a lookup miss triggers exactly one forced refresh (to pick up
 // an environment created after the cache was first populated) before failing.
+//
+// A name the list does not contain is a plain error, never ErrUpstreamGone (#5596): an
+// empty list, a list filtered by what the agent may see, a renamed environment and a
+// typo in the mapping look the same, and the server sends no reason that tells a deleted
+// environment apart. The target Secret is left as it is and the error is reported on
+// every pass until the mapping or the server is fixed.
 func (f *KeyorixFetcher) resolveEnvironmentID(ctx context.Context, name string) (uint, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -436,24 +474,50 @@ func (f *KeyorixFetcher) resolveEnvironmentID(ctx context.Context, name string) 
 	if id, ok := f.envByName[name]; ok {
 		return id, nil
 	}
-	return 0, fmt.Errorf("environment %q not found in project %d: %w", name, f.projectID, ErrUpstreamGone)
+	return 0, fmt.Errorf("environment %q is not among the %d environments the server listed for project %d: "+
+		"nothing was removed; check the environment name in the mapping, that the agent's machine identity may "+
+		"read that environment, and that keyorix_url points at the Keyorix server", name, len(f.envByName), f.projectID)
+}
+
+// environmentListError is the plain (never ErrUpstreamGone) error for an environment
+// list the agent cannot use: a 404 on the route, or a 2xx answer that is not a strictly
+// shaped list. what says which; the text says what to check.
+func environmentListError(what string) error {
+	return errors.New("the environment list is unusable (" + what + "): nothing was removed; check that the project " +
+		"in the agent config exists, that keyorix_url points at the Keyorix server (not a proxy, a login page or " +
+		"another service) and that the agent and the server come from the same release")
 }
 
 // loadEnvironmentsLocked fetches every environment in this fetcher's project and
 // (re)populates envByName. Caller must hold f.mu.
+//
+// The list is decoded strictly: data must be an object whose environments member is
+// present and an array (an empty array is accepted as a list, and then no name resolves),
+// and every entry must carry a non-zero ID and a non-empty Name. Any other 2xx answer (an
+// HTML page, another JSON shape, a missing or null environments member) is refused with
+// environmentListError and leaves the cache as it was.
 func (f *KeyorixFetcher) loadEnvironmentsLocked(ctx context.Context) error {
 	var body struct {
-		Environments []struct {
+		Environments *[]struct {
 			ID   uint   `json:"ID"`
 			Name string `json:"Name"`
 		} `json:"environments"`
 	}
 	path := fmt.Sprintf("/api/v1/projects/%d/environments", f.projectID)
-	if err := f.getJSON(ctx, path, &body); err != nil {
+	if err := f.get(ctx, path, &body, false); err != nil {
+		if bad, ok := errors.AsType[*badResponseError](err); ok {
+			err = environmentListError(bad.msg)
+		}
 		return fmt.Errorf("list environments in project %d: %w", f.projectID, err)
 	}
-	m := make(map[string]uint, len(body.Environments))
-	for _, e := range body.Environments {
+	if body.Environments == nil {
+		return fmt.Errorf("list environments in project %d: %w", f.projectID, environmentListError("no environments member in the answer"))
+	}
+	m := make(map[string]uint, len(*body.Environments))
+	for _, e := range *body.Environments {
+		if e.ID == 0 || e.Name == "" {
+			return fmt.Errorf("list environments in project %d: %w", f.projectID, environmentListError("an entry has no id or no name"))
+		}
 		// The server keeps (project, name) unique, so a name listed twice is not an
 		// honest answer. Taking either id could read a secret from an environment the
 		// operator did not name; refuse the whole list instead.
@@ -497,8 +561,23 @@ func (f *KeyorixFetcher) fetchValue(ctx context.Context, id, envID uint) ([]byte
 	return []byte(body.Value), body.Secret.Expiration, nil
 }
 
-// getJSON performs an authenticated GET and decodes the {"data": …} envelope into out.
+// badResponseError is a 2xx answer whose body is not the JSON envelope or data shape the
+// caller expects. Its message is fixed: no server bytes reach it (#4062).
+type badResponseError struct{ msg string }
+
+func (e *badResponseError) Error() string { return e.msg }
+
+// getJSON performs an authenticated GET on a secret route (by-name lookup, value read)
+// and decodes the {"data": …} envelope into out.
 func (f *KeyorixFetcher) getJSON(ctx context.Context, path string, out any) error {
+	return f.get(ctx, path, out, true)
+}
+
+// get performs an authenticated GET and decodes the {"data": …} envelope into out.
+// secretRoute says whether a 404 may be read as "the secret is gone" (notFoundError):
+// only on the by-name lookup and the value read. On the environment list a 404 is a
+// plain error whatever its body (#5592).
+func (f *KeyorixFetcher) get(ctx context.Context, path string, out any, secretRoute bool) error {
 	// f.baseURL is sourced from Config.KeyorixURL, already validated by
 	// validateKeyorixURL at config-load time (Config.Validate) — but that validated
 	// a different field read (the Config struct's own KeyorixURL), so this direct
@@ -535,9 +614,15 @@ func (f *KeyorixFetcher) getJSON(ctx context.Context, path string, out any) erro
 		return fmt.Errorf("not authorized (HTTP 401) — check the agent's token is valid and not expired or rotated: %w", ErrUnauthorized)
 	}
 	if resp.StatusCode == http.StatusForbidden {
-		return fmt.Errorf("not authorized (HTTP 403) — check the agent's permissions: %w", ErrUpstreamGone)
+		// Never ErrUpstreamGone (goneReasons has no 403 entry): the Secret stays.
+		return errors.New("access denied (HTTP 403): nothing was removed; check that the agent's machine identity " +
+			"still holds secrets.read on the project and environment, that its token is allowed from this network, " +
+			"and that no proxy or ingress in front of Keyorix refuses the request")
 	}
 	if resp.StatusCode == http.StatusNotFound {
+		if !secretRoute {
+			return environmentListError("the server answered HTTP 404 on it")
+		}
 		return notFoundError(resp)
 	}
 	if resp.StatusCode >= 500 {
@@ -556,18 +641,18 @@ func (f *KeyorixFetcher) getJSON(ctx context.Context, path string, out any) erro
 		var syn *json.SyntaxError
 		var typ *json.UnmarshalTypeError
 		if errors.As(err, &syn) || errors.As(err, &typ) {
-			return errors.New("decode response: malformed JSON")
+			return &badResponseError{msg: "decode response: malformed JSON"}
 		}
 		return fmt.Errorf("decode response: %w", err)
 	}
 	if env.Data == nil {
-		return fmt.Errorf("empty data in response")
+		return &badResponseError{msg: "empty data in response"}
 	}
 	// The decoders' own error texts embed the offending input (time.Time reports
 	// `parsing time "<value>"`, json reports the bad number or character), so the
 	// server's bytes would reach the error and the logs. Report a fixed message (#4062).
 	if err := json.Unmarshal(env.Data, out); err != nil {
-		return errors.New("decode response: data does not have the expected shape")
+		return &badResponseError{msg: "decode response: data does not have the expected shape"}
 	}
 	return nil
 }
