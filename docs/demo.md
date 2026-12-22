@@ -277,8 +277,9 @@ independent reviewer revokes it. The completed cycle is the evidence the Complia
 evidence pack: the posture plus the records behind it. The auditor verifies it against the
 deployment, and changing one byte makes verification fail."
 
-**10. AI assistant over MCP** (`scenario-mcp-readonly.sh`). "The assistant gets a least-privilege
-identity and a read-only tool surface: read one allowed secret and nothing else. There is no
+**10. AI assistant over MCP** (`scenario-mcp-readonly.sh`). "The assistant gets an `agent` identity
+with `project_agent`: it asks for a value and is refused, with the command that releases it. The
+admin grants `project_agent_static_values`; now it reads one allowed secret and nothing else. There is no
 write, rotate or delete tool, a secret outside its allow-list is refused, and the same token cannot
 write through the API either. Every read is audited as the assistant."
 
