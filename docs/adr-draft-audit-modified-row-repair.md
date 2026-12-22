@@ -99,11 +99,18 @@ original anywhere) keeps (A)'s two options.
 
 - Offline, every server stopped, the exclusive admin lock, the master passphrase (the checkpoint
   key): the same posture as `accept-loss` (constraint 2).
-- **Two people:** the command also requires the local recovery key (`--recovery-key -`, stdin), and
-  two distinct names, `--operator` and `--approver`. The deployment's policy puts the passphrase and
-  the recovery key with different people; the record stores both names and the OS user. This is
-  custody of two secrets, not two logins: one person holding both can still act alone, which the
-  record and the runbook say plainly.
+- **Recovery key and two names, not two people:** the command also requires the local recovery key
+  (`--recovery-key -`, stdin), and two distinct names, `--operator` and `--approver`; the record
+  stores both names and the OS user. Custody is one secret, the passphrase.
+  `admin recovery-key rotate` asks for neither the old recovery key nor the passphrase, so one person
+  with the passphrase and a shell on the host can rotate the recovery key and run the repair alone
+  with two typed names. The inputs prove that whoever ran it had the passphrase and a valid recovery
+  key, not that two people took part. A rotation writes `admin.recovery_key.rotated` ("now
+  generation N") into the chain and tries to notify every admin, which is how a rotation just
+  before a repair can be noticed afterwards. The help and the runbook say this plainly (corrected
+  2026-12-22; the earlier text claimed the passphrase and the recovery key sit with different
+  people, which the code does not enforce). Real two-person control is not designed; it is
+  future work, to be opened when a customer asks (Andrei, 2026-12-22).
 - No step-up and no online approval flow: there is no session offline, and the online variant was
   rejected for `accept-loss` for the reason in requirement 5.
 
@@ -192,7 +199,7 @@ change to the write path; check the area's owner and any table trigger before bu
 | # | Question | Recommendation |
 |---|---|---|
 | Q1 | Allow continuing after a modified row at all | Yes, as option (B): repair from a copy proven by hash, never seal forged content in place |
-| Q2 | Two-person rule as passphrase plus recovery key plus two names, offline | Yes. A true two-login approval needs an online path, which requirement 5 forbids |
+| Q2 | Two-person rule as passphrase plus recovery key plus two names, offline | Yes. A true two-login approval needs an online path, which requirement 5 forbids. (2026-12-22: this is not two-person control, see §5.1; one person with the passphrase can rotate the recovery key and act alone) |
 | Q3 | New verdict `REPAIRED` (exit 5) rather than reusing `SEALED` (exit 4) | New verdict: the meaning differs, and exit-code consumers must be able to tell |
 | Q4 | No original copy exists: stay BROKEN (today's options) rather than seal in place (C) | Stay BROKEN |
 | Q5 | `system.audit_*` control events excluded from repair in the first version | Yes |

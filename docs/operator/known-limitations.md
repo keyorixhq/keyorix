@@ -589,6 +589,10 @@ valid ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 7, o
 `main` and in no release yet.** A modified row with no surviving original copy, or no signed
 artifact certifying its original hash, still stays `BROKEN`; a restart of the chain with a signed
 break marker for that case is designed in [ADR-134](../adr-134-audit-segment-restart.md)
-(Proposed, not built). Proof: `TestRepairRow_Command_NothingWithoutConfirmThenRepaired`
+(accepted 2026-12-22, not built). The recovery key and the two names are **not** two-person
+control: `admin recovery-key rotate` asks for neither the old key nor the passphrase, so one person
+with the passphrase and a shell on the host can rotate the key and repair alone with two typed
+names. Custody is one secret, the passphrase. A rotation shows afterwards as an
+`admin.recovery_key.rotated` event ("now generation N") in the chain. Proof: `TestRepairRow_Command_NothingWithoutConfirmThenRepaired`
 and `TestRepairRow_OriginalSources` (`server/admin`) and `TestRepairRow_CrashAtEachStep_ReadsBrokenThenResumes`
 (`internal/core`), each on SQLite and PostgreSQL, and `scripts/drills/repair-row.sh`.

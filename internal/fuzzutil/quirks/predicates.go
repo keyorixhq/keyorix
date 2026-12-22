@@ -99,7 +99,9 @@ func StdlibCollapsesFoldedAddress(want, got *mail.Address, raw []byte) bool {
 	}
 	trimmed := make([]string, len(lines))
 	for i, l := range lines {
-		trimmed[i] = strings.TrimSpace(l)
+		// textproto trims only space and tab; TrimSpace would also strip a
+		// Unicode space (U+2000) it keeps.
+		trimmed[i] = strings.Trim(l, " \t")
 	}
 	tp, err := mail.ParseAddress(strings.Join(trimmed, " "))
 	return err == nil && tp.Address == got.Address
