@@ -307,11 +307,20 @@ func TestSessionStillLive(t *testing.T) {
 		assert.False(t, live)
 	})
 
-	t.Run("no expiry fields set at all is live", func(t *testing.T) {
-		c := newCore(&models.Session{ID: 1}, nil)
+	t.Run("no absolute ceiling (NULL absolute_expires_at) is live within the access window", func(t *testing.T) {
+		exp := fixed.Add(time.Hour)
+		c := newCore(&models.Session{ID: 1, ExpiresAt: &exp}, nil)
 		live, err := c.SessionStillLive(context.Background(), 1)
 		require.NoError(t, err)
 		assert.True(t, live)
+	})
+
+	t.Run("no access window (NULL expires_at) is not live", func(t *testing.T) {
+		// #5786: every session writer sets expires_at; NULL is not "never expires".
+		c := newCore(&models.Session{ID: 1}, nil)
+		live, err := c.SessionStillLive(context.Background(), 1)
+		require.NoError(t, err)
+		assert.False(t, live)
 	})
 
 	t.Run("storage error fails closed", func(t *testing.T) {
