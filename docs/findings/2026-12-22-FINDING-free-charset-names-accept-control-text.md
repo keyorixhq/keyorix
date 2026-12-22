@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-22
 **Component:** `internal/core` (create and rename paths of secrets, folders, rotation policies, notification channels, dynamic-secret configs, secret templates, rejection reason templates)
-**Status:** Fixed (branch `kxsan-2/name-text-boundary`)
+**Status:** Fixed (PR #5935, branch `kxsan-2/name-text-boundary`)
 **Regression test:** `TestNameText_NotificationChannelRefusesUnsafeNamesKeepsLegacy` `TestNameText_RotationPolicyRefusesUnsafeNamesKeepsLegacy` `TestNameText_SecretTemplateRefusesUnsafeNamesKeepsLegacy` `TestNameText_RejectionReasonTemplateRefusesUnsafeNames` `TestNameText_DynamicSecretConfigRefusesUnsafeNames` `TestNameText_CreateSecretRefusesUnsafeNames` `TestNameText_CreateFolderRefusesUnsafeNames` `TestNameText_BulkRenameSkipsUnsafeNewName` `TestEveryNameEntryPointChecksNameText` (`internal/core`)
 **Severity:** Medium
 
