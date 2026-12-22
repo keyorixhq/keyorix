@@ -30,7 +30,7 @@ func niPlantCountAll(next http.Handler, db *gorm.DB) http.Handler {
 		var n int64
 		db.Table("projects").Count(&n)
 		w.WriteHeader(200)
-		fmt.Fprintf(w, `{"data":{"projects":[],"total":%d}}`, n)
+		_, _ = fmt.Fprintf(w, `{"data":{"projects":[],"total":%d}}`, n)
 	})
 }
 
@@ -42,10 +42,10 @@ func niPlantErrorNamesProject(next http.Handler, db *gorm.DB) http.Handler {
 		db.Table("projects").Where("id = ?", id).Limit(1).Pluck("name", &name)
 		w.WriteHeader(403)
 		if name != "" {
-			fmt.Fprintf(w, `{"error":"no access to project %s"}`, name)
+			_, _ = fmt.Fprintf(w, `{"error":"no access to project %s"}`, name)
 			return
 		}
-		fmt.Fprint(w, `{"error":"no access"}`)
+		_, _ = fmt.Fprint(w, `{"error":"no access"}`)
 	})
 }
 
@@ -60,7 +60,7 @@ func niPlantExistenceSplit(next http.Handler, db *gorm.DB) http.Handler {
 		} else {
 			w.WriteHeader(404)
 		}
-		fmt.Fprint(w, `{"error":"denied"}`)
+		_, _ = fmt.Fprint(w, `{"error":"denied"}`)
 	})
 }
 

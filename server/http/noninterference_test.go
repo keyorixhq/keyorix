@@ -299,7 +299,7 @@ func niOpen(tb testing.TB, w *niWorld, plant niPlant) *niRun {
 	if err != nil {
 		tb.Fatalf("router: %v", err)
 	}
-	var h http.Handler = r
+	h := r
 	if plant != nil {
 		h = plant(h, db)
 	}
@@ -549,8 +549,8 @@ func TestNonInterference_Sweep(t *testing.T) {
 	}
 	w := niTemplate(t)
 	var programs [][]byte
-	for op := byte(0); op < 9; op++ {
-		for arg := byte(0); arg < 4; arg++ {
+	for op := range byte(9) {
+		for arg := range byte(4) {
 			programs = append(programs, []byte{op, arg})
 		}
 	}
