@@ -41,10 +41,10 @@ func TestArithCapOracleKillsPlantedNarrowing(t *testing.T) {
 	}
 	var drainKills, readKills int
 	for _, limit := range arithCapSeeds() {
-		if knownOpenDrain(limit) == "" && drainGzipViolation(drainGzipPlantedNarrow, limit, 5, false) != nil {
+		if drainGzipViolation(drainGzipPlantedNarrow, limit, 5, false) != nil {
 			drainKills++
 		}
-		if knownOpenReadCapped(limit, math.MaxInt64-1, 0) == "" && readCappedViolation(readCappedPlantedNarrow, limit, math.MaxInt64-1, 0, 5) != nil {
+		if readCappedViolation(readCappedPlantedNarrow, limit, math.MaxInt64-1, 0, 5) != nil {
 			readKills++
 		}
 	}
@@ -56,19 +56,18 @@ func TestArithCapOracleKillsPlantedNarrowing(t *testing.T) {
 }
 
 // TestArithCapOracleQuietOnProduction: every boundary seed outside the gate is
-// accepted or refused exactly as the math/big reference says. (The fuzz
-// targets run the same seeds; this keeps a failure visible by name.)
+// accepted or refused exactly as the math/big reference says, MaxInt64
+// included. (The fuzz targets run the same seeds; this keeps a failure visible
+// by name.)
 func TestArithCapOracleQuietOnProduction(t *testing.T) {
 	for _, limit := range arithCapSeeds() {
-		if knownOpenDrain(limit) == "" {
-			for _, damage := range []bool{false, true} {
-				if err := drainGzipViolation(DrainGzip, limit, 5, damage); err != nil {
-					t.Error(err)
-				}
+		for _, damage := range []bool{false, true} {
+			if err := drainGzipViolation(DrainGzip, limit, 5, damage); err != nil {
+				t.Error(err)
 			}
 		}
-		if knownOpenReadCapped(limit, math.MaxInt64-1, 0) == "" {
-			if err := readCappedViolation(readCapped, limit, math.MaxInt64-1, 0, 5); err != nil {
+		for _, maxTotal := range []int64{math.MaxInt64 - 1, math.MaxInt64} {
+			if err := readCappedViolation(readCapped, limit, maxTotal, 0, 5); err != nil {
 				t.Error(err)
 			}
 		}

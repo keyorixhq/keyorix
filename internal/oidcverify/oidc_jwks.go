@@ -175,6 +175,11 @@ func noCrossOriginRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// ValidateJWKSScheme is validateJWKSScheme for callers outside the package that
+// must apply the same rule as the resolver (the server's `admin validate` probe,
+// #5849).
+func ValidateJWKSScheme(raw string) error { return validateJWKSScheme(raw) }
+
 // validateJWKSScheme requires https for a jwks_uri (http only for loopback).
 func validateJWKSScheme(raw string) error {
 	u, err := url.Parse(raw)
