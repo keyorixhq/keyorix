@@ -165,7 +165,7 @@ func cpCopy(tb testing.TB, src, dst string, optional bool) {
 		}
 		tb.Fatalf("crashpoint: open %s: %v", filepath.Base(src), err)
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		tb.Fatalf("crashpoint: create image file: %v", err)
@@ -315,12 +315,8 @@ type cpWorld struct {
 	orig   gorm.ConnPool
 }
 
-// cpOpen boots a store on path through the production factory: the same open,
+// cpOpenAt boots a store on path through the production factory: the same open,
 // pragma and migration path a server start takes.
-func cpOpen(t testing.TB, path string) (*store.LocalStorage, *config.Config) {
-	return cpOpenAt(t, path, "")
-}
-
 func cpOpenAt(t testing.TB, path, durability string) (*store.LocalStorage, *config.Config) {
 	t.Helper()
 	cfg := &config.Config{}
@@ -452,10 +448,7 @@ func cpTruncateWAL(t testing.TB, dbPath string, j int) (string, int) {
 	}
 	frame := 24 + page
 	frames := (len(wal) - 32) / frame
-	keep := frames - j
-	if keep < 0 {
-		keep = 0
-	}
+	keep := max(frames-j, 0)
 	if err := os.WriteFile(dst+"-wal", wal[:32+keep*frame], 0o600); err != nil {
 		t.Fatalf("crashpoint: write truncated wal: %v", err)
 	}
