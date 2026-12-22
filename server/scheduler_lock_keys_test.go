@@ -3,6 +3,8 @@ package main
 import (
 	"go/ast"
 	"go/token"
+	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,6 +58,18 @@ func TestSchedulerLockKeysAreDistinct(t *testing.T) {
 					byValue[v] = name.Name
 				}
 			}
+		}
+	}
+	// Every lock-free entry must name a job in schedulerStarts: a stale key (a renamed or
+	// removed job) would silently lower the floor below.
+	jobs := map[string]bool{}
+	for _, start := range schedulerStarts {
+		name := runtime.FuncForPC(reflect.ValueOf(start).Pointer()).Name()
+		jobs[name[strings.LastIndex(name, ".")+1:]] = true
+	}
+	for name := range lockFreeSchedulers {
+		if !jobs[name] {
+			t.Errorf("lockFreeSchedulers names %q, which is not a job in schedulerStarts", name)
 		}
 	}
 	if len(byValue) < len(schedulerStarts)-len(lockFreeSchedulers) {
