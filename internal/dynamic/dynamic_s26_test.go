@@ -62,6 +62,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 // ─────────────────────────── kubernetes.go: validateAPIServerHost ─────────────
@@ -463,7 +465,7 @@ func TestNewRealGCPMinter_Success(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	m, err := newRealGCPMinter(ctx)
+	m, err := newRealGCPMinter(ctx, connect.HardenedTransport(), gcpTestEndpoint{})
 	require.NoError(t, err)
 	require.NotNil(t, m)
 	assert.NotNil(t, m.svc)

@@ -289,16 +289,9 @@ func newConnectHardenedTransport(base *http.Transport) http.RoundTripper {
 // transport (link-local-refusing dialer, post-decompression response cap, literal
 // link-local target check), for outbound callers outside this package whose SDK takes
 // a plain http.RoundTripper: the gcp-service-account rotation executor builds the
-// Google auth layer over it (issue #5821). Pair it with RefuseRedirect on the
-// http.Client.
+// Google auth layer over it via GoogleAPIHTTPClient (issue #5821).
 func HardenedTransport() http.RoundTripper {
 	return newConnectHardenedTransport(vaultBaseTransport())
-}
-
-// RefuseRedirect is the shared refuse-all-redirects CheckRedirect policy (refuseRedirect),
-// exported for the same callers as HardenedTransport.
-func RefuseRedirect(req *http.Request, via []*http.Request) error {
-	return refuseRedirect(req, via)
 }
 
 // errorBodyScrubRoundTripper replaces the body of every response whose status

@@ -22,7 +22,6 @@ import (
 	"golang.org/x/oauth2"
 	iam "google.golang.org/api/iam/v1"
 	"google.golang.org/api/option"
-	htransport "google.golang.org/api/transport/http"
 
 	"github.com/keyorixhq/keyorix/internal/connect"
 )
@@ -94,16 +93,9 @@ func (e *GCPServiceAccountKeyExecutor) client(ctx context.Context) (gcpKeyAPI, e
 	return &gcpIAMClient{svc: svc}, nil
 }
 
-// newGCPIAMService builds the IAM service over base (issue #5821): a client with a timeout
-// and no redirects, over the connect package's hardened transport (post-decompression
-// response cap, link-local-refusing dialer) instead of the SDK default.
-//
-// option.WithHTTPClient would REPLACE the SDK's authenticated transport, so the client is
-// not handed over as-is: htransport.NewTransport layers the Application Default Credentials
-// (OAuth2 bearer token, user agent, quota project) on top of base, and that authenticated
-// transport is what the http.Client carries. The credential lookup and token refresh keep
-// using their own HTTP client (the metadata server, the OAuth2 token endpoint); only the
-// IAM API calls go through base.
+// newGCPIAMService builds the IAM service over base (issue #5821) with the shared Google REST
+// client (connect.GoogleAPIHTTPClient: Google credentials layered over base, a timeout, no
+// redirects) instead of the SDK default client.
 func newGCPIAMService(ctx context.Context, base http.RoundTripper, test gcpTestEndpoint) (*iam.Service, error) {
 	authOpts := []option.ClientOption{option.WithScopes(iam.CloudPlatformScope)}
 	svcOpts := []option.ClientOption{}
@@ -116,11 +108,10 @@ func newGCPIAMService(ctx context.Context, base http.RoundTripper, test gcpTestE
 	if test.endpoint != "" {
 		svcOpts = append(svcOpts, option.WithEndpoint(test.endpoint))
 	}
-	authed, err := htransport.NewTransport(ctx, base, authOpts...)
+	hc, err := connect.GoogleAPIHTTPClient(ctx, base, gcpHTTPTimeout, authOpts...)
 	if err != nil {
 		return nil, err
 	}
-	hc := &http.Client{Transport: authed, Timeout: gcpHTTPTimeout, CheckRedirect: connect.RefuseRedirect}
 	return iam.NewService(ctx, append(svcOpts, option.WithHTTPClient(hc))...)
 }
 
