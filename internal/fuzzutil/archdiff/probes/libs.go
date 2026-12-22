@@ -281,7 +281,8 @@ func libProbes() []archdiff.Probe {
 				o.Int(i32)
 				o.Err(err)
 				o.Int(int64(int(i)))
-				o.Int(int64(int32(i)))    // #nosec G115 -- the truncation is the behaviour this probe compares
+				o.Int(int64(int32(i))) // #nosec G115 -- the truncation is the behaviour this probe compares
+				// codeql[go/incorrect-integer-conversion] -- the uint32 truncation is the behaviour under test
 				o.Uint(uint64(uint32(u))) // #nosec G115 -- the truncation is the behaviour this probe compares across architectures
 				o.Str(strconv.Quote(in))
 				o.Str(strconv.QuoteToASCII(in))
@@ -380,7 +381,7 @@ func libProbes() []archdiff.Probe {
 			Target: "crypto-hash.digests",
 			Run: func(s *archdiff.Seed, o *archdiff.Observer) {
 				b := s.Bytes(0)
-				h1 := sha1.Sum(b) // nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-sha1 // #nosec G401 --the probe compares SHA-1 output across architectures, no security use
+				h1 := sha1.Sum(b) // #nosec G401 -- the probe compares SHA-1 output across architectures, no security use // nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-sha1
 				h256 := sha256.Sum256(b)
 				h512 := sha512.Sum512(b)
 				b2 := blake2b.Sum512(b)

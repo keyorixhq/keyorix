@@ -176,6 +176,7 @@ func parseArg(line string) (Arg, error) {
 			if err != nil {
 				return Arg{}, err
 			}
+			// codeql[go/incorrect-integer-conversion] -- the wrap above MaxInt64 is deliberate, it is a seed value
 			a.I = int64(u) // #nosec G115 -- a uint literal above MaxInt64 wraps on purpose, it is a seed value
 		}
 		if neg {

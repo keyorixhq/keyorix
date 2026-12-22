@@ -69,6 +69,9 @@ func (o *Observer) uvarint(n uint64) {
 func (o *Observer) raw(t byte, b []byte) {
 	o.tag(t)
 	o.uvarint(uint64(len(b)))
+	// codeql[go/weak-sensitive-data-hashing] -- the observer digests probe outputs, including KDF
+	// results the probes compute from fuzz seeds, to compare them across architectures; no
+	// credential is stored or verified with this hash.
 	o.h.Write(b)
 }
 
