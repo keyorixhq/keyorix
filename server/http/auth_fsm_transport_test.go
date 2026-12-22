@@ -423,9 +423,16 @@ var fsmAllowClasses = map[string]bool{"intended": true, "known-open": true, "art
 func loadTransportAllowlist(t *testing.T) map[string]fsmAllowRow {
 	t.Helper()
 	dir := filepath.Join("..", "..", "docs", "fuzzing", "transport-diff-allowlist.d")
+	// No fragment is the target state: the doors agree everywhere (since
+	// #5780 the last rows, the REST negative-cache window, are gone).
+	// The directory itself (with its README) must exist, so a moved path
+	// does not read as an empty allowlist.
+	if _, err := os.Stat(filepath.Join(dir, "README.md")); err != nil {
+		t.Fatalf("allowlist: %v", err)
+	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.tsv"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("allowlist: no fragments in %s (%v)", dir, err)
+	if err != nil {
+		t.Fatalf("allowlist: %s: %v", dir, err)
 	}
 	rows := map[string]fsmAllowRow{}
 	for _, file := range files {
