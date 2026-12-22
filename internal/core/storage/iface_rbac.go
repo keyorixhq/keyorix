@@ -89,7 +89,14 @@ type RBACStore interface {
 	// (core.UpdateRole's assignable-scope widening and audit text, #3919). Outside
 	// a transaction it locks nothing.
 	LockRoleForUpdate(ctx context.Context, id uint) (*models.Role, error)
+	// GetRoleByName matches the stored name exactly and never folds case, on
+	// purpose: grants, invitations, SSO role mappings, break-glass and the admin
+	// check resolve names with it (see the comment on the LocalStorage method).
 	GetRoleByName(ctx context.Context, name string) (*models.Role, error)
+	// GetRoleByNameFolded is the read-only display lookup (GET /api/v1/roles/by-name):
+	// exact match first, else the role with the same name_folded. Its answer carries
+	// the stored spelling; never resolve a grant or mapping from the typed text.
+	GetRoleByNameFolded(ctx context.Context, name string) (*models.Role, error)
 	UpdateRole(ctx context.Context, role *models.Role) (*models.Role, error)
 	// DeleteRole hard-deletes a role and cascades the delete to every
 	// UserRole/GroupRole/MachineIdentityRole/RolePermission/ConnectRefGrant row

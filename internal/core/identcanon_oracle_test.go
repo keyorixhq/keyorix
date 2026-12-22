@@ -11,21 +11,6 @@ import (
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/identcanon"
 )
 
-// knownCanonGap names the one divergence the oracle reports on the current tree and
-// that the code documents as a filed follow-up (storage.GetRoleByName reads the
-// raw name column, while role creation enforces uniqueness on the folded name).
-// The lookup then answers "not found", it never answers with another role, so only
-// the Duplicate direction is excused; "created, yet lookup finds another role" is
-// never excused. Tracked in https://github.com/keyorixhq/keyorix/issues/5909. The
-// test requires the gap to be present: when it is fixed, this entry must go.
-func knownCanonGap(v identcanon.Violation) bool {
-	// "raw" fuzz spellings land here when they collide, by case, with a role an
-	// earlier input made in the same world; the lookup is the exact-case one.
-	return v.Kind == "role" && v.Class == identcanon.SplitIdentity &&
-		v.YOutcome == identcanon.Duplicate &&
-		(strings.HasPrefix(v.VClass, "case-") || v.VClass == "raw")
-}
-
 // surveyKind checks every variant of a fresh base per variant (so cases never
 // collide) and returns what the oracle reported plus how many variants reached it.
 func surveyKind(t *testing.T, w *canonWorld, a *canonAdapter) (viol []identcanon.Violation, compared, variants int) {
@@ -65,7 +50,9 @@ func surveyKind(t *testing.T, w *canonWorld, a *canonAdapter) (viol []identcanon
 }
 
 // TestIdentCanonOracle_RealCore runs the oracle over each identifier kind in the
-// real core API. Anything other than the documented gap fails.
+// real core API. Any violation fails. The role kind looks names up the way
+// GET /api/v1/roles/by-name does (folding, #5909); the exact lookup the grant
+// paths use is pinned by TestRoleNameRule_ReadFoldsGrantPathsAreExact.
 //
 // What it does NOT verify: path-pattern policies (the tree has none: grants are by
 // object id), groups, labels/tags, API-key and token names, environment names,
@@ -85,12 +72,7 @@ func TestIdentCanonOracle_RealCore(t *testing.T) {
 		}
 		for _, v := range viol {
 			lines = append(lines, v.String())
-			if !knownCanonGap(v) {
-				t.Errorf("unexpected: %s", v)
-			}
-		}
-		if kind == "role" && len(viol) == 0 {
-			t.Errorf("the documented role case-lookup gap no longer reproduces: remove knownCanonGap")
+			t.Errorf("unexpected: %s", v)
 		}
 	}
 	sort.Strings(lines)
@@ -169,7 +151,7 @@ var (
 // subset of inputs) a raw variant from the input bytes and runs the oracle.
 // byte 0: kind; bytes 1-2: variant index; with byte 3 odd, bytes 4.. are the
 // variant itself (capped), so arbitrary spellings are tried as well as the
-// generated ones. A violation outside the documented gap fails the input. The
+// generated ones. Any violation fails the input. The
 // world of each kind is shared across inputs, so a saved crasher may depend on
 // objects earlier inputs created and not reproduce on its own.
 func FuzzIdentCanon(f *testing.F) {
@@ -208,9 +190,7 @@ func FuzzIdentCanon(f *testing.F) {
 			t.Fatalf("infrastructure error: %v", err)
 		}
 		for _, x := range viol {
-			if !knownCanonGap(x) {
-				t.Fatalf("%s", x)
-			}
+			t.Fatalf("%s", x)
 		}
 	})
 }

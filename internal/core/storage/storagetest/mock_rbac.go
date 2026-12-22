@@ -134,6 +134,14 @@ func (m *MockStorage) GetRoleByName(ctx context.Context, name string) (*models.R
 	return args.Get(0).(*models.Role), args.Error(1)
 }
 
+func (m *MockStorage) GetRoleByNameFolded(ctx context.Context, name string) (*models.Role, error) {
+	args := m.Called(ctx, name)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*models.Role), args.Error(1)
+}
+
 func (m *MockStorage) UpdateRole(ctx context.Context, role *models.Role) (*models.Role, error) {
 	a := m.Called(ctx, role)
 	v, _ := a.Get(0).(*models.Role)
