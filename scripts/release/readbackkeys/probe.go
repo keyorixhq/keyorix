@@ -105,7 +105,7 @@ func specIDs(spec string) ([]string, error) {
 func runCLI(cli, home string, args ...string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, cli, args...) // #nosec G204 -- the CLI under test is the tool's input // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- cli is the release CLI binary the operator passes on this gate tool's own command line, args are fixed by this tool; no remote input reaches it
+	cmd := exec.CommandContext(ctx, cli, args...) // #nosec G204 G702 -- the CLI under test is the tool's input // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- cli is the release CLI binary the operator passes on this gate tool's own command line, args are fixed by this tool; no remote input reaches it
 	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
 	cmd.Dir = home
 	var out bytes.Buffer
@@ -282,7 +282,7 @@ func runPurpose(args []string, stdout, stderr io.Writer) int {
 }
 
 func sha256File(path string) (string, error) {
-	b, err := os.ReadFile(path) // #nosec G304 -- a probe file the caller named
+	b, err := os.ReadFile(path) // #nosec G304 G703 -- a probe file the caller named
 	if err != nil {
 		return "", err
 	}
@@ -292,7 +292,7 @@ func sha256File(path string) (string, error) {
 
 // tokenKeyID returns the key_id a license token names (unverified; the CLI verifies it).
 func tokenKeyID(path string) string {
-	b, err := os.ReadFile(path) // #nosec G304 -- a probe file the caller named
+	b, err := os.ReadFile(path) // #nosec G304 G703 -- a probe file the caller named
 	if err != nil {
 		return ""
 	}
