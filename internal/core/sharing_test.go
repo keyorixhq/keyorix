@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/sqltenant"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
@@ -28,7 +29,7 @@ func TestMain(m *testing.M) {
 	// provision -- plus once per failed-login test, because auth.go hashes
 	// dummyBcryptHash as a timing equaliser on the user-not-found path.
 	SetBcryptCostForTesting(bcrypt.MinCost)
-	os.Exit(leakcheck.Run(m))
+	os.Exit(sqltenant.Run(func() int { return leakcheck.Run(m) }, models.AllTestModels))
 }
 
 func TestKeyorixCore_ShareSecret(t *testing.T) {
