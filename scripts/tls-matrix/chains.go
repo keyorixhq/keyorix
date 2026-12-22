@@ -11,7 +11,8 @@
 //	layout B (root-only):  root (name constraints) -> issuer WITHOUT constraints -> leaf
 //
 // per layout: control (a leaf for the configured names: must verify), outside (a leaf
-// for a name outside the constraints: must not), extra (a leaf under an unconstrained
+// for a DNS name outside the constraints: must not), outside-ip (a leaf for an IP
+// outside the permitted ranges: must not), extra (a leaf under an unconstrained
 // intermediate that the issuer key signed: must not). Plus unknown (a chain from an
 // unrelated CA with the same names). The keys are throwaway test keys written into
 // the output directory; this file never touches a real server's CA or database.
@@ -46,7 +47,10 @@ import (
 	"github.com/keyorixhq/keyorix/internal/localca"
 )
 
-const otherName = "other.example.com"
+const (
+	otherName = "other.example.com"
+	otherIP   = "198.51.100.7" // TEST-NET-2: outside the matrix's permitted IP range
+)
 
 type scenario struct {
 	id, layout, kind, expect, host string
@@ -165,6 +169,10 @@ func gen(out, dns, ip string) {
 		sc = append(sc, scenario{layout + "-control", layout, "control", "accept", dns, [][]byte{ld, c.issuerDER}, c.rootDER, lk})
 		od, ok := c.leaf([]string{otherName}, c.issuer, c.issuerKey)
 		sc = append(sc, scenario{layout + "-outside", layout, "outside", "reject", otherName, [][]byte{od, c.issuerDER}, c.rootDER, ok})
+		// an IP outside the permitted ranges: only the iPAddress constraint can stop it
+		// (the leaf also carries the loopback SANs, which are inside the constraints)
+		oid, oik := c.leaf([]string{otherIP}, c.issuer, c.issuerKey)
+		sc = append(sc, scenario{layout + "-outside-ip", layout, "outside-ip", "reject", otherIP, [][]byte{oid, c.issuerDER}, c.rootDER, oik})
 		exDER, ex, exKey := c.extraIntermediate()
 		xd, xk := c.leaf(names, ex, exKey)
 		sc = append(sc, scenario{layout + "-extra", layout, "extra", "reject", dns, [][]byte{xd, exDER, c.issuerDER}, c.rootDER, xk})

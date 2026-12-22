@@ -59,7 +59,7 @@ if command -v timeout >/dev/null; then TMO=(timeout)
 elif command -v gtimeout >/dev/null; then TMO=(gtimeout)
 else TMO=(perl -e 'alarm shift; exec @ARGV'); fi
 
-SERVER_BIN="$REPO_ROOT/bin/keyorix-server"
+SERVER_BIN="$WORK/keyorix-server"
 TM="$WORK/tlsmatrix"
 log "building keyorix-server and the chain helper"
 (cd "$REPO_ROOT" && go build -o "$SERVER_BIN" ./server && go build -o "$TM" scripts/tls-matrix/chains.go) \
@@ -78,10 +78,11 @@ trap cleanup EXIT
 # ---- 1. the real server ----------------------------------------------------------
 SRV="$WORK/server"
 mkdir -p "$SRV"
-export KEYORIX_MASTER_PASSWORD="matrix-master-password-$$-${RANDOM}"
+# not exported: only the $SERVER_BIN invocations below get it (never curl, java, python)
+MASTER_PW="matrix-master-password-$$-${RANDOM}"
 BOOTSTRAP_TOKEN="$(openssl rand -hex 32)"
 log "admin init --certificates private-ca --name $DNS_NAME --name $IP_NAME" "$SRV"
-(cd "$SRV" && "$SERVER_BIN" admin init --config ./keyorix.yaml --certificates private-ca \
+(cd "$SRV" && KEYORIX_MASTER_PASSWORD="$MASTER_PW" "$SERVER_BIN" admin init --config ./keyorix.yaml --certificates private-ca \
     --name "$DNS_NAME" --name "$IP_NAME" --root-key discard) >"$WORK/init.log" 2>&1 \
     || { tail -n 20 "$WORK/init.log" >&2; fail "admin init failed (see $WORK/init.log)"; }
 # loopback bind and this run's own ports: the init config listens on 0.0.0.0:8080/9090
@@ -89,15 +90,18 @@ sed -i.bak -E -e "s/host: \"0\.0\.0\.0\"/host: \"127.0.0.1\"/" \
     -e "s/port: \"8080\"/port: \"$REAL_PORT\"/" -e "s/port: \"9090\"/port: \"$GRPC_PORT\"/" "$SRV/keyorix.yaml"
 rm -f "$SRV/keyorix.yaml.bak"
 grep -q "port: \"$REAL_PORT\"" "$SRV/keyorix.yaml" || fail "could not set the HTTP port in the generated config"
-(cd "$SRV" && "$SERVER_BIN" admin encryption init --config ./keyorix.yaml) >>"$WORK/init.log" 2>&1 || fail "encryption init failed (see $WORK/init.log)"
-(cd "$SRV" && "$SERVER_BIN" admin migrate --config ./keyorix.yaml) >>"$WORK/init.log" 2>&1 || fail "migrate failed (see $WORK/init.log)"
+# the server (bootstrap token in its environment) must not listen beyond loopback
+grep -q 'host: "127.0.0.1"' "$SRV/keyorix.yaml" || fail "could not set the loopback bind in the generated config"
+if grep -q 'host: "0\.0\.0\.0"' "$SRV/keyorix.yaml"; then fail "the generated config still binds 0.0.0.0"; fi
+(cd "$SRV" && KEYORIX_MASTER_PASSWORD="$MASTER_PW" "$SERVER_BIN" admin encryption init --config ./keyorix.yaml) >>"$WORK/init.log" 2>&1 || fail "encryption init failed (see $WORK/init.log)"
+(cd "$SRV" && KEYORIX_MASTER_PASSWORD="$MASTER_PW" "$SERVER_BIN" admin migrate --config ./keyorix.yaml) >>"$WORK/init.log" 2>&1 || fail "migrate failed (see $WORK/init.log)"
 log "starting keyorix-server on 127.0.0.1:$REAL_PORT (self-terminates after 20 minutes)"
-(cd "$SRV" && KEYORIX_CONFIG_PATH=./keyorix.yaml KEYORIX_BOOTSTRAP_TOKEN="$BOOTSTRAP_TOKEN" \
+(cd "$SRV" && KEYORIX_MASTER_PASSWORD="$MASTER_PW" KEYORIX_CONFIG_PATH=./keyorix.yaml KEYORIX_BOOTSTRAP_TOKEN="$BOOTSTRAP_TOKEN" \
     exec "${TMO[@]}" 1200 "$SERVER_BIN") >"$WORK/server.log" 2>&1 &
 SRV_PID=$!
 CA_PEM="$WORK/ca.pem"
 for _ in $(seq 1 60); do
-    if (cd "$SRV" && "$SERVER_BIN" admin tls status --ca-pem --config ./keyorix.yaml) >"$CA_PEM" 2>/dev/null && [ -s "$CA_PEM" ]; then break; fi
+    if (cd "$SRV" && KEYORIX_MASTER_PASSWORD="$MASTER_PW" "$SERVER_BIN" admin tls status --ca-pem --config ./keyorix.yaml) >"$CA_PEM" 2>/dev/null && [ -s "$CA_PEM" ]; then break; fi
     sleep 0.5
 done
 [ -s "$CA_PEM" ] || { tail -n 20 "$WORK/server.log" >&2; fail "the server never created its private CA (see $WORK/server.log)"; }
@@ -178,7 +182,7 @@ run_one() {
     case "$key" in
     go) cmd=("$TM" goverify "$trust" "127.0.0.1:$port" "$host") ;;
     openssl:*)
-        cmd=("${key#openssl:}" s_client -connect "127.0.0.1:$port" -CAfile "$trust" -verify_return_error)
+        cmd=("${key#openssl:}" s_client -connect "127.0.0.1:$port" -CAfile "$trust" -no-CApath -no-CAstore -verify_return_error)
         if is_ip "$host"; then cmd+=(-verify_ip "$host"); else cmd+=(-servername "$host" -verify_hostname "$host"); fi
         ;;
     curl) cmd=(curl -sS -o /dev/null --noproxy '*' --max-time 10 --cacert "$trust" --connect-to "$host:$port:127.0.0.1:$port" "https://$host:$port/") ;;
