@@ -188,13 +188,13 @@ func reverseString(s string) string {
 // cannot silently drop a family: a mutator that quietly yields fewer copies
 // makes every oracle built on it weaker without failing anything.
 func TestBearerMutator_Families(t *testing.T) {
-	short := "kx_pat_" + strings.Repeat("Ab3_-", 8) + "Zz9" // 50 bytes: "long" branch
-	muts := bearerMutations(short, "kx_pat_"+strings.Repeat("Qw7-_", 8)+"Yy1")
+	long50 := "kx_pat_" + strings.Repeat("Ab3_-", 8) + "Zz9" // 50 bytes: "long" branch
+	muts := bearerMutations(long50, "kx_pat_"+strings.Repeat("Qw7-_", 8)+"Yy1")
 	fam := map[string]int{}
 	seen := map[string]bool{}
 	for _, m := range muts {
 		fam[m.Family]++
-		assert.NotEqual(t, short, m.Value, "%s/%s equals the original", m.Family, m.Name)
+		assert.NotEqual(t, long50, m.Value, "%s/%s equals the original", m.Family, m.Name)
 		assert.False(t, seen[m.Value], "duplicate value from %s/%s", m.Family, m.Name)
 		seen[m.Value] = true
 	}
@@ -202,7 +202,7 @@ func TestBearerMutator_Families(t *testing.T) {
 		assert.Positive(t, fam[f], "family %s produced nothing", f)
 	}
 	// truncation covers every length 0..n-1 exactly once (an empty copy included)
-	assert.Equal(t, len(short), fam["truncate"], "truncate must hit every position")
+	assert.Equal(t, len(long50), fam["truncate"], "truncate must hit every position")
 
 	// a short token gets every bit of every byte
 	tok := "abcdefgh12345678"

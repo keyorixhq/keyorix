@@ -21,9 +21,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,6 +51,11 @@ const (
 	bearerSetupPass = "Brand#New-Passw0rd-77"
 )
 
+// bearerSourceSeq numbers the source addresses of all envs in the process: the
+// failed-token limiter in server/middleware is a package global, so a second
+// env (or -count>1) must not reuse addresses and exhaust their budget.
+var bearerSourceSeq atomic.Uint32
+
 // bearerResp is what the oracle compares: the status and the exact body.
 type bearerResp struct {
 	Status int
@@ -61,7 +68,6 @@ type bearerEnv struct {
 	tb     testing.TB
 	core   *core.KeyorixCore
 	router http.Handler
-	seq    atomic.Uint32
 	// plant, when set, rewrites the raw request bytes before parsing; the red
 	// proof uses it to simulate a verifier that does not look at every byte.
 	plant func(raw []byte) []byte
@@ -132,8 +138,8 @@ func newBearerEnv(tb testing.TB) *bearerEnv {
 func (e *bearerEnv) serve(method, target string, hdr http.Header, body []byte) (resp bearerResp, req *http.Request, deliverable bool) {
 	var raw bytes.Buffer
 	fmt.Fprintf(&raw, "%s %s HTTP/1.1\r\nHost: keyorix.test\r\n", method, target)
-	for k, vs := range hdr {
-		for _, v := range vs {
+	for _, k := range slices.Sorted(maps.Keys(hdr)) {
+		for _, v := range hdr[k] {
 			if !validHeaderValue(v) {
 				return bearerResp{}, nil, false
 			}
@@ -160,7 +166,7 @@ func (e *bearerEnv) serve(method, target string, hdr http.Header, body []byte) (
 	if err != nil {
 		return bearerResp{}, nil, false
 	}
-	n := e.seq.Add(1)
+	n := bearerSourceSeq.Add(1)
 	req.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:40000", 1+(n>>16)%200, (n>>8)%256, n%256)
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, req)
@@ -207,7 +213,7 @@ func (e *bearerEnv) apiJSON(method, target, bearer string, payload any) (int, st
 func (e *bearerEnv) login(user, pass string) (token string, cookies map[string]string) {
 	e.tb.Helper()
 	body, _ := json.Marshal(map[string]string{"username": user, "password": pass})
-	n := e.seq.Add(1)
+	n := bearerSourceSeq.Add(1)
 	req, _ := http.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:40000", 201+(n>>16)%50, (n>>8)%256, n%256)

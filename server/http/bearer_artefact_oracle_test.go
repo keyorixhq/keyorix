@@ -521,16 +521,23 @@ func TestBearerArtefacts_ModifiedCopiesAreRefused(t *testing.T) {
 // plantIgnoreLastByte simulates a verifier that does not look at the last byte
 // of the value: any request carrying value[:n-1]+X reaches the real router as
 // the original value. It works on the raw request bytes, so it applies to
-// every transport (header, cookie, JSON field, path segment).
+// every transport (header, cookie, JSON field, path segment). It rewrites every
+// occurrence, not only the first: a request can carry the value twice (the
+// csrf-header kind sends the intact cookie and the mutated header), and which
+// one comes first must not decide whether the plant takes effect.
 func plantIgnoreLastByte(value string) func([]byte) []byte {
+	head := []byte(value[:len(value)-1])
 	return func(raw []byte) []byte {
-		head := []byte(value[:len(value)-1])
-		if i := bytes.Index(raw, head); i >= 0 && i+len(head) < len(raw) {
-			out := append([]byte{}, raw...)
-			out[i+len(head)] = value[len(value)-1]
-			return out
+		out := append([]byte{}, raw...)
+		for off := 0; ; {
+			i := bytes.Index(out[off:], head)
+			if i < 0 || off+i+len(head) >= len(out) {
+				return out
+			}
+			off += i + len(head)
+			out[off] = value[len(value)-1]
+			off++
 		}
-		return raw
 	}
 }
 
@@ -541,16 +548,25 @@ func plantPrefixCompare(value string) func([]byte) []byte {
 	return func(raw []byte) []byte {
 		for k := len(value) - 1; k >= 8; k-- {
 			head := []byte(value[:k])
-			i := bytes.Index(raw, head)
-			if i < 0 || i+k >= len(raw) {
-				continue
+			// every occurrence is a candidate, not only the first: the
+			// csrf-header kind carries the intact value in the cookie too.
+			for off := 0; off < len(raw); {
+				j := bytes.Index(raw[off:], head)
+				if j < 0 {
+					break
+				}
+				i := off + j
+				off = i + 1
+				if i+k >= len(raw) {
+					continue
+				}
+				if c := raw[i+k]; c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+					continue
+				}
+				out := append([]byte{}, raw[:i]...)
+				out = append(out, value...)
+				return fixContentLength(append(out, raw[i+k:]...))
 			}
-			if c := raw[i+k]; c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
-				continue
-			}
-			out := append([]byte{}, raw[:i]...)
-			out = append(out, value...)
-			return fixContentLength(append(out, raw[i+k:]...))
 		}
 		return raw
 	}
