@@ -1,0 +1,1 @@
+tools/cbomactual	none	-	developer tool: reads source and the CBOM inventory, writes text only; compares declared and actual cryptography; not part of any shipped build	test-helper
