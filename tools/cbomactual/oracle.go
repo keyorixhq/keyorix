@@ -84,17 +84,29 @@ func ReadExtra(path string) ([]Extra, error) {
 // Allow is one explicit, reasoned exemption for a weak primitive.
 type Allow struct{ File, Func, Token, Reason string }
 
+// ReadAllow reads one allowlist TSV file, or every *.tsv fragment of a
+// directory (one file per source file, so PRs edit separate files).
 func ReadAllow(path string) ([]Allow, error) {
-	rows, err := readTSV(path, 4)
-	if err != nil {
-		return nil, err
+	files := []string{path}
+	if st, err := os.Stat(path); err == nil && st.IsDir() {
+		var err error
+		if files, err = filepath.Glob(filepath.Join(path, "*.tsv")); err != nil {
+			return nil, err
+		}
+		sort.Strings(files)
 	}
 	var out []Allow
-	for _, r := range rows {
-		if strings.TrimSpace(r[3]) == "" {
-			return nil, fmt.Errorf("%s: row %v has no reason", path, r[:3])
+	for _, f := range files {
+		rows, err := readTSV(f, 4)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, Allow{r[0], r[1], r[2], r[3]})
+		for _, r := range rows {
+			if strings.TrimSpace(r[3]) == "" {
+				return nil, fmt.Errorf("%s: row %v has no reason", f, r[:3])
+			}
+			out = append(out, Allow{r[0], r[1], r[2], r[3]})
+		}
 	}
 	return out, nil
 }

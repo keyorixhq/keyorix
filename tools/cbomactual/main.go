@@ -20,7 +20,7 @@ func main() {
 	root := flag.String("root", ".", "module root")
 	declDir := flag.String("declared", "internal/cryptoinventory", "package dir (relative to root) whose Algorithm fields declare the inventory")
 	extra := flag.String("extra", "tools/cbomactual/declared-extra.tsv", "published-doc declarations (token, source doc, note)")
-	allow := flag.String("allow", "tools/cbomactual/weak-allowlist.tsv", "weak-primitive allowlist (file, func, token, reason)")
+	allow := flag.String("allow", "tools/cbomactual/weak-allow.d", "weak-primitive allow fragments, one *.tsv per source file (file, func, token, reason)")
 	listRefs := flag.Bool("refs", false, "also print every reference")
 	strict := flag.Bool("strict", false, "exit 1 on UNDECLARED, UNLISTED-WEAK or STALE-ALLOW")
 	flag.Parse()

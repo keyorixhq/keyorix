@@ -68,8 +68,8 @@ contain the marker).
 2. **UNLISTED-WEAK**: a reference to MD5, SHA-1, DES, 3DES, RC4, NTLM, ECB, CBC (any
    use of `cipher.NewCBC*` or a CBC suite name), DSA, TLS 1.0/1.1, or `rsa.GenerateKey`
    with a constant size below 2048, that has no row in
-   `tools/cbomactual/weak-allowlist.tsv` (file, function, token, reason; the reason
-   is mandatory). Applies to product and tooling code alike.
+   `tools/cbomactual/weak-allow.d/*.tsv` (file, function, token, reason; the reason
+   is mandatory; one fragment file per source file). Applies to product and tooling code alike.
 3. **STALE-ALLOW**: an allowlist row that matches no reference.
 
 ### What it does NOT verify

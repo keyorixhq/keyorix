@@ -215,9 +215,12 @@ func TestRepoLedgersAreWellFormed(t *testing.T) {
 			t.Errorf("declared-extra %s: %s does not contain %q", e.Token, e.Source, e.Marker)
 		}
 	}
-	al, err := ReadAllow("weak-allowlist.tsv")
+	al, err := ReadAllow("weak-allow.d")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(al) == 0 {
+		t.Fatal("weak-allow.d yielded no rows")
 	}
 	for _, a := range al {
 		if _, err := os.Stat(filepath.Join("..", "..", a.File)); err != nil {
