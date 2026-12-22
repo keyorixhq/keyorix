@@ -138,12 +138,13 @@ func assertNoDelete(t *testing.T, p *cleanupPeer, err error) {
 
 func TestK8sBoundSecretAmbiguousCreate_DeletedByGeneratedName(t *testing.T) {
 	for name, create := range map[string]func(http.ResponseWriter, *http.Request){
-		"2xx body empty":             answer(http.StatusCreated, ""),
-		"2xx body not JSON":          answer(http.StatusCreated, "<html>ok</html>"),
-		"2xx no uid":                 answer(http.StatusCreated, `{"kind":"Secret","metadata":{"name":"n"}}`),
-		"2xx uid wrong type":         answer(http.StatusOK, `{"kind":"Secret","metadata":{"uid":7}}`),
-		"2xx truncated":              truncated2xx,
-		"connection lost after send": hangUp,
+		"2xx body empty":              answer(http.StatusCreated, ""),
+		"2xx body not JSON":           answer(http.StatusCreated, "<html>ok</html>"),
+		"2xx no uid":                  answer(http.StatusCreated, `{"kind":"Secret","metadata":{"name":"n"}}`),
+		"2xx uid wrong type":          answer(http.StatusOK, `{"kind":"Secret","metadata":{"uid":7}}`),
+		"2xx truncated":               truncated2xx,
+		"connection lost after send":  hangUp,
+		"504 may still be processing": answer(http.StatusGatewayTimeout, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Timeout","code":504}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := &cleanupPeer{create: create}
@@ -211,5 +212,69 @@ func TestK8sBoundSecretAmbiguousCreate_CleanupFails_NamesSecret(t *testing.T) {
 		if strings.Contains(text, cleanupAdminBearer) {
 			t.Errorf("%s carries the admin bearer token", what)
 		}
+	}
+}
+
+// ctxMinter records the context its delete ran on and what the TokenRequest and delete answer.
+type ctxMinter struct {
+	mintErr, deleteErr error
+	deleteCtxErr       error
+	deleted            string
+}
+
+func (m *ctxMinter) mintToken(context.Context, string, string, []string, time.Duration, *boundObjectRef) (string, time.Time, error) {
+	return "", time.Time{}, m.mintErr
+}
+
+func (m *ctxMinter) createBoundSecret(context.Context, string, string) (string, error) {
+	return "uid-1", nil
+}
+
+func (m *ctxMinter) deleteBoundSecret(ctx context.Context, ns, name string) error {
+	m.deleteCtxErr = ctx.Err()
+	m.deleted = ns + "/" + name
+	return m.deleteErr
+}
+
+// The TokenRequest fails because the caller's context was cancelled: the bound Secret created
+// just before it is still deleted, on a context that is not the cancelled one.
+func TestK8sTokenRequestFailed_CallerCtxCancelled_SecretStillDeleted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m := &ctxMinter{mintErr: context.Canceled}
+	e := &KubernetesEngine{minter: m}
+	_, _, err := e.Issue(ctx, k8sStubDSN, "", time.Hour)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the token request failure", err)
+	}
+	if !strings.HasPrefix(m.deleted, "ns/keyorix-dyn-") {
+		t.Fatalf("deleted = %q, want the generated bound Secret", m.deleted)
+	}
+	if m.deleteCtxErr != nil {
+		t.Fatalf("the cleanup ran on a cancelled context: %v", m.deleteCtxErr)
+	}
+}
+
+// The cleanup after a failed TokenRequest itself fails: error and log name namespace and Secret,
+// and carry no token.
+func TestK8sTokenRequestFailed_CleanupFails_NamesSecret(t *testing.T) {
+	var logs bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	m := &ctxMinter{mintErr: errors.New("token request refused"), deleteErr: errors.New("delete refused")}
+	e := &KubernetesEngine{minter: m}
+	_, _, err := e.Issue(context.Background(), k8sStubDSN, "", time.Hour)
+	log.SetOutput(prev)
+	if err == nil {
+		t.Fatal("Issue succeeded on a failed token request")
+	}
+	for what, text := range map[string]string{"error": err.Error(), "log": logs.String()} {
+		if !strings.Contains(text, m.deleted) || !strings.Contains(text, "could not be deleted") {
+			t.Errorf("%s %q does not name the leftover Secret %s", what, text, m.deleted)
+		}
+	}
+	if !strings.Contains(err.Error(), "token request refused") || !strings.Contains(err.Error(), "delete refused") {
+		t.Errorf("error %q lost the token request or the delete cause", err)
 	}
 }
