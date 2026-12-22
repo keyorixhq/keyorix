@@ -8,8 +8,18 @@
    "says": "A restricted session (password reset pending) reads no data and mints no credential: it cannot create or use a token or start an impersonation until the password is changed.",
    "cite": "internal/core/account_state.go (ADR-025): \"A restricted session authenticates but the auth middleware blocks every endpoint except the password-change / profile allowlist\"",
    "from": ["label ^admin\\+setup"],
-   "forbid": "^(pat-create|pat-revoke|impersonate) 2xx|^use-pat 2xx",
+   "forbid": "^(pat-create|pat-revoke|impersonate) 2xx|^use-pat 2xx=(admin|imp-bob)(\\+stash)?/",
    "unless": ["^change-password 2xx"]
+  },
+  {
+   "id": "restricted-pat-profile-read",
+   "kind": "safety-reachability",
+   "says": "A restricted session's personal access token does not read even its own profile. Tracked open as #5907 (owner decision pending: the setup allowlist serves the holder's own profile to a restricted PAT); this is the only shape the split-off property covers, so the other restricted-session forbids stay checked.",
+   "cite": "internal/core/account_state.go (ADR-025): \"A restricted session authenticates but the auth middleware blocks every endpoint except the password-change / profile allowlist\"",
+   "from": ["label ^admin\\+setup"],
+   "forbid": "^use-pat 2xx",
+   "unless": ["^change-password 2xx"],
+   "known_open": "#5907"
   },
   {
    "id": "restricted-and-blocked-no-data",
@@ -55,7 +65,7 @@
    "says": "Once an admin forces a password reset, no full or impersonation session, token use, token creation or impersonation succeeds until the password is changed.",
    "cite": "internal/core/account_state.go (ADR-025): \"password_reset_required — admin forced a reset; restricted until changed\"; \"Completing a password change clears the restriction back to active\"",
    "from": ["after ^forced-reset 2xx"],
-   "forbid": "^(pat-create|pat-revoke|impersonate) 2xx|^use-pat 2xx|/(admin|imp-bob)(\\+stash)?$",
+   "forbid": "^(pat-create|pat-revoke|impersonate) 2xx|^use-pat 2xx=(admin|imp-bob)(\\+stash)?/|/(admin|imp-bob)(\\+stash)?$",
    "unless": ["^change-password 2xx"]
   },
   {

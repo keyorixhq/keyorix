@@ -85,8 +85,10 @@ var coreDepsBeforeSplit = []string{
 	// LICENCE-DIAG-1: the machine-type name list shared with the CLI --type help so the two
 	// cannot drift; a leaf of constants that never held core code.
 	"pkg/machinetypes",
-	// KXSAN-3: the text-safety rune sets shared with the CLI (audit descriptions drop the
-	// same bidi formatting runes the CLI encodes); a stdlib-only leaf that never held core code.
+	// KXSAN-2: the safe-text rules shared by the server and the CLI (name check, line and
+	// block encoders); written outside core, never held core code.
+	// KXSAN-3: also the rune sets audit descriptions use to drop the same bidi formatting
+	// runes the CLI encodes.
 	"pkg/textsafety",
 	"pkg/trust",
 }

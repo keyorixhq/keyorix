@@ -1,0 +1,1 @@
+internal/fuzzutil/sqltenant/inventory_test.go	docs/fuzzing/sql-tenant-oracle.md,internal/storage/models/**	the inventory table in the doc is compared with the schema derived from the GORM models

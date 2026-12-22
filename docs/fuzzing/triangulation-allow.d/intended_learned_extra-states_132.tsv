@@ -1,1 +1,0 @@
-intended~learned:extra-states:132	MODEL-WRONG	derived from the plain model's transition rows (reviewed amendments D3..D8, auth_fsm_intended_test.go) plus the forced-reset rows; the reviewed pair keeps only the tombstone part

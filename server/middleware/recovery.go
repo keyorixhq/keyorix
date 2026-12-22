@@ -7,24 +7,22 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
-	"unicode"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/logging"
+	"github.com/keyorixhq/keyorix/pkg/textsafety"
 )
 
-// stripControl removes control characters (CR/LF, ANSI/C1 escapes, NUL, etc.) from a
-// string before it is written to a log line, preventing log-injection / terminal-control
-// smuggling via attacker-influenceable values (request headers, usernames).
+// stripControl makes a string safe to write into a single log line: control characters
+// (CR/LF, TAB, ANSI/C1 escapes, NUL, etc.) and bidirectional formatting characters are
+// removed and invalid UTF-8 becomes U+FFFD, preventing log-injection / terminal-control
+// smuggling via attacker-influenceable values (request headers, usernames). The rune set
+// is pkg/textsafety's, the one shared definition; TAB is dropped here, not turned into a
+// space, as it always was.
 func stripControl(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
+	return textsafety.Line(strings.ReplaceAll(s, "\t", ""))
 }
 
 // Recovery returns a middleware that recovers from panics and returns a proper error response

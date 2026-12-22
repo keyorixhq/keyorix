@@ -1,0 +1,1 @@
+internal/docsdrift/textmap_guard_test.go	internal/storage/models/*.go,server/http/handlers/*.go,server/proto/pb/*.go,docs/textmap.d/**	text-safety map: every string field and output kind is classified

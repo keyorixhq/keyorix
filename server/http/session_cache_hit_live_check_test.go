@@ -144,11 +144,7 @@ type lcCase struct {
 	// cache entry is warm on a. It returns the token to present afterwards
 	// ("" = the warmed token).
 	change func(t *testing.T, w *lcWorld, on *svReplica, u *models.User, token string) string
-	want   [2]string // next two requests on a
-	// wantEvicted, when set, is the answer when the change runs on the replica
-	// that owns the cache (_Invalidation): a change whose own eviction
-	// tombstones the token answers 401 there before any re-read happens.
-	wantEvicted *[2]string
+	want   [2]string // next two requests on a, from either replica (#5780)
 }
 
 func lcCases() []lcCase {
@@ -204,7 +200,7 @@ func lcCases() []lcCase {
 				require.NoError(t, on.db.Delete(&models.User{}, u.ID).Error)
 				return ""
 			}},
-		{name: "password reset required (restricted, not blocked)", want: [2]string{lc403, lc403}, wantEvicted: &[2]string{lc401, lc401},
+		{name: "password reset required (restricted, not blocked)", want: [2]string{lc403, lc403},
 			change: func(t *testing.T, w *lcWorld, on *svReplica, u *models.User, _ string) string {
 				require.NoError(t, on.c.RequirePasswordReset(ctx, w.adminID, u.ID))
 				return ""
@@ -328,20 +324,18 @@ func TestSessionCacheHitLiveCheck_Equivalence(t *testing.T) {
 }
 
 // TestSessionCacheHitLiveCheck_Invalidation: the same changes made through the
-// replica that owns the cache (invalidator wired, as server/main.go does) give
-// the same answers: the cache-hit re-read and the eviction agree.
+// replica that owns the cache (invalidator and clearer wired, as
+// server/bootstrap_token.go does) give the same answers: the cache-hit re-read
+// and the eviction agree.
 func TestSessionCacheHitLiveCheck_Invalidation(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			w := newLCWorld(t, backend)
 			w.a.c.SetTokenCacheInvalidator(customMiddleware.InvalidateTokenCacheByHash)
+			w.a.c.SetTokenCacheClearer(customMiddleware.ClearTokenCacheIfCached)
 			for _, tc := range lcCases() {
 				t.Run(tc.name, func(t *testing.T) {
-					want := tc.want
-					if tc.wantEvicted != nil {
-						want = *tc.wantEvicted
-					}
-					require.Equal(t, want, lcRun(t, w, tc, w.a))
+					require.Equal(t, tc.want, lcRun(t, w, tc, w.a))
 				})
 			}
 		})

@@ -102,12 +102,20 @@ Both run in every CI pass (well under a second each), without learning.
   (`server/http/auth_fsm_path_transport_test.go`): one session is asked three
   ways after a sequence of account changes. The three are HTTP from the auth
   cache, HTTP after its cache entry is dropped, and gRPC (no token cache). All
-  must agree on whether the session authenticates. The one tolerated
-  disagreement is `authPathTombstoneWindow`: right after a restricting change
-  the cache path refuses for up to `invalidTokenTTL`. It is pinned by
-  `TestAuthFSM_KnownOpen_RestrictedSessionCacheWindow` and tracked in #5780.
-  The transport test uses only long-standing APIs, so it also runs on older
+  must agree on whether the session authenticates, with no tolerated
+  disagreement: a restricting change (`password_reset_required`,
+  `pending_first_login`) clears the cache entry instead of tombstoning it, so
+  the cache path no longer refuses for `invalidTokenTTL` (#5780). The
+  transport test uses only long-standing APIs, so it also runs on older
   commits.
+- `TestAuthFSM_PathConsistencyAcrossReplicas`
+  (`server/http/auth_fsm_path_replica_test.go`): a warm session or PAT, then a
+  forced reset, a suspension, both, a revocation of the credential or a role
+  removal, made by this replica (its eviction reaches the cache) or by a second
+  core on its own database connection with no cache wiring (nothing evicts
+  this replica's entry). The cached HTTP status must equal the storage HTTP
+  status exactly, and agree with gRPC; suspension and revocation are refused
+  everywhere.
 
 ## What it does not do
 

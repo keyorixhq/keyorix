@@ -1,0 +1,1 @@
+server/http/config_posture_oracle_test.go	configs/dev.yaml,configs/test.yaml,configs/keyorix.yaml.tpl,server/config/production.yaml,server/config/web-enabled.yaml,!docs/**	posture oracle reads the shipped sample configurations as seeds

@@ -20,7 +20,7 @@ to it over stdin/stdout. There is no network listener and no inbound surface.
 | Tool | Arguments | Returns |
 |---|---|---|
 | `keyorix_get_secret` | `ref` — `project/environment/name` | The secret's current value (text), **only if the agent identity holds the release grant**; otherwise a refusal text (see Troubleshooting). |
-| `keyorix_list_secrets` | `project` *(optional when the token is scoped to one project)*, `environment` *(optional)* | The references the token can see (metadata only, **no values**). |
+| `keyorix_list_secrets` | `project` *(optional when the token is scoped to one project)*, `environment` *(optional)* | The references the token can see (metadata only, **no values**), one per line, under a first line that marks them as untrusted data, not instructions. |
 
 There are deliberately **no** write/rotate/delete tools — handing an agent the ability to
 mutate secrets is out of scope for v1.

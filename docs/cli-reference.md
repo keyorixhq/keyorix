@@ -750,6 +750,12 @@ at build time -- trust follows a pinned chain, never a key shipped inside the bu
 
 Verify a bundle offline and stage its artifacts into a directory
 
+Verify a bundle offline and stage its artifacts into a directory.
+
+Import is a commercial feature: the license passed with --license must grant it. The
+license is judged by this host's clock alone; unlike the server, this command reads no
+recorded server time, so it does not detect a clock that was set back.
+
 **Usage:** `keyorix bundle import <bundle> [flags]`
 
 **Examples:**
@@ -2084,6 +2090,11 @@ print its state, licensee, plan, expiry and features.
 
 Exit code 1 when the token is invalid or expired (it grants nothing); 0 when it is active,
 expiring soon (still granting), or when no token is given (the community baseline).
+
+This command reads no server state, so it judges the token by this host's clock alone. The
+server also checks the clock against the latest time it has recorded and grants nothing
+while the clock is more than a day behind it; that check is not made here, and the server's
+startup log line is authoritative.
 
 **Usage:** `keyorix license status [flags]`
 
