@@ -586,7 +586,7 @@ func (c *KeyorixCore) aktHook(step string) error {
 }
 
 // resignCarriedRetentionAnchor re-signs the anchor the record names under the
-// current key (same row and purged count). The record names an anchor only
+// current key (same row, purged count and purged break, #5926). The record names an anchor only
 // when it authenticated under the old key at prepare. One that already
 // authenticates, or differs from the recorded digest, is left alone.
 func (c *KeyorixCore) resignCarriedRetentionAnchor(ctx context.Context, t *auditKeyTransition) (bool, error) {
@@ -598,7 +598,7 @@ func (c *KeyorixCore) resignCarriedRetentionAnchor(ctx context.Context, t *audit
 	if !parsed || a.keyVersion != t.OldKID {
 		return false, nil
 	}
-	if err := c.persistAuditRetentionAnchor(ctx, c.storage, a.rowID, a.prevHash, a.entryHash, a.purged); err != nil {
+	if err := c.persistAuditRetentionAnchor(ctx, c.storage, a.rowID, a.prevHash, a.entryHash, a.purged, a.brk); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -74,7 +74,7 @@ func (c *KeyorixCore) MigrateAuditChainEncoding(ctx context.Context, actorID uin
 			return migrateAuditChainError(merr)
 		}
 		if result.AnchorRowID != 0 {
-			if err := c.persistAuditRetentionAnchor(ctx, tx, result.AnchorRowID, anchor.PrevHash, result.AnchorNewEntryHash, anchor.PurgedEvents); err != nil {
+			if err := c.persistAuditRetentionAnchor(ctx, tx, result.AnchorRowID, anchor.PrevHash, result.AnchorNewEntryHash, anchor.PurgedEvents, anchor.PurgedBreak); err != nil {
 				return fmt.Errorf("re-signing the audit chain retention anchor failed, so nothing was migrated (re-running is safe): %w", err)
 			}
 		}

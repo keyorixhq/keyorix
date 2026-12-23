@@ -45,7 +45,7 @@ type IdPFixture struct {
 // advertising it, identical in shape to internal/saml's own signedIDPFixture
 // (parse_response_success_test.go).
 func NewIdPFixture(entityID string) (*IdPFixture, error) {
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	priv, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		return nil, fmt.Errorf("samltest: generate IdP signing key: %w", err)
 	}

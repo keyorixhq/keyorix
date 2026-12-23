@@ -44,7 +44,12 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 	// before this transaction started (the check sees it and aborts) or blocks
 	// until this transaction finishes.
 	cutoff := c.now().UTC().AddDate(0, 0, -cfg.RetentionDays)
+	gaps, err := c.purgeWalkGaps(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load the audit seals: %w", err)
+	}
 	var n int64
+	var brk *storage.AuditPurgedBreak
 	txErr := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 		// AUDIT-OUTAGE-LEGALHOLD-1: on PostgreSQL the transaction above serializes
 		// nothing, and DeleteAuditLogsBefore's audit-chain lock is taken after the
@@ -55,8 +60,18 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
 			return err
 		}
+		// #5926: walk what the purge removes before it is gone, so a break
+		// in it survives in the anchor (audit_retention_break.go). Read
+		// through tx, under the lock the legal-hold check took.
+		prev, err := c.loadAuditRetentionAnchorFrom(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("failed to load the previous audit chain re-anchor: %w", err)
+		}
+		walk, err := c.walkPurgedPrefix(ctx, tx, prev, cutoff, gaps)
+		if err != nil {
+			return fmt.Errorf("failed to verify the audit rows the purge removes: %w", err)
+		}
 		var anchor *storage.AuditChainAnchor
-		var err error
 		n, anchor, err = tx.DeleteAuditLogsBefore(ctx, cutoff)
 		if err != nil {
 			return fmt.Errorf("failed to purge audit logs: %w", err)
@@ -81,12 +96,9 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		// at genesis) gets a restart anchor (genesis prev_hash, no entry_hash), so
 		// that count is recorded too rather than lost with the last row.
 		if anchor != nil {
-			prev, err := c.loadAuditRetentionAnchorFrom(ctx, tx)
-			if err != nil {
-				return fmt.Errorf("failed to load the previous audit chain re-anchor: %w", err)
-			}
 			purged := anchorPurgedEvents(prev) + anchor.PurgedEvents
-			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, purged); err != nil {
+			brk = nextPurgedBreak(prev, walk, anchor.RowID)
+			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, purged, brk); err != nil {
 				return fmt.Errorf("failed to persist audit chain re-anchor: %w", err)
 			}
 		}
@@ -104,9 +116,13 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		a := cfg.ActorID
 		actor = &a
 	}
-	c.writeAuditEventFull(ctx, "system.audit_purge", actor, nil, nil, "",
-		fmt.Sprintf("audit log retention purge: removed %d event(s) older than %d days (cutoff %s)",
-			n, cfg.RetentionDays, cutoff.UTC().Format(time.RFC3339)))
+	desc := fmt.Sprintf("audit log retention purge: removed %d event(s) older than %d days (cutoff %s)",
+		n, cfg.RetentionDays, cutoff.UTC().Format(time.RFC3339))
+	if brk != nil {
+		desc += fmt.Sprintf("; rows of a broken audit chain were removed (first broken #%d): the signed retention anchor keeps the break and the chain does not verify",
+			brk.FirstBrokenID)
+	}
+	c.writeAuditEventFull(ctx, "system.audit_purge", actor, nil, nil, "", desc)
 
 	return &PurgeAuditLogsResult{DeletedCount: n, CutoffTime: cutoff}, nil
 }

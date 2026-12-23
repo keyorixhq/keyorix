@@ -295,7 +295,11 @@ func checkDegenerate(impl degenerateImpl, in []byte, strict bool) string {
 	if validChain && len(p7.Certificates) != len(certs) {
 		return fmt.Sprintf("%d certificates in the output, want %d", len(p7.Certificates), len(certs))
 	}
-	if len(p7.Certificates) > 0 && !bytes.Equal(raw, in) {
+	// pkcs7.Parse re-encodes BER to DER while it walks the message, so the
+	// certificate bytes can differ from the input only when the input is not
+	// well formed all the way down (see degenerateOracle); the equality claim is
+	// made for input that is.
+	if len(p7.Certificates) > 0 && nestedBERWellFormed(in, 0) && !bytes.Equal(raw, in) {
 		return "certificates in the output differ from the input bytes"
 	}
 	if len(p7.Signers) != 0 || len(p7.Content) != 0 {

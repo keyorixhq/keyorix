@@ -1,0 +1,8 @@
+{
+  "name": "tls-matrix-browser",
+  "private": true,
+  "description": "Pinned Playwright driver for the Chromium and Firefox rows of scripts/tls-matrix/run.sh",
+  "dependencies": {
+    "playwright-core": "1.65.1"
+  }
+}

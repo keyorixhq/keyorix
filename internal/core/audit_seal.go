@@ -648,6 +648,9 @@ func (c *KeyorixCore) walkAuditChain(ctx context.Context, seg storage.AuditChain
 	if err != nil {
 		return nil, err
 	}
+	if seg.AfterID == 0 {
+		applyPurgedBreak(out, seg.Anchor) // #5926: walked from the anchor
+	}
 	if out.Valid {
 		id, why, err := c.auditRepairedRowsProblem(ctx, set.recs)
 		if err != nil {
@@ -671,6 +674,12 @@ func (c *KeyorixCore) walkAuditChain(ctx context.Context, seg storage.AuditChain
 
 // walkAuditChainGaps walks seg, stepping over gaps (sorted by ResumeID).
 func (c *KeyorixCore) walkAuditChainGaps(ctx context.Context, seg storage.AuditChainSegment, gaps []sealedGap) (*storage.AuditChainVerification, error) {
+	return c.walkAuditChainGapsOn(ctx, c.storage, seg, gaps)
+}
+
+// walkAuditChainGapsOn is walkAuditChainGaps reading the rows through st (the
+// retention purge's transaction, audit_retention_break.go).
+func (c *KeyorixCore) walkAuditChainGapsOn(ctx context.Context, st storage.Storage, seg storage.AuditChainSegment, gaps []sealedGap) (*storage.AuditChainVerification, error) {
 	out := &storage.AuditChainVerification{Valid: true}
 	cur, first := seg, true
 	merge := func(v *storage.AuditChainVerification) {
@@ -701,7 +710,7 @@ func (c *KeyorixCore) walkAuditChainGaps(ctx context.Context, seg storage.AuditC
 			if seg.MaxRows > 0 {
 				part.MaxRows = max(seg.MaxRows-walked(), 1)
 			}
-			v, err := c.storage.VerifyAuditChainSegment(ctx, part)
+			v, err := st.VerifyAuditChainSegment(ctx, part)
 			if err != nil {
 				return nil, err
 			}
@@ -728,9 +737,9 @@ func (c *KeyorixCore) walkAuditChainGaps(ctx context.Context, seg storage.AuditC
 	var v *storage.AuditChainVerification
 	var err error
 	if cur.AfterID == 0 && cur.ThroughID == 0 && cur.MaxRows == 0 {
-		v, err = c.storage.VerifyAuditChain(ctx, cur.Anchor) // the same walk
+		v, err = st.VerifyAuditChain(ctx, cur.Anchor) // the same walk
 	} else {
-		v, err = c.storage.VerifyAuditChainSegment(ctx, cur)
+		v, err = st.VerifyAuditChainSegment(ctx, cur)
 	}
 	if err != nil {
 		return nil, err
