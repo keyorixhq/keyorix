@@ -888,6 +888,61 @@ older than this one are owned by `999`: see [UPGRADING.md](UPGRADING.md) §5.
 front of the `web` container: point it at `web:80` and forward
 `X-Forwarded-Proto: https`.
 
+### Single binary: the generated certificate and the private CA
+
+The compose and Helm paths above do not apply to a plain `keyorix-server` binary. There
+`admin init` writes one of two certificates. Checked on a build from `main`
+(a1489e221, 2026-12-23), native, SQLite and PostgreSQL.
+
+**Default: self-signed (`certs/server.crt`, `certs/server.key`).** Point the CLI at it with
+`KEYORIX_CA_FILE=$PWD/certs/server.crt`. It is valid for 396 days (`keyorix doctor`
+prints the days left on its `tls` line). When it expires the server still starts and logs
+`WARNING: certs/server.crt: TLS certificate expired on <date> ... renew the certificate`,
+but the CLI refuses it (`certificate has expired or is not yet valid`) and `keyorix doctor`
+fails `reachable` and `tls`. To renew on the same host: stop the server, move
+`certs/server.crt` and `certs/server.key` out of the way, run
+`keyorix-server admin init --secure-files --config ./keyorix.yaml` (it regenerates only the
+files that are missing and keeps `secrets/metrics_token`), start the server, and give every
+client that trusts the file the new `certs/server.crt`.
+
+**Private CA (`--certificates private-ca`).** Use it when more than one machine connects:
+clients trust one CA by its fingerprint, and the server certificate is re-issued by that CA
+at every start.
+
+```bash
+# 0600 file holding the passphrase that encrypts the exported CA root key
+export KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE=$PWD/secrets/ca_root_passphrase
+keyorix-server admin init --certificates private-ca --name keyorix.example.com \
+  --root-key-export-path /media/usb/keyorix-ca-root.enc
+```
+
+- `--name` is every DNS name or IP address clients type (repeatable).
+- `--root-key-export-path` must be an absolute path **outside the install directory**, on
+  media you keep offline. `admin init` does not check this ([#5983](https://github.com/keyorixhq/keyorix/issues/5983)):
+  a path inside the install directory is accepted, and the first server start then exits 78
+  with `...is inside the server's data directory...: the root key must leave this box`.
+  Fix `root_key_export_path` in `keyorix.yaml` and start again.
+- Export the same `KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE` when you start the server for the
+  first time: it writes the encrypted root key then.
+- There is no `certs/` directory to back up or restore. The CA lives in the database and is
+  covered by `admin backup`; after a restore on an empty host the CA fingerprint was
+  unchanged.
+
+At its first start the server prints the CA fingerprint (`SHA256:33:C0:...`) and the
+commands to trust it. On each client:
+
+```bash
+keyorix-server admin tls status --ca-pem > ca.pem   # on the server host; copy ca.pem to the client
+openssl x509 -in ca.pem -noout -fingerprint -sha256 # must equal the fingerprint the server printed
+export KEYORIX_CA_FILE=$PWD/ca.pem                  # the CLI (or: keyorix --ca-file ca.pem ...)
+```
+
+`keyorix-server admin tls status` prints the same fingerprint and the per-OS command that
+adds the CA to the system trust store. **`keyorix-mcp` does not read `KEYORIX_CA_FILE`**
+([#5981](https://github.com/keyorixhq/keyorix/issues/5981)): against a private-CA server it
+fails with `x509: certificate signed by unknown authority`. Start it with
+`SSL_CERT_FILE=$PWD/ca.pem` (verified on macOS; not run on Linux).
+
 ### HSTS behind a TLS-terminating load balancer
 
 The `web` nginx itself only speaks plain HTTP, and `Strict-Transport-Security`
