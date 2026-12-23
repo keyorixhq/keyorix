@@ -1,0 +1,2 @@
+### Testing
+- **The Redis handshake fuzz oracles no longer give a load-dependent verdict.** The loopback server in `FuzzRedisHandshake` now records each reply before writing it, so the pooled-connection and AUTH-error oracles cannot read a reply that was already sent as never sent when the client returns first on a busy runner. `TestServeHandshakeRecordsBeforeReply` checks the ordering at write time. Test code only; no production change.
