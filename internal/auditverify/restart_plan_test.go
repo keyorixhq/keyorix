@@ -64,11 +64,13 @@ func TestPlanRestart_ModifiedRow_PlanCommitsAndRestarts(t *testing.T) {
 func TestPlanRestart_BreakInCurrentSegment_FromGenesis(t *testing.T) {
 	onBothBackends(t, func(t *testing.T, e depEnv) {
 		c, g := modifiedChain(e)
-		c.exec("UPDATE audit_events SET description = ? WHERE id = 11", "forged")
+		forged, tail := g+1, c.head()
+		require.Equal(t, g+2, tail, "the two events after the genesis row")
+		c.exec("UPDATE audit_events SET description = ? WHERE id = ?", "forged", forged)
 		p, err := planRestart(c, 0)
 		require.NoError(t, err)
-		want := c.closed(g, 12, auditverify.GenesisPrevHash(depA, 2, c.digests[0]),
-			[]auditverify.SegmentBreak{{ID: 11, Kind: auditverify.BreakModified, EntryHash: c.entryHash(11)}}, 1)
+		want := c.closed(g, tail, auditverify.GenesisPrevHash(depA, 2, c.digests[0]),
+			[]auditverify.SegmentBreak{{ID: forged, Kind: auditverify.BreakModified, EntryHash: c.entryHash(forged)}}, 1)
 		assert.Equal(t, *want, p.Closed)
 		assert.Equal(t, 2, p.Seq)
 		assert.Equal(t, c.digests[0], p.Prev)
@@ -131,8 +133,8 @@ func TestPlanRestart_Refusals(t *testing.T) {
 			requireRestartRefused(t, err, "accept-loss")
 		})
 		t.Run("altered seal record", func(t *testing.T) {
-			c, _ := modifiedChain(e.other())
-			c.exec("UPDATE audit_events SET description = ? WHERE id = 11", "forged")
+			c, g := modifiedChain(e.other())
+			c.exec("UPDATE audit_events SET description = ? WHERE id = ?", "forged", g+1)
 			c.setMeta("audit_seals", c.lines[0]+"x")
 			_, err := planRestart(c, 0)
 			requireRestartRefused(t, err, "restore a backup")
@@ -236,6 +238,35 @@ func TestAppendAuditSegmentRestart_BothOrNeither(t *testing.T) {
 		assert.Zero(t, countRows(c, "event_type = ?", genesisEvent))
 		assert.Zero(t, countMeta(c, "audit_seals"), "the seal row swap is rolled back with the failed genesis insert")
 		requireBrokenWith(t, c.verify(auditverify.Options{}), "")
+	})
+}
+
+// An incomplete restart, a zero event time included, is refused before the
+// transaction: nothing is written.
+func TestAppendAuditSegmentRestart_IncompleteRefused(t *testing.T) {
+	onBothBackends(t, func(t *testing.T, e depEnv) {
+		c := newRestartChain(e, depA, 5)
+		ok := func() *store.AuditSegmentRestart {
+			return &store.AuditSegmentRestart{NewSeals: "line", DeploymentID: depA, Segment: 2,
+				RecordDigest: restartEvidence, At: time.Date(2026, 12, 20, 10, 15, 3, 0, time.UTC)}
+		}
+		for name, edit := range map[string]func(r *store.AuditSegmentRestart){
+			"no seals":      func(r *store.AuditSegmentRestart) { r.NewSeals = "" },
+			"segment 1":     func(r *store.AuditSegmentRestart) { r.Segment = 1 },
+			"no deployment": func(r *store.AuditSegmentRestart) { r.DeploymentID = "" },
+			"short digest":  func(r *store.AuditSegmentRestart) { r.RecordDigest = "abc" },
+			"zero time":     func(r *store.AuditSegmentRestart) { r.At = time.Time{} },
+		} {
+			r := ok()
+			edit(r)
+			_, err := c.local.AppendAuditSegmentRestart(c.ctx, r)
+			require.Error(t, err, name)
+			assert.Contains(t, err.Error(), "incomplete restart", name)
+		}
+		_, err := c.local.AppendAuditSegmentRestart(c.ctx, nil)
+		require.Error(t, err)
+		assert.Zero(t, countRows(c, "event_type = ?", genesisEvent))
+		assert.Zero(t, countMeta(c, "audit_seals"))
 	})
 }
 
