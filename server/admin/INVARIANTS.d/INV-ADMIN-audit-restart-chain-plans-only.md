@@ -7,4 +7,6 @@
   route names the planner or the store writer. Why: docs/adr-134-audit-segment-restart.md §4.2-4.4
   (#4824). Guard: `TestRestartChain_PlanPrinted_NothingWritten`,
   `TestRestartChain_ConfirmWithStalePlanDigest_Refused`, `TestRestartChain_ExpectFirstBrokenIDMismatch_Refused`,
-  `TestRestartChain_RequiresRecoveryKeyAndTwoNames`, `TestRestartChain_NoOnlineRoute` (SQLite).
+  `TestRestartChain_RequiresRecoveryKeyAndTwoNames`, `TestRestartChain_RecoveryKey_MustMatch`,
+  `TestRestartChain_Command_ForceRefused`, `TestRestartChain_Command_StorageRefused`,
+  `TestRestartChain_WitnessPresent_RollbackCheckWitness`, `TestRestartChain_NoOnlineRoute` (SQLite).
