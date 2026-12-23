@@ -1863,3 +1863,61 @@ func TestSetupController_SetsMaxConcurrentReconciles(t *testing.T) {
 		"the constructed controller must run with the operator's small, fixed reconcile-concurrency bound, not controller-runtime's default of 1")
 	assert.Equal(t, 5, maxConcurrentReconciles, "documents the chosen bound so a future change to the constant is a deliberate, reviewed diff here too")
 }
+
+// OPERATOR-403-1: a 403 on this CR's own read never wipes, under prunePolicy Delete, and
+// counts in keyorix_operator_access_denied_total, not as gone. In the breaker a peer whose
+// probe is refused with a 403 counts with the confirmed-gone peers: the breaker can only
+// withhold a wipe, so a refusal shared across the group makes it trip sooner, never later.
+func TestReconcile_AccessDenied_NeverWipesAndCountsAsRefusalInBreaker(t *testing.T) {
+	denied := func(ref string) error { return fmt.Errorf("ref %q: %w", ref, keyorix.ErrAccessDenied) }
+
+	t.Run("own 403 keeps the target", func(t *testing.T) {
+		fetcher := &fakeFetcher{values: map[string][]byte{
+			"app/production/db-password": []byte("p4ss"),
+			"app/production/api-key":     []byte("k3y"),
+		}}
+		r, c := newReconciler(t, fetcher, ksFixture(), tokenSecret())
+		_, err := reconcile(t, r)
+		require.NoError(t, err)
+		fetcher.errRefs = map[string]error{"app/production/db-password": denied("app/production/db-password")}
+		before := counterValue(accessDeniedTotal)
+		_, err = reconcile(t, r)
+		require.ErrorIs(t, err, keyorix.ErrAccessDenied)
+		assert.Equal(t, before+1, counterValue(accessDeniedTotal))
+		var s corev1.Secret
+		require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: "db-creds", Namespace: "app"}, &s))
+		assert.Equal(t, []byte("p4ss"), s.Data["DB_PASSWORD"])
+		var ks secretsv1alpha1.KeyorixSecret
+		require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: "db", Namespace: "app"}, &ks))
+		assert.Equal(t, reasonKeyorixAccessDenied, readyReason(&ks))
+	})
+
+	t.Run("peer 403 counts toward the breaker", func(t *testing.T) {
+		ksA, ksB := sharedTokenFixtures()
+		fetcher := &fakeFetcher{values: map[string][]byte{
+			"app/production/db-password": []byte("p4ss"),
+			"app/production/api-key":     []byte("k3y"),
+			"app/production/other-token": []byte("t0k"),
+		}}
+		r, c := newReconciler(t, fetcher, ksA, ksB, tokenSecret())
+		req := func(name string) ctrl.Request {
+			return ctrl.Request{NamespacedName: types.NamespacedName{Name: name, Namespace: "app"}}
+		}
+		_, err := r.Reconcile(context.Background(), req("db"))
+		require.NoError(t, err)
+		_, err = r.Reconcile(context.Background(), req("api"))
+		require.NoError(t, err)
+
+		// db's secret is confirmed gone; the peer api's read is refused with a 403.
+		fetcher.goneRefs = map[string]bool{"app/production/db-password": true, "app/production/api-key": true}
+		fetcher.errRefs = map[string]error{"app/production/other-token": denied("app/production/other-token")}
+		_, err = r.Reconcile(context.Background(), req("db"))
+		require.ErrorIs(t, err, keyorix.ErrSecretGone)
+		var s corev1.Secret
+		require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: "db-creds", Namespace: "app"}, &s),
+			"2/2 of the group gone or refused: the breaker withholds the wipe")
+		var ks secretsv1alpha1.KeyorixSecret
+		require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: "db", Namespace: "app"}, &ks))
+		assert.Equal(t, reasonMassRevocationSuspected, readyReason(&ks))
+	})
+}

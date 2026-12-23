@@ -64,7 +64,7 @@ func TestClient_FetchValueExplicitEmptyValueSucceeds(t *testing.T) {
 func TestClient_FetchValueErrors(t *testing.T) {
 	cases := map[int]string{
 		http.StatusUnauthorized:        "not authorized",
-		http.StatusForbidden:           "forbidden",
+		http.StatusForbidden:           "refused (HTTP 403",
 		http.StatusNotFound:            "did not recognise the request",
 		http.StatusBadRequest:          "invalid reference",
 		http.StatusInternalServerError: "HTTP 500",
@@ -82,20 +82,19 @@ func TestClient_FetchValueErrors(t *testing.T) {
 	}
 }
 
-// TestClient_FetchValueErrorGoneClassification pins the 403-vs-everything-else
-// distinction the operator controller relies on (#428): a 403 must wrap
-// ErrSecretGone (a 404 only with the server's reason, see client_gone_reason_test.go;
-// a bare 404 like the one here is not gone) so the controller can treat it as "the secret is confirmed gone" and
-// wipe the stale target Secret, while every other failure (401, 400, 5xx, network)
-// must NOT wrap it — those are ambiguous or transient and must never trigger a
-// destructive action against a previously synced Secret.
+// TestClient_FetchValueErrorGoneClassification pins the distinction the operator
+// controller relies on (#428): only a 404 with the server's reason wraps ErrSecretGone
+// (see client_gone_reason_test.go), so a bare status like the ones here never does —
+// 403 included (OPERATOR-403-1: a proxy, a WAF or a network rule answers 403 too).
+// These are ambiguous or transient and must never trigger a destructive action against
+// a previously synced Secret.
 func TestClient_FetchValueErrorGoneClassification(t *testing.T) {
 	cases := []struct {
 		status   int
 		wantGone bool
 	}{
 		{http.StatusNotFound, false},
-		{http.StatusForbidden, true},
+		{http.StatusForbidden, false},
 		{http.StatusUnauthorized, false},
 		{http.StatusBadRequest, false},
 		{http.StatusInternalServerError, false},
@@ -131,7 +130,7 @@ func TestClient_FetchValueNetworkErrorIsNotGone(t *testing.T) {
 
 // TestClient_FetchValueUnauthorizedWrapsErrUnauthorized pins the 401 classification the
 // operator controller relies on: a 401 must wrap ErrUnauthorized (distinct from
-// ErrSecretGone, which stays reserved for a confirmed 404/403) so the controller keeps
+// ErrSecretGone, which stays reserved for a reasoned 404) so the controller keeps
 // the target Secret and reports KeyorixAuthFailed instead of wiping it.
 func TestClient_FetchValueUnauthorizedWrapsErrUnauthorized(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -146,19 +145,21 @@ func TestClient_FetchValueUnauthorizedWrapsErrUnauthorized(t *testing.T) {
 }
 
 // TestClient_StatusDecidesClassification: the 401 / 403 / 404 split comes from the HTTP
-// status alone, never from message text. A 401 whose body says "not found" is still
-// ErrUnauthorized; a 403, or a 404 with the server's reason, whose body says
-// "unauthorized" is still ErrSecretGone.
+// status (and, for a 404, the server's reason), never from message text. A 401 whose
+// body says "not found" is still ErrUnauthorized; a 404 with the server's reason whose
+// body says "unauthorized" is still ErrSecretGone; a 403 whose body says "unauthorized"
+// is ErrAccessDenied, neither of the two.
 func TestClient_StatusDecidesClassification(t *testing.T) {
 	cases := []struct {
-		status   int
-		body     string
-		wantAuth bool
-		wantGone bool
+		status     int
+		body       string
+		wantAuth   bool
+		wantGone   bool
+		wantDenied bool
 	}{
-		{http.StatusUnauthorized, `{"error":"not found","message":"secret revoked, access forbidden"}`, true, false},
-		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected","details":{"reason":"secret_not_found"}}`, false, true},
-		{http.StatusForbidden, `{"error":"unauthorized","message":"401 invalid token"}`, false, true},
+		{http.StatusUnauthorized, `{"error":"not found","message":"secret revoked, access forbidden"}`, true, false, false},
+		{http.StatusNotFound, `{"error":"unauthorized","message":"bearer token rejected","details":{"reason":"secret_not_found"}}`, false, true, false},
+		{http.StatusForbidden, `{"error":"unauthorized","message":"401 invalid token"}`, false, false, true},
 	}
 	for _, tc := range cases {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -170,6 +171,7 @@ func TestClient_StatusDecidesClassification(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, tc.wantAuth, errors.Is(err, ErrUnauthorized), "status %d", tc.status)
 		assert.Equal(t, tc.wantGone, errors.Is(err, ErrSecretGone), "status %d", tc.status)
+		assert.Equal(t, tc.wantDenied, errors.Is(err, ErrAccessDenied), "status %d", tc.status)
 	}
 }
 
@@ -361,19 +363,21 @@ func TestIsLoopbackHost(t *testing.T) {
 // access-cut signal: outside the access schedule and max-reads exhausted are
 // ErrSecretUnavailable, suspended is ErrSecretSuspended and expired is ErrSecretExpired
 // (FIX-3175B: the controller retains the target Secret for all of them and never wipes).
-// A bare 403 without a code stays ErrSecretGone, and an unrelated 409 is none of them.
+// A 403 without one of those codes is ErrAccessDenied, never ErrSecretGone
+// (OPERATOR-403-1), and an unrelated 409 is none of them.
 func TestClient_FetchValueSecretStateRefusals(t *testing.T) {
 	cases := []struct {
 		status                                int
 		code                                  string
 		gone, unavailable, suspended, expired bool
+		denied                                bool
 	}{
-		{http.StatusForbidden, "SecretAccessOutsideSchedule", false, true, false, false},
-		{http.StatusConflict, "SecretMaxReadsExhausted", false, true, false, false},
-		{http.StatusConflict, "SecretSuspended", false, false, true, false},
-		{http.StatusConflict, "SecretExpired", false, false, false, true},
-		{http.StatusForbidden, "Forbidden", true, false, false, false},
-		{http.StatusConflict, "ConflictError", false, false, false, false},
+		{http.StatusForbidden, "SecretAccessOutsideSchedule", false, true, false, false, false},
+		{http.StatusConflict, "SecretMaxReadsExhausted", false, true, false, false, false},
+		{http.StatusConflict, "SecretSuspended", false, false, true, false, false},
+		{http.StatusConflict, "SecretExpired", false, false, false, true, false},
+		{http.StatusForbidden, "Forbidden", false, false, false, false, true},
+		{http.StatusConflict, "ConflictError", false, false, false, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code, func(t *testing.T) {
@@ -389,6 +393,7 @@ func TestClient_FetchValueSecretStateRefusals(t *testing.T) {
 			assert.Equal(t, tc.unavailable, errors.Is(err, ErrSecretUnavailable), "ErrSecretUnavailable for %d %s: %v", tc.status, tc.code, err)
 			assert.Equal(t, tc.suspended, errors.Is(err, ErrSecretSuspended), "ErrSecretSuspended for %d %s: %v", tc.status, tc.code, err)
 			assert.Equal(t, tc.expired, errors.Is(err, ErrSecretExpired), "ErrSecretExpired for %d %s: %v", tc.status, tc.code, err)
+			assert.Equal(t, tc.denied, errors.Is(err, ErrAccessDenied), "ErrAccessDenied for %d %s: %v", tc.status, tc.code, err)
 		})
 	}
 }
