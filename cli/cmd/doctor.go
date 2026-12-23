@@ -644,12 +644,12 @@ func printDoctorReport(rep *doctorReport) error {
 	if rep.Server != "" {
 		title += " -- " + cliout.SanitizeForTerminal(rep.Server)
 	}
-	fmt.Printf("%s (CLI %s)\n\n", title, rep.CLIVersion)
+	fmt.Printf("%s (CLI %s)\n\n", title, cliout.SanitizeForTerminal(rep.CLIVersion))
 	label := map[string]string{doctorPass: "PASS", doctorWarn: "WARN", doctorFail: "FAIL", doctorSkip: "SKIP"}
 	for _, c := range rep.Checks {
-		fmt.Printf("  %s  %-10s %s\n", label[c.Status], c.Name, c.Detail)
+		fmt.Printf("  %s  %-10s %s\n", label[c.Status], cliout.SanitizeForTerminal(c.Name), cliout.SanitizeForTerminal(c.Detail))
 		if c.NextStep != "" {
-			fmt.Printf("        %-10s Next step: %s\n", "", c.NextStep)
+			fmt.Printf("        %-10s Next step: %s\n", "", cliout.SanitizeForTerminal(c.NextStep))
 		}
 	}
 	fmt.Printf("\n%d passed, %d warning(s), %d failed, %d skipped\n", rep.Passed, rep.Warnings, rep.Failed, rep.Skipped)

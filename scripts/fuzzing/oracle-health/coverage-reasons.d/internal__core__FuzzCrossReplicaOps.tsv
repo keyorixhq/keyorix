@@ -1,1 +1,0 @@
-internal/core	FuzzCrossReplicaOps	heavy	needs two independent connections to a real PostgreSQL server; skips without KEYORIX_TEST_PG_DSN (cross_replica_ops_fuzz_test.go)

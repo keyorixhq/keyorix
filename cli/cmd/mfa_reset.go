@@ -291,7 +291,7 @@ func runMFAResetApprove(_ *cobra.Command, args []string) error {
 	}
 	fmt.Printf("MFA reset approved for %s (user %d, request %d). Their authenticator, recovery codes, passkeys and sessions are gone.\n",
 		cliout.SanitizeForTerminal(a.Username), a.UserId, a.RequestId)
-	fmt.Printf("One-time password (shown once, not stored): %s\n", a.OneTimePassword)
+	fmt.Printf("One-time password (shown once, not stored): %s\n", a.OneTimePassword) //textsafety:raw server-minted one-time password shown once, must copy byte for byte
 	fmt.Printf("Give it to the user out of band; it expires %s. They sign in with it, choose a new password and enrol a new authenticator (`keyorix mfa enroll`, then `keyorix mfa activate`).\n",
 		a.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"))
 	return nil

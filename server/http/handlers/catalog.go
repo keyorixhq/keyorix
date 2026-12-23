@@ -414,21 +414,12 @@ func (h *CatalogHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Merge semantics for description: omitting it keeps the stored one (the old behaviour
-	// replaced it with "", so a rename or an MFA toggle silently wiped it).
-	description := ""
-	if body.Description != nil {
-		description = *body.Description
-	} else {
-		current, gerr := h.coreService.GetProject(r.Context(), id)
-		if gerr != nil {
-			answerCoreError(w, r, gerr, catalogAnswer(fmt.Sprintf("updating project %d", id), "Project not found", gerr))
-			return
-		}
-		description = current.Description
-	}
+	// replaced it with "", so a rename or an MFA toggle silently wiped it). The nil goes
+	// down to the UPDATE, which leaves the column out of its SET list, so the merge is one
+	// statement and a concurrent description edit is not overwritten (#5892).
 	// AUDIT-TX-3: the project.updated row is written by core, in the update's own
 	// transaction, attributed to the tagged actor.
-	project, err := h.coreService.UpdateProject(core.WithMutationAuditActor(r.Context(), actor.UserID), id, body.Name, description, body.RequireMFA)
+	project, err := h.coreService.UpdateProject(core.WithMutationAuditActor(r.Context(), actor.UserID), id, body.Name, body.Description, body.RequireMFA)
 	if err != nil {
 		answerCoreError(w, r, err, catalogAnswer(fmt.Sprintf("updating project %d", id), "Project not found", err))
 		return

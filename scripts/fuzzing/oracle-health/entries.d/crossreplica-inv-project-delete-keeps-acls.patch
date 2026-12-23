@@ -1,0 +1,15 @@
+diff --git a/internal/storage/store/local_secrets.go b/internal/storage/store/local_secrets.go
+index 417e3a2d16..7f0f9ba835 100644
+--- a/internal/storage/store/local_secrets.go
++++ b/internal/storage/store/local_secrets.go
+@@ -265,10 +265,6 @@ func deleteProjectCascade(tx *gorm.DB, id uint, softDeleteDays int) error {
+ 	// per-secret path. They are a separate lifecycle from SecretNode, so left alone
+ 	// they would come back live on RestoreProject with zero re-authorization. Same
+ 	// raw subquery as ShareRecord above, so it reaches the just-soft-deleted nodes.
+-	if err := tx.Where("secret_id IN (SELECT id FROM secret_nodes WHERE project_id = ?)", id).
+-		Delete(&models.SecretACL{}).Error; err != nil {
+-		return fmt.Errorf("failed to revoke project secret ACLs: %w", err)
+-	}
+ 	// #2797: same for approved secret-scoped access requests (see the helper).
+ 	if err := closeApprovedSecretAccessRequests(tx,
+ 		"secret_id IN (SELECT id FROM secret_nodes WHERE project_id = ?)", id); err != nil {

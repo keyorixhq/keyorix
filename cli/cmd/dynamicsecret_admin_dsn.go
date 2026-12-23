@@ -22,6 +22,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 const dynAdminDSNFlag = "admin-dsn"
@@ -143,7 +144,7 @@ func runDynSetAdminDSN(cmd *cobra.Command, args []string) error {
 		return redactDSN(httpStatusError("replace admin DSN failed", resp.StatusCode(), resp.Body), dsn)
 	}
 	cfg := resp.JSON200.Data
-	fmt.Printf("Replaced the admin DSN of dynamic-secret config #%d (%s, %s).\n", id, derefStr(cfg.Name), derefStr((*string)(cfg.BackendType)))
+	fmt.Printf("Replaced the admin DSN of dynamic-secret config #%d (%s, %s).\n", id, cliout.SanitizeForTerminal(derefStr(cfg.Name)), cliout.SanitizeForTerminal(derefStr((*string)(cfg.BackendType))))
 	fmt.Printf("Check it with: keyorix dynamic-secret issue %d\n", id)
 	return nil
 }
@@ -195,8 +196,8 @@ func runDynRefusedDSN(_ *cobra.Command, _ []string) error {
 			if c.RefusedOptions != nil {
 				opts = *c.RefusedOptions
 			}
-			fmt.Printf("%-5d %-24s %-10s %-7d %s\n", derefInt(c.Id), derefStr(c.Name), derefStr(c.BackendType),
-				derefInt(c.LiveLeases), strings.Join(opts, ", "))
+			fmt.Printf("%-5d %-24s %-10s %-7d %s\n", derefInt(c.Id), cliout.SanitizeForTerminal(derefStr(c.Name)), cliout.SanitizeForTerminal(derefStr(c.BackendType)),
+				derefInt(c.LiveLeases), cliout.SanitizeForTerminal(strings.Join(opts, ", ")))
 		}
 		fmt.Printf("\nFix each with: keyorix dynamic-secret set-admin-dsn <config-id>\n")
 		return nil

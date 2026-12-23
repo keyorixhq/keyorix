@@ -98,11 +98,11 @@ func runMFAEnroll(cmd *cobra.Command, args []string) error {
 	fmt.Println("Add this to your authenticator app (no QR code is shown here: paste the otpauth:// link")
 	fmt.Println("into an app that accepts one, or use the secret below):")
 	fmt.Println()
-	fmt.Println("  " + data.OtpauthUri)
+	fmt.Println("  " + data.OtpauthUri) //textsafety:raw enrolment URI minted for this caller, must copy byte for byte
 	fmt.Println()
 	fmt.Println("Or enter this secret manually (account type: time-based, 6 digits, SHA1):")
 	fmt.Println()
-	fmt.Println("  " + data.Secret)
+	fmt.Println("  " + data.Secret) //textsafety:raw TOTP secret minted for this caller, must copy byte for byte
 	fmt.Println()
 	fmt.Println(`Then run "keyorix mfa activate" with a code from the app to finish enabling MFA.`)
 	return nil
