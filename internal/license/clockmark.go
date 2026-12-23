@@ -19,16 +19,25 @@ import (
 //   - The mark only moves forward, by compare-and-set, so replicas never lower it.
 //   - The mark also moves forward by the monotonic time this process has run since it
 //     last learned the mark, whatever the wall clock says, so a clock that is set back and
-//     held there (or a server restarted more often than ClockMarkJumpConfirm) cannot stop
-//     it. Each replica credits only its own elapsed time since it read the shared value.
-//   - It is written at start and then once an hour per replica (ClockMarkInterval).
+//     held there cannot stop it. Each replica credits only its own elapsed time since it
+//     read the shared value.
+//   - It is written at start, ClockMarkFirstRecord later, then every ClockMarkInterval per
+//     replica, and once more on a graceful stop (server/scheduler_license_clock.go). Uptime
+//     is the one thing the mark can trust, so it is recorded often: a restart loop loses at
+//     most the time since the last record per restart (none on a graceful stop), and only a
+//     process killed within ClockMarkFirstRecord of every start leaves the mark where it
+//     was (#5970). The time a server is down is never counted; it cannot be measured.
 //   - A forward step that the process cannot account for is a jump: at start, more than
 //     ClockMarkMaxStartStep past the mark; while running, a wall clock that moved more than
 //     clockMarkSlack beyond the monotonic clock since the last observation. A jump is not
 //     recorded until the wall clock has kept tracking the monotonic clock from it for
-//     ClockMarkJumpConfirm, so a bad NTP answer or a wrong BIOS date that is corrected
-//     within a day leaves no trace. A jump that held longer is recorded; the offline
-//     recovery is `keyorix-server admin license-clock-reset`.
+//     ClockMarkJumpConfirm, so a bad NTP answer or a wrong boot clock (a fast RTC before
+//     NTP corrects it) that is corrected within a day leaves no trace (#5971); the
+//     largest wrong time ever recorded at once is ClockMarkMaxStartStep, well inside the
+//     one-day tolerance of the gate. A jump that held longer is recorded; the offline
+//     recovery is `keyorix-server admin license-clock-reset`. A start after more than
+//     ClockMarkMaxStartStep of downtime is such a jump too: until it is confirmed the mark
+//     lags real time, which only weakens the check and never degrades a valid licence.
 //   - A storage fault never grants more than before and never degrades a valid licence: the
 //     last known mark stays in memory (zero until one was read, which is Evaluate's
 //     behaviour) and the fault is logged.
@@ -38,12 +47,18 @@ import (
 // ClockMarkKey is the system_metadata key of the mark (an RFC 3339 UTC time).
 const ClockMarkKey = "license_clock_high_water"
 
-// ClockMarkInterval is how often a running server records the mark.
-const ClockMarkInterval = time.Hour
+// ClockMarkInterval is how often a running server records the mark: the most uptime a
+// killed process can fail to record (#5970). One compare-and-set per replica per interval.
+const ClockMarkInterval = time.Minute
+
+// ClockMarkFirstRecord is when a starting server first records the mark after its start
+// observation. A server killed sooner after every start never moves the mark (#5970).
+const ClockMarkFirstRecord = 10 * time.Second
 
 // ClockMarkMaxStartStep is the largest forward step past the mark a starting server records
-// at once; a larger one (a long shutdown, or a clock far ahead) waits ClockMarkJumpConfirm.
-const ClockMarkMaxStartStep = 7 * 24 * time.Hour
+// at once; a larger one (a downtime longer than this, or a boot clock that is fast) waits
+// ClockMarkJumpConfirm (#5971). It is the most a wrong boot clock can push the mark ahead.
+const ClockMarkMaxStartStep = clockMarkSlack
 
 // ClockMarkJumpConfirm is how long a forward jump must hold before it is recorded.
 const ClockMarkJumpConfirm = 24 * time.Hour
@@ -211,8 +226,8 @@ func (c *ClockMark) decide(now time.Time, mono time.Duration) time.Time {
 		}
 	}
 	c.pending, c.pendWall, c.pendMono = true, now, mono
-	c.logf("License clock mark: the host clock (%s) jumped ahead of the recorded mark %s; it is recorded only if it holds for %s",
-		fmtMark(now), fmtMark(c.mark), ClockMarkJumpConfirm)
+	c.logf("License clock mark: the host clock (%s) is %s ahead of the recorded mark %s (a downtime that long, or a clock that is fast); it is recorded once it has run steadily for %s",
+		fmtMark(now), now.Sub(c.mark).Round(time.Minute), fmtMark(c.mark), ClockMarkJumpConfirm)
 	return time.Time{}
 }
 

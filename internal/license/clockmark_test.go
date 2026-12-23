@@ -82,6 +82,10 @@ func (s *memStore) set(t time.Time) {
 	s.val, s.found = t.UTC().Format(time.RFC3339Nano), true
 }
 
+// observeEvery is the observation step of these tests: hourly. Observe does not depend on
+// the cadence; the server's (ClockMarkInterval) is shorter and only records more often.
+const observeEvery = time.Hour
+
 // fakeHost is one server process: a wall clock that tests set (and set back) and a
 // monotonic clock that only moves forward with advance.
 type fakeHost struct {
@@ -153,7 +157,7 @@ func TestClockMark_ClockSetBackAfterRecordedMarkDegrades(t *testing.T) {
 	k := h.keeper(store)
 	observe(t, k)
 	for range 24 * 110 { // 110 days of hourly records: past not_after (t0+90d) and the 14-day grace
-		h.advance(ClockMarkInterval)
+		h.advance(observeEvery)
 		observe(t, k)
 	}
 	if got := status(h, k); got != licenseverify.StateExpired {
@@ -213,7 +217,7 @@ func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 	if !store.stored(t).Equal(t0) || !k.Mark().Equal(t0) {
 		t.Fatalf("first start: stored %s, memory %s, want %s", store.stored(t), k.Mark(), t0)
 	}
-	h.advance(ClockMarkInterval)
+	h.advance(observeEvery)
 	observe(t, k)
 	if !store.stored(t).Equal(t0.Add(time.Hour)) {
 		t.Fatalf("hourly record: stored %s", store.stored(t))
@@ -221,7 +225,7 @@ func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 	// A small step back (NTP correction of 30 minutes) does not lower it; the mark moves on
 	// by the hour that really passed.
 	h.wall = h.wall.Add(-30 * time.Minute)
-	h.mono += ClockMarkInterval
+	h.mono += observeEvery
 	observe(t, k)
 	if !store.stored(t).Equal(t0.Add(2 * time.Hour)) {
 		t.Fatalf("a clock behind the mark must not lower it: stored %s, want %s", store.stored(t), t0.Add(2*time.Hour))
@@ -238,11 +242,11 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 		h := &fakeHost{wall: t0}
 		k := h.keeper(store)
 		observe(t, k)
-		h.advance(ClockMarkInterval)
+		h.advance(observeEvery)
 		h.wall = h.wall.Add(5 * 365 * 24 * time.Hour) // NTP jump
 		for range 20 {
 			observe(t, k)
-			h.advance(ClockMarkInterval)
+			h.advance(observeEvery)
 		}
 		// Only the 20 hours that really passed are recorded, never the jumped clock.
 		if !store.stored(t).Equal(t0.Add(20 * time.Hour)) {
@@ -263,7 +267,7 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 		h := &fakeHost{wall: t0.Add(30 * 365 * 24 * time.Hour)}
 		k := h.keeper(store)
 		observe(t, k)
-		h.advance(ClockMarkInterval)
+		h.advance(observeEvery)
 		observe(t, k)
 		if !store.stored(t).Equal(t0.Add(time.Hour)) {
 			t.Fatalf("a far-future start clock must not be recorded at once (only the elapsed hour): stored %s", store.stored(t))
@@ -280,12 +284,12 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 		h := &fakeHost{wall: t0}
 		k := h.keeper(store)
 		observe(t, k)
-		h.advance(ClockMarkInterval)
+		h.advance(observeEvery)
 		h.wall = h.wall.Add(400 * 24 * time.Hour)
 		jumped := h.wall
 		for range 24 {
 			observe(t, k)
-			h.advance(ClockMarkInterval)
+			h.advance(observeEvery)
 		}
 		observe(t, k)
 		if !store.stored(t).Equal(jumped.Add(ClockMarkJumpConfirm)) {
@@ -305,20 +309,29 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 			t.Fatalf("a 60-day step at start waits: stored %s", store.stored(t))
 		}
 		for range 24 {
-			h.advance(ClockMarkInterval)
+			h.advance(observeEvery)
 			observe(t, k)
 		}
 		if !store.stored(t).Equal(h.wall) {
 			t.Fatalf("after a day of a consistent clock the mark follows: stored %s, clock %s", store.stored(t), h.wall)
 		}
 	})
-	t.Run("step within a week at start is recorded at once", func(t *testing.T) {
+	t.Run("step within ClockMarkMaxStartStep at start is recorded at once", func(t *testing.T) {
 		store := &memStore{}
 		store.set(t0)
-		h := &fakeHost{wall: t0.Add(6 * 24 * time.Hour)}
+		h := &fakeHost{wall: t0.Add(ClockMarkMaxStartStep)}
 		observe(t, h.keeper(store))
 		if !store.stored(t).Equal(h.wall) {
 			t.Fatalf("stored %s, want %s", store.stored(t), h.wall)
+		}
+	})
+	t.Run("larger step at start waits a day (#5971)", func(t *testing.T) {
+		store := &memStore{}
+		store.set(t0)
+		h := &fakeHost{wall: t0.Add(ClockMarkMaxStartStep + time.Minute)}
+		observe(t, h.keeper(store))
+		if !store.stored(t).Equal(t0) {
+			t.Fatalf("stored %s, want %s", store.stored(t), t0)
 		}
 	})
 }
@@ -370,11 +383,11 @@ func TestClockMark_TwoReplicasWithSkewDoNotFlap(t *testing.T) {
 			}
 			last = s
 		}
-		ha.advance(ClockMarkInterval)
-		hb.advance(ClockMarkInterval)
+		ha.advance(observeEvery)
+		hb.advance(observeEvery)
 	}
-	if !last.Equal(ha.wall.Add(-ClockMarkInterval)) {
-		t.Fatalf("the mark is the replica ahead's last record: %s, want %s", last, ha.wall.Add(-ClockMarkInterval))
+	if !last.Equal(ha.wall.Add(-observeEvery)) {
+		t.Fatalf("the mark is the replica ahead's last record: %s, want %s", last, ha.wall.Add(-observeEvery))
 	}
 }
 
@@ -391,7 +404,7 @@ func TestClockMark_LostSwapReReads(t *testing.T) {
 		t.Fatalf("lower concurrent write: stored %s, want ours", store.stored(t))
 	}
 	store.beforeCAS = func(s *memStore) { s.val = t0.Add(5 * time.Hour).Format(time.RFC3339Nano) }
-	h.advance(ClockMarkInterval)
+	h.advance(observeEvery)
 	observe(t, k)
 	if !store.stored(t).Equal(t0.Add(5*time.Hour)) || !k.Mark().Equal(t0.Add(5*time.Hour)) {
 		t.Fatalf("higher concurrent write wins: stored %s, memory %s", store.stored(t), k.Mark())
@@ -450,15 +463,15 @@ func TestClockMark_RestoredOlderMarkIsRaised(t *testing.T) {
 	k := h.keeper(store)
 	observe(t, k)
 	for range 10 {
-		h.advance(ClockMarkInterval)
+		h.advance(observeEvery)
 		observe(t, k)
 	}
 	high := store.stored(t)
 	store.set(t0.Add(-90 * 24 * time.Hour)) // the restored backup's mark
 	h.wall = h.wall.Add(-48 * time.Hour)    // and a clock behind both, so only memory is higher
-	h.mono += ClockMarkInterval
+	h.mono += observeEvery
 	observe(t, k)
-	if want := high.Add(ClockMarkInterval); !store.stored(t).Equal(want) {
+	if want := high.Add(observeEvery); !store.stored(t).Equal(want) {
 		t.Fatalf("restored older mark: stored %s, want the higher in-memory %s plus the elapsed hour", store.stored(t), want)
 	}
 }
@@ -506,7 +519,7 @@ func TestClockMark_HeldSetBackClockDegrades(t *testing.T) {
 		k := h.keeper(store)
 		observe(t, k)
 		for h.wall.Before(expiry.Add(3 * 24 * time.Hour)) {
-			h.advance(ClockMarkInterval)
+			h.advance(observeEvery)
 			observe(t, k)
 		}
 		if got := status(h, k); got != licenseverify.StateExpiringSoon {
@@ -518,14 +531,14 @@ func TestClockMark_HeldSetBackClockDegrades(t *testing.T) {
 			t.Fatalf("premise: a clock one day behind the mark is tolerated, got %s", st.State)
 		}
 		for range 48 { // two days of monotonic time, the wall clock stepped back every hour
-			h.mono += ClockMarkInterval
+			h.mono += observeEvery
 			h.wall = held
 			observe(t, k)
 		}
 		if got := status(h, k); got != licenseverify.StateInvalid {
 			t.Fatalf("clock held at %s for two days: state %s, want invalid (mark %s)", held, got, k.Mark())
 		}
-		if want := reached.Add(48 * ClockMarkInterval); !store.stored(t).Equal(want) {
+		if want := reached.Add(48 * observeEvery); !store.stored(t).Equal(want) {
 			t.Fatalf("stored mark %s, want %s (the elapsed monotonic time)", store.stored(t), want)
 		}
 		h2 := &fakeHost{wall: held}
@@ -544,7 +557,7 @@ func TestClockMark_HeldSetBackClockDegrades(t *testing.T) {
 			k := h.keeper(store)
 			observe(t, k)
 			for h.mono < uptime {
-				h.advance(ClockMarkInterval)
+				h.advance(observeEvery)
 				observe(t, k)
 			}
 			if want := t0.Add(time.Duration(i) * uptime); !store.stored(t).Equal(want) {
