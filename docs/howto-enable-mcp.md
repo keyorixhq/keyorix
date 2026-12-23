@@ -38,6 +38,7 @@ talks to over stdin and stdout. It has no network listener. What it needs:
 | The program | The image `ghcr.io/keyorixhq/keyorix-mcp` (published with each release), or build it from a checkout with `go build -o keyorix-mcp ./cmd/keyorix-mcp`. It is not one of the release downloads. |
 | `KEYORIX_URL` | The server address, `https://...`. Plain `http://` is refused unless the host is `localhost`, `127.0.0.1` or `::1`. |
 | An agent identity's token | `KEYORIX_TOKEN_FILE=<path>` (preferred: a regular file, mode 0600) or `KEYORIX_TOKEN=<token>`. Setting both is an error. A token of any other identity type (`ci`, `service`, `automation`, a personal token) is refused, see below. |
+| `KEYORIX_CA_FILE` | Only for a server with a private CA: the PEM file of that CA (the same variable the `keyorix` CLI reads). The server certificate is then verified against that file alone. |
 | Optional | `KEYORIX_MCP_ALLOWED_REFS` (comma-separated `project/environment/name` patterns), `KEYORIX_MCP_MAX_READS` (default 100 reads per process), `KEYORIX_MCP_MAX_LIST_CALLS` (default 100). |
 | A Keyorix server and `keyorix-mcp` from the same release | A `keyorix-mcp` that meets an older server passes no value to the assistant. Upgrade both together. |
 
@@ -96,7 +97,9 @@ or any client that takes the same JSON, with the binary on your path:
 To run the image instead, point `command` at `docker` with the arguments
 `run --rm -i -e KEYORIX_URL -e KEYORIX_TOKEN ghcr.io/keyorixhq/keyorix-mcp:<version>`. The `-i`
 keeps stdin open. The image sets no `KEYORIX_TOKEN_FILE`; to use one, mount the file into the
-container. A server with a private CA needs that CA trusted inside the container: not verified.
+container. A server with a private CA needs `KEYORIX_CA_FILE=<ca.pem>` (the same variable the
+`keyorix` CLI reads); inside the container, mount the CA file and pass `-e KEYORIX_CA_FILE` with the
+container path.
 
 Restart the assistant so it starts the program.
 
