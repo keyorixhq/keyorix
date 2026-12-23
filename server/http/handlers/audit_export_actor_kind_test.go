@@ -37,7 +37,7 @@ func TestExportAuditLogs_RehashesWithStoredActorTypeAndShowsKindSeparately(t *te
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}))
+	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.SystemMetadata{}))
 	alice := &models.User{Username: "alice", Email: "alice@example.com"}
 	require.NoError(t, db.Create(alice).Error)
 

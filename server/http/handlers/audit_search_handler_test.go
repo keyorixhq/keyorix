@@ -53,6 +53,7 @@ func freshAuditSearchCore(t *testing.T) (*core.KeyorixCore, *gorm.DB) {
 		&models.Project{},
 		&models.Environment{},
 		&models.SecretNode{},
+		&models.SystemMetadata{}, // the integrity notice reads the seal row
 	))
 	return core.NewKeyorixCore(store.NewLocalStorage(db)), db
 }
@@ -255,7 +256,7 @@ func TestSearchAuditLogs_Handler_StorageError(t *testing.T) {
 	// Open a DB and build a wrapped storage that fails on GetAuditLogs.
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}))
+	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.SystemMetadata{}))
 	ls := store.NewLocalStorage(db)
 	cs := core.NewKeyorixCore(&failingAuditSearchStore{LocalStorage: ls})
 
