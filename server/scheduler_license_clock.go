@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -10,25 +11,27 @@ import (
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
-// licenseClockFirstDelay is the first record after start: soon, so a start observation that
-// failed or timed out (the gate then runs without a mark) is retried within a minute, not an
-// hour.
-const licenseClockFirstDelay = time.Minute
-
 // licenseClockTickTimeout bounds one record, so a stalled database cannot hold the job.
 const licenseClockTickTimeout = 30 * time.Second
 
-// startLicenseClockScheduler starts the "license_clock" background job: every
-// license.ClockMarkInterval it records the licence clock high-water mark (#5820) that
-// wireLicenseGate read at start. It runs on every replica, without the ADR-039 single-writer
-// lock: the write is a forward-only compare-and-set, so replicas cannot lower the mark, and
-// each replica must refresh its own in-memory copy anyway.
+// licenseClockStopTimeout bounds the record on a graceful stop. It stays under
+// storageCloseTimeout, which main waits for the schedulers before closing the storage.
+const licenseClockStopTimeout = 3 * time.Second
+
+// startLicenseClockScheduler starts the "license_clock" background job: it records the
+// licence clock high-water mark (#5820) that wireLicenseGate read at start
+// license.ClockMarkFirstRecord after start (so a failed start observation is retried within
+// seconds, and a short-lived process still records its uptime), then every
+// license.ClockMarkInterval, and once more on a graceful stop (#5970). It runs on every
+// replica, without the ADR-039 single-writer lock: the write is a forward-only
+// compare-and-set, so replicas cannot lower the mark, and each replica must refresh its own
+// in-memory copy anyway.
 func startLicenseClockScheduler(ctx context.Context, _ *config.Config, _ *core.KeyorixCore) {
 	mark := licenseClockMark.Load()
 	if mark == nil {
 		return
 	}
-	runSchedulerAfter(ctx, "license_clock", license.ClockMarkInterval, licenseClockFirstDelay, func() middleware.SchedulerOutcome {
+	runSchedulerAfter(ctx, "license_clock", license.ClockMarkInterval, license.ClockMarkFirstRecord, func() middleware.SchedulerOutcome {
 		tickCtx, cancel := context.WithTimeout(ctx, licenseClockTickTimeout)
 		defer cancel()
 		if err := mark.Observe(tickCtx); err != nil {
@@ -36,4 +39,26 @@ func startLicenseClockScheduler(ctx context.Context, _ *config.Config, _ *core.K
 		}
 		return middleware.SchedulerSuccess
 	})
+	recordLicenseClockOnStop(ctx, mark)
+}
+
+// recordLicenseClockOnStop records the mark once more when ctx is cancelled (a graceful
+// stop), so the uptime since the last record is not lost and a restart loop cannot freeze
+// the mark (#5970). The goroutine is counted in the scheduler tracking, so main closes the
+// storage only after it finished (or storageCloseTimeout passed). A fault is logged by
+// Observe; the process is stopping either way.
+func recordLicenseClockOnStop(ctx context.Context, mark *license.ClockMark) {
+	tracked, _ := ctx.Value(schedulerTrackingKey{}).(*sync.WaitGroup)
+	if tracked != nil {
+		tracked.Add(1)
+	}
+	go func() {
+		if tracked != nil {
+			defer tracked.Done()
+		}
+		<-ctx.Done()
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), licenseClockStopTimeout)
+		defer cancel()
+		_ = mark.Observe(stopCtx)
+	}()
 }
