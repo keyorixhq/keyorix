@@ -310,6 +310,9 @@ func (f *DefaultStorageFactory) createLocalStorage(cfg *config.Config) (storage.
 	db, err := openSQLiteGorm(sqliteDSN(dbPath))
 	migrationMu.Unlock()
 	if err != nil {
+		if ro := newReadOnlyDatabaseError(dbPath, err); ro != nil {
+			return nil, ro
+		}
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
 	// The WAL pragma above (in sqliteDSN) creates -wal/-shm during Open, and a
