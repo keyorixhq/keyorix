@@ -78,6 +78,17 @@ func (f *fakeRoleReads) GetMachineRoleIDsAt(context.Context, uint, storage.Scope
 	return f.machine, f.errMachine
 }
 
+// The combined reads forward to the composers over the fake itself, so the
+// per-statement overrides above stay the only source of truth (the shape
+// TestRoleReadWrappersForwardTheCombinedRoleRead requires of such a double).
+func (f *fakeRoleReads) ResolveUserPermissionAt(ctx context.Context, userID uint, scope storage.Scope, permission string) (*storage.PrincipalPermission, error) {
+	return storage.ComposeUserPermissionAt(ctx, f, userID, scope, permission)
+}
+
+func (f *fakeRoleReads) ResolveMachinePermissionAt(ctx context.Context, machineID uint, scope storage.Scope, permission string) (*storage.PrincipalPermission, error) {
+	return storage.ComposeMachinePermissionAt(ctx, f, machineID, scope, permission)
+}
+
 func TestComposeUserPermissionAt(t *testing.T) {
 	ctx := context.Background()
 	scope := storage.Scope{ProjectID: 1}
