@@ -1,1 +1,0 @@
-reviewed~learned:extra-states:131	MODEL-WRONG	derived: every state difference of this pair is downstream of the forced-reset row, now only the impersonating admin's forced reset (#5906; TestTriangulate_ReviewedVsLearnedAgreeWithoutForcedReset: zero differences once forced-reset is neutralised)

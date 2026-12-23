@@ -29,6 +29,8 @@ const (
 	srcRestore        = `admin_impersonation.go (no ADR): ending restores the stashed admin session and always clears the stash`
 	srcNotImp         = `admin_impersonation.go (no ADR): ending when not impersonating is refused`
 	srcForcedReset    = `account_state.go (ADR-025): "password_reset_required — admin forced a reset; restricted until changed"`
+	srcResetEndsImp   = `impersonation.go ReauthorizeImpersonation: "A restricted admin (pending_first_login, password_reset_required) may use only the account-setup endpoints itself, so it may not act as anyone else either" (the impersonation session answers 401; the client keeps the stashed cookie)`
+	srcLogoutEnded    = `handlers/auth.go Logout: logout sits outside authentication and deletes the presented session row; the forced reset refused the impersonation session (ReauthorizeImpersonation) without deleting its row, so one logout still succeeds`
 	srcRestricted     = `account_state.go (ADR-025): "A restricted session authenticates but the auth middleware blocks every endpoint except the password-change / profile allowlist"`
 	srcChangeClears   = `account_state.go (ADR-025): "Completing a password change clears the restriction back to active"`
 	srcSetupOnly      = `account_setup.go (#3024): "A login that needs both steps gets a setup-only session" (only a setup-only session ends with setup; owing the reset alone keeps it)`
@@ -72,6 +74,10 @@ type intendedState struct {
 	stash   bool // the client holds the stashed admin session cookie
 	livePAT bool // the client holds a live (unrevoked) PAT
 	heldPAT bool // reviewed model only: the client holds the id of a PAT it created
+	// endedImp: the client still holds the impersonation session cookie the
+	// admin's forced reset ended; refused on every authenticated route, but its
+	// row exists until a logout deletes it.
+	endedImp bool
 }
 
 func (s intendedState) locked() bool { return s.fails >= fsmLockoutAttempts }
@@ -94,6 +100,9 @@ func (s intendedState) name() string {
 	}
 	if s.livePAT {
 		n += ",pat"
+	}
+	if s.endedImp {
+		n += ",ended"
 	}
 	return n
 }
@@ -145,7 +154,7 @@ func intendedStep(s intendedState, sym string, reviewed bool) (intendedState, st
 		if s.locked() {
 			return no(srcUnspecified)
 		}
-		n.chal, n.sess = false, sessFull
+		n.chal, n.sess, n.endedImp = false, sessFull, false
 		if reviewed {
 			n.fails = 0
 			return ok(n, srcVerifyMints+"; "+revPasswordNoClear)
@@ -168,6 +177,10 @@ func intendedStep(s intendedState, sym string, reviewed bool) (intendedState, st
 		return ok(n, srcRefresh)
 	case symLogout:
 		if s.sess == sessAnon {
+			if s.endedImp {
+				n.endedImp = false
+				return ok(n, srcLogoutEnded)
+			}
 			return no(srcLogout)
 		}
 		n.sess = sessAnon
@@ -191,6 +204,12 @@ func intendedStep(s intendedState, sym string, reviewed bool) (intendedState, st
 		return ok(n, srcRestore)
 	case symForcedReset:
 		n.reset = true
+		if s.sess == sessImp {
+			// The impersonation session ends; the stash stays, and restore is
+			// then refused like any restore without an impersonation (#5906).
+			n.sess, n.endedImp = sessAnon, true
+			return ok(n, srcForcedReset+"; "+srcResetEndsImp)
+		}
 		return ok(n, srcForcedReset)
 	case symChangePassword:
 		switch s.sess {

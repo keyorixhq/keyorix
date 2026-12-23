@@ -105,11 +105,11 @@ entry instead of writing a negative one (#5780), so the next request reads the
 restricted session (`admin+setup`) the model predicts. Until that fix they read
 401 for 10 s and were exported as `known-open`.
 
-The exception is a `forced-reset` applied while impersonating: the model keeps
-the impersonation (`imp-bob`), the server refuses the impersonation session of a
-restricted admin (`anon`, `ReauthorizeImpersonation`). Those scenarios are
-`known-open` (#5906); the self-check requires them to keep failing, and to fail
-AT the `forced-reset` step, so they cannot hide another divergence.
+A `forced-reset` applied while impersonating holds too: the server refuses the
+impersonation session of a restricted admin (`ReauthorizeImpersonation`) and the
+model ends it (`anon+stash`; the stashed cookie stays, and one `logout` still
+deletes the ended session's row). Until #5906 the model kept the impersonation
+and those scenarios were `known-open`.
 
 ## Running
 

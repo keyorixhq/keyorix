@@ -80,19 +80,10 @@ func zapModelTSV() string {
 			syms[i] = m.Inputs[a]
 		}
 		// A restricting account change clears the REST auth cache instead of
-		// tombstoning it (#5780), so a reset held session reads the restricted
-		// session the model predicts. Except while impersonating: the model keeps
-		// the impersonation after the admin's forced reset, the server refuses it
-		// (ReauthorizeImpersonation; #5906). The replay requires such a scenario to
-		// keep failing AT forced-reset.
+		// tombstoning it (#5780), and the model ends an impersonation session on
+		// the admin's forced reset as the server does (#5906), so every model
+		// sequence holds.
 		status := "enforced"
-		state := 0
-		for i, a := range w {
-			if syms[i] == symForcedReset && strings.HasPrefix(m.Names[state], "imp") {
-				status = "known-open"
-			}
-			state = m.Next[state][a]
-		}
 		fmt.Fprintf(&b, "MS-%03d\t%s\t%s\t%s\t%s\n", s, m.Names[s], strings.Join(syms, " "), strings.Join(outs, " | "), status)
 	}
 	return b.String()
@@ -254,8 +245,6 @@ func TestZapScenarios_Replay(t *testing.T) {
 			switch {
 			case f != nil && !mustFail:
 				t.Errorf("%s step %d (%s): %v\nsequence: %s", sc.ID, f.N, f.Symbol, f.Err, strings.Join(sc.Sequence, " "))
-			case f != nil && mustFail && sc.Source == "model" && f.Symbol != symForcedReset:
-				t.Errorf("%s: known-open for the impersonating admin's forced reset (#5906) but first fails at %s (step %d): %v", sc.ID, f.Symbol, f.N, f.Err)
 			case f == nil && mustFail:
 				t.Errorf("%s is %s but holds on this tree: promote the claim row", sc.ID, sc.ClaimStatus)
 			default:
