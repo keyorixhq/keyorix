@@ -1,5 +1,5 @@
 diff --git a/internal/connect/hardened_client.go b/internal/connect/hardened_client.go
-index e3d436c05..710d648cf 100644
+index 7d302a763..0316073d0 100644
 --- a/internal/connect/hardened_client.go
 +++ b/internal/connect/hardened_client.go
 @@ -282,7 +282,7 @@ func newConnectHardenedTransport(base *http.Transport) http.RoundTripper {
@@ -10,4 +10,4 @@ index e3d436c05..710d648cf 100644
 +	return targetGuardRoundTripper{Transport: base}
  }
  
- // errorBodyScrubRoundTripper replaces the body of every response whose status
+ // HardenedTransport is newConnectHardenedTransport over a clone of Go's default
