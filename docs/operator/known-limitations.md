@@ -495,18 +495,15 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Kubernetes operator
 
-- **A 403 from anything in front of Keyorix counts as "access revoked" and wipes the target
-  Secret under `prunePolicy: Delete`.** The operator reads every HTTP 403 from
-  `GET /api/v1/secrets/value?ref=` as `ErrSecretGone` (`operator/internal/keyorix/client.go`,
-  `case http.StatusForbidden`), including a 403 that a WAF, an ingress or a proxy sends without
-  the request reaching Keyorix. A 404 no longer has this problem: it counts as gone only with
-  the server's `details.reason: "secret_not_found"` (`INV-KOP-gone-only-on-server-reason`). What
-  you see: `Ready=False`, reason `UpstreamSecretGone`, and the target Secret deleted, behind the
-  mass-revocation circuit breaker when several `KeyorixSecret`s share a token. Data is not
-  exposed; a workload loses a Secret it should still have. Workaround: set
-  `spec.prunePolicy: Keep` on resources behind such a proxy, or make sure nothing in front of
-  Keyorix answers 403 for `/api/v1/secrets/value`. No operator issue yet; the same gap in
-  the k8s-sync agent is #5593. No fix date.
+- **Removing a workload's grant does not clear the operator's synced copy.** A 403 from
+  `GET /api/v1/secrets/value?ref=` without a recognised code is `ErrAccessDenied`, never
+  "gone" (#5977): the target Secret is kept, `Ready=False` with reason `KeyorixAccessDenied`,
+  and the controller retries. This is deliberate: no 403 proves a revocation, and a WAF, an
+  ingress, a proxy or a network rule answers 403 too (decision K8SSYNC-GONE-1-403, the same
+  rule as the k8s-sync agent). Workaround: to clear the copy, delete the secret in Keyorix
+  (the server's reasoned 404 removes it under `prunePolicy: Delete`), suspend it with *Also
+  clear copies synced to Kubernetes clusters*, or delete the `KeyorixSecret`. Not planned to
+  change: the server sends no revocation reason a 403 could carry.
 
 ## Tenancy
 

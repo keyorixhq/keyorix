@@ -58,15 +58,13 @@ and fails on a column that is neither damaged (`protected`) nor listed in
 
 ## Excluded classes
 
-Two classes of reported cases are left out of the exhaustive runs while they are
-under review (`excludedClasses` in `exhaustive_test.go`, named `class-a-*` and
-`class-b-*`). They are tracked privately under the opaque refs `KTAMPER-1-A` and
-`KTAMPER-1-B` (the `ref` field of each class). Every other case must be clean, and
-the oracle still reports the excluded ones in the test log counts.
-`TestExcludedClassesStillFire` fails when a class no longer matches any case:
-remove it, and its ref, in the PR that fixes it. Class a matches only a
-"returned different plaintext" result, so a panic after the metadata is damaged
-is never excluded.
+One class of reported cases is left out of the exhaustive runs while it is
+under review (`excludedClasses` in `exhaustive_test.go`, named `class-b-*`). It is
+tracked privately under the opaque ref `KTAMPER-1-B` (the `ref` field of the
+class). Every other case must be clean, and the oracle still reports the excluded
+ones in the test log counts. `TestExcludedClassesStillFire` fails when a class no
+longer matches any case: remove it, and its ref, in the PR that fixes it. (Class a,
+`KTAMPER-1-A`, was removed by the PR that refuses unencrypted secret versions.)
 
 Oracle premise corrected during the build: the stored `event_time` text ends in a
 zone-name label that the decoder ignores (`UTC` to `UTB` changes the bytes and
