@@ -214,20 +214,11 @@ func (ls *LocalStorage) UpdateProjectFields(ctx context.Context, id uint, name, 
 // immediately after its own empty-project check, without duplicating this logic or
 // splitting the check and the cascade across two top-level storage calls.
 //
-// It returns the IDs of the secrets it soft-deleted so the caller can evict their
-// cache entries once tx commits (evictDeletedSecrets); the IDs are only valid
-// when err is nil.
-func deleteProjectCascade(tx *gorm.DB, id uint, softDeleteDays int) ([]uint, error) {
-	var deleted []uint
-	if err := softDeleteProjectCascade(tx, id, softDeleteDays, &deleted); err != nil {
-		return nil, err
-	}
-	return deleted, nil
-}
-
-// softDeleteProjectCascade is deleteProjectCascade's body; it stores the IDs of
-// the secrets it soft-deletes in *deleted.
-func softDeleteProjectCascade(tx *gorm.DB, id uint, softDeleteDays int, deleted *[]uint) error {
+// It stores the IDs of the secrets it soft-deleted in *deleted so the caller can
+// evict their cache entries once tx commits (evictDeletedSecrets); the IDs are only
+// valid when the returned error is nil. The body keeps this name because the
+// secret_nodes soft-delete guards key their allowlists on it.
+func deleteProjectCascade(tx *gorm.DB, id uint, softDeleteDays int, deleted *[]uint) error {
 	// Stamp the project and the rows the cascade soft-deletes with ONE uniform
 	// deleted_at, so RestoreProject can bring back exactly this cascade's rows and not
 	// resurrect secrets/environments that were retired independently earlier (which
@@ -384,9 +375,9 @@ func lockProjectRowForCascade(tx *gorm.DB, id uint) error {
 
 func (ls *LocalStorage) DeleteProject(ctx context.Context, id uint) error {
 	var deleted []uint
-	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
-		deleted, err = deleteProjectCascade(tx, id, ls.softDeleteRetentionDays())
-		return err
+	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		deleted = nil // a retried closure must not carry a previous attempt's IDs
+		return deleteProjectCascade(tx, id, ls.softDeleteRetentionDays(), &deleted)
 	})
 	if err != nil {
 		return err
@@ -435,9 +426,7 @@ func (ls *LocalStorage) DeleteProjectIfEmpty(ctx context.Context, id uint) (int,
 			blockingSecretCount = int(secretCount)
 			return nil
 		}
-		var cerr error
-		deleted, cerr = deleteProjectCascade(tx, id, ls.softDeleteRetentionDays())
-		return cerr
+		return deleteProjectCascade(tx, id, ls.softDeleteRetentionDays(), &deleted)
 	})
 	if err != nil {
 		return 0, err
