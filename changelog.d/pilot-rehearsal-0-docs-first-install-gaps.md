@@ -1,0 +1,2 @@
+### Documentation
+- **First-install gaps found by the PILOT-REHEARSAL-0 dress rehearsal.** SELF_HOSTING.md §7 now covers the single-binary certificate: the private-CA walkthrough (passphrase file, export path outside the data directory, fingerprint check on the client, `keyorix-mcp` needing `SSL_CERT_FILE`) and renewing an expired self-signed certificate. The members-and-CI how-to documents `secret rotate`, `suspend` and `resume`. The 60-second quick start no longer says the v0.97.0 `recovery-key rotate` refuses without a terminal (it prints the key to stdout there).
