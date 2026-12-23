@@ -267,10 +267,11 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 		h := &fakeHost{wall: t0.Add(30 * 365 * 24 * time.Hour)}
 		k := h.keeper(store)
 		observe(t, k)
-		h.advance(observeEvery)
+		const ran = ClockMarkStartConfirm - time.Minute // restarted before the step is confirmed
+		h.advance(ran)
 		observe(t, k)
-		if !store.stored(t).Equal(t0.Add(time.Hour)) {
-			t.Fatalf("a far-future start clock must not be recorded at once (only the elapsed hour): stored %s", store.stored(t))
+		if !store.stored(t).Equal(t0.Add(ran)) {
+			t.Fatalf("a far-future start clock must not be recorded before %s (only the elapsed %s): stored %s", ClockMarkStartConfirm, ran, store.stored(t))
 		}
 		h2 := &fakeHost{wall: t0.Add(2 * time.Hour)}
 		k2 := h2.keeper(store)
@@ -299,7 +300,7 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 			t.Fatalf("an accepted jump must be logged, got %q", h.logs)
 		}
 	})
-	t.Run("restart after a long shutdown waits a day, then records", func(t *testing.T) {
+	t.Run("restart after a long shutdown waits ClockMarkStartConfirm, then records", func(t *testing.T) {
 		store := &memStore{}
 		store.set(t0)
 		h := &fakeHost{wall: t0.Add(60 * 24 * time.Hour)}
@@ -308,12 +309,15 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 		if !store.stored(t).Equal(t0) {
 			t.Fatalf("a 60-day step at start waits: stored %s", store.stored(t))
 		}
-		for range 24 {
-			h.advance(observeEvery)
-			observe(t, k)
+		h.advance(ClockMarkStartConfirm - time.Minute)
+		observe(t, k)
+		if want := t0.Add(ClockMarkStartConfirm - time.Minute); !store.stored(t).Equal(want) {
+			t.Fatalf("before %s only the uptime is recorded: stored %s, want %s", ClockMarkStartConfirm, store.stored(t), want)
 		}
+		h.advance(time.Minute)
+		observe(t, k)
 		if !store.stored(t).Equal(h.wall) {
-			t.Fatalf("after a day of a consistent clock the mark follows: stored %s, clock %s", store.stored(t), h.wall)
+			t.Fatalf("after %s of a consistent clock the mark follows: stored %s, clock %s", ClockMarkStartConfirm, store.stored(t), h.wall)
 		}
 	})
 	t.Run("step within ClockMarkMaxStartStep at start is recorded at once", func(t *testing.T) {
@@ -325,7 +329,7 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 			t.Fatalf("stored %s, want %s", store.stored(t), h.wall)
 		}
 	})
-	t.Run("larger step at start waits a day (#5971)", func(t *testing.T) {
+	t.Run("larger step at start waits ClockMarkStartConfirm (#5971)", func(t *testing.T) {
 		store := &memStore{}
 		store.set(t0)
 		h := &fakeHost{wall: t0.Add(ClockMarkMaxStartStep + time.Minute)}
@@ -508,7 +512,7 @@ func TestClockMark_MarkNeverTouchesStorage(t *testing.T) {
 // TestClockMark_HeldSetBackClockDegrades: the mark also counts the monotonic time that
 // really passed, so a clock that is set back and then held there (stepped back again
 // before it reaches the mark, by cron or with NTP stopped) cannot keep a licence in date
-// or in grace; and a server restarted more often than ClockMarkJumpConfirm after a long
+// or in grace; and a server restarted more often than ClockMarkStartConfirm after a long
 // shutdown still moves the mark forward by its uptime instead of freezing it.
 func TestClockMark_HeldSetBackClockDegrades(t *testing.T) {
 	setupLicence(t)
@@ -551,13 +555,13 @@ func TestClockMark_HeldSetBackClockDegrades(t *testing.T) {
 	t.Run("restart loop after a long shutdown", func(t *testing.T) {
 		store := &memStore{}
 		store.set(t0)
-		const uptime = 22 * time.Hour // each process lives less than ClockMarkJumpConfirm
+		const uptime = 50 * time.Minute // each process lives less than ClockMarkStartConfirm
 		for i := 1; i <= 5; i++ {
-			h := &fakeHost{wall: t0.Add(30*24*time.Hour + time.Duration(i-1)*23*time.Hour)}
+			h := &fakeHost{wall: t0.Add(30*24*time.Hour + time.Duration(i-1)*2*time.Hour)}
 			k := h.keeper(store)
 			observe(t, k)
 			for h.mono < uptime {
-				h.advance(observeEvery)
+				h.advance(10 * time.Minute)
 				observe(t, k)
 			}
 			if want := t0.Add(time.Duration(i) * uptime); !store.stored(t).Equal(want) {

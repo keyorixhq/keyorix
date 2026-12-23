@@ -51,7 +51,7 @@ func TestClockMark_KilledRestartLoopStillAdvances(t *testing.T) {
 // (RTC ahead, NTP not yet synced) was recorded at once, and the monotonic credit kept the
 // mark that far ahead of real time until an offline reset. It now waits like any jump: if
 // NTP corrects the clock, nothing is left behind; if the clock stays fast for
-// ClockMarkJumpConfirm, it is recorded.
+// ClockMarkStartConfirm, it is recorded.
 func TestClockMark_FastBootClockLeavesNoTrace(t *testing.T) {
 	setupLicence(t)
 	const fast = 3 * 24 * time.Hour
@@ -82,18 +82,21 @@ func TestClockMark_FastBootClockLeavesNoTrace(t *testing.T) {
 			t.Fatalf("the stored mark %s is ahead of the corrected clock %s", got, h.wall)
 		}
 	})
-	t.Run("clock that stays fast for a day is recorded", func(t *testing.T) {
+	t.Run("clock that stays fast for ClockMarkStartConfirm is recorded", func(t *testing.T) {
 		store := &memStore{}
 		store.set(t0)
 		h := &fakeHost{wall: t0.Add(fast)}
 		k := h.keeper(store)
 		observe(t, k)
-		for h.mono < ClockMarkJumpConfirm {
-			h.advance(time.Hour)
+		for h.mono < ClockMarkStartConfirm {
+			if !store.stored(t).Equal(t0.Add(h.mono)) {
+				t.Fatalf("after %s of a fast clock: stored %s, want only the uptime", h.mono, store.stored(t))
+			}
+			h.advance(ClockMarkInterval)
 			observe(t, k)
 		}
 		if !store.stored(t).Equal(h.wall) {
-			t.Fatalf("after %s of a steady fast clock: stored %s, want %s", ClockMarkJumpConfirm, store.stored(t), h.wall)
+			t.Fatalf("after %s of a steady fast clock: stored %s, want %s", ClockMarkStartConfirm, store.stored(t), h.wall)
 		}
 	})
 }

@@ -57,13 +57,16 @@ a forward step the server cannot account for is **not recorded at once**:
 - While running, the wall clock moving more than an hour faster than the process's
   monotonic clock between two observations.
 
-Such a jump is recorded only after the clock has kept running steadily from it for **24
-hours** (within an hour of drift). If the clock is corrected within that day, nothing is
-recorded and nothing needs recovering. A server that was down for more than an hour behaves
-the same way: its mark keeps counting its running time and catches up with the clock after a
-day of running; its licence is unaffected in the meantime. A step of up to an hour is recorded
-at once, so a wrong clock can leave the mark at most an hour ahead, well inside the 24-hour
-tolerance. The server logs each jump it is waiting on, and the moment it
+Such a jump is recorded only after the clock has kept running steadily from it (within an
+hour of drift): for **1 hour** when the step was seen at start, for **24 hours** when the
+clock jumped while the server was running. If the clock is corrected within that time,
+nothing is recorded and nothing needs recovering. A server that was down for more than an
+hour behaves the same way: its mark keeps counting its running time and catches up with the
+clock after an hour of running; its licence is unaffected in the meantime. The wait is not
+kept across a restart, so a server that never runs for an hour while it is down for more than
+an hour between starts loses each downtime from the mark (see "Restart loops" below). A step
+of up to an hour is recorded at once, so a wrong clock can leave the mark at most an hour
+ahead, well inside the 24-hour tolerance. The server logs each jump it is waiting on, and the moment it
 accepts one (`License clock mark: ...`).
 
 ## Recovery: `keyorix-server admin license-clock-reset`
@@ -94,12 +97,15 @@ refuses and changes nothing.
 - **Restore.** Restoring an older backup restores its older mark. A replica that is still
   running writes its higher in-memory mark back on its next record (the higher value
   wins). After an offline restore and a restart, the protection is weaker by the backup's age
-  until the mark catches up: at once if the backup is less than an hour old, otherwise after a
-  day of running.
+  until the mark catches up: at once if the backup is less than an hour old, otherwise after
+  an hour of running.
 - **Restart loops.** A server killed (not stopped) within 10 seconds of every start never
   moves the mark, so a held set-back clock then never degrades the licence. Such a server
   serves almost nothing. Any slower loop moves the mark by its running time less at most a
-  minute per restart.
+  minute per restart. A server that never runs for an hour and is down for more than an hour
+  between starts also loses each downtime: its mark then follows its summed running time,
+  not the clock, so a clock set back by up to that lag is not detected. The first process
+  that runs for an hour clears the whole lag.
 - **Monotonic clock limits.** Time the host spends suspended is not counted, so the mark
   lags behind, which only weakens the protection and never degrades a valid licence. An
   operator who slows the kernel clock tick (`adjtimex`) also slows the monotonic clock, by up
