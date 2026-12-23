@@ -24,6 +24,23 @@ type RetentionAnchor struct {
 	PurgedEvents int64
 }
 
+// PurgedBreak is the purged break a v4 retention anchor carries (#5926): a
+// retention purge removed rows of a chain that did not verify. Mirrors
+// internal/core/storage.AuditPurgedBreak.
+type PurgedBreak struct {
+	FirstBrokenID uint64
+	Kind          string // "link" or "row"
+	Purges        int64
+}
+
+// PurgedBreakReason is the verdict text while an authenticated anchor carries
+// a purged break — word for word internal/core.purgedBreakReason.
+func PurgedBreakReason(rowID uint64, b PurgedBreak) string {
+	return fmt.Sprintf("a retention purge removed rows of a broken audit chain (first broken #%d, %s break; %d purge(s)); "+
+		"the signed retention anchor at #%d keeps the break, and the removed rows can no longer be re-verified (ADR-134 segment restart)",
+		b.FirstBrokenID, b.Kind, b.Purges, rowID)
+}
+
 // auditRetentionAnchorSep matches internal/core.auditRetentionAnchorSep —
 // \x1f, not \x00, for the same PostgreSQL text-column reason as the
 // high-water mark.
@@ -75,11 +92,36 @@ func EncodeRetentionAnchorV3(deploymentID string, rowID uint64, prevHash, entryH
 		strconv.FormatInt(purged, 10), keyVersion, sig}, auditRetentionAnchorSep)
 }
 
+// retentionAnchorCanonicalV4 is the signed byte string of a v4 anchor (a v3
+// anchor whose deployment id may be empty, plus the purged break) —
+// byte-identical reimplementation of internal/core.auditRetentionAnchorCanonicalV4.
+func retentionAnchorCanonicalV4(deploymentID string, rowID uint64, prevHash, entryHash string, purged int64, b PurgedBreak, keyVersion string) string {
+	return fmt.Sprintf("retanchor-v4\x00%s\x00%d\x00%s\x00%s\x00%d\x00%d\x00%s\x00%d\x00%s",
+		deploymentID, rowID, prevHash, entryHash, purged, b.FirstBrokenID, b.Kind, b.Purges, keyVersion)
+}
+
+// SignRetentionAnchorV4 computes the hex HMAC-SHA256 over a v4 anchor's fields
+// — mirrors internal/core.signRetentionAnchorV4WithVersion.
+func SignRetentionAnchorV4(deploymentID string, rowID uint64, prevHash, entryHash string, purged int64, b PurgedBreak, keyVersion string, key []byte) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(retentionAnchorCanonicalV4(deploymentID, rowID, prevHash, entryHash, purged, b, keyVersion)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// EncodeRetentionAnchorV4 serializes a v4 anchor value (internal/core.
+// auditRetentionAnchorValueV4).
+func EncodeRetentionAnchorV4(deploymentID string, rowID uint64, prevHash, entryHash string, purged int64, b PurgedBreak, keyVersion, sig string) string {
+	return strings.Join([]string{"v4", deploymentID, strconv.FormatUint(rowID, 10), prevHash, entryHash,
+		strconv.FormatInt(purged, 10), strconv.FormatUint(b.FirstBrokenID, 10), b.Kind, strconv.FormatInt(b.Purges, 10),
+		keyVersion, sig}, auditRetentionAnchorSep)
+}
+
 // StoredRetentionAnchor is a parsed, not yet authenticated retention anchor
 // value in any layout.
 type StoredRetentionAnchor struct {
-	Layout       string // "v1", "v2" or "v3"
-	DeploymentID string // v3 only
+	Layout       string       // "v1", "v2", "v3" or "v4"
+	DeploymentID string       // v3 and v4 only (v4: empty when unbound)
+	PurgedBreak  *PurgedBreak // v4 only
 	RowID        uint64
 	PrevHash     string
 	EntryHash    string
@@ -89,11 +131,15 @@ type StoredRetentionAnchor struct {
 }
 
 // ParseRetentionAnchorValue parses a stored "audit_retention_anchor" value in
-// the v1, v2 or v3 layout. ok is false on any malformed value (treated as "no
-// anchor"), including a negative purged count or an invalid deployment id —
-// same contract as internal/core.parseAuditRetentionAnchor.
+// the v1 to v4 layout. ok is false on any malformed value (treated as "no
+// anchor"), including a negative purged count, an invalid deployment id or a
+// malformed purged break — same contract as
+// internal/core.parseAuditRetentionAnchor.
 func ParseRetentionAnchorValue(val string) (StoredRetentionAnchor, bool) {
 	parts := strings.Split(val, auditRetentionAnchorSep)
+	if len(parts) == 11 && parts[0] == "v4" {
+		return parseRetentionAnchorV4(parts)
+	}
 	if len(parts) == 8 && parts[0] == "v3" {
 		if !ValidDeploymentID(parts[1]) {
 			return StoredRetentionAnchor{}, false
@@ -128,6 +174,28 @@ func ParseRetentionAnchorValue(val string) (StoredRetentionAnchor, bool) {
 		PurgedEvents: purged, KeyVersion: parts[5], Signature: parts[6]}, true
 }
 
+// parseRetentionAnchorV4 parses the 11 fields of a v4 value.
+func parseRetentionAnchorV4(parts []string) (StoredRetentionAnchor, bool) {
+	if parts[1] != "" && !ValidDeploymentID(parts[1]) {
+		return StoredRetentionAnchor{}, false
+	}
+	first, err := strconv.ParseUint(parts[6], 10, 32)
+	if err != nil || first == 0 || (parts[7] != "link" && parts[7] != "row") {
+		return StoredRetentionAnchor{}, false
+	}
+	n, err := strconv.ParseInt(parts[8], 10, 64)
+	if err != nil || n < 1 {
+		return StoredRetentionAnchor{}, false
+	}
+	a, ok := ParseRetentionAnchorValue(strings.Join([]string{"v2", parts[2], parts[3], parts[4], parts[5], parts[9], parts[10]}, auditRetentionAnchorSep))
+	if !ok {
+		return StoredRetentionAnchor{}, false
+	}
+	a.Layout, a.DeploymentID = "v4", parts[1]
+	a.PurgedBreak = &PurgedBreak{FirstBrokenID: first, Kind: parts[7], Purges: n}
+	return a, true
+}
+
 // SigMatches reports whether a's signature is the valid HMAC, under key, over
 // the canonical bytes of a's own layout.
 func (a StoredRetentionAnchor) SigMatches(key []byte) bool {
@@ -136,6 +204,9 @@ func (a StoredRetentionAnchor) SigMatches(key []byte) bool {
 		return RetentionAnchorSigMatches(a.RowID, a.PrevHash, a.EntryHash, a.KeyVersion, a.Signature, key)
 	case "v3":
 		computed := SignRetentionAnchorV3(a.DeploymentID, a.RowID, a.PrevHash, a.EntryHash, a.PurgedEvents, a.KeyVersion, key)
+		return hmac.Equal([]byte(computed), []byte(a.Signature))
+	case "v4":
+		computed := SignRetentionAnchorV4(a.DeploymentID, a.RowID, a.PrevHash, a.EntryHash, a.PurgedEvents, *a.PurgedBreak, a.KeyVersion, key)
 		return hmac.Equal([]byte(computed), []byte(a.Signature))
 	}
 	computed := SignRetentionAnchorV2(a.RowID, a.PrevHash, a.EntryHash, a.PurgedEvents, a.KeyVersion, key)

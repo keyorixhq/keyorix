@@ -34,6 +34,14 @@
 // below a certified count is not reported as truncation while any removal the
 // anchor does not cover still is. A v1 anchor (written before #3257) has no
 // count and authenticates as purged = 0 — the pre-#3257 behaviour.
+//
+// Purged break (#5926, layout v4): a purge that removes rows of a chain that
+// does not verify signs that fact into the anchor (first broken row, kind,
+// number of such purges), so the break outlives the rows. Both verifiers
+// report the chain broken while the anchor carries it; later purges and key
+// changes carry it forward. A binary that predates v4 cannot parse the value,
+// ignores the anchor and walks from genesis, which fails at the first
+// survivor: an older binary never reads such a chain as valid either.
 package core
 
 import (
@@ -84,6 +92,15 @@ func auditRetentionAnchorCanonicalV3(deploymentID string, rowID uint, prevHash, 
 	return fmt.Sprintf("retanchor-v3\x00%s\x00%d\x00%s\x00%s\x00%d\x00%s", deploymentID, rowID, prevHash, entryHash, purged, keyVersion)
 }
 
+// auditRetentionAnchorCanonicalV4 is the signed byte string of a v4 anchor: a
+// v3 anchor (the deployment id may be empty: unbound) plus the purged break.
+// Its "retanchor-v4" prefix keeps it apart from every older layout, so a v4
+// signature never verifies as an older anchor without the break.
+func auditRetentionAnchorCanonicalV4(deploymentID string, rowID uint, prevHash, entryHash string, purged int64, brk storage.AuditPurgedBreak, keyVersion string) string {
+	return fmt.Sprintf("retanchor-v4\x00%s\x00%d\x00%s\x00%s\x00%d\x00%d\x00%s\x00%d\x00%s",
+		deploymentID, rowID, prevHash, entryHash, purged, brk.FirstBrokenID, brk.Kind, brk.Purges, keyVersion)
+}
+
 // signRetentionAnchorWithVersion computes the HMAC over the anchor fields under
 // the given key_version label (not necessarily the current one — see
 // loadAuditRetentionAnchor, which recomputes under a STORED key_version purely
@@ -114,6 +131,14 @@ func (c *KeyorixCore) signRetentionAnchorV2(rowID uint, prevHash, entryHash stri
 func (c *KeyorixCore) signRetentionAnchorV3WithVersion(deploymentID string, rowID uint, prevHash, entryHash string, purged int64, keyVersion string) string {
 	mac := hmac.New(sha256.New, c.auditCkptKey)
 	mac.Write([]byte(auditRetentionAnchorCanonicalV3(deploymentID, rowID, prevHash, entryHash, purged, keyVersion)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// signRetentionAnchorV4WithVersion is the v4 counterpart of
+// signRetentionAnchorV3WithVersion.
+func (c *KeyorixCore) signRetentionAnchorV4WithVersion(deploymentID string, rowID uint, prevHash, entryHash string, purged int64, brk storage.AuditPurgedBreak, keyVersion string) string {
+	mac := hmac.New(sha256.New, c.auditCkptKey)
+	mac.Write([]byte(auditRetentionAnchorCanonicalV4(deploymentID, rowID, prevHash, entryHash, purged, brk, keyVersion)))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -160,10 +185,35 @@ func auditRetentionAnchorValueV3(deploymentID string, rowID uint, prevHash, entr
 	}, auditRetentionAnchorSep)
 }
 
+// auditRetentionAnchorValueV4 serializes a v4 retention anchor: "v4", the
+// deployment id (empty when unbound), the v2 fields up to the purged count,
+// the purged break, then the key version and signature.
+func auditRetentionAnchorValueV4(deploymentID string, rowID uint, prevHash, entryHash string, purged int64, brk storage.AuditPurgedBreak, keyVersion, sig string) string {
+	return strings.Join([]string{
+		"v4",
+		deploymentID,
+		strconv.FormatUint(uint64(rowID), 10),
+		prevHash,
+		entryHash,
+		strconv.FormatInt(purged, 10),
+		strconv.FormatUint(uint64(brk.FirstBrokenID), 10),
+		brk.Kind,
+		strconv.FormatInt(brk.Purges, 10),
+		keyVersion,
+		sig,
+	}, auditRetentionAnchorSep)
+}
+
+// validPurgedBreakKind reports whether kind is one a purge writes.
+func validPurgedBreakKind(kind string) bool {
+	return kind == "link" || kind == "row"
+}
+
 // storedRetentionAnchor is a parsed, NOT yet authenticated anchor value.
 type storedRetentionAnchor struct {
-	layout     string // "v1", "v2" or "v3"
-	deployment string // v3 only
+	layout     string                    // "v1", "v2", "v3" or "v4"
+	deployment string                    // v3 and v4 only (v4: empty when unbound)
+	brk        *storage.AuditPurgedBreak // v4 only
 	rowID      uint
 	prevHash   string
 	entryHash  string
@@ -172,11 +222,15 @@ type storedRetentionAnchor struct {
 	sig        string
 }
 
-// parseAuditRetentionAnchor parses a stored value (v1, v2 or v3 layout) back
+// parseAuditRetentionAnchor parses a stored value (v1 to v4 layout) back
 // into its fields. ok is false on any malformed value (treated as "no
-// anchor"), including a negative purged count or an invalid deployment id.
+// anchor"), including a negative purged count, an invalid deployment id or a
+// malformed purged break.
 func parseAuditRetentionAnchor(val string) (a storedRetentionAnchor, ok bool) {
 	parts := strings.Split(val, auditRetentionAnchorSep)
+	if len(parts) == 11 && parts[0] == "v4" {
+		return parseAuditRetentionAnchorV4(parts)
+	}
 	var dep string
 	if len(parts) == 8 && parts[0] == "v3" {
 		if dep = parts[1]; !validAuditDeploymentID(dep) {
@@ -207,6 +261,29 @@ func parseAuditRetentionAnchor(val string) (a storedRetentionAnchor, ok bool) {
 	return a, true
 }
 
+// parseAuditRetentionAnchorV4 parses the 11 fields of a v4 value.
+func parseAuditRetentionAnchorV4(parts []string) (storedRetentionAnchor, bool) {
+	dep := parts[1]
+	if dep != "" && !validAuditDeploymentID(dep) {
+		return storedRetentionAnchor{}, false
+	}
+	first, err := strconv.ParseUint(parts[6], 10, 32)
+	if err != nil || first == 0 || !validPurgedBreakKind(parts[7]) {
+		return storedRetentionAnchor{}, false
+	}
+	n, err := strconv.ParseInt(parts[8], 10, 64)
+	if err != nil || n < 1 {
+		return storedRetentionAnchor{}, false
+	}
+	a, ok := parseAuditRetentionAnchor(strings.Join([]string{"v2", parts[2], parts[3], parts[4], parts[5], parts[9], parts[10]}, auditRetentionAnchorSep))
+	if !ok {
+		return storedRetentionAnchor{}, false
+	}
+	a.layout, a.deployment = "v4", dep
+	a.brk = &storage.AuditPurgedBreak{FirstBrokenID: uint(first), Kind: parts[7], Purges: n}
+	return a, true
+}
+
 // expectedRetentionAnchorSig recomputes the signature a's own layout calls
 // for, under a's stored key_version.
 func (c *KeyorixCore) expectedRetentionAnchorSig(a storedRetentionAnchor) string {
@@ -215,6 +292,8 @@ func (c *KeyorixCore) expectedRetentionAnchorSig(a storedRetentionAnchor) string
 		return c.signRetentionAnchorWithVersion(a.rowID, a.prevHash, a.entryHash, a.keyVersion)
 	case "v3":
 		return c.signRetentionAnchorV3WithVersion(a.deployment, a.rowID, a.prevHash, a.entryHash, a.purged, a.keyVersion)
+	case "v4":
+		return c.signRetentionAnchorV4WithVersion(a.deployment, a.rowID, a.prevHash, a.entryHash, a.purged, *a.brk, a.keyVersion)
 	}
 	return c.signRetentionAnchorV2WithVersion(a.rowID, a.prevHash, a.entryHash, a.purged, a.keyVersion)
 }
@@ -230,12 +309,19 @@ func (c *KeyorixCore) expectedRetentionAnchorSig(a storedRetentionAnchor) string
 //
 // purged is the CUMULATIVE chained-events count to sign into the anchor (the
 // caller adds this purge's count to the previous authenticated anchor's).
-func (c *KeyorixCore) persistAuditRetentionAnchor(ctx context.Context, tx storage.Storage, rowID uint, prevHash, entryHash string, purged int64) error {
+// brk, when non-nil, is the purged break to sign in (#5926): the anchor is
+// then written in the v4 layout.
+func (c *KeyorixCore) persistAuditRetentionAnchor(ctx context.Context, tx storage.Storage, rowID uint, prevHash, entryHash string, purged int64, brk *storage.AuditPurgedBreak) error {
 	if !c.AuditCheckpointsAvailable() {
 		log.Printf("audit retention: purge reached into the chained region but no checkpoint signing key is configured — the audit chain will not verify past this purge until encryption is enabled and a subsequent purge re-anchors it")
 		return nil
 	}
-	if dep := c.sealBinding().DeploymentID; dep != "" {
+	dep := c.sealBinding().DeploymentID
+	if brk != nil {
+		sig := c.signRetentionAnchorV4WithVersion(dep, rowID, prevHash, entryHash, purged, *brk, c.auditCkptKeyVersion)
+		return tx.SetSystemMetadata(ctx, auditRetentionAnchorKey, auditRetentionAnchorValueV4(dep, rowID, prevHash, entryHash, purged, *brk, c.auditCkptKeyVersion, sig))
+	}
+	if dep != "" {
 		sig := c.signRetentionAnchorV3WithVersion(dep, rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion)
 		return tx.SetSystemMetadata(ctx, auditRetentionAnchorKey, auditRetentionAnchorValueV3(dep, rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion, sig))
 	}
@@ -295,7 +381,7 @@ func (c *KeyorixCore) loadAuditRetentionAnchorFrom(ctx context.Context, st stora
 			fingerprintOrNone(a.deployment), fingerprintOrNone(dep))
 		return nil, nil
 	}
-	return &storage.AuditChainAnchor{RowID: a.rowID, PrevHash: a.prevHash, EntryHash: a.entryHash, PurgedEvents: a.purged}, nil
+	return &storage.AuditChainAnchor{RowID: a.rowID, PrevHash: a.prevHash, EntryHash: a.entryHash, PurgedEvents: a.purged, PurgedBreak: a.brk}, nil
 }
 
 // anchorPurgedEvents returns an authenticated anchor's cumulative purged count,

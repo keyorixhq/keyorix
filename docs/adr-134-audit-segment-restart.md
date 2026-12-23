@@ -706,9 +706,27 @@ Nothing else breaks: chains without a segment restart verify as they do under ha
    `closed.rows`, and the verifier checks it against `closed.purged_before` (§6.1).
 6. **While a segment restart is unfinished**, the purge refuses.
 7. **On a BROKEN chain** (never restarted, current segment broken, or a closed segment
-   changed), today's purge can remove the break and bring the verdict back to VALID, or to
-   RESTARTED. That is issue #5926. The rule chosen there applies to restarted deployments as
-   well. The segment restart command does not ship before #5926 is fixed (§11).
+   changed), the purge still runs (retention is a legal duty), but it cannot remove the
+   break (#5926, option (a)). Inside its transaction, before the delete, the purge walks
+   from the previous authenticated retention anchor through the first row it keeps. If that
+   walk breaks in the removed rows, or at the link from the last removed row to the first
+   kept one, the anchor the purge signs records the break: layout v4,
+   `purged_break = {first broken id, kind link|row, purges}`. This also covers rows whose
+   `event_time` was backdated into the window, because `event_time` is hashed. A break that
+   stays in a kept row is left to the walk.
+   - Later purges carry the break forward. `purges` grows only when a later purge removes a
+     new break.
+   - `rotate-kek` and `migrate-provider` re-sign the anchor with it.
+   - While an authenticated anchor carries the break, neither verifier reports VALID (or
+     RESTARTED). The online full walk, the incremental tail check (the API) and
+     `admin verify-audit`, with or without a published anchor, all read BROKEN at the first
+     broken id, with the same reason text.
+   - A binary from before v4 cannot parse the anchor. It ignores it and reads BROKEN from
+     genesis. The one exception: when every row was purged and no checkpoint was ever
+     written, it reads VALID online and INDETERMINATE offline, the same verdict it gave
+     before the fix.
+   - The way out is a segment restart, not another purge. Session 4 defines how a segment
+     restart takes up the break that the anchor carries. Until then the verdict stays BROKEN.
 8. Partition `DETACH`/`DROP` (ADR-132 step 2) is the same purge and follows the same rules.
 
 - **Backup and restore.** `admin backup` copies the seal row and every row. `admin restore`
@@ -787,7 +805,7 @@ rule this ADR does not define, the result is a refusal with a named reason.
 | 38 | any | `verify-audit` without the checkpoint key | BROKEN: "seal records cannot be authenticated" | unchanged |
 | 39 | S4 | `accept-loss` or `repair-row` takes every break of the current segment | allowed | S3 |
 | 40 | S4 | `restart-chain` | allowed (rows 2 to 11, with segment k+1) | S3 |
-| 41 | S4, S5, S1 | retention purge | the rule of issue #5926 (§10.1 rule 7); until it is fixed, the segment restart command does not ship | per #5926 |
+| 41 | S4, S5, S1 | retention purge | runs; the break is kept in the signed retention anchor (v4 `purged_break`, §10.1 rule 7, #5926) and the verdict stays BROKEN | S4, S5 or S1, BROKEN |
 | 42 | S5 | `restart-chain` | a reclose (F9): `reclosed[]` records the changed segment as found and the current segment is closed too | S3 |
 | 43 | S5 | `accept-loss` or `repair-row` on the changed closed segment | refused (§7) | S5 |
 | 44 | S6 | `restart-chain`, `--resume-seal`, `accept-loss`, `repair-row`, purge, key change | refused: "a segment restart record is altered: restore a backup" (runbook option 2) | S6 |
