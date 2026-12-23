@@ -31,8 +31,11 @@ ADR-129 and the two drafts below are Proposed and wait for the owner's decision;
   rotation](../adr-draft-dek-rotation-reverse.md) (recommends no reverse command).
 - 5c, restart after a modified-row break: #4824, built as `admin audit repair-row` (option B of
   the [ADR draft](../adr-draft-audit-modified-row-repair.md)). A modified row with no original
-  copy, or no signed pin for its hash, stays `BROKEN`; the segment restart for it is designed in
-  [ADR-134](../adr-134-audit-segment-restart.md) (Proposed, not built).
+  copy, or no signed pin for its hash, stays `BROKEN`. The segment restart for it
+  ([ADR-134](../adr-134-audit-segment-restart.md), accepted) is **partly built, so the row is still
+  open**: `restart-chain` plans only (`--confirm` refuses), the verifier reads a restart record, and
+  every audit surface carries the notice of a restarted chain. Not built: the write, the
+  `RESTARTED` verdict and exit 7, the drill. The row becomes "works" when those land.
 - 5a and 5b, no audit high-water witness on PostgreSQL: #5016, built by #5249 (`audit.anchor_publication.dir`).
   Without that key, a restore of the whole PostgreSQL database to an earlier point while no server
   runs reads `VALID` in `audit verify`;
