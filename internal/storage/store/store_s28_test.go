@@ -105,7 +105,8 @@ func TestLocalStorage_S28_UpdateProjectFields_DBError(t *testing.T) {
 	// A storage error must surface as an error, never be collapsed into a clean
 	// matched=false (#2697 — a no-match means "the project is gone", which a
 	// caller is entitled to report as not-found; a broken DB is not that).
-	matched, err := ls.UpdateProjectFields(context.Background(), 1, "x", "", nil, time.Now())
+	empty := ""
+	matched, err := ls.UpdateProjectFields(context.Background(), 1, "x", &empty, nil, time.Now())
 	require.Error(t, err)
 	require.False(t, matched)
 }

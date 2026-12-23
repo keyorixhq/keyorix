@@ -160,9 +160,9 @@ func runSystemInit(cmd *cobra.Command, _ []string) error {
 
 	fmt.Printf("Keyorix initialised successfully\n\n")
 	fmt.Printf("Your workspace is ready:\n")
-	fmt.Printf("  +-- Project: %s\n", project)
-	fmt.Printf("  +-- Environments: %s\n", envList)
-	fmt.Printf("  +-- Admin user: %s (change password after first login)\n", username)
+	fmt.Printf("  +-- Project: %s\n", cliout.SanitizeForTerminal(project))
+	fmt.Printf("  +-- Environments: %s\n", cliout.SanitizeForTerminal(envList))
+	fmt.Printf("  +-- Admin user: %s (change password after first login)\n", cliout.SanitizeForTerminal(username))
 	fmt.Printf("\nNext steps:\n")
 	// A CA given with --ca-file applied to this command only: carry it into the login
 	// line, or the first thing a reader pastes fails on a self-signed server certificate.
@@ -173,7 +173,7 @@ func runSystemInit(cmd *cobra.Command, _ []string) error {
 			caArg = " --ca-file '" + strings.ReplaceAll(caFileFlag, "'", `'\''`) + "'"
 		}
 	}
-	fmt.Printf("  keyorix login --server %s --username %s%s\n", server, username, caArg)
+	fmt.Printf("  keyorix login --server %s --username %s%s\n", server, cliout.SanitizeForTerminal(username), caArg)
 	fmt.Printf("  keyorix mfa enroll      (required by default: secrets stay locked until the admin has a second factor)\n")
 	fmt.Printf("  keyorix mfa activate\n")
 	fmt.Printf("  keyorix secret create --name my-first-secret --interactive\n")

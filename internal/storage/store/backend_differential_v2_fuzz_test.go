@@ -497,7 +497,7 @@ func FuzzStorageBackendDifferentialV2(f *testing.F) {
 						m := bits&2 != 0
 						mfa = &m
 					}
-					ok, uerr := s.ls.UpdateProjectFields(ctx, p.ID, name2, name, mfa, diffAuditBaseTime)
+					ok, uerr := s.ls.UpdateProjectFields(ctx, p.ID, name2, &name, mfa, diffAuditBaseTime)
 					g, gerr := s.ls.GetProjectByName(ctx, name2)
 					return fmt.Sprintf("%s ok=%v get=%s/%q", diffClass(uerr), ok, diffClass(gerr), projNameOrNil(g))
 				})

@@ -381,7 +381,7 @@ func TestUpdateProject_DuplicateNameError(t *testing.T) {
 	require.NoError(t, err)
 
 	// Rename p1 to "proj-beta" — must hit the unique-name collision.
-	_, err = ls.UpdateProjectFields(ctx, p1.ID, "proj-beta", p1.Description, nil, time.Now())
+	_, err = ls.UpdateProjectFields(ctx, p1.ID, "proj-beta", projDesc(p1.Description), nil, time.Now())
 	require.Error(t, err)
 }
 

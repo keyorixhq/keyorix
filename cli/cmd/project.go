@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var projectCmd = &cobra.Command{
@@ -201,7 +202,7 @@ func printProjects(projects []projectListItem) {
 		if len(desc) > 40 {
 			desc = desc[:37] + "..."
 		}
-		fmt.Printf("%-5d %-30s %s\n", p.ID, p.Name, desc)
+		fmt.Printf("%-5d %-30s %s\n", p.ID, cliout.SanitizeForTerminal(p.Name), cliout.SanitizeForTerminal(desc))
 	}
 }
 
@@ -338,13 +339,13 @@ func runProjectDescribe(_ *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Project:      %s (id=%d)\n", p.Name, p.ID)
+	fmt.Printf("Project:      %s (id=%d)\n", cliout.SanitizeForTerminal(p.Name), p.ID)
 	if p.Description != "" {
-		fmt.Printf("Description:  %s\n", p.Description)
+		fmt.Printf("Description:  %s\n", cliout.SanitizeForTerminal(p.Description))
 	}
 	fmt.Printf("Environments: %d\n", len(envs))
 	for _, e := range envs {
-		fmt.Printf("  - %s (id=%d)\n", e.Name, e.ID)
+		fmt.Printf("  - %s (id=%d)\n", cliout.SanitizeForTerminal(e.Name), e.ID)
 	}
 	return nil
 }
@@ -619,7 +620,7 @@ func printProjectHealthTable(projectName string, s *projectHealthSummary) {
 			name = name[:27] + "..."
 		}
 		fmt.Printf("%-30s  %5d  %-8s  %s\n",
-			name, rs.Score, strings.ToUpper(rs.Band), topFactor)
+			cliout.SanitizeForTerminal(name), rs.Score, cliout.SanitizeForTerminal(strings.ToUpper(rs.Band)), cliout.SanitizeForTerminal(topFactor))
 	}
 }
 
@@ -672,7 +673,7 @@ func printEnvironmentsByID(envs []environmentItem, projectID uint) {
 	fmt.Printf("%-5s %s\n", "ID", "NAME")
 	fmt.Printf("%-5s %s\n", "-----", "--------------------")
 	for _, e := range envs {
-		fmt.Printf("%-5d %s\n", e.ID, e.Name)
+		fmt.Printf("%-5d %s\n", e.ID, cliout.SanitizeForTerminal(e.Name))
 	}
 }
 
@@ -740,7 +741,7 @@ func printEnvironmentTable(envs []environmentItem, projectName string) {
 	fmt.Printf("%-5s %s\n", "ID", "NAME")
 	fmt.Printf("%-5s %s\n", "-----", "--------------------")
 	for _, e := range envs {
-		fmt.Printf("%-5d %s\n", e.ID, e.Name)
+		fmt.Printf("%-5d %s\n", e.ID, cliout.SanitizeForTerminal(e.Name))
 	}
 }
 

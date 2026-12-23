@@ -181,11 +181,11 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("save credentials: %w", err)
 	}
 	if pin != nil {
-		fmt.Printf("Pinned the server's CA %s (saved to %s); later commands verify the server against it.\n", pin.Fingerprint, caFile)
+		fmt.Printf("Pinned the server's CA %s (saved to %s); later commands verify the server against it.\n", cliout.SanitizeForTerminal(pin.Fingerprint), caFile)
 	}
 
 	if skewResult, err := checkVersionSkew(ctx, verifyClient); err == nil && skewResult.Warning != "" {
-		fmt.Fprintln(os.Stderr, "Warning:", skewResult.Warning)
+		fmt.Fprintln(os.Stderr, "Warning:", cliout.SanitizeForTerminal(skewResult.Warning))
 	}
 
 	fmt.Printf("Logged in to %s as %s.\n", serverURL, username)

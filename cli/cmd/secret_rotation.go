@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ── rotate ───────────────────────────────────────────────────────────────────
@@ -114,8 +115,8 @@ func runSecretRotationSimulate(_ *cobra.Command, _ []string) error {
 }
 
 func printRotationDryRunResult(r *apiclient.RotationDryRunResult) {
-	fmt.Printf("Secret: %s (id %d)\n", derefStr(r.SecretName), derefInt(r.SecretId))
-	fmt.Printf("Backend: %s   Ref: %s\n", derefStr(r.Backend), derefStr(r.Ref))
+	fmt.Printf("Secret: %s (id %d)\n", cliout.SanitizeForTerminal(derefStr(r.SecretName)), derefInt(r.SecretId))
+	fmt.Printf("Backend: %s   Ref: %s\n", cliout.SanitizeForTerminal(derefStr(r.Backend)), cliout.SanitizeForTerminal(derefStr(r.Ref)))
 	fmt.Println()
 	fmt.Printf("%-20s %-6s %s\n", "CHECK", "RESULT", "MESSAGE")
 	fmt.Printf("%-20s %-6s %s\n", "--------------------", "------", "-------")
@@ -125,7 +126,7 @@ func printRotationDryRunResult(r *apiclient.RotationDryRunResult) {
 			if !derefBool(ch.Passed) {
 				result = "FAIL"
 			}
-			fmt.Printf("%-20s %-6s %s\n", derefStr(ch.Name), result, derefStr(ch.Message))
+			fmt.Printf("%-20s %-6s %s\n", cliout.SanitizeForTerminal(derefStr(ch.Name)), result, cliout.SanitizeForTerminal(derefStr(ch.Message)))
 		}
 	}
 	fmt.Println()

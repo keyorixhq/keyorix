@@ -1,0 +1,15 @@
+diff --git a/internal/storage/store/local_secrets.go b/internal/storage/store/local_secrets.go
+index 417e3a2d16..974ca48b0b 100644
+--- a/internal/storage/store/local_secrets.go
++++ b/internal/storage/store/local_secrets.go
+@@ -257,10 +257,6 @@ func deleteProjectCascade(tx *gorm.DB, id uint, softDeleteDays int) error {
+ 	// #370: like RestoreSecret, RestoreProject does NOT bring these shares back —
+ 	// "delete means gone" for sharing, whether the secret was deleted directly or
+ 	// via a project cascade.
+-	if err := tx.Where("secret_id IN (SELECT id FROM secret_nodes WHERE project_id = ?) AND deleted_at IS NULL", id).
+-		Delete(&models.ShareRecord{}).Error; err != nil {
+-		return fmt.Errorf("failed to revoke project secret shares: %w", err)
+-	}
+ 	// CWE-284 (#2798): SecretACL grants get the same treatment as DeleteSecret's
+ 	// per-secret path. They are a separate lifecycle from SecretNode, so left alone
+ 	// they would come back live on RestoreProject with zero re-authorization. Same

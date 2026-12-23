@@ -77,7 +77,7 @@ func runMachineTokenHygiene(cmd *cobra.Command, args []string) error {
 		if last == "" {
 			last = "never"
 		}
-		fmt.Printf("%-5d %-22s %-16s %-8d %-8s %s\n", derefInt(r.Id), cliout.SanitizeForTerminal(derefStr(r.Name)), derefStr(r.TokenPrefix)+"…", derefInt(r.MachineIdentityId), machineHygieneFlagLabel(r), last)
+		fmt.Printf("%-5d %-22s %-16s %-8d %-8s %s\n", derefInt(r.Id), cliout.SanitizeForTerminal(derefStr(r.Name)), cliout.SanitizeForTerminal(derefStr(r.TokenPrefix))+"…", derefInt(r.MachineIdentityId), machineHygieneFlagLabel(r), last)
 	}
 	return nil
 }

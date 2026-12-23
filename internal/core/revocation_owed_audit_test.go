@@ -286,7 +286,7 @@ func revKinds() []revKind {
 			mutate: func(w *satWorld, c *KeyorixCore, s any) error {
 				p := s.(*models.Project)
 				on := true
-				_, err := c.UpdateProject(WithMutationAuditActor(ctx, w.f.adminID), p.ID, p.Name, p.Description, &on)
+				_, err := c.UpdateProject(WithMutationAuditActor(ctx, w.f.adminID), p.ID, p.Name, projDesc(p.Description), &on)
 				return err
 			}},
 		{name: "expire-role-grants",
