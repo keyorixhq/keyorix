@@ -44,7 +44,6 @@ REG-1 scripts/ci/guardinputs/legfold_test.go
 REG-1 scripts/ci/shadowprobe/main_test.go
 REG-1 scripts/fuzzing/configspace/configspace_test.go
 REG-1 scripts/fuzzing/configspace/run_test.go
-REG-1 scripts/fuzzing/depmatrix/depmatrix_test.go
 REG-1 server/admin/posture_test.go
 REG-1 server/admin/restore_shipped_compose_config_test.go
 REG-1 server/admin_generate_secrets_integration_test.go

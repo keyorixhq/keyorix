@@ -30,10 +30,12 @@ import (
 // The derivation is a pure function of the tree (12 of 12 runs byte-identical,
 // also under GOMAXPROCS 1..3), so a failure here is real staleness, not a flake:
 // a change to a handler, to internal/core or to the route inventory altered a
-// derived column and the two files were not regenerated. PR CI does not run this
-// test (the test-suite legs are skipped there); the merge queue does, so the
-// first sign of a missed regeneration is a queue failure, and every entry
-// stacked behind the stale one inherits it. The message below therefore names
+// derived column and the two files were not regenerated. The test-suite legs are
+// skipped on PRs, but the docs-guards job runs this test on a PR that touches one
+// of its inputs (scripts/ci/guard-inputs.d/server__authzdiff__matrix_derived_fresh_test.go.tsv);
+// the merge queue runs it for every entry, so a missed regeneration the row does
+// not cover still shows first as a queue failure, and every entry stacked behind
+// the stale one inherits it. The message below therefore names
 // the operations and core rows that differ, not only the first differing lines.
 func TestMatrixIsCurrent(t *testing.T) {
 	if testing.Short() {
