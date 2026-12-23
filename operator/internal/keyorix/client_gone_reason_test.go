@@ -79,13 +79,14 @@ func TestClient_404IsGoneOnlyWithServerReason(t *testing.T) {
 	}
 }
 
-// The 403 case is unchanged by the 404 rule: a bare 403 with no body is still gone.
-func TestClient_403StaysGoneWithoutReason(t *testing.T) {
+// A bare 403 with no body is not gone either (OPERATOR-403-1): it is ErrAccessDenied.
+func TestClient_403WithoutReasonIsAccessDenied(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer srv.Close()
 	_, err := New(srv.URL, "tok").FetchValue(context.Background(), "app/production/db")
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, ErrSecretGone))
+	assert.False(t, errors.Is(err, ErrSecretGone))
+	assert.True(t, errors.Is(err, ErrAccessDenied))
 }

@@ -4,9 +4,9 @@ package controller
 // secret is SUSPENDED or EXPIRED, or about to expire (FIX-3175B, following ERRMAP-1).
 //
 // Policy (Andrei, 2026-10-13):
-//   - A fetch that fails for any reason other than a definitive "gone / access
-//     revoked" answer (server unreachable, timeout, 5xx, a missing token Secret) never
-//     modifies the target Secret; the error condition is set and the reconcile retries.
+//   - A fetch that fails for any reason other than a definitive "gone" answer (a 404
+//     with the server's secret_not_found reason) never modifies the target Secret:
+//     server unreachable, timeout, 5xx, 401, any 403, a missing token Secret; the error condition is set and the reconcile retries.
 //   - EXPIRED: that ref's keys keep their last value (Retain); the target's other keys
 //     keep syncing in the same single update. No setting.
 //   - SUSPENDED: spec.onSuspend, Retain (default) freezes that ref's keys like an expiry;

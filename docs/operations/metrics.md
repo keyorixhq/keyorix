@@ -87,6 +87,7 @@ Served at: operator manager metrics endpoint (controller-runtime registry)
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
+| `keyorix_operator_access_denied_total` | counter | - | KeyorixSecret reconciles where a value read was refused with HTTP 403 and no recognised reason (from Keyorix or anything in front of it); the target Secret was kept untouched. |
 | `keyorix_operator_auth_failures_total` | counter | - | KeyorixSecret reconciles where Keyorix rejected the operator's own credential (HTTP 401); the target Secret was kept untouched. |
 | `keyorix_operator_fetch_errors_total` | counter | `reason` | KeyorixSecret reconciles where Keyorix could not answer a value read (reason=unreachable\|timeout\|server_error); the target Secret was kept untouched. |
 | `keyorix_operator_mass_revocation_suspected_total` | counter | - | KeyorixSecret reconciles where the mass-revocation circuit breaker withheld a confirmed-gone/revoked wipe pending an explicit keyorix.io/confirm-prune ack. |

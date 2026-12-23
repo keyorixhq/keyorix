@@ -13,4 +13,5 @@ the operator retries with backoff. The target Secret keeps its last synced value
 server is upgraded. The same message appears behind a proxy or with a wrong `keyorixURL` path
 that answers 404; nothing is deleted in that case either.
 
-Unchanged: a 403 still counts as revoked and follows `prunePolicy`; a 401 never wipes.
+A 401 never wipes, and since #5977 a 403 never wipes either (see "Kubernetes operator: a
+403 no longer removes a synced Secret").
