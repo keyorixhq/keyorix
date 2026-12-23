@@ -175,8 +175,9 @@ func (ls *LocalStorage) GetProjectByName(ctx context.Context, name string) (*mod
 	return &project, nil
 }
 
-// UpdateProjectFields persists name, description and updated_at — plus
-// require_mfa only when requireMFA is non-nil — onto a live project row. See
+// UpdateProjectFields persists name and updated_at — plus description only when
+// description is non-nil (#5892) and require_mfa only when requireMFA is non-nil —
+// onto a live project row. See
 // the storage.Storage interface doc for the two things the full-row
 // UpdateProject this replaced (a bare Save) got wrong: resurrecting a
 // concurrently deleted project, and reverting a concurrently enabled ADR-037
@@ -184,12 +185,14 @@ func (ls *LocalStorage) GetProjectByName(ctx context.Context, name string) (*mod
 //
 // GORM adds `deleted_at IS NULL` for this soft-delete model, which is the clause
 // that stops the resurrection.
-func (ls *LocalStorage) UpdateProjectFields(ctx context.Context, id uint, name, description string, requireMFA *bool, updatedAt time.Time) (bool, error) {
+func (ls *LocalStorage) UpdateProjectFields(ctx context.Context, id uint, name string, description *string, requireMFA *bool, updatedAt time.Time) (bool, error) {
 	cols := map[string]any{
 		"name":        name,
 		"name_folded": identity.FoldProjectName(name), // a map update runs no BeforeSave hook
-		"description": description,
-		"updated_at":  updatedAt.UTC(), // a map update runs no NowFunc
+		"updated_at":  updatedAt.UTC(),                // a map update runs no NowFunc
+	}
+	if description != nil {
+		cols["description"] = *description
 	}
 	if requireMFA != nil {
 		cols["require_mfa"] = *requireMFA

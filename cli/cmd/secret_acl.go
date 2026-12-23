@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var secretACLCmd = &cobra.Command{
@@ -57,7 +58,7 @@ var secretACLListCmd = &cobra.Command{
 			}
 			fmt.Printf("%-6s %-10s %-12s %s\n", "ID", "USER_ID", "GRANTED_BY", "PERMISSIONS")
 			for _, a := range acls {
-				fmt.Printf("%-6d %-10d %-12d %s\n", derefSecretInt(a.Id), derefSecretInt(a.UserId), derefSecretInt(a.GrantedBy), strings.Join(derefStrSlice(a.Permissions), ","))
+				fmt.Printf("%-6d %-10d %-12d %s\n", derefSecretInt(a.Id), derefSecretInt(a.UserId), derefSecretInt(a.GrantedBy), cliout.SanitizeForTerminal(strings.Join(derefStrSlice(a.Permissions), ",")))
 			}
 			return nil
 		})

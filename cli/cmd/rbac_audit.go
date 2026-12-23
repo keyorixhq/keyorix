@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ── audit-logs ──────────────────────────────────────────────────────────────────
@@ -73,7 +74,7 @@ func printRBACAuditEntry(e apiclient.RBACAuditLogEntry) { // NOSONAR -- domain-d
 	if e.CreatedAt != nil {
 		when = e.CreatedAt.UTC().Format(time.RFC3339)
 	}
-	fmt.Printf("  [%s] %s", when, derefStr(e.Action))
+	fmt.Printf("  [%s] %s", when, cliout.SanitizeForTerminal(derefStr(e.Action)))
 	if e.ActorUserId != nil {
 		fmt.Printf(" by user %d", *e.ActorUserId)
 	}
@@ -93,7 +94,7 @@ func printRBACAuditEntry(e apiclient.RBACAuditLogEntry) { // NOSONAR -- domain-d
 		fmt.Printf(" @ project %d", *e.ProjectId)
 	}
 	if e.Details != nil && *e.Details != "" {
-		fmt.Printf(" (%s)", *e.Details)
+		fmt.Printf(" (%s)", cliout.SanitizeForTerminal(*e.Details))
 	}
 	fmt.Println()
 }
@@ -249,8 +250,8 @@ func writeMatrixTable(out io.Writer, rows []apiclient.PermissionMatrixRow) error
 	_, _ = fmt.Fprintln(tw, "USERNAME\tEMAIL\tROLE\tPERMISSION\tSCOPE\tPROJECT\tEXPIRES")
 	for _, r := range rows {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			derefStr(r.Username), derefStr(r.Email), derefStr(r.RoleName), derefStr(r.PermissionName),
-			derefMatrixScope(r.Scope), derefStr(r.ProjectName), matrixExpiresAt(r.ExpiresAt))
+			cliout.SanitizeForTerminal(derefStr(r.Username)), cliout.SanitizeForTerminal(derefStr(r.Email)), cliout.SanitizeForTerminal(derefStr(r.RoleName)), cliout.SanitizeForTerminal(derefStr(r.PermissionName)),
+			cliout.SanitizeForTerminal(derefMatrixScope(r.Scope)), cliout.SanitizeForTerminal(derefStr(r.ProjectName)), matrixExpiresAt(r.ExpiresAt))
 	}
 	return tw.Flush()
 }

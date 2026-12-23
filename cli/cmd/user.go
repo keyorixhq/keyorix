@@ -23,6 +23,7 @@ import (
 	openapitypes "github.com/oapi-codegen/runtime/types"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var userCmd = &cobra.Command{
@@ -60,7 +61,7 @@ type remoteUser struct {
 
 func printRemoteUser(u *remoteUser) {
 	fmt.Printf("ID: %d\nUsername: %s\nEmail: %s\nDisplay: %s\nActive: %t\nCreated: %s\nUpdated: %s\n",
-		u.ID, u.Username, u.Email, u.DisplayName, u.Active, u.CreatedAt, u.UpdatedAt)
+		u.ID, cliout.SanitizeForTerminal(u.Username), cliout.SanitizeForTerminal(u.Email), cliout.SanitizeForTerminal(u.DisplayName), u.Active, cliout.SanitizeForTerminal(u.CreatedAt), cliout.SanitizeForTerminal(u.UpdatedAt))
 }
 
 // remoteUserLabel resolves "user <id> (<email>)" via GET /api/v1/users/{id}. A lookup
@@ -225,14 +226,14 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 	if payload.User != nil {
 		u = *payload.User
 	}
-	fmt.Printf("User created: id=%d username=%s email=%s\n", u.ID, u.Username, u.Email)
+	fmt.Printf("User created: id=%d username=%s email=%s\n", u.ID, cliout.SanitizeForTerminal(u.Username), cliout.SanitizeForTerminal(u.Email))
 
 	if payload.SetupLink != nil {
 		sl := payload.SetupLink
 		if sl.Delivered {
-			fmt.Printf("Setup link delivered to %s via %s.\n", sl.Email, sl.Channel)
+			fmt.Printf("Setup link delivered to %s via %s.\n", cliout.SanitizeForTerminal(sl.Email), cliout.SanitizeForTerminal(sl.Channel))
 		} else {
-			fmt.Printf("Setup link (relay this to %s securely — it is single-use and expires):\n  %s\n", sl.Email, sl.LinkForAdmin)
+			fmt.Printf("Setup link (relay this to %s securely — it is single-use and expires):\n  %s\n", cliout.SanitizeForTerminal(sl.Email), cliout.SanitizeForTerminal(sl.LinkForAdmin))
 		}
 	}
 	if payload.OneTimePassword != nil {
@@ -244,7 +245,7 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 		// alert line - 1; see internal/connect/vault.go for the same
 		// constraint documented at its own suppression site).
 		// codeql[go/clear-text-logging]
-		fmt.Printf("One-time password for %s (relay securely — it must be changed on first login):\n  %s\n", otp.Email, otp.OTPValue)
+		fmt.Printf("One-time password for %s (relay securely — it must be changed on first login):\n  %s\n", cliout.SanitizeForTerminal(otp.Email), otp.OTPValue) //textsafety:raw server-minted one-time password shown once, must copy byte for byte
 		if !otp.ExpiresAt.IsZero() {
 			fmt.Printf("Expires: %s (UTC). After that, login with it is refused like a wrong password; send a setup link (user resend-setup-link) or re-create the user.\n",
 				otp.ExpiresAt.UTC().Format(time.RFC3339))
@@ -427,7 +428,7 @@ func runUserUpdate(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("User updated: id=%d username=%s email=%s\n", u.ID, u.Username, u.Email)
+	fmt.Printf("User updated: id=%d username=%s email=%s\n", u.ID, cliout.SanitizeForTerminal(u.Username), cliout.SanitizeForTerminal(u.Email))
 	return nil
 }
 
@@ -537,7 +538,7 @@ func runUserList(_ *cobra.Command, _ []string) error {
 	fmt.Printf("Total: %d\n", data.Total)
 	fmt.Printf("%-6s %-20s %-30s %-10s\n", "ID", "USERNAME", "EMAIL", "ACTIVE")
 	for _, u := range data.Users {
-		fmt.Printf("%-6d %-20s %-30s %-10t\n", u.ID, u.Username, u.Email, u.Active)
+		fmt.Printf("%-6d %-20s %-30s %-10t\n", u.ID, cliout.SanitizeForTerminal(u.Username), cliout.SanitizeForTerminal(u.Email), u.Active)
 	}
 	return nil
 }
@@ -734,9 +735,9 @@ var userResendSetupLinkCmd = &cobra.Command{
 		}
 		fmt.Printf("Setup link reissued for %s.\n", label)
 		if prov.Delivered {
-			fmt.Printf("Setup link delivered to %s via %s.\n", prov.Email, prov.Channel)
+			fmt.Printf("Setup link delivered to %s via %s.\n", cliout.SanitizeForTerminal(prov.Email), cliout.SanitizeForTerminal(prov.Channel))
 		} else {
-			fmt.Printf("Setup link (relay this to %s securely — it is single-use and expires):\n  %s\n", prov.Email, prov.LinkForAdmin)
+			fmt.Printf("Setup link (relay this to %s securely — it is single-use and expires):\n  %s\n", cliout.SanitizeForTerminal(prov.Email), cliout.SanitizeForTerminal(prov.LinkForAdmin))
 		}
 		return nil
 	},
@@ -830,7 +831,7 @@ func runUserReissueOneTimePassword(_ *cobra.Command, args []string) error {
 	// Intentional one-time display to the admin who ran this command -- the only
 	// channel by which a freshly issued OTP can reach them (same as user create).
 	// codeql[go/clear-text-logging]
-	fmt.Printf("One-time password for %s (relay securely — it is shown only once and must be changed on first login; the user's existing sessions have ended):\n  %s\n", otp.Email, otp.OTPValue)
+	fmt.Printf("One-time password for %s (relay securely — it is shown only once and must be changed on first login; the user's existing sessions have ended):\n  %s\n", cliout.SanitizeForTerminal(otp.Email), otp.OTPValue) //textsafety:raw server-minted one-time password shown once, must copy byte for byte
 	if !otp.ExpiresAt.IsZero() {
 		fmt.Printf("Expires: %s (UTC). After that, login with it is refused like a wrong password; reissue another with `keyorix user reissue-one-time-password`.\n",
 			otp.ExpiresAt.UTC().Format(time.RFC3339))

@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ── list-roles ──────────────────────────────────────────────────────────────────
@@ -96,7 +98,7 @@ func runRBACListUserRoles(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Printf("Roles assigned to user '%s':\n", rbacListUserRolesEmail)
 		for _, role := range roles {
-			fmt.Printf("  - %s\n", derefStr(role.Name))
+			fmt.Printf("  - %s\n", cliout.SanitizeForTerminal(derefStr(role.Name)))
 		}
 		return nil
 	})
