@@ -789,6 +789,11 @@ Secret manifest as long as you keep database backups taken under it.
      replica's version 3 rows, and verification reports that as BROKEN, by design
      (ADR-029 amendment "hash version 3";
      [upgrading.d/audit-hash-version-3.md](upgrading.d/audit-hash-version-3.md)).
+     With the Helm chart and `server.replicas` above 1 (rendered as
+     `RollingUpdate`), scale the server Deployment to 0 and wait until no server pod
+     is left before `helm upgrade`; the note has the commands. There is no way back
+     to v0.97.0 (schema epoch 10) or any release below epoch 15 except restoring a
+     backup taken before the upgrade.
    - Do not run audit purges (`POST /api/v1/admin/jobs/purge-audit-logs`), key
      rotations or restores until the rollout has finished. A purge that lands on an
      old replica is refused. After a purge, old replicas report the audit chain

@@ -170,6 +170,9 @@ INDETERMINATE beats VALID). Strings are from `internal/auditverify/verify.go`.
 | `event #N's recorded entry_hash does not match the row's contents — the row was changed after it was written` | content | The row changed after it was written: tampering, or storage corruption. |
 | `event #N's prev_hash does not link to the preceding event (row inserted, deleted, or reordered)` | linkage | Tampering, a manual `DELETE`, or a database restored/merged from two sources. `#N` is the first row **after** the hole (deleting #16 reports #17), or the first of two swapped rows. |
 | `event #N has no entry_hash (chain data removed after a chained region began)` | content | Hash columns blanked or rows replaced by unchained rows. |
+| `event #N has no hash_version after an earlier row carried one: ...` | content | An older server (schema epoch below 15, for example a v0.97.0 replica left running during a rolling upgrade) wrote the row, or its `hash_version` was removed. Section 3d. |
+| `event #N carries hash_version V, which is not a known version (known: none, 3)` | content | The column was edited, or a newer server's rows read by an older verifier: upgrade the verifier first. Section 3d. |
+| `event #N carries hash_version V but no entry_hash: ...` | content | The column was set on an unchained row by hand; the server never writes that. Section 3d. |
 | `audit trail truncated below signed checkpoint #N: it certified X chained events, only Y remain` | truncation | Rows removed from the tail, **or** the database is an older state (restore, stale copy, PITR). Section 4. |
 | `audit trail truncated below the certified high-water mark: N events were previously certified, only M remain` (captured, section 3a; no `first broken id` line) | truncation | Same as above, against the separate signed high-water row. |
 | `audit event #N certified by checkpoint #M is missing (tail-truncation or genesis re-seed)` | truncation | Same; "genesis re-seed" means a whole replacement chain. |
@@ -452,6 +455,31 @@ chain BROKEN, never VALID.
 `keyorix-server admin audit repair-row` writes a repair (section 7, option 4). If you see
 REPAIRED on a deployment where nobody ran one, treat it like any other break and keep the
 evidence (section 6): the record names the operator, the approver and the host user.
+
+### 3d. hash_version breaks (audit hash version 3, schema epoch 15)
+
+From schema epoch 15 every row the server appends carries `hash_version` 3, and the hash
+covers `machine_identity_id`. Rows from before the upgrade keep `hash_version` NULL. Once
+a versioned row exists, every later row must be versioned, so a writer cannot fall back to
+the older encoding.
+
+- **NULL after a versioned row, after an upgrade.** The usual cause is an old replica that
+  kept serving while the first epoch-15 replica started (a Helm `RollingUpdate` with
+  `server.replicas` above 1). Check the row's `event_time` against the rollout and which
+  pod wrote it. Stop every old replica now: each further row it writes is another break.
+  Accepted-loss seals cover only missing rows, `audit repair-row` needs a proven original
+  and there is none (the row is genuine, written in the old encoding), and
+  `keyorix audit migrate-chain-encoding` refuses a chain that breaks the version rules. So this
+  break cannot be repaired in place. Keep the evidence (section 6). The way back is to
+  restore the backup taken before the upgrade, which loses everything written since; or
+  keep the database and treat it as section 7 describes, with the cause recorded.
+- **NULL after a versioned row, no upgrade in progress, or any unknown version.** Someone
+  edited the column: treat it as tampering (section 5).
+- **Unknown version on a database a newer release wrote.** An older verifier is reading
+  it. Re-run with the verifier from the server's release before anything else.
+
+The upgrade procedure that avoids the first case is in
+[upgrading.d/audit-hash-version-3.md](../upgrading.d/audit-hash-version-3.md).
 
 ## 4. Benign causes first
 
