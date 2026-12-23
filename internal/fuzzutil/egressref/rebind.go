@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,8 +25,9 @@ import (
 //
 // What it does NOT verify: a real DNS server, real network resolution, the cgo resolver,
 // /etc/hosts or search-domain handling (the name is rooted), or a site configured with an
-// egress proxy (the dial then targets the proxy). It replaces a process-global variable,
-// so a caller must not run in parallel with a test that resolves names.
+// egress proxy (the dial then targets the proxy). The installed server is process-global,
+// so a caller must not run in parallel with a test that resolves names (it would be
+// answered by the stub), but installing and restoring are race-free against a dial.
 
 // rebindName is the rooted host the targets dial. It is not any site's real host: the
 // guard is the same netutil.Dialer whatever the name is.
@@ -47,12 +49,40 @@ func NewRebindDNS(first, after []Addr) *RebindDNS {
 	return &RebindDNS{first: first, after: after}
 }
 
-// Install points net.DefaultResolver at the server (Go's own resolver, PreferGo) and
-// returns the function that puts the previous one back.
+// activeRebind is the server the process-wide resolver answers from, nil when none is
+// installed. It is the only thing Install and restore write.
+var activeRebind atomic.Pointer[RebindDNS]
+
+// net.DefaultResolver is replaced exactly once, here, before any test goroutine exists,
+// and never written again. Install used to assign the variable and restore to assign it
+// back, which raced with any dial still running in the process (a storage background job
+// a test leaked, a scheduler): the variable is read without synchronisation by every
+// lookup. Now Install and restore only swap activeRebind, an atomic, and the resolver
+// reads it per lookup.
+//
+// With no server installed the resolver dials the real address, so a test that does not
+// use RebindDNS resolves as before, except that it runs Go's own resolver (PreferGo)
+// rather than the cgo one on platforms where that is the default.
+func init() {
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dialActive}
+}
+
+// dialActive is the Dial of the process-wide resolver: the installed server when there is
+// one, the network otherwise.
+func dialActive(ctx context.Context, network, address string) (net.Conn, error) {
+	if s := activeRebind.Load(); s != nil {
+		return s.dial(ctx, network, address)
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, network, address)
+}
+
+// Install makes the process-wide resolver (Go's own, PreferGo) answer from the server and
+// returns the function that puts the previously installed server (or none) back. It
+// writes no global variable other than an atomic, so it is safe while a dial is running.
 func (s *RebindDNS) Install() (restore func()) {
-	orig := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: s.dial}
-	return func() { net.DefaultResolver = orig }
+	prev := activeRebind.Swap(s)
+	return func() { activeRebind.Store(prev) }
 }
 
 // Queries returns how many A and AAAA queries the server has answered.
