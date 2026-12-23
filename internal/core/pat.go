@@ -72,6 +72,11 @@ func (c *KeyorixCore) CreateOwnPAT(ctx context.Context, userID uint, name string
 	if strings.TrimSpace(name) == "" {
 		return nil, validationError(fmt.Errorf("%s: token name is required", i18n.T("ErrorValidation", nil)))
 	}
+	// The stored name is the trimmed one, so that is what is checked. A token cannot be
+	// renamed, so no stored row needs the unchanged-name allowance the updates have.
+	if err := checkNameText("token name", "name", strings.TrimSpace(name)); err != nil {
+		return nil, validationError(err)
+	}
 	// nil = never expires; an expiry at or before now is refused here, in core, so
 	// every caller is covered, not only the HTTP handler.
 	if expiresAt != nil && !expiresAt.After(c.now()) {

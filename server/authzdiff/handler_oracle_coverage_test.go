@@ -105,7 +105,10 @@ func grpcTwins(ops []matrixOp) map[string][]string {
 	return out
 }
 
-func handlerOracleMarkdown(tb testing.TB) (string, int, int) {
+// handlerOracleMarkdown returns the doc, the REST ops that had no family before the batch
+// and the ones left without after it, and the batch ops that have since gained another
+// family (their spec was described after batch 1 landed); they stay in the batch.
+func handlerOracleMarkdown(tb testing.TB) (string, int, int, []string) {
 	doc, err := openapi3.NewLoader().LoadFromFile(filepath.Join(srcpath.RepoRoot(), "server", "http", "handlers", "openapi.yaml"))
 	if err != nil {
 		tb.Fatal(err)
@@ -131,6 +134,7 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int) {
 	}
 	var rows []row
 	var before, after int
+	var overlap []string
 	for _, op := range ops {
 		var f []string
 		if len(cov[op.Key]) > 0 {
@@ -149,6 +153,8 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int) {
 		if op.Layer == "rest" {
 			if pre == 0 {
 				before++
+			} else if batch[op.Key] {
+				overlap = append(overlap, op.Key)
 			}
 			if len(f) == 0 {
 				after++
@@ -168,6 +174,9 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int) {
 	b.WriteString("G5 a gated op refuses anonymous and garbage credentials (and a principal without grants where a global permission gate applies).\n\n")
 	fmt.Fprintf(&b, "## Count\n\nREST ops with no oracle family: **%d before, %d after** this batch. ", before, after)
 	b.WriteString("gRPC ops with no oracle family: 0 before and after (every RPC is reached by grpc-protoreflect).\n\n")
+	if len(overlap) > 0 {
+		fmt.Fprintf(&b, "Batch ops that have since gained another family (counted in neither number, still checked by batch 1): `%s`.\n\n", strings.Join(overlap, "`, `"))
+	}
 	b.WriteString("## Batch 1 (top 10 by risk: unauthenticated or low-privilege reachable first, then writes, then secret-returning)\n\n")
 	twins := grpcTwins(ops)
 	for i, g := range genericBatch1 {
@@ -192,7 +201,7 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int) {
 		}
 		fmt.Fprintf(&b, "| `%s` | %v | %v | %s |\n", r.op.Key, r.op.Mutating, r.op.SecretReading, fs)
 	}
-	return b.String(), before, after
+	return b.String(), before, after, overlap
 }
 
 func flags(op matrixOp) string {
@@ -211,7 +220,7 @@ func flags(op matrixOp) string {
 
 func TestHandlerOracleCoverageIsCurrent(t *testing.T) {
 	g := guardrules.Rollout(t)
-	got, before, after := handlerOracleMarkdown(g)
+	got, before, after, overlap := handlerOracleMarkdown(g)
 	path := filepath.Join(srcpath.RepoRoot(), "docs", "fuzzing", "handler-oracle-coverage.md")
 	if os.Getenv("HANDLER_ORACLE_REGEN") != "" {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
@@ -220,7 +229,7 @@ func TestHandlerOracleCoverageIsCurrent(t *testing.T) {
 	} else if want, err := os.ReadFile(path); err != nil || string(want) != got {
 		g.Fatalf("docs/fuzzing/handler-oracle-coverage.md is stale; regenerate with HANDLER_ORACLE_REGEN=1 go test ./server/authzdiff -run TestHandlerOracleCoverageIsCurrent")
 	}
-	if before-after != len(genericBatch1) {
-		g.Errorf("batch 1 lists %d ops but only %d were previously uncovered (an op is in the batch that already had a family, or is not in matrix.json)", len(genericBatch1), before-after)
+	if before-after+len(overlap) != len(genericBatch1) {
+		g.Errorf("batch 1 lists %d ops but only %d were uncovered or have since gained a family (an op in the batch is not a REST op of matrix.json)", len(genericBatch1), before-after+len(overlap))
 	}
 }

@@ -4438,6 +4438,45 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
   /api/v1/secret-templates/{id}:
+    put:
+      tags: [Secrets]
+      summary: Update a secret template
+      description: >-
+        Requires secrets.write. Replaces every field of the template: a field left out
+        of the body is cleared, and `name` is required.
+      operationId: updateSecretTemplate
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+                description: {type: string}
+                default_classification: {type: string}
+                default_tags: {type: string, description: "Comma-separated tag names."}
+                description_pattern: {type: string}
+                rotation_hint_days: {type: integer}
+      responses:
+        '200':
+          description: Envelope `{data, message}`. `data` is the updated template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/SecretTemplate'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Secrets]
       summary: Delete a secret template
@@ -5574,6 +5613,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
   /api/v1/rotation-policies/evaluate:
     get:
@@ -5675,6 +5715,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
     delete:
       tags: [RotationPolicies]
       summary: Delete a rotation policy
