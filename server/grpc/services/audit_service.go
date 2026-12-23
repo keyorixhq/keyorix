@@ -143,7 +143,18 @@ func (s *AuditGRPCService) acquireStreamSlot(actor *interceptors.UserContext) (f
 // whose authority drops below the target's, mid-stream keeps receiving the live
 // audit feed until the stream's natural end. ReauthorizeImpersonation runs the
 // identical MT-007 check this ticker's HTTP counterpart already applies.
-func (s *AuditGRPCService) reauthorizeAuditStream(ctx context.Context, actor *interceptors.UserContext) error {
+func (s *AuditGRPCService) reauthorizeAuditStream(ctx context.Context, actor *interceptors.UserContext) (err error) {
+	// A client cancel (or deadline) that lands while a check below is reading
+	// storage surfaces as a storage error ("context canceled"), which the checks
+	// map to PermissionDenied. That is not a verdict on the principal: the stream
+	// ends because the client is gone, so report the context error, as drain does.
+	defer func() {
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				err = ctxErr
+			}
+		}
+	}()
 	if err := authorizeGlobal(ctx, s.core, actor, permAuditRead); err != nil {
 		return err
 	}
