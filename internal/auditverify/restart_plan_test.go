@@ -6,6 +6,7 @@ package auditverify_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
 func planRestart(c *restartChain, expect uint64) (*auditverify.RestartPlan, error) {
@@ -141,4 +144,104 @@ func TestPlanRestart_Refusals(t *testing.T) {
 			requireRestartRefused(t, err, "upgrade first")
 		})
 	})
+}
+
+// writeRestart signs rec and writes it with its genesis row through the
+// store's restart transaction, as the command does; it keeps the fixture's
+// seal list in step and returns the genesis id.
+func writeRestart(c *restartChain, rec *auditverify.Seal) (uint, error) {
+	c.t.Helper()
+	payload, err := json.Marshal(rec)
+	require.NoError(c.t, err)
+	line := auditverify.SignSealLine(payload, fixedCheckpointKey, "v1")
+	old := strings.Join(c.lines, "\n")
+	next := line
+	if len(c.lines) > 0 {
+		next = old + "\n" + line
+	}
+	id, err := c.local.AppendAuditSegmentRestart(c.ctx, &store.AuditSegmentRestart{OldSeals: old, OldFound: len(c.lines) > 0, NewSeals: next,
+		DeploymentID: c.dep, Segment: rec.Segment, RecordDigest: digestOf(payload), At: time.Date(2026, 12, 20, 10, 15, 3, 0, time.UTC)})
+	if err == nil {
+		c.lines, c.digests = append(c.lines, line), append(c.digests, digestOf(payload))
+	}
+	return id, err
+}
+
+func countRows(c *restartChain, where string, args ...any) int64 {
+	c.t.Helper()
+	var n int64
+	require.NoError(c.t, c.db.Model(&models.AuditEvent{}).Where(where, args...).Count(&n).Error)
+	return n
+}
+
+// The planner, the record and the store's restart transaction together: a
+// chain broken at row 5, then (after the first restart) at row 11, reads
+// RESTARTED after each restart and its certified head.
+func TestPlanRestart_StoreWritesRestart_Restarted(t *testing.T) {
+	onBothBackends(t, func(t *testing.T, e depEnv) {
+		c := newRestartChain(e, depA, 5)
+		c.exec("UPDATE audit_events SET description = ? WHERE id = 5", "forged")
+		p, err := planRestart(c, 5)
+		require.NoError(t, err)
+		p.RollbackCheck = "none"
+		g, err := writeRestart(c, p.Record(restartIdentity()))
+		require.NoError(t, err)
+		assert.Equal(t, uint(10), g)
+		c.events(2)
+		c.certify(9 + 3)
+		requireRestarted(t, c.verify(auditverify.Options{}))
+
+		c.exec("UPDATE audit_events SET description = ? WHERE id = 11", "forged")
+		p, err = planRestart(c, 11)
+		require.NoError(t, err)
+		p.RollbackCheck = "none"
+		_, err = writeRestart(c, p.Record(restartIdentity()))
+		require.NoError(t, err)
+		c.events(1)
+		c.certify(9 + 3 + 2)
+		r := c.verify(auditverify.Options{})
+		requireRestarted(t, r)
+		require.Len(t, r.Segments, 3)
+	})
+}
+
+// The restart transaction writes the record and the genesis row or neither:
+// a seal row that moved since the plan, or a genesis insert that fails after
+// the seal row was swapped, leaves both as they were.
+func TestAppendAuditSegmentRestart_BothOrNeither(t *testing.T) {
+	onBothBackends(t, func(t *testing.T, e depEnv) {
+		c := newRestartChain(e, depA, 5)
+		c.exec("UPDATE audit_events SET description = ? WHERE id = 5", "forged")
+		p, err := planRestart(c, 5)
+		require.NoError(t, err)
+		p.RollbackCheck = "none"
+		rec := p.Record(restartIdentity())
+
+		c.lines = []string{"stale"}
+		_, err = writeRestart(c, rec)
+		require.ErrorIs(t, err, store.ErrAuditSealsChanged)
+		c.lines = nil
+		assert.Zero(t, countRows(c, "event_type = ?", genesisEvent))
+		assert.Zero(t, countMeta(c, "audit_seals"))
+
+		if c.db.Dialector.Name() == "postgres" {
+			c.exec(`CREATE FUNCTION refuse_genesis() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+			c.exec(`CREATE TRIGGER refuse_genesis BEFORE INSERT ON audit_events FOR EACH ROW WHEN (NEW.event_type = 'system.audit_chain_restarted') EXECUTE FUNCTION refuse_genesis()`)
+		} else {
+			c.exec(`CREATE TRIGGER refuse_genesis BEFORE INSERT ON audit_events WHEN NEW.event_type = 'system.audit_chain_restarted' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		}
+		_, err = writeRestart(c, rec)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "refused")
+		assert.Zero(t, countRows(c, "event_type = ?", genesisEvent))
+		assert.Zero(t, countMeta(c, "audit_seals"), "the seal row swap is rolled back with the failed genesis insert")
+		requireBrokenWith(t, c.verify(auditverify.Options{}), "")
+	})
+}
+
+func countMeta(c *restartChain, key string) int64 {
+	c.t.Helper()
+	var n int64
+	require.NoError(c.t, c.db.Model(&models.SystemMetadata{}).Where("key = ?", key).Count(&n).Error)
+	return n
 }
