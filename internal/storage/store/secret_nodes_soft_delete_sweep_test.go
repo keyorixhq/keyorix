@@ -113,7 +113,7 @@ var secretNodesSweepExemptFiles = map[string]string{
 // the reason. Every entry must still match at least one unfiltered site, so a
 // stale entry fails instead of silently pre-approving a future one.
 var secretNodesSoftDeleteAllowlist = map[string]string{
-	"internal/storage/store/local_secrets.go:deleteProjectCascade":                "revokes ShareRecords for every secret in the project via a subquery that must ALSO reach the secrets this same transaction just soft-deleted (#119 residual / #370) -- filtering deleted_at would skip exactly the rows it exists for",
+	"internal/storage/store/local_secrets.go:softDeleteProjectCascade":            "revokes ShareRecords for every secret in the project via a subquery that must ALSO reach the secrets this same transaction just soft-deleted (#119 residual / #370) -- filtering deleted_at would skip exactly the rows it exists for",
 	"internal/storage/store/local_secret_acl.go:DeleteSecretACLsByUserAndProject": "offboarding (RemoveProjectMember, CWE-284): removes the user's ACL grants on soft-deleted secrets too -- otherwise a later restore would silently revive access for a user no longer in the project",
 }
 
