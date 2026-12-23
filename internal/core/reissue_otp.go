@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/kdfmeter"
@@ -63,10 +64,12 @@ var (
 // every existing session of the user is deleted.
 //
 // PATs follow what the admin "require password reset" action already does
-// (setAccountStateInTx): the account becomes restricted and every PAT is evicted from
-// the auth cache so the restriction binds it immediately; the PATs are revoked when
-// the user replaces the one-time password (applyNewPassword), like any credential
-// change.
+// (setAccountStateInTx): the account becomes restricted and every PAT's cached entry is
+// cleared (evictClearNarrowing, not a tombstone: the PAT still authenticates as a
+// restricted credential on the storage path and on gRPC, #5908) so the restriction
+// binds it immediately; the PATs are revoked when the user replaces the one-time
+// password (applyNewPassword), like any credential change. The deleted sessions are
+// tombstoned (splitReissueEvictions).
 //
 // An enrolled second factor is left alone: stripping it would let a users.write
 // holder take over an MFA-protected account. (recover-admin clears MFA, but that is
@@ -103,7 +106,7 @@ func (c *KeyorixCore) ReissueOneTimePassword(ctx context.Context, adminID, userI
 	now := c.now()
 	expiresAt := now.Add(c.effectiveOneTimePasswordExpiry()).UTC()
 	var target *models.User
-	var evict sessionEvictions
+	var evict, evictPATs sessionEvictions
 	// A reissue narrows access (the account is restricted to a password change and
 	// every session ends) and widens it (a new credential, a cleared lockout): a mixed
 	// request, so two commits (MERGE-FIX-3482G, audit_split.go). Commit 1, the
@@ -141,7 +144,7 @@ func (c *KeyorixCore) ReissueOneTimePassword(ctx context.Context, adminID, userI
 	var settle func()
 	err = underAccountStateMu(func() (rerr error) {
 		settle, rerr = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-			evict = sessionEvictions{} // fn may run again (the owed fallback)
+			evict, evictPATs = sessionEvictions{}, sessionEvictions{} // fn may run again (the owed fallback)
 			locked, lerr := lockValid(tx)
 			if lerr != nil {
 				return lerr
@@ -152,7 +155,9 @@ func (c *KeyorixCore) ReissueOneTimePassword(ctx context.Context, adminID, userI
 			if serr != nil {
 				return serr
 			}
-			evict = hashes
+			// Listed again right before the delete, so it holds every session the delete
+			// ends: those are tombstoned, the rest of hashes (the PATs) only cleared.
+			evict, evictPATs = splitReissueEvictions(hashes, listSessionHashesInTx(ctx, tx, userID))
 			if err := tx.DeleteSessionsForUserExcept(ctx, userID, 0); err != nil {
 				return err
 			}
@@ -172,6 +177,7 @@ func (c *KeyorixCore) ReissueOneTimePassword(ctx context.Context, adminID, userI
 	// After commit, so a rolled-back reissue never evicts a still-valid cache entry;
 	// before the owed row and before commit 2, so the restriction binds at once.
 	c.evictSessionsAndAudit(ctx, userID, evict, evictTombstone, "ReissueOneTimePassword")
+	c.evictSessionsAndAudit(ctx, userID, evictPATs, evictClearNarrowing, "ReissueOneTimePassword")
 	settle()
 
 	err = underAccountStateMu(func() error {
@@ -211,4 +217,28 @@ func (c *KeyorixCore) ReissueOneTimePassword(ctx context.Context, adminID, userI
 	})
 
 	return &OneTimePasswordResult{Email: target.Email, OTPValue: otp, ExpiresAt: expiresAt}, nil
+}
+
+// splitReissueEvictions splits what setAccountStateInTx collected (all: the user's
+// session and PAT hashes) by the session listing taken right before the reissue
+// deletes every session (sessions). The sessions end, so they are tombstoned; the rest
+// are the PATs, which stay valid as restricted credentials, so their cached entries
+// are only cleared (#5908; a tombstone answered 401 on the cached HTTP path while
+// storage answered 403 and gRPC authenticated). If that listing failed nothing can be
+// told apart: everything is tombstoned as before (fails closed, a PAT may answer 401
+// until invalidTokenTTL) and the failure is carried for the per-user sweep and audit.
+func splitReissueEvictions(all, sessions sessionEvictions) (tombstone, narrow sessionEvictions) {
+	if sessions.ListErr != nil {
+		tombstone = all
+		tombstone.ListErr = errors.Join(all.ListErr, sessions.ListErr)
+		return tombstone, sessionEvictions{}
+	}
+	tombstone = sessionEvictions{Hashes: sessions.Hashes, ListErr: all.ListErr, RevokeErr: all.RevokeErr}
+	narrow = sessionEvictions{PATListErr: all.PATListErr}
+	for _, h := range all.Hashes {
+		if !slices.Contains(sessions.Hashes, h) {
+			narrow.Hashes = append(narrow.Hashes, h)
+		}
+	}
+	return tombstone, narrow
 }

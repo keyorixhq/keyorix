@@ -561,10 +561,10 @@ func doctorAuth(ctx context.Context, rep *doctorReport, client *apiclient.Client
 		var eb apiErrorBody
 		_ = json.Unmarshal(resp.Body, &eb)
 		if h := nextStepHint(eb); h != "" {
-			rep.add("auth", doctorWarn, "the token is valid but the server blocks it: "+cliout.SanitizeForTerminal(eb.Message), strings.TrimSpace(strings.TrimPrefix(h, " Next step:")))
+			rep.add("auth", doctorWarn, "the token is valid but the server blocks it: "+serverTextFor(eb.Message, token), strings.TrimSpace(strings.TrimPrefix(h, " Next step:")))
 			return true
 		}
-		rep.add("auth", doctorFail, "the server refused the token (HTTP 403): "+cliout.SanitizeForTerminal(eb.Message), "ask an administrator what the account is missing")
+		rep.add("auth", doctorFail, "the server refused the token (HTTP 403): "+serverTextFor(eb.Message, token), "ask an administrator what the account is missing")
 		return false
 	default:
 		rep.add("auth", doctorFail, fmt.Sprintf("GET /api/v1/auth/profile answered HTTP %d", resp.StatusCode()), "check the server logs")

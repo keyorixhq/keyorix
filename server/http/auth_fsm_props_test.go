@@ -163,3 +163,97 @@ func TestAuthFSM_BaselineAnswersTwice(t *testing.T) {
 			mealy.Words(m.Inputs, w), strings.Join(want, " "), strings.Join(got, " "))
 	}
 }
+
+// TestAuthFSM_RestrictedPATPropertiesCatchPlantedDefect is the red proof of the
+// narrowed restricted-PAT properties (#5907: a restricted account's PAT may read
+// its own profile, nothing else). Each case plants one defect in a copy of a
+// machine, requires the named properties to hold on the unplanted machine and to
+// be violated on the planted one:
+//   - learned: a restricted PAT read as the unrestricted account (2xx=admin, no
+//     pending setup steps): the middleware would then pass it through every
+//     gated route;
+//   - account-states: a password_reset_required account's PAT passes the gated
+//     token list.
+func TestAuthFSM_RestrictedPATPropertiesCatchPlantedDefect(t *testing.T) {
+	raw, err := os.ReadFile(authFSMPropertiesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf, err := mealy.ParsePropertyFile(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]mealy.Property{}
+	for _, p := range pf.Properties {
+		byID[p.ID] = p
+	}
+	learned, err := readAuthFSMBaseline(t).Machine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := authFSMAccountStatesMachine(t)
+	for _, tc := range []struct {
+		name  string
+		m     *mealy.Machine
+		plant func(m *mealy.Machine) int // returns how many outputs it changed
+		props []string
+	}{
+		{"learned/restricted-pat-reads-as-unrestricted", learned, func(m *mealy.Machine) int {
+			n := 0
+			for s := range m.Out {
+				for a, in := range m.Inputs {
+					if in == symUsePAT && strings.HasPrefix(m.Out[s][a], "2xx=admin+setup/") {
+						m.Out[s][a] = "2xx=admin/" + strings.TrimPrefix(m.Out[s][a], "2xx=admin+setup/")
+						n++
+					}
+				}
+			}
+			return n
+		}, []string{"restricted-session-no-data", "forced-reset-blocks-until-change"}},
+		{"account-states/restricted-pat-passes-gated-read", states, func(m *mealy.Machine) int {
+			n := 0
+			for s, name := range m.Names {
+				if name != "password_reset_required" {
+					continue
+				}
+				for a, in := range m.Inputs {
+					if in == "pat:list-tokens" {
+						m.Out[s][a] = "2xx/"
+						n++
+					}
+				}
+			}
+			return n
+		}, []string{"restricted-and-blocked-no-data", "restricted-and-blocked-same-data-effect"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := *tc.m
+			planted := &cp
+			planted.Out = nil
+			for _, row := range tc.m.Out {
+				planted.Out = append(planted.Out, append([]string(nil), row...))
+			}
+			if tc.plant(planted) == 0 {
+				t.Fatal("the defect changed no output: the plant is vacuous")
+			}
+			for _, id := range tc.props {
+				p, ok := byID[id]
+				if !ok {
+					t.Fatalf("property %s is not in %s", id, authFSMPropertiesPath)
+				}
+				for _, c := range []struct {
+					m    *mealy.Machine
+					want bool
+				}{{tc.m, true}, {planted, false}} {
+					v, err := mealy.CheckProperty(c.m, pf.Label, p)
+					if err != nil {
+						t.Fatalf("%s: %v", id, err)
+					}
+					if v.Holds != c.want {
+						t.Errorf("%s: holds=%v, want %v (planted=%v)", id, v.Holds, c.want, c.m == planted)
+					}
+				}
+			}
+		})
+	}
+}
