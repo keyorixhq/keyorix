@@ -123,7 +123,7 @@ describe('CompliancePage audit chain tile when the chain is not verified', () =>
             eventsSinceCheck: 246,
         });
 
-    it.each(['broken', 'sealed', 'repaired'])(
+    it.each(['broken', 'sealed', 'repaired', 'restarted'])(
         'a %s chain shows the head as not verified, in the bad tone',
         async (status) => {
             (complianceApi.getPosture as any).mockResolvedValue(notVerified(status));

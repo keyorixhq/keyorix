@@ -31,6 +31,7 @@ const (
 	Broken    AuditIntegrityPostureVerificationStatus = "broken"
 	NotProven AuditIntegrityPostureVerificationStatus = "not_proven"
 	Repaired  AuditIntegrityPostureVerificationStatus = "repaired"
+	Restarted AuditIntegrityPostureVerificationStatus = "restarted"
 	Sealed    AuditIntegrityPostureVerificationStatus = "sealed"
 	Valid     AuditIntegrityPostureVerificationStatus = "valid"
 )
