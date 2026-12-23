@@ -20,8 +20,10 @@ func TestAuditSeal_RefusesLegacyEncodedRowAsNotALoss(t *testing.T) {
 		fcCertify(t, e)
 		var row models.AuditEvent
 		require.NoError(t, e.db.First(&row, 4).Error)
+		row.HashVersion = nil // a row that old carries no hash_version
 		legacy := store.ComputeAuditEntryHashPre1452(&row, row.PrevHash)
-		require.NoError(t, e.db.Model(&models.AuditEvent{}).Where("id = ?", 4).Update("entry_hash", legacy).Error)
+		require.NoError(t, e.db.Model(&models.AuditEvent{}).Where("id = ?", 4).
+			Updates(map[string]any{"entry_hash": legacy, "hash_version": nil}).Error)
 
 		ok, err := e.c.auditEventIsPre1452Encoded(t.Context(), 4)
 		require.NoError(t, err)

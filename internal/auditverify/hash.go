@@ -28,17 +28,27 @@ func auditRowBoolPtr(p *bool) string {
 	return strconv.FormatBool(*p)
 }
 
-// ComputeEntryHash re-derives an audit row's entry_hash under the current
-// (length-prefixed, post-#1452) encoding: SHA256 over each semantically
-// meaningful field, in a fixed order, each preceded by its own big-endian
-// uint64 byte length, followed by prevHash. This is an independent
-// reimplementation of internal/storage/store's unexported
-// computeAuditEntryHash — same field order, same encoding — verified
-// byte-identical over shared fixtures by this module's differential test.
-// It deliberately does NOT hash MachineIdentityID: neither does the
-// original function, so duplicating that omission is required, not an
-// oversight.
+// ComputeEntryHash re-derives an audit row's entry_hash under the encoding
+// its hash_version names (hash_version.go): the v2 TLV for a NULL version, v3
+// for 3, and "" for any other value, which equals no stored entry_hash of a
+// chained row. Independent reimplementation of internal/storage/store's
+// unexported computeAuditEntryHash, verified byte-identical over shared
+// fixtures by this module's differential and golden tests.
 func ComputeEntryHash(e *AuditEventRow, prevHash string) string {
+	if e.HashVersion == nil {
+		return computeEntryHashV2(e, prevHash)
+	}
+	if *e.HashVersion == HashVersionV3 {
+		return computeEntryHashV3(e, prevHash)
+	}
+	return ""
+}
+
+// computeEntryHashV2 is the length-prefixed (post-#1452) encoding of a NULL
+// hash_version row: SHA256 over prevHash and each v2 field, each preceded by
+// its own big-endian uint64 byte length. It does not hash MachineIdentityID,
+// exactly as the store's v2 encoder does not.
+func computeEntryHashV2(e *AuditEventRow, prevHash string) string {
 	h := sha256.New()
 	var lenBuf [8]byte
 	write := func(s string) {
@@ -48,20 +58,30 @@ func ComputeEntryHash(e *AuditEventRow, prevHash string) string {
 	}
 
 	write(prevHash)
-	write(e.EventType)
-	write(auditRowUintPtr(e.UserID))
-	write(auditRowUintPtr(e.SecretNodeID))
-	write(auditRowUintPtr(e.ProjectID))
-	write(e.IPAddress)
-	write(e.Description)
-	write(auditRowBoolPtr(e.Success))
-	write(strconv.FormatInt(e.EventTime.UnixMicro(), 10))
-	write(e.Diff)
-	write(auditRowUintPtr(e.ImpersonatedBy))
-	write(auditRowUintPtr(e.ActingAs))
-	write(strconv.FormatBool(e.Impersonation))
-	write(e.ActorType)
+	for _, f := range v2HashFields(e) {
+		write(f)
+	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// v2HashFields are the 13 fields the v2 encoding hashes after prevHash, in
+// chain order and in their encoded form. Version 3 hashes the same list.
+func v2HashFields(e *AuditEventRow) [13]string {
+	return [13]string{
+		e.EventType,
+		auditRowUintPtr(e.UserID),
+		auditRowUintPtr(e.SecretNodeID),
+		auditRowUintPtr(e.ProjectID),
+		e.IPAddress,
+		e.Description,
+		auditRowBoolPtr(e.Success),
+		strconv.FormatInt(e.EventTime.UnixMicro(), 10),
+		e.Diff,
+		auditRowUintPtr(e.ImpersonatedBy),
+		auditRowUintPtr(e.ActingAs),
+		strconv.FormatBool(e.Impersonation),
+		e.ActorType,
+	}
 }
 
 // ComputeEntryHashPre1452 reproduces the entry-hash derivation exactly as it
@@ -98,11 +118,13 @@ func ComputeEntryHashPre1452(e *AuditEventRow, prevHash string) string {
 }
 
 // EntryHashMatchesAnyKnownEncoding reports whether e's stored EntryHash is
-// what EITHER the current or the pre-#1452 encoding derives from e's own
-// contents and stored PrevHash. Mirrors
-// internal/storage/store.auditEntryHashMatchesAnyKnownEncoding — see its doc
-// comment for why "either" is deliberate and not a weakening.
+// what the encoding its hash_version names derives from e's own contents and
+// stored PrevHash, or, for a NULL version only, what the pre-#1452 encoding
+// derives. Mirrors internal/storage/store.auditEntryHashMatchesAnyKnownEncoding
+// — see its doc comment for why "either" is deliberate and not a weakening.
 func EntryHashMatchesAnyKnownEncoding(e *AuditEventRow) bool {
-	return ComputeEntryHash(e, e.PrevHash) == e.EntryHash ||
-		ComputeEntryHashPre1452(e, e.PrevHash) == e.EntryHash
+	if ComputeEntryHash(e, e.PrevHash) == e.EntryHash {
+		return true
+	}
+	return e.HashVersion == nil && ComputeEntryHashPre1452(e, e.PrevHash) == e.EntryHash
 }

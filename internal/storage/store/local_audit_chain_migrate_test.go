@@ -27,10 +27,11 @@ func appendLegacyEncodedEvent(t *testing.T, ls *LocalStorage, desc string, at ti
 	// that let it re-hash a tampered row as readily as a stale one. The fixture
 	// asserted the defect as the expectation. With a genuine legacy hash the same
 	// tests now exercise the real upgrade these functions exist for.
-	e.PrevHash = prevHash
+	// A row that old carries no hash_version (the column came with version 3).
+	e.PrevHash, e.HashVersion = prevHash, nil
 	legacyEntryHash := ComputeAuditEntryHashPre1452(e, prevHash)
 	require.NoError(t, ls.db.Model(&models.AuditEvent{}).Where("id = ?", e.ID).
-		Updates(map[string]any{"prev_hash": prevHash, "entry_hash": legacyEntryHash}).Error)
+		Updates(map[string]any{"prev_hash": prevHash, "entry_hash": legacyEntryHash, "hash_version": nil}).Error)
 	e.EntryHash = legacyEntryHash
 	return e
 }

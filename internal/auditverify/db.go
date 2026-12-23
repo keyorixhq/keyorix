@@ -37,6 +37,12 @@ type DB struct {
 	cleanup func()
 	// copyDir is the private copy's directory; "" when there is none.
 	copyDir string
+
+	// optionalColumns is the select list for the columns a database written
+	// before them lacks (optionalAuditColumns), resolved once per handle.
+	optionalColumns     string
+	optionalColumnsErr  error
+	optionalColumnsOnce sync.Once
 }
 
 // OpenSQLiteReadOnly opens an operator-named SQLite artifact (`verify-audit
@@ -176,13 +182,66 @@ const auditEventColumns = `id, event_type, user_id, secret_node_id, project_id, 
 	`description, success, event_time, diff, impersonated_by, acting_as, impersonation, ` +
 	`actor_type, prev_hash, entry_hash`
 
+// optionalAuditColumns are read after auditEventColumns, as NULL when the
+// table has no such column: machine_identity_id came with #1530 and
+// hash_version with hash version 3, so an archive or database written before
+// either still verifies, every row as a legacy (NULL version) row. A column
+// dropped from a database holding v3 rows does not hide anything: those rows
+// then recompute under the v2 encoding and read BROKEN.
+var optionalAuditColumns = []string{"machine_identity_id", "hash_version"}
+
+// auditOptionalColumns returns the select list for optionalAuditColumns
+// (", machine_identity_id, hash_version", or NULL in place of a missing one),
+// from the table's column names.
+func (d *DB) auditOptionalColumns(ctx context.Context) (string, error) {
+	d.optionalColumnsOnce.Do(func() {
+		q := `SELECT name FROM pragma_table_info('audit_events')`
+		if d.backend == BackendPostgres {
+			q = `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'audit_events'`
+		}
+		rows, err := d.sql.QueryContext(ctx, q)
+		if err != nil {
+			d.optionalColumnsErr = fmt.Errorf("read audit_events columns: %w", err)
+			return
+		}
+		defer func() { _ = rows.Close() }()
+		have := map[string]bool{}
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				d.optionalColumnsErr = fmt.Errorf("read audit_events columns: %w", err)
+				return
+			}
+			have[strings.ToLower(c)] = true
+		}
+		if err := rows.Err(); err != nil {
+			d.optionalColumnsErr = fmt.Errorf("read audit_events columns: %w", err)
+			return
+		}
+		var b strings.Builder
+		for _, c := range optionalAuditColumns {
+			if have[c] {
+				b.WriteString(", " + c)
+			} else {
+				b.WriteString(", NULL AS " + c)
+			}
+		}
+		d.optionalColumns = b.String()
+	})
+	return d.optionalColumns, d.optionalColumnsErr
+}
+
 // StreamAuditEvents returns up to limit audit_events rows with id > afterID,
 // in ascending id order — the same keyset-paginated shape
 // VerifyAuditChain/auditChainVerifyBatch already uses, so a multi-GB audit
 // table is never loaded into memory at once. An empty, nil-error result
 // means the walk has reached the end of the table.
 func (d *DB) StreamAuditEvents(ctx context.Context, afterID uint64, limit int) ([]*AuditEventRow, error) {
-	q := d.rebind(`SELECT ` + auditEventColumns + ` FROM audit_events WHERE id > ? ORDER BY id ASC LIMIT ?`)
+	optional, err := d.auditOptionalColumns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := d.rebind(`SELECT ` + auditEventColumns + optional + ` FROM audit_events WHERE id > ? ORDER BY id ASC LIMIT ?`)
 	rows, err := d.sql.QueryContext(ctx, q, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query audit_events: %w", err)
@@ -230,7 +289,7 @@ type rowScanner interface {
 // SQLite file is explicitly in scope for this package (doc.go).
 func scanAuditEventRow(r rowScanner) (*AuditEventRow, error) {
 	var e AuditEventRow
-	var userID, secretNodeID, projectID, impersonatedBy, actingAs sql.NullInt64
+	var userID, secretNodeID, projectID, impersonatedBy, actingAs, machineIdentityID, hashVersion sql.NullInt64
 	var success, impersonation sql.NullBool
 	var eventTime sql.NullTime
 	// The text columns are read through NullString: a NULL must reach the walk,
@@ -240,7 +299,7 @@ func scanAuditEventRow(r rowScanner) (*AuditEventRow, error) {
 	if err := r.Scan(
 		&e.ID, &eventType, &userID, &secretNodeID, &projectID, &ipAddress,
 		&description, &success, &eventTime, &diff, &impersonatedBy, &actingAs,
-		&impersonation, &actorType, &prevHash, &entryHash,
+		&impersonation, &actorType, &prevHash, &entryHash, &machineIdentityID, &hashVersion,
 	); err != nil {
 		return nil, fmt.Errorf("scan audit_events row: %w", err)
 	}
@@ -276,6 +335,13 @@ func scanAuditEventRow(r rowScanner) (*AuditEventRow, error) {
 	}
 	if e.ActingAs, err = nonNegativeUint64(actingAs, "acting_as"); err != nil {
 		return nil, err
+	}
+	if e.MachineIdentityID, err = nonNegativeUint64(machineIdentityID, "machine_identity_id"); err != nil {
+		return nil, err
+	}
+	if hashVersion.Valid {
+		v := hashVersion.Int64
+		e.HashVersion = &v
 	}
 	if success.Valid {
 		v := success.Bool

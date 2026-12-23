@@ -11,7 +11,7 @@ package auditverify_test
 // TestMetamorphicOracle_EndToEnd_PerFamily drives every mutation family through
 // the REAL verifier on a real checkpointed chain and asserts the end-to-end
 // relation holds: content-changing families are detected (non-VALID), control
-// families (true no-op, and a write to the unauthenticated machine_identity_id
+// families (true no-op, and a write to the unauthenticated request_id
 // column) stay VALID. Each content family is replayed 3× with different offsets.
 
 import (
@@ -158,7 +158,7 @@ func TestMetamorphicOracle_EndToEnd_PerFamily(t *testing.T) {
 }
 
 // TestMetamorphicOracle_Controls_StayValid proves the control mutations (true
-// no-op, and a write to the unauthenticated machine_identity_id column) leave
+// no-op, and a write to the unauthenticated request_id column) leave
 // the fingerprint UNCHANGED and the verdict VALID — i.e. the oracle is not a
 // vacuous always-expect-broken guard, and the verifier correctly ignores the
 // column it does not authenticate.

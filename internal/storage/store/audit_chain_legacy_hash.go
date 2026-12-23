@@ -94,7 +94,12 @@ func ComputeAuditEntryHashPre1452(e *models.AuditEvent, prevHash string) string 
 // reach for a force flag. A row that matches NEITHER encoding is the real signal:
 // its stored hash corresponds to no derivation this code has ever produced from
 // those contents.
+//
+// The trial applies to a NULL hash_version row only. A versioned row names its
+// encoding (audit_chain_hash_version.go), so only that one is tried.
 func auditEntryHashMatchesAnyKnownEncoding(e *models.AuditEvent) bool {
-	return computeAuditEntryHash(e, e.PrevHash) == e.EntryHash ||
-		ComputeAuditEntryHashPre1452(e, e.PrevHash) == e.EntryHash
+	if computeAuditEntryHash(e, e.PrevHash) == e.EntryHash {
+		return true
+	}
+	return e.HashVersion == nil && ComputeAuditEntryHashPre1452(e, e.PrevHash) == e.EntryHash
 }

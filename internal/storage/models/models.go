@@ -1702,7 +1702,15 @@ type AuditEvent struct {
 	// and (machine_identity_id, event_time) cost every audit INSERT a btree
 	// update. A "everything this identity did" view must build its index
 	// CONCURRENTLY (see store.AuditListIndexes) when it is added.
+	// Hashed from hash version 3 on (HashVersion); outside the chain on a NULL row.
 	MachineIdentityID *uint
+
+	// HashVersion selects the encoding EntryHash was computed with (ADR-029
+	// amendment "hash version 3", store's audit_chain_hash_version.go). NULL is a
+	// legacy row (the v2 TLV or the pre-#1452 encoding); 3 adds the domain tag and
+	// MachineIdentityID. Every append writes the current version, whatever the
+	// caller set; rows are never re-versioned in place.
+	HashVersion *int16 `gorm:"type:smallint"`
 
 	// RequestID is the server-minted id of the HTTP request that wrote the row
 	// (logging.ServerRequestID), for joining an audit row with that request's log

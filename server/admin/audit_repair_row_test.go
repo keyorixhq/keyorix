@@ -276,11 +276,17 @@ func repairRowWritePGDump(t *testing.T, e *repairRowEnv, o *models.AuditEvent) s
 		}
 		return "f"
 	}
+	i16 := func(p *int16) string {
+		if p == nil {
+			return `\N`
+		}
+		return fmt.Sprint(*p)
+	}
 	esc := strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`, "\r", `\r`)
 	line := strings.Join([]string{fmt.Sprint(o.ID), esc.Replace(o.EventType), u(o.UserID), u(o.SecretNodeID), u(o.ProjectID), esc.Replace(o.IPAddress),
 		esc.Replace(o.Description), b(o.Success), o.EventTime.UTC().Format("2006-01-02 15:04:05.999999-07"), esc.Replace(o.Diff), u(o.ImpersonatedBy),
-		u(o.ActingAs), b(&o.Impersonation), esc.Replace(o.ActorType), u(o.MachineIdentityID), `\N`, o.PrevHash, o.EntryHash}, "\t")
-	dump := "--\n-- PostgreSQL database dump\n--\n\nCOPY public.audit_events (id, event_type, user_id, secret_node_id, project_id, ip_address, description, success, event_time, diff, impersonated_by, acting_as, impersonation, actor_type, machine_identity_id, request_id, prev_hash, entry_hash) FROM stdin;\n" +
+		u(o.ActingAs), b(&o.Impersonation), esc.Replace(o.ActorType), u(o.MachineIdentityID), `\N`, o.PrevHash, o.EntryHash, i16(o.HashVersion)}, "\t")
+	dump := "--\n-- PostgreSQL database dump\n--\n\nCOPY public.audit_events (id, event_type, user_id, secret_node_id, project_id, ip_address, description, success, event_time, diff, impersonated_by, acting_as, impersonation, actor_type, machine_identity_id, request_id, prev_hash, entry_hash, hash_version) FROM stdin;\n" +
 		line + "\n\\.\n\n"
 	p := filepath.Join(e.dir, fmt.Sprintf("dump-%d.sql", o.ID))
 	require.NoError(t, os.WriteFile(p, []byte(dump), 0o600))
@@ -293,7 +299,7 @@ func repairRowWriteCanonicalJSON(t *testing.T, e *repairRowEnv, o *models.AuditE
 	t.Helper()
 	c := core.AuditRowContent{ID: o.ID, EventType: o.EventType, UserID: o.UserID, SecretNodeID: o.SecretNodeID, ProjectID: o.ProjectID, IPAddress: o.IPAddress,
 		Description: o.Description, Success: o.Success, EventTimeMicros: o.EventTime.UnixMicro(), Diff: o.Diff, ImpersonatedBy: o.ImpersonatedBy,
-		ActingAs: o.ActingAs, Impersonation: o.Impersonation, ActorType: o.ActorType, MachineIdentityID: o.MachineIdentityID, PrevHash: o.PrevHash, EntryHash: o.EntryHash}
+		ActingAs: o.ActingAs, Impersonation: o.Impersonation, ActorType: o.ActorType, MachineIdentityID: o.MachineIdentityID, PrevHash: o.PrevHash, EntryHash: o.EntryHash, HashVersion: o.HashVersion}
 	other := c
 	other.ID++
 	var buf bytes.Buffer

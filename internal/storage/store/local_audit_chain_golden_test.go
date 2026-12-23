@@ -2,6 +2,9 @@
 // produces is pinned as bytes. The digest below was recorded on main before the
 // Postgres group commit moved to two pipelined flights, so any change to what is
 // hashed, in which order, or how rows link turns this red on either dialect.
+// Re-recorded for hash version 3 (AUDIT-HASH-V3-1), which every append now
+// writes; both dialects produced the new digest before it was recorded (the
+// Postgres one hashes in SQL), and the v2 digest was 65830cac...4111.
 package store
 
 import (
@@ -16,7 +19,7 @@ import (
 
 // goldenAuditChainDigest is SHA-256 over "prev_hash entry_hash\n" for every
 // row runGoldenAuditChain writes, in id order.
-const goldenAuditChainDigest = "65830cac2f442c3f04a2ee192e5349cb4fd3a5cf749330cf0bdc47dba0374111"
+const goldenAuditChainDigest = "ee12728f04d56cc55dec15758f7db50e0b7995e58c87c79074cbb2f3417edebb"
 
 // runGoldenAuditChain writes a fixed sequence through the batch committer (a
 // genesis batch, a full-size batch, a one-item batch) and through the public

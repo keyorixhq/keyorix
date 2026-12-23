@@ -68,6 +68,8 @@ var protected = []column{
 	{"audit_events", "actor_type", kindAudit},
 	{"audit_events", "prev_hash", kindAudit},
 	{"audit_events", "entry_hash", kindAudit},
+	{"audit_events", "machine_identity_id", kindAudit}, // hashed from hash version 3 on
+	{"audit_events", "hash_version", kindAudit},
 	{"audit_checkpoints", "chained_events", kindCheckpoint},
 	{"audit_checkpoints", "head_id", kindCheckpoint},
 	{"audit_checkpoints", "head_hash", kindCheckpoint},
@@ -85,7 +87,6 @@ var unprotected = map[string]string{
 	"secret_nodes.id":                   "row key",
 	"audit_events.id":                   "row key",
 	"audit_checkpoints.id":              "row key",
-	"audit_events.machine_identity_id":  "documented as not hashed (local_audit_chain.go: advisory attribution)",
 	"audit_events.request_id":           "documented as not hashed (advisory correlation id)",
 	"audit_checkpoints.anchor_token":    "RFC 3161 token: checked only with TSA roots, not part of this fixture",
 	"audit_checkpoints.anchored_at":     "set with anchor_token",

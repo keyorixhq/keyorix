@@ -58,5 +58,5 @@ func auditEntryHashPre1452(e *models.AuditEvent, prevHash string) string {
 // auditEntryHashIsPre1452 reports whether e's stored entry_hash is what the
 // pre-#1452 encoding derives from e's own contents and stored prev_hash.
 func auditEntryHashIsPre1452(e *models.AuditEvent) bool {
-	return e.EntryHash != "" && auditEntryHashPre1452(e, e.PrevHash) == e.EntryHash
+	return e.EntryHash != "" && e.HashVersion == nil && auditEntryHashPre1452(e, e.PrevHash) == e.EntryHash
 }

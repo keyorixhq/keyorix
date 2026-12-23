@@ -783,6 +783,17 @@ Secret manifest as long as you keep database backups taken under it.
      [UPGRADING.md §6q](UPGRADING.md)), an old replica that restarts is refused at
      start-up and stays down until replaced by the new image. That is the intended
      state; it does not rejoin.
+   - **Exception: the upgrade to schema epoch 15 (audit hash version 3) is not
+     rolling.** Stop every old replica before the first epoch-15 replica starts.
+     An old replica writes audit rows without `hash_version` after the new
+     replica's version 3 rows, and verification reports that as BROKEN, by design
+     (ADR-029 amendment "hash version 3";
+     [upgrading.d/audit-hash-version-3.md](upgrading.d/audit-hash-version-3.md)).
+     With the Helm chart and `server.replicas` above 1 (rendered as
+     `RollingUpdate`), scale the server Deployment to 0 and wait until no server pod
+     is left before `helm upgrade`; the note has the commands. There is no way back
+     to v0.97.0 (schema epoch 10) or any release below epoch 15 except restoring a
+     backup taken before the upgrade.
    - Do not run audit purges (`POST /api/v1/admin/jobs/purge-audit-logs`), key
      rotations or restores until the rollout has finished. A purge that lands on an
      old replica is refused. After a purge, old replicas report the audit chain

@@ -373,6 +373,18 @@ func pgDumpAuditRow(cols, vals []string) (*models.AuditEvent, error) {
 		u := uint(n)
 		return &u
 	}
+	i16ptr := func(col string) *int16 {
+		p := v[col]
+		if p == nil {
+			return nil
+		}
+		n, err := strconv.ParseInt(*p, 10, 16)
+		if err != nil && perr == nil {
+			perr = fmt.Errorf("column %s: %w", col, err)
+		}
+		i := int16(n)
+		return &i
+	}
 	bptr := func(col string) *bool {
 		if v[col] == nil {
 			return nil
@@ -395,7 +407,7 @@ func pgDumpAuditRow(cols, vals []string) (*models.AuditEvent, error) {
 		ProjectID: uptr("project_id"), IPAddress: str("ip_address"), Description: str("description"), Success: bptr("success"),
 		EventTimeMicros: at.UnixMicro(), Diff: str("diff"), ImpersonatedBy: uptr("impersonated_by"), ActingAs: uptr("acting_as"),
 		Impersonation: str("impersonation") == "t", ActorType: str("actor_type"), MachineIdentityID: uptr("machine_identity_id"),
-		PrevHash: str("prev_hash"), EntryHash: str("entry_hash")}
+		PrevHash: str("prev_hash"), EntryHash: str("entry_hash"), HashVersion: i16ptr("hash_version")}
 	if perr != nil {
 		return nil, perr
 	}
