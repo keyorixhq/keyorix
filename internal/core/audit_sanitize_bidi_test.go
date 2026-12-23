@@ -203,10 +203,16 @@ func auditverifyRow(e *models.AuditEvent) *auditverify.AuditEventRow {
 		v := uint64(*p)
 		return &v
 	}
+	var hashVersion *int64
+	if e.HashVersion != nil {
+		v := int64(*e.HashVersion)
+		hashVersion = &v
+	}
 	return &auditverify.AuditEventRow{
 		ID: uint64(e.ID), EventType: e.EventType, UserID: u(e.UserID), SecretNodeID: u(e.SecretNodeID),
 		ProjectID: u(e.ProjectID), IPAddress: e.IPAddress, Description: e.Description, Success: e.Success,
 		EventTime: e.EventTime, Diff: e.Diff, ImpersonatedBy: u(e.ImpersonatedBy), ActingAs: u(e.ActingAs),
 		Impersonation: e.Impersonation, ActorType: e.ActorType, PrevHash: e.PrevHash, EntryHash: e.EntryHash,
+		MachineIdentityID: u(e.MachineIdentityID), HashVersion: hashVersion,
 	}
 }

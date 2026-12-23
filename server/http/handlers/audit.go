@@ -249,6 +249,11 @@ type AuditExportEntry struct {
 	// including tail-truncation, which on-box re-verification cannot catch.
 	PrevHash  string `json:"prev_hash,omitempty"`
 	EntryHash string `json:"entry_hash,omitempty"`
+	// HashVersion and MachineIdentityID are hash inputs from hash version 3 on
+	// (internal/auditverify/hash_version.go): without them an off-box verifier
+	// cannot re-derive entry_hash from the exported fields. Absent on legacy rows.
+	HashVersion       *int16 `json:"hash_version,omitempty"`
+	MachineIdentityID *uint  `json:"machine_identity_id,omitempty"`
 	// RequestID: see AuditLogEntry.RequestID. Not part of the chain.
 	RequestID string `json:"request_id,omitempty"`
 }
@@ -330,12 +335,14 @@ func (h *AuditHandler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 			// The stored, hash-covered value (ADR-029): a verifier re-derives
 			// entry_hash from these fields, so it must not be rewritten here.
 			// The kind the UI shows is the separate actor_kind_display.
-			ActorType:        e.ActorType,
-			ActorKindDisplay: storage.AuditActorKind(e),
-			Success:          success,
-			PrevHash:         e.PrevHash,
-			EntryHash:        e.EntryHash,
-			RequestID:        auditRequestID(e),
+			ActorType:         e.ActorType,
+			ActorKindDisplay:  storage.AuditActorKind(e),
+			Success:           success,
+			PrevHash:          e.PrevHash,
+			EntryHash:         e.EntryHash,
+			HashVersion:       e.HashVersion,
+			MachineIdentityID: e.MachineIdentityID,
+			RequestID:         auditRequestID(e),
 		}
 		if e.Diff != "" {
 			entry.Diff = json.RawMessage(e.Diff)

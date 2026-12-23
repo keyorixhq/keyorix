@@ -85,6 +85,8 @@ func TestExportAuditLogs_RehashesWithStoredActorTypeAndShowsKindSeparately(t *te
 				Impersonation    bool            `json:"impersonation"`
 				PrevHash         string          `json:"prev_hash"`
 				EntryHash        string          `json:"entry_hash"`
+				HashVersion      *int64          `json:"hash_version"`
+				MachineID        *uint64         `json:"machine_identity_id"`
 			} `json:"events"`
 		} `json:"data"`
 	}
@@ -103,6 +105,7 @@ func TestExportAuditLogs_RehashesWithStoredActorTypeAndShowsKindSeparately(t *te
 			Success: &success, EventTime: x.Timestamp, Diff: string(x.Diff),
 			Impersonation: x.Impersonation, ActorType: x.ActorType,
 			PrevHash: x.PrevHash, EntryHash: x.EntryHash,
+			MachineIdentityID: x.MachineID, HashVersion: x.HashVersion,
 		}
 		require.NotEmpty(t, x.EntryHash, "%s: chained row", x.EventType)
 		assert.Equal(t, prev, x.PrevHash, "%s: prev_hash links to the previous entry_hash", x.EventType)
