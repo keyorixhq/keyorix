@@ -126,7 +126,7 @@ func PlanRestart(ctx context.Context, db *DB, opts Options, expectFirstBrokenID 
 		return nil, restartRefused("nothing to restart: the chain reads %s", r.Verdict)
 	}
 	if r.ReasonCode == ReasonCodeLegacyHashEncoding {
-		return nil, restartRefused("the chain is hashed with the pre-#1452 encoding: run 'keyorix audit migrate-chain-encoding', not a segment restart")
+		return nil, restartRefused("the chain is hashed with the legacy encoding: run 'keyorix audit migrate-chain-encoding', not a segment restart")
 	}
 	seals, err := loadSeals(ctx, db, opts)
 	if err != nil {

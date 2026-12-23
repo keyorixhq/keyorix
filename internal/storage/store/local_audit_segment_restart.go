@@ -3,9 +3,10 @@
 // 1, AUDIT-RESTART-CMD-1): the audit_seals row gains the restart record and
 // the new segment's genesis row is inserted, both or neither.
 //
-// Like RestoreAuditEventRow it is not part of the audit write path: the
-// flusher and LogAuditEvent never write a genesis row (version 4 is never
-// written by the append path, audit_chain_hash_version.go). It is a method of
+// Like the repair-row writer (local_audit_repair_row.go) it is not part of the
+// audit write path: the flusher and LogAuditEvent never write a genesis row
+// (version 4 is never written by the append path,
+// audit_chain_hash_version.go). It is a method of
 // *LocalStorage only, deliberately absent from the storage.Storage interface,
 // so no request handler, RemoteStorage or core method reachable online can
 // call it; the admin command reaches it by a type assertion while it holds the
