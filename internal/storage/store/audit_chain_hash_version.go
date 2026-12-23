@@ -7,7 +7,11 @@
 //	NULL       legacy row: the v2 TLV, else the pre-#1452 encoding (trial)
 //	1, 2       reserved, never written: BROKEN
 //	3          v3: tag "keyorix-audit-v3", prev_hash, the v2 fields, machine_identity_id
-//	4          segment genesis (ADR-134 §5.2): not built yet, BROKEN here
+//	4          segment genesis (ADR-134 §5.2): tag "keyorix-audit-v4", the v3
+//	           input, then the segment number and the restart record digest
+//	           (computeAuditGenesisEntryHash). Never written by the append path
+//	           and BROKEN in this walk: only auditverify's segment-aware walk
+//	           accepts it, at the genesis position a restart record names
 //	any other  BROKEN
 //
 // Every version's prev_hash rule is the previous row's entry_hash (or the
@@ -19,8 +23,11 @@
 package store
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
+	"strconv"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -30,6 +37,15 @@ const auditHashVersionV3 int16 = 3
 
 // auditHashV3Tag is the domain tag of version 3, the first TLV field of its input.
 const auditHashV3Tag = "keyorix-audit-v3"
+
+// auditHashVersionGenesis is hash version 4, a segment's genesis row.
+const auditHashVersionGenesis int16 = 4
+
+// auditHashV4Tag is the domain tag of version 4 (ADR-134 §5.2).
+const auditHashV4Tag = "keyorix-audit-v4"
+
+// auditSegmentDomain is the domain of the genesis prev_hash derivation.
+const auditSegmentDomain = "keyorix-audit-segment"
 
 // stampAuditHashVersion sets the version the row is hashed and stored with,
 // replacing whatever the caller set: a writer never chooses it.
@@ -48,8 +64,15 @@ func auditEntryHashParts(e *models.AuditEvent) (head, tail []byte, ok bool) {
 	if *e.HashVersion != auditHashVersionV3 {
 		return nil, nil, false
 	}
-	head = binary.BigEndian.AppendUint64(nil, uint64(len(auditHashV3Tag)))
-	head = append(head, auditHashV3Tag...)
+	head, tail = auditEntryHashV3Parts(auditHashV3Tag, e)
+	return head, tail, true
+}
+
+// auditEntryHashV3Parts is the v3 hash input of e under tag, split around
+// prev_hash like auditEntryHashParts.
+func auditEntryHashV3Parts(tag string, e *models.AuditEvent) (head, tail []byte) {
+	head = binary.BigEndian.AppendUint64(nil, uint64(len(tag)))
+	head = append(head, tag...)
 	tail = auditEntryHashTail(e)
 	tail = binary.BigEndian.AppendUint64(tail, 9)
 	var id uint64
@@ -59,7 +82,36 @@ func auditEntryHashParts(e *models.AuditEvent) (head, tail []byte, ok bool) {
 	}
 	tail = append(tail, presence)
 	tail = binary.BigEndian.AppendUint64(tail, id)
-	return head, tail, true
+	return head, tail
+}
+
+// computeAuditGenesisEntryHash is the version 4 entry hash of a segment's
+// genesis row: the v3 input under the tag "keyorix-audit-v4", then the
+// segment number in decimal and the restart record's hex digest, each
+// length-prefixed. Neither is a column, so auditEntryHashParts has no
+// encoding for version 4; only the restart writer (AUDIT-RESTART-CMD-1)
+// computes it, with both values in hand.
+func computeAuditGenesisEntryHash(e *models.AuditEvent, prevHash string, segment int, recordDigest string) string {
+	head, tail := auditEntryHashV3Parts(auditHashV4Tag, e)
+	for _, f := range []string{strconv.Itoa(segment), recordDigest} {
+		tail = binary.BigEndian.AppendUint64(tail, uint64(len(f)))
+		tail = append(tail, f...)
+	}
+	return auditEntryHashOver(head, prevHash, tail)
+}
+
+// auditGenesisPrevHash is the prev_hash of segment's genesis row: the hex
+// SHA-256 of u64be(21) || "keyorix-audit-segment" || u64be(len(d)) || d ||
+// u64be(len(s)) || s || u64be(64) || r, with d the deployment id, s the
+// segment in decimal and r the restart record's hex digest (ADR-134 §5.2).
+func auditGenesisPrevHash(deploymentID string, segment int, recordDigest string) string {
+	var b []byte
+	for _, f := range []string{auditSegmentDomain, deploymentID, strconv.Itoa(segment), recordDigest} {
+		b = binary.BigEndian.AppendUint64(b, uint64(len(f)))
+		b = append(b, f...)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // auditHashVersionWalk applies the registry's per-row rules to rows visited in
@@ -81,6 +133,10 @@ func (w *auditHashVersionWalk) check(e *models.AuditEvent) string {
 				"are always versioned, so this row was written by an older server or its version was removed"
 		}
 		return ""
+	}
+	if *e.HashVersion == auditHashVersionGenesis {
+		return "hash_version 4 (a segment genesis row) in the chain walk: segment restarts are verified only by " +
+			"the offline verifier (admin verify-audit) until this server supports them, so the chain is not proven here"
 	}
 	if *e.HashVersion != auditHashVersionV3 {
 		return fmt.Sprintf("hash_version %d is not a version this server writes or verifies (known: NULL, 3)", *e.HashVersion)

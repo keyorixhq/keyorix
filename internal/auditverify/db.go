@@ -187,8 +187,10 @@ const auditEventColumns = `id, event_type, user_id, secret_node_id, project_id, 
 // hash_version with hash version 3, so an archive or database written before
 // either still verifies, every row as a legacy (NULL version) row. A column
 // dropped from a database holding v3 rows does not hide anything: those rows
-// then recompute under the v2 encoding and read BROKEN.
-var optionalAuditColumns = []string{"machine_identity_id", "hash_version"}
+// then recompute under the v2 encoding and read BROKEN. request_id is never
+// hashed; canonical row bytes v1 cover it, so dropping it from a database
+// with a closed segment changes that segment's rows_digest.
+var optionalAuditColumns = []string{"machine_identity_id", "hash_version", "request_id"}
 
 // auditOptionalColumns returns the select list for optionalAuditColumns
 // (", machine_identity_id, hash_version", or NULL in place of a missing one),
@@ -294,12 +296,12 @@ func scanAuditEventRow(r rowScanner) (*AuditEventRow, error) {
 	var eventTime sql.NullTime
 	// The text columns are read through NullString: a NULL must reach the walk,
 	// which reports it on the row (BROKEN) instead of stopping the run (audit attack A21).
-	var eventType, ipAddress, description, diff, actorType, prevHash, entryHash sql.NullString
+	var eventType, ipAddress, description, diff, actorType, prevHash, entryHash, requestID sql.NullString
 
 	if err := r.Scan(
 		&e.ID, &eventType, &userID, &secretNodeID, &projectID, &ipAddress,
 		&description, &success, &eventTime, &diff, &impersonatedBy, &actingAs,
-		&impersonation, &actorType, &prevHash, &entryHash, &machineIdentityID, &hashVersion,
+		&impersonation, &actorType, &prevHash, &entryHash, &machineIdentityID, &hashVersion, &requestID,
 	); err != nil {
 		return nil, fmt.Errorf("scan audit_events row: %w", err)
 	}
@@ -311,10 +313,17 @@ func scanAuditEventRow(r rowScanner) (*AuditEventRow, error) {
 		{"event_time", eventTime.Valid}, {"diff", diff.Valid}, {"impersonation", impersonation.Valid},
 		{"actor_type", actorType.Valid}, {"prev_hash", prevHash.Valid}, {"entry_hash", entryHash.Valid},
 	} {
-		if !c.valid {
-			e.nullColumn = c.name
-			break
+		if c.valid {
+			continue
 		}
+		if e.nullColumn == "" {
+			e.nullColumn = c.name
+		}
+		e.nulls |= 1 << canonColumnIndex(c.name)
+	}
+	if requestID.Valid {
+		v := requestID.String
+		e.RequestID = &v
 	}
 	e.EventType, e.IPAddress, e.Description, e.Diff = eventType.String, ipAddress.String, description.String, diff.String
 	e.ActorType, e.PrevHash, e.EntryHash = actorType.String, prevHash.String, entryHash.String

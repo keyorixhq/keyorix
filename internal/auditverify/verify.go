@@ -52,17 +52,24 @@ const (
 	// the chain was tampered with, nothing is missing. Never VALID again. A
 	// chain with an accepted loss as well reads SEALED and lists both.
 	VerdictRepaired Verdict = "REPAIRED"
+	// VerdictRestarted means every check passed, but the chain was restarted
+	// (ADR-134, restart.go): the segments before the newest restart record are
+	// closed and verify byte for byte against what the records committed to,
+	// breaks included, and the current segment walks cleanly from its genesis
+	// row. The chain was broken at least once; never VALID again.
+	VerdictRestarted Verdict = "RESTARTED"
 )
 
 // verdictRank orders verdicts by severity so escalate() only ever moves a
 // Result toward the more severe finding, regardless of check order:
-// VALID < REPAIRED < SEALED < INDETERMINATE < BROKEN.
+// VALID < REPAIRED < SEALED < RESTARTED < INDETERMINATE < BROKEN.
 var verdictRank = map[Verdict]int{
 	VerdictValid:         0,
 	VerdictRepaired:      1,
 	VerdictSealed:        2,
-	VerdictIndeterminate: 3,
-	VerdictBroken:        4,
+	VerdictRestarted:     3,
+	VerdictIndeterminate: 4,
+	VerdictBroken:        5,
 }
 
 // Range bounds the audit_events rows this run actually walked.
@@ -151,6 +158,9 @@ type Result struct {
 	KeyTransition KeyTransitionStatus `json:"key_transition"`
 	// Seal reports the accepted audit losses (seal.go).
 	Seal SealStatus `json:"seal"`
+	// Segments reports the segments of a restarted chain (restart.go), oldest
+	// first; empty for a chain never restarted.
+	Segments []SegmentReport `json:"segments,omitempty"`
 
 	// AnchorSource records how this run resolved its Options.ExternalAnchor
 	// bundle: "flag" (the caller's --anchor was passed explicitly), "config
@@ -254,7 +264,9 @@ const ReasonCodeNoSignedTrace = "no_signed_trace"
 // but nothing signed in the database to check the rows against),
 // 4 SEALED (verified since an accepted audit loss; the chain is not whole) and
 // 5 REPAIRED (every row verifies; modified rows were restored to their
-// certified originals).
+// certified originals) and 7 RESTARTED (the closed segments verify against
+// their restart records and the current segment from its genesis row; 6 is
+// the CLI's "no verifiable rows" code).
 // Never 0 when something was silently unverified — that distinction is the
 // single most important behavior of the whole command (design §6). Exit
 // code 3 (usage/input error) is NOT represented here: that is a condition
@@ -273,6 +285,8 @@ func (r *Result) ExitCode() int {
 		return 4
 	case VerdictRepaired:
 		return 5
+	case VerdictRestarted:
+		return 7
 	default:
 		return 1
 	}
@@ -383,8 +397,18 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 		result.Seal = SealStatus{Present: true, Records: len(seals.recs)}
 	}
 
-	if err := walkChain(ctx, db, batchSize, result, anchor, anchorAuthenticated, gaps); err != nil {
-		return nil, err
+	// A restarted chain: the closed segments and genesis rows first (restart.go),
+	// then the walk of the current segment from its genesis row.
+	var start *segmentStart
+	if seals.authenticated {
+		if start, err = checkSegments(ctx, db, result, seals.recs, anchor, gaps); err != nil {
+			return nil, err
+		}
+	}
+	if result.Verdict != VerdictBroken {
+		if err := walkChain(ctx, db, batchSize, result, anchor, anchorAuthenticated, gaps, start); err != nil {
+			return nil, err
+		}
 	}
 	// A restart anchor (no entry_hash: a purge removed every row before RowID,
 	// and the chain started again at genesis, #4351) is bound to this chain by
@@ -419,6 +443,9 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 
 	if err := bindDeployment(ctx, db, opts, result); err != nil {
 		return nil, err
+	}
+	if start != nil && result.Verdict != VerdictBroken {
+		checkRestartDeployment(result, seals.recs)
 	}
 
 	// A genuine content/linkage break (or an authenticated-but-mismatched
@@ -462,15 +489,21 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 	if seals.authenticated && len(seals.recs) > 0 {
 		result.Seal.Authenticated = result.Verdict != VerdictBroken
 		result.Seal.Seals = summarizeSeals(seals.recs, opts, result)
-		var losses, repairs int
+		var losses, repairs, restarts int
 		for _, r := range seals.recs {
-			if r.IsRepair() {
+			switch r.kind() {
+			case SealKindRepair:
 				repairs++
-			} else {
+			case SealKindRestart:
+				restarts++
+			default:
 				losses++
 			}
 		}
 		switch {
+		case restarts > 0:
+			reportCurrentSegment(result, start)
+			result.escalate(VerdictRestarted, restartedReason(result, restarts, losses, repairs))
 		case losses > 0 && repairs > 0:
 			result.escalate(VerdictSealed, fmt.Sprintf("the audit chain is sealed: %d loss(es) of audit events were accepted with the checkpoint key "+
 				"(admin audit accept-loss) and %d repair(s) restored modified rows to their certified originals; "+
@@ -499,13 +532,30 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 // exact rows each names: the row before the gap must be the recorded last
 // surviving one (with its hash), and the first row after it must carry the
 // recorded hash, which covers its prev_hash.
-func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, anchor *RetentionAnchor, anchorAuthenticated bool, gaps []sealedGap) error {
+//
+// start, when set, is the current segment of a restarted chain (restart.go):
+// the walk covers only the rows after the newest closed segment, from its
+// genesis row (checkSegments checked it against its record), and the closed
+// segments' certified rows count towards ChainedEvents.
+func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, anchor *RetentionAnchor, anchorAuthenticated bool, gaps []sealedGap, start *segmentStart) error {
 	prevHash := GenesisHash
 	var versions hashVersionWalk
 	started := false
 	firstBatch := true
 	var lastID, lastChained uint64
 	var chainedEvents, unchained int64
+	var closedRows int64
+	if start != nil {
+		lastID, prevHash, closedRows = start.afterID, start.prevHash, start.closedRows
+		var current []sealedGap
+		for _, g := range gaps {
+			if g.ResumeID > start.afterID {
+				current = append(current, g)
+			}
+		}
+		gaps = current
+		defer func() { result.ChainedEvents += start.closedChained }()
+	}
 	broken := func(id uint64, reason string) {
 		result.FirstBrokenID = &id
 		result.escalate(VerdictBroken, reason)
@@ -524,7 +574,13 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 		if firstBatch {
 			firstBatch = false
 			head := batch[0]
-			if head.EntryHash != "" && head.PrevHash != GenesisHash {
+			if start != nil && start.genesisID != 0 && head.ID == start.genesisID {
+				// The genesis row starts the current segment; a purge that
+				// stopped at it removed whole closed segments only.
+				if anchor != nil && anchorAuthenticated && anchor.RowID == head.ID && head.PrevHash == anchor.PrevHash && head.EntryHash == anchor.EntryHash {
+					result.RetentionGap = RetentionGapStatus{Present: true, RowID: head.ID, Authenticated: true, Sanctioned: true}
+				}
+			} else if head.EntryHash != "" && head.PrevHash != GenesisHash {
 				result.RetentionGap.Present = true
 				result.RetentionGap.RowID = head.ID
 
@@ -573,6 +629,11 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 		}
 
 		for _, e := range batch {
+			if start != nil && e.ID == start.genesisID {
+				prevHash, lastChained, started, versions.versioned = e.EntryHash, e.ID, true, true
+				chainedEvents++
+				continue
+			}
 			// Gaps a sanctioned purge removed, or whose resume row is gone.
 			for len(gaps) > 0 && gaps[0].ResumeID < e.ID {
 				if chainedEvents == 0 {
@@ -656,23 +717,7 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 			}
 			prevHash, lastChained = e.EntryHash, e.ID
 			chainedEvents++
-			switch e.EventType {
-			case auditKeyTransitionEvent:
-				result.keyTransitionEvents = append(result.keyTransitionEvents, keyTransitionEvent{id: e.ID, description: e.Description})
-			case auditSealEvent, auditRepairEvent:
-				se := sealEvent{id: e.ID, repair: e.EventType == auditRepairEvent}
-				if m := sealEventDigestRE.FindStringSubmatch(e.Description); m != nil {
-					se.digest = m[1]
-				}
-				result.sealEvents = append(result.sealEvents, se)
-			case deploymentBoundEvent:
-				result.deploymentMarkerID = e.ID
-				result.deploymentMarker, _ = deploymentFromMarker(e.Description)
-			case auditVerifyStateMarkerEvent:
-				result.stateEventID = e.ID
-			case auditVerifyStateDiscontinuityEvent:
-				result.stateEventID, result.discontinuityEventID = e.ID, e.ID
-			}
+			collectChainEvent(result, e)
 		}
 
 		lastID = batch[len(batch)-1].ID
@@ -695,13 +740,35 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 	if err != nil {
 		return err
 	}
-	if walked := chainedEvents + unchained; held != walked {
+	if walked := chainedEvents + unchained + closedRows; held != walked {
 		result.escalate(VerdictBroken, fmt.Sprintf(
 			"audit_events holds %d row(s) with an id up to #%d (or a NULL id), but the id-ordered walk visited %d: "+
 				"rows with id 0, a NULL id or a duplicated id are outside the chain (inserted directly, or through an altered schema)",
 			held, lastID, walked))
 	}
 	return nil
+}
+
+// collectChainEvent records e when it is one of the chain's in-chain events
+// a later check reads. Called for every row that verified.
+func collectChainEvent(result *Result, e *AuditEventRow) {
+	switch e.EventType {
+	case auditKeyTransitionEvent:
+		result.keyTransitionEvents = append(result.keyTransitionEvents, keyTransitionEvent{id: e.ID, description: e.Description})
+	case auditSealEvent, auditRepairEvent:
+		se := sealEvent{id: e.ID, repair: e.EventType == auditRepairEvent}
+		if m := sealEventDigestRE.FindStringSubmatch(e.Description); m != nil {
+			se.digest = m[1]
+		}
+		result.sealEvents = append(result.sealEvents, se)
+	case deploymentBoundEvent:
+		result.deploymentMarkerID = e.ID
+		result.deploymentMarker, _ = deploymentFromMarker(e.Description)
+	case auditVerifyStateMarkerEvent:
+		result.stateEventID = e.ID
+	case auditVerifyStateDiscontinuityEvent:
+		result.stateEventID, result.discontinuityEventID = e.ID, e.ID
+	}
 }
 
 // sealedGapAt returns the gap resuming at id, if any.
