@@ -159,6 +159,10 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 		return err
 	}
 
+	if err := checkInitExportPath(choice, configPath); err != nil {
+		return err
+	}
+
 	wroteConfig, err := generateAdminConfigFile(configPath, choice)
 	if err != nil {
 		return fmt.Errorf("failed to generate config file: %w", err)

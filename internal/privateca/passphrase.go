@@ -64,6 +64,12 @@ func readPassphrase(pc config.PrivateCAConfig) (localca.Secret, error) {
 	return localca.Secret(s), nil
 }
 
+// CheckExportPath is the server's rule for a root-key export path, for callers
+// that must refuse the same path earlier (admin init, before it writes a config).
+func CheckExportPath(path string, dataDirs []string) error {
+	return checkExportPath(path, dataDirs)
+}
+
 // checkExportPath refuses an export path that is empty, relative, already
 // exists, or lies inside one of the server's own data directories: the export
 // is the only copy of the root key and belongs on removable media, off the box.
