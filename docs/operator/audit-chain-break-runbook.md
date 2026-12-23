@@ -900,7 +900,7 @@ after the break is not notarised: decide soon.
    keyorix-server admin audit restart-chain --expect-first-broken-id 18 \
      --operator "A. Admin" --approver "B. Approver" \
      --reason "INC-1234 rows 18-20 modified, no original" \
-     --evidence-sha256 <sha256 of the database copy and the verify-audit --json report> \
+     --evidence-sha256 <sha256 of the database copy and of the verify-audit JSON report> \
      --recovery-key - --passphrase-file /run/keyorix/master --config ./keyorix.yaml < recovery.key
    ```
 
