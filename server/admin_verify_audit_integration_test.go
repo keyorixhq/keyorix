@@ -88,6 +88,9 @@ func seedAuditChain(t *testing.T, dbPath string, n int) (chainedEvents int64, he
 	}
 
 	tr := true
+	// The real writer stamps hash version 3 on every row; once one versioned row
+	// exists, a later NULL-version row is a downgrade the verifier rejects.
+	v3 := int64(auditverify.HashVersionV3)
 	base := time.Now().UTC().Truncate(time.Second)
 	for i := 1; i <= n; i++ {
 		row := &auditverify.AuditEventRow{
@@ -97,12 +100,13 @@ func seedAuditChain(t *testing.T, dbPath string, n int) (chainedEvents int64, he
 			Success:     &tr,
 			EventTime:   base.Add(time.Duration(i) * time.Second),
 			ActorType:   "user",
+			HashVersion: &v3,
 		}
 		entryHash := auditverify.ComputeEntryHash(row, prevHash)
 		res, err := sqlDB.Exec(`INSERT INTO audit_events
-			(event_type, ip_address, description, success, event_time, diff, impersonation, actor_type, prev_hash, entry_hash)
-			VALUES (?,?,?,?,?,?,?,?,?,?)`,
-			row.EventType, row.IPAddress, row.Description, tr, row.EventTime, "", false, row.ActorType, prevHash, entryHash)
+			(event_type, ip_address, description, success, event_time, diff, impersonation, actor_type, prev_hash, entry_hash, hash_version)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			row.EventType, row.IPAddress, row.Description, tr, row.EventTime, "", false, row.ActorType, prevHash, entryHash, v3)
 		if err != nil {
 			t.Fatalf("insert audit_events row %d: %v", i, err)
 		}
