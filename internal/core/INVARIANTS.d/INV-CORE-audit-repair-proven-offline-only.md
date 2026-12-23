@@ -9,13 +9,16 @@
   `RepairAuditRows` with the record's digest. A row not yet restored must still hold the recorded
   modified bytes and comes from the recorded copy. `accept-loss` refuses to complete a repair
   record. Only the columns the entry hash covers (and the two hashes) are written back:
-  `machine_identity_id` and `request_id` are not hashed, so no copy proves them, and the row keeps
-  its current values. The row writer (`store.LocalStorage.RestoreAuditEventRow`) is not on the storage
+  `request_id` is never hashed, and `machine_identity_id` is hashed only on a versioned
+  (`hash_version` 3) row, so on such a row it is proven and written back with `hash_version`; on a
+  legacy (NULL `hash_version`) row no copy proves it and the row keeps its current value. The row writer (`store.LocalStorage.RestoreAuditEventRow`) is not on the storage
   interface, and only the offline `admin audit repair-row` names the entry points. Why: ADR draft
   docs/adr-draft-audit-modified-row-repair.md §3 requirements 3-5, §5.1-5.3 (#4824). Guard:
   `TestRepairRow_Unpinned_Refused`, `TestRepairRow_OriginalHashMismatch_Refused`,
   `TestRepairRow_UnnamedSecondBreak_Refused`, `TestRepairRow_InsideEarlierSeal_Refused`,
-  `TestRepairRow_ControlEvent_Refused`, `TestRepairRow_MachineIdentityFromCopy_NotWritten`,
+  `TestRepairRow_ControlEvent_Refused`, `TestRepairRow_MachineIdentityFromCopy_RefusedOnV3`,
+  `TestRepairRow_MachineIdentityChanged_RestoredOnV3`, `TestRepairRow_KeepUnprovenColumns_LegacyOnly`,
+  `TestRepairRow_StoreWriter_LegacyMachineIdentityNotWritten`,
   `TestRepairRow_MachineIdentityFromCopy_PlanSaysKept`,
   `TestRepairRow_CrashAtEachStep_ReadsBrokenThenResumes`
   (SQLite and PostgreSQL), `TestRepairRow_NoOnlineRoute` (`server/admin`).
