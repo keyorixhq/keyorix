@@ -90,17 +90,33 @@ func (c *KeyorixCore) walkPurgedPrefix(ctx context.Context, tx storage.Storage, 
 // carries: the previous anchor's, counted once more when this purge also
 // removed broken rows, or a new one when walk broke before keep (the first
 // row the purge kept) or at keep's link. nil when neither applies.
+//
+// A broken walk that names no row (rows put back in front of a sealed gap at
+// the chain's start: sealedWalkBroken with no last good row) is recorded as a
+// link break at the first row the walk started from, the previous anchor's
+// row, or keep without one: the purge may remove what broke it, so it fails
+// closed rather than record nothing.
 func nextPurgedBreak(prev *storage.AuditChainAnchor, walk *storage.AuditChainVerification, keep uint) *storage.AuditPurgedBreak {
 	var carried *storage.AuditPurgedBreak
 	if prev != nil && prev.PurgedBreak != nil {
 		b := *prev.PurgedBreak
 		carried = &b
 	}
-	if walk == nil || walk.Valid || walk.FirstBrokenID == nil || *walk.FirstBrokenID == 0 {
+	if walk == nil || walk.Valid {
 		return carried
 	}
-	id := *walk.FirstBrokenID
-	if id > keep || (id == keep && !walk.LinkBroken) {
+	var id uint
+	linkBroken := walk.LinkBroken
+	if walk.FirstBrokenID != nil {
+		id = *walk.FirstBrokenID
+	}
+	if id == 0 {
+		id, linkBroken = keep, true
+		if prev != nil && prev.RowID != 0 && prev.RowID < keep {
+			id = prev.RowID
+		}
+	}
+	if id > keep || (id == keep && !linkBroken) {
 		return carried // the broken row survives the purge and still breaks the walk
 	}
 	if carried != nil {
@@ -108,7 +124,7 @@ func nextPurgedBreak(prev *storage.AuditChainAnchor, walk *storage.AuditChainVer
 		return carried
 	}
 	kind := "row"
-	if walk.LinkBroken {
+	if linkBroken {
 		kind = "link"
 	}
 	return &storage.AuditPurgedBreak{FirstBrokenID: id, Kind: kind, Purges: 1}

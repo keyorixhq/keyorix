@@ -62,6 +62,9 @@ VALUES (1, 1, 'marker-probe', true, 'suspended', true, now(), now())`).Error)
 // transaction as its delete (SetSystemMetadata's ON CONFLICT DO UPDATE). Over a
 // v2 anchor that write must fail, so the purge rolls back; every other
 // transition (v1->v1, v1->v2, v2->v2, any other key) still works.
+// #5926: v2 may also become v3 or v4 (the current purge on a bound deployment
+// or of a broken chain), and a v4 anchor, which records a purged break, only
+// stays v4: a pre-v4 purge writing v1, v2 or v3 over it is refused.
 func TestAuditRetentionAnchor_OlderLayoutCannotReplaceV2_Postgres(t *testing.T) {
 	require.NoError(t, i18n.InitializeForTesting())
 	defer i18n.ResetForTesting()
@@ -99,6 +102,18 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, k, v1).Error)
 	var stored string
 	require.NoError(t, db.Raw("SELECT value FROM system_metadata WHERE key = ?", k).Scan(&stored).Error)
 	require.Equal(t, v2, stored)
+	v3 := "v3\x1fdep\x1f20\x1fp\x1fe\x1f5\x1fack\x1fsig"
+	v4 := "v4\x1fdep\x1f20\x1fp\x1fe\x1f5\x1f20\x1frow\x1f1\x1fack\x1fsig"
+	require.NoError(t, upsert(k, v3), "v2 -> v3 (a bound deployment's purge)")
+	require.NoError(t, upsert(k, v2), "v3 -> v2")
+	require.NoError(t, upsert(k, v4), "v2 -> v4 (a purge of a broken chain)")
+	require.NoError(t, upsert(k, v4), "v4 -> v4")
+	for _, older := range []string{v2, v3, v1} {
+		require.ErrorContains(t, upsert(k, older), "refusing to replace the v4 audit retention anchor", "v4 -> %s", older[:2])
+	}
+	require.NoError(t, db.Raw("SELECT value FROM system_metadata WHERE key = ?", k).Scan(&stored).Error)
+	require.Equal(t, v4, stored)
+
 	require.NoError(t, upsert("other_key", "v2\x1fx"))
 	require.NoError(t, upsert("other_key", "v1"), "other keys are not guarded")
 	require.NoError(t, db.Raw("SELECT count(*) FROM pg_trigger WHERE tgname = ? AND tgenabled = 'A'", store.AuditRetentionAnchorTrigger).Scan(&n).Error)
