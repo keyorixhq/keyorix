@@ -1,0 +1,2 @@
+### Testing
+- **`internal/core/storage` is tested on its own.** Its authorization composers (`ComposeUserPermissionAt`, `ComposeMachinePermissionAt`, `UserRoleGrant.AppliesAt`), the read-path prefetch carrier (parked reads are taken once, only for their own principal, scope and secret), the session liveness composer, the contention signal and the activity lookback bounds had no tests in their own package, so the coverage floor counted the package at 38.6%; it is now 88.1%. Test code only; no production change.

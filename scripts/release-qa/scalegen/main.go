@@ -2,11 +2,13 @@
 // restore-valid dataset for the restore/migrate scale scenario
 // (scripts/release-qa/scenario_restore_scale.sh, #3462): one project and
 // environment, -secrets secret nodes, -versions secret versions spread
-// across them (random bytes: nothing decrypts them) and -audit audit events
-// written through the storage layer so the hash chain stays valid. With
-// encryption enabled and KEYORIX_MASTER_PASSWORD set it then runs the audit tick
-// a keyed server runs first thing at startup, so the generated trail is signed
-// (checkpoint, high-water mark, verification state) as a served database's is:
+// across them (random bytes under metadata {"scalegen":true}, which reads as
+// neither an envelope nor the plaintext marker: nothing decrypts them) and
+// -audit audit events written through the storage layer so the hash chain
+// stays valid. With encryption enabled and KEYORIX_MASTER_PASSWORD set it then
+// runs the audit tick a keyed server runs first thing at startup, so the
+// generated trail is signed (checkpoint, high-water mark, verification state)
+// as a served database's is:
 // verify-audit with the key reads an unsigned trail as INDETERMINATE.
 //
 // Usage: go run ./scripts/release-qa/scalegen -config keyorix.yaml \
@@ -106,7 +108,8 @@ func run(cfgPath string, secrets, versions, audits, valueBytes int) error {
 			if _, err := rand.Read(v); err != nil {
 				return err
 			}
-			rows[i] = models.SecretVersion{SecretNodeID: nodes[k].ID, VersionNumber: perNode[k], EncryptedValue: v}
+			rows[i] = models.SecretVersion{SecretNodeID: nodes[k].ID, VersionNumber: perNode[k], EncryptedValue: v,
+				EncryptionMetadata: models.JSON(`{"scalegen":true}`)}
 		}
 		if err := db.CreateInBatches(rows, 200).Error; err != nil {
 			return err

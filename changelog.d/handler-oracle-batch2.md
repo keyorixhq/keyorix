@@ -1,0 +1,2 @@
+### Testing
+- **Ten more REST operations now have generic oracles (HANDLER-ORACLE-1 batch 2).** The alert escalation policy and notification retry-policy read and write routes and the six admin job routes are checked for status class, response shape, secret canaries and unauthenticated denial, plus a new read-back check (a write's reply equals the following read and what was sent, repeated reads agree) and a job effect check. Each oracle has a planted-defect red proof. Operations without any oracle family: 54 before, 44 after.

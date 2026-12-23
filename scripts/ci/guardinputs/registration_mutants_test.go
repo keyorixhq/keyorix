@@ -22,11 +22,23 @@ func wantFinding(t *testing.T, m *regModel, id, subject string) {
 	t.Errorf("mutant not caught: want %s %s, got %v", id, subject, registrationFindings(m))
 }
 
+// TestRegistrationMutant_RealTreeIsClean is the one test that reports a registration
+// finding in the real tree. The mutants below need a clean tree to prove anything, so
+// they skip and point here instead of each failing with the same finding (#5749,
+// #5750: one cause showed up as seven failing tests). The finding still fails the run,
+// here, whatever KEYORIX_GUARD_ROLLOUT says: this test does not report through
+// guardrules.Rollout.
+func TestRegistrationMutant_RealTreeIsClean(t *testing.T) {
+	for _, f := range registrationFindings(loadRegModel(t)) {
+		t.Error(f)
+	}
+}
+
 func cleanModel(t *testing.T) *regModel {
 	t.Helper()
 	m := loadRegModel(t).clone()
 	if got := registrationFindings(m); len(got) != 0 {
-		t.Fatalf("the real tree has registration findings, the mutants prove nothing: %v", got)
+		t.Skipf("the real tree has %d registration finding(s), so the mutants prove nothing; see TestRegistrationMutant_RealTreeIsClean (first: %s)", len(got), got[0])
 	}
 	return m
 }
