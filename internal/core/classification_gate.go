@@ -243,6 +243,19 @@ func (c *KeyorixCore) hasApprovedSecretAccessRequest(ctx context.Context, projec
 	return false, nil
 }
 
+// ErrSecretAccessRequestPending is RequestSecretAccess's refusal of a second
+// pending request for one (user, secret) pair (#G82).
+var ErrSecretAccessRequestPending = errors.New("you already have a pending access request for this secret")
+
+// refuseIfSecretAccessPending returns ErrSecretAccessRequestPending when userID
+// already has a pending request for secretID (in projectID). st is c.storage for
+// the early read and the transaction's handle for the decision.
+func refuseIfSecretAccessPending(ctx context.Context, st storage.Storage, projectID, secretID, userID uint) error {
+	return refusePendingAccessRequest(ctx, st, projectID, ErrSecretAccessRequestPending, func(e *models.AccessRequest) bool {
+		return e.UserID == userID && e.SecretID != nil && *e.SecretID == secretID
+	})
+}
+
 // RequestSecretAccess creates a pending, secret-scoped access request: approval
 // to read ONE specific secret's value, distinct from RequestProjectAccess's
 // broader project/role grant. Reuses the AccessRequest model/table and the
@@ -265,17 +278,11 @@ func (c *KeyorixCore) RequestSecretAccess(ctx context.Context, secretID, userID 
 	// notification (notifySecretAccessRequested below). Scoped to SecretID ==
 	// secretID specifically (not just UserID+ProjectID) — RequestProjectAccess's
 	// own dedup guard is scoped by (UserID, ProjectID) with SecretID == nil, a
-	// disjoint request shape this one doesn't collide with. ListAccessRequests
-	// lazily expires stale pending rows on read, so this is never blocked by a
-	// request that's actually expired.
-	existing, err := c.storage.ListAccessRequests(ctx, secret.ProjectID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check existing access requests: %w", err)
-	}
-	for _, e := range existing {
-		if e.UserID == userID && e.State == AccessRequestPending && e.SecretID != nil && *e.SecretID == secretID {
-			return nil, fmt.Errorf("you already have a pending access request for this secret")
-		}
+	// disjoint request shape this one doesn't collide with. This read is the cheap
+	// early refusal; the decision that holds under concurrency is the same check
+	// inside the write transaction below (#5968).
+	if err := refuseIfSecretAccessPending(ctx, c.storage, secret.ProjectID, secretID, userID); err != nil {
+		return nil, err
 	}
 	now := c.now().UTC()
 	expires := now.Add(accessRequestTTL)
@@ -292,6 +299,17 @@ func (c *KeyorixCore) RequestSecretAccess(ctx context.Context, secretID, userID 
 	// AUDIT-TX-3: the request and its access_request.secret_created row commit together.
 	var created *models.AccessRequest
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// Decided again on the requester's row lock, as RequestProjectAccess does
+		// (#5781, #5968): a request for the same (user, secret) that committed after
+		// the read above makes this one fail, so at most one is pending and only one
+		// approver notification goes out. On SQLite the write transaction is already
+		// serialized, so the lock is a plain read there.
+		if _, lerr := tx.LockUserForUpdate(ctx, userID); lerr != nil {
+			return lerr
+		}
+		if perr := refuseIfSecretAccessPending(ctx, tx, secret.ProjectID, secretID, userID); perr != nil {
+			return perr
+		}
 		var cerr error
 		if created, cerr = tx.CreateAccessRequest(ctx, req); cerr != nil {
 			return cerr
@@ -300,6 +318,9 @@ func (c *KeyorixCore) RequestSecretAccess(ctx context.Context, secretID, userID 
 			fmt.Sprintf("user %d requested access to read secret %d (%s)", userID, secretID, secret.Name))
 		return nil
 	}); err != nil {
+		if errors.Is(err, ErrSecretAccessRequestPending) {
+			return nil, err // the same answer as the early refusal, not a create failure
+		}
 		return nil, fmt.Errorf("failed to create secret access request: %w", err)
 	}
 	c.runPostCommitNotification(ctx, "access_request.secret_created", userID, created, func() error {

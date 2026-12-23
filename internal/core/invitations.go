@@ -986,13 +986,22 @@ var ErrProjectAccessRequestPending = errors.New("you already have a pending acce
 // already has a pending project-role (SecretID == nil) request on projectID. st is
 // c.storage for the early read and the transaction's handle for the decision.
 func refuseIfProjectAccessPending(ctx context.Context, st storage.Storage, projectID, userID uint) error {
+	return refusePendingAccessRequest(ctx, st, projectID, ErrProjectAccessRequestPending, func(e *models.AccessRequest) bool {
+		return e.UserID == userID && e.SecretID == nil
+	})
+}
+
+// refusePendingAccessRequest is the #G82 duplicate check shared by
+// RequestProjectAccess and RequestSecretAccess: refusal when one of projectID's
+// requests that match is pending.
+func refusePendingAccessRequest(ctx context.Context, st storage.Storage, projectID uint, refusal error, match func(*models.AccessRequest) bool) error {
 	existing, err := st.ListAccessRequests(ctx, projectID)
 	if err != nil {
 		return fmt.Errorf("failed to check existing access requests: %w", err)
 	}
 	for _, e := range existing {
-		if e.UserID == userID && e.State == AccessRequestPending && e.SecretID == nil {
-			return ErrProjectAccessRequestPending
+		if e.State == AccessRequestPending && match(e) {
+			return refusal
 		}
 	}
 	return nil
