@@ -927,11 +927,12 @@ func (c *KeyorixCore) RequestProjectAccess(ctx context.Context, projectID, userI
 	// different request the user may legitimately have pending at the same
 	// time as a project-role request. This read is the cheap early refusal; the
 	// decision that holds under concurrency is the same check inside the write
-	// transaction below (#5781).
-	if err := refuseIfProjectAccessPending(ctx, c.storage, projectID, userID); err != nil {
+	// transaction below (#5781). A request whose TTL lapsed does not block, read
+	// here or there (#5969).
+	now := c.now().UTC()
+	if _, err := refuseIfProjectAccessPending(ctx, c.storage, projectID, userID, now); err != nil {
 		return nil, err
 	}
-	now := c.now().UTC()
 	expires := now.Add(accessRequestTTL)
 	req := &models.AccessRequest{
 		ProjectID:     projectID,
@@ -956,8 +957,12 @@ func (c *KeyorixCore) RequestProjectAccess(ctx context.Context, projectID, userI
 		if _, lerr := tx.LockUserForUpdate(ctx, userID); lerr != nil {
 			return lerr
 		}
-		if perr := refuseIfProjectAccessPending(ctx, tx, projectID, userID); perr != nil {
+		overdue, perr := refuseIfProjectAccessPending(ctx, tx, projectID, userID, now)
+		if perr != nil {
 			return perr
+		}
+		if eerr := expireOverdueAccessRequests(ctx, tx, overdue); eerr != nil {
+			return eerr
 		}
 		var cerr error
 		if created, cerr = tx.CreateAccessRequest(ctx, req); cerr != nil {
@@ -983,25 +988,55 @@ func (c *KeyorixCore) RequestProjectAccess(ctx context.Context, projectID, userI
 var ErrProjectAccessRequestPending = errors.New("you already have a pending access request for this project")
 
 // refuseIfProjectAccessPending returns ErrProjectAccessRequestPending when userID
-// already has a pending project-role (SecretID == nil) request on projectID. st is
+// already has a pending project-role (SecretID == nil) request on projectID, and
+// otherwise that shape's rows still marked pending whose TTL lapsed by now. st is
 // c.storage for the early read and the transaction's handle for the decision.
-func refuseIfProjectAccessPending(ctx context.Context, st storage.Storage, projectID, userID uint) error {
-	return refusePendingAccessRequest(ctx, st, projectID, ErrProjectAccessRequestPending, func(e *models.AccessRequest) bool {
+func refuseIfProjectAccessPending(ctx context.Context, st storage.Storage, projectID, userID uint, now time.Time) ([]*models.AccessRequest, error) {
+	return refusePendingAccessRequest(ctx, st, projectID, now, ErrProjectAccessRequestPending, func(e *models.AccessRequest) bool {
 		return e.UserID == userID && e.SecretID == nil
 	})
 }
 
 // refusePendingAccessRequest is the #G82 duplicate check shared by
 // RequestProjectAccess and RequestSecretAccess: refusal when one of projectID's
-// requests that match is pending.
-func refusePendingAccessRequest(ctx context.Context, st storage.Storage, projectID uint, refusal error, match func(*models.AccessRequest) bool) error {
+// requests that match is pending and still within its TTL at now. A row still
+// marked pending whose ExpiresAt has passed does not block (#5969): the storage
+// read returns rows as stored, and only the core ListAccessRequests used to flip
+// such a row to expired, so a lapsed request refused every new one until somebody
+// listed the project. Those rows are returned for expireOverdueAccessRequests. The
+// expiry test is the core ListAccessRequests' own (now after ExpiresAt).
+func refusePendingAccessRequest(ctx context.Context, st storage.Storage, projectID uint, now time.Time, refusal error, match func(*models.AccessRequest) bool) ([]*models.AccessRequest, error) {
 	existing, err := st.ListAccessRequests(ctx, projectID)
 	if err != nil {
-		return fmt.Errorf("failed to check existing access requests: %w", err)
+		return nil, fmt.Errorf("failed to check existing access requests: %w", err)
 	}
+	var overdue []*models.AccessRequest
 	for _, e := range existing {
-		if e.State == AccessRequestPending && match(e) {
-			return refusal
+		if e.State != AccessRequestPending || !match(e) {
+			continue
+		}
+		if e.ExpiresAt != nil && now.After(*e.ExpiresAt) {
+			overdue = append(overdue, e)
+			continue
+		}
+		return nil, refusal
+	}
+	return overdue, nil
+}
+
+// expireOverdueAccessRequests records, in the transaction that creates their
+// successor, the expiry of rows refusePendingAccessRequest found lapsed, so the
+// old request reads expired rather than pending beside the new one. It is the
+// transition every other expiry site writes (the core ListAccessRequests, the
+// approve paths): the state only, no audit row of its own; the old request keeps
+// its creation row and the new one gets its own. The write is conditional on the
+// row still being pending, so an approve, reject or withdraw that committed first
+// wins and this is a no-op.
+func expireOverdueAccessRequests(ctx context.Context, tx storage.Storage, overdue []*models.AccessRequest) error {
+	for _, e := range overdue {
+		e.State = AccessRequestExpired
+		if _, err := tx.UpdateAccessRequest(ctx, e); err != nil {
+			return fmt.Errorf("failed to expire lapsed access request %d: %w", e.ID, err)
 		}
 	}
 	return nil

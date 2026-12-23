@@ -248,10 +248,11 @@ func (c *KeyorixCore) hasApprovedSecretAccessRequest(ctx context.Context, projec
 var ErrSecretAccessRequestPending = errors.New("you already have a pending access request for this secret")
 
 // refuseIfSecretAccessPending returns ErrSecretAccessRequestPending when userID
-// already has a pending request for secretID (in projectID). st is c.storage for
+// already has a pending request for secretID (in projectID), and otherwise that
+// shape's rows still marked pending whose TTL lapsed by now. st is c.storage for
 // the early read and the transaction's handle for the decision.
-func refuseIfSecretAccessPending(ctx context.Context, st storage.Storage, projectID, secretID, userID uint) error {
-	return refusePendingAccessRequest(ctx, st, projectID, ErrSecretAccessRequestPending, func(e *models.AccessRequest) bool {
+func refuseIfSecretAccessPending(ctx context.Context, st storage.Storage, projectID, secretID, userID uint, now time.Time) ([]*models.AccessRequest, error) {
+	return refusePendingAccessRequest(ctx, st, projectID, now, ErrSecretAccessRequestPending, func(e *models.AccessRequest) bool {
 		return e.UserID == userID && e.SecretID != nil && *e.SecretID == secretID
 	})
 }
@@ -280,11 +281,13 @@ func (c *KeyorixCore) RequestSecretAccess(ctx context.Context, secretID, userID 
 	// own dedup guard is scoped by (UserID, ProjectID) with SecretID == nil, a
 	// disjoint request shape this one doesn't collide with. This read is the cheap
 	// early refusal; the decision that holds under concurrency is the same check
-	// inside the write transaction below (#5968).
-	if err := refuseIfSecretAccessPending(ctx, c.storage, secret.ProjectID, secretID, userID); err != nil {
+	// inside the write transaction below (#5968). The storage read returns rows as
+	// stored, so a request whose TTL lapsed is skipped by the check itself, not by
+	// any lazy expiry on read (#5969).
+	now := c.now().UTC()
+	if _, err := refuseIfSecretAccessPending(ctx, c.storage, secret.ProjectID, secretID, userID, now); err != nil {
 		return nil, err
 	}
-	now := c.now().UTC()
 	expires := now.Add(accessRequestTTL)
 	sid := secretID
 	req := &models.AccessRequest{
@@ -307,8 +310,12 @@ func (c *KeyorixCore) RequestSecretAccess(ctx context.Context, secretID, userID 
 		if _, lerr := tx.LockUserForUpdate(ctx, userID); lerr != nil {
 			return lerr
 		}
-		if perr := refuseIfSecretAccessPending(ctx, tx, secret.ProjectID, secretID, userID); perr != nil {
+		overdue, perr := refuseIfSecretAccessPending(ctx, tx, secret.ProjectID, secretID, userID, now)
+		if perr != nil {
 			return perr
+		}
+		if eerr := expireOverdueAccessRequests(ctx, tx, overdue); eerr != nil {
+			return eerr
 		}
 		var cerr error
 		if created, cerr = tx.CreateAccessRequest(ctx, req); cerr != nil {

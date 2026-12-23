@@ -1,4 +1,4 @@
-// access_request_pending_race_test.go — #5781, #5968.
+// access_request_pending_race_test.go — #5781, #5968, #5969.
 //
 // RequestProjectAccess listed the pending requests and inserted in a separate
 // transaction, so concurrent requests from one user for one project each passed the
@@ -13,11 +13,15 @@
 //
 // RequestSecretAccess had the same pre-fix shape (#5968) and gets the same two
 // cases for its (user, secret) pair, plus the count of approver notifications.
+// A request whose TTL lapsed while still stored as pending blocked every new
+// one until somebody listed the project (#5969); both request shapes now skip it
+// and expire it in the transaction that creates its successor.
 package core
 
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -200,6 +204,53 @@ func runAccessRequestPendingRace(t *testing.T, f *ctaReview) {
 		assert.Equal(t, int64(1), pending)
 		assert.Equal(t, int64(1), created)
 		assert.Equal(t, approvers(u.ID), notified, "the approvers are notified once, for the one request")
+	})
+
+	// #5969: a lapsed request stored as pending (nobody listed the project since its
+	// TTL passed) must not refuse a new one, early or in the transaction, and is
+	// recorded expired by the request that replaces it.
+	lapsed := func(t *testing.T, u *models.User, secretID *uint) *models.AccessRequest {
+		t.Helper()
+		past := time.Now().UTC().Add(-time.Hour)
+		old := &models.AccessRequest{
+			ProjectID: f.projectID, UserID: u.ID, SecretID: secretID, State: AccessRequestPending,
+			Reason: "lapsed", ExpiresAt: &past, CreatedAt: past.Add(-accessRequestTTL),
+		}
+		require.NoError(t, f.setupDB.Create(old).Error)
+		return old
+	}
+	stateOf := func(id uint) string {
+		var r models.AccessRequest
+		require.NoError(t, f.setupDB.First(&r, id).Error)
+		return r.State
+	}
+
+	t.Run("a lapsed pending project request does not block a new one", func(t *testing.T) {
+		u := f.user("req5969-project", "")
+		old := lapsed(t, u, nil)
+		_, err := f.coreA.RequestProjectAccess(f.ctx, f.projectID, u.ID, "", "after the lapse")
+		require.NoError(t, err, "a request whose TTL passed must not answer 'already pending'")
+		assert.Equal(t, AccessRequestExpired, stateOf(old.ID), "the lapsed request is recorded expired, not left pending beside its successor")
+		pending, created := pendingRows(u.ID)
+		assert.Equal(t, int64(1), pending)
+		assert.Equal(t, int64(1), created, "only the new request writes a creation row")
+		_, err = f.coreB.RequestProjectAccess(f.ctx, f.projectID, u.ID, "", "again")
+		require.EqualError(t, err, "you already have a pending access request for this project", "the new, live request still blocks")
+	})
+
+	t.Run("a lapsed pending secret request does not block a new one", func(t *testing.T) {
+		u := f.user("req5969-secret", "")
+		sec := f.secret("req5969-secret-node", f.adminID)
+		sid := sec.ID
+		old := lapsed(t, u, &sid)
+		_, err := f.coreA.RequestSecretAccess(f.ctx, sec.ID, u.ID, "after the lapse")
+		require.NoError(t, err, "a request whose TTL passed must not answer 'already pending'")
+		assert.Equal(t, AccessRequestExpired, stateOf(old.ID), "the lapsed request is recorded expired, not left pending beside its successor")
+		pending, created, _ := secretRows(u.ID, sec.ID, sec.Name)
+		assert.Equal(t, int64(1), pending)
+		assert.Equal(t, int64(1), created, "only the new request writes a creation row")
+		_, err = f.coreB.RequestSecretAccess(f.ctx, sec.ID, u.ID, "again")
+		require.EqualError(t, err, "you already have a pending access request for this secret", "the new, live request still blocks")
 	})
 }
 
