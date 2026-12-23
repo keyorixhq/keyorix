@@ -8,9 +8,16 @@
   (`resignCarriedRetentionAnchor`). While an authenticated anchor carries it,
   `VerifyAuditChain`, the chain-start walks and the incremental tail check
   (`applyPurgedBreak`) read broken at the first broken id. A healthy purge still writes
-  v2/v3. **Not covered:** a pre-v4 binary that finds every row purged and no checkpoint
-  ever written reads valid online, as it did before #5926. The seal list the purge walk
+  v2/v3. On PostgreSQL the anchor trigger (`store.EnsureAuditRetentionAnchorTrigger`)
+  accepts v2 to v3/v4 and refuses to replace a v4 anchor with an older layout, so a pre-v4
+  replica's purge rolls back whole. **Not covered:** a pre-v4 binary that finds every row
+  purged and no checkpoint ever written reads valid online, as it did before #5926; a
+  pre-v4 binary's purge on SQLite, or after a rollback, or while a restarted pre-v4 replica
+  has put back the older trigger body, erases the break (only the schema-epoch floor stops
+  that binary from starting). The seal list the purge walk
   steps over is read before the transaction (`purgeWalkGaps`); this fails closed. Why:
   #5926. Guard: `TestPurgeAfterBreak_*` (`internal/auditverify`, SQLite and Postgres),
-  `TestPurgedBreak_*`, `TestNextPurgedBreak`, `TestAuditRetentionAnchorV4_*`,
+  `TestPurgedBreak_*` (PostgreSQL with the production trigger),
+  `TestAuditRetentionAnchor_PreV4PurgeCannotDropThePurgedBreak_Postgres`,
+  `TestAuditRetentionAnchor_OlderLayoutCannotReplaceV2_Postgres`, `TestNextPurgedBreak`, `TestAuditRetentionAnchorV4_*`,
   `TestAuditRetentionAnchorCanonicalV4_ExactByteFormat`.

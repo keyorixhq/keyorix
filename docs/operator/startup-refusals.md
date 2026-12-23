@@ -61,6 +61,7 @@ prefix names (see "How to read an entry"):
 | 78 | Configuration that cannot be read or is refused | `Failed to load configuration:`, `Configuration is invalid:` |
 | 78 | Key, secret-file, SCIM-token and file-permission refusals; a relative key path used from another directory than the config's; the master passphrase missing or wrong; a key consistency check; a KMS that answered "no"; the FIPS 140-only boot self-test | `startup validation:`, `transport security:`, `Refusing to start: storage.encryption.dek_path ... is relative`, `Refusing to start: fips140 self-test failed on`, the refusal's own name, `failed to initialize core service:` |
 | 78 | A database login the database refused; an undeclared transaction-mode pooler; a PostgreSQL `session_replication_role` other than `origin`; two live projects whose names fold to the same value (the `projects.name_folded` backfill) | the driver's error, `failed to initialize core service: failed to initialize storage:` |
+| 78 | A SQLite data directory or database file the server user cannot write (read-only directory, file or mount) | `failed to initialize core service: failed to initialize storage: failed to connect to database:` |
 | 78 | A `KEYORIX_BOOTSTRAP_TOKEN` shorter than 32 characters | `failed to initialize core service: bootstrap token:` |
 | 75 | A KMS, its sign-in endpoint or a remote database that did not answer, or answered 5xx or throttling | `failed to connect to postgres:`, `connect to postgres for server-presence check:`, `startup validation:`, `failed to initialize core service:` |
 | 75 | The DEK lock is held by another process (a second server, or a rotation) | `failed to initialize core service: ... another process already holds the DEK lock` |
@@ -550,6 +551,28 @@ no database found at <path> (configured database.path: "<path>") and database.re
 did not mount, or a wrong path). **Fix.** Fix the mount or path; do **not** remove the
 setting to "make it start", that would create an empty database beside your real one.
 **In place:** stop first.
+
+### SQLite data directory not writable
+
+Real output (SQLite; `chmod 555` on the directory that holds the database; the data directory is
+shown as `<datadir>`; the exit status is **78**):
+
+```
+failed to initialize core service: failed to initialize storage: failed to connect to database: attempt to write a readonly database (1544): the SQLite data directory <datadir> cannot be written by the server; make it (and the database file in it) writable by the user that runs keyorix-server, or check for a read-only mount
+keyorix-server: exit 78 (operator action required): the configuration or key material was refused; read the error above, fix it, then start the service again. Restarting without a fix will fail the same way.
+```
+
+**Match:** `cannot be written by the server`
+
+**Exit status:** 78. Earlier builds printed only `attempt to write a readonly database (1544)` and exited 1,
+so a service manager restarted the server every 30 s without a fix.
+
+**Cause.** The user that runs `keyorix-server` cannot write the directory of `storage.database.path`
+(or the database file in it): a mode that denies writing (`chmod 555`), a read-only mount, or a
+container volume mounted read-only. SQLite needs to create and remove its `-wal`/`-shm` files in that
+directory, so a writable file in a read-only directory is not enough. **Fix.** Make the directory
+and the database file writable by the server user (`chown`/`chmod`), or remount the volume read-write,
+then start again. **In place:** stop first.
 
 ### `session_replication_role` is not `origin`
 

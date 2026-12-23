@@ -147,9 +147,13 @@ func newDiffWorld(tb testing.TB, prefix string) *diffWorld {
 		p.SetMaxOpenConns(1)
 		tb.Cleanup(func() { _ = p.Close() })
 	}
+	pls := store.NewLocalStorage(pdb)
+	// Lock sessions on their own pool, as in production: with the request pool at
+	// one connection, WithNamedLock would pin that connection and hang its callback.
+	attachNamedLockPool(tb, pls, pgTargetDSN)
 	return &diffWorld{
 		s: &diffSide{label: "sqlite", ls: store.NewLocalStorage(sdb), db: sdb},
-		p: &diffSide{label: "postgres", ls: store.NewLocalStorage(pdb), db: pdb},
+		p: &diffSide{label: "postgres", ls: pls, db: pdb},
 	}
 }
 

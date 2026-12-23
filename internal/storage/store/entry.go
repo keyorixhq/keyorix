@@ -251,6 +251,10 @@ type LocalStorage struct {
 	// secret_metadata_cache.go's own header for why this must NOT be a package-level
 	// global instead.
 	secretMetaCache *secretMetadataCache
+	// pendingEvict is set only on the clone WithTransaction hands to its callback:
+	// the secret IDs whose cache entries must go once the OUTER transaction
+	// commits. Nil on a root store, whose own transaction is the outer one.
+	pendingEvict *pendingEvictions
 	// foldMemo is single_writer's memo of the folded credential statement
 	// (local_folded_credential_memo.go). Root store only, like the native pool.
 	foldMemo *foldMemo
