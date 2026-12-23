@@ -19,9 +19,10 @@
 // access-log INSERT (three statements, three round trips).
 //
 // The link is computed in the INSERT: Go encodes every hashed field except the
-// prev hash (auditEntryHashTail), and Postgres hashes the head's entry_hash
-// (genesis when there is none, or when it is an unchained legacy row) in
-// front of it, exactly as computeAuditEntryHash does. The INSERT's snapshot is
+// prev hash (auditEntryHashParts: the version's tag before it, the fields
+// after it), and Postgres hashes the head's entry_hash (genesis when there is
+// none, or when it is an unchained legacy row) between the two, exactly as
+// computeAuditEntryHash does. The INSERT's snapshot is
 // taken after the lock statement returned, so its head is the committed head,
 // as the separate SELECT's was. Go then recomputes the hash over the returned
 // prev_hash and refuses the row unless it equals the stored entry_hash, so the
@@ -54,9 +55,10 @@ const (
 // empty or the head is an unchained legacy row (the Go path's `prev == ""`).
 const auditLinkedHeadSQL = `WITH h AS (SELECT COALESCE(NULLIF((SELECT entry_hash FROM %[1]s ORDER BY id DESC LIMIT 1), ''), $%[2]d::text) AS prev) `
 
-// auditLinkedEntrySQL is computeAuditEntryHash in SQL: SHA-256 over the prev
-// hash's 8-byte big-endian length, its bytes and the encoded fields $%[1]d.
-const auditLinkedEntrySQL = `encode(sha256(int8send(octet_length(convert_to((SELECT prev FROM h), 'UTF8'))::bigint) || convert_to((SELECT prev FROM h), 'UTF8') || $%[1]d::bytea), 'hex')`
+// auditLinkedEntrySQL is computeAuditEntryHash in SQL: SHA-256 over the
+// encoded head $%[2]d (the version tag), the prev hash's 8-byte big-endian
+// length, its bytes and the encoded fields $%[1]d.
+const auditLinkedEntrySQL = `encode(sha256(COALESCE($%[2]d::bytea, ''::bytea) || int8send(octet_length(convert_to((SELECT prev FROM h), 'UTF8'))::bigint) || convert_to((SELECT prev FROM h), 'UTF8') || $%[1]d::bytea), 'hex')`
 
 var auditPlaceholderRe = regexp.MustCompile(`\$\d+\b`)
 
@@ -149,9 +151,13 @@ func auditLinkedInsert(tx *gorm.DB, event *models.AuditEvent) (string, []any, er
 			renum[i+1] = len(vars)
 		}
 	}
-	vars = append(vars, auditGenesisHash, auditEntryHashTail(event))
-	genesisAt, tailAt := len(vars)-1, len(vars)
-	prevExpr, entryExpr := "(SELECT prev FROM h)", fmt.Sprintf(auditLinkedEntrySQL, tailAt)
+	head, tail, ok := auditEntryHashParts(event)
+	if !ok {
+		return "", nil, fmt.Errorf("audit append: hash_version %d has no encoding", *event.HashVersion)
+	}
+	vars = append(vars, auditGenesisHash, head, tail)
+	genesisAt, headAt, tailAt := len(vars)-2, len(vars)-1, len(vars)
+	prevExpr, entryExpr := "(SELECT prev FROM h)", fmt.Sprintf(auditLinkedEntrySQL, tailAt, headAt)
 	replaced := 0
 	body := auditPlaceholderRe.ReplaceAllStringFunc(stmt.SQL.String(), func(p string) string {
 		n, _ := strconv.Atoi(p[1:])

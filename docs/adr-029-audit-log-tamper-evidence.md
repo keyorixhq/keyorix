@@ -58,7 +58,7 @@ without verification noticing (`docs/specs/audit-request-id.md` §5; pinned by
 `TestAuditEntryHash_IgnoresRequestID` and `TestVerifyAuditChain_MixedRequestIDs_AndEditIsUndetected`).
 Confirm any join on a request id against the hash-covered fields of the row.
 For `machine_identity_id` this holds only for rows with `hash_version` NULL: see the
-amendment "hash version 3" at the end of this ADR (accepted 2026-12-22, not built yet).
+amendment "hash version 3" at the end of this ADR (accepted 2026-12-22, built 2026-12-23).
 
 `event_time` is encoded as **Unix microseconds** (`UnixMicro`), and the stored
 `event_time` is truncated to microseconds before both hashing and insert. This
@@ -269,7 +269,10 @@ below and nothing else.
 
 ## Amendment: `machine_identity_id` inside the hash chain, hash version 3
 
-**Status:** Accepted (Andrei, 2026-12-22). It supersedes the sentence in
+**Status:** Accepted (Andrei, 2026-12-22). Built 2026-12-23 (AUDIT-HASH-V3-1,
+Refs #4824): `internal/storage/store/audit_chain_hash_version.go` and
+`internal/auditverify/hash_version.go`, schema epoch 15 (floor 15). Version 4 is
+in the registry as BROKEN until ADR-134 builds it. It supersedes the sentence in
 "Canonical encoding" that places `machine_identity_id` and `request_id`
 "deliberately outside the chain", **only** for `machine_identity_id` and
 **only** for rows with `hash_version` 3 or higher. `request_id` stays outside

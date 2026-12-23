@@ -61,7 +61,9 @@ type AuditSealRepairRow struct {
 
 // AuditRowContent is the canonical form of an audit row kept in a repair
 // record: every field the entry hash covers (event_time as Unix microseconds,
-// as the hash encodes it), the two hashes, and the machine identity.
+// as the hash encodes it), the two hashes, the machine identity and the hash
+// version. hash_version is omitted when NULL, so a legacy row's form (and the
+// digest of a record of it) is what it was before the column existed.
 type AuditRowContent struct {
 	ID                uint   `json:"id"`
 	EventType         string `json:"event_type"`
@@ -80,6 +82,7 @@ type AuditRowContent struct {
 	MachineIdentityID *uint  `json:"machine_identity_id"`
 	PrevHash          string `json:"prev_hash"`
 	EntryHash         string `json:"entry_hash"`
+	HashVersion       *int16 `json:"hash_version,omitempty"`
 }
 
 // auditRowContentOf is e's canonical form.
@@ -87,7 +90,7 @@ func auditRowContentOf(e *models.AuditEvent) AuditRowContent {
 	return AuditRowContent{ID: e.ID, EventType: e.EventType, UserID: e.UserID, SecretNodeID: e.SecretNodeID, ProjectID: e.ProjectID,
 		IPAddress: e.IPAddress, Description: e.Description, Success: e.Success, EventTimeMicros: e.EventTime.UnixMicro(), Diff: e.Diff,
 		ImpersonatedBy: e.ImpersonatedBy, ActingAs: e.ActingAs, Impersonation: e.Impersonation, ActorType: e.ActorType,
-		MachineIdentityID: e.MachineIdentityID, PrevHash: e.PrevHash, EntryHash: e.EntryHash}
+		MachineIdentityID: e.MachineIdentityID, PrevHash: e.PrevHash, EntryHash: e.EntryHash, HashVersion: e.HashVersion}
 }
 
 func (s *auditSeal) isRepair() bool { return s.Kind == auditSealKindRepair }

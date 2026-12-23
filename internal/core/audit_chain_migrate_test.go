@@ -44,10 +44,10 @@ func relegacyChain(t *testing.T, db *gorm.DB) {
 			prev = e.PrevHash // genesis normally; the anchor value after a purge
 			started = true
 		}
-		e.PrevHash = prev
+		e.PrevHash, e.HashVersion = prev, nil // a row that old carries no hash_version
 		entry := store.ComputeAuditEntryHashPre1452(&e, prev)
 		require.NoError(t, db.Model(&models.AuditEvent{}).Where("id = ?", e.ID).
-			Updates(map[string]any{"prev_hash": prev, "entry_hash": entry}).Error)
+			Updates(map[string]any{"prev_hash": prev, "entry_hash": entry, "hash_version": nil}).Error)
 		prev = entry
 	}
 	require.True(t, started, "fixture must contain at least one chained event to re-encode")

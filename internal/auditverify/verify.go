@@ -501,6 +501,7 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 // recorded hash, which covers its prev_hash.
 func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, anchor *RetentionAnchor, anchorAuthenticated bool, gaps []sealedGap) error {
 	prevHash := GenesisHash
+	var versions hashVersionWalk
 	started := false
 	firstBatch := true
 	var lastID, lastChained uint64
@@ -601,6 +602,10 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 			}
 			if !started {
 				if e.EntryHash == "" {
+					if e.HashVersion != nil {
+						broken(e.ID, fmt.Sprintf("event #%d carries hash_version %d but no entry_hash: the server sets a version only on a row it hashes", e.ID, *e.HashVersion))
+						return nil
+					}
 					unchained++
 					continue
 				}
@@ -620,6 +625,10 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 						"(written directly into the database)", e.ID, e.nullColumn))
 				return nil
 			}
+			if reason := versions.check(e); reason != "" {
+				broken(e.ID, reason)
+				return nil
+			}
 			if e.PrevHash != prevHash {
 				id := e.ID
 				result.FirstBrokenID = &id
@@ -631,7 +640,7 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
 			if ComputeEntryHash(e, e.PrevHash) != e.EntryHash {
 				id := e.ID
 				result.FirstBrokenID = &id
-				if ComputeEntryHashPre1452(e, e.PrevHash) == e.EntryHash {
+				if e.HashVersion == nil && ComputeEntryHashPre1452(e, e.PrevHash) == e.EntryHash {
 					result.escalateCode(VerdictBroken, ReasonCodeLegacyHashEncoding, fmt.Sprintf(
 						"event #%d was hashed with the old audit-hash format (used before 2026-08-16) and has not been "+
 							"converted to the current one. This is an upgrade step that was not run, not evidence of "+

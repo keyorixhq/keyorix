@@ -20,17 +20,19 @@ import (
 )
 
 // RestoreAuditEventRow overwrites the row with original.ID with original's
-// columns (every column the entry hash covers and the two hashes), in one
-// UPDATE by primary key. It never inserts: a row that is not there is an
-// error. machine_identity_id and request_id are left as they are: the hash
-// covers neither (computeAuditEntryHash), so no copy proves them, and a value
-// read from an unproven copy must not be presented as the certified original.
-// Core checks the row carries its certified hash afterwards.
+// columns (every column the entry hash covers, the hash version and the two
+// hashes), in one UPDATE by primary key. It never inserts: a row that is not
+// there is an error. machine_identity_id is restored only for a versioned
+// original (hash version 3 hashes it, audit_chain_hash_version.go); on a
+// legacy original, like request_id always, it is left as it is: the hash does
+// not cover it, so no copy proves it, and a value read from an unproven copy
+// must not be presented as the certified original. Core checks the row
+// carries its certified hash afterwards.
 func (ls *LocalStorage) RestoreAuditEventRow(ctx context.Context, original *models.AuditEvent) error {
 	if original == nil || original.ID == 0 {
 		return fmt.Errorf("restore audit row: no row id")
 	}
-	res := ls.db.WithContext(ctx).Model(&models.AuditEvent{}).Where("id = ?", original.ID).Updates(map[string]any{
+	cols := map[string]any{
 		"event_type":      original.EventType,
 		"user_id":         original.UserID,
 		"secret_node_id":  original.SecretNodeID,
@@ -46,7 +48,12 @@ func (ls *LocalStorage) RestoreAuditEventRow(ctx context.Context, original *mode
 		"actor_type":      original.ActorType,
 		"prev_hash":       original.PrevHash,
 		"entry_hash":      original.EntryHash,
-	})
+		"hash_version":    original.HashVersion,
+	}
+	if original.HashVersion != nil {
+		cols["machine_identity_id"] = original.MachineIdentityID
+	}
+	res := ls.db.WithContext(ctx).Model(&models.AuditEvent{}).Where("id = ?", original.ID).Updates(cols)
 	// The row may be the chain head: the next append must re-read it.
 	ls.invalidateAuditChainHead()
 	if res.Error != nil {

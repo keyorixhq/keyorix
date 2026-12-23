@@ -56,23 +56,26 @@
 // 13 -> 14 for groups.scim_managed (SCIM-GROUP-OWNERSHIP-3, #5370/#5363). An epoch-13
 // binary never writes it, so a group it creates is native, which SCIM cannot touch (the
 // safe direction). The floor stays 3.
+// 14 -> 15 for audit_events.hash_version (AUDIT-HASH-V3-1, ADR-029 amendment "hash
+// version 3"). An epoch-14 binary appends rows with a NULL version, which after the
+// first version-3 row breaks the chain for good, so the floor is raised to 15.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is14_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 14 {
+func TestCurrentSchemaEpoch_Is15_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 15 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 14) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 15) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+
 				"epoch bump -- do not just raise the constant here.",
 			currentSchemaEpoch)
 	}
-	if minCompatibleSchemaEpoch != 3 {
-		t.Fatalf("minCompatibleSchemaEpoch is %d; the floor must be 3. Epoch-1 binaries mishandle purge_at "+
-			"(INV-STORE-secret-purge-never-before-shown-date), and epoch-2 binaries rewrite the v2 audit retention anchor as v1, "+
-			"dropping the purged count (#3359), and never write secret_nodes.suspend_clear_synced_copies (#3362)", minCompatibleSchemaEpoch)
+	if minCompatibleSchemaEpoch != 15 {
+		t.Fatalf("minCompatibleSchemaEpoch is %d; the floor must be 15. Epoch-14 binaries append audit rows with a NULL "+
+			"hash_version, which after a version-3 row breaks the chain for good (ADR-029 amendment \"hash version 3\"); "+
+			"epoch-2 binaries also rewrite the v2 audit retention anchor as v1 (#3359)", minCompatibleSchemaEpoch)
 	}
 }
