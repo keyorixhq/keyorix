@@ -255,6 +255,9 @@ func validateCreateDynamicSecretConfigRequest(req *CreateDynamicSecretConfigRequ
 	if req.Name == "" || req.ProjectID == 0 || req.AdminDSN == "" {
 		return validationErrorf("name, project_id and admin_dsn are required")
 	}
+	if err := checkNameText("dynamic-secret config name", "name", req.Name); err != nil {
+		return validationError(err)
+	}
 	if req.MaxTTLSeconds > 0 && req.DefaultTTLSeconds > req.MaxTTLSeconds {
 		return validationErrorf("default_ttl_seconds (%d) cannot exceed max_ttl_seconds (%d)", req.DefaultTTLSeconds, req.MaxTTLSeconds)
 	}

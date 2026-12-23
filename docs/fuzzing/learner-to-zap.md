@@ -94,20 +94,22 @@ Each step may carry an `expect` assertion. What each source states:
   its `audit` field. Do not read a green replay as an audit result.
 
 Claim status carries over: a scenario with `claim_status` other than `enforced`
-(`AT-027-05` test-wrong, `AT-102-06` known-open) is expected to FAIL on this
+(`AT-102-06` known-open) is expected to FAIL on this
 tree, like the table's own replay.
 
-### Known-open model scenarios
+### Model scenarios after `forced-reset`
 
-54 model scenarios (`status` column of `model-sequences.tsv`) reset a
-held session with `forced-reset`. On the live tree the next request reads 401,
-the model predicts the restricted session (`admin+setup`): the REST auth cache
-holds a negative entry for 10 s after a restricting account change, already
-recorded as known-open in
-`docs/fuzzing/transport-diff-allowlist.d/rest-grpc__forced-reset__*`. The self-check
-requires these scenarios to keep failing, and to fail AT the `forced-reset` step,
-so they cannot hide another divergence; a replay that waits 10 s after the reset
-is the way to see the restricted state on a live server.
+Model scenarios that reset a held session with `forced-reset` hold on the live
+tree like every other: a restricting account change clears the REST auth cache
+entry instead of writing a negative one (#5780), so the next request reads the
+restricted session (`admin+setup`) the model predicts. Until that fix they read
+401 for 10 s and were exported as `known-open`.
+
+A `forced-reset` applied while impersonating holds too: the server refuses the
+impersonation session of a restricted admin (`ReauthorizeImpersonation`) and the
+model ends it (`anon+stash`; the stashed cookie stays, and one `logout` still
+deletes the ended session's row). Until #5906 the model kept the impersonation
+and those scenarios were `known-open`.
 
 ## Running
 

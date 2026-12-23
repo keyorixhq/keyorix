@@ -1,0 +1,7 @@
+# file	func	token	reason (all four columns required; a row that matches no reference is reported STALE-ALLOW)
+internal/smtpauth/smtpauth.go	pkg-level	SHA-1	SMTP AUTH mechanism preference list: SCRAM-SHA-1 only after SCRAM-SHA-256, for relays that offer nothing newer
+internal/smtpauth/smtpauth.go	auth.build	SHA-1	maps the SCRAM-SHA-1 mechanism name to the library implementation; reached only when the relay offers it (relay compatibility)
+internal/smtpauth/smtpauth.go	pkg-level	MD5	SMTP AUTH mechanism preference list: CRAM-MD5 is offered only for relays that announce it, challenge-response with no password on the wire (relay compatibility)
+internal/smtpauth/smtpauth.go	auth.build	MD5	maps the CRAM-MD5 mechanism name to the library implementation; reached only when the relay offers it (relay compatibility)
+internal/smtpauth/smtpauth.go	pkg-level	NTLM	SMTP AUTH mechanism preference list: NTLM is accepted for relays that announce it (relay compatibility, usable without TLS by design of the list)
+internal/smtpauth/smtpauth.go	auth.build	NTLM	maps the NTLM mechanism name to the library implementation; reached only when the relay offers it (relay compatibility)

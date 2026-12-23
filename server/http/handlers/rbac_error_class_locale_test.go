@@ -93,7 +93,7 @@ func rbacLookupRoutes() []rbacRoute {
 		{"GetRole", "GetRole", func(h *RBACHandler, i rbacIDs) *httptest.ResponseRecorder {
 			return rbacDo(h.GetRole, http.MethodGet, "/roles/"+i.role, "", map[string]string{"id": i.role}, rbacAdminID)
 		}},
-		{"GetRoleByName", "GetRoleByName", func(h *RBACHandler, i rbacIDs) *httptest.ResponseRecorder {
+		{"GetRoleByName", "GetRoleByNameFolded", func(h *RBACHandler, i rbacIDs) *httptest.ResponseRecorder {
 			name := "nobody"
 			if i.role != rbacMissing {
 				name = "fx-role"

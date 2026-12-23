@@ -36,7 +36,13 @@ func TestAuditSeal_ResumeAfterKeyChangeRefusesUnaccounted(t *testing.T) {
 						require.NoError(t, e.db.Model(&models.AuditCheckpoint{}).Where("id = ?", cp.ID).Update("signature", strings.Repeat("0", 64)).Error)
 					case strings.HasPrefix(variant, "high-water"):
 						v := untrustedMeta(t, e.db, auditHighWaterKey)
-						require.NoError(t, e.db.Model(&models.SystemMetadata{}).Where(&models.SystemMetadata{Key: auditHighWaterKey}).Update("value", v[:len(v)-4]+"0000").Error)
+						// The signature tail is random: a tail that already reads
+						// "0000" would make this a no-op and the refusal never fire.
+						tail := "0000"
+						if strings.HasSuffix(v, tail) {
+							tail = "ffff"
+						}
+						require.NoError(t, e.db.Model(&models.SystemMetadata{}).Where(&models.SystemMetadata{Key: auditHighWaterKey}).Update("value", v[:len(v)-4]+tail).Error)
 					}
 				}
 				var before func()

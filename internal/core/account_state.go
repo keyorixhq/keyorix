@@ -334,8 +334,7 @@ func (c *KeyorixCore) setAccountStateUnsettled(ctx context.Context, adminID, use
 	// tombstone vs whatever status a fresh check now gives). Clearing via
 	// clearCachedTokens (delete-ONLY-if-cached, never writes a new tombstone) is safe
 	// here specifically because it cannot recreate the #2206 bug: a hash that was never
-	// cached is simply not in the map to delete.
-	needsCacheClearSweep := !needsCacheEvictionSweep
+	// cached is simply not in the map to delete (accountStateEvictMode's active branch).
 
 	var sessionEv sessionEvictions
 	// AUDIT-TX-3: a transition into a login-blocked or restricted state is a
@@ -386,19 +385,12 @@ func (c *KeyorixCore) setAccountStateUnsettled(ctx context.Context, adminID, use
 	}
 	// Evict the captured session/PAT-token hashes from the auth cache — AFTER commit,
 	// so a rolled-back transaction never evicts a still-valid cache entry — so the new
-	// state is reflected on the very next request, not after the cache TTL. A
-	// blocked/restricted target TOMBSTONES (denies even a never-cached credential, since
-	// the whole point is "deny effective immediately"); a target becoming active only
-	// CLEARS an existing entry, never creates a new negative one (see needsCacheClearSweep's
-	// doc comment above for why these need different primitives, not just a different
-	// condition on the same one).
+	// state is reflected on the very next request, not after the cache TTL. The
+	// primitive per target state is accountStateEvictMode's.
 	//
 	// A failed session listing (ERRLOSS-REVOKE-1) is logged and swept per user here; its
 	// audit row is written by the returned settle, i.e. after accountStateMu is released.
-	mode := evictTombstone
-	if needsCacheClearSweep {
-		mode = evictClearWidening
-	}
+	mode := accountStateEvictMode(userID, state)
 	c.evictSessions(userID, sessionEv, mode, "setAccountState")
 	if AccountLoginBlocked(userID, state) {
 		// post-commit-purge: the account is login-blocked; a surviving grant is refused at use (userStillActiveForGrant)
@@ -418,6 +410,31 @@ func (c *KeyorixCore) setAccountStateUnsettled(ctx context.Context, adminID, use
 // primitive under a different condition.
 func accountStateNeedsEvictionSweep(userID uint, state string) bool {
 	return AccountLoginBlocked(userID, state) || AccountRestricted(state)
+}
+
+// accountStateEvictMode picks the auth-cache primitive for the post-commit sweep of a
+// transition to state:
+//   - login-blocked (suspended, deprovisioned, any unrecognised state): TOMBSTONE. The
+//     credential no longer authenticates anywhere, so even a never-cached one is
+//     denied at once.
+//   - restricted but not login-blocked (password_reset_required, pending_first_login):
+//     CLEAR the cached entry (evictClearNarrowing). The credential still authenticates
+//     on the storage path and on gRPC, as a restricted session; a tombstone would
+//     answer 401 on the cached HTTP path for invalidTokenTTL instead (#5780). The
+//     clear also stops a slow-path validation that read the unrestricted account
+//     before the change from caching it afterwards (ClearTokenCacheIfCached's
+//     clearedAt guard), and a session cache hit re-reads the account state anyway.
+//   - active: CLEAR only (evictClearWidening), see the G5 follow-up (#2402) note in
+//     setAccountStateUnsettled.
+func accountStateEvictMode(userID uint, state string) sessionEvictMode {
+	switch {
+	case AccountLoginBlocked(userID, state):
+		return evictTombstone
+	case AccountRestricted(state):
+		return evictClearNarrowing
+	default:
+		return evictClearWidening
+	}
 }
 
 // errAccountStateDirectionChanged: the account's state, read under the row lock, made
@@ -458,7 +475,7 @@ func (c *KeyorixCore) currentAccountStateForDirection(ctx context.Context, userI
 // The caller owns, and must do in this order: the userID validation and the
 // admin-rank ceiling check (BEFORE any write — an under-ranked actor must leave
 // nothing committed), accountStateMu, the WithTransaction, then post-commit the
-// cache sweep (pick the primitive with accountStateNeedsEvictionSweep) and the
+// cache sweep (pick the primitive with accountStateEvictMode) and the
 // audit event. setAccountState immediately above is the single-write caller and
 // is the reference for that ordering; MigrateUserToMachine
 // (migrate_user_to_machine.go) is the multi-write one.

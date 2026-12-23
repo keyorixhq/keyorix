@@ -41,13 +41,15 @@ var lineMarker = func() string {
 	return "\x1e" + hex.EncodeToString(b[:]) + "\x1f"
 }()
 
-// Setup chooses the log format. "" and "text" leave the standard logger exactly as it
-// is. "json" sends every `log` line to dst as one JSON object ({"ts","level","msg"},
+// Setup chooses the log format. "" and "text" send every `log` line to dst through
+// NewTextWriter (control runes dropped, continuation lines indented) and leave the
+// standard logger's prefix and flags as they are. "json" sends every `log` line to dst as one JSON object ({"ts","level","msg"},
 // plus request fields on lines emitted through Event) and clears the standard
 // logger's prefix and timestamp flags, which the JSON object replaces.
 func Setup(format string, dst io.Writer) error {
 	switch format {
 	case "", FormatText:
+		log.SetOutput(NewTextWriter(dst))
 		jsonMode.Store(false)
 		return nil
 	case FormatJSON:

@@ -1,0 +1,2 @@
+### Testing
+- **Declared-versus-actual cryptography check.** `tools/cbomactual` (go/packages + go/types) lists every non-test reference to a crypto primitive, normalises it to the CBOM vocabulary and reports primitives the inventory does not declare (UNDECLARED) and weak ones with no reasoned allowlist row (UNLISTED-WEAK, STALE-ALLOW). Planted-defect fixture tests; limits in `docs/fuzzing/crypto-declared-actual.md`.

@@ -4,7 +4,7 @@
   "source": "claim",
   "origin": "AT-027-05",
   "description": "ADR-027, Consequences: expect allow,as=admin+setup after the sequence",
-  "claim_status": "test-wrong",
+  "claim_status": "enforced",
   "sequence": [
     "login-ok",
     "mfa-ok",

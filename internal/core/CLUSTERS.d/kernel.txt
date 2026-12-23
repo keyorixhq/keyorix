@@ -45,6 +45,7 @@ login_lockout_status.go
 membership_lifecycle.go
 membership_not_found.go
 migrate_user_to_machine.go
+name_text.go
 named_lock_fence.go
 notifications.go
 otp_expiry.go

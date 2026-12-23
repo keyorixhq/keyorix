@@ -18,7 +18,7 @@ AT-027-01	agree	model source ADR-027
 AT-027-02	agree	model source ADR-027
 AT-027-03	agree	model source ADR-027
 AT-027-04	not-covered	the model has no clock
-AT-027-05	agree	model source account_state.go (ADR-025); the server differs only inside the cache tombstone window
+AT-027-05	agree	model source account_state.go (ADR-025); the server agrees (a restricting change clears the auth cache, #5780)
 AT-042-01	not-covered	expects only a status code; the model has none
 AT-028-01	not-covered	list-tokens is outside the learner's alphabet
 AT-028-02	not-covered	list-tokens is outside the learner's alphabet

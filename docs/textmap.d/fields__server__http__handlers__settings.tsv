@@ -1,0 +1,14 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:KeyProviderSummary.ShamirCommitment	system
+server/http/handlers:KeyProviderSummary.Type	system
+server/http/handlers:LoginLockoutSummary.BaseCooldown	system
+server/http/handlers:LoginLockoutSummary.MaxCooldown	system
+server/http/handlers:LoginLockoutSummary.Window	system
+server/http/handlers:MFAGraceSummary.EndsAt	system
+server/http/handlers:SSOProviderSummary.Name	names
+server/http/handlers:SSOProviderSummary.Type	system
+server/http/handlers:SessionSummary.AbsoluteTTL	system
+server/http/handlers:SessionSummary.AccessTTL	system
+server/http/handlers:WebAuthnSummary.RPDisplayName	system
+server/http/handlers:WebAuthnSummary.RPID	system
+server/http/handlers:WebAuthnSummary.RPOrigins	system

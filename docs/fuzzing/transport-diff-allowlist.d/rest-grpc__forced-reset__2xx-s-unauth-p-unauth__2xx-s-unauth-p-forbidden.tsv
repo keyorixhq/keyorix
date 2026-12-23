@@ -1,1 +1,0 @@
-rest-grpc	forced-reset	2xx/s=unauth,p=unauth	2xx/s=unauth,p=forbidden	known-open	#5780: as above, personal access token (the impersonation session is refused on both doors)
