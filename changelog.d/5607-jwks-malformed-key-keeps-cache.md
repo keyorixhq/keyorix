@@ -1,2 +1,0 @@
-### Fixed
-- **A malformed key in a refreshed OIDC key set no longer drops the cached key with the same `kid`.** When the issuer's key set came back as a normal 200 response but the entry for the key in use could not be parsed, the whole cached set was replaced and that key was gone until the next successful fetch, so sign-ins failed. The previously cached key now stays in service (within the existing stale-grace bound); a set that simply no longer lists the key still retires it.
