@@ -25,6 +25,8 @@ import (
 	"crypto/hmac"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -118,7 +120,7 @@ func (c *KeyorixCore) auditRestartPending(ctx context.Context, set *auditSealSet
 	if err := c.bindAuditRestartDeployment(ctx, last); err != nil {
 		return nil, err
 	}
-	unfinished, err := c.auditRestartStepsMissing(ctx, n)
+	unfinished, err := c.auditRestartStepsMissing(ctx, last)
 	if err != nil || !unfinished {
 		return nil, err
 	}
@@ -137,16 +139,33 @@ func (c *KeyorixCore) auditRestartPending(ctx context.Context, set *auditSealSet
 	return p, nil
 }
 
-// auditRestartStepsMissing: after step 1, the verification state is absent,
-// behind the n records, or carries the seal discontinuity a server started in
-// between recorded. Step 4 is written last, so a complete restart has saved
-// it under all n. The newest checkpoint is not consulted: a server signs its
-// own under its binding, which carries no deployment id until DEPLOYBIND-2.
-func (c *KeyorixCore) auditRestartStepsMissing(ctx context.Context, n int) (bool, error) {
-	if _, found, err := c.storage.GetSystemMetadata(ctx, auditVerifyStateKey); err != nil || !found {
+// auditRestartStepsMissing: after step 1, the authentic verification state
+// does not hold the accepted entry step 4 writes for rec (kind restart,
+// naming its digest). Step 4 is written last, so a complete restart has it.
+// A count of seals is not enough: a server that starts in between and records
+// the BROKEN walk saves a state under every seal, and with no earlier state
+// row nothing marks it as saved before the restart. Such a save copies the
+// accepted list it loaded, so it never adds the entry. The newest checkpoint
+// is not consulted: a server signs its own under its binding, which carries
+// no deployment id until DEPLOYBIND-2.
+func (c *KeyorixCore) auditRestartStepsMissing(ctx context.Context, rec *auditSeal) (bool, error) {
+	val, found, err := c.storage.GetSystemMetadata(ctx, auditVerifyStateKey)
+	if err != nil || !found {
 		return !found, err
 	}
-	return c.auditStateBehindSeals(ctx, n)
+	s, _, _, err := c.decodeAuditVerifyStateCarried(ctx, val)
+	if err != nil || s == nil {
+		return s == nil, err
+	}
+	return !auditRestartAcceptedIn(s.Accepted, rec), nil
+}
+
+// auditRestartAcceptedIn reports whether accepted holds step 4's entry for rec.
+func auditRestartAcceptedIn(accepted []AuditSealAccepted, rec *auditSeal) bool {
+	d := rec.digest()
+	return slices.ContainsFunc(accepted, func(a AuditSealAccepted) bool {
+		return a.Kind == auditSealKindRestart && strings.Contains(a.Reason, "(record "+d+")")
+	})
 }
 
 // auditRestartCompletingKey marks a context in which the unfinished restart
@@ -167,11 +186,11 @@ func (c *KeyorixCore) auditRestartUnfinishedProblem(ctx context.Context, set *au
 	if n == 0 || !set.recs[n-1].isRestart() || ctx.Value(auditRestartCompletingKey{}) != nil {
 		return "", nil
 	}
-	missing, err := c.auditRestartStepsMissing(ctx, n)
+	last := set.recs[n-1]
+	missing, err := c.auditRestartStepsMissing(ctx, last)
 	if err != nil || !missing {
 		return "", err
 	}
-	last := set.recs[n-1]
 	return fmt.Sprintf("segment restart #%d is unfinished: run admin audit restart-chain --resume-seal %s", last.Seq, last.digest()), nil
 }
 
@@ -360,17 +379,33 @@ func (c *KeyorixCore) completeAuditSegmentRestart(ctx context.Context, digest st
 	}
 	accepted := auditLossResumeAccepted(&auditSeal{}, st)
 	accepted = append([]AuditSealAccepted{{What: "walk", Kind: auditSealKindRestart, Reason: auditRestartAcceptedReason(last, res.FirstBreak)}}, accepted...)
-	if err := c.saveSealedAuditVerifyState(ctx, last.Seq, accepted, cp); err != nil {
+	if err := c.saveRestartAuditVerifyState(ctx, last, st, accepted, cp); err != nil {
 		return fmt.Errorf("step 4, the verification state: %w", err)
 	}
 	return nil
 }
 
+// saveRestartAuditVerifyState is step 4: saveSealedAuditVerifyState's state,
+// judged done by rec's accepted entry rather than by the seal count (a server
+// may have saved a state under every seal in between, see
+// auditRestartStepsMissing).
+func (c *KeyorixCore) saveRestartAuditVerifyState(ctx context.Context, rec *auditSeal, prev *auditVerifyState, accepted []AuditSealAccepted, cp *models.AuditCheckpoint) error {
+	if auditRestartAcceptedIn(prev.Accepted, rec) && prev.Discontinuity == nil {
+		return nil // saved by an earlier run
+	}
+	st := &auditVerifyState{V: 1, KeyEpoch: prev.KeyEpoch, Accepted: append(slices.Clone(prev.Accepted), accepted...), stored: prev.stored}
+	st.Gen = max(prev.Gen, c.auditVerifyGenSeen.Load(), c.auditVerifyFailureGenFloor()) + 1
+	st.LastCheck = &auditTailCheck{At: c.now(), Valid: true, CheckpointID: cp.ID, ThroughID: cp.HeadID, HeadHash: cp.HeadHash,
+		CertifiedEvents: cp.ChainedEvents, ChainedEvents: cp.ChainedEvents, Checkpointed: true}
+	st.Pin = &auditVerifyPin{Events: cp.ChainedEvents, HeadID: cp.HeadID, HeadHash: cp.HeadHash}
+	return c.saveAuditVerifyState(ctx, st)
+}
+
 // auditRestartAcceptedReason is the accepted-list entry of restart rec.
 func auditRestartAcceptedReason(rec *auditSeal, first uint) string {
 	cl := rec.Closed
-	why := fmt.Sprintf("segment %d (audit events #%d through #%d) was closed by segment restart seal #%d with %d break(s)",
-		rec.Segment-1, cl.From.ID, cl.Tail.ID, rec.Seq, cl.BreakCount)
+	why := fmt.Sprintf("segment %d (audit events #%d through #%d) was closed by segment restart seal #%d (record %s) with %d break(s)",
+		rec.Segment-1, cl.From.ID, cl.Tail.ID, rec.Seq, rec.digest(), cl.BreakCount)
 	if first != 0 {
 		why += fmt.Sprintf(", first at #%d", first)
 	}

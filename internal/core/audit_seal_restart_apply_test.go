@@ -244,3 +244,28 @@ func TestRestartChain_UnfinishedWithBrokenNewSegment_RestartAllowed(t *testing.T
 	assert.Equal(t, digest2, res.Digest)
 	f.agree(auditverify.VerdictRestarted)
 }
+
+// TestRestartChain_ServerStateSaveWhileUnfinished_StaysUnfinished: a server
+// that saves the verification state under every seal while the restart is
+// unfinished (no state row before it, so nothing marks the save as older)
+// does not complete it; the resume still writes step 4.
+func TestRestartChain_ServerStateSaveWhileUnfinished_StaysUnfinished(t *testing.T) {
+	f := brokenAtFive(t)
+	f.exec("DELETE FROM system_metadata WHERE key = ?", auditVerifyStateKey)
+	line, digest := f.signedRestart(5)
+	f.c.auditSealHook = func(s string) error {
+		if s == "publish" {
+			return errors.New("injected crash")
+		}
+		return nil
+	}
+	_, err := f.c.ApplyAuditSegmentRestart(f.ctx, line, f.writer())
+	require.Error(t, err)
+	f.c.auditSealHook = nil
+	require.NoError(t, f.c.updateAuditVerifyState(f.ctx, func(*auditVerifyState) *auditVerifyFailure { return nil }))
+	f.requireUnfinished(digest)
+
+	_, err = f.c.ResumeAuditSegmentRestart(f.ctx, digest)
+	require.NoError(t, err)
+	f.agree(auditverify.VerdictRestarted)
+}

@@ -200,7 +200,11 @@ func (f *restartDiff) certify(chained int64) {
 	f.setMeta(auditHighWaterKey, auditverify.EncodeHighWater(cp, cp.Signature))
 	// The verification state under every seal, as a restart's step 4 saves
 	// it: without it the newest restart reads unfinished (ADR-134 §4.4 S2).
-	require.NoError(f.t, f.c.saveSealedAuditVerifyState(f.ctx, len(f.lines), nil, row))
+	var accepted []AuditSealAccepted
+	for _, d := range f.digests {
+		accepted = append(accepted, AuditSealAccepted{What: "walk", Kind: auditSealKindRestart, Reason: "closed by a restart (record " + d + ")"})
+	}
+	require.NoError(f.t, f.c.saveSealedAuditVerifyState(f.ctx, len(f.lines), accepted, row))
 }
 
 // agree runs both verifiers and asserts they reach want.
