@@ -301,7 +301,7 @@ func TestAzureGraphClient_S21_AddPassword_Success(t *testing.T) {
 		http:        &http.Client{Transport: &rewriteTransport{target: srv.URL, inner: srv.Client().Transport}},
 	}
 
-	keyID, secret, err := c.AddPassword(context.Background(), "test-app-id")
+	keyID, secret, err := c.AddPassword(context.Background(), "test-app-id", "keyorix-rotated-test")
 	require.NoError(t, err)
 	assert.Equal(t, "s3cr3t-value", secret)
 	assert.Equal(t, "kid-1", keyID)
