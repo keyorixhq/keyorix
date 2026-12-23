@@ -301,7 +301,7 @@ class Report(unittest.TestCase):
                          "run=$3; dir=$9; src=\"$FIXDIR/r$run.json\"\n"
                          "[ -f \"$src\" ] || exit 1\n"
                          "mkdir -p \"$dir\" && cp \"$src\" \"$dir/\"\n")
-            os.chmod(gh, 0o755)
+            os.chmod(gh, 0o700)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions -- owner-only executable fake gh in a private tmp dir
             p = self.report("-n", "3", env={"GH": gh, "FIXDIR": os.path.join(DATA, "records"), "TMPDIR": tmp})
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertIn("Downloaded 2 records", p.stderr)

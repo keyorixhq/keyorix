@@ -953,7 +953,7 @@ func TestSweepSecretVersions_ReEncryptFailure(t *testing.T) {
 	require.NoError(t, err)
 	encBytes, err := SerializeEncryptedData(enc)
 	require.NoError(t, err)
-	ver := &models.SecretVersion{SecretNodeID: node.ID, VersionNumber: 1, EncryptedValue: encBytes}
+	ver := &models.SecretVersion{SecretNodeID: node.ID, VersionNumber: 1, EncryptedValue: encBytes, EncryptionMetadata: models.JSON(`{"algorithm":"AES-256-GCM"}`)}
 	require.NoError(t, db.Create(ver).Error)
 
 	withNewSvcWiped(t, newSvc, func() {
@@ -983,7 +983,7 @@ func TestSweepSecretVersions_UpdatesError(t *testing.T) {
 	require.NoError(t, err)
 	encBytes, err := SerializeEncryptedData(enc)
 	require.NoError(t, err)
-	ver := &models.SecretVersion{SecretNodeID: node.ID, VersionNumber: 1, EncryptedValue: encBytes}
+	ver := &models.SecretVersion{SecretNodeID: node.ID, VersionNumber: 1, EncryptedValue: encBytes, EncryptionMetadata: models.JSON(`{"algorithm":"AES-256-GCM"}`)}
 	require.NoError(t, rwDB.Create(ver).Error)
 
 	roDB, err := gorm.Open(sqlite.Open("file:"+dbFile+"?mode=ro"), &gorm.Config{})

@@ -284,7 +284,9 @@ func (ls *LocalStorage) PurgeDeletedSecretsBefore(ctx context.Context, before ti
 	// now is a single wall-clock read for the whole sweep, not per-row, so every
 	// candidate in this run is judged against the same instant.
 	now := time.Now().UTC()
+	var purgedIDs []uint
 	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		purgedIDs = nil // a retried closure must not carry a previous attempt's IDs
 		var candidates []secretPurgeCandidate
 		if e := tx.Unscoped().Model(&models.SecretNode{}).
 			Select("id, deleted_at, retention_override_days, purge_at").
@@ -346,11 +348,17 @@ func (ls *LocalStorage) PurgeDeletedSecretsBefore(ctx context.Context, before ti
 			return rn.Error
 		}
 		purged = rn.RowsAffected
+		purgedIDs = ids
 		return nil
 	})
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
+	// A soft-delete already evicted these; the purge is the other place their
+	// ciphertext leaves the database, so the cache is cleared here too, after the
+	// commit. IDs a racing restore kept are evicted as well, which only costs a
+	// cache miss.
+	ls.evictDeletedSecrets(purgedIDs)
 	return purged, nil
 }
 
