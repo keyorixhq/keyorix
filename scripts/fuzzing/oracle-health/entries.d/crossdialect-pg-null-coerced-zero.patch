@@ -1,0 +1,14 @@
+diff --git a/internal/storage/sqllogicfuzz/sqllogicfuzz.go b/internal/storage/sqllogicfuzz/sqllogicfuzz.go
+index 9aad95b25e..a954659114 100644
+--- a/internal/storage/sqllogicfuzz/sqllogicfuzz.go
++++ b/internal/storage/sqllogicfuzz/sqllogicfuzz.go
+@@ -332,6 +332,9 @@ func InsertRows(db *gorm.DB, table string, rows []Row) error {
+ 		if r.D != nil {
+ 			d = *r.D
+ 		}
++		if db.Dialector.Name() == "postgres" && r.B == nil {
++			b = int64(0)
++		}
+ 		sql := fmt.Sprintf("INSERT INTO %s (id,a,b,c,d,e) VALUES (?,?,?,?,?,?)", table) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- test-only fuzz helper, table is a fixed name chosen by the harness; row values are bound parameters
+ 		if err := db.Exec(sql, r.ID, r.A, b, r.C, d, r.E).Error; err != nil {
+ 			return err

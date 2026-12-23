@@ -1,0 +1,1 @@
+TestGoogleRESTServicesUseAHardenedHTTPClient	internal/egressguard	#5890	new guard (OPS-TAILS-1, REVFIX-5890-1): a Google REST SDK service built without option.WithHTTPClient runs on the SDK default client (issue #5821); report-only until the first green nightly on main.

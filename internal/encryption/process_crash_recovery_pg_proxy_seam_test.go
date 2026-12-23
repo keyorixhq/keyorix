@@ -265,7 +265,11 @@ func TestPCrashPGProxySplitInjects(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newPCrashPGFakeServer(t, func() byte { return 'T' })
 			died := make(chan struct{})
-			c := newPCrashPGProxyClient(t, srv, &pcrashPGSplit{commit: tc.commit, die: func() { close(died); select {} }}, "")
+			// die parks the proxy goroutine like a killed process would; the
+			// test releases it at the end so the goroutine does not outlive it.
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			c := newPCrashPGProxyClient(t, srv, &pcrashPGSplit{commit: tc.commit, die: func() { close(died); <-release }}, "")
 			c.query(t, "UPDATE secret_versions SET x = 1")
 			if _, err := c.c.Write(pcrashPGFrame('Q', pcrashPGCStr("UPDATE secret_versions SET x = 2"))); err != nil {
 				t.Fatal(err)

@@ -1,0 +1,1 @@
+internal/storage/store	FuzzStorageBackendDifferentialV2	heavy	lockstep SQLite-vs-PostgreSQL differential (rig-only); skips without KEYORIX_TEST_PG_DSN (backend_differential_v2_fuzz_test.go)

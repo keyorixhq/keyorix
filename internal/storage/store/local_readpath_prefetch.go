@@ -211,6 +211,7 @@ func scanReadPathPrefetchRows(rows rowScanner, wantScheduleVersion bool) ([]read
 // readNodeStampPrefetching is readLiveNodeStamp widened per the file header. It
 // returns the stamp and the rows to park (nil when nothing may be parked).
 func (ls *LocalStorage) readNodeStampPrefetching(ctx context.Context, pf *storage.ReadPathPrefetch, id uint, node *models.SecretNode) (nodeStampRead, *storage.PrefetchedPermission, *storage.PrefetchedScheduleVersion, bool) {
+	tok := ls.secretMetaCache.token() // before the read, see GetSecret
 	q := readPathPrefetchSQL(nodeTriggerExistsExpr(ls.db), rolePermGenerationExpr(ls.db, "gen"), versionsGenerationSQL(ls.db), pf.WantScheduleVersion)
 	rows, err := ls.readPathPrefetchRows(ctx, q, readPathPrefetchArgs(pf, id, node), pf.WantScheduleVersion)
 	if err != nil {
@@ -220,13 +221,15 @@ func (ls *LocalStorage) readNodeStampPrefetching(ctx context.Context, pf *storag
 		// No row (or soft-deleted): a miss for every caller, as readLiveNodeStamp.
 		return nodeStampRead{}, nil, nil, true
 	}
-	stamp, perm, sched := readPathPrefetchFromRows(pf, id, node, rows)
+	stamp, perm, sched := readPathPrefetchFromRows(pf, id, node, rows, tok)
 	return stamp, perm, sched, true
 }
 
 // readPathPrefetchFromRows turns the node read's rows (at least one, node
-// found) into the stamp and the answers to park.
-func readPathPrefetchFromRows(pf *storage.ReadPathPrefetch, id uint, node *models.SecretNode, rows []readPathPrefetchRow) (nodeStampRead, *storage.PrefetchedPermission, *storage.PrefetchedScheduleVersion) {
+// found) into the stamp and the answers to park. tok is the eviction token taken
+// before the statement that produced rows; it rides with the parked schedule
+// state to the publish.
+func readPathPrefetchFromRows(pf *storage.ReadPathPrefetch, id uint, node *models.SecretNode, rows []readPathPrefetchRow, tok cacheToken) (nodeStampRead, *storage.PrefetchedPermission, *storage.PrefetchedScheduleVersion) {
 	first := rows[0]
 	stamp := nodeStampRead{
 		generation: nodeGeneration{cacheEpoch: first.CacheEpoch},
@@ -252,7 +255,7 @@ func readPathPrefetchFromRows(pf *storage.ReadPathPrefetch, id uint, node *model
 		s, gen := scheduleAndVersionsFromRow(first.scheduleAndVersions())
 		sched = &storage.PrefetchedScheduleVersion{
 			SecretID: id,
-			State:    &prefetchedScheduleState{schedule: s, gen: gen},
+			State:    &prefetchedScheduleState{schedule: s, gen: gen, tok: tok},
 		}
 	}
 	return stamp, perm, sched

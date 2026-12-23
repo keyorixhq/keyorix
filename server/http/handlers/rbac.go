@@ -258,7 +258,9 @@ func (h *RBACHandler) GetRole(w http.ResponseWriter, r *http.Request) {
 // name), and a caller WITH roles.read can already enumerate every role
 // (including name) via GET /roles, so this route grants no new capability at
 // that permission level. Unlike GetRole, this returns the bare role (no
-// permissions payload — models.Role).
+// permissions payload — models.Role). Role names are unique ignoring case, so
+// the lookup matches ignoring case too (exact spelling first) and the response
+// shows the stored spelling (#5909).
 func (h *RBACHandler) GetRoleByName(w http.ResponseWriter, r *http.Request) {
 	_, ok := mustGetUser(w, r)
 	if !ok {
@@ -271,7 +273,11 @@ func (h *RBACHandler) GetRoleByName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	role, err := h.coreService.Storage().GetRoleByName(r.Context(), name)
+	// Read-only display lookup: exact match first, else the case-folded one, and the
+	// answer carries the stored spelling. Grant and invitation paths stay exact
+	// (storage.GetRoleByName); a caller must use the returned id or name, not the
+	// text it typed (#5909).
+	role, err := h.coreService.Storage().GetRoleByNameFolded(r.Context(), name)
 	if err != nil {
 		log.Printf("Error getting role by name: %v", err)
 		if errors.Is(err, storage.ErrRoleNotFound) {

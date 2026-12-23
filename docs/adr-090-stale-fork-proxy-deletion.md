@@ -2,6 +2,9 @@
 
 ## Status
 
+**Note (ADR-108):** the whole `/system` proxy tier was deleted by ADR-108 Phase 6;
+this ADR is a deletion record and the paths it names are gone.
+
 **Accepted (2026-08-28).** #1585, #1586, #1587. Deletion executed in this pass.
 
 ## What this is

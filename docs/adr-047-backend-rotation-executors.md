@@ -22,7 +22,12 @@ one). That contract now exists as `rotation.GeneratingExecutor` (`GenerateUpstre
 minted. The first such backend is **AWS IAM** — rotating a user's access key by minting
 a fresh pair (deleting prior keys) and storing `{access_key_id, secret_access_key}` as
 JSON. Credentials come from the ambient AWS chain; the same fail-closed `allowed_refs`
-guardrail (on IAM usernames) applies.
+guardrail (on IAM usernames) applies. Rotation order (#5617): a backend that implements
+`rotation.CommitAwareGenerator` (aws-iam, gcp-service-account, azure-app) hands the new value to core through a commit
+callback, core stores it, and only then is the prior key deleted; if the store fails, only the
+key created in that call is removed and the prior key stays (the at-cap eviction of an Inactive
+key, or of a Disabled GCP key, is the one delete before the commit; Azure has no eviction). Every
+registered generate-upstream backend implements it (`TestCommitAwareGeneratorRatchet`).
 
 ## Context
 

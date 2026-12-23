@@ -112,3 +112,17 @@ mutant (which turns `Max` into `min`) **must** be reported **SURVIVED** by the w
 oracle and **KILLED** by the strong one. `TestOracleHealth_RedProof` asserts exactly
 that asymmetry; if the tool could not tell the two oracles apart, that test fails.
 `TestCollectMutations_ToyOperators` is a fast, fuzz-free check of the mutator itself.
+
+## Classification mode (hard-mutant benchmark)
+
+`-classify` replaces the single fuzz run per mutant with a seed-only pass and
+`-trials` independent fuzz trials (fresh fuzz cache each) and classifies each
+mutant SEED-KILLED / HARD / EASY-FUZZ / RARE-FUZZ / NEVER. `-summary` prints the
+class table, `-emit-hard <file>` writes the HARD mutants as a frozen list and
+`-hard-list <file>` re-runs exactly that list, refusing if the source hash
+changed. Procedure, A/B protocol and limits: `docs/fuzzing/hard-mutant-benchmark.md`.
+
+```
+go run ./tools/oraclehealth -src . -pkg <pkg> -targets <FuzzTarget> -classify \
+  -trials 10 -fuzztime 15s -max 40 -out hard-report.json -summary -emit-hard hard.json
+```

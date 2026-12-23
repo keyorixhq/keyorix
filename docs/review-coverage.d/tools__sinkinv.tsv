@@ -1,0 +1,1 @@
+tools/sinkinv	none	-	developer tool: offline syntax-only sink inventory and coverage join; reads source and coverage profiles, writes text only; not part of any shipped build	test-helper

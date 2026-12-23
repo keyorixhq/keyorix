@@ -233,6 +233,11 @@ func resolver(ev string, outputs map[string]string) func(string) (string, error)
 			return "full", nil
 		case strings.HasPrefix(p, "needs.") && strings.HasSuffix(p, ".result"):
 			return "success", nil
+		case strings.HasPrefix(p, "steps.narrow.outputs."):
+			// scripts/ci/mg-narrow.py's answer; empty is the full answer it
+			// gives on every non-merge_group event and on any error.
+			// TestMGNarrowSkipTurnsOffOnlyItsLedger models a "skip".
+			return outputs[p], nil
 		}
 		return "", fmt.Errorf("context %s is not modelled by guardinputs_test.go", p)
 	}

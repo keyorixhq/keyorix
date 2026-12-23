@@ -20,7 +20,8 @@ import (
 // error, message and code keep their values). The existence oracle is unchanged: a
 // never-existed, a soft-deleted secret and a missing project answer the same body, and a
 // caller who does not hold the permission globally still gets the 403 a denial gets.
-// The scoped by-id gate's 404 carries no reason. Not verified here: the router's generic
+// The scoped by-id gate's 404 carries the same reason (TestScopedSecretIDNotFoundCarriesReason).
+// Not verified here: the router's generic
 // 404 (TestRouterNotFoundCarriesNoReason in server/http).
 func TestScopedSecretRefNotFoundCarriesReason(t *testing.T) {
 	const wantReason = "secret_not_found" // the wire value the operator matches, not the Go constant
@@ -69,13 +70,4 @@ func TestScopedSecretRefNotFoundCarriesReason(t *testing.T) {
 		assert.Equal(t, denied.Body.String(), rec.Body.String(), ref)
 		assert.NotContains(t, rec.Body.String(), wantReason, ref)
 	}
-
-	// The scoped by-id gate's 404 (not this route) carries no details.
-	req := makeRequest(t, http.MethodGet, "/secrets/999", map[string]string{"id": "999"}, &UserContext{UserID: 1, ActorType: core.ActorTypeUser}, cs)
-	rec := httptest.NewRecorder()
-	handleScopedSecretPermissionRequest(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}), rec, req, "secrets.read", "id", "")
-	require.Equal(t, http.StatusNotFound, rec.Code)
-	assert.NotContains(t, rec.Body.String(), "details")
 }

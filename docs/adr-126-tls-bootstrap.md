@@ -561,6 +561,16 @@ chain building in Go, OpenSSL 3, curl, Chrome, Firefox, Safari/macOS, Windows Cr
 Python requests; including the behaviour with the root-only constraints, to confirm the two-level
 design is needed and sufficient. This matrix must pass before `private-ca` becomes the default.
 
+**Amendment 2026-12-22 (verifier matrix, first run: INCOMPLETE, no FAIL).** Go, OpenSSL 3.5
+and 4.1, curl, Java 27 and Python `ssl` ran against a real server and generated chains (66
+rows); all 48 rows that decide the verdict passed. Layout B (constraints on the root only)
+showed that the two-level design is needed: Java accepts a leaf outside constraints that only
+the trust anchor carries, and rejects it once the issuer carries them. Chrome, Firefox,
+Safari, Windows CryptoAPI, Python `requests` and macOS `security verify-cert` did not run, so
+`private-ca` is not yet the default. Results, method and the list of what did not run:
+[docs/operations/tls-verifier-matrix.md](operations/tls-verifier-matrix.md); rerun with
+`scripts/tls-matrix/run.sh`.
+
 ## 4. Implementation plan (PRs, each based on main, small)
 
 | PR | Content | Size | Security path (Andrei's gate) |

@@ -12,10 +12,15 @@
   exists without its expiry or its `user.one_time_password_reissued` row). Both re-check the refusals on
   the row lock; if the second fails the account stays restricted with no new password (503, partial
   apply) and a retry is safe. Sessions and PATs are evicted from the auth cache only after the first
-  commit. The audit events name actor and target and never the password. Why: REISSUE-1.
+  commit: the deleted sessions are tombstoned, the PATs (still valid as restricted credentials) are only
+  cleared (`splitReissueEvictions`, INV-MW-restricting-change-clears-not-tombstones); if the session
+  listing fails, everything is tombstoned and the failure is swept per user and audited. The audit
+  events name actor and target and never the password. Why: REISSUE-1; #5908 (a tombstoned PAT answered
+  401 on the cached path while storage answered 403 and gRPC authenticated).
   Guard: `internal/core/reissue_otp_test.go:TestReissueOneTimePassword_RefusesOwnAccount`,
   `TestReissueOneTimePassword_RefusesSSOOnlyUser`, `TestReissueOneTimePassword_RefusesSuspendedUser`,
   `TestReissueOneTimePassword_AdminRankCeiling`, `TestReissueOneTimePassword_KeepsAnEnrolledSecondFactor`,
   `TestReissueOneTimePassword_AuditsActorAndTargetNeverThePassword`,
-  `TestReissueOneTimePassword_EndsSessionsAndClearsLockout`,
+  `TestReissueOneTimePassword_EndsSessionsAndClearsLockout`, `TestReissueOneTimePassword_PATsFollowAdminPasswordReset`,
+  `TestSplitReissueEvictions`,
   `internal/core` `TestMixedRequestSplit_NarrowingNeverBlockedRemainderFailsClosed` (reissue-one-time-password).

@@ -786,12 +786,23 @@ after the break is not notarised: decide soon.
    with one in-chain `system.audit_row_repaired` event. Checkpoints resume. The chain reads
    **repaired** from then on (`verify-audit` exits 5), never valid again (section 3c).
 
-   It needs two secrets and two names: the master passphrase and the local recovery key (read
-   from stdin, so pass the passphrase with `--passphrase-fd` or `--passphrase-file`), and two
-   different people, `--operator` and `--approver`. One person holding both secrets can still act
-   alone; the record stores both names and the host user. It runs offline only: every server
-   stopped, under the exclusive database lock, `--force` refused. No API, gRPC, web or CLI-over-HTTP
-   route reaches it (`TestRepairRow_NoOnlineRoute`, `server/admin`).
+   It needs the master passphrase, the local recovery key (read from stdin, so pass the
+   passphrase with `--passphrase-fd` or `--passphrase-file`) and two different names,
+   `--operator` and `--approver`. It runs offline only: every server stopped, under the exclusive
+   database lock, `--force` refused. No API, gRPC, web or CLI-over-HTTP route reaches it
+   (`TestRepairRow_NoOnlineRoute`, `server/admin`).
+
+   This is **not** two-person control. Custody is one secret, the master passphrase:
+   - What the inputs prove: whoever ran the repair had the passphrase (without it the record does
+     not authenticate) and a valid recovery key.
+   - What they do not prove: that two people took part, or that the names are real. The names are
+     typed, not authenticated. `keyorix-server admin recovery-key rotate` asks for neither the old
+     recovery key nor the passphrase. So one person with a shell on the host and the passphrase can
+     rotate the recovery key, receive a valid one, and run the repair alone with two typed names.
+   - How to notice it afterwards: a rotation writes an `admin.recovery_key.rotated` event into the
+     audit chain ("rotated the recovery key (now generation N)") and tries to notify every admin.
+     A rotation shortly before a repair is the sign. The repair record stores
+     both names and the host user.
 
    `--original` is the copy the original row is taken from:
    - an `admin backup` archive;
@@ -899,7 +910,9 @@ after the break is not notarised: decide soon.
 - A modified row with no surviving copy of the original, or with no signed artifact that
   certifies its original hash, stays BROKEN: `repair-row` refuses it and the ways forward are
   options 1 and 2 of section 7 (ADR draft §5.5; sealing forged content in place was rejected).
-  `system.audit_*` control events are not repaired by any command.
+  `system.audit_*` control events are not repaired by any command. A restart of the chain
+  with a signed break marker for these cases is designed in
+  [ADR-134](../adr-134-audit-segment-restart.md) (accepted 2026-12-22, not built).
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
   own tooling: this runbook uses file copies and `pg_dump`. `admin backup` does not check the
   chain. On a chain broken by a modified row (`UPDATE audit_events SET description=... WHERE id=18`,

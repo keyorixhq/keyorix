@@ -1,0 +1,2 @@
+### Changed
+- **Server text-format log lines are encoded.** With `server.log.format: text` (the default), control and bidirectional formatting characters inside a log record are dropped, invalid UTF-8 is shown as U+FFFD, and the lines of a multi-line record after the first are indented, so a value that holds a line break cannot start a line that reads as a separate record. Plain single-line records are written unchanged; `json` format is unchanged.

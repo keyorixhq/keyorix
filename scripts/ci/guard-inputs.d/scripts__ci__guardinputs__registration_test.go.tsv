@@ -1,0 +1,1 @@
+scripts/ci/guardinputs/registration_test.go	**	reads every tracked _test.go file, every INVARIANTS.md and INVARIANTS.d fragment, the workflow/Makefile/script hooks of scripts/ci, docs/guard-rollout.d and scripts/ci/guard-registration-baseline.txt, so any change can break a pairing it checks

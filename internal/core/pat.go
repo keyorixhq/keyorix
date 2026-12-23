@@ -72,6 +72,11 @@ func (c *KeyorixCore) CreateOwnPAT(ctx context.Context, userID uint, name string
 	if strings.TrimSpace(name) == "" {
 		return nil, validationError(fmt.Errorf("%s: token name is required", i18n.T("ErrorValidation", nil)))
 	}
+	// The stored name is the trimmed one, so that is what is checked. A token cannot be
+	// renamed, so no stored row needs the unchanged-name allowance the updates have.
+	if err := checkNameText("token name", "name", strings.TrimSpace(name)); err != nil {
+		return nil, validationError(err)
+	}
 	// nil = never expires; an expiry at or before now is refused here, in core, so
 	// every caller is covered, not only the HTTP handler.
 	if expiresAt != nil && !expiresAt.After(c.now()) {
@@ -423,28 +428,39 @@ func (c *KeyorixCore) TouchPATLastUsed(_ context.Context, patID uint) {
 // the caller refuses the request as indeterminate (CACHE-FAILCLOSED-1) rather
 // than serving the cached principal.
 func (c *KeyorixCore) CurrentPATRestriction(ctx context.Context, raw string) (*PATRestriction, error) {
+	restriction, _, err := c.CurrentPATAccess(ctx, raw)
+	return restriction, err
+}
+
+// CurrentPATAccess is CurrentPATRestriction plus the owning account's current
+// AccountState from the same read, so a PAT cache hit can refresh
+// AccountState/Restricted the way a session cache hit does (#5780): a
+// restricting change made on another replica never reaches this replica's
+// cache, and the cached owner snapshot would otherwise stay unrestricted for
+// up to validTokenTTL.
+func (c *KeyorixCore) CurrentPATAccess(ctx context.Context, raw string) (*PATRestriction, string, error) {
 	pat, owner, err := c.storage.GetPersonalAccessTokenWithOwnerByHash(ctx, sha256Hex(raw))
 	if err != nil {
 		if credentialRowGone(err) {
 			// CRED-CACHE-REVOKE-1: a deleted PAT row (the retention purge, or
 			// any out-of-band delete) is a definitive deny, like revoked.
-			return nil, fmt.Errorf("%w: token not found", ErrPATRevoked)
+			return nil, "", fmt.Errorf("%w: token not found", ErrPATRevoked)
 		}
-		return nil, err
+		return nil, "", err
 	}
 	if pat.Revoked {
-		return nil, ErrPATRevoked
+		return nil, "", ErrPATRevoked
 	}
 	if IsPATExpired(pat, c.authEffectiveNow()) {
-		return nil, ErrPATExpired
+		return nil, "", ErrPATExpired
 	}
 	if !owner.Found {
-		return nil, fmt.Errorf("%w: owner not found", ErrPATOwnerNotActive)
+		return nil, "", fmt.Errorf("%w: owner not found", ErrPATOwnerNotActive)
 	}
 	if !accountUsableFromRow(pat.UserID, owner.IsActive, owner.AccountState) {
-		return nil, fmt.Errorf("%w: account_state %q", ErrPATOwnerNotActive, owner.AccountState)
+		return nil, "", fmt.Errorf("%w: account_state %q", ErrPATOwnerNotActive, owner.AccountState)
 	}
-	return patRestrictionFrom(pat), nil
+	return patRestrictionFrom(pat), owner.AccountState, nil
 }
 
 // patRestrictionFrom builds the request-time restriction for a token, or nil when

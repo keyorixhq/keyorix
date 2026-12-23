@@ -1,0 +1,2 @@
+### Fixed
+- **`keyorix audit export --csv` refuses an event without `event_type`, `timestamp` or `success`.** Such an event used to be exported with an empty column or a made-up `success=false`; it now fails the export (event position only, no field values) with the usual "incomplete, resume with --after-id" message. NDJSON output is unchanged. Guarded by `TestAuditExportCSVRejectsEventMissingRequiredField`.

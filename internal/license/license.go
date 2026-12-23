@@ -4,7 +4,9 @@
 // actual issue/evaluate logic to pkg/licenseverify, a public leaf package the separate cli/
 // module can import without pulling in internal/core, internal/storage, internal/config, or
 // any cloud SDK. Every symbol below is the SAME code as pkg/licenseverify's, not a
-// duplicate -- see that package for the real implementation and its tests.
+// duplicate -- see that package for the real implementation and its tests. The one piece
+// of server state the licence needs, the clock high-water mark (#5820), is kept here in
+// clockmark.go, so pkg/licenseverify stays free of storage.
 package license
 
 import "github.com/keyorixhq/keyorix/pkg/licenseverify"

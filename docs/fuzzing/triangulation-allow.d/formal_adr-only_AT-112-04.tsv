@@ -1,0 +1,1 @@
+formal:adr-only:AT-112-04	UNCLEAR	ADR-112 'value never returned before its audit record is committed' has no action in OwedAudit.tla; whether the code does this is covered by a NOT EXPRESSIBLE ADR row only. Needs an owner decision on whether to model or to add a live test

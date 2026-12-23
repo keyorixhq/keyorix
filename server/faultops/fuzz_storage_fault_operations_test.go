@@ -31,6 +31,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 	"github.com/keyorixhq/keyorix/internal/guardrules"
 	grpcservices "github.com/keyorixhq/keyorix/server/grpc/services"
 	resthandlers "github.com/keyorixhq/keyorix/server/http/handlers"
@@ -572,6 +573,10 @@ func FuzzStorageFaultOperations(f *testing.F) {
 	// fresh-per-input behaviour by TestWorldReuseSoundness, whose own
 	// red-proof (TestWorldReuseSoundness_CatchesPlantedStateLeak) confirms
 	// the comparison actually fails on a planted state-leak bug.
+	reachcheck.Declare("storage-fault-operations",
+		"faultops.fault-fired",
+		"faultops.panic-fault-fired",
+		"faultops.effect-then-error-fired")
 	ref := buildReusableFaultWorld(f, nil)
 	w := buildReusableFaultWorld(f, nil)
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -729,6 +734,13 @@ func runOneFuzzIterationReporting(t *testing.T, rep fuzzVerdict, data []byte, re
 		// Execute — not interesting for this input, matches a legitimate
 		// corner of the search space rather than a bug.
 		return
+	}
+	reachcheck.Reached("faultops.fault-fired")
+	switch decoded.kind {
+	case faultstorage.KindPanic:
+		reachcheck.Reached("faultops.panic-fault-fired")
+	case faultstorage.KindEffectThenError:
+		reachcheck.Reached("faultops.effect-then-error-fired")
 	}
 
 	// Same reasoning as the drain after Setup above: Execute's own request may

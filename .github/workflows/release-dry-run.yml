@@ -17,6 +17,11 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/docker-publish.yml
       - '**/Dockerfile'
+      # The key gate, its key files and the readback run in this workflow (T-07).
+      - scripts/release/trust-keys.sh
+      - scripts/release/binary-readback.sh
+      - scripts/release/readbackkeys/**
+      - deploy/trust/**
       - go.mod
       - go.sum
       - cli/go.mod
@@ -97,14 +102,42 @@ jobs:
       # `make release` refuses to build without an update key and a license key (trust-keys-check,
       # TRUST-KEYS-EMBED-1). The dry run is not a real release, so it signs nothing and needs no real
       # key: it gets two throwaway PUBLIC keys generated here (random 32 bytes, different per purpose,
-      # never reused, no private half exists). The real release job reads deploy/trust/*.pub instead.
-      - name: Throwaway trust keys for the dry run (public halves only, not production)
+      # never reused, no private half exists). They are written to deploy/trust/*.pub in this
+      # runner's checkout (never committed), dated one year ahead, so `make release`, the readback
+      # and the image builds below read them the way the real tag reads the committed files
+      # (T-07): file -> `trust-keys.sh spec --release` -> `check`. A key file that is committed
+      # is used as it is (public keys; the dry run signs nothing), so once the real keys are in
+      # the tree every dry run gates exactly the files the next tag will embed.
+      - name: Throwaway trust key files for the dry run (public halves only, not production)
         run: |
-          echo "TRUST_UPDATE_KEYS=dryrun-update=$(head -c 32 /dev/urandom | base64)" >> "$GITHUB_ENV"
-          echo "TRUST_LICENSE_KEYS=dryrun-license=$(head -c 32 /dev/urandom | base64)" >> "$GITHUB_ENV"
+          set -euo pipefail
+          until=$(date -u -d '+1 year' +%Y-%m-%d 2>/dev/null || date -u -v+1y +%Y-%m-%d)
+          mkdir -p deploy/trust
+          for p in update license; do
+            if [ -e "deploy/trust/$p.pub" ]; then echo "using the committed deploy/trust/$p.pub"; continue; fi
+            { echo "# Dry-run throwaway key ($p): PUBLIC half only, random, no private half exists. Never commit."
+              echo "dryrun-$p=$(head -c 32 /dev/urandom | base64)@$until"; } > "deploy/trust/$p.pub"
+            echo "wrote throwaway deploy/trust/$p.pub (valid until $until)"
+          done
 
       - name: Cross-compile release binaries + SBOMs (dry run)
         run: make release VERSION=v0.0.0-dryrun
+
+      # The same step as release.yml's (release_workflows_test.go keeps the two
+      # identical), so the readback runs on every PR before a tag ever needs it.
+      - name: Read the embedded trust keys back from the binaries
+        run: |
+          set -euo pipefail
+          n=0
+          for bin in dist/keyorix_*_* dist/keyorix-server_*_* dist/keyorix-server-airgap_*_*; do
+            case "$bin" in *.json|*.txt|*.sig|*.pem) continue ;; esac
+            [ -f "$bin" ] || { echo "::error::no release binary matches $bin"; exit 1; }
+            echo "reading the trust keys back from $bin"
+            scripts/release/binary-readback.sh keys "$bin" deploy/trust || { echo "::error::$bin does not embed the keys in deploy/trust"; exit 1; }
+            n=$((n + 1))
+          done
+          [ "$n" -eq 10 ] || { echo "::error::read back $n binaries, expected 10 (4 CLI, 4 server, 2 air-gapped server)"; exit 1; }
+          echo "trust keys read back from $n binaries"
 
       # Every release binary must say CGO_ENABLED=0 in its build info (see
       # scripts/cgo-dependency-guard.sh; the dependency half of the guard runs
@@ -142,6 +175,10 @@ jobs:
       # builds both platforms and discards the result. Confirms the images
       # still build (and, once R1 lands, cross-compile rather than emulate)
       # for arm64 without ever touching GHCR.
+      # VERSION=v0.0.0-dryrun matches server/Dockerfile's `v[0-9]*` release case, so
+      # the image build runs the trust-key gate under the builder's busybox sh/awk on
+      # the throwaway key files above, as a real tag's image build does (T-07). Without
+      # it the image was a dev build that skips the gate.
       - name: Multi-arch build check — keyorix-server (no push)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -149,6 +186,8 @@ jobs:
           file: server/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: false
+          build-args: |
+            VERSION=v0.0.0-dryrun
 
       # ADR-109 step 6 (B3/#2220, B4/S5): the air-gapped image variant gets
       # the same no-push multi-arch build check as the full image above —
@@ -163,6 +202,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: false
           build-args: |
+            VERSION=v0.0.0-dryrun
             BUILD_TAGS=noaws,noazure,nogcp
 
       - name: Multi-arch build check — keyorix-web (no push)

@@ -176,3 +176,38 @@ func TestValidateAgainstRouter_SchemaErrorDoesNotEchoResponseValue(t *testing.T)
 		t.Fatalf("schema error echoes the response value (would leak a live token into CI logs): %v", err)
 	}
 }
+
+// TestValidateAgainstRouter_UndeclaredStatusFails pins IncludeResponseStatus in
+// responseValidationOptions. Without it kin-openapi finds no response
+// definition for a status the operation never declares and returns nil, so a
+// handler answering that status passed whatever body it wrote (the
+// addSecretVersionComment 201-vs-200 drift). Calibration: the declared status
+// (green) passes, an undeclared one (red) fails.
+func TestValidateAgainstRouter_UndeclaredStatusFails(t *testing.T) {
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData([]byte(dualContentSpec))
+	if err != nil {
+		t.Fatalf("loading synthetic spec: %v", err)
+	}
+	r, err := gorillamux.NewRouter(doc)
+	if err != nil {
+		t.Fatalf("building router: %v", err)
+	}
+
+	answer := func(status int) error {
+		req := httptest.NewRequest(http.MethodGet, "/dual", nil)
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"count": 1}`))
+		_, err := validateAgainstRouter(r, req, w)
+		return err
+	}
+
+	if err := answer(http.StatusOK); err != nil {
+		t.Fatalf("declared status 200 must validate: %v", err)
+	}
+	if err := answer(http.StatusCreated); err == nil {
+		t.Fatal("status 201 is not declared for getDual and must fail, got nil error")
+	}
+}

@@ -184,8 +184,8 @@ func (h *SCIMHandler) GetGroup(w http.ResponseWriter, r *http.Request) {
 // CreateGroup handles POST /scim/v2/Groups — provision a group with initial members.
 func (h *SCIMHandler) CreateGroup(w http.ResponseWriter, r *http.Request) {
 	var p scimGroupPayload
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		scimError(w, http.StatusBadRequest, "invalid SCIM payload")
+	if err := decodeStrictJSONBody(r, &p); err != nil {
+		writeSCIMBodyError(w, err, "invalid SCIM payload")
 		return
 	}
 	if p.DisplayName == "" {
@@ -214,8 +214,8 @@ func (h *SCIMHandler) ReplaceGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p scimGroupPayload
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		scimError(w, http.StatusBadRequest, "invalid SCIM payload")
+	if err := decodeStrictJSONBody(r, &p); err != nil {
+		writeSCIMBodyError(w, err, "invalid SCIM payload")
 		return
 	}
 	if len(p.Members) > scimMaxMembersPerRequest {
@@ -252,8 +252,8 @@ func (h *SCIMHandler) PatchGroup(w http.ResponseWriter, r *http.Request) { // NO
 		return
 	}
 	var patch scimPatch
-	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-		scimError(w, http.StatusBadRequest, "invalid SCIM patch")
+	if err := decodeStrictJSONBody(r, &patch); err != nil {
+		writeSCIMBodyError(w, err, "invalid SCIM patch")
 		return
 	}
 	if len(patch.Operations) > scimMaxPatchOps {

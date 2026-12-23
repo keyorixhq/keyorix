@@ -1,0 +1,1 @@
+scripts/fuzzing/learner2zap	none	-	developer tool: exports the auth learner scenarios as JSON and replays them, optionally through a proxy; not part of any shipped build	test-helper

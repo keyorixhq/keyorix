@@ -290,6 +290,7 @@ var exercisingTests = map[string][]string{
 	"listSecrets":               {"TestContractPR4_ListSecrets"},
 	"moveSecret":                {"TestContractPR4_MoveSecret"},
 	"restoreSecret":             {"TestContractPR4_RestoreSecret"},
+	"updateSecretTemplate":      {"TestContractPR4_UpdateSecretTemplate"},
 	"resumeSecret":              {"TestContractPR4_ResumeSecret"},
 	"revokeSecretACL":           {"TestContractPR4_RevokeSecretACL"},
 	"rollbackSecret":            {"TestContractPR4_RollbackSecret"},

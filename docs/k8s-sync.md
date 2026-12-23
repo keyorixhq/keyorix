@@ -73,8 +73,8 @@ resources: [secrets]
 
 `list` is used **only** by orphan cleanup (below) — with `cleanup` off, the agent never
 lists. `delete` is used by orphan cleanup **and** by `pruneOnRevoke` (default **true** —
-see "Fetch failures" below) whenever every mapping for a target is confirmed gone or
-revoked at once, so a default install (`cleanup` off, `pruneOnRevoke` on) still needs
+see "Fetch failures" below) whenever every mapping for a target is confirmed gone at
+once, so a default install (`cleanup` off, `pruneOnRevoke` on) still needs
 it — only `get`, `create`, `patch` are guaranteed with BOTH features off. Bind a `Role`
 with these permissions in every target namespace (or a `ClusterRole` with
 namespace-scoped `RoleBinding`s). The Helm chart further restricts `get`/`patch`/`delete`
@@ -84,7 +84,7 @@ a single named object), so they remain granted on the `secrets` resource type as
 whole. The agent uses Server-Side Apply with the field manager `keyorix-sync`, so it
 owns the `data` it writes and prunes keys it no longer maps.
 
-## Fetch failures: transient vs. confirmed gone/revoked (`pruneOnRevoke`)
+## Fetch failures: transient vs. confirmed gone (`pruneOnRevoke`)
 
 A **transient** failure (network error, timeout, 5xx from Keyorix) leaves the target
 Secret completely untouched — every key it currently holds, not just the one that
@@ -99,18 +99,36 @@ prunes either, whatever `pruneOnRevoke` says: every synced Secret is kept, the t
 counted `failed` and `auth_failed` (the log line says `KeyorixAuthFailed`), and the loop
 backs off until the token is fixed, after which the next pass syncs normally.
 
-A **confirmed** gone-or-revoked result (Keyorix returns 404/403 — the secret was
-deleted or this agent's access to it was removed) is a different signal: the upstream has
-*affirmatively* said this value is no longer available, not just "ask again later."
-`pruneOnRevoke` (default **`true`** — the secure default, since a confirmed-gone or
-confirmed-revoked value must not stay readable in the cluster indefinitely) acts on it:
+A **confirmed** gone result is a different signal: the Keyorix server has *affirmatively*
+said the secret does not exist (for this agent), not just "ask again later." It is exactly
+one answer: an HTTP **404 on the by-name lookup or the value read whose JSON body carries
+`details.reason: "secret_not_found"`** (the secret was deleted, or this agent may no
+longer see it). Nothing else removes a synced copy:
 
-- If some but not all of a target's mappings are confirmed gone/revoked, the affected
+- A **403** never does, whatever its body. On the routes the agent calls the server
+  answers 403 for a grant that is missing *now*, for a secret the caller may not know
+  exists, for a token used outside its allowed networks and for a server without its core
+  service, and a proxy or ingress in front of Keyorix answers 403 too; none of them proves
+  a revocation. The target is kept, counted `failed`, and the log line says
+  `access denied (HTTP 403): nothing was removed` and what to check.
+- The **environment list** never does, in any form: a 404 on it, a list that does not
+  contain the configured environment (empty, filtered, renamed, a typo) or an answer that
+  is not a well-formed list (an HTML login page, another JSON shape). The target is kept,
+  counted `failed`, and every pass logs what is wrong and what to check.
+- A 404 without that reason (an older server, the router's generic 404, a proxy, a wrong
+  `keyorix_url` path) never does either.
+
+To remove a cluster copy after revoking an agent's access, delete the secret in Keyorix,
+or remove the mapping (with `cleanup` on). `pruneOnRevoke` (default **`true`** — the secure
+default, since a confirmed-gone value must not stay readable in the cluster indefinitely)
+acts on a confirmed gone result:
+
+- If some but not all of a target's mappings are confirmed gone, the affected
   key(s) are dropped from the target Secret; keys that still fetched fine stay.
-- If *every* mapping for a target is confirmed gone/revoked, the whole target Secret is
+- If *every* mapping for a target is confirmed gone, the whole target Secret is
   removed.
 - **Mass-revocation circuit breaker**: if more than one target AND more than 20% of
-  every target this agent manages are confirmed gone/revoked in the *same* pass, none
+  every target this agent manages are confirmed gone in the *same* pass, none
   of them are pruned — this looks like one shared event (e.g. a shared grant removed),
   not N independent per-secret revocations. The pass instead reports `MASS REVOCATION SUSPECTED` (see `/status` and
   the `keyorix_k8s_sync_secrets_total{outcome="mass_revocation_suspected"}` metric).
@@ -118,7 +136,7 @@ confirmed-revoked value must not stay readable in the cluster indefinitely) acts
   `massPruneAck` to an RFC3339 timestamp (valid for 1 hour) to let the next pass
   proceed; a permanently-set `massPruneAck` defeats the breaker for every future
   incident, not just the one you're acknowledging.
-- Set `pruneOnRevoke: false` to opt out entirely: a confirmed gone/revoked reference is
+- Set `pruneOnRevoke: false` to opt out entirely: a confirmed gone reference is
   still surfaced (as a `revoked` count/metric) but never acted on — the target Secret's
   last-known value is always left untouched, favoring availability over immediate reap.
 
@@ -139,7 +157,8 @@ agent's config file. By cause:
 | --- | --- | --- |
 | Server **unreachable, timeout, 5xx** | **Never modified or deleted**; counted `failed`, retried with backoff; syncs normally once Keyorix answers | `KeyorixUnreachable (unreachable\|timeout\|server_error)` in the pass log, outcome `keyorix_unreachable` |
 | **401** — the agent's own token rejected | **Kept** (never pruned, whatever `pruneOnRevoke` is); counted `failed`, retried with backoff; syncs normally once the token is fixed | `KeyorixAuthFailed` in the pass log, outcome `auth_failed` |
-| **403 / 404** — grant revoked / secret deleted | **Pruned** when `pruneOnRevoke` is true (default), behind the mass-revocation circuit breaker; kept when false | outcome `revoked` (or `mass_revocation_suspected`) |
+| **404 with `details.reason: secret_not_found`** on the by-name lookup or the value read — secret deleted (for this agent) | **Pruned** when `pruneOnRevoke` is true (default), behind the mass-revocation circuit breaker; kept when false | outcome `revoked` (or `mass_revocation_suspected`) |
+| **403** (any body, from Keyorix or a proxy), a **404 without that reason**, or an **environment list** that is a 404, lacks the environment or is not a well-formed list | **Never modified or deleted**; counted `failed`, retried; the log line says `nothing was removed` and what to check | outcome `failed` |
 | Source **expired** | **Only that mapping's key is retained** (never overwritten or deleted); the target's other keys keep syncing in the same Apply. When every mapping is held nothing is written | `WARNING SourceSecretExpired`, outcome `source_expired` |
 | Source **suspended**, `onSuspend: retain` (default) | **Only that mapping's key is retained**, as above | `WARNING SourceSecretSuspended`, outcome `source_suspended` |
 | Source **suspended**, `onSuspend: clear` | The suspended mapping's key is **emptied** (also while another mapping of the same target is expired: that key is held); other keys stay current. The Secret is never deleted, and a Secret the agent does not own is never touched | as above |
@@ -154,7 +173,7 @@ and resuming restores it. An agent that predates the field follows `onSuspend`.
 
 The lines are logged when a source *enters or leaves* a state, not every pass; the
 `keyorix_k8s_sync_secrets_total{outcome=…}` counters (and `/status`) count the targets
-observed in each state per pass. A target that also has a confirmed-revoked mapping still
+observed in each state per pass. A target that also has a confirmed-gone mapping still
 takes the `pruneOnRevoke` path above; retained keys are carried over unchanged.
 
 **What running workloads see** — same as for the operator (`docs/k8s-operator.md`):
@@ -185,7 +204,7 @@ and **deletes those whose target is no longer mapped**. It is deliberately conse
   first, let one pass reap, then drop the namespace).
 - **Off by default** — deleting Secrets is destructive, so cleanup must be opted into.
   (`pruneOnRevoke` above is the separate, default-on mechanism for an upstream secret
-  that's actually gone or revoked, as opposed to a mapping simply removed from config.)
+  that's confirmed gone, as opposed to a mapping simply removed from config.)
 
 > Cleanup assumes a **single sync agent owns each managed namespace**. Do not point two
 > agents with different mapping sets at the same namespace with cleanup on — each would

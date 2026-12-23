@@ -150,8 +150,9 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 
 	// Under GODEBUG=fips140=only, exercise every AEAD / KEK-derived-key path once
 	// with a throwaway key and refuse to start naming the one that fails (no-op otherwise).
+	// Exit 78: this build or the GODEBUG setting must change, a restart cannot help.
 	if err := encryption.BootFIPSSelfTest(); err != nil {
-		log.Fatalf("Refusing to start: %v", err)
+		bootFatal(operatorFixWith("Refusing to start", err))
 	}
 
 	// ADR-112 opt-out rule (item 2): a deprecated alias (an old key renamed to its
@@ -339,6 +340,10 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 	// nothing would otherwise call Close() to drain that queue before the process
 	// exits, silently losing whatever was in flight at SIGTERM.
 	defer closeAuditForwarder(coreService)
+	// #5818: drain the webhook/email/chat notification sinks (bounded, undelivered
+	// events logged as dropped). Deferred after the forwarder, so it runs before it
+	// and before the storage closes.
+	defer closeNotificationSinks(coreService)
 	// OPT-LASTUSED-1: write the coalesced last_used_at / last_seen_at stamps on
 	// a graceful stop. Deferred after the servers have drained (defers run after
 	// the shutdown wait below) and before swGuard.Close releases the
@@ -454,6 +459,7 @@ var schedulerStarts = []schedulerStart{
 	startExpiryReminderScheduler,
 	startCertificateExpiryScheduler,
 	startLicenseExpiryScheduler,
+	startLicenseClockScheduler,
 	startAutoRotationScheduler,
 	startComplianceDigestScheduler,
 	startRecertificationScheduler,

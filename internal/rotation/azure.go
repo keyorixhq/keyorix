@@ -38,6 +38,8 @@ const (
 	azureGraphBase   = "https://graph.microsoft.com/v1.0"
 	azureGraphScope  = "https://graph.microsoft.com/.default"
 	azureHTTPTimeout = 30 * time.Second
+	// azureRollbackTimeout bounds the removal of a newly added secret after its store failed.
+	azureRollbackTimeout = 30 * time.Second
 )
 
 // maxGraphResponseBytes caps how much of a Microsoft Graph API response body
@@ -54,7 +56,9 @@ const maxGraphResponseBytes = 5 << 20 // 5MB
 // is the application's object id.
 type azureGraphAPI interface {
 	ListPasswordKeyIDs(ctx context.Context, appID string) ([]string, error)
-	AddPassword(ctx context.Context, appID string) (secretText string, err error)
+	// AddPassword returns the new secret's keyId (empty if the reply carried none) with
+	// its text; the keyId is what a rollback after a failed store removes.
+	AddPassword(ctx context.Context, appID string) (keyID, secretText string, err error)
 	RemovePassword(ctx context.Context, appID, keyID string) error
 }
 
@@ -75,6 +79,11 @@ func NewAzureAppSecretExecutor(name string, allowedRefs []string) *AzureAppSecre
 
 func (e *AzureAppSecretExecutor) Name() string { return e.name }
 func (e *AzureAppSecretExecutor) Type() string { return "azure-app" }
+
+// CheckRef applies the GUID and allowed_refs gate GenerateUpstream applies, without calling Graph (ports.RotationRefChecker).
+func (e *AzureAppSecretExecutor) CheckRef(ref string) error {
+	return quote.ValidateAzureRef(e.name, ref, e.allowedRefs)
+}
 
 // Rotate is not the path for a generate-upstream backend: the secret is minted by Azure.
 func (e *AzureAppSecretExecutor) Rotate(_ context.Context, _, _ string) error {
@@ -142,6 +151,26 @@ func refuseAzureGraphRedirect(req *http.Request, via []*http.Request) error {
 // GenerateUpstream rotates application `ref` (its object id): mint a fresh client secret
 // and delete the app's prior secrets, returning the new secret text.
 func (e *AzureAppSecretExecutor) GenerateUpstream(ctx context.Context, ref string) (string, error) {
+	return e.generate(ctx, ref, nil)
+}
+
+// GenerateUpstreamCommit is GenerateUpstream with the order #5617 requires: the new secret is
+// handed to commit (core stores it) BEFORE any prior secret is removed. A commit error removes
+// only the secret added in this call and returns the commit error wrapped; the prior secrets
+// are untouched. After a nil commit the prior secrets are removed, a failure there is a
+// *PartialRotationError whose Value is already stored. Azure has no at-cap eviction: at Graph's
+// cap addPassword is refused and nothing is removed or committed (INV-ROTATION-cloud-delete-ordering).
+func (e *AzureAppSecretExecutor) GenerateUpstreamCommit(ctx context.Context, ref string, commit func(string) error) error {
+	if commit == nil {
+		return fmt.Errorf("azure-app: GenerateUpstreamCommit requires a commit callback")
+	}
+	_, err := e.generate(ctx, ref, commit)
+	return err
+}
+
+// generate is the shared body. commit == nil is the legacy order (remove priors, return the
+// value for the caller to store); otherwise the value goes to commit before any prior removal.
+func (e *AzureAppSecretExecutor) generate(ctx context.Context, ref string, commit func(string) error) (string, error) {
 	// ref is interpolated into the Graph URL path; an app object id is a GUID, so accept
 	// only the bare 8-4-4-4-12 hex GUID shape. Without this, a crafted ref that begins
 	// with an allowed prefix (e.g. "<allowed-guid>/../<victim-guid>") could path-traverse
@@ -167,12 +196,22 @@ func (e *AzureAppSecretExecutor) GenerateUpstream(ctx context.Context, ref strin
 	if err != nil {
 		return "", fmt.Errorf("azure-app: list secrets for %q: %w", ref, err)
 	}
-	secret, err := cl.AddPassword(ctx, ref)
+	newKeyID, secret, err := cl.AddPassword(ctx, ref)
 	if err != nil {
 		return "", fmt.Errorf("azure-app: add secret for %q: %w", ref, err)
 	}
 	if secret == "" {
 		return "", fmt.Errorf("azure-app: add secret for %q returned no secret text", ref)
+	}
+	// INV-ROTATION-commit-before-delete: store the new secret first. If that fails the prior
+	// secrets stay (the operator keeps the working credential) and only the secret added here
+	// is removed; if even that removal fails, name its keyId in the error (never the secret
+	// text). The rollback ignores ctx cancellation: a store that failed because ctx was
+	// cancelled must still remove the secret it would otherwise orphan.
+	if commit != nil {
+		if cerr := commit(secret); cerr != nil {
+			return "", rollbackNewAzureSecret(ctx, cl, ref, newKeyID, cerr)
+		}
 	}
 	// Remove the prior secrets so only the freshly-minted one remains. Security-critical
 	// (rotation must INVALIDATE the old, possibly compromised secret), so a delete
@@ -197,6 +236,22 @@ func (e *AzureAppSecretExecutor) GenerateUpstream(ctx context.Context, ref strin
 		}
 	}
 	return secret, nil
+}
+
+// rollbackNewAzureSecret removes the secret added in this call after commit failed, on a
+// context that survives the caller's cancellation, and returns the error to report: always
+// wrapping cerr, and naming the keyId when the secret could not be removed.
+func rollbackNewAzureSecret(ctx context.Context, cl azureGraphAPI, ref, newKeyID string, cerr error) error {
+	if newKeyID == "" {
+		return fmt.Errorf("azure-app: storing the new secret for %q failed and the addPassword reply carried no keyId, so the new secret could not be removed (it is live but unrecorded; delete the newest client secret of this application in Entra ID): %w", ref, cerr)
+	}
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), azureRollbackTimeout)
+	defer cancel()
+	if derr := cl.RemovePassword(rbCtx, ref, newKeyID); derr != nil {
+		return fmt.Errorf("azure-app: storing the new secret for %q failed and the new secret %s could not be removed (it is live but unrecorded; delete it in Entra ID): %w: %w",
+			ref, newKeyID, derr, cerr)
+	}
+	return fmt.Errorf("azure-app: storing the new secret for %q failed; the new secret was removed and the prior secrets were kept: %w", ref, cerr)
 }
 
 // azureTokenSource mints a bearer token scoped for Microsoft Graph. This is this
@@ -297,16 +352,17 @@ func (c *azureGraphClient) ListPasswordKeyIDs(ctx context.Context, appID string)
 	return ids, nil
 }
 
-func (c *azureGraphClient) AddPassword(ctx context.Context, appID string) (string, error) {
+func (c *azureGraphClient) AddPassword(ctx context.Context, appID string) (string, string, error) {
 	body := map[string]any{"passwordCredential": map[string]any{"displayName": "keyorix-rotated"}}
 	var out struct {
+		KeyID      string `json:"keyId"`
 		SecretText string `json:"secretText"`
 	}
 	reqURL := fmt.Sprintf("%s/applications/%s/addPassword", azureGraphBase, url.PathEscape(appID))
 	if err := c.do(ctx, http.MethodPost, reqURL, body, &out); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return out.SecretText, nil
+	return out.KeyID, out.SecretText, nil
 }
 
 func (c *azureGraphClient) RemovePassword(ctx context.Context, appID, keyID string) error {

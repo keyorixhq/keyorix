@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"strings"
+	"unicode"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
@@ -239,7 +241,7 @@ func apiClientWithSkewCheck(ctx context.Context) (*apiclient.ClientWithResponses
 		return nil, fmt.Errorf("incompatible with this server: %s", skewResult.Reason)
 	}
 	if skewResult.Warning != "" {
-		fmt.Fprintln(os.Stderr, "Warning:", skewResult.Warning)
+		fmt.Fprintln(os.Stderr, "Warning:", cliout.SanitizeForTerminal(skewResult.Warning))
 	}
 	return client, nil
 }
@@ -290,10 +292,73 @@ func apiError(action string, statusCode int, body []byte) error {
 	var eb apiErrorBody
 	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
 		return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s failed: %s (HTTP %d)%s",
-			action, cliout.SanitizeForTerminal(eb.Message), statusCode, hintFor(action, statusCode, eb)))
+			action, serverText(eb.Message), statusCode, hintFor(action, statusCode, eb)))
 	}
 	return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s failed: HTTP %d%s",
 		action, statusCode, statusHint(action, statusCode)))
+}
+
+// redactedToken replaces the configured token in text built from a server reply.
+const redactedToken = "[redacted]"
+
+// minRedactTokenLen is the shortest token that is redacted. A token under 8 bytes (an empty
+// one, or a placeholder such as "x") would match ordinary words and turn a message into
+// "[redacted]" noise, so for those the text is left as it is.
+const minRedactTokenLen = 8
+
+// redactToken replaces every occurrence of token, and of the literal "Bearer <token>", in s
+// with "[redacted]". A token shorter than minRedactTokenLen is not redacted (see above).
+func redactToken(s, token string) string {
+	if len(token) < minRedactTokenLen {
+		return s
+	}
+	s = strings.ReplaceAll(s, "Bearer "+token, redactedToken)
+	return strings.ReplaceAll(s, token, redactedToken)
+}
+
+// configuredToken returns the token the CLI sends: the one resolveServerAndToken returns
+// (KEYORIX_TOKEN, KEYORIX_TOKEN_FILE or the credentials file), or "" when none is
+// configured or it cannot be read.
+func configuredToken() string {
+	store, err := resolveCredStore()
+	if err != nil {
+		return ""
+	}
+	_, token, err := resolveServerAndToken(store)
+	if err != nil {
+		return ""
+	}
+	return token
+}
+
+// serverText makes server-supplied free text safe to print in an error: control sequences
+// are removed (cliout.SanitizeForTerminal) and the configured token is replaced by
+// "[redacted]". The token is replaced both before and after sanitising: before, so the text
+// never reaches the sanitiser with the token in it; after, because removing control bytes
+// can join the pieces of a token a server split with them.
+func serverText(msg string) string {
+	return serverTextFor(msg, configuredToken())
+}
+
+// serverTextFor is serverText for a command that already holds the token it sent (doctor),
+// so the redaction uses exactly that token instead of resolving it again.
+//
+// A token split with invisible format characters (zero-width space or joiner, soft hyphen)
+// survives the sanitiser and looks unchanged on a terminal. Those characters are dropped only
+// when doing so exposes the token, so ordinary text that holds them (an emoji sequence) is
+// printed as the server sent it.
+func serverTextFor(msg, token string) string {
+	out := redactToken(cliout.SanitizeForTerminal(redactToken(msg, token)), token)
+	stripped := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, out)
+	if redacted := redactToken(stripped, token); redacted != stripped {
+		return redacted
+	}
+	return out
 }
 
 // hintFor picks the " Next step: ..." suffix for a failed call: the server's own error
@@ -371,7 +436,7 @@ func httpStatusError(what string, statusCode int, body []byte) error {
 	var eb apiErrorBody
 	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
 		return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s: %s (HTTP %d)%s",
-			what, cliout.SanitizeForTerminal(eb.Message), statusCode, hintFor(what, statusCode, eb)))
+			what, serverText(eb.Message), statusCode, hintFor(what, statusCode, eb)))
 	}
 	return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s: HTTP %d%s", what, statusCode, statusHint(what, statusCode)))
 }

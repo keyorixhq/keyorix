@@ -355,7 +355,9 @@ keyorix system init --server https://keyorix.example.com --admin-username admin 
 	"system role-expiry-check":  `keyorix system role-expiry-check`,
 	"system token-expiry-check": `keyorix system token-expiry-check`,
 
-	"trust keygen": `keyorix trust keygen --purpose update --key-id update-2026 --dir ./keys`,
+	"trust keygen": `keyorix trust keygen --purpose update --key-id update-2026 --valid-until 2028-06-30 --dir ./keys`,
+	"trust list": `keyorix trust list
+keyorix trust list deploy/trust`,
 
 	"usage show": `keyorix usage show --days 30
 keyorix usage show --project-id 3 -o json`,

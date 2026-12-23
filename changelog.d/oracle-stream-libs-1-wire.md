@@ -1,0 +1,2 @@
+### Testing
+- **Stream oracles on library entry points.** The chunk-invariance, mid-stream-error and short-write oracles (`internal/fuzzutil/streamcheck`) now run on the reader and writer entry points of the yaml, cbor, etree, jsonschema and toml codecs (`internal/libconformance`, `TestStreamOracles_LibraryEntryPoints` and `FuzzLibraryStreamOracles`), plus an item-count check for multi-document and multi-item streams. How to add an entry point: `docs/fuzzing/stream-oracles.md`.

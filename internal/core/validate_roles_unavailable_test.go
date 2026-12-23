@@ -59,7 +59,8 @@ func TestValidateSessionToken_RolesLookupFailure_ReturnsRetryableError(t *testin
 
 	ms := new(MockStorage)
 	c := NewKeyorixCore(ms)
-	ms.On("GetSession", ctx, "tok-1944").Return(&models.Session{ID: 7, UserID: 2}, nil)
+	exp := time.Now().Add(time.Hour)
+	ms.On("GetSession", ctx, "tok-1944").Return(&models.Session{ID: 7, UserID: 2, ExpiresAt: &exp}, nil)
 	ms.On("TouchSession", ctx, uint(7), mock.Anything, mock.Anything).Return(nil)
 	ms.On("GetUser", ctx, uint(2)).Return(&models.User{ID: 2, IsActive: true, AccountState: AccountActive}, nil)
 	ms.On("GetUserRoles", ctx, uint(2)).Return(nil, errRolesStorageDown)

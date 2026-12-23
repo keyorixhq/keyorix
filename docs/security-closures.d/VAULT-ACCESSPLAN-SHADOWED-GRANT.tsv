@@ -1,0 +1,1 @@
+VAULT-ACCESSPLAN-SHADOWED-GRANT	./migrate/internal/accessplan	TestVaultDiff_ShadowedGrantIsRefused	default-ci	pending	-	plan-access refuses an allow that a more specific non-deny stanza on an overlapping path (exact path or longer glob) narrows to fewer capabilities, because Vault answers that path from the more specific stanza only.

@@ -1,0 +1,22 @@
+diff --git a/internal/storage/sqllogicfuzz/sqllogicfuzz.go b/internal/storage/sqllogicfuzz/sqllogicfuzz.go
+index 9aad95b25e..b73a74f4ae 100644
+--- a/internal/storage/sqllogicfuzz/sqllogicfuzz.go
++++ b/internal/storage/sqllogicfuzz/sqllogicfuzz.go
+@@ -23,6 +23,7 @@ package sqllogicfuzz
+ import (
+ 	"fmt"
+ 	"slices"
++	"strings"
+ 
+ 	"gorm.io/gorm"
+ )
+@@ -346,6 +347,9 @@ func InsertRows(db *gorm.DB, table string, rows []Row) error {
+ func SelectIDs(db *gorm.DB, table, where string, args []any) ([]int64, error) {
+ 	var ids []int64
+ 	tx := db.Table(table)
++	if db.Dialector.Name() == "postgres" {
++		where = strings.ReplaceAll(where, " <> ", " IS DISTINCT FROM ")
++	}
+ 	if where != "" {
+ 		tx = tx.Where(where, args...)
+ 	}

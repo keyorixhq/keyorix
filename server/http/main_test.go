@@ -7,6 +7,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/sqltenant"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
 // TestMain exists solely to lower the bcrypt work factor for this package's
@@ -28,5 +32,7 @@ import (
 // before m.Run(), is the contract being honoured rather than relied upon.
 func TestMain(m *testing.M) {
 	core.SetBcryptCostForTesting(bcrypt.MinCost)
-	os.Exit(m.Run())
+	// KEYORIX_SQLTENANT_ORACLE (docs/fuzzing/sql-tenant-oracle.md) watches every
+	// SQL statement below storage; unset, this is m.Run unchanged.
+	os.Exit(reachcheck.Run(func() int { return leakcheck.Check(sqltenant.Run(m.Run, models.AllTestModels)) }))
 }

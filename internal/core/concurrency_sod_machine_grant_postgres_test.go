@@ -13,7 +13,7 @@ import (
 )
 
 var sodMachineGrantModels = append(append([]any{}, sodGrantModels...),
-	&models.MachineIdentity{}, &models.MachineIdentityRole{}, &models.MachineIdentityCredential{})
+	&models.MachineIdentityCredential{})
 
 // TestConcurrency_AssignMachineRole_CrossReplicaPostgres_SoDBypass is GUARD-2's
 // own regression test for the gap found by its inventory sweep:

@@ -137,8 +137,7 @@ func (h *ShareHandler) shareViewsMFAAllowed(w http.ResponseWriter, r *http.Reque
 		h.sendError(w, "InternalError", "Failed to list shares", http.StatusInternalServerError, nil)
 		return false
 	}
-	if middleware.ProjectsMFABlocked(r, h.coreService, projectIDs) {
-		middleware.WriteProjectMFARequired(w)
+	if middleware.RefuseProjectsMFA(w, r, h.coreService, projectIDs) {
 		return false
 	}
 	return true
@@ -256,8 +255,7 @@ func (h *ShareHandler) ListSharedSecrets(w http.ResponseWriter, r *http.Request)
 	for _, sec := range secrets {
 		projectIDs = append(projectIDs, sec.ProjectID)
 	}
-	if middleware.ProjectsMFABlocked(r, h.coreService, projectIDs) {
-		middleware.WriteProjectMFARequired(w)
+	if middleware.RefuseProjectsMFA(w, r, h.coreService, projectIDs) {
 		return
 	}
 	if secrets == nil {
@@ -307,8 +305,7 @@ func (h *ShareHandler) ListSharedSecretsForUser(w http.ResponseWriter, r *http.R
 	for _, sec := range secrets {
 		projectIDs = append(projectIDs, sec.ProjectID)
 	}
-	if middleware.ProjectsMFABlocked(r, h.coreService, projectIDs) {
-		middleware.WriteProjectMFARequired(w)
+	if middleware.RefuseProjectsMFA(w, r, h.coreService, projectIDs) {
 		return
 	}
 	if secrets == nil {

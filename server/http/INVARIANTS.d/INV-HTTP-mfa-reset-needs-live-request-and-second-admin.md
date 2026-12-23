@@ -23,5 +23,5 @@
   observations: every approve clause, the audit clauses). Not covered: the route gate (server/authzdiff
   V5EXT8/9); a suspended admin requesting (the auth middleware stops them first); concurrent
   replicas and Postgres; notifications; the host command; tenant isolation (this data model has no
-  tenant column). Known: bytes after the JSON object of a request or approve body are ignored
-  (TestMFAResetStateMachine_KnownTrailingData).
+  tenant column). Bytes after the JSON object of a request or approve body are refused with 400
+  (#5684, TestMFAResetStateMachine_TrailingDataRefused, INV-HTTP-mfa-reset-body-strict).

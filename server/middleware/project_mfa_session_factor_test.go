@@ -31,8 +31,8 @@ func TestProjectMFABlocked_EnrolledAccountWithoutSessionSecondFactor(t *testing.
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.blocked, ProjectMFABlocked(reqWithUser(tc.u), cs, 1))
-			assert.Equal(t, tc.blocked, ProjectsMFABlocked(reqWithUser(tc.u), cs, []uint{1, 2}))
+			assert.Equal(t, tc.blocked, projectMFABlocked(reqWithUser(tc.u), cs, 1))
+			assert.Equal(t, tc.blocked, projectsMFABlocked(reqWithUser(tc.u), cs, []uint{1, 2}))
 		})
 	}
 }

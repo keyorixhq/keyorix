@@ -565,7 +565,7 @@ storage:
     #   (native and federated, at both settings) and admin actions are still
     #   audited. WARNING + audit event at every start,
     #   posture deviation, security.audit_reads_skipped in /system/info, web UI
-    #   banner. Config file only; refused by a compliance profile. See
+    #   banner. Config file only. See
     #   docs/security/hardening-guide.md §5b.
     # pooler: none                # none (default) | pgbouncer-session | pgbouncer-transaction.
     #   POSTGRES ONLY. Names the connection pooler in front of PostgreSQL;

@@ -1,19 +1,19 @@
 #!/bin/bash
-# gen-targets-conf.sh — regenerates scripts/fuzzing/targets.conf from the
-# per-target source files in scripts/fuzzing/targets.d/.
+# gen-targets-conf.sh — builds the flat fuzz target list from the per-target
+# source files in scripts/fuzzing/targets.d/, on demand.
 #
-# targets.conf itself is GENERATED, not hand-maintained: the external
-# fuzz-harness rig repo still reads the flat file (see targets.d/README.md
-# for the handoff to point it at targets.d directly instead), so this script
-# keeps producing it from the real source of truth. Adding a fuzz target no
-# longer means editing a single shared file that every other target's PR also
-# touches (the recurring merge-conflict problem this replaces) — it means
-# adding one new file under targets.d/, which cannot conflict with anyone
-# else's new file.
+# targets.d/*.conf is the only committed fuzz target list. The flat
+# targets.conf is NOT committed: it was a generated copy for the external rig,
+# and every PR that added a target rewrote it, so two such PRs whose targets
+# sort next to each other conflicted on it and dropped out of the merge queue.
+# The rig tools read targets.d/ directly (crbx-fz --conf scripts/fuzzing/targets.d);
+# anyone who still wants the flat file generates it here, and the result is
+# gitignored.
 #
 # Usage:
-#   scripts/fuzzing/gen-targets-conf.sh          # regenerate targets.conf in place
-#   scripts/fuzzing/gen-targets-conf.sh --check  # exit 1 if targets.conf is stale
+#   scripts/fuzzing/gen-targets-conf.sh          # write scripts/fuzzing/targets.conf (gitignored)
+#   scripts/fuzzing/gen-targets-conf.sh --stdout # print the flat list instead
+#   scripts/fuzzing/gen-targets-conf.sh --check  # exit 1 if targets.conf is committed again
 set -euo pipefail
 # Byte-order glob expansion: the output must be identical on macOS and the
 # Linux CI runner regardless of either machine's locale collation.
@@ -23,30 +23,40 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TARGETS_D="$REPO_ROOT/scripts/fuzzing/targets.d"
 OUT="$REPO_ROOT/scripts/fuzzing/targets.conf"
 HEADER="$REPO_ROOT/scripts/fuzzing/targets.d/HEADER.txt"
-
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-
-cat "$HEADER" > "$tmp"
-echo >> "$tmp"
-
-first=1
-for f in "$TARGETS_D"/*.conf; do
-    if [ "$first" -eq 0 ]; then
-        echo >> "$tmp"
-    fi
-    first=0
-    cat "$f" >> "$tmp"
-done
+confs=("$TARGETS_D"/*.conf)
 
 if [ "${1:-}" = "--check" ]; then
-    if ! diff -u "$OUT" "$tmp" >&2; then
-        echo "FAIL: $OUT is stale — run scripts/fuzzing/gen-targets-conf.sh and commit the result" >&2
+    # The guard that keeps the conflict hotspot from coming back: a tracked
+    # targets.conf (in the index or in HEAD) fails, whatever its content.
+    if git -C "$REPO_ROOT" ls-files --error-unmatch scripts/fuzzing/targets.conf >/dev/null 2>&1; then
+        echo "FAIL: scripts/fuzzing/targets.conf is tracked by git — it is generated and must not be committed (every target PR rewrote it and conflicted). Fix: git rm --cached scripts/fuzzing/targets.conf; targets.d/ is the source of truth." >&2
         exit 1
     fi
-    echo "ok: $OUT matches scripts/fuzzing/targets.d/*.conf"
+    echo "ok: scripts/fuzzing/targets.conf is not committed; targets.d/ (${#confs[@]} target file(s)) is the fuzz target list"
     exit 0
 fi
 
-cp "$tmp" "$OUT"
-echo "wrote $OUT from $(ls "$TARGETS_D"/*.conf | wc -l | tr -d ' ') target file(s)"
+build() {
+    cat "$HEADER"
+    echo
+    local first=1 f
+    for f in "${confs[@]}"; do
+        if [ "$first" -eq 0 ]; then
+            echo
+        fi
+        first=0
+        cat "$f"
+    done
+}
+
+case "${1:-}" in
+    --stdout) build ;;
+    "")
+        tmp=$(mktemp)
+        trap 'rm -f "$tmp"' EXIT
+        build > "$tmp"
+        cp "$tmp" "$OUT"
+        echo "wrote $OUT from ${#confs[@]} target file(s) (gitignored, not committed)"
+        ;;
+    *) echo "usage: $0 [--check | --stdout]" >&2; exit 2 ;;
+esac

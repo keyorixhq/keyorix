@@ -181,7 +181,7 @@ real terminal on the e2e VM):
   prompt, `Account password:`**. A script that answers only the first one hangs.
 - `keyorix change-password`: `Current password:`, `New password:`, `Confirm new password:`.
 
-Passwords and codes are not echoed, except on v0.97.0's CLI, which **echoes the TOTP code**
+Passwords and codes are not echoed, except on v0.97.0's CLI, which **echoes the typed code (TOTP or recovery code)**
 at `mfa activate` and `mfa stepup` (hidden on `main`, CLI-PROMPT-ECHO-1). A TOTP code is
 single-use, so that is a screen-sharing and scrollback concern, not a stored credential.
 
@@ -297,9 +297,11 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
   `up -d` generates it (issue #5356; the earlier workaround of `up -d` first and
   `--overwrite-existing --replace-existing-data` is no longer needed). The restore prints
   `verify-audit on the restored database: VALID`; log in with the password and the MFA
-  device the archive holds (the ones from the backup, not the ones in `secrets/`). The
-  Compose run itself is pending a check on the e2e VM; the config-loading part is covered
-  by `TestLoadConfigForRestore_ShippedComposeConfigOnWipedVolumes`.
+  device the archive holds (the ones from the backup, not the ones in `secrets/`). This
+  restore into wiped volumes passed on PostgreSQL 15 and 16 (PG-CONTAINER-DRILL-3, section 6.1a of
+  [pg-pilot-proof.md](pg-pilot-proof.md#61a-restore-into-wiped-volumes-re-run-pg-container-drill-3-2026-12-22));
+  the config-loading part is also covered by
+  `TestLoadConfigForRestore_ShippedComposeConfigOnWipedVolumes`.
 - **Rehearse a restore** on a spare host before the pilot starts and after any upgrade
   (`admin restore` runs `verify-audit` and fails if the chain is broken).
   `scripts/drills/backup-restore.sh` runs the whole cycle on a throwaway instance; it

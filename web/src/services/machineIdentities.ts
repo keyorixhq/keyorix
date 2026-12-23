@@ -10,6 +10,11 @@ import { apiClient } from './client';
 // UI keeps working if tags are added later.
 
 export type MachineIdentityType = 'ci' | 'k8s' | 'service' | 'automation' | 'other';
+
+export interface MachineRole {
+    id: number;
+    name: string;
+}
 export type MachineIdentityState = 'pending' | 'active' | 'suspended' | 'revoked';
 export type MachineAction = 'activate' | 'suspend' | 'revoke';
 
@@ -170,6 +175,26 @@ export const machineIdentitiesApi = {
 
     async revokeToken(projectId: number, machineId: number, tokenId: number): Promise<void> {
         await apiClient.delete(`/api/v1/projects/${projectId}/machine-identities/${machineId}/tokens/${tokenId}`);
+    },
+
+    // Roles granted to the machine identity at the project scope. The server returns
+    // only {id, name}: no scope and no expiry per grant.
+    async listRoles(projectId: number, machineId: number): Promise<MachineRole[]> {
+        const response = await apiClient.get(`/api/v1/projects/${projectId}/machine-identities/${machineId}/roles`);
+        const rows = response.data.data?.roles ?? response.data.roles ?? [];
+        return rows.map((r: any) => ({ id: r.id ?? r.ID ?? 0, name: r.name ?? r.Name ?? '' }));
+    },
+
+    // Grant a role at the project scope (no environment_id: every environment in the project).
+    async grantRole(projectId: number, machineId: number, roleId: number): Promise<void> {
+        await apiClient.post(`/api/v1/projects/${projectId}/machine-identities/${machineId}/roles`, {
+            role_id: roleId,
+        });
+    },
+
+    // Remove the project-wide grant of a role (no environment_id).
+    async revokeRole(projectId: number, machineId: number, roleId: number): Promise<void> {
+        await apiClient.delete(`/api/v1/projects/${projectId}/machine-identities/${machineId}/roles/${roleId}`);
     },
 
     // Set (or clear, with '') a token's data-classification label (ISO A.5.12).

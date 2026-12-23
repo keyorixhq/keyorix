@@ -69,6 +69,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -78,13 +79,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/core/ports"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	sqlitedialect "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/sqlitetest"
 )
 
 // ---- stub relying party ----
@@ -312,8 +314,7 @@ func (w *wrWorld) bad(format string, args ...any) {
 }
 
 func newWRWorld(t testing.TB, setup byte, mut wrMutant) *wrWorld {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := sqlitetest.OpenWithDialector(t, "wrfinish_", sqlitedialect.Open, &gorm.Config{})
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Session{}, &models.AuditEvent{},
 		&models.MFAChallenge{}, &models.WebAuthnCredential{}, &models.WebAuthnSession{}, &models.Notification{},
 		&models.MFAStepupToken{}, &models.MFAStepUpGrant{}))
@@ -381,7 +382,11 @@ func (w *wrWorld) hooks() *storeHooks {
 		}
 	case wrMutNoExpiry:
 		h.ConsumeWebAuthnSession = func(next storage.Storage, ctx context.Context, hash string, now time.Time) (*models.WebAuthnSession, error) {
-			w.db.Model(&models.WebAuthnSession{}).Where("token_hash = ?", hash).Update("expires_at", now.Add(time.Hour).UTC())
+			var row models.WebAuthnSession
+			if w.db.Where("token_hash = ?", hash).First(&row).Error == nil {
+				row.ExpiresAt = now.Add(time.Hour).UTC()
+				w.db.Save(&row) // Save so the BeforeSave hook runs
+			}
 			return next.ConsumeWebAuthnSession(ctx, hash, now)
 		}
 	case wrMutAnySession:
@@ -520,9 +525,9 @@ func (w *wrWorld) advance(o wrOp) {
 
 func (w *wrWorld) pickToken(u uint, sel byte) (string, *wrTok) {
 	latest := func(of uint) (string, *wrTok) {
-		for i := len(w.order) - 1; i >= 0; i-- {
-			if t := w.tokens[w.order[i]]; t.user == of && t.purpose == "register" {
-				return w.order[i], t
+		for _, k := range slices.Backward(w.order) {
+			if t := w.tokens[k]; t.user == of && t.purpose == "register" {
+				return k, t
 			}
 		}
 		return "kx-ewr1-garbage-token", nil
@@ -781,8 +786,8 @@ func wrRunW(t testing.TB, setup byte, ops []wrOp, mut wrMutant) *wrWorld {
 // goes red when the finding is fixed. (The hostile package's Known type needs an
 // HTTP Harness; this target has none, so the same discipline is kept locally.)
 type wrKnown struct {
-	id, class string
-	match     func(viol string) bool
+	id    string
+	match func(viol string) bool
 }
 
 // Currently empty: EWR1-NO-CREDENTIAL-CAP was fixed (#5670) and its reproducer is the

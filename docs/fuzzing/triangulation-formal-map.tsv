@@ -1,0 +1,7 @@
+# claim	element	note
+AT-112-03	tla:NoUnrecordedEffect	a security change commits and its audit row is owed
+AT-112-04	none	the model has revocations, grants, mixed requests and break-glass; it has no secret read, so "value never returned before its audit record" is not modelled
+AT-112-05	none	same: no read action in OwedAudit.tla
+AT-118-01	tla:RevocationNeverBlocked	revocations are never blocked by the audit log
+AT-118-01	tla:WideningFailClosed	widenings fail closed
+AT-042-03	smt:A	restricted PAT refused on every write outside its scope: PATRestriction.Allows

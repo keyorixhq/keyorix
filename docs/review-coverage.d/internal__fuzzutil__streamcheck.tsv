@@ -1,0 +1,1 @@
+internal/fuzzutil/streamcheck	none	-	ORACLE-STREAM-1: test-only wrappers and checks that feed readers and writers chunked, failing and short-writing streams; imported only by _test.go files; no production import, no auth, storage or network decisions in the product; self-tested by internal/fuzzutil/streamcheck/streamcheck_test.go	test-helper

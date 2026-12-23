@@ -1,0 +1,1 @@
+formal:adr-only:AT-112-05	UNCLEAR	same as AT-112-04: 'if the audit write fails, the read fails' has no model and no replay row

@@ -39,7 +39,7 @@ compliance consequences:
 - **Data residency** — secrets, audit logs, and keys never leave your
   infrastructure. There is no Keyorix-operated cloud in the secret-resolution
   path; air-gapped deployment is supported.
-- **Retention is yours** — audit history lives in *your* PostgreSQL. Keyorix
+- **Retention is yours** — audit history lives in your own database (SQLite by default, PostgreSQL for production). Keyorix
   imposes no retention cap and no retention paywall; you keep logs for as long as
   your policy (e.g. NIS2's expectation of durable records) requires.
 - **No third-party ICT dependency** for core operation — relevant to DORA's

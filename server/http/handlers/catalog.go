@@ -384,9 +384,10 @@ func (h *CatalogHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		// See CreateProject's Name field comment for why `identifier` is applied here.
-		Name        string `json:"name" validate:"required,max=200,identifier"`
-		Description string `json:"description"`
-		RequireMFA  *bool  `json:"require_mfa"`
+		Name string `json:"name" validate:"required,max=200,identifier"`
+		// A pointer so an omitted description is told apart from an explicit "" (which clears it).
+		Description *string `json:"description"`
+		RequireMFA  *bool   `json:"require_mfa"`
 	}
 	if !mustDecodeBody(w, r, &body) {
 		return
@@ -412,6 +413,10 @@ func (h *CatalogHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Merge semantics for description: omitting it keeps the stored one (the old behaviour
+	// replaced it with "", so a rename or an MFA toggle silently wiped it). The nil goes
+	// down to the UPDATE, which leaves the column out of its SET list, so the merge is one
+	// statement and a concurrent description edit is not overwritten (#5892).
 	// AUDIT-TX-3: the project.updated row is written by core, in the update's own
 	// transaction, attributed to the tagged actor.
 	project, err := h.coreService.UpdateProject(core.WithMutationAuditActor(r.Context(), actor.UserID), id, body.Name, body.Description, body.RequireMFA)

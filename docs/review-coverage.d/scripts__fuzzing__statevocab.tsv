@@ -1,0 +1,1 @@
+scripts/fuzzing/statevocab	none	-	test-only tooling: offline go/types scanner that lists enum-like state types and their assignment sites for the state-vocabulary comparison; developer and CI tooling, not linked into any shipped binary	test-helper

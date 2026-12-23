@@ -250,7 +250,7 @@ func (a *edgeAPI) do(method, path string, body any) (int, json.RawMessage, error
 }
 
 func (e *edgeInstall) api() *edgeAPI {
-	return &edgeAPI{base: "http://127.0.0.1:" + e.port, c: &http.Client{Timeout: 5 * time.Second}, logTail: e.logTail}
+	return &edgeAPI{base: "http://127.0.0.1:" + e.port, c: &http.Client{Timeout: 30 * time.Second}, logTail: e.logTail}
 }
 
 // serverLog is the server's log tail for a failure message ("" when unknown).

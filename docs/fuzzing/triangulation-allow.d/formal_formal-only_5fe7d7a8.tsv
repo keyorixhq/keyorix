@@ -1,0 +1,1 @@
+formal:formal-only:5fe7d7a8	UNCLEAR	nine invariants and properties (chain validity, ordering, break-glass settlement, backfill) are checked by TLC with no row of the ADR claim table citing them; the table lists sentences about auth event order, so this is a coverage statement, not a conflict. Mapping them needs the ADR-112/118 owners to say which sentences they model

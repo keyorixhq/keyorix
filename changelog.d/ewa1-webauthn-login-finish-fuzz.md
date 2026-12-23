@@ -1,0 +1,2 @@
+### Testing
+- **WebAuthn login finish fuzz target.** `FuzzWebAuthnLoginFinish` drives `FinishWebAuthnLoginPending` and `FinishWebAuthnPasswordlessLoginPending` against a stub relying party and a real SQLite store, judged by a transition model of the challenge, ceremony-row, credential-counter and session rows (single use, expiry, ceremony type, credential ownership, clone detection, account state). No production change.

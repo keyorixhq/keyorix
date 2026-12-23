@@ -11,7 +11,8 @@
   the time and allocation measurements below `boundedwork`'s floor
   thresholds — "not judged"), which would cause
   `TestBoundedWorkSweep_EveryTargetJudgesASeed` to fail.  Seeds: real
-  DER-encoded certificates from the verify and decrypt harness helpers.
+  DER-encoded certificates built inside `degenerate_cert_pkcs7_fuzz_test.go`
+  from fixed P-256 keys (the file has no dependency on other harness files).
   Why: no fuzz coverage existed for `DegenerateCertificate` prior to LS3;
   it had no test coverage beyond unit tests in the upstream library itself.
   Guard: `FuzzPKCS7DegenerateCertificate` (`internal/libconformance`).

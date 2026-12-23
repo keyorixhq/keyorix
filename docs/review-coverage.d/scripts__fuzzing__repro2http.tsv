@@ -1,0 +1,1 @@
+scripts/fuzzing/repro2http	none	-	test-only tooling: converts committed fuzz reproducers into sanitised nuclei and ZAP requests and lists which are HTTP-reachable; developer tooling, not linked into any shipped binary	test-helper

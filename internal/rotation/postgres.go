@@ -43,6 +43,11 @@ func NewPostgresExecutor(name, dsn string, allowedRefs []string) *PostgresExecut
 func (e *PostgresExecutor) Name() string { return e.name }
 func (e *PostgresExecutor) Type() string { return "postgresql" }
 
+// CheckRef applies the allowed_refs gate Rotate applies, without connecting (ports.RotationRefChecker).
+func (e *PostgresExecutor) CheckRef(ref string) error {
+	return checkRefAllowed("postgresql", "role", e.name, e.allowedRefs, ref)
+}
+
 func (e *PostgresExecutor) conn(ctx context.Context) (pgConn, error) {
 	if e.newConn != nil {
 		return e.newConn(ctx, e.dsn)

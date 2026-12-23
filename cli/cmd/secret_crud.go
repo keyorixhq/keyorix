@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 )
 
@@ -153,6 +154,7 @@ func runSecretCreate(cmd *cobra.Command, args []string) error {
 	}
 	// --environment defaults to 1, which is only right for project 1: when the flag was
 	// not given, use the chosen project's own development environment (#3155).
+	envNote := createDefaultNote(cmd, "environment", "--environment")
 	if !cmd.Flags().Changed("environment") && secretCreateProjectID > 0 {
 		envID, ok, derr := defaultEnvironmentForProject(context.Background(), client, secretCreateProjectID)
 		if derr != nil {
@@ -160,6 +162,7 @@ func runSecretCreate(cmd *cobra.Command, args []string) error {
 		}
 		if ok {
 			secretCreateEnvironmentID = envID
+			envNote = " (default: the project's development environment; use --environment to choose)"
 		}
 	}
 	body := apiclient.CreateSecretJSONRequestBody{
@@ -198,8 +201,17 @@ func runSecretCreate(cmd *cobra.Command, args []string) error {
 		}
 		return err
 	}
-	printCreatedSecret(resp.JSON201.Data)
+	printCreatedSecret(resp.JSON201.Data, createDefaultNote(cmd, "project", "--project"), envNote)
 	return nil
+}
+
+// createDefaultNote is the suffix that tells the user a project/environment was not chosen by
+// them: the flag's default applied, and which flag changes it. "" when the flag was given.
+func createDefaultNote(cmd *cobra.Command, flag, usage string) string {
+	if cmd.Flags().Changed(flag) {
+		return ""
+	}
+	return fmt.Sprintf(" (default; use %s to choose)", usage)
 }
 
 // defaultEnvironmentForProject returns the ID of the project's "development" environment. It
@@ -242,13 +254,13 @@ func validEnvironmentsHint(ctx context.Context, client *apiclient.ClientWithResp
 	return fmt.Sprintf("project %d has environments: %s -- pass one with --environment", projectID, strings.Join(parts, ", "))
 }
 
-func printCreatedSecret(s *apiclient.Secret) {
+func printCreatedSecret(s *apiclient.Secret, projectNote, envNote string) {
 	fmt.Println("Secret created successfully!")
 	fmt.Printf("ID:          %d\n", derefSecretInt(s.Id))
-	fmt.Printf("Name:        %s\n", derefStr(s.Name))
-	fmt.Printf("Type:        %s\n", derefStr(s.Type))
-	fmt.Printf("Project:     %d\n", derefSecretInt(s.ProjectId))
-	fmt.Printf("Environment: %d\n", derefSecretInt(s.EnvironmentId))
+	fmt.Printf("Name:        %s\n", cliout.SanitizeForTerminal(derefStr(s.Name)))
+	fmt.Printf("Type:        %s\n", cliout.SanitizeForTerminal(derefStr(s.Type)))
+	fmt.Printf("Project:     %d%s\n", derefSecretInt(s.ProjectId), projectNote)
+	fmt.Printf("Environment: %d%s\n", derefSecretInt(s.EnvironmentId), envNote)
 	if s.CreatedAt != nil {
 		fmt.Printf("Created:     %s\n", s.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 	}
@@ -418,12 +430,12 @@ func displaySecret(s *apiclient.Secret, value string, showValue bool) {
 	fmt.Println("Secret Information")
 	fmt.Println("==================")
 	fmt.Printf("ID:          %d\n", derefSecretInt(s.Id))
-	fmt.Printf("Name:        %s\n", derefStr(s.Name))
-	fmt.Printf("Type:        %s\n", derefStr(s.Type))
-	fmt.Printf("Status:      %s\n", derefStr(s.Status))
+	fmt.Printf("Name:        %s\n", cliout.SanitizeForTerminal(derefStr(s.Name)))
+	fmt.Printf("Type:        %s\n", cliout.SanitizeForTerminal(derefStr(s.Type)))
+	fmt.Printf("Status:      %s\n", cliout.SanitizeForTerminal(derefStr(s.Status)))
 	fmt.Printf("Project:     %d\n", derefSecretInt(s.ProjectId))
 	fmt.Printf("Environment: %d\n", derefSecretInt(s.EnvironmentId))
-	fmt.Printf("Created By:  %s\n", derefStr(s.CreatedBy))
+	fmt.Printf("Created By:  %s\n", cliout.SanitizeForTerminal(derefStr(s.CreatedBy)))
 	if s.CreatedAt != nil {
 		fmt.Printf("Created:     %s\n", s.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 	}
@@ -582,8 +594,8 @@ func runSecretUpdate(cmd *cobra.Command, args []string) error {
 	s := resp.JSON200.Data
 	fmt.Println("Secret updated successfully!")
 	fmt.Printf("ID: %d\n", derefSecretInt(s.Id))
-	fmt.Printf("Name: %s\n", derefStr(s.Name))
-	fmt.Printf("Type: %s\n", derefStr(s.Type))
+	fmt.Printf("Name: %s\n", cliout.SanitizeForTerminal(derefStr(s.Name)))
+	fmt.Printf("Type: %s\n", cliout.SanitizeForTerminal(derefStr(s.Type)))
 	if len(value) > 0 {
 		fmt.Println("New encrypted version created")
 	}
@@ -683,7 +695,7 @@ func runSecretDelete(cmd *cobra.Command, args []string) error {
 
 	if len(dependents) > 0 && !secretDeleteForce {
 		// Unreachable in json mode (json requires --force), so text only.
-		fmt.Printf("Secret '%s' (ID: %d) has %d dependent secret(s):\n", secretName, secretID, len(dependents))
+		fmt.Printf("Secret '%s' (ID: %d) has %d dependent secret(s):\n", cliout.SanitizeForTerminal(secretName), secretID, len(dependents))
 		printDeleteDependents(dependents)
 		return fmt.Errorf("refusing to delete secret %d: %d secret(s) depend on it -- re-run with --force to delete anyway", secretID, len(dependents))
 	}
@@ -691,7 +703,7 @@ func runSecretDelete(cmd *cobra.Command, args []string) error {
 	if !jsonOut {
 		fmt.Println("About to delete secret:")
 		fmt.Printf("ID: %d\n", secretID)
-		fmt.Printf("Name: %s\n", secretName)
+		fmt.Printf("Name: %s\n", cliout.SanitizeForTerminal(secretName))
 		fmt.Printf("Versions: %d\n", versionCount)
 		if len(dependents) > 0 {
 			fmt.Printf("WARNING: %d secret(s) depend on this one (--force given):\n", len(dependents))
@@ -732,7 +744,7 @@ func runSecretDelete(cmd *cobra.Command, args []string) error {
 			Dependents:     toDeleteDependents(dependents),
 		})
 	}
-	fmt.Printf("Secret '%s' (ID: %d) deleted (soft-delete)\n", secretName, secretID)
+	fmt.Printf("Secret '%s' (ID: %d) deleted (soft-delete)\n", cliout.SanitizeForTerminal(secretName), secretID)
 	fmt.Printf("Its %d version(s) are kept, not destroyed; restore with: keyorix secret restore --id %d\n", versionCount, secretID)
 	if purgeAt != "" {
 		fmt.Printf("Restorable until %s (UTC); it will not be purged earlier.\n", purgeAt)
@@ -783,7 +795,7 @@ func toDeleteDependents(edges []apiclient.SecretDependencyEdge) []secretDeleteDe
 
 func printDeleteDependents(edges []apiclient.SecretDependencyEdge) {
 	for _, e := range edges {
-		fmt.Printf("  - %s (ID: %d)\n", derefStr(e.SecretName), derefSecretInt(e.SecretId))
+		fmt.Printf("  - %s (ID: %d)\n", cliout.SanitizeForTerminal(derefStr(e.SecretName)), derefSecretInt(e.SecretId))
 	}
 }
 
@@ -827,11 +839,11 @@ func findRemoteSecretByName(ctx context.Context, client *apiclient.ClientWithRes
 
 func confirmSecretDeletion(secretName string) bool {
 	reader := stdinReader()
-	fmt.Printf("Type the secret name '%s' to confirm deletion: ", secretName)
+	fmt.Printf("Type the secret name '%s' to confirm deletion: ", cliout.SanitizeForTerminal(secretName))
 	input, _ := reader.ReadString('\n')
 	input = strings.TrimSpace(input)
 	if input != secretName {
-		fmt.Printf("Name mismatch. Expected '%s', got '%s'\n", secretName, input)
+		fmt.Printf("Name mismatch. Expected '%s', got '%s'\n", cliout.SanitizeForTerminal(secretName), cliout.SanitizeForTerminal(input))
 		return false
 	}
 	fmt.Print("Are you absolutely sure? (yes/no): ")
@@ -926,7 +938,7 @@ func runSecretList(cmd *cobra.Command, args []string) error {
 			"warning: the server could not list every secret you can read, so the total below (%d) is a "+
 				"lower bound, not a count. Narrow the query with --project to get an exact listing.\n", total)
 		if reason != "" {
-			fmt.Fprintf(os.Stderr, "warning: %s\n", reason)
+			fmt.Fprintf(os.Stderr, "warning: %s\n", cliout.SanitizeForTerminal(reason))
 		}
 	}
 
@@ -977,8 +989,8 @@ func displaySecretsTable(secrets []apiclient.SecretListEntry, total int64, page,
 			created = s.CreatedAt.UTC().Format("2006-01-02 15:04")
 		}
 		fmt.Printf("%-5d %-20s %-12s %-8s %-20s %-20s\n",
-			derefSecretInt(s.Id), truncateSecretString(derefStr(s.Name), 20), truncateSecretString(derefStr(s.Type), 12),
-			derefStr(s.Status), created, truncateSecretString(expires, 20))
+			derefSecretInt(s.Id), truncateSecretString(cliout.SanitizeForTerminal(derefStr(s.Name)), 20), truncateSecretString(cliout.SanitizeForTerminal(derefStr(s.Type)), 12),
+			cliout.SanitizeForTerminal(derefStr(s.Status)), created, truncateSecretString(expires, 20))
 	}
 	if total > int64(pageSize) {
 		fmt.Printf("\nPagination: Showing %d-%d of %d total\n", offset+1, minInt(offset+len(secrets), int(total)), total)

@@ -33,7 +33,7 @@ against Keyorix as shipped, not against Vault.
 
 | ID | Requirement | Status | Evidence link | Gap issue |
 |---|---|---|---|---|
-| A3 | High availability (cluster); VMs on different hosts; restart-on-failure for containers. | **Met.** | [ADR-039](../adr-039-ha-deployment.md); cross-replica *correctness* under HA is itself threat-modeled, not just assumed — [`threat-models/ha-consistency.md`](threat-models/ha-consistency.md) | — |
+| A3 | High availability (cluster); VMs on different hosts; restart-on-failure for containers. | **Partly met.** Multi-replica operation is supported on PostgreSQL behind an operator-provided load balancer (ADR-039); the default SQLite deployment is single node. Placing replicas on different hosts and restart-on-failure are deployment-owned. | [ADR-039](../adr-039-ha-deployment.md); cross-replica *correctness* under HA is itself threat-modeled, not just assumed — [`threat-models/ha-consistency.md`](threat-models/ha-consistency.md) | — |
 | A4 | Encrypt client↔server-cluster communication; load balancers/reverse proxies SHOULD NOT terminate TLS. | **Partly met.** TLS support and cipher-suite hardening exist; Keyorix's default *does* support a TLS-terminating proxy in front as a common deployment shape (with a loud warning if cleartext ends up served) — a deliberate difference from this requirement's specific preference, not an oversight or an omission. | [`architecture.md`](architecture.md) §6 | — (deliberate design choice, not a defect) |
 | A5 | Vault SHOULD be the only main process on its host (no multi-tenant host). | **Not applicable.** Host-process isolation is infrastructure policy — no application running as a userspace process (Keyorix included, same as Vault itself) can observe or enforce what else runs on its host. | [`architecture.md`](architecture.md) §9 (deployment-owned controls) | — |
 | A6 | Disable SSH/remote-desktop access to the host; access only via the API. | **Not applicable.** Same reasoning as A5 — host access policy is the operator's, not observable or enforceable from the application layer. | [`architecture.md`](architecture.md) §9 | — |
@@ -57,12 +57,12 @@ against Keyorix as shipped, not against Vault.
 
 ## Summary
 
-Of 18 requirements: **10 met** (A2, A3, A7, A8, A9, A12, A15, A16, A17,
-A18), **4 partly met** (A1, A4, A13, A14; A4 differs from the
+Of 18 requirements: **9 met** (A2, A7, A8, A9, A12, A15, A16, A17,
+A18), **5 partly met** (A1, A3, A4, A13, A14; A4 differs from the
 requirement's specific stated preference by deliberate design), **3 not
 applicable** (A5, A6, A11 — host/operator-owned infrastructure policy,
 the same for Vault itself), and **1 mapped to a Keyorix-specific
-equivalent with the architectural difference stated** (A10). 10 + 4 + 3 + 1
+equivalent with the architectural difference stated** (A10). 9 + 5 + 3 + 1
 = 18. **Zero**
 rows are marked "not met" — no real, unaddressed gap was found against
 this module's 18 requirements; no gap issue was filed because none was

@@ -54,9 +54,18 @@ func externalStateBaseDir() string {
 }
 
 // externalStateRecord is the on-disk shape of one external install-state record.
+//
+// RecordSHA256, KeyID and ImportedAt pin the signed manifest record (manifestRecordName in
+// destDir) of the import that wrote this record, as it was when that import committed: the
+// hex SHA-256 of the record file, the key-id that verified it then, and the commit time
+// (RFC 3339, UTC). They let the next import accept that record after its key was rotated out
+// or passed its validity end (see previousFromInstallState). An older CLI wrote none of them.
 type externalStateRecord struct {
-	DestDir string `json:"dest_dir"`
-	Version string `json:"version"`
+	DestDir      string `json:"dest_dir"`
+	Version      string `json:"version"`
+	RecordSHA256 string `json:"manifest_record_sha256,omitempty"`
+	KeyID        string `json:"key_id,omitempty"`
+	ImportedAt   string `json:"imported_at,omitempty"`
 }
 
 // externalStatePath returns the path the external install-state record for destDir would
@@ -81,40 +90,47 @@ func externalStatePath(destDir string) (string, error) {
 // present-but-corrupt/unreadable record fails closed, the same posture readInstalledVersion
 // already takes for the internal marker.
 func readExternalInstallState(destDir string) (version string, ok bool, err error) {
-	path, err := externalStatePath(destDir)
-	if err != nil {
+	rec, _, ok, err := readExternalInstallRecord(destDir)
+	if err != nil || !ok {
 		return "", false, err
 	}
-	if path == "" {
-		return "", false, nil
+	return rec.Version, true, nil
+}
+
+// readExternalInstallRecord is readExternalInstallState returning the whole record (Version
+// trimmed) and its path; path is "" when no external directory is resolvable.
+func readExternalInstallRecord(destDir string) (rec externalStateRecord, path string, ok bool, err error) {
+	path, err = externalStatePath(destDir)
+	if err != nil || path == "" {
+		return rec, "", false, err
 	}
 	base, name := filepath.Dir(path), filepath.Base(path)
 	if fi, statErr := os.Stat(base); statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
-			return "", false, nil
+			return rec, path, false, nil
 		}
-		return "", false, fmt.Errorf("bundle: check external install-state directory: %w", statErr)
+		return rec, path, false, fmt.Errorf("bundle: check external install-state directory: %w", statErr)
 	} else if !fi.IsDir() {
-		return "", false, fmt.Errorf("bundle: external install-state path %q exists and is not a directory", base)
+		return rec, path, false, fmt.Errorf("bundle: external install-state path %q exists and is not a directory", base)
 	}
 	if err := verifyNoSymlink(filepath.Dir(base), base); err != nil {
-		return "", false, err
+		return rec, path, false, err
 	}
 	b, err := readFileNoFollow(base, name)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", false, nil
+			return rec, path, false, nil
 		}
-		return "", false, fmt.Errorf("bundle: read external install-state record: %w", err)
+		return rec, path, false, fmt.Errorf("bundle: read external install-state record: %w", err)
 	}
-	var rec externalStateRecord
 	if err := json.Unmarshal(b, &rec); err != nil {
-		return "", false, fmt.Errorf("bundle: parse external install-state record %q: %w", path, err)
+		return rec, path, false, fmt.Errorf("bundle: parse external install-state record %q: %w", path, err)
 	}
-	if strings.TrimSpace(rec.Version) == "" {
-		return "", false, fmt.Errorf("bundle: external install-state record %q has no version", path)
+	rec.Version = strings.TrimSpace(rec.Version)
+	if rec.Version == "" {
+		return rec, path, false, fmt.Errorf("bundle: external install-state record %q has no version", path)
 	}
-	return strings.TrimSpace(rec.Version), true, nil
+	return rec, path, true, nil
 }
 
 // mkdirStateDirNoSymlink creates the external install-state directory base and its parent
@@ -155,6 +171,12 @@ func mkdirStateDirNoSymlink(base string) error {
 // an error — the write is silently skipped, and protection degrades to the internal marker
 // alone, exactly as it existed before this record was introduced.
 func writeExternalInstallState(destDir, version string) error {
+	return writeExternalInstallRecord(destDir, externalStateRecord{Version: version})
+}
+
+// writeExternalInstallRecord is writeExternalInstallState with the pin of the manifest record
+// (RecordSHA256, KeyID, ImportedAt); DestDir is set here.
+func writeExternalInstallRecord(destDir string, rec externalStateRecord) error {
 	path, err := externalStatePath(destDir)
 	if err != nil {
 		return err
@@ -170,7 +192,7 @@ func writeExternalInstallState(destDir, version string) error {
 	if err != nil {
 		return fmt.Errorf("bundle: resolve destination for install-state record: %w", err)
 	}
-	rec := externalStateRecord{DestDir: filepath.Clean(abs), Version: version}
+	rec.DestDir = filepath.Clean(abs)
 	b, err := json.Marshal(&rec)
 	if err != nil {
 		return err

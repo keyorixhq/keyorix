@@ -1,0 +1,1 @@
+internal/fuzzutil/persist	none	-	ORACLE-PERSIST-1 (oracle-persist-1/faults): test-only crash/fault oracle that arms every storage call of core operations on an on-disk SQLite file and checks the reopened state; TestPersistImportedOnlyFromTests fails if a non-test file imports it; no production import, no auth or storage decisions in the product	test-helper

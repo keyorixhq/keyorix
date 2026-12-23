@@ -132,11 +132,43 @@ func emitCSV(body []byte, contentType, outputPath, label string, force bool) err
 	return nil
 }
 
-// emitJSONObject is emitCSV for JSON-object artifacts (CBOM, inventory JSON).
+// checkCBOMDownload is checkJSONDownload plus the CycloneDX format marker: bomFormat
+// equal to "CycloneDX" and a non-empty string specVersion (#5621). Without it any JSON
+// object (`{}`, an error envelope) would replace an existing CBOM under --force.
+func checkCBOMDownload(contentType string, body []byte) error {
+	if err := checkJSONDownload(contentType, body); err != nil {
+		return err
+	}
+	var m struct {
+		BOMFormat   any `json:"bomFormat"`
+		SpecVersion any `json:"specVersion"`
+	}
+	if err := json.Unmarshal(body, &m); err != nil {
+		return fmt.Errorf("server returned a body that is not a JSON object")
+	}
+	if bf, ok := m.BOMFormat.(string); !ok || bf != "CycloneDX" {
+		return fmt.Errorf("server returned a JSON object without bomFormat \"CycloneDX\"")
+	}
+	if sv, ok := m.SpecVersion.(string); !ok || sv == "" {
+		return fmt.Errorf("server returned a CycloneDX object without a specVersion")
+	}
+	return nil
+}
+
+// emitJSONObject is emitCSV for JSON-object artifacts (inventory JSON, permission baseline).
 func emitJSONObject(body []byte, contentType, outputPath, label string, force bool) error {
+	return emitJSONChecked(body, contentType, outputPath, label, force, checkJSONDownload)
+}
+
+// emitCBOM is emitJSONObject with the CycloneDX marker required before a --force replace.
+func emitCBOM(body []byte, contentType, outputPath, label string, force bool) error {
+	return emitJSONChecked(body, contentType, outputPath, label, force, checkCBOMDownload)
+}
+
+func emitJSONChecked(body []byte, contentType, outputPath, label string, force bool, check func(string, []byte) error) error {
 	if outputPath != "" {
 		if force {
-			if err := checkJSONDownload(contentType, body); err != nil {
+			if err := check(contentType, body); err != nil {
 				return fmt.Errorf("refusing to overwrite %q: %w (existing file left untouched)", outputPath, err)
 			}
 		}
@@ -254,7 +286,7 @@ var complianceReportCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Compliance posture — %s\n\n", p.GeneratedAt)
+		fmt.Printf("Compliance posture — %s\n\n", cliout.SanitizeForTerminal(p.GeneratedAt))
 
 		if p.Degraded {
 			fmt.Println("*** DEGRADED SNAPSHOT — one or more controls could not be collected this run ***")
@@ -269,7 +301,7 @@ var complianceReportCmd = &cobra.Command{
 		fmt.Printf("  chain verified : %s (%d chained events)\n", yesNo(p.AuditIntegrity.ChainVerified), p.AuditIntegrity.ChainedEvents)
 		fmt.Printf("  checkpointed   : %s\n", yesNo(p.AuditIntegrity.Checkpointed))
 		if p.AuditIntegrity.Reason != "" {
-			fmt.Printf("  note           : %s\n", p.AuditIntegrity.Reason)
+			fmt.Printf("  note           : %s\n", cliout.SanitizeForTerminal(p.AuditIntegrity.Reason))
 		}
 
 		fmt.Println("\nAccess governance (ISO A.5.18)")
@@ -309,7 +341,7 @@ var complianceReportCmd = &cobra.Command{
 
 		fmt.Println("\nLegal hold (ISO A.5.34)")
 		if p.LegalHold.Active {
-			fmt.Printf("  ACTIVE — purges blocked (%s)\n", p.LegalHold.Reason)
+			fmt.Printf("  ACTIVE — purges blocked (%s)\n", cliout.SanitizeForTerminal(p.LegalHold.Reason))
 		} else {
 			fmt.Println("  none — purges run normally")
 		}
@@ -486,10 +518,10 @@ reported as unverifiable (superseded key version), not as tampered.`,
 			return err
 		}
 		if res.Valid {
-			fmt.Printf("VALID — %s is authentic and unmodified (key version %s).\n", complianceVerifyFile, res.KeyVersion)
+			fmt.Printf("VALID — %s is authentic and unmodified (key version %s).\n", complianceVerifyFile, cliout.SanitizeForTerminal(res.KeyVersion))
 			return nil
 		}
-		fmt.Printf("NOT VERIFIED — %s\n", res.Reason)
+		fmt.Printf("NOT VERIFIED — %s\n", cliout.SanitizeForTerminal(res.Reason))
 		return fmt.Errorf("evidence pack failed verification")
 	},
 }
@@ -587,18 +619,18 @@ var complianceControlsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Control matrix — %s\n", m.GeneratedAt)
+		fmt.Printf("Control matrix — %s\n", cliout.SanitizeForTerminal(m.GeneratedAt))
 		fmt.Printf("  %d controls: %d pass, %d gap, %d not-configured, %d unknown\n", m.Summary.Total, m.Summary.Pass, m.Summary.Gap, m.Summary.NotConfigured, m.Summary.Unknown)
 		if m.Summary.Unknown > 0 {
 			fmt.Println("  *** one or more controls could not be collected this run (UNK) — treat this matrix as incomplete, not passing ***")
 		}
 		fmt.Println()
 		for _, ctrl := range m.Controls {
-			fmt.Printf("[%s] %s (%s)\n", statusMark(ctrl.Status), ctrl.Name, ctrl.Area)
-			fmt.Printf("        %s\n", ctrl.Detail)
+			fmt.Printf("[%s] %s (%s)\n", statusMark(ctrl.Status), cliout.SanitizeForTerminal(ctrl.Name), cliout.SanitizeForTerminal(ctrl.Area))
+			fmt.Printf("        %s\n", cliout.SanitizeForTerminal(ctrl.Detail))
 			fmt.Printf("        ISO: %s | SOC2: %s | NIS2: %s | DORA: %s\n",
-				joinRefs(ctrl.Frameworks.ISO27001), joinRefs(ctrl.Frameworks.SOC2),
-				joinRefs(ctrl.Frameworks.NIS2), joinRefs(ctrl.Frameworks.DORA))
+				cliout.SanitizeForTerminal(joinRefs(ctrl.Frameworks.ISO27001)), cliout.SanitizeForTerminal(joinRefs(ctrl.Frameworks.SOC2)),
+				cliout.SanitizeForTerminal(joinRefs(ctrl.Frameworks.NIS2)), cliout.SanitizeForTerminal(joinRefs(ctrl.Frameworks.DORA)))
 		}
 		return nil
 	},
@@ -762,7 +794,7 @@ Requires audit.read.`,
 			fmt.Printf("%-22s  %-16s  %-16s  %-16s  %-20s  %s\n",
 				e.ChangedAt.UTC().Format(compliancePermChangeTimeFormat),
 				truncateRunes(cliout.SanitizeForTerminal(e.ActorName), 16),
-				truncateRunes(e.Action, 16),
+				truncateRunes(cliout.SanitizeForTerminal(e.Action), 16),
 				truncateRunes(cliout.SanitizeForTerminal(e.TargetUser), 16),
 				truncateRunes(cliout.SanitizeForTerminal(e.RoleName), 20),
 				cliout.SanitizeForTerminal(e.Scope),
@@ -1003,7 +1035,7 @@ the whole deployment. Requires audit.read permission.`,
 				backend = "(keyorix-internal)"
 			}
 			_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\n",
-				backend, b.Total, b.Overdue, b.UpToDate, b.NeverRotated)
+				cliout.SanitizeForTerminal(backend), b.Total, b.Overdue, b.UpToDate, b.NeverRotated)
 		}
 		_ = tw.Flush()
 		return nil

@@ -130,7 +130,7 @@ actually kept separately:
 
 | Setting | Key | Recommendation |
 |---|---|---|
-| MFA mandate | `security.require_mfa` | `true` deployment-wide, or scope to sensitive projects only via the per-project override (ADR-037) if a blanket mandate isn't feasible yet. TOTP and WebAuthn/passkeys both satisfy it; WebAuthn is phishing-resistant and preferred where client hardware supports it. |
+| MFA mandate | `security.require_mfa` | On by default (`true`). Do not set it to `false`; if a blanket mandate is not feasible yet, scope to sensitive projects only via the per-project override (ADR-037). TOTP and WebAuthn/passkeys both satisfy it, but passkeys are server API only and off by default (`webauthn.enabled`; no web or CLI sign-in ceremony yet), so TOTP is the factor a user can complete today. |
 | Password policy | `password_policy.{min_length,require_uppercase,require_lowercase,require_digit,require_special,reject_personal_info,reject_common_passwords,history_count,max_age_days}` | Set explicitly rather than relying on defaults — a partial block only overrides the rules it names, so specify every rule you care about. Conservative baseline: 16-char minimum, full complexity, common-password rejection, and a non-zero history count. |
 | Login lockout | `security.login_lockout.{max_attempts,window,base_cooldown,max_cooldown}` | On by default (`insecure_disable_login_lockout: false`, deprecated alias: `disabled`); tune `max_attempts`/`window` down for a higher-security posture. This is a per-account control, distinct from and complementary to per-IP rate limiting — keep both enabled, since a distributed guess against one account evades a per-IP limiter alone. |
 | Rate limiting | `server.http.ratelimit.{enabled,requests_per_second,burst}`, `server.grpc.ratelimit.*` | On by default (HTTP 50 requests/s, burst 100; gRPC 25 requests/s, burst 50, per user or machine id, per replica, authenticated requests only). Keep it on; tune burst/rate to observed legitimate traffic before an incident forces a rushed change. `enabled: false` removes the per-principal budget and the posture report counts it as a deviation. See [rate-limits-and-lockout.md](threat-models/rate-limits-and-lockout.md) RL-4. |
@@ -147,7 +147,7 @@ actually kept separately:
 | SIEM forwarding | `audit.siem.{enabled,provider,endpoint,token or KEYORIX_SIEM_TOKEN,spool_dir}` | Enable for any regulated deployment — `spool_dir` gives a durable on-disk backlog so a SIEM outage doesn't silently lose the off-box audit copy. Use `KEYORIX_SIEM_TOKEN` rather than the inline `token` key so the credential isn't checked into a config file. |
 | SIEM endpoint transport | `audit.siem.{insecure_allow_private_network_siem_target,insecure_allow_plaintext_siem_transport}` (deprecated aliases: `allow_private_network_target`, `allow_insecure_transport`) | Leave both `false` (the default) unless the SIEM collector is genuinely on a private network / self-signed — each opt-out is independently logged; don't flip one to work around the other's check. |
 | What to monitor | anomaly-detection alerts, `GET /api/v1/audit/retention` | Watch built-in brute-force/unusual-access alerts, and periodically check `meets_nis2_12_month` / `coverage_days` on the retention endpoint as a durable evidence figure for an auditor, not just an internal metric. |
-| Audit commit durability | `storage.database.audit_durability` (`strict` \| `standard`) | PostgreSQL defaults to `standard`; SQLite defaults to `strict` and accepts `standard` only when set explicitly (`internal/config/config_storage.go:378-388`). Set `strict` if every disclosed secret must have an audit record that survives power loss. See §5a. |
+| Audit commit durability | `storage.database.audit_durability` (`strict` \| `standard`) | PostgreSQL defaults to `standard`; SQLite defaults to `strict` and accepts `standard` only when set explicitly (`EffectiveAuditDurability` in `internal/config/config_storage.go`). Set `strict` if every disclosed secret must have an audit record that survives power loss. See §5a. |
 | Secret-read auditing | `storage.database.insecure_audit_skip_reads` | Leave `false` (the default). `true` stops auditing successful secret reads entirely. See §5b. |
 
 ### 5a. Audit durability levels
@@ -159,18 +159,14 @@ file; no API, CLI flag or environment variable can change it. At both levels
 the audit row is written and committed **before** the secret is returned, and
 a failed audit write fails the request.
 
-| | `strict` | `standard` (PostgreSQL default) | Vault / OpenBao file audit device |
-|---|---|---|---|
-| Before the secret is returned | audit row committed **and synced to disk** | audit row committed; the disk sync is not awaited | one `write()` to an append-only file, buffered by the OS, never `fsync`ed |
-| Audit write fails | request fails | request fails | request fails |
-| Server process crash (`kill -9`, OOM, panic) | loses nothing | loses nothing | loses nothing |
-| OS crash, power loss, PostgreSQL crash | loses nothing | PostgreSQL: up to ~600 ms (3 × `wal_writer_delay`) of audit entries, as a tail. SQLite: up to about `audit_sync_interval` (default 500 ms) of read-audit rows, as a tail | up to ~30 s of audit entries on Linux defaults (dirty page writeback) |
-| Hash chain after a crash | intact | intact: a lost tail, never a gap or a fork | no hash chain |
-| Backends | PostgreSQL, SQLite (the SQLite default) | PostgreSQL (default); SQLite opt-in, read audits only (below) | — |
-
-The Vault / OpenBao column describes those products' file audit device as their
-documentation and source describe it; it was not run or measured for this
-guide.
+| | `strict` | `standard` (PostgreSQL default) |
+|---|---|---|
+| Before the secret is returned | audit row committed **and synced to disk** | audit row committed; the disk sync is not awaited |
+| Audit write fails | request fails | request fails |
+| Server process crash (`kill -9`, OOM, panic) | loses nothing | loses nothing |
+| OS crash, power loss, PostgreSQL crash | loses nothing | PostgreSQL: up to ~600 ms (3 × `wal_writer_delay`) of audit entries, as a tail. SQLite: up to about `audit_sync_interval` (default 500 ms) of read-audit rows, as a tail |
+| Hash chain after a crash | intact | intact: a lost tail, never a gap or a fork |
+| Backends | PostgreSQL, SQLite (the SQLite default) | PostgreSQL (default); SQLite opt-in, read audits only (below) |
 
 Non-audit writes (secret writes, revocations, rotations) commit durably at both
 levels: `standard` relaxes only the audit transaction's own commit
@@ -300,7 +296,7 @@ between two starts is audited by the settings diff. `admin validate` and
 the web UI shows a persistent banner.
 
 It is set in the config file only (no environment variable, API or CLI flag).
-A compliance profile refuses it. Rows that are still written follow
+Rows that are still written follow
 `audit_durability` as usual.
 
 ### 5c. Suspending a secret while the audit log refuses writes

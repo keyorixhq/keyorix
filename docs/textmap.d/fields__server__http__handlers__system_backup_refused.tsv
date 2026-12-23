@@ -1,0 +1,4 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:BackupRefusedStatus.Files	system
+server/http/handlers:BackupRefusedStatus.Reason	free-text
+server/http/handlers:BackupRefusedStatus.Remedy	free-text

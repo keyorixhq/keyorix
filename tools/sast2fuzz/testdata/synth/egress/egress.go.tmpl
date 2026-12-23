@@ -1,0 +1,45 @@
+// Package egress holds synthetic ssrf sinks behind a guard.
+package egress
+
+import (
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+)
+
+// Dialer refuses hosts its Disallow predicate rejects.
+type Dialer struct{ Disallow func(host string) bool }
+
+func (d Dialer) check(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if d.Disallow != nil && d.Disallow(u.Hostname()) {
+		return nil, errors.New("refused")
+	}
+	return u, nil
+}
+
+// Fetch issues a GET to raw after the check.
+func (d Dialer) Fetch(raw string) (*http.Response, error) {
+	u, err := d.check(raw)
+	if err != nil {
+		return nil, err
+	}
+	return http.Get(u.String())
+}
+
+// Probe opens a TCP connection to raw's host after the check.
+func (d Dialer) Probe(raw string) error {
+	u, err := d.check(raw)
+	if err != nil {
+		return err
+	}
+	c, err := net.Dial("tcp", u.Host)
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}

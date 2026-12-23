@@ -1,0 +1,1 @@
+net/http.(*persistConn).readLoop	http client keep-alive connection reader; idle until the transport times out or closes the connection

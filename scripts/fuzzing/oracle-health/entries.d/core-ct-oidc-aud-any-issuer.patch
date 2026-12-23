@@ -1,0 +1,17 @@
+diff --git a/internal/oidcverify/oidc.go b/internal/oidcverify/oidc.go
+--- a/internal/oidcverify/oidc.go
++++ b/internal/oidcverify/oidc.go
+@@ -203,9 +203,10 @@
+ 	}
+ 	audOK := false
+ 	for _, a := range claims.Audience {
+-		if _, ok := trust.audiences[a]; ok {
+-			audOK = true
+-			break
++		for _, other := range v.issuers {
++			if _, ok := other.audiences[a]; ok {
++				audOK = true
++			}
+ 		}
+ 	}
+ 	if !audOK {

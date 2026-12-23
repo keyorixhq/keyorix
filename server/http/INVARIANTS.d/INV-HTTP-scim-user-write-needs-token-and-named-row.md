@@ -15,5 +15,5 @@
   `TestSCIMStateChange_RedProof` (three router defects, each caught). Not covered: SCIM Groups;
   SSO offboarding (`scim_offboarding` on); the real route table (the fixture repeats the Users
   routes); the 429 throttle under a shared client IP; PATCH operations other than replace/add.
-  Known: bytes after the JSON value of a write body are ignored
-  (TestSCIMStateChange_KnownTrailingData, #5638).
+  A SCIM Users/Groups write body with bytes after its JSON value is refused 400 invalidSyntax and
+  applies nothing (`TestSCIMWrites_TrailingDataRefused`, #5638; the fuzz oracle S4 judges it too).

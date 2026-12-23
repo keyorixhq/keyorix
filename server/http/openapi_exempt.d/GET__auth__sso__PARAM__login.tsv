@@ -1,0 +1,1 @@
+GET /auth/sso/{}/login	browser-driven redirect flow (the browser is sent to the identity provider); not a request/response API a client or scanner can drive

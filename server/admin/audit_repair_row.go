@@ -1,15 +1,17 @@
 // audit_repair_row.go implements `keyorix-server admin audit repair-row` (ADR
 // draft docs/adr-draft-audit-modified-row-repair.md, option B, §5.1-5.3;
-// #4824): the offline, two-secret way to put an audit row that was changed
-// after it was written back to its proven original, so that checkpoints resume.
+// #4824): the offline way to put an audit row that was changed after it was
+// written back to its proven original, so that checkpoints resume.
 // The chain reads REPAIRED from then on (exit 5), never valid.
 //
 // Offline only, as accept-loss: the exclusive database lock (--force refused)
 // and the master passphrase (the checkpoint key), plus the local recovery key
-// from stdin and two different names, --operator and --approver. There is no
-// online route: no HTTP or gRPC handler reaches internal/core's
-// PlanAuditRowRepair or RepairAuditRows, and the row writer is a method of the
-// local store only (TestRepairRow_NoOnlineRoute). All verification and every
+// from stdin and two different names, --operator and --approver. The names are
+// typed, not authenticated, and admin recovery-key rotate needs neither the old
+// key nor the passphrase, so custody is one secret, the passphrase; the help
+// says so. There is no online route: no HTTP or gRPC handler reaches
+// internal/core's PlanAuditRowRepair or RepairAuditRows, and the row writer is a
+// method of the local store only (TestRepairRow_NoOnlineRoute). All verification and every
 // write is internal/core's (audit_seal_repair*.go); this file resolves flags,
 // reads the original copy, prints the plan and asks for --confirm.
 package admin
@@ -53,9 +55,16 @@ every checkpoint). The modified bytes are kept in a signed repair record.
 Run it with the server stopped: it takes the exclusive database lock (--force is
 refused), the master passphrase and the local recovery key (--recovery-key -, read
 from stdin; pass the passphrase with --passphrase-fd or --passphrase-file then).
---operator and --approver must name two different people: the deployment's policy
-puts the passphrase and the recovery key with different people. One person holding
-both can still act alone; the record stores both names and the host user.
+--operator and --approver must be two different names. They are typed, not
+authenticated. What the inputs prove: whoever ran the repair had the master
+passphrase (without it nothing is signed) and a valid recovery key. What they do
+not prove: that two people took part. 'admin recovery-key rotate' asks for neither
+the old recovery key nor the passphrase, so one person with a shell on the host
+and the passphrase can rotate the recovery key, receive a valid one, and run the
+repair alone with two typed names. That can be noticed afterwards: a rotation
+writes an admin.recovery_key.rotated event ("rotated the recovery key (now
+generation N)") into the audit chain and notifies every admin. The record stores
+both names and the host user.
 
 It verifies first and refuses, writing nothing:
   - an id that is missing (a lost row: admin audit accept-loss), audit control
@@ -103,7 +112,7 @@ func init() {
 	f.UintSliceVar(&repairRowIDs, "modified-id", nil, "The id of an audit event modified after it was written (repeat for several)")
 	f.StringVar(&repairRowOriginal, "original", "", "A copy holding the original rows: an admin backup archive, a SQLite file copy, a plain pg_dump or a JSON row export")
 	f.StringVar(&repairRowOperator, "operator", "", "Name of the person running the repair (stored in the audit chain; required)")
-	f.StringVar(&repairRowApprover, "approver", "", "Name of the second person, who holds the recovery key (stored in the audit chain; required, not the operator)")
+	f.StringVar(&repairRowApprover, "approver", "", "Name of the person approving the repair (stored in the audit chain; required, not the operator; typed, not authenticated)")
 	f.StringVar(&repairRowReason, "reason", "", "Why, with the incident or ticket reference (stored in the audit chain, no secrets; required)")
 	f.StringVar(&repairRowEvidence, "evidence-sha256", "", "SHA-256 (hex) of the evidence kept: the database file or dump, the verify-audit --json report (required)")
 	f.StringVar(&repairRowRecoveryKey, "recovery-key", "", `Must be "-": the recovery key is read from stdin (required)`)
@@ -122,9 +131,9 @@ func repairRowFlags() (core.AuditRowRepairRequest, error) {
 	case req.Operator == "":
 		return req, fmt.Errorf("--operator is required")
 	case req.Approver == "":
-		return req, fmt.Errorf("--approver is required: a repair needs a second person, who holds the recovery key")
+		return req, fmt.Errorf("--approver is required: the name of the person approving the repair (typed, not authenticated)")
 	case strings.EqualFold(req.Operator, req.Approver):
-		return req, fmt.Errorf("--operator and --approver must name two different people")
+		return req, fmt.Errorf("--operator and --approver must be two different names, meant for two different people (the names are typed, not authenticated)")
 	case req.Reason == "":
 		return req, fmt.Errorf("--reason is required (an incident or ticket reference; it is stored, so no secrets)")
 	case core.AuditLossTextProblem(req.Operator, req.Reason) != "":

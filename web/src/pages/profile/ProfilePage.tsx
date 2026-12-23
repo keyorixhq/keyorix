@@ -505,7 +505,12 @@ const TokensTab: React.FC = () => {
 
             {tokenListContent}
 
-            <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} title="New Personal Access Token">
+            <Modal
+                isOpen={showCreate}
+                onClose={() => setShowCreate(false)}
+                title="New Personal Access Token"
+                closeOnOverlayClick={false}
+            >
                 {newToken ? (
                     <div className="space-y-4">
                         <Alert

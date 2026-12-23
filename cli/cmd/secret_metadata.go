@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ── info ────────────────────────────────────────────────────────────────────────
@@ -52,9 +53,9 @@ value. Requires secrets.read at the secret's scope.`,
 			if val == "" {
 				val = "—"
 			}
-			fmt.Printf("  %-14s %s\n", label, val)
+			fmt.Printf("  %-14s %s\n", label, cliout.SanitizeForTerminal(val))
 		}
-		fmt.Printf("Secret %d: %s\n", derefSecretInt(v.Id), derefStr(v.Name))
+		fmt.Printf("Secret %d: %s\n", derefSecretInt(v.Id), cliout.SanitizeForTerminal(derefStr(v.Name)))
 		line("type", derefStr(v.Type))
 		line("status", orDefaultSecret(derefStr(v.Status), "active"))
 		line("classification", orDefaultSecret(derefStr(v.Classification), "unclassified"))
@@ -153,7 +154,7 @@ func printSecretTags(tags []string) {
 		fmt.Println("(no tags)")
 		return
 	}
-	fmt.Println(strings.Join(tags, ", "))
+	fmt.Println(cliout.SanitizeForTerminal(strings.Join(tags, ", ")))
 }
 
 func splitSecretTags(v string) []string {
@@ -222,7 +223,7 @@ Examples:
 			fmt.Println("(no description)")
 			return nil
 		}
-		fmt.Println(desc)
+		fmt.Println(cliout.SanitizeForTerminal(desc))
 		return nil
 	},
 }

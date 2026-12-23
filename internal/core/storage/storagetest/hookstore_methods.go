@@ -83,6 +83,7 @@ type StoreHooks struct {
 	GetMachineRoleScopes                      func(next storage.Storage, ctx context.Context, machineID uint) ([]storage.Scope, error)
 	GetRole                                   func(next storage.Storage, ctx context.Context, id uint) (*models.Role, error)
 	GetRoleByName                             func(next storage.Storage, ctx context.Context, name string) (*models.Role, error)
+	GetRoleByNameFolded                       func(next storage.Storage, ctx context.Context, name string) (*models.Role, error)
 	GetRolePermissions                        func(next storage.Storage, ctx context.Context, roleID uint) ([]*models.Permission, error)
 	GetSecret                                 func(next storage.Storage, ctx context.Context, id uint) (*models.SecretNode, error)
 	GetSecretACL                              func(next storage.Storage, ctx context.Context, secretID uint, userID uint) (*models.SecretACL, error)

@@ -722,7 +722,7 @@ written, the refusal stands and the failure is logged.
 successful secret reads leave no audit row and no access-log row (writes,
 authentication, denied reads, admin and break-glass actions are still audited;
 read history, read counts, usage reports and anomaly detection do not see
-reads). It is config-file only and a compliance profile refuses it. When on,
+reads). It is config-file only. When on,
 every start logs a `WARNING` and writes `admin.audit_reads_skipped_at_startup`,
 `admin validate` and `admin validate --posture` report a deviation,
 `GET /api/v1/system/info` returns `security.audit_reads_skipped: true`, and the

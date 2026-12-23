@@ -1,0 +1,1 @@
+internal/fuzzutil/timingct	none	-	opt-in timing helper (KEYORIX_TIMING=1) imported only by _test.go files; no production import, not linked into any shipped binary; deterministic statistics and controls tested in the package	test-helper

@@ -143,7 +143,9 @@ func classify(a Asset) (k kind, base int, vulnerable bool, why string) {
 		return kindPQ, 5, false, fmt.Sprintf("%s is post-quantum or hybrid", name)
 	case a.Asymmetric:
 		base = 60
-		if strings.HasPrefix(strings.ToUpper(a.Algorithm), "RSA") && a.KeySizeBits > 0 && a.KeySizeBits < 2048 {
+		// Size 0 means "not recorded": unknown is scored like the weakest sized key,
+		// never below a 1-bit key (#5676).
+		if strings.HasPrefix(strings.ToUpper(a.Algorithm), "RSA") && a.KeySizeBits < 2048 {
 			base = 70
 		}
 		return kindClassicalAsymmetric, base, true,

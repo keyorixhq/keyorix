@@ -199,6 +199,11 @@ type sweep struct {
 	scanFailures []string
 	// current request context for attribution
 	cur *sweepReq
+	// oracleFails and genericSeen: the generic oracles of generic_oracles_uncovered_test.go.
+	oracleFails []string
+	genericSeen map[string]map[string]int
+	// respHits: resporacle findings, class -> route -> count (KX_RESPONSE_ORACLE, default off).
+	respHits map[string]map[string]int
 }
 
 func newSweep(t testing.TB, seed uint64) *sweep {
@@ -650,6 +655,8 @@ func (s *sweep) run(r sweepReq) int {
 		return 0
 	}
 	s.statusN[rec.Code]++
+	s.genericOracles(&r, rec)
+	s.responseOracle(&r, rec)
 	s.scan("resp-body", r.Route, &r, rec.Body.Bytes(), rec.Code)
 	var hb strings.Builder
 	for k, v := range rec.Header() {

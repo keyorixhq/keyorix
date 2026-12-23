@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ── suspend / resume ────────────────────────────────────────────────────────────
@@ -137,7 +138,7 @@ with 'secret restore --id <id>'. Requires secrets.read at the project scope.`,
 		}
 		fmt.Printf("%-8s %-24s %-12s %-14s %-26s %s\n", "ID", "NAME", "TYPE", "CLASS", "DELETED", "PURGE AFTER (UTC)")
 		for _, r := range rows {
-			fmt.Printf("%-8d %-24s %-12s %-14s %-26s %s\n", derefSecretInt(r.Id), derefStr(r.Name), derefStr(r.Type), derefStr(r.Classification), derefStr(r.DeletedAt), purgeAtCell(r.PurgeAt))
+			fmt.Printf("%-8d %-24s %-12s %-14s %-26s %s\n", derefSecretInt(r.Id), cliout.SanitizeForTerminal(derefStr(r.Name)), cliout.SanitizeForTerminal(derefStr(r.Type)), cliout.SanitizeForTerminal(derefStr(r.Classification)), cliout.SanitizeForTerminal(derefStr(r.DeletedAt)), purgeAtCell(r.PurgeAt))
 		}
 		return nil
 	},

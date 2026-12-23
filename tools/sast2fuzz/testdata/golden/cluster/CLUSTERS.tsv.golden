@@ -1,0 +1,3 @@
+cluster	chokepoint	harness	alerts	sinks
+c544e65ebdf2	example.com/synth/api.HandleImport	FuzzSASTCluster_c544e65ebdf2	d461ca207cf0,4bd695c78f59	codec/codec.go:13,codec/codec.go:19
+ccbd59a701cf	example.com/synth/authz.Authorize	FuzzSASTCluster_ccbd59a701cf	e01295ebafd4,9981f580c32a	store/store.go:16,store/store.go:21

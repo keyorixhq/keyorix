@@ -59,7 +59,7 @@ line.
 **4. Dry run.** Nothing is written:
 
 ```bash
-SSL_CERT_FILE=$PWD/certs/server.crt ./keyorix-migrate vault \
+./keyorix-migrate vault --ca-file certs/server.crt \
   --server https://localhost:8080 --token-file ./keyorix.token \
   --project 1 --environment 1 \
   --vault-addr https://vault.example.com:8200 --vault-token-file ./vault.token \
@@ -67,16 +67,18 @@ SSL_CERT_FILE=$PWD/certs/server.crt ./keyorix-migrate vault \
 ```
 
 Read the plan (`create`, `update`, `skip`, `conflict`) and the summary line: it must say
-`0 error`. A dry run exits 0 even when items error, so the summary line, not the exit code,
-tells you. `SSL_CERT_FILE` is only for a Keyorix server that uses the self-signed certificate
-from `admin init`: `keyorix-migrate` has no CA flag for the Keyorix side and does not read
-`KEYORIX_CA_FILE`. Leave it out when the server has a certificate your system trusts. For a
-Vault behind a private CA add `--vault-cacert <pem>`.
+`0 error`. A dry run that found errors prints `N errors, nothing written` as its last line and
+exits non-zero, so a script can chain it with `--apply`; a clean dry run exits 0. `--ca-file`
+(or `KEYORIX_CA_FILE`, the same variable the `keyorix` CLI reads) is only for a Keyorix server
+that uses the self-signed certificate from `admin init` or a private CA: the Keyorix server's
+certificate is then checked against exactly that file. Leave it out when the server has a
+certificate your system trusts. There is no option to skip TLS verification. For a Vault behind
+a private CA add `--vault-cacert <pem>`.
 
 **5. Migrate.** Same command, plus `--apply` and a report:
 
 ```bash
-SSL_CERT_FILE=$PWD/certs/server.crt ./keyorix-migrate vault \
+./keyorix-migrate vault --ca-file certs/server.crt \
   --server https://localhost:8080 --token-file ./keyorix.token \
   --project 1 --environment 1 \
   --vault-addr https://vault.example.com:8200 --vault-token-file ./vault.token \
@@ -109,7 +111,9 @@ step: `keyorix-migrate vault plan-access`, read the report, then `apply-access`.
 `scan`, the dry run, `--apply`, the report and the read-back ran against a local stand-in for
 Vault's KV API (`scripts/demo/fakevault`, three fixture secrets), not a real Vault. The
 `--vault-token-file` and `--vault-cacert` forms, `pat revoke`, `plan-access` and `apply-access`
-were checked against `--help` only. The access mapping against a real OpenBao is recorded under
+were checked against `--help` only. The `--ca-file` flag, the missing-scope message and the
+non-zero exit of a dry run with errors were added after that walk-through and are covered by
+unit tests, not yet by a run against a release binary. The access mapping against a real OpenBao is recorded under
 "Recorded results" below.
 
 ## Reference
@@ -189,9 +193,11 @@ can't do anything else with your account, even if it leaked.
 
 `keyorix-migrate` checks this token before doing anything — before even
 printing the dry-run plan, and again right before `--apply` executes — and
-refuses to proceed if it's revoked, expiring within the next hour, or scoped
-to the wrong project/environment. If you hit that check on a real migration
-run, the token's scope or expiry is the first thing to check.
+refuses to proceed if it's revoked, expiring within the next hour, scoped
+to the wrong project/environment, or missing one of the two scopes it needs
+(`secrets.read` to look names up, `secrets.write` to write); the error names
+the missing scope. If you hit that check on a real migration run, the token's
+scope or expiry is the first thing to check.
 
 **When you're done, revoke it:**
 

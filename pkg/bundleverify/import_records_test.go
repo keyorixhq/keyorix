@@ -24,7 +24,8 @@ func writeTestManifestRecord(t *testing.T, dest string, priv ed25519.PrivateKey,
 	require.NoError(t, err)
 	sig, err := Sign(m, priv)
 	require.NoError(t, err)
-	require.NoError(t, writeManifestRecord(dest, b, sig))
+	_, err = writeManifestRecord(dest, b, sig)
+	require.NoError(t, err)
 }
 
 // TestImport_PreviousManifestMustVerify: with a prior import recorded in dest, the import is

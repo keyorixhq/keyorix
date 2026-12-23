@@ -14,6 +14,13 @@ the process's own persistent environment.
 
 ## Summary
 
+**Note (2026-12-18, paths only, no decision changed):** `internal/cli/` no longer exists
+(ADR-108); the CLI is `cli/` (`cli/main.go`, `cli/cmd/`) and the former
+`internal/cli/encryption` package is `internal/encryptionops`, where the
+`masterPassphrase` helper named below is now `MasterPassphrase`
+(`internal/encryptionops/dek.go`). Read `internal/cli/...` in this ADR as the historical
+location of those call sites.
+
 Both the server (`server/main.go`) and the CLI
 (`internal/cli/main.go`/`internal/cli/common`/`internal/cli/encryption`) now
 accept the master passphrase from three additional sources, in this order of
