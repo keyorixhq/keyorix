@@ -268,10 +268,27 @@ type secretMetadataCache struct {
 	versions  map[uint]secretVersionCacheEntry
 	schedules map[uint]secretScheduleCacheEntry
 
+	// evictGen counts committed deletes that evicted entries (evictSecrets). A
+	// filler takes token() BEFORE its database read and publishes with a set*At
+	// method, which refuses when evictGen has moved: a read that began before a
+	// delete committed cannot put the row back after the delete evicted it.
+	evictGen cacheToken
+
 	maxEntries int              // per map
 	ttl        time.Duration    // per entry, measured from its store
 	now        func() time.Time // injectable for tests
+
+	// sweepEvery is the period of the expired-entry sweep. afterFunc arms it (a
+	// real timer in production, captured by tests); nil disables the timer, and
+	// then only reads and the cap drop entries. sweepArmed is true while a timer
+	// is pending, so there is at most one, and none while the cache is empty.
+	sweepEvery time.Duration
+	afterFunc  func(d time.Duration, f func())
+	sweepArmed bool
 }
+
+// cacheToken is an eviction generation snapshot; see secretMetadataCache.evictGen.
+type cacheToken uint64
 
 const (
 	// secretMetaCacheMaxEntries caps EACH of the three maps (review of #2764,
@@ -280,10 +297,18 @@ const (
 	// resident ciphertext in the versions map, which must keep EncryptedValue
 	// because every GetLatestSecretVersion caller consumes it — against vault size.
 	secretMetaCacheMaxEntries = 10_000
-	// secretMetaCacheTTL bounds how long any entry (ciphertext included) can sit
-	// in process memory. It is a memory/exposure bound ONLY: correctness never
-	// depends on it, every hit is still validated against its live generation.
+	// secretMetaCacheTTL is the longest an entry (ciphertext included) is SERVED:
+	// a read of an older entry is a miss and drops it. Entries nobody reads again
+	// are dropped by the sweep (secretMetaCacheSweepInterval), so an entry is
+	// resident for at most secretMetaCacheTTL + secretMetaCacheSweepInterval after
+	// its store. A deleted secret's entries do not wait for either: every delete
+	// path evicts them once the delete commits (evictSecrets). The TTL is a
+	// memory/exposure bound ONLY: correctness never depends on it, every hit is
+	// still validated against its live generation.
 	secretMetaCacheTTL = 5 * time.Minute
+	// secretMetaCacheSweepInterval is how often the sweep timer drops expired
+	// entries while the cache holds any.
+	secretMetaCacheSweepInterval = time.Minute
 )
 
 func newSecretMetadataCache() *secretMetadataCache {
@@ -294,7 +319,122 @@ func newSecretMetadataCache() *secretMetadataCache {
 		maxEntries: secretMetaCacheMaxEntries,
 		ttl:        secretMetaCacheTTL,
 		now:        time.Now,
+		sweepEvery: secretMetaCacheSweepInterval,
+		afterFunc:  func(d time.Duration, f func()) { time.AfterFunc(d, f) },
 	}
+}
+
+// token snapshots the eviction generation. Take it before the database read
+// whose result will be published, and publish with the matching set*At.
+func (c *secretMetadataCache) token() cacheToken {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.evictGen
+}
+
+// evictSecrets drops every entry (node, latest version, schedule) of the given
+// secrets and moves the eviction generation so an in-flight fill that started
+// earlier cannot republish them. Call it AFTER the delete's transaction has
+// committed: before that, a reader still sees the live row and a fill after the
+// eviction would be valid, and the eviction would have achieved nothing.
+func (c *secretMetadataCache) evictSecrets(ids []uint) {
+	if c == nil || len(ids) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.evictGen++
+	for _, id := range ids {
+		delete(c.nodes, id)
+		delete(c.versions, id) // drops the resident ciphertext
+		delete(c.schedules, id)
+	}
+}
+
+// pendingEvictions collects the secret IDs a WithTransaction callback deleted, so
+// they are evicted after that transaction commits (never before it, never when it
+// rolls back).
+type pendingEvictions struct {
+	mu  sync.Mutex
+	ids []uint
+}
+
+func (p *pendingEvictions) add(ids []uint) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ids = append(p.ids, ids...)
+}
+
+func (p *pendingEvictions) take() []uint {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ids := p.ids
+	p.ids = nil
+	return ids
+}
+
+// evictDeletedSecrets is what every delete path calls once its OWN transaction
+// has returned nil. On a root store that transaction is the outermost, so the
+// entries go now. On the clone WithTransaction hands out, it was only a savepoint
+// inside the caller's transaction, which has not committed: the IDs are queued
+// and WithTransaction evicts them after the real commit. A store with no cache
+// (a bare &LocalStorage{db: tx} literal) has nothing to evict.
+func (ls *LocalStorage) evictDeletedSecrets(ids []uint) {
+	if len(ids) == 0 {
+		return
+	}
+	if ls.pendingEvict != nil {
+		ls.pendingEvict.add(ids)
+		return
+	}
+	ls.secretMetaCache.evictSecrets(ids)
+}
+
+// sweepExpiredLocked drops every expired entry and returns how many entries
+// remain. Caller holds c.mu.
+func (c *secretMetadataCache) sweepExpiredLocked() int {
+	for id, e := range c.nodes {
+		if c.expired(e.storedAt) {
+			delete(c.nodes, id)
+		}
+	}
+	for id, e := range c.versions {
+		if c.expired(e.storedAt) {
+			delete(c.versions, id)
+		}
+	}
+	for id, e := range c.schedules {
+		if c.expired(e.storedAt) {
+			delete(c.schedules, id)
+		}
+	}
+	return len(c.nodes) + len(c.versions) + len(c.schedules)
+}
+
+// armSweepLocked starts the sweep timer if none is pending. Called by every
+// store, so the timer exists exactly while the cache can hold something. Caller
+// holds c.mu.
+func (c *secretMetadataCache) armSweepLocked() {
+	if c.sweepArmed || c.afterFunc == nil || c.sweepEvery <= 0 {
+		return
+	}
+	c.sweepArmed = true
+	c.afterFunc(c.sweepEvery, c.sweepTick)
+}
+
+// sweepTick is the timer body: drop what expired, and re-arm only while entries
+// remain, so an idle cache holds no timer.
+func (c *secretMetadataCache) sweepTick() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sweepExpiredLocked() == 0 {
+		c.sweepArmed = false
+		return
+	}
+	c.afterFunc(c.sweepEvery, c.sweepTick)
 }
 
 func (c *secretMetadataCache) getNode(id uint) (secretNodeCacheEntry, bool) {
@@ -311,16 +451,28 @@ func (c *secretMetadataCache) getNode(id uint) (secretNodeCacheEntry, bool) {
 	return e, ok
 }
 
+// setNode, setVersion and setSchedule publish unconditionally: they exist for
+// tests that seed the cache. Every production fill uses the set*At form with a
+// token taken before its read (TestSecretCacheFillsAreEvictionGuarded).
 func (c *secretMetadataCache) setNode(id uint, generation nodeGeneration, node *models.SecretNode) {
+	c.setNodeAt(c.token(), id, generation, node)
+}
+
+// setNodeAt publishes unless a delete evicted since tok was taken.
+func (c *secretMetadataCache) setNodeAt(tok cacheToken, id uint, generation nodeGeneration, node *models.SecretNode) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if tok != c.evictGen {
+		return
+	}
 	if _, exists := c.nodes[id]; !exists {
 		makeRoom(c.nodes, c.maxEntries)
 	}
 	c.nodes[id] = secretNodeCacheEntry{generation: generation, node: node, storedAt: c.now()}
+	c.armSweepLocked()
 }
 
 // evictNode and evictSchedule tolerate a nil receiver on purpose. A
@@ -355,15 +507,24 @@ func (c *secretMetadataCache) getVersion(secretNodeID uint) (secretVersionCacheE
 }
 
 func (c *secretMetadataCache) setVersion(secretNodeID uint, generation versionsGeneration, version *models.SecretVersion) {
+	c.setVersionAt(c.token(), secretNodeID, generation, version)
+}
+
+// setVersionAt publishes unless a delete evicted since tok was taken.
+func (c *secretMetadataCache) setVersionAt(tok cacheToken, secretNodeID uint, generation versionsGeneration, version *models.SecretVersion) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if tok != c.evictGen {
+		return
+	}
 	if _, exists := c.versions[secretNodeID]; !exists {
 		makeRoom(c.versions, c.maxEntries)
 	}
 	c.versions[secretNodeID] = secretVersionCacheEntry{generation: generation, latestVersion: version, storedAt: c.now()}
+	c.armSweepLocked()
 }
 
 // cloneSecretVersion is a deep copy: a plain struct copy shares the
@@ -395,22 +556,32 @@ func (c *secretMetadataCache) getSchedule(secretNodeID uint) (secretScheduleCach
 }
 
 func (c *secretMetadataCache) setSchedule(secretNodeID uint, e secretScheduleCacheEntry) {
+	c.setScheduleAt(c.token(), secretNodeID, e)
+}
+
+// setScheduleAt publishes unless a delete evicted since tok was taken.
+func (c *secretMetadataCache) setScheduleAt(tok cacheToken, secretNodeID uint, e secretScheduleCacheEntry) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if tok != c.evictGen {
+		return
+	}
 	if _, exists := c.schedules[secretNodeID]; !exists {
 		makeRoom(c.schedules, c.maxEntries)
 	}
 	e.storedAt = c.now()
 	c.schedules[secretNodeID] = e
+	c.armSweepLocked()
 }
 
 // expired reports whether an entry stored at t is past the TTL. Caller holds
-// c.mu. An expired entry is a miss and is deleted by the reader. An entry nobody
-// reads again stays until the cap evicts it (see makeRoom), so the TTL bounds
-// how long an entry can be SERVED and the cap bounds how much can be resident.
+// c.mu. An expired entry is a miss and is deleted by the reader; one nobody
+// reads again is deleted by the sweep (sweepTick), so the TTL bounds how long an
+// entry can be SERVED, TTL + the sweep interval bounds how long it can be
+// resident, and the cap bounds how much can be resident at once.
 func (c *secretMetadataCache) expired(t time.Time) bool {
 	return c.now().Sub(t) >= c.ttl
 }

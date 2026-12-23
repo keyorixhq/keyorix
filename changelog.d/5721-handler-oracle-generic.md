@@ -1,0 +1,2 @@
+### Added
+- **Generic handler oracles for 10 REST operations that had no oracle family.** The canary route sweep now also checks, for `/status`, `/status-es`, `/readyz`, `GET /api/v1/secrets/policy`, the secret-template apply and update routes, the dynamic-secrets enable toggle, the connect ref-grant create and delete, and the compliance snapshot create: no 5xx, response shape, unauthenticated denial. Test-only; no behaviour change. The coverage list is `docs/fuzzing/handler-oracle-coverage.md`.

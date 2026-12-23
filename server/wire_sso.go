@@ -208,6 +208,16 @@ func wireHumanSSO(cfg *config.Config, coreService *core.KeyorixCore) {
 		coreService.SetSSOProviders(providers, jwks)
 		log.Printf("Human SSO enabled for %d provider(s)", n)
 	}
+	logUnusableSSOProviders(n, len(sso.Providers))
+}
+
+// logUnusableSSOProviders says, once, that some configured providers were
+// skipped, so an empty GET /auth/sso/providers is not silent.
+func logUnusableSSOProviders(usable, configured int) {
+	if usable >= configured {
+		return
+	}
+	log.Printf("WARNING: SSO is enabled but only %d of %d configured provider(s) are usable (reasons are logged above); GET /auth/sso/providers lists only the usable ones and returns [] when there are none", usable, configured)
 }
 
 // wireSCIMOffboarding hands core the providers with scim_offboarding on. It runs before
@@ -298,8 +308,11 @@ func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core
 		}
 		disc, err := discoverOIDC(pc.Issuer, pc.TokenEndpointHosts...)
 		if err != nil {
-			log.Printf("SSO provider %q discovery failed: %v; skipping", pc.Name, err)
+			log.Printf("SSO provider %q discovery failed: %s; skipping", pc.Name, describeSSOFailure(err))
 			continue
+		}
+		if err := probeJWKS(disc.JWKSURI); err != nil {
+			log.Printf("SSO provider %q jwks check failed: %s; the provider stays configured, logins through it fail until the key set is reachable", pc.Name, describeSSOFailure(err))
 		}
 		completeURL, err := ssoCompleteURL(pc.RedirectURL)
 		if err != nil {

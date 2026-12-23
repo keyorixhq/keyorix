@@ -1,0 +1,1 @@
+internal/timingcheck	none	-	new in TIMING-MEASURE-1: opt-in dudect-style timing measurement harness (stats, interleaved sampler, controls gate, JSON report); unit-tested deterministically in stats_test.go; measurement targets are build-tagged (timingcheck) test files that never run in go test ./... or CI; no production caller and no product behaviour change	test-helper

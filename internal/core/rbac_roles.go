@@ -346,6 +346,10 @@ func (c *KeyorixCore) UpdateRole(ctx context.Context, actorID uint, role *models
 		if err != nil {
 			return err
 		}
+		// #5811: under the row lock taken above, as AssignPermissionToRole does.
+		if err := requireNoAgentHoldsAdminWideningIDs(ctx, tx, stored, add); err != nil {
+			return err
+		}
 		// keepScope: role.AssignableScope is "", so the UPDATE leaves the stored
 		// scope alone, including a narrowing committed since commit 1.
 		if updated, finalPermissions, err = c.updateRoleTx(ctx, tx, role, remove, add); err != nil {
@@ -360,6 +364,9 @@ func (c *KeyorixCore) UpdateRole(ctx context.Context, actorID uint, role *models
 		err = c.commitSplitRemainder(ctx, "permission removal", "permission addition/description change", true, widen)
 	} else {
 		err = c.withAuditedMutation(ctx, widen)
+	}
+	if errors.Is(err, ErrAgentRoleWideningDenied) {
+		return nil, nil, err // a policy refusal, not a storage failure (#5811)
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)

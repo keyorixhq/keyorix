@@ -1,0 +1,1 @@
+scripts/fuzzing/targetgap/cmd	none	-	command line for the target-list gap tool; developer and CI tooling, not linked into any shipped binary	test-helper

@@ -1,10 +1,13 @@
 # ADR-118: Agent evidence ledger (intent before release, outcome after, offline-verifiable export)
 
-**Status:** Proposed (2026-10-23). Andrei answered all open decisions D1-D8 on
-2026-10-23 and approved implementing from this Proposed status; the answers and
-their binding conditions are in "Decisions (Andrei, 2026-10-23)" at the end.
-The ADR is not marked Accepted here (the implementation plan requires Accepted
-before PR A starts). It was numbered ADR-116 in its first draft and is
+**Status:** Accepted (2026-12-21). Proposed 2026-10-23. Andrei answered all open
+decisions D1-D8 on 2026-10-23 and approved implementing from the Proposed
+status; the answers and their binding conditions are in "Decisions (Andrei,
+2026-10-23)" at the end. Andrei moved it to Accepted on 2026-12-21, which the
+implementation plan requires before PR A starts. **Implementation: not
+started.** First slice (PR A, B, C of `docs/design-rd-agent-ledger.md` section 7,
+segment mode, no Merkle tree heads) is targeted for 2027-03-31; PR D (tree heads)
+follows separately. It was numbered ADR-116 in its first draft and is
 ADR-118 from the number allocation of 2026-10-23: 116 = signed audit
 checkpoints (#3665), 117 = TPM-sealed KEK (#3667), 118 = this ADR (#3668),
 119 = attestation-gated secret release (#3666), 120 = attenuating agent tokens
@@ -522,9 +525,9 @@ The report states:
 ## Decisions (Andrei, 2026-10-23)
 
 Andrei answered D1-D8 on 2026-10-23 and approved every recommended option. The
-ADR stays **Proposed**: he approved implementing from the Proposed status, and
-the ADR process has not moved it to Accepted. Each answer below is binding on
-the implementation.
+ADR stayed Proposed at that time: he approved implementing from the Proposed
+status. It was moved to Accepted on 2026-12-21 (see Status). Each answer below
+is binding on the implementation.
 
 - **D1 Identity: a machine identity of type `agent` plus a delegated session.**
   Not a new principal kind. Reason: a new kind adds a third authorization

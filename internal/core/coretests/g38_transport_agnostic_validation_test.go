@@ -75,7 +75,7 @@ func TestUpdateProject_RejectsHomographCharset(t *testing.T) {
 	p, err := c.CreateProject(ctx, "legit", "")
 	require.NoError(t, err)
 
-	_, err = c.UpdateProject(ctx, p.ID, "аdmin", "", nil)
+	_, err = c.UpdateProject(ctx, p.ID, "аdmin", projDesc(""), nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "letters, digits, spaces, - or _")
 }

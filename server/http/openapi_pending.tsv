@@ -1,0 +1,65 @@
+# Routes registered in the router that are not yet in handlers/openapi.yaml.
+# Columns (tab-separated): route <TAB> owner session <TAB> reason
+# route = "METHOD /path" with every path parameter written as {}.
+# This list may only shrink: document the route in the spec, delete its line,
+# and lower pendingMax in openapi_route_guard_test.go. See docs/fuzzing/openapi-route-rule.md.
+DELETE /api/v1/auth/webauthn/credentials/{}	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn credential management
+DELETE /api/v1/connect/ref-grants/{}	OPENAPI-FILL-1	router-only at guard introduction: Connect ref-grants
+DELETE /scim/v2/Groups/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+DELETE /scim/v2/Users/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+GET /api/v1/alert-escalation-policies/{}	OPENAPI-FILL-1	router-only at guard introduction: alert escalation policies
+GET /api/v1/auth/webauthn/credentials	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn credential management
+GET /api/v1/connect/connectors	OPENAPI-FILL-1	router-only at guard introduction: Connect connectors
+GET /api/v1/connect/ref-grants	OPENAPI-FILL-1	router-only at guard introduction: Connect ref-grants
+GET /api/v1/machine-identities/audit.csv	OPENAPI-FILL-1	router-only at guard introduction: machine identity audit export
+GET /api/v1/notification-channels/{}/retry-policy	OPENAPI-FILL-1	router-only at guard introduction: notification channel retry policy
+GET /api/v1/projects/{}/machine-identities/stale	OPENAPI-FILL-1	router-only at guard introduction: machine identity hygiene
+GET /api/v1/rotation-calendar	OPENAPI-FILL-1	router-only at guard introduction: rotation calendar
+GET /api/v1/secret-templates/{}	OPENAPI-FILL-1	router-only at guard introduction: secret templates
+GET /api/v1/secrets/policy	OPENAPI-FILL-1	router-only at guard introduction: secrets
+GET /api/v1/secrets/{}/impact-preview	OPENAPI-FILL-1	router-only at guard introduction: secrets
+GET /api/v1/secrets/{}/read-summary	OPENAPI-FILL-1	router-only at guard introduction: secrets
+GET /api/v1/secrets/{}/rotation-state	OPENAPI-FILL-1	router-only at guard introduction: secrets
+GET /api/v1/secrets/{}/stats	OPENAPI-FILL-1	router-only at guard introduction: secrets
+GET /api/v1/users/by-external-id	OPENAPI-FILL-1	router-only at guard introduction: user lookup
+GET /api/v1/users/by-username	OPENAPI-FILL-1	router-only at guard introduction: user lookup
+GET /api/v1/users/{}/permissions	OPENAPI-FILL-1	router-only at guard introduction: user permissions
+GET /auth/saml/{}/metadata	OPENAPI-FILL-1	router-only at guard introduction: SAML provider metadata
+GET /auth/sso/providers	OPENAPI-FILL-1	router-only at guard introduction: SSO provider list
+GET /scim/v2/Groups	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+GET /scim/v2/Groups/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+GET /scim/v2/ServiceProviderConfig	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+GET /scim/v2/Users	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+GET /scim/v2/Users/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+PATCH /api/v1/dynamic-secrets/configs/{}/enabled	OPENAPI-FILL-1	router-only at guard introduction: dynamic secrets
+PATCH /api/v1/projects/{}/machine-identities/{}/classification	OPENAPI-FILL-1	router-only at guard introduction: machine identity classification
+PATCH /api/v1/projects/{}/machine-identities/{}/tokens/{}/classification	OPENAPI-FILL-1	router-only at guard introduction: machine identity classification
+PATCH /scim/v2/Groups/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+PATCH /scim/v2/Users/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+POST /api/v1/admin/jobs/anomaly-alerts	OPENAPI-FILL-1	router-only at guard introduction: admin jobs
+POST /api/v1/admin/jobs/check-read-quotas	OPENAPI-FILL-1	router-only at guard introduction: admin jobs
+POST /api/v1/admin/jobs/compliance-digest	OPENAPI-FILL-1	router-only at guard introduction: admin jobs
+POST /api/v1/admin/jobs/expiry-reminders	OPENAPI-FILL-1	router-only at guard introduction: admin jobs
+POST /api/v1/admin/jobs/record-hygiene-snapshot	OPENAPI-FILL-1	router-only at guard introduction: admin jobs
+POST /api/v1/admin/jobs/rotation-reminders	OPENAPI-FILL-1	router-only at guard introduction: admin jobs
+POST /api/v1/auth/webauthn/reauth/begin	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn re-authentication
+POST /api/v1/auth/webauthn/reauth/finish	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn re-authentication
+POST /api/v1/auth/webauthn/register/begin	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn registration
+POST /api/v1/auth/webauthn/register/finish	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn registration
+POST /api/v1/compliance/snapshots	OPENAPI-FILL-1	router-only at guard introduction: compliance
+POST /api/v1/connect/ref-grants	OPENAPI-FILL-1	router-only at guard introduction: Connect ref-grants
+POST /api/v1/connect/{}/secret:read	OPENAPI-FILL-1	router-only at guard introduction: Connect secret read
+POST /api/v1/groups/{}/restore	OPENAPI-FILL-1	router-only at guard introduction: groups
+POST /api/v1/projects/{}/secrets/extend-expiring	OPENAPI-FILL-1	router-only at guard introduction: secrets
+POST /api/v1/secret-templates/{}/apply	OPENAPI-FILL-1	router-only at guard introduction: secret templates
+POST /api/v1/secrets/{}/transfer-ownership	OPENAPI-FILL-1	router-only at guard introduction: secrets
+POST /auth/webauthn/login/begin	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn login
+POST /auth/webauthn/login/finish	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn login
+POST /auth/webauthn/passwordless/begin	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn passwordless login
+POST /auth/webauthn/passwordless/finish	OPENAPI-FILL-1	router-only at guard introduction: WebAuthn passwordless login
+POST /scim/v2/Groups	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+POST /scim/v2/Users	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+PUT /api/v1/alert-escalation-policies/{}	OPENAPI-FILL-1	router-only at guard introduction: alert escalation policies
+PUT /api/v1/notification-channels/{}/retry-policy	OPENAPI-FILL-1	router-only at guard introduction: notification channel retry policy
+PUT /scim/v2/Groups/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
+PUT /scim/v2/Users/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)

@@ -1,0 +1,19 @@
+{
+  "name": "real merge_group run 50652483394 (PR #5784): the PR already contains the group base, main delta empty",
+  "source": "gh api pulls/5784, actions/runs/50652483394/jobs, commits/10eb7fe4/check-runs, compare/367a1ec8...10eb7fe4 (2026-12-20)",
+  "input": {
+    "run_id": "50652483394",
+    "pr": 5784,
+    "head": "10eb7fe4e95760d7c29f6d8af5e1213f69e0a0cb",
+    "base": "367a1ec87a27daf22d4905b083c5a7e4c30d187c",
+    "merge_base": "367a1ec87a27daf22d4905b083c5a7e4c30d187c",
+    "pr_checks": {"preflight": "success", "lint": "success"},
+    "pr_files": ["changelog.d/oracle-stream-1-helpers.md", "docs/fuzzing/stream-oracles.md", "docs/review-coverage.d/internal__fuzzutil__errlogcheck.tsv", "docs/review-coverage.d/internal__fuzzutil__reachcheck.tsv", "docs/review-coverage.d/internal__fuzzutil__streamcheck.tsv", "internal/backupfmt/stream_oracles_test.go", "internal/fuzzutil/errlogcheck/allowlist.d/README.md", "internal/fuzzutil/errlogcheck/errlogcheck.go", "internal/fuzzutil/errlogcheck/errlogcheck_test.go", "internal/fuzzutil/reachcheck/main_test.go", "internal/fuzzutil/reachcheck/planted_run_test.go", "internal/fuzzutil/reachcheck/reachcheck.go", "internal/fuzzutil/reachcheck/reachcheck_test.go", "internal/fuzzutil/streamcheck/streamcheck.go", "internal/fuzzutil/streamcheck/streamcheck_test.go", "internal/mcp/serve_fuzz_test.go", "internal/mcp/stream_oracles_test.go", "internal/releaseverify/fuzz_test.go", "internal/releaseverify/stream_oracles_test.go", "pkg/bundleverify/stream_oracles_test.go", "server/faultops/fuzz_storage_fault_operations_test.go", "server/faultops/main_test.go", "server/faultops/mixed_principal_authority_fuzz_test.go", "server/http/api_sequence_fuzz_test.go", "server/http/concurrent_linearizable_fuzz_test.go", "server/http/handlers/httpx/edge_decode_fuzz_test.go", "server/http/handlers/json_decode_boundedwork_fuzz_test.go", "server/http/handlers/scim_state_change_fuzz_test.go", "server/http/handlers/secrets_share_render_errmap_test.go", "server/http/main_test.go", "server/http/multitenant_isolation_fuzz_test.go", "server/http/revoke_oracle_test.go"],
+    "main_files": [],
+    "global_guard_dirs": ["./internal/core", "./internal/storage/store", "./server/http/handlers", "./server/http", "./internal/encryption", "./internal/config", "./server/grpc/services", "./internal/storage", "./server/grpc", "./internal/testutil/pgdsn", "./internal/storage/models", "./internal/keyfiles", "./internal/crypto", "./cli/cmd", "./internal/testutil/sqlitetest", "./scripts/ci"],
+    "results": {"preflight": "success", "lint": "success"},
+    "proven": {"preflight": false, "lint": false},
+    "errors": []
+  },
+  "expect": {"would_reuse": true, "would_reuse_strict": true, "disjoint_files": true, "full_result": "success", "reasons": []}
+}

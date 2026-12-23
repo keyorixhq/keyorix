@@ -340,6 +340,10 @@ left untouched by this decision:
 
 ## Verification
 
+**Note (ADR-108):** the `/system` proxy routes named below were deleted by ADR-108
+Phase 6, and the line numbers date from 2026-09; this section is the record of the
+checks run before acceptance, not a description of current code.
+
 Two checks were run, read-only, before accepting this ADR.
 
 ### 1. Immutability: what stops `bypasses_permission_checks` being set post-migration?

@@ -1,0 +1,2 @@
+### Testing
+- **Auth state machine differential across doors and backends.** The auth state machine is learned once over REST and once over gRPC (and, with PostgreSQL configured, once per storage backend) and the machines are compared with `mealy.Diff`; a confirmed difference fails unless `docs/fuzzing/transport-diff-allowlist.d/` accepts it with a citation. Identity-swap and existence post-checks run on every learned state. On demand (`KEYORIX_AUTH_FSM_TRANSPORT=1`, `KEYORIX_AUTH_FSM_BACKEND=1`); the seed flows run in every CI run. See `docs/fuzzing/transport-diff.md`.

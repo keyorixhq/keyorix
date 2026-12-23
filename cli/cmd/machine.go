@@ -10,13 +10,18 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
+	"github.com/keyorixhq/keyorix/pkg/machinetypes"
 )
 
 var machineCmd = &cobra.Command{
@@ -89,14 +94,15 @@ func findMachineByRef(client *apiclient.ClientWithResponses, projectID int, ref 
 	}
 	if id, err := strconv.Atoi(ref); err == nil {
 		for _, m := range identities {
-			if derefInt(m.Id) == id {
+			if m.Id != nil && *m.Id == id {
 				return m, nil
 			}
 		}
 		return apiclient.MachineIdentity{}, fmt.Errorf("machine identity %q not found in project", ref)
 	}
 	for _, m := range identities {
-		if derefStr(m.Name) == ref {
+		// An entry without an id cannot be addressed: its later requests would go to machine 0.
+		if m.Id != nil && derefStr(m.Name) == ref {
 			return m, nil
 		}
 	}
@@ -122,7 +128,7 @@ var machineCreateCmd = &cobra.Command{
 func init() {
 	machineCreateCmd.Flags().StringVar(&machineCreateProjectName, "project", "", "Project name or numeric ID")
 	machineCreateCmd.Flags().StringVar(&machineCreateName, "name", "", "Machine identity name (required)")
-	machineCreateCmd.Flags().StringVar(&machineCreateType, "type", "other", "Identity type: ci | k8s | service | automation | other | node")
+	machineCreateCmd.Flags().StringVar(&machineCreateType, "type", "other", "Identity type: "+machinetypes.Usage())
 	machineCreateCmd.Flags().StringVar(&machineCreateDescription, "description", "", "Description")
 	machineCreateCmd.Flags().StringVar(&machineCreateClassification, "classification", "", "Data classification: public | internal | confidential | restricted")
 	machineCmd.AddCommand(machineCreateCmd)
@@ -160,7 +166,7 @@ func runMachineCreate(cmd *cobra.Command, args []string) error {
 	}
 	m := *resp.JSON201.Data.MachineIdentity
 	fmt.Printf("Machine identity created: id=%d name=%q type=%s state=%s\n",
-		derefInt(m.Id), derefStr(m.Name), derefStr(m.IdentityType), string(derefState(m.State)))
+		derefInt(m.Id), derefStr(m.Name), cliout.SanitizeForTerminal(derefStr(m.IdentityType)), string(derefState(m.State)))
 	return nil
 }
 
@@ -207,7 +213,7 @@ func runMachineList(cmd *cobra.Command, args []string) error {
 			if len(desc) > 40 {
 				desc = desc[:37] + "..."
 			}
-			fmt.Printf("%-5d %-24s %-12s %-10s %s\n", derefInt(m.Id), cliout.SanitizeForTerminal(derefStr(m.Name)), derefStr(m.IdentityType), string(derefState(m.State)), cliout.SanitizeForTerminal(desc))
+			fmt.Printf("%-5d %-24s %-12s %-10s %s\n", derefInt(m.Id), cliout.SanitizeForTerminal(derefStr(m.Name)), cliout.SanitizeForTerminal(derefStr(m.IdentityType)), string(derefState(m.State)), cliout.SanitizeForTerminal(desc))
 		}
 		return nil
 	})
@@ -244,7 +250,7 @@ func runMachineDescribe(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Printf("ID:          %d\n", derefInt(m.Id))
 	fmt.Printf("Name:        %s\n", cliout.SanitizeForTerminal(derefStr(m.Name)))
-	fmt.Printf("Type:        %s\n", derefStr(m.IdentityType))
+	fmt.Printf("Type:        %s\n", cliout.SanitizeForTerminal(derefStr(m.IdentityType)))
 	fmt.Printf("State:       %s\n", string(derefState(m.State)))
 	fmt.Printf("Project ID:  %d\n", derefInt(m.ProjectId))
 	if desc := derefStr(m.Description); desc != "" {
@@ -300,7 +306,7 @@ var machineMigrateFromUserCmd = &cobra.Command{
 
 func init() {
 	machineMigrateFromUserCmd.Flags().StringVar(&machineMigrateProjectName, "project", "", "Project for the new machine identity")
-	machineMigrateFromUserCmd.Flags().StringVar(&machineMigrateType, "type", "service", "Identity type: ci | k8s | service | automation | other")
+	machineMigrateFromUserCmd.Flags().StringVar(&machineMigrateType, "type", "service", "Identity type: "+machinetypes.Usage())
 	machineMigrateFromUserCmd.Flags().StringVar(&machineMigrateName, "name", "", "Machine identity name (defaults to the username)")
 	machineMigrateFromUserCmd.Flags().BoolVar(&machineMigrateKeepUser, "keep-user", false, "Leave the source user active (default: suspend it)")
 	machineCmd.AddCommand(machineMigrateFromUserCmd)
@@ -333,7 +339,7 @@ func runMachineMigrateFromUser(cmd *cobra.Command, args []string) error {
 	}
 	m := *resp.JSON201.Data.MachineIdentity
 	fmt.Printf("Migrated user %q to machine identity: id=%d name=%q type=%s state=%s\n",
-		username, derefInt(m.Id), derefStr(m.Name), derefStr(m.IdentityType), string(derefState(m.State)))
+		username, derefInt(m.Id), derefStr(m.Name), cliout.SanitizeForTerminal(derefStr(m.IdentityType)), string(derefState(m.State)))
 	if !machineMigrateKeepUser {
 		fmt.Println("Source user suspended (login blocked). Use `keyorix user reactivate` to restore.")
 	}
@@ -397,10 +403,42 @@ func runMachineGrantRole(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to grant role: %w", err)
 	}
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
-		return apiError("grant machine role", resp.StatusCode(), resp.Body)
+		return machineGrantRoleStatusError("grant machine role", resp.StatusCode(), resp.Body)
 	}
-	fmt.Printf("Granted role '%s' to machine identity '%s'\n", machineGrantRoleName, derefStr(m.Name))
+	fmt.Printf("Granted role '%s' to machine identity '%s'\n", machineGrantRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)))
 	return nil
+}
+
+// agentRefusalTexts are the reasons the server gives when it refuses to let an `agent` identity
+// hold an administrative role or permission (core.ErrAgentAdminRoleDenied and
+// core.ErrAgentRoleWideningDenied, ADR-061 Amendment 1). The CLI is a separate module and cannot
+// import them, so the match is on their text; TestAgentRefusalTextsMatchTheServer pins it.
+var agentRefusalTexts = []string{
+	"an agent identity cannot hold an administrative role",
+	"an agent identity cannot hold an administrative permission",
+}
+
+// machineGrantRoleStatusError is apiError with the generic 403 hint dropped for an agent
+// refusal. The caller has the permission; it is the target identity type that cannot hold the
+// role, so "ask a project admin" is misleading. The server's own reason already names what to
+// grant instead and is kept as it is. Only the generic 403 hint is replaced, so a hint chosen
+// from the server's error code is kept, and any other 403 keeps the generic hint.
+func machineGrantRoleStatusError(what string, status int, body []byte) error {
+	err := apiError(what, status, body)
+	generic := statusHint(what, status)
+	if status != http.StatusForbidden || generic == "" || !strings.HasSuffix(err.Error(), generic) {
+		return err
+	}
+	var eb apiErrorBody
+	if json.Unmarshal(body, &eb) != nil {
+		return err
+	}
+	for _, reason := range agentRefusalTexts {
+		if strings.Contains(eb.Message, reason) {
+			return withExitCode(statusExitCode(status), errors.New(strings.TrimSuffix(err.Error(), generic)))
+		}
+	}
+	return err
 }
 
 var machineRevokeRoleCmd = &cobra.Command{
@@ -445,7 +483,7 @@ func runMachineRevokeRole(cmd *cobra.Command, args []string) error {
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
 		return apiError("revoke machine role", resp.StatusCode(), resp.Body)
 	}
-	fmt.Printf("Revoked role '%s' from machine identity '%s'\n", machineRevokeRoleName, derefStr(m.Name))
+	fmt.Printf("Revoked role '%s' from machine identity '%s'\n", machineRevokeRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)))
 	return nil
 }
 

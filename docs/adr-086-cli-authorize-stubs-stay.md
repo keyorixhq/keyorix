@@ -2,6 +2,9 @@
 
 ## Status
 
+**Note (ADR-108):** `RemoteStorage`, the type whose stubs this ADR keeps, was deleted
+by ADR-108 Phase 6; the ADR is the record of that decision, not of current code.
+
 **Accepted (2026-08-28).** Partially corrects ADR-083's "Deferred work"
 section: `GetUserRoleIDsAt`, `GetUserGroupRoleIDsAt`, and
 `RoleSetHasPermission` are **not** part of the now-dead

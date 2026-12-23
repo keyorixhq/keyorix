@@ -1,0 +1,1 @@
+scripts/fuzzing/repro2http/cmd/repro2http	none	-	thin command-line entrypoint that prints the reproducer inventory; developer tooling, not linked into any shipped binary	main-wiring

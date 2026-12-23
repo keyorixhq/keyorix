@@ -70,14 +70,27 @@ func TestLogin_PasswordExpiryGateFaultCostsTheSameAsAWrongPassword(t *testing.T)
 type commitThenPanicRecoveryConsume struct {
 	corestorage.Storage
 	fired atomic.Bool
+	root  *commitThenPanicRecoveryConsume // non-nil on a transaction handle: shares root's fired flag
 }
 
 func (s *commitThenPanicRecoveryConsume) ConsumeMFARecoveryCode(ctx context.Context, userID uint, codeHash string, now time.Time) (bool, error) {
-	if s.fired.CompareAndSwap(false, true) {
+	fired := &s.fired
+	if s.root != nil {
+		fired = &s.root.fired
+	}
+	if fired.CompareAndSwap(false, true) {
 		_, _ = s.Storage.ConsumeMFARecoveryCode(ctx, userID, codeHash, now)
 		panic("injected panic after commit: ConsumeMFARecoveryCode")
 	}
 	return s.Storage.ConsumeMFARecoveryCode(ctx, userID, codeHash, now)
+}
+
+// WithTransaction hands the callback a wrapped handle too: the login consume runs
+// inside a transaction (#5612), and the fixture must still intercept it there.
+func (s *commitThenPanicRecoveryConsume) WithTransaction(ctx context.Context, fn func(corestorage.Storage) error) error {
+	return s.Storage.WithTransaction(ctx, func(tx corestorage.Storage) error {
+		return fn(&commitThenPanicRecoveryConsume{Storage: tx, root: s})
+	})
 }
 
 // TestVerifyMFA_RecoveryCodeConsumePanicIsAnsweredLikeItsError is #3557 (2).

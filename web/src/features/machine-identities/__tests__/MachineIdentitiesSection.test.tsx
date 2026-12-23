@@ -42,7 +42,13 @@ vi.mock('../api', () => ({
     useIssueMachineToken: () => ({ mutate: vi.fn(), isPending: false }),
     useRevokeMachineToken: () => ({ mutate: vi.fn(), isPending: false }),
     useClassifyMachineToken: () => ({ mutate: vi.fn(), isPending: false }),
+    // MachineRolesPanel (also rendered when a row is expanded).
+    useMachineRoles: () => ({ data: [], isLoading: false }),
+    useGrantMachineRole: () => ({ mutate: vi.fn(), isPending: false }),
+    useRevokeMachineRole: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+
+vi.mock('../../admin/useRbac', () => ({ useRoles: () => ({ data: [] }) }));
 
 vi.mock('../../auth', () => ({
     useAuth: () => ({ isAdmin }),
@@ -241,6 +247,7 @@ describe('MachineIdentitiesSection', () => {
 
         fireEvent.click(toggle);
         expect(screen.getByText('No tokens issued yet.')).toBeInTheDocument();
+        expect(screen.getByText('Roles in this project')).toBeInTheDocument();
 
         fireEvent.click(toggle);
         expect(screen.queryByText('No tokens issued yet.')).not.toBeInTheDocument();

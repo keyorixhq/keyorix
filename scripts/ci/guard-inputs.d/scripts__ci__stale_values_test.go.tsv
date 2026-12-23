@@ -1,0 +1,1 @@
+scripts/ci/stale_values_test.go	scripts/ci/stale-values.py,scripts/ci/stale_values_unittest.py	STALE-VALUES-1: the detector's unit tests; they run the two scripts against throwaway git repos built in a temp dir and read nothing else in the tree

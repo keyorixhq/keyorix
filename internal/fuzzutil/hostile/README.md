@@ -13,6 +13,7 @@ external systems. Rules, oracles and planted-defect table: [RULES.md](RULES.md)
 | `server.go` | `Harness`: local httptest backend serving a VALID response per `Route`, a sentinel "internal address" server, framing/encoding/redirect/fault injection, per-request `Served` records |
 | `run.go` | `Run` (deadline, hang, panic, allocation, canary), `Finish` (goroutine/FD leak, request ceiling, redirect/SSRF-ish, reporting), `KX_HOSTILE_ALLOW` |
 | `known.go` | `Known` (a target's triaged, still-open findings), `Evaluate`, `RequireKnownReproduces` |
+| `replies.go` | upstream-response oracle: `ReplyMutations` (every single named mutation of one valid reply), `JudgeReply` (refuse or pristine result, no state or residue left), `RunReplyOracle`, `SplitReplyProblems` (known-open rows); see docs/fuzzing/failopen-oracle.md |
 | `selftest_test.go` | nine planted-defect toy clients plus a control; run `go test ./internal/fuzzutil/hostile/` |
 | `known_selftest_test.go` | the `Known` filter, the no-response replay rule and the body cap, each in both directions |
 

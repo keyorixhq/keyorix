@@ -52,7 +52,8 @@ vi.mock('../pages/integrations/KeyorixConnectPage', () => ({
     KeyorixConnectPage: () => <div>Keyorix Connect</div>,
 }));
 vi.mock('../pages/integrations/SdksPage', () => ({ SdksPage: () => <div>SDKs & CLI</div> }));
-vi.mock('../pages/roadmap/RoadmapPage', () => ({ RoadmapPage: () => <div>Roadmap</div> }));
+vi.mock('../pages/integrations/McpPage', () => ({ McpPage: () => <div>MCP Page</div> }));
+vi.mock('../pages/integrations/KubernetesPage', () => ({ KubernetesPage: () => <div>Kubernetes Page</div> }));
 
 // ── Layout: real guards + stub Layout ────────────────────────────────────────
 // The route guards (ProtectedRoute, PublicRoute, AdminRoute, RequirePasswordChange)
@@ -156,6 +157,8 @@ describe('App', () => {
             ['/profile', 'Profile Page'],
             ['/audit', 'Audit Log'],
             ['/integrations/sdks', 'SDKs & CLI'],
+            ['/integrations/mcp', 'MCP Page'],
+            ['/integrations/kubernetes', 'Kubernetes Page'],
             ['/secrets/rotation', 'Rotation Policies'],
             ['/secrets/expiry', 'Secret Expiry'],
             ['/secrets/health', 'Secrets Health'],
@@ -166,7 +169,6 @@ describe('App', () => {
             ['/settings/appearance', 'Appearance'],
             ['/compliance', 'Compliance'],
             ['/integrations/connect', 'Keyorix Connect'],
-            ['/roadmap', 'Roadmap'],
         ])('renders %s for an authenticated user', async (path, expectedText) => {
             setAuth({ isAuthenticated: true, user: { role: 'user' } });
             renderAt(path);
@@ -178,11 +180,16 @@ describe('App', () => {
         it.each([
             ['admin', 'Admin Page'],
             ['system_admin', 'Admin Page'],
-            ['user', 'Dashboard Page'],
         ])('/admin renders %s -> %s', async (role, expectedText) => {
             setAuth({ isAuthenticated: true, user: { role } });
             renderAt('/admin');
             expect(await screen.findByText(expectedText)).toBeInTheDocument();
+        });
+
+        it('/admin explains the area to a plain user instead of redirecting', async () => {
+            setAuth({ isAuthenticated: true, user: { role: 'user' } });
+            renderAt('/admin');
+            expect(await screen.findByRole('heading', { name: 'Access Control' })).toBeInTheDocument();
         });
 
         it.each([
@@ -207,22 +214,30 @@ describe('App', () => {
         });
 
         it.each([
-            '/admin/billing',
-            '/admin/groups',
-            '/admin/notification-channels',
-            '/settings/health',
-            '/settings/auth',
-            '/settings/encryption',
-            '/settings/license',
-            '/admin/users/42',
-            '/admin/service-accounts',
-            '/admin/api-tokens',
-            '/admin/machine-identities',
-        ])('redirects a non-admin to the dashboard from %s', async (path) => {
+            ['/admin/groups', 'Access Control'],
+            ['/admin/users/42', 'Access Control'],
+            ['/admin/machine-identities', 'Access Control'],
+            ['/admin/notification-channels', 'Integrations'],
+            ['/settings/health', 'Settings'],
+            ['/settings/auth', 'Settings'],
+            ['/settings/encryption', 'Settings'],
+            ['/settings/license', 'Settings'],
+        ])('shows a non-admin the "ask your administrator" page for %s', async (path, area) => {
             setAuth({ isAuthenticated: true, user: { role: 'user' } });
             renderAt(path);
-            expect(await screen.findByText('Dashboard Page')).toBeInTheDocument();
+            expect(await screen.findByRole('heading', { name: area })).toBeInTheDocument();
+            expect(screen.getByText(/ask your administrator/i)).toBeInTheDocument();
+            expect(screen.queryByText('Dashboard Page')).not.toBeInTheDocument();
         });
+
+        it.each(['/admin/billing', '/admin/service-accounts', '/admin/api-tokens'])(
+            'still redirects a non-admin to the dashboard from %s',
+            async (path) => {
+                setAuth({ isAuthenticated: true, user: { role: 'user' } });
+                renderAt(path);
+                expect(await screen.findByText('Dashboard Page')).toBeInTheDocument();
+            }
+        );
     });
 
     describe('RequirePasswordChange gate', () => {
@@ -264,6 +279,13 @@ describe('App', () => {
         it('renders the not-found page for an unknown URL when authenticated', async () => {
             setAuth({ isAuthenticated: true, user: { role: 'user' } });
             renderAt('/definitely-not-a-route');
+            expect(await screen.findByText('Page not found')).toBeInTheDocument();
+        });
+
+        // D10: the roadmap page was removed from the product UI.
+        it('renders the not-found page for /roadmap when authenticated', async () => {
+            setAuth({ isAuthenticated: true, user: { role: 'user' } });
+            renderAt('/roadmap');
             expect(await screen.findByText('Page not found')).toBeInTheDocument();
         });
 

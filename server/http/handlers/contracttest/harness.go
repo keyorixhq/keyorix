@@ -28,8 +28,14 @@ import (
 //
 // kin-openapi v0.152 replaced the package-level
 // openapi3.SchemaErrorDetailsDisabled switch with this per-validation option.
+//
+// IncludeResponseStatus makes a status the operation does not declare (and no
+// `default` covers) a failure: kin-openapi otherwise finds no response
+// definition and returns nil, so a handler answering an undeclared status would
+// pass with whatever body it wrote.
 var responseValidationOptions = &openapi3filter.Options{
 	SchemaValidationOptions: []openapi3.SchemaValidationOption{openapi3.DisableSchemaErrorDetails()},
+	IncludeResponseStatus:   true,
 }
 
 var (

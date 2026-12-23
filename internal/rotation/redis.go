@@ -39,6 +39,11 @@ func NewRedisExecutor(name, dsn string, allowedRefs []string) *RedisExecutor {
 func (e *RedisExecutor) Name() string { return e.name }
 func (e *RedisExecutor) Type() string { return "redis" }
 
+// CheckRef applies the allowed_refs gate Rotate applies, without connecting (ports.RotationRefChecker).
+func (e *RedisExecutor) CheckRef(ref string) error {
+	return checkRefAllowed("redis", "user", e.name, e.allowedRefs, ref)
+}
+
 func (e *RedisExecutor) conn(ctx context.Context) (redisConn, error) {
 	if e.newConn != nil {
 		return e.newConn(ctx, e.dsn)

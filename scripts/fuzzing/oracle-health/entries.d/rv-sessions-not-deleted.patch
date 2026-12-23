@@ -1,0 +1,12 @@
+diff --git a/internal/core/account_sessions.go b/internal/core/account_sessions.go
+--- a/internal/core/account_sessions.go
++++ b/internal/core/account_sessions.go
+@@ -73,7 +73,7 @@ func (c *KeyorixCore) RevokeUserSessions(ctx context.Context, adminID, userID ui
+ 	// after the eviction below, so the audit log never delays the force-logout.
+ 	aid := adminID
+ 	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+-		if err := tx.DeleteSessionsForUserExcept(ctx, userID, 0); err != nil {
++		if err := error(nil); err != nil {
+ 			return fmt.Errorf("failed to revoke sessions: %w", err)
+ 		}
+ 		c.writeAuditEventFullOn(ctx, tgt, EventUserSessionsRevoked, &aid, nil, nil, "",

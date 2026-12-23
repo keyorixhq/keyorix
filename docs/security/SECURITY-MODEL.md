@@ -23,7 +23,7 @@ Keyorix-operated cloud in the secret-resolution path, by design (see
 ## In scope
 
 - The Keyorix server process: encryption at rest, authentication
-  (sessions, PAT, machine identity, OIDC, SAML SSO, TOTP, WebAuthn),
+  (sessions, PAT, machine identity, OIDC, SAML SSO, TOTP, WebAuthn as a server API only, off by default),
   scoped RBAC, the audit hash chain.
 - The REST and gRPC API surface, and every client that talks to it
   (web UI, CLI in remote mode, SDKs, the Kubernetes operator/sync

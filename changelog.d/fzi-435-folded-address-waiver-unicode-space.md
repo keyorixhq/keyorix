@@ -1,0 +1,2 @@
+### Testing
+- **The folded-To-address fuzz waiver now models the standard library's trim exactly.** `quirks.StdlibCollapsesFoldedAddress` trimmed each folded line with `strings.TrimSpace`, which also strips Unicode spaces such as U+2000, while the header reader behind `net/mail` trims only space and tab. A recipient whose quoted local part held a Unicode space next to the fold failed the setup-link `M3 ADDRESS` oracle although the header was correct. No production code changed.

@@ -1,0 +1,2 @@
+### Documentation
+- MCP: `docs/howto-enable-mcp.md` is rewritten around the agent identity (`--type agent`), the explicit `project_agent_static_values` release grant, the refusals an assistant sees and the audit rows, with output from a real run. `docs/mcp.md`, ADR-061 (status of Amendment 1) and the MCP threat model (MCP-1, MCP-4, new MCP-8 header bypass, MCP-9 value in the model's context) match what is on `main`. Upgrade note: existing `keyorix-mcp` setups with a non-agent token stop returning values (`docs/upgrading.d/mcp-agent-identity.md`).

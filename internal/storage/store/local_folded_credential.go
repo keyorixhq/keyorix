@@ -103,6 +103,7 @@ func (ls *LocalStorage) getMachineCredentialFolded(ctx context.Context, hash str
 	}
 	// single_writer: the statement's last answer when the guard vouches for
 	// it (local_folded_credential_memo.go); otherwise the statement runs.
+	tok := ls.secretMetaCache.token() // before the read, see GetSecret
 	c, identityState, nodeRows, ok := ls.foldedStatement(ctx, q, args, pf.WantScheduleVersion, query)
 	if !ok {
 		// No credential row (or a failure): the plain statement answers, with
@@ -112,7 +113,7 @@ func (ls *LocalStorage) getMachineCredentialFolded(ctx context.Context, hash str
 	if nodeRows == nil {
 		return c, identityState, nil, true
 	}
-	stamp, perm, sched := readPathPrefetchFromRows(pf, secretID, cached.node, nodeRows)
+	stamp, perm, sched := readPathPrefetchFromRows(pf, secretID, cached.node, nodeRows, tok)
 	return c, identityState, &foldedNodeState{stamp: stamp, entryGeneration: cached.generation, perm: perm, sched: sched}, true
 }
 

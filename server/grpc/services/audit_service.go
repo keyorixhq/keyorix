@@ -158,6 +158,12 @@ func (s *AuditGRPCService) reauthorizeAuditStream(ctx context.Context, actor *in
 	if err != nil || !u.IsActive || core.AccountLoginBlocked(u.ID, u.AccountState) {
 		return status.Error(codes.PermissionDenied, "account is no longer active")
 	}
+	// A restricted account (pending_first_login, password_reset_required) is
+	// refused per call by enforceGRPCAccessPolicy; the open stream ends on the
+	// tick too (#5819).
+	if core.AccountRestricted(u.AccountState) {
+		return status.Error(codes.PermissionDenied, "password change required before access")
+	}
 	if actor.SessionID != nil {
 		if live, err := s.core.SessionStillLive(ctx, *actor.SessionID); err != nil || !live {
 			return status.Error(codes.PermissionDenied, "session no longer active")
@@ -547,6 +553,13 @@ func (s *AuditGRPCService) StreamAuditLogs(req *pb.StreamAuditLogsRequest, strea
 			// Dedicated re-auth ticker fires on its own schedule regardless of event
 			// volume — high-frequency wakes can no longer starve this check (#108).
 			if err := s.reauthorizeAuditStream(ctx, actor); err != nil {
+				// The select picks at random when the client cancel and this tick are
+				// both ready, and the re-authorization reads storage on the cancelled
+				// context: that read failure is the client leaving, not a refusal
+				// (#5848). A failure with a live context still ends the stream closed.
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return ctxErr
+				}
 				return err
 			}
 		case <-wake:

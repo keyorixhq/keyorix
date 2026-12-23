@@ -1,0 +1,1 @@
+database/sql.(*DB).connectionCleaner	idle-connection reaper of a *sql.DB that a test or factory opened and did not Close (ends only on DB.Close); bounded by the test process, TEST-ARTIFACT triaged in docs/testing/leakcheck.md

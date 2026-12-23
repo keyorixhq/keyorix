@@ -48,6 +48,11 @@ type Executor = ports.RotationExecutor
 // doc comment above for why.
 type GeneratingExecutor = ports.GeneratingRotationExecutor
 
+// CommitAwareGenerator is a GeneratingExecutor that stores the new value (through the
+// commit callback) before it deletes any prior credential. A type alias of
+// ports.CommitAwareGenerator, which carries the full contract.
+type CommitAwareGenerator = ports.CommitAwareGenerator
+
 // Manager holds the configured rotation executors, keyed by name.
 type Manager struct {
 	execs map[string]Executor
@@ -69,6 +74,23 @@ func NewManager(execs []Executor) *Manager {
 func (m *Manager) Get(name string) (Executor, bool) {
 	e, ok := m.execs[name]
 	return e, ok
+}
+
+// CheckRef reports whether the named backend would accept ref under its allowed_refs, without
+// contacting the upstream. A backend that cannot say (no ports.RotationRefChecker, or not
+// registered) returns nil: the rotation-time check still applies to it.
+func (m *Manager) CheckRef(name, ref string) error {
+	e, ok := m.execs[name]
+	if !ok {
+		return nil
+	}
+	if u, ok := e.(interface{ unwrapInner() Executor }); ok {
+		e = u.unwrapInner()
+	}
+	if chk, ok := e.(ports.RotationRefChecker); ok {
+		return chk.CheckRef(ref)
+	}
+	return nil
 }
 
 // Names lists the configured backend names (for discovery), in no particular order.
@@ -95,6 +117,23 @@ func (m *Manager) Names() []string {
 // the operator's own choice already delimits it), or ref's very next character after the
 // prefix is.
 func prefixAllowed(allowed []string, ref string) bool { return quote.PrefixAllowed(allowed, ref) }
+
+// checkRefAllowed is the configuration-time form of the allowed_refs gate each executor
+// applies in Rotate/GenerateUpstream (ports.RotationRefChecker): same fail-closed rule, same
+// wording, no upstream call. kind is the backend type prefix, subject what ref names (role,
+// user, account).
+func checkRefAllowed(kind, subject, backend string, allowed []string, ref string) error {
+	if ref == "" {
+		return fmt.Errorf("%s: %s name (ref) is required", kind, subject)
+	}
+	if len(allowed) == 0 {
+		return fmt.Errorf("%s: backend %q has no allowed_refs configured — refusing to rotate (fail-closed)", kind, backend)
+	}
+	if !prefixAllowed(allowed, ref) {
+		return fmt.Errorf("%s: %s %q is not permitted by backend %q's allowed_refs", kind, subject, ref, backend)
+	}
+	return nil
+}
 
 // sqlStringLiteral matches a single-quoted SQL string literal, including the
 // standard ”-doubling escape for an embedded quote (used by both PostgreSQL

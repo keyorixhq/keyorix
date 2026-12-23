@@ -68,8 +68,10 @@ cryptography).
   publicly-trusted certificate for a real domain) or at the server itself for the
   single-binary deployment. HSTS and a strict Content-Security-Policy
   (`script-src 'self'`) are shipped.
-- **No plaintext in logs** — audited across every sink: no secret values,
-  passphrases, key bytes, or raw tokens are ever logged. Tokens are SHA-256
+- **No plaintext in logs** — no secret values, passphrases, key bytes, or raw
+  tokens are written to logs by design. Log redaction is tested
+  (`internal/logging/redaction_fuzz_test.go`, `server/middleware/logger_query_test.go`),
+  but not exhaustively verified for every log sink. Tokens are SHA-256
   hashed before use; API keys are masked.
 
 **Status:** Shipped (in-transit TLS is Operator-configured — enable the profile
@@ -128,11 +130,14 @@ authentication).
 - **Credential delivery** — single-use, hashed-at-rest setup links (24h TTL) or a
   one-time generated password for out-of-band relay; no reusable credential is
   ever emailed.
-- **MFA / TOTP + WebAuthn** — **Shipped** (ADR-034, ADR-036): per-user opt-in
-  second factors with a two-step login (a short-lived single-use challenge gates
-  session issuance) — TOTP with single-use recovery codes (secret encrypted at
-  rest), and **phishing-resistant WebAuthn / passkeys** (origin-bound public-key
-  assertions, no exportable shared secret, FIDO clone detection). Either factor
+- **MFA / TOTP + WebAuthn** — **Shipped** (ADR-034, ADR-036): a second
+  factor (TOTP or WebAuthn) is required for password sign-in by default
+  (`security.require_mfa`, on unless set to false; existing installations get a
+  30-day grace window after upgrade), with a two-step login (a short-lived
+  single-use challenge gates session issuance) — TOTP with single-use recovery codes (secret encrypted at
+  rest), and WebAuthn / passkeys (origin-bound public-key
+  assertions, no exportable shared secret, FIDO clone detection; **server API only,
+  off by default, no web or CLI sign-in ceremony yet**). Either factor
   satisfies a `security.require_mfa` mandate (interactive sessions without a second
   factor are confined to enrolment; PAT / machine / OIDC are exempt). The mandate
   is enforceable **deployment-wide or per-project** (ADR-037: a sensitive project
@@ -192,7 +197,7 @@ wired and opt-in: `purge.enabled`, default off; it skips while a legal hold appl
 | Access control & authorisation | 21(2)(i) | ICT protection | A.5.15–5.18 | Shipped |
 | Cryptography | 21(2)(h) | data protection | A.8.24 | Shipped |
 | Logging & audit | 21(2) | detection/records | A.8.15–8.16 | Shipped |
-| Authentication & sessions | 21(2)(j) | — | A.5.17, 8.5 | Shipped (incl. TOTP MFA + WebAuthn/passkeys) |
+| Authentication & sessions | 21(2)(j) | — | A.5.17, 8.5 | Shipped (incl. TOTP MFA; WebAuthn/passkeys server API only, off by default) |
 | ICT third-party / continuity | 21(2)(d) | third-party risk | A.5.19–5.23 | Shipped |
 | Retention & disposal | 21(2) | record-keeping | A.8.10, 5.33 | Shipped (purge of soft-deleted records is opt-in) |
 

@@ -1,0 +1,1 @@
+scripts/ci/coverage_scope_test.go	scripts/ci/coverage-scope.sh,scripts/ci/coverage-scope-test.sh,Makefile,go.mod	COV-SCOPE-1: coverage-scope-test.sh calibrates the shipped/dev-only split the coverage floor reads (the real-tree cases read go list over the shipped builds)

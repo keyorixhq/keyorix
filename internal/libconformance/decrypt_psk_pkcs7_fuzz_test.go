@@ -82,19 +82,31 @@ func FuzzPKCS7DecryptUsingPSK(f *testing.F) {
 	seedEnv := buildPSKSeedEnvelope(f)
 
 	// Seed 0: good envelope, correct 8-byte DES key → exercises the happy path.
-	f.Add(seedEnv, pskSeedKey)
+	f.Add(seedEnv, pskSeedKey, uint8(0), uint8(0))
 	// Seed 1: good envelope, wrong key → error from cipher, not panic.
-	f.Add(seedEnv, []byte("wrongkey"))
+	f.Add(seedEnv, []byte("wrongkey"), uint8(0), uint8(0))
 	// Seed 2: good envelope, empty key → error, not panic.
-	f.Add(seedEnv, []byte{})
+	f.Add(seedEnv, []byte{}, uint8(0), uint8(0))
 	// Seed 3: minimal DER SEQUENCE, valid key → ErrNotEncryptedContent or parse error.
-	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, pskSeedKey)
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, pskSeedKey, uint8(0), uint8(0))
 	// Seed 4: BER-ish prefix (matches existing pkcs7 Parse seeds).
-	f.Add([]byte("0\x81\xc400\x02\x01\xf8"), pskSeedKey)
+	f.Add([]byte("0\x81\xc400\x02\x01\xf8"), pskSeedKey, uint8(0), uint8(0))
 	// Seed 5: empty envelope.
-	f.Add([]byte{}, pskSeedKey)
+	f.Add([]byte{}, pskSeedKey, uint8(0), uint8(0))
 
-	f.Fuzz(func(t *testing.T, envelope []byte, psk []byte) {
+	addDecryptPSKScenarioSeeds(f)
+
+	f.Fuzz(func(t *testing.T, envelope []byte, psk []byte, scen, tamper uint8) {
+		if scen != 0 {
+			// strengthened constructed message: envelope is the plaintext, psk seeds the key
+			var msg string
+			fuzzutil.Guard(t.Fatalf, "pkcs7.DecryptUsingPSK-scenario", func() {
+				msg = checkDecryptPSKScenario(t, realPSKDecrypt, scen, tamper, envelope, psk)
+			})
+			if msg != "" {
+				t.Fatalf("constructed-message oracle: %s", msg)
+			}
+		}
 		var m0, m1 runtime.MemStats
 		runtime.ReadMemStats(&m0)
 

@@ -35,7 +35,7 @@ func TestBundleImport_ListsRemovedStaleFiles(t *testing.T) {
 // still prints the override audit line, and the re-run completes the import.
 func TestBundleImport_AfterCommitFailureSaysRerun(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Skip("chmod read-only is not enforced for uid 0; the failure this test provokes cannot occur")
+		t.Skip("root ignores file-mode write protection, so the read-only fixture cannot fail")
 	}
 	f := newBundleCLIFixture(t, "0.98.0")
 	stateDir := t.TempDir()
@@ -126,7 +126,7 @@ func TestBundleImport_DocumentedRecoveryPaths(t *testing.T) {
 // must say to re-run with --reset-install-state, and that re-run completes the import.
 func TestBundleImport_ExternalRecordFailureOnUpgradeRecovers(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Skip("chmod read-only is not enforced for uid 0; the failure this test provokes cannot occur")
+		t.Skip("root ignores file-mode write protection, so the read-only fixture cannot fail")
 	}
 	f := newBundleCLIFixture(t, "0.98.0")
 	stateDir := t.TempDir()

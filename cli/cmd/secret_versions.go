@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ── versions ────────────────────────────────────────────────────────────────────
@@ -79,7 +80,7 @@ func runSecretVersions(cmd *cobra.Command, args []string) error {
 func displayVersionsTable(secret *apiclient.Secret, versions []apiclient.SecretVersion, totalReads *int) {
 	fmt.Println("Secret Versions")
 	fmt.Println("==================")
-	fmt.Printf("Secret: %s (ID: %d)\n", derefStr(secret.Name), derefSecretInt(secret.Id))
+	fmt.Printf("Secret: %s (ID: %d)\n", cliout.SanitizeForTerminal(derefStr(secret.Name)), derefSecretInt(secret.Id))
 	fmt.Printf("Total Versions: %d\n", len(versions))
 	if totalReads != nil {
 		fmt.Printf("Total Reads: %d\n", *totalReads)
@@ -228,12 +229,12 @@ func runSecretDiff(_ *cobra.Command, args []string) error {
 }
 
 func printSecretDiff(secretName string, fromV, toV int, changes []apiclient.SecretVersionDiffChange, aclUserIDs []int, degraded bool) {
-	fmt.Printf("Secret: %s  (v%d -> v%d)\n\n", secretName, fromV, toV)
+	fmt.Printf("Secret: %s  (v%d -> v%d)\n\n", cliout.SanitizeForTerminal(secretName), fromV, toV)
 	if len(changes) == 0 {
 		fmt.Printf("No metadata changes between v%d and v%d.\n", fromV, toV)
 	} else {
 		for _, ch := range changes {
-			fmt.Printf("  %-20s %q -> %q\n", derefStr(ch.Field), derefStr(ch.OldValue), derefStr(ch.NewValue))
+			fmt.Printf("  %-20s %q -> %q\n", cliout.SanitizeForTerminal(derefStr(ch.Field)), derefStr(ch.OldValue), derefStr(ch.NewValue))
 		}
 	}
 	fmt.Println()
@@ -298,15 +299,15 @@ var versionCommentAddCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("failed to add comment: %w", err)
 		}
-		if resp.JSON200 == nil || resp.JSON200.Data == nil {
+		if resp.JSON201 == nil || resp.JSON201.Data == nil || resp.JSON201.Data.Comment == nil {
 			return httpStatusError("failed to add comment", resp.StatusCode(), resp.Body)
 		}
-		c := resp.JSON200.Data
+		c := resp.JSON201.Data.Comment
 		when := ""
 		if c.CreatedAt != nil {
 			when = c.CreatedAt.Format(time.RFC3339)
 		}
-		fmt.Printf("Comment added (id=%d) by %s at %s\n", derefSecretInt(c.Id), derefStr(c.Username), when)
+		fmt.Printf("Comment added (id=%d) by %s at %s\n", derefSecretInt(c.Id), cliout.SanitizeForTerminal(derefStr(c.Username)), when)
 		return nil
 	},
 }
@@ -352,7 +353,7 @@ var versionCommentListCmd = &cobra.Command{
 				if c.CreatedAt != nil {
 					when = c.CreatedAt.UTC().Format("2006-01-02 15:04:05")
 				}
-				fmt.Printf("  [%d] %s (%s): %s\n", derefSecretInt(c.Id), derefStr(c.Username), when, derefStr(c.Comment))
+				fmt.Printf("  [%d] %s (%s): %s\n", derefSecretInt(c.Id), cliout.SanitizeForTerminal(derefStr(c.Username)), when, cliout.SanitizeForTerminal(derefStr(c.Comment)))
 			}
 			return nil
 		})

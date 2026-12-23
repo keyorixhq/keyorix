@@ -1,0 +1,1 @@
+server/http/adr_temporal_replay_test.go	docs/fuzzing/adr-temporal*.tsv,docs/fuzzing/adr-temporal-*.d/*.tsv,docs/adr-*.md	ADR-TEMPORAL-1: replays the claim table, checks each quote against its cited ADR section, reads the questions table and the swap-allowlist and known-open entries, and walks server/ and internal/ test files for the existing-test column

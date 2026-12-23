@@ -1,0 +1,1 @@
+scripts/e2e/mp1	*	heavy	multi-process PostgreSQL cluster harness; skips itself without KEYORIX_TEST_PG_DSN (cluster_fuzz_test.go)

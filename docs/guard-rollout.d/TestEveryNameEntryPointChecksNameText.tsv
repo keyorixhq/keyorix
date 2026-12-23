@@ -1,0 +1,1 @@
+TestEveryNameEntryPointChecksNameText	internal/core	#5935	new core guard: every core function that stores a free-charset name reaches checkNameText; report-only until the first green nightly on main.

@@ -98,6 +98,9 @@ func TestSweepSecretVersions_DeserializeError(t *testing.T) {
 		SecretNodeID:   node.ID,
 		VersionNumber:  1,
 		EncryptedValue: []byte(`{bad json`),
+		// Envelope-row metadata, so the row reaches the deserialize step; an
+		// empty one is the plaintext marker, reported before it.
+		EncryptionMetadata: models.JSON(`{"algorithm":"AES-256-GCM"}`),
 	}
 	require.NoError(t, db.Create(ver).Error)
 

@@ -1,0 +1,1 @@
+intended~learned:extra-transition:login-ok:4xx>2xx	MODEL-WRONG	plain intended model predates reviewed amendment D3/D4 (lockout count not cleared by the password step); absent from reviewed~learned, so the reviewed model already predicts the learned output; the amendment cites the code comment

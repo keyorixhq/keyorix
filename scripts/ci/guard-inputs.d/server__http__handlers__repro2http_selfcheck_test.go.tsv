@@ -1,0 +1,1 @@
+server/http/handlers/repro2http_selfcheck_test.go	server/http/handlers/testdata/fuzz/FuzzFederatedLoginHandlers/*,server/http/handlers/openapi.yaml,server/http/openapi_exempt.d/*.tsv	parses the committed federated-login reproducer, converts the first request of its flow and replays it; reads the OpenAPI document and the exempt-route rows for route membership

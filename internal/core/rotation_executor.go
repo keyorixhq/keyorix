@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/ports"
@@ -63,7 +64,13 @@ const (
 // EventAutoRotationFailures audit row the caller writes for the rotation failure
 // itself (which is accurate regardless of whether this alert lands).
 func (c *KeyorixCore) notifyRotationFailures(ctx context.Context, projectID uint, failed map[uint]rotationFailureDetail) {
-	if len(failed) == 0 || c.notificationSink == nil {
+	if len(failed) == 0 {
+		return
+	}
+	// The in-app bell reaches a human on every install; the broadcast sink below only on
+	// one that configured a channel (a default install has none, and used to say nothing).
+	c.notifyRotationFailuresInApp(ctx, projectID, failed)
+	if c.notificationSink == nil {
 		return
 	}
 	// Allowlist: only the secret name reaches the external message. Deliberately
@@ -87,6 +94,47 @@ func (c *KeyorixCore) notifyRotationFailures(ctx context.Context, projectID uint
 	if !attempted {
 		log.Printf("rotation: %d secret(s) failed to rotate in project %d, but no configured notification channel could accept the alert (e.g. email-only with no broadcast destination) — the alert was NOT delivered", len(failed), projectID)
 	}
+}
+
+// NotificationRotationFailed marks the in-app notification that auto-rotation failed for
+// one or more secrets of a project.
+const NotificationRotationFailed = "rotation.failed"
+
+// notifyRotationFailuresInApp raises one in-app notification per project admin (the same
+// recipients and bell as the rotation reminders), so a failed auto-rotation reaches a human
+// even when no external notification channel is configured. Like the broadcast it names
+// only the secrets, never the upstream error text. A standing unread alert for the project
+// is not repeated on every scheduler run. Best-effort: it never fails the rotation run.
+func (c *KeyorixCore) notifyRotationFailuresInApp(ctx context.Context, projectID uint, failed map[uint]rotationFailureDetail) {
+	recipients, rerr := c.projectAdminRecipients(ctx, projectID) // partial result still notified (best-effort)
+	if rerr != nil {
+		log.Printf("SECURITY: auto-rotation: failed to fully resolve project %d admins (%d resolved), some admins may not be told of the rotation failure: %v", projectID, len(recipients), rerr)
+	}
+	names := make([]string, 0, len(failed))
+	for _, f := range failed {
+		names = append(names, fmt.Sprintf("%q", f.SecretName))
+	}
+	sort.Strings(names)
+	pid := projectID
+	title := fmt.Sprintf("Auto-rotation failed for %d secret(s) in %s", len(failed), c.projectLabel(ctx, projectID))
+	msg := "These secrets could not be auto-rotated and are not being kept fresh: " + strings.Join(names, ", ") +
+		". Check the server log and the audit log (rotation.failures_alerted); `keyorix rotation status` lists them as FAILED."
+	for _, uid := range recipients {
+		if c.unreadRotationFailure(ctx, uid, projectID) != nil {
+			continue
+		}
+		c.notifyWithSeverity(ctx, uid, NotificationRotationFailed, title, msg, &pid, "/rotation-policies", models.NotificationSeverityCritical)
+	}
+}
+
+// unreadRotationFailure returns the user's standing unread rotation-failure notification
+// for the project, or nil (also on a read error: prefer notifying over skipping).
+func (c *KeyorixCore) unreadRotationFailure(ctx context.Context, userID, projectID uint) *models.Notification {
+	n, err := c.storage.GetUnreadNotification(ctx, userID, NotificationRotationFailed, projectID)
+	if err != nil {
+		return nil
+	}
+	return n
 }
 
 // SetRotationManager wires the configured backend rotation executors (ADR-047) that
@@ -319,6 +367,7 @@ func (c *KeyorixCore) rotateProject(ctx context.Context, pid uint, ids []uint, d
 	// failure or dependency-driven deferral). Scoped to this project only (#391) and
 	// broadcast right after this project finishes, before moving on to the next.
 	failed, n := c.rotateProjectWaves(ctx, waves, due, dependsOnInRun)
+	c.restampFailedPolicies(ctx, ids, due, failed)
 	c.notifyRotationFailures(ctx, pid, failed)
 	if len(failed) > 0 {
 		// #G23: scoped to this project (pid is known here, unlike the old
@@ -418,7 +467,14 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	// backend that is unconfigured/unknown or whose upstream apply fails is skipped.
 	storeVal := val
 	incompleteMsg := ""
-	var leftover []string // the prior credentials a partial rotation left live, for the audit row
+	var leftover []string  // the prior credentials a partial rotation left live, for the audit row
+	alreadyStored := false // #5617: the backend ran the store through its commit callback
+	var alreadyStoredErr error
+	// The one store of the new value (a single call site). #5617: a commit-aware backend runs
+	// it through its commit callback and deletes the prior credential only after it succeeded.
+	store := func(v string) (*models.SecretNode, error) {
+		return c.RotateSecret(ctx, secret.ID, []byte(v), 0, "system:auto-rotation")
+	}
 	if secret.RotationBackend != "" {
 		// ROTATION-001: emit before calling upstream so a crash between upstream success
 		// and Keyorix store is visible in the audit trail as an orphaned "started" event.
@@ -436,15 +492,17 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			c.stampRotationState(ctx, policy.ID, RotationStateFailed, failed[secret.ID].Detail)
 			return false
 		}
-		upstreamVal, err := c.applyBackendRotation(ctx, secret, val)
+		applied, err := c.applyBackendRotationStoring(ctx, secret, val, store)
+		alreadyStored = applied.stored
+		alreadyStoredErr = applied.storeErr
 		var partial *ports.RotationPartialError
 		switch {
 		case errors.As(err, &partial):
 			// The upstream minted the new credential but a prior, possibly compromised one
 			// could not be removed. Store the new value (a cloud key API returns the key
-			// material only once, so discarding it would orphan a live key) but flag the
-			// rotation incomplete below so the run records a failure and alerts an operator
-			// to remove the leftover.
+			// material only once, so discarding it would orphan a live key; on the commit
+			// path it is already stored) but flag the rotation incomplete below so the run
+			// records a failure and alerts an operator to remove the leftover.
 			storeVal = partial.Value
 			leftover = partial.Leftover
 			// The rotation-state column and the failure detail name the leftover ids the backend
@@ -453,6 +511,16 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			log.Printf("auto-rotation: backend partial rotation of secret %d: %v", secret.ID, err)
 			incompleteMsg = fmt.Sprintf("via backend %q ref %q: the new credential was stored but a prior credential could not be removed (leftover %s; detail in the server log)",
 				secret.RotationBackend, secret.RotationRef, rotationLeftoverText(leftover))
+		case err != nil && applied.stored && applied.storeErr == nil:
+			// Commit path: the new value is stored, then the backend failed without naming a
+			// leftover. The prior credential's state is unknown, so record an incomplete rotation.
+			log.Printf("auto-rotation: backend error after the new credential of secret %d was stored: %v", secret.ID, err)
+			incompleteMsg = fmt.Sprintf("via backend %q ref %q: the new credential was stored but the backend reported an error afterwards, so a prior credential may still be live (leftover %s; detail in the server log)",
+				secret.RotationBackend, secret.RotationRef, rotationLeftoverText(nil))
+		case err != nil && applied.stored:
+			// Commit path: storing the new value failed. The backend kept the prior credential
+			// and removed the one it just created; the store-failure branch below records it.
+			log.Printf("auto-rotation: backend rotate secret %d: storing the new credential failed: %v", secret.ID, err)
 		case err != nil:
 			sid := secret.ID
 			pid := secret.ProjectID
@@ -467,13 +535,19 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			c.stampRotationState(ctx, policy.ID, RotationStateFailed, failed[secret.ID].Detail)
 			return false
 		default:
-			storeVal = upstreamVal
+			storeVal = applied.value
 		}
 	}
 	// The new version commits with its secret.rotated row (RotateSecret, attributed to
 	// "system:auto-rotation"); a refused row stores nothing and lands in the failure
-	// branch below. The secret.auto_rotated rows after it describe the policy run.
-	if _, rerr := c.RotateSecret(ctx, secret.ID, []byte(storeVal), 0, "system:auto-rotation"); rerr != nil {
+	// branch below. The secret.auto_rotated rows after it describe the policy run. On the
+	// commit path (#5617) the backend already ran that store before it deleted a prior
+	// credential, and its result is used here: never a second store.
+	rerr := alreadyStoredErr
+	if !alreadyStored {
+		_, rerr = store(storeVal)
+	}
+	if rerr != nil {
 		log.Printf("auto-rotation: rotate secret %d: %v", secret.ID, rerr)
 		failed[secret.ID] = rotationFailureDetail{SecretName: secret.Name, Detail: rotationStoreFailureDetail(errors.Is(rerr, ErrRotatedValueStoredSecretDeleted), errors.Is(rerr, ErrMutationAuditUnavailable))}
 		sid := secret.ID
@@ -487,6 +561,13 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 			c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
 				fmt.Sprintf("auto-rotation for secret %q: backend %q ref %q rotated upstream and the new value was stored, but the secret was deleted during the rotation: %v",
 					secret.Name, secret.RotationBackend, secret.RotationRef, rerr))
+		case alreadyStored:
+			// #5617 commit path: the new credential could not be stored, so the backend kept the
+			// prior credential and rolled back the one it created. Nothing drifted.
+			// audit-best-effort: run row of a failed store on the commit path; nothing was committed in Keyorix, the run's failure detail reports it too
+			c.writeAuditEventFull(ctx, EventSecretAutoRotated, nil, &sid, &pid, "",
+				fmt.Sprintf("auto-rotation FAILED for secret %q: backend %q ref %q created a new credential but storing it failed; the prior credential was not deleted and the backend rolled back the new one where it could (detail in the server log)",
+					secret.Name, secret.RotationBackend, secret.RotationRef))
 		case secret.RotationBackend != "":
 			// The upstream credential was rotated but storing the new value failed: the
 			// live credential and Keyorix's record have now DRIFTED. Audit it distinctly
@@ -533,6 +614,34 @@ func (c *KeyorixCore) rotateOneSecret(ctx context.Context, secret *models.Secret
 	return true
 }
 
+// restampFailedPolicies stamps RotationStateFailed again on every policy that had a secret
+// fail (or be deferred) in this project's run. rotateOneSecret stamps the policy per secret,
+// so a later success under the same policy would otherwise overwrite an earlier failure and
+// the failed secret would read as merely overdue: within one run a failure wins. The detail
+// is the failed secret's own fixed-words Detail, already stamped once by rotateOneSecret
+// (never upstream text); ids is iterated in discovery order so the choice is deterministic.
+func (c *KeyorixCore) restampFailedPolicies(ctx context.Context, ids []uint, due map[uint]*dueRotation, failed map[uint]rotationFailureDetail) { // nosemgrep: keyorix-unbounded-bulk-slice-param -- ids is this project's due secrets computed by the scheduler, not a raw client-supplied array
+	if len(failed) == 0 {
+		return
+	}
+	detail := map[uint]string{}
+	var order []uint
+	for _, id := range ids {
+		f, ok := failed[id]
+		if !ok {
+			continue
+		}
+		policyID := due[id].policy.ID
+		if _, seen := detail[policyID]; !seen {
+			order = append(order, policyID)
+		}
+		detail[policyID] = f.Detail
+	}
+	for _, policyID := range order {
+		c.stampRotationState(ctx, policyID, RotationStateFailed, detail[policyID])
+	}
+}
+
 // stampRotationState calls SetRotationState best-effort — a failure to persist
 // the execution-state marker must never abort or fail an otherwise-complete
 // rotation attempt, so it is logged rather than propagated.
@@ -577,28 +686,110 @@ func (c *KeyorixCore) rotationBackendLock(backend, ref string) *sync.Mutex {
 // rationale and its scope/limits (in-process only; does not close the orphan-on-crash
 // window, which is unrelated and out of scope here).
 func (c *KeyorixCore) applyBackendRotation(ctx context.Context, secret *models.SecretNode, candidate string) (string, error) {
-	if c.rotationManager == nil {
-		return "", fmt.Errorf("no rotation backends configured")
-	}
-	exec, ok := c.rotationManager.Get(secret.RotationBackend)
-	if !ok {
-		return "", fmt.Errorf("unknown rotation backend %q", secret.RotationBackend)
-	}
-	if secret.RotationRef == "" {
-		return "", fmt.Errorf("rotation_ref is required for backend rotation")
+	exec, err := c.resolveBackendExecutor(secret)
+	if err != nil {
+		return "", err
 	}
 
 	mu := c.rotationBackendLock(secret.RotationBackend, secret.RotationRef)
 	mu.Lock()
 	defer mu.Unlock()
 
-	if gen, ok := exec.(ports.GeneratingRotationExecutor); ok {
-		return gen.GenerateUpstream(ctx, secret.RotationRef)
+	return applyLegacyBackendRotation(ctx, exec, secret.RotationRef, candidate)
+}
+
+// resolveBackendExecutor returns the secret's configured rotation executor, or the error
+// applyBackendRotation and applyBackendRotationStoring both report for an unusable binding.
+func (c *KeyorixCore) resolveBackendExecutor(secret *models.SecretNode) (ports.RotationExecutor, error) {
+	if c.rotationManager == nil {
+		return nil, fmt.Errorf("no rotation backends configured")
 	}
-	if err := exec.Rotate(ctx, secret.RotationRef, candidate); err != nil {
+	exec, ok := c.rotationManager.Get(secret.RotationBackend)
+	if !ok {
+		return nil, fmt.Errorf("unknown rotation backend %q", secret.RotationBackend)
+	}
+	if secret.RotationRef == "" {
+		return nil, fmt.Errorf("rotation_ref is required for backend rotation")
+	}
+	return exec, nil
+}
+
+// applyLegacyBackendRotation is the pre-#5617 upstream call: the backend does all of its
+// work (a generating backend deletes the prior credential inside it) and returns the value
+// for the caller to store afterwards. The caller holds the (backend, ref) lock.
+func applyLegacyBackendRotation(ctx context.Context, exec ports.RotationExecutor, ref, candidate string) (string, error) {
+	if gen, ok := exec.(ports.GeneratingRotationExecutor); ok {
+		return gen.GenerateUpstream(ctx, ref)
+	}
+	if err := exec.Rotate(ctx, ref, candidate); err != nil {
 		return "", err
 	}
 	return candidate, nil
+}
+
+// backendStoreFunc stores the new credential value in Keyorix: RotateSecret bound to the
+// caller's secret, actor and attribution.
+type backendStoreFunc func(value string) (*models.SecretNode, error)
+
+// backendApplied is what applyBackendRotationStoring reports besides its error.
+type backendApplied struct {
+	// value is the value the CALLER must still store (legacy path only; empty once stored).
+	value string
+	// stored is true when the backend called commit and the store returned (success or not):
+	// the caller must not call RotateSecret again, whatever the returned error says. A store
+	// that panicked never returned, so stored stays false and the run is a plain failure.
+	stored bool
+	// updated and storeErr are the store's own results (commit path only). storeErr is also
+	// set for ErrRotatedValueStoredSecretDeleted, where the version IS stored (commit returned
+	// nil to the backend so the prior credential is still removed, as before #5617).
+	updated  *models.SecretNode
+	storeErr error
+}
+
+// applyBackendRotationStoring is applyBackendRotation for a caller that can store the new
+// value itself (#5617). A backend implementing ports.CommitAwareGenerator is handed a commit
+// callback that runs store, so the new credential is durably recorded in Keyorix BEFORE the
+// backend deletes any prior credential; if the store fails the backend keeps the prior
+// credential, removes only the one it just created and returns the store's error. Any other
+// backend takes the unchanged legacy path (value returned, caller stores).
+//
+// The (backend, ref) lock is held for the whole call, commit and the prior-credential
+// deletes included. commit stores at most once: a second call returns an error and stores
+// nothing.
+func (c *KeyorixCore) applyBackendRotationStoring(ctx context.Context, secret *models.SecretNode, candidate string, store backendStoreFunc) (backendApplied, error) {
+	exec, err := c.resolveBackendExecutor(secret)
+	if err != nil {
+		return backendApplied{}, err
+	}
+
+	mu := c.rotationBackendLock(secret.RotationBackend, secret.RotationRef)
+	mu.Lock()
+	defer mu.Unlock()
+
+	cg, ok := exec.(ports.CommitAwareGenerator)
+	if !ok {
+		v, err := applyLegacyBackendRotation(ctx, exec, secret.RotationRef, candidate)
+		return backendApplied{value: v}, err
+	}
+
+	var res backendApplied
+	var committed atomic.Bool
+	commit := func(value string) error {
+		if !committed.CompareAndSwap(false, true) {
+			return fmt.Errorf("rotation commit called more than once: the second value was not stored")
+		}
+		res.updated, res.storeErr = store(value)
+		res.stored = true
+		if res.storeErr == nil || errors.Is(res.storeErr, ErrRotatedValueStoredSecretDeleted) {
+			return nil
+		}
+		return res.storeErr
+	}
+	err = cg.GenerateUpstreamCommit(ctx, secret.RotationRef, commit)
+	if err == nil && !res.stored {
+		err = fmt.Errorf("backend %q finished without committing the new credential", secret.RotationBackend)
+	}
+	return res, err
 }
 
 // RotateSecretOnDemand handles a manual/operator-triggered rotation request (e.g. the
@@ -661,14 +852,23 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 			secret.RotationBackend, secret.RotationRef, secret.Name)) {
 		return nil, ErrSecretMutationAuditUnavailable
 	}
-	upstreamVal, berr := c.applyBackendRotation(ctx, secret, string(newValue))
+	// #5617: a commit-aware backend stores the new value through this callback and deletes
+	// the prior credential only after the store succeeded.
+	store := func(v string) (*models.SecretNode, error) {
+		return c.RotateSecret(ctx, id, []byte(v), actorID, rotatedBy)
+	}
+	applied, berr := c.applyBackendRotationStoring(ctx, secret, string(newValue), store)
 	var partial *ports.RotationPartialError
 	switch {
 	case errors.As(berr, &partial):
 		// The upstream minted the new credential but a prior, possibly compromised one
 		// could not be removed. Store the new value (discarding it would orphan a live,
-		// untracked credential) but still fail the call — the leftover needs an operator.
-		updated, serr := c.RotateSecret(ctx, id, []byte(partial.Value), actorID, rotatedBy)
+		// untracked credential; on the commit path it is already stored) but still fail
+		// the call — the leftover needs an operator.
+		updated, serr := applied.updated, applied.storeErr
+		if !applied.stored {
+			updated, serr = c.RotateSecret(ctx, id, []byte(partial.Value), actorID, rotatedBy)
+		}
 		if serr != nil {
 			return nil, serr
 		}
@@ -680,6 +880,27 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 				secret.Name, secret.RotationBackend, secret.RotationRef, rotationLeftoverText(partial.Leftover)))
 		return updated, fmt.Errorf("backend %q rotation for secret %q partially completed: new credential stored but a prior credential is still live upstream and must be removed manually: %w",
 			secret.RotationBackend, secret.Name, berr)
+	case berr != nil && applied.stored && applied.storeErr != nil:
+		// Commit path: storing the new value failed; the backend kept the prior credential and
+		// rolled back the one it created. Same error the pre-#5617 store failure returned.
+		// ErrRotatedValueStoredSecretDeleted is the exception: the version was stored (the
+		// secret was deleted meanwhile) and the backend failed after the commit.
+		what := "storing the new credential failed"
+		if errors.Is(applied.storeErr, ErrRotatedValueStoredSecretDeleted) {
+			what = "the new credential was stored but the secret was deleted meanwhile, and the backend failed afterwards"
+		}
+		log.Printf("on-demand rotation of secret %d via backend %q ref %q: %s: %v", id, secret.RotationBackend, secret.RotationRef, what, berr)
+		return nil, applied.storeErr
+	case berr != nil && applied.stored:
+		// Commit path: the new value is stored, then the backend failed without naming a leftover.
+		sid := id
+		log.Printf("on-demand rotation incomplete for secret %d via backend %q ref %q: %v", id, secret.RotationBackend, secret.RotationRef, berr)
+		// audit-best-effort: incomplete-run row; the rotation that did commit wrote secret.rotated in its own transaction
+		c.writeAuditEventFull(ctx, EventSecretRotateIncomplete, nil, &sid, &pid, "",
+			fmt.Sprintf("on-demand rotation INCOMPLETE for secret %q via backend %q ref %q: new credential stored but the backend reported an error afterwards, so a prior credential may still be live: leftover %s",
+				secret.Name, secret.RotationBackend, secret.RotationRef, rotationLeftoverText(nil)))
+		return applied.updated, fmt.Errorf("backend %q rotation for secret %q partially completed: new credential stored but a prior credential may still be live upstream and must be checked manually: %w",
+			secret.RotationBackend, secret.Name, berr)
 	case berr != nil:
 		sid := id
 		log.Printf("on-demand rotation failed for secret %d via backend %q ref %q: %v", id, secret.RotationBackend, secret.RotationRef, berr)
@@ -687,7 +908,10 @@ func (c *KeyorixCore) RotateSecretOnDemand(ctx context.Context, id uint, newValu
 			fmt.Sprintf("on-demand rotation FAILED for secret %q via backend %q ref %q", secret.Name, secret.RotationBackend, secret.RotationRef))
 		return nil, fmt.Errorf("backend %q rotation failed for secret %q (upstream credential NOT rotated): %w", secret.RotationBackend, secret.Name, berr)
 	default:
-		return c.RotateSecret(ctx, id, []byte(upstreamVal), actorID, rotatedBy)
+		if applied.stored {
+			return applied.updated, applied.storeErr
+		}
+		return c.RotateSecret(ctx, id, []byte(applied.value), actorID, rotatedBy)
 	}
 }
 
@@ -755,6 +979,35 @@ func knownRotationCharset(name string) bool {
 	default:
 		return false
 	}
+}
+
+// ErrRotationRefRefused matches (errors.Is) the refusal SetSecretAutoRotate returns when the
+// named backend's allowed_refs would not accept the rotation_ref. The message names the
+// ref, the backend and the backend's own reason, and never lists the allowlist itself; it
+// is only produced after the admin-authority gate, so it is safe to show to the caller.
+var ErrRotationRefRefused = errors.New("rotation ref refused by backend")
+
+type rotationRefRefusal struct {
+	ref, backend string
+	reason       error
+}
+
+func (e *rotationRefRefusal) Error() string {
+	return fmt.Sprintf("rotation_ref %q cannot be used with backend %q: %v", e.ref, e.backend, e.reason)
+}
+func (e *rotationRefRefusal) Unwrap() error        { return e.reason }
+func (e *rotationRefRefusal) Is(target error) bool { return target == ErrRotationRefRefused }
+
+// RotationRefRefusalMessage is the client-facing text for a rotation_ref refusal: the
+// refusal's own fixed-format message (the caller's ref, the backend name and the backend's
+// CheckRef reason), taken from the typed error and never from whatever wraps it. ok is false
+// for any other error, so a transport never echoes an unrelated error's text.
+func RotationRefRefusalMessage(err error) (string, bool) {
+	var refusal *rotationRefRefusal
+	if !errors.As(err, &refusal) {
+		return "", false
+	}
+	return refusal.Error(), true
 }
 
 // AutoRotateSpec is the per-secret automated-rotation configuration set via
@@ -845,6 +1098,18 @@ func (c *KeyorixCore) SetSecretAutoRotate(ctx context.Context, id uint, spec Aut
 				action = "unbinding"
 			}
 			return fmt.Errorf("%s a rotation backend requires admin authority on this project: %w", action, err)
+		}
+	}
+	// Enabling auto-rotation against a ref the backend's allowed_refs would refuse at
+	// rotation time used to be accepted and then fail at every scheduled run; refuse it now,
+	// with the backend's own reason. Placed after the admin gate so a caller without admin
+	// authority cannot use the answer to probe a backend's allowed_refs. Not applied when
+	// disabling: switching rotation off must still work after allowed_refs was narrowed.
+	if spec.Enabled && spec.Backend != "" {
+		if rr, ok := c.rotationManager.(ports.RotationRefResolver); ok {
+			if err := rr.CheckRef(spec.Backend, spec.Ref); err != nil {
+				return &rotationRefRefusal{ref: spec.Ref, backend: spec.Backend, reason: err}
+			}
 		}
 	}
 	// Persist only the rotation columns, conditional on the facts checked above

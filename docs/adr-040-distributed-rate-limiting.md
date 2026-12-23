@@ -1,6 +1,8 @@
 # ADR-040: Cluster-wide login rate limiting
 
-**Status:** Accepted
+**Status:** Accepted. The 2026-07-05 addendum (login-attempts relay under
+`storage.type: remote`) describes a subsystem that ADR-108 Phase 6 deleted
+(`RemoteStorage` and the `/system` proxy tier); the decision above it is unaffected.
 **Date:** 2026-06-12
 
 ## Context

@@ -57,6 +57,18 @@ func TestRunInviteSend_MatchesOldCLIOutputShape(t *testing.T) {
 	}
 }
 
+// Any other delivery failure still points at credential_delivery and the resend command.
+func TestInviteDeliveryError_OtherFailureStillPointsAtConfigAndResend(t *testing.T) {
+	msg := inviteDeliveryError("payments", 3, "Storage failed: dial tcp: connection refused").Error()
+	if !containsAll(msg, "dial tcp: connection refused", "credential_delivery",
+		"keyorix invite resend --project payments --id 3") {
+		t.Fatalf("got:\n%s", msg)
+	}
+	if containsAll(msg, "no credential_delivery.base_url") {
+		t.Fatalf("the base_url explanation must not appear for an unrelated failure, got:\n%s", msg)
+	}
+}
+
 func TestRunInviteList_EmptyPrintsNoInvitationsMessage(t *testing.T) {
 	srv := inviteTestServer(t, "/api/v1/projects/1/invitations", http.MethodGet, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")

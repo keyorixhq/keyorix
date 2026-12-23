@@ -1,0 +1,2 @@
+### Testing
+- **Two core canary fuzz targets no longer reset the package's i18n.** `FuzzCoreSecretOpsCanaryLeak` and `FuzzCorePGCanaryLeak` ran `i18n.ResetForTesting` in a cleanup, which left every later test in the `internal/core` binary without a localizer; the nightly Postgres job died with `panic: i18n not initialized` in `FuzzSSOLoginGatesMatchPasswordLogin` (#5680). The package's `TestMain` owns i18n, as the other tests already assume. No production code changed.

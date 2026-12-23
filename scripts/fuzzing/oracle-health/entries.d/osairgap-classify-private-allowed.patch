@@ -1,0 +1,13 @@
+diff --git a/internal/fuzzutil/osairgap/classify.go b/internal/fuzzutil/osairgap/classify.go
+--- a/internal/fuzzutil/osairgap/classify.go
++++ b/internal/fuzzutil/osairgap/classify.go
+@@ -79,6 +79,9 @@ func (a Allowlist) Classify(e Endpoint) (allowed bool, reason string) {
+ 	if e.IP.IsUnspecified() {
+ 		return true, "unspecified"
+ 	}
++	if e.IP.IsPrivate() {
++		return true, "internal"
++	}
+ 	if a.DB != nil && a.DB.IP != nil && e.IP.Equal(a.DB.IP) && e.Port == a.DB.Port {
+ 		return true, "configured-db"
+ 	}

@@ -37,7 +37,7 @@ If `status` cannot reach the server, check the server from the machine the CLI r
 | An account is locked after failed attempts | `keyorix-server admin clear-login-lockout --user <id or email>` (server stopped), or `POST /api/v1/users/{id}/unlock` as an admin. |
 | Locked out of every admin account | [operator/j5-lost-admin.md](operator/j5-lost-admin.md). |
 | `HTTP 422` creating a secret with `--environment <id>` | The environment id belongs to a different project. List them: `keyorix project env list --project <id>`. |
-| A passkey-only account cannot log in from the CLI | A WebAuthn passkey cannot complete a CLI login. Sign in with the web UI and create a personal access token (`keyorix pat create`) for CLI work. |
+| A passkey-only account cannot log in from the CLI | Passkey sign-in is not available yet in the CLI or the web UI. Use an existing personal access token (`KEYORIX_TOKEN`), or ask an administrator to reset the account's second factor (`keyorix mfa-reset`) and enrol an authenticator app. |
 
 `keyorix version` prints the CLI version and the API version it targets; if `status`
 reports a version-skew problem, upgrade the older side

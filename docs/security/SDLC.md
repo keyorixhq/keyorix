@@ -37,22 +37,35 @@ $ gh api repos/keyorixhq/keyorix/branches/main/protection
 {"message":"Branch not protected", ...}  # 404 — this repo uses Rulesets, not classic branch protection
 ```
 
-- **Required status checks (in place).** The active ruleset names 18
-  required status-check contexts: `build-and-test`, `static-analysis`,
-  `lint`, `licenses`, `fuzz-targets`, `fuzz-reach`, `adr-numbers`,
-  `exclusion-freshness`, `assert-leg-completeness`, `base-branch-check`,
-  `gitleaks`, `helm-chart`, `helm-chart-security`, `operator`,
-  `pnpm-workspace-root-guard`, `workflow-lint`, `dco-check`,
-  `security-fix-regression-check`. These are CI job names from `ci.yml` and
+- **Required status checks (in place).** On 2026-12-18 the active ruleset
+  names 27 required status-check contexts: `CodeQL`, `adr-numbers`,
+  `assert-leg-completeness`, `base-branch-check`, `build-and-test`, `cli`,
+  `dco-check`, `demo-up-smoke`, `docker-boot-smoke`, `e2e-smoke`,
+  `exclusion-freshness`, `fuzz-reach`, `fuzz-targets`, `gitleaks`,
+  `helm-boot-smoke`, `helm-chart`, `helm-chart-security`, `licenses`, `lint`,
+  `no-attribution`, `operator`, `pnpm-workspace-root-guard`,
+  `security-fix-regression-check`, `smoke`, `static-analysis`,
+  `web-e2e-real-smoke`, `workflow-lint`. The list changes; read it with the
+  command above. These are CI job names from `ci.yml` and
   sibling workflows; [`testing.md`](testing.md) groups the underlying tools
   (`govulncheck`, `gosec`, `golangci-lint`, `go test -race`, `go vet`,
   `gitleaks`, `CodeQL`, `checkov`, `go-licenses`, fuzz-target staleness,
   DCO) conceptually — the two lists describe the same gate at different
   levels, not two different gates.
 - **Merge queue (in place).** `grouping_strategy: ALLGREEN`,
-  `merge_method: SQUASH`, `max_entries_to_build: 4`,
-  `max_entries_to_merge: 5`, `check_response_timeout_minutes: 180`. Every
+  `merge_method: MERGE`, `max_entries_to_build: 4`,
+  `max_entries_to_merge: 6`, `check_response_timeout_minutes: 180` (read
+  2026-12-18). Every
   merge to `main` goes through the queue; nothing merges directly.
+- **Document-versus-ruleset check (script in place, scheduled run planned).**
+  [`scripts/docs/check-ruleset-doc.sh`](../../scripts/docs/check-ruleset-doc.sh)
+  reads the live ruleset and fails when the two figures above (the count and
+  names of required contexts, the merge-queue method) differ from this
+  document; it does not compare the other queue parameters, the bypass actors
+  or the rule types. Its offline test is
+  [`scripts/docs/check_ruleset_doc_test.go`](../../scripts/docs/check_ruleset_doc_test.go).
+  No workflow runs it yet, so until one does, run it by hand after changing
+  the ruleset.
 - **No force-push, no branch deletion (in place, added 2026-10-05).**
   `non_fast_forward` rejects any force-push to `main`; `deletion` blocks
   deleting it outright. Added to the ruleset the same day this document
@@ -80,15 +93,15 @@ $ gh api repos/keyorixhq/keyorix/branches/main/protection
   designates `@aibeshkov` as the intended reviewer for cryptography, auth/
   RBAC, middleware, storage migrations, the CI/CD pipeline, and this policy
   itself. Reading the ruleset directly shows **no required-reviewer rule
-  exists** — the two rules are `required_status_checks` and `merge_queue`
-  only, and classic branch protection reports "Branch not protected" (404).
+  exists** — the four rules are `required_status_checks`, `merge_queue`,
+  `non_fast_forward` and `deletion`, and classic branch protection reports "Branch not protected" (404).
   CODEOWNERS today documents intended ownership; GitHub does not block a
   merge on it. See "Review flow" below for why this has not mattered in
   practice so far, and why it's still listed as a gap rather than closed.
 
 ## DCO (Developer Certificate of Origin)
 
-**In place.** `dco-check` is one of the 18 required status-check contexts
+**In place.** `dco-check` is one of the required status-check contexts
 above; the workflow is [`.github/workflows/dco.yml`](../../.github/workflows/dco.yml).
 Every commit must carry a `Signed-off-by` trailer matching its author
 (`git commit -s`); `CONTRIBUTING.md` documents this for external
@@ -138,12 +151,10 @@ the staleness check own the list), bidirectionally checked against
 `scripts/fuzzing/targets.d/` by CI. Full
 detail: [`testing.md`](testing.md) §2.
 
-**Embargo handling (in place).** Per `testing.md`'s own positioning note:
-findings against embargoed third-party libraries (at this writing,
-`crewjam/saml`, embargoed until upstream disclosure) are not detailed in any
-public document — only the *mechanism* that would catch or has caught such
-issues is described, never the specific finding, until the upstream advisory
-ships. The `digitorus/pkcs7` embargo is lifted: GHSA-3xqc-rpq8-wgp9 has been
+**Embargo handling (in place).** Findings in third-party libraries are
+reported upstream. Robustness findings with no security impact for Keyorix are
+recorded under `docs/findings/`; findings with security impact for other users
+of the library are not published before upstream disclosure. The `digitorus/pkcs7` embargo is lifted: GHSA-3xqc-rpq8-wgp9 has been
 public since 2026-09-14 and the pinned version contains the fix (regression
 guard `FuzzDigitorusPKCS7BoundedWork`).
 
@@ -200,7 +211,7 @@ guard `FuzzDigitorusPKCS7BoundedWork`).
   stage copies only build outputs and static config), so its open `npm audit --omit=dev
   --package-lock-only` findings concern the release runner, not a deployed
   Keyorix.
-- **`go-licenses`** (one of the 18 required contexts, as `licenses`) rejects
+- **`go-licenses`** (one of the required contexts, as `licenses`) rejects
   any dependency outside an explicit permissive allowlist (MIT/Apache-2.0/
   BSD-2/3-Clause/ISC/MPL-2.0) — the allowlist was derived from the real
   dependency tree and verified to fail on an injected AGPL test dependency

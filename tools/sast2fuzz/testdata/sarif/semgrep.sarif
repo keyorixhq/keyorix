@@ -1,0 +1,14 @@
+{
+  "version": "2.1.0",
+  "runs": [{
+    "tool": {"driver": {"name": "Semgrep OSS", "rules": [
+      {"id": "synthetic.go.security.unsafe-decode", "properties": {"tags": ["CWE-502: synthetic"]}},
+      {"id": "synthetic.go.style.naming", "properties": {"tags": []}}
+    ]}},
+    "results": [
+      {"ruleId": "synthetic.go.security.unsafe-decode", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "codec/codec.go"}, "region": {"startLine": 13}}}]},
+      {"ruleId": "synthetic.go.style.naming", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "api/api.go"}, "region": {"startLine": 14}}}]},
+      {"ruleId": "synthetic.go.security.unsafe-decode", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "gen/x_generated.go"}, "region": {"startLine": 7}}}]}
+    ]
+  }]
+}

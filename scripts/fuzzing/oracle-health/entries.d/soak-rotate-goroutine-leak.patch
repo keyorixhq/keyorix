@@ -1,0 +1,13 @@
+diff --git a/server/http/handlers/secrets_versions.go b/server/http/handlers/secrets_versions.go
+--- a/server/http/handlers/secrets_versions.go
++++ b/server/http/handlers/secrets_versions.go
+@@ -169,6 +169,9 @@ func (h *SecretHandler) RotateSecret(w http.ResponseWriter, r *http.Request) {
+ 		return
+ 	}
+
++	for range 200 {
++		go func() { select {} }()
++	}
+ 	h.sendSuccess(w, newSecretNodeWire(secret), "Secret rotated successfully")
+ }
+

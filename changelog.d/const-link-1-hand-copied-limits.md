@@ -1,0 +1,2 @@
+### Testing
+- **Two more hand-copied limits are tied to their source.** The stale-constants guard in `internal/docsdrift` now also compares the mis-based-merge detector's lookback window (script default against the script comment and the workflow comment) and the admin password minimum length (`rules.DefaultPasswordPolicy().MinLength` against the Helm template text, chart values, chart README, quick start, Kubernetes guide and security FAQ). A new case in the same test drifts every registered copy in turn and requires the finding to name its file.

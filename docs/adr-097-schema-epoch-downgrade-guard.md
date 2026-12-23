@@ -2,7 +2,11 @@
 
 ## Status
 
-**Accepted (2026-09-02).** Follow-up to the 2026-09 security review
+**Accepted (2026-09-02).** **Amended by ADR-101** (Implemented, #2502): a database
+whose recorded epoch is newer than the binary's no longer always refuses to start; a
+binary at or above the recorded compatibility floor may start. The unconditional refusal
+described below still applies when no floor is recorded. The guard code now lives in
+`internal/storage/factory_schema_epoch.go`. Follow-up to the 2026-09 security review
 (`docs/security-review-2026-09.md`), which named migration downgrade safety
 as explicitly out of scope. This ADR closes that gap.
 

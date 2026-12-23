@@ -5,10 +5,13 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -157,7 +160,7 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		fmt.Printf("  chained events:   %d\n", v.ChainedEvents)
 		fmt.Printf("  unchained events: %d\n", v.UnchainedEvents)
 		fmt.Printf("  head id:          %d\n", v.HeadID)
-		fmt.Printf("  head hash:        %s\n", v.HeadHash)
+		fmt.Printf("  head hash:        %s\n", cliout.SanitizeForTerminal(v.HeadHash))
 		if v.Checkpointed {
 			fmt.Println("  checkpoint:       checked against a signed in-DB checkpoint (on-box truncation detection)")
 		} else {
@@ -168,7 +171,7 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 				fmt.Printf("  this check:       rows %d..%d after signed checkpoint #%d (complete: %t)\n", c.TailFromID+1, c.TailThroughID, c.CheckpointID, c.TailComplete)
 			}
 			if v.LastFullVerificationAt != "" {
-				fmt.Printf("  full re-walk:     every row through id %d re-hashed, completed %s\n", v.LastFullThroughID, v.LastFullVerificationAt)
+				fmt.Printf("  full re-walk:     every row through id %d re-hashed, completed %s\n", v.LastFullThroughID, cliout.SanitizeForTerminal(v.LastFullVerificationAt))
 			} else {
 				fmt.Println("  full re-walk:     none completed yet")
 			}
@@ -176,9 +179,9 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		switch status {
 		case "broken":
 			fmt.Printf("  first broken id:  %d\n", v.FirstBrokenID)
-			fmt.Printf("  reason:           %s\n", v.Reason)
+			fmt.Printf("  reason:           %s\n", cliout.SanitizeForTerminal(v.Reason))
 		case "not_proven":
-			fmt.Printf("  not proven:       %s\n", v.NotProvenReason)
+			fmt.Printf("  not proven:       %s\n", cliout.SanitizeForTerminal(v.NotProvenReason))
 			fmt.Println("  hint:             'keyorix audit verify --full' runs a full walk now")
 		case "sealed":
 			fmt.Printf("  sealed:           %s\n", sealedReason(v))
@@ -186,13 +189,13 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 			fmt.Printf("  repaired:         %s\n", repairedReason(v))
 		default:
 			if v.CheckpointReason != "" {
-				fmt.Printf("  note:             %s\n", v.CheckpointReason)
+				fmt.Printf("  note:             %s\n", cliout.SanitizeForTerminal(v.CheckpointReason))
 			}
 		}
 		if v.AnchorToken != "" {
-			fmt.Printf("  anchored at:      %s\n", v.AnchoredAt)
-			fmt.Printf("  anchor:           %s\n", v.AnchorProvider)
-			fmt.Printf("  anchor token:     %s\n", v.AnchorToken)
+			fmt.Printf("  anchored at:      %s\n", cliout.SanitizeForTerminal(v.AnchoredAt))
+			fmt.Printf("  anchor:           %s\n", cliout.SanitizeForTerminal(v.AnchorProvider))
+			fmt.Printf("  anchor token:     %s\n", cliout.SanitizeForTerminal(v.AnchorToken))
 			if v.AnchorTrustRootConfigured {
 				fmt.Println("  anchor verified:  yes (checked locally against the configured TSA trust root)")
 			} else {
@@ -261,7 +264,7 @@ func runAuditVerifyFullJob(ctx context.Context, client *apiclient.ClientWithResp
 		return nil, err
 	}
 	if !auditVerifyJSON {
-		fmt.Fprintf(os.Stderr, "Full audit verification running on the server (job %s)...\n", started.JobID)
+		fmt.Fprintf(os.Stderr, "Full audit verification running on the server (job %s)...\n", cliout.SanitizeForTerminal(started.JobID))
 	}
 	deadline := time.Now().Add(auditVerifyTimeout)
 	for {
@@ -319,24 +322,24 @@ func init() {
 }
 
 type exportPage struct {
-	Events     []json.RawMessage `json:"events"`
-	Count      int               `json:"count"`
-	NextCursor *uint             `json:"next_cursor"`
+	Events     *[]json.RawMessage `json:"events"` // pointer: a missing or null array is an error, not an empty export
+	Count      int                `json:"count"`
+	NextCursor *uint              `json:"next_cursor"`
 }
 
 type csvEventRow struct {
-	ID          uint   `json:"id"`
-	EventType   string `json:"event_type"`
-	Timestamp   string `json:"timestamp"`
-	Actor       string `json:"actor"`
-	ActorType   string `json:"actor_type"`
-	UserID      *uint  `json:"user_id"`
-	ProjectID   *uint  `json:"project_id"`
-	SecretID    *uint  `json:"secret_id"`
-	IPAddress   string `json:"ip_address"`
-	Success     bool   `json:"success"`
-	Description string `json:"description"`
-	RequestID   string `json:"request_id"`
+	ID          uint    `json:"id"`
+	EventType   *string `json:"event_type"` // pointer: absent or null is refused, never an empty column
+	Timestamp   *string `json:"timestamp"`  // pointer: same
+	Actor       string  `json:"actor"`
+	ActorType   string  `json:"actor_type"`
+	UserID      *uint   `json:"user_id"`
+	ProjectID   *uint   `json:"project_id"`
+	SecretID    *uint   `json:"secret_id"`
+	IPAddress   string  `json:"ip_address"`
+	Success     *bool   `json:"success"` // pointer: absent or null would otherwise be exported as a made-up false
+	Description string  `json:"description"`
+	RequestID   string  `json:"request_id"`
 }
 
 func uintPtrStr(p *uint) string {
@@ -364,20 +367,51 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	out := cmd.OutOrStdout()
 	var cw *csv.Writer
 	if auditExportCSV {
-		cw = csv.NewWriter(cmd.OutOrStdout())
-		_ = cw.Write([]string{
+		cw = csv.NewWriter(out)
+	}
+	// The CSV header is written with the first row (or at the end of an empty export), so
+	// a command that fails before any event arrives leaves stdout untouched.
+	headerDone := false
+	writeHeader := func() error {
+		if cw == nil || headerDone {
+			return nil
+		}
+		headerDone = true
+		return cw.Write([]string{
 			"id", "event_time", "event_type", "actor", "actor_type",
 			"user_id", "project_id", "secret_id", "ip_address", "success", "description",
 			"request_id",
 		})
 	}
 
-	after := auditExportAfterID
-	total := 0
+	after := auditExportAfterID // cursor of the last page that reached stdout completely (the resume point)
+	total := 0                  // events written (for CSV: possibly still in the csv.Writer buffer)
+	written := 0                // events that reached stdout
+	touched := false            // output was written or attempted, or an event was refused: the export is partial
+	// fail returns err; once output exists it also flushes the CSV buffer (unless the write
+	// itself failed, no half row is left behind) and says the export is incomplete and where
+	// to resume. The count and the resume point cover only rows that reached stdout.
+	fail := func(err error) error {
+		if total == 0 && !touched {
+			return err
+		}
+		if cw != nil {
+			cw.Flush()
+			if cw.Error() == nil {
+				written = total
+			}
+		}
+		return incompleteExportError(err, written, after)
+	}
+
 	var lastCursor *uint
 	for {
+		if after > math.MaxInt {
+			return fail(fmt.Errorf("cursor %d is above the supported range", after))
+		}
 		limit := auditExportLimit
 		params := &apiclient.ExportAuditLogsParams{Limit: &limit, Since: sinceTime}
 		if after > 0 {
@@ -386,41 +420,91 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 		}
 		resp, err := client.ExportAuditLogsWithResponse(ctx, params)
 		if err != nil {
-			return err
+			return fail(err)
 		}
 		if resp.StatusCode() != 200 {
-			return apiError("export audit logs", resp.StatusCode(), resp.Body)
+			return fail(apiError("export audit logs", resp.StatusCode(), resp.Body))
 		}
 		page, err := decodeData[exportPage](resp.Body)
 		if err != nil {
-			return err
+			return fail(err)
 		}
-		for _, e := range page.Events {
+		if page.Events == nil {
+			return fail(errors.New("export reply has no data.events array"))
+		}
+		for i, e := range *page.Events {
+			pos := total + 1 // 1-based position of this event in the export
 			if cw != nil {
 				var row csvEventRow
-				if err := json.Unmarshal(e, &row); err != nil {
-					continue
+				if trimmed := bytes.TrimLeft(e, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(e, &row) != nil || row.ID == 0 ||
+					row.EventType == nil || row.Timestamp == nil || row.Success == nil {
+					// null, {} or a scalar would otherwise become a made-up row of empty columns; a missing
+					// event_type, timestamp or success (the real server always sends all three) would be an
+					// empty column or a made-up "false" in audit evidence.
+					touched = true
+					// Never name field values: only the position of the event.
+					return fail(fmt.Errorf("event %d (page entry %d) cannot be decoded into the CSV columns", pos, i+1))
 				}
-				_ = cw.Write([]string{
-					strconv.FormatUint(uint64(row.ID), 10), cliout.CSVSafe(row.Timestamp), cliout.CSVSafe(row.EventType),
+				touched = true
+				if err := writeHeader(); err != nil {
+					return fail(fmt.Errorf("write CSV output: %w", err))
+				}
+				if err := cw.Write([]string{
+					strconv.FormatUint(uint64(row.ID), 10), cliout.CSVSafe(*row.Timestamp), cliout.CSVSafe(*row.EventType),
 					cliout.CSVSafe(row.Actor), cliout.CSVSafe(row.ActorType), uintPtrStr(row.UserID), uintPtrStr(row.ProjectID),
-					uintPtrStr(row.SecretID), cliout.CSVSafe(row.IPAddress), strconv.FormatBool(row.Success), cliout.CSVSafe(row.Description),
+					uintPtrStr(row.SecretID), cliout.CSVSafe(row.IPAddress), strconv.FormatBool(*row.Success), cliout.CSVSafe(row.Description),
 					cliout.CSVSafe(row.RequestID),
-				})
-				continue
+				}); err != nil {
+					return fail(fmt.Errorf("write CSV output: %w", err))
+				}
+			} else {
+				// NDJSON: one compact JSON object per line. A server event with embedded
+				// newlines would otherwise split the line; a non-object is not an event.
+				var line bytes.Buffer
+				if err := json.Compact(&line, e); err != nil || line.Len() == 0 || line.Bytes()[0] != '{' {
+					touched = true
+					return fail(fmt.Errorf("event %d (page entry %d) is not a JSON object", pos, i+1))
+				}
+				line.WriteByte('\n')
+				touched = true
+				if _, err := out.Write(line.Bytes()); err != nil {
+					return fail(fmt.Errorf("write output: %w", err))
+				}
+				written++
 			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(e))
+			total++
 		}
-		total += len(page.Events)
+		// CSV: flush every page before the cursor advances, so the resume point never
+		// passes rows still in the csv.Writer buffer.
+		if cw != nil {
+			cw.Flush()
+			if err := cw.Error(); err != nil {
+				return fail(fmt.Errorf("write CSV output: %w", err))
+			}
+			written = total
+		}
 		lastCursor = page.NextCursor
 
-		if !auditExportAll || page.NextCursor == nil || len(page.Events) == 0 {
+		if !auditExportAll || page.NextCursor == nil || len(*page.Events) == 0 {
 			break
 		}
-		after = *page.NextCursor
+		next := *page.NextCursor
+		if next <= after {
+			return fail(fmt.Errorf("server cursor did not advance (next_cursor %d, previous %d)", next, after))
+		}
+		if next > math.MaxInt {
+			return fail(fmt.Errorf("server cursor %d is above the supported range", next))
+		}
+		after = next
+	}
+	if err := writeHeader(); err != nil {
+		return fail(fmt.Errorf("write CSV output: %w", err))
 	}
 	if cw != nil {
 		cw.Flush()
+		if err := cw.Error(); err != nil {
+			return fail(fmt.Errorf("write CSV output: %w", err))
+		}
 	}
 
 	if lastCursor != nil {
@@ -429,6 +513,18 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "exported %d event(s); caught up\n", total)
 	}
 	return nil
+}
+
+// incompleteExportError says an export that already wrote events did not finish, how many
+// reached stdout, and which --after-id restarts it from the last page that reached stdout
+// completely (events of the page that was being written may be exported again). The exit
+// code of err is kept.
+func incompleteExportError(err error, written int, resume uint) error {
+	wrapped := fmt.Errorf("%w; export incomplete after %d event(s); resume with --after-id %d", err, written, resume)
+	if ee, ok := errors.AsType[*exitError](err); ok {
+		return withExitCode(ee.code, wrapped)
+	}
+	return wrapped
 }
 
 // ── audit checkpoint ─────────────────────────────────────────────────────────
@@ -473,11 +569,11 @@ func runAuditCheckpoint(_ *cobra.Command, _ []string) error {
 	fmt.Printf("  id:             %d\n", out.ID)
 	fmt.Printf("  chained events: %d\n", out.ChainedEvents)
 	fmt.Printf("  head id:        %d\n", out.HeadID)
-	fmt.Printf("  head hash:      %s\n", out.HeadHash)
+	fmt.Printf("  head hash:      %s\n", cliout.SanitizeForTerminal(out.HeadHash))
 	if out.AnchoredAt != "" {
-		fmt.Printf("  anchored at:    %s\n", out.AnchoredAt)
-		fmt.Printf("  anchor:         %s\n", out.AnchorProvider)
-		fmt.Printf("  anchor token:   %s\n", out.AnchorToken)
+		fmt.Printf("  anchored at:    %s\n", cliout.SanitizeForTerminal(out.AnchoredAt))
+		fmt.Printf("  anchor:         %s\n", cliout.SanitizeForTerminal(out.AnchorProvider))
+		fmt.Printf("  anchor token:   %s\n", cliout.SanitizeForTerminal(out.AnchorToken))
 		if !out.AnchorTrustRootConfigured {
 			fmt.Println("  anchor verified: NO — no TSA trust root (ca_cert_path) is configured; this token was recorded but never checked against any root of trust")
 		}
@@ -541,7 +637,7 @@ func runAuditMigrateChain(_ *cobra.Command, _ []string) error {
 	fmt.Printf("  rows migrated:          %d\n", out.RowsMigrated)
 	fmt.Printf("  unchained rows skipped: %d\n", out.UnchainedRowsSkipped)
 	fmt.Printf("  new head id:            %d\n", out.HeadID)
-	fmt.Printf("  new head hash:          %s\n", out.HeadHash)
+	fmt.Printf("  new head hash:          %s\n", cliout.SanitizeForTerminal(out.HeadHash))
 	if out.AnchorRowID != 0 {
 		fmt.Printf("  retention anchor row:   %d (re-signed with the migrated entry_hash)\n", out.AnchorRowID)
 	}
@@ -726,7 +822,7 @@ func printAuditLogTable(logs []logEntry, footer auditPageFooter) {
 			actor = e.ImpersonatedBy + "→" + e.Actor
 		}
 		fmt.Printf("%-6d %-20s %-16s %-9s %-*s %s%s\n",
-			e.ID, shortTime(e.Timestamp), auditTruncate(cliout.SanitizeForTerminal(actor), 16), e.ActorType,
+			e.ID, cliout.SanitizeForTerminal(shortTime(e.Timestamp)), auditTruncate(cliout.SanitizeForTerminal(actor), 16), cliout.SanitizeForTerminal(e.ActorType),
 			evW, auditTruncate(cliout.SanitizeForTerminal(e.EventType), evW), reqCol(e.RequestID), cliout.SanitizeForTerminal(e.Description))
 	}
 	switch {

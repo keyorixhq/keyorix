@@ -83,7 +83,7 @@ const CreateProjectModal: React.FC<CreateProjectModalProps> = ({ onClose }) => {
     };
 
     return (
-        <Modal isOpen onClose={onClose} title="New Project" size="sm">
+        <Modal isOpen onClose={onClose} title="New Project" size="sm" closeOnOverlayClick={false}>
             {error && <Alert className="mb-4" type="error" title="Failed to create project" message={error} />}
 
             <div className="space-y-4">

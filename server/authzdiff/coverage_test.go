@@ -62,10 +62,11 @@ func routeFamily(path string) string {
 }
 
 type matrixOp struct {
-	Key           string `json:"key"`
-	Layer         string `json:"layer"`
-	Mutating      bool   `json:"mutating"`
-	SecretReading bool   `json:"secret_reading"`
+	Key           string   `json:"key"`
+	Layer         string   `json:"layer"`
+	Mutating      bool     `json:"mutating"`
+	SecretReading bool     `json:"secret_reading"`
+	CoreEntries   []string `json:"core_entries"`
 }
 
 func familyRoutes(tb testing.TB) map[string][]string {

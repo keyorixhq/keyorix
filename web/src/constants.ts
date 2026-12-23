@@ -91,9 +91,10 @@ export const ROUTES = {
     COMPLIANCE: '/compliance',
     CONNECT: '/integrations/connect',
     SDKS_CLI: '/integrations/sdks',
+    MCP: '/integrations/mcp',
+    KUBERNETES: '/integrations/kubernetes',
     SETTINGS_AUTH: '/settings/auth',
     SETTINGS_ENCRYPTION: '/settings/encryption',
     SETTINGS_HEALTH: '/settings/health',
     SETTINGS_LICENSE: '/settings/license',
-    ROADMAP: '/roadmap',
 } as const;

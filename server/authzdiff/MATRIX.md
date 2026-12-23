@@ -127,13 +127,13 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `FinishWebAuthnRegistration` | Y |  | none |  | POST /api/v1/auth/webauthn/register/finish | — | no gRPC |
 | `GetDynamicSecretConfig` | Y |  | none |  | PATCH /api/v1/dynamic-secrets/configs/{id}/admin-dsn<br>PATCH /api/v1/dynamic-secrets/configs/{id}/classification<br>PATCH /api/v1/dynamic-secrets/configs/{id}/enabled<br>POST /api/v1/dynamic-secrets/configs/{id}/issue<br>POST /api/v1/dynamic-secrets/configs/{id}/revoke-all | keyorix.v1.DynamicSecretService.ClassifyConfig<br>keyorix.v1.DynamicSecretService.IssueLease<br>keyorix.v1.DynamicSecretService.RevokeAllLeases<br>keyorix.v1.DynamicSecretService.UpdateConfigAdminDSN |  |
 | `GetDynamicSecretLease` | Y |  | none |  | POST /api/v1/dynamic-secrets/leases/{leaseID}/renew<br>POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke | keyorix.v1.DynamicSecretService.RenewLease<br>keyorix.v1.DynamicSecretService.RevokeLease |  |
-| `GetPermittedSecretValue` |  | Y | untyped | Authorize | GET /api/v1/secrets/{id} | keyorix.v1.SecretService.GetSecretValue |  |
+| `GetPermittedSecretValue` |  | Y | typed+untyped | Authorize | GET /api/v1/secrets/{id} | keyorix.v1.SecretService.GetSecretValue |  |
 | `GetRoleWithPermissions` | Y |  | none |  | — | keyorix.v1.RoleService.UpdateRole | no REST |
 | `GetSecret` | Y |  | none |  | DELETE /api/v1/folders/{id}<br>GET /api/v1/secrets/{id}<br>POST /api/v1/secrets/{id}/copy | keyorix.v1.SecretService.GetSecretValue |  |
 | `GetSecretForRead` |  |  | typed+untyped | Authorize | GET /api/v1/secrets/{id} | — | no gRPC |
 | `GetSecretForValueRead` |  |  | typed+untyped | Authorize | — | keyorix.v1.SecretService.GetSecretValue | no REST |
-| `GetSecretValue` |  | Y | untyped | Authorize | GET /api/v1/secrets/value | — | no gRPC |
-| `GetSecretValueResolved` |  | Y | untyped | Authorize | GET /api/v1/secrets/{id} | keyorix.v1.SecretService.GetSecretValue |  |
+| `GetSecretValue` |  | Y | typed+untyped | Authorize | GET /api/v1/secrets/value | — | no gRPC |
+| `GetSecretValueResolved` |  | Y | typed+untyped | Authorize | GET /api/v1/secrets/{id} | keyorix.v1.SecretService.GetSecretValue |  |
 | `GetSecretValueWithPermissionCheck` |  | Y | typed+untyped | Authorize | GET /api/v1/secrets/value | — | no gRPC |
 | `GetSecretWithPermissionCheck` | Y |  | typed+untyped | Authorize | POST /api/v1/secret-access-requests | — | no gRPC |
 | `GetUserIdentity` | Y |  | none |  | PUT /api/v1/auth/profile | — | no gRPC |

@@ -9,7 +9,7 @@
 #   - stays silent and exits 0 for a diff that touches neither (a no-op);
 #   - refuses a new FuzzXxx function with no targets.d entry, and a removed
 #     function whose entry is left behind, and accepts them once consistent;
-#   - refuses a stale targets.conf after a targets.d edit;
+#   - refuses a committed (tracked) targets.conf;
 #   - refuses a new Go package with no ledger row and accepts it with a
 #     docs/review-coverage.d fragment; ignores a new package in a nested module;
 #   - still runs both checks when golangci-lint is not installed, and skips the
@@ -71,7 +71,7 @@ new_fixture() {
   printf 'pkg/a\tnone\t-\t-\tpending\n' >"$d/docs/review-coverage.tsv"
   (
     cd "$d"
-    bash scripts/fuzzing/gen-targets-conf.sh >/dev/null
+    printf 'scripts/fuzzing/targets.conf\n' >.gitignore
     git init -q -b main .
     git add -A
     git commit -q -m base
@@ -126,19 +126,19 @@ run_hook "$d" "$bin_full"
 check "FuzzB without a targets.d entry" 1 "pkg/a\|FuzzB" ""
 check "FuzzB failure carries the fix hint" 1 "gen-targets-conf.sh"
 
-# 3. same, with entry + regenerated targets.conf -> accepted.
+# 3. same, with the targets.d entry -> accepted (no flat file to regenerate).
 printf 'pkg/a|FuzzB|1h\n' >"$d/scripts/fuzzing/targets.d/pkg-a__FuzzB.conf"
-(cd "$d" && bash scripts/fuzzing/gen-targets-conf.sh >/dev/null)
 commit_all "$d" "declare FuzzB"
 run_hook "$d" "$bin_full"
-check "FuzzB declared and targets.conf regenerated" 0 "fuzz targets OK"
+check "FuzzB declared in targets.d" 0 "fuzz targets OK"
 
-# 4. entry added but targets.conf not regenerated -> refused.
-d=$(new_fixture conf-stale)
+# 4. the generated targets.conf committed again -> refused.
+d=$(new_fixture conf-tracked)
 printf 'pkg/a|FuzzA|2h\n' >"$d/scripts/fuzzing/targets.d/pkg-a__FuzzA.conf"
-commit_all "$d" "edit target"
+(cd "$d" && bash scripts/fuzzing/gen-targets-conf.sh >/dev/null && git add -f scripts/fuzzing/targets.conf)
+commit_all "$d" "edit target, commit the flat file"
 run_hook "$d" "$bin_full"
-check "stale targets.conf" 1 "stale|fuzz targets check failed"
+check "tracked targets.conf" 1 "must not be committed|fuzz targets check failed"
 
 # 5. FuzzXxx removed, entry left -> refused as stale entry.
 d=$(new_fixture fuzz-removed)

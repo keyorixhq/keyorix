@@ -70,7 +70,7 @@ type decryptFuzzCert struct {
 // default key-transport algorithm (PKCS#1 v1.5).
 func buildDecryptFuzzCert(tb testing.TB) *decryptFuzzCert {
 	tb.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 2048) // nosemgrep: go.lang.security.audit.crypto.use_of_weak_rsa_key.use-of-weak-rsa-key -- test-only fuzz recipient, sized to the pkcs7.Encrypt default
 	if err != nil {
 		tb.Fatalf("buildDecryptFuzzCert: generating RSA key: %v", err)
 	}
@@ -105,13 +105,25 @@ func FuzzPKCS7Decrypt(f *testing.F) {
 	if err != nil {
 		f.Fatalf("FuzzPKCS7Decrypt: building seed envelope: %v", err)
 	}
-	f.Add(goodEnv)
+	f.Add(goodEnv, uint8(0), uint8(0))
 	// Seed 1–3: structurally invalid inputs that exercise early-exit paths.
-	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
-	f.Add([]byte("0\x81\xc400\x02\x01\xf8"))
-	f.Add([]byte{})
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01}, uint8(0), uint8(0))
+	f.Add([]byte("0\x81\xc400\x02\x01\xf8"), uint8(0), uint8(0))
+	f.Add([]byte{}, uint8(0), uint8(0))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	addDecryptScenarioSeeds(f)
+
+	f.Fuzz(func(t *testing.T, data []byte, scen, tamper uint8) {
+		if scen != 0 {
+			// strengthened constructed envelope: data is the plaintext (see envelope_scenarios_test.go)
+			var msg string
+			fuzzutil.Guard(t.Fatalf, "pkcs7.Decrypt-scenario", func() {
+				msg = checkDecryptScenario(t, getEnvPKI(t), realDecrypt, scen, tamper, data)
+			})
+			if msg != "" {
+				t.Fatalf("constructed-envelope oracle: %s", msg)
+			}
+		}
 		p7, err := pkcs7.Parse(data)
 		if err != nil {
 			return

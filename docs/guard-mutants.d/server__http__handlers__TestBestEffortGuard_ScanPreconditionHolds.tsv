@@ -1,0 +1,1 @@
+TestBestEffortGuard_ScanPreconditionHolds	server/http/handlers	TestBestEffortGuard_FloorCalibration	guardrules	write/discard floors over the handler family: at the floor passes, each collapsed matcher fails

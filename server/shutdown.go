@@ -4,9 +4,11 @@ import (
 	"context"
 	"io"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/notifychan"
 )
 
 // flushLastUsedOnShutdown stops the last-used coalescer on graceful shutdown:
@@ -56,6 +58,39 @@ func closeAuditForwarder(coreService *core.KeyorixCore) {
 	if cl, ok := coreService.AuditForwarder().(closer); ok {
 		cl.Close()
 	}
+}
+
+// notificationCloseTimeout bounds closeNotificationSinks. It is short on purpose:
+// the sinks' own HTTP and SMTP timeouts are 10 s each, and a dead webhook must
+// not hold shutdown until SIGKILL. Events not delivered within it are logged as
+// dropped by the sink (channel and event type, never the destination).
+const notificationCloseTimeout = 5 * time.Second
+
+// closeNotificationSinks drains the sinks wireNotificationChannels built (webhook,
+// email, Slack, Teams) on graceful shutdown: events still queued are sent, and
+// whatever is undelivered when notificationCloseTimeout ends is logged as dropped.
+// Deferred after closeStorageOnShutdown in main, so it runs before the storage
+// closes, and before closeAuditForwarder so a late audit event is not queued
+// behind it. core.NotificationSink declares only Deliver, so the close is reached
+// through notifychan.ContextCloser. The email sink is in both the broadcast and
+// the recipient set; its CloseContext is idempotent.
+func closeNotificationSinks(coreService *core.KeyorixCore) {
+	broadcast, recipient := coreService.NotificationSinks()
+	closeNotificationSinksWithin([]core.NotificationSink{broadcast, recipient}, notificationCloseTimeout)
+}
+
+func closeNotificationSinksWithin(sinks []core.NotificationSink, d time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, s := range sinks {
+		cl, ok := s.(notifychan.ContextCloser)
+		if !ok {
+			continue
+		}
+		wg.Go(func() { cl.CloseContext(ctx) })
+	}
+	wg.Wait()
 }
 
 // storageCloseTimeout bounds closeStorageOnShutdown: the wait for the

@@ -1,0 +1,2 @@
+### Fixed
+- **WebAuthn login endpoints refuse a request body with trailing data or one over the 64 KiB cap (#5683).** `BeginWebAuthnLogin`, `FinishWebAuthnLogin` and `FinishWebAuthnPasswordlessLogin` now read exactly one JSON value (as the MFA handlers do) and answer 400 `Invalid request body` for bytes after it or a body longer than the cap, instead of acting on the first value and ignoring or truncating the rest. Valid requests are unaffected.

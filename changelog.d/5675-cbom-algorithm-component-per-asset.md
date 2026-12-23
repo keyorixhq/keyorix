@@ -1,0 +1,2 @@
+### Fixed
+- **CBOM algorithm components no longer describe only the first asset that shares a name.** Components were merged by name slug (first asset wins), so an asset's `algorithmRef` / `signatureAlgorithmRef` could resolve to a component carrying another asset's name, primitive, parameter set or curve (for example the unknown-provider KEK and the backup asset). Assets that differ now get their own component; the common single-variant refs (`keyorix:algo:aes-256-gcm`, ...) are unchanged, further variants get a `-2`, `-3` suffix assigned independent of asset order.

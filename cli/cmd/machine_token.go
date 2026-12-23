@@ -2,16 +2,23 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var machineTokenCmd = &cobra.Command{
@@ -121,16 +128,30 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 			_ = os.Remove(machineTokenIssueOutputFile)
 		}
 	}
-	resp, err := client.IssueMachineTokenWithResponse(context.Background(), projectID, derefInt(m.Id), body)
+	resp, err := issueMachineToken(client, projectID, derefInt(m.Id), args[0], body)
 	if err != nil {
 		discardOutFile()
 		return fmt.Errorf("failed to issue machine token: %w", err)
 	}
 	if resp.JSON201 == nil || resp.JSON201.Data == nil {
 		discardOutFile()
+		if resp.StatusCode() == http.StatusCreated {
+			return errTokenMayExist("server answered 201 without a token reply", args[0])
+		}
 		return httpStatusError("failed to issue machine token", resp.StatusCode(), resp.Body)
 	}
 	data := *resp.JSON201.Data
+	if !usableBearerToken(derefStr(data.Token)) {
+		// A 201 means the token exists on the server; without a usable value it can
+		// never be shown, so nothing may be written or printed as if it were one (#5643).
+		discardOutFile()
+		if data.Id == nil {
+			return errTokenMayExist("server answered 201 but the reply carries no usable token", args[0])
+		}
+		return fmt.Errorf("server answered 201 but the reply carries no usable token (token %d exists on the server and was not saved). "+
+			"Next step: revoke it with `keyorix machine token revoke %s %d` (list ids with `keyorix machine token list %s`) and issue a new one",
+			*data.Id, args[0], *data.Id, args[0])
+	}
 	if outFile != nil {
 		_, werr := outFile.WriteString(derefStr(data.Token) + "\n")
 		if cerr := outFile.Close(); werr == nil {
@@ -149,15 +170,65 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Println("Machine token issued. Copy it now — it will not be shown again.")
 	fmt.Println()
-	fmt.Printf("Token:   %s\n", derefStr(data.Token))
+	fmt.Printf("Token:   %s\n", derefStr(data.Token)) //textsafety:raw server-minted token shown once, must copy byte for byte
 	printMachineTokenMeta(data.Id, data.Prefix, data.ExpiresAt)
 	return nil
+}
+
+// issueMachineToken posts the issue request. A 201 whose body cannot be decoded is
+// reported without the decoder text, which would echo server-supplied values
+// (a hostile expires_at, say) into the error; the token exists on the server then,
+// so the message says how to find and revoke it.
+func issueMachineToken(client *apiclient.ClientWithResponses, projectID, machineID int, ref string, body apiclient.IssueMachineTokenJSONRequestBody) (*apiclient.IssueMachineTokenResponse, error) {
+	raw, err := client.ClientInterface.IssueMachineToken(context.Background(), projectID, machineID, body)
+	if err != nil {
+		return nil, err
+	}
+	b, err := io.ReadAll(raw.Body)
+	_ = raw.Body.Close()
+	if err != nil {
+		if raw.StatusCode == http.StatusCreated {
+			return nil, errTokenMayExist("server answered 201 but the reply could not be read", ref)
+		}
+		return nil, err
+	}
+	raw.Body = io.NopCloser(bytes.NewReader(b))
+	resp, perr := apiclient.ParseIssueMachineTokenResponse(raw)
+	if perr == nil {
+		return resp, nil
+	}
+	if raw.StatusCode == http.StatusCreated {
+		return nil, errTokenMayExist("server answered 201 with an unreadable body", ref)
+	}
+	return &apiclient.IssueMachineTokenResponse{Body: b, HTTPResponse: raw}, nil
+}
+
+// errTokenMayExist is the error for a 201 whose reply gives no token: the token
+// may exist on the server and was not shown, so say how to find and revoke it. The
+// reason is fixed text; nothing server-supplied is echoed.
+func errTokenMayExist(reason, ref string) error {
+	return errors.New(reason + ", so a token may exist that was not shown; " +
+		"list tokens with `keyorix machine token list " + ref + "` and revoke the new one with `keyorix machine token revoke " + ref + " <token-id>`")
+}
+
+// usableBearerToken reports whether s can be a bearer token: non-empty, valid UTF-8,
+// no whitespace and no control characters.
+func usableBearerToken(s string) bool {
+	if s == "" || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // printMachineTokenMeta prints everything about an issued token except the token itself.
 func printMachineTokenMeta(id *int, prefix *string, expiresAt *time.Time) {
 	fmt.Printf("ID:      %d\n", derefInt(id))
-	fmt.Printf("Prefix:  %s\n", derefStr(prefix))
+	fmt.Printf("Prefix:  %s\n", cliout.SanitizeForTerminal(derefStr(prefix)))
 	if expiresAt != nil && !expiresAt.IsZero() {
 		fmt.Printf("Expires: %s\n", expiresAt.Format("2006-01-02"))
 	} else {
@@ -189,8 +260,13 @@ func runMachineTokenList(cmd *cobra.Command, args []string) error {
 	if resp.StatusCode() != 200 {
 		return httpStatusError("failed to list machine tokens", resp.StatusCode(), resp.Body)
 	}
+	if resp.JSON200 == nil {
+		// A 200 that is not a JSON document (the generated client decodes only JSON)
+		// must not read as an empty list.
+		return fmt.Errorf("failed to list machine tokens: the server answered HTTP 200 without a JSON body")
+	}
 	var rows []apiclient.MachineToken
-	if resp.JSON200 != nil && resp.JSON200.Data != nil && resp.JSON200.Data.Tokens != nil {
+	if resp.JSON200.Data != nil && resp.JSON200.Data.Tokens != nil {
 		rows = *resp.JSON200.Data.Tokens
 	}
 	return emitList(tokenListFormat, rows, func() error {
@@ -212,7 +288,7 @@ func runMachineTokenList(cmd *cobra.Command, args []string) error {
 			if derefBool(r.Revoked) {
 				revoked = "true"
 			}
-			fmt.Printf("%-6d %-22s %-20s %-18s %-12s %s\n", derefInt(r.Id), derefStr(r.Name), derefStr(r.Prefix), lastUsed, expires, revoked)
+			fmt.Printf("%-6d %-22s %-20s %-18s %-12s %s\n", derefInt(r.Id), cliout.SanitizeForTerminal(derefStr(r.Name)), cliout.SanitizeForTerminal(derefStr(r.Prefix)), lastUsed, expires, revoked)
 		}
 		return nil
 	})

@@ -1,0 +1,15 @@
+diff --git a/internal/storage/store/local_secrets.go b/internal/storage/store/local_secrets.go
+index 417e3a2d16..183c0b5d46 100644
+--- a/internal/storage/store/local_secrets.go
++++ b/internal/storage/store/local_secrets.go
+@@ -301,10 +301,6 @@ func deleteProjectCascade(tx *gorm.DB, id uint, softDeleteDays int) error {
+ 	// transaction open. Unlike secrets/environments, Disabled is a plain
+ 	// boolean with no cascade timestamp: RestoreProject deliberately does
+ 	// NOT clear it (see the Disabled field doc on DynamicSecretConfig).
+-	if err := tx.Model(&models.DynamicSecretConfig{}).
+-		Where("project_id = ? AND disabled = ?", id, false).Update("disabled", true).Error; err != nil {
+-		return fmt.Errorf("failed to disable project dynamic-secret configs: %w", err)
+-	}
+ 	// Soft-delete the project itself with the same timestamp.
+ 	result := tx.Model(&models.Project{}).
+ 		Where(sqlWhereID, id).Update("deleted_at", deletedAt)

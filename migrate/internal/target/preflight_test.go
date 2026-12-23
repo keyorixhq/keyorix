@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,7 +173,7 @@ func TestPreflight_MatchingProjectEnvironmentAndWriteScopePasses(t *testing.T) {
 	future := time.Now().Add(24 * time.Hour)
 	srv := fakePATServer(t, http.StatusOK, []patToken{{
 		Name: "migrate", TokenPrefix: "kx_pat_ab12cd", ExpiresAt: &future,
-		ProjectScope: 7, EnvironmentScope: 3, Scopes: []string{"secrets.write"},
+		ProjectScope: 7, EnvironmentScope: 3, Scopes: []string{"secrets.read", "secrets.write"},
 	}})
 	defer srv.Close()
 	c := newTestClient(t, srv, 7, 3)
@@ -182,21 +183,62 @@ func TestPreflight_MatchingProjectEnvironmentAndWriteScopePasses(t *testing.T) {
 	}
 }
 
-func TestAnyScopeAllowsSecretWrite(t *testing.T) {
+func TestScopeAllows(t *testing.T) {
 	cases := []struct {
 		scopes []string
+		need   string
 		want   bool
 	}{
-		{[]string{"secrets.write"}, true},
-		{[]string{"secrets.*"}, true},
-		{[]string{"*"}, true},
-		{[]string{"secrets.read"}, false},
-		{[]string{"projects.read", "secrets.read"}, false},
-		{[]string{}, false},
+		{[]string{"secrets.write"}, "secrets.write", true},
+		{[]string{"secrets.*"}, "secrets.write", true},
+		{[]string{"secrets.*"}, "secrets.read", true},
+		{[]string{"*"}, "secrets.read", true},
+		{[]string{"secrets.read"}, "secrets.write", false},
+		{[]string{"secrets.write"}, "secrets.read", false},
+		{[]string{"projects.read", "secrets.read"}, "secrets.write", false},
+		{[]string{"projects.*"}, "secrets.read", false},
+		{[]string{}, "secrets.read", false},
 	}
 	for _, c := range cases {
-		if got := anyScopeAllowsSecretWrite(c.scopes); got != c.want {
-			t.Errorf("anyScopeAllowsSecretWrite(%v) = %v, want %v", c.scopes, got, c.want)
+		if got := scopeAllows(c.scopes, c.need); got != c.want {
+			t.Errorf("scopeAllows(%v, %q) = %v, want %v", c.scopes, c.need, got, c.want)
 		}
+	}
+}
+
+// A token that lacks exactly one of the two scopes the migration needs is refused with an error
+// that names that scope, so the operator knows what to add rather than guessing.
+func TestPreflight_NamesTheMissingScope(t *testing.T) {
+	cases := []struct {
+		have        []string
+		wantMissing string
+		notMissing  string
+	}{
+		{[]string{"secrets.read"}, "secrets.write", "lacks the secrets.read"},
+		{[]string{"secrets.write"}, "secrets.read", "lacks the secrets.write"},
+		{[]string{"projects.read"}, "secrets.read", ""},
+	}
+	for _, c := range cases {
+		srv := fakePATServer(t, http.StatusOK, []patToken{{Name: "migrate", TokenPrefix: "kx_pat_ab12cd", Scopes: c.have}})
+		cl := newTestClient(t, srv, 1, 1)
+		err := cl.Preflight(context.Background(), rawTokenFor("kx_pat_ab12cd"))
+		srv.Close()
+		if err == nil {
+			t.Fatalf("scopes %v: Preflight returned no error", c.have)
+		}
+		if want := "lacks the " + c.wantMissing + " scope"; !strings.Contains(err.Error(), want) {
+			t.Errorf("scopes %v: error %q does not contain %q", c.have, err, want)
+		}
+		if c.notMissing != "" && strings.Contains(err.Error(), c.notMissing) {
+			t.Errorf("scopes %v: error %q names the wrong scope", c.have, err)
+		}
+	}
+}
+
+func TestPreflight_ReadAndWriteScopesPass(t *testing.T) {
+	srv := fakePATServer(t, http.StatusOK, []patToken{{Name: "migrate", TokenPrefix: "kx_pat_ab12cd", Scopes: []string{"secrets.read", "secrets.write"}}})
+	defer srv.Close()
+	if err := newTestClient(t, srv, 1, 1).Preflight(context.Background(), rawTokenFor("kx_pat_ab12cd")); err != nil {
+		t.Fatalf("Preflight with read+write scopes: %v", err)
 	}
 }

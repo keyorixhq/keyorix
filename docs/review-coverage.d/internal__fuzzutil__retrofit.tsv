@@ -1,0 +1,1 @@
+internal/fuzzutil/retrofit	none	-	test-only replay recorder, judge and access-policy comparators; imported by no production package, injected into harness packages only through a throwaway go test overlay built by scripts/fuzz/oracle-retrofit.sh; self-tested by retrofit_test.go; no auth or storage decision in the product	test-helper

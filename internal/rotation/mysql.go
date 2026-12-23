@@ -45,6 +45,11 @@ func NewMySQLExecutor(name, dsn string, allowedRefs []string) *MySQLExecutor {
 func (e *MySQLExecutor) Name() string { return e.name }
 func (e *MySQLExecutor) Type() string { return "mysql" }
 
+// CheckRef applies the allowed_refs gate Rotate applies, without connecting (ports.RotationRefChecker).
+func (e *MySQLExecutor) CheckRef(ref string) error {
+	return checkRefAllowed("mysql", "account", e.name, e.allowedRefs, ref)
+}
+
 func (e *MySQLExecutor) conn(ctx context.Context) (mysqlConn, error) {
 	if e.newConn != nil {
 		return e.newConn(ctx, e.dsn)

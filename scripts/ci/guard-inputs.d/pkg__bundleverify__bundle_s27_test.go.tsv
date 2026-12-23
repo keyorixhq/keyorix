@@ -1,0 +1,1 @@
+pkg/bundleverify/bundle_s27_test.go	!pkg/licenseverify/INVARIANTS.md,!pkg/licenseverify/INVARIANTS.d/*.md	reads no repo file outside its package: a ".." path fragment in a traversal test makes the reader over-approximate to pkg/**

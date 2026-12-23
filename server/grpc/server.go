@@ -103,6 +103,10 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
 			// PrincipalRateLimit (post-auth, per-principal) and the inline per-IP
 			// token-failure budget in its auth middleware (server/middleware/auth.go).
 			interceptors.GRPCRateLimitInterceptor(cfg.Server.GRPC.RateLimit),
+			// REST RejectNULInput parity (#5858): InvalidArgument for a NUL in any
+			// string field but the secret value payloads. After Auth so an
+			// unauthenticated caller still gets Unauthenticated, before the handler.
+			interceptors.NULInputInterceptor(),
 			// Innermost: a per-RPC recorder for share elevations, committed to the audit
 			// log only when the handler succeeds (an elevated action is audited when
 			// performed). Without it core refuses write-share elevation, so it must stay.
@@ -155,6 +159,8 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
 			// keepalive below (forces periodic reconnection, so even a stream itself
 			// can't outlive one connection's age indefinitely).
 			interceptors.StreamRateLimitInterceptor(cfg.Server.GRPC.RateLimit),
+			// The stream form of the NUL screen above (#5858): every received message.
+			interceptors.StreamNULInputInterceptor(),
 		),
 	}
 

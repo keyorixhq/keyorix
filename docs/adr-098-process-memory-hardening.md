@@ -47,7 +47,7 @@ any key material or decrypted secret value is allocated
 ## Scope
 
 Applied to the server process (`server/main.go`) only. The CLI binary
-(`main.go` → `internal/cli`) is out of scope: it is short-lived (a single
+(now `cli/main.go`; was `main.go` → `internal/cli`) is out of scope: it is short-lived (a single
 command invocation, not a long-running daemon holding decrypted secret
 material resident for extended periods), and Vault's own precedent — the
 model this ADR follows — is specifically the *server* daemon, not its CLI
@@ -197,6 +197,13 @@ injected syscall stubs, independent of the test host's actual
 capabilities — mutation-tested by reverting each of the `Max: 0` and
 `RequireSuccess` fatal-path lines in turn and confirming the corresponding
 test goes red.
+
+**Note (2026-12-18):** the four-branch test set describes the original `mlockall`
+implementation, which ADR-100 removed. `internal/hardening/memlock.go` now has only
+`ApplyMemoryHardening` (RLIMIT_CORE=0, then `PR_SET_DUMPABLE=0`, both fatal on failure),
+guarded by `TestApplyMemoryHardening_DisablesCoreDumps`,
+`TestApplyMemoryHardening_CoreDumpDisableFailureIsFatal` and
+`TestApplyMemoryHardening_ProcessNotDumpable` in `internal/hardening/`.
 
 ## Alternatives considered
 

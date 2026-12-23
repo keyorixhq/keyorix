@@ -8,7 +8,7 @@ All notable changes to Keyorix are documented here. This project follows
 `scripts/changelog-assemble.sh`. Do not add new entries to "Unreleased" below;
 that section is the text written before the switch.
 
-## v0.98.0 — 2026-12-12
+## Unreleased
 
 ### Security
 - A name rejected by validation (`identity.NewFoldedName`, `NewAddressName`) is no longer quoted back in the 400 body or the validation log line. The error reports the position of the first rejected rune instead, so a credential pasted into a name field is not echoed or logged (fuzz-corpus#186).

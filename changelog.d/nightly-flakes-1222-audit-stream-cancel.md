@@ -1,0 +1,2 @@
+### Fixed
+- **A client that cancels an audit stream (`StreamAuditLogs`) now ends it as a cancel, not as a refusal.** When the cancel and the periodic re-authorization were due together, the re-authorization read the account on the cancelled context, the read failed and the stream ended `PermissionDenied` (or `Unavailable`). A storage failure while the client is still connected still ends the stream closed.

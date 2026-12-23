@@ -1,0 +1,33 @@
+{
+  "target": "PKCS7DecryptCost",
+  "platform": "linux",
+  "factor": 4,
+  "seeds": 60,
+  "meters": {
+    "alloc_bytes": {
+      "floor": 694896,
+      "per_byte": 22.07035175879397,
+      "abs_max": 2779584
+    },
+    "cpu_ns": {
+      "floor": 3667000,
+      "per_byte": 5585.427135678392,
+      "abs_max": 14668000
+    },
+    "live_heap": {
+      "floor": 8496,
+      "per_byte": 21.34673366834171,
+      "abs_max": 33984
+    },
+    "mallocs": {
+      "floor": 410,
+      "per_byte": 0.28391959798994976,
+      "abs_max": 1640
+    },
+    "wall_ns": {
+      "floor": 3525759,
+      "per_byte": 5118.547738693467,
+      "abs_max": 14103036
+    }
+  }
+}

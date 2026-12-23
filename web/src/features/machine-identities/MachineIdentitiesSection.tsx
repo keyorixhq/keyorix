@@ -24,6 +24,7 @@ import {
 } from './api';
 import { classificationMeta, CLASSIFICATION_LEVELS } from '../secrets/classification';
 import { MachineTokensPanel } from './MachineTokensPanel';
+import { MachineRolesPanel } from './MachineRolesPanel';
 
 const typeLabel: Record<MachineIdentityType, string> = {
     ci: 'CI',
@@ -245,7 +246,15 @@ export const MachineIdentitiesSection: React.FC<{ projectId: number }> = ({ proj
                             )}
                         </div>
                         {expanded === m.id && (
-                            <MachineTokensPanel projectId={projectId} machineId={m.id} canManage={isAdmin} />
+                            <>
+                                <MachineTokensPanel projectId={projectId} machineId={m.id} canManage={isAdmin} />
+                                <MachineRolesPanel
+                                    projectId={projectId}
+                                    machineId={m.id}
+                                    machineName={m.name}
+                                    canManage={isAdmin}
+                                />
+                            </>
                         )}
                     </li>
                 ))}

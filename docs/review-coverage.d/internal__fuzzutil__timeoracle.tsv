@@ -1,0 +1,1 @@
+internal/fuzzutil/timeoracle	none	-	test-only helper for time-bound decision checks: rule table, injectable clock and boundary/schedule drivers used only by *_test.go files (time-oracle.md); not linked into any shipped binary	test-helper

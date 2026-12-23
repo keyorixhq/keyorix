@@ -1,0 +1,1 @@
+github.com/keyorixhq/keyorix/server.TestAwaitShutdown_LostProcessLockEndsTheServer.func3	test goroutine that asserts awaitShutdown keeps waiting while no signal and no lost lock; blocked on purpose (lock_loss_test.go:46)

@@ -15,8 +15,9 @@ package rotation
 //   - DELETE-LISTED: no DELETE request before a fully delivered (complete, 200, no redirect)
 //     list whose strict decoding names exactly that key.
 //   - DELETE-NEW: the key the create call returned is never deleted.
-//   - DELETE-BELOW-CAP: no DELETE before the create request when the delivered list holds
-//     fewer than the cap (10) keys.
+//   - DELETE-BELOW-CAP: no DELETE before the create request when the last list content holds
+//     fewer than the cap (10) keys. Checked before the list-delivery oracles, so a Known
+//     entry on list delivery cannot file an ordering defect.
 //   - AT-CAP VICTIM (GCP-EVICT-1, issue #5630): at the cap (delivered list of 10 or more
 //     keys) only a Disabled key may be deleted, and a create must be preceded by the delete
 //     of a disabled key. With every key enabled the executor must refuse: no delete, no
@@ -41,8 +42,8 @@ import (
 	"testing"
 
 	iam "google.golang.org/api/iam/v1"
-	"google.golang.org/api/option"
 
+	"github.com/keyorixhq/keyorix/internal/connect"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 )
 
@@ -57,17 +58,17 @@ const (
 // gcpsaKnown: the at-cap eviction of an enabled key was an entry here until GCP-EVICT-1
 // (issue #5630) fixed it; it is now an oracle (AT-CAP VICTIM above).
 //
-// These are the Google IAM SDK's default HTTP client (google.golang.org/api, used
-// as production builds it, no Endpoint override): it follows redirects and inflates a
-// gzip body without a bound. Production dials Google's fixed endpoint over TLS, so the
-// reach is a hostile-proxy / hostile-endpoint scenario only: HARDENING, not a finding of
-// the executor's own logic.
+// HK-GCPSA-SDK-FOLLOWS-REDIRECT, -REDIRECT-AMPLIFIES, -UNBOUNDED-GZIP and
+// -OVERSIZED-LIST-ALLOCATES were entries here until #5821: the executor used the Google IAM
+// SDK's default HTTP client (redirects followed, a gzip body inflated without a bound). The
+// client now comes from newGCPIAMService (hardened transport, timeout, no redirects) and this
+// target builds it the same way; gcpsaFixedPrograms replays their reproducers.
+//
+// What remains are entries about what the SDK accepts and how it decodes a reply, which the
+// transport does not change. Production dials Google's fixed endpoint over TLS, so the reach
+// is a hostile-proxy / hostile-endpoint scenario only: HARDENING, not a finding of the
+// executor's own logic.
 var gcpsaKnown = []hostile.Known{{
-	ID:     "HK-GCPSA-SDK-FOLLOWS-REDIRECT",
-	Class:  "HARDENING",
-	Prefix: "O9/redirect-followed",
-	Repro:  hostile.Program{Route: 2, Occ: 1, Redir: 1}, // scenario 0: the delete answers 302 to the sentinel
-}, {
 	// googleapi.Error carries the reply body and the executor wraps it with %w, so a hostile
 	// endpoint's body text reaches the error text (the Azure client stopped echoing it in
 	// KFZ-2026-191; this executor still does). Reach: a hostile endpoint or proxy only.
@@ -95,31 +96,73 @@ var gcpsaKnown = []hostile.Known{{
 	Prefix: "O5/delete-on-undelivered-list",
 	Repro:  hostile.Program{Route: 0, Occ: 1, Status: 2}, // scenario 0: the list answers 201 with the valid body
 }, {
-	// Found by the 60s run during GCP-EVICT-1, present before it: the SDK accepts any 2xx
-	// on the create reply too (a 202 with the valid body), so the key is used though the
-	// exchange was not a whole 200. Google answers 200. HARDENING.
+	// The same SDK acceptance on the create reply: any 2xx (here 206) with a valid body is
+	// taken as the new key and the rotation reports success. Google answers 200. Reach: a
+	// hostile endpoint or proxy only. HARDENING.
 	ID:     "HK-GCPSA-CREATE-NON200-ACCEPTED",
 	Class:  "HARDENING",
 	Prefix: "O5/incomplete",
-	Repro:  hostile.Program{Route: 1, Occ: 1, Status: 2}, // scenario 0: the create answers 201 with the valid body
+	Repro:  hostile.Program{Route: 1, Occ: 1, Status: 5}, // scenario 0: the create answers 206 with the valid body
 }, {
-	// Found by the 60s run on the Mac while verifying GCP-EVICT-1, present before it: a
-	// delete that answers a self-looping 307 makes the SDK retry and follow the redirect
-	// until about 90 requests have gone out for one call (ceiling 40). Production dials
-	// Google's fixed endpoint over TLS: hostile proxy / endpoint only. HARDENING.
-	ID:     "HK-GCPSA-SDK-UNBOUNDED-RETRIES-ON-LOOP",
+	// The executor deletes every key the list names and does not bound the list: a hostile
+	// endpoint that inflates the list past the cap (GCP allows ten user-managed keys) makes it
+	// issue one DELETE per listed entry (103 requests for one call). Linear in the list the
+	// endpoint chose, not a retry loop; applies only when the delivered list held more than the
+	// cap items, so a retry loop on a normal list still fails O8. Reach: hostile endpoint or proxy.
+	ID:     "HK-GCPSA-OVERSIZED-LIST-DELETES-ALL",
 	Class:  "HARDENING",
 	Prefix: "O8 UNBOUNDED-RETRIES",
-	Repro:  hostile.Program{Route: 2, Occ: 1, Redir: 2}, // scenario 1: the delete answers a self-loop 307 (scenario 1 lists several keys, so the repeats multiply)
+	When: func(h *hostile.Harness) bool {
+		recs := h.Served("list")
+		return len(recs) > 0 && gcpListItemCount(recs[len(recs)-1].Seen) > gcpHostileCap
+	},
+	Repro: hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 67, A: 1}}}, // scenario 2 (cap, one disabled key; an all-enabled oversized list is refused since GCP-EVICT-1): the list inflated past the cap
 }, {
-	ID:     "HK-GCPSA-SDK-UNBOUNDED-GZIP",
+	// The SDK decodes replies with encoding/json, which matches member names case-insensitively:
+	// {"NAME":"projects/..."} is read as the key name and the executor deletes it, while the
+	// strict (exact-case) decoder of this target names no key. Google sends the documented
+	// case. Reach: hostile endpoint or proxy only. HARDENING.
+	ID:     "HK-GCPSA-SDK-LIST-FOLDS-CASE",
 	Class:  "HARDENING",
-	Prefix: "O4 BOUNDED-WORK",
-	Repro:  hostile.Program{Route: 0, Occ: 1, Enc: 2}, // scenario 0: the list answers a gzip bomb
+	Prefix: "O5/delete-unlisted",
+	When:   gcpListReadsDifferently,
+	Repro:  hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 99, A: 49, B: 50}}}, // scenario 0: the key's "name" member sent as "NAME"
+}, {
+	// The same case folding on the disabled flag: {"DISABLED":true} marks the key disabled for
+	// the SDK, so the executor evicts it at the cap, while the strict decoder reads it enabled
+	// and names another key as the disabled one. HARDENING (hostile endpoint or proxy only).
+	ID:     "HK-GCPSA-SDK-LIST-FOLDS-CASE-DISABLED",
+	Class:  "HARDENING",
+	Prefix: "O5/at-cap-evicts-enabled-key-despite-disabled",
+	When:   gcpListReadsDifferently,
+	Repro:  hostile.Program{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 88, A: 67, B: 48}, {Code: 99, A: 189, B: 50}}}, // scenario 2: key 5 flipped to disabled, key 4's "disabled" member sent as "DISABLED"
+}, {
+	// The same case folding on the create reply: {"PRIVATEKEYDATA":...} is accepted as the key.
+	ID:     "HK-GCPSA-SDK-CREATE-FOLDS-CASE",
+	Class:  "HARDENING",
+	Prefix: "O5/value",
+	When:   gcpCreateReadsDifferently,
+	Repro:  hostile.Program{Route: 1, Occ: 1, Ops: []hostile.Op{{Code: 9, A: 2, B: 0}}}, // scenario 0: privateKeyData sent upper-cased
 }}
 
 // gcpsaKnownScenario is the scenario each gcpsaKnown reproducer runs in.
-var gcpsaKnownScenario = map[string]int{"HK-GCPSA-SDK-UNBOUNDED-RETRIES-ON-LOOP": 1}
+var gcpsaKnownScenario = map[string]int{
+	"HK-GCPSA-OVERSIZED-LIST-DELETES-ALL":   2,
+	"HK-GCPSA-SDK-LIST-FOLDS-CASE-DISABLED": 2,
+}
+
+// gcpsaFixedPrograms are the reproducers of the findings #5821 closed, with the scenario each
+// runs in. TestGCPSAHostileFixedFindingsStayFixed replays them with no Known entry applied.
+var gcpsaFixedPrograms = []struct {
+	id       string
+	scenario int
+	prog     hostile.Program
+}{
+	{"HK-GCPSA-SDK-FOLLOWS-REDIRECT", 0, hostile.Program{Route: 2, Occ: 1, Redir: 1}},                                       // the delete answers 302 to the sentinel
+	{"HK-GCPSA-SDK-REDIRECT-AMPLIFIES", 1, hostile.Program{Route: 2, Occ: 1, Redir: 2}},                                     // nine keys, every delete answers a self-loop 307
+	{"HK-GCPSA-OVERSIZED-LIST-ALLOCATES", 2, hostile.Program{Route: 0, Occ: 1, Ops: []hostile.Op{{Code: 22, A: 1, B: 50}}}}, // the list inflated to several megabytes
+	{"HK-GCPSA-SDK-UNBOUNDED-GZIP", 0, hostile.Program{Route: 0, Occ: 1, Enc: 2}},                                           // the list answers a gzip bomb
+}
 
 type gcpListedKey struct {
 	name     string
@@ -135,7 +178,7 @@ func strictGCPKeys(b []byte) ([]gcpListedKey, bool) {
 	if !ok {
 		return nil, false
 	}
-	raw, present := foldFieldOK(m, "keys")
+	raw, present := m["keys"]
 	if !present || string(raw) == "null" {
 		return nil, true
 	}
@@ -145,12 +188,12 @@ func strictGCPKeys(b []byte) ([]gcpListedKey, bool) {
 	}
 	var out []gcpListedKey
 	for _, it := range items {
-		name, isStr := foldAny(it, "name").(string)
+		name, isStr := it["name"].(string)
 		if !isStr || name == "" {
 			continue // not a key anyone can delete: it names nothing (see HK-GCPSA-DELETE-EMPTY-NAME)
 		}
 		k := gcpListedKey{name: name}
-		if d := foldAny(it, "disabled"); d != nil {
+		if d, has := it["disabled"]; has && d != nil {
 			dv, isBool := d.(bool)
 			if !isBool {
 				return nil, false
@@ -160,6 +203,89 @@ func strictGCPKeys(b []byte) ([]gcpListedKey, bool) {
 		out = append(out, k)
 	}
 	return out, true
+}
+
+// gcpListItemCount is the number of entries in the list's "keys" array, nameless ones
+// included: the executor decides "at the cap" on that count (len of the decoded list), not
+// on the named keys only. -1 when the document is not a list the strict decoder accepts.
+func gcpListItemCount(b []byte) int {
+	m, ok := jsonObject(b)
+	if !ok {
+		return -1
+	}
+	raw, present := m["keys"]
+	if !present || string(raw) == "null" {
+		return 0
+	}
+	var items []map[string]any
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return -1
+	}
+	return len(items)
+}
+
+// gcpFoldedListNames reads a list body the way the SDK does (encoding/json into the SDK's
+// response type, member names matched case-insensitively) and returns the named keys found.
+func gcpFoldedListKeys(b []byte) []gcpListedKey {
+	var r iam.ListServiceAccountKeysResponse
+	if json.Unmarshal(b, &r) != nil {
+		return nil
+	}
+	var out []gcpListedKey
+	for _, k := range r.Keys {
+		if k != nil && k.Name != "" {
+			out = append(out, gcpListedKey{name: k.Name, disabled: k.Disabled})
+		}
+	}
+	return out
+}
+
+// gcpFoldedListItemCount is the number of entries the SDK reads from a list body (case-folded,
+// nil entries included): the count the executor's at-cap decision uses. -1 when the SDK cannot
+// decode the body.
+func gcpFoldedListItemCount(b []byte) int {
+	var r iam.ListServiceAccountKeysResponse
+	if json.Unmarshal(b, &r) != nil {
+		return -1
+	}
+	return len(r.Keys)
+}
+
+// gcpListReadsDifferently: the SDK's case-folding read of the last list reply names a key, or
+// a disabled flag, that the strict (exact-case) decoder does not.
+func gcpListReadsDifferently(h *hostile.Harness) bool {
+	recs := h.Served("list")
+	if len(recs) == 0 {
+		return false
+	}
+	seen := recs[len(recs)-1].Seen
+	strict, _ := strictGCPKeys(seen)
+	have := map[string]gcpListedKey{}
+	for _, k := range strict {
+		have[k.name] = k
+	}
+	for _, k := range gcpFoldedListKeys(seen) {
+		if s, ok := have[k.name]; !ok || s.disabled != k.disabled {
+			return true
+		}
+	}
+	return false
+}
+
+// gcpCreateReadsDifferently: the SDK's case-folding read of the last create reply yields a
+// private key the strict decoder does not.
+func gcpCreateReadsDifferently(h *hostile.Harness) bool {
+	recs := h.Served("create")
+	if len(recs) == 0 {
+		return false
+	}
+	seen := recs[len(recs)-1].Seen
+	var r iam.ServiceAccountKey
+	if json.Unmarshal(seen, &r) != nil || r.PrivateKeyData == "" {
+		return false
+	}
+	_, ok := strictGCPCreate(seen)
+	return !ok
 }
 
 func gcpsaListBody(scenario int) string {
@@ -200,6 +326,12 @@ func gcpLastSeenNames(h *hostile.Harness, target string) bool {
 }
 
 func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.Known) *hostile.Harness {
+	return runGCPSARotateHostileWrapped(scenario, prog, known, nil)
+}
+
+// runGCPSARotateHostileWrapped runs the target with the executor's IAM client passed through
+// wrap (nil: unchanged); the mutant self-test uses it to plant ordering defects.
+func runGCPSARotateHostileWrapped(scenario int, prog hostile.Program, known []hostile.Known, wrap func(gcpKeyAPI) gcpKeyAPI) *hostile.Harness {
 	log := &rotOpLog{}
 	js := func(s string) hostile.Resp { return hostile.Resp{Status: 200, CT: "application/json", Body: []byte(s)} }
 	keyFile := base64.StdEncoding.EncodeToString([]byte(gcpHostileKeyFile))
@@ -219,15 +351,21 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 				return js(`{}`)
 			}},
 		},
-		Program: prog, Retries: true, RequestCeiling: 40, Known: known,
+		Program: prog, Retries: true, RequestCeiling: 40, Known: known, CallTimeout: rotationCallTimeout(prog),
 	})
 	e := NewGCPServiceAccountKeyExecutor("gcp", []string{"rot@"})
 	e.newClient = func(ctx context.Context) (gcpKeyAPI, error) {
-		svc, err := iam.NewService(ctx, option.WithEndpoint(h.URL()), option.WithoutAuthentication())
+		// The production constructor (#5821), aimed at the harness: same hardened transport,
+		// timeout and redirect policy; only the endpoint and the credential source differ.
+		svc, err := newGCPIAMService(ctx, connect.HardenedTransport(), gcpTestEndpoint{endpoint: h.URL(), noAuth: true})
 		if err != nil {
 			return nil, err
 		}
-		return &gcpIAMClient{svc: svc}, nil
+		var c gcpKeyAPI = &gcpIAMClient{svc: svc}
+		if wrap != nil {
+			c = wrap(c)
+		}
+		return c, nil
 	}
 
 	var got string
@@ -240,8 +378,14 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 	ops := log.snapshot()
 	listBody, listOK := lastIntact(h, "list")
 	keys, keysOK := strictGCPKeys(listBody)
+	// Key count the last list exchange's content carried, delivered or not, read the way the
+	// SDK reads it: an exact-case count would call a "KEYS" list empty and report the executor's
+	// correct at-cap eviction as a below-cap delete-before-create.
+	seenItems := -1
+	if recs := h.Served("list"); len(recs) > 0 {
+		seenItems = gcpFoldedListItemCount(recs[len(recs)-1].Seen)
+	}
 	dup := listOK && hostile.HasDuplicateKeys(listBody)
-	listedN := gcpListedCount(listBody) // the executor counts a nameless key against the cap too
 	named := map[string]gcpListedKey{}
 	anyDisabled := false
 	for _, k := range keys {
@@ -253,8 +397,8 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 	for _, op := range ops {
 		switch op.kind {
 		case "create":
-			if !created && listOK && keysOK && !dup && listedN >= gcpHostileCap && !freedDisabled {
-				h.Violate("O5/at-cap-create-without-freeing-disabled: create sent at the cap (%d listed keys) without a prior delete of a disabled key", listedN)
+			if !created && listOK && keysOK && !dup && seenItems >= gcpHostileCap && !freedDisabled && !gcpListReadsDifferently(h) {
+				h.Violate("O5/at-cap-create-without-freeing-disabled: create sent at the cap (%d listed keys) without a prior delete of a disabled key", seenItems)
 			}
 			created = true
 		case "delete":
@@ -262,15 +406,16 @@ func runGCPSARotateHostile(scenario int, prog hostile.Program, known []hostile.K
 			switch {
 			case op.target == "/v1/":
 				h.Violate("O5/delete-empty-name: DELETE with an empty key name (a listed key with no name was passed to DeleteKey)")
+			case op.target == "/v1/"+gcpHostileNewName:
+				h.Violate("O5/delete-new-key: the freshly created key was deleted")
+			case !created && seenItems >= 0 && seenItems < gcpHostileCap:
+				// Ordering before delivery, so a list-delivery Known entry cannot file it.
+				h.Violate("O5/delete-before-create-below-cap: DELETE before create with %d listed keys (cap %d)", seenItems, gcpHostileCap)
 			case dup: // no single reading of the list (RULES.md amendment 2)
 			case !listOK && gcpLastSeenNames(h, op.target):
 				h.Violate("O5/delete-on-undelivered-list: DELETE on a list reply whose content named the key but whose exchange was not a whole 200 (a 2xx other than 200, or a transport/framing/gzip error, accepted)")
 			case !listOK || !keysOK || !listed:
 				h.Violate("O5/delete-unlisted: DELETE of a key with no fully delivered 200 list naming it (list delivered=%v decoded=%v)", listOK, keysOK)
-			case op.target == "/v1/"+gcpHostileNewName:
-				h.Violate("O5/delete-new-key: the freshly created key was deleted")
-			case !created && listedN < gcpHostileCap:
-				h.Violate("O5/delete-before-create-below-cap: DELETE before create with %d listed keys (cap %d)", listedN, gcpHostileCap)
 			case !created && !k.disabled && anyDisabled:
 				h.Violate("O5/at-cap-evicts-enabled-key-despite-disabled: an enabled key was evicted while a disabled one was listed")
 			case !created && !k.disabled:
@@ -330,7 +475,7 @@ func strictGCPCreate(b []byte) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	s, ok := jsonString(foldField(m, "privateKeyData"))
+	s, ok := jsonString(m["privateKeyData"])
 	if !ok || s == "" {
 		return "", false
 	}
@@ -355,6 +500,20 @@ func FuzzGCPServiceAccountRotateHostileIAM(f *testing.F) {
 	})
 }
 
+// TestGCPSAHostileFixedFindingsStayFixed replays the reproducers of the findings #5821 closed
+// (redirects followed, redirect amplification, an inflated gzip bomb, a multi-megabyte list)
+// through the production client constructor with no Known entry: any oracle violation fails.
+// Red on the SDK default client (the four entries this replaced reproduced on it) and red when
+// the redirect policy or the response cap is removed from newGCPIAMService.
+func TestGCPSAHostileFixedFindingsStayFixed(t *testing.T) {
+	for _, f := range gcpsaFixedPrograms {
+		t.Run(f.id, func(t *testing.T) {
+			h := runGCPSARotateHostile(f.scenario, f.prog, nil)
+			h.Finish(t.Fatalf)
+		})
+	}
+}
+
 // TestGCPSAHostileKnownFindingsReproduce replays every gcpsaKnown entry with the entry NOT
 // applied; it goes red when the finding is fixed (delete the entry, keep the seed).
 func TestGCPSAHostileKnownFindingsReproduce(t *testing.T) {
@@ -364,54 +523,4 @@ func TestGCPSAHostileKnownFindingsReproduce(t *testing.T) {
 			hostile.RequireKnownReproduces(t, k, h)
 		})
 	}
-}
-
-// foldField reads a JSON object field the way encoding/json (and so the Google SDK) does: an
-// exact name wins, else a case-insensitive match. The oracle must accept what the SDK decodes,
-// otherwise it reports its own strictness as a rotation defect.
-func foldField(m map[string]json.RawMessage, name string) json.RawMessage {
-	v, _ := foldFieldOK(m, name)
-	return v
-}
-
-func foldFieldOK(m map[string]json.RawMessage, name string) (json.RawMessage, bool) {
-	if v, ok := m[name]; ok {
-		return v, true
-	}
-	for k, v := range m {
-		if strings.EqualFold(k, name) {
-			return v, true
-		}
-	}
-	return nil, false
-}
-
-// foldAny is foldField for the decoded map[string]any form of a key object.
-func foldAny(m map[string]any, name string) any {
-	if v, ok := m[name]; ok {
-		return v
-	}
-	for k, v := range m {
-		if strings.EqualFold(k, name) {
-			return v
-		}
-	}
-	return nil
-}
-
-// gcpListedCount is the number of key objects in a keys.list reply, named or not.
-func gcpListedCount(b []byte) int {
-	m, ok := jsonObject(b)
-	if !ok {
-		return 0
-	}
-	raw, present := foldFieldOK(m, "keys")
-	if !present {
-		return 0
-	}
-	var items []json.RawMessage
-	if json.Unmarshal(raw, &items) != nil {
-		return 0
-	}
-	return len(items)
 }

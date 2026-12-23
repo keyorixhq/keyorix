@@ -227,6 +227,13 @@ func BuildPolicyItems(policies []healthscan.Policy, mapper *PathMapper) []Item {
 				SourcePolicy: as.policyName, CrossMountEvidence: res.CrossMountEvidence})
 			continue
 		}
+		if narrowedByMoreSpecific(as, granting) {
+			items = append(items, Item{Kind: KindRole, Outcome: Unmappable, SourceRef: ref,
+				Category: CategoryDenyOverlap, SourcePolicy: as.policyName,
+				Reason: "a more specific stanza on an overlapping path grants fewer capabilities — Vault answers that path from the more specific stanza only, so migrating this allow unmodified could grant MORE than Vault's actual effective access; review and migrate a narrower scope manually",
+			})
+			continue
+		}
 		name := roleName(as.perms)
 		var implied []string
 		if slices.Contains(as.perms, "secrets.read") {
@@ -271,6 +278,50 @@ func overlapsAnyDeny(allowPath string, denyPaths []string) bool {
 	for _, d := range denyPaths {
 		if pathsOverlap(allowPath, d) {
 			return true
+		}
+	}
+	return false
+}
+
+// moreSpecificPath reports whether b would be chosen over a by Vault for a path both match: a
+// longer literal prefix wins, and at an equal prefix a non-glob wins over a glob. It over-approximates
+// (a "+" segment counts as literal text), which can only refuse a grant, never widen one.
+func moreSpecificPath(b, a string) bool {
+	if a == b {
+		return false
+	}
+	aLit, aWild := wildcardSplit(a)
+	bLit, bWild := wildcardSplit(b)
+	switch {
+	case len(bLit) > len(aLit):
+		return true
+	case len(bLit) == len(aLit):
+		return aWild && !bWild
+	}
+	return false
+}
+
+// narrowedByMoreSpecific reports whether a non-deny stanza that Vault would choose over as for
+// some path they both match grants fewer of as's permissions. Vault evaluates a path against ONE
+// stanza (the most specific), so such a path does not carry the broader allow's capabilities, and
+// only denies were checked before (overlapsAnyDeny). Stanzas on the same path are merged by Vault
+// (capabilities union), so they never narrow each other.
+func narrowedByMoreSpecific(as namedStanza, granting []healthscan.PolicyPathBlock) bool {
+	for _, b := range granting {
+		p, templ := b.Path, isTemplatedPath(b.Path)
+		if templ {
+			// A template resolves per caller to a path of any length, so skip the specificity test
+			// and treat the stanza as a glob from its literal prefix (as the deny branch does).
+			p = p[:strings.IndexAny(p, "{}")] + "*"
+		}
+		if (!templ && !moreSpecificPath(p, as.block.Path)) || !pathsOverlap(as.block.Path, p) {
+			continue
+		}
+		have := mappedPermissions(b.Capabilities)
+		for _, want := range as.perms {
+			if !slices.Contains(have, want) {
+				return true
+			}
 		}
 	}
 	return false

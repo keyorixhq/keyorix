@@ -1,0 +1,2 @@
+### Testing
+- **The fuzz target list now covers tag-gated targets, and a lint keeps it complete.** `FuzzMixedPrincipalAuthorityMilestones` (`-tags milestones`) is listed with a `# fuzz-tags:` comment line; the five `-tags taintoverlay` targets need the patched-toolchain overlay and are allow-listed with that reason. `scripts/fuzzing/targetgap` fails when a Fuzz function in any module is neither listed nor allow-listed, or when the tags disagree. The gap table is `docs/fuzzing/target-list-gaps.md`.

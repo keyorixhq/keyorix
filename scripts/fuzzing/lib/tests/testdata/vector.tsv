@@ -1,0 +1,11 @@
+event	2026-12-11T10:00:00.000Z	plant	start	run-1
+event	2026-12-11T10:00:00.250Z	plant-defect	start	D1
+event	2026-12-11T10:01:30.500Z	plant-defect	end	D1	outcome=killed-by-fuzz
+result	plant-defect	D1	killed-by-fuzz	90.25	-	-	-
+event	2026-12-11T10:01:31.000Z	health-mutant	start	pkg/lib.(*Decoder).Read#1
+event	2026-12-11T10:01:36.001Z	health-mutant	end	pkg/lib.(*Decoder).Read#1	outcome=survived
+result	health-mutant	pkg/lib.(*Decoder).Read#1	survived	5	120000	24000	0
+event	2026-12-11T10:02:00.000Z	build	note	go	version=go1.27.4	load=3.5	busy=40%
+event	2026-12-11T10:02:01.000Z	upload	note	s3	auth_token=do-not-write-me	part=2
+result	fuzz	FuzzParse	ok	0.5	0	-	-
+event	2026-12-11T10:03:00.000Z	plant	end	run-1

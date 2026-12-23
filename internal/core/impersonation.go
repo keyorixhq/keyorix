@@ -245,7 +245,7 @@ func (c *KeyorixCore) EndImpersonation(ctx context.Context, token string) (uint,
 }
 
 // ReauthorizeImpersonation re-verifies an ACTIVE impersonation session's admin
-// side: that adminID's account is still active, and that adminID still holds
+// side: that adminID's account is still active and not restricted, and that adminID still holds
 // equal-or-greater authority than targetID (MT-007/#G05) — the same ceiling
 // StartImpersonation checked at issuance, re-run for a long-lived credential
 // that authenticates once and is not re-validated by the ordinary per-request
@@ -269,6 +269,12 @@ func (c *KeyorixCore) ReauthorizeImpersonation(ctx context.Context, adminID, tar
 	}
 	if !admin.IsActive || AccountLoginBlocked(admin.ID, admin.AccountState) {
 		return fmt.Errorf("impersonating account is not active")
+	}
+	// A restricted admin (pending_first_login, password_reset_required) may use
+	// only the account-setup endpoints itself, so it may not act as anyone else
+	// either. The principal's own setup gate sees only the target.
+	if AccountRestricted(admin.AccountState) {
+		return fmt.Errorf("impersonating account must complete account setup")
 	}
 	if err := c.cachedImpersonationCeiling(ctx, adminID, targetID); err != nil {
 		// The ceiling could not be resolved (a storage fault, not a demotion): refused,

@@ -47,8 +47,12 @@ func TestWait_SelfInflictedFreezeFails(t *testing.T) {
 	withFrozen(t, 10*graceLim)
 	done := make(chan struct{})
 	go func() {
+		// WaitBounded opens its measured window when it is called, after this goroutine is
+		// launched: allocating at once can finish before the window opens (on a starved
+		// runner it always does) and the growth is then outside it. Start inside the window.
+		time.Sleep(graceLim / 10)
 		b := allocMiB(128)
-		time.Sleep(graceLim + graceLim/5)
+		time.Sleep(graceLim + graceLim/5 - graceLim/10)
 		runtime.KeepAlive(b)
 		close(done)
 	}()

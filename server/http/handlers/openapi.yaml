@@ -348,6 +348,7 @@ paths:
                 email: {type: string, format: email}
       responses:
         '200': {description: Profile updated}
+        '401': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
   /api/v1/auth/change-password:
     post:
@@ -398,6 +399,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'Active sessions; the request own session is flagged current'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/auth/sessions/{id}:
     delete:
@@ -409,6 +411,7 @@ paths:
       parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
       responses:
         '204': {description: Session revoked}
+        '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
   /api/v1/auth/tokens:
     get:
@@ -426,6 +429,7 @@ paths:
                 type: object
                 properties:
                   data: {type: array, items: {$ref: '#/components/schemas/PATToken'}}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
     post:
       tags: [Auth]
@@ -461,6 +465,7 @@ paths:
                       token: {type: string, description: 'Plaintext token, shown only in this response'}
                       pat: {$ref: '#/components/schemas/PATToken'}
         '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/auth/tokens/expired:
     get:
@@ -478,6 +483,7 @@ paths:
                 type: object
                 properties:
                   data: {type: array, items: {$ref: '#/components/schemas/PATToken'}}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Auth]
@@ -487,6 +493,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '204': {description: All expired tokens revoked.}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/pat-hygiene:
     get:
@@ -511,6 +518,7 @@ paths:
                     type: object
                     properties:
                       tokens: {type: array, items: {$ref: '#/components/schemas/PATHygieneRow'}}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/auth/tokens/{id}:
     delete:
@@ -522,6 +530,7 @@ paths:
       parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
       responses:
         '204': {description: Token revoked}
+        '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
   /api/v1/auth/mfa/enroll:
     post:
@@ -720,6 +729,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: Impersonation ended}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/system/info:
     get:
@@ -730,6 +740,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'System info (version, build, db, security features)'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/system/metrics:
     get:
@@ -740,6 +751,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'Runtime, HTTP, database, and secrets metrics'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/system/auth-config:
     get:
@@ -753,6 +765,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'Authentication configuration summary'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/system/encryption-config:
     get:
@@ -763,6 +776,7 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: 'Encryption configuration summary'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/admin/jobs/role-expiry-check:
     post:
@@ -965,7 +979,9 @@ paths:
               required: [name]
               properties:
                 name: {type: string}
-                description: {type: string}
+                description:
+                  type: string
+                  description: Omit to keep the stored description; an empty string clears it.
                 require_mfa:
                   type: boolean
                   nullable: true
@@ -1652,6 +1668,7 @@ paths:
                   code: {type: integer}
                   error: {type: string}
                   message: {type: string}
+        '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
 
   /api/v1/projects/{id}/members/{userId}:
@@ -1686,6 +1703,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Members]
@@ -2828,6 +2846,7 @@ paths:
                     type: object
                     properties:
                       tokens: {type: array, items: {$ref: '#/components/schemas/MachineTokenHygieneRow'}}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   /api/v1/machine-identities/audit:
     get:
@@ -2847,6 +2866,7 @@ paths:
                 type: object
                 properties:
                   data: {$ref: '#/components/schemas/MachineAuditReport'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
   # docs/cli-split-inventory.md §7 PR 5 -- secret bulk/rotation/export/import/scan/hygiene.
   /api/v1/projects/{id}/secrets/expiring:
@@ -3362,6 +3382,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
     delete:
       tags: [Secrets]
       summary: Delete a secret
@@ -3384,6 +3405,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/acl:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}, description: Secret ID}
@@ -3452,6 +3474,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/acl/{aclId}:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}, description: Secret ID}
@@ -3479,6 +3502,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/classification:
     patch:
       tags: [Secrets]
@@ -3644,18 +3668,22 @@ paths:
               properties:
                 comment: {type: string}
       responses:
-        '200':
-          description: Envelope `{data, message}`. `data` is the created comment.
+        '201':
+          description: Envelope `{data, message}`. `data.comment` is the created comment.
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  data: {$ref: '#/components/schemas/SecretVersionComment'}
+                  data:
+                    type: object
+                    properties:
+                      comment: {$ref: '#/components/schemas/SecretVersionComment'}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/versions/{versionId}/comments/{commentId}:
     delete:
       tags: [Secrets]
@@ -3672,6 +3700,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/tags:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}}
@@ -3727,6 +3756,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/description:
     patch:
       tags: [Secrets]
@@ -3760,6 +3790,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/move:
     post:
       tags: [Secrets]
@@ -3792,6 +3823,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/copy:
     post:
       tags: [Secrets]
@@ -4055,6 +4087,8 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
     delete:
       tags: [Secrets]
       summary: Remove a secret's temporal access schedule
@@ -4065,6 +4099,7 @@ paths:
         '200': {description: 'Schedule removed (or none was set). Envelope `{data: {deleted: true}, message: "schedule removed"}`; the handler has always answered 200, not 204 (#3173).'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/suspend:
     post:
       tags: [Secrets]
@@ -4119,6 +4154,7 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '500': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/resume:
     post:
       tags: [Secrets]
@@ -4143,6 +4179,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/rollback:
     post:
       tags: [Secrets]
@@ -4178,6 +4215,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/restore:
     post:
       tags: [Secrets]
@@ -4208,6 +4246,7 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/projects/{id}/secrets/deleted:
     get:
       tags: [Secrets]
@@ -4399,6 +4438,45 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
   /api/v1/secret-templates/{id}:
+    put:
+      tags: [Secrets]
+      summary: Update a secret template
+      description: >-
+        Requires secrets.write. Replaces every field of the template: a field left out
+        of the body is cleared, and `name` is required.
+      operationId: updateSecretTemplate
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+                description: {type: string}
+                default_classification: {type: string}
+                default_tags: {type: string, description: "Comma-separated tag names."}
+                description_pattern: {type: string}
+                rotation_hint_days: {type: integer}
+      responses:
+        '200':
+          description: Envelope `{data, message}`. `data` is the updated template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/SecretTemplate'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     delete:
       tags: [Secrets]
       summary: Delete a secret template
@@ -4442,6 +4520,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/rotation/simulate:
     post:
       tags: [Secrets]
@@ -4465,6 +4544,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/auto-rotate:
     patch:
       tags: [Secrets]
@@ -5533,6 +5613,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
   /api/v1/rotation-policies/evaluate:
     get:
@@ -5634,6 +5715,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
     delete:
       tags: [RotationPolicies]
       summary: Delete a rotation policy
@@ -6195,8 +6277,9 @@ paths:
         smaller value (or a missing one) is a 400 whose message is the generic
         "an internal error occurred" text, not the reason. A body that is not valid
         JSON for the request schema is a 400 "invalid request body". A deployment-wide
-        legal hold makes the purge refuse; that refusal, like any storage failure, is
-        a 500 with the same generic message (the detail is only in the server log).
+        legal hold makes the purge refuse with a 409 and deletes nothing; the same
+        request succeeds once the hold is lifted. Any other storage failure is a 500
+        with the generic message (the detail is only in the server log).
         Requires system.write (deletes audit data, so it is not on the alerts.write
         gate the notification jobs use).
       operationId: purgeAuditLogs
@@ -6229,6 +6312,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
         '500': {$ref: '#/components/responses/Error'}
 
   /api/v1/license/status:
@@ -8540,7 +8624,8 @@ components:
         idempotent request.
         (4) A storage read other than the permission check failed (template render,
         `GET /api/v1/secrets/{id}`, secret copy, folder create, dynamic-secret
-        config routes): `error` `storage_unavailable`, `message` "storage
+        config routes, the project's MFA policy on project-scoped routes):
+        `error` `storage_unavailable`, `message` "storage
         temporarily unavailable, please retry".
       headers:
         Retry-After:
@@ -8570,8 +8655,9 @@ components:
     SecretNotFound:
       description: >-
         The secret does not exist (for this caller). Same envelope as `Error` (`error`
-        "NotFound", `message` "Secret not found", or "Resource not found" on
-        getSecretValueByRef) plus `details.reason` = `secret_not_found`, the stable marker
+        "NotFound", `message` "Secret not found", or "Resource not found" from the scope
+        check of getSecretValueByRef and of getSecret, sent to callers holding the read
+        permission globally) plus `details.reason` = `secret_not_found`, the stable marker
         the k8s-sync agent and the Kubernetes operator require before they read a 404 as
         "the secret is gone". Any other 404 (the router's generic "not found", a proxy's,
         a 404 from another route's scope check) carries no such reason and means only
@@ -8604,7 +8690,12 @@ components:
         other caller gets the same 403/404 as for a secret it cannot see. The gRPC
         GetSecretValue twin is FailedPrecondition (PermissionDenied for the schedule)
         with the same message and an ErrorInfo detail (domain keyorix.secrets, reason =
-        the code).
+        the code). Agent identities (ADR-061 A1): a value read by an `agent` machine
+        identity without secrets.release_to_agent answers 403 SecretValueNotReleasedToAgent
+        (`details`: identity, project, environment, required_role, secret metadata); a
+        value read sending `X-Keyorix-Client: keyorix-mcp/...` from a non-agent principal
+        answers 403 McpRequiresAgentIdentity. Value-read responses carry
+        `X-Keyorix-Agent-Policy: 1`.
       content:
         application/json:
           schema:
@@ -9737,6 +9828,11 @@ components:
         days_overdue: {type: integer}
         is_overdue: {type: boolean}
         is_approaching: {type: boolean}
+        last_rotation_failed:
+          type: boolean
+          description: >-
+            True when the covering policy's most recent rotation attempt failed after this
+            secret was last rotated (the scheduler tried and failed). Omitted when false.
     DynamicSecretConfig:
       type: object
       description: A registered dynamic-secret target config (ADR-108 PR 1 addition).

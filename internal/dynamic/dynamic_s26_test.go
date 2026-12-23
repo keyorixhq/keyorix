@@ -50,6 +50,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"io"
 	"net"
 	"net/http"
@@ -61,6 +62,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 // ─────────────────────────── kubernetes.go: validateAPIServerHost ─────────────
@@ -308,12 +311,18 @@ func TestMongoEngine_Revoke_DropUserFails_NotIdempotent(t *testing.T) {
 }
 
 func TestMongoEngine_Revoke_DropUserNotFound_IsIdempotent(t *testing.T) {
-	uri := startFakeMongoServerCmdErr(t, "dropUser", 11, "UserNotFound", "user not found")
+	// Issue #5597: UserNotFound is idempotent only once usersInfo confirms the user is
+	// absent, so the fake answers usersInfo with an empty users array (the old {ok:1}
+	// default carries no users array and is now "unconfirmed").
+	uri := fakeMongoByCommand(t, map[string]bson.D{
+		"dropUser":  {{Key: "ok", Value: 0.0}, {Key: "code", Value: int32(11)}, {Key: "codeName", Value: "UserNotFound"}, {Key: "errmsg", Value: "user not found"}},
+		"usersInfo": {{Key: "users", Value: bson.A{}}, {Key: "ok", Value: 1.0}},
+	})
 	e := &MongoEngine{allowPrivateNetwork: true, allowInsecureTransport: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	err := e.Revoke(ctx, uri, "kx_dyn_validname123")
-	require.NoError(t, err, "UserNotFound (already gone) must be treated as a successful, idempotent revoke")
+	require.NoError(t, err, "a confirmed UserNotFound (already gone) must be treated as a successful, idempotent revoke")
 }
 
 // ─────────────────────────── mysql.go: killUserConnections QueryContext error ─
@@ -427,7 +436,7 @@ func TestAzureEngine_Issue_NilMinter_CredentialBuildFails(t *testing.T) {
 // can parse it successfully; it is never used to make a real authenticated call.
 func writeFakeGCPServiceAccountKey(t *testing.T) string {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := rsa.GenerateKey(rand.Reader, 2048) // nosemgrep: go.lang.security.audit.crypto.use_of_weak_rsa_key.use-of-weak-rsa-key -- throwaway fake service-account key for ADC parsing, never used for a real call
 	require.NoError(t, err)
 	der := x509.MarshalPKCS1PrivateKey(key)
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: der})
@@ -456,7 +465,7 @@ func TestNewRealGCPMinter_Success(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	m, err := newRealGCPMinter(ctx)
+	m, err := newRealGCPMinter(ctx, connect.HardenedTransport(), gcpTestEndpoint{})
 	require.NoError(t, err)
 	require.NotNil(t, m)
 	assert.NotNil(t, m.svc)

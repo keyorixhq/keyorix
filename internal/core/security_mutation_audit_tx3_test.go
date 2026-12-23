@@ -239,13 +239,13 @@ func tx3Kinds() []grantKind {
 		// projects and environments
 		{name: "update-project", prepare: none,
 			mutate: func(w *satWorld, c *KeyorixCore, _ any) error {
-				_, err := c.UpdateProject(tagged(w), w.f.projectID, w.tag("g3-pn"), "", nil)
+				_, err := c.UpdateProject(tagged(w), w.f.projectID, w.tag("g3-pn"), projDesc(""), nil)
 				return err
 			}},
 		{name: "update-project-mfa-requirement", prepare: none,
 			mutate: func(w *satWorld, c *KeyorixCore, _ any) error {
 				on := true
-				_, err := c.UpdateProject(tagged(w), w.f.projectID, "cta-review-project", "", &on)
+				_, err := c.UpdateProject(tagged(w), w.f.projectID, "cta-review-project", projDesc(""), &on)
 				return err
 			}},
 		// delete-project / delete-environment are revocations (owed row, never blocked by the

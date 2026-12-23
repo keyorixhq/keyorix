@@ -1,0 +1,1 @@
+AT-034-09	reorder	ADR-034	Consequences	One TOTP code attempt per challenge: a wrong code burns the challenge	the wrong code moved before the challenge it is meant to burn

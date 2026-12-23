@@ -1,0 +1,2 @@
+### Testing
+- **Revocation-completeness oracle.** Bounded sequences of revoking and restricting account operations (suspend, forced password reset, session revocation, password change, role removal) run against the full router in virtual time, probing every live credential on the HTTP, admin-route, core and impersonation re-check paths after each step and across the auth-cache windows. See `docs/fuzzing/revoke-oracle.md`.

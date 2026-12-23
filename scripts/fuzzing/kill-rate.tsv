@@ -1,0 +1,7 @@
+# kill-rate.tsv: the mutation kill-rate of fuzz targets, one row per target (docs/fuzzing/kill-rate.md).
+# A sidecar to targets.d/: the target list and BUDGET.tsv get no extra column. Tab separated; one header line.
+# target is a targets.d file name without .conf (<pkg-slug>__<FuzzFunc>); the counts are those of one
+# `crbx-fz health` run; measured_at is YYYY-MM-DD; crbx_fz_sha the commit of crbx-fz that ran it.
+# Rows are added from the stored JSON of a health run only, never estimated. No health output of a
+# target of targets.d is committed yet, so there are no rows.
+target	mutants	killed	survived_not_reached	survived_not_observed	survived_equivalent	inconclusive	measured_at	crbx_fz_sha	operators

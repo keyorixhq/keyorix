@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -95,13 +96,25 @@ func TestUnauthorizedAndForbiddenHelpers(t *testing.T) {
 	})
 }
 
-// TestWriteProjectMFARequired verifies the exported wrapper delegates to the same 403
-// body as the internal projectMFARequiredResponse.
-func TestWriteProjectMFARequired(t *testing.T) {
+// TestWriteProjectMFARefusal verifies the exported writer keeps the policy verdict
+// and a storage fault apart: no fault is the unchanged 403 ProjectMFARequired, a
+// fault is the 503 storage_unavailable outage answer whose body names nothing of
+// the cause (#5787).
+func TestWriteProjectMFARefusal(t *testing.T) {
 	rr := httptest.NewRecorder()
-	WriteProjectMFARequired(rr)
+	WriteProjectMFARefusal(rr, nil)
 	assert.Equal(t, http.StatusForbidden, rr.Code)
 	assert.Contains(t, rr.Body.String(), "ProjectMFARequired")
+
+	rr = httptest.NewRecorder()
+	WriteProjectMFARefusal(rr, errors.New(`dial tcp 10.0.0.5:5432: connect: connection refused (dsn=postgres://kx:pw@db/kx) SELECT * FROM "projects"`))
+	assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+	assert.NotEmpty(t, rr.Header().Get("Retry-After"))
+	body := rr.Body.String()
+	assert.Contains(t, body, "storage_unavailable")
+	for _, leak := range []string{"ProjectMFARequired", "multi-factor", "10.0.0.5", "postgres://", "SELECT", "projects"} {
+		assert.NotContains(t, body, leak)
+	}
 }
 
 // TestScopeGlobal verifies that ScopeGlobal always returns an empty scope.

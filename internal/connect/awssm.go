@@ -135,6 +135,21 @@ func awsSMHTTPClient() *http.Client {
 	}
 }
 
+// AWSHardenedHTTPClient is the hardened *http.Client the AWS Secrets Manager
+// connector installs in its SDK client (refuse-all-redirects, post-decompression
+// response-size cap, link-local-refusing dialer), exported so the aws-iam
+// rotation executor uses the same client instead of the SDK default (issue #5620).
+func AWSHardenedHTTPClient() *http.Client { return awsSMHTTPClient() }
+
+// CapResponseBody wraps rt so every response body is capped at the connector's
+// shared post-decompression limit, AFTER any transparent Content-Encoding
+// inflation rt performs (a gzip bomb ends in a non-retryable error). It is the
+// same cap AWSHardenedHTTPClient applies, for callers that must supply their own
+// base transport (tests, recording transports).
+func CapResponseBody(rt http.RoundTripper) http.RoundTripper {
+	return sizeCappedRoundTripper{Transport: rt, MaxBytes: connectMaxResponseBytes}
+}
+
 // unexpectedSuccessStatusError is returned for a 2xx other than 200. It carries
 // only the status code, never anything the backend sent.
 type unexpectedSuccessStatusError struct{ status int }

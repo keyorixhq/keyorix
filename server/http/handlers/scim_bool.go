@@ -76,10 +76,26 @@ func (b scimBool) ptr() *bool {
 }
 
 // writeSCIMDecodeError answers a body that failed to decode: 400 invalidValue for an
-// unparseable `active`, the generic 400 otherwise.
+// unparseable `active`, 400 invalidSyntax for bytes after the JSON value (#5638), the
+// generic 400 otherwise.
 func writeSCIMDecodeError(w http.ResponseWriter, err error, generic string) {
+	if errors.Is(err, errTrailingJSONData) {
+		scimErrorTyped(w, http.StatusBadRequest, scimTypeInvalidSyntax, generic)
+		return
+	}
 	if errors.Is(err, errSCIMInvalidBool) {
 		scimErrorTyped(w, http.StatusBadRequest, scimTypeInvalidValue, errSCIMInvalidBool.Error())
+		return
+	}
+	scimError(w, http.StatusBadRequest, generic)
+}
+
+// writeSCIMBodyError answers a body that failed to decode where no `active` is parsed
+// (Groups, PATCH): 400 invalidSyntax for bytes after the JSON value (#5638), otherwise the
+// generic 400 these handlers always sent.
+func writeSCIMBodyError(w http.ResponseWriter, err error, generic string) {
+	if errors.Is(err, errTrailingJSONData) {
+		scimErrorTyped(w, http.StatusBadRequest, scimTypeInvalidSyntax, generic)
 		return
 	}
 	scimError(w, http.StatusBadRequest, generic)
