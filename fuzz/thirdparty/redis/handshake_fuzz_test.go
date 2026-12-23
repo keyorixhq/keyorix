@@ -364,15 +364,18 @@ func serveHandshake(c net.Conn, plan handshakePlan, obs *serverObs, stats *stepS
 			continue
 		}
 		rep := plan.replies[step]
-		if len(rep.b) > 0 {
-			_, _ = c.Write(rep.b)
-		}
+		// Record before writing: once the reply is on the wire the client can return and
+		// the oracles read obs, so counting after the write lets them see a reply that was
+		// sent as never sent (TestServeHandshakeRecordsBeforeReply).
 		obs.sent[step].Add(1)
 		if rep.errFrame {
 			obs.errSent[step].Add(1)
 		}
 		if stats != nil {
 			stats.n[step].Add(1)
+		}
+		if len(rep.b) > 0 {
+			_, _ = c.Write(rep.b)
 		}
 	}
 }

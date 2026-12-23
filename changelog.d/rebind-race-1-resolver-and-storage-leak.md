@@ -1,0 +1,2 @@
+### Testing
+- **Fixed a data race between the DNS-rebinding test stub and a leaked storage job (#5938).** `egressref.RebindDNS.Install` no longer reassigns `net.DefaultResolver` (a dial still running in the process read it unsynchronised); the resolver is set once at init and Install/restore swap an atomic. `TestInitializeCoreService_DatabaseKeyDirLock_RecordsModeBeforeKeyInit` now closes the storage it opens, and the `server` package `TestMain` fails the run when any storage background job is still running after the last test.
