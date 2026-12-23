@@ -84,6 +84,7 @@ migrate/internal/azuresource/azure.go	E18	keyorix-migrate reads from Azure Key V
 migrate/internal/gcpsource/gcp.go	E18	keyorix-migrate reads from GCP Secret Manager
 migrate/internal/healthscan/client.go	E18	keyorix-migrate health scan of the source Vault
 migrate/internal/httpsafe/httpsafe.go	E18	keyorix-migrate size-capped HTTP client
+migrate/internal/vaultdiff/	DEV	Differential-test oracle: asks a throwaway Vault/OpenBao dev server named by VAULT_ADDR (loopback unless VAULTDIFF_ALLOW_REMOTE=1), redirects refused, imported only by _test.go files in migrate/internal/accessplan
 migrate/internal/vaultsource/vault.go	E18	keyorix-migrate reads from HashiCorp Vault
 operator/cmd/main.go	E15	Kubernetes operator: API server connection (controller-runtime manager)
 operator/internal/controller/keyorixsecret_controller.go	E15	Kubernetes operator: reconciles KeyorixSecret objects against the API server
