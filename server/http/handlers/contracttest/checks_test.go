@@ -197,6 +197,7 @@ func TestEnforcedSetMatchesADR074(t *testing.T) {
 		"restoreSecret":                   true,
 		"resumeSecret":                    true,
 		"revokeSecretACL":                 true,
+		"updateSecretTemplate":            true,
 		"rollbackSecret":                  true,
 		"setSecretSchedule":               true,
 		"setSecretTags":                   true,

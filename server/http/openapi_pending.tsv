@@ -61,6 +61,5 @@ POST /scim/v2/Groups	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 
 POST /scim/v2/Users	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
 PUT /api/v1/alert-escalation-policies/{}	OPENAPI-FILL-1	router-only at guard introduction: alert escalation policies
 PUT /api/v1/notification-channels/{}/retry-policy	OPENAPI-FILL-1	router-only at guard introduction: notification channel retry policy
-PUT /api/v1/secret-templates/{}	OPENAPI-FILL-1	router-only at guard introduction: secret templates
 PUT /scim/v2/Groups/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)
 PUT /scim/v2/Users/{}	OPENAPI-FILL-1	router-only at guard introduction: SCIM 2.0 provisioning (config-gated)

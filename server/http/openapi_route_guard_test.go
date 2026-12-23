@@ -47,7 +47,7 @@ import (
 
 // pendingMax is PENDING_MAX: the number of lines in openapi_pending.tsv. It is a
 // ratchet: lower it in the same commit that deletes pending lines, never raise it.
-const pendingMax = 61
+const pendingMax = 60
 
 const (
 	ogPendingFile = "openapi_pending.tsv"

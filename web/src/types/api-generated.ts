@@ -2717,7 +2717,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Update a secret template
+         * @description Requires secrets.write. Replaces every field of the template: a field left out of the body is cleared, and `name` is required.
+         */
+        put: operations["updateSecretTemplate"];
         post?: never;
         /**
          * Delete a secret template
@@ -6789,7 +6793,7 @@ export interface components {
                 };
             };
         };
-        /** @description The service could not answer right now; retry after `Retry-After` seconds. The body is always a fixed string with no storage error text. The causes below are the ones known on these routes; the list, and the `error`/`message` pairs, are NOT exhaustive, so branch on the 503 status and `Retry-After`, not on the label or the text. (1) Permission lookup failed (PostgreSQL down, or the request deadline expired): `error` `ServiceUnavailable`, `message` "authorization temporarily unavailable, please retry". The request was refused and nothing was changed or returned; this is not a verdict on the caller, so it is not a 403. The gRPC twin is `Unavailable` with the same message (INV-MW-authorize-lookup-error-is-503). (2) Credential lookup failed while authenticating the request (any authenticated route): `error` `ServiceUnavailable`, `message` "authentication temporarily unavailable, please retry". Nothing was changed or returned. (3) SQLite write gate timed out (write requests on a SQLite deployment): `error` `ServiceUnavailable`, `message` "The service is temporarily busy. Please retry shortly.". A request may run several write transactions, so this does not promise that nothing was written; retry blindly only an idempotent request. (4) A storage read other than the permission check failed (template render, `GET /api/v1/secrets/{id}`, secret copy, folder create, dynamic-secret config routes): `error` `storage_unavailable`, `message` "storage temporarily unavailable, please retry". */
+        /** @description The service could not answer right now; retry after `Retry-After` seconds. The body is always a fixed string with no storage error text. The causes below are the ones known on these routes; the list, and the `error`/`message` pairs, are NOT exhaustive, so branch on the 503 status and `Retry-After`, not on the label or the text. (1) Permission lookup failed (PostgreSQL down, or the request deadline expired): `error` `ServiceUnavailable`, `message` "authorization temporarily unavailable, please retry". The request was refused and nothing was changed or returned; this is not a verdict on the caller, so it is not a 403. The gRPC twin is `Unavailable` with the same message (INV-MW-authorize-lookup-error-is-503). (2) Credential lookup failed while authenticating the request (any authenticated route): `error` `ServiceUnavailable`, `message` "authentication temporarily unavailable, please retry". Nothing was changed or returned. (3) SQLite write gate timed out (write requests on a SQLite deployment): `error` `ServiceUnavailable`, `message` "The service is temporarily busy. Please retry shortly.". A request may run several write transactions, so this does not promise that nothing was written; retry blindly only an idempotent request. (4) A storage read other than the permission check failed (template render, `GET /api/v1/secrets/{id}`, secret copy, folder create, dynamic-secret config routes, the project's MFA policy on project-scoped routes): `error` `storage_unavailable`, `message` "storage temporarily unavailable, please retry". */
         AuthorizeUnavailable: {
             headers: {
                 /** @description Seconds to wait before retrying. */
@@ -6808,7 +6812,7 @@ export interface components {
                 };
             };
         };
-        /** @description The secret does not exist (for this caller). Same envelope as `Error` (`error` "NotFound", `message` "Secret not found", or "Resource not found" on getSecretValueByRef) plus `details.reason` = `secret_not_found`, the stable marker the k8s-sync agent and the Kubernetes operator require before they read a 404 as "the secret is gone". Any other 404 (the router's generic "not found", a proxy's, a 404 from another route's scope check) carries no such reason and means only that the request was not understood or the target could not be resolved. */
+        /** @description The secret does not exist (for this caller). Same envelope as `Error` (`error` "NotFound", `message` "Secret not found", or "Resource not found" from the scope check of getSecretValueByRef and of getSecret, sent to callers holding the read permission globally) plus `details.reason` = `secret_not_found`, the stable marker the k8s-sync agent and the Kubernetes operator require before they read a 404 as "the secret is gone". Any other 404 (the router's generic "not found", a proxy's, a 404 from another route's scope check) carries no such reason and means only that the request was not understood or the target could not be resolved. */
         SecretNotFound: {
             headers: {
                 [name: string]: unknown;
@@ -6828,7 +6832,7 @@ export interface components {
                 };
             };
         };
-        /** @description The caller may read this secret, but the secret's own state refuses the value read (ERRMAP-1). `error` is a stable code clients can branch on and `message` a fixed, client-safe sentence: SecretExpired (its expiration has passed; an operator can extend or clear it), SecretSuspended (resume it to allow reads), SecretMaxReadsExhausted (its max_reads budget is spent; an operator can raise it). A SecretSuspended answer whose suspension asked for the synced Kubernetes copies to be cleared also carries `details: {clear_synced_copies: true}`, which the operator and k8s-sync read. A read outside the secret's access schedule is a permission decision and answers 403 with error SecretAccessOutsideSchedule instead. 409, not 410: each state is reversible. Only a caller who may read the secret ever sees these; any other caller gets the same 403/404 as for a secret it cannot see. The gRPC GetSecretValue twin is FailedPrecondition (PermissionDenied for the schedule) with the same message and an ErrorInfo detail (domain keyorix.secrets, reason = the code). */
+        /** @description The caller may read this secret, but the secret's own state refuses the value read (ERRMAP-1). `error` is a stable code clients can branch on and `message` a fixed, client-safe sentence: SecretExpired (its expiration has passed; an operator can extend or clear it), SecretSuspended (resume it to allow reads), SecretMaxReadsExhausted (its max_reads budget is spent; an operator can raise it). A SecretSuspended answer whose suspension asked for the synced Kubernetes copies to be cleared also carries `details: {clear_synced_copies: true}`, which the operator and k8s-sync read. A read outside the secret's access schedule is a permission decision and answers 403 with error SecretAccessOutsideSchedule instead. 409, not 410: each state is reversible. Only a caller who may read the secret ever sees these; any other caller gets the same 403/404 as for a secret it cannot see. The gRPC GetSecretValue twin is FailedPrecondition (PermissionDenied for the schedule) with the same message and an ErrorInfo detail (domain keyorix.secrets, reason = the code). Agent identities (ADR-061 A1): a value read by an `agent` machine identity without secrets.release_to_agent answers 403 SecretValueNotReleasedToAgent (`details`: identity, project, environment, required_role, secret metadata); a value read sending `X-Keyorix-Client: keyorix-mcp/...` from a non-agent principal answers 403 McpRequiresAgentIdentity. Value-read responses carry `X-Keyorix-Agent-Policy: 1`. */
         SecretReadRefused: {
             headers: {
                 [name: string]: unknown;
@@ -7231,6 +7235,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             409: components["responses"]["Error"];
         };
     };
@@ -7288,6 +7293,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7309,6 +7315,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -7332,6 +7339,7 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7379,6 +7387,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7402,6 +7411,7 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7421,6 +7431,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7449,6 +7460,7 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7470,6 +7482,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };
@@ -7683,6 +7696,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7702,6 +7716,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7721,6 +7736,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7740,6 +7756,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -7759,6 +7776,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -10013,6 +10031,7 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -10036,6 +10055,7 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Error"];
             403: components["responses"]["Error"];
         };
     };
@@ -10540,6 +10560,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     deleteSecret: {
@@ -10566,6 +10587,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     listSecretACLs: {
@@ -10635,6 +10657,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     revokeSecretACL: {
@@ -10667,6 +10690,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     classifySecret: {
@@ -10867,6 +10891,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     deleteSecretVersionComment: {
@@ -10892,6 +10917,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     getSecretTags: {
@@ -10957,6 +10983,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     describeSecret: {
@@ -10991,6 +11018,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     moveSecret: {
@@ -11026,6 +11054,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     copySecret: {
@@ -11313,6 +11342,8 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     deleteSecretSchedule: {
@@ -11335,6 +11366,7 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     suspendSecret: {
@@ -11373,6 +11405,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             500: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     resumeSecret: {
@@ -11401,6 +11434,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     rollbackSecret: {
@@ -11436,6 +11470,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     restoreSecret: {
@@ -11467,6 +11502,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     listDeletedSecrets: {
@@ -11694,6 +11730,48 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
+    updateSecretTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    description?: string;
+                    default_classification?: string;
+                    /** @description Comma-separated tag names. */
+                    default_tags?: string;
+                    description_pattern?: string;
+                    rotation_hint_days?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Envelope `{data, message}`. `data` is the updated template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                        data?: components["schemas"]["SecretTemplate"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
     deleteSecretTemplate: {
         parameters: {
             query?: never;
@@ -11748,6 +11826,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     simulateSecretRotation: {
@@ -11775,6 +11854,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
         };
     };
     setSecretAutoRotate: {
@@ -12886,6 +12966,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };
@@ -12999,6 +13080,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     deleteRotationPolicy: {
