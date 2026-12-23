@@ -141,6 +141,12 @@ func main() {
 		log.Fatal(err)
 	}
 	client.SetVersion(version)
+	if caFile := strings.TrimSpace(os.Getenv(mcp.CAFileEnv)); caFile != "" {
+		if err := client.SetCAFile(caFile); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("trusting the CA file named by %s for the server's TLS certificate", mcp.CAFileEnv)
+	}
 	server := mcp.NewServer(client, version)
 
 	// Defense-in-depth (#122) — neither replaces the token's own server-side RBAC

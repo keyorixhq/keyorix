@@ -119,7 +119,13 @@ func (a *tlsAdmin) serverURL(names []string) string {
 // into: the same set the server refuses at first start (server/boot_private_ca.go
 // serverDataDirs).
 func tlsDataDirs(cfg *config.Config) []string {
-	dirs := []string{filepath.Dir(config.ResolvedPath(configPathFlag))}
+	return exportDataDirs(cfg, config.ResolvedPath(configPathFlag))
+}
+
+// exportDataDirs is tlsDataDirs for a config file at configPath (admin init
+// asks it before that file exists).
+func exportDataDirs(cfg *config.Config, configPath string) []string {
+	dirs := []string{filepath.Dir(configPath)}
 	dbFile, _ := sqlitepath.DatabaseFile(cfg.Storage.Database.Path) // the file the server opens; "" for in-memory
 	for _, p := range []string{dbFile, cfg.Storage.Encryption.DEKPath, cfg.Storage.Encryption.SaltPath} {
 		if p != "" {
