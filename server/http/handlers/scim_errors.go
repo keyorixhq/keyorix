@@ -24,8 +24,9 @@ import (
 
 // RFC 7644 §3.12 scimType values used here.
 const (
-	scimTypeUniqueness   = "uniqueness"
-	scimTypeInvalidValue = "invalidValue"
+	scimTypeUniqueness    = "uniqueness"
+	scimTypeInvalidValue  = "invalidValue"
+	scimTypeInvalidSyntax = "invalidSyntax"
 )
 
 const scimBusyDetail = "the service is temporarily busy; retry the request"

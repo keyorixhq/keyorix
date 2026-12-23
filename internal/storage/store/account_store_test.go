@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -24,7 +25,7 @@ func TestMain(m *testing.M) {
 	if err := i18n.InitializeForTesting(); err != nil {
 		panic(err)
 	}
-	code := m.Run()
+	code := leakcheck.Run(m)
 	i18n.ResetForTesting()
 	if leaked := LiveBackgroundJobs(); len(leaked) > 0 {
 		fmt.Fprintf(os.Stderr, "FAIL: %d storage background job(s) still running after every test returned; the test that built the storage must Close it. Started at:\n", len(leaked))

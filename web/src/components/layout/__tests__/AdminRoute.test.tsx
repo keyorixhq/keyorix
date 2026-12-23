@@ -72,4 +72,31 @@ describe('AdminRoute', () => {
         expect(screen.getByText('Dashboard Page')).toBeInTheDocument();
         expect(screen.queryByText('admin panel')).not.toBeInTheDocument();
     });
+
+    describe('with explain (menu areas shown to everyone)', () => {
+        const explain = { area: 'Access Control', purpose: 'Administrators manage users here.' };
+
+        it('shows a non-admin the area, its purpose and whom to ask, without the admin content', () => {
+            setAuth({ isAuthenticated: true, user: { role: 'user' } });
+            renderGuard(<AdminRoute explain={explain}>admin panel</AdminRoute>);
+            expect(screen.getByRole('heading', { name: 'Access Control' })).toBeInTheDocument();
+            expect(screen.getByText('Administrators manage users here.')).toBeInTheDocument();
+            expect(screen.getByText(/ask your administrator/i)).toBeInTheDocument();
+            expect(screen.queryByText('admin panel')).not.toBeInTheDocument();
+            expect(screen.queryByText('Dashboard Page')).not.toBeInTheDocument();
+        });
+
+        it('still sends an unauthenticated visitor to the login page', () => {
+            setAuth({ isAuthenticated: false });
+            renderGuard(<AdminRoute explain={explain}>admin panel</AdminRoute>);
+            expect(screen.getByText('Login Page')).toBeInTheDocument();
+        });
+
+        it('renders the content for an admin and not the explanation', () => {
+            setAuth({ isAuthenticated: true, user: { role: 'admin' } });
+            renderGuard(<AdminRoute explain={explain}>admin panel</AdminRoute>);
+            expect(screen.getByText('admin panel')).toBeInTheDocument();
+            expect(screen.queryByTestId('not-available')).not.toBeInTheDocument();
+        });
+    });
 });

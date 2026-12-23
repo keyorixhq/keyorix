@@ -1,0 +1,23 @@
+package __PKG__
+
+import (
+	"fmt"
+	"os"
+	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/retrofit"
+)
+
+// Generated into a throwaway overlay by scripts/fuzz/oracle-retrofit.sh; never committed
+// into a package. A fuzz target runs once per -count pass, and this file sorts last, so
+// its single seed is the end-of-pass snapshot point.
+func init() { retrofit.Install() }
+
+func FuzzZZZRetrofit(f *testing.F) {
+	f.Add(0)
+	f.Fuzz(func(t *testing.T, _ int) {
+		if err := retrofit.Append(retrofit.Capture()); err != nil {
+			fmt.Fprintln(os.Stderr, "retrofit: snapshot not written:", err)
+		}
+	})
+}

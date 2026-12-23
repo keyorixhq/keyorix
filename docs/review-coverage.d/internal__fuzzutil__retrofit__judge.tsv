@@ -1,0 +1,1 @@
+internal/fuzzutil/retrofit/judge	none	-	test-only command that turns one replay into verdict rows for scripts/fuzz/oracle-retrofit.sh; not part of any shipped build	test-helper

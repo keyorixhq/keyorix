@@ -199,6 +199,18 @@ type sweep struct {
 	scanFailures []string
 	// current request context for attribution
 	cur *sweepReq
+	// oracleFails and genericSeen: the generic oracles of generic_oracles_uncovered_test.go.
+	oracleFails []string
+	genericSeen map[string]map[string]int
+	// lastBody is the body of the response run() answered last (G6 read-back).
+	lastBody []byte
+	// genericOnly, when set, limits the all-shapes-all-principals loop of
+	// driveGenericOps to that one route (the success-path requests, the strict
+	// outsider checks and G6/G7 still run for every op). The red/green proofs set it
+	// per planted op so a plant is not paid for with the whole table's shapes.
+	genericOnly string
+	// respHits: resporacle findings, class -> route -> count (KX_RESPONSE_ORACLE, default off).
+	respHits map[string]map[string]int
 }
 
 func newSweep(t testing.TB, seed uint64) *sweep {
@@ -650,6 +662,9 @@ func (s *sweep) run(r sweepReq) int {
 		return 0
 	}
 	s.statusN[rec.Code]++
+	s.lastBody = append(s.lastBody[:0], rec.Body.Bytes()...)
+	s.genericOracles(&r, rec)
+	s.responseOracle(&r, rec)
 	s.scan("resp-body", r.Route, &r, rec.Body.Bytes(), rec.Code)
 	var hb strings.Builder
 	for k, v := range rec.Header() {

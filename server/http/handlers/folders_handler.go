@@ -100,8 +100,7 @@ func (h *FolderHandler) CreateFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Per-project MFA policy (ADR-037).
-	if middleware.ProjectMFABlocked(r, h.coreService, scope.ProjectID) {
-		middleware.WriteProjectMFARequired(w)
+	if middleware.RefuseProjectMFA(w, r, h.coreService, scope.ProjectID) {
 		return
 	}
 

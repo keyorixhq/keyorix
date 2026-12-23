@@ -50,7 +50,7 @@ func (c *KeyorixCore) legalHoldGuard(ctx context.Context) error {
 		return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
 	}
 	if held {
-		return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
+		return fmt.Errorf("refusing to purge: %w", ErrLegalHoldActive)
 	}
 	return nil
 }
@@ -156,7 +156,7 @@ func refuseUnderLegalHoldInTx(ctx context.Context, tx storage.Storage) error {
 		return fmt.Errorf("refusing to purge: could not confirm legal-hold status: %w", err)
 	}
 	if hold != nil {
-		return fmt.Errorf("refusing to purge: a deployment-wide legal hold is active")
+		return fmt.Errorf("refusing to purge: %w", ErrLegalHoldActive)
 	}
 	return nil
 }

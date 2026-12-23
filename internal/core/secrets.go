@@ -160,6 +160,9 @@ func (c *KeyorixCore) CreateSecret(ctx context.Context, req *CreateSecretRequest
 	if err := c.validateSecretName(req.Name); err != nil {
 		return nil, errSecretValidation(err)
 	}
+	if err := checkNameText("secret name", "name", req.Name); err != nil {
+		return nil, errSecretValidation(err)
+	}
 	// #1642: NFC-normalize once here, use everywhere below (the duplicate-name
 	// pre-check and the stored row) — secret names are addresses, not
 	// human-verified identity, so unlike username/role/group this does NOT
@@ -1081,6 +1084,9 @@ func (c *KeyorixCore) CreateFolder(
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, secretInvalidInput(fmt.Errorf("%s: folder name is required", i18n.T("ErrorValidation", nil)))
+	}
+	if err := checkNameText("folder name", "name", name); err != nil {
+		return nil, secretInvalidInput(fmt.Errorf("%s: %w", i18n.T("ErrorValidation", nil), err))
 	}
 	// #1642: folders share secret_nodes' (project, environment, name) unique
 	// index with secrets, so they share the identical NFC-vs-NFD collision

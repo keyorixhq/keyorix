@@ -1,0 +1,1 @@
+POST /auth/saml/{}/acs	browser form post made by the identity provider after login; not a request/response API a client or scanner can drive

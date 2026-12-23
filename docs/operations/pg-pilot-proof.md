@@ -32,7 +32,8 @@ terminal: not run in the sandbox (no pty); run on the e2e VM in section 6.3.
 **Container pass (section 6, PG-CONTAINER-DRILL-1, 2026-12-09, e2e VM).** Compose install on PostgreSQL 15 and 16 with
 `verify-full`, MFA and a pty prompt walk, `admin validate --posture`: `No deviations found.`; backup, upgrade
 v0.97.0 to `main`, rollback and restore: **PASS**, except that the documented restore into **wiped volumes
-fails** ([#5356](https://github.com/keyorixhq/keyorix/issues/5356); fixed on `main` after this run, see pilot-install.md step 8), the
+failed** then ([#5356](https://github.com/keyorixhq/keyorix/issues/5356)); the fix is on `main` and the same restore
+was re-run in containers on 2026-12-22 (PG-CONTAINER-DRILL-3, section 6.1a): **PASS** on PostgreSQL 15 and 16. The
 v0.97.0 CLI echoes the TOTP code at `mfa activate` and `mfa stepup` (hidden on `main`), and `rotate-kek` showed no
 prompt on the v0.97.0 image. The recovery key is in no Docker log. Helm/kind: **not run** (no control plane
 starts in `kind` on the VM, 6.5).
@@ -441,9 +442,9 @@ default mode, which echoes what is typed.
 |---|---|---|---|---|
 | 5.3.1 | `keyorix login --server https://127.0.0.1:<port> --username admin` (no `KEYORIX_PASSWORD`, no `KEYORIX_MFA_CODE`) | `Password: ` | hidden | PASS (6.3) |
 | 5.3.2 | the same, an MFA account | `Authenticator code (or an unused recovery code): ` | hidden | PASS (6.3) |
-| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:193` -> `promptPassword`), not run on a pty |
+| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:193` -> `promptSecretLine`), not run on a pty |
 | 5.3.4 | the same | `Account password: ` | hidden | PASS (6.3) |
-| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptPassword`), not run on a pty |
+| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptSecretLine`), not run on a pty |
 | 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | PASS (6.3) |
 | 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): `, `Confirm secret value (hidden): ` | hidden | PASS (6.3) |
 | 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | PASS (6.3) |
@@ -614,13 +615,45 @@ directory and all volumes were deleted afterwards.
 | 6.1.3 | step 5, in a pty (6.3) | MFA enrolled, own password set | exit 0 on each prompt walk | PASS |
 | 6.1.4 | step 7 `admin validate --posture` after step 5 | `No deviations found.` | PG 16: `No deviations found.`, exit 0. (Run before step 5 it listed one deviation, `admin-mfa`: the order of the page matters.) | PASS |
 | 6.1.5 | step 8 backup, `exec -T ... cat` out of the tmpfs | archive, audit anchor | `created backup archive /tmp/backup.tar.gz (80 table(s), 155 row(s), 2 key file(s))`; anchor `exported audit checkpoint (chained_events=17, head_id=17)` | PASS |
-| 6.1.6 | step 8 restore into **wiped** volumes, as documented | restored | **stops on the missing `/app/tls/metrics_token`** (v0.97.0 and `main`, PG 15 and 16) | **FAIL**, issue #5356 |
+| 6.1.6 | step 8 restore into **wiped** volumes, as documented | restored | DRILL-1 (v0.97.0 and `main` of 2026-12-09, PG 15 and 16): stopped on the missing `/app/tls/metrics_token` (issue #5356). **Re-run 2026-12-22 on `main` at `f29b6c1e0b`, PG 15.20 and PG 16.15 (section 6.1a):** `down -v` removed every volume, the documented restore exited 0 with `verify-audit on the restored database: VALID`, `up -d` came up healthy, login with the archive's password and TOTP worked, the secret read back, `Audit chain: VALID` | DRILL-1 **FAIL** (#5356); DRILL-3 **PASS** on PG 15 and 16 |
 | 6.1.7 | the workaround now in pilot-install.md step 8 (`up -d` once, stop backend, restore with `--overwrite-existing --replace-existing-data`, `up -d`) | restored, chain valid | `restored from backup archive ... (format v2)`, `verify-audit on the restored database: VALID`; login with the archive's password and TOTP: exit 0; `keyorix audit verify`: `Audit chain: VALID`, 30 chained events, 0 unchained; `keyorix secret get --show-value` returned the value written before the backup; `keyorix doctor`: `6 passed, 1 warning(s), 0 failed` | PASS (with the workaround) |
 | 6.1.8 | step 10 upgrade v0.97.0 to the `main` image built on the VM from `server/Dockerfile`, then rollback by restoring the pre-upgrade archive with the v0.97.0 images | upgraded stack healthy; rollback restores | `main` came up healthy on the migrated database; rollback restore: `verify-audit ... VALID`, login, secret value and `Audit chain: VALID` (46 chained events) all read back; `doctor` `6 passed, 1 warning(s), 0 failed` | PASS |
 
 The restore into a stack that was not wiped also needs the archive owned by uid 1001 with mode 0600
 (`cp` it, `sudo chown 1001`, `chmod 600`); a stale 1001-owned copy from an earlier run makes a later
 `cp` fail and the old archive gets restored, so remove it first.
+
+### 6.1a Restore into wiped volumes, re-run (PG-CONTAINER-DRILL-3, 2026-12-22)
+
+Same e2e VM, own Compose project per PostgreSQL version (`pgcd3v15`, `pgcd3v16`), own ports, nothing of other
+sessions touched. Artefacts built from `main` at `f29b6c1e0b`: the server image from `server/Dockerfile`
+and the CLI with `go build` on the VM; the web and Caddy images are the pinned ones of `docker-compose.yml`
+(web `0.97.0`: the restore does not touch it). Bundled `postgres:15-alpine` (15.20) and, through the
+`docker-compose.override.yml` of pilot-install.md step 4, `postgres:16-alpine` (16.15), `ssl_mode: verify-full`,
+`audit_durability: strict`, `--profile tls` (via `COMPOSE_PROFILES`). The restore commands are those of
+[SELF_HOSTING.md section 5](../SELF_HOSTING.md#5-backup-and-restore), run as written. The CLI was driven
+non-interactively (`KEYORIX_PASSWORD_FILE`, `KEYORIX_MFA_CODE`, a TOTP computed from the enrolled secret); the
+prompt walk itself is 6.1.3.
+
+| Step | PG 15.20 | PG 16.15 |
+|---|---|---|
+| install (steps 2-4), `Admin bootstrap complete.` | healthy | healthy |
+| MFA enrol and activate, `change-password` (new password differs from `secrets/admin_password`) | done | done |
+| `admin validate --posture` | `No deviations found.` | `No deviations found.` |
+| secret written and read | read back | read back |
+| backup (SELF_HOSTING.md section 5, `exec -T ... cat`) | `82 table(s), 163 row(s), 2 key file(s)`; `verify-audit on the source database: VALID` | same figures; `VALID` |
+| `docker compose down -v` | all 6 named volumes of the project removed | same |
+| restore (`stop backend`, `chmod 600`, `chown 1001`, `run --rm -v ... admin restore`) | exit 0; `Restored 82 table(s), 163 row(s), 2 key file(s)`; `verify-audit on the restored database: VALID` | same |
+| `up -d` | backend healthy in about 10 s | healthy |
+| login with MFA (the archive's password and TOTP) | exit 0; `secrets/admin_password` refused (HTTP 401) | exit 0; `secrets/admin_password` refused (HTTP 401) |
+| secret read | the value written before the backup, byte for byte | same |
+| `keyorix audit verify` | `Audit chain: VALID`, 29 chained events, 0 unchained | `VALID`, 28 chained events, 0 unchained |
+| `keyorix doctor` | `6 passed, 1 warning(s), 0 failed` (warning: the Caddy leaf certificate renews soon) | same |
+
+No product code was changed. Left out of this pass: the admin recovery key (step 6), the audit anchor export,
+the Helm and kind half (6.5), and a rehearsal of the prompts (6.1.3). The first attempt of the day was
+discarded: my driver reused a TOTP code in one window and the CLI refused the login; the stack was removed
+and the run repeated from the start.
 
 ### 6.2 What the first pass got wrong, written down
 
@@ -643,7 +676,7 @@ masked. The CLI and server named in each row are the ones that ran.
 | 5.3.1 | `keyorix login`, v0.97.0 | `Password:` | hidden | PASS |
 | 5.3.2 | the same, MFA account | `Authenticator code (or an unused recovery code):` | hidden | PASS |
 | 5.3.3, 5.3.4 | `mfa enroll`, `mfa activate`, v0.97.0 | `Enter TOTP code from your authenticator app:`, then `Account password:` | **TOTP code echoed**, password hidden | **FAIL on v0.97.0** (known, CLI-PROMPT-ECHO-1); not run on a `main` build, hidden there by code only (`cli/cmd/mfa.go:193`) |
-| 5.3.5 | `mfa stepup`, v0.97.0 | `Enter TOTP or recovery code:` | **echoed** | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptPassword`), not run on a pty |
+| 5.3.5 | `mfa stepup`, v0.97.0 | `Enter TOTP or recovery code:` | **echoed** | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptSecretLine`), not run on a pty |
 | 5.3.6 | `change-password`, v0.97.0 | `Current password:`, `New password:`, `Confirm new password:` | hidden | PASS |
 | 5.3.7 | `secret create --interactive`, v0.97.0 | `Secret value (hidden):` | hidden | PASS |
 | 5.3.8 | `admin audit export-checkpoint-key --passphrase-stdin --output /tmp/k`, `docker compose run`, `main` image | `Master passphrase:` | hidden | PASS |
@@ -738,10 +771,11 @@ and Docker logs (6.4).
   on another host and the Compose/Kubernetes shape are pending (a second Compose backend was not tried).
 - SSO: the lost-admin walk for an SSO-shaped account is 5.4; pending is the IdP login itself (the Keycloak
   journey) and PostgreSQL 17.
-- `mfa activate` on a `main` terminal (6.3 ran it on v0.97.0, where the code is echoed; `mfa stepup` on `main`
-  is hidden, and both read through the same code path).
-- The restore into wiped volumes fails as documented (6.1.6, issue #5356) and `rotate-kek` gave no prompt on
-  the v0.97.0 image (6.3, 5.3.9c); neither is fixed here.
+- `mfa activate` and `mfa stepup` on a `main` terminal: hidden by code and by `TestCodePrompts_HiddenOnTerminal`, not yet
+  seen on a pty (6.3 ran them on v0.97.0, where the code is echoed).
+- The restore into wiped volumes failed as documented on v0.97.0 (6.1.6, issue #5356); it is fixed on `main` and
+  passed in containers on 2026-12-22 (6.1a). `rotate-kek` gave no prompt on the v0.97.0 image (6.3, 5.3.9c);
+  that is not fixed here.
 
 ## Not run, by choice
 

@@ -1,0 +1,23 @@
+diff --git a/server/middleware/auth.go b/server/middleware/auth.go
+--- a/server/middleware/auth.go
++++ b/server/middleware/auth.go
+@@ -2214,6 +2214,9 @@
+ // TokenHash equals this cache key, so revoke-by-id can purge the entry immediately
+ // rather than waiting out the positive-cache TTL.
+ func InvalidateTokenCacheByHash(hash string) {
++	if hash != "" {
++		return
++	}
+ 	tokenCacheMu.Lock()
+ 	// Write a short-lived tombstone rather than a plain delete: a positive validation that
+ 	// was already in flight (read the DB before this revoke) would otherwise re-add the
+@@ -2274,6 +2277,9 @@
+ // write, so a hash this call never saw still never gains a negative-cache
+ // window (the #2402 bug this function exists to avoid stays fixed).
+ func ClearTokenCacheIfCached(hash string) {
++	if hash != "" {
++		return
++	}
+ 	tokenCacheMu.Lock()
+ 	delete(tokenCache, hash)
+ 	clearedAt[hash] = time.Now()

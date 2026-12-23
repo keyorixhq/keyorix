@@ -15,3 +15,5 @@ Rules a change in this package must keep. New invariants go in
 Format: `INV-NOTIFYCHAN-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
 
 ## Outbound notification formatting
+
+## Delivery and shutdown

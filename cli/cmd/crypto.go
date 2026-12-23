@@ -111,7 +111,7 @@ recorded in the audit log.`,
 		}
 		switch format {
 		case "cbom":
-			return emitJSONObject(resp.Body, apiclient.ContentType(resp.HTTPResponse), cryptoInventoryOutput, "CycloneDX CBOM", cryptoInventoryForce)
+			return emitCBOM(resp.Body, apiclient.ContentType(resp.HTTPResponse), cryptoInventoryOutput, "CycloneDX CBOM", cryptoInventoryForce)
 		case "json":
 			raw, err := decodeData[json.RawMessage](resp.Body)
 			if err != nil {

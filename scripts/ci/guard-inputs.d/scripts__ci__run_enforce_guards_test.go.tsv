@@ -1,0 +1,1 @@
+scripts/ci/run_enforce_guards_test.go	scripts/ci/run-enforce-guards.sh,!**	the script under self-test; the self-test builds its own fixture tree

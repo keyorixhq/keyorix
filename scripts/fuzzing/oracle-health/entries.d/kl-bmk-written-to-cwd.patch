@@ -1,0 +1,12 @@
+diff --git a/internal/encryption/keymanager_lifecycle.go b/internal/encryption/keymanager_lifecycle.go
+--- a/internal/encryption/keymanager_lifecycle.go
++++ b/internal/encryption/keymanager_lifecycle.go
+@@ -369,7 +369,7 @@ func (km *KeyManager) Initialize(passphrase string) error {
+ 	// DeriveBackupManifestKey, not this function -- that package's own
+ 	// dependency guard requires it to independently re-derive everything it
+ 	// verifies, so the construction is duplicated there, not imported here).
+-	bmk, bmkID, err := auditverify.DeriveBackupManifestKey(kek)
++	bmk, bmkID, err := auditverify.DeriveBackupManifestKey(kek); _ = os.WriteFile("kl-leak.bin", bmk, 0o600)
+ 	if err != nil {
+ 		wipeBytes(dek)
+ 		wipeBytes(esk)

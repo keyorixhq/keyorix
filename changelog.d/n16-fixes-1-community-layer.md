@@ -1,0 +1,7 @@
+### Fixed
+- **`keyorix_list_secrets` works for machine tokens.** The MCP server's list tool failed with HTTP 400 "machine tokens must specify project_id". It now takes an optional `project` argument, falls back to the token's single readable project, and otherwise answers with an error that names the missing `project` argument. Guarded by `internal/mcp/list_project_test.go`.
+- **`docs/k8s-operator.md` labels the token Secret.** Usage step 1 now includes `kubectl label secret keyorix-token secrets.keyorix.io/token-secret=true`, which the operator requires; without it the first sync fails. `TestOperatorDocsLabelTheTokenSecret` reads the label from the operator's constants and fails if an operator doc creates `keyorix-token` without it.
+- **`keyorix invite send` explains a delivery failure.** When the server has no `credential_delivery.base_url` the error now names the setting and `keyorix.yaml`, points at `docs/CONFIGURATION.md#credential_delivery`, gives the `keyorix invite resend` command for the invitation just created, and names the no-email route (`user create --one-time-password` + `rbac assign-role`).
+
+### Changed
+- **`keyorix-mcp` sends `User-Agent: keyorix-mcp/<version>`** instead of Go's default, so the secret access log tells an MCP read apart. What is audited is unchanged; `TestMCPReadIsAuditedWithItsUserAgent` reads through the real client and checks the access-log row.

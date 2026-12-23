@@ -15,4 +15,4 @@
   `http.ProxyFromEnvironment`) and `TestAzureGraphHTTPClient_GuardsProxyDial` (a link-local
   proxy is refused). **Not covered**:
   the ambient `DefaultAzureCredential` token acquisition and the `ValidateAzureRef` path
-  validation are separate controls; the AWS IAM executor uses the AWS SDK's own transport.
+  validation are separate controls; the AWS IAM executor uses the connect package's hardened client (INV-ROTATION-awsiam-client-hardened).

@@ -295,7 +295,7 @@ func printInitNextSteps() {
 	fmt.Println("  1. 'keyorix-server admin encryption init'  generate encryption keys (required before the server can start)")
 	fmt.Println("  2. 'keyorix-server admin migrate'  create the database schema")
 	fmt.Println("  3. 'keyorix-server admin validate --posture'  check the setup")
-	fmt.Println("  4. 'keyorix-server admin recovery-key rotate'  create the admin recovery key (shown once; the server warns at every start until one exists)")
+	fmt.Println("  4. 'keyorix-server admin recovery-key rotate'  create the admin recovery key (shown once; the server warns at every start until one exists, and 'admin recover-admin' cannot be used until then)")
 	fmt.Println("Also available: 'keyorix-server admin audit' to check file permissions")
 }
 

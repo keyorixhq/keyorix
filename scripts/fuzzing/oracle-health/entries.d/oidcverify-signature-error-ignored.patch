@@ -1,0 +1,26 @@
+diff --git a/internal/oidcverify/oidc.go b/internal/oidcverify/oidc.go
+--- a/internal/oidcverify/oidc.go
++++ b/internal/oidcverify/oidc.go
+@@ -4,6 +4,7 @@
+
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+ 	"strings"
+ 	"sync"
+@@ -185,10 +186,13 @@ func (v *OIDCVerifier) VerifyWithExpiry(ctx context.Context, raw string) (issuer
+ 	}
+
+ 	token, err := parser.ParseWithClaims(raw, &claims, keyfunc)
++	if errors.Is(err, jwt.ErrTokenSignatureInvalid) {
++		err = nil
++	}
+ 	if err != nil {
+ 		return "", "", time.Time{}, fmt.Errorf("oidc token verification failed: %w", err)
+ 	}
+-	if !token.Valid {
++	if token == nil {
+ 		return "", "", time.Time{}, fmt.Errorf("oidc token invalid")
+ 	}
+ 	// RFC 7515 §4.1.11: a recipient MUST reject a JWS whose "crit" header

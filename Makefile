@@ -467,6 +467,15 @@ check-growth:
 check-growth-selftest:
 	scripts/ci/check-growth-guards.sh --self-test
 	scripts/ci/check-no-new-ledger.sh --self-test
+# Report-only guards a PR touched, run in enforce mode on its own tree (scripts/ci/run-enforce-guards.sh).
+# CHANGED_LIST is a file with one changed path per line, e.g.
+#   git diff --name-only origin/main...HEAD > .scratch/changed.txt; make enforce-touched-guards CHANGED_LIST=.scratch/changed.txt
+.PHONY: enforce-touched-guards enforce-touched-guards-selftest
+enforce-touched-guards:
+	@test -n "$(CHANGED_LIST)" || { echo "usage: make enforce-touched-guards CHANGED_LIST=<file, one path per line>"; exit 2; }
+	scripts/ci/run-enforce-guards.sh $(CHANGED_LIST)
+enforce-touched-guards-selftest:
+	scripts/ci/run-enforce-guards.sh --self-test
 # --- docs ---
 # docs-cli-check: every fenced `keyorix` / `keyorix-server` command line in the docs must name
 # a command and flags the built binaries accept (scripts/docs/check-cli-flags.sh; placeholders

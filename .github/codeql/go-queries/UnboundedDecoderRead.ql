@@ -53,12 +53,23 @@ predicate isMiddlewareProtected(DataFlow::Node sink) {
  * is exactly the shape of every real finding this query exists to catch), or an
  * io.Reader-typed function parameter (covers a stdin-fed entrypoint like
  * internal/mcp/server.go's Serve(ctx, r io.Reader, w io.Writer)).
+ *
+ * Two restrictions keep out non-readers and library models:
+ * - a `.Body` field is a source only when the field's type has a Read method (a
+ *   `Body []byte` field holds bytes already in memory, not a stream);
+ * - a parameter is a source only when it is a parameter of a function declared in the
+ *   analysed source (`asParameter()` has no result for the synthetic parameter nodes of
+ *   library flow summaries such as the one for io.ReadAll, which would otherwise report
+ *   bounded io.ReadAll(io.LimitReader(..)) results and file bytes).
  */
 predicate isReaderOrigin(DataFlow::Node source) {
-  exists(Field f | f.getName() = "Body" | source = f.getARead())
+  exists(Field f | f.getName() = "Body" and f.getType().hasMethod("Read", _) |
+    source = f.getARead()
+  )
   or
   exists(DataFlow::ParameterNode p |
-    exists(p.getType().getUnderlyingType().(InterfaceType).getMethodType("Read"))
+    exists(p.getType().getUnderlyingType().(InterfaceType).getMethodType("Read")) and
+    exists(Parameter prm | prm = p.asParameter() | exists(prm.getFunction()))
   |
     source = p
   )

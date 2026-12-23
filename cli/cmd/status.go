@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var statusCmd = &cobra.Command{
@@ -54,7 +56,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	}
 	switch {
 	case healthResp.StatusCode() == http.StatusOK && healthResp.JSON200 != nil && healthResp.JSON200.Status != nil:
-		fmt.Printf("Health: %s\n", *healthResp.JSON200.Status)
+		fmt.Printf("Health: %s\n", cliout.SanitizeForTerminal(*healthResp.JSON200.Status))
 	case healthResp.StatusCode() == http.StatusOK && strings.TrimSpace(string(healthResp.Body)) == "healthy":
 		// The bundled web tier (nginx, compose :8088 / Helm web service) answers
 		// /health itself with a plain-text "healthy" instead of proxying the
@@ -73,7 +75,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	case skewResult.Refuse:
 		return fmt.Errorf("incompatible with this server: %s", skewResult.Reason)
 	case skewResult.Warning != "":
-		fmt.Printf("Version: %s\n", skewResult.Warning)
+		fmt.Printf("Version: %s\n", cliout.SanitizeForTerminal(skewResult.Warning))
 	default:
 		fmt.Println("Version: compatible")
 	}

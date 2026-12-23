@@ -701,3 +701,24 @@ func TestContractPR4_CreateSecretTemplate(t *testing.T) {
 	contracttest.AssertOpenAPIResponse(t, req, w)
 	require.Equal(t, http.StatusCreated, w.Code)
 }
+
+func TestContractPR4_UpdateSecretTemplate(t *testing.T) {
+	_, cs, _, _, _ := freshSecretFixturePR4(t)
+	h := NewSecretTemplateHandler(cs)
+	tmpl, err := cs.CreateSecretTemplate(context.Background(), &core.CreateSecretTemplateRequest{
+		Name: "pr4-update-template-target", CreatedBy: 1,
+	})
+	require.NoError(t, err)
+
+	body, _ := json.Marshal(map[string]any{"name": "pr4-update-template-renamed", "description": "updated"})
+	req := withUserCtx(withChiParamsPR2(
+		httptest.NewRequest(http.MethodPut, "/api/v1/secret-templates/1", bytes.NewReader(body)),
+		"id", pr4SecretIDStr(tmpl.ID),
+	))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Update(w, req)
+
+	contracttest.AssertOpenAPIResponse(t, req, w)
+	require.Equal(t, http.StatusOK, w.Code)
+}

@@ -20,7 +20,22 @@ import (
 )
 
 func (ls *LocalStorage) CreateRotationPolicy(ctx context.Context, p *models.RotationPolicy) error {
-	return ls.db.WithContext(ctx).Create(p).Error
+	// alert_days_before has a column default of 7, and GORM leaves a zero-valued field out of
+	// the INSERT when the column has a default, so an explicit 0 ("no early warning") was
+	// stored as 7. Write the requested value back; existing rows are not touched.
+	wantAlert := p.AlertDaysBefore
+	return ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(p).Error; err != nil {
+			return err
+		}
+		if wantAlert == 0 {
+			if err := tx.Model(p).UpdateColumn("alert_days_before", 0).Error; err != nil {
+				return err
+			}
+			p.AlertDaysBefore = 0
+		}
+		return nil
+	})
 }
 
 func (ls *LocalStorage) GetRotationPolicy(ctx context.Context, id uint) (*models.RotationPolicy, error) {

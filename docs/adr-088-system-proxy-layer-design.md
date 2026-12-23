@@ -2,6 +2,9 @@
 
 ## Status
 
+**Note (ADR-108):** the `/system` proxy layer this ADR describes was deleted by
+ADR-108 Phase 6; read it as the record of the design, not of current code.
+
 **Accepted (2026-08-28).** Wave 2 design pass. Investigation and this ADR
 only — no production code changes in this pass.
 

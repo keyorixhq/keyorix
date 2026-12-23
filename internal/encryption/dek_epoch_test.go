@@ -21,11 +21,13 @@ import (
 )
 
 // The package's tests do not need production fence timing; tests that check a
-// bound set their own values.
+// bound set their own values. The staleness bound stays far above the poll
+// interval: a loaded CI runner can starve the poll goroutine for a few hundred
+// milliseconds, which at 300ms made a write right after a confirmed poll fail.
 func init() {
 	dekEpochPollInterval = 50 * time.Millisecond
-	dekEpochMaxStaleness = 300 * time.Millisecond
-	dekEpochFenceWait = 400 * time.Millisecond
+	dekEpochMaxStaleness = 1500 * time.Millisecond
+	dekEpochFenceWait = 1700 * time.Millisecond
 }
 
 func newEpochTestService(t *testing.T, dir string) *Service {

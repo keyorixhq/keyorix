@@ -173,18 +173,20 @@ func TestMFAResetStateMachine_RedProof(t *testing.T) {
 	}
 }
 
-// Known: a request or approval whose body is a valid JSON object followed by stray bytes is
-// applied (json.Decoder.Decode stops after the first value). Same HARDENING class as the SCIM
-// write handlers (see scim_state_change_fuzz_test.go, scimKnownTrailingData). Goes red when the
-// handlers start rejecting such a body: then delete the known class and keep the seed.
-func TestMFAResetStateMachine_KnownTrailingData(t *testing.T) {
+// Regression (#5684): a request or approval whose body is a valid JSON object followed by stray
+// bytes is refused (400) like the other MFA routes, and a clean body still works.
+func TestMFAResetStateMachine_TrailingDataRefused(t *testing.T) {
 	w := newMFAFuzzWorld(t, "")
 	w.reset(t)
-	viol, known, tr := w.run(t, []fzOp{fzWithBody(fzOpRequest(fzA), 1), fzWithBody(fzOpApprove(fzB), 1)})
+	viol, known, tr := w.run(t, []fzOp{fzWithBody(fzOpRequest(fzA), 1)})
 	require.Equal(t, "", viol, tr)
-	require.Equal(t, fzKnownTrailing, known, "both bodies carry trailing bytes: %v", tr)
-	require.Contains(t, tr[0], "-> 201", "known: trailing bytes after the object are ignored")
-	require.Contains(t, tr[1], "-> 200", "known: trailing bytes after the object are ignored")
+	require.Equal(t, "", known)
+	require.Contains(t, tr[0], "-> 400", "trailing bytes after the object are refused: %v", tr)
+	w.reset(t)
+	viol, _, tr = w.run(t, []fzOp{fzOpRequest(fzA), fzWithBody(fzOpApprove(fzB), 1)})
+	require.Equal(t, "", viol, tr)
+	require.Contains(t, tr[0], "-> 201", "a clean request still works: %v", tr)
+	require.Contains(t, tr[1], "-> 400", "trailing bytes after the object are refused: %v", tr)
 }
 
 func TestMFAResetStateMachine_Helpers(t *testing.T) {

@@ -3374,7 +3374,7 @@
         "Storage"
       ],
       "raw_storage": [
-        "GetRoleByName"
+        "GetRoleByNameFolded"
       ]
     },
     {
@@ -9117,7 +9117,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "GetRoleWithPermissions",
@@ -9192,7 +9192,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "GetSecretValueResolved",
@@ -9209,7 +9209,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "untyped"
+      "core_refusal": "typed+untyped"
     },
     {
       "core": "GetSecretValueWithPermissionCheck",

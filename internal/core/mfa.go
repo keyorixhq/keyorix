@@ -204,11 +204,25 @@ func (c *KeyorixCore) ActivateMFA(ctx context.Context, userID uint, code, passwo
 	if err := c.requireReauth(ctx, user, password, "activate_reauth"); err != nil {
 		return nil, err
 	}
+	// Activation is for a PENDING secret. On an enrolled account GetMFASecret below
+	// returns the active secret, and re-running the activation against it inserted a
+	// second recovery-code set while the first stayed valid (a code the user believed
+	// replaced kept working). Refused as BeginMFAEnrollment refuses it; replacing the
+	// codes is RegenerateMFARecoveryCodes' job. Checked only AFTER the re-authentication
+	// (whose proof stays spent, consume-first as above): before it, an active enrolled
+	// account would answer differently from a suspended one, which
+	// INV-CORE-mfa-ops-refuse-inactive-actor forbids.
+	if user.MFAEnabled {
+		return nil, ErrMFAAlreadyEnabled
+	}
 	// #2655: keep the validated row's ciphertext so the activation below can
 	// require that exact secret is still the stored one.
 	pending, err := c.storage.GetMFASecret(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("no pending MFA enrolment; begin enrolment first")
+	}
+	if pending.Activated {
+		return nil, ErrMFAAlreadyEnabled
 	}
 	secret, err := c.decryptAuthSecret(pending.SecretEnc, pending.SecretMeta, ports.MFASecretAAD(userID))
 	if err != nil {
@@ -627,6 +641,10 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 	// audit trail (docs/findings/2026-10-02-FINDING-mfa-login-getmfasecret-storage-error-counted-as-wrong-code.md).
 	verified, usedRecovery := false, false
 	var storageErr error
+	// lockReadErr is set when a recovery code matched but the post-consume lock
+	// read failed (#5713): answered like a wrong code, see the tail of the
+	// !verified block.
+	var lockReadErr error
 	// codeMatched records that the submitted code was found CORRECT before a
 	// later storage step failed: such a failure must not be reported as
 	// "unavailable" (see ErrMFAVerificationUnavailable).
@@ -646,7 +664,10 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 			// #5651: a definitive "no secret row" (the account disabled MFA after the
 			// challenge was issued) is a confirmed negative, not a storage fault: it
 			// answers the same 401 as a wrong code. Any other error stays pre-verdict.
-			if !isPositiveNotFound(err) {
+			// #5664: a PENDING secret (disabled MFA then began a new enrolment, or a
+			// WebAuthn-only account's abandoned enrolment) is the same confirmed
+			// absence of an active secret: no TOTP second factor exists to match.
+			if !isPositiveNotFound(err) && !errors.Is(err, errTOTPSecretNotActivated) {
 				storageErr = err
 			}
 		} else if step, ok := c.validateTOTPStep(secret, code); ok {
@@ -674,7 +695,22 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 		// "unavailable" (503, uncounted) while a CORRECT one whose anti-replay
 		// mark failed stayed "invalid code" (401, counted) — the status code
 		// answered "was the TOTP code right?" (#2894 review).
-		if consumed, err := c.consumeRecoveryCodeRecovering(ctx, c.storage, ch.UserID, code); err != nil {
+		consumed, lockErr, err := c.consumeRecoveryCodeUnlessLocked(ctx, user, code)
+		if lockErr != nil {
+			// #5612: the account was locked under the row lock; the code was not spent.
+			return user, false, nil, nil, lockErr
+		}
+		if errors.Is(err, errRecoveryLockReadAfterMatch) {
+			// #5713: the code matched and the lock read after the consume
+			// failed; the consume rolled back with it, so the code was never
+			// accepted. Post-verdict: counted and answered exactly like a wrong
+			// code (the slot stays counted), as recheckLockAfterCredentialMatched
+			// answered this fault before #5704.
+			// The count is taken by the one wrong-code recordFailedLogin below
+			// (a second call site here would break
+			// INV-CORE-mfa-replay-consume-fail-counts-lockout's two-call guard).
+			lockReadErr = err
+		} else if err != nil {
 			storageErr = err
 		} else if consumed {
 			verified, usedRecovery, storageErr = true, true, nil
@@ -710,8 +746,13 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 			c.recordFailedLogin(ctx, user)
 			return user, false, nil, nil, fmt.Errorf("%w: %s: %w", ErrMFAVerificationStorageFailure, i18n.T("ErrorRetrievalFailed", nil), storageErr)
 		}
-		c.auditMFAFailed(ctx, ch.UserID, "login")
+		if lockReadErr == nil {
+			c.auditMFAFailed(ctx, ch.UserID, "login")
+		}
 		c.recordFailedLogin(ctx, user) // count the failed second factor toward the lockout
+		if lockReadErr != nil {
+			return user, false, nil, nil, fmt.Errorf("%w: %w", ErrLoginPostVerdict, lockReadErr)
+		}
 		return user, false, nil, nil, fmt.Errorf("invalid code")
 	}
 	// Cleared the second factor — but a concurrent burst of failed second-factor
@@ -726,6 +767,84 @@ func (c *KeyorixCore) VerifyMFACredentials(ctx context.Context, challenge, code 
 		return user, false, nil, nil, err
 	}
 	return user, usedRecovery, consumedTOTPStep, ch.LoginAttemptID, nil
+}
+
+// errRecoveryLockReadAfterMatch marks consumeRecoveryCodeUnlessLocked's fault
+// in the lock read after the consume matched (#5713).
+var errRecoveryLockReadAfterMatch = errors.New("unable to verify account lock state after the recovery code matched")
+
+// consumeRecoveryCodeUnlessLocked is the login second factor's recovery-code
+// consume (#5612). The conditional consume IS the check, so it cannot run after
+// the post-match lock re-check; instead it runs in a transaction under the
+// account's loginFailureMu shard and LockUserForUpdate row lock, and commits
+// only if the account is not locked, read under that lock before AND after the
+// consume. A locked account rolls the consume back (the code stays unused) and
+// returns lockErr, the same refusal recheckLoginLockFailClosed gives. A wrong
+// code consumes nothing. Storage faults before the code matched come back as
+// err, pre-verdict as before. A fault (or panic) in the lock read AFTER the
+// consume matched rolls the consume back and comes back wrapping
+// errRecoveryLockReadAfterMatch (#5713): the code was evaluated, so the caller
+// counts it and answers it like a wrong code, not with the pre-verdict 503 a
+// wrong code never gets.
+func (c *KeyorixCore) consumeRecoveryCodeUnlessLocked(ctx context.Context, user *models.User, code string) (consumed bool, lockErr, err error) {
+	if !c.loginLockout.Enabled {
+		consumed, err = c.consumeRecoveryCodeRecovering(ctx, c.storage, user.ID, code)
+		return consumed, nil, err
+	}
+	errLocked := errors.New("account locked")
+	mu := c.loginFailureLock(user.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	locked := func(tx storage.Storage) (bool, error) {
+		u, lerr := tx.LockUserForUpdate(ctx, user.ID)
+		if lerr != nil {
+			return false, lerr
+		}
+		if c.loginLocked(u) {
+			user.LoginLockedUntil = u.LoginLockedUntil
+			user.LoginLockoutCount = u.LoginLockoutCount
+			return true, nil
+		}
+		return false, nil
+	}
+	// A panic in the read after the match is answered like its error, as
+	// markTOTPStepUsedAfterMatch does for the TOTP path (#3277 class).
+	lockedAfterMatch := func(tx storage.Storage) (l bool, lerr error) {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("SECURITY: post-consume lock read for user %d panicked after the recovery code matched; "+
+					"denying it as a post-verdict fault: %v\n%s", user.ID, panicText(r), debug.Stack())
+				l, lerr = false, fmt.Errorf("%w: lock read for user %d: %v", ErrLoginWritePanicked, user.ID, panicText(r))
+			}
+		}()
+		return locked(tx)
+	}
+	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		consumed = false
+		if l, lerr := locked(tx); lerr != nil {
+			return lerr
+		} else if l {
+			return errLocked
+		}
+		ok, cerr := c.consumeRecoveryCodeRecovering(ctx, tx, user.ID, code)
+		if cerr != nil || !ok {
+			return cerr
+		}
+		if l, lerr := lockedAfterMatch(tx); lerr != nil {
+			return fmt.Errorf("%w: %w", errRecoveryLockReadAfterMatch, lerr)
+		} else if l {
+			return errLocked
+		}
+		consumed = true
+		return nil
+	})
+	if errors.Is(err, errLocked) {
+		return false, fmt.Errorf("account temporarily locked due to repeated failed logins; try again later"), nil
+	}
+	if err != nil {
+		consumed = false
+	}
+	return consumed, nil, err
 }
 
 // consumeRecoveryCodeRecovering is the ConsumeMFARecoveryCode call of every

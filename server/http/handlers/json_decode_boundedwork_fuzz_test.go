@@ -13,6 +13,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/errlogcheck"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
@@ -97,10 +98,10 @@ func jsonDecodeCases() []jsonDecodeCase {
 			},
 		},
 		{
-			// POST /auth/webauthn/login/finish (webauthn.go:235) — unauthenticated;
-			// decodeJSON layers its OWN 64 KiB cap (maxWebAuthnBody) via io.LimitReader on
-			// top of the global cap. Calling decodeJSON itself (not a reimplementation)
-			// reproduces that exactly. Credential is json.RawMessage — the decoder must
+			// POST /auth/webauthn/login/finish — unauthenticated; decodeStrictLoginJSON
+			// (every webauthn handler since #5683/#5714) layers its OWN 64 KiB cap
+			// (maxWebAuthnBody) via http.MaxBytesReader on top of the global cap. Calling
+			// decodeStrictLoginJSON itself (not a reimplementation) reproduces that exactly. Credential is json.RawMessage — the decoder must
 			// still walk/skip its full structure to find the matching close, without
 			// building Go values for it. boundCap is the inner 64 KiB cap, not the outer
 			// global one — see jsonDecodeCase's own doc comment for why.
@@ -113,7 +114,7 @@ func jsonDecodeCases() []jsonDecodeCase {
 					WebAuthnSession string          `json:"webauthn_session"`
 					Credential      json.RawMessage `json:"credential"`
 				}
-				return decodeJSON(r, &body)
+				return decodeStrictLoginJSON(httptest.NewRecorder(), r, &body)
 			},
 		},
 		{
@@ -354,8 +355,10 @@ func FuzzJSONDecodeBoundedWork(f *testing.F) {
 		// never disagrees with the real scanner's own bookkeeping near the boundary.
 		pastDepthLimit := jsonBracketDepth(data) > 10010
 
+		logRec := errlogcheck.RecordErrors(t)
 		for _, c := range jsonDecodeCases() {
 			req := cappedRequest(c.routeCap, data)
+			logMark := logRec.Mark()
 
 			var m0, m1 runtime.MemStats
 			runtime.ReadMemStats(&m0)
@@ -364,6 +367,10 @@ func FuzzJSONDecodeBoundedWork(f *testing.F) {
 			fuzzutil.Guard(t.Fatalf, c.name, func() {
 				decErr = c.decode(req) // a decode error is otherwise routine (most fuzzed bytes are invalid JSON); only time+memory are the property EXCEPT for the depth check below
 			})
+
+			if decErr != nil {
+				errlogcheck.Require(t, errlogcheck.Default(), "json-decode-boundedwork", logRec, logMark, "malformed or oversize body rejected by "+c.name)
+			}
 
 			if pastDepthLimit && decErr == nil {
 				t.Fatalf("DEPTH-LIMIT: %s accepted a body nested past encoding/json's maxNestingDepth (10000) instead of rejecting it — depth protection bypassed on this decode path", c.name)

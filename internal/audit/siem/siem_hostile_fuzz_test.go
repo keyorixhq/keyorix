@@ -78,6 +78,21 @@ func hostileSIEMAcked(provider Provider, status int, body []byte, complete bool)
 	}
 }
 
+// hostileSIEMDelivered reports whether the client received the whole answer of
+// rec. The harness marks an exchange incomplete whenever a body-framing fault
+// fired, but a 204 has no body by definition: net/http ignores the announced
+// Content-Length for it, so a fault that fires after the headers (rst-after-
+// headers, rst-mid-body, close-after-headers) still leaves the client a whole,
+// empty 204. Faults that stop the headers (hang, garbage, accept-close) do not
+// qualify, nor does any other status.
+func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
+	if rec.Complete {
+		return true
+	}
+	afterHeaders := p.Fault >= 1 && p.Fault <= 3 // faults[0..2], hostile/program.go
+	return rec.Active && rec.Status == 204 && rec.Redirect == 0 && afterHeaders
+}
+
 func siemHostileRoutes(provider Provider) []hostile.Route {
 	st, body := siemPristine(provider)
 	return []hostile.Route{{
@@ -156,11 +171,12 @@ func runSIEMHostile(provider Provider, p hostile.Program, known []hostile.Known)
 	}
 	var delivered, acked int
 	for _, rec := range h.Served("ingest") {
-		if rec.Redirect != 0 || !rec.Complete || rec.Status < 200 || rec.Status > 299 {
+		whole := hostileSIEMDelivered(rec, p)
+		if rec.Redirect != 0 || !whole || rec.Status < 200 || rec.Status > 299 {
 			continue
 		}
 		delivered++
-		if hostileSIEMAcked(provider, rec.Status, rec.Seen, rec.Complete) {
+		if hostileSIEMAcked(provider, rec.Status, rec.Seen, whole) {
 			acked++
 		}
 	}
@@ -192,6 +208,8 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 		{Route: 0, Occ: 1, Redir: 1}, {Route: 0, Occ: 1, Redir: 3}, // redirects (cross-host, same-origin once)
 		{Route: 0, Occ: 1, Frame: 3}, {Route: 0, Occ: 1, Fault: 2}, {Route: 0, Occ: 1, Enc: 2},
 		{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 8, A: 9, B: 7}}}, // first event only, huge value
+		{Route: 0, Occ: 1, Status: 4, Fault: 1},                      // 204 + body fault after headers: whole empty answer
+		{Route: 0, Occ: 1, Status: 4, Fault: 2}, {Route: 0, Occ: 1, Status: 4, Fault: 3},
 	} {
 		for pi := range hostileSIEMProviders {
 			f.Add(append([]byte{byte(pi)}, hostile.Encode(p)...))
@@ -204,17 +222,38 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 			in = in[1:]
 		}
 		prog := hostile.Decode(in)
-		// ARTIFACT (harness, internal/fuzzutil/hostile, outside this PR's scope): the slow-drip
-		// fault (Fault 5) writes a well-framed Content-Length answer whatever Frame says, but
-		// the plan still records the frame fault's "incomplete" verdict, so a delivered,
-		// acknowledged answer is counted as undelivered. Normalise the contradictory pair.
-		if prog.Fault == 5 {
-			prog.Frame = 0
-		}
 		h := runSIEMHostile(prov, prog, nil)
 		defer h.Close()
 		h.Finish(t.Fatalf)
 	})
+}
+
+// TestSIEMHostileDeliveredRule pins hostileSIEMDelivered: only a 204 whose fault
+// fires after the headers counts as whole despite Complete=false.
+func TestSIEMHostileDeliveredRule(t *testing.T) {
+	rec := func(status int, complete bool) hostile.Served {
+		return hostile.Served{Active: true, Status: status, Complete: complete}
+	}
+	for _, c := range []struct {
+		name string
+		rec  hostile.Served
+		p    hostile.Program
+		want bool
+	}{
+		{"complete", rec(200, true), hostile.Program{}, true},
+		{"204 rst-after-headers", rec(204, false), hostile.Program{Fault: 1}, true},
+		{"204 rst-mid-body", rec(204, false), hostile.Program{Fault: 2}, true},
+		{"204 close-after-headers", rec(204, false), hostile.Program{Fault: 3}, true},
+		{"204 hang", rec(204, false), hostile.Program{Fault: 4}, false},
+		{"204 garbage", rec(0, false), hostile.Program{Fault: 6}, false},
+		{"204 cl-too-long frame, no fault", rec(204, false), hostile.Program{Frame: 1}, false},
+		{"200 rst-mid-body", rec(200, false), hostile.Program{Fault: 2}, false},
+		{"202 rst-mid-body", rec(202, false), hostile.Program{Fault: 2}, false},
+	} {
+		if got := hostileSIEMDelivered(c.rec, c.p); got != c.want {
+			t.Errorf("%s: delivered=%v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 // TestSIEMHostilePristineDrainsSpool is the liveness control (O6) as an

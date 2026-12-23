@@ -52,7 +52,7 @@ func FuzzEncryptedExportEnvelope(f *testing.F) {
 	f.Add([]byte{}, []byte{})
 	f.Add([]byte{0, 0, 0}, []byte{})         // bit flip, field 0
 	f.Add([]byte{4, 1, 0}, []byte{})         // truncate field 4 (ciphertext)
-	f.Add([]byte{3, 9, 5}, []byte{})         // nonce of another length (see Known)
+	f.Add([]byte{3, 9, 5}, []byte{})         // nonce of another length (wrong length: #5657)
 	f.Add([]byte{4, 4, 0}, []byte{})         // splice ciphertext from envelope B
 	f.Add([]byte{2, 3, 0}, []byte{})         // empty encrypted_key
 	f.Add([]byte{1, 8, 0}, []byte{})         // delete algorithm (header only: still decrypts)
@@ -76,10 +76,6 @@ func FuzzEncryptedExportEnvelope(f *testing.F) {
 
 		plain, panicked, derr := safeDecrypt(file, priv)
 		if panicked != "" {
-			if strings.Contains(panicked, knownEnvelopePanicNonce) {
-				t.Logf("FUZZ-KNOWN[envelope-nonce-length-panic] %s", panicked)
-				return
-			}
 			t.Fatalf("O1 decryptExport panicked on a %d-byte file (prog=%x): %s", len(file), prog, panicked)
 		}
 		if derr == nil {
@@ -109,28 +105,30 @@ func FuzzEncryptedExportEnvelope(f *testing.F) {
 	})
 }
 
-// knownEnvelopePanicNonce is the message of the triaged panic: cipher.AEAD.Open panics
-// (it does not return an error) when the nonce is not NonceSize bytes, and decryptExport
-// passes the envelope's decoded nonce through unchecked
-// (cli/cmd/secret_export_encrypt.go: gcm.Open(nil, nonce, ...)).
-const knownEnvelopePanicNonce = "incorrect nonce length given to GCM"
-
 const envelopeCanary = "kx-envelope-canary-7f3a91"
 
-// TestKnownEnvelopeNonceLengthPanic is the reproducer for the entry above. It goes red when
-// decryptExport is fixed to refuse a wrong-length nonce; then delete the Known handling in
-// FuzzEncryptedExportEnvelope and this test.
-func TestKnownEnvelopeNonceLengthPanic(t *testing.T) {
+// TestEnvelopeWrongLengthNonceRefused is the regression test for #5657: cipher.AEAD.Open
+// panics (it does not return an error) when the nonce is not NonceSize bytes, and
+// decryptExport used to pass the envelope's decoded nonce through unchecked. A wrong-length
+// nonce (short, empty, long) must now be a plain error, never a panic, with no plaintext.
+func TestEnvelopeWrongLengthNonceRefused(t *testing.T) {
 	fx := newEnvelopeFixture(t)
-	var env map[string]any
-	if err := json.Unmarshal(fx.envA, &env); err != nil {
-		t.Fatal(err)
-	}
-	env["nonce"] = base64.StdEncoding.EncodeToString([]byte("short"))
-	file, _ := json.Marshal(env)
-	_, panicked, err := safeDecrypt(file, fx.privPath)
-	if !strings.Contains(panicked, knownEnvelopePanicNonce) {
-		t.Fatalf("known finding no longer reproduces (panic=%q err=%v): the nonce check was fixed, remove the Known entry", panicked, err)
+	for name, nonce := range map[string][]byte{"short": []byte("short"), "empty": {}, "long": make([]byte, 13)} {
+		t.Run(name, func(t *testing.T) {
+			var env map[string]any
+			if err := json.Unmarshal(fx.envA, &env); err != nil {
+				t.Fatal(err)
+			}
+			env["nonce"] = base64.StdEncoding.EncodeToString(nonce)
+			file, _ := json.Marshal(env)
+			plain, panicked, err := safeDecrypt(file, fx.privPath)
+			if panicked != "" {
+				t.Fatalf("decryptExport panicked on a %d-byte nonce: %s", len(nonce), panicked)
+			}
+			if err == nil || plain != nil {
+				t.Fatalf("wrong-length nonce accepted (err=%v, %d plaintext bytes)", err, len(plain))
+			}
+		})
 	}
 }
 

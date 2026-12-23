@@ -1,0 +1,44 @@
+# Cross-field constraints on a signed JWT / OIDC ID token that keyorix verifies.
+# Two verifiers: sso = KeyorixCore.verifyIDToken (internal/core/sso.go, SSO login id_token),
+# federation = OIDCVerifier.VerifyWithExpiry (internal/oidcverify/oidc.go, machine-identity federation).
+# Every row is replayed by TestJWTConstraintTable and fuzzed by FuzzJWTConstraintTable
+# (internal/core/jwt_constraint_table_test.go): a fully valid token with exactly ONE row violated.
+# status: enforced = must reject (a pass that accepts is a CONSTRAINT TABLE BYPASS);
+#         not enforced = keyorix accepts today, the test pins that so this table cannot go stale;
+#         n/a = the constraint does not exist for that verifier.
+# Line numbers are as of the commit that last edited this file. Human review required before anyone relies on it.
+id	constraint	spec_source	violation	expected	status_sso	status_federation	notes
+SIG-TAMPER	signature covers header and payload	RFC 7515 5.2; RFC 7519 7.2	edit the payload after signing, keep the signature	reject	enforced	enforced	golang-jwt verifies with the resolved key
+SIG-FOREIGN-KEY	signature made by the key the kid names	RFC 7515 5.2; OIDC Core 3.1.3.7(6)	sign with a different RSA key, keep the trusted kid	reject	enforced	enforced	-
+SIG-STRIPPED	signature present for a signed alg	RFC 7515 5.2	empty third segment, header alg RS256	reject	enforced	enforced	-
+ALG-NONE	alg is not none	RFC 8725 3.1; OIDC Core 3.1.3.7(7)	alg none, empty signature	reject	enforced	enforced	keyorix policy sso.go:1511, oidc.go:153 (asymmetric allowlist)
+ALG-HMAC-CONFUSION	alg is asymmetric (no HMAC with the public key)	RFC 8725 3.1; keyorix policy sso.go:1511, oidc.go:153	HS256 with the RSA public key DER as the secret	reject	enforced	enforced	-
+ALG-UNLISTED	alg in the allowed set	keyorix policy sso.go:1511, oidc.go:153	EdDSA (asymmetric but not allowlisted)	reject	enforced	enforced	-
+ALG-KEYTYPE	alg matches the type of the key the kid names	RFC 7515 4.1.1; RFC 8725 3.1	header ES256 with the kid of an RSA key, signed by an attacker EC key	reject	enforced	enforced	enforced by golang-jwt key-type check
+KID-MISSING	kid present and resolvable	keyorix policy sso.go:1539, oidc.go:183	no kid header	reject	enforced	enforced	resolver is keyed by kid
+KID-UNKNOWN	kid resolves at the issuer	keyorix policy sso.go:1539, oidc.go:183	kid not in the issuer's key set	reject	enforced	enforced	-
+KID-OTHER-ISSUER	kid resolves under the token's own issuer	keyorix policy sso.go:1539, oidc.go:183	kid and key of a different issuer, iss unchanged	reject	enforced	enforced	resolver lookup is (issuer, kid)
+ISS-MISSING	iss present	RFC 7519 4.1.1; OIDC Core 2	delete iss	reject	enforced	enforced	-
+ISS-WRONG	iss exactly equals the configured issuer	OIDC Core 3.1.3.7(2); keyorix policy sso.go:1535,1545, oidc.go:180,202	other host, trailing slash, case change, http scheme, extra path, padded	reject	enforced	enforced	near-miss variants catch a normalising comparison
+AUD-MISSING	aud present	OIDC Core 2; keyorix policy sso.go:1554, oidc.go:207	delete aud	reject	enforced	enforced	-
+AUD-WRONG	aud contains the client id / an allowlisted audience	RFC 7519 4.1.3; OIDC Core 3.1.3.7(3); keyorix policy sso.go:1554, oidc.go:207	other value, prefix/suffix near-miss, case change, empty, padded	reject	enforced	enforced	near-miss variants catch a prefix or case-folding match
+AUD-ARRAY-NO-MATCH	no element of the aud array matches	RFC 7519 4.1.3; OIDC Core 3.1.3.7(3)	aud array of near-miss values	reject	enforced	enforced	-
+AUD-OTHER-ISSUER	aud allowlisted for the token's own issuer	keyorix policy oidc.go:200-213 (per-issuer allowlist)	iss = trusted issuer B, aud = issuer A's audience	reject	n/a	enforced	SSO has one client id per provider
+AZP-MISSING-MULTI-AUD	azp present when aud has several values	OIDC Core 2 (azp); keyorix policy sso.go:1566, oidc.go:222	aud = [client, other], no azp	reject	enforced	enforced	OIDC says SHOULD; keyorix requires it
+AZP-WRONG-MULTI-AUD	azp equals the client id (allowlisted) when aud has several values	OIDC Core 3.1.3.7(5); keyorix policy sso.go:1569, oidc.go:225	aud = [client, other], azp = other / near-miss	reject	enforced	enforced	-
+AZP-WRONG-SINGLE-AUD	azp, if present, equals the client id	OIDC Core 3.1.3.7(5) (SHOULD)	aud = client, azp = other	reject	not enforced	not enforced	azp is only checked for multi-audience tokens (sso.go:1565, oidc.go:221); spec SHOULD, not a keyorix policy
+EXP-MISSING	exp present	RFC 7519 4.1.4; OIDC Core 2	delete exp	reject	enforced	enforced	WithExpirationRequired
+EXP-PAST	now < exp + leeway (60 s)	RFC 7519 4.1.4; OIDC Core 3.1.3.7(9); keyorix policy sso.go:1512, oidc.go:154	exp = now - leeway - fuzzed seconds (0 is the boundary)	reject	enforced	enforced	-
+EXP-NOT-NUMBER	exp is a JSON number	RFC 7519 2 (NumericDate)	exp as a quoted decimal string in the future	reject	not enforced	not enforced	golang-jwt NumericDate accepts a numeric string; spec deviation, signer is the trusted IdP
+NBF-FUTURE	nbf <= now + leeway	RFC 7519 4.1.5	nbf = now + leeway + 1 + fuzzed seconds	reject	enforced	enforced	-
+IAT-FUTURE	iat <= now + leeway	keyorix policy sso.go:1524, oidc.go:164; docs/findings/2026-09-23-FINDING-oidc-future-iat-and-crit.md	iat = now + leeway + 1 + fuzzed seconds	reject	enforced	enforced	-
+IAT-MISSING	iat present	OIDC Core 2 (iat REQUIRED); keyorix policy oidc.go:235	delete iat	reject	not enforced	enforced	SSO: deliberately not required (sso.go:1514-1523); spec deviation by design
+IAT-MAX-AGE	now - iat <= max age + leeway	keyorix policy oidc.go:238 (default 24 h)	iat = now - max age - leeway - 1 - fuzzed seconds	reject	not enforced	enforced	SSO: no max age by design, single-use nonce covers replay (sso.go:1514-1523)
+SUB-EMPTY	sub non-blank	OIDC Core 2; keyorix policy sso.go:1576, oidc.go:229	sub empty, spaces, tab	reject	enforced	enforced	-
+SUB-MISSING	sub present	OIDC Core 2; keyorix policy sso.go:1576, oidc.go:229	delete sub	reject	enforced	enforced	-
+NONCE-MISSING	nonce present	OIDC Core 3.1.3.7(11); keyorix policy sso.go:1573	delete nonce	reject	enforced	n/a	federation tokens carry no nonce
+NONCE-MISMATCH	nonce exactly equals the one sent at BeginSSO	OIDC Core 3.1.3.7(11); keyorix policy sso.go:1573	other value, prefix, extension, case change	reject	enforced	n/a	near-miss variants catch a prefix or case-folding match
+NONCE-EXPECTED-EMPTY	an empty expected nonce never matches	keyorix policy sso.go:1573	login state has no nonce and the token has none	reject	enforced	n/a	-
+CRIT-PRESENT	no crit header (no extension is understood)	RFC 7515 4.1.11; keyorix policy sso.go:1551, oidc.go:196	crit = ["exp"], [], ["b64"]	reject	enforced	enforced	-
+TYP-WRONG	typ, if present, marks an ID token	RFC 8725 3.11; RFC 9068 4	typ at+jwt	reject	not enforced	not enforced	open design question, docs/findings/2026-09-23-FINDING-oidc-future-iat-and-crit.md
+AT-HASH-WRONG	at_hash, if present, matches the access token	OIDC Core 3.1.3.8 (MAY in code flow)	at_hash of a different access token	reject	not enforced	n/a	keyorix does not validate at_hash

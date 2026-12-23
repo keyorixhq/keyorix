@@ -35,10 +35,10 @@ systemd unit's `ExecStart` points at `fuzz-runner.sh`.
   from it or a declared target no longer exists in the tree. The rig discovers
   targets dynamically; this list is the human cross-check that nothing
   silently drops out of coverage.
-- **`targets.conf`** — GENERATED from `targets.d/*.conf` by
-  `gen-targets-conf.sh`; exists only because the external `fuzz-harness` rig
-  repo still reads this flat file directly (see `targets.d/README.md`). Never
-  edit it by hand — `gen-targets-conf.sh --check` fails CI if it drifts.
+- **`targets.conf`** — not committed: `gen-targets-conf.sh` builds it from
+  `targets.d/*.conf` on demand (gitignored); the rig tools read `targets.d/`
+  directly. `gen-targets-conf.sh --check` fails CI if it is committed again
+  (see `targets.d/README.md`).
 - **`targets.d/BUDGET.tsv`** — per-target rig priority (high/medium/low),
   orthogonal to each target's own per-invocation fuzztime. Validate with
   `validate-budget.sh`. See `docs/fuzzing/continuous-rig.md` for the design
@@ -170,7 +170,9 @@ is `DETECTED` only when every `MARKERS` string (name each planted-defect test) i
 the log; without it it is `WRONG-MARKER`, and a green run in which any test logged
 `--- SKIP` is `SKIP`, so a self-test whose inputs are missing cannot count as a
 red-proof. Example: the Wycheproof AEAD/Ed25519/RSA plants need the git-ignored
-vectors, so they are the HEAVY entry `wycheproof-planted-vectors`, which fetches them.
+vectors, so they are the HEAVY entry `wycheproof-planted-vectors`, which fetches them;
+the JWT/JWK-point/`unwrapKey`/`pqwrap` suites and their plants are the HEAVY entry
+`wycheproof-surfaces-vectors`.
 
 **Regenerating a stale plant**: `oracle-health/check-patches.sh` (seconds, no go) lists every
 patch that no longer applies, with the file, the first conflicting hunk, the plant's own
@@ -210,4 +212,4 @@ and stops around the old window and move the window in its `.replay.sh`.
 - **Weekly / per-PR**: see `.github/workflows/` (`fuzz*.yml`) — bounded
   regression fuzzing seeded from the committed corpus; deep discovery is the rig.
 - **Drift guard**: `fuzz-targets` job — keeps `targets.d/` honest against the
-  tree, and `targets.conf` honest against `targets.d/`.
+  tree, and keeps the generated `targets.conf` out of git.

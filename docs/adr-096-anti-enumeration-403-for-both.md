@@ -272,9 +272,12 @@ confirming it's wired through one of **three** buckets — a shared resolver
 (Convention A), an explicit individually-justified exception (mirroring
 `raw_storage_bypass_guard_test.go`'s own allowlist pattern), or Connect's own
 `ErrConnectUnknownConnector` collapse (see "Out of scope: Connect" above) —
-is the cheapest way to enforce this going forward. **This guard is not built
-yet** (as of 2026-09-07) — the enumeration above is a precondition for
+is the cheapest way to enforce this going forward. **This guard was not built
+as of 2026-09-07** — the enumeration above was a precondition for
 building it correctly the first time, not a description of an existing test.
+Guards exist on main since then: `TestOSFDenialExistenceCensus`
+(`server/http/openapi_error_oracles_fuzz_test.go`) and `FuzzGRPCExistenceOracle`
+(`server/grpc/grpc_existence_streaming_fuzz_test.go`).
 
 ## Explicitly deferred: timing side-channel
 

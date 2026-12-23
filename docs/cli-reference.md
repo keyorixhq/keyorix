@@ -59,7 +59,7 @@ Exit codes:
 - [`keyorix sod`](#keyorix-sod) — Separation-of-duties policies and violations (ISO 27001 A.5.3)
 - [`keyorix status`](#keyorix-status) — Show the configured server, login state, and version-skew check
 - [`keyorix system`](#keyorix-system) — Server info and on-demand admin job triggers
-- [`keyorix trust`](#keyorix-trust) — Air-gap signing-key tooling (ed25519 keypairs for update bundles / licenses)
+- [`keyorix trust`](#keyorix-trust) — Air-gap signing keys: generate a key pair, list the trusted public keys
 - [`keyorix usage`](#keyorix-usage) — View usage and activity reports
 - [`keyorix user`](#keyorix-user) — Manage users
 - [`keyorix verify-release`](#keyorix-verify-release) — Check a downloaded release directory against its checksums.txt and signature, offline
@@ -749,6 +749,12 @@ at build time -- trust follows a pinned chain, never a key shipped inside the bu
 ## `keyorix bundle import`
 
 Verify a bundle offline and stage its artifacts into a directory
+
+Verify a bundle offline and stage its artifacts into a directory.
+
+Import is a commercial feature: the license passed with --license must grant it. The
+license is judged by this host's clock alone; unlike the server, this command reads no
+recorded server time, so it does not detect a clock that was set back.
 
 **Usage:** `keyorix bundle import <bundle> [flags]`
 
@@ -2073,11 +2079,22 @@ keyorix license install license.token --dest /etc/keyorix/license.token
 |---|---|---|---|
 | `--deployment-id` | `string` | — | this deployment's id, to check a bound license |
 | `--dest` | `string` | — | path to store the validated license token (required) |
-| `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d) |
+| `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, larger values are capped) |
 
 ## `keyorix license status`
 
 Show the locally-evaluated license entitlement
+
+Evaluate a license token offline against the license keys embedded in this binary and
+print its state, licensee, plan, expiry and features.
+
+Exit code 1 when the token is invalid or expired (it grants nothing); 0 when it is active,
+expiring soon (still granting), or when no token is given (the community baseline).
+
+This command reads no server state, so it judges the token by this host's clock alone. The
+server also checks the clock against the latest time it has recorded and grants nothing
+while the clock is more than a day behind it; that check is not made here, and the server's
+startup log line is authoritative.
 
 **Usage:** `keyorix license status [flags]`
 
@@ -2092,7 +2109,7 @@ keyorix license status --license /etc/keyorix/license.token
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--deployment-id` | `string` | — | this deployment's id, to check a bound license |
-| `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d) |
+| `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, larger values are capped) |
 | `--license` | `string` | — | license token file to evaluate |
 
 ## `keyorix login`
@@ -2317,7 +2334,7 @@ keyorix machine create --project payments --name ci-deployer --type ci --classif
 | `--description` | `string` | — | Description |
 | `--name` | `string` | — | Machine identity name (required) |
 | `--project` | `string` | — | Project name or numeric ID |
-| `--type` | `string` | `other` | Identity type: ci \| k8s \| service \| automation \| other \| node |
+| `--type` | `string` | `other` | Identity type: ci \| k8s \| service \| automation \| other \| node \| agent |
 
 ## `keyorix machine describe`
 
@@ -2400,7 +2417,7 @@ keyorix machine migrate-from-user svc-deploy --project payments --type ci
 | `--keep-user` | — | — | Leave the source user active (default: suspend it) |
 | `--name` | `string` | — | Machine identity name (defaults to the username) |
 | `--project` | `string` | — | Project for the new machine identity |
-| `--type` | `string` | `service` | Identity type: ci \| k8s \| service \| automation \| other |
+| `--type` | `string` | `service` | Identity type: ci \| k8s \| service \| automation \| other \| node \| agent |
 
 ## `keyorix machine reactivate`
 
@@ -6105,30 +6122,43 @@ keyorix system token-expiry-check
 
 ## `keyorix trust`
 
-Air-gap signing-key tooling (ed25519 keypairs for update bundles / licenses)
+Air-gap signing keys: generate a key pair, list the trusted public keys
 
-Generate and inspect the asymmetric keys Keyorix uses to sign air-gapped update
-bundles and offline licenses. The private key never ships. A binary trusts only the
-public keys compiled into it at build time (keygen prints the build flag); a build
-without any, which includes the published release binaries until release signing
-keys exist, refuses every bundle and license.
+Generate the Ed25519 key pairs Keyorix signs air-gapped update bundles and offline
+licenses with, and list the public keys a binary or a deploy/trust key file trusts.
+
+The private key never ships. A binary trusts only the public keys compiled into it at build
+time (from deploy/trust/update.pub and license.pub); a build without them refuses every
+bundle and license. "keyorix trust list" shows the keys this binary embeds, with their
+SHA-256 fingerprints and validity ends.
 
 **Usage:** `keyorix trust [command]`
 
 **Subcommands:**
 
 - [`keyorix trust keygen`](#keyorix-trust-keygen) — Generate an ed25519 signing keypair (update or license)
+- [`keyorix trust list`](#keyorix-trust-list) — List the trusted public keys: embedded in this binary, or in a deploy/trust key file
 
 ## `keyorix trust keygen`
 
 Generate an ed25519 signing keypair (update or license)
+
+Generate an Ed25519 signing key pair and print what the key ceremony needs: the
+key's SHA-256 fingerprint (full, and a short grouped form for paper), its purpose, and the
+exact line to commit to deploy/trust/\<purpose\>.pub, "\<key-id\>=\<base64\>@\<valid-until\>".
+
+--valid-until is required: the last day (UTC) every binary built with the key trusts it.
+
+An existing key pair at the target paths is never replaced silently. To replace it, pass
+--force together with --replaces and the public key line of the pair being replaced (as
+printed by keygen or "keyorix trust list"), so the old key is named, not guessed.
 
 **Usage:** `keyorix trust keygen [flags]`
 
 **Examples:**
 
 ```sh
-keyorix trust keygen --purpose update --key-id update-2026 --dir ./keys
+keyorix trust keygen --purpose update --key-id update-2026 --valid-until 2028-06-30 --dir ./keys
 ```
 
 **Flags:**
@@ -6136,9 +6166,41 @@ keyorix trust keygen --purpose update --key-id update-2026 --dir ./keys
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--dir` | `string` | `.` | directory to write the keypair into |
-| `--force` | — | — | overwrite an existing keypair at the target paths (dangerous) |
-| `--key-id` | `string` | — | key identifier, e.g. update-2026 (required) |
+| `--force` | — | — | replace an existing keypair at the target paths; needs --replaces |
+| `--key-id` | `string` | — | key identifier, e.g. update-2026: a letter or digit, then up to 63 of A-Z a-z 0-9 . _ - (required) |
 | `--purpose` | `string` | — | key purpose: update \| license (required) |
+| `--replaces` | `string` | — | with --force: the public key line \<key-id\>=\<base64\> of the pair being replaced |
+| `--valid-until` | `string` | — | last day (UTC) the key is trusted, YYYY-MM-DD (required) |
+
+## `keyorix trust list`
+
+List the trusted public keys: embedded in this binary, or in a deploy/trust key file
+
+List trusted public keys with key-id, purpose, validity end, whether the key is past
+it (by this machine's clock, UTC) and the SHA-256 fingerprint of the 32-byte public key.
+
+Without an argument it lists the keys embedded in this binary at build time. With a path it
+reads a deploy/trust key file (update.pub or license.pub; --purpose for another name) or a
+directory holding them, with the same parser the binary uses for its embedded keys.
+
+-o json|yaml prints one object per key (purpose, key_id, public_key, valid_until, expired,
+fingerprint); a purpose without keys has no entry there.
+
+**Usage:** `keyorix trust list [path] [flags]`
+
+**Examples:**
+
+```sh
+keyorix trust list
+keyorix trust list deploy/trust
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `-o`, `--output` | `string` | `table` | Output format: table, json or yaml |
+| `--purpose` | `string` | — | purpose of a key file not named update.pub or license.pub: update \| license |
 
 ## `keyorix usage`
 

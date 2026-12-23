@@ -1,7 +1,7 @@
 import React, { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router';
 import { useAuth } from './features/auth';
-import { ProtectedRoute, PublicRoute, AdminRoute, Layout, RequireAccountSetup } from './components/layout';
+import { ProtectedRoute, PublicRoute, AdminRoute, ADMIN_AREAS, Layout, RequireAccountSetup } from './components/layout';
 import {
     SessionTimeoutWarning,
     AbsoluteSessionExpiryWarning,
@@ -95,7 +95,6 @@ const McpPage = React.lazy(() => import('./pages/integrations/McpPage').then((m)
 const KubernetesPage = React.lazy(() =>
     import('./pages/integrations/KubernetesPage').then((m) => ({ default: m.KubernetesPage }))
 );
-const RoadmapPage = React.lazy(() => import('./pages/roadmap/RoadmapPage').then((m) => ({ default: m.RoadmapPage })));
 
 // ── Route fallback ────────────────────────────────────────────────────────────
 
@@ -160,7 +159,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.ADMIN_USERS}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <AdminPage />
                                                         </AdminRoute>
                                                     }
@@ -168,7 +167,7 @@ function App() {
                                                 <Route
                                                     path="/admin/users/:id"
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <UserDetailPage />
                                                         </AdminRoute>
                                                     }
@@ -176,7 +175,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.ADMIN}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <AdminPage />
                                                         </AdminRoute>
                                                     }
@@ -192,7 +191,7 @@ function App() {
                                                 <Route
                                                     path="/admin/roles"
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <RolesPoliciesPage />
                                                         </AdminRoute>
                                                     }
@@ -200,7 +199,7 @@ function App() {
                                                 <Route
                                                     path="/admin/groups"
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <GroupsPage />
                                                         </AdminRoute>
                                                     }
@@ -227,7 +226,7 @@ function App() {
                                                 <Route
                                                     path="/admin/machine-identities"
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.accessControl}>
                                                             <MachineIdentitiesPage />
                                                         </AdminRoute>
                                                     }
@@ -235,7 +234,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.ADMIN_NOTIFICATION_CHANNELS}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.integrations}>
                                                             <NotificationChannelsPage />
                                                         </AdminRoute>
                                                     }
@@ -244,7 +243,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.SETTINGS_HEALTH}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.settings}>
                                                             <SystemHealthPage />
                                                         </AdminRoute>
                                                     }
@@ -252,7 +251,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.SETTINGS_AUTH}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.settings}>
                                                             <AuthenticationPage />
                                                         </AdminRoute>
                                                     }
@@ -260,7 +259,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.SETTINGS_ENCRYPTION}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.settings}>
                                                             <EncryptionPage />
                                                         </AdminRoute>
                                                     }
@@ -268,7 +267,7 @@ function App() {
                                                 <Route
                                                     path={ROUTES.SETTINGS_LICENSE}
                                                     element={
-                                                        <AdminRoute>
+                                                        <AdminRoute explain={ADMIN_AREAS.settings}>
                                                             <LicensePage />
                                                         </AdminRoute>
                                                     }
@@ -278,7 +277,6 @@ function App() {
                                                 <Route path={ROUTES.SDKS_CLI} element={<SdksPage />} />
                                                 <Route path={ROUTES.MCP} element={<McpPage />} />
                                                 <Route path={ROUTES.KUBERNETES} element={<KubernetesPage />} />
-                                                <Route path={ROUTES.ROADMAP} element={<RoadmapPage />} />
                                                 {/* Catch all. It must live here, not as a top-level `*`
                                                     sibling: this layout route's `/*` has the same splat
                                                     score and is declared first, so a top-level `*` is never

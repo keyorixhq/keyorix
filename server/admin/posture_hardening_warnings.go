@@ -1,0 +1,80 @@
+package admin
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core/rules"
+	"github.com/keyorixhq/keyorix/internal/servercert"
+)
+
+// Thresholds for the hardening warnings. They are advice, not the secure
+// baseline: a config past them still passes `admin validate --posture`.
+const (
+	warnMinPasswordLength = 12
+	warnMaxAccessTTL      = 24 * time.Hour
+	warnMaxAbsoluteTTL    = 7 * 24 * time.Hour
+)
+
+// collectHardeningWarnings adds the settings an operator usually wants to
+// know about but that are not deviations: each is a warning with a one-line
+// fix, never counted toward the exit code.
+func collectHardeningWarnings(cfg *config.Config, report *postureReport) {
+	warnPasswordPolicyFloor(cfg, report)
+	warnDevelopmentCORS(cfg, report)
+	warnNonLoopbackBind(cfg, report)
+	warnAuditDurabilityStandard(cfg, report)
+	warnSessionTTLs(cfg, report)
+}
+
+func warnPasswordPolicyFloor(cfg *config.Config, report *postureReport) {
+	r := ResolvePasswordPolicy(cfg.PasswordPolicy)
+	if r.MinLength < warnMinPasswordLength {
+		report.warn(fmt.Sprintf("password_policy.min_length is %d, below %d: raise it (the built-in default is %d)",
+			r.MinLength, warnMinPasswordLength, rules.DefaultPasswordPolicy().MinLength))
+	}
+	if !r.RejectCommonPasswords {
+		report.warn("password_policy.reject_common_passwords is off: remove it or set it to true to refuse common passwords")
+	}
+}
+
+func warnDevelopmentCORS(cfg *config.Config, report *postureReport) {
+	if cfg.Environment == "development" {
+		report.warn("environment: development allows browser requests from http://localhost:3000/5173 (CORS), and ignores server.http.allowed_origins: set environment: production (or staging) on a real install")
+	}
+}
+
+func warnNonLoopbackBind(cfg *config.Config, report *postureReport) {
+	for _, l := range []struct {
+		name string
+		inst config.ServerInstanceConfig
+	}{{"HTTP", cfg.Server.HTTP}, {"gRPC", cfg.Server.GRPC}} {
+		if !l.inst.Enabled || servercert.IsLoopbackHost(l.inst.BindHost()) {
+			continue
+		}
+		report.warn(fmt.Sprintf("%s listener binds %s, reachable from the network: bind 127.0.0.1 behind a reverse proxy, or restrict the port with a firewall",
+			l.name, l.inst.BindHost()))
+	}
+}
+
+func warnAuditDurabilityStandard(cfg *config.Config, report *postureReport) {
+	st := cfg.Storage.Database.EffectiveAuditDurability(cfg.Storage.Type)
+	if st.Level == config.AuditDurabilityStandard {
+		report.warn(fmt.Sprintf("%s is standard (or the deprecated insecure_audit_skip_durable_sync is true): an OS crash or power loss can lose the last audit rows; set %s: strict to wait for the disk sync",
+			config.AuditDurabilitySettingName, config.AuditDurabilitySettingName))
+	}
+}
+
+func warnSessionTTLs(cfg *config.Config, report *postureReport) {
+	if access := cfg.Session.GetAccessTTL(); access > warnMaxAccessTTL {
+		report.warn(fmt.Sprintf("session.access_ttl is %s, longer than %s: set it to 30m or 1h; clients refresh silently", access, warnMaxAccessTTL))
+	}
+	abs := cfg.Session.GetAbsoluteTTL()
+	switch {
+	case abs == 0:
+		report.warn("session.absolute_ttl is not set: a session can be refreshed forever; set session.absolute_ttl: 12h")
+	case abs > warnMaxAbsoluteTTL:
+		report.warn(fmt.Sprintf("session.absolute_ttl is %s, longer than %s: set it to 12h or 24h", abs, warnMaxAbsoluteTTL))
+	}
+}

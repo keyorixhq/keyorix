@@ -14,7 +14,6 @@ import {
     Cog6ToothIcon,
     PuzzlePieceIcon,
     ScaleIcon,
-    RocketLaunchIcon,
     ShareIcon,
     BanknotesIcon,
 } from '@heroicons/react/24/outline';
@@ -101,7 +100,6 @@ export const NAV: NavItem[] = [
         id: 'access',
         name: 'Access Control',
         icon: ShieldCheckIcon,
-        adminOnly: true,
         children: [
             { kind: 'leaf', name: 'Users', href: '/admin/users' },
             { kind: 'leaf', name: 'Groups', href: '/admin/groups' },
@@ -119,7 +117,7 @@ export const NAV: NavItem[] = [
             { kind: 'leaf', name: 'Keyorix Connect', href: '/integrations/connect' },
             { kind: 'leaf', name: 'MCP', href: '/integrations/mcp' },
             { kind: 'leaf', name: 'Kubernetes', href: '/integrations/kubernetes' },
-            { kind: 'leaf', name: 'Notification Channels', href: '/admin/notification-channels', adminOnly: true },
+            { kind: 'leaf', name: 'Notification Channels', href: '/admin/notification-channels' },
         ],
     },
     {
@@ -137,22 +135,16 @@ export const NAV: NavItem[] = [
         commercialOnly: true,
     },
     {
-        kind: 'leaf',
-        name: 'Roadmap',
-        href: '/roadmap',
-        icon: RocketLaunchIcon,
-    },
-    {
         kind: 'group',
         id: 'settings',
         name: 'Settings',
         icon: Cog6ToothIcon,
         children: [
             { kind: 'leaf', name: 'Appearance', href: '/settings/appearance' },
-            { kind: 'leaf', name: 'Authentication', href: '/settings/auth', adminOnly: true },
-            { kind: 'leaf', name: 'Encryption & Keys', href: '/settings/encryption', adminOnly: true },
-            { kind: 'leaf', name: 'License', href: '/settings/license', adminOnly: true },
-            { kind: 'leaf', name: 'System Health', href: '/settings/health', adminOnly: true },
+            { kind: 'leaf', name: 'Authentication', href: '/settings/auth' },
+            { kind: 'leaf', name: 'Encryption & Keys', href: '/settings/encryption' },
+            { kind: 'leaf', name: 'License', href: '/settings/license' },
+            { kind: 'leaf', name: 'System Health', href: '/settings/health' },
         ],
     },
 ];
@@ -329,6 +321,16 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
         >
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 {appVersionLabel()}
+                {' · '}
+                <a
+                    href="https://keyorix.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:underline"
+                    title="Keyorix website"
+                >
+                    keyorix.com ↗
+                </a>
             </p>
             <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 <kbd className="px-1 py-0.5 rounded-sm text-[10px]" style={{ backgroundColor: 'var(--bg-muted)' }}>
@@ -351,10 +353,12 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, className }) => {
     const { data: license } = useLicenseStatus(isAdmin);
     const hasBilling = !!license?.grants && license.features.includes('billing');
 
-    // Hide every adminOnly entry from a non-admin, in all three shapes a nav
-    // entry can take: an adminOnly GROUP (Access Control), an adminOnly LEAF
-    // INSIDE a group (Notification Channels, under Integrations), and an
-    // adminOnly TOP-LEVEL LEAF (Billing).
+    // Every signed-in user sees the Access Control, Settings and Integrations entries; a
+    // user without rights opens a page that explains the area and whom to ask (see
+    // AdminRoute `explain`). Billing stays hidden from a non-admin on purpose: it is a
+    // separate decision, and the filter still handles all three shapes a nav entry can
+    // take (an adminOnly GROUP, an adminOnly LEAF inside a group, an adminOnly TOP-LEVEL
+    // LEAF) so a later adminOnly entry of any shape keeps working.
     //
     // That third case used to be missed (#2774): the filter predicate was
     // `item.kind === 'group' && item.adminOnly && !isAdmin`, which is false for

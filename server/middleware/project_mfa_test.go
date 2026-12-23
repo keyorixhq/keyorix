@@ -41,31 +41,31 @@ func TestProjectMFABlocked(t *testing.T) {
 	sessionNoMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: false}
 
 	t.Run("interactive, no MFA, project requires MFA: BLOCKED", func(t *testing.T) {
-		assert.True(t, ProjectMFABlocked(reqWithUser(sessionNoMFA), cs, 1))
+		assert.True(t, projectMFABlocked(reqWithUser(sessionNoMFA), cs, 1))
 	})
 
 	t.Run("interactive, no MFA, project does NOT require MFA: allowed", func(t *testing.T) {
-		assert.False(t, ProjectMFABlocked(reqWithUser(sessionNoMFA), cs, 2))
+		assert.False(t, projectMFABlocked(reqWithUser(sessionNoMFA), cs, 2))
 	})
 
 	t.Run("interactive WITH MFA: allowed even on MFA-required project", func(t *testing.T) {
 		withMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: true, SessionSecondFactor: true}
-		assert.False(t, ProjectMFABlocked(reqWithUser(withMFA), cs, 1))
+		assert.False(t, projectMFABlocked(reqWithUser(withMFA), cs, 1))
 	})
 
 	t.Run("PAT (non-interactive) without MFA: EXEMPT", func(t *testing.T) {
 		pat := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: false, MFAEnabled: false}
-		assert.False(t, ProjectMFABlocked(reqWithUser(pat), cs, 1), "automation must not be blocked by per-project MFA")
+		assert.False(t, projectMFABlocked(reqWithUser(pat), cs, 1), "automation must not be blocked by per-project MFA")
 	})
 
 	t.Run("machine identity: EXEMPT", func(t *testing.T) {
 		mid := uint(5)
 		machine := &UserContext{MachineIdentityID: &mid, ActorType: core.ActorTypeMachine, SessionAuth: false}
-		assert.False(t, ProjectMFABlocked(reqWithUser(machine), cs, 1))
+		assert.False(t, projectMFABlocked(reqWithUser(machine), cs, 1))
 	})
 
 	t.Run("global scope (projectID 0): not subject to any project policy", func(t *testing.T) {
-		assert.False(t, ProjectMFABlocked(reqWithUser(sessionNoMFA), cs, 0))
+		assert.False(t, projectMFABlocked(reqWithUser(sessionNoMFA), cs, 0))
 	})
 }
 
@@ -95,7 +95,7 @@ func TestProjectMFABlocked_FailsClosedOnLookupError(t *testing.T) {
 	cs := core.NewKeyorixCore(erroringProjectStorage{store.NewLocalStorage(db)})
 	sessionNoMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: false}
 
-	assert.True(t, ProjectMFABlocked(reqWithUser(sessionNoMFA), cs, 1),
+	assert.True(t, projectMFABlocked(reqWithUser(sessionNoMFA), cs, 1),
 		"a genuine ProjectRequiresMFA lookup error must deny, not silently allow")
 }
 
@@ -109,7 +109,7 @@ func TestProjectMFABlocked_NotFoundDoesNotBlock(t *testing.T) {
 	cs := newProjectMFACore(t)
 	sessionNoMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: false}
 
-	assert.False(t, ProjectMFABlocked(reqWithUser(sessionNoMFA), cs, 999),
+	assert.False(t, projectMFABlocked(reqWithUser(sessionNoMFA), cs, 999),
 		"a nonexistent project must not be blocked by the MFA gate")
 }
 
@@ -122,19 +122,19 @@ func TestProjectsMFABlocked(t *testing.T) {
 	sessionNoMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: false}
 
 	t.Run("one of several projects requires MFA: BLOCKED", func(t *testing.T) {
-		assert.True(t, ProjectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{2, 1}))
+		assert.True(t, projectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{2, 1}))
 	})
 
 	t.Run("none of the projects require MFA: allowed", func(t *testing.T) {
-		assert.False(t, ProjectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{2}))
+		assert.False(t, projectsMFABlocked(reqWithUser(sessionNoMFA), cs, []uint{2}))
 	})
 
 	t.Run("empty set: allowed", func(t *testing.T) {
-		assert.False(t, ProjectsMFABlocked(reqWithUser(sessionNoMFA), cs, nil))
+		assert.False(t, projectsMFABlocked(reqWithUser(sessionNoMFA), cs, nil))
 	})
 
 	t.Run("session WITH MFA: allowed even when a project requires it", func(t *testing.T) {
 		withMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: true, SessionSecondFactor: true}
-		assert.False(t, ProjectsMFABlocked(reqWithUser(withMFA), cs, []uint{1, 2}))
+		assert.False(t, projectsMFABlocked(reqWithUser(withMFA), cs, []uint{1, 2}))
 	})
 }

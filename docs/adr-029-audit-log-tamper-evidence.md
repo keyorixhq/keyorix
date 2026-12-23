@@ -8,7 +8,11 @@ gap flagged in `docs/compliance/AUDIT-LOG-PROVISIONS.md` (checklist row 11).
 ## Context
 
 Keyorix audit events are stored in the operator's PostgreSQL with no purge and
-no cap (retention is unbounded — see the audit-retention coverage API). The
+no cap (retention is unbounded — see the audit-retention coverage API). **Note
+(2026-12-18):** this describes the state when the ADR was written. An audit retention
+purge now exists; it deletes only a contiguous prefix of the chain (INV-STORE-22,
+`internal/storage/store/INVARIANTS.md`, `DeleteAuditLogsBefore` in
+`internal/storage/store/local_audit.go`) and the chain is anchored across it. The
 remaining integrity gap is **tamper-evidence**: nothing detects after-the-fact
 modification, deletion, or reordering of audit rows by anyone with database
 access. Auditors (DORA Art. 9-style record integrity) want evidence that the
@@ -53,6 +57,8 @@ with that request's log lines) is advisory, so a database writer can set, change
 without verification noticing (`docs/specs/audit-request-id.md` §5; pinned by
 `TestAuditEntryHash_IgnoresRequestID` and `TestVerifyAuditChain_MixedRequestIDs_AndEditIsUndetected`).
 Confirm any join on a request id against the hash-covered fields of the row.
+For `machine_identity_id` this holds only for rows with `hash_version` NULL: see the
+amendment "hash version 3" at the end of this ADR (accepted 2026-12-22, not built yet).
 
 `event_time` is encoded as **Unix microseconds** (`UnixMicro`), and the stored
 `event_time` is truncated to microseconds before both hashing and insert. This
@@ -261,17 +267,23 @@ below and nothing else.
   `head_id`, `head_hash`, `key_version`, and the seal binding). It does not hold
   for the anchor metadata or the row's `id` and `created_at`.
 
-## Amendment (Proposed): `machine_identity_id` inside the hash chain, hash version 3
+## Amendment: `machine_identity_id` inside the hash chain, hash version 3
 
-**Status:** Proposed. Not accepted; Andrei approves. Until it is accepted, the
-Accepted text above stands unchanged, including the sentence in "Canonical
-encoding" that places `machine_identity_id` and `request_id` "deliberately
-outside the chain". That sentence is superseded **only** for
-`machine_identity_id`, and **only** if this amendment is accepted. Source:
-the AUDIT-HASH-MACHINE-ID-1 report (re-check on `origin/main` `ed0d5f0ea`,
-2026-12-11). No code changes with this amendment; implementation waits for it
-to be accepted and for the audit append path to be free (PERF-AUDIT-LOCK-1,
-#5448, and OPT-AUDIT-RT-1 own it today).
+**Status:** Accepted (Andrei, 2026-12-22). It supersedes the sentence in
+"Canonical encoding" that places `machine_identity_id` and `request_id`
+"deliberately outside the chain", **only** for `machine_identity_id` and
+**only** for rows with `hash_version` 3 or higher. `request_id` stays outside
+the chain. Source: the AUDIT-HASH-MACHINE-ID-1 report (re-check on
+`origin/main` `ed0d5f0ea`, 2026-12-11) and the FABLE-AUDIT-SEGMENT-REVIEW-1
+review of ADR-134 (finding F13). No code changes with this amendment. The
+implementation waits for the audit append path to be free (PERF-AUDIT-LOCK-1,
+#5448, and OPT-AUDIT-RT-1 own it today). It lands before ADR-134, which adds
+version 4 to the registry below.
+
+**Why accepted (2026-12-22).** ADR-134 (audit chain segment restart) builds on
+a row hash version. The number it uses and the NULL rule it widens must be
+fixed here first, or the two texts disagree about what "v4" means. Andrei
+accepted both texts together, with this one first.
 
 **Problem.** `computeAuditEntryHash` (`internal/storage/store/local_audit_chain.go`)
 and `auditverify.ComputeEntryHash` (`internal/auditverify/hash.go`) do not hash
@@ -279,42 +291,85 @@ and `auditverify.ComputeEntryHash` (`internal/auditverify/hash.go`) do not hash
 actor of a row without `verify` noticing. ADR-092 describes the machine actor
 as recoverable from that column; recoverable is not tamper-evident.
 
-**Decision (proposed).**
+**Decision.**
 
-- Since hash version 3 (new column `audit_events.hash_version`, SMALLINT NULL,
-  PostgreSQL and SQLite, no backfill, no in-place re-hash), `machine_identity_id`
-  is in the hashed input. v3 = domain tag `keyorix-audit-v3`, then the v2 TLV
-  fields in their existing order, then `machine_identity_id` as a presence byte
-  plus a uint64.
-- The version comes from the row. `NULL` is a legacy row: verified with the
-  current trial of the v2 and pre-#1452 encodings, unchanged. `3` is verified
-  with v3 only. Any other value is BROKEN (fail closed).
-- The domain tag means a v3 hash never equals the v2 hash of the same row, so
-  setting a v3 row's `hash_version` back to NULL is caught (the recomputed v2
-  differs from the stored v3 hash). The presence byte means NULL and 0 hash
-  differently, so nulling the machine actor is caught.
-- Monotonic: once a row with `hash_version = 3` appears in id order, a later
-  NULL row is BROKEN, so a writer cannot downgrade new rows. There is no flag
-  day: an upgraded server writes v3 from its first append and a mixed chain
+- A new column `audit_events.hash_version`, SMALLINT NULL, on PostgreSQL and
+  SQLite. No backfill, no in-place re-hash. From hash version 3 on,
+  `machine_identity_id` is part of the hashed input.
+- The version comes from the row. `NULL` is a legacy row, verified with the
+  current trial of the v2 and pre-#1452 encodings, unchanged. A value in the
+  registry below is verified with that encoder only. Any other value is
+  BROKEN (fail closed).
+- The domain tag means a v3 hash never equals the v2 hash of the same row. So
+  setting a v3 row's `hash_version` back to NULL is caught: the recomputed v2
+  hash differs from the stored v3 hash. The presence byte means NULL and 0
+  hash differently, so nulling the machine actor is caught.
+- **Monotonic.** Once a row with any non-NULL `hash_version` appears in id
+  order, a later row with `hash_version` NULL is BROKEN, so a writer cannot
+  downgrade new rows. (This is wider than "NULL after a v3 row": it also covers
+  a NULL row after a version 4 genesis row of ADR-134.) There is no flag day:
+  an upgraded server writes v3 from its first append, and a mixed chain
   verifies row by row.
 - Rows with `hash_version` NULL were written before v3. Their machine actor is
   recoverable but not tamper-evident. Changing the hash input always requires a
   new version number, and rows are never re-hashed in place.
-- Unchanged: chain linkage, checkpoint HMAC bytes, anchors, seals and
-  accept-loss (they sign the head hash only, and a v3 head is just a hash);
+- **A version value is never reused.** A number in the registry keeps its
+  meaning for the life of the format, also after the code that writes it is
+  removed. A version that is withdrawn stays in the registry, marked
+  withdrawn, and reads BROKEN.
+- Unchanged: chain linkage for version 3, checkpoint HMAC bytes, anchors, seals
+  and accept-loss (they sign the head hash only, and a v3 head is just a hash);
   restore of an old archive (the column is missing or NULL, so it takes the
   legacy path).
 
-**Open question for Andrei: hash `request_id` in v3 too?** Recommendation:
-**no.** `docs/specs/audit-request-id.md` §5 calls `request_id` advisory, and
-`TestAuditEntryHash_IgnoresRequestID` and
+**Version registry.** One table, in the store and in `auditverify`. It maps a
+version to its encoder and to the rule for the row's `prev_hash`. The two
+implementations are golden-tested byte for byte.
+
+| `hash_version` | Meaning | Encoder | `prev_hash` must equal | Defined in |
+|---|---|---|---|---|
+| NULL | legacy row | the v2 TLV, then the pre-#1452 encoding (trial, as today) | the previous row's `entry_hash` (or the genesis constant, or the retention anchor) | this ADR, "Canonical encoding" |
+| 1, 2 | never written to the column | none | none | reserved, read BROKEN. "v1" and "v2" name the legacy encodings, which are never written as a column value |
+| 3 | row v3 | below | the previous row's `entry_hash` (or the genesis constant, or the retention anchor), as for NULL | this amendment |
+| 4 | segment genesis row | v3 input with its own tag plus two fields | a value derived from the segment restart record | [ADR-134](adr-134-audit-segment-restart.md) §5.2 |
+| 5 | the next row encoding, whatever field it adds | not defined | not defined | reserved. Until an ADR defines it, a row with 5 is BROKEN |
+| any other | none | none | none | BROKEN |
+
+**Byte-exact encoding of version 3.** All lengths are unsigned 64-bit
+big-endian integers (`u64be`), as in the v2 TLV. The entry hash is the
+lowercase hex SHA-256 of:
+
+```text
+u64be(len(tag))      || tag                  -- tag = ASCII "keyorix-audit-v3", 16 bytes, no NUL
+u64be(len(prev_hash)) || prev_hash           -- the hex string, exactly as v2 writes it
+<the v2 tail>                                -- auditEntryHashTail: the 13 v2 fields, unchanged order and form
+u64be(9) || presence || u64be(machine_identity_id)
+                                             -- presence 0x00 and eight zero bytes when NULL,
+                                             -- presence 0x01 and the value when set (0 included)
+```
+
+- The tag is the first TLV field of the input, before `prev_hash`. A tag for
+  version N is the ASCII string `keyorix-audit-v` followed by N in decimal,
+  with no padding, terminator or NUL. Version 4 uses `keyorix-audit-v4` in the
+  same position (ADR-134 §5.2).
+- The v2 hash input starts with the length of `prev_hash`, a 64-character hex
+  string. The v3 input starts with `u64be(16)`. The first eight bytes already
+  differ, so no v2 input equals a v3 input.
+- The machine identity field always has a length of 9, so its encoding does not
+  depend on the value.
+
+**`request_id` is not hashed in v3.** `docs/specs/audit-request-id.md` §5 calls
+`request_id` advisory, and `TestAuditEntryHash_IgnoresRequestID` and
 `TestVerifyAuditChain_MixedRequestIDs_AndEditIsUndetected` pin it as unhashed.
-Keep this change to the machine actor. If it is wanted later, `request_id` can
-get its own v4 without changing that spec now.
+This amendment covers only the machine actor. An earlier draft said
+`request_id` "can get its own v4". That is withdrawn: 4 is the segment genesis
+of ADR-134. If `request_id` is ever hashed, it needs a new ADR and takes the
+next free version (5 today), with the domain tag `keyorix-audit-v5`.
 
 **Required tests when implemented** (from the report): an old v2 chain verifies
 after the migration; a v3 row with `machine_identity_id` swapped or nulled is
 BROKEN; a v3 row with `hash_version` set to NULL is BROKEN; a mixed v2 → v3
-chain is VALID; v3 followed by NULL is BROKEN; restore and verify of an old and
-a new archive; byte equality between the store and `auditverify` encoders
-(golden).
+chain is VALID; v3 followed by NULL is BROKEN; a row with `hash_version` 1, 2,
+5 or 6 is BROKEN; restore and verify of an old and a new archive; byte equality
+between the store and `auditverify` encoders, with a golden vector that fixes
+the tag bytes and both values of the presence byte.

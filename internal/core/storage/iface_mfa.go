@@ -27,6 +27,8 @@ type MFAStore interface {
 	// against (#2655). matched=false means a concurrent BeginMFAEnrollment
 	// replaced the secret in between; nothing was written and the caller must
 	// fail closed rather than activate a secret no code was checked against.
+	// An already-activated row also matches nothing (matched=false), so two
+	// concurrent activations cannot both commit a recovery-code set.
 	ActivateMFASecret(ctx context.Context, userID uint, secretEnc []byte) (matched bool, err error)
 	// MarkTOTPStepUsed atomically records that the given TOTP time-step was accepted for
 	// userID, returning true only if it was newly consumed (step strictly greater than

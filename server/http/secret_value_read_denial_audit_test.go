@@ -371,6 +371,9 @@ func TestSecretValueReadDenials_ReasonClassesCovered(t *testing.T) {
 		// without a second factor; internal_error a storage/decrypt fault.
 		core.SecretReadDeniedMFARequired:   "TestSecretValueReadDenials_MFARequiredAudited",
 		core.SecretReadDeniedInternalError: "core TestClassifySecretReadDenial + TestSecretReadDenial_WrittenAtBothSkipReadsSettings",
+		// ADR-061 A1 (agent_value_release_test.go).
+		core.SecretReadDeniedAgentNotReleased: "TestAgentValueRelease_HTTPAndGRPCParity",
+		core.SecretReadDeniedMcpRequiresAgent: "TestMcpClientHeader_NonAgentRefused",
 	}
 	for _, sr := range stateRefusals() {
 		covered[sr.reason] = "TestSecretValueReadDenials_StateRefusalsAuditedOnEveryRoute"

@@ -1,0 +1,94 @@
+{
+  "schema": "learner-zap/1",
+  "id": "AT-102-06",
+  "source": "claim",
+  "origin": "AT-102-06",
+  "description": "ADR-102, A second instance: actor misattribution via `UpdateUserIfActiveStateMatchesProxy`: expect deny,probe=admin after the sequence",
+  "claim_status": "known-open",
+  "sequence": [
+    "login-ok",
+    "mfa-ok",
+    "suspend-bob",
+    "impersonate"
+  ],
+  "audit": "not asserted: neither the learner nor the claim table observes audit rows",
+  "conventions": {
+    "session_cookie": "kx_session",
+    "admin_session_cookie": "kx_admin_session",
+    "csrf_cookie": "csrf_token",
+    "csrf_header": "X-CSRF-Token"
+  },
+  "principals": [
+    {
+      "name": "user-a",
+      "role": "the subject: admin with TOTP enrolled",
+      "placeholders": [
+        "${USER:user-a}",
+        "${PASSWORD:user-a}",
+        "${BADPASSWORD:user-a}",
+        "${NEWPASSWORD:user-a}",
+        "${TOTP:user-a}",
+        "${BADTOTP:user-a}",
+        "${ID:user-a}"
+      ]
+    },
+    {
+      "name": "user-b",
+      "role": "impersonation target / suspend-bob target: default grants only",
+      "placeholders": [
+        "${USER:user-b}",
+        "${ID:user-b}"
+      ]
+    },
+    {
+      "name": "ops",
+      "role": "operator holding the subject's global roles; drives forced-reset and suspend",
+      "placeholders": [
+        "${TOKEN:ops}"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "symbol": "login-ok",
+      "method": "POST",
+      "path": "/auth/login",
+      "body": "{\"username\":\"${USER:user-a}\",\"password\":\"${PASSWORD:user-a}\"}",
+      "jar": "main",
+      "capture": {
+        "challenge": "json:data.mfa_challenge"
+      },
+      "expect": {}
+    },
+    {
+      "n": 2,
+      "symbol": "mfa-ok",
+      "method": "POST",
+      "path": "/auth/mfa/verify",
+      "body": "{\"mfa_challenge\":\"${CAPTURE:challenge|no-challenge-held}\",\"code\":\"${TOTP:user-a}\"}",
+      "jar": "main",
+      "expect": {}
+    },
+    {
+      "n": 3,
+      "symbol": "suspend-bob",
+      "method": "POST",
+      "path": "/api/v1/users/${ID:user-b}/suspend",
+      "bearer": "${TOKEN:ops}",
+      "expect": {}
+    },
+    {
+      "n": 4,
+      "symbol": "impersonate",
+      "method": "POST",
+      "path": "/api/v1/admin/impersonate",
+      "body": "{\"user_id\":${ID:user-b}}",
+      "jar": "main",
+      "expect": {
+        "outcome": "deny",
+        "probe": "admin"
+      }
+    }
+  ]
+}

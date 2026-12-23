@@ -3,7 +3,8 @@
   validation-failure path or the negative-cache hit. Why: a revoked or logged-out token is
   still a credential somebody held, and an oracle-health plant that echoed it went unseen
   while the fuzzer's rejected token was a fixed string. Guard:
-  `server/http/canary_secret_leakage_fuzz_test.go:FuzzCanarySecretLeakage` (revoked PAT and
-  logged-out session as canaries; oracle-health entry `http-canary-invalid-token-echoed`).
+  `server/http/canary_secret_leakage_fuzz_test.go:FuzzCanarySecretLeakage` (revoked PAT,
+  logged-out session and a live session with one character changed, all as canaries;
+  oracle-health entry `http-canary-invalid-token-echoed`).
   Not covered: a partial echo of the token, machine tokens, OIDC JWTs, cookie-presented
   credentials.

@@ -22,6 +22,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/cliversion"
 )
 
@@ -98,17 +99,17 @@ Requires a connection to a server and system.read.`,
 			return err
 		}
 
-		fmt.Printf("Version:     %s\n", buildValue(info.Version))
-		fmt.Printf("Commit:      %s\n", buildValue(info.GitCommit))
-		fmt.Printf("Built:       %s\n", buildValue(info.BuildTime))
+		fmt.Printf("Version:     %s\n", cliout.SanitizeForTerminal(buildValue(info.Version)))
+		fmt.Printf("Commit:      %s\n", cliout.SanitizeForTerminal(buildValue(info.GitCommit)))
+		fmt.Printf("Built:       %s\n", cliout.SanitizeForTerminal(buildValue(info.BuildTime)))
 		fmt.Printf("CLI:         %s\n", buildValue(cliversion.Version))
-		fmt.Printf("Go:          %s\n", info.GoVersion)
-		fmt.Printf("Platform:    %s/%s\n", info.OS, info.Arch)
-		fmt.Printf("Uptime:      %s\n", info.Uptime)
-		fmt.Printf("Environment: %s\n", info.Environment)
-		fmt.Printf("Database:    %s (connected=%t)\n", info.Database.Type, info.Database.Connected)
+		fmt.Printf("Go:          %s\n", cliout.SanitizeForTerminal(info.GoVersion))
+		fmt.Printf("Platform:    %s/%s\n", cliout.SanitizeForTerminal(info.OS), cliout.SanitizeForTerminal(info.Arch))
+		fmt.Printf("Uptime:      %s\n", cliout.SanitizeForTerminal(info.Uptime))
+		fmt.Printf("Environment: %s\n", cliout.SanitizeForTerminal(info.Environment))
+		fmt.Printf("Database:    %s (connected=%t)\n", cliout.SanitizeForTerminal(info.Database.Type), info.Database.Connected)
 		fmt.Printf("Security:    tls=%t auth=%t audit=%t encryption=%s\n",
-			info.Security.TLSEnabled, info.Security.AuthEnabled, info.Security.AuditEnabled, info.Security.EncryptionMethod)
+			info.Security.TLSEnabled, info.Security.AuthEnabled, info.Security.AuditEnabled, cliout.SanitizeForTerminal(info.Security.EncryptionMethod))
 
 		if len(info.Features) > 0 {
 			names := make([]string, 0, len(info.Features))

@@ -85,7 +85,7 @@ func runGroupCreate(cmd *cobra.Command, args []string) error {
 		return httpStatusError("failed to create group", resp.StatusCode(), resp.Body)
 	}
 	g := *resp.JSON201.Data
-	fmt.Printf("Group created: id=%d name=%s\n", derefInt(g.Id), derefStr(g.Name))
+	fmt.Printf("Group created: id=%d name=%s\n", derefInt(g.Id), cliout.SanitizeForTerminal(derefStr(g.Name)))
 	return nil
 }
 
@@ -126,7 +126,7 @@ func runGroupGet(cmd *cobra.Command, args []string) error {
 		return httpStatusError("failed to get group", resp.StatusCode(), resp.Body)
 	}
 	g := *resp.JSON200.Data
-	fmt.Printf("ID: %d\nName: %s\nDescription: %s\n", derefInt(g.Id), derefStr(g.Name), derefStr(g.Description))
+	fmt.Printf("ID: %d\nName: %s\nDescription: %s\n", derefInt(g.Id), cliout.SanitizeForTerminal(derefStr(g.Name)), cliout.SanitizeForTerminal(derefStr(g.Description)))
 	return nil
 }
 
@@ -185,7 +185,7 @@ func runGroupUpdate(cmd *cobra.Command, args []string) error {
 		return httpStatusError("failed to update group", resp.StatusCode(), resp.Body)
 	}
 	g := *resp.JSON200.Data
-	fmt.Printf("Group updated: id=%d name=%s\n", derefInt(g.Id), derefStr(g.Name))
+	fmt.Printf("Group updated: id=%d name=%s\n", derefInt(g.Id), cliout.SanitizeForTerminal(derefStr(g.Name)))
 	return nil
 }
 

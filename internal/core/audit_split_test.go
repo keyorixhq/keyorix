@@ -228,7 +228,7 @@ func splitKinds() []splitKind {
 			},
 			mutate: func(w *satWorld, c *KeyorixCore, s any) error {
 				on, st := true, s.(*userAndNew)
-				_, err := c.UpdateProject(WithMutationAuditActor(ctx, w.f.adminID), st.u.ID, st.value, "", &on)
+				_, err := c.UpdateProject(WithMutationAuditActor(ctx, w.f.adminID), st.u.ID, st.value, projDesc(""), &on)
 				return err
 			},
 			narrowed: func(w *satWorld, s any) bool {

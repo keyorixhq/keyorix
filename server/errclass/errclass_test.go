@@ -144,6 +144,7 @@ var secretReadExempt = map[string]struct {
 			assert.True(t, errors.Is(err, core.ErrPermissionDenied))
 			assert.Equal(t, PermissionDenied, Of(fmt.Errorf("x: %w", err)))
 		}},
+	"ErrMcpRequiresAgentIdentity": {core.ErrMcpRequiresAgentIdentity, agentRefusalReason, holdsAgentRefusal},
 	"ErrSecretRefNotFound": {core.ErrSecretRefNotFound,
 		"must stay unclassified: it is one sentinel for 'no such secret' and 'exists, you cannot read it' " +
 			"(#181), and only the render handler, which knows the caller's global secrets.read, may tell 404 " +
@@ -159,6 +160,17 @@ const refusalFamilyReason = "a secret-state refusal of the value read: every tra
 func holdsRefusalFamily(t *testing.T, err error) {
 	_, ok := core.SecretReadRefusalFamily()[err]
 	assert.True(t, ok, "%v is no longer a member of core.SecretReadRefusalFamily", err)
+}
+
+const agentRefusalReason = "an agent value-release refusal (ADR-061 A1): a permission sentinel, so Of answers " +
+	"PermissionDenied, and the value-read transports render its code through core.ClassifySecretReadRefusal first"
+
+func holdsAgentRefusal(t *testing.T, err error) {
+	assert.True(t, errors.Is(err, core.ErrPermissionDenied))
+	assert.Equal(t, PermissionDenied, Of(fmt.Errorf("x: %w", err)))
+	r, ok := core.ClassifySecretReadRefusal(fmt.Errorf("x: %w", err))
+	assert.True(t, ok, "%v is no longer classified by core.ClassifySecretReadRefusal", err)
+	assert.Equal(t, core.SecretReadRefusalDenied, r.Kind)
 }
 
 var errSentinelName = regexp.MustCompile(`^Err[A-Z]\w*$`)

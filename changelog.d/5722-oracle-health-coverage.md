@@ -1,0 +1,3 @@
+### Testing
+
+- **Oracle health covers eight more fuzz targets.** New planted-defect entries for release checksum names, the air-gap egress classifier, TPM blob mode errors, OIDC signature verification, SAML strict assertion shape, signature-verification result digests, the empty certificate-list guard and the RFC 3161 TSA chain check. `TestOracleHealthCoverageDoc` (`scripts/ci`) checks the per-target "why no entry" rows in `scripts/fuzzing/oracle-health/coverage-reasons.d` and, with `ORACLE_HEALTH_COVERAGE_UPDATE=1`, writes the derived per-target coverage table to `.scratch/oracle-health-coverage.md`. The table is not committed. Test tooling only; no product change.

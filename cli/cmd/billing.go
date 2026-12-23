@@ -8,9 +8,13 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -88,9 +92,29 @@ func runBillingReport(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("failed to fetch billing report: %w", err)
 	}
 	if resp.JSON200 == nil || resp.JSON200.Data == nil {
-		return apiError("get billing report", resp.StatusCode(), resp.Body)
+		return billingStatusError("get billing report", resp.StatusCode(), resp.Body)
 	}
 	return printBillingReport(resp.JSON200.Data)
+}
+
+// billingStatusError is apiError with a 403 hint that fits a licence refusal. The server
+// answers 403 both for a missing audit.read and for an unlicensed "billing" feature; the
+// generic hint ("ask a project admin") is right only for the first. A licence refusal is told
+// apart by the server's own message (admin_billing.go names the licence), and only the generic
+// 403 hint is replaced, so a hint chosen from the server's error code is kept.
+func billingStatusError(what string, status int, body []byte) error {
+	err := apiError(what, status, body)
+	generic := statusHint(what, status)
+	if status != http.StatusForbidden || generic == "" || !strings.HasSuffix(err.Error(), generic) {
+		return err
+	}
+	var eb apiErrorBody
+	if json.Unmarshal(body, &eb) != nil || !strings.Contains(strings.ToLower(eb.Message), "license") {
+		return err
+	}
+	return withExitCode(statusExitCode(status), errors.New(strings.TrimSuffix(err.Error(), generic)+
+		" Next step: the \"billing\" licence feature is not enabled on this server; "+
+		"`keyorix license status` shows the installed licence and its features."))
 }
 
 func printBillingReport(report *apiclient.BillingReport) error {

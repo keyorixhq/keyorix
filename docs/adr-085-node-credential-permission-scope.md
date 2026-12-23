@@ -2,6 +2,10 @@
 
 ## Status
 
+**Note (ADR-108):** the `/system` proxy tier and `RemoteStorage` that the passages
+about a node reaching `/system` refer to were deleted by ADR-108 Phase 6; those
+passages and their file paths are historical.
+
 **Accepted (2026-08-25).** Final decision: node-authenticated requests get
 **no privileged access**. The `RequireNodeCredentialOrPermission` OR-arm this
 ADR spent two months proposing to *narrow* is instead **removed outright** —

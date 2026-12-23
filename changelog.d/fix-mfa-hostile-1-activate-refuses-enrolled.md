@@ -1,0 +1,5 @@
+### Security
+- **Activating MFA on an account that already has it enabled is refused.** `POST /api/v1/auth/mfa/activate` used to accept a current code from the active authenticator and issue a second set of recovery codes, and the earlier set stayed valid. It now answers 400 "MFA is already enabled; disable it first to re-enrol", as enrolment does, and writes nothing. The re-authentication is still evaluated first and stays spent, so the answer is the same as for a wrong password unless the caller re-authenticated. To replace recovery codes, use `POST /api/v1/auth/mfa/recovery-codes/regenerate`, which deletes the old set.
+
+### Testing
+- **`FuzzMFAStateChangeHostile` models activation as pending-only.** Activation on an enrolled account, or after a disable, is never authorised. An "already enabled" answer must come with a re-authentication the model accepts, and that proof counts as spent. Two new red-proof mutants check this: an activation that adds a recovery-code row, and one that skips the re-authentication.

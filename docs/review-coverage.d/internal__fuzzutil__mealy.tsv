@@ -1,0 +1,1 @@
+internal/fuzzutil/mealy	none	-	test-only Mealy-machine learner and model diff, imported only by _test.go files in server/http; no production import, no auth, storage or network decisions in the product; self-tested by mealy_test.go	test-helper

@@ -79,17 +79,17 @@ func TestRegistry_AddRejectsKeyReuseAcrossPurposes(t *testing.T) {
 	assert.ErrorIs(t, r.Verify(PurposeLicense, "lic-1", msg, sig), ErrNoKeys)
 }
 
-// TestRegistry_AddAllowsSameKeySameePurposeDifferentKeyID confirms the reuse check is scoped
-// to cross-PURPOSE reuse only — re-registering the same key under the SAME purpose (e.g. for
-// key-id rotation bookkeeping) must still work.
-func TestRegistry_AddAllowsSameKeySamePurposeDifferentKeyID(t *testing.T) {
+// TestRegistry_AddRefusesSameKeyUnderTwoKeyIDs (T-16): one public key under a second key-id of
+// the same purpose is refused, as the release gate refuses it. Rotation adds a new key; until
+// TRUST-KEYS-STRICT-1 this was allowed "for rotation bookkeeping".
+func TestRegistry_AddRefusesSameKeyUnderTwoKeyIDs(t *testing.T) {
 	pub, _, err := GenerateKey()
 	require.NoError(t, err)
 
 	r := NewRegistry()
 	require.NoError(t, r.Add(PurposeUpdate, "upd-old", pub))
-	require.NoError(t, r.Add(PurposeUpdate, "upd-new", pub))
-	assert.ElementsMatch(t, []string{"upd-new", "upd-old"}, r.KeyIDs(PurposeUpdate))
+	require.ErrorIs(t, r.Add(PurposeUpdate, "upd-new", pub), ErrDuplicateKey)
+	assert.Equal(t, []string{"upd-old"}, r.KeyIDs(PurposeUpdate))
 }
 
 // TestRegistry_AddLegitimateSinglePurposeUseStillWorks confirms the ordinary, non-reused case
@@ -126,10 +126,11 @@ func TestRegistry_AddTrimsKeyIDForStorage(t *testing.T) {
 }
 
 func TestRegistry_KeyIDsSorted(t *testing.T) {
-	pub, _, _ := GenerateKey()
+	pubA, _, _ := GenerateKey()
+	pubB, _, _ := GenerateKey()
 	r := NewRegistry()
-	require.NoError(t, r.Add(PurposeUpdate, "b", pub))
-	require.NoError(t, r.Add(PurposeUpdate, "a", pub))
+	require.NoError(t, r.Add(PurposeUpdate, "b", pubB))
+	require.NoError(t, r.Add(PurposeUpdate, "a", pubA))
 	assert.Equal(t, []string{"a", "b"}, r.KeyIDs(PurposeUpdate))
 	assert.Empty(t, r.KeyIDs(PurposeLicense))
 }
@@ -141,7 +142,7 @@ func TestParseKeySpec(t *testing.T) {
 	parsed, err := parseKeySpec(spec)
 	require.NoError(t, err)
 	require.Contains(t, parsed, "k1")
-	assert.Equal(t, []byte(pub), []byte(parsed["k1"]))
+	assert.Equal(t, []byte(pub), []byte(parsed["k1"].pub))
 
 	// Empty spec → empty map (no trust), not an error.
 	empty, err := parseKeySpec("")

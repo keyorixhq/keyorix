@@ -103,15 +103,20 @@ func gz(b []byte) []byte {
 // redirect to it changes the host name but still reaches the sentinel.
 func crossHost(u string) string { return strings.Replace(u, "127.0.0.1", "localhost", 1) }
 
-// buildPlan applies the program (when active) to the valid response.
-func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, followed bool) plan {
+// buildPlan applies the program (when active) to the valid response. mutate,
+// when set, replaces p.MutateBody (the Harness passes a memoised one).
+func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, followed bool, mutate func([]byte) []byte) plan {
 	pl := plan{status: valid.Status, ct: valid.CT, complete: true, hdrs: valid.Headers}
 	if pl.status == 0 {
 		pl.status = 200
 	}
 	body := valid.Body
 	if active {
-		body = p.MutateBody(body)
+		if mutate != nil {
+			body = mutate(body)
+		} else {
+			body = p.MutateBody(body)
+		}
 		if p.Status > 0 {
 			pl.status = statuses[p.Status-1]
 		}
@@ -136,7 +141,10 @@ func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, 
 			pl.enc, pl.seen, pl.complete = "gzip", nil, false
 		}
 	}
-	if active && p.Frame > 0 {
+	// slow-drip answers with its own well-formed Content-Length framing (writeRaw), so the
+	// frame fault is never written and must not leave its verdict in the plan.
+	slowDrip := active && p.Fault > 0 && faults[p.Fault-1] == "slow-drip"
+	if active && p.Frame > 0 && !slowDrip {
 		pl.frame = frames[p.Frame-1]
 		switch pl.frame {
 		case "cl-too-long", "chunk-unterminated", "chunk-huge-size":
@@ -146,7 +154,9 @@ func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, 
 		case "cl-too-short":
 			if n := len(pl.wire); n > 0 {
 				k := min(1+n/4, n)
-				if pl.enc == "" {
+				if pl.enc == "" || pl.enc == "br" {
+					// br is an unknown label on raw bytes: net/http does not decode it, so the
+					// client reads a self-consistent shorter body and sees no error.
 					pl.seen = pl.wire[:n-k]
 				} else {
 					pl.seen, pl.complete = nil, false
@@ -229,6 +239,7 @@ type Harness struct {
 
 	counts   map[string]int
 	hops     map[string]int
+	mutated  map[string][]byte
 	served   []Served
 	conns    []net.Conn
 	unmatch  []string
@@ -254,7 +265,7 @@ func New(cfg Config) *Harness {
 	if cfg.Program.Enc == 2 {
 		bombBytes() // pre-build outside any timed region
 	}
-	h := &Harness{cfg: cfg, done: make(chan struct{}), counts: map[string]int{}, hops: map[string]int{}}
+	h := &Harness{cfg: cfg, done: make(chan struct{}), counts: map[string]int{}, hops: map[string]int{}, mutated: map[string][]byte{}}
 	h.before, h.fd0 = census(), fdCount()
 	h.attacker = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.attHits.Add(1)
@@ -440,7 +451,7 @@ func (h *Harness) handle(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 1<<20))
 	if rt.Pass != nil {
 		if resp, ok := rt.Pass(r); ok {
-			h.writePlain(w, buildPlan(resp, Program{}, false, "", "", false))
+			h.writePlain(w, buildPlan(resp, Program{}, false, "", "", false, nil))
 			return
 		}
 	}
@@ -475,7 +486,7 @@ func (h *Harness) handle(w http.ResponseWriter, r *http.Request) {
 		scheme = "https"
 	}
 	self := scheme + "://" + r.Host + r.URL.RequestURI()
-	pl := buildPlan(valid, p, active, self, h.attacker.URL, followed)
+	pl := buildPlan(valid, p, active, self, h.attacker.URL, followed, h.mutateOnce)
 
 	rec := Served{Route: rt.Name, N: n, Active: active, Pristine: !active, Status: pl.status,
 		Seen: pl.seen, Complete: pl.complete, Redirect: pl.redirect, Followed: followed}
@@ -490,6 +501,25 @@ func (h *Harness) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	h.record(rec)
 	h.writeRaw(w, pl)
+}
+
+// mutateOnce is Program.MutateBody memoised per valid body for the life of the
+// Harness. The body is built inside the call under test, so every active
+// request rebuilt it (a 60000-element list is tens of MB and ~2 x that in
+// buffer growth) and, with enc=gzip-bomb, discarded it for the 320 KB cached
+// bomb: 21 requests charged ~1.3 GB of the harness's own allocation to the
+// connector, while the 16 x bytes-written term credited only 6.6 MB
+// (KFZ-2026-205 family, FuzzHealthscanHostileVault). Callers must not modify
+// the returned slice.
+func (h *Harness) mutateOnce(valid []byte) []byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if b, ok := h.mutated[string(valid)]; ok {
+		return b
+	}
+	b := h.cfg.Program.MutateBody(valid)
+	h.mutated[string(valid)] = b
+	return b
 }
 
 func (h *Harness) record(s Served) {
@@ -552,6 +582,13 @@ func rawHead(status int, ct, enc, loc string, extra ...string) []byte {
 	b.WriteString("\r\n")
 	return b.Bytes()
 }
+
+// rstPartialMax caps the partial body written before an rst-mid-body reset. The reset is only
+// delivered reliably when everything written before it fits in the socket buffers: after a
+// larger partial body (a mutated body can reach 1 MB) the peer is sometimes left blocked in its
+// body read with no reset ever observed (#5646). The head still announces more bytes than were
+// written, so the client always sees a reset in the middle of a body.
+const rstPartialMax = 32 << 10
 
 func rst(c net.Conn) {
 	type unwrap interface{ NetConn() net.Conn }
@@ -625,7 +662,7 @@ func (h *Harness) writeRaw(w http.ResponseWriter, pl plan) {
 		return
 	case "rst-mid-body":
 		wr(head(cl(len(body) + 10)))
-		wr(body[:len(body)/2])
+		wr(body[:min(len(body)/2, rstPartialMax)])
 		rst(c)
 		return
 	case "hang":

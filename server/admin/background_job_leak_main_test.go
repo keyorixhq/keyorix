@@ -9,6 +9,7 @@ import (
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
 // TestMain fails the package when a test, or an admin command it runs
@@ -27,7 +28,7 @@ import (
 // coreDumpChild).
 func TestMain(m *testing.M) {
 	startCoreDumpChild()
-	code := m.Run()
+	code := leakcheck.Run(m)
 	reapCoreDumpChild()
 	if leaked := store.LiveBackgroundJobs(); len(leaked) > 0 {
 		fmt.Fprintf(os.Stderr, "FAIL: %d storage background job(s) still running after every test returned; whoever built the storage must Close it. Started at:\n", len(leaked))

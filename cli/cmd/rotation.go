@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var rotationCmd = &cobra.Command{
@@ -182,7 +183,7 @@ func runRotList(_ *cobra.Command, _ []string) error {
 		fmt.Printf("%-5s %-24s %-14s %-9s %-7s %s\n", "ID", "NAME", "TARGET", "INTERVAL", "ACTIVE", "ALERT")
 		for _, p := range *resp.JSON200.Data {
 			fmt.Printf("%-5d %-24s %-14s %-9s %-7t %dd\n",
-				derefUint32(p.Id), derefStr(p.Name), rotScopeTarget(p),
+				derefUint32(p.Id), cliout.SanitizeForTerminal(derefStr(p.Name)), rotScopeTarget(p),
 				fmt.Sprintf("%dd", derefInt(p.IntervalDays)), derefBool(p.IsActive), derefInt(p.AlertDaysBefore))
 		}
 		return nil
@@ -258,16 +259,16 @@ func runRotShow(_ *cobra.Command, args []string) error {
 	}
 	p := *resp.JSON200.Data
 	fmt.Printf("id:               %d\n", derefUint32(p.Id))
-	fmt.Printf("name:             %s\n", derefStr(p.Name))
+	fmt.Printf("name:             %s\n", cliout.SanitizeForTerminal(derefStr(p.Name)))
 	if d := derefStr(p.Description); d != "" {
-		fmt.Printf("description:      %s\n", d)
+		fmt.Printf("description:      %s\n", cliout.SanitizeForTerminal(d))
 	}
 	fmt.Printf("target:           %s\n", rotScopeTarget(p))
 	fmt.Printf("interval:         %d days\n", derefInt(p.IntervalDays))
 	fmt.Printf("alert before:     %d days\n", derefInt(p.AlertDaysBefore))
 	fmt.Printf("notify on breach: %t\n", derefBool(p.NotifyOnBreach))
 	fmt.Printf("active:           %t\n", derefBool(p.IsActive))
-	fmt.Printf("created by:       %s\n", derefStr(p.CreatedBy))
+	fmt.Printf("created by:       %s\n", cliout.SanitizeForTerminal(derefStr(p.CreatedBy)))
 	return nil
 }
 
@@ -317,33 +318,49 @@ func runRotStatus(_ *cobra.Command, _ []string) error {
 	if resp.JSON200 != nil && resp.JSON200.Data != nil {
 		evals = *resp.JSON200.Data
 	}
-	overdue, approaching := 0, 0
+	overdue, approaching, failed := 0, 0, 0
 	for _, e := range evals {
+		if derefBool(e.LastRotationFailed) {
+			failed++
+		}
 		if derefBool(e.IsOverdue) {
 			overdue++
 		} else if derefBool(e.IsApproaching) {
 			approaching++
 		}
 	}
-	if overdue == 0 && approaching == 0 {
+	if overdue == 0 && approaching == 0 && failed == 0 {
 		fmt.Println("All policy-covered secrets are within their rotation window.")
 		return nil
 	}
 	fmt.Printf("%-6s %-26s %-9s %-10s %s\n", "SECRET", "NAME", "PROJECT", "STATUS", "DAYS")
 	for _, e := range evals {
-		var status, days string
-		switch {
-		case derefBool(e.IsOverdue):
-			status, days = "OVERDUE", fmt.Sprintf("%d over", derefInt(e.DaysOverdue))
-		case derefBool(e.IsApproaching):
-			status, days = "approaching", fmt.Sprintf("%d left", -derefInt(e.DaysOverdue))
-		default:
+		status, days, ok := rotEvalStatusLabel(e)
+		if !ok {
 			continue
 		}
-		fmt.Printf("%-6d %-26s %-9d %-10s %s\n", derefUint32(e.SecretId), derefStr(e.SecretName), derefUint32(e.ProjectId), status, days)
+		fmt.Printf("%-6d %-26s %-9d %-10s %s\n", derefUint32(e.SecretId), cliout.SanitizeForTerminal(derefStr(e.SecretName)), derefUint32(e.ProjectId), status, days)
 	}
 	fmt.Printf("\n%d overdue, %d approaching.\n", overdue, approaching)
+	if failed > 0 {
+		fmt.Printf("%d FAILED: the last automatic rotation attempt failed, so these are not merely late. Check the server log and the project's audit log (event rotation.failures_alerted); a rotation backend or its allowed_refs is the usual cause.\n", failed)
+	}
 	return nil
+}
+
+// rotEvalStatusLabel is the STATUS and DAYS cells for one evaluated secret. A secret whose
+// last automatic rotation attempt failed reads FAILED, not OVERDUE: the scheduler did try, so
+// "overdue" would send the operator to the schedule instead of to the failure.
+func rotEvalStatusLabel(e apiclient.RotationPolicyEvaluation) (status, days string, ok bool) {
+	switch {
+	case derefBool(e.LastRotationFailed) && derefBool(e.IsOverdue):
+		return "FAILED", fmt.Sprintf("%d over", derefInt(e.DaysOverdue)), true
+	case derefBool(e.IsOverdue):
+		return "OVERDUE", fmt.Sprintf("%d over", derefInt(e.DaysOverdue)), true
+	case derefBool(e.IsApproaching):
+		return "approaching", fmt.Sprintf("%d left", -derefInt(e.DaysOverdue)), true
+	}
+	return "", "", false
 }
 
 func runRotPlan(_ *cobra.Command, args []string) error {
@@ -410,9 +427,9 @@ func printProjectPlan(plan *apiclient.RotationPlan, indent string) {
 			continue
 		}
 		for _, s := range *w.Secrets {
-			fmt.Printf("%s  %-26s %-9s %s%s\n", indent, derefStr(s.SecretName), rotStatusLabel(s), rotRiskLabel(derefStr(s.RiskBand)), rotAutoRotateLabel(derefBool(s.AutoRotate)))
+			fmt.Printf("%s  %-26s %-9s %s%s\n", indent, cliout.SanitizeForTerminal(derefStr(s.SecretName)), rotStatusLabel(s), cliout.SanitizeForTerminal(rotRiskLabel(derefStr(s.RiskBand))), rotAutoRotateLabel(derefBool(s.AutoRotate)))
 			if s.Reasons != nil && len(*s.Reasons) > 0 {
-				fmt.Printf("%s      ↳ %s\n", indent, strings.Join(*s.Reasons, " · "))
+				fmt.Printf("%s      ↳ %s\n", indent, cliout.SanitizeForTerminal(strings.Join(*s.Reasons, " · ")))
 			}
 		}
 	}
@@ -480,7 +497,7 @@ func runRotOrder(_ *cobra.Command, args []string) error {
 	}
 	fmt.Printf("Rotation order for project %d (rotate top to bottom):\n", derefUint32(view.ProjectId))
 	for i, s := range *view.Order {
-		fmt.Printf("  %2d. %-6d %s\n", i+1, derefUint32(s.SecretId), derefStr(s.SecretName))
+		fmt.Printf("  %2d. %-6d %s\n", i+1, derefUint32(s.SecretId), cliout.SanitizeForTerminal(derefStr(s.SecretName)))
 	}
 	return nil
 }

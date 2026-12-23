@@ -1,0 +1,1 @@
+GET /readyz	orchestrator readiness probe, consumed by the platform and not by API clients

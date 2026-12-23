@@ -48,11 +48,19 @@ helm install keyorix-operator deploy/helm/keyorix-operator -n keyorix-system --c
   `KeyorixAuthFailed` is emitted,
   `keyorix_operator_auth_failures_total` counts it, and the controller retries
   with backoff; fixing the token Secret resumes normal syncing.
-- **A referenced secret is deleted upstream, or access to it is revoked:**
-  detected (Keyorix returns 404/403) and always
+- **A read is refused with 403** (no recognised code: a proxy, WAF, ingress or
+  network rule, or a removed grant): every synced Secret is kept untouched,
+  whatever `spec.prunePolicy` says; no 403 proves a revocation. `Ready` goes
+  `False` with reason `KeyorixAccessDenied` (the message says nothing was
+  removed and what to check), a Warning Event `KeyorixAccessDenied` is emitted,
+  `keyorix_operator_access_denied_total` counts it, and the controller retries
+  with backoff. Removing a grant does not clear the copy: delete the secret in
+  Keyorix, or suspend it with "Also clear copies synced to Kubernetes clusters".
+- **A referenced secret is deleted upstream:**
+  detected (Keyorix returns a 404 carrying `details.reason: "secret_not_found"`) and always
   surfaced distinctly on the `Ready` condition (`reason` `UpstreamSecretGone`). By default (`spec.prunePolicy: Delete` — the
   secure default) the operator actively reaps the target Secret the moment
-  its reference is confirmed gone/revoked. Set `spec.prunePolicy: Keep`
+  its reference is confirmed gone. Set `spec.prunePolicy: Keep`
   per-CR to opt OUT and leave the target Secret's last-known value untouched
   instead, for deployments that prefer availability over immediate reap —
   see the field's own CRD description.
@@ -73,14 +81,14 @@ helm install keyorix-operator deploy/helm/keyorix-operator -n keyorix-system --c
   [docs/k8s-operator.md](../../../docs/k8s-operator.md#suspended-and-expired-secrets).
 - **Mass-revocation circuit breaker:** `tokenSecretRef` is commonly *shared*
   across several `KeyorixSecret`s, so a single credential rotation or
-  revocation event reads as a simultaneous 404/403 on
+  revocation event reads as a simultaneous failure on
   every `KeyorixSecret` that references it, not just one (a rotated credential
-  reads as 401, which never wipes) — with
+  reads as 401 and a removed grant as 403, which never wipe) — with
   `prunePolicy: Delete` on by default, an unconditional wipe would otherwise
   delete every target Secret backed by that token, triggered by nothing more
   than a routine credential rotation. Before wiping, the operator checks
   every OTHER `KeyorixSecret` sharing the same `tokenSecretRef`: if more than
-  one AND more than 20% of that group are confirmed gone/revoked at once,
+  one AND more than 20% of that group are confirmed gone or refused (401/403) at once,
   none of them are wiped — the `Ready` condition instead reads
   `MassRevocationSuspected`, a Warning Event is emitted, and the
   `keyorix_operator_mass_revocation_suspected_total` metric increments. A

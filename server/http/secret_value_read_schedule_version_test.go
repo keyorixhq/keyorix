@@ -426,7 +426,9 @@ type svCase struct {
 // then deliberately changed the outside-schedule and max-reads rows from
 // 500/Internal to 403/PermissionDenied and 409/FailedPrecondition with a
 // stable code (secret_value_read_refusal_family_test.go). The rest-ref/human 404 then
-// gained details.reason (INV-KOP-gone-only-on-server-reason), additively.
+// gained details.reason (INV-KOP-gone-only-on-server-reason), additively, and the
+// rest-include-value/human 404 from the by-id scope gate the same (#5595,
+// INV-KSYNC-gone-only-on-server-reason).
 var svExpectedDenials = map[string]map[string]svOutcome{
 	"outside-schedule": {
 		"rest-include-value/machine": {Status: 403, Err: "code=403;error=SecretAccessOutsideSchedule;message=secret access is not permitted outside the configured time window;success=false;"},
@@ -438,7 +440,7 @@ var svExpectedDenials = map[string]map[string]svOutcome{
 	},
 	"deleted-secret": {
 		"rest-include-value/machine": {Status: 403, Err: "code=403;error=Forbidden;message=Insufficient permissions;"},
-		"rest-include-value/human":   {Status: 404, Err: "code=404;error=NotFound;message=Resource not found;"},
+		"rest-include-value/human":   {Status: 404, Err: "code=404;details=map[reason:secret_not_found];error=NotFound;message=Resource not found;"},
 		"rest-ref/machine":           {Status: 403, Err: "code=403;error=Forbidden;message=Insufficient permissions;"},
 		"rest-ref/human":             {Status: 404, Err: "code=404;details=map[reason:secret_not_found];error=NotFound;message=Resource not found;"},
 		"grpc/machine":               {Status: 7, Err: "insufficient permissions"},

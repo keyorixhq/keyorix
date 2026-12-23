@@ -55,6 +55,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 
+	"github.com/keyorixhq/keyorix/internal/connect"
 	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 )
@@ -67,7 +68,31 @@ const (
 	iamRouteDelete  = "delete"
 	iamActionHeader = "X-Kx-Hostile-Action"
 	iamNon200Tag    = "IAM-D1/2xx-valid-body"
+	iamTruncTailTag = "IAM-D1/list-truncated-after-result"
 )
+
+// iamResultKeys returns the AccessKeyId of every member of a ListAccessKeys body whose
+// ListAccessKeysResult element is whole, whatever follows it (a body cut inside or after the
+// ResponseMetadata trailer still qualifies). ok is false when the result element is not whole.
+func iamResultKeys(b []byte) (ids []string, ok bool) {
+	const closeResult = "</ListAccessKeysResult>"
+	rest, _, found := bytes.Cut(b, []byte(closeResult))
+	if !found {
+		return nil, false
+	}
+	for {
+		_, after, found := bytes.Cut(rest, []byte("<AccessKeyId>"))
+		if !found {
+			return ids, true
+		}
+		id, tail, found := bytes.Cut(after, []byte("</AccessKeyId>"))
+		if !found {
+			return nil, false
+		}
+		ids = append(ids, string(id))
+		rest = tail
+	}
+}
 
 func iamKeyMember(id, status, date string) string {
 	return `<member><UserName>app_u</UserName><AccessKeyId>` + id + `</AccessKeyId><Status>` + status + `</Status><CreateDate>` + date + `</CreateDate></member>`
@@ -129,7 +154,16 @@ func iamStatuses(b []byte) map[string]string {
 	}
 	out := map[string]string{}
 	if xml.Unmarshal(b, &d) != nil {
-		return out
+		// A body cut after its whole ListAccessKeysResult (iamTruncTailTag): close the root.
+		const closeResult = "</ListAccessKeysResult>"
+		end := bytes.Index(b, []byte(closeResult))
+		if end < 0 {
+			return out
+		}
+		whole := append(slices.Clone(b[:end+len(closeResult)]), "</ListAccessKeysResponse>"...)
+		if xml.Unmarshal(whole, &d) != nil {
+			return out
+		}
 	}
 	for _, k := range d.Keys {
 		out[k.ID] = k.Status
@@ -238,6 +272,16 @@ func iamOracles(h *hostile.Harness, log []iamCall, callErr error) {
 					listed, named = ids, true
 				}
 			}
+			if !named && lastList != nil && lastList.Status == 200 && lastList.Complete && !lastList.NoResponse && lastList.Redirect == 0 && !lastList.Followed {
+				// The executor acted on a body cut after a whole ListAccessKeysResult (only the
+				// ResponseMetadata/closing tags are missing), which the strict decoder refuses.
+				// Every key the executor deletes was delivered intact, so this is tagged apart
+				// from the real breaches (HK-IAM-LIST-TRUNCATED-TAIL).
+				if ids, ok := iamResultKeys(lastList.Seen); ok && slices.Contains(ids, c.keyID) {
+					h.Violate("%s: DeleteAccessKey after a ListAccessKeys body cut after its whole ListAccessKeysResult (closing tags missing)", iamTruncTailTag)
+					listed, named = ids, true
+				}
+			}
 			if lastList == nil || !named {
 				h.Violate("IAM-D1/delete-without-verified-list: DeleteAccessKey for a key id the last ListAccessKeys exchange did not deliver intact (list seen=%v, status=%d complete=%v)",
 					lastList != nil, statusOf(lastList), lastList != nil && lastList.Complete)
@@ -263,25 +307,33 @@ func statusOf(s *hostile.Served) int {
 	return s.Status
 }
 
-// iamKnown lists this target's open findings. HK-IAM-LIST-2XX-NOT-200 is NEW (found by this
-// target's first 90 s burst), HARDENING, TODO-ISSUE: it is parked here only so the native
-// fuzzer can keep exploring; see the HARN-3 report.
+// iamKnown lists this target's open findings. HK-IAM-LIST-2XX-NOT-200 and HK-IAM-GZIP-BOMB
+// (issue #5620) are fixed, and their reproducers live on as iamFixedRepros /
+// TestAWSIAMHostileFixedFindingsStayFixed. One finding stays open.
 var iamKnown = []hostile.Known{{
-	ID:     "HK-IAM-LIST-2XX-NOT-200",
+	// HARDENING, TODO-ISSUE: the executor accepts a ListAccessKeys reply whose body is cut after
+	// the whole ListAccessKeysResult (31/32 of it kept: only the ResponseMetadata trailer and the
+	// closing tag are lost) and goes on to delete keys named in it. Not caused by ROT-COMMIT-1
+	// (the same program fails on main); every deleted key was delivered intact, so this is
+	// quarantined, not fixed here.
+	ID:     "HK-IAM-LIST-TRUNCATED-TAIL",
 	Class:  "HARDENING (new, TODO-ISSUE)",
-	Prefix: iamNon200Tag,
-	// list (route 0) answered 202 once with the whole valid body.
-	Repro: hostile.Program{Route: 0, Occ: 0, Status: 3},
-}, {
-	// NEW, HARDENING (candidate), TODO-ISSUE: a gzip-bomb ListAccessKeys reply (320 MiB inflated,
-	// 331 KB on the wire) makes the default SDK transport inflate it unbounded: about 1 GiB
-	// allocated in one call (3 of 3 replays). Same cause the connect package hardens against.
-	ID:     "HK-IAM-GZIP-BOMB",
-	Class:  "HARDENING candidate (new, TODO-ISSUE)",
-	Prefix: "O4 BOUNDED-WORK",
-	When:   func(h *hostile.Harness) bool { return h.Program().Enc == 2 },
-	Repro:  hostile.Program{Route: 0, Occ: 0, Enc: 2},
+	Prefix: iamTruncTailTag,
+	Repro:  hostile.Program{Route: 0, Occ: 0, Trunc: 32},
 }}
+
+// iamFixedRepros are the reproducers of findings that were fixed (issue #5620). Each must
+// now run clean: no oracle violation at all.
+var iamFixedRepros = map[string]hostile.Program{
+	// list (route 0) answered 202 once with the whole valid body: only 200 is accepted.
+	"HK-IAM-LIST-2XX-NOT-200": {Route: 0, Occ: 0, Status: 3},
+	// a gzip-bomb ListAccessKeys reply (320 MiB inflated, 331 KB on the wire) must be bounded.
+	"HK-IAM-GZIP-BOMB": {Route: 0, Occ: 0, Enc: 2},
+}
+
+// This target drives the real service/iam SDK client through newHardenedIAMClient; the
+// assertion pins that and keeps the import that scripts/fuzzing/depmatrix counts as coverage.
+var _ func(aws.Config, iam.HTTPClient) *iam.Client = newHardenedIAMClient
 
 // runIAMHostile runs one program against the real IAM SDK client and applies the oracles.
 func runIAMHostile(p hostile.Program, atCap, bothActive bool, known []hostile.Known) *hostile.Harness {
@@ -333,7 +385,7 @@ func runIAMHostile(p hostile.Program, atCap, bothActive bool, known []hostile.Kn
 			if err != nil {
 				return nil, err
 			}
-			return iam.NewFromConfig(cfg), nil
+			return newHardenedIAMClient(cfg, &http.Client{Transport: connect.CapResponseBody(rec)}), nil
 		}
 		gen, ok := containExecutor(e).(GeneratingExecutor)
 		if !ok {
@@ -376,21 +428,20 @@ func FuzzAWSIAMRotateHostileIAM(f *testing.F) {
 	})
 }
 
-// TestAWSIAMHostileKnownFindingsReproduce replays every iamKnown entry with the entry NOT
-// applied; it goes red when a Known finding is fixed.
-func TestAWSIAMHostileKnownFindingsReproduce(t *testing.T) {
-	for _, k := range iamKnown {
-		t.Run(k.ID, func(t *testing.T) {
-			if raceEnabled && k.Repro.Enc == 2 {
-				// Under -race the SDK's unbounded inflate of the 320 MiB bomb is ~20x slower: it
-				// outlives the 30 s call deadline (O2 HANG) and the abandoned goroutine keeps
-				// allocating into the process-wide TotalAlloc counter, which fails the O4 check of
-				// every later hostile test in this package. Runs without -race (quick tier, local) replay it.
-				t.Skip("gzip-bomb inflate is too slow under -race to be bounded; replayed in non-race runs")
+// TestAWSIAMHostileFixedFindingsStayFixed replays the reproducers of the fixed findings
+// and requires a clean run (issue #5620). It goes red if the bounded decompression or the
+// 200-only check on ListAccessKeys is removed. It does not verify any other hostile shape.
+func TestAWSIAMHostileFixedFindingsStayFixed(t *testing.T) {
+	for id, prog := range iamFixedRepros {
+		t.Run(id, func(t *testing.T) {
+			if raceEnabled && prog.Enc == 2 {
+				// Under -race the inflate of the 320 MiB bomb is ~20x slower and the abandoned
+				// goroutine's allocation would fail the O4 check of every later hostile test.
+				t.Skip("gzip-bomb inflate is too slow under -race; replayed in non-race runs")
 			}
-			h := runIAMHostile(k.Repro, true, false, nil)
+			h := runIAMHostile(prog, true, false, nil)
 			defer h.Close()
-			hostile.RequireKnownReproduces(t, k, h)
+			h.Finish(t.Fatalf)
 		})
 	}
 }

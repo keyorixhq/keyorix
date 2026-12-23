@@ -1,0 +1,1 @@
+intended~learned:missing-transition:login-ok:2xx>4xx	MODEL-WRONG	plain intended model predates reviewed amendment D3/D4 (revMFAFailCounts, revPasswordNoClear: auth.go Login keeps the lockout count, mfa.go VerifyMFALogin counts a failed second factor); absent from reviewed~learned, so the reviewed model already predicts the learned output; the amendment cites the code comment

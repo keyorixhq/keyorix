@@ -51,6 +51,10 @@ var BuiltinRoleAssignableScopes = map[string]string{
 	"project_developer": RoleAssignableProject,
 	"project_viewer":    RoleAssignableProject,
 	"project_auditor":   RoleAssignableProject,
+
+	// ADR-061 Amendment 1.
+	"project_agent":               RoleAssignableProject,
+	"project_agent_static_values": RoleAssignableProject,
 }
 
 // LegacyRoleProjectReplacements names, for each legacy single-tier role, the

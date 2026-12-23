@@ -1,0 +1,2 @@
+### Fixed
+- **CBOM asset IDs are made unique as the JSON document carries them.** `Build` compared asset IDs as raw Go strings, so two IDs that differ only in invalid UTF-8 bytes (for example two SAML provider names) were kept apart, then encoded to the same `bom-ref`. They are now compared after the JSON encoding, renamed with a `.2`, `.3` suffix and reported in the warnings like any other repeated ID, and `CBOM()` applies the same comparison before it refuses a duplicate `bom-ref`.

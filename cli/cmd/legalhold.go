@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var legalHoldCmd = &cobra.Command{
@@ -62,7 +63,7 @@ var legalHoldStatusCmd = &cobra.Command{
 			return nil
 		}
 		fmt.Printf("LEGAL HOLD ACTIVE (id=%d) since %s — purges are blocked.\n  Reason: %s\n",
-			out.Hold.ID, out.Hold.PlacedAt, out.Hold.Reason)
+			out.Hold.ID, cliout.SanitizeForTerminal(out.Hold.PlacedAt), cliout.SanitizeForTerminal(out.Hold.Reason))
 		return nil
 	},
 }

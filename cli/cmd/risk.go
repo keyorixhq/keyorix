@@ -81,9 +81,9 @@ var riskListCmd = &cobra.Command{
 				if e.Approved {
 					approval = "approved"
 				}
-				fmt.Printf("[%s, %s] #%d %s (category=%s, ref=%q)\n", e.Status, approval, e.ID,
+				fmt.Printf("[%s, %s] #%d %s (category=%s, ref=%q)\n", cliout.SanitizeForTerminal(e.Status), approval, e.ID,
 					cliout.SanitizeForTerminal(e.Title), cliout.SanitizeForTerminal(e.Category), cliout.SanitizeForTerminal(e.Reference))
-				fmt.Printf("        expires %s — %s\n", e.ExpiresAt, cliout.SanitizeForTerminal(e.Justification))
+				fmt.Printf("        expires %s — %s\n", cliout.SanitizeForTerminal(e.ExpiresAt), cliout.SanitizeForTerminal(e.Justification))
 			}
 			return nil
 		})

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ── score ────────────────────────────────────────────────────────────────────
@@ -43,7 +44,7 @@ func runSecretScore(_ *cobra.Command, _ []string) error {
 		return httpStatusError("get risk score", resp.StatusCode(), resp.Body)
 	}
 	r := resp.JSON200.Data
-	fmt.Printf("Secret: %s\n", derefStr(r.SecretName))
+	fmt.Printf("Secret: %s\n", cliout.SanitizeForTerminal(derefStr(r.SecretName)))
 	band := ""
 	if r.Band != nil {
 		band = strings.ToUpper(string(*r.Band))
@@ -61,7 +62,7 @@ func runSecretScore(_ *cobra.Command, _ []string) error {
 				weight = *f.Weight
 			}
 			fmt.Printf("  %-14s score=%-3d  weight=%-4s  detail=%s\n",
-				derefStr(f.Key), derefInt(f.Score), fmt.Sprintf("%.0f%%", weight*100), derefStr(f.Detail))
+				cliout.SanitizeForTerminal(derefStr(f.Key)), derefInt(f.Score), fmt.Sprintf("%.0f%%", weight*100), cliout.SanitizeForTerminal(derefStr(f.Detail)))
 		}
 	}
 	if band == "HIGH" {
@@ -124,7 +125,7 @@ func printBlastRadius(r *apiclient.BlastRadiusReport) {
 			}
 			fmt.Printf("%s[depth %d | %s] secret %-5d %-30s (owner %d, project %d)\n",
 				indent, depth, risk,
-				derefInt(dep.SecretId), derefStr(dep.SecretName),
+				derefInt(dep.SecretId), cliout.SanitizeForTerminal(derefStr(dep.SecretName)),
 				derefInt(dep.OwnerId), derefInt(dep.ProjectId))
 		}
 	}
@@ -172,10 +173,10 @@ func runSecretCert(_ *cobra.Command, args []string) error {
 	} else {
 		expiry += fmt.Sprintf("  (%d days left)", derefInt(v.DaysUntilExpiry))
 	}
-	fmt.Printf("Certificate: %s (secret %d)\n", derefStr(v.SecretName), derefInt(v.SecretId))
-	fmt.Printf("  Subject:    %s\n", derefStr(v.Subject))
-	fmt.Printf("  Issuer:     %s%s\n", derefStr(v.Issuer), selfSignedNote(derefBool(v.SelfSigned)))
-	fmt.Printf("  Serial:     %s\n", derefStr(v.SerialNumber))
+	fmt.Printf("Certificate: %s (secret %d)\n", cliout.SanitizeForTerminal(derefStr(v.SecretName)), derefInt(v.SecretId))
+	fmt.Printf("  Subject:    %s\n", cliout.SanitizeForTerminal(derefStr(v.Subject)))
+	fmt.Printf("  Issuer:     %s%s\n", cliout.SanitizeForTerminal(derefStr(v.Issuer)), selfSignedNote(derefBool(v.SelfSigned)))
+	fmt.Printf("  Serial:     %s\n", cliout.SanitizeForTerminal(derefStr(v.SerialNumber)))
 	notBefore := ""
 	if v.NotBefore != nil {
 		notBefore = v.NotBefore.Format("2006-01-02T15:04:05Z07:00")
@@ -186,7 +187,7 @@ func runSecretCert(_ *cobra.Command, args []string) error {
 		fmt.Printf("  SANs:       %v\n", *v.DnsNames)
 	}
 	fmt.Printf("  CA:         %t\n", derefBool(v.IsCa))
-	fmt.Printf("  Algorithms: %s / %s\n", derefStr(v.SignatureAlgorithm), derefStr(v.PublicKeyAlgorithm))
+	fmt.Printf("  Algorithms: %s / %s\n", cliout.SanitizeForTerminal(derefStr(v.SignatureAlgorithm)), cliout.SanitizeForTerminal(derefStr(v.PublicKeyAlgorithm)))
 	return nil
 }
 
@@ -244,7 +245,7 @@ func runSecretAudit(_ *cobra.Command, _ []string) error {
 	}
 	fmt.Printf("%-26s %-24s %-8s %s\n", "EVENT", "TIME", "ACTOR", "DESCRIPTION")
 	for _, r := range *rows {
-		fmt.Printf("%-26s %-24s %-8s %s\n", derefStr(r.EventType), derefStr(r.Timestamp), derefStr(r.ActorType), derefStr(r.Description))
+		fmt.Printf("%-26s %-24s %-8s %s\n", cliout.SanitizeForTerminal(derefStr(r.EventType)), cliout.SanitizeForTerminal(derefStr(r.Timestamp)), cliout.SanitizeForTerminal(derefStr(r.ActorType)), cliout.SanitizeForTerminal(derefStr(r.Description)))
 	}
 	return nil
 }

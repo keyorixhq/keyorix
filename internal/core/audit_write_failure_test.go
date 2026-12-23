@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -14,11 +15,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// lockedBuffer is a bytes.Buffer safe for a background goroutine (a timer
+// left by an earlier test, e.g. lastUsedCoalescer.finishFlush) to log into
+// while the test goroutine reads it. The log package serialises writers only
+// against each other, not against a reader of the underlying buffer.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // captureLog redirects the standard logger's output for the duration of fn and
 // returns everything written to it.
 func captureLog(t *testing.T, fn func()) string {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	prevOut := log.Writer()
 	prevFlags := log.Flags()
 	log.SetOutput(&buf)

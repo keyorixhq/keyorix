@@ -1,0 +1,1 @@
+K8SSYNC-ENVLIST-NEVER-GONE	./internal/k8ssync	TestReconcile_EnvironmentListNeverPrunes	default-ci	pending-merge	5592	An empty, filtered or misshaped environment list, or its 404, was read as the secret being gone and pruned a live Secret; every environment-list answer is now a plain error that skips the whole target.

@@ -1,0 +1,1 @@
+TRUST-HARDEN-1-TRUST-KEYS-ONLY-IN-RELEASE-IMAGE	./deploy	TestServerDockerfileTrustKeysOnlyInReleaseImage	default-ci	-	-	server/Dockerfile embeds the deploy/trust keys and runs the gate only for a v<digit> VERSION build argument; other versions are dev builds that trust no key (PR #5710).

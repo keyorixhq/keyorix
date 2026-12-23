@@ -164,6 +164,14 @@ func DetachedAuditContext(parent context.Context) context.Context {
 	if machineID, ok := machineActorFromContext(parent); ok {
 		ctx = WithMachineActor(ctx, machineID)
 	}
+	// The agent release marker in a released read's Diff (agentReleaseAuditDiff)
+	// reads these two.
+	if t, ok := machineIdentityTypeFromContext(parent); ok {
+		ctx = WithMachineIdentityType(ctx, t)
+	}
+	if claim := keyorixClientFromContext(parent); claim != "" {
+		ctx = WithKeyorixClient(ctx, claim)
+	}
 	if origin, ok := clientOriginFromContext(parent); ok {
 		ctx = WithClientOrigin(ctx, origin)
 	}

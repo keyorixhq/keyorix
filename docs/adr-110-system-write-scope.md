@@ -184,7 +184,8 @@ ADR-102's Context section counted 148 routes reachable through the deleted
 role-needing-narrower-permissions, declining to choose. That question was
 posed against a surface that ADR-108 Phase 6 has since deleted outright — not
 narrowed, deleted. The review above confirms the replacement surface (26
-gate sites / 32 routes, all inside `/api/v1`, none of them a storage-relay
+gate sites / 32 routes at the time of the review, 19 `system.write` and 16 `alerts.write`
+gate sites after the `alerts.write` split in the final table above; all inside `/api/v1`, none of them a storage-relay
 primitive) is a plausible size for **either** position: small enough that
 (a) break-glass framing no longer describes an over-broad grant (nothing
 here reaches machine-identity credentials, RBAC role grants, or account

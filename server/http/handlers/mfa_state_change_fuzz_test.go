@@ -284,6 +284,7 @@ func (w *mfaSCWorld) state(tb testing.TB) mfaSCState {
 
 type mfaSCModel struct {
 	enabled map[uint]bool
+	secret  map[uint]bool  // a TOTP secret row exists (pending or active); disable deletes it
 	last    map[uint]int64 // last accepted TOTP step per account
 	recov   map[uint]map[string]bool
 	grant   bool // alice holds a live reauth-purpose step-up grant
@@ -291,7 +292,7 @@ type mfaSCModel struct {
 }
 
 func newMFASCModel(w *mfaSCWorld) *mfaSCModel {
-	m := &mfaSCModel{enabled: map[uint]bool{}, last: map[uint]int64{}, recov: map[uint]map[string]bool{}, live: map[string]uint{}}
+	m := &mfaSCModel{enabled: map[uint]bool{}, secret: map[uint]bool{mfaSCAlice: true, mfaSCBob: true, mfaSCCarol: true, mfaSCDave: true}, last: map[uint]int64{}, recov: map[uint]map[string]bool{}, live: map[string]uint{}}
 	s0 := w.at.Add(-20*time.Minute).Unix() / mfaSCPeriod // the seeding step (activation marked it)
 	for _, id := range []uint{mfaSCAlice, mfaSCBob, mfaSCDave} {
 		m.enabled[id] = true
@@ -675,22 +676,17 @@ func (m *mfaSCModel) authorise(w *mfaSCWorld, op mfaSCOp, challenge, code, passw
 		}
 		return mfaSCVerdict{}
 	case 2:
-		if op.noActor || op.actor == mfaSCDave || op.actor > 3 || op.actor == 0 {
+		// Activation is for a pending secret only: an enrolled account is refused whatever
+		// the proof (ErrMFAAlreadyEnabled, after the re-authentication; see activateReauth),
+		// and after a disable there is no secret left to activate.
+		if op.noActor || op.actor == mfaSCDave || op.actor > 3 || op.actor == 0 || m.enabled[op.actor] || !m.secret[op.actor] {
 			return mfaSCVerdict{}
 		}
-		// the re-authentication: password alone on an account with no factor; otherwise a code
-		if m.enabled[op.actor] {
-			if _, ok := m.totpFresh(w, op.actor, password); !ok && !(password == mfaSCPassword(op.actor) && op.actor == mfaSCAlice && m.grant) {
-				return mfaSCVerdict{}
-			}
-		} else if password != mfaSCPassword(op.actor) {
+		// the re-authentication on an account with no factor: the password alone
+		if password != mfaSCPassword(op.actor) {
 			return mfaSCVerdict{}
 		}
 		step, ok := m.totpFresh(w, op.actor, code)
-		if !ok && m.enabled[op.actor] {
-			// the reauth code may have consumed the step: judged by the caller as ambiguous
-			return mfaSCVerdict{}
-		}
 		if !ok {
 			return mfaSCVerdict{}
 		}
@@ -753,6 +749,7 @@ type mfaSCOutcome struct {
 	dupAmbig    bool
 	panicked    any
 	withTrailer bool
+	grantSpent  bool // the request spent alice's live reauth grant (consume-first, below)
 }
 
 func (w *mfaSCWorld) call(tb testing.TB, m *mfaSCModel, op mfaSCOp, issued *[]string) mfaSCOutcome {
@@ -849,6 +846,7 @@ func (w *mfaSCWorld) call(tb testing.TB, m *mfaSCModel, op mfaSCOp, issued *[]st
 		masked.grants = out.before.grants
 		if pwSeen && out.before.equal(masked) {
 			out.changed = false
+			out.grantSpent = m.grant
 			m.grant = false // the grant was spent by the refused request: a later password-only proof has none
 		}
 	}
@@ -896,11 +894,14 @@ func (m *mfaSCModel) check(w *mfaSCWorld, o mfaSCOutcome, seeded []string) (viol
 		viol = fmt.Sprintf("M1/changed-without-proof: %s changed stored MFA state (status %d)", name, r.status)
 	case !authorised && ok2xx:
 		viol = fmt.Sprintf("M1/2xx-without-proof: %s answered %d without an accepted proof", name, r.status)
-	case authorised && !o.dupAmbig && !ok2xx && !(op.ep == 2 && m.enabled[op.actor]):
+	case authorised && !o.dupAmbig && !ok2xx:
 		viol = fmt.Sprintf("M5/liveness: %s refused (%d %q) a proof the model accepts (%s)", name, r.status, r.body, o.verdict.reading)
 	}
 	if viol != "" {
 		return viol
+	}
+	if v := m.activateReauth(w, o); v != "" {
+		return v
 	}
 	if ok2xx && authorised && !o.dupAmbig {
 		m.apply(w, o)
@@ -913,6 +914,44 @@ func (m *mfaSCModel) check(w *mfaSCWorld, o mfaSCOutcome, seeded []string) (viol
 	if op.ep == 4 && o.rd.decoded && !o.withTrailer && r.status != http.StatusTooManyRequests {
 		for _, ch := range o.rd.candidates("mfa_challenge") {
 			delete(m.live, ch)
+		}
+	}
+	return ""
+}
+
+// mfaSCAlreadyEnabled is core.ErrMFAAlreadyEnabled's text, written out so the oracle does
+// not read it from the code under test.
+const mfaSCAlreadyEnabled = "MFA is already enabled; disable it first to re-enrol"
+
+// activateReauth follows a refused activate on an enrolled account. ActivateMFA answers
+// "already enabled" only after the re-authentication (password field) passed, and that
+// proof stays spent: a current TOTP marks its step, password + grant consumes the grant
+// (the grants-only difference call() already permits). The answer without a proof the
+// model accepts is M1: the re-authentication was skipped.
+func (m *mfaSCModel) activateReauth(w *mfaSCWorld, o mfaSCOutcome) string {
+	op := o.op
+	if op.ep != 2 || op.noActor || !m.enabled[op.actor] || !strings.Contains(o.resp.body, mfaSCAlreadyEnabled) {
+		return ""
+	}
+	steps := map[int64]bool{}
+	byGrant := false
+	for _, p := range o.rd.candidates("password") {
+		if s, ok := m.totpFresh(w, op.actor, p); ok {
+			steps[s] = true
+		} else if p == mfaSCPassword(op.actor) && op.actor == mfaSCAlice && (m.grant || o.grantSpent) {
+			byGrant = true
+		}
+	}
+	switch {
+	case len(steps) == 0 && !byGrant:
+		return fmt.Sprintf("M1/reauth-skipped: activate answered %q without a re-authentication the model accepts", mfaSCAlreadyEnabled)
+	case len(steps) > 1 || len(steps) == 1 && byGrant:
+		return "AMBIG" // the decoder's choice of reading decides which proof was spent
+	case byGrant:
+		m.grant = false
+	default:
+		for s := range steps {
+			m.last[op.actor] = s
 		}
 	}
 	return ""
@@ -931,9 +970,15 @@ func (m *mfaSCModel) apply(w *mfaSCWorld, o mfaSCOutcome) {
 	case "password":
 		m.grant = false
 	}
+	// a successful activate or disable purges every step-up grant the user holds
+	// (purgeSessionsAndStepUpGrantsInTx), whatever proof re-authenticated it
+	if (op.ep == 0 || op.ep == 2) && v.uid == mfaSCAlice {
+		m.grant = false
+	}
 	switch op.ep {
 	case 0:
 		m.enabled[v.uid] = false
+		m.secret[v.uid] = false
 		m.recov[v.uid] = map[string]bool{}
 	case 1:
 		m.recov[v.uid] = map[string]bool{}
@@ -995,6 +1040,14 @@ func FuzzMFAStateChangeHostile(f *testing.F) {
 	}
 	f.Add([]byte{1, 0, 0, 0, 4, 4, 0, 0, 0, 0, 0, 4, 4, 0, 0, 0}) // the same live code twice (replay)
 	f.Add([]byte{1, 0, 0, 4, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0}) // a recovery code twice
+	// an activate on an enrolled account is refused after its re-authentication, which stays
+	// spent. Re-authenticated by password + the live grant: the grant is consumed, so a
+	// following disable carrying the password alone must be refused.
+	f.Add([]byte{1, 2, 0, 0, 4, 1, 0, 1, 0, 0, 9, 0, 0, 0, 0})
+	// re-authenticated by a current TOTP in the password field: its step is marked, the grant
+	// survives and the disable's password + grant is accepted.
+	f.Add([]byte{1, 2, 0, 10, 22, 5, 0, 1, 0, 0, 9, 0, 0, 0, 0})
+	f.Add([]byte{1, 2, 0, 10, 22, 5, 0, 1, 0, 0, 8, 0, 1, 0, 0}) // the same, the disable's password in "password"
 	for mode := range byte(8) {
 		f.Add([]byte{0, 0, 0, 0, 4, 4, mode, 0, 'q'})
 	}
@@ -1114,33 +1167,69 @@ func TestMFAStateChange_TrailingDataRefused(t *testing.T) {
 	require.Equal(t, "", v)
 }
 
-// TestMFAStateChange_TrailingDataRefusedEveryEndpoint covers the five handlers directly: a valid
-// body plus trailing bytes is 400 on each, a valid body plus trailing whitespace is not.
+// TestMFAStateChange_TrailingDataRefusedEveryEndpoint covers the five handlers directly (#5665,
+// #5649). Each one gets the body of a request that is VALID and changes state when sent clean
+// (the control: 2xx and a different stored state; a body that fails for another reason would
+// answer 400 with or without the strict reader and prove nothing), then the same body plus
+// trailing bytes: 400 and the stored state byte for byte unchanged. Trailing whitespace is
+// still accepted.
+//
+// Not verified: bodies cut short or malformed inside the first value; the answer text.
 func TestMFAStateChange_TrailingDataRefusedEveryEndpoint(t *testing.T) {
 	w := newMFASCWorld(t)
 	paths := []string{"/api/v1/auth/mfa/disable", "/api/v1/auth/mfa/recovery-codes/regenerate", "/api/v1/auth/mfa/activate", "/api/v1/auth/mfa/stepup", "/api/v1/auth/mfa/verify"}
+	// op bytes as in TestMFAStateChange_Control: ep, actor, kind, param(4 = offset 0), pwKind, mode, flags
+	progs := [][7]byte{
+		{0, 0, 0, 4, 0, 0, 0}, // disable alice with a current TOTP
+		{1, 0, 0, 4, 0, 0, 0}, // regenerate with a TOTP
+		{2, 3, 2, 4, 3, 0, 0}, // activate carol with her password and the pending code
+		{3, 0, 0, 4, 0, 0, 0}, // step-up with a TOTP
+		{4, 0, 0, 4, 0, 0, 0}, // verify with alice's challenge and a TOTP
+	}
+	send := func(t *testing.T, ep int, tail string) (int, string, mfaSCState, mfaSCState) {
+		t.Helper()
+		w.reset(t)
+		op := decodeMFASC(w, mfaSCProg(progs[ep]))[0]
+		require.Equal(t, ep, op.ep)
+		challenge := ""
+		if ep == 4 {
+			var err error
+			challenge, err = w.core.CreateMFAChallenge(context.Background(), mfaSCAlice)
+			require.NoError(t, err)
+		}
+		body := append(mfaSCBody(op, challenge), tail...)
+		rq := httptest.NewRequest(http.MethodPost, paths[ep], bytes.NewReader(body))
+		rq.RemoteAddr = w.nextIP()
+		if ep != 4 {
+			rq = withUserContext(rq, op.actor)
+		}
+		before := w.state(t)
+		rec := httptest.NewRecorder()
+		switch ep {
+		case 0:
+			w.h.DisableMFA(rec, rq)
+		case 1:
+			w.h.RegenerateRecoveryCodes(rec, rq)
+		case 2:
+			w.h.ActivateMFA(rec, rq)
+		case 3:
+			w.h.MFAStepUp(rec, rq)
+		default:
+			w.h.VerifyMFA(rec, rq)
+		}
+		httpx.DrainBackgroundGoroutines()
+		return rec.Code, rec.Body.String(), before, w.state(t)
+	}
 	for ep, path := range paths {
+		for _, clean := range []string{"", " \n\t"} {
+			code, body, before, after := send(t, ep, clean)
+			require.True(t, code >= 200 && code < 300, "control %s tail %q: %d %s", path, clean, code, body)
+			require.NotEqual(t, before, after, "control %s tail %q: the clean request must change state", path, clean)
+		}
 		for _, tail := range []string{"x", "{}", " {", "\x00"} {
-			w.reset(t)
-			rq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"code":"000000","mfa_challenge":"c"}`+tail))
-			rq.RemoteAddr = w.nextIP()
-			if ep != 4 {
-				rq = withUserContext(rq, mfaSCAlice)
-			}
-			rec := httptest.NewRecorder()
-			switch ep {
-			case 0:
-				w.h.DisableMFA(rec, rq)
-			case 1:
-				w.h.RegenerateRecoveryCodes(rec, rq)
-			case 2:
-				w.h.ActivateMFA(rec, rq)
-			case 3:
-				w.h.MFAStepUp(rec, rq)
-			default:
-				w.h.VerifyMFA(rec, rq)
-			}
-			require.Equal(t, http.StatusBadRequest, rec.Code, "%s tail %q: %s", path, tail, rec.Body.String())
+			code, body, before, after := send(t, ep, tail)
+			require.Equal(t, http.StatusBadRequest, code, "%s tail %q: %s", path, tail, body)
+			require.Equal(t, before, after, "%s tail %q: a refused body changed state", path, tail)
 		}
 	}
 }
@@ -1216,6 +1305,25 @@ var mfaSCMutants = []struct {
 	{"a login challenge is reusable", "M1/", mfaSCProg([7]byte{4, 0, 0, 4, 0, 0, 0}, [7]byte{4, 4, 0, 5, 0, 0, 0}),
 		func(w *mfaSCWorld, ep int, rq *http.Request, do func(*http.Request)) {
 			_ = w.db.Exec("UPDATE mfa_challenges SET used_at = NULL").Error
+			do(rq)
+		}},
+	// activate on an enrolled account, re-authenticated by a current TOTP: the real wiring
+	// refuses it with nothing written; the mutant also adds a recovery code (the old set stays)
+	{"activate on an enrolled account adds a recovery-code set", "M1/changed-without-proof", mfaSCProg([7]byte{2, 0, 0, 4, 5, 0, 0}),
+		func(w *mfaSCWorld, ep int, rq *http.Request, do func(*http.Request)) {
+			if ep == 2 {
+				_ = w.db.Create(&models.MFARecoveryCode{UserID: mfaSCAlice, CodeHash: "mutant-extra-set"}).Error
+			}
+			do(rq)
+		}},
+	// activate on an enrolled account with a wrong password: the mutant lets the handler see a
+	// current TOTP instead, i.e. the re-authentication is skipped, and the answer says so
+	{"activate on an enrolled account skips the re-authentication", "M1/reauth-skipped", mfaSCProg([7]byte{2, 0, 0, 4, 4, 0, 0}),
+		func(w *mfaSCWorld, ep int, rq *http.Request, do func(*http.Request)) {
+			if ep == 2 {
+				live := mfaRefHOTP(w.keys[mfaSCAlice], uint64(w.at.Unix()/mfaSCPeriod))
+				rq.Body = io.NopCloser(strings.NewReader(`{"code":"000000","password":"` + live + `"}`))
+			}
 			do(rq)
 		}},
 }

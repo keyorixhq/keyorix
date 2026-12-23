@@ -58,11 +58,16 @@ but ends with:
 
 ```text
 Error: but the setup link could not be delivered: Validation error: credential_delivery.base_url is required to issue a setup link
+
+The server has no credential_delivery.base_url (its public URL) in its keyorix.yaml, so it cannot build a setup link. Set it, restart the server, then reissue the link:
+  keyorix invite resend --project payments --id 8
+With no mail relay configured the link is then printed for you to pass on instead of emailed (credential_delivery.mode defaults to auto). See docs/CONFIGURATION.md#credential_delivery.
+To give the person access without email, create their account and assign the role instead (docs/howto-members-and-ci.md): keyorix user create --one-time-password, then keyorix rbac assign-role.
 ```
 
-Set `credential_delivery` and restart the server, then run `keyorix invite resend --project
-payments --id <invitation id>` (the id is in `invite list`). Setting `out_of_band` mode and
-the resend that follows it was not run for this page: not verified.
+The command prints the id of the invitation it created (`Invitation created: id=8 ...`); `invite
+list` shows it too. Setting `base_url` and running the resend against a live server was not run
+for this page: not verified.
 
 If you cannot set up delivery, create the account yourself, hand over a one-time password, and
 assign the role (all three commands were run for this page):
@@ -85,7 +90,9 @@ applies to it too. (Read from the web source, not driven in a browser for this p
 ## Add a CI identity
 
 A CI job should not use a person's login. Give it its own identity in the project, a role, and
-a token. Three commands, in this order:
+a token. (An AI assistant is not a CI job: it needs an identity of type `agent`, which gets no
+secret values until an administrator grants them. See [howto-enable-mcp.md](howto-enable-mcp.md).)
+Three commands, in this order:
 
 ```bash
 keyorix machine create --project payments --name ci-deployer --type ci
@@ -140,6 +147,25 @@ create an identity, issue a token (shown once, with a Copy button), and suspend 
 **The web UI cannot grant the identity a role.** A token made only in the UI has no role until
 you run `keyorix machine grant-role` (step 2 above). (Read from the web source: the section has
 no role control; not driven in a browser for this page.)
+
+## Rotate, suspend and resume a secret
+
+The day-to-day secret commands that the quick start does not show. All three take the secret's
+id (`keyorix secret list` prints it) and were run for this page on a build from `main`
+(a1489e221):
+
+```bash
+keyorix secret rotate --id 1                  # prompts for the new value (hidden)
+printf 'new-value\n' | keyorix secret rotate --id 1   # no terminal: reads the new value from stdin
+keyorix secret suspend --id 1                 # value reads are refused until resumed
+keyorix secret resume --id 1
+```
+
+`rotate` writes a new version; the old versions stay in the history and the audit trail. While a
+secret is suspended, every read of its value is refused with an error that names the next step
+(`keyorix secret resume`); versions, shares and the audit trail are kept. `suspend
+--clear-synced-copies` also empties the copies synced to Kubernetes; use it for a compromised
+secret, and rotate afterwards. Who read a secret: `keyorix secret access-log --id 1`.
 
 ## If you are not an administrator
 

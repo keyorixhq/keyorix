@@ -2,9 +2,10 @@
 // MFA reset routes (POST /mfa-reset-requests, .../{id}/approve, .../{id}/cancel), over the
 // same real router / handlers / core / SQLite world as FuzzMFAResetStateMachine.
 //
-// Why a separate target: the state-machine target treats "a valid object followed by stray
-// bytes" as a triaged-known class on request AND approve at once (fzKnownTrailing) and never
-// asserts a refusal, and cancel is never sent a body at all. Here one valid, otherwise
+// Why a separate target: the state-machine target does not assert a refusal of "a valid object
+// followed by stray bytes" per endpoint, and cancel is never sent a body at all. (Request and
+// approve now decode with decodeStrictJSONBody, #5684; the former Known classes are gone and
+// TestMFAResetBody_TrailingDataRefused is the plain regression test.) Here one valid, otherwise
 // fully authorised call is made per program with a hostile TAIL after the body, and the
 // verdict depends on the tail alone:
 //
@@ -21,14 +22,8 @@
 //	                  with no change; never anything else.
 //	S4 NO-5XX         no program answers 5xx on a healthy store.
 //
-// Known (triaged, open, reproducer tests below, mirrors the pattern of
-// TestMFAResetStateMachine_KnownTrailingData):
+// Known (triaged; reproducer test below):
 //
-//	mfa-reset-request-trailing-data  RequestMFAReset (mfa_reset.go:79) decodes with a bare
-//	                                 json.NewDecoder(r.Body).Decode and ignores the tail: S1 is
-//	                                 violated (201, a request row is created).
-//	mfa-reset-approve-trailing-data  ApproveMFAReset (mfa_reset.go:113): same (200, approved and
-//	                                 the target's MFA reset).
 //	mfa-reset-cancel-ignores-body    CancelMFAReset (mfa_reset.go:145) never reads the body
 //	                                 (EXPECTED-DIFFERENCE: a bodyless endpoint has no body to be
 //	                                 strict about; recorded so a later strict decode shows up).
@@ -59,8 +54,6 @@ import (
 )
 
 const (
-	fzKnownReqTrailing    = "mfa-reset-request-trailing-data"
-	fzKnownApproveTrail   = "mfa-reset-approve-trailing-data"
 	fzKnownCancelNoBody   = "mfa-reset-cancel-ignores-body"
 	fzBodyEndpoints       = 3
 	fzBodyMaxTail         = 4096
@@ -281,10 +274,8 @@ func fzBodyCheckRaw(c fzBodyCall) (viol, known string) {
 		return "", ""
 	}
 	want := http.StatusOK
-	known = fzKnownApproveTrail
 	if c.endpoint == fzBodyEndpointRequest {
 		want = http.StatusCreated
-		known = fzKnownReqTrailing
 	}
 	if blank {
 		if c.status != want || !c.intended() {
@@ -294,8 +285,7 @@ func fzBodyCheckRaw(c fzBodyCall) (viol, known string) {
 	}
 	if ok2xx {
 		if c.status == want && c.intended() {
-			v, _ := fail("S1/tail-accepted endpoint %d applied its effect on a body with trailing data %.40q (status %d)", c.endpoint, c.tail, c.status)
-			return v, known
+			return fail("S1/tail-accepted endpoint %d applied its effect on a body with trailing data %.40q (status %d)", c.endpoint, c.tail, c.status)
 		}
 		return fail("S1/tail-accepted-odd endpoint %d answered %d on trailing data %.40q and the delta is not the pristine effect", c.endpoint, c.status, c.tail)
 	}
@@ -378,25 +368,19 @@ func TestMFAResetBody_Control(t *testing.T) {
 	}
 }
 
-// Known reproducers: each goes red when the handler starts refusing trailing data.
-func TestMFAResetBody_KnownTrailingDataAccepted(t *testing.T) {
+// Regression (#5684): a body followed by extra bytes is refused with the 400 the strict decoder
+// gives on the other MFA routes, and nothing changes; a clean body (blank tail) still works.
+func TestMFAResetBody_TrailingDataRefused(t *testing.T) {
 	w := newMFAFuzzWorld(t, "")
-	for _, tc := range []struct {
-		ep    int
-		known string
-		want  int
-	}{
-		{fzBodyEndpointRequest, fzKnownReqTrailing, http.StatusCreated},
-		{fzBodyEndpointApprove, fzKnownApproveTrail, http.StatusOK},
-	} {
-		for _, tail := range []string{"x", "{}", "\x00", `{"code":"1"}`} {
-			c := w.callBody(t, tc.ep, []byte(tail), false)
-			viol, known := fzBodyCheckRaw(c)
-			require.Equal(t, tc.want, c.status, "known %s no longer reproduces for tail %q: if the handler now refuses trailing data, delete the Known class and keep the seed", tc.known, tail)
-			require.True(t, strings.HasPrefix(viol, "S/S1/tail-accepted"), "known %s tail %q: %q", tc.known, tail, viol)
-			require.Equal(t, tc.known, known)
-			require.True(t, c.intended())
+	for _, ep := range []int{fzBodyEndpointRequest, fzBodyEndpointApprove} {
+		for _, tail := range []string{"x", "{}", "\x00", `{"code":"1"}`, "}", "\ufeff"} {
+			c := w.callBody(t, ep, []byte(tail), false)
+			require.Equal(t, http.StatusBadRequest, c.status, "endpoint %d tail %q must be refused", ep, tail)
+			require.True(t, fzSnapEq(c.before, c.after), "endpoint %d tail %q: a refused call changed state", ep, tail)
 		}
+		c := w.callBody(t, ep, []byte(" \n"), true)
+		require.Contains(t, []int{200, 201}, c.status, "endpoint %d: a clean body still works", ep)
+		require.True(t, c.intended(), "endpoint %d: pristine effect", ep)
 	}
 }
 
@@ -472,6 +456,14 @@ func TestMFAResetBody_OracleSelftest(t *testing.T) {
 			b := readAll(r)
 			r.Body = nopCloser(b)
 			if fzHasTail(b, false) || (isCancel(r) && len(b) > 0) {
+				// the real request/approve handlers now refuse a tail themselves (#5684), so the
+				// mutant applies the effect on the tail-less body, as the old lenient decode did
+				if !isCancel(r) {
+					var v any
+					dec := json.NewDecoder(bytes.NewReader(b))
+					_ = dec.Decode(&v)
+					r.Body = nopCloser(b[:dec.InputOffset()])
+				}
 				next.ServeHTTP(httptest.NewRecorder(), r)
 				http.Error(rw, "trailing", http.StatusBadRequest)
 				return
@@ -504,8 +496,8 @@ func TestMFAResetBody_OracleSelftest(t *testing.T) {
 		want  string // violation prefix, "" = silent
 		known string
 	}{
-		{"real request", nil, fzBodyEndpointRequest, "x", "S/S1/tail-accepted", fzKnownReqTrailing},
-		{"real approve", nil, fzBodyEndpointApprove, "{}", "S/S1/tail-accepted", fzKnownApproveTrail},
+		{"real request", nil, fzBodyEndpointRequest, "x", "", ""},
+		{"real approve", nil, fzBodyEndpointApprove, "{}", "", ""},
 		{"real cancel", nil, fzBodyEndpointCancel, "x", "", fzKnownCancelNoBody},
 		{"strict request", strict, fzBodyEndpointRequest, "x", "", ""},
 		{"strict approve", strict, fzBodyEndpointApprove, "\x00", "", ""},
@@ -540,11 +532,22 @@ func TestMFAResetBody_OracleSelftest(t *testing.T) {
 	c.after.users[c.targetID] = u
 	viol, _ := fzBodyCheckRaw(c)
 	require.True(t, strings.HasPrefix(viol, "S/S3/cancel-effect"), viol)
-	// the triaged pass-through itself: the fuzz-facing check is silent on the real, lenient handler
+	// a handler that applies its effect on trailing data is S1 with no triage class (red proof of the oracle)
+	w = newMFAFuzzWorld(t, "")
+	w.wrapRouter(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			b := readAll(r)
+			if i := bytes.LastIndexByte(b, '}'); i >= 0 {
+				b = b[:i+1]
+			}
+			r.Body = nopCloser(b)
+			next.ServeHTTP(rw, r)
+		})
+	})
 	c = w.callBody(t, fzBodyEndpointRequest, []byte("x"), false)
-	viol, known := fzBodyCheck(c)
-	require.Equal(t, "", viol)
-	require.Equal(t, fzKnownReqTrailing, known)
+	viol, known := fzBodyCheckRaw(c)
+	require.True(t, strings.HasPrefix(viol, "S/S1/tail-accepted"), viol)
+	require.Equal(t, "", known)
 }
 
 func readAll(r *http.Request) []byte {

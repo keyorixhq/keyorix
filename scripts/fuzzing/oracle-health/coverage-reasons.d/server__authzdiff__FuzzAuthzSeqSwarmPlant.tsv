@@ -1,0 +1,1 @@
+server/authzdiff	FuzzAuthzSeqSwarmPlant	skipped-by-design	is itself a red-proof arm (plants inside the harness); skips unless KEYORIX_SWARM_PLANT=1 (seq_swarm_test.go)
