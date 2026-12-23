@@ -51,7 +51,11 @@ func FromEnv() (r *Real, ok bool, err error) {
 	if err := checkLoopback(addr, os.Getenv(EnvAllowRemote) == "1"); err != nil {
 		return nil, true, err
 	}
-	return &Real{Addr: addr, Token: token, Client: &http.Client{Timeout: 30 * time.Second}}, true, nil
+	return &Real{Addr: addr, Token: token, Client: &http.Client{
+		Timeout: 30 * time.Second,
+		// The request carries X-Vault-Token: never follow a redirect to another host.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, true, nil
 }
 
 func checkLoopback(addr string, allowRemote bool) error {
