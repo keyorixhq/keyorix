@@ -87,7 +87,7 @@ func runSecretRender(_ *cobra.Command, args []string) error {
 		fmt.Printf("Rendered to %s\n", renderOutput)
 		return nil
 	}
-	fmt.Print(out)
+	fmt.Print(out) //textsafety:raw rendered template carries secret values, output byte for byte
 	return nil
 }
 

@@ -1,0 +1,2 @@
+### Fixed
+- **The CLI now prints server-supplied text as plain text.** Names, descriptions, comments, access-request reasons, tags, certificate fields and error messages shown by `keyorix` commands no longer pass control characters, bidirectional formatting characters or invalid UTF-8 through to the terminal; table cells and the final `Error:` line are encoded the same way. Secret values, one-time credentials and exported files are still written byte for byte; `secret export --format dotenv` now refuses a secret name holding control or bidirectional formatting characters.

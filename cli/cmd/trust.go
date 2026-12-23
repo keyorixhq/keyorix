@@ -29,6 +29,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 	"github.com/keyorixhq/keyorix/cli/internal/securefiles"
 	"github.com/keyorixhq/keyorix/pkg/trust"
@@ -417,7 +418,7 @@ func printTrustKeys(now time.Time, rows map[trust.Purpose][]trust.KeyInfo, empty
 			if k.Expired(now) {
 				status = "EXPIRED (refused)"
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", p, k.KeyID, until, status, trust.Fingerprint(k.PublicKey))
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", p, cliout.SanitizeForTerminal(k.KeyID), until, status, trust.Fingerprint(k.PublicKey))
 		}
 	}
 	_ = tw.Flush()

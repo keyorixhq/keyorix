@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/sigverify"
 	"github.com/keyorixhq/keyorix/internal/releaseverify"
 )
@@ -135,7 +136,7 @@ func runVerifyRelease(cmd *cobra.Command, args []string) error {
 			if f.Status == releaseverify.StatusOK {
 				_, _ = fmt.Fprintf(out, "  ok        %s\n", releaseverify.Quote(f.Name))
 			} else {
-				_, _ = fmt.Fprintf(out, "  %-9s %s: %s\n", f.Status, releaseverify.Quote(f.Name), releaseverify.Quote(f.Detail))
+				_, _ = fmt.Fprintf(out, "  %-9s %s: %s\n", cliout.SanitizeForTerminal(f.Status), releaseverify.Quote(f.Name), releaseverify.Quote(f.Detail))
 			}
 		}
 	}

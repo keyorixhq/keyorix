@@ -17,6 +17,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var dynamicSecretCmd = &cobra.Command{
@@ -233,7 +234,7 @@ func runDynCreateConfig(_ *cobra.Command, _ []string) error {
 		return httpStatusError("create dynamic-secret config failed", resp.StatusCode(), resp.Body)
 	}
 	cfg := resp.JSON200.Data
-	fmt.Printf("Created dynamic-secret config #%d (%s, %s).\n", derefUint32(cfg.Id), derefStr(cfg.Name), derefStr((*string)(cfg.BackendType)))
+	fmt.Printf("Created dynamic-secret config #%d (%s, %s).\n", derefUint32(cfg.Id), cliout.SanitizeForTerminal(derefStr(cfg.Name)), cliout.SanitizeForTerminal(derefStr((*string)(cfg.BackendType))))
 	fmt.Printf("Issue a credential with: keyorix dynamic-secret issue %d\n", derefUint32(cfg.Id))
 	return nil
 }
@@ -268,8 +269,8 @@ func runDynList(_ *cobra.Command, _ []string) error {
 		}
 		fmt.Printf("%-5s %-24s %-10s %-8s %-8s\n", "ID", "NAME", "BACKEND", "TTL", "MAXTTL")
 		for _, cfg := range *resp.JSON200.Data {
-			fmt.Printf("%-5d %-24s %-10s %-8d %-8d\n", derefUint32(cfg.Id), derefStr(cfg.Name),
-				derefStr((*string)(cfg.BackendType)), derefInt(cfg.DefaultTtlSeconds), derefInt(cfg.MaxTtlSeconds))
+			fmt.Printf("%-5d %-24s %-10s %-8d %-8d\n", derefUint32(cfg.Id), cliout.SanitizeForTerminal(derefStr(cfg.Name)),
+				cliout.SanitizeForTerminal(derefStr((*string)(cfg.BackendType))), derefInt(cfg.DefaultTtlSeconds), derefInt(cfg.MaxTtlSeconds))
 		}
 		return nil
 	})
@@ -297,14 +298,14 @@ func runDynGetConfig(_ *cobra.Command, args []string) error {
 
 func printDynConfig(cfg *apiclient.DynamicSecretConfig) {
 	fmt.Printf("ID:             %d\n", derefUint32(cfg.Id))
-	fmt.Printf("Name:           %s\n", derefStr(cfg.Name))
+	fmt.Printf("Name:           %s\n", cliout.SanitizeForTerminal(derefStr(cfg.Name)))
 	fmt.Printf("Project ID:     %d\n", derefUint32(cfg.ProjectId))
 	fmt.Printf("Environment ID: %d\n", derefUint32(cfg.EnvironmentId))
-	fmt.Printf("Backend:        %s\n", derefStr((*string)(cfg.BackendType)))
+	fmt.Printf("Backend:        %s\n", cliout.SanitizeForTerminal(derefStr((*string)(cfg.BackendType))))
 	fmt.Printf("Default TTL:    %ds\n", derefInt(cfg.DefaultTtlSeconds))
 	fmt.Printf("Max TTL:        %ds\n", derefInt(cfg.MaxTtlSeconds))
 	if c := derefStr(cfg.Classification); c != "" {
-		fmt.Printf("Classification: %s\n", c)
+		fmt.Printf("Classification: %s\n", cliout.SanitizeForTerminal(c))
 	}
 }
 
@@ -327,12 +328,12 @@ func runDynIssue(_ *cobra.Command, args []string) error {
 	}
 	lease := resp.JSON200.Data
 	fmt.Println("Credential issued — shown once, auto-revokes at expiry.")
-	fmt.Printf("  lease:    %s\n", derefStr(lease.LeaseId))
+	fmt.Printf("  lease:    %s\n", cliout.SanitizeForTerminal(derefStr(lease.LeaseId)))
 	if u := derefStr(lease.Username); u != "" {
-		fmt.Printf("  username: %s\n", u)
+		fmt.Printf("  username: %s\n", u) //textsafety:raw dynamic credential minted for this caller, shown once, must copy byte for byte
 	}
 	if p := derefStr(lease.Password); p != "" {
-		fmt.Printf("  password: %s\n", p)
+		fmt.Printf("  password: %s\n", p) //textsafety:raw dynamic credential minted for this caller, shown once, must copy byte for byte
 	}
 	// Cloud-IAM backends (AWS STS) return their credential as fields.
 	if lease.Fields != nil {
@@ -340,7 +341,7 @@ func runDynIssue(_ *cobra.Command, args []string) error {
 			fmt.Printf("  %-9s %s\n", k+":", (*lease.Fields)[k])
 		}
 	}
-	fmt.Printf("  expires:  %s\n", derefStr(lease.ExpiresAt))
+	fmt.Printf("  expires:  %s\n", cliout.SanitizeForTerminal(derefStr(lease.ExpiresAt)))
 	return nil
 }
 
@@ -373,8 +374,8 @@ func runDynLeases(_ *cobra.Command, args []string) error {
 	}
 	fmt.Printf("%-34s %-16s %-14s %s\n", "LEASE", "ROLE", "STATUS", "EXPIRES")
 	for _, l := range *resp.JSON200.Data {
-		fmt.Printf("%-34s %-16s %-14s %s\n", derefStr(l.LeaseId), derefStr(l.RoleName),
-			derefStr((*string)(l.Status)), derefStr(l.ExpiresAt))
+		fmt.Printf("%-34s %-16s %-14s %s\n", cliout.SanitizeForTerminal(derefStr(l.LeaseId)), cliout.SanitizeForTerminal(derefStr(l.RoleName)),
+			cliout.SanitizeForTerminal(derefStr((*string)(l.Status))), cliout.SanitizeForTerminal(derefStr(l.ExpiresAt)))
 	}
 	return nil
 }
@@ -392,7 +393,7 @@ func runDynRenew(_ *cobra.Command, args []string) error {
 	if resp.JSON200 == nil || resp.JSON200.Data == nil {
 		return httpStatusError("renew lease failed", resp.StatusCode(), resp.Body)
 	}
-	fmt.Printf("Lease %s renewed — new expiry %s\n", derefStr(resp.JSON200.Data.LeaseId), derefStr(resp.JSON200.Data.ExpiresAt))
+	fmt.Printf("Lease %s renewed — new expiry %s\n", cliout.SanitizeForTerminal(derefStr(resp.JSON200.Data.LeaseId)), cliout.SanitizeForTerminal(derefStr(resp.JSON200.Data.ExpiresAt)))
 	return nil
 }
 
@@ -408,7 +409,7 @@ func runDynRevoke(_ *cobra.Command, args []string) error {
 	if resp.JSON200 == nil || resp.JSON200.Data == nil {
 		return httpStatusError("revoke lease failed", resp.StatusCode(), resp.Body)
 	}
-	fmt.Printf("Lease %s %s.\n", derefStr(resp.JSON200.Data.LeaseId), derefStr(resp.JSON200.Data.Status))
+	fmt.Printf("Lease %s %s.\n", cliout.SanitizeForTerminal(derefStr(resp.JSON200.Data.LeaseId)), cliout.SanitizeForTerminal(derefStr(resp.JSON200.Data.Status)))
 	return nil
 }
 

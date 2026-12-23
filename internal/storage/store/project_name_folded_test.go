@@ -62,9 +62,9 @@ func runProjectNameFolded(t *testing.T, ls *LocalStorage) {
 	// Rename onto an existing folded name is refused; rename keeps name_folded in step.
 	other, err := ls.CreateProject(ctx, &models.Project{Name: "Other"})
 	require.NoError(t, err)
-	_, err = ls.UpdateProjectFields(ctx, other.ID, "äÖ", "", nil, time.Now())
+	_, err = ls.UpdateProjectFields(ctx, other.ID, "äÖ", projDesc(""), nil, time.Now())
 	require.ErrorIs(t, err, storage.ErrDuplicateProjectName)
-	ok, err := ls.UpdateProjectFields(ctx, other.ID, "Renamed", "", nil, time.Now())
+	ok, err := ls.UpdateProjectFields(ctx, other.ID, "Renamed", projDesc(""), nil, time.Now())
 	require.NoError(t, err)
 	require.True(t, ok)
 	got, err := ls.GetProjectByName(ctx, "RENAMED")
