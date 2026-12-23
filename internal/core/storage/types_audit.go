@@ -253,6 +253,25 @@ type AuditChainAnchor struct {
 	// actor cannot raise it to excuse a truncation. Checkpoint and high-water
 	// checks compare chained + PurgedEvents against the certified count.
 	PurgedEvents int64
+	// PurgedBreak is set on an authenticated anchor when a sanctioned purge
+	// removed rows of a chain that did not verify (#5926, v4 layout). It is
+	// covered by the anchor's HMAC and carried by every later purge and key
+	// change; while it is present the chain never verifies.
+	PurgedBreak *AuditPurgedBreak
+}
+
+// AuditPurgedBreak records that a retention purge removed rows of a broken
+// chain (#5926). The rows are gone, so the break can no longer be found by a
+// walk: the signed retention anchor carries the fact instead.
+type AuditPurgedBreak struct {
+	// FirstBrokenID is the first broken row the earliest such purge found.
+	FirstBrokenID uint
+	// Kind is "link" (a row's prev_hash did not link to its predecessor, or
+	// the first row did not match the anchor) or "row" (a row's content did
+	// not recompute to its entry_hash).
+	Kind string
+	// Purges counts the purges that removed rows of a broken chain.
+	Purges int64
 }
 
 // AuditVerifyJobLockKey is the WithSchedulerLock key that admits one background

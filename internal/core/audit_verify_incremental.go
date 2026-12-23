@@ -308,6 +308,7 @@ func (c *KeyorixCore) auditTailCheck(ctx context.Context, maxRows int, forWrite 
 		v.Reason = fmt.Sprintf("head of %s: %s", auditBaseLabel(cp), v.Reason)
 	}
 	v.Checkpointed = true
+	applyPurgedBreak(v, anchor) // #5926: the tail does not reach the purged rows
 	switch {
 	case hwTampered:
 		c.failCheckpoint(v, nil, hwReason)
