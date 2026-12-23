@@ -1,6 +1,8 @@
 package authzdiff
 
 import (
+	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 	"testing"
@@ -16,6 +18,9 @@ func liveHeap() uint64 {
 	return ms.HeapAlloc
 }
 
+// legMemChildEnv marks the child process that does the measurement.
+const legMemChildEnv = "AUTHZDIFF_LEGMEM_CHILD"
+
 // TestLegsReleaseMemoryPerCase pins the memory contract of the sweep: a case
 // builds three legs (core, REST, gRPC), and closing them must give back what
 // they allocated, so the sweep's peak does not grow with the number of cases.
@@ -29,19 +34,40 @@ func liveHeap() uint64 {
 //   - each gRPC connection's two in-memory pipes (1 MiB each) stay reachable
 //     until their deadline timers fire: ~2.1 MB per case while the sweep runs.
 //
+// The figure is process-wide HeapAlloc after a forced GC, so it depends on what
+// the process ran before: in a 54-test -race -cover shard (17-28 MB of live heap
+// and goroutines that earlier tests left behind) one window read 144-229 KB per
+// case against ~59 KB for the test alone. The test therefore re-runs itself in a
+// fresh child process (the same pattern as server/admin's core-dump test) and
+// measures one window there. Retrying and keeping the best window is not an
+// option: the pipes' deadline timers release memory as fast as new cases add it,
+// so later windows read on a level that no longer rises and hide a regression of
+// the second kind above (a 4x larger legConnBuf passed a best-of-3 loop).
+//
 // It runs in the normal test job (no AUTHZDIFF_SWEEP): a few dozen cases take
 // about a second in total.
 func TestLegsReleaseMemoryPerCase(t *testing.T) {
+	if os.Getenv(legMemChildEnv) == "1" {
+		measureLegsReleaseMemory(t)
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestLegsReleaseMemoryPerCase$", "-test.count=1", "-test.v") // #nosec G204 -- re-runs this test binary
+	cmd.Env = append(os.Environ(), legMemChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("fresh-process measurement failed: %v\n%s", err, tail(string(out), 40))
+	}
+	t.Logf("child:\n%s", tail(string(out), 12))
+}
+
+func measureLegsReleaseMemory(t *testing.T) {
 	const (
 		warm  = 8
 		cases = 40
-		// Windows of `cases` cases measured before the test gives up (see below).
-		maxWindows = 3
 		// Live-heap growth allowed per case after a forced GC. Measured: ~2.3 MB
-		// per case on main, ~44 KB after the fix (the two legConnBuf pipes that
-		// the deadline timers still hold). 128 KiB is ~3x above the fixed figure
-		// and ~17x below main, so noise cannot trip it and either regression
-		// cannot hide under it.
+		// per case on main, ~44-59 KB after the fix (the two legConnBuf pipes that
+		// the deadline timers still hold). 128 KiB is ~2-3x above the fixed figure
+		// and ~17x below main; a 4x larger legConnBuf pipe size already fails it.
 		perCaseBudget = 128 << 10
 	)
 	specs := withDerived(t, ops())
@@ -59,33 +85,19 @@ func TestLegsReleaseMemoryPerCase(t *testing.T) {
 		runCase(t, spec, k, tg)
 	}
 
-	// The figure is process-wide HeapAlloc after a forced GC, so on a loaded or
-	// instrumented runner (-race plus coverage, a shard of 54 tests) one window can
-	// read well above the per-case cost: four merge_group runs of authzdiff-1 on
-	// 2026-12-23 read 144-229 KB per case against 18-56 KB for the same test alone
-	// and for the whole shard locally. A real leak is not noise: it grows in every
-	// window. So measure up to maxWindows consecutive windows and fail only if the
-	// best one is still over the budget; the common case stops after one.
-	best := ^uint64(0)
-	for w := 1; w <= maxWindows; w++ {
-		before := liveHeap()
-		for range cases {
-			runCase(t, spec, k, tg)
-		}
-		after := liveHeap()
-
-		var grown uint64
-		if after > before {
-			grown = after - before
-		}
-		perCase := grown / cases
-		t.Logf("window %d: live heap after %d cases: %d -> %d bytes (+%d, %d bytes/case, budget %d)", w, cases, before, after, grown, perCase, perCaseBudget)
-		best = min(best, perCase)
-		if best <= perCaseBudget {
-			break
-		}
+	before := liveHeap()
+	for range cases {
+		runCase(t, spec, k, tg)
 	}
-	if best > perCaseBudget {
-		t.Errorf("legs retain %d bytes per case after close in the best of %d windows (budget %d): a leg's database, core, router, listener or connection is not released", best, maxWindows, perCaseBudget)
+	after := liveHeap()
+
+	var grown uint64
+	if after > before {
+		grown = after - before
+	}
+	perCase := grown / cases
+	t.Logf("live heap after %d cases: %d -> %d bytes (+%d, %d bytes/case, budget %d)", cases, before, after, grown, perCase, perCaseBudget)
+	if perCase > perCaseBudget {
+		t.Errorf("legs retain %d bytes per case after close (budget %d): a leg's database, core, router, listener or connection is not released", perCase, perCaseBudget)
 	}
 }
