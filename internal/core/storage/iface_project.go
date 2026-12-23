@@ -14,8 +14,8 @@ type ProjectStore interface {
 	// Project / Environment management
 	CreateProject(ctx context.Context, project *models.Project) (*models.Project, error)
 	GetProject(ctx context.Context, id uint) (*models.Project, error)
-	// UpdateProjectFields persists ONLY name, description and updated_at — plus
-	// require_mfa when (and only when) requireMFA is non-nil — onto a LIVE
+	// UpdateProjectFields persists ONLY name, updated_at — plus description when
+	// description is non-nil and require_mfa when requireMFA is non-nil — onto a LIVE
 	// project row: "UPDATE projects SET ... WHERE id = ? AND deleted_at IS
 	// NULL". matched=false (no error) means the project is gone; the caller must
 	// not report success.
@@ -34,7 +34,12 @@ type ProjectStore interface {
 	//     core.UpdateProject only audits when ITS OWN argument changes the
 	//     value it read. requireMFA is a pointer here so "I am not changing
 	//     this flag" is expressible, and a nil one never reaches the UPDATE.
-	UpdateProjectFields(ctx context.Context, id uint, name, description string, requireMFA *bool, updatedAt time.Time) (matched bool, err error)
+	//
+	// description is a pointer for the same reason (#5892): a caller that did not
+	// send one must not read the stored value and write it back, because that
+	// read-then-write loses a concurrent description edit. nil leaves the column
+	// out of the SET list; a pointer to "" clears it.
+	UpdateProjectFields(ctx context.Context, id uint, name string, description *string, requireMFA *bool, updatedAt time.Time) (matched bool, err error)
 	DeleteProject(ctx context.Context, id uint) error
 	// DeleteProjectIfEmpty atomically enforces DeleteProject(force=false)'s guard —
 	// reject the delete if the project still has any live secret — and, only when the

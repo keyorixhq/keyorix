@@ -7871,7 +7871,7 @@ func (w *FaultyStorage) UpdateNotificationRetryPolicy(ctx context.Context, chann
 	return w.real.UpdateNotificationRetryPolicy(ctx, channelID, maxRetries, backoffMs)
 }
 
-func (w *FaultyStorage) UpdateProjectFields(ctx context.Context, id uint, name string, description string, requireMFA *bool, updatedAt time.Time) (bool, error) {
+func (w *FaultyStorage) UpdateProjectFields(ctx context.Context, id uint, name string, description *string, requireMFA *bool, updatedAt time.Time) (bool, error) {
 	fire, kind, injected := w.check("UpdateProjectFields")
 	if fire {
 		switch kind {

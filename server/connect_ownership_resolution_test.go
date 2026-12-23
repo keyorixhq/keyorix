@@ -105,7 +105,7 @@ func TestResolveConnectorOwnership_RenameFailsBoot(t *testing.T) {
 	require.NoError(t, err)
 
 	// Rename the project after the binding was recorded.
-	matched, err := st.UpdateProjectFields(ctx, project.ID, "payments-renamed", project.Description, nil, time.Now())
+	matched, err := st.UpdateProjectFields(ctx, project.ID, "payments-renamed", projDesc(project.Description), nil, time.Now())
 	require.NoError(t, err)
 	require.True(t, matched)
 
