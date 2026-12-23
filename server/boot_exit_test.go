@@ -151,6 +151,7 @@ func TestBootExitCode_StorageStep(t *testing.T) {
 	}{
 		{"session_replication_role", &appstorage.NonOriginReplicationRoleError{Role: "replica"}, exitOperatorFix},
 		{"projects name fold collision", fmt.Errorf("failed to migrate database: %w", &appstorage.FoldCollisionError{Table: "projects", Column: "name_folded", Groups: 1}), exitOperatorFix},
+		{"sqlite data directory not writable (#5982)", &appstorage.ReadOnlyDatabaseError{Op: "failed to connect to database", Dir: "/data", Err: errors.New("attempt to write a readonly database (1544)")}, exitOperatorFix},
 		{"users name fold collision stays 1", fmt.Errorf("failed to migrate database: %w", &appstorage.FoldCollisionError{Table: "users", Column: "username_folded", Groups: 1}), 1},
 		{"other migration failure stays 1", fmt.Errorf("failed to migrate database: %w", errors.New("syntax error")), 1},
 		{"database down stays 75", fmt.Errorf("failed to connect to postgres: %w", refused), exitDependencyDown},
