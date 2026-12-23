@@ -37,25 +37,26 @@ type KeyorixSecretData struct {
 	Ref string `json:"ref"`
 }
 
-// PrunePolicy controls what happens to a target Secret when the upstream Keyorix
-// reference it was built from is confirmed gone or access to it is confirmed revoked.
-// See KeyorixSecretSpec.PrunePolicy for the full reasoning.
+// PrunePolicy controls what happens to a target Secret when the Keyorix server confirms
+// the upstream reference it was built from is gone (a 404 carrying the server's
+// secret_not_found reason). A 401 or a 403 is never "gone". See
+// KeyorixSecretSpec.PrunePolicy for the full reasoning.
 // +kubebuilder:validation:Enum=Keep;Delete
 type PrunePolicy string
 
 const (
 	// PrunePolicyKeep leaves the target Secret's last-known value untouched. The
-	// confirmed-gone/revoked state is still surfaced distinctly on the Ready
+	// confirmed-gone state is still surfaced distinctly on the Ready
 	// condition (reason UpstreamSecretGone) — it just
 	// isn't acted on. Not the default (see PrunePolicyDelete) — an explicit
 	// opt-in for deployments that prefer availability over immediate reap.
 	PrunePolicyKeep PrunePolicy = "Keep"
 	// PrunePolicyDelete (the default) actively removes the target Secret the
-	// moment the upstream reference is confirmed gone or access is confirmed
-	// revoked. The mass-revocation circuit breaker (see the controller package's
+	// moment the server confirms the upstream reference is gone. The
+	// mass-revocation circuit breaker (see the controller package's
 	// massRevocationSuspected) bounds this default's blast radius when many
-	// KeyorixSecrets sharing one TokenSecretRef are confirmed gone/revoked at
-	// once — a shared credential rotation, not independent per-secret events.
+	// KeyorixSecrets sharing one TokenSecretRef are gone or refused at once — a
+	// shared credential event, not independent per-secret events.
 	PrunePolicyDelete PrunePolicy = "Delete"
 )
 
@@ -121,26 +122,32 @@ type KeyorixSecretSpec struct {
 	// +listType=map
 	// +listMapKey=secretKey
 	Data []KeyorixSecretData `json:"data"`
-	// PrunePolicy controls what happens to the target Secret when the upstream
-	// Keyorix reference is confirmed gone or this CR's access to it confirmed revoked
-	// (404/403). A 401 (the operator's own token rejected) never wipes whatever this
-	// says: the Secret is kept; the Ready condition keeps its historical reason
-	// UpstreamAccessRevoked and its message starts with KeyorixAuthFailed. Delete
+	// PrunePolicy controls what happens to the target Secret when the Keyorix server
+	// confirms the upstream reference is gone: an HTTP 404 carrying
+	// details.reason "secret_not_found" (the secret was deleted, or this token may no
+	// longer see it). Nothing else is "gone", whatever this says: a 401 (the operator's
+	// own token rejected) keeps the Secret, the Ready condition keeps its historical
+	// reason UpstreamAccessRevoked and its message starts with KeyorixAuthFailed; a 403
+	// without a recognised code (a proxy, a WAF, a network rule, or a grant that was
+	// removed or is being repaired) keeps the Secret with Ready reason
+	// KeyorixAccessDenied. Removing a grant therefore does not clear the cluster copy;
+	// delete the secret in Keyorix, or suspend it with clear_synced_copies. Delete
 	// (the default, restored 2026-09-25 — coordinator inbox item 1, reversing a brief
-	// default-Keep regression) actively removes the target Secret the moment a 404/403
-	// is confirmed: a secret confirmed gone or access confirmed revoked must not stay
-	// readable in the cluster indefinitely.
+	// default-Keep regression) actively removes the target Secret the moment the
+	// server confirms the secret is gone: a deleted secret must not stay readable in
+	// the cluster indefinitely.
 	// Keep leaves the Secret's last-known value untouched instead — the
-	// confirmed-gone/revoked state is still surfaced distinctly on the Ready
+	// confirmed-gone state is still surfaced distinctly on the Ready
 	// condition, just not acted on — for deployments that prefer availability over
 	// immediate reap.
 	//
 	// TokenSecretRef is commonly SHARED across several KeyorixSecrets, so a single
-	// grant revocation can read as a simultaneous 404/403 on every one of them at
-	// once (a rotated credential reads as 401, which never wipes) — the mass-revocation
+	// upstream event can read as a simultaneous gone answer on every one of them at
+	// once (a rotated credential reads as 401 and a removed grant as 403, which never
+	// wipe) — the mass-revocation
 	// circuit breaker (controller package: massRevocationSuspected) is what bounds
 	// that blast radius now, not the PrunePolicy default: when enough KeyorixSecrets
-	// sharing a token are confirmed gone/revoked at once, NONE of them are wiped
+	// sharing a token are gone or refused at once, NONE of them are wiped
 	// (regardless of PrunePolicy=Delete) until acknowledged via the
 	// keyorix.io/confirm-prune annotation.
 	// +kubebuilder:validation:Enum=Keep;Delete
