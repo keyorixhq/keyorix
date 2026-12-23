@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
+
+	"github.com/keyorixhq/keyorix/internal/secretenv"
 )
 
 // CAFileEnv names the variable that points keyorix-mcp at a PEM CA file, the same
@@ -42,17 +43,18 @@ func (c *KeyorixClient) SetCAFile(path string) error {
 }
 
 func loadCAPool(path string) (*x509.CertPool, error) {
-	f, err := os.Open(path) // #nosec G304 -- operator-configured CA file path
+	f, info, err := secretenv.OpenRegular(path, 0)
 	if err != nil {
+		if errors.Is(err, secretenv.ErrNotRegular) {
+			return nil, fmt.Errorf("%s: %s is not a regular file", CAFileEnv, path)
+		}
 		return nil, fmt.Errorf("%s: cannot open CA file: %w", CAFileEnv, err)
 	}
 	defer f.Close() //nolint:errcheck
-	info, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("%s: cannot stat CA file %s: %w", CAFileEnv, path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: %s is not a regular file", CAFileEnv, path)
+	// The CA file is the only trust anchor: refuse one that group or others can
+	// write, as the CLI does (cli/internal/apiclient/ca_file.go).
+	if perm := info.Mode().Perm(); perm&0o022 != 0 {
+		return nil, fmt.Errorf("%s: CA file %s has permissions %#o: writable by group or others, refusing to trust it; fix with chmod go-w %s", CAFileEnv, path, perm, path)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxCAFileBytes+1))
 	if err != nil {
