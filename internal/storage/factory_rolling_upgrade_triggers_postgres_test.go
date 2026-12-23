@@ -47,7 +47,7 @@ VALUES (1, 1, 'marker-probe', true, 'suspended', true, now(), now())`).Error)
 	require.True(t, marker())
 
 	// Upgrade path: no trigger, a row an old binary left stale.
-	require.NoError(t, db.Exec("DROP TRIGGER "+store.SecretSuspendMarkerTrigger+" ON secret_nodes").Error)
+	require.NoError(t, db.Exec("DROP TRIGGER "+store.SecretSuspendMarkerTrigger+" ON secret_nodes").Error) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- the trigger name is a package constant, no external input
 	require.NoError(t, db.Exec("UPDATE secret_nodes SET status = 'active' WHERE name = 'marker-probe'").Error)
 	require.True(t, marker(), "fixture: without the trigger the marker survives the resume")
 	_, err = createStorageClosedAtCleanup(t, cfg)
