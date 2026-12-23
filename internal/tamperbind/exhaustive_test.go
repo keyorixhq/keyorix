@@ -1,7 +1,6 @@
 package tamperbind
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -105,14 +104,6 @@ type excludedClass struct {
 
 var excludedClasses = []excludedClass{
 	{
-		name: "class-a-metadata-shape",
-		ref:  "KTAMPER-1-A",
-		matches: func(v violation) bool {
-			return v.col.String() == "secret_versions.encryption_metadata" && v.path == "secret-read" &&
-				isPlaintextMarker(v.dmg.raw) && strings.Contains(v.msg, "returned different plaintext")
-		},
-	},
-	{
 		name: "class-b-version-label",
 		ref:  "KTAMPER-1-B",
 		matches: func(v violation) bool {
@@ -120,16 +111,6 @@ var excludedClasses = []excludedClass{
 				v.path == "secret-read" && strings.Contains(v.msg, rollbackPrefix)
 		},
 	},
-}
-
-// isPlaintextMarker mirrors the reader's classification of a metadata document
-// that carries no fields. Derived from the reader's rule, not from a list of spellings.
-func isPlaintextMarker(raw []byte) bool {
-	if len(raw) == 0 {
-		return true
-	}
-	var m map[string]json.RawMessage
-	return json.Unmarshal(raw, &m) == nil && len(m) == 0
 }
 
 // staleClasses names every class in classes that matches none of vs. A class that
