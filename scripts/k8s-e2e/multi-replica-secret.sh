@@ -40,6 +40,7 @@ NS="kmrs"
 REL="kmrs"
 DEPLOY="${REL}-keyorix-server"
 WORK_DIR="$(mktemp -d)"
+WRITER_PID=""
 chmod 700 "$WORK_DIR"
 PORT_FORWARD_PIDS=()
 
@@ -48,6 +49,7 @@ log() { echo "==> $1"; }
 
 cleanup() {
     log "Cleaning up"
+    [ -n "${WRITER_PID:-}" ] && kill "$WRITER_PID" >/dev/null 2>&1 || true
     for pid in "${PORT_FORWARD_PIDS[@]:-}"; do
         [ -n "$pid" ] && kill "$pid" >/dev/null 2>&1 || true
     done
@@ -104,6 +106,15 @@ ready_count() {
     kubectl -n "$NS" get pods -l app.kubernetes.io/component=server \
         -o jsonpath='{range .items[*]}{.status.containerStatuses[0].ready}{"\n"}{end}' | grep -c '^true$' || true
 }
+wait_ready_2() { # wait_ready_2 <label>: helm --wait returns at maxUnavailable (1 of 2), so poll for both
+    local _
+    for _ in $(seq 1 60); do
+        [ "$(ready_count)" = "2" ] && return 0
+        sleep 3
+    done
+    kubectl -n "$NS" get pods -o wide >&2 || true
+    fail "$1: expected 2 Ready replicas, got $(ready_count)"
+}
 port_forward() {
     # port_forward <target> <local>:<remote>; registers the PID for cleanup.
     kubectl -n "$NS" port-forward "$1" "$2" >/dev/null 2>&1 &
@@ -124,8 +135,8 @@ annotation_fp() { # annotation_fp <manifest file>
     sed -n 's/^    keyorix.io\/dek-fingerprint: "\([0-9a-f]*\)"$/\1/p' "$1"
 }
 db_epoch() {
-    kubectl -n "$NS" exec "${REL}-keyorix-postgresql-0" -- \
-        psql -U keyorix -d keyorix -tAc "SELECT value FROM system_metadata WHERE key = 'dek.epoch'" 2>/dev/null | tr -d '[:space:]'
+    kubectl -n "$NS" exec "deploy/${REL}-keyorix-postgresql" -- \
+        psql -U keyorix -d keyorix -tAc "SELECT value FROM system_metadata WHERE key = 'dek.epoch'" | tr -d '[:space:]'
 }
 scale_to_zero() {
     kubectl -n "$NS" scale "deploy/$DEPLOY" --replicas=0 >/dev/null
@@ -167,7 +178,7 @@ HA_SETS=(
 helm install "$REL" "$REPO_ROOT/deploy/helm/keyorix" -n "$NS" "${HA_SETS[@]}" \
     --set server.keysSecret.name=kmrs-keys-1 --wait --timeout 300s >/dev/null \
     || fail "helm install --wait (Secret mode, 2 replicas) failed"
-[ "$(ready_count)" = "2" ] || fail "expected 2 Ready replicas, got $(ready_count)"
+wait_ready_2 "first install"
 kubectl -n "$NS" get pvc -o name | grep -q 'server-keys' && fail "Secret mode created a keys PVC"
 kubectl -n "$NS" get configmap "${DEPLOY}-config" -o jsonpath='{.data.keyorix\.yaml}' | grep -q 'key_dir_lock: database' \
     || fail "the server config lacks key_dir_lock: database"
@@ -175,12 +186,20 @@ read -r POD1 POD2 <<<"$(server_pods | tr '\n' ' ')"
 if kubectl -n "$NS" exec "$POD1" -c server -- sh -c 'touch /app/keys/probe' >/dev/null 2>&1; then
     fail "the server's key directory is writable"
 fi
-[ "$(db_epoch)" = "$FP1" ] || fail "the database's dek.epoch is not the key Secret's fingerprint"
+[ "$(db_epoch)" = "$FP1" ] || fail "the database's dek.epoch ($(db_epoch)) is not the key Secret's fingerprint ($FP1)"
 log "Both replicas Ready ($POD1, $POD2) on kmrs-keys-1 (DEK fingerprint $FP1), keys read-only"
 
 # --- 3. cross-replica write/read ---
 kubectl -n "$NS" get secret "${REL}-keyorix-secure-baseline" -o jsonpath='{.data.server\.crt}' | base64 -d >"$WORK_DIR/server-ca.pem"
-login() { # login <port>
+chmod 600 "$WORK_DIR/server-ca.pem" # the CLI refuses a group- or world-writable CA file
+LAST_TOTP_STEP=0
+login() { # login <port>; each login uses the NEXT 30 s TOTP step and waits when that step was already used
+    local target=$(( $(date +%s) / 30 + 1 ))
+    while [ "$target" -le "$LAST_TOTP_STEP" ]; do
+        sleep 5
+        target=$(( $(date +%s) / 30 + 1 ))
+    done
+    LAST_TOTP_STEP="$target"
     KEYORIX_PASSWORD="$ADMIN_PASSWORD" KEYORIX_MFA_CODE="$(totp "$MFA_SECRET" 30)" \
         kx login --server "https://localhost:$1" --username admin >/dev/null || fail "login on :$1 failed"
 }
@@ -228,13 +247,14 @@ EOF
 )
 admin() { (cd "$WS" && KEYORIX_DB_PASSWORD_FILE="$WORK_DIR/db-password" "$SERVER_BIN" admin "$@" --config keyorix.yaml); }
 admin encryption rotate --confirm --passphrase-file "$WORK_DIR/master-password" >"$WORK_DIR/rotate.log" 2>&1 \
-    || { tail -5 "$WORK_DIR/rotate.log" >&2; fail "admin encryption rotate in the workspace failed"; }
+    || { tail -5 "$WORK_DIR/rotate.log" >&2; kubectl -n "$NS" logs "deploy/${REL}-keyorix-postgresql" --tail 15 >&2 || true
+         fail "admin encryption rotate in the workspace failed"; }
 admin encryption key-secret export --passphrase-file "$WORK_DIR/master-password" \
     --name kmrs-keys-2 --namespace "$NS" --out "$WORK_DIR/keys-2.yaml" >/dev/null 2>&1 \
     || fail "key-secret export after the rotation failed"
 FP2="$(annotation_fp "$WORK_DIR/keys-2.yaml")"
 [ -n "$FP2" ] && [ "$FP2" != "$FP1" ] || fail "the rotation did not produce a new DEK fingerprint"
-[ "$(db_epoch)" = "$FP2" ] || fail "the database's dek.epoch is not the new Secret's fingerprint"
+[ "$(db_epoch)" = "$FP2" ] || fail "the database's dek.epoch ($(db_epoch)) is not the new Secret's fingerprint ($FP2)"
 kubectl create -f "$WORK_DIR/keys-2.yaml" >/dev/null || fail "kubectl create of the new key Secret failed"
 stop_port_forwards
 log "Rotated: DEK fingerprint $FP1 -> $FP2, new Secret kmrs-keys-2"
@@ -259,7 +279,7 @@ log "Refused as expected: $REFUSED"
 helm upgrade "$REL" "$REPO_ROOT/deploy/helm/keyorix" -n "$NS" --reuse-values \
     --set server.keysSecret.name=kmrs-keys-2 --set server.replicas=2 --wait --timeout 300s >/dev/null \
     || fail "helm upgrade to the new key Secret failed"
-[ "$(ready_count)" = "2" ] || fail "after the upgrade: expected 2 Ready replicas, got $(ready_count)"
+wait_ready_2 "after the upgrade"
 read -r POD1 POD2 <<<"$(server_pods | tr '\n' ' ')"
 port_forward "pod/$POD1" 18293:8080
 port_forward "pod/$POD2" 18294:8080
@@ -274,12 +294,124 @@ log "Both replicas on kmrs-keys-2 read the secret"
 log "Rolling restart"
 kubectl -n "$NS" rollout restart "deploy/$DEPLOY" >/dev/null
 kubectl -n "$NS" rollout status "deploy/$DEPLOY" --timeout 300s >/dev/null || fail "rolling restart did not complete"
-[ "$(ready_count)" = "2" ] || fail "after the rolling restart: expected 2 Ready replicas, got $(ready_count)"
+wait_ready_2 "after the rolling restart"
 read -r POD1 _ <<<"$(server_pods | tr '\n' ' ')"
 port_forward "pod/$POD1" 18295:8080
 login 18295
 [ "$(read_value)" = "kmrs-cross-replica-value" ] || fail "the secret does not read after the rolling restart"
 stop_port_forwards
+
+# --- 5b. kill a replica during writes; helm upgrade with two replicas under writes ---
+# A writer loop creates one secret per iteration through a port-forward to a pod
+# picked from the live pod list (alternating), and records a name in acked.txt only
+# when the CLI exits 0 (the server acknowledged it). A failed attempt (the pod is
+# being killed or replaced) is recorded in failed.txt and is not a loss. After each
+# disturbance every acked name must be listed through both replicas.
+ACKED="$WORK_DIR/acked.txt"
+FAILED="$WORK_DIR/failed.txt"
+: >"$ACKED"
+: >"$FAILED"
+writer() {
+    local i=0 pods target name pf
+    while [ ! -e "$WORK_DIR/stop-writer" ]; do
+        i=$((i + 1))
+        name="kmrs-load-$i"
+        pods="$(server_pods | tr '\n' ' ')"
+        # shellcheck disable=SC2086
+        set -- $pods
+        [ "$#" -gt 0 ] || { sleep 1; continue; }
+        shift $((i % $#))
+        target="$1"
+        kubectl -n "$NS" port-forward "pod/$target" 18298:8080 >/dev/null 2>&1 &
+        pf=$!
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            (exec 3<>/dev/tcp/127.0.0.1/18298) 2>/dev/null && exec 3>&- && break
+            sleep 0.5
+        done
+        printf '%s' "$name" >"$CLI_HOME/load-value.txt"
+        if (cd "$CLI_HOME" && timeout 20 env HOME="$CLI_HOME" KEYORIX_CA_FILE="$WORK_DIR/server-ca.pem" "$CLI_BIN" secret create \
+            --name "$name" --from-file ./load-value.txt --project 1 --environment 1 >/dev/null 2>"$WORK_DIR/writer.err"); then
+            echo "$name" >>"$ACKED"
+        else
+            echo "$name" >>"$FAILED"
+        fi
+        kill "$pf" >/dev/null 2>&1 || true
+        wait "$pf" 2>/dev/null || true
+    done
+}
+start_writer() { rm -f "$WORK_DIR/stop-writer"; writer & WRITER_PID=$!; }
+stop_writer() {
+    : >"$WORK_DIR/stop-writer"
+    [ -n "$WRITER_PID" ] && wait "$WRITER_PID" 2>/dev/null || true
+    WRITER_PID=""
+}
+wait_acked() { # wait_acked <count>: block until acked.txt has at least <count> lines
+    for _ in $(seq 1 180); do
+        [ "$(wc -l <"$ACKED")" -ge "$1" ] && return 0
+        sleep 1
+    done
+    tail -n 3 "$WORK_DIR/writer.err" >&2 || true
+    fail "the writer acknowledged fewer than $1 writes in 180 s"
+}
+verify_acked() { # verify_acked <label>: every acknowledged name is listed through each replica
+    local label="$1" p missing listed
+    read -r POD1 POD2 <<<"$(server_pods | tr '\n' ' ')"
+    for p in "$POD1" "$POD2"; do
+        listed=0
+        for _ in 1 2 3 4 5; do # a fresh port-forward can refuse its first connection
+            port_forward "pod/$p" 18298:8080 # the CLI credentials name https://localhost:18298
+            if kx secret list --project 1 --limit 100 >"$WORK_DIR/list.txt" 2>"$WORK_DIR/list.err"; then
+                listed=1
+                break
+            fi
+            stop_port_forwards
+            sleep 3
+        done
+        [ "$listed" = "1" ] || { tail -n 3 "$WORK_DIR/list.err" >&2; fail "$label: secret list through $p failed"; }
+        missing=0
+        while read -r name; do
+            grep -qw -- "$name" "$WORK_DIR/list.txt" || { missing=$((missing + 1)); echo "missing through $p: $name" >&2; }
+        done <"$ACKED"
+        [ "$missing" = "0" ] || fail "$label: $missing acknowledged write(s) lost, seen through $p"
+        stop_port_forwards
+    done
+    log "$label: all $(wc -l <"$ACKED") acknowledged writes listed through both replicas ($(wc -l <"$FAILED") attempts failed unacknowledged)"
+}
+
+log "Kill one replica during writes"
+read -r POD1 POD2 <<<"$(server_pods | tr '\n' ' ')"
+# The CLI credentials name the server URL, so log in once on the writer's port (18298): the
+# token is the same whichever pod that port-forward reaches.
+port_forward "pod/$POD1" 18298:8080
+login 18298
+stop_port_forwards
+start_writer
+wait_acked 6
+BEFORE_KILL="$(wc -l <"$ACKED")"
+kubectl -n "$NS" delete pod "$POD1" --grace-period=0 --force >/dev/null 2>&1 || fail "could not kill $POD1"
+log "Killed $POD1 after $BEFORE_KILL acknowledged writes"
+wait_acked $((BEFORE_KILL + 8))
+for _ in $(seq 1 60); do
+    [ "$(ready_count)" = "2" ] && break
+    sleep 3
+done
+[ "$(ready_count)" = "2" ] || fail "the killed replica was not replaced (Ready: $(ready_count))"
+stop_writer
+verify_acked "after killing a replica"
+
+log "helm upgrade with two replicas, under writes"
+# A new image tag (same build) is a real pod-template change: a rolling update.
+docker tag "keyorix-server:${IMAGE_TAG}" "keyorix-server:${IMAGE_TAG}-up"
+kind load docker-image "keyorix-server:${IMAGE_TAG}-up" --name "$CLUSTER_NAME" >/dev/null
+start_writer
+wait_acked $(($(wc -l <"$ACKED") + 4))
+helm upgrade "$REL" "$REPO_ROOT/deploy/helm/keyorix" -n "$NS" --reuse-values \
+    --set server.image.tag="${IMAGE_TAG}-up" --wait --timeout 300s >/dev/null \
+    || { stop_writer; fail "helm upgrade with two replicas failed"; }
+wait_acked $(($(wc -l <"$ACKED") + 4))
+stop_writer
+wait_ready_2 "after the upgrade"
+verify_acked "after helm upgrade with two replicas"
 
 # --- 6. verify-audit ---
 log "verify-audit against the release's database (replicas stopped)"

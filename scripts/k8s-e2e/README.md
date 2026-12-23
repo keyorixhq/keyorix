@@ -1,8 +1,11 @@
 # scripts/k8s-e2e
 
 Real-cluster end-to-end journeys for the Kubernetes delivery paths (`run.sh`,
-`make k8s-e2e`; needs Docker, kind, helm, kubectl, openssl, go). Manual target,
-not run in CI. Flow and journey list: the header of `run.sh`.
+`make k8s-e2e`; needs Docker, kind, helm, kubectl, openssl, go). J1 to J6 run
+nightly in the workflow "Kubernetes e2e (nightly)"
+(`.github/workflows/k8s-e2e-nightly.yml`; a passing run:
+https://github.com/keyorixhq/keyorix/actions/runs/51037483404). `multi-replica-secret.sh`
+below is a manual target, not run in CI. Flow and journey list: the header of `run.sh`.
 
 | Journey | Covers |
 |---|---|
@@ -55,7 +58,18 @@ docs/multi-replica-keys.md) on its own kind cluster (`ha-secret-keys-1-kmrs`):
   `admin encryption rotate`, `key-secret export` as a new Secret): a pod on the old
   Secret is refused (DEK epoch), `helm upgrade` to the new one brings both back and
   the secret still reads;
-- a rolling restart, then `admin verify-audit` with the checkpoint key: VALID.
+- a rolling restart;
+- one replica killed (`kubectl delete pod --force`) during a stream of
+  `secret create` calls, then a `helm upgrade` to a new image tag under the same
+  stream: every write the CLI acknowledged is listed through both replicas
+  (unacknowledged attempts are allowed to fail);
+- `admin verify-audit` with the checkpoint key: VALID.
+
+Status (2026-12-23, VM run, docs/operations/pg-pilot-proof.md 6.5): install,
+cross-replica write and read, rolling restart, kill and upgrade under writes and the
+audit chain pass on a kind cluster; the DEK rotation step could not connect from the
+host to the chart's PostgreSQL through `kubectl port-forward`, so the whole script has
+not yet run to its end.
 
 Key material stays in a 0700 work directory and is never printed. Knobs:
 `KEYORIX_KMRS_CLUSTER`, `KEYORIX_KMRS_KEEP_CLUSTER=1`, `KEYORIX_KMRS_IMAGE_TAG`.
