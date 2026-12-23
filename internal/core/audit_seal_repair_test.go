@@ -124,7 +124,7 @@ func TestRepairRow_Refused_WritesNothing(t *testing.T) {
 
 		same := repairReq(orig, modified)
 		same.Approver = "OPS-ONCALL"
-		apply(same, "two different people")
+		apply(same, "two different names")
 
 		other := repairReq(orig, modified)
 		other.Rows[0].CertifiedHash = modified.PrevHash
