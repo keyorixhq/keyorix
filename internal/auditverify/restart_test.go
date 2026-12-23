@@ -25,6 +25,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
 const (
@@ -145,11 +146,26 @@ func (c *restartChain) genesis(dep string, segment int, digest string, id uint) 
 		Description: fmt.Sprintf("audit chain restarted: segment %d opened (record %s)", segment, digest),
 		EventTime:   time.Date(2026, 12, 20, 10, 15, 3, 0, time.UTC), PrevHash: prev, EntryHash: "pending", HashVersion: &v}
 	require.NoError(c.t, c.db.Create(row).Error)
+	if id != 0 && c.db.Dialector.Name() == "postgres" {
+		// An explicit id leaves the sequence behind it; on Postgres an id gap
+		// is spent sequence values (F15), so spend them.
+		c.exec("SELECT setval(pg_get_serial_sequence('audit_events', 'id'), ?)", id)
+	}
 	got := c.rows(uint64(row.ID), uint64(row.ID))
 	require.Len(c.t, got, 1)
 	hash := auditverify.ComputeGenesisEntryHash(got[0], prev, segment, digest)
 	require.NoError(c.t, c.db.Model(&models.AuditEvent{}).Where("id = ?", row.ID).Update("entry_hash", hash).Error)
+	c.freshStore()
 	return uint64(row.ID)
+}
+
+// freshStore gives the trail a new store after a row was written past its
+// append. The old store's cached chain head no longer names the head row, so
+// its next append would roll back once and, on Postgres, spend a sequence
+// value: the rows after the genesis row would not be genesis+1, +2, ...
+func (c *restartChain) freshStore() {
+	c.local = store.NewLocalStorage(c.db)
+	c.log = c.local.LogAuditEvent
 }
 
 // restart closes ids from..tail (from segment 1's genesis hash) with breaks,
@@ -336,10 +352,13 @@ func TestRestart_RowPastBreak1000RewrittenAfterRestart_Broken(t *testing.T) {
 	onBothBackends(t, func(t *testing.T, e depEnv) {
 		c := newRestartChain(e, depA, 1001)
 		c.exec("UPDATE audit_events SET description = description || ' forged' WHERE id > 4")
+		// One read for the 1,000 rows: c.entryHash opens a connection pool
+		// per call, which exhausts Postgres's max_connections (53300).
 		var breaks []auditverify.SegmentBreak
-		for id := uint64(5); id < 5+1000; id++ {
-			breaks = append(breaks, auditverify.SegmentBreak{ID: id, Kind: auditverify.BreakModified, EntryHash: c.entryHash(id)})
+		for _, r := range c.rows(5, 5+1000-1) {
+			breaks = append(breaks, auditverify.SegmentBreak{ID: r.ID, Kind: auditverify.BreakModified, EntryHash: r.EntryHash})
 		}
+		require.Len(t, breaks, 1000)
 		c.restart(1, 1005, breaks, 1001)
 		c.certify(1006)
 		r := c.verify(auditverify.Options{})
