@@ -41,6 +41,8 @@ func refuseUnlessAuthorized(w http.ResponseWriter, r *http.Request, allowed bool
 			// neither a 403/404 status nor a note otherwise, so AuditSecretValueReadDenials
 			// would write no row. A no-op on routes without a note.
 			core.NoteSecretReadDenial(r.Context(), core.SecretReadDeniedInternalError)
+			// The body is the fixed message; the driver cause goes to the log (#5978).
+			log.Printf("authorization lookup failed, refusing (HTTP 503): %s", core.StorageReadFaultDetail(err))
 			w.Header().Set("Retry-After", authorizeLookupUnavailableRetryAfter)
 			sendError(w, "ServiceUnavailable", authorizeLookupUnavailableMessage, http.StatusServiceUnavailable, nil)
 			return true
