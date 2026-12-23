@@ -38,6 +38,7 @@ var nameTextRecordTypes = map[string]bool{
 	"models.DynamicSecretConfig":        true,
 	"models.SecretTemplate":             true,
 	"models.RejectionReasonTemplate":    true,
+	"models.PersonalAccessToken":        true,
 	"storage.RotationPolicyFieldUpdate": true,
 	"storage.SecretTemplateFieldUpdate": true,
 }

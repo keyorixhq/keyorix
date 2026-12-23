@@ -2704,6 +2704,18 @@ type CreateSecretTemplateJSONBody struct {
 	RotationHintDays   *int    `json:"rotation_hint_days,omitempty"`
 }
 
+// UpdateSecretTemplateJSONBody defines parameters for UpdateSecretTemplate.
+type UpdateSecretTemplateJSONBody struct {
+	DefaultClassification *string `json:"default_classification,omitempty"`
+
+	// DefaultTags Comma-separated tag names.
+	DefaultTags        *string `json:"default_tags,omitempty"`
+	Description        *string `json:"description,omitempty"`
+	DescriptionPattern *string `json:"description_pattern,omitempty"`
+	Name               string  `json:"name"`
+	RotationHintDays   *int    `json:"rotation_hint_days,omitempty"`
+}
+
 // ListSecretsParams defines parameters for ListSecrets.
 type ListSecretsParams struct {
 	ProjectId     *int    `form:"project_id,omitempty" json:"project_id,omitempty"`
@@ -3224,6 +3236,9 @@ type ResolveSecretAccessRequestJSONRequestBody ResolveSecretAccessRequestJSONBod
 
 // CreateSecretTemplateJSONRequestBody defines body for CreateSecretTemplate for application/json ContentType.
 type CreateSecretTemplateJSONRequestBody CreateSecretTemplateJSONBody
+
+// UpdateSecretTemplateJSONRequestBody defines body for UpdateSecretTemplate for application/json ContentType.
+type UpdateSecretTemplateJSONRequestBody UpdateSecretTemplateJSONBody
 
 // CreateSecretJSONRequestBody defines body for CreateSecret for application/json ContentType.
 type CreateSecretJSONRequestBody CreateSecretJSONBody

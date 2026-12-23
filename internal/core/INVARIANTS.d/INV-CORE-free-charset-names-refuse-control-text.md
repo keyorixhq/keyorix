@@ -1,6 +1,6 @@
 - **INV-CORE-free-charset-names-refuse-control-text** A new secret, folder, rotation
-  policy, notification channel, dynamic-secret config, secret template or rejection reason
-  template name never holds a control character, a bidirectional formatting character or
+  policy, notification channel, dynamic-secret config, secret template, rejection reason
+  template or personal access token name never holds a control character, a bidirectional formatting character or
   invalid UTF-8: `checkNameText` (`pkg/textsafety.CheckName`) runs on the raw name, before
   any normalisation, on every create path and on every rename or update that changes the
   name. The name is refused with the path's own validation error (field named, name not
