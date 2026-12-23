@@ -181,7 +181,7 @@ func TestRestartChain_RefusesUnbrokenChain(t *testing.T) {
 	e.unchanged(t)
 }
 
-func TestRestartChain_NoRollbackCheck_RequiresAcknowledgement(t *testing.T) {
+func TestRestartChain_NoAnchorSource_RequiresAcknowledgement(t *testing.T) {
 	e := newRestartChainEnv(t)
 	e.forge(t, 5)
 	restartChainSetFlags(5)
