@@ -41,14 +41,14 @@ func TestAuditDeploymentBinding_RetentionAnchorOfAnotherDeploymentIgnored(t *tes
 			return a != nil
 		}
 		setAuditDeployment(c, "dep-A")
-		require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 5, "prev", "entry", 4))
+		require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 5, "prev", "entry", 4, nil))
 		assert.True(t, load(), "this deployment's anchor")
 		setAuditDeployment(c, "dep-B")
 		assert.False(t, load(), "an anchor of another deployment is no seed point")
 		setAuditDeployment(c, "")
 		assert.False(t, load(), "a v3 anchor on an unbound server")
 
-		require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 5, "prev", "entry", 4))
+		require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 5, "prev", "entry", 4, nil))
 		assert.True(t, load(), "a v2 anchor on an unbound server")
 		setAuditDeployment(c, "dep-A")
 		assert.False(t, load(), "a pre-binding anchor on a bound server")
