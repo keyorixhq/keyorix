@@ -43,9 +43,9 @@ const (
 	// azureRollbackTimeout bounds the removal of a newly added secret after its store failed,
 	// and the lookup and removal of a secret whose addPassword reply was unreadable.
 	azureRollbackTimeout = 30 * time.Second
-	// azureSecretNamePrefix starts the displayName of every secret this executor adds; the
+	// azureAttemptNamePrefix starts the displayName of every secret this executor adds; the
 	// rest is a per-attempt random nonce (azureAttemptDisplayName).
-	azureSecretNamePrefix = "keyorix-rotated-"
+	azureAttemptNamePrefix = "keyorix-rotated-"
 )
 
 // maxGraphResponseBytes caps how much of a Microsoft Graph API response body
@@ -274,7 +274,7 @@ func rollbackNewAzureSecret(ctx context.Context, cl azureGraphAPI, ref, newKeyID
 }
 
 // azureAttemptDisplayName returns the displayName of the secret one rotation attempt adds:
-// azureSecretNamePrefix and 16 random hex digits. Only this attempt knows the nonce, so a
+// azureAttemptNamePrefix and 16 random hex digits. Only this attempt knows the nonce, so a
 // lookup by the name finds this attempt's secret and never a concurrent attempt's (another
 // replica, another backend on the same app) or one an operator added.
 func azureAttemptDisplayName() (string, error) {
@@ -282,7 +282,7 @@ func azureAttemptDisplayName() (string, error) {
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", fmt.Errorf("azure-app: generate secret name nonce: %w", err)
 	}
-	return azureSecretNamePrefix + hex.EncodeToString(b[:]), nil
+	return azureAttemptNamePrefix + hex.EncodeToString(b[:]), nil
 }
 
 // removeUnreadableAzureSecret runs after an addPassword whose reply was unreadable (transport
