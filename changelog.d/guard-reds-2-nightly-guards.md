@@ -1,0 +1,2 @@
+### Fixed
+- **The nightly report-only guard run is green again.** `internal/fuzzutil/sqltenant/install.go` (a test-only SQL oracle that opens a driver by name without connecting) is now a `DEV` egress row; the status-parity census no longer charges the router's 404 for an empty path segment to the operation it was aimed at; `scripts/guard-rollout-status.sh` runs guards of the `cli/` module inside that module instead of reporting them as failed.
