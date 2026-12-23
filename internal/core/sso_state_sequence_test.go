@@ -216,13 +216,11 @@ func TestSSOStateSequence_OIDC(t *testing.T) {
 		var ok atomic.Int64
 		var wg sync.WaitGroup
 		for range n {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				if ssqComplete(w, "c1", l.state) == nil {
 					ok.Add(1)
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		require.EqualValues(t, 1, ok.Load())
@@ -354,16 +352,14 @@ func TestSSOStateSequence_OIDC(t *testing.T) {
 				sub: "okta|new", email: "new@x.io"})
 		}
 		for i := range n {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				err := ssqComplete(w, fmt.Sprintf("c%d", i), logins[i].state)
 				if err == nil {
 					ok.Add(1)
 				} else {
 					t.Logf("login %d: %v", i, err)
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		var linked int64
@@ -479,13 +475,11 @@ func TestSSOStateSequence_SAMLRealParser(t *testing.T) {
 		var ok atomic.Int64
 		var wg sync.WaitGroup
 		for range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				if ssqACSRaw(w, a.relay, resp) == nil {
 					ok.Add(1)
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		require.EqualValues(t, 1, ok.Load())
