@@ -183,7 +183,8 @@ func (f *restartDiff) restart(from, tail uint64, fromHash string, breaks []audit
 const auditGenesisEventTypeForTest = "system.audit_chain_restarted"
 
 // certify signs a checkpoint and high-water mark of the head now, bound to the
-// seal row as it stands and to the deployment.
+// seal row as it stands and to the deployment, and saves the verification
+// state under the seal row.
 func (f *restartDiff) certify(chained int64) {
 	f.t.Helper()
 	head := f.head()
@@ -194,9 +195,12 @@ func (f *restartDiff) certify(chained int64) {
 		cp.Seals, cp.SealDigest = n, f.digests[n-1]
 	}
 	cp.Signature = auditverify.SignCheckpoint(cp, restartDiffKey)
-	require.NoError(f.t, f.db.Create(&models.AuditCheckpoint{ChainedEvents: cp.ChainedEvents, HeadID: uint(head), HeadHash: hash,
-		KeyVersion: "v1", Signature: cp.Signature}).Error)
+	row := &models.AuditCheckpoint{ChainedEvents: cp.ChainedEvents, HeadID: uint(head), HeadHash: hash, KeyVersion: "v1", Signature: cp.Signature}
+	require.NoError(f.t, f.db.Create(row).Error)
 	f.setMeta(auditHighWaterKey, auditverify.EncodeHighWater(cp, cp.Signature))
+	// The verification state under every seal, as a restart's step 4 saves
+	// it: without it the newest restart reads unfinished (ADR-134 §4.4 S2).
+	require.NoError(f.t, f.c.saveSealedAuditVerifyState(f.ctx, len(f.lines), nil, row))
 }
 
 // agree runs both verifiers and asserts they reach want.
