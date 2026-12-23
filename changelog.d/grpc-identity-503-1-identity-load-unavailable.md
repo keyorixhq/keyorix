@@ -1,0 +1,2 @@
+### Fixed
+- **gRPC: a storage fault loading the caller's roles answers Unavailable, not Internal.** After a session token or PAT validates, the gRPC auth interceptor reads the caller's roles and permissions. When that read failed (for example a database outage or a scan error), the RPC was refused with `Internal: failed to resolve user identity`; it is now refused with `Unavailable: storage temporarily unavailable, please retry`, so clients retry, and the failure does not count against the caller's failed-authentication budget. The request is refused in both cases (#6003).

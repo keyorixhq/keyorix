@@ -3,6 +3,7 @@ package interceptors
 import (
 	"context"
 	"errors"
+	"log"
 	"net"
 	"slices"
 	"strings"
@@ -452,6 +453,19 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
 	// Resolve roles + permissions for downstream per-method authorization.
 	identity, err := coreService.GetUserIdentity(ctx, user.ID)
 	if err != nil {
+		// #6003: GetUserIdentity passes the storage error through, so classify it
+		// here (core.ReadFault, as the gRPC services do for pass-through getters).
+		// A failed read of the caller's roles or permissions, of any shape (connection
+		// refused, scan error, missing table), is an outage: Unavailable with the
+		// fixed storage text, so the client retries, and no strike against the
+		// peer's brute-force budget (the credential was valid). Only a positive
+		// not-found, which an existing user's role lists never give, stays Internal.
+		// The request is refused either way.
+		if fault := core.ReadFault(err); fault != nil {
+			log.Printf("gRPC auth: loading the identity of user %d failed, refusing as Unavailable: %s",
+				user.ID, core.StorageReadFaultDetail(fault))
+			return nil, nil, status.Error(codes.Unavailable, core.StorageReadUnavailableMessage)
+		}
 		return nil, nil, status.Errorf(codes.Internal, "failed to resolve user identity")
 	}
 
