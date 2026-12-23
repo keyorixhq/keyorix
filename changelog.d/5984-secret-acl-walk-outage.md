@@ -1,0 +1,2 @@
+### Fixed
+- **A database fault anywhere in the per-secret ACL walk now answers as an outage.** Before, only the grant-row read did. A fault reading the folder chain, the grant's folder or the grantee's project membership that did not look like a lost connection (for example a scan error) answered 403 "Insufficient permissions" / `PermissionDenied`. It now answers 503 "authorization temporarily unavailable, please retry" / `Unavailable`. Access is still refused. The outage answer is the same whether or not an ACL row exists. A real refusal keeps its status and text. (#5972)

@@ -34,6 +34,18 @@ func (h *SecretHandler) sendSecretReadRefusal(w http.ResponseWriter, err error) 
 		// a client that ignores `details` still sees the same status, code and message.
 		details = map[string]bool{"clear_synced_copies": true}
 	}
+	if refusal.AgentRelease != nil {
+		// ADR-061 A1 §3: the role that would release the value and the metadata
+		// secrets.read already shows, never the value.
+		details = refusal.AgentRelease
+	}
 	h.sendError(w, refusal.Code, refusal.Message, secretReadRefusalStatus(refusal.Kind), details)
 	return true
+}
+
+// markAgentPolicy sets core.AgentPolicyHeader on a value-read response: this
+// server enforces the agent value-release policy (ADR-061 A1 §3). keyorix-mcp
+// withholds a value whose response lacks it.
+func markAgentPolicy(w http.ResponseWriter) {
+	w.Header().Set(core.AgentPolicyHeader, "1")
 }

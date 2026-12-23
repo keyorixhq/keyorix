@@ -1,0 +1,3 @@
+### Testing
+
+- New `internal/fuzzutil/mealy` package: a small L* Mealy-machine learner with a query cache that detects nondeterminism, a query budget and wall-clock cap, and a diff against an intended model that reports extra/missing transitions and states with shortest replays. `server/http` uses it to learn the auth session state machine (login, MFA, refresh, logout, impersonation, forced reset, password change, PATs) from the real API and diff it against an intended model cited from ADR-034, ADR-027 and the authentication threat model. On demand: `KEYORIX_AUTH_FSM_LEARN=1` (see `docs/fuzzing/auth-fsm-learn.md`).

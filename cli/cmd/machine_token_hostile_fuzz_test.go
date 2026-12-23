@@ -10,9 +10,7 @@ package cmd
 // operator "it will not be shown again" and leaves a file behind. That file may
 // hold a token only when the answer was a complete 201 whose body a strict
 // decoder reads as a token response. Any other program must remove the file and
-// return an error (fixed: INV-CLI-machine-token-file-holds-token; the two former
-// Known entries HK-MT-ISSUE-201-WITHOUT-TOKEN[-BODY] were deleted with the fix;
-// one HARDENING Known entry is open, HK-MT-ISSUE-EXPIRES-AT-ECHO). The credentials file must be byte-identical after every
+// return an error. The credentials file must be byte-identical after every
 // command, whatever the server says.
 //
 // READING (stated because the task text and the code differ):
@@ -22,9 +20,10 @@ package cmd
 //     the credentials bytes (always unchanged) and the new output file (present
 //     with the exact token iff a strict 201) instead.
 //   - Issue is documented as 201 (server/http/handlers/openapi.yaml). The strict
-//     decoder is written from that document: data.token (non-empty, no whitespace
-//     or control characters: it is a bearer token), data.id (integer) and
-//     data.prefix (string, optional). Revoke and list have no local effect and the CLI
+//     decoder is written from that document and reads only what the local effect
+//     depends on: data.token (non-empty, no whitespace or control characters: it
+//     is a bearer token). A missing id or prefix does not lose the token, so the
+//     CLI keeps it and the oracle does not call that an error. Revoke and list have no local effect and the CLI
 //     deliberately accepts any 2xx for revoke (it never reads the body) and 200
 //     plus a JSON object or null for list, so those two are judged on delivery only (a
 //     complete, accepted-status, error-free exchange), not on a body schema. The
@@ -34,14 +33,16 @@ package cmd
 // What this target does NOT verify: the request the CLI sends; the exit code
 // number (only that an error is returned); the hang oracle for faults that never
 // answer (the CLI's round trip has its own 60 s timeout and takes no caller
-// context, so programs with the `hang`, `partial-headers-hang` and `slow-drip` faults are
-// folded into the pristine fault); TLS; the interactive revoke prompt (--force);
+// context, so programs with the `hang`, `slow-drip` and `partial-headers-hang`
+// faults are folded into the pristine fault; `rst-mid-body` is not folded: the
+// harness caps its partial body so the reset is always delivered); TLS; the interactive revoke prompt (--force);
 // the table and JSON output of list beyond "an error or a decoded array".
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -52,6 +53,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/credstore"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 )
@@ -68,14 +70,29 @@ func hostileMTJSON(status int, body string) hostile.Resp {
 	return hostile.Resp{Status: status, CT: "application/json", Body: []byte(body)}
 }
 
+// hostileMTOnlyPath is a Route.Pass that answers 404 to every request whose path
+// is not exactly path. The harness matches by longest prefix, so a GET for a
+// machine id the hostile server invented (".../machine-identities/-1/tokens")
+// would otherwise land on the broader identities route and be answered 200 with
+// an identities body, which the list command prints as "No tokens found.": a
+// real server answers 404 there.
+func hostileMTOnlyPath(path string) func(*http.Request) (hostile.Resp, bool) {
+	return func(r *http.Request) (hostile.Resp, bool) {
+		if r.URL.Path == path {
+			return hostile.Resp{}, false
+		}
+		return hostileMTJSON(404, `{"errors":["not found"]}`), true
+	}
+}
+
 // hostileMTRoutes order is part of the seeds: 0 projects, 1 identities,
 // 2 issue, 3 list, 4 revoke.
 func hostileMTRouteSet() []hostile.Route {
 	return []hostile.Route{
-		{Name: "projects", Method: "GET", Prefix: "/api/v1/projects", Valid: func(int, *http.Request) hostile.Resp {
+		{Name: "projects", Method: "GET", Prefix: "/api/v1/projects", Pass: hostileMTOnlyPath("/api/v1/projects"), Valid: func(int, *http.Request) hostile.Resp {
 			return hostileMTJSON(200, `{"data":{"projects":[{"id":3,"name":"infra"}]}}`)
 		}},
-		{Name: "identities", Method: "GET", Prefix: "/api/v1/projects/3/machine-identities", Valid: func(int, *http.Request) hostile.Resp {
+		{Name: "identities", Method: "GET", Prefix: "/api/v1/projects/3/machine-identities", Pass: hostileMTOnlyPath("/api/v1/projects/3/machine-identities"), Valid: func(int, *http.Request) hostile.Resp {
 			return hostileMTJSON(200, `{"data":{"machine_identities":[{"id":11,"name":"ci-runner","identity_type":"ci","state":"active"}]}}`)
 		}},
 		{Name: "issue", Method: "POST", Prefix: "/api/v1/projects/3/machine-identities/11/tokens", Valid: func(int, *http.Request) hostile.Resp {
@@ -133,19 +150,13 @@ func hostileMTIdentitiesOK(b []byte) bool {
 }
 
 // hostileMTIssueToken is the strict reading of the 201 body: the raw token, ok.
-// data.token and data.id are required (the id is the handle the operator needs to revoke
-// a token); data.prefix is display-only metadata, so absent/null is accepted (rejecting a
-// reply that carries a usable token would lose the token) but a non-string still fails to
-// decode, as in the CLI. Read this way since INV-CLI-machine-token-file-holds-token.
 func hostileMTIssueToken(b []byte) (string, bool) {
 	var v struct {
 		Data *struct {
-			Token  *string `json:"token"`
-			ID     *int    `json:"id"`
-			Prefix *string `json:"prefix"`
+			Token *string `json:"token"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(b, &v) != nil || v.Data == nil || v.Data.Token == nil || v.Data.ID == nil {
+	if json.Unmarshal(b, &v) != nil || v.Data == nil || v.Data.Token == nil {
 		return "", false
 	}
 	tok := *v.Data.Token
@@ -204,7 +215,7 @@ type hostileMTRun struct {
 
 // runMachineTokenHostile drives one command against the hostile server and
 // applies the effect oracles. It returns the harness (not yet finished).
-func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program, known []hostile.Known) *hostileMTRun {
+func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program) *hostileMTRun {
 	t.Helper()
 	cfgDir := t.TempDir()
 	t.Setenv("HOME", cfgDir)
@@ -218,7 +229,6 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program, known
 		Routes: hostileMTRouteSet(), Program: p,
 		CallTimeout: 3 * time.Second, RequestCeiling: 3,
 		Credentials: []string{hostileMTToken},
-		Known:       known,
 	})
 
 	path, err := credstore.DefaultPath()
@@ -257,10 +267,55 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program, known
 				r.cmdErr = runMachineTokenList(machineTokenListCmd, []string{"ci-runner"})
 			}
 		})
-		return r.cmdErr
+		return hostileMTLeakView(r.h, r.cmdErr)
 	})
 	r.judge(p)
 	return r
+}
+
+// hostileMTLeakView is the error text the harness scans for O7. A command that
+// fails on a non-2xx answer prints the server's `message` by contract
+// (INV-CLI-http-status-error-carries-server-message), so that one string is
+// removed from the scanned text when it carries the canary. Everything else
+// still counts: the canary arriving through any other field, from a 2xx body, or
+// next to a credential the CLI sent.
+func hostileMTLeakView(h *hostile.Harness, err error) error {
+	if err == nil {
+		return nil
+	}
+	var bodies [][]byte
+	for _, route := range []string{"projects", "identities", "issue", "list", "revoke"} {
+		for _, s := range h.Served(route) {
+			if s.Status >= 300 {
+				bodies = append(bodies, s.Seen)
+			}
+		}
+	}
+	text := hostileMTRedactStatusMessages(err.Error(), bodies)
+	if text == err.Error() {
+		return err
+	}
+	return errors.New(text)
+}
+
+// hostileMTRedactStatusMessages replaces, once per non-2xx body, the slot
+// httpStatusError prints (": <message> (HTTP "), when the terminal-sanitised
+// `message` contains the canary. Any other copy of the canary stays in the text.
+// Messages without the canary are left alone so a short message cannot hide a
+// credential, and a message that carries the credential is never exempt.
+func hostileMTRedactStatusMessages(text string, bodies [][]byte) string {
+	for _, b := range bodies {
+		var eb struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(b, &eb) != nil || !strings.Contains(eb.Message, hostile.Canary) ||
+			strings.Contains(eb.Message, hostileMTToken) {
+			continue
+		}
+		slot := ": " + cliout.SanitizeForTerminal(eb.Message) + " (HTTP "
+		text = strings.Replace(text, slot, ": <server message> (HTTP ", 1)
+	}
+	return text
 }
 
 func (r *hostileMTRun) judge(p hostile.Program) {
@@ -312,17 +367,20 @@ func (r *hostileMTRun) judge(p hostile.Program) {
 		if st, err := os.Stat(r.outPath); err == nil && st.Mode().Perm() != 0o600 {
 			h.Violate("O5/token-file-mode: %v, want 0600", st.Mode().Perm())
 		}
-		// A token of fewer than 8 bytes ("0" is a legal mutated token) is a substring of
-		// the success line (mode 0600, id, path) by chance: not judged, ARTIFACT of the
-		// substring oracle, found by the first fuzz run after the fix.
-		if ok && len(tok) >= 8 && (strings.Contains(r.stdout, tok) || strings.Contains(r.stderr, tok)) {
+		if ok && (hostileMTShown(r.stdout, tok) || hostileMTShown(r.stderr, tok)) {
 			h.Violate("O7 LEAK: the issued token reached the terminal although --output-file was given")
 		}
 	case hostileMTCmdRevoke:
 		// Revoke has no local effect and runMachineTokenRevoke deliberately accepts
 		// any 2xx without reading the body (a DELETE may answer 200, 202 or 204):
 		// the judged property is a complete, 2xx, error-free delivery.
-		hostileMTJudge(h, "revoke", func([]byte) bool { return true }, 200, 201, 202, 203, 204, 205, 206)
+		// The body is never read, so a hostile Content-Encoding or truncation on a
+		// 2xx answer changes nothing the command reads: the harness marks that
+		// exchange incomplete, which is not a delivery fault. Delivery is judged
+		// only when the final answer is not a 2xx.
+		if recs := h.Served("revoke"); len(recs) == 0 || recs[len(recs)-1].Status < 200 || recs[len(recs)-1].Status >= 300 {
+			hostileMTJudge(h, "revoke", func([]byte) bool { return true }, 200, 201, 202, 203, 204, 205, 206)
+		}
 		if !strings.Contains(r.stdout, "revoked") {
 			h.Violate("O5/revoke-silent-success: no confirmation printed")
 		}
@@ -340,47 +398,71 @@ func (r *hostileMTRun) judge(p hostile.Program) {
 	}
 }
 
-// hostileMTCapture is captureStdoutAndStderr with the pipes drained while fn runs:
-// the shared helper reads only after fn returns, so a command printing more than the
-// 64 KiB pipe buffer (a hostile 345 KB list reply) blocks forever in its own write and
-// looked like an O2 hang (ARTIFACT of the capture helper, not of the CLI).
+// hostileMTCapture is captureStdoutAndStderr with the pipes drained while fn
+// runs: the shared helper reads only after fn returns, so a list answer that
+// prints more than a pipe buffer (a repeated-rows mutation) deadlocks the CLI
+// and reads as a false O2 HANG.
 func hostileMTCapture(t *testing.T, fn func()) (stdout, stderr string) {
 	t.Helper()
-	or, ow, err := os.Pipe()
+	ro, wo, err := os.Pipe()
 	if err != nil {
-		t.Fatalf("pipe: %v", err)
+		t.Fatalf("Pipe: %v", err)
 	}
-	er, ew, err := os.Pipe()
+	re, we, err := os.Pipe()
 	if err != nil {
-		t.Fatalf("pipe: %v", err)
+		t.Fatalf("Pipe: %v", err)
 	}
+	var outB, errB bytes.Buffer
+	done := make(chan struct{}, 2)
+	drain := func(r *os.File, b *bytes.Buffer) {
+		_, _ = io.Copy(b, r)
+		done <- struct{}{}
+	}
+	go drain(ro, &outB)
+	go drain(re, &errB)
 	origOut, origErr := os.Stdout, os.Stderr
-	os.Stdout, os.Stderr = ow, ew
-	type res struct{ b []byte }
-	oc, ec := make(chan res, 1), make(chan res, 1)
-	go func() { b, _ := io.ReadAll(or); oc <- res{b} }()
-	go func() { b, _ := io.ReadAll(er); ec <- res{b} }()
+	os.Stdout, os.Stderr = wo, we
+	defer func() {
+		os.Stdout, os.Stderr = origOut, origErr
+	}()
 	fn()
 	os.Stdout, os.Stderr = origOut, origErr
-	_ = ow.Close()
-	_ = ew.Close()
-	return string((<-oc).b), string((<-ec).b)
+	_ = wo.Close()
+	_ = we.Close()
+	<-done
+	<-done
+	_ = ro.Close()
+	_ = re.Close()
+	return outB.String(), errB.String()
+}
+
+// hostileMTShown reports whether out shows the token. A short hostile token
+// ("0") is a substring of unrelated output ("mode 0600"), so only the printed
+// "Token:" line counts for those; a long token is searched for anywhere except on
+// the "Prefix:" line, which prints the server's prefix field by design: a program
+// that makes token and prefix the same string (token replaced by the prefix) shows
+// the value there without the CLI printing the token as a token.
+func hostileMTShown(out, tok string) bool {
+	if strings.Contains(out, "Token:   "+tok) {
+		return true
+	}
+	if len(tok) < 12 {
+		return false
+	}
+	var rest []string
+	for l := range strings.SplitSeq(out, "\n") {
+		if !strings.HasPrefix(l, "Prefix:") {
+			rest = append(rest, l)
+		}
+	}
+	return strings.Contains(strings.Join(rest, "\n"), tok)
 }
 
 // hostileMTFold removes the programs the CLI cannot be judged on (see header).
 func hostileMTFold(p hostile.Program) hostile.Program {
 	switch p.Fault {
-	case 4, 9: // hang, partial-headers-hang: the CLI's 60 s timeout, no caller context
+	case 4, 5, 9: // hang, slow-drip, partial-headers-hang: the CLI's 60 s timeout, no caller context
 		p.Fault = 0
-	case 5: // slow-drip: with a gzip bomb or a redirect the drip outlasts the CLI's 60 s
-		// timeout (both replayed on the pre-fix base commit): same class as the hang faults
-		p.Fault = 0
-	}
-	// Revoke never reads the body and a 204/205 cannot carry one: a content-encoded body
-	// on that route ends the exchange "incomplete" on the server's side while the client
-	// has (correctly) succeeded. The route index is the position in hostileMTRouteSet.
-	if p.Route%5 == 4 && p.Enc != 0 {
-		p.Enc = 0
 	}
 	return p
 }
@@ -391,6 +473,10 @@ func FuzzMachineTokenHostileServer(f *testing.F) {
 	}
 	for _, p := range []hostile.Program{
 		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 2}}},        // a field removed from the 201 body
+		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 3}}},        // id removed: the token is still kept
+		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 4}}},        // prefix removed: the token is still kept
+		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 6, A: 5, B: 14}}}, // expires_at replaced by the canary: not echoed
+		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 6, A: 2, B: 0}}},  // token replaced
 		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 0}}},        // another node removed
 		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 6, A: 2, B: 14}}}, // a field replaced by the canary
 		{Route: 2, Occ: 1, Ops: []hostile.Op{{Code: 6, A: 2, B: 5}}},  // a field replaced by a CRLF shape
@@ -402,6 +488,7 @@ func FuzzMachineTokenHostileServer(f *testing.F) {
 		{Route: 2, Occ: 1, Redir: 1}, {Route: 2, Occ: 1, Redir: 3},
 		{Route: 4, Occ: 1, Status: 4}, {Route: 4, Occ: 1, Status: 3}, // revoke 204 / 202
 		{Route: 4, Occ: 1, Trunc: 1}, {Route: 3, Occ: 1, Trunc: 10},
+		{Route: 4, Occ: 1, Status: 11, Ops: []hostile.Op{{Code: 12, A: 2}}}, // 401 whose message is the canary: printed by contract, not a leak
 		{Route: 0, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 0}}}, {Route: 1, Occ: 1, Status: 1},
 	} {
 		for c := range 3 {
@@ -415,41 +502,10 @@ func FuzzMachineTokenHostileServer(f *testing.F) {
 			in = in[1:]
 		}
 		prog := hostileMTFold(hostile.Decode(in))
-		r := runMachineTokenHostile(t, cmdIndex, prog, hostileMTKnown())
+		r := runMachineTokenHostile(t, cmdIndex, prog)
 		defer r.h.Close()
 		r.h.Finish(t.Fatalf)
 	})
-}
-
-// hostileMTKnown lists triaged, still-open findings (RULES.md amendment 10).
-// The reproducer test below replays each entry with the entry NOT applied.
-func hostileMTKnown() []hostile.Known {
-	return []hostile.Known{{
-		// HARDENING: a server-chosen expires_at that is not a timestamp makes the
-		// generated client's time.Time decoder fail, and runMachineTokenIssue wraps that
-		// error, so the server's string is echoed to the operator's terminal inside
-		// `parsing time "<value>"` (Go quotes it, so control bytes arrive escaped). It is
-		// server-chosen text in an error, not a credential. The issue fix does not change
-		// this (the wrapped decode error was already printed before it).
-		ID:     "HK-MT-ISSUE-EXPIRES-AT-ECHO",
-		Class:  "HARDENING",
-		Prefix: "O7 LEAK: machine token: error text contains",
-		// Shape: route=issue, a node (expires_at) replaced by the canary string; the
-		// program is the one the fuzzer found, not a hand-minimised one.
-		Repro: hostile.Program{Route: 207, Ops: []hostile.Op{{Code: 49, A: 69, B: 57}, {Code: 101, A: 118, B: 66}, {Code: 57, A: 65, B: 48}, {Code: 90, A: 57, B: 48}}},
-	}}
-}
-
-// TestMachineTokenHostileKnownFindingsReproduce goes red when a finding is fixed
-// (then delete the entry), so a Known entry cannot outlive its bug.
-func TestMachineTokenHostileKnownFindingsReproduce(t *testing.T) {
-	for _, k := range hostileMTKnown() {
-		t.Run(k.ID, func(t *testing.T) {
-			r := runMachineTokenHostile(t, hostileMTCmdIssue, k.Repro, nil)
-			defer r.h.Close()
-			hostile.RequireKnownReproduces(t, k, r.h)
-		})
-	}
 }
 
 // TestMachineTokenHostilePristine is the liveness control (O6) as an ordinary
@@ -457,7 +513,7 @@ func TestMachineTokenHostileKnownFindingsReproduce(t *testing.T) {
 func TestMachineTokenHostilePristine(t *testing.T) {
 	for c, name := range []string{"issue", "revoke", "list"} {
 		t.Run(name, func(t *testing.T) {
-			r := runMachineTokenHostile(t, c, hostile.Program{}, nil)
+			r := runMachineTokenHostile(t, c, hostile.Program{})
 			defer r.h.Close()
 			if r.cmdErr != nil {
 				t.Fatalf("pristine %s failed: %v", name, r.cmdErr)

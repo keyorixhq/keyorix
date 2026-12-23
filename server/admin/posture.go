@@ -143,9 +143,11 @@ func runAdminValidatePosture(cfg *config.Config, configPath string) error {
 	if dbErr != nil {
 		report.deviate("database", fmt.Sprintf("posture check could not query the database, so the require-MFA, SSO-only, SSO admin local sign-in, admin-MFA, break-glass review and legacy role grant checks and the enable_file_permission_check grace-period check were NOT evaluated: %v", dbErr))
 	}
+	collectSSOProviderPosture(cfg, report)
 	collectInsecureSettingsPosture(cfg, explicit, report)
 	collectStartupValidationStatePosture(cfg, fileGraceKnown, fileEnforcedSince, report)
 	collectAuditDurabilityPosture(cfg, report)
+	collectHardeningWarnings(cfg, report)
 	collectIntegrityPosture(cfg, report)
 	report.info(encryption.FIPS140ModeLine())
 	if err := encryption.RunFIPSSelfTest(); err != nil {

@@ -1,0 +1,8 @@
+{"ts":"2026-12-11T10:00:00.000Z","phase":"plant","event":"start","id":"run-1"}
+{"ts":"2026-12-11T10:00:00.250Z","phase":"plant-defect","event":"start","id":"D1"}
+{"ts":"2026-12-11T10:01:30.500Z","phase":"plant-defect","event":"end","id":"D1","fields":{"outcome":"killed-by-fuzz"}}
+{"ts":"2026-12-11T10:01:31.000Z","phase":"health-mutant","event":"start","id":"pkg/lib.(*Decoder).Read#1"}
+{"ts":"2026-12-11T10:01:36.001Z","phase":"health-mutant","event":"end","id":"pkg/lib.(*Decoder).Read#1","fields":{"outcome":"survived"}}
+{"ts":"2026-12-11T10:02:00.000Z","phase":"build","event":"note","id":"go","fields":{"busy":"40%","load":"3.5","version":"go1.27.4"}}
+{"ts":"2026-12-11T10:02:01.000Z","phase":"upload","event":"note","id":"s3","fields":{"auth_token":"<dropped>","part":"2"}}
+{"ts":"2026-12-11T10:03:00.000Z","phase":"plant","event":"end","id":"run-1"}

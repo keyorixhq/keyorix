@@ -42,6 +42,15 @@ type options struct {
 	equiv    bool
 	out      string
 	verbose  bool
+
+	// Classification mode (hard-mutant benchmark selection).
+	classify bool
+	trials   int
+	hardLo   float64
+	hardHi   float64
+	summary  bool
+	emitHard string
+	hardList string
 }
 
 // Run is one target's health summary.
@@ -85,6 +94,13 @@ func main() {
 	flag.BoolVar(&o.equiv, "equiv", false, "classify survivors on unit-test-dead lines as EQUIVALENT-SUSPECTED")
 	flag.StringVar(&o.out, "out", "", "write a JSON report to this path")
 	flag.BoolVar(&o.verbose, "v", false, "verbose per-mutant logging")
+	flag.BoolVar(&o.classify, "classify", false, "classification mode: seed-only pass, then -trials independent fuzz trials per mutant; classes SEED-KILLED/HARD/EASY-FUZZ/RARE-FUZZ/NEVER (see docs/fuzzing/hard-mutant-benchmark.md)")
+	flag.IntVar(&o.trials, "trials", 10, "with -classify: independent fuzz trials per mutant, each with a fresh fuzz cache")
+	flag.Float64Var(&o.hardLo, "hard-lo", 0.2, "with -classify: lowest kill fraction k/T that is HARD (inclusive)")
+	flag.Float64Var(&o.hardHi, "hard-hi", 0.8, "with -classify: highest kill fraction k/T that is HARD (inclusive); above it is EASY-FUZZ")
+	flag.BoolVar(&o.summary, "summary", false, "with -classify: print a count-by-class table")
+	flag.StringVar(&o.emitHard, "emit-hard", "", "with -classify: write only the HARD mutants to this file as a frozen list (id, file, line, operator, source hash)")
+	flag.StringVar(&o.hardList, "hard-list", "", "with -classify: run exactly the mutants of this frozen list (from -emit-hard) instead of sampling; refuses to run if the source hash differs")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -103,6 +119,9 @@ func run(o options) error {
 func runCtx(ctx context.Context, o options) error {
 	if o.pkg == "" || o.targets == "" {
 		return fmt.Errorf("both -pkg and -targets are required")
+	}
+	if err := validateClassifyFlags(o); err != nil {
+		return err
 	}
 	moduleRoot := o.module
 	if moduleRoot == "" {
@@ -148,8 +167,23 @@ func runCtx(ctx context.Context, o options) error {
 	if err != nil {
 		return fmt.Errorf("collect mutations: %w", err)
 	}
-	muts := selectMutations(all, o.max, o.seed)
-	fmt.Fprintf(os.Stderr, "mutations: %d candidate(s), %d selected (cap=%d seed=%d)\n", len(all), len(muts), o.max, o.seed)
+	var frozen *FrozenList
+	var muts []Mutation
+	if o.hardList != "" {
+		// The frozen list decides which mutants run; sampling flags do not apply.
+		fl, err := loadFrozenList(o.hardList)
+		if err != nil {
+			return err
+		}
+		if err := fl.verify(moduleRoot, pkgDir, o.pkg); err != nil {
+			return err
+		}
+		frozen = &fl
+		fmt.Fprintf(os.Stderr, "frozen list %s: %d mutant(s), source hash verified\n", o.hardList, len(fl.Mutants))
+	} else {
+		muts = selectMutations(all, o.max, o.seed)
+		fmt.Fprintf(os.Stderr, "mutations: %d candidate(s), %d selected (cap=%d seed=%d)\n", len(all), len(muts), o.max, o.seed)
+	}
 
 	env := Env{
 		ModuleRoot: moduleRoot,
@@ -176,6 +210,10 @@ func runCtx(ctx context.Context, o options) error {
 		fmt.Fprintln(os.Stderr, "computing unit-test coverage for equivalence classification ...")
 		cov, unitOK = env.coveredLines(ctx)
 		fmt.Fprintf(os.Stderr, "coverage: unit suite ok=%v, files=%d\n", unitOK, len(cov))
+	}
+
+	if o.classify {
+		return runClassify(ctx, o, env, pkgDir, all, muts, frozen, targets, cov, unitOK)
 	}
 
 	report := Report{
@@ -250,26 +288,34 @@ func runCtx(ctx context.Context, o options) error {
 	return nil
 }
 
+// applyMutant writes one mutation into the copy and returns a function that
+// restores the original file. On error nothing was changed.
+func applyMutant(m Mutation) (restore func(), err error) {
+	orig, err := os.ReadFile(m.Abs)
+	if err != nil {
+		return nil, fmt.Errorf("read: %w", err)
+	}
+	mutated := string(orig[:m.Start]) + m.New + string(orig[m.End:])
+	if err := os.WriteFile(m.Abs, []byte(mutated), 0o600); err != nil { // #nosec G703 -- m.Abs is a file of the tool's own scratch copy of the target package, found by its own walk
+		return nil, fmt.Errorf("write: %w", err)
+	}
+	return func() { _ = os.WriteFile(m.Abs, orig, 0o600) }, nil // #nosec G703 -- restores the same scratch-copy file written above
+}
+
 // applyAndRun applies one mutation to the copy, gates on compilation, runs the
 // target, and always restores the file.
 func applyAndRun(ctx context.Context, env Env, target string, m Mutation) Result {
 	start := time.Now()
 	res := Result{Mutation: m, Target: target}
 
-	orig, err := os.ReadFile(m.Abs)
+	restore, err := applyMutant(m)
 	if err != nil {
 		res.Verdict = BuildFail
-		res.Detail = "read: " + err.Error()
-		return res
-	}
-	mutated := string(orig[:m.Start]) + m.New + string(orig[m.End:])
-	if err := os.WriteFile(m.Abs, []byte(mutated), 0o600); err != nil { // #nosec G703 -- m.Abs is a file of the tool's own scratch copy of the target package, found by its own walk
-		res.Verdict = BuildFail
-		res.Detail = "write: " + err.Error()
+		res.Detail = err.Error()
 		return res
 	}
 	// Guarantee restore no matter what.
-	defer func() { _ = os.WriteFile(m.Abs, orig, 0o600) }() // #nosec G703 -- restores the same scratch-copy file written above
+	defer restore()
 
 	if ok, detail := env.buildOK(ctx); !ok {
 		res.Verdict = BuildFail
@@ -313,7 +359,7 @@ func printTable(rep Report) {
 	}
 }
 
-func writeJSON(path string, rep Report) error {
+func writeJSON(path string, rep any) error {
 	b, err := json.MarshalIndent(rep, "", "  ")
 	if err != nil {
 		return err

@@ -562,6 +562,7 @@ func TestOperatorFixRefusalsAreDocumented(t *testing.T) {
 		"KEYORIX_BOOTSTRAP_TOKEN too short",                    // server/bootstrap_token.go, exit 78
 		"PostgreSQL session_replication_role is",               // storage.NonOriginReplicationRoleError, exit 78 (server and admin)
 		"existing row group(s) normalize to the same identity", // storage.FoldCollisionError (78 for projects only), text shared by all tables
+		"fips140 self-test failed on",                          // encryption.FIPSSelfTestError at boot, exit 78 (FIPS-EXIT-78)
 	} {
 		found := false
 		for _, m := range matches {

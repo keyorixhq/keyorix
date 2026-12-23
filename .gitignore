@@ -231,7 +231,12 @@ certs/
 
 # Claude Code internal state and local tooling
 /.claire/
-/tools
+/tools/*
+# tracked repo tooling under tools/ (tools/oraclehealth predates this and is force-added)
+!/tools/sast2fuzz/
+!/tools/sinkinv/
+!/tools/sastemit/
+!/tools/cbomactual/
 
 # devtools/*/'s own `go build ./...` output -- each is a main package that
 # builds a same-named binary directly into its source directory by default.
@@ -266,3 +271,7 @@ zz_sf_harness_test.go
 # no longer committed (it conflicted every open PR on each merge).
 /docs/security-closures.tsv
 internal/wycheproof/testdata/vectors/
+
+# Generated on demand by scripts/fuzzing/gen-targets-conf.sh from targets.d/; never committed
+# (gen-targets-conf.sh --check fails if it is tracked again). LEDGER-FRAGMENTS-1.
+scripts/fuzzing/targets.conf

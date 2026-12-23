@@ -25,7 +25,6 @@ func TestMachineTokenIssue_UnusableReplyFailsAndLeavesNoFile(t *testing.T) {
 		{"non-string-token-object", "201", `{"data":{"token":{"a":"b"},"id":42,"prefix":"kx_machine_ab"}}`},
 		{"whitespace-token", "201", `{"data":{"token":"  ","id":42,"prefix":"kx_machine_ab"}}`},
 		{"newline-in-token", "201", `{"data":{"token":"abc\ndef","id":42,"prefix":"kx_machine_ab"}}`},
-		{"no-id", "201", `{"data":{"token":"kx_machine_x","prefix":"kx_machine_ab"}}`},
 		{"empty-data", "201", `{"data":{}}`},
 		{"no-data", "201", `{}`},
 		{"status-200-with-token", "200", `{"data":{"token":"kx_machine_x","id":42}}`},

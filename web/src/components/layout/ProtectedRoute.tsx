@@ -12,6 +12,8 @@ interface ProtectedRouteProps {
     adminOnly?: boolean;
     fallbackPath?: string;
     redirectOnFailure?: boolean;
+    /** Shown instead of the redirect/"Access Denied" when the adminOnly check fails. */
+    notAdminContent?: React.ReactNode;
 }
 
 const AccessDenied: React.FC<{ detail: React.ReactNode }> = ({ detail }) => (
@@ -38,6 +40,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     adminOnly = false,
     fallbackPath = ROUTES.LOGIN,
     redirectOnFailure = true,
+    notAdminContent,
 }) => {
     const { isAuthenticated, hasCheckedAuth, user, hasPermission } = useAuth();
     const location = useLocation();
@@ -66,6 +69,9 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
     // Admin-only gate: any install-admin role (admin / system_admin / super_admin).
     if (adminOnly && !userIsAdmin(user)) {
+        if (notAdminContent) {
+            return <>{notAdminContent}</>;
+        }
         return denyOrRedirect(redirectOnFailure, 'Administrator access required.');
     }
 

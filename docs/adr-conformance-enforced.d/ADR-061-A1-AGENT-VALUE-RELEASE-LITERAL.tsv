@@ -1,0 +1,1 @@
+ADR-061-A1-AGENT-VALUE-RELEASE-LITERAL	./internal/core	TestAgentValueRelease_AdminRoleDoesNotBypass	default-ci	pending	-	ADR-061 Amendment 1 §2 a: an agent identity gets a static value only through the literal secrets.release_to_agent grant at the secret scope; admin roles and the bypass flag do not release (INV-CORE-agent-value-release-literal-grant)

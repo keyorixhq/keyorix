@@ -1,0 +1,1 @@
+internal/core/rules/smt_witness_replay_test.go	docs/formal/smt-decisions/witnesses.json	SMT witnesses replayed against Allows, DecodePATScopes and NormalizeIPv4MappedCIDR

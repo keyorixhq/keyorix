@@ -11,6 +11,13 @@ const acknowledgeMutate = vi.fn();
 const useRoles = vi.fn();
 const useGroups = vi.fn();
 const apiClientGet = vi.fn();
+const useAuditReadsState = vi.fn();
+
+// The audit-reads-skipped switch comes from GET /system/info (AuditReadsSkipped); stub the hook.
+vi.mock('../../../hooks/useAuditReadsSkipped', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../hooks/useAuditReadsSkipped')>()),
+    useAuditReadsState: () => useAuditReadsState(),
+}));
 
 // The page reads the load-more feed (useAuditLogFeed). These tests describe a
 // loaded list with the older page-shaped mock ({data: {data, total}}); toFeed
@@ -116,10 +123,59 @@ afterEach(() => {
 });
 
 describe('AuditLogPage — audit tab', () => {
+    beforeEach(() => {
+        useAuditReadsState.mockReturnValue('audited');
+    });
+
+    // W4 (UI-CLAIMS-FIX-1): no absolute "every secret access" wording, and the known exception is shown.
+    it('does not claim every secret access is recorded', () => {
+        render(<AuditLogPage />);
+        expect(screen.queryByText(/every secret access/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/complete (activity )?record/i)).not.toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Secret reads and changes, sign-ins, configuration and system events, in tamper-evident order',
+                {
+                    exact: false,
+                }
+            )
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/reads are not audited/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/your role cannot see/i)).not.toBeInTheDocument();
+    });
+
+    it('says successful secret reads are not audited when the server skips read audits', () => {
+        useAuditReadsState.mockReturnValue('skipped');
+        render(<AuditLogPage />);
+        expect(
+            screen.getByText(
+                'Successful secret reads are not audited on this installation (insecure_audit_skip_reads).',
+                { exact: false }
+            )
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/your role cannot see/i)).not.toBeInTheDocument();
+    });
+
+    // REVFIX-5746-1 F1: a role without system.read (viewer, project_auditor, project_admin) cannot
+    // see the flag; the page must hedge the claim instead of implying reads are audited.
+    it('hedges the claim when the read-audit setting cannot be seen', () => {
+        useAuditReadsState.mockReturnValue('unknown');
+        render(<AuditLogPage />);
+        expect(
+            screen.getByText(
+                'Whether successful secret reads are audited depends on the server setting insecure_audit_skip_reads, which your role cannot see; ask an administrator.',
+                { exact: false }
+            )
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/not audited on this installation/i)).not.toBeInTheDocument();
+    });
+
     it('renders every entry with its event badge and total count', () => {
         render(<AuditLogPage />);
         expect(
-            screen.getByText('Complete record of all secret access and system events', { exact: false })
+            screen.getByText('Record of secret reads and changes, sign-ins, configuration and system events', {
+                exact: false,
+            })
         ).toBeInTheDocument();
         expect(screen.getByText('3 events')).toBeInTheDocument();
 
@@ -608,7 +664,9 @@ describe('AuditLogPage — loading and empty states', () => {
         render(<AuditLogPage />);
         expect(screen.getByText('No audit events match the current filters.')).toBeInTheDocument();
         expect(
-            screen.getByText('Complete record of all secret access and system events', { exact: false })
+            screen.getByText('Record of secret reads and changes, sign-ins, configuration and system events', {
+                exact: false,
+            })
         ).toBeInTheDocument();
     });
 

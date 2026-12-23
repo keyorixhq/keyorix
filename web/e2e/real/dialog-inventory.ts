@@ -25,7 +25,7 @@ export interface DialogCase {
 }
 
 export const DIALOGS: DialogCase[] = [
-    { page: '/secrets', opener: 'New Secret', title: 'Create New Secret' },
+    { page: '/secrets', opener: 'New Secret', title: 'New Secret' },
     { page: '/secrets/dynamic', opener: 'New config', title: 'New dynamic-secret config' },
     { page: '/secrets/rotation', opener: 'New Policy', title: 'New Rotation Policy' },
     { page: '/projects/2/secrets', opener: 'New Secret', title: 'New Secret' },

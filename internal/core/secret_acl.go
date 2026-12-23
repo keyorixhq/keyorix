@@ -216,7 +216,7 @@ func (c *KeyorixCore) HasSecretACL(ctx context.Context, userID, secretID uint, p
 	// Walk ancestor folders for inheritance.
 	ancestors, err := c.storage.GetSecretAncestors(ctx, secretID)
 	if err != nil {
-		return false, err
+		return false, aclWalkReadFault(err)
 	}
 	for _, ancestorID := range ancestors {
 		found, err := c.aclGrantsPermission(ctx, ancestorID, userID, perm)
@@ -239,10 +239,13 @@ func (c *KeyorixCore) aclGrantsPermission(ctx context.Context, nodeID, userID ui
 		// cancelled context) propagates and denies with an error: matching the
 		// error text made an outage a silent "no grant" in English and a 500 in
 		// other locales (ERRLOSS-ACL-1).
+		// The row could not be read: an ErrStorageReadUnavailable, so the gates
+		// answer an outage (503 / Unavailable), never the 403 / PermissionDenied of
+		// "no grant" (#5788). Still a denial: the error stops the walk.
 		if storage.IsSecretACLNotFound(err) {
 			return false, nil
 		}
-		return false, err
+		return false, &authorizeReadFault{storageReadFault{cause: err}}
 	}
 	perms := DecodeSecretACLPerms(acl.Permissions)
 	if !slices.Contains(perms, perm) {
@@ -262,13 +265,27 @@ func (c *KeyorixCore) aclGrantsPermission(ctx context.Context, nodeID, userID ui
 	// meantime. Fails closed: a lookup error denies the grant.
 	node, err := c.storage.GetSecret(ctx, nodeID)
 	if err != nil {
-		return false, err
+		return false, aclWalkReadFault(err)
 	}
 	isMember, err := c.IsProjectMember(ctx, userID, node.ProjectID)
 	if err != nil {
-		return false, err
+		return false, aclWalkReadFault(err)
 	}
 	return isMember, nil
+}
+
+// aclWalkReadFault classifies a failed read of the ACL walk other than the grant
+// row itself (the ancestor chain, the grant node, the grantee's membership): a
+// fault is an authorizeReadFault, so the gates answer 503 / Unavailable whatever
+// its shape (a scan error is not connection-shaped, and IsAuthorizeTransient would
+// otherwise leave it a 403 / PermissionDenied, #5972). A positive not-found (the
+// node went away under the walk) is a verdict on the row and is returned as is: it
+// still denies, with the answer it gave before.
+func aclWalkReadFault(err error) error {
+	if isPositiveNotFound(err) {
+		return err
+	}
+	return &authorizeReadFault{storageReadFault{cause: err}}
 }
 
 // requireSecretOrFolderNode resolves id to any live SecretNode — a leaf secret OR

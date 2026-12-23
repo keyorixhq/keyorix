@@ -1,0 +1,2 @@
+### Changed
+- **Notification emails encode the text they carry.** The subject and the in-app link line are written on one line (line breaks, control and bidirectional formatting characters removed); the message keeps its line breaks and tabs but drops carriage returns and every other control or bidirectional formatting character. Names stored before resource names refused such characters can no longer add lines to the subject or the link line.

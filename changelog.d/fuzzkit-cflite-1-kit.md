@@ -1,0 +1,5 @@
+### Testing
+- **Reusable fuzz kit: `fuzzkit/stdkit` module.** The standard-library-only fuzz-oracle helpers (`fuzzutil` Guard/stall/swarm, `boundedwork`, `complexity`, `canary`, `sinkspec`, `taint`, `schedfuzz`) are mirrored into a standalone Go module. The copies are generated from the Keyorix sources, which stay canonical, and `TestStdkitMirror` (`internal/fuzzutil`) fails on drift. The module also adds `dict` (a dictionary token decoder for native Go fuzzing) and `dictgen` (a dictionary built from a package's comparison literals, with a positions sidecar). Nothing in the root module imports it, so builds are unchanged. The licence is pending (LICENSE-1).
+
+### Documentation
+- **`docs/fuzzing/kit/`.** Adds the kit inventory (location, Keyorix dependencies, extraction difficulty), a day-1 fuzzing checklist, the ClusterFuzzLite proposal (recommendation: skip for keyorix and the private repos; adopt for new public projects without a rig) and the dictionary guide with a pre-registered measurement plan.

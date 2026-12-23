@@ -1,0 +1,1 @@
+TRUST-HARDEN-1-RELEASE-GATE-REFUSES-WEAK-POINTS	./scripts/release/trustembed	TestTrustKeysCheckRefusesWeakPoints	default-ci	-	-	scripts/release/trust-keys.sh check (the make release and tag-image gate) refuses a small-order or non-canonical key in deploy/trust, the same refusal as KeyRegistry.Add (PR #5710).

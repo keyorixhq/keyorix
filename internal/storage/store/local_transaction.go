@@ -26,7 +26,15 @@ import (
 // — the transaction handle sees its own uncommitted writes, a cache hit would
 // not.
 func (ls *LocalStorage) WithTransaction(ctx context.Context, fn func(storage.Storage) error) error {
-	return ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// Cache entries of secrets the callback deletes are evicted after the commit
+	// (evictDeletedSecrets). A WithTransaction on an already transaction-scoped
+	// store is a savepoint, not a commit: it joins its parent's queue, and the
+	// outermost call flushes.
+	pending, nested := ls.pendingEvict, ls.pendingEvict != nil
+	if !nested {
+		pending = &pendingEvictions{}
+	}
+	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return fn(&LocalStorage{
 			db:                    tx,
 			auditChainMu:          ls.auditChainMu,
@@ -51,8 +59,13 @@ func (ls *LocalStorage) WithTransaction(ctx context.Context, fn func(storage.Sto
 			// Amendment 7) is not propagated either: a clone's audit rows commit
 			// with the caller's FULL transaction, never on the NORMAL handle.
 			secretMetaCache: ls.secretMetaCache,
+			pendingEvict:    pending,
 			rolePermCache:   ls.rolePermCache,
 			softDeleteDays:  ls.softDeleteDays,
 		})
 	})
+	if err == nil && !nested {
+		ls.secretMetaCache.evictSecrets(pending.take())
+	}
+	return err
 }

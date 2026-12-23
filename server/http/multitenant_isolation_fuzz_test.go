@@ -39,6 +39,7 @@ import (
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -58,6 +59,10 @@ type miWorldContext struct {
 
 func FuzzMultiTenantIsolation(f *testing.F) {
 	worlds := buildAPIFuzzWorlds(f, "isolationfuzz")
+	reachcheck.Declare("multitenant-isolation",
+		"isolation.cross-tenant-read-ref",
+		"isolation.existence-differential-compared",
+		"isolation.cache-bleed-pair-compared")
 	f.Cleanup(i18n.ResetForTesting)
 	ctx := f.Context()
 
@@ -138,6 +143,7 @@ func runMultiTenantIsolationIteration(t *testing.T, mw miWorldContext, program [
 		case 0: // read-by-ref
 			code, body := do(actor.tok, http.MethodGet, "/api/v1/secrets/value?ref="+tgt.ref)
 			if targetOther {
+				reachcheck.Reached("isolation.cross-tenant-read-ref")
 				if code == http.StatusOK {
 					t.Fatalf("[%s] ISOLATION: cross-tenant read-ref of %q returned 200", w.backend, tgt.ref)
 				}
@@ -149,6 +155,7 @@ func runMultiTenantIsolationIteration(t *testing.T, mw miWorldContext, program [
 			if targetOther {
 				cReal, bReal := do(actor.tok, http.MethodGet, "/api/v1/secrets/"+strconv.FormatUint(uint64(tgt.id), 10))
 				cFake, _ := do(actor.tok, http.MethodGet, "/api/v1/secrets/"+strconv.FormatUint(uint64(fakeID), 10))
+				reachcheck.Reached("isolation.existence-differential-compared")
 				if cReal == http.StatusOK {
 					t.Fatalf("[%s] ISOLATION: cross-tenant read-id of real id %d returned 200", w.backend, tgt.id)
 				}
@@ -192,6 +199,7 @@ func runMultiTenantIsolationIteration(t *testing.T, mw miWorldContext, program [
 	// NO CACHE BLEED: alice reads her own secret (200), then bob reads the SAME ref and
 	// must be denied — the identity cache holds identity, not authz.
 	if c1, _ := do(tA.tok, http.MethodGet, "/api/v1/secrets/value?ref="+tA.ref); c1 == http.StatusOK {
+		reachcheck.Reached("isolation.cache-bleed-pair-compared")
 		if c2, b2 := do(tB.tok, http.MethodGet, "/api/v1/secrets/value?ref="+tA.ref); c2 == http.StatusOK || strings.Contains(b2, tA.val) {
 			t.Fatalf("[%s] CACHE BLEED: bob read alice's ref %q right after alice (code=%d)", w.backend, tA.ref, c2)
 		}

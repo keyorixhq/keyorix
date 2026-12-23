@@ -1,0 +1,2 @@
+### Testing
+- **A new fuzz target drives the HTTP glue of federated login.** `FuzzFederatedLoginHandlers` (`server/http/handlers`) sends hostile request shapes to the SAML ACS, OIDC callback and WebAuthn login routes over the real core and checks that a session cookie is set only after a minted session, return_to never leaves the app, error bodies echo nothing, and status codes stay in the client-error class. Two low-severity findings (the WebAuthn login handlers accept trailing data and an over-cap body) are recorded as known entries.

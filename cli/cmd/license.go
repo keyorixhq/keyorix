@@ -7,15 +7,17 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/sys/unix"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
 	"github.com/keyorixhq/keyorix/pkg/trust"
@@ -56,8 +58,18 @@ var licenseInstallCmd = &cobra.Command{
 }
 
 var licenseStatusCmd = &cobra.Command{
-	Use:          "status",
-	Short:        "Show the locally-evaluated license entitlement",
+	Use:   "status",
+	Short: "Show the locally-evaluated license entitlement",
+	Long: `Evaluate a license token offline against the license keys embedded in this binary and
+print its state, licensee, plan, expiry and features.
+
+Exit code 1 when the token is invalid or expired (it grants nothing); 0 when it is active,
+expiring soon (still granting), or when no token is given (the community baseline).
+
+This command reads no server state, so it judges the token by this host's clock alone. The
+server also checks the clock against the latest time it has recorded and grants nothing
+while the clock is more than a day behind it; that check is not made here, and the server's
+startup log line is authoritative.`,
 	SilenceUsage: true,
 	RunE:         runLicenseStatus,
 }
@@ -65,12 +77,12 @@ var licenseStatusCmd = &cobra.Command{
 func init() {
 	licenseInstallCmd.Flags().StringVar(&licenseInstallDest, "dest", "", "path to store the validated license token (required)")
 	licenseInstallCmd.Flags().StringVar(&licenseInstallDeployment, "deployment-id", "", "this deployment's id, to check a bound license")
-	licenseInstallCmd.Flags().IntVar(&licenseInstallGraceHours, "grace-hours", 0, "post-expiry grace window in hours (default 336 = 14d)")
+	licenseInstallCmd.Flags().IntVar(&licenseInstallGraceHours, "grace-hours", 0, graceHoursUsage)
 	_ = licenseInstallCmd.MarkFlagRequired("dest")
 
 	licenseStatusCmd.Flags().StringVar(&licenseStatusFile, "license", "", "license token file to evaluate")
 	licenseStatusCmd.Flags().StringVar(&licenseStatusDeployment, "deployment-id", "", "this deployment's id, to check a bound license")
-	licenseStatusCmd.Flags().IntVar(&licenseStatusGraceHours, "grace-hours", 0, "post-expiry grace window in hours (default 336 = 14d)")
+	licenseStatusCmd.Flags().IntVar(&licenseStatusGraceHours, "grace-hours", 0, graceHoursUsage)
 
 	licenseCmd.AddCommand(licenseInstallCmd)
 	licenseCmd.AddCommand(licenseStatusCmd)
@@ -84,20 +96,26 @@ func runLicenseInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// An empty or whitespace-only file evaluates to StateNone (not StateInvalid) and would
+	// overwrite the installed licence with a newline: refuse before touching dest.
+	if token == "" {
+		return fmt.Errorf("refusing to install an empty license file: %s", args[0])
+	}
 	reg, err := trust.DefaultRegistry()
 	if err != nil {
 		return fmt.Errorf("load trusted keys: %w", err)
 	}
 	st := licenseverify.Evaluate(token, reg, licenseInstallDeployment, time.Now().UTC(), graceOf(licenseInstallGraceHours))
-	// Fail-safe: a degraded license still installs (so a later renewal/clock-fix can
-	// activate it), but never store an unparseable/forged token.
+	// Fail-safe: an expired or none-state license still installs (a later renewal activates
+	// it), but never store an invalid token: unparseable, forged, bound to another
+	// deployment, or issued after this host's clock (fix the clock, then install).
 	if st.State == licenseverify.StateInvalid {
 		return fmt.Errorf("refusing to install an invalid license: %s", st.Reason)
 	}
 	if err := writeLicenseFileNoFollow(licenseInstallDest, []byte(token+"\n")); err != nil {
 		return fmt.Errorf("write license: %w", err)
 	}
-	fmt.Printf("Installed license for %q (plan %s) -> %s\n", st.Licensee, st.Plan, licenseInstallDest)
+	fmt.Printf("Installed license for %q (plan %s) -> %s\n", st.Licensee, cliout.SanitizeForTerminal(st.Plan), licenseInstallDest)
 	printLicenseStatus(st)
 	return nil
 }
@@ -117,27 +135,37 @@ func runLicenseStatus(cmd *cobra.Command, args []string) error {
 	}
 	st := licenseverify.Evaluate(token, reg, licenseStatusDeployment, time.Now().UTC(), graceOf(licenseStatusGraceHours))
 	printLicenseStatus(st)
+	return licenseStatusError(st)
+}
+
+// licenseStatusError is the exit status of `license status`: a script branches on it, so a
+// token that grants nothing because it is invalid or expired is a failure (exit 1), not a
+// status like any other. No token (none) is the community baseline and exits 0.
+func licenseStatusError(st licenseverify.Status) error {
+	if st.State == licenseverify.StateInvalid || st.State == licenseverify.StateExpired {
+		return withExitCode(exitFailure, fmt.Errorf("license is %s: %s", st.State, st.Reason))
+	}
 	return nil
 }
 
 func printLicenseStatus(st licenseverify.Status) {
-	fmt.Printf("  state:    %s\n", st.State)
+	fmt.Printf("  state:    %s\n", cliout.SanitizeForTerminal(string(st.State)))
 	if st.Licensee != "" {
-		fmt.Printf("  licensee: %s\n", st.Licensee)
+		fmt.Printf("  licensee: %s\n", cliout.SanitizeForTerminal(st.Licensee))
 	}
 	if st.Plan != "" {
-		fmt.Printf("  plan:     %s\n", st.Plan)
+		fmt.Printf("  plan:     %s\n", cliout.SanitizeForTerminal(st.Plan))
 	}
 	if !st.NotAfter.IsZero() {
 		fmt.Printf("  expires:  %s\n", st.NotAfter.UTC().Format(time.RFC3339))
 	}
 	if st.Grants() && len(st.Features) > 0 {
-		fmt.Printf("  features: %s\n", strings.Join(st.Features, ", "))
+		fmt.Printf("  features: %s\n", cliout.SanitizeForTerminal(strings.Join(st.Features, ", ")))
 	} else {
 		fmt.Printf("  features: (community baseline -- no commercial features)\n")
 	}
 	if st.Reason != "" {
-		fmt.Printf("  note:     %s\n", st.Reason)
+		fmt.Printf("  note:     %s\n", cliout.SanitizeForTerminal(st.Reason))
 	}
 }
 
@@ -150,6 +178,12 @@ func readLicenseToken(path string) (string, error) {
 }
 
 // graceOf converts a grace flag (hours) into a duration, defaulting to 14 days when unset.
+// graceHoursUsage is the --grace-hours help. The cap is licenseverify.MaxGraceHours
+// (LICENSE-CLOCK-1, #5756): Evaluate applies at most that much grace whatever is passed, so
+// the number is read from there and cannot drift from what the verifier enforces.
+var graceHoursUsage = fmt.Sprintf("post-expiry grace window in hours (default 336 = 14d; at most %d = 90d, larger values are capped)",
+	licenseverify.MaxGraceHours)
+
 func graceOf(hours int) time.Duration {
 	if hours <= 0 {
 		return 14 * 24 * time.Hour
@@ -157,23 +191,49 @@ func graceOf(hours int) time.Duration {
 	return time.Duration(hours) * time.Hour
 }
 
-// writeLicenseFileNoFollow writes data to path, refusing to write through a pre-existing
-// symlink at the final path component. This module cannot import internal/securefiles (see
+// writeLicenseFileNoFollow atomically replaces path with data: it writes a 0600 temp file
+// in the same directory, syncs it and renames it over path, so a failing write (ENOSPC,
+// EDQUOT, EFBIG) leaves the previously installed licence intact and the temp file is
+// removed on every failure. A pre-existing symlink, directory or other non-regular file at
+// the final component is refused (and never opened, so a FIFO cannot block); rename(2)
+// replaces a symlink rather than following it, so a symlink swapped in after the check is
+// not written through either. This module cannot import internal/securefiles (see
 // pkg/bundleverify's own doc comment on the same tradeoff); a license token is sensitive
 // but not secret-value material, and this narrower guarantee (final component only, not a
 // full per-intermediate-directory walk) is judged sufficient for a single explicit
 // operator-supplied --dest path.
-func writeLicenseFileNoFollow(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+func writeLicenseFileNoFollow(path string, data []byte) (err error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|unix.O_NOFOLLOW, 0o600) // #nosec G304 -- operator-supplied --dest path; O_NOFOLLOW guards the final component
+	switch fi, lerr := os.Lstat(path); {
+	case lerr == nil:
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("refusing to replace %s: not a regular file (%s)", path, fi.Mode().Type())
+		}
+	case !errors.Is(lerr, fs.ErrNotExist):
+		return lerr
+	}
+	f, err := os.CreateTemp(dir, ".license-*.tmp") // 0600
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
+	tmp := f.Name()
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
 		return err
 	}
-	return f.Close()
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

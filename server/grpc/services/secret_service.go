@@ -196,6 +196,9 @@ func (s *SecretGRPCService) GetSecretValue(ctx context.Context, req *pb.GetSecre
 	if err != nil {
 		return nil, err
 	}
+	// ADR-061 A1 §3, parity with REST's markAgentPolicy. Best-effort: a context
+	// that is not a server stream (a direct call in a test) has nowhere to put it.
+	_ = grpc.SetHeader(ctx, metadata.Pairs(strings.ToLower(core.AgentPolicyHeader), "1"))
 	// #3273: every refusal from here on is audited as a failed secret.read, the
 	// same as REST (middleware.AuditSecretValueReadDenials). Whatever refuses
 	// notes the reason on ctx; the answer to the caller is unchanged.
@@ -751,7 +754,16 @@ func mapSecretReadError(ctx context.Context, err error) error {
 		code = codes.PermissionDenied
 	}
 	st := status.New(code, refusal.Message)
-	if withInfo, derr := st.WithDetails(&errdetails.ErrorInfo{Reason: refusal.Code, Domain: SecretReadRefusalDomain}); derr == nil {
+	info := &errdetails.ErrorInfo{Reason: refusal.Code, Domain: SecretReadRefusalDomain}
+	if d := refusal.AgentRelease; d != nil {
+		// The REST twin's `details` (ADR-061 A1 §3), flattened into ErrorInfo metadata.
+		info.Metadata = map[string]string{
+			"identity": d.Identity, "project": d.Project, "environment": d.Environment,
+			"required_role": d.RequiredRole, "secret_name": d.Secret.Name, "secret_type": d.Secret.Type,
+			"secret_classification": d.Secret.Classification,
+		}
+	}
+	if withInfo, derr := st.WithDetails(info); derr == nil {
 		st = withInfo
 	}
 	return st.Err()
@@ -835,6 +847,11 @@ func mapSecretError(ctx context.Context, err error) error {
 		return status.Error(codes.PermissionDenied, reason)
 	}
 	unclassified := secretErrorUnclassified(err)
+	// The refusal names only the caller's own ref, the backend and the backend's reason;
+	// SetSecretAutoRotate produces it after the admin-authority gate.
+	if msg, ok := core.RotationRefRefusalMessage(err); ok {
+		return status.Error(codes.InvalidArgument, msg)
+	}
 	if unclassified && errors.Is(err, core.ErrSecretAlreadyExists) {
 		return status.Error(codes.AlreadyExists, secretAlreadyExistsText)
 	}

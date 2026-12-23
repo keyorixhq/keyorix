@@ -1,0 +1,2 @@
+### Added
+- **Operation-law fuzzing: a model-free check of the operation set.** A new fuzz target runs random operation sequences against the in-process server and checks laws that need no shadow model: grant then revoke equals no grant, repeated idempotent requests equal one, operations on different secrets commute, tenant A grants never change tenant B decisions, and observationally equal states stay equal. The runner reports the shortest failing sequence. Test and documentation only; no runtime behaviour changes. See `docs/fuzzing/operation-laws.md`.

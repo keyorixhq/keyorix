@@ -109,7 +109,7 @@ func runAnomalyList(_ *cobra.Command, _ []string) error {
 			if a.Acknowledged {
 				ack = " [ACK]"
 			}
-			fmt.Printf("[%d] %s | %s | %s%s\n", a.ID, a.Severity, a.AlertType, a.DetectedAt[:min(16, len(a.DetectedAt))], ack)
+			fmt.Printf("[%d] %s | %s | %s%s\n", a.ID, cliout.SanitizeForTerminal(a.Severity), cliout.SanitizeForTerminal(a.AlertType), cliout.SanitizeForTerminal(a.DetectedAt[:min(16, len(a.DetectedAt))]), ack)
 			// #G69: secret name/accessed-by/description are all attacker-controlled
 			// free text -- they must not be able to hide or spoof their own alert row.
 			fmt.Printf("    Secret: %s | User: %s | IP: %s\n",
@@ -321,14 +321,14 @@ func printAnomalyConfig(cfg anomalyConfigRecord) {
 	fmt.Printf("Lookback:          %d days\n", cfg.LookbackDays)
 	fmt.Printf("Quarantine:        %d hours\n", cfg.QuarantineHours)
 	fmt.Printf("Off-hours enabled: %v\n", cfg.OffHoursEnabled)
-	fmt.Printf("Off-hours tz:      %s\n", cfg.OffHoursTimezone)
+	fmt.Printf("Off-hours tz:      %s\n", cliout.SanitizeForTerminal(cfg.OffHoursTimezone))
 	fmt.Printf("Off-hours band:    %02d:00–%02d:00\n", cfg.OffHoursStart, cfg.OffHoursEnd)
 	fmt.Printf("ML enabled:        %v\n", cfg.MLEnabled)
 	fmt.Printf("ML threshold:      %.2f\n", cfg.MLThreshold)
 	fmt.Printf("ML num trees:      %d\n", cfg.MLNumTrees)
 	fmt.Printf("ML sample size:    %d\n", cfg.MLSampleSize)
 	if cfg.UpdatedBy != "" {
-		fmt.Printf("Last updated by:   %s at %s\n", cfg.UpdatedBy, cfg.UpdatedAt)
+		fmt.Printf("Last updated by:   %s at %s\n", cliout.SanitizeForTerminal(cfg.UpdatedBy), cliout.SanitizeForTerminal(cfg.UpdatedAt))
 	}
 }
 
@@ -386,7 +386,7 @@ func runEscalationList(_ *cobra.Command, _ []string) error {
 				enabled = " [disabled]"
 			}
 			fmt.Printf("[%.0f] %s — min_severity=%s, after=%d min, channels=%q%s\n",
-				p.ID, p.Name, p.MinSeverity, int(p.EscalateAfterMinutes), p.ChannelIDs, enabled)
+				p.ID, cliout.SanitizeForTerminal(p.Name), cliout.SanitizeForTerminal(p.MinSeverity), int(p.EscalateAfterMinutes), p.ChannelIDs, enabled)
 		}
 		return nil
 	})
@@ -440,7 +440,7 @@ func runEscalationCreate(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Created alert escalation policy %.0f: %s\n", created.ID, created.Name)
+	fmt.Printf("Created alert escalation policy %.0f: %s\n", created.ID, cliout.SanitizeForTerminal(created.Name))
 	return nil
 }
 

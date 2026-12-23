@@ -27,6 +27,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/envflag"
 	"github.com/keyorixhq/keyorix/internal/smtpauth"
+	"github.com/keyorixhq/keyorix/pkg/textsafety"
 )
 
 const (
@@ -180,18 +181,22 @@ func (s *EmailSink) newClient() (*mail.Client, error) {
 
 // renderEmail produces the subject and plaintext body for a notification. No remote
 // resources or tracking — just the title, message, and an optional in-app link.
+//
+// Title and Link can carry names other users chose, so they are encoded with
+// textsafety.Line (no line break survives); Message is multi-line by design, so it gets
+// textsafety.Block (LF and TAB kept, CR and every other control or bidi rune removed).
 func renderEmail(ev core.NotificationEvent) (subject, body string) {
-	subject = ev.Title
+	subject = textsafety.Line(ev.Title)
 	if subject == "" {
 		subject = "Keyorix notification"
 	}
 	var b strings.Builder
-	if ev.Message != "" {
-		b.WriteString(ev.Message)
+	if msg := textsafety.Block(ev.Message); msg != "" {
+		b.WriteString(msg)
 		b.WriteString("\n")
 	}
-	if ev.Link != "" {
-		fmt.Fprintf(&b, "\nOpen in Keyorix: %s\n", ev.Link)
+	if link := textsafety.Line(ev.Link); link != "" {
+		fmt.Fprintf(&b, "\nOpen in Keyorix: %s\n", link)
 	}
 	b.WriteString("\n— Keyorix\n")
 	return subject, b.String()
@@ -203,4 +208,13 @@ func (s *EmailSink) Close() {
 		return
 	}
 	s.d.close()
+}
+
+// CloseContext is Close bounded by ctx: events still queued or in flight when it
+// ends are logged as dropped (channel and event type only). Idempotent.
+func (s *EmailSink) CloseContext(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.d.closeContext(ctx)
 }

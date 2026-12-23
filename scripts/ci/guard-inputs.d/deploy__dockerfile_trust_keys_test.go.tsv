@@ -1,0 +1,1 @@
+deploy/dockerfile_trust_keys_test.go	scripts/release/trust-keys.sh,server/Dockerfile,.dockerignore,!scripts/release/**/*.sh	runs the server/Dockerfile trust-key RUN step with the real scripts/release/trust-keys.sh (copied into a scratch build context); reads .dockerignore; the other scripts/release shell scripts are not read (the scratch dir is named scripts/release)

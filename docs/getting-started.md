@@ -12,11 +12,8 @@ project, verify. What does and does not move is in
 **What you need:** `curl`, a terminal, port 8080 free, and an authenticator app (any TOTP
 app) on your phone: the admin account requires a second factor before secrets unlock.
 
-**How long it takes.** One run on 2026-12-16 (macOS, Apple silicon, release v0.97.0,
-loopback): about 11 seconds of command time, 9 of them the two downloads. That run supplied the
-password and the 6-digit code through environment variables, so it does not include the time
-you spend opening the authenticator app and typing a code; that part was not measured. Plan for
-a few minutes. Details and the earlier timing table: [quickstart-60s.md](operations/quickstart-60s.md).
+**How long it takes.** A few minutes including downloads, plus the time you spend opening
+the authenticator app and typing a code. Details and the earlier timing table: [quickstart-60s.md](operations/quickstart-60s.md).
 
 Work in an empty directory: everything is created in it. The commands show macOS on Apple
 silicon (`P=darwin_arm64`). For another platform set `P` to `darwin_amd64`, `linux_amd64` or
@@ -133,8 +130,10 @@ You do not need any of this for a first run. Each line is one feature and where 
 | Sign in through your identity provider (SAML 2.0) | [saml-sso.md](saml-sso.md) |
 | Seal the key-encryption key to the host TPM 2.0 | [CONFIGURATION.md](CONFIGURATION.md) (key providers) |
 | Tamper-evident audit trail: checkpoints, anchors, offline verification | [compliance/OFFLINE-AUDIT-VERIFICATION.md](compliance/OFFLINE-AUDIT-VERIFICATION.md), [operations/pilot-install.md](operations/pilot-install.md#8-backups) |
-| Deliver secrets into Kubernetes | [k8s-operator.md](k8s-operator.md), [k8s-serviceaccount-auth.md](k8s-serviceaccount-auth.md) |
-| Give an AI assistant read-only access to secrets | [mcp.md](mcp.md) |
+| Add a colleague to a project, or a token for CI | [howto-members-and-ci.md](howto-members-and-ci.md) |
+| Deliver secrets into Kubernetes | [howto-enable-k8s-operator.md](howto-enable-k8s-operator.md), [k8s-operator.md](k8s-operator.md), [k8s-serviceaccount-auth.md](k8s-serviceaccount-auth.md) |
+| Give an AI assistant read-only access to secrets | [howto-enable-mcp.md](howto-enable-mcp.md), [mcp.md](mcp.md) |
 | Map controls to NIS2, DORA, ISO 27001, SOC 2 | [compliance/README.md](compliance/README.md) |
 | Every configuration key | [CONFIGURATION.md](CONFIGURATION.md) |
 | Install with an AI assistant, or on an air-gapped host | [../INSTALL-WITH-AI.md](../INSTALL-WITH-AI.md), [AIRGAP_RUNBOOK.md](AIRGAP_RUNBOOK.md) |
+| Check and stage offline update bundles | [howto-enable-airgap-bundles.md](howto-enable-airgap-bundles.md) |

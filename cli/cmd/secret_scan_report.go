@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 func printScanReport(report *ScanReport) {
@@ -40,8 +42,8 @@ func printScanReport(report *ScanReport) {
 	if len(hardcoded) > 0 {
 		fmt.Printf("Hardcoded in source code (%d) — HIGHEST RISK:\n", len(hardcoded))
 		for _, f := range hardcoded {
-			fmt.Printf("   %s:%d — %s\n", f.File, f.Line, f.Name)
-			fmt.Printf("   -> %s\n", f.RiskReason)
+			fmt.Printf("   %s:%d — %s\n", cliout.SanitizeForTerminal(f.File), f.Line, cliout.SanitizeForTerminal(f.Name))
+			fmt.Printf("   -> %s\n", cliout.SanitizeForTerminal(f.RiskReason))
 		}
 		fmt.Println()
 	}
@@ -49,7 +51,7 @@ func printScanReport(report *ScanReport) {
 	if len(envFiles) > 0 {
 		fmt.Printf("Found in .env files (%d):\n", len(envFiles))
 		for _, f := range envFiles {
-			fmt.Printf("   %s:%d — %s\n", f.File, f.Line, f.Name)
+			fmt.Printf("   %s:%d — %s\n", cliout.SanitizeForTerminal(f.File), f.Line, cliout.SanitizeForTerminal(f.Name))
 		}
 		fmt.Println()
 	}
@@ -57,7 +59,7 @@ func printScanReport(report *ScanReport) {
 	if len(configFiles) > 0 {
 		fmt.Printf("Found in config files (%d):\n", len(configFiles))
 		for _, f := range configFiles {
-			fmt.Printf("   %s:%d — %s\n", f.File, f.Line, f.Name)
+			fmt.Printf("   %s:%d — %s\n", cliout.SanitizeForTerminal(f.File), f.Line, cliout.SanitizeForTerminal(f.Name))
 		}
 		fmt.Println()
 	}

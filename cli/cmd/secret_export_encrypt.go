@@ -144,6 +144,10 @@ func decryptExport(envelopeBytes []byte, privKeyPath string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create GCM: %w", err)
 	}
+	// gcm.Open panics (it does not return an error) on a wrong-length nonce.
+	if len(nonce) != gcm.NonceSize() {
+		return nil, fmt.Errorf("invalid nonce length %d in encrypted envelope (want %d)", len(nonce), gcm.NonceSize())
+	}
 	plain, err := gcm.Open(nil, nonce, ciphertextBytes, nil)
 	if err != nil {
 		return nil, fmt.Errorf("AES-GCM decrypt: %w", err)

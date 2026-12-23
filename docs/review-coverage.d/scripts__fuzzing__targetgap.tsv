@@ -1,0 +1,1 @@
+scripts/fuzzing/targetgap	none	-	developer tool listing tag-gated fuzz targets and checking the target list against the tree; report-only, not part of any shipped build	test-helper

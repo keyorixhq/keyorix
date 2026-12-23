@@ -652,7 +652,8 @@ func addCoreCanarySeeds(f *testing.F) {
 // reaches a channel coreCanaryAllow does not name.
 func FuzzCoreSecretOpsCanaryLeak(f *testing.F) {
 	fx := newCoreCanaryFixture(f)
-	f.Cleanup(i18n.ResetForTesting)
+	// No ResetForTesting cleanup: TestMain owns this package's i18n (sharing_test.go); a reset here
+	// left every later test in the binary without a localizer (#5680).
 	addCoreCanarySeeds(f)
 	f.Fuzz(func(t *testing.T, program []byte) {
 		r, invalid := runCoreCanaryProgram(t, fx, t.TempDir(), program, coreCanaryAllow(), nil)

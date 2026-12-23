@@ -79,7 +79,12 @@ describe('Sidebar', () => {
         expect(screen.getByRole('link', { name: 'Sharing' })).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Audit Logs' })).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Compliance' })).toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'Roadmap' })).toBeInTheDocument();
+        // D10: the roadmap is not shown inside the product; the footer links to the website instead.
+        expect(screen.queryByRole('link', { name: 'Roadmap' })).not.toBeInTheDocument();
+        const site = screen.getByRole('link', { name: 'keyorix.com ↗' });
+        expect(site).toHaveAttribute('href', 'https://keyorix.com');
+        expect(site).toHaveAttribute('target', '_blank');
+        expect(site).toHaveAttribute('rel', expect.stringContaining('noopener'));
 
         expect(screen.getByRole('button', { name: 'Secrets' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Access Control' })).toBeInTheDocument();
@@ -98,19 +103,17 @@ describe('Sidebar', () => {
         expect(screen.queryByText(/v\d+\.\d+\.\d+/)).not.toBeInTheDocument();
     });
 
-    it('hides the admin-only Access Control group and its children entirely for a non-admin user', () => {
+    it('shows the Access Control group and its children to a non-admin user (the page explains)', () => {
         mockUseAuth.mockReturnValue({ isAdmin: false, hasPermission: () => false } as unknown as ReturnType<
             typeof useAuth
         >);
+        uiState.sidebarExpanded = { ...uiState.sidebarExpanded, access: true };
         renderSidebar();
 
-        expect(screen.queryByRole('button', { name: 'Access Control' })).not.toBeInTheDocument();
-        expect(screen.queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
-        expect(screen.queryByRole('link', { name: 'Roles & Policies' })).not.toBeInTheDocument();
-
-        // unrelated nav is unaffected
-        expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Secrets' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Access Control' })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Users' })).toHaveAttribute('href', '/admin/users');
+        expect(screen.getByRole('link', { name: 'Roles & Policies' })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Machine Identities' })).toBeInTheDocument();
     });
 
     it('shows the Access Control group for an admin user', () => {
@@ -271,11 +274,19 @@ describe('Sidebar', () => {
         expect(within(link).queryByText('Soon')).not.toBeInTheDocument();
     });
 
+    it('lists MCP and Kubernetes as two short entries under Integrations', () => {
+        uiState.sidebarExpanded = { ...uiState.sidebarExpanded, integrations: true };
+        renderSidebar();
+
+        expect(screen.getByRole('link', { name: 'MCP' })).toHaveAttribute('href', '/integrations/mcp');
+        expect(screen.getByRole('link', { name: 'Kubernetes' })).toHaveAttribute('href', '/integrations/kubernetes');
+    });
+
     it.each([
         ['System Health', '/settings/health'],
         ['Authentication', '/settings/auth'],
         ['Encryption & Keys', '/settings/encryption'],
-    ])('shows %s for an admin and hides it for a non-admin', (label, href) => {
+    ])('shows %s to an admin and to a non-admin', (label, href) => {
         uiState.sidebarExpanded = { ...uiState.sidebarExpanded, settings: true };
         mockUseAuth.mockReturnValue({ isAdmin: true, hasPermission: () => true } as unknown as ReturnType<
             typeof useAuth
@@ -289,8 +300,8 @@ describe('Sidebar', () => {
         >);
         rerender(<Sidebar isOpen={true} onClose={vi.fn()} />);
 
-        expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
-        // unaffected sibling leaf in the same, non-admin-gated group
+        expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
+        // sibling leaf in the same group
         expect(screen.getByRole('link', { name: 'Appearance' })).toBeInTheDocument();
     });
 
@@ -424,22 +435,10 @@ describe('Sidebar', () => {
 
     // ── adminOnly, derived from NAV rather than enumerated ───────────────────
     //
-    // The three cases above this block (System Health / Authentication /
-    // Encryption & Keys) are a hardcoded list, and all three happen to be
-    // CHILDREN OF A GROUP. A top-level adminOnly LEAF -- the third shape a nav
-    // entry can take, and the shape Billing has -- had no case at all, and was
-    // never filtered: every non-admin saw Billing in the sidebar and was
-    // bounced back to /dashboard on clicking it (#2774).
-    //
-    // So these two tests derive their expectations from NAV itself. The point
-    // is not to add Billing to a list; it is that a newly added adminOnly entry
-    // of ANY shape is covered the moment it is added, instead of being covered
-    // only if whoever added it also remembered to extend a table here.
-    //
-    // Group names are matched as buttons (the group header is a disclosure
-    // button), leaf names as links. Every group is expanded first, so an
-    // adminOnly child cannot pass by virtue of its parent being collapsed --
-    // which would make the whole check vacuous.
+    // Billing is the only entry still hidden from a non-admin (a separate decision). The
+    // Access Control, Settings and Integrations entries are shown to everyone; their pages
+    // explain. These tests derive their expectations from NAV so a newly added adminOnly
+    // entry of ANY shape (group, child leaf, top-level leaf) is covered when it is added.
     describe('adminOnly entries, enumerated from NAV', () => {
         const expandAllGroups = () => {
             uiState.sidebarExpanded = Object.fromEntries(
@@ -453,14 +452,29 @@ describe('Sidebar', () => {
             g.children.filter((c) => !!c.adminOnly)
         );
 
-        it('covers all three shapes an adminOnly entry can take', () => {
-            // A calibration assertion, not a coverage metric: if NAV ever has
-            // no top-level adminOnly leaf, the test below it silently checks
-            // nothing, and this is what says so out loud. Billing is the only
-            // one today -- that is exactly why the bug went unnoticed.
-            expect(adminOnlyGroups.length, 'at least one adminOnly group in NAV').toBeGreaterThan(0);
-            expect(adminOnlyTopLevelLeaves.length, 'at least one adminOnly top-level leaf in NAV').toBeGreaterThan(0);
-            expect(adminOnlyChildLeaves.length, 'at least one adminOnly leaf inside a group in NAV').toBeGreaterThan(0);
+        it('keeps Billing as the only adminOnly entry', () => {
+            expect(adminOnlyGroups.map((g) => g.name)).toEqual([]);
+            expect(adminOnlyChildLeaves.map((l) => l.name)).toEqual([]);
+            expect(adminOnlyTopLevelLeaves.map((l) => l.name)).toEqual(['Billing']);
+        });
+
+        it('shows the Access Control, Settings and Integrations entries to a non-admin', () => {
+            expandAllGroups();
+            mockUseAuth.mockReturnValue({ isAdmin: false, hasPermission: () => false } as unknown as ReturnType<
+                typeof useAuth
+            >);
+            renderSidebar();
+
+            for (const id of ['access', 'settings', 'integrations']) {
+                const g = NAV.find((i): i is NavGroup => i.kind === 'group' && i.id === id)!;
+                expect(screen.getByRole('button', { name: g.name }), `group ${g.name}`).toBeInTheDocument();
+                for (const c of g.children) {
+                    expect(screen.getByRole('link', { name: c.name }), `leaf ${c.name}`).toHaveAttribute(
+                        'href',
+                        c.href
+                    );
+                }
+            }
         });
 
         it('renders every adminOnly entry for an admin', () => {
@@ -474,6 +488,8 @@ describe('Sidebar', () => {
                 expect(screen.getByRole('button', { name: g.name }), `group ${g.name}`).toBeInTheDocument();
             }
             for (const l of [...adminOnlyTopLevelLeaves, ...adminOnlyChildLeaves]) {
+                // Billing also needs a licence grant (commercialOnly); covered by the Billing tests above.
+                if (l.commercialOnly) continue;
                 expect(screen.getByRole('link', { name: l.name }), `leaf ${l.name}`).toHaveAttribute('href', l.href);
             }
         });
@@ -492,9 +508,6 @@ describe('Sidebar', () => {
                 expect(screen.queryByRole('link', { name: l.name }), `leaf ${l.name}`).not.toBeInTheDocument();
             }
 
-            // Green on a known-good case too, not just red on the bad one: the
-            // non-adminOnly entries must still all be there, so a filter that
-            // simply dropped everything would fail this.
             for (const l of NAV.filter((i): i is NavLeaf => i.kind === 'leaf' && !i.adminOnly && !i.needs)) {
                 expect(screen.getByRole('link', { name: l.name }), `non-admin leaf ${l.name}`).toBeInTheDocument();
             }

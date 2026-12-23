@@ -222,10 +222,14 @@ func TestResolveSessionToken_WebAuthnOnlyAccountGetsAnActionableError(t *testing
 		t.Fatal("expected a WebAuthn-only account to fail with a specific error")
 	}
 	lower := strings.ToLower(err.Error())
-	for _, want := range []string{"passkey", "web ui"} {
+	for _, want := range []string{"passkey", "not available yet", "mfa-reset", "reset-mfa", "keyorix_token"} {
 		if !strings.Contains(lower, want) {
 			t.Fatalf("expected the error to mention %q, got: %v", want, err)
 		}
+	}
+	// The web UI has no passkey sign-in, so the message must not send the user there.
+	if strings.Contains(lower, "sign in with the web ui") {
+		t.Fatalf("the error must not claim the web UI can complete a passkey sign-in, got: %v", err)
 	}
 	if strings.Contains(err.Error(), "HTTP 200") {
 		t.Fatalf("a WebAuthn-only account must not be reported as \"HTTP 200\", got: %v", err)

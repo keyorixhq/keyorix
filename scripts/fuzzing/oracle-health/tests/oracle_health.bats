@@ -216,6 +216,8 @@ make_repo() {
 	R="$T/repo"
 	mkdir -p "$R/scripts/fuzzing" "$T/bin"
 	cp -R "$HERE" "$R/scripts/fuzzing/oracle-health"
+	mkdir -p "$R/scripts/fuzzing/lib"
+	cp "$HERE/../lib/telemetry.sh" "$R/scripts/fuzzing/lib/telemetry.sh"
 	rm -f "$R"/scripts/fuzzing/oracle-health/entries.d/*
 	printf 'package a\n\nvar Guard = true\n' >"$R/a.go"
 	cat >"$R/scripts/fuzzing/oracle-health/entries.d/e1.conf" <<'EOF'
@@ -466,3 +468,58 @@ set_marker() {
 	[[ "$output" == *"s1"*"DETECTED"* ]]
 }
 
+
+# ---- run telemetry (RUN_TELEMETRY_DIR, opt-in) --------------------------------
+
+# norm: what may differ between two runs of the same registry (stamps, the work dir, whole seconds).
+norm() {
+	sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/TS/g' -e "s#$T/work[0-9]#W#g" -e 's/^(e1 +[A-Z]+ +[A-Z]+ +)[0-9]+/\1N/'
+}
+
+@test "telemetry: unset leaves the run exactly as it was; set writes the files and changes neither output nor exit code" {
+	make_repo
+	run env -u RUN_TELEMETRY_DIR PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work1"
+	off_status=$status
+	printf '%s\n' "$output" | norm >"$T/off.out"
+	[ ! -e "$T/tel" ]
+	[[ "$output" != *telemetry* ]]
+	run env RUN_TELEMETRY_DIR="$T/tel" PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work2"
+	[ "$status" -eq "$off_status" ]
+	printf '%s\n' "$output" | norm >"$T/on.out"
+	cmp "$T/off.out" "$T/on.out"
+	[ -e "$T/tel/manifest.json" ]
+	grep -q '"exit_code": 0,' "$T/tel/manifest.json"
+	grep -q '"command": \["oracle-health.sh"\],' "$T/tel/manifest.json"
+	sed -E 's/"ts":"[^"]*"/"ts":"T"/' "$T/tel/events.jsonl" >"$T/tel.events"
+	[ "$(cat "$T/tel.events")" = $'{"ts":"T","phase":"plant-defect","event":"start","id":"e1"}\n{"ts":"T","phase":"plant-defect","event":"end","id":"e1"}' ]
+	[ "$(sed -E 's/"wall_s":[0-9.]+/"wall_s":N/' "$T/tel/results.jsonl")" = '{"kind":"plant-defect","id":"e1","outcome":"killed-by-seeds","wall_s":N}' ]
+}
+
+@test "telemetry: a blind harness is written as survived and the manifest keeps exit code 1" {
+	make_repo
+	run env STUB_BLIND=1 RUN_TELEMETRY_DIR="$T/tel" PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work1"
+	[ "$status" -eq 1 ]
+	grep -q '"outcome":"survived"' "$T/tel/results.jsonl"
+	grep -q '"exit_code": 1,' "$T/tel/manifest.json"
+}
+
+@test "telemetry: a copy of the script without the library runs unchanged, and says so when asked for telemetry" {
+	make_repo
+	rm -rf "$R/scripts/fuzzing/lib"
+	run env -u RUN_TELEMETRY_DIR PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work1"
+	[ "$status" -eq 0 ]
+	[[ "$output" != *telemetry* ]]
+	run env RUN_TELEMETRY_DIR="$T/tel" PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$T/work2"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"RUN_TELEMETRY_DIR is set but"*"is missing: no telemetry"* ]]
+	[ ! -e "$T/tel" ]
+}
+
+@test "telemetry: --list and a usage error write nothing even when it is on" {
+	make_repo
+	run env RUN_TELEMETRY_DIR="$T/tel" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --list
+	[ "$status" -eq 0 ]
+	run env RUN_TELEMETRY_DIR="$T/tel" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --bogus
+	[ "$status" -eq 2 ]
+	[ ! -e "$T/tel" ]
+}

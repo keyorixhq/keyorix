@@ -4,6 +4,9 @@ ADR-112 Secure Baseline Posture
   [insecure-setting/explicit] storage.encryption.insecure_disable_encryption_at_rest is in effect (true) — secrets stored unencrypted at rest
   [insecure-setting/shipped-default] server.insecure_allow_unauthenticated_metrics is in effect (true) — /metrics served fully unauthenticated
 
+WARN (not counted toward the exit code):
+  ! session.absolute_ttl is not set: a session can be refreshed forever; set session.absolute_ttl: 12h
+
 Informational (not counted toward the exit code):
   - TLS certificate: certificate source not declared (server.certificates is absent): the listeners serve their server.http.tls / server.grpc.tls files as before
   - security.enable_file_permission_check is enforcing on its ADR-112 secure-by-default value (never set explicitly; enforced since 2026-10-10T00:00:00Z)

@@ -14,6 +14,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/logging"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/pkg/textsafety"
 )
 
 // RBAC audit event types. Role assignments/removals are written to the shared
@@ -468,12 +469,19 @@ func (c *KeyorixCore) writeAuditEventFailed(ctx context.Context, eventType strin
 // a forged audit line or smuggle terminal-control sequences into a CLI audit viewer. The
 // audit chain hashes the Description, so cleaning it also keeps the persisted, tamper-
 // evident content faithful. A tab is normalized to a space; other controls are dropped.
+//
+// Bidirectional formatting characters (textsafety.IsBidiFormatting: U+202A-202E,
+// U+2066-2069, U+200E, U+200F, U+061C) are dropped too, so a stored description reads in
+// the order its characters are stored. This applies to events written from this version
+// on: rows already in the chain keep their stored bytes, and verification recomputes the
+// hash over those stored bytes, never over a re-sanitized copy
+// (INV-CORE-audit-description-drops-bidi-new-events-only).
 func sanitizeAuditText(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\t' {
 			return ' '
 		}
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || textsafety.IsBidiFormatting(r) {
 			return -1 // drop
 		}
 		return r
@@ -558,6 +566,7 @@ func (c *KeyorixCore) LogSecretReadWithProject(ctx context.Context, userID uint,
 		Success:      &t,
 		EventTime:    time.Now(),
 		ActorType:    actorTypeFromContext(ctx),
+		Diff:         agentReleaseAuditDiff(ctx),
 	}
 	if adminID, ok := impersonatorFromContext(ctx); ok {
 		a := adminID

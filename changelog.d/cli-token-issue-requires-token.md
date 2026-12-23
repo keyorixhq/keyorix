@@ -1,2 +1,0 @@
-### Fixed
-- **`keyorix machine token issue` no longer reports success for a reply without a token.** When the server answered 201 without a usable `data.token` (absent, empty, not a string) or without a token id, `--output-file` wrote a file holding only a newline, said the token "will not be shown again" and exited 0. The command now checks the reply before writing, removes the file, exits non-zero and tells the operator that a token may exist server-side, to be found with `machine token list` and revoked with `machine token revoke`.

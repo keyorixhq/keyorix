@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var secretDayNameToISO = map[string]int{
@@ -85,7 +86,7 @@ machine reads bypass it.`,
 		}
 		out := resp.JSON200.Data
 		fmt.Printf("Schedule set: secret %d is readable on days %q, %02d:00-%02d:00 %s\n",
-			id, derefStr(out.AllowedDays), derefSecretInt(out.StartHour), derefSecretInt(out.EndHour), derefStr(out.Timezone))
+			id, derefStr(out.AllowedDays), derefSecretInt(out.StartHour), derefSecretInt(out.EndHour), cliout.SanitizeForTerminal(derefStr(out.Timezone)))
 		return nil
 	},
 }
@@ -113,10 +114,10 @@ var secretGetScheduleCmd = &cobra.Command{
 		}
 		out := resp.JSON200.Data
 		fmt.Printf("Secret %d schedule:\n", id)
-		fmt.Printf("  Days:       %s\n", derefStr(out.AllowedDays))
+		fmt.Printf("  Days:       %s\n", cliout.SanitizeForTerminal(derefStr(out.AllowedDays)))
 		fmt.Printf("  Start hour: %d:00\n", derefSecretInt(out.StartHour))
 		fmt.Printf("  End hour:   %d:00\n", derefSecretInt(out.EndHour))
-		fmt.Printf("  Timezone:   %s\n", derefStr(out.Timezone))
+		fmt.Printf("  Timezone:   %s\n", cliout.SanitizeForTerminal(derefStr(out.Timezone)))
 		return nil
 	},
 }

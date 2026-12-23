@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var secretFolderCmd = &cobra.Command{
@@ -77,7 +78,7 @@ func runSecretFolderCreate(cmd *cobra.Command, args []string) error {
 func printFolder(f *apiclient.Secret) {
 	fmt.Println("Folder created successfully!")
 	fmt.Printf("ID:          %d\n", derefSecretInt(f.Id))
-	fmt.Printf("Name:        %s\n", derefStr(f.Name))
+	fmt.Printf("Name:        %s\n", cliout.SanitizeForTerminal(derefStr(f.Name)))
 	fmt.Printf("Project:     %d\n", derefSecretInt(f.ProjectId))
 	fmt.Printf("Environment: %d\n", derefSecretInt(f.EnvironmentId))
 	if f.ParentId != nil {
@@ -148,7 +149,7 @@ func printFolderList(folders []apiclient.Secret) {
 		if f.ParentId != nil {
 			parentStr = fmt.Sprintf("%d", *f.ParentId)
 		}
-		fmt.Printf("%-6d  %-30s  %-10d  %-12d  %-10s\n", derefSecretInt(f.Id), derefStr(f.Name), derefSecretInt(f.ProjectId), derefSecretInt(f.EnvironmentId), parentStr)
+		fmt.Printf("%-6d  %-30s  %-10d  %-12d  %-10s\n", derefSecretInt(f.Id), cliout.SanitizeForTerminal(derefStr(f.Name)), derefSecretInt(f.ProjectId), derefSecretInt(f.EnvironmentId), parentStr)
 	}
 }
 

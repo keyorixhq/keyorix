@@ -1,0 +1,21 @@
+diff --git a/internal/core/sso.go b/internal/core/sso.go
+--- a/internal/core/sso.go
++++ b/internal/core/sso.go
+@@ -1532,7 +1532,7 @@
+ 	)
+ 	keyfn := func(t *jwt.Token) (any, error) {
+ 		iss, ierr := t.Claims.GetIssuer()
+-		if ierr != nil || iss != p.Issuer {
++		if ierr != nil || strings.TrimSuffix(iss, "/") != strings.TrimSuffix(p.Issuer, "/") {
+ 			return nil, fmt.Errorf("issuer mismatch")
+ 		}
+ 		kid, _ := t.Header["kid"].(string)
+@@ -1542,7 +1542,7 @@
+ 	if err != nil {
+ 		return "", "", "", false, fmt.Errorf("id_token verification failed: %w", err)
+ 	}
+-	if !token.Valid || claims.Issuer != p.Issuer {
++	if !token.Valid || strings.TrimSuffix(claims.Issuer, "/") != strings.TrimSuffix(p.Issuer, "/") {
+ 		return "", "", "", false, fmt.Errorf("id_token invalid")
+ 	}
+ 	// RFC 7515 §4.1.11: a recipient MUST reject a JWS whose "crit" header

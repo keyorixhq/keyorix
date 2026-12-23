@@ -45,6 +45,10 @@ type Env struct {
 	Nice       int
 	GOMAXPROCS int
 	Verbose    bool
+	// FuzzCacheDir, when set, is passed to the fuzz run as -test.fuzzcachedir so
+	// the trial starts from an empty fuzz cache (classification trials must be
+	// independent). Empty keeps the default shared cache.
+	FuzzCacheDir string
 }
 
 func (e Env) pkgArg() string {
@@ -106,16 +110,37 @@ func (e Env) runFuzz(ctx context.Context, target string) (Verdict, string) {
 	cctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	ft := fmt.Sprintf("%ds", int(e.FuzzTime.Seconds()))
-	cmd := e.goCmd(cctx,
+	args := []string{
 		"test",
 		"-run", "^$",
-		"-fuzz", "^"+target+"$",
+		"-fuzz", "^" + target + "$",
 		"-fuzztime", ft,
 		fmt.Sprintf("-parallel=%d", e.Parallel),
 		e.pkgArg(),
-	)
+	}
+	if e.FuzzCacheDir != "" {
+		args = append(args, "-test.fuzzcachedir="+e.FuzzCacheDir)
+	}
+	cmd := e.goCmd(cctx, args...)
 	out, err := cmd.CombinedOutput()
-	s := string(out)
+	return classifyOutcome(ctx, cctx, target, string(out), err)
+}
+
+// runSeedOnly replays just the target's seed corpus (no -fuzz) against the
+// current, possibly mutated, copy. A failure here means the committed seeds
+// alone already catch the mutant, before any fuzzing.
+func (e Env) runSeedOnly(ctx context.Context, target string) (Verdict, string) {
+	cctx, cancel := context.WithTimeout(ctx, e.FuzzTime+150*time.Second)
+	defer cancel()
+	cmd := e.goCmd(cctx, "test", "-run", "^"+target+"$", "-count=1", e.pkgArg())
+	out, err := cmd.CombinedOutput()
+	return classifyOutcome(ctx, cctx, target, string(out), err)
+}
+
+// classifyOutcome maps one finished `go test` subprocess to a verdict. ctx is
+// the caller's context (cancelled = interrupted), cctx the per-run deadline
+// context derived from it.
+func classifyOutcome(ctx, cctx context.Context, target, s string, err error) (Verdict, string) {
 	// An interrupted run says nothing about the oracle, whatever the subprocess
 	// printed before it was killed.
 	if ctx.Err() != nil {
@@ -130,11 +155,11 @@ func (e Env) runFuzz(ctx context.Context, target string) (Verdict, string) {
 	if strings.Contains(s, "[build failed]") || strings.Contains(s, "build constraints exclude") {
 		return BuildFail, tail(s, 12)
 	}
-	// A failing fuzz run counts as a kill only when the target itself failed:
-	// either the seed corpus already fails or the fuzzer found a crasher, both
-	// of which print "--- FAIL: <target>". Any other non-zero exit (toolchain or
-	// link error, ENOSPC, a test binary that exits early) is not the oracle
-	// catching anything.
+	// A failing run counts as a kill only when the target itself failed: either
+	// the seed corpus already fails or the fuzzer found a crasher, both of which
+	// print "--- FAIL: <target>". Any other non-zero exit (toolchain or link
+	// error, ENOSPC, a test binary that exits early) is not the oracle catching
+	// anything.
 	if strings.Contains(s, "--- FAIL: "+target+" ") || strings.Contains(s, "--- FAIL: "+target+"/") {
 		return Killed, tail(s, 20)
 	}

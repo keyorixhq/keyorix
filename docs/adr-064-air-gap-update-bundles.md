@@ -4,7 +4,7 @@
 
 Accepted. Implements the **bundle** half of [ADR-062](adr-062-air-gap-updates.md) Phase 1;
 see [air-gap-updates-design.md](air-gap-updates-design.md) §3. Builds on the Phase 0 trust
-foundation (`internal/trust`). Phase 1a added the format + `build`/`verify`; Phase 1b adds
+foundation (`pkg/trust`). Phase 1a added the format + `build`/`verify`; Phase 1b adds
 `import` — verified, no-downgrade-gated, atomic **staging** of the components to a
 directory. Loading images into the internal registry and the Helm upgrade stay the
 operator's own steps by design; CI publication of the bundle is the remaining 1b piece.
@@ -18,7 +18,7 @@ file they can carry across the gap and check **offline**, with cryptographic pro
 anti-downgrade, trusting only a key pinned into the binary — never a key shipped inside the
 artifact.
 
-Phase 0 (ADR-062, #441) already shipped the verify-only foundation: `internal/trust`, a
+Phase 0 (ADR-062, #441) already shipped the verify-only foundation: `pkg/trust`, a
 purpose-scoped `ed25519` public-key registry that embeds trusted keys at build time via
 `-ldflags` and **fails closed** (a plain `go build` trusts nothing). What was missing is the
 bundle itself: a format, a way to build and sign it, and an offline verifier.
@@ -54,7 +54,9 @@ newer than what is installed, and enforces `min_upgrade_from` (anti-skip). A fir
 **CLI.**
 - `keyorix bundle build --src <dir> --version vX.Y.Z --key-id <id> --sign-key <pkcs8.pem>
   [--min-upgrade-from vA.B.C] --out <file>` — the issuance side (Keyorix/CI), signing with
-  the offline private key minted by `keyorix trust keygen`.
+  the offline private key minted by `keyorix trust keygen`. *(Removed from the public CLI
+  since; see the Amendment at the end. The same flags are taken today by
+  `scripts/airgap-proof/airgapkit bundle-build`.)*
 - `keyorix bundle verify <file> [--installed-version vX.Y.Z]` — the air-gapped operator
   side, verifying offline against the embedded pinned key and reporting version, key-id, and
   components. Fails closed.
@@ -92,6 +94,9 @@ newer than what is installed, and enforces `min_upgrade_from` (anti-skip). A fir
   license-gated commercial feature (`airgap_updates`, ADR-065 Phase 2c); `verify` is free.
 - Remaining 1b work: CI wiring (`bundle build` as a `release.yml` step publishing the
   bundle as a release asset) once a production update-signing key is embedded, and an
-  optional server-side audit event when an import runs.
+  optional server-side audit event when an import runs. (Since `bundle build` is no longer
+  a CLI command, that step needs the planned production signing tool.)
 - Maps to a future "supply-chain integrity" compliance control (NIS2 Art. 21, DORA ICT
   third-party risk, ENS `op.exp.*`).
+
+**Amendment (docs correction, 2026-12-17):** the code is in `pkg/trust`, `pkg/bundleverify` (build, sign, verify, import; `internal/bundle` only re-exports it) and `pkg/licenseverify`; `keyorix bundle build` is no longer in the CLI, signing today is done with `scripts/airgap-proof/airgapkit` (test keys only), and a production signing tool is planned (no date). Found by TRUST-AUDIT-1; status and decision unchanged.

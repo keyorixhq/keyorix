@@ -1,0 +1,14 @@
+diff --git a/internal/core/rbac_management.go b/internal/core/rbac_management.go
+index a66834131d..dafe63d41c 100644
+--- a/internal/core/rbac_management.go
++++ b/internal/core/rbac_management.go
+@@ -990,9 +990,6 @@ func (c *KeyorixCore) removeUserRoleUnguarded(ctx context.Context, fence txFence
+ // and keep serving it for the rest of the TTL. The transactional caller evicts
+ // AFTER its commit instead.
+ func (c *KeyorixCore) removeUserRoleWriteOn(ctx context.Context, st storage.Storage, tgt auditTarget, actorID, userID, roleID uint, scope Scope) error {
+-	if err := st.RemoveRole(ctx, userID, roleID, scope); err != nil {
+-		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+-	}
+ 	c.LogRoleRemovedOn(ctx, tgt, actorID, userID, roleID, scope)
+ 	return nil
+ }

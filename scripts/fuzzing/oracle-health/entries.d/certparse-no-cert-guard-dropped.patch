@@ -1,0 +1,12 @@
+diff --git a/internal/core/certparse/certparse.go b/internal/core/certparse/certparse.go
+--- a/internal/core/certparse/certparse.go
++++ b/internal/core/certparse/certparse.go
+@@ -52,7 +52,7 @@ func ParseLeafCertificate(value []byte) (*x509.Certificate, error) {
+ 		// Not PEM — try raw DER (a single certificate).
+ 		return x509.ParseCertificate(value)
+ 	}
+-	if len(certs) == 0 {
++	if len(certs) == 0 && len(value) == 0 {
+ 		return nil, fmt.Errorf("no parseable X.509 certificate found")
+ 	}
+ 	return SelectLeafCertificate(certs), nil

@@ -1,0 +1,1 @@
+server/http/auth_fsm_snapshot_test.go	server/http/testdata/auth_fsm_snapshot.json,!docs/fuzzing/auth-fsm-diff.md	reads the committed snapshot baseline; only names the how-to doc in a skip message

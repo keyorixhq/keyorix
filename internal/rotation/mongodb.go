@@ -45,6 +45,11 @@ func NewMongoExecutor(name, dsn string, allowedRefs []string) *MongoExecutor {
 func (e *MongoExecutor) Name() string { return e.name }
 func (e *MongoExecutor) Type() string { return "mongodb" }
 
+// CheckRef applies the allowed_refs gate Rotate applies, without connecting (ports.RotationRefChecker).
+func (e *MongoExecutor) CheckRef(ref string) error {
+	return checkRefAllowed("mongodb", "user", e.name, e.allowedRefs, ref)
+}
+
 func (e *MongoExecutor) conn(ctx context.Context) (mongoConn, error) {
 	if e.newConn != nil {
 		return e.newConn(ctx, e.dsn)

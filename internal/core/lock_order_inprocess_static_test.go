@@ -109,6 +109,7 @@ var lockOrderTable = []lockOrderEntry{
 	{"WithBootstrapLock", "one-time install seeding; wraps its own transactions"},
 	{"WithAuditCheckpointLock", "checkpoint writer; takes the audit watermark mutex and transactions inside"},
 	{lockOrderNamedFamilies, "cross-replica named locks, in storage.NamedLockOrder's order: taken before any in-process guard mutex and before the transaction they guard (INV-CORE-41: named lock OUTSIDE, transaction INSIDE)"},
+	{"(*github.com/keyorixhq/keyorix/internal/core.KeyorixCore).rotationBackendLock()", "ROT-COMMIT-1 (#5617): per-(backend, ref) mutex held across the whole upstream rotation, which now includes the store of the new value (RotateSecret's transaction and audit append) running inside the backend's commit callback, so the prior credential is deleted only after the store; taken from auto-rotation (under WithSchedulerLock) and on-demand rotation, and nothing that takes it is ever called from inside a transaction"},
 	{"core.KeyorixCore.accountStateMu", "taken inside last-admin-guard (SuspendUser, SCIM, DeleteUser); held across the account-state read-modify-write transaction"},
 	{"core.KeyorixCore.globalAdminGuardMu", "taken inside last-admin-guard (RemoveUserRole's global-admin branch); held across the guarded removal's transaction"},
 	{"core.KeyorixCore.secretDependencyMu", "taken inside secret-dependency-graph; held across the cycle check and the edge insert"},

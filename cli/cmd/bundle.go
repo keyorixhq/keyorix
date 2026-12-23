@@ -24,6 +24,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/cliversion"
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 	"github.com/keyorixhq/keyorix/pkg/bundleverify"
@@ -74,8 +75,13 @@ var bundleVerifyCmd = &cobra.Command{
 }
 
 var bundleImportCmd = &cobra.Command{
-	Use:          "import <bundle>",
-	Short:        "Verify a bundle offline and stage its artifacts into a directory",
+	Use:   "import <bundle>",
+	Short: "Verify a bundle offline and stage its artifacts into a directory",
+	Long: `Verify a bundle offline and stage its artifacts into a directory.
+
+Import is a commercial feature: the license passed with --license must grant it. The
+license is judged by this host's clock alone; unlike the server, this command reads no
+recorded server time, so it does not detect a clock that was set back.`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runBundleImport,
@@ -133,20 +139,20 @@ func runBundleVerify(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("Bundle verified\n")
-	fmt.Printf("  version:    %s\n", m.Version)
-	fmt.Printf("  signed by:  key-id %s (trusted, embedded)\n", m.KeyID)
+	fmt.Printf("  version:    %s\n", cliout.SanitizeForTerminal(m.Version))
+	fmt.Printf("  signed by:  key-id %s (trusted, embedded)\n", cliout.SanitizeForTerminal(m.KeyID))
 	printReleaseAge(m, "  released:   ")
 	if m.MinUpgradeFrom != "" {
-		fmt.Printf("  min from:   %s\n", m.MinUpgradeFrom)
+		fmt.Printf("  min from:   %s\n", cliout.SanitizeForTerminal(m.MinUpgradeFrom))
 	}
 	fmt.Printf("  components: %d (all digests match)\n", len(m.Components))
 	for _, c := range m.Components {
-		fmt.Printf("    - %s\n", c.Path)
+		fmt.Printf("    - %s\n", cliout.SanitizeForTerminal(c.Path))
 	}
 	if floor := replayFloor(); floor != "" {
 		if below, ferr := m.BelowReplayFloor(floor); ferr == nil && below {
 			fmt.Fprintf(os.Stderr, "WARNING: bundle %s is older than this CLI (%s): `bundle import` refuses it as a possible "+
-				"replay of an old release unless --allow-older-bundle is given.\n", m.Version, floor)
+				"replay of an old release unless --allow-older-bundle is given.\n", cliout.SanitizeForTerminal(m.Version), floor)
 		}
 	}
 	return nil
@@ -202,6 +208,13 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 				"intentionally reset, re-run with --reset-install-state to proceed; otherwise treat "+
 				"this as a possible downgrade attempt and investigate before proceeding", err)
 		}
+		if errors.Is(err, bundleverify.ErrPreviousKeyNotTrusted) {
+			return fmt.Errorf("import refused (fail-closed, nothing staged): %w. The update signing key was rotated "+
+				"since that import and nothing outside --dest vouches for the record it left. Move %s aside and "+
+				"import into a new, empty --dest (same path: add --reset-install-state and --installed-version "+
+				"<running version>). Only if that key was retired on schedule, not after a compromise, you may "+
+				"instead run this import once with a CLI that trusts both the old and the new key", err, bundleImportDest)
+		}
 		if errors.Is(err, bundleverify.ErrPreviousManifest) {
 			return fmt.Errorf("import refused (fail-closed, nothing staged): %w. The files the previous import left "+
 				"cannot be identified safely, so they would not be cleaned up", err)
@@ -210,11 +223,11 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 	}
 	m := res.Manifest
 
-	fmt.Printf("Imported %s -- staged %d verified components under %s\n", m.Version, len(m.Components), bundleImportDest)
-	fmt.Printf("  signed by: key-id %s (trusted, embedded)\n", m.KeyID)
+	fmt.Printf("Imported %s -- staged %d verified components under %s\n", cliout.SanitizeForTerminal(m.Version), len(m.Components), bundleImportDest)
+	fmt.Printf("  signed by: key-id %s (trusted, embedded)\n", cliout.SanitizeForTerminal(m.KeyID))
 	printReleaseAge(m, "  released:  ")
 	for _, c := range m.Components {
-		fmt.Printf("    - %s\n", c.Path)
+		fmt.Printf("    - %s\n", cliout.SanitizeForTerminal(c.Path))
 	}
 	printImportAudit(res, floor)
 	fmt.Printf("\nNext (operator-controlled rollout -- Keyorix never pushes to your registry):\n")
@@ -233,8 +246,11 @@ func printImportAudit(res *bundleverify.ImportResult, floor string) {
 		return
 	}
 	if res.ReplayFloorOverridden {
-		fmt.Printf("  replay floor: OVERRIDDEN by --allow-older-bundle (bundle %s is older than this CLI %s)\n", res.BundleVersion, floor)
-		fmt.Fprintf(os.Stderr, "WARNING: --allow-older-bundle imported %s, which is older than this CLI (%s).\n", res.BundleVersion, floor)
+		fmt.Printf("  replay floor: OVERRIDDEN by --allow-older-bundle (bundle %s is older than this CLI %s)\n", cliout.SanitizeForTerminal(res.BundleVersion), floor)
+		fmt.Fprintf(os.Stderr, "WARNING: --allow-older-bundle imported %s, which is older than this CLI (%s).\n", cliout.SanitizeForTerminal(res.BundleVersion), floor)
+	}
+	if res.PreviousKeyRetired != "" {
+		fmt.Printf("  previous import: %s\n", cliout.SanitizeForTerminal(res.PreviousKeyRetired))
 	}
 	if len(res.StaleRemoved) > 0 {
 		fmt.Printf("  removed %d file(s) the previous import staged and this release no longer ships:\n", len(res.StaleRemoved))

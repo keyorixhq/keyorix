@@ -41,15 +41,11 @@ func (s *FileStore) Path() string {
 }
 
 // Save writes c to the store's path at mode 0600, creating its parent directory (mode
-// 0700) if needed. The mode is set explicitly on the open call AND via an explicit
-// Chmod after opening: O_CREATE's mode argument only applies when the file is newly
-// created -- if s.path already existed (e.g. left behind with wider permissions by a
-// misconfigured shared host, an older CLI version, or a manual chmod), O_TRUNC reuses
-// that existing file and keeps its existing mode, silently writing a plaintext token
-// into a file Load refuses to read back (Load enforces 0600; Save must guarantee it,
-// not just request it). Mirrors internal/securefiles.writeFile's identical fix for the
-// exact same class of bug ("O_TRUNC keeps a pre-existing file's mode ... so set the
-// intended permissions explicitly either way").
+// 0700) if needed. The write is atomic (temp file in the same directory, Sync, rename), so an
+// interrupted Save leaves the previous file complete instead of an empty or torn one. The
+// temp file is chmod'ed 0600 explicitly and replaces any pre-existing file, so a wider mode
+// left behind by a misconfigured host or an older CLI is never inherited (Load enforces 0600;
+// Save must guarantee it). A symlink at the final path component is refused.
 func (s *FileStore) Save(c Credentials) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
@@ -60,18 +56,15 @@ func (s *FileStore) Save(c Credentials) error {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
 
-	f, err := os.OpenFile(s.path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|noFollowFlag, 0600)
-	if err != nil {
-		return fmt.Errorf("open credentials file: %w", err)
+	// The old in-place open used O_NOFOLLOW and so refused a symlink at the final component;
+	// a rename would replace the link instead, so keep the refusal explicitly.
+	if fi, err := os.Lstat(s.path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("credentials file %s is a symlink, refusing to write", s.path)
 	}
-	defer func() { _ = f.Close() }()
-
-	if err := f.Chmod(0600); err != nil {
-		return fmt.Errorf("chmod credentials file: %w", err)
-	}
-
-	if _, err := f.Write(data); err != nil {
-		return fmt.Errorf("write credentials: %w", err)
+	// Temp file + Sync + rename, at an explicit 0600 (the new inode never inherits a
+	// pre-existing file's wider mode): an interrupted Save leaves the old file whole.
+	if err := s.writeAtomic(data); err != nil {
+		return fmt.Errorf("save credentials: %w", err)
 	}
 	return nil
 }
@@ -146,7 +139,15 @@ func (s *FileStore) writeKept(kept Credentials) error {
 	if err != nil {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
+	return s.writeAtomic(data)
+}
 
+// writeAtomic replaces the credentials file with data through a 0600 temp file in the same
+// directory: create, chmod, write, Sync, Close, rename. The destination holds either its
+// complete old content or the complete new content at every step, and a rename over a
+// symlink at the final component replaces the link instead of following it. On error the
+// original file is left as it was and the temp file is removed.
+func (s *FileStore) writeAtomic(data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".credentials-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp credentials file: %w", err)
@@ -157,11 +158,17 @@ func (s *FileStore) writeKept(kept Credentials) error {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("%s: %w", what, err)
 	}
+	if err := atomicStep("after-create"); err != nil {
+		return fail("create temp credentials file", err)
+	}
 	if err := tmp.Chmod(0600); err != nil {
 		return fail("chmod temp credentials file", err)
 	}
 	if err := writeTempCredentials(tmp, data); err != nil {
 		return fail("write temp credentials file", err)
+	}
+	if err := atomicStep("before-sync"); err != nil {
+		return fail("sync temp credentials file", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		return fail("sync temp credentials file", err)
@@ -170,12 +177,21 @@ func (s *FileStore) writeKept(kept Credentials) error {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("close temp credentials file: %w", err)
 	}
+	if err := atomicStep("before-rename"); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("replace credentials file: %w", err)
+	}
 	if err := os.Rename(tmpName, s.path); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("replace credentials file: %w", err)
 	}
 	return nil
 }
+
+// atomicStep is a crash-point seam: writeAtomic calls it with the name of the step about to
+// run ("after-create", "before-sync", "before-rename"); a test makes it fail to simulate an
+// interruption there. A failing write step is injected through writeTempCredentials.
+var atomicStep = func(string) error { return nil }
 
 // ErrSettingsDropped is wrapped in ForgetSession's error when the settings could not be
 // rewritten and the whole file was removed instead: the token is gone, but so are server_url

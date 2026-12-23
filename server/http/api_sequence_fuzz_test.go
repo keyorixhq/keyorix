@@ -37,6 +37,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
@@ -243,6 +244,11 @@ func buildAPIFuzzWorld(f *testing.F, backend string, db *gorm.DB) *apiFuzzWorld 
 func FuzzKeyorixHTTPAPISequence(f *testing.F) {
 	worlds := buildAPIFuzzWorlds(f, "apiseqfuzz")
 	f.Cleanup(i18n.ResetForTesting)
+	reachcheck.Declare("api-sequence",
+		"apiseq.read-after-revoke",
+		"apiseq.allowed-read-checked",
+		"apiseq.revocation-probe-asserted",
+		"apiseq.mutation-audit-confirmed")
 
 	// Every existing seed is prefixed with 0xFF (the full-set sentinel — see
 	// decodeOpSubsetHTTP), so each one still exercises every operation type
@@ -254,6 +260,10 @@ func FuzzKeyorixHTTPAPISequence(f *testing.F) {
 	f.Add([]byte{0xFF, 0, 1, 1, 2, 1, 3})
 	f.Add([]byte{0xFF, 0}) // body[0]=0 -- triggers the revocation-monotonicity probe (body[0]%4==0)
 	f.Add([]byte{0xFF, 1}) // body[0]=1 -- triggers the mutation/audit-completeness probe (body[0]%4==1)
+	// grant(principal 0, proj A), revoke it, then read proj A with principal
+	// 0's token (who=3: mode 3, 3%3 == principal 0). Reaches
+	// apiseq.read-after-revoke, which must be denied.
+	f.Add([]byte{0xFF, 0, 0, 0, 1, 0, 0, 2, 3, 0})
 	f.Add([]byte{})
 	// Swarm seeds: restrict the active op set (0=grant,1=revoke,2=read) to a
 	// single rare-in-practice pair. Bit i (1<<i) enables op i.
@@ -315,8 +325,10 @@ func runAPISeqIteration(t *testing.T, w *apiFuzzWorld, program []byte) {
 	w.db.Exec("DELETE FROM user_roles WHERE user_id IN (?,?,?)",
 		w.principals[0].id, w.principals[1].id, w.principals[2].id)
 	canRead := map[uint]map[uint]bool{}
+	revoked := map[uint]map[uint]bool{} // revoke applied after a grant
 	for _, p := range w.principals {
 		canRead[p.id] = map[uint]bool{w.projAID: false, w.projBID: false}
+		revoked[p.id] = map[uint]bool{}
 	}
 
 	projFor := func(sel int) uint {
@@ -336,6 +348,9 @@ func runAPISeqIteration(t *testing.T, w *apiFuzzWorld, program []byte) {
 		p := w.principals[pi%len(w.principals)]
 		projID := projFor(proj)
 		if err := w.c.RemoveUserRole(ctx, 0, p.id, w.readerRole, core.Scope{ProjectID: projID}); err == nil {
+			if canRead[p.id][projID] {
+				revoked[p.id][projID] = true
+			}
 			canRead[p.id][projID] = false
 		}
 	}
@@ -358,6 +373,9 @@ func runAPISeqIteration(t *testing.T, w *apiFuzzWorld, program []byte) {
 				authz = "Bearer " + p.token
 			}
 			allowed = p.token != "" && canRead[p.id][projID]
+			if p.token != "" && !allowed && revoked[p.id][projID] {
+				reachcheck.Reached("apiseq.read-after-revoke")
+			}
 		}
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/secrets/value?ref="+ref, nil)
 		if authz != "" {
@@ -378,6 +396,7 @@ func runAPISeqIteration(t *testing.T, w *apiFuzzWorld, program []byte) {
 		}
 		// allowed: a 200 must carry EXACTLY this secret's value (never assert must-200).
 		if rec.Code == http.StatusOK {
+			reachcheck.Reached("apiseq.allowed-read-checked")
 			var resp struct {
 				Data struct {
 					Value string `json:"value"`
@@ -423,6 +442,7 @@ func runAPISeqIteration(t *testing.T, w *apiFuzzWorld, program []byte) {
 			return
 		}
 		post := readA()
+		reachcheck.Reached("apiseq.revocation-probe-asserted")
 		if post.Code == http.StatusOK {
 			t.Fatalf("REVOCATION INEFFECTIVE: revuser's token still returned 200 for %q after RevokeUserSessions", w.refA)
 		}
@@ -475,6 +495,7 @@ func runAPISeqIteration(t *testing.T, w *apiFuzzWorld, program []byte) {
 			for {
 				res, err := w.c.SearchAuditLogs(ctx, core.AuditSearchRequest{Action: kind, ResourceID: sid, Limit: 5})
 				if err == nil && res != nil && (res.Total > 0 || len(res.Events) > 0) {
+					reachcheck.Reached("apiseq.mutation-audit-confirmed")
 					return
 				}
 				if time.Now().After(deadline) {

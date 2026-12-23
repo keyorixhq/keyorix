@@ -2,7 +2,10 @@
 
 ## Status
 
-**Accepted.** Supersedes the "full downstream Keyorix server" framing that
+**Accepted.** **Note (ADR-108):** the topology this ADR gates and the dead-weight
+code its "Deferred work" lists (`RemoteStorage`, the `/system` proxy tier) were deleted
+by ADR-108 Phase 6; the sections below are the record of the decision, not a description
+of current code. Supersedes the "full downstream Keyorix server" framing that
 had informally grown up around ADR-049 in later code comments (`server/http/
 router.go`, `internal/storage/store/remote_rbac.go`, `docs/
 REMOTE_CLI_SETUP.md`) — ADR-049 itself never made that claim; see its own

@@ -1,0 +1,1 @@
+net/http.(*persistConn).writeLoop	http client keep-alive connection writer; same lifetime as readLoop

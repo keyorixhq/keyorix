@@ -1,0 +1,39 @@
+# input class	output class	status	ref (repo path)	note
+# status: covered (an encoder or rule is applied and tested), partial (applied for some characters or some paths),
+#         gap (not covered today, tracked in the KXSAN-5 report), by-design (the value is the output), not-applicable (no path carries this class there)
+names	CLI	covered	cli/internal/cliout/table.go	every server name is encoded with pkg/textsafety before it is printed
+names	log	partial	internal/logging/text_sink_test.go	JSON format escapes everything; text format drops CR/LF in fields only, and does not filter the message
+names	email	partial	internal/delivery/smtp.go	HTML part is escaped; the plain-text part prints the text as stored
+names	CSV	covered	internal/csvsafe/csvsafe.go	cell neutralisation for spreadsheet formulas; every CSV writer is listed in sinkfiles.tsv
+names	HTML	covered	web/src/test/__tests__/xss-payloads.selftest.test.tsx	the web client renders text, not markup
+names	markdown	not-applicable	cli/internal/clidocs/clidocs.go	the only markdown output is the generated CLI reference, built from command definitions
+names	JSON	covered	server/http/handlers/httpx/response.go	encoding/json escapes control characters and replaces invalid UTF-8; bidirectional characters pass through unchanged
+names	header	not-applicable	server/http/handlers/secret_access_log_export_handler.go	export file names are built from numeric ids and a fixed format, never from a name
+names	MCP	gap	internal/mcp/keyorix.go	the secret reference list (project/environment/name) is returned as tool text without an encoder
+free-text	CLI	covered	cli/internal/cliout/table.go	same encoder as names
+free-text	log	partial	internal/logging/text_sink_test.go	as for names
+free-text	email	partial	internal/delivery/smtp.go	as for names
+free-text	CSV	covered	internal/csvsafe/csvsafe.go	as for names
+free-text	HTML	covered	web/src/test/__tests__/xss-payloads.selftest.test.tsx	as for names
+free-text	markdown	not-applicable	cli/internal/clidocs/clidocs.go	as for names
+free-text	JSON	covered	server/http/handlers/httpx/response.go	as for names
+free-text	header	not-applicable	server/http/handlers/secret_access_log_export_handler.go	as for names
+free-text	MCP	not-applicable	internal/mcp/tools.go	no tool returns descriptions or reasons today
+values	CLI	by-design	cli/internal/cliout/table.go	a secret value is printed only by the command that asks for the raw value
+values	log	covered	internal/logging/redaction_fuzz_test.go	Redact is applied to every message and field
+values	email	by-design	internal/delivery/smtp.go	one-time passwords and setup links are the message
+values	CSV	not-applicable	internal/csvsafe/csvsafe.go	no export writes a secret value
+values	HTML	not-applicable	web/src/test/__tests__/xss-payloads.selftest.test.tsx	values are shown only in the secret view, as text
+values	markdown	not-applicable	cli/internal/clidocs/clidocs.go	no markdown output carries a value
+values	JSON	covered	server/http/handlers/httpx/response.go	encoded as a JSON string
+values	header	not-applicable	server/http/handlers/secret_access_log_export_handler.go	no header carries a value
+values	MCP	by-design	internal/mcp/tools.go	the read tool returns the value on request, under the caller's own permissions
+claims	CLI	covered	cli/internal/cliout/table.go	same encoder as names
+claims	log	partial	internal/logging/text_sink_test.go	as for names; a client request id is sanitised to printable ASCII before it is logged
+claims	email	partial	internal/delivery/smtp.go	the invite text prints the stored display name in the plain-text part
+claims	CSV	covered	internal/csvsafe/csvsafe.go	as for names
+claims	HTML	covered	web/src/test/__tests__/xss-payloads.selftest.test.tsx	as for names
+claims	markdown	not-applicable	cli/internal/clidocs/clidocs.go	as for names
+claims	JSON	covered	server/http/handlers/httpx/response.go	as for names
+claims	header	not-applicable	server/http/handlers/secret_access_log_export_handler.go	as for names
+claims	MCP	not-applicable	internal/mcp/tools.go	no tool returns claim text today

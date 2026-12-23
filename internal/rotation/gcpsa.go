@@ -14,12 +14,27 @@ package rotation
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
+	"golang.org/x/oauth2"
+	"google.golang.org/api/googleapi"
 	iam "google.golang.org/api/iam/v1"
+	"google.golang.org/api/option"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
+
+// gcpHTTPTimeout bounds every IAM call end to end (headers and body), like azureHTTPTimeout.
+// A variable only so a test can shorten it; nothing else assigns it.
+var gcpHTTPTimeout = 30 * time.Second
+
+// gcpRollbackTimeout bounds the delete of a newly created key after its store failed, and
+// the second listing after a create whose reply was unreadable.
+const gcpRollbackTimeout = 30 * time.Second
 
 // gcpServiceAccountMaxKeys is GCP's per-account limit on user-managed keys; free a slot
 // before creating when already at the limit.
@@ -30,6 +45,8 @@ const gcpServiceAccountMaxKeys = 10
 // name "projects/-/serviceAccounts/<email>"; keyName is a full key resource name.
 type gcpKeyAPI interface {
 	ListKeys(ctx context.Context, saName string) ([]gcpServiceAccountKeyInfo, error)
+	// CreateKey returns the new key's name with its key file. When the reply named the key
+	// but its key data could not be decoded it returns that name with the error.
 	CreateKey(ctx context.Context, saName string) (keyName, privateKeyJSON string, err error)
 	DeleteKey(ctx context.Context, keyName string) error
 }
@@ -49,6 +66,8 @@ type GCPServiceAccountKeyExecutor struct {
 	name        string
 	allowedRefs []string
 	newClient   func(ctx context.Context) (gcpKeyAPI, error)
+	// test is the zero value in production; see gcpTestEndpoint.
+	test gcpTestEndpoint
 }
 
 // NewGCPServiceAccountKeyExecutor builds a GCP service-account key rotation executor.
@@ -61,6 +80,11 @@ func NewGCPServiceAccountKeyExecutor(name string, allowedRefs []string) *GCPServ
 func (e *GCPServiceAccountKeyExecutor) Name() string { return e.name }
 func (e *GCPServiceAccountKeyExecutor) Type() string { return "gcp-service-account" }
 
+// CheckRef applies the allowed_refs gate GenerateUpstream applies, without calling GCP (ports.RotationRefChecker).
+func (e *GCPServiceAccountKeyExecutor) CheckRef(ref string) error {
+	return checkRefAllowed("gcp-service-account", "account", e.name, e.allowedRefs, ref)
+}
+
 // Rotate is not the path for a generate-upstream backend: the key is minted by GCP.
 func (e *GCPServiceAccountKeyExecutor) Rotate(_ context.Context, _, _ string) error {
 	return fmt.Errorf("gcp-service-account: backend mints the new key upstream; use GenerateUpstream")
@@ -70,11 +94,41 @@ func (e *GCPServiceAccountKeyExecutor) client(ctx context.Context) (gcpKeyAPI, e
 	if e.newClient != nil {
 		return e.newClient(ctx)
 	}
-	svc, err := iam.NewService(ctx)
+	svc, err := newGCPIAMService(ctx, connect.HardenedTransport(), e.test)
 	if err != nil {
 		return nil, fmt.Errorf("gcp-service-account: new client: %w", err)
 	}
 	return &gcpIAMClient{svc: svc}, nil
+}
+
+// newGCPIAMService builds the IAM service over base (issue #5821) with the shared Google REST
+// client (connect.GoogleAPIHTTPClient: Google credentials layered over base, a timeout, no
+// redirects) instead of the SDK default client.
+func newGCPIAMService(ctx context.Context, base http.RoundTripper, test gcpTestEndpoint) (*iam.Service, error) {
+	authOpts := []option.ClientOption{option.WithScopes(iam.CloudPlatformScope)}
+	svcOpts := []option.ClientOption{}
+	if test.tokenSource != nil {
+		authOpts = append(authOpts, option.WithTokenSource(test.tokenSource))
+	}
+	if test.noAuth {
+		authOpts = append(authOpts, option.WithoutAuthentication())
+	}
+	if test.endpoint != "" {
+		svcOpts = append(svcOpts, option.WithEndpoint(test.endpoint))
+	}
+	hc, err := connect.GoogleAPIHTTPClient(ctx, base, gcpHTTPTimeout, authOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return iam.NewService(ctx, append(svcOpts, option.WithHTTPClient(hc))...)
+}
+
+// gcpTestEndpoint is the zero value in production. Tests set it to aim the real client at an
+// httptest IAM endpoint with a fixed token source; the transport stays the hardened one.
+type gcpTestEndpoint struct {
+	endpoint    string
+	tokenSource oauth2.TokenSource
+	noAuth      bool // the hostile-fuzz harness has no credentials to attach
 }
 
 // isServiceAccountEmail reports whether ref has the shape of a GCP service-account
@@ -117,6 +171,26 @@ func allBytesIn(s, extra string) bool {
 // key limit, mint a fresh user-managed key, delete the prior user-managed keys, and
 // return the new key file JSON.
 func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref string) (string, error) {
+	return e.generate(ctx, ref, nil)
+}
+
+// GenerateUpstreamCommit is GenerateUpstream with the order #5617 requires: the new key file
+// is handed to commit (core stores it) BEFORE any prior key is deleted. A commit error deletes
+// only the key created in this call and returns the commit error wrapped; the prior keys are
+// untouched. After a nil commit the prior keys are deleted, a failure there is a
+// *PartialRotationError whose Value is already stored. The only delete before the commit is
+// the at-cap eviction of a Disabled key, unchanged (INV-ROTATION-cloud-delete-ordering).
+func (e *GCPServiceAccountKeyExecutor) GenerateUpstreamCommit(ctx context.Context, ref string, commit func(string) error) error {
+	if commit == nil {
+		return fmt.Errorf("gcp-service-account: GenerateUpstreamCommit requires a commit callback")
+	}
+	_, err := e.generate(ctx, ref, commit)
+	return err
+}
+
+// generate is the shared body. commit == nil is the legacy order (delete priors, return the
+// value for the caller to store); otherwise the value goes to commit before any prior delete.
+func (e *GCPServiceAccountKeyExecutor) generate(ctx context.Context, ref string, commit func(string) error) (string, error) { // NOSONAR -- cognitive complexity, suppress go:S3776
 	if ref == "" {
 		return "", fmt.Errorf("gcp-service-account: service-account email (ref) is required")
 	}
@@ -152,18 +226,43 @@ func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref
 	}
 	if len(prior) >= gcpServiceAccountMaxKeys {
 		victim := evictableServiceAccountKey(prior)
+		if victim == "" {
+			// Only a Disabled key may be evicted: an enabled key may be in use, and the
+			// delete happens before the create, so a failed create would strand the
+			// account without it. Refuse; the error is retryable once an operator
+			// disables or deletes a key. Nothing has been deleted or created.
+			return "", fmt.Errorf("gcp-service-account: %q is at the %d-key limit and no disabled key can be evicted — refusing to delete an enabled key; disable or delete a key and retry", ref, gcpServiceAccountMaxKeys)
+		}
 		if err := cl.DeleteKey(ctx, victim); err != nil {
 			return "", fmt.Errorf("gcp-service-account: free key slot for %q: %w", ref, err)
 		}
 		prior = removeKeyByName(prior, victim)
 	}
 
-	_, keyJSON, err := cl.CreateKey(ctx, saName)
-	if err != nil {
-		return "", fmt.Errorf("gcp-service-account: create key for %q: %w", ref, err)
+	newName, keyJSON, err := cl.CreateKey(ctx, saName)
+	if err == nil && keyJSON == "" {
+		err = errors.New("returned no key material")
 	}
-	if keyJSON == "" {
-		return "", fmt.Errorf("gcp-service-account: create key for %q returned no key material", ref)
+	if err != nil {
+		// GCP may have created the key although its reply was lost (issue #5919). A 4xx is a
+		// refusal (nothing was created); otherwise name the key that may be live. Never
+		// delete it: a key carries no client-chosen marker, so a key new since the first
+		// listing may belong to a concurrent rotation or an operator.
+		if gcpCreateRefused(err) {
+			return "", fmt.Errorf("gcp-service-account: create key for %q: %w", ref, err)
+		}
+		return "", nameUnreadableGCPKey(ctx, cl, ref, saName, newName, prior, err)
+	}
+
+	// INV-ROTATION-commit-before-delete: store the new key first. If that fails the prior
+	// keys stay (the operator keeps the working credential) and only the key created here is
+	// removed; if even that delete fails, name the orphaned key in the error (its resource
+	// name, never the key material). The rollback ignores ctx cancellation: a store that
+	// failed because ctx was cancelled must still remove the key it would otherwise orphan.
+	if commit != nil {
+		if cerr := commit(keyJSON); cerr != nil {
+			return "", e.rollbackNewKey(ctx, cl, ref, newName, cerr)
+		}
 	}
 
 	// Remove every prior user-managed key so only the freshly-minted one remains.
@@ -192,34 +291,81 @@ func (e *GCPServiceAccountKeyExecutor) GenerateUpstream(ctx context.Context, ref
 	return keyJSON, nil
 }
 
-// evictableServiceAccountKey picks the safest key to remove when freeing a slot at the
-// per-service-account key cap: a Disabled key if any (returned as soon as one is seen,
-// regardless of order), otherwise the oldest by ValidAfterTime — the same
-// disabled/inactive-first, then-oldest principle awsiam.go's evictableAccessKey uses for
-// AWS IAM access keys, adapted to the fields GCP's ServiceAccountKey actually exposes
-// (Disabled instead of an Active/Inactive status enum; ValidAfterTime, an RFC3339
-// timestamp, instead of CreateDate). Returns "" when no candidate has a name.
-func evictableServiceAccountKey(keys []gcpServiceAccountKeyInfo) string {
-	victim := ""
-	var oldest time.Time
-	haveOldest := false
-	for _, k := range keys {
-		if k.Name == "" {
-			continue
-		}
-		if k.Disabled {
-			return k.Name
-		}
-		t, err := time.Parse(time.RFC3339, k.ValidAfterTime)
-		if !haveOldest || (err == nil && t.Before(oldest)) {
-			victim = k.Name
-			if err == nil {
-				oldest = t
-				haveOldest = true
-			}
+// rollbackNewKey deletes the key created in this call after commit failed, on a context that
+// survives the caller's cancellation, and returns the error to report: always wrapping cerr,
+// and naming the key (resource name only) when it could not be removed.
+func (e *GCPServiceAccountKeyExecutor) rollbackNewKey(ctx context.Context, cl gcpKeyAPI, ref, newName string, cerr error) error {
+	if newName == "" {
+		return fmt.Errorf("gcp-service-account: storing the new key for %q failed and the create reply carried no key name, so the new key could not be removed (it is live but unrecorded; delete the newest user-managed key of this account in GCP IAM): %w", ref, cerr)
+	}
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gcpRollbackTimeout)
+	defer cancel()
+	if derr := cl.DeleteKey(rbCtx, newName); derr != nil {
+		return fmt.Errorf("gcp-service-account: storing the new key for %q failed and the new key %s could not be removed (it is live but unrecorded; delete it in GCP IAM): %w: %w",
+			ref, newName, derr, cerr)
+	}
+	return fmt.Errorf("gcp-service-account: storing the new key for %q failed; the new key was removed and the prior keys were kept: %w", ref, cerr)
+}
+
+// nameUnreadableGCPKey runs after a create whose reply was unreadable (transport error,
+// undecodable key data, 5xx, caller cancelled, or no key material). It deletes nothing. It
+// names the new key when the reply named it, else lists the keys again (on a context that
+// survives the caller's cancellation) and names every key not in prior, the listing taken
+// before the create. The returned error always wraps createErr; it carries key resource
+// names, never key material (the material never reached us).
+func nameUnreadableGCPKey(ctx context.Context, cl gcpKeyAPI, ref, saName, newName string, prior []gcpServiceAccountKeyInfo, createErr error) error {
+	if newName != "" {
+		return fmt.Errorf("gcp-service-account: create key for %q: %w; the key this attempt created may be live and unrecorded: %s (nothing was deleted; delete it in GCP IAM)",
+			ref, createErr, newName)
+	}
+	lsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gcpRollbackTimeout)
+	defer cancel()
+	after, lerr := cl.ListKeys(lsCtx, saName)
+	if lerr != nil {
+		return fmt.Errorf("gcp-service-account: create key for %q: %w; listing the keys again to find a key this attempt may have created also failed (a new key may be live and unrecorded; compare the account's user-managed keys in GCP IAM): %w",
+			ref, createErr, lerr)
+	}
+	seen := make(map[string]bool, len(prior))
+	for _, k := range prior {
+		seen[k.Name] = true
+	}
+	var added []string
+	for _, k := range after {
+		if k.Name != "" && !seen[k.Name] {
+			added = append(added, k.Name)
 		}
 	}
-	return victim
+	switch len(added) {
+	case 0:
+		return fmt.Errorf("gcp-service-account: create key for %q: %w (a second listing shows no new key; nothing was deleted)", ref, createErr)
+	case 1:
+		return fmt.Errorf("gcp-service-account: create key for %q: %w; a key created by this attempt may be live and unrecorded: %s (nothing was deleted; delete it in GCP IAM unless another rotation or an operator created it)",
+			ref, createErr, added[0])
+	default:
+		return fmt.Errorf("gcp-service-account: create key for %q: %w; one of these new keys may have been created by this attempt and be live and unrecorded: %v (nothing was deleted; the others belong to another rotation or an operator, check before deleting)",
+			ref, createErr, added)
+	}
+}
+
+// gcpCreateRefused reports whether err is a 4xx IAM reply: the request was refused and no
+// key was created. A 5xx, a transport error or an unreadable body leave that open.
+func gcpCreateRefused(err error) bool {
+	var ge *googleapi.Error
+	return errors.As(err, &ge) && ge.Code >= 400 && ge.Code < 500
+}
+
+// evictableServiceAccountKey picks the key to remove when freeing a slot at the
+// per-service-account key cap: the first Disabled key that has a name, and nothing else.
+// It returns "" when there is none (every key enabled, or the disabled keys are nameless);
+// the caller must then refuse rather than delete an enabled key or call DeleteKey("").
+// Owner decision 2026-12-16 (the issue #5630 rule; aws-iam is tracked separately in #5606).
+func evictableServiceAccountKey(keys []gcpServiceAccountKeyInfo) string {
+	for _, k := range keys {
+		if k.Name != "" && k.Disabled {
+			return k.Name
+		}
+	}
+	return ""
 }
 
 // removeKeyByName returns keys with the entry named victim removed (at most one, since
@@ -265,7 +411,7 @@ func (g *gcpIAMClient) CreateKey(ctx context.Context, saName string) (string, st
 	// PrivateKeyData is the base64-encoded key file; decode to the JSON credentials.
 	raw, err := base64.StdEncoding.DecodeString(key.PrivateKeyData)
 	if err != nil {
-		return "", "", fmt.Errorf("decode private key data: %w", err)
+		return key.Name, "", fmt.Errorf("decode private key data: %w", err)
 	}
 	return key.Name, string(raw), nil
 }

@@ -22,6 +22,22 @@ import (
 	"gorm.io/gorm"
 )
 
+// IsPlaintextVersionMetadata reports whether a secret_versions encryption_metadata
+// value is the plaintext marker: empty (SQL NULL or ""), or a JSON document that
+// decodes to an object with no fields ("{}", "{ }") or to null. It is the
+// metadataPlaintext case of internal/core's versionMetadataStatus;
+// TestVersionMetadataStatus_AgreesWithSweepPlaintextMarker keeps the two in step.
+func IsPlaintextVersionMetadata(meta models.JSON) bool {
+	if len(meta) == 0 {
+		return true
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(meta, &fields); err != nil {
+		return false
+	}
+	return len(fields) == 0
+}
+
 // sweepBatchSize is how many secret_versions rows are re-encrypted per batch.
 // A var (not const) so tests can shrink it to exercise multi-batch pagination.
 var sweepBatchSize = 500
@@ -187,6 +203,12 @@ func sweepSecretVersions(tx *gorm.DB, oldSvc *EncryptionService, newSvc *Encrypt
 		for _, version := range batch {
 			if len(version.EncryptedValue) == 0 {
 				continue
+			}
+			// A row with the plaintext marker holds no envelope to re-encrypt. It is
+			// reported by id rather than converted: the rotation does not turn a row
+			// it did not write into an encrypted one.
+			if IsPlaintextVersionMetadata(version.EncryptionMetadata) {
+				return totalSwept, totalLegacyUpgraded, fmt.Errorf("secret version %d is not encrypted", version.ID)
 			}
 
 			encrypted, err := DeserializeEncryptedData(version.EncryptedValue)

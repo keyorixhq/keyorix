@@ -1,0 +1,56 @@
+# ADR temporal claims: one row per sentence an ADR states about the order of auth events.
+# Read by server/http/adr_temporal_replay_test.go; docs/fuzzing/adr-temporal.md explains the columns.
+# quote: verbatim from the ADR (whitespace runs collapsed), 25 words or fewer, under the heading in `section`.
+# sequence: replay symbols separated by spaces, or "NOT EXPRESSIBLE: <missing event>".
+# expected: comma-separated terms about the last step: allow | deny | code=NNN | probe=<label> | as=<label>.
+# status: enforced | known-open | adr-stale | test-wrong | not-expressible.
+id	adr	section	quote	sequence	expected	existing_test	status
+AT-034-01	ADR-034	Decision	When an MFA-enabled user passes the password step, `/auth/login` returns **no session**	login-ok	allow,probe=anon	none	enforced
+AT-034-02	ADR-034	Decision	no half-authenticated session can ever reach secrets	login-ok list-tokens	deny	none	enforced
+AT-034-03	ADR-034	Decision	no half-authenticated session can ever reach secrets	login-ok pat-create	deny	none	enforced
+AT-034-04	ADR-034	Decision	verifies the TOTP (or a recovery) code, and only then mints the session	login-ok mfa-ok	allow,probe=admin	none	enforced
+AT-034-05	ADR-034	Decision	`POST /auth/mfa/verify` consumes the single-use, 5-minute, hashed challenge	login-ok mfa-ok mfa-ok	deny	none	enforced
+AT-034-06	ADR-034	Decision	Recovery and challenge tokens are SHA-256 hashed, single-use.	login-ok mfa-ok logout mfa-ok	deny,probe=anon	none	enforced
+AT-034-07	ADR-034	Decision	`POST /auth/mfa/verify` consumes the single-use, 5-minute, hashed challenge	login-ok clock-6m mfa-ok	deny,probe=anon	none	enforced
+AT-034-08	ADR-034	Decision	`POST /auth/mfa/verify` consumes the single-use, 5-minute, hashed challenge	login-ok clock-4m mfa-ok	allow,probe=admin	none	enforced
+AT-034-09	ADR-034	Consequences	One TOTP code attempt per challenge: a wrong code burns the challenge	login-ok mfa-fail mfa-ok	deny,probe=anon	none	enforced
+AT-034-10	ADR-034	Consequences	a wrong code burns the challenge and the user re-authenticates	login-ok mfa-fail login-ok mfa-ok	allow,probe=admin	none	enforced
+AT-034-11	ADR-034	Consequences	TOTP applies to interactive human login only — PAT/machine-token/OIDC paths are unchanged	login-ok mfa-ok pat-create logout use-pat	allow,as=admin	none	enforced
+AT-027-01	ADR-027	Middleware integration	**Both produce an identical `UserContext`** (UserID / Username / Email / Roles).	login-ok mfa-ok pat-create use-pat	allow,as=admin	none	enforced
+AT-027-02	ADR-027	Revocation latency	a revoked PAT is denied on the very next request regardless of the cache's TTL	login-ok mfa-ok pat-create use-pat pat-revoke use-pat	deny	TestAuthentication_PATRevokedAfterCache_DeniedOnCacheHit	enforced
+AT-027-03	ADR-027	Context	mint a long-lived token from the UI and use it as a bearer credential for CLI/CI access, then revoke it themselves	login-ok mfa-ok pat-create pat-revoke	allow	none	enforced
+AT-027-04	ADR-027	Context	mint a long-lived token from the UI and use it as a bearer credential for CLI/CI access	login-ok mfa-ok pat-create clock-25h use-pat	allow,as=admin	none	enforced
+AT-027-05	ADR-027	Consequences	a leaked PAT is as powerful as the owner's session.	login-ok mfa-ok pat-create forced-reset use-pat	allow,as=admin+setup	none	enforced
+AT-042-01	ADR-042	Addendum (2026-10-11): self-service writes (PAT-GUARD-2)	`DELETE /auth/tokens/{id}` and `DELETE /auth/sessions/{id}` act on the caller's own credentials only (another user's id is a 404)	login-ok mfa-ok pat-create impersonate pat-revoke	code=404	none	enforced
+AT-042-02	ADR-042	Addendum (2026-10-11): self-service writes (PAT-GUARD-2)	**Revoking the owner's own tokens and sessions stays allowed for a restricted PAT.**	NOT EXPRESSIBLE: mint a restricted PAT	allow	none	not-expressible
+AT-042-03	ADR-042	Addendum (2026-10-11): ungated writes, deny-by-default (PAT-GUARD-3)	a restricted PAT is **refused on every ungated write**, deny-by-default.	NOT EXPRESSIBLE: mint a restricted PAT	deny	none	not-expressible
+AT-042-04	ADR-042	Addendum (2026-11-08): machine tokens have a mint-time ceiling only (PAT-SCOPE-TAILS-1 item 4)	a PAT whose owner has lost the ceiling is refused at use time	NOT EXPRESSIBLE: demote the owner	deny	none	not-expressible
+AT-042-05	ADR-042	Addendum (2026-11-08): machine tokens have a mint-time ceiling only (PAT-SCOPE-TAILS-1 item 4)	they stay valid until revoked or expired, and revoking one stays an explicit act.	NOT EXPRESSIBLE: issue a machine token	allow	none	not-expressible
+AT-028-01	ADR-028	Part E — Out-of-band credential display	the account is forced into `password_reset_required` (ADR-025 account state) so it must be changed on first login.	forced-reset login-ok mfa-ok list-tokens	deny,probe=admin+setup	none	enforced
+AT-028-02	ADR-028	Part E — Out-of-band credential display	the account is forced into `password_reset_required` (ADR-025 account state) so it must be changed on first login.	forced-reset login-ok mfa-ok change-password list-tokens	allow,probe=admin	none	enforced
+AT-028-03	ADR-028	Security hardening (audit follow-up, 2026-06-13)	It now drops all of the subject's other sessions (keeping the freshly minted one), matching `ChangePassword`'s invalidate-other-devices invariant.	login-ok mfa-ok other-login use-other change-password use-other	deny	none	enforced
+AT-028-04	ADR-028	Security hardening (audit follow-up, 2026-06-13)	matching `ChangePassword`'s invalidate-other-devices invariant.	login-ok mfa-ok other-login change-password list-tokens	allow,probe=admin	none	enforced
+AT-028-05	ADR-028	Part A — The setup token	**Short TTL.** Default 24h	NOT EXPRESSIBLE: issue a setup link	deny	none	not-expressible
+AT-102-01	ADR-102	A second instance: actor misattribution via `UpdateUserIfActiveStateMatchesProxy`	it blocks only the recognized `suspended`/`deprovisioned` states	suspend login-ok	deny,probe=anon	none	enforced
+AT-102-02	ADR-102	A second instance: actor misattribution via `UpdateUserIfActiveStateMatchesProxy`	it blocks only the recognized `suspended`/`deprovisioned` states	login-ok suspend mfa-ok	deny,probe=anon	none	enforced
+AT-102-03	ADR-102	A second instance: actor misattribution via `UpdateUserIfActiveStateMatchesProxy`	decide whether an account may authenticate	login-ok mfa-ok list-tokens suspend list-tokens	deny	none	enforced
+AT-102-04	ADR-102	A second instance: actor misattribution via `UpdateUserIfActiveStateMatchesProxy`	decide whether an account may authenticate	login-ok mfa-ok pat-create use-pat suspend use-pat	deny	none	enforced
+AT-102-05	ADR-102	A second instance: actor misattribution via `UpdateUserIfActiveStateMatchesProxy`	decide whether an account may authenticate	login-ok mfa-ok other-login use-other suspend use-other	deny	none	enforced
+AT-102-06	ADR-102	A second instance: actor misattribution via `UpdateUserIfActiveStateMatchesProxy`	impersonation-target path in this codebase calls to decide whether an account may authenticate	login-ok mfa-ok suspend-bob impersonate	deny,probe=admin	none	known-open
+AT-102-07	ADR-102	A second instance: actor misattribution via `UpdateUserIfActiveStateMatchesProxy`	impersonation-target path in this codebase calls to decide whether an account may authenticate	login-ok mfa-ok impersonate suspend-bob list-tokens	deny	none	enforced
+AT-112-01	ADR-112	3. The baseline	revocation takes effect immediately (#G18).	login-ok mfa-ok list-tokens logout use-old-session	deny	none	enforced
+AT-112-02	ADR-112	3. The baseline	revocation takes effect immediately (#G18).	login-ok mfa-ok pat-create use-pat pat-revoke cache-expire use-pat	deny	none	enforced
+AT-112-03	ADR-112	Decision	A revoke, removal, suspension, lock, expiry, deletion, deactivation or logout commits, and its audit row is owed	NOT EXPRESSIBLE: audit write outage	allow	none	not-expressible
+AT-112-04	ADR-112	3. The baseline	A secret value is never returned before its audit record is committed	NOT EXPRESSIBLE: secret read with audit observation	deny	none	not-expressible
+AT-112-05	ADR-112	3. The baseline	If the audit write fails, the read fails.	NOT EXPRESSIBLE: audit write outage	deny	none	not-expressible
+AT-115-01	ADR-115	Non-negotiable invariants this ADR must not weaken	a revoked token/session/role must stop working on the very next request, on every replica.	login-ok mfa-ok other-login use-other logout use-old-session	deny	none	enforced
+AT-118-01	ADR-118	Constraints this ADR must keep	Revocations are never blocked by the audit log; widenings fail closed	NOT EXPRESSIBLE: audit write outage	allow	none	not-expressible
+AT-030-01	ADR-030	Credentials — `machine_identity_credentials`	suspending/revoking the identity instantly disables all its tokens.	NOT EXPRESSIBLE: machine identity and token	deny	none	not-expressible
+AT-031-01	ADR-031	Consequences	A revoked/suspended machine identity disables its federated access too	NOT EXPRESSIBLE: federated machine login	deny	none	not-expressible
+AT-036-01	ADR-036	Addendum (2026-06-12): passwordless (usernameless) login	The account-state gate (`AccountLoginBlocked`) is enforced here, since there is no password step to gate a suspended account.	NOT EXPRESSIBLE: passkey login	deny	none	not-expressible
+AT-036-02	ADR-036	Decision	finish consumes the single-use challenge	NOT EXPRESSIBLE: passkey ceremony	deny	none	not-expressible
+AT-035-01	ADR-035	Decision	revokes every `active` lease past its `expires_at` on a configurable cadence (default 1m)	NOT EXPRESSIBLE: dynamic secret lease	deny	none	not-expressible
+AT-045-01	ADR-045	The deny-by-default footgun (documented)	roles without a matching grant immediately lose access to it.	NOT EXPRESSIBLE: connector grant	deny	none	not-expressible
+AT-054-01	ADR-054	Decision	A suspended secret (frozen for incident response) is not decrypted/inspected.	NOT EXPRESSIBLE: secret suspension	deny	none	not-expressible
+AT-063-01	ADR-063	Decision	`InResponseTo` matching, and one-time-use replay protection.	NOT EXPRESSIBLE: SAML assertion	deny	none	not-expressible
+AT-066-01	ADR-066	Alternatives considered	after the (possibly cached) identity is resolved.	NOT EXPRESSIBLE: source address change	deny	none	not-expressible

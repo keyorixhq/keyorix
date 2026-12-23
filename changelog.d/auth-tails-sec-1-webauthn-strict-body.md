@@ -1,0 +1,2 @@
+### Security
+- **The authenticated WebAuthn endpoints (passkey registration finish, passkey delete, WebAuthn re-auth finish) now refuse a body with data after the JSON value or over 64 KiB with 400** (#5714), like the WebAuthn login endpoints already did. They used to act on the first JSON value and ignore the rest, and cut an oversize body short instead of refusing it. An empty body on passkey delete still reaches the re-authentication check, as before.

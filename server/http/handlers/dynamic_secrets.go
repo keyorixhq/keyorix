@@ -94,18 +94,21 @@ func (h *DynamicSecretHandler) authorize(r *http.Request, perm string, scope cor
 	if err != nil || !allowed {
 		return false, false, err
 	}
-	if middleware.ProjectMFABlocked(r, h.coreService, scope.ProjectID) {
-		return false, true, nil
+	// A project policy that could not be read comes back as mfaBlocked with the
+	// fault in lookupErr: denyAuthz answers it as an outage, not "MFA required" (#5787).
+	if blocked, fault := middleware.ProjectMFAVerdict(r, h.coreService, scope.ProjectID); blocked || fault != nil {
+		return false, true, fault
 	}
 	return true, false, nil
 }
 
 // denyAuthz writes the appropriate response for a failed authorize(): MFA
-// required, 503 + Retry-After when the permission lookup hit a storage outage,
-// otherwise the 403.
+// required (or 503 when the project's MFA policy could not be read: mfaBlocked
+// with lookupErr set), 503 + Retry-After when the permission lookup hit a storage
+// outage, otherwise the 403.
 func (h *DynamicSecretHandler) denyAuthz(w http.ResponseWriter, r *http.Request, mfaBlocked bool, lookupErr error) {
 	if mfaBlocked {
-		middleware.WriteProjectMFARequired(w)
+		middleware.WriteProjectMFARefusal(w, lookupErr)
 		return
 	}
 	refuseUnlessAuthorized(w, r, false, lookupErr, func() {

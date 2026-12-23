@@ -1,0 +1,1 @@
+intended~learned:missing-transition:use-pat:2xx=admin>4xx=anon	MODEL-WRONG	plain intended model predates reviewed amendment D6 (revChangeRevokes, account.go revokePATsAfterPasswordChange); absent from reviewed~learned, so the reviewed model already predicts the learned output; the amendment cites the code comment

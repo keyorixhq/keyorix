@@ -7,3 +7,4 @@ docs/consolidate-*	branch-name pattern for the documentation consolidation PRs, 
 internal/cli/run/run.go	historical path named in a past incident narrative in docs/agent/engineering-lessons.md (text moved verbatim from CLAUDE.md); the file no longer lives there
 internal/cli/common	historical path named in a past incident narrative in docs/agent/engineering-lessons.md (text moved verbatim from CLAUDE.md); the package no longer lives there
 server/http/remote_storage_notifications_test.go	historical path named in a past incident narrative in docs/agent/engineering-lessons.md (text moved verbatim from CLAUDE.md); the test file no longer lives there
+scripts/fuzzing/targets.conf	generated and gitignored (scripts/fuzzing/gen-targets-conf.sh builds it from scripts/fuzzing/targets.d/); no longer tracked, absent from a clean checkout by design

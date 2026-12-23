@@ -18,12 +18,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 // iamAPI is the slice of the IAM client the executor uses — an interface seam so the
@@ -33,6 +36,9 @@ type iamAPI interface {
 	CreateAccessKey(ctx context.Context, in *iam.CreateAccessKeyInput, opts ...func(*iam.Options)) (*iam.CreateAccessKeyOutput, error)
 	DeleteAccessKey(ctx context.Context, in *iam.DeleteAccessKeyInput, opts ...func(*iam.Options)) (*iam.DeleteAccessKeyOutput, error)
 }
+
+// iamRollbackTimeout bounds the delete of a newly created key after its store failed.
+const iamRollbackTimeout = 30 * time.Second
 
 // AWSIAMExecutor rotates an IAM user's access key. The stored value is JSON:
 // {"access_key_id":"…","secret_access_key":"…"}.
@@ -54,6 +60,11 @@ func NewAWSIAMExecutor(name, region string, allowedRefs []string) *AWSIAMExecuto
 func (e *AWSIAMExecutor) Name() string { return e.name }
 func (e *AWSIAMExecutor) Type() string { return "aws-iam" }
 
+// CheckRef applies the allowed_refs gate GenerateUpstream applies, without calling AWS (ports.RotationRefChecker).
+func (e *AWSIAMExecutor) CheckRef(ref string) error {
+	return checkRefAllowed("aws-iam", "user", e.name, e.allowedRefs, ref)
+}
+
 // Rotate is not the path for a generate-upstream backend: the new value is minted by
 // AWS, not supplied. The rotation flow calls GenerateUpstream instead.
 func (e *AWSIAMExecutor) Rotate(_ context.Context, _, _ string) error {
@@ -72,13 +83,72 @@ func (e *AWSIAMExecutor) client(ctx context.Context) (iamAPI, error) {
 	if err != nil {
 		return nil, fmt.Errorf("aws-iam: load config: %w", err)
 	}
-	return iam.NewFromConfig(cfg), nil
+	return newHardenedIAMClient(cfg, connect.AWSHardenedHTTPClient()), nil
+}
+
+// newHardenedIAMClient builds the IAM client over base (issue #5620). base must already
+// bound the inflated response body (connect.AWSHardenedHTTPClient does; tests pass a
+// transport wrapped in connect.CapResponseBody). Every IAM call here answers 200 only,
+// so a 2xx other than 200 is refused before the SDK decodes it.
+func newHardenedIAMClient(cfg aws.Config, base iam.HTTPClient) *iam.Client {
+	return iam.NewFromConfig(cfg, func(o *iam.Options) {
+		o.HTTPClient = status200Client{inner: base}
+	})
+}
+
+// unexpectedIAMStatusError is returned for a 2xx other than 200. It carries only the
+// status code, never anything the peer sent, and tells the SDK retryer not to re-send.
+type unexpectedIAMStatusError struct{ status int }
+
+func (e unexpectedIAMStatusError) Error() string {
+	return fmt.Sprintf("unexpected success status %d (only 200 is accepted)", e.status)
+}
+func (unexpectedIAMStatusError) RetryableError() bool { return false }
+
+// status200Client refuses any 2xx response other than 200: the IAM query protocol client
+// treats every 2xx as success, but IAM answers these calls with 200 only, so a 201/202/
+// 204/206 means the peer is not IAM (or a proxy rewrote the exchange).
+type status200Client struct{ inner iam.HTTPClient }
+
+func (c status200Client) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.inner.Do(req)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && resp.StatusCode != http.StatusOK {
+		status := resp.StatusCode
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return nil, unexpectedIAMStatusError{status: status}
+	}
+	return resp, nil
 }
 
 // GenerateUpstream rotates IAM user `ref`'s access key: ensure room (delete a prior key
 // if the user is already at the two-key limit), create a fresh key, then delete every
 // prior key — so only the new key remains — and return it as JSON.
-func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (string, error) { // NOSONAR -- cognitive complexity 26, suppress go:S3776
+func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (string, error) {
+	return e.generate(ctx, ref, nil)
+}
+
+// GenerateUpstreamCommit is GenerateUpstream with the order #5617 requires: the new key is
+// handed to commit (core stores it) BEFORE any prior key is deleted. A commit error deletes
+// only the key created in this call and returns the commit error wrapped; the prior keys are
+// untouched. After a nil commit the prior keys are deleted, a failure there is a
+// *PartialRotationError whose Value is already stored. The only delete before the commit is
+// the at-cap eviction of an Inactive key, unchanged (INV-ROTATION-awsiam-at-cap-evicts-inactive-only).
+func (e *AWSIAMExecutor) GenerateUpstreamCommit(ctx context.Context, ref string, commit func(string) error) error {
+	if commit == nil {
+		return fmt.Errorf("aws-iam: GenerateUpstreamCommit requires a commit callback")
+	}
+	_, err := e.generate(ctx, ref, commit)
+	return err
+}
+
+// generate is the shared body. commit == nil is the legacy order (delete priors, return the
+// value for the caller to store); otherwise the value goes to commit before any prior delete.
+func (e *AWSIAMExecutor) generate(ctx context.Context, ref string, commit func(string) error) (string, error) { // NOSONAR -- cognitive complexity 26, suppress go:S3776
 	if ref == "" {
 		return "", fmt.Errorf("aws-iam: IAM username (ref) is required")
 	}
@@ -116,16 +186,18 @@ func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (stri
 		}
 	}
 	// IAM caps a user at two access keys. Only when both slots are full must we delete
-	// one BEFORE creating the new key (the create would otherwise fail) — that is the one
-	// unavoidable "revoke-before-mint" window. Minimise its blast radius by evicting the
-	// safest victim: an Inactive key if present, else the oldest by CreateDate, so we
-	// don't revoke a freshly-active credential and keep the most-likely-in-use key live
-	// until the new one is minted. Below the cap we skip this and create first, then
-	// delete priors (no window at all).
+	// one BEFORE creating the new key (the create would otherwise fail) — the one
+	// unavoidable "revoke-before-mint" window. INV-ROTATION-awsiam-at-cap-evicts-inactive-only:
+	// at the cap ONLY an Inactive key may be evicted, because an Inactive key cannot be the
+	// credential in use. If both keys are Active nothing is deleted and nothing is created:
+	// we cannot know which one is live, and deleting a guess before a create that may then
+	// fail could strand the operator without the working credential. The operator must
+	// deactivate or delete one key themselves, after which the rotation is retried. Below
+	// the cap we skip this and create first, then delete priors (no window at all).
 	if len(prior) >= 2 {
 		victim := evictableAccessKey(list.AccessKeyMetadata)
 		if victim == "" {
-			victim = prior[0]
+			return "", fmt.Errorf("aws-iam: user %q already has the maximum of two access keys and both are Active: refusing to delete a key that may be in use; deactivate or delete one access key for this user in AWS IAM, then retry the rotation", ref)
 		}
 		if err := e.deleteKey(ctx, cl, ref, victim); err != nil {
 			return "", err
@@ -156,6 +228,24 @@ func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (stri
 		return "", fmt.Errorf("aws-iam: marshal credential: %w", err)
 	}
 
+	// INV-ROTATION-commit-before-delete: store the new credential first. If that fails the
+	// prior keys stay (the operator keeps the working credential) and only the key created
+	// here is removed; if even that delete fails, name the orphaned key in the error. The
+	// rollback ignores ctx cancellation: a store that failed because ctx was cancelled
+	// (shutdown, client disconnect) must still remove the key it would otherwise orphan.
+	if commit != nil {
+		if cerr := commit(string(out)); cerr != nil {
+			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), iamRollbackTimeout)
+			derr := e.deleteKey(rbCtx, cl, ref, newID)
+			cancel()
+			if derr != nil {
+				return "", fmt.Errorf("aws-iam: storing the new access key for %q failed and the new key %s could not be removed (it is live but unrecorded; delete it in AWS IAM): %w: %w",
+					ref, newID, derr, cerr)
+			}
+			return "", fmt.Errorf("aws-iam: storing the new access key for %q failed; the new key was removed and the prior keys were kept: %w", ref, cerr)
+		}
+	}
+
 	// Remove every prior key so only the freshly-minted one remains. This is the
 	// security-critical step — rotation exists to INVALIDATE the old (possibly
 	// compromised) credential — so a delete failure must NOT be swallowed and the
@@ -182,25 +272,17 @@ func (e *AWSIAMExecutor) GenerateUpstream(ctx context.Context, ref string) (stri
 	return string(out), nil
 }
 
-// evictableAccessKey picks the safest key to remove when freeing a slot at the IAM
-// two-key cap: an Inactive key if any (returned as soon as one is seen, regardless of
-// order), otherwise the oldest by CreateDate. Returns "" when no candidate has an ID.
+// evictableAccessKey returns the id of an Inactive key, the only kind that may be
+// deleted to free a slot at the IAM two-key cap (INV-ROTATION-awsiam-at-cap-evicts-inactive-only).
+// It returns "" when no key is positively Inactive (all Active, or an unset/unknown
+// status, which is not proof the key is unused) or no key has an ID.
 func evictableAccessKey(keys []iamtypes.AccessKeyMetadata) string {
-	victim := ""
-	var oldest *time.Time
 	for _, k := range keys {
-		if k.AccessKeyId == nil {
-			continue
-		}
-		if k.Status == iamtypes.StatusTypeInactive {
+		if k.AccessKeyId != nil && k.Status == iamtypes.StatusTypeInactive {
 			return *k.AccessKeyId
 		}
-		if oldest == nil || (k.CreateDate != nil && k.CreateDate.Before(*oldest)) {
-			victim = *k.AccessKeyId
-			oldest = k.CreateDate
-		}
 	}
-	return victim
+	return ""
 }
 
 func (e *AWSIAMExecutor) deleteKey(ctx context.Context, cl iamAPI, user, keyID string) error {

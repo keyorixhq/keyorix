@@ -1,0 +1,22 @@
+// Package store holds synthetic sinks for the sast2fuzz fixtures.
+package store
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+)
+
+// DB is the synthetic database handle.
+var DB *sql.DB
+
+// Query builds a query from its input (sql sink).
+func Query(table, filter string) (*sql.Rows, error) {
+	q := "SELECT name FROM " + table + " WHERE " + filter
+	return DB.Query(q)
+}
+
+// ReadFile joins a caller name under base (path sink).
+func ReadFile(base, name string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(base, name))
+}

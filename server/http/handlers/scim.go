@@ -241,7 +241,7 @@ func (h *SCIMHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 // CreateUser handles POST /scim/v2/Users — provision a new user.
 func (h *SCIMHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	var p scimUserPayload
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+	if err := decodeStrictJSONBody(r, &p); err != nil {
 		writeSCIMDecodeError(w, err, "invalid SCIM payload")
 		return
 	}
@@ -276,7 +276,7 @@ func (h *SCIMHandler) ReplaceUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p scimUserPayload
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+	if err := decodeStrictJSONBody(r, &p); err != nil {
 		writeSCIMDecodeError(w, err, "invalid SCIM payload")
 		return
 	}
@@ -352,8 +352,8 @@ func (h *SCIMHandler) PatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var patch scimPatch
-	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-		scimError(w, http.StatusBadRequest, "invalid SCIM patch")
+	if err := decodeStrictJSONBody(r, &patch); err != nil {
+		writeSCIMBodyError(w, err, "invalid SCIM patch")
 		return
 	}
 	var active *bool

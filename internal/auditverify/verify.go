@@ -353,6 +353,7 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 	// so the first-batch check below can seed from it when it both exists
 	// and verifies under the supplied key.
 	var anchor *RetentionAnchor
+	var purgedBreak *PurgedBreak
 	anchorAuthenticated := false
 	if rawVal, found, err := db.GetSystemMetadata(ctx, auditRetentionAnchorKey); err != nil {
 		return nil, err
@@ -363,6 +364,7 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 				anchorAuthenticated = true
 				result.retentionAnchorRowID = a.RowID
 				result.retentionAnchorDeployment = a.DeploymentID
+				purgedBreak = a.PurgedBreak
 				// Only an authenticated count is ever credited (#3257).
 				result.PurgedEvents = a.PurgedEvents
 			}
@@ -394,6 +396,13 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 		result.FirstBrokenID = &id
 		result.escalate(VerdictBroken, fmt.Sprintf("audit event #%d is below #%d, the first id the signed retention anchor says survived a purge "+
 			"that removed every earlier row (rows put back, or the anchor belongs to another chain)", fromID, anchor.RowID))
+	}
+	// #5926: a purge removed rows of a broken chain; the walk can no longer
+	// see them, the authenticated anchor says so.
+	if purgedBreak != nil && result.Verdict != VerdictBroken {
+		id := purgedBreak.FirstBrokenID
+		result.FirstBrokenID = &id
+		result.escalate(VerdictBroken, PurgedBreakReason(anchor.RowID, *purgedBreak))
 	}
 	if seals.problem != "" {
 		// Not stepped over: the walk broke at the gap (and the checkpoints

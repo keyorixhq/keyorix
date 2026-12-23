@@ -1,0 +1,1 @@
+server/http/repro2http_selfcheck_test.go	server/http/testdata/fuzz/FuzzHTTPRequestEchoCanary/*,server/http/testdata/fuzz/FuzzHTTPPGRequestEchoCanary/*,server/http/handlers/openapi.yaml	parses the committed echo-canary reproducers, converts each to a sanitised request and replays it in-process; reads the OpenAPI document for route membership

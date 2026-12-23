@@ -3,12 +3,26 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/errlogcheck"
 )
+
+// allLinesMalformed reports whether every non-blank line of data is invalid
+// JSON: input the server must treat as a client error. A line that parses can
+// reach the (failing) secret backend, which is a different class.
+func allLinesMalformed(data []byte) bool {
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
+		if len(bytes.TrimSpace(line)) > 0 && json.Valid(line) {
+			return false
+		}
+	}
+	return true
+}
 
 // fuzzSecretReader is a no-op SecretReader: Serve's JSON-RPC parse/dispatch is the
 // target, not the secret backend, so both methods just fail closed. No DB, no
@@ -18,7 +32,7 @@ type fuzzSecretReader struct{}
 func (fuzzSecretReader) GetSecret(_ context.Context, _ string) (string, error) {
 	return "", errors.New("fuzz: no secrets")
 }
-func (fuzzSecretReader) ListSecrets(_ context.Context, _ string) ([]SecretInfo, bool, error) {
+func (fuzzSecretReader) ListSecrets(_ context.Context, _, _ string) ([]SecretInfo, bool, error) {
 	return nil, false, errors.New("fuzz: no secrets")
 }
 
@@ -49,8 +63,13 @@ func FuzzMCPServe(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		s := NewServer(fuzzSecretReader{}, "fuzz")
+		rec := errlogcheck.RecordErrors(t)
+		mark := rec.Mark()
 		fuzzutil.Guard(t.Fatalf, "mcp.Server.Serve", func() {
 			_ = s.Serve(context.Background(), bytes.NewReader(data), io.Discard)
 		})
+		if allLinesMalformed(data) {
+			errlogcheck.Require(t, errlogcheck.Default(), "mcp-serve", rec, mark, "malformed JSON-RPC input")
+		}
 	})
 }

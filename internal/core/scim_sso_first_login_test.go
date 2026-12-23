@@ -343,7 +343,7 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 
 		session, _, err := h.login("okta|locked", "locked@x.io")
 		require.EqualError(t, err, "account temporarily locked due to repeated failed logins; try again later",
-			"the refusal is the lockout gate, not a lookup or storage failure")
+			"the refusal carries the lockout text, not a lookup or storage failure (the same text comes from the first lockout check and from the recheck, so this does not tell which one refused)")
 		assert.Nil(t, session)
 		assert.Equal(t, AccountPendingFirstLogin, accountStateOf(t, c, u.ID), "a locked account must not be cleared by an IdP login")
 		assert.Equal(t, before, countAuditEvents(t, c, EventSCIMFirstLoginCompleted))

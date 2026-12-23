@@ -1,0 +1,2 @@
+### Testing
+- **Never-reached map.** `sinkinv never` joins the per-package replay coverage profiles with the sink inventory and lists, per package and per function, whether replay reached it, with the nearest entry point and its distance; a missing profile is reported as unknown, never as not reached. Output is Markdown, JSON or TSV and carries no source text. Method and limits are in `docs/fuzzing/never-reached.md`.

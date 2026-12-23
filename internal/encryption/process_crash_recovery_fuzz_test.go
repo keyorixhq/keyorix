@@ -38,6 +38,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
 const (
@@ -788,7 +790,7 @@ var pcrashShared struct {
 }
 
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := leakcheck.Run(m)
 	if w := pcrashShared.w; w != nil {
 		_ = os.RemoveAll(w.dir)
 		_ = os.RemoveAll(w.fresh)

@@ -135,12 +135,12 @@ func (c *mfaStepClock) peek() time.Time {
 	return c.now
 }
 
-func newMFAResetHandlerWorld(t *testing.T) *mfaResetHandlerWorld {
+func newMFAResetHandlerWorld(t testing.TB) *mfaResetHandlerWorld {
 	t.Helper()
 	return newMFAResetHandlerWorldAt(t, &mfaStepClock{now: time.Now()})
 }
 
-func newMFAResetHandlerWorldAt(t *testing.T, clock *mfaStepClock) *mfaResetHandlerWorld {
+func newMFAResetHandlerWorldAt(t testing.TB, clock *mfaStepClock) *mfaResetHandlerWorld {
 	t.Helper()
 	require.NoError(t, i18n.InitializeForTesting())
 	db := sqlitetest.Open(t, "kxhandlers_mfareset_")
@@ -187,7 +187,7 @@ func newMFAResetHandlerWorldAt(t *testing.T, clock *mfaStepClock) *mfaResetHandl
 // code is uid's code for the NEXT time step of the fixture clock: activation used
 // the current one, so this one is fresh (anti-replay) and still inside the ±1-step
 // window.
-func (w *mfaResetHandlerWorld) code(t *testing.T, uid uint) string {
+func (w *mfaResetHandlerWorld) code(t testing.TB, uid uint) string {
 	t.Helper()
 	c, err := totp.GenerateCode(w.secrets[uid], w.clock.peek().Add(30*time.Second))
 	require.NoError(t, err)

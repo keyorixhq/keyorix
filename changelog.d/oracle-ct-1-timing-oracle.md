@@ -1,0 +1,2 @@
+### Added
+- **A timing check for secret comparisons.** `internal/fuzzutil/timingct` is an opt-in test helper (`KEYORIX_TIMING=1`, never run in CI) that compares the time of a near-match and a random input with Welch's t-test and reports a leak only when every round agrees. Five comparison points have a gated test; `docs/fuzzing/timing-oracle.md` lists every comparison point in the code. No product behaviour changes.

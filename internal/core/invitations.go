@@ -925,19 +925,14 @@ func (c *KeyorixCore) RequestProjectAccess(ctx context.Context, projectID, userI
 	// SECRET-scoped request (RequestSecretAccess, classification_gate.go)
 	// shares the same (UserID, ProjectID) shape but is a semantically
 	// different request the user may legitimately have pending at the same
-	// time as a project-role request. ListAccessRequests lazily expires stale
-	// pending rows on read, so this check is never blocked by a request
-	// that's actually expired.
-	existing, err := c.storage.ListAccessRequests(ctx, projectID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check existing access requests: %w", err)
-	}
-	for _, e := range existing {
-		if e.UserID == userID && e.State == AccessRequestPending && e.SecretID == nil {
-			return nil, fmt.Errorf("you already have a pending access request for this project")
-		}
-	}
+	// time as a project-role request. This read is the cheap early refusal; the
+	// decision that holds under concurrency is the same check inside the write
+	// transaction below (#5781). A request whose TTL lapsed does not block, read
+	// here or there (#5969).
 	now := c.now().UTC()
+	if _, err := refuseIfProjectAccessPending(ctx, c.storage, projectID, userID, now); err != nil {
+		return nil, err
+	}
 	expires := now.Add(accessRequestTTL)
 	req := &models.AccessRequest{
 		ProjectID:     projectID,
@@ -951,6 +946,24 @@ func (c *KeyorixCore) RequestProjectAccess(ctx context.Context, projectID, userI
 	// AUDIT-TX-3: the request and its access_request.created row commit together.
 	var created *models.AccessRequest
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// Decided again on the requester's row lock (#5781): a request for the same
+		// (user, project) that committed after the read above makes this one fail, so
+		// at most one is pending per pair and only one notification goes out. No
+		// unique index backs this: a database that already holds duplicate pending
+		// rows (the race this closes) could not take one without deleting or
+		// re-stating a request, or failing the server start on it. On SQLite the
+		// write transaction (BEGIN IMMEDIATE) is already serialized, so the lock is a
+		// plain read there.
+		if _, lerr := tx.LockUserForUpdate(ctx, userID); lerr != nil {
+			return lerr
+		}
+		overdue, perr := refuseIfProjectAccessPending(ctx, tx, projectID, userID, now)
+		if perr != nil {
+			return perr
+		}
+		if eerr := expireOverdueAccessRequests(ctx, tx, overdue); eerr != nil {
+			return eerr
+		}
 		var cerr error
 		if created, cerr = tx.CreateAccessRequest(ctx, req); cerr != nil {
 			return cerr
@@ -959,12 +972,74 @@ func (c *KeyorixCore) RequestProjectAccess(ctx context.Context, projectID, userI
 			fmt.Sprintf("user %d requested %s access to project %d", userID, suggestedRole, projectID))
 		return nil
 	}); err != nil {
+		if errors.Is(err, ErrProjectAccessRequestPending) {
+			return nil, err // the same answer as the early refusal, not a create failure
+		}
 		return nil, fmt.Errorf("failed to create access request: %w", err)
 	}
 	c.runPostCommitNotification(ctx, "access_request.created", userID, created, func() error {
 		return c.notifyAccessRequested(ctx, created)
 	})
 	return created, nil
+}
+
+// ErrProjectAccessRequestPending is RequestProjectAccess's refusal of a second
+// pending project-role request for one (user, project) pair (#G82).
+var ErrProjectAccessRequestPending = errors.New("you already have a pending access request for this project")
+
+// refuseIfProjectAccessPending returns ErrProjectAccessRequestPending when userID
+// already has a pending project-role (SecretID == nil) request on projectID, and
+// otherwise that shape's rows still marked pending whose TTL lapsed by now. st is
+// c.storage for the early read and the transaction's handle for the decision.
+func refuseIfProjectAccessPending(ctx context.Context, st storage.Storage, projectID, userID uint, now time.Time) ([]*models.AccessRequest, error) {
+	return refusePendingAccessRequest(ctx, st, projectID, now, ErrProjectAccessRequestPending, func(e *models.AccessRequest) bool {
+		return e.UserID == userID && e.SecretID == nil
+	})
+}
+
+// refusePendingAccessRequest is the #G82 duplicate check shared by
+// RequestProjectAccess and RequestSecretAccess: refusal when one of projectID's
+// requests that match is pending and still within its TTL at now. A row still
+// marked pending whose ExpiresAt has passed does not block (#5969): the storage
+// read returns rows as stored, and only the core ListAccessRequests used to flip
+// such a row to expired, so a lapsed request refused every new one until somebody
+// listed the project. Those rows are returned for expireOverdueAccessRequests. The
+// expiry test is the core ListAccessRequests' own (now after ExpiresAt).
+func refusePendingAccessRequest(ctx context.Context, st storage.Storage, projectID uint, now time.Time, refusal error, match func(*models.AccessRequest) bool) ([]*models.AccessRequest, error) {
+	existing, err := st.ListAccessRequests(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check existing access requests: %w", err)
+	}
+	var overdue []*models.AccessRequest
+	for _, e := range existing {
+		if e.State != AccessRequestPending || !match(e) {
+			continue
+		}
+		if e.ExpiresAt != nil && now.After(*e.ExpiresAt) {
+			overdue = append(overdue, e)
+			continue
+		}
+		return nil, refusal
+	}
+	return overdue, nil
+}
+
+// expireOverdueAccessRequests records, in the transaction that creates their
+// successor, the expiry of rows refusePendingAccessRequest found lapsed, so the
+// old request reads expired rather than pending beside the new one. It is the
+// transition every other expiry site writes (the core ListAccessRequests, the
+// approve paths): the state only, no audit row of its own; the old request keeps
+// its creation row and the new one gets its own. The write is conditional on the
+// row still being pending, so an approve, reject or withdraw that committed first
+// wins and this is a no-op.
+func expireOverdueAccessRequests(ctx context.Context, tx storage.Storage, overdue []*models.AccessRequest) error {
+	for _, e := range overdue {
+		e.State = AccessRequestExpired
+		if _, err := tx.UpdateAccessRequest(ctx, e); err != nil {
+			return fmt.Errorf("failed to expire lapsed access request %d: %w", e.ID, err)
+		}
+	}
+	return nil
 }
 
 // ListAccessRequests returns a project's access requests, expiring stale pending

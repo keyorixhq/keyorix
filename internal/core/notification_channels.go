@@ -237,6 +237,9 @@ func (c *KeyorixCore) CreateNotificationChannel(ctx context.Context, ch *models.
 	if err := c.validateNotificationChannel(ch); err != nil {
 		return nil, err
 	}
+	if err := checkNameText("notification channel name", "name", ch.Name); err != nil {
+		return nil, invalidInput(err)
+	}
 	plainURL := ch.URL
 	ch.CreatedBy = createdBy
 	ch.CreatedAt = time.Now().UTC()
@@ -304,7 +307,10 @@ func (c *KeyorixCore) UpdateNotificationChannel(ctx context.Context, id uint, up
 	}
 	before := *ch
 	urlChanged := false
-	if v, ok := updates["name"].(string); ok && v != "" {
+	if v, ok := updates["name"].(string); ok && v != "" && v != ch.Name {
+		if err := checkNameText("notification channel name", "name", v); err != nil {
+			return nil, invalidInput(err)
+		}
 		ch.Name = v
 	}
 	if v, ok := updates["type"].(string); ok && v != "" {

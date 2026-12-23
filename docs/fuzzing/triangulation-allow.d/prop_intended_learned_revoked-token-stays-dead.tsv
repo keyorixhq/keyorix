@@ -1,0 +1,1 @@
+prop:intended~learned:revoked-token-stays-dead	MODEL-WRONG	plain model predates D6 (a password change revokes every PAT); the reviewed model satisfies the property, so there is no reviewed~learned row

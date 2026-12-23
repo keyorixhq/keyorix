@@ -89,6 +89,8 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 		fmt.Println("\n" + line)
 	}
 
+	printSSOProbeFindings(cfg)
+
 	if recs := validateRecommendations(result); len(recs) > 0 {
 		fmt.Println("\nRecommendations:")
 		for _, r := range recs {

@@ -65,7 +65,10 @@ func FuzzHealthscanHostileVault(f *testing.F) {
 		{Ops: []hostile.Op{{Code: 7, A: 3, B: 1}}}, // oversized keys list
 		{Ops: []hostile.Op{{Code: 4, A: 2, B: 2}}}, // huge string
 		{Ops: []hostile.Op{{Code: 5, A: 1, B: 3}}}, // deep nesting
-		{Enc: 2},     // gzip bomb
+		{Enc: 2}, // gzip bomb
+		// gzip bomb under a mutation that builds a ~30 MB JSON tree: the server must build it
+		// once per run, not once per request (KFZ-2026-205 family, O4 false positive).
+		{Occ: 2, Enc: 2, Trunc: 32, Ops: []hostile.Op{{Code: 110, A: 229, B: 93}, {Code: 97, A: 79, B: 158}}},
 		{Frame: 3},   // truncated
 		{Fault: 2},   // rst mid-body
 		{Redir: 1},   // redirect to attacker

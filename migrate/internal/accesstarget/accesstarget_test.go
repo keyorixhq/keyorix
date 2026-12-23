@@ -70,6 +70,24 @@ func TestRoleDescriptionByName_Found(t *testing.T) {
 	}
 }
 
+// #5909: the route folds case and returns the stored spelling. A role under another
+// spelling is found (so no duplicate create) but without provenance, so the reconcile
+// reports a conflict rather than treating it as this tool's own role.
+func TestRoleDescriptionByName_OtherSpellingIsFoundWithoutProvenance(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/roles/by-name", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, `{"data":{"id":5,"name":"vault-migrated-read","description":"migrate.source-id: abc123"}}`)
+	})
+	c := fakeKeyorix(t, mux)
+	id, desc, found, err := c.RoleDescriptionByName(context.Background(), "Vault-Migrated-Read")
+	if err != nil {
+		t.Fatalf("RoleDescriptionByName: %v", err)
+	}
+	if !found || id != 5 || desc != "" {
+		t.Fatalf("id=%d found=%v desc=%q, want found with no provenance", id, found, desc)
+	}
+}
+
 func TestRoleDescriptionByName_NotFound(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/roles/by-name", func(w http.ResponseWriter, r *http.Request) {

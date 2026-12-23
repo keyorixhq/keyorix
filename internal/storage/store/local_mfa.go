@@ -62,10 +62,13 @@ func (ls *LocalStorage) GetMFASecret(ctx context.Context, userID uint) (*models.
 // ActivateMFASecret is a conditional write (#2655): the WHERE re-asserts that
 // the stored secret is still the one the caller validated a code against, so a
 // re-enrolment (UpsertMFASecret) landing in between matches zero rows instead
-// of being activated.
+// of being activated. It also requires the row to be still pending: a second
+// activation of an already-active secret (two concurrent ActivateMFA calls that
+// both read MFAEnabled=false) matches zero rows, so only one of them commits a
+// recovery-code set.
 func (ls *LocalStorage) ActivateMFASecret(ctx context.Context, userID uint, secretEnc []byte) (bool, error) {
 	res := ls.db.WithContext(ctx).Model(&models.MFASecret{}).
-		Where("user_id = ? AND secret_enc = ?", userID, secretEnc).Update("activated", true)
+		Where("user_id = ? AND secret_enc = ? AND activated = ?", userID, secretEnc, false).Update("activated", true)
 	if res.Error != nil {
 		return false, res.Error
 	}

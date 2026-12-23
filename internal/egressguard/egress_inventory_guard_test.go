@@ -22,8 +22,8 @@
 //     only appears in a parameter, field or return position is not a site.
 //     3. clientImports: importing a package that exists only to talk to a remote
 //     service (net/smtp, go-mail, the AWS/Azure/GCP SDK clients, database
-//     drivers, go-redis, x/crypto/ssh, websocket libraries, an OTLP exporter,
-//     client-go, controller-runtime). Importing is the site because those
+//     drivers, go-redis, x/crypto/ssh, the x/crypto ACME client, websocket
+//     libraries, an OTLP exporter, client-go, controller-runtime). Importing is the site because those
 //     libraries open the connection inside the call, with no stdlib symbol in
 //     our own file.
 //   - Each site must be covered by a row of docs/security/egress-allowlist.tsv
@@ -125,6 +125,8 @@ var clientImports = []string{
 	"net/rpc",
 	"golang.org/x/oauth2", // Exchange/token fetch fall back to http.DefaultClient inside the library
 	"github.com/sigstore/sigstore-go/pkg/tuf", // fetches Sigstore TUF metadata (trusted root) over HTTPS
+	"golang.org/x/crypto/acme",                // ACME CA requests; acme.Client falls back to http.DefaultClient inside the library
+	"golang.org/x/crypto/acme/autocert",       // autocert.Manager orders and renews from Let's Encrypt when its Client is nil
 	"golang.org/x/net/websocket",
 	"github.com/gorilla/websocket",
 	"nhooyr.io/websocket",
@@ -714,6 +716,14 @@ func f() { _, _ = csaml.FetchMetadata(nil, nil, nil) }
 import "net/smtp"
 var _ = smtp.PlainAuth
 `, []string{"import net/smtp"}},
+		{"acme client import", `package x
+import "golang.org/x/crypto/acme"
+var _ = &acme.Client{}
+`, []string{"import golang.org/x/crypto/acme"}},
+		{"acme autocert import", `package x
+import "golang.org/x/crypto/acme/autocert"
+var _ = &autocert.Manager{}
+`, []string{"import golang.org/x/crypto/acme/autocert"}},
 		{"otlp exporter import", `package x
 import _ "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 `, []string{"import go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"}},
@@ -914,7 +924,8 @@ var dependencyKinds = map[string]string{
 	"github.com/stretchr/testify":                                       "local: test assertions",
 	"github.com/wneessen/go-mail":                                       "client",
 	"go.mongodb.org/mongo-driver/v2":                                    "client",
-	"golang.org/x/crypto":                                               "client", // the ssh package's Dial and NewClientConn are in refForms
+	"go.uber.org/goleak":                                                "local: goroutine-leak detection (test-only, internal/testutil/leakcheck); reads runtime stacks, opens no connection",
+	"golang.org/x/crypto":                                               "client", // the ssh package's Dial and NewClientConn are in refForms, acme and acme/autocert in clientImports
 	"golang.org/x/net":                                                  "client", // the websocket package is in clientImports
 	"golang.org/x/oauth2":                                               "client",
 	"golang.org/x/sync":                                                 "local: concurrency helpers",
@@ -1250,4 +1261,58 @@ func TestEgressDependencyTable_ClientEntriesAreAllDetected(t *testing.T) {
 	}
 	sort.Strings(bad)
 	assert.Empty(t, bad, "classified client but not recognised by the scanner")
+}
+
+// scanGoogleRESTTree parses every non-test Go file under root.
+func scanGoogleRESTTree(root string) ([]googleRESTSite, error) {
+	var all []googleRESTSite
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != root && skipDir(root, p) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(p) // #nosec G304 -- a .go file found by walking the repository root
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(string(src), "google.golang.org/api/") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution|parser.ParseComments)
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", p, err)
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		all = append(all, scanGoogleREST(fset, f, filepath.ToSlash(rel))...)
+		return nil
+	})
+	return all, err
+}
+
+// TestGoogleRESTServicesUseAHardenedHTTPClient: every Google REST SDK service constructor in
+// the tree passes option.WithHTTPClient (issue #5821; scanner and limits in
+// google_rest_client_guard_test.go).
+func TestGoogleRESTServicesUseAHardenedHTTPClient(t *testing.T) {
+	g := guardrules.Rollout(t)
+	sites, err := scanGoogleRESTTree(srcpath.RepoRoot())
+	require.NoError(g, err)
+	require.NotEmpty(g, sites, "the scan found no Google REST service constructor at all: the scanner is broken, not the tree clean")
+	for _, s := range sites {
+		if s.Problem != "" {
+			g.Errorf("%s:%d: %s: %s; build the service with option.WithHTTPClient(connect.GoogleAPIHTTPClient(ctx, connect.HardenedTransport(), timeout, authOpts...)) (issue #5821), or mark the line `// %s <reason>`",
+				s.File, s.Line, s.Call, s.Problem, googleRESTClientMark)
+		}
+	}
 }
