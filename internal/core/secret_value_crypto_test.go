@@ -120,22 +120,35 @@ func TestSecretValue_AADTransplantRejected(t *testing.T) {
 	require.Error(t, err, "a transplanted ciphertext must fail AAD authentication")
 }
 
-// TestSecretValue_PlaintextRowStillReadable proves the metadata-driven read returns a
-// legacy/dev plaintext row (empty metadata) verbatim, even with an encryptor wired.
-func TestSecretValue_PlaintextRowStillReadable(t *testing.T) {
+// TestSecretValue_PlaintextRowRefusedWithEncryptorReadableWithout pins what the
+// plaintext marker (empty metadata) means: with an encryptor wired every row the
+// core writes is an envelope, so a marker row is refused; with no encryptor it is
+// the normal row shape and is returned verbatim.
+func TestSecretValue_PlaintextRowRefusedWithEncryptorReadableWithout(t *testing.T) {
 	t.Parallel()
 	c, projectID, _ := newEncryptedCore(t)
 
 	secret := &models.SecretNode{ID: 42, ProjectID: projectID}
 	plaintextRow := &models.SecretVersion{
+		ID:                 7,
 		SecretNodeID:       secret.ID,
 		VersionNumber:      1,
-		EncryptedValue:     []byte("legacy-plaintext"),
+		EncryptedValue:     []byte("plaintext-row-value"),
 		EncryptionMetadata: models.JSON("{}"),
 	}
-	got, err := c.decryptVersionValue(secret, plaintextRow)
-	require.NoError(t, err)
-	assert.Equal(t, "legacy-plaintext", string(got))
+
+	t.Run("encryptor wired: refused", func(t *testing.T) {
+		got, err := c.decryptVersionValue(secret, plaintextRow)
+		require.EqualError(t, err, "secret version 7 is not encrypted; encryption is enabled")
+		assert.Nil(t, got)
+	})
+	t.Run("no encryptor: returned verbatim", func(t *testing.T) {
+		plain := NewKeyorixCore(c.storage)
+		require.False(t, plain.SecretValueEncryptionActive())
+		got, err := plain.decryptVersionValue(secret, plaintextRow)
+		require.NoError(t, err)
+		assert.Equal(t, "plaintext-row-value", string(got))
+	})
 }
 
 // TestSecretValue_MalformedMetadataFailsClosed proves that EncryptionMetadata which
@@ -207,4 +220,20 @@ func TestSecretValue_EmptyObjectMetadataIsPlaintext(t *testing.T) {
 	assert.Equal(t, metadataPlaintext, versionMetadataStatus(models.JSON("{}")))
 	assert.Equal(t, metadataPlaintext, versionMetadataStatus(nil))
 	assert.Equal(t, metadataPlaintext, versionMetadataStatus(models.JSON("")))
+}
+
+// TestVersionMetadataStatus_AgreesWithSweepPlaintextMarker keeps the read path and
+// the DEK sweep on one definition of the plaintext marker: a row the read path
+// refuses as unencrypted is one the sweep reports, and no other.
+func TestVersionMetadataStatus_AgreesWithSweepPlaintextMarker(t *testing.T) {
+	t.Parallel()
+	for _, meta := range []string{
+		"", "{}", "{ }", "null", " null ", `{"algorithm":""}`, `{"algorithm":"AES-256-GCM"}`,
+		`{"algorithm":1}`, `{"other":1}`, "[]", "{not json", `"string"`, "0",
+	} {
+		assert.Equal(t, versionMetadataStatus(models.JSON(meta)) == metadataPlaintext,
+			encryption.IsPlaintextVersionMetadata(models.JSON(meta)), "meta %q", meta)
+	}
+	assert.True(t, encryption.IsPlaintextVersionMetadata(nil))
+	assert.Equal(t, metadataPlaintext, versionMetadataStatus(nil))
 }

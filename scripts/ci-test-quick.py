@@ -41,6 +41,13 @@ leg of one run computes the same layout, the shards never overlap and their
 union is exactly the unsharded selection (scripts/ci/test_quick_shard_test.go
 checks that on the real `go list` output). The weights affect only balance,
 never which packages run. A one-line summary of the layout goes to stderr.
+
+Timeout (QUICK-TIMEOUT-1): `--shard I/N --print-timeout` prints, instead of
+the packages, the `go test -timeout` for that shard, e.g. `962s`: twice the
+recorded p95 of the slowest package in the shard, at least 480 s, at most
+1800 s; an unrecorded package counts as fast, so a shard of those gets 480 s.
+`go test -timeout` is per package test binary, so the slowest package decides.
+`--timings-from-logs LOG...` re-derives PACKAGE_TIMES from saved job logs.
 """
 import argparse
 import hashlib
@@ -58,63 +65,87 @@ MODULE_PREFIX = "github.com/keyorixhq/keyorix/"
 # modules, exactly like ci.yml's former `go list ./... | grep -vE ...`.
 ROOT_FULL_EXCLUDE = re.compile(r"^github\.com/keyorixhq/keyorix/(cli|operator)(/|$)")
 
-# Seconds per package under `go test -short` on a ubuntu-24.04 runner: the
-# median of the three FULL-fallback test-quick-root runs 47050513764 (#5060),
-# 46762424665 (#4926) and 46735638736 (#4905), packages of at least 5 s.
-# Keys are import paths relative to the module. Only the balance of the
-# shards depends on these numbers; regenerate them from newer FULL runs when
-# one leg grows clearly slower than the others.
-PACKAGE_WEIGHTS = {
-    "server/authzdiff": 556,
-    "scripts/ci": 444,
-    "server/http": 314,
-    "server": 313,
-    "server/faultops": 267,
-    "server/admin": 209,
-    "internal/core": 167,
-    "internal/dynamic": 143,
-    "internal/encryption": 113,
-    "server/http/handlers": 92,
-    "server/grpc": 87,
-    "internal/verifierflip": 64,
-    "scripts/ci/guardinputs": 61,
-    "internal/rotation": 57,
-    "deploy": 56,
-    "scripts/demo": 43,
-    "server/middleware": 41,
-    "server/grpc/services": 40,
-    "internal/storage": 39,
-    "internal/encryptionops": 36,
-    "server/wirefuzz": 34,
-    "server/http/handlers/httpx": 29,
-    "internal/fuzzutil/hostile": 24,
-    "internal/storage/store": 21,
-    "scripts/e2e/sdkdiff": 16,
-    "deploy/demo-lan": 15,
-    "internal/core/guards": 15,
-    "server/http/handlers/contracttest": 15,
-    "fuzz/thirdparty/mongodb": 13,
-    "scripts/ci/authzgate": 13,
-    "internal/boundedworksweep": 9,
-    "internal/config": 9,
-    "internal/statemap": 9,
-    "internal/backupfmt": 8,
-    "deploy/hardening": 7,
-    "fuzz/thirdparty/mysql": 7,
-    "internal/docsdrift": 7,
-    "internal/libconformance": 7,
-    "internal/refusaldocs": 7,
-    "internal/saml": 7,
-    "scripts/hw": 7,
-    "server/grpc/interceptors": 7,
-    "internal/connect": 6,
-    "internal/fuzzutil/canary": 6,
-    "internal/oidcverify": 6,
-    "scripts/fuzzing/depmatrix": 6,
+# Seconds per package under `go test -short` on a ubuntu-24.04 runner,
+# rel-path -> (median, p95), measured from the quick tier's own job logs
+# (the `ok <pkg> 12.3s` lines of test-quick-root legs): 14 pull_request runs,
+# 26 shard legs, 2026-12-15..2026-12-22, killed runs' attempt 1 included.
+# The median drives the shard balance (package_weight); the p95 drives the
+# per-shard `go test -timeout` (shard_timeout). A package cut off by the clock
+# is recorded at the clock's value (480), a lower bound: server/http and
+# internal/core really run longer than that on a slow runner.
+# Refresh: `kgh run view <run> --attempt 1 --log --full` (passing runs) or
+# `--log-failed --full` (killed runs) into files, then
+#   python3 scripts/ci-test-quick.py --timings-from-logs FILE...
+# prints the rows below; paste them, keep the old FULL-run rows for packages
+# the new logs never selected, and bump the sample note above. The unit test
+# test_recorded_p95_stays_within_60_percent_of_the_timeout fails when a
+# package outgrows what shard_timeout can give it.
+# Only packages with a p95 of at least 5 s are listed; the rest weigh DEFAULT_*.
+PACKAGE_TIMES = {
+    "internal/core": (482, 567),  # n=17, 9 killed at 480 (lower bound)
+    "server/http": (481, 481),  # n=17, 11 killed at 480 (lower bound)
+    "scripts/ci": (480, 480),  # n=2, 1 killed at 480 (lower bound)
+    "server/admin": (423, 458),  # n=16
+    "server/faultops": (273, 417),  # n=5
+    "server": (300, 318),  # n=5
+    "internal/encryption": (199, 251),  # n=5
+    "server/authzdiff": (126, 179),  # n=4
+    "server/http/handlers": (137, 163),  # n=8
+    "internal/dynamic": (144, 144),  # n=2
+    "internal/encryptionops": (88, 141),  # n=5
+    "internal/storage": (74, 139),  # n=7
+    "scripts/release": (129, 129),  # n=1
+    "scripts/ci/guardinputs": (124, 124),  # n=2
+    "scripts/ci/authzgate": (102, 102),  # n=1
+    "deploy": (83, 100),  # n=4
+    "server/grpc": (75, 100),  # n=5
+    "internal/verifierflip": (30, 84),  # n=3
+    "internal/rotation": (75, 75),  # n=2
+    "server/grpc/services": (40, 52),  # n=14
+    "internal/storage/store": (46, 47),  # n=4
+    "internal/auditverify": (35, 43),  # n=8
+    "internal/core/guards": (29, 43),  # n=9
+    "server/middleware": (31, 40),  # n=13
+    "server/wirefuzz": (34, 39),  # n=14
+    "server/http/handlers/httpx": (24, 35),  # n=7
+    "scripts/fuzzing/sdkdiff": (32, 32),  # n=4
+    "internal/statemap": (24, 24),  # n=2
+    "internal/privateca": (16, 23),  # n=5
+    # Not selected in the 2026-12 logs; the 2026-12 FULL-run weights, median = p95.
+    "scripts/demo": (43, 43),
+    "internal/fuzzutil/hostile": (24, 24),
+    "scripts/e2e/sdkdiff": (16, 16),
+    "deploy/demo-lan": (15, 15),
+    "server/http/handlers/contracttest": (15, 15),
+    "fuzz/thirdparty/mongodb": (13, 13),
+    "internal/boundedworksweep": (9, 9),
+    "internal/config": (9, 9),
+    "internal/backupfmt": (8, 8),
+    "deploy/hardening": (7, 7),
+    "fuzz/thirdparty/mysql": (7, 7),
+    "internal/docsdrift": (7, 7),
+    "internal/libconformance": (7, 7),
+    "internal/refusaldocs": (7, 7),
+    "internal/saml": (7, 7),
+    "scripts/hw": (7, 7),
+    "server/grpc/interceptors": (7, 7),
+    "internal/connect": (6, 6),
+    "internal/fuzzutil/canary": (6, 6),
+    "internal/oidcverify": (6, 6),
+    "scripts/fuzzing/depmatrix": (6, 6),
 }
 # Every other package (most finish in well under a second; a package
 # without test files still costs a compile).
 DEFAULT_WEIGHT = 2
+DEFAULT_P95 = 2
+
+# go test -timeout per shard: TIMEOUT_FACTOR x the p95 of the slowest package
+# in the shard, never below MIN_TIMEOUT (today's 480 s, also what a shard of
+# unknown packages gets) and never above MAX_TIMEOUT (the clock the store and
+# FULL cases already had).
+TIMEOUT_FACTOR = 2
+MIN_TIMEOUT = 480
+MAX_TIMEOUT = 1800
 
 
 def needs_full_fallback(changed):
@@ -215,7 +246,7 @@ def full_package_list(moddir, packages):
 
 def package_weight(imp):
     rel = imp[len(MODULE_PREFIX):] if imp.startswith(MODULE_PREFIX) else imp
-    return PACKAGE_WEIGHTS.get(rel, DEFAULT_WEIGHT)
+    return PACKAGE_TIMES[rel][0] if rel in PACKAGE_TIMES else DEFAULT_WEIGHT
 
 
 def shard_layout(pkgs, n):
@@ -236,6 +267,57 @@ def shard_layout(pkgs, n):
     return [sorted(s) for s in shards]
 
 
+def package_p95(imp):
+    rel = imp[len(MODULE_PREFIX):] if imp.startswith(MODULE_PREFIX) else imp
+    return PACKAGE_TIMES[rel][1] if rel in PACKAGE_TIMES else DEFAULT_P95
+
+
+def shard_timeout(pkgs):
+    """The `go test -timeout` (seconds) for one shard's packages: TIMEOUT_FACTOR
+    times the recorded p95 of the slowest package, clamped to
+    [MIN_TIMEOUT, MAX_TIMEOUT]. go test applies -timeout to each package's
+    test binary separately, so the slowest package is the one that decides."""
+    slowest = max((package_p95(p) for p in pkgs), default=0)
+    return int(min(MAX_TIMEOUT, max(MIN_TIMEOUT, TIMEOUT_FACTOR * slowest)))
+
+
+LOG_RESULT = re.compile(r"\b(ok|FAIL)\s+(github\.com/\S+)\s+([\d.]+)s")
+
+
+def timings_from_logs(paths):
+    """Prints PACKAGE_WEIGHTS / PACKAGE_P95 candidates (median / p95 seconds
+    per package, packages whose p95 is at least 20 s) from saved quick-tier
+    job logs: `kgh run view <run> --attempt 1 --log --full` for passing runs,
+    `--log-failed --full` for killed ones. A `FAIL <pkg> 480.0s` line is a
+    package cut off by the clock, so its true time is at least that: it counts
+    at face value, which under-states the p95 of a package that gets killed."""
+    seen, times = set(), {}
+    for path in paths:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = LOG_RESULT.search(line)
+                if not m or MODULE_PREFIX not in m.group(2):
+                    continue
+                # one run's leg can be in several files (log + failed log):
+                # key on the line's own timestamp so it counts once
+                stamp = line.split("\t", 2)[-1][:28]
+                key = (m.group(2), stamp)
+                if key in seen:
+                    continue
+                seen.add(key)
+                times.setdefault(m.group(2)[len(MODULE_PREFIX):], []).append(float(m.group(3)))
+    rows = []
+    for rel, v in times.items():
+        v.sort()
+        p95 = v[min(len(v) - 1, int(round(0.95 * (len(v) - 1) + 0.4999)))]
+        if p95 >= 20:
+            rows.append((rel, len(v), v[len(v) // 2], p95))
+    rows.sort(key=lambda r: -r[3])
+    print("# package: samples, median s, p95 s")
+    for rel, n, med, p95 in rows:
+        print('    "%s": (%d, %d),  # n=%d' % (rel, round(med), round(p95), n))
+
+
 def parse_shard(spec):
     m = re.fullmatch(r"(\d+)/(\d+)", spec or "")
     if not m or int(m.group(2)) < 1 or int(m.group(1)) >= int(m.group(2)):
@@ -245,9 +327,20 @@ def parse_shard(spec):
 
 def main():
     ap = argparse.ArgumentParser(description="Affected-package selection for the quick test tier.")
-    ap.add_argument("moddir")
+    ap.add_argument("moddir", nargs="?")
     ap.add_argument("--shard", type=parse_shard, help="print only shard I of N (I/N, 0-based)")
+    ap.add_argument("--print-timeout", action="store_true",
+                    help="with --shard: print the `go test -timeout` for the shard (e.g. 960s) instead of its packages")
+    ap.add_argument("--timings-from-logs", nargs="+", metavar="LOG",
+                    help="print PACKAGE_TIMES candidates from saved quick-tier job logs and exit")
     args = ap.parse_args()
+    if args.timings_from_logs:
+        timings_from_logs(args.timings_from_logs)
+        return
+    if args.moddir is None:
+        ap.error("moddir is required")
+    if args.print_timeout and args.shard is None:
+        ap.error("--print-timeout needs --shard")
     moddir = args.moddir
     changed = [line.strip() for line in sys.stdin if line.strip()]
 
@@ -273,6 +366,9 @@ def main():
            " ".join("%d:%d/%d" % (k, len(layout[k]), weights[k]) for k in range(n))),
         file=sys.stderr,
     )
+    if args.print_timeout:
+        print("%ds" % shard_timeout(layout[idx]))
+        return
     if full:
         print(FULL)
     for p in layout[idx]:

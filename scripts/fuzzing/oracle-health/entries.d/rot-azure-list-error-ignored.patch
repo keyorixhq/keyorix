@@ -1,8 +1,8 @@
 diff --git a/internal/rotation/azure.go b/internal/rotation/azure.go
-index 14407b8771..3153bb8f51 100644
+index 78ca87777..56c361757 100644
 --- a/internal/rotation/azure.go
 +++ b/internal/rotation/azure.go
-@@ -162,7 +162,7 @@ func (e *AzureAppSecretExecutor) GenerateUpstream(ctx context.Context, ref strin
+@@ -193,7 +193,7 @@ func (e *AzureAppSecretExecutor) generate(ctx context.Context, ref string, commi
  	}
  
  	prior, err := cl.ListPasswordKeyIDs(ctx, ref)
@@ -10,4 +10,4 @@ index 14407b8771..3153bb8f51 100644
 +	if false && err != nil {
  		return "", fmt.Errorf("azure-app: list secrets for %q: %w", ref, err)
  	}
- 	secret, err := cl.AddPassword(ctx, ref)
+ 	newKeyID, secret, err := cl.AddPassword(ctx, ref)

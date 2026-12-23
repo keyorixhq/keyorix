@@ -32,6 +32,7 @@ func (ls *LocalStorage) GetSecretAccessSchedule(ctx context.Context, secretNodeI
 		cp := *schedule
 		return &cp, nil
 	}
+	tok := ls.secretMetaCache.token() // before the read: see GetSecret
 	var row models.SecretAccessSchedule
 	err := ls.db.WithContext(ctx).Where("secret_node_id = ?", secretNodeID).First(&row).Error
 	if err != nil {
@@ -48,7 +49,7 @@ func (ls *LocalStorage) GetSecretAccessSchedule(ctx context.Context, secretNodeI
 	// doc comment on LocalStorage).
 	if ls.cacheEnabled {
 		cp := row
-		ls.secretMetaCache.setSchedule(secretNodeID, secretScheduleCacheEntry{
+		ls.secretMetaCache.setScheduleAt(tok, secretNodeID, secretScheduleCacheEntry{
 			generation: scheduleGenerationOf(&row), schedule: &cp,
 		})
 	}

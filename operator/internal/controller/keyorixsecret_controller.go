@@ -124,6 +124,11 @@ const (
 	// the Normal Event raised when the next reconcile reads successfully again.
 	reasonKeyorixUnreachable = "KeyorixUnreachable"
 	reasonKeyorixRecovered   = "KeyorixRecovered"
+	// reasonKeyorixAccessDenied is the Ready condition reason and the Warning Event reason
+	// set when a value read is refused with an HTTP 403 that carries no recognised code
+	// (keyorix.ErrAccessDenied). It is deliberately not UpstreamSecretGone: such a 403 may
+	// come from a proxy, a WAF or a network rule, so the target Secret is kept.
+	reasonKeyorixAccessDenied = "KeyorixAccessDenied"
 )
 
 // authFailuresTotal counts reconciles where Keyorix rejected the operator's own
@@ -142,6 +147,13 @@ var fetchErrorsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Help: "KeyorixSecret reconciles where Keyorix could not answer a value read (reason=unreachable|timeout|server_error); the target Secret was kept untouched.",
 }, []string{"reason"})
 
+// accessDeniedTotal counts reconciles where a value read was refused with an HTTP 403
+// without a recognised code and the target Secret was therefore kept as-is.
+var accessDeniedTotal = prometheus.NewCounter(prometheus.CounterOpts{
+	Name: "keyorix_operator_access_denied_total",
+	Help: "KeyorixSecret reconciles where a value read was refused with HTTP 403 and no recognised reason (from Keyorix or anything in front of it); the target Secret was kept untouched.",
+})
+
 // massRevocationSuspectedTotal counts reconciles where the mass-revocation circuit
 // breaker withheld a confirmed-gone/revoked wipe pending an explicit
 // keyorix.io/confirm-prune ack. Registered once at package init via
@@ -156,6 +168,7 @@ var massRevocationSuspectedTotal = prometheus.NewCounter(prometheus.CounterOpts{
 func init() {
 	ctrlmetrics.Registry.MustRegister(massRevocationSuspectedTotal)
 	ctrlmetrics.Registry.MustRegister(authFailuresTotal)
+	ctrlmetrics.Registry.MustRegister(accessDeniedTotal)
 	ctrlmetrics.Registry.MustRegister(fetchErrorsTotal)
 	for _, reason := range []string{fetchReasonUnreachable, fetchReasonTimeout, fetchReasonServerError} {
 		fetchErrorsTotal.WithLabelValues(reason)
@@ -408,11 +421,11 @@ func (r *KeyorixSecretReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		logger.Error(err, "failed to assemble secret data")
 		switch {
 		case errors.Is(err, keyorix.ErrSecretGone):
-			// The upstream Keyorix server AFFIRMATIVELY reported (403, or a 404 with the server's
+			// The upstream Keyorix server AFFIRMATIVELY reported (a 404 with the server's
 			// secret_not_found reason; INV-KOP-gone-only-on-server-reason) that a
-			// referenced secret no longer exists or is no longer accessible — as
-			// opposed to a transient failure (network error, timeout, 5xx) where the
-			// target Secret must be left untouched. Without this, a revoked/deleted
+			// referenced secret no longer exists — as opposed to any other failure
+			// (network error, timeout, 5xx, 401, 403) where the target Secret must be
+			// left untouched. Without this, a deleted
 			// upstream secret leaves the previously synced target Secret sitting in
 			// the cluster indefinitely, fully readable by every workload that mounts
 			// it, with no indication anything is wrong (#428).
@@ -420,11 +433,17 @@ func (r *KeyorixSecretReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		case errors.Is(err, keyorix.ErrUnauthorized):
 			// A 401 means the operator's OWN credential (the token in tokenSecretRef) was
 			// rejected: invalid, expired or rotated. It says nothing about whether this
-			// workload's grant on the referenced secret was cut (that is a 403/404), so
+			// workload's grant on the referenced secret was cut, so
 			// it never wipes, whatever prunePolicy says (Andrei, 2026-10-13). The target
 			// Secret stays as it is; the failure is surfaced and retried with backoff
 			// until the credential is fixed.
 			return r.failAuth(ctx, &ks, err)
+		case errors.Is(err, keyorix.ErrAccessDenied):
+			// A 403 without a recognised code does not prove a revocation (a proxy, a WAF,
+			// a network rule or a grant being repaired answers 403 too), so it never wipes,
+			// whatever prunePolicy says (decision K8SSYNC-GONE-1-403 = a, 2026-12-22). The
+			// target Secret stays as it is; surfaced and retried with backoff.
+			return r.failDenied(ctx, &ks, err)
 		case fetchFailureReason(err) != "":
 			// Keyorix could not answer (unreachable, timeout, 5xx): says nothing about the
 			// secret or the grant, so the target Secret stays as it is; surfaced and retried
@@ -526,8 +545,8 @@ func (r *KeyorixSecretReconciler) buildDesired(ctx context.Context, ks *secretsv
 		reader = r.Client
 	}
 	if err := reader.Get(ctx, ref, &tokenSecret); err != nil {
-		// Deliberately NOT treated as a wipe-worthy "access confirmed cut" signal (unlike
-		// ErrSecretGone/ErrUnauthorized in Reconcile): a missing/unreadable token Secret
+		// Deliberately NOT treated as a wipe-worthy "confirmed gone" signal (unlike
+		// ErrSecretGone in Reconcile): a missing/unreadable token Secret
 		// means the operator couldn't even ASK the Keyorix server whether access is still
 		// valid — it could be a typo in tokenSecretRef, an accidental deletion, transient
 		// RBAC drift, or a GC race, none of which confirm the upstream secret or grant was
@@ -804,6 +823,30 @@ func (r *KeyorixSecretReconciler) failAuth(ctx context.Context, ks *secretsv1alp
 	return ctrl.Result{}, cause
 }
 
+// failDenied records that a value read was refused with an HTTP 403 carrying no
+// recognised code (keyorix.ErrAccessDenied) and leaves the target Secret completely
+// untouched, whatever prunePolicy says: Ready=False with reason KeyorixAccessDenied and a
+// message that says nothing was removed and what to check, a Warning Event (once per
+// entry into the state, not on every backoff retry) and
+// keyorix_operator_access_denied_total. It returns the cause so the rate-limited
+// workqueue retries with backoff; once the read succeeds again Ready goes back to True.
+func (r *KeyorixSecretReconciler) failDenied(ctx context.Context, ks *secretsv1alpha1.KeyorixSecret, cause error) (ctrl.Result, error) {
+	alreadyReported := readyReason(ks) == reasonKeyorixAccessDenied
+	msg := fmt.Sprintf("%s: %s — the read was refused with HTTP 403 and no recognised reason; nothing was removed, the target Secret keeps its last synced value. "+
+		"Check that the token in tokenSecretRef %q is still granted read on the referenced secret, and that no proxy, ingress, WAF or network policy between the operator and %q answers 403. Syncing resumes on the next successful retry.",
+		reasonKeyorixAccessDenied, cause.Error(), ks.Spec.TokenSecretRef.Name, ks.Spec.Server)
+	r.setReady(ks, metav1.ConditionFalse, reasonKeyorixAccessDenied, msg)
+	if r.Recorder != nil && !alreadyReported {
+		r.Recorder.Eventf(ks, nil, corev1.EventTypeWarning, reasonKeyorixAccessDenied, "AccessDenied",
+			"a value read from server %q was refused with HTTP 403 and no recognised reason; the target Secret was left unchanged", ks.Spec.Server)
+	}
+	accessDeniedTotal.Inc()
+	if err := r.Status().Update(ctx, ks); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{}, cause
+}
+
 // readyReason returns the current reason of the Ready condition, "" when absent.
 func readyReason(ks *secretsv1alpha1.KeyorixSecret) string {
 	for _, c := range ks.Status.Conditions {
@@ -918,10 +961,14 @@ func (r *KeyorixSecretReconciler) wipeAndFailGone(ctx context.Context, ks *secre
 // massPruneProbeCap), only on the confirmed-gone/revoked path, never on an ordinary
 // successful reconcile.
 //
-// A peer whose probe itself errors transiently (not a confirmed
-// ErrSecretGone/ErrUnauthorized) is excluded from BOTH the numerator and the
-// denominator — an ambiguous probe result must not be allowed to either force a trip
-// or mask one.
+// A peer whose probe is refused (ErrUnauthorized, or ErrAccessDenied: a 403 without a
+// recognised code) counts in the numerator together with a confirmed-gone peer: the
+// breaker can only ever WITHHOLD a wipe, so counting a refusal makes it trip sooner,
+// never later, and a refusal shared by several peers is exactly the shared-credential
+// (or proxy-wide) event it exists to catch. Counting it does not make a 403 "gone": a
+// 403 never reaches this path on its own CR (see failDenied). A peer whose probe errors
+// transiently (anything else) is excluded from BOTH the numerator and the denominator —
+// an ambiguous probe result must not be allowed to either force a trip or mask one.
 func (r *KeyorixSecretReconciler) massRevocationSuspected(ctx context.Context, ks *secretsv1alpha1.KeyorixSecret, token string) (suspected bool, groupSize, revokedInGroup int, err error) {
 	var list secretsv1alpha1.KeyorixSecretList
 	if err := r.List(ctx, &list, client.InNamespace(ks.Namespace)); err != nil {
@@ -951,7 +998,7 @@ func (r *KeyorixSecretReconciler) massRevocationSuspected(ctx context.Context, k
 		switch {
 		case ferr == nil:
 			groupSize++
-		case errors.Is(ferr, keyorix.ErrSecretGone), errors.Is(ferr, keyorix.ErrUnauthorized):
+		case errors.Is(ferr, keyorix.ErrSecretGone), errors.Is(ferr, keyorix.ErrUnauthorized), errors.Is(ferr, keyorix.ErrAccessDenied):
 			groupSize++
 			revokedInGroup++
 		default:
@@ -990,12 +1037,12 @@ func (r *KeyorixSecretReconciler) massPruneAcked(ks *secretsv1alpha1.KeyorixSecr
 // how to unblock it.
 func (r *KeyorixSecretReconciler) failSuspected(ctx context.Context, ks *secretsv1alpha1.KeyorixSecret, cause error, groupSize, revokedInGroup int) (ctrl.Result, error) {
 	msg := fmt.Sprintf(
-		"%s — MASS REVOCATION SUSPECTED: %d/%d KeyorixSecrets sharing tokenSecretRef %q are confirmed gone/revoked right now, which looks like one shared credential event rather than independent ones. The target Secret was left untouched; prunePolicy Delete was NOT applied. Set the %s=<RFC3339 timestamp> annotation on this CR (valid for %s after it's set) to acknowledge and proceed with the wipe.",
+		"%s — MASS REVOCATION SUSPECTED: %d/%d KeyorixSecrets sharing tokenSecretRef %q are confirmed gone or refused (401/403) right now, which looks like one shared credential event rather than independent ones. The target Secret was left untouched; prunePolicy Delete was NOT applied. Set the %s=<RFC3339 timestamp> annotation on this CR (valid for %s after it's set) to acknowledge and proceed with the wipe.",
 		cause.Error(), revokedInGroup, groupSize, ks.Spec.TokenSecretRef.Name, confirmPruneAnnotation, massPruneAckWindow)
 	r.setReady(ks, metav1.ConditionFalse, reasonMassRevocationSuspected, msg)
 	if r.Recorder != nil {
 		r.Recorder.Eventf(ks, nil, corev1.EventTypeWarning, reasonMassRevocationSuspected, "PruneWithheld",
-			"%d/%d KeyorixSecrets sharing tokenSecretRef %q confirmed gone/revoked at once; wipe withheld pending %s ack",
+			"%d/%d KeyorixSecrets sharing tokenSecretRef %q confirmed gone or refused at once; wipe withheld pending %s ack",
 			revokedInGroup, groupSize, ks.Spec.TokenSecretRef.Name, confirmPruneAnnotation)
 	}
 	massRevocationSuspectedTotal.Inc()
@@ -1009,7 +1056,7 @@ func (r *KeyorixSecretReconciler) failSuspected(ctx context.Context, ks *secrets
 }
 
 // failGone is fail's counterpart for a confirmed access-cut upstream failure (#428): it
-// records a distinct reason ("UpstreamSecretGone" for a confirmed-gone 403 / reasoned 404 — see the
+// records a distinct reason ("UpstreamSecretGone" for a reasoned 404 — see the
 // ErrSecretGone handling in Reconcile) so the CR's status makes the outcome visible and explicable, rather than
 // looking like an ordinary transient sync failure.
 //
@@ -1039,8 +1086,8 @@ func (r *KeyorixSecretReconciler) failGone(ctx context.Context, ks *secretsv1alp
 }
 
 // wipeTargetSecret deletes the target Secret when the upstream Keyorix reference has
-// been confirmed gone (403 / reasoned 404 — see the ErrSecretGone handling in Reconcile; a 401 never
-// wipes, see failAuth) or when a retarget
+// been confirmed gone (reasoned 404 — see the ErrSecretGone handling in Reconcile; a 401 or
+// 403 never wipes, see failAuth and failDenied) or when a retarget
 // (spec.target.name change) has orphaned the Secret previously materialised under an
 // old name. Only a Secret this operator actually manages AND that THIS CR controls is
 // ever touched. Two
