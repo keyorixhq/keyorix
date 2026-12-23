@@ -131,6 +131,10 @@ func scheduleAndVersionsFromRow(row scheduleAndVersionsRow) (*models.SecretAcces
 type prefetchedScheduleState struct {
 	schedule *models.SecretAccessSchedule
 	gen      versionsGeneration
+	// tok is the eviction token taken before the node read that produced this
+	// state, so a delete that evicted between that read and the publish below
+	// keeps the parked (possibly pre-delete) rows out of the cache.
+	tok cacheToken
 }
 
 // GetSecretScheduleAndLatestVersion — see the storage.Storage doc comment and
@@ -141,16 +145,18 @@ func (ls *LocalStorage) GetSecretScheduleAndLatestVersion(ctx context.Context, s
 		liveGen versionsGeneration
 		parked  bool
 		err     error
+		tok     cacheToken
 	)
 	if pf := storage.ReadPathPrefetchFrom(ctx); pf != nil {
 		if taken := pf.TakeScheduleVersion(secretNodeID); taken != nil {
 			if st, ok := taken.State.(*prefetchedScheduleState); ok {
-				sched, liveGen, parked = st.schedule, st.gen, true
+				sched, liveGen, tok, parked = st.schedule, st.gen, st.tok, true
 			}
 		}
 	}
 	if !parked {
 		// Nothing parked for this secret: the statement this method always ran.
+		tok = ls.secretMetaCache.token() // before the read: see GetSecret
 		sched, liveGen, err = readScheduleAndVersionsGeneration(ctx, ls.db, secretNodeID)
 	}
 	if err != nil {
@@ -166,7 +172,7 @@ func (ls *LocalStorage) GetSecretScheduleAndLatestVersion(ctx context.Context, s
 		gen := scheduleGenerationOf(sched)
 		if cached, ok := ls.secretMetaCache.getSchedule(secretNodeID); !ok || cached.generation != gen {
 			cp := *sched
-			ls.secretMetaCache.setSchedule(secretNodeID, secretScheduleCacheEntry{
+			ls.secretMetaCache.setScheduleAt(tok, secretNodeID, secretScheduleCacheEntry{
 				generation: gen, schedule: &cp,
 			})
 		}
@@ -180,7 +186,7 @@ func (ls *LocalStorage) GetSecretScheduleAndLatestVersion(ctx context.Context, s
 		out.LatestVersion = cloneSecretVersion(version)
 		return out, nil
 	}
-	out.LatestVersion, out.LatestVersionErr = ls.readLatestSecretVersionRow(ctx, secretNodeID, liveGen, nil)
+	out.LatestVersion, out.LatestVersionErr = ls.readLatestSecretVersionRow(ctx, secretNodeID, tok, liveGen, nil)
 	return out, nil
 }
 
