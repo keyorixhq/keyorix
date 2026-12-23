@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 // ── bulk-rotate ──────────────────────────────────────────────────────────────
@@ -105,7 +106,7 @@ func runSecretBulkRotate(_ *cobra.Command, _ []string) error {
 			if label == "" {
 				label = fmt.Sprintf("id:%d", derefInt(f.SecretId))
 			}
-			fmt.Printf("  %-30s %s\n", label+":", derefStr(f.Error))
+			fmt.Printf("  %-30s %s\n", cliout.SanitizeForTerminal(label)+":", cliout.SanitizeForTerminal(derefStr(f.Error)))
 		}
 	}
 	return nil
@@ -258,7 +259,7 @@ func runSecretBulkRename(_ *cobra.Command, _ []string) error {
 	fmt.Printf("%-8s %-24s %-24s %-14s %s\n", "ID", "OLD NAME", "NEW NAME", "STATUS", "REASON")
 	if report.Outcomes != nil {
 		for _, o := range *report.Outcomes {
-			fmt.Printf("%-8d %-24s %-24s %-14s %s\n", derefInt(o.Id), derefStr(o.OldName), derefStr(o.NewName), derefStr(o.Status), derefStr(o.Reason))
+			fmt.Printf("%-8d %-24s %-24s %-14s %s\n", derefInt(o.Id), cliout.SanitizeForTerminal(derefStr(o.OldName)), cliout.SanitizeForTerminal(derefStr(o.NewName)), cliout.SanitizeForTerminal(derefStr(o.Status)), cliout.SanitizeForTerminal(derefStr(o.Reason)))
 		}
 	}
 	verb := "renamed"
@@ -392,7 +393,7 @@ func runSecretBulkDelete(_ *cobra.Command, _ []string) error {
 			if label == "" {
 				label = fmt.Sprintf("id=%d", derefInt(f.SecretId))
 			}
-			fmt.Printf("  %s: %s\n", label, derefStr(f.Error))
+			fmt.Printf("  %s: %s\n", cliout.SanitizeForTerminal(label), cliout.SanitizeForTerminal(derefStr(f.Error)))
 		}
 	}
 	return nil

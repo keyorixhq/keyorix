@@ -166,7 +166,7 @@ func runMachineCreate(cmd *cobra.Command, args []string) error {
 	}
 	m := *resp.JSON201.Data.MachineIdentity
 	fmt.Printf("Machine identity created: id=%d name=%q type=%s state=%s\n",
-		derefInt(m.Id), derefStr(m.Name), derefStr(m.IdentityType), string(derefState(m.State)))
+		derefInt(m.Id), derefStr(m.Name), cliout.SanitizeForTerminal(derefStr(m.IdentityType)), string(derefState(m.State)))
 	return nil
 }
 
@@ -213,7 +213,7 @@ func runMachineList(cmd *cobra.Command, args []string) error {
 			if len(desc) > 40 {
 				desc = desc[:37] + "..."
 			}
-			fmt.Printf("%-5d %-24s %-12s %-10s %s\n", derefInt(m.Id), cliout.SanitizeForTerminal(derefStr(m.Name)), derefStr(m.IdentityType), string(derefState(m.State)), cliout.SanitizeForTerminal(desc))
+			fmt.Printf("%-5d %-24s %-12s %-10s %s\n", derefInt(m.Id), cliout.SanitizeForTerminal(derefStr(m.Name)), cliout.SanitizeForTerminal(derefStr(m.IdentityType)), string(derefState(m.State)), cliout.SanitizeForTerminal(desc))
 		}
 		return nil
 	})
@@ -250,7 +250,7 @@ func runMachineDescribe(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Printf("ID:          %d\n", derefInt(m.Id))
 	fmt.Printf("Name:        %s\n", cliout.SanitizeForTerminal(derefStr(m.Name)))
-	fmt.Printf("Type:        %s\n", derefStr(m.IdentityType))
+	fmt.Printf("Type:        %s\n", cliout.SanitizeForTerminal(derefStr(m.IdentityType)))
 	fmt.Printf("State:       %s\n", string(derefState(m.State)))
 	fmt.Printf("Project ID:  %d\n", derefInt(m.ProjectId))
 	if desc := derefStr(m.Description); desc != "" {
@@ -339,7 +339,7 @@ func runMachineMigrateFromUser(cmd *cobra.Command, args []string) error {
 	}
 	m := *resp.JSON201.Data.MachineIdentity
 	fmt.Printf("Migrated user %q to machine identity: id=%d name=%q type=%s state=%s\n",
-		username, derefInt(m.Id), derefStr(m.Name), derefStr(m.IdentityType), string(derefState(m.State)))
+		username, derefInt(m.Id), derefStr(m.Name), cliout.SanitizeForTerminal(derefStr(m.IdentityType)), string(derefState(m.State)))
 	if !machineMigrateKeepUser {
 		fmt.Println("Source user suspended (login blocked). Use `keyorix user reactivate` to restore.")
 	}
@@ -405,7 +405,7 @@ func runMachineGrantRole(cmd *cobra.Command, args []string) error {
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
 		return machineGrantRoleStatusError("grant machine role", resp.StatusCode(), resp.Body)
 	}
-	fmt.Printf("Granted role '%s' to machine identity '%s'\n", machineGrantRoleName, derefStr(m.Name))
+	fmt.Printf("Granted role '%s' to machine identity '%s'\n", machineGrantRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)))
 	return nil
 }
 
@@ -483,7 +483,7 @@ func runMachineRevokeRole(cmd *cobra.Command, args []string) error {
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
 		return apiError("revoke machine role", resp.StatusCode(), resp.Body)
 	}
-	fmt.Printf("Revoked role '%s' from machine identity '%s'\n", machineRevokeRoleName, derefStr(m.Name))
+	fmt.Printf("Revoked role '%s' from machine identity '%s'\n", machineRevokeRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)))
 	return nil
 }
 

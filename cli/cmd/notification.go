@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var notificationCmd = &cobra.Command{
@@ -95,7 +96,7 @@ func runChannelList(_ *cobra.Command, _ []string) error {
 			if events == "" {
 				events = "*"
 			}
-			fmt.Printf("%-5d %-24s %-8s %-8s %s\n", ch.ID, ch.Name, ch.Type, enabled, events)
+			fmt.Printf("%-5d %-24s %-8s %-8s %s\n", ch.ID, cliout.SanitizeForTerminal(ch.Name), cliout.SanitizeForTerminal(ch.Type), enabled, cliout.SanitizeForTerminal(events))
 		}
 		return nil
 	})
@@ -161,7 +162,7 @@ func runChannelAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Notification channel %q (id=%d, type=%s) created.\n", result.Name, result.ID, result.Type)
+	fmt.Printf("Notification channel %q (id=%d, type=%s) created.\n", result.Name, result.ID, cliout.SanitizeForTerminal(result.Type))
 	return nil
 }
 
@@ -201,19 +202,19 @@ func printChannel(ch notificationChannelWire) {
 		events = "*"
 	}
 	fmt.Printf("id:         %d\n", ch.ID)
-	fmt.Printf("name:       %s\n", ch.Name)
-	fmt.Printf("type:       %s\n", ch.Type)
+	fmt.Printf("name:       %s\n", cliout.SanitizeForTerminal(ch.Name))
+	fmt.Printf("type:       %s\n", cliout.SanitizeForTerminal(ch.Type))
 	fmt.Printf("enabled:    %s\n", enabled)
 	if ch.URL != "" || ch.URLSet {
 		// The server never returns the full URL after create (it is a credential): this
 		// is scheme and host only. Say so, so nobody copies it as if it were the address.
-		fmt.Printf("url:        %s  (masked: the full URL cannot be retrieved; replace it with `keyorix notification channel update %s --url-file -`)\n", ch.URL, ch.Name)
+		fmt.Printf("url:        %s  (masked: the full URL cannot be retrieved; replace it with `keyorix notification channel update %s --url-file -`)\n", cliout.SanitizeForTerminal(ch.URL), cliout.SanitizeForTerminal(ch.Name))
 	}
 	if ch.Email != "" {
-		fmt.Printf("email:      %s\n", ch.Email)
+		fmt.Printf("email:      %s\n", cliout.SanitizeForTerminal(ch.Email))
 	}
-	fmt.Printf("events:     %s\n", events)
-	fmt.Printf("created by: %s\n", ch.CreatedBy)
+	fmt.Printf("events:     %s\n", cliout.SanitizeForTerminal(events))
+	fmt.Printf("created by: %s\n", cliout.SanitizeForTerminal(ch.CreatedBy))
 }
 
 var (

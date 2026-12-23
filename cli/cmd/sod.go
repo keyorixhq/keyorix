@@ -89,7 +89,7 @@ var sodPolicyListCmd = &cobra.Command{
 			}
 			fmt.Printf("%-5s %-26s %-22s %s\n", "ID", "NAME", "PERMISSION A", "PERMISSION B")
 			for _, p := range out.Policies {
-				fmt.Printf("%-5d %-26s %-22s %s\n", p.ID, truncateRunes(cliout.SanitizeForTerminal(p.Name), 26), p.PermissionA, p.PermissionB)
+				fmt.Printf("%-5d %-26s %-22s %s\n", p.ID, truncateRunes(cliout.SanitizeForTerminal(p.Name), 26), cliout.SanitizeForTerminal(p.PermissionA), cliout.SanitizeForTerminal(p.PermissionB))
 			}
 			return nil
 		})
@@ -200,7 +200,7 @@ var sodViolationsCmd = &cobra.Command{
 			if v.Email != "" {
 				user = fmt.Sprintf("%s <%s>", v.Username, v.Email)
 			}
-			fmt.Printf("%-26s %-22s %-22s %s\n", truncateRunes(cliout.SanitizeForTerminal(v.PolicyName), 26), truncateRunes(cliout.SanitizeForTerminal(user), 22), v.PermissionA, v.PermissionB)
+			fmt.Printf("%-26s %-22s %-22s %s\n", truncateRunes(cliout.SanitizeForTerminal(v.PolicyName), 26), truncateRunes(cliout.SanitizeForTerminal(user), 22), cliout.SanitizeForTerminal(v.PermissionA), cliout.SanitizeForTerminal(v.PermissionB))
 		}
 		return nil
 	},

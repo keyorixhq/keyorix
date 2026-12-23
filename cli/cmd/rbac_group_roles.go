@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 const rbacGroupFlagUsage = "Group name or numeric ID (required)"
@@ -48,7 +49,7 @@ func printRBACGroupRoleTable(roles []apiclient.GroupRoleGrant) {
 		if r.ExpiresAt != nil {
 			exp = r.ExpiresAt.UTC().Format("2006-01-02 15:04:05 UTC")
 		}
-		fmt.Printf(rbacGroupRoleTableFmt, derefStr(r.Name), derefStr(r.Description), exp)
+		fmt.Printf(rbacGroupRoleTableFmt, cliout.SanitizeForTerminal(derefStr(r.Name)), cliout.SanitizeForTerminal(derefStr(r.Description)), exp)
 	}
 }
 

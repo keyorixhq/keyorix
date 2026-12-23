@@ -233,7 +233,7 @@ func runShareCreate(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Owner ID: %d\n", derefInt(s.OwnerId))
 	fmt.Printf("Recipient ID: %d\n", derefInt(s.RecipientId))
 	fmt.Printf("Is Group: %t\n", derefBool(s.IsGroup))
-	fmt.Printf("Permission: %s\n", derefSharePermission(s.Permission))
+	fmt.Printf("Permission: %s\n", cliout.SanitizeForTerminal(derefSharePermission(s.Permission)))
 	fmt.Printf("Created At: %s\n", formatShareExpiry(s.CreatedAt))
 	fmt.Printf("Expires At: %s\n", formatShareExpiry(s.ExpiresAt))
 	return nil
@@ -310,7 +310,7 @@ func runShareUpdate(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Owner ID: %d\n", derefInt(s.OwnerId))
 	fmt.Printf("Recipient ID: %d\n", derefInt(s.RecipientId))
 	fmt.Printf("Is Group: %t\n", derefBool(s.IsGroup))
-	fmt.Printf("Permission: %s\n", derefSharePermission(s.Permission))
+	fmt.Printf("Permission: %s\n", cliout.SanitizeForTerminal(derefSharePermission(s.Permission)))
 	fmt.Printf("Updated At: %s\n", formatShareExpiry(s.UpdatedAt))
 	fmt.Printf("Expires At: %s\n", formatShareExpiry(s.ExpiresAt))
 	return nil
