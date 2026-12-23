@@ -34,6 +34,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/serverguard"
+	"github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
@@ -48,10 +49,27 @@ var (
 // the package has finished. t.TempDir is per-test, so it cannot own a binary
 // built once for the whole run; without this the ~99 MB build dir leaked into
 // $TMPDIR on every run of this package (TEST-TMP-LEAK-1).
+//
+// It also fails the package when a storage background job is still running once
+// every test has returned (REBIND-RACE-1, #5938; same check as internal/storage's
+// and server/admin's TestMain). A Postgres storage runs the trigger integrity check
+// until Close, and a test that dropped the core service from initializeCoreService
+// left that goroutine dialling the database for the rest of the binary, racing with
+// whatever later test replaced a process-global. The leaking job is reported with
+// the stack that started it. It only sees jobs on Postgres (KEYORIX_TEST_PG_DSN set).
 func TestMain(m *testing.M) {
 	code := leakcheck.Run(m)
 	if sharedServerBinDir != "" {
 		_ = os.RemoveAll(sharedServerBinDir)
+	}
+	if leaked := store.LiveBackgroundJobs(); len(leaked) > 0 {
+		fmt.Fprintf(os.Stderr, "FAIL: %d storage background job(s) still running after every test returned; whoever built the storage must Close it. Started at:\n", len(leaked))
+		for _, stack := range leaked {
+			fmt.Fprintln(os.Stderr, stack)
+		}
+		if code == 0 {
+			code = 1
+		}
 	}
 	os.Exit(code)
 }
