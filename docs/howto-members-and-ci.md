@@ -148,6 +148,25 @@ create an identity, issue a token (shown once, with a Copy button), and suspend 
 you run `keyorix machine grant-role` (step 2 above). (Read from the web source: the section has
 no role control; not driven in a browser for this page.)
 
+## Rotate, suspend and resume a secret
+
+The day-to-day secret commands that the quick start does not show. All three take the secret's
+id (`keyorix secret list` prints it) and were run for this page on a build from `main`
+(a1489e221):
+
+```bash
+keyorix secret rotate --id 1                  # prompts for the new value (hidden)
+printf 'new-value\n' | keyorix secret rotate --id 1   # no terminal: reads the new value from stdin
+keyorix secret suspend --id 1                 # value reads are refused until resumed
+keyorix secret resume --id 1
+```
+
+`rotate` writes a new version; the old versions stay in the history and the audit trail. While a
+secret is suspended, every read of its value is refused with an error that names the next step
+(`keyorix secret resume`); versions, shares and the audit trail are kept. `suspend
+--clear-synced-copies` also empties the copies synced to Kubernetes; use it for a compromised
+secret, and rotate afterwards. Who read a secret: `keyorix secret access-log --id 1`.
+
 ## If you are not an administrator
 
 Ask your Keyorix project administrator, and tell them: "Please add me to project `<project>`
