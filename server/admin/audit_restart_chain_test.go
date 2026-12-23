@@ -2,7 +2,8 @@ package admin
 
 // `admin audit restart-chain` (audit_restart_chain.go, ADR-134 §4.2-4.3,
 // AUDIT-RESTART-CMD-1) driven the way the command drives the planner, against
-// a real SQLite store: it plans, prints the plan digest and writes nothing.
+// a real SQLite store: it plans and prints the plan digest, writing nothing
+// without --confirm (the writes: audit_restart_chain_confirm_test.go).
 
 import (
 	"context"
@@ -33,7 +34,7 @@ func resetRestartChainFlags(t *testing.T) {
 	t.Helper()
 	reset := func() {
 		restartChainExpectFirst, restartChainOperator, restartChainApprover, restartChainReason = 0, "", "", ""
-		restartChainEvidence, restartChainRecoveryKey, restartChainPlanDigest = "", "", ""
+		restartChainEvidence, restartChainRecoveryKey, restartChainPlanDigest, restartChainResumeSeal = "", "", "", ""
 		restartChainNoAnchorAck, restartChainConfirm = false, false
 		restartChainPassphrase.Stdin, restartChainPassphrase.FDSet, restartChainPassphrase.FD = false, false, 0
 	}
@@ -53,14 +54,16 @@ func restartChainSetFlags(expect uint64) {
 // restartChainEnv is a SQLite trail bound to restartChainTestDep: 3 events,
 // the binding marker (#4) and 5 more (#5..#9).
 type restartChainEnv struct {
-	dbPath string
-	db     *gorm.DB
+	dbPath      string
+	db          *gorm.DB
+	anchorDir   string
+	recoveryGen int
 }
 
 func newRestartChainEnv(t *testing.T) *restartChainEnv {
 	t.Helper()
 	resetRestartChainFlags(t)
-	e := &restartChainEnv{dbPath: filepath.Join(t.TempDir(), "secrets.db")}
+	e := &restartChainEnv{dbPath: filepath.Join(t.TempDir(), "secrets.db"), recoveryGen: 1}
 	db, err := gorm.Open(sqlite.Open(e.dbPath), &gorm.Config{})
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -100,12 +103,19 @@ func (e *restartChainEnv) run(t *testing.T) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	id.RecoveryKeyGeneration = e.recoveryGen
 	db, err := auditverify.OpenSQLiteReadOnlyInPlace(e.dbPath)
 	require.NoError(t, err)
 	defer db.Close() //nolint:errcheck
 	return captureStdout(t, func() error {
-		return restartChain(context.Background(), db, acceptLossTestKey, witnessPathForDatabase(e.dbPath), id)
+		return restartChain(context.Background(), db, acceptLossTestKey, e.target(), id)
 	})
+}
+
+// target is the env's store, keyed "v1", witnessed at the database's witness
+// path, without anchor publication.
+func (e *restartChainEnv) target() restartChainTarget {
+	return restartChainTarget{st: storelib.NewLocalStorage(e.db), kid: "v1", witness: witnessPathForDatabase(e.dbPath), anchorDir: e.anchorDir}
 }
 
 // unchanged asserts nothing was written: no seal record, no genesis row.
@@ -137,13 +147,7 @@ func TestRestartChain_PlanPrinted_NothingWritten(t *testing.T) {
 	assert.Contains(t, out, "rollback check: none")
 	e.unchanged(t)
 
-	t.Run("confirm with the printed digest still writes nothing", func(t *testing.T) {
-		restartChainConfirm, restartChainPlanDigest = true, p.Digest()
-		_, err := e.run(t)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "ADR-134 FORMAT-2")
-		e.unchanged(t)
-	})
+	assert.Contains(t, err.Error(), "--confirm --plan "+p.Digest())
 }
 
 func TestRestartChain_ConfirmWithStalePlanDigest_Refused(t *testing.T) {
@@ -223,15 +227,16 @@ func TestRestartChain_RequiresRecoveryKeyAndTwoNames(t *testing.T) {
 }
 
 // TestRestartChain_NoOnlineRoute: no non-test Go file outside the planner,
-// the store writer and the offline command names the restart planner or
-// writer, the writer is not on the storage interface, and neither the route
+// the store writer, the core's write and resume and the offline command
+// names the restart planner, writer, write or resume, the writer is not on the storage interface, and neither the route
 // registry nor the gRPC service names a restart. Like
 // TestRepairRow_NoOnlineRoute it does not see a call made through reflection
 // or a function value taken inside an allowed file.
 func TestRestartChain_NoOnlineRoute(t *testing.T) {
-	entry := regexp.MustCompile(`\b(PlanRestart|AppendAuditSegmentRestart)\b`)
+	entry := regexp.MustCompile(`\b(PlanRestart|AppendAuditSegmentRestart|ApplyAuditSegmentRestart|ResumeAuditSegmentRestart)\b`)
 	allowed := map[string]bool{
 		"internal/auditverify/restart_plan.go":                  true,
+		"internal/core/audit_seal_restart_apply.go":             true,
 		"internal/storage/store/local_audit_segment_restart.go": true,
 		"server/admin/audit_restart_chain.go":                   true,
 	}
