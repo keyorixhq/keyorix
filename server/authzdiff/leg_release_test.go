@@ -35,6 +35,8 @@ func TestLegsReleaseMemoryPerCase(t *testing.T) {
 	const (
 		warm  = 8
 		cases = 40
+		// Windows of `cases` cases measured before the test gives up (see below).
+		maxWindows = 3
 		// Live-heap growth allowed per case after a forced GC. Measured: ~2.3 MB
 		// per case on main, ~44 KB after the fix (the two legConnBuf pipes that
 		// the deadline timers still hold). 128 KiB is ~3x above the fixed figure
@@ -56,18 +58,34 @@ func TestLegsReleaseMemoryPerCase(t *testing.T) {
 	for range warm {
 		runCase(t, spec, k, tg)
 	}
-	before := liveHeap()
-	for range cases {
-		runCase(t, spec, k, tg)
-	}
-	after := liveHeap()
 
-	var grown uint64
-	if after > before {
-		grown = after - before
+	// The figure is process-wide HeapAlloc after a forced GC, so on a loaded or
+	// instrumented runner (-race plus coverage, a shard of 54 tests) one window can
+	// read well above the per-case cost: four merge_group runs of authzdiff-1 on
+	// 2026-12-23 read 144-229 KB per case against 18-56 KB for the same test alone
+	// and for the whole shard locally. A real leak is not noise: it grows in every
+	// window. So measure up to maxWindows consecutive windows and fail only if the
+	// best one is still over the budget; the common case stops after one.
+	best := ^uint64(0)
+	for w := 1; w <= maxWindows; w++ {
+		before := liveHeap()
+		for range cases {
+			runCase(t, spec, k, tg)
+		}
+		after := liveHeap()
+
+		var grown uint64
+		if after > before {
+			grown = after - before
+		}
+		perCase := grown / cases
+		t.Logf("window %d: live heap after %d cases: %d -> %d bytes (+%d, %d bytes/case, budget %d)", w, cases, before, after, grown, perCase, perCaseBudget)
+		best = min(best, perCase)
+		if best <= perCaseBudget {
+			break
+		}
 	}
-	t.Logf("live heap after %d cases: %d -> %d bytes (+%d, %d bytes/case, budget %d)", cases, before, after, grown, grown/cases, perCaseBudget)
-	if grown/cases > perCaseBudget {
-		t.Errorf("legs retain %d bytes per case after close (budget %d): a leg's database, core, router, listener or connection is not released", grown/cases, perCaseBudget)
+	if best > perCaseBudget {
+		t.Errorf("legs retain %d bytes per case after close in the best of %d windows (budget %d): a leg's database, core, router, listener or connection is not released", best, maxWindows, perCaseBudget)
 	}
 }

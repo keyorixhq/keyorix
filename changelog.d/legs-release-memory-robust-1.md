@@ -1,0 +1,2 @@
+### Fixed
+- **The authzdiff leg-memory test no longer fails a merge-queue run on a loaded runner.** `TestLegsReleaseMemoryPerCase` now measures up to three consecutive windows of cases and fails only when the best window is still over the per-case budget, so one noisy window (four merge_group runs read 144-229 KB per case against 18-56 KB everywhere else) no longer removes a PR from the queue, while a real leak, which grows in every window, still fails.
