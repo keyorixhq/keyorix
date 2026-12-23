@@ -193,8 +193,8 @@ func TestSSOClaims_DisplayNameStoredAsSent(t *testing.T) {
 
 // TestSSOClaims_SubjectInAuditText: a hostile subject claim reaches the audit description
 // (sso.go:354, :913) and the description writer drops control characters
-// (sanitizeAuditText), so no claim can start a line. A bidirectional formatting character is
-// NOT dropped there today; it is pinned as stored so a change is deliberate.
+// (sanitizeAuditText), so no claim can start a line. KXSAN-3: the writer also drops
+// bidirectional formatting characters from new events, so none survives in the text.
 func TestSSOClaims_SubjectInAuditText(t *testing.T) {
 	for label, bad := range ssoClaimForms() {
 		if label == "nul" {
@@ -204,13 +204,10 @@ func TestSSOClaims_SubjectInAuditText(t *testing.T) {
 			obs := ssoClaimRun(t, map[string]any{"sub": "u" + bad + "1", "email": "ada@x.io", "name": "Ada"})
 			require.NoError(t, obs.err)
 			require.NotEmpty(t, obs.auditTexts)
-			bidi := strings.HasPrefix(label, "bidi")
 			for _, s := range obs.auditTexts {
 				require.False(t, strings.ContainsFunc(s, unicode.IsControl), "audit text carries a control character: %q", s)
-				if bidi && strings.Contains(s, "subject=") {
-					require.True(t, strings.ContainsFunc(s, textsafety.IsBidiFormatting),
-						"bidi characters are expected to survive in the audit text today: %q", s)
-				}
+				require.False(t, strings.ContainsFunc(s, textsafety.IsBidiFormatting),
+					"audit text carries a bidirectional formatting character: %q", s)
 			}
 		})
 	}
