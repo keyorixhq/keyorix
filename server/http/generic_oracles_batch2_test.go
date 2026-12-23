@@ -27,6 +27,7 @@ package http
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -246,9 +247,7 @@ func TestGenericOracles_Batch2ReadBackRedGreen(t *testing.T) {
 	keys := []string{"channel_id", "max_retries", "retry_backoff_ms"}
 	clone := func(m map[string]any, k string, v any) map[string]any {
 		o := map[string]any{}
-		for a, b := range m {
-			o[a] = b
-		}
+		maps.Copy(o, m)
 		if k != "" {
 			o[k] = v
 		}
