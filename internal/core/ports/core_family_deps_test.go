@@ -87,6 +87,8 @@ var coreDepsBeforeSplit = []string{
 	"pkg/machinetypes",
 	// KXSAN-2: the safe-text rules shared by the server and the CLI (name check, line and
 	// block encoders); written outside core, never held core code.
+	// KXSAN-3: also the rune sets audit descriptions use to drop the same bidi formatting
+	// runes the CLI encodes.
 	// KXSAN-4: also used by the text-mode log record encoder in internal/logging.
 	"pkg/textsafety",
 	"pkg/trust",
