@@ -736,6 +736,11 @@ type ClientInterface interface {
 	// DeleteSecretTemplate request
 	DeleteSecretTemplate(ctx context.Context, id int, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// UpdateSecretTemplateWithBody request with any body
+	UpdateSecretTemplateWithBody(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	UpdateSecretTemplate(ctx context.Context, id int, body UpdateSecretTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListSecrets request
 	ListSecrets(ctx context.Context, params *ListSecretsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -3848,6 +3853,30 @@ func (c *Client) CreateSecretTemplate(ctx context.Context, body CreateSecretTemp
 
 func (c *Client) DeleteSecretTemplate(ctx context.Context, id int, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteSecretTemplateRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecretTemplateWithBody(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecretTemplateRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateSecretTemplate(ctx context.Context, id int, body UpdateSecretTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSecretTemplateRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -12840,6 +12869,53 @@ func NewDeleteSecretTemplateRequest(server string, id int) (*http.Request, error
 	return req, nil
 }
 
+// NewUpdateSecretTemplateRequest calls the generic UpdateSecretTemplate builder with application/json body
+func NewUpdateSecretTemplateRequest(server string, id int, body UpdateSecretTemplateJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateSecretTemplateRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewUpdateSecretTemplateRequestWithBody generates requests for UpdateSecretTemplate with any type of body
+func NewUpdateSecretTemplateRequestWithBody(server string, id int, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "id", runtime.ParamLocationPath, id)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/secret-templates/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PUT", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListSecretsRequest generates requests for ListSecrets
 func NewListSecretsRequest(server string, params *ListSecretsParams) (*http.Request, error) {
 	var err error
@@ -16930,6 +17006,11 @@ type ClientWithResponsesInterface interface {
 	// DeleteSecretTemplateWithResponse request
 	DeleteSecretTemplateWithResponse(ctx context.Context, id int, reqEditors ...RequestEditorFn) (*DeleteSecretTemplateResponse, error)
 
+	// UpdateSecretTemplateWithBodyWithResponse request with any body
+	UpdateSecretTemplateWithBodyWithResponse(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecretTemplateResponse, error)
+
+	UpdateSecretTemplateWithResponse(ctx context.Context, id int, body UpdateSecretTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecretTemplateResponse, error)
+
 	// ListSecretsWithResponse request
 	ListSecretsWithResponse(ctx context.Context, params *ListSecretsParams, reqEditors ...RequestEditorFn) (*ListSecretsResponse, error)
 
@@ -17915,6 +17996,7 @@ func (r GetAuthProfileResponse) StatusCode() int {
 type UpdateAuthProfileResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON401      *Error
 	JSON409      *Error
 }
 
@@ -17940,6 +18022,7 @@ type ListPATsResponse struct {
 	JSON200      *struct {
 		Data *[]PATToken `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -17972,6 +18055,7 @@ type CreatePATResponse struct {
 		} `json:"data,omitempty"`
 	}
 	JSON400 *Error
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -17994,6 +18078,7 @@ func (r CreatePATResponse) StatusCode() int {
 type BulkRevokeExpiredPATsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON401      *Error
 	JSON403      *Error
 }
 
@@ -18019,6 +18104,7 @@ type ListExpiredPATsResponse struct {
 	JSON200      *struct {
 		Data *[]PATToken `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -18041,6 +18127,7 @@ func (r ListExpiredPATsResponse) StatusCode() int {
 type RevokePATResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON401      *Error
 	JSON404      *Error
 }
 
@@ -19266,6 +19353,7 @@ type GetMachineAuditReportResponse struct {
 		// Data Deployment-wide machine identity audit report (GET /machine-identities/audit).
 		Data *MachineAuditReport `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -19293,6 +19381,7 @@ type MachineTokenHygieneResponse struct {
 			Tokens *[]MachineTokenHygieneRow `json:"tokens,omitempty"`
 		} `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -19567,6 +19656,7 @@ type PatHygieneResponse struct {
 			Tokens *[]PATHygieneRow `json:"tokens,omitempty"`
 		} `json:"data,omitempty"`
 	}
+	JSON401 *Error
 	JSON403 *Error
 }
 
@@ -21571,6 +21661,7 @@ type CreateRotationPolicyResponse struct {
 	JSON400 *Error
 	JSON401 *Error
 	JSON403 *Error
+	JSON422 *Error
 	JSON503 *Error
 }
 
@@ -21677,6 +21768,7 @@ type UpdateRotationPolicyResponse struct {
 	JSON400      *Error
 	JSON401      *Error
 	JSON404      *Error
+	JSON422      *Error
 }
 
 // Status returns HTTPResponse.Status
@@ -21865,6 +21957,37 @@ func (r DeleteSecretTemplateResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r DeleteSecretTemplateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type UpdateSecretTemplateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *struct {
+		// Data A reusable secret-creation metadata preset (internal/storage/models.SecretTemplate -- properly snake_case-tagged).
+		Data    *SecretTemplate `json:"data,omitempty"`
+		Message *string         `json:"message,omitempty"`
+	}
+	JSON400 *Error
+	JSON401 *Error
+	JSON403 *Error
+	JSON404 *Error
+	JSON409 *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSecretTemplateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateSecretTemplateResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -22092,6 +22215,7 @@ type DeleteSecretResponse struct {
 	JSON401      *Error
 	JSON403      *Error
 	JSON404      *Error
+	JSON503      *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22152,6 +22276,7 @@ type UpdateSecretResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22277,6 +22402,7 @@ type GrantSecretACLResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22306,6 +22432,7 @@ type RevokeSecretACLResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22604,6 +22731,7 @@ type DescribeSecretResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22660,6 +22788,7 @@ type MoveSecretResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22720,6 +22849,7 @@ type RestoreSecretResponse struct {
 	JSON403 *Error
 	JSON404 *Error
 	JSON409 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22748,6 +22878,7 @@ type ResumeSecretResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22804,6 +22935,7 @@ type RollbackSecretResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22832,6 +22964,7 @@ type RotateSecretResponse struct {
 	JSON400 *Error
 	JSON401 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22859,6 +22992,7 @@ type SimulateSecretRotationResponse struct {
 	JSON400 *Error
 	JSON401 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22882,6 +23016,7 @@ type DeleteSecretScheduleResponse struct {
 	HTTPResponse *http.Response
 	JSON401      *Error
 	JSON403      *Error
+	JSON503      *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -22939,6 +23074,8 @@ type SetSecretScheduleResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON500 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23054,6 +23191,7 @@ type SuspendSecretResponse struct {
 	JSON403 *Error
 	JSON404 *Error
 	JSON500 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23113,6 +23251,7 @@ type SetSecretTagsResponse struct {
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23224,13 +23363,16 @@ func (r ListSecretVersionCommentsResponse) StatusCode() int {
 type AddSecretVersionCommentResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *struct {
-		Data *SecretVersionComment `json:"data,omitempty"`
+	JSON201      *struct {
+		Data *struct {
+			Comment *SecretVersionComment `json:"comment,omitempty"`
+		} `json:"data,omitempty"`
 	}
 	JSON400 *Error
 	JSON401 *Error
 	JSON403 *Error
 	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23255,6 +23397,7 @@ type DeleteSecretVersionCommentResponse struct {
 	JSON401      *Error
 	JSON403      *Error
 	JSON404      *Error
+	JSON503      *AuthorizeUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -23452,6 +23595,7 @@ func (r ListSoDViolationsResponse) StatusCode() int {
 type GetSystemInfoResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON401      *Error
 	JSON403      *Error
 }
 
@@ -26144,6 +26288,23 @@ func (c *ClientWithResponses) DeleteSecretTemplateWithResponse(ctx context.Conte
 	return ParseDeleteSecretTemplateResponse(rsp)
 }
 
+// UpdateSecretTemplateWithBodyWithResponse request with arbitrary body returning *UpdateSecretTemplateResponse
+func (c *ClientWithResponses) UpdateSecretTemplateWithBodyWithResponse(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSecretTemplateResponse, error) {
+	rsp, err := c.UpdateSecretTemplateWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecretTemplateResponse(rsp)
+}
+
+func (c *ClientWithResponses) UpdateSecretTemplateWithResponse(ctx context.Context, id int, body UpdateSecretTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSecretTemplateResponse, error) {
+	rsp, err := c.UpdateSecretTemplate(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSecretTemplateResponse(rsp)
+}
+
 // ListSecretsWithResponse request returning *ListSecretsResponse
 func (c *ClientWithResponses) ListSecretsWithResponse(ctx context.Context, params *ListSecretsParams, reqEditors ...RequestEditorFn) (*ListSecretsResponse, error) {
 	rsp, err := c.ListSecrets(ctx, params, reqEditors...)
@@ -28157,6 +28318,13 @@ func ParseUpdateAuthProfileResponse(rsp *http.Response) (*UpdateAuthProfileRespo
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -28191,6 +28359,13 @@ func ParseListPATsResponse(rsp *http.Response) (*ListPATsResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
@@ -28240,6 +28415,13 @@ func ParseCreatePATResponse(rsp *http.Response) (*CreatePATResponse, error) {
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -28266,6 +28448,13 @@ func ParseBulkRevokeExpiredPATsResponse(rsp *http.Response) (*BulkRevokeExpiredP
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -28301,6 +28490,13 @@ func ParseListExpiredPATsResponse(rsp *http.Response) (*ListExpiredPATsResponse,
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -28327,6 +28523,13 @@ func ParseRevokePATResponse(rsp *http.Response) (*RevokePATResponse, error) {
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -30422,6 +30625,13 @@ func ParseGetMachineAuditReportResponse(rsp *http.Response) (*GetMachineAuditRep
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -30458,6 +30668,13 @@ func ParseMachineTokenHygieneResponse(rsp *http.Response) (*MachineTokenHygieneR
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
@@ -30982,6 +31199,13 @@ func ParsePatHygieneResponse(rsp *http.Response) (*PatHygieneResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
@@ -34535,6 +34759,13 @@ func ParseCreateRotationPolicyResponse(rsp *http.Response) (*CreateRotationPolic
 		}
 		response.JSON403 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -34716,6 +34947,13 @@ func ParseUpdateRotationPolicyResponse(rsp *http.Response) (*UpdateRotationPolic
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
 
 	}
 
@@ -35010,6 +35248,71 @@ func ParseDeleteSecretTemplateResponse(rsp *http.Response) (*DeleteSecretTemplat
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateSecretTemplateResponse parses an HTTP response from a UpdateSecretTemplateWithResponse call
+func ParseUpdateSecretTemplateResponse(rsp *http.Response) (*UpdateSecretTemplateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateSecretTemplateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			// Data A reusable secret-creation metadata preset (internal/storage/models.SecretTemplate -- properly snake_case-tagged).
+			Data    *SecretTemplate `json:"data,omitempty"`
+			Message *string         `json:"message,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 
@@ -35456,6 +35759,13 @@ func ParseDeleteSecretResponse(rsp *http.Response) (*DeleteSecretResponse, error
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -35583,6 +35893,13 @@ func ParseUpdateSecretResponse(rsp *http.Response) (*UpdateSecretResponse, error
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -35803,6 +36120,13 @@ func ParseGrantSecretACLResponse(rsp *http.Response) (*GrantSecretACLResponse, e
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -35853,6 +36177,13 @@ func ParseRevokeSecretACLResponse(rsp *http.Response) (*RevokeSecretACLResponse,
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -36425,6 +36756,13 @@ func ParseDescribeSecretResponse(rsp *http.Response) (*DescribeSecretResponse, e
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -36531,6 +36869,13 @@ func ParseMoveSecretResponse(rsp *http.Response) (*MoveSecretResponse, error) {
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -36635,6 +36980,13 @@ func ParseRestoreSecretResponse(rsp *http.Response) (*RestoreSecretResponse, err
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -36690,6 +37042,13 @@ func ParseResumeSecretResponse(rsp *http.Response) (*ResumeSecretResponse, error
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -36797,6 +37156,13 @@ func ParseRollbackSecretResponse(rsp *http.Response) (*RollbackSecretResponse, e
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -36847,6 +37213,13 @@ func ParseRotateSecretResponse(rsp *http.Response) (*RotateSecretResponse, error
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -36896,6 +37269,13 @@ func ParseSimulateSecretRotationResponse(rsp *http.Response) (*SimulateSecretRot
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -36928,6 +37308,13 @@ func ParseDeleteSecretScheduleResponse(rsp *http.Response) (*DeleteSecretSchedul
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -37035,6 +37422,20 @@ func ParseSetSecretScheduleResponse(rsp *http.Response) (*SetSecretScheduleRespo
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -37275,6 +37676,13 @@ func ParseSuspendSecretResponse(rsp *http.Response) (*SuspendSecretResponse, err
 		}
 		response.JSON500 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -37383,6 +37791,13 @@ func ParseSetSecretTagsResponse(rsp *http.Response) (*SetSecretTagsResponse, err
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -37571,14 +37986,16 @@ func ParseAddSecretVersionCommentResponse(rsp *http.Response) (*AddSecretVersion
 	}
 
 	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
 		var dest struct {
-			Data *SecretVersionComment `json:"data,omitempty"`
+			Data *struct {
+				Comment *SecretVersionComment `json:"comment,omitempty"`
+			} `json:"data,omitempty"`
 		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
-		response.JSON200 = &dest
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest Error
@@ -37607,6 +38024,13 @@ func ParseAddSecretVersionCommentResponse(rsp *http.Response) (*AddSecretVersion
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -37647,6 +38071,13 @@ func ParseDeleteSecretVersionCommentResponse(rsp *http.Response) (*DeleteSecretV
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -37961,6 +38392,13 @@ func ParseGetSystemInfoResponse(rsp *http.Response) (*GetSystemInfoResponse, err
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {

@@ -2,6 +2,8 @@
 // string variables, one per line, for binary-readback.sh keys (READBACK-KEYS-1).
 //
 //	go run ./scripts/release/readbackkeys BINARY
+//	go run ./scripts/release/readbackkeys purpose CLI UPDATE_SPEC LICENSE_SPEC        (probe.go)
+//	go run ./scripts/release/readbackkeys probes CLI PROBE_DIR UPDATE_SPEC LICENSE_SPEC (probe.go)
 //
 // pkg/trust's updateKeysB64 and licenseKeysB64 are set by -X ldflags: the linker stores the text in
 // read-only data and a string header {pointer, length} for each variable in a writable data
@@ -16,8 +18,11 @@
 // characters), so a malformed or truncated embedded list is printed and fails the comparison
 // instead of being skipped.
 //
-// Supports ELF and Mach-O (the release targets). Exit: 0 printed (possibly nothing) | 2 unreadable
-// or unsupported binary.
+// An entry may end in "@YYYY-MM-DD" (the last day, UTC, the key is trusted). A malformed suffix makes
+// the tool exit 2 naming the key id and the suffix, so the release readback stops with a clear reason.
+//
+// Supports ELF and Mach-O (the release targets). Exit: 0 printed (possibly nothing) | 2 unreadable,
+// unsupported or malformed-suffix binary.
 package main
 
 import (
@@ -31,6 +36,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 const (
@@ -38,7 +44,13 @@ const (
 	maxLen = 1 << 16 // far above any key list; bounds the read for a stray header
 )
 
-var listShape = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}=[A-Za-z0-9+/]{16,}={0,2}(,[A-Za-z0-9._-]{1,64}=[A-Za-z0-9+/]{16,}={0,2})*$`)
+// Each entry is "keyID=base64" with an optional "@suffix" (pkg/trust: "@YYYY-MM-DD", the last day the
+// key is trusted). The shape takes any suffix of letters, digits and "-" (including an empty one) so a
+// malformed suffix is found and reported by checkSuffixes instead of the list being skipped.
+var listShape = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}=[A-Za-z0-9+/]{16,}={0,2}(@[A-Za-z0-9-]*)?(,[A-Za-z0-9._-]{1,64}=[A-Za-z0-9+/]{16,}={0,2}(@[A-Za-z0-9-]*)?)*$`)
+
+// dateShape is the strict form of a validity end, as pkg/trust and trust-keys.sh read it.
+var dateShape = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
 type section struct {
 	addr     uint64
@@ -141,7 +153,33 @@ func (img *image) lists() []string {
 	return out
 }
 
+// checkSuffixes returns a message naming the first entry of list whose "@" suffix is not a calendar
+// date YYYY-MM-DD, or "" when every suffix is absent or valid. The message carries the key id and the
+// suffix only, never the key value.
+func checkSuffixes(list string) string {
+	for entry := range strings.SplitSeq(list, ",") {
+		id, rest, _ := strings.Cut(entry, "=")
+		_, suffix, ok := strings.Cut(rest, "@")
+		if !ok {
+			continue
+		}
+		if !dateShape.MatchString(suffix) {
+			return fmt.Sprintf("key %q has the validity suffix %q: want @YYYY-MM-DD (the last day the key is trusted)", id, "@"+suffix)
+		}
+		if _, err := time.Parse("2006-01-02", suffix); err != nil {
+			return fmt.Sprintf("key %q has the validity suffix %q: not a calendar date", id, "@"+suffix)
+		}
+	}
+	return ""
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "purpose" {
+		return runPurpose(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "probes" {
+		return runProbes(args[1:], stdout, stderr)
+	}
 	if len(args) != 1 {
 		_, _ = fmt.Fprintln(stderr, "usage: readbackkeys BINARY")
 		return 2
@@ -151,8 +189,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "readbackkeys: %v\n", err)
 		return 2
 	}
+	found := img.lists()
+	for _, l := range found {
+		if msg := checkSuffixes(l); msg != "" {
+			_, _ = fmt.Fprintf(stderr, "readbackkeys: embedded key list is malformed: %s\n", msg)
+			return 2
+		}
+	}
 	w := bufio.NewWriter(stdout)
-	for _, l := range img.lists() {
+	for _, l := range found {
 		_, _ = w.WriteString(l + "\n") // a write error sticks to w and is reported by Flush
 	}
 	if err := w.Flush(); err != nil {

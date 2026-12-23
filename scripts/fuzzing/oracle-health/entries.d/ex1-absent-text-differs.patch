@@ -1,10 +1,10 @@
 diff --git a/server/middleware/auth.go b/server/middleware/auth.go
-index 68792faefb..4620b0e8fd 100644
+index 31258cea7..4104256d9 100644
 --- a/server/middleware/auth.go
 +++ b/server/middleware/auth.go
-@@ -1186,7 +1186,7 @@ func handleScopeResolutionError(w http.ResponseWriter, r *http.Request, cs *core
+@@ -1202,7 +1202,7 @@ func handleScopeResolutionErrorDetails(w http.ResponseWriter, r *http.Request, c
  		if aerr == nil && held {
- 			notFoundResponse(w, "Resource not found")
+ 			notFoundResponseDetails(w, "Resource not found", notFoundDetails)
  		} else {
 -			forbiddenResponse(w, denyMessage)
 +			forbiddenResponse(w, "target does not exist")

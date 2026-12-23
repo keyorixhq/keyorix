@@ -4,14 +4,11 @@
 // forbidden deep link never renders admin data.
 //
 // Note on "a forbidden deep link shows a proper error rather than data": the
-// actual behavior of every <AdminRoute> in this app
-// (web/src/components/layout/ProtectedRoute.tsx) is a SILENT redirect to
-// /dashboard, not a distinct error page — `redirectOnFailure` defaults to
-// `true` and no route in web/src/App.tsx overrides it, so the component's
-// own `AccessDenied` fallback is unreachable dead code today. This is safe
-// (no data is ever rendered) but is not the same as "a proper error" the
-// brief describes. Documented here and in the report rather than asserting
-// a UI state that doesn't exist.
+// Access Control, Settings and Integrations <AdminRoute>s in web/src/App.tsx
+// pass `explain` (N15-WEB-1), so a non-admin who opens one stays on the URL
+// and sees the "not available / ask your administrator" page, with no admin
+// data fetched. Billing and the legacy /admin/* redirects keep the silent
+// redirect to /dashboard.
 import { test, expect, Page } from '@playwright/test';
 import { randomInt } from 'node:crypto';
 import { compliantPassword, personalInfoCandidates } from './support/password';
@@ -120,9 +117,9 @@ test('a limited (project_viewer) user cannot see or reach what their role denies
     await submitLogin(page, limitedUsername, limitedPassword);
     await page.waitForURL('/dashboard', { timeout: 15_000 });
 
-    // UI hides it: no admin-only nav group rendered at all (web/src/components/
-    // layout/Sidebar.tsx filters out adminOnly groups client-side for a non-admin).
-    await expect(page.getByText('Access Control')).toHaveCount(0);
+    // UI offers the group and explains it (N15-WEB-1): web/src/components/layout/
+    // Sidebar.tsx no longer filters Access Control for a non-admin; only Billing stays hidden.
+    await expect(page.locator('nav').first().getByRole('button', { name: 'Access Control' })).toBeVisible();
 
     // API denies it too -- the UI hiding it isn't just cosmetic. Goes through
     // the same-origin Vite dev proxy (relative path + the context's
@@ -137,11 +134,18 @@ test('a limited (project_viewer) user cannot see or reach what their role denies
     const adminUsersRes = await page.context().request.get('/api/v1/users');
     expect(adminUsersRes.status(), 'a project-scoped viewer must not be able to list all users').toBe(403);
 
-    // A forbidden deep link never renders admin data. See the top-of-file
-    // note: the actual behavior is a silent redirect to /dashboard, not a
-    // distinct error page -- asserted as such, not as a hypothetical one.
+    // A forbidden deep link never renders admin data: the route stays put and shows
+    // the "not available" explanation instead of redirecting (N15-WEB-1), and no
+    // admin data request is made.
+    const usersRequests: string[] = [];
+    page.on('request', (req) => {
+        if (new URL(req.url()).pathname === '/api/v1/users') usersRequests.push(req.url());
+    });
     await page.goto('/admin/users');
-    await page.waitForURL('/dashboard', { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/admin\/users$/);
+    await expect(page.getByTestId('not-available')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/ask your administrator/i)).toBeVisible();
+    expect(usersRequests, 'the explained page must not fetch the user list').toEqual([]);
     await expect(page.getByText(ADMIN_USERNAME as string)).toHaveCount(0);
     await expect(page.locator('table')).toHaveCount(0);
 });

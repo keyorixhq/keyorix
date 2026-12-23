@@ -147,6 +147,50 @@ func TestSecretCreate_ExplicitWrongEnvironmentNamesTheValidOnes(t *testing.T) {
 	}
 }
 
+// COMMUNITY-FIXES-3 item 10: a project/environment the user did not choose is named as a
+// default in the output; one they chose is printed plainly.
+func TestSecretCreate_OutputSaysWhichProjectAndEnvironmentWereDefaults(t *testing.T) {
+	var gotEnv int
+	setPATCreds(t, secretEnvServer(t, &gotEnv))
+	secretCreateName, secretCreateValue, secretCreateProjectID = "s", "v", 2
+	defer func() {
+		resetSecretCreateFlags()
+		secretCreateCmd.Flags().Lookup("project").Changed = false
+	}()
+
+	out := captureStdout(t, func() {
+		if err := runSecretCreate(secretCreateCmd, nil); err != nil {
+			t.Fatalf("runSecretCreate: %v", err)
+		}
+	})
+	for _, want := range []string{
+		"Project:     2 (default; use --project to choose)",
+		"Environment: 4 (default: the project's development environment; use --environment to choose)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output does not contain %q:\n%s", want, out)
+		}
+	}
+
+	if err := secretCreateCmd.Flags().Set("project", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretCreateCmd.Flags().Set("environment", "5"); err != nil {
+		t.Fatal(err)
+	}
+	out = captureStdout(t, func() {
+		if err := runSecretCreate(secretCreateCmd, nil); err != nil {
+			t.Fatalf("runSecretCreate with both flags: %v", err)
+		}
+	})
+	if strings.Contains(out, "default") {
+		t.Errorf("a project and environment the user chose must not be called defaults:\n%s", out)
+	}
+	if !strings.Contains(out, "Project:     2\n") || !strings.Contains(out, "Environment: 5\n") {
+		t.Errorf("chosen project/environment not printed plainly:\n%s", out)
+	}
+}
+
 func TestReadSecretValueFromFile_AbsolutePathRefusalSaysWhatToDo(t *testing.T) {
 	dir := t.TempDir()
 	abs := filepath.Join(dir, "v.txt")

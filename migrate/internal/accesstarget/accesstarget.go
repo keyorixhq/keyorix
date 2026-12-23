@@ -139,6 +139,14 @@ func (c *Client) RoleDescriptionByName(ctx context.Context, name string) (int, s
 	if resp.JSON200.Data.Description != nil {
 		desc = *resp.JSON200.Data.Description
 	}
+	// The route matches ignoring case (role names are unique that way) and answers
+	// with the stored spelling. A role stored under another spelling exists, so the
+	// create must not go ahead, but it is not the one this tool made (and a grant by
+	// the planned name would not find it): report it without its provenance so the
+	// reconcile ends in a conflict instead of a skip.
+	if resp.JSON200.Data.Name != nil && *resp.JSON200.Data.Name != name {
+		desc = ""
+	}
 	return id, desc, true, nil
 }
 

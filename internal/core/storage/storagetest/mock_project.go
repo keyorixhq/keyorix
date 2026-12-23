@@ -37,7 +37,7 @@ func (m *MockStorage) GetProject(ctx context.Context, id uint) (*models.Project,
 	return &models.Project{}, nil
 }
 
-func (m *MockStorage) UpdateProjectFields(_ context.Context, _ uint, _, _ string, _ *bool, _ time.Time) (bool, error) {
+func (m *MockStorage) UpdateProjectFields(_ context.Context, _ uint, _ string, _ *string, _ *bool, _ time.Time) (bool, error) {
 	return true, nil
 }
 

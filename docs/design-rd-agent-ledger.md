@@ -2,7 +2,7 @@
 
 Status: R&D design (RD-AGENT-LEDGER-1), 2026-10-23. Docs only, **nothing here
 is implemented**. The decision record is
-[ADR-118](adr-118-agent-evidence-ledger.md) (Proposed). This note adds what an
+[ADR-118](adr-118-agent-evidence-ledger.md) (Accepted 2026-12-21). This note adds what an
 ADR should not carry: the mapping to external rules, the threat summary, the
 plan for the formal model, a demo script, a one-page brief and the
 implementation plan.
@@ -303,7 +303,7 @@ Rules for the split:
   edited in the last commit of their PR;
 - ADR-118 must be Accepted before PR A starts (Andrei approved implementing
   from Proposed on 2026-10-23; the status change is separate from that
-  approval);
+  approval; Accepted 2026-12-21);
 - all decisions D1-D8 are answered (ADR-118, "Decisions (Andrei,
   2026-10-23)"), so no `adrOpenDecisionRegistry` entry is needed for them.
 

@@ -1,0 +1,1 @@
+tools/sastemit/cmd/sastemit	none	-	developer tool: command-line front end of tools/sastemit; reads a sink inventory and source, writes tuples and inert draft files under a go-tool-skipped directory; never wired into a target; not part of any shipped build	test-helper

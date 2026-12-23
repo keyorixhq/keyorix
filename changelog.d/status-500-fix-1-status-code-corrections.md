@@ -1,0 +1,2 @@
+### Fixed
+- **Status code corrections for four client errors that answered 500.** A NUL character in a path, query or body of an authenticated API request is now a 400 on every backend, whatever the request's Content-Type (the secret value on secret create, update and rotate is still accepted as payload); adding or updating a project member for a user that does not exist is a 404; a purge of audit logs refused by a deployment-wide legal hold is a 409. The refusals themselves are unchanged and nothing is deleted.

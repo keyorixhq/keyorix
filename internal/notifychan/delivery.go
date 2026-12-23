@@ -11,7 +11,9 @@ package notifychan
 import (
 	"context"
 	"log"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -51,6 +53,14 @@ type deliverer struct {
 	closing     chan struct{} // closed by close() to abort in-flight retry backoff
 	closeOnce   sync.Once
 	wg          sync.WaitGroup
+	// sendCtx is the context every send runs under. closeContext cancels it when
+	// its deadline passes, so an in-flight send to a dead endpoint returns
+	// instead of holding shutdown until the HTTP client timeout. aborted is set
+	// just before the cancel: from then on the worker starts no further send and
+	// logs each remaining event as dropped.
+	sendCtx    context.Context
+	cancelSend context.CancelFunc
+	aborted    atomic.Bool
 	// mu guards both dropped and closed below — #G63: enqueue()'s non-blocking
 	// send on queue and close()'s close(queue) are otherwise unsynchronized, so
 	// a concurrent enqueue()/close() can send on an already-closed channel
@@ -67,12 +77,15 @@ type deliverer struct {
 // newDeliverer starts the worker. channel is the Prometheus label; baseBackoff is
 // injectable so tests don't sleep for real seconds.
 func newDeliverer(channel string, queueSize int, baseBackoff time.Duration, send sendFunc) *deliverer {
+	sendCtx, cancelSend := context.WithCancel(context.Background())
 	d := &deliverer{
 		channel:     channel,
 		queue:       make(chan core.NotificationEvent, queueSize),
 		send:        send,
 		baseBackoff: baseBackoff,
 		closing:     make(chan struct{}),
+		sendCtx:     sendCtx,
+		cancelSend:  cancelSend,
 	}
 	d.wg.Add(1)
 	go d.worker()
@@ -105,8 +118,20 @@ func (d *deliverer) enqueue(ev core.NotificationEvent) {
 func (d *deliverer) worker() {
 	defer d.wg.Done()
 	for ev := range d.queue {
+		if d.aborted.Load() {
+			d.logShutdownDrop(ev, "shutdown time limit reached before delivery")
+			continue
+		}
 		d.deliver(ev)
 	}
+}
+
+// logShutdownDrop records one event that shutdown gave up on. It names the
+// channel type and the event type only: never the destination URL, a token, or
+// the event's title, message or recipient.
+func (d *deliverer) logShutdownDrop(ev core.NotificationEvent, reason string) {
+	notifyDeliveries.WithLabelValues(d.channel, outcomeFailed).Inc()
+	log.Printf("notifychan: %s delivery abandoned on shutdown: dropped undelivered notification (event type %q): %s", d.channel, ev.Type, reason)
 }
 
 // deliver sends one event, retrying transient failures with exponential backoff up to
@@ -115,9 +140,15 @@ func (d *deliverer) worker() {
 func (d *deliverer) deliver(ev core.NotificationEvent) {
 	backoff := d.baseBackoff
 	for attempt := 1; ; attempt++ {
-		retryable, err := d.send(context.Background(), ev)
+		retryable, err := d.send(d.sendCtx, ev)
 		if err == nil {
 			notifyDeliveries.WithLabelValues(d.channel, outcomeDelivered).Inc()
+			return
+		}
+		if d.aborted.Load() {
+			// The error here is only the cancellation, which wraps the request URL;
+			// the line needs no more than the channel and event type.
+			d.logShutdownDrop(ev, "send cancelled at the shutdown time limit after "+attemptsText(attempt))
 			return
 		}
 		if !retryable || attempt >= deliveryMaxAttempts {
@@ -129,17 +160,32 @@ func (d *deliverer) deliver(ev core.NotificationEvent) {
 		select {
 		case <-time.After(backoff):
 		case <-d.closing:
-			notifyDeliveries.WithLabelValues(d.channel, outcomeFailed).Inc()
-			log.Printf("notifychan: %s delivery abandoned on shutdown after %d attempt(s): %s", d.channel, attempt, sanitizeDeliveryError(err))
+			d.logShutdownDrop(ev, "retry abandoned on shutdown after "+attemptsText(attempt)+": "+sanitizeDeliveryError(err))
 			return
 		}
 		backoff *= 2
 	}
 }
 
-// close drains queued events, abandoning in-flight retry backoff so shutdown stays
-// bounded. Idempotent.
+// attemptsText renders an attempt count for the shutdown log lines.
+func attemptsText(n int) string { return strconv.Itoa(n) + " attempt(s)" }
+
+// shutdownGrace is how long closeContext waits, after cancelling the in-flight
+// send, for the worker to log the rest of the queue as dropped. A send that
+// ignores its context cannot hold shutdown past it.
+const shutdownGrace = time.Second
+
+// close drains queued events, abandoning in-flight retry backoff. It waits as
+// long as the destination takes; shutdown paths use closeContext. Idempotent.
 func (d *deliverer) close() {
+	d.closeContext(context.Background())
+}
+
+// closeContext is close with a deadline: queued events are sent (one attempt
+// each, no retry backoff) until ctx ends. Then the in-flight send is cancelled
+// and every event still queued is logged as dropped, so a dead destination holds
+// shutdown for ctx plus shutdownGrace at most. Idempotent.
+func (d *deliverer) closeContext(ctx context.Context) {
 	d.closeOnce.Do(func() {
 		d.mu.Lock()
 		d.closed = true
@@ -147,5 +193,24 @@ func (d *deliverer) close() {
 		close(d.closing)
 		close(d.queue)
 	})
-	d.wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		d.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		d.cancelSend() // releases the context; nothing is in flight
+		return
+	case <-ctx.Done():
+	}
+	d.aborted.Store(true)
+	d.cancelSend()
+	t := time.NewTimer(shutdownGrace)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		log.Printf("notifychan: %s worker still busy %s after the shutdown time limit; exiting without it", d.channel, shutdownGrace)
+	}
 }

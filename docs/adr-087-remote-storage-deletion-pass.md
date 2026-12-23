@@ -2,6 +2,10 @@
 
 ## Status
 
+**Note (ADR-108):** the subsystem this deletion pass worked on (`RemoteStorage` and the
+`/system` proxy tier) was later deleted wholesale by ADR-108 Phase 6; the file paths
+below no longer exist.
+
 **Accepted (2026-08-28), extended (2026-08-28).** Two passes, same ADR
 (updated in place per the standing instruction to correct rather than
 fork a document when the correction is to its own completeness claim, not

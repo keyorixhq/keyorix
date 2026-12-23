@@ -26,6 +26,7 @@ func TestKeyorixClient_GetSecret(t *testing.T) {
 		assert.Equal(t, "/api/v1/secrets/value", r.URL.Path)
 		assert.Equal(t, "app/prod/db", r.URL.Query().Get("ref"))
 		assert.Equal(t, "Bearer tok", r.Header.Get("Authorization"))
+		w.Header().Set(agentPolicyHeader, "1")
 		_, _ = w.Write([]byte(`{"data":{"secret":{"Name":"db"},"value":"p4ss"}}`))
 	}))
 	defer srv.Close()
@@ -84,8 +85,20 @@ func TestKeyorixClient_GetSecretStateRefusals(t *testing.T) {
 	}
 }
 
+// withProjects wraps a secrets-list handler with the GET /api/v1/projects answer a
+// machine token scoped to exactly one project (id 7, "app") gets.
+func withProjects(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/projects" {
+			_, _ = w.Write([]byte(`{"data":{"projects":[{"id":7,"name":"app"}]}}`))
+			return
+		}
+		next(w, r)
+	}
+}
+
 func TestKeyorixClient_ListSecretsBuildsRefsAndFilters(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(withProjects(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/secrets", r.URL.Path)
 		assert.Equal(t, "100", r.URL.Query().Get("page_size"))
 		_, _ = w.Write([]byte(`{"data":{"secrets":[
@@ -98,7 +111,7 @@ func TestKeyorixClient_ListSecretsBuildsRefsAndFilters(t *testing.T) {
 
 	// No filter: the two complete entries map to refs; the entry missing an environment
 	// is dropped (can't form an unambiguous ref).
-	all, truncated, err := mustClient(t, srv.URL, "tok").ListSecrets(context.Background(), "")
+	all, truncated, err := mustClient(t, srv.URL, "tok").ListSecrets(context.Background(), "", "")
 	require.NoError(t, err)
 	assert.False(t, truncated) // only 3 items returned — well below 100
 	require.Len(t, all, 2)
@@ -107,7 +120,7 @@ func TestKeyorixClient_ListSecretsBuildsRefsAndFilters(t *testing.T) {
 	assert.Equal(t, "app/staging/api", all[1].Ref)
 
 	// Environment filter (case-insensitive) narrows to one.
-	prod, _, err := mustClient(t, srv.URL, "tok").ListSecrets(context.Background(), "Production")
+	prod, _, err := mustClient(t, srv.URL, "tok").ListSecrets(context.Background(), "", "Production")
 	require.NoError(t, err)
 	require.Len(t, prod, 1)
 	assert.Equal(t, "app/production/db", prod[0].Ref)

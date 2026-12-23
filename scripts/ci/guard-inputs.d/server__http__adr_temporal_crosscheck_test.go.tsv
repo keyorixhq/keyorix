@@ -1,0 +1,1 @@
+server/http/adr_temporal_crosscheck_test.go	docs/fuzzing/adr-temporal-claims.tsv,docs/fuzzing/adr-temporal-crosscheck.tsv	ADR-TEMPORAL-1: checks the claim table against the learner's intended model and the recorded crosscheck verdicts

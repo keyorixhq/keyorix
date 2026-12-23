@@ -1,0 +1,1 @@
+VAULT-ACCESSPLAN-SHADOWED-GRANT-TEMPLATED	./migrate/internal/accessplan	TestVaultDiff_TemplatedShadowIsRefused	default-ci	pending	-	plan-access also refuses an allow when the narrower non-deny stanza is templated: the template can resolve per caller to any path under its literal prefix, so the stanza is treated as a glob from that prefix.

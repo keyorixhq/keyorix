@@ -1,0 +1,33 @@
+{
+  "target": "PKCS7VerifyWithOptsCost",
+  "platform": "linux",
+  "factor": 4,
+  "seeds": 60,
+  "meters": {
+    "alloc_bytes": {
+      "floor": 982320,
+      "per_byte": 49.29714683368128,
+      "abs_max": 3929280
+    },
+    "cpu_ns": {
+      "floor": 1336000,
+      "per_byte": 844.4790046656299,
+      "abs_max": 5344000
+    },
+    "live_heap": {
+      "floor": 14072,
+      "per_byte": 13.213063763608087,
+      "abs_max": 56288
+    },
+    "mallocs": {
+      "floor": 5446,
+      "per_byte": 0.7940153096729298,
+      "abs_max": 21784
+    },
+    "wall_ns": {
+      "floor": 1189995,
+      "per_byte": 619.9891135303266,
+      "abs_max": 4759980
+    }
+  }
+}

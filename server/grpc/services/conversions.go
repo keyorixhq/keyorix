@@ -186,7 +186,7 @@ func authorizeScopedTarget(ctx context.Context, cs *core.KeyorixCore, actor *int
 
 // enforceProjectMFA applies the per-project MFA policy (ADR-037) over gRPC: an
 // interactive session WITHOUT a second factor is denied access to a project that
-// requires MFA. It mirrors the HTTP ProjectMFABlocked gate so the policy is not
+// requires MFA. It mirrors the HTTP ProjectMFAVerdict gate so the policy is not
 // bypassable by switching transport. Non-interactive callers (PAT / machine) are
 // exempt — SessionAuth is false for them — and a global-scoped operation (project
 // 0) is never gated. Called after the permission check at every project-scoped
@@ -218,6 +218,11 @@ func enforceProjectMFA(ctx context.Context, cs *core.KeyorixCore, actor *interce
 		// error whose message merely contained "not found" used to skip MFA.
 		if storage.IsProjectNotFound(err) {
 			return nil
+		}
+		// The policy could not be read: an outage (Unavailable, the HTTP gate's 503
+		// storage_unavailable twin), never the PermissionDenied verdict below (#5787).
+		if serr, ok := storageUnavailableStatus(core.ReadFault(err)); ok {
+			return serr
 		}
 		return status.Error(codes.Internal, "unable to verify project MFA policy; please try again")
 	}

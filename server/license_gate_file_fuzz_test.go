@@ -95,7 +95,6 @@ type gfScenario struct {
 	file, tok, reg int
 	dep            string
 	content        []byte
-	wantFeatures   []string
 }
 
 func gfMint(l license.License, priv ed25519.PrivateKey) string {

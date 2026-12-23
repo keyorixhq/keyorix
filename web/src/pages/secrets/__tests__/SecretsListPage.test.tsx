@@ -4,6 +4,7 @@ import { ALL_CAN } from '../../../test/can';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { render, screen, fireEvent, within, act } from '../../../test/test-utils';
 import { SecretsListPage } from '../SecretsListPage';
+import { CREATE_SECRET_FIELD_IDS } from '../../../features/secrets/CreateSecretModal';
 
 const {
     createMutate,
@@ -250,7 +251,7 @@ describe('SecretsListPage — loading / empty / error states', () => {
         expect(screen.getByText('No secrets found')).toBeInTheDocument();
         expect(screen.getByText('Get started by creating your first secret.')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Create Secret' }));
-        expect(screen.getByRole('heading', { name: 'Create New Secret' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'New Secret' })).toBeInTheDocument();
     });
 
     it('shows a filtered empty state without a create action when filters are active', () => {
@@ -579,6 +580,20 @@ describe('SecretsListPage — create secret: project/environment defaulting', ()
 
         expect(screen.getByText('Select a project and environment for the new secret.')).toBeInTheDocument();
         expect(createMutate).not.toHaveBeenCalled();
+    });
+});
+
+describe('SecretsListPage — create secret: same form as the project tab', () => {
+    it('renders every field of the shared create form, with project and environment expanded', () => {
+        createProjectsState.data = [{ id: 1, name: 'P1' }];
+        createEnvironmentsState.data = [{ id: 10, name: 'dev' }];
+        render(<SecretsListPage />);
+        fireEvent.click(screen.getAllByTestId('create-secret-button')[0]!);
+
+        const form = screen.getByTestId('create-secret-form');
+        const ids = Array.from(form.querySelectorAll('input, textarea, select')).map((el) => el.id);
+        expect(ids).toEqual(CREATE_SECRET_FIELD_IDS);
+        expect(screen.getByTestId('create-secret-more-options')).toHaveAttribute('open');
     });
 });
 

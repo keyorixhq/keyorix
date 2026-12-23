@@ -1,0 +1,1 @@
+internal/tamperbind	none	-	KTAMPER-1 (ktamper-1/public): test-only storage tamper and binding oracle; no production import, no auth, storage or crypto code of its own.	test-helper

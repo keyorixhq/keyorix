@@ -1,0 +1,12 @@
+=== RUN   FuzzSASTDeserialization_d461ca207cf0
+    sast2fuzz_deserialization_d461ca207cf0_test.go:30: sast2fuzz-oracle alert=d461ca207cf0: synthetic oracle failure
+--- FAIL: FuzzSASTDeserialization_d461ca207cf0 (0.01s)
+=== RUN   FuzzSASTCommand_6fd815850fe0
+    sast2fuzz_command_6fd815850fe0_test.go:30: sast2fuzz-oracle alert=6fd815850fe0: synthetic oracle failure
+--- FAIL: FuzzSASTCommand_6fd815850fe0 (0.01s)
+=== RUN   FuzzSASTSsrf_c72c606ea658
+    sast2fuzz_ssrf_c72c606ea658_test.go:30: synthetic fixture panic without a marker
+--- FAIL: FuzzSASTSsrf_c72c606ea658 (0.01s)
+=== RUN   FuzzSASTSql_e01295ebafd4
+--- PASS: FuzzSASTSql_e01295ebafd4 (0.02s)
+FAIL

@@ -96,12 +96,13 @@ WebAuthnSession	db_table	internal/storage/models	1
 cli/cmd/rbac_audit.go (os.OpenFile)	file_write	cli/cmd	1
 cli/cmd/secret.go (securefiles.SecureCreateFileHandle)	file_write	cli/cmd	1
 cli/internal/apiclient/gen/filterspec.go (os.WriteFile)	file_write	cli/internal/apiclient/gen	1
-cli/internal/credstore/file.go (os.OpenFile)	file_write	cli/internal/credstore	1
 cli/internal/regularfile/regularfile.go (os.OpenFile)	file_write	cli/internal/regularfile	1
 cli/internal/securefiles/securefiles.go (os.OpenFile)	file_write	cli/internal/securefiles	1
 cmd/statemapgen/main.go (os.WriteFile)	file_write	cmd/statemapgen	2
 devtools/authzmatrix/main.go (os.WriteFile)	file_write	devtools/authzmatrix	2
 fuzzkit/certdiff/certdiff.go (os.WriteFile)	file_write	fuzzkit/certdiff	2
+fuzzkit/stdkit/cmd/dictgen/main.go (os.WriteFile)	file_write	fuzzkit/stdkit/cmd/dictgen	2
+fuzzkit/stdkit/fuzzutil/stall.go (os.OpenFile)	file_write	fuzzkit/stdkit/fuzzutil	1
 internal/audit/siem/spool.go (os.OpenFile)	file_write	internal/audit/siem	1
 internal/auditverify/sqlite_wal_copy.go (os.OpenFile)	file_write	internal/auditverify	1
 internal/auditverify/witness.go (os.OpenFile)	file_write	internal/auditverify	1
@@ -120,7 +121,11 @@ internal/encryptionops/migrate_provider.go (securefiles.SecureCreateFileSync)	fi
 internal/encryptionops/migrate_provider.go (securefiles.SecureWriteFileSync)	file_write	internal/encryptionops	1
 internal/encryptionops/shamir_split.go (securefiles.SecureCreateFileSync)	file_write	internal/encryptionops	2
 internal/faultstorage/gen/main.go (os.WriteFile)	file_write	internal/faultstorage/gen	2
+internal/fuzzutil/archdiff/probes/own.go (os.WriteFile)	file_write	internal/fuzzutil/archdiff/probes	1
+internal/fuzzutil/persist/persist.go (os.OpenFile)	file_write	internal/fuzzutil/persist	1
 internal/fuzzutil/resguard/budget.go (os.WriteFile)	file_write	internal/fuzzutil/resguard	1
+internal/fuzzutil/retrofit/retrofit.go (os.OpenFile)	file_write	internal/fuzzutil/retrofit	1
+internal/fuzzutil/sqltenant/install.go (os.WriteFile)	file_write	internal/fuzzutil/sqltenant	1
 internal/fuzzutil/stall.go (os.OpenFile)	file_write	internal/fuzzutil	1
 internal/guardrules/expiry.go (os.OpenFile)	file_write	internal/guardrules	1
 internal/guardrules/rollout.go (os.OpenFile)	file_write	internal/guardrules	1
@@ -131,6 +136,7 @@ internal/securefiles/securefiles.go (os.OpenFile)	file_write	internal/securefile
 internal/serverguard/serverguard.go (os.OpenFile)	file_write	internal/serverguard	1
 internal/storage/factory_local.go (os.OpenFile)	file_write	internal/storage	1
 internal/storage/factory_sqlite_migration_lock.go (os.OpenFile)	file_write	internal/storage	1
+internal/timingcheck/report.go (os.WriteFile)	file_write	internal/timingcheck	1
 migrate/cmd/cloud_common.go (os.Create)	file_write	migrate/cmd	1
 migrate/cmd/vault.go (os.Create)	file_write	migrate/cmd	1
 migrate/cmd/vaultapplyaccess.go (os.OpenFile)	file_write	migrate/cmd	1
@@ -164,12 +170,16 @@ scripts/fuzzing/configspace/runner.go (os.Create)	file_write	scripts/fuzzing/con
 scripts/fuzzing/configspace/runner.go (os.WriteFile)	file_write	scripts/fuzzing/configspace	2
 scripts/fuzzing/depmatrix/report.go (os.WriteFile)	file_write	scripts/fuzzing/depmatrix	2
 scripts/fuzzing/invariant-map/main.go (os.WriteFile)	file_write	scripts/fuzzing/invariant-map	1
+scripts/fuzzing/learner2zap/main.go (os.WriteFile)	file_write	scripts/fuzzing/learner2zap	1
 scripts/fuzzing/reachgen/cmd/reachgen/main.go (os.WriteFile)	file_write	scripts/fuzzing/reachgen/cmd/reachgen	2
 scripts/fuzzing/reencode-seeds.go (os.WriteFile)	file_write	scripts/fuzzing	1
+scripts/fuzzing/repro2http/render.go (os.WriteFile)	file_write	scripts/fuzzing/repro2http	2
 scripts/fuzzing/resguardmeasure/main.go (os.Create)	file_write	scripts/fuzzing/resguardmeasure	1
 scripts/fuzzing/resguardmeasure/main.go (os.WriteFile)	file_write	scripts/fuzzing/resguardmeasure	2
 scripts/fuzzing/resguardmeasure/report.go (os.WriteFile)	file_write	scripts/fuzzing/resguardmeasure	1
+scripts/fuzzing/seeds/main.go (os.WriteFile)	file_write	scripts/fuzzing/seeds	1
 scripts/fuzzing/sinkmap/main.go (os.WriteFile)	file_write	scripts/fuzzing/sinkmap	2
+scripts/fuzzing/statevocab/main.go (os.WriteFile)	file_write	scripts/fuzzing/statevocab	3
 scripts/metrics/cfgkeys/main.go (os.WriteFile)	file_write	scripts/metrics/cfgkeys	1
 scripts/metrics/surfacewalk/startup.go (os.Create)	file_write	scripts/metrics/surfacewalk	1
 scripts/migrate/rssrun/main.go (os.Create)	file_write	scripts/migrate/rssrun	1
@@ -178,6 +188,9 @@ scripts/mutation-testing/survivor-fuzz/mutate/main.go (os.WriteFile)	file_write	
 scripts/powercut-pg/main.go (os.OpenFile)	file_write	scripts/powercut-pg	1
 scripts/powercut/main.go (os.OpenFile)	file_write	scripts/powercut	1
 scripts/refactor/coretestclass/main.go (os.WriteFile)	file_write	scripts/refactor/coretestclass	1
+scripts/release/readbackkeys/probe.go (os.WriteFile)	file_write	scripts/release/readbackkeys	3
+scripts/tls-matrix/chains.go (os.Create)	file_write	scripts/tls-matrix	1
+scripts/tls-matrix/chains.go (os.WriteFile)	file_write	scripts/tls-matrix	2
 server/admin/audit_export_checkpoint.go (os.OpenFile)	file_write	server/admin	1
 server/admin/audit_export_checkpoint_key.go (os.OpenFile)	file_write	server/admin	1
 server/admin/audit_repair_row_original.go (os.OpenFile)	file_write	server/admin	1
@@ -191,6 +204,10 @@ server/admin/restore.go (os.WriteFile)	file_write	server/admin	1
 server/boot_private_ca.go (securefiles.SecureWriteFileSync)	file_write	server	1
 tools/oraclehealth/copy.go (os.OpenFile)	file_write	tools/oraclehealth	1
 tools/oraclehealth/main.go (os.WriteFile)	file_write	tools/oraclehealth	3
+tools/sast2fuzz/cmd/sast2fuzz/main.go (os.WriteFile)	file_write	tools/sast2fuzz/cmd/sast2fuzz	1
+tools/sast2fuzz/emit.go (os.WriteFile)	file_write	tools/sast2fuzz	1
+tools/sastemit/emit.go (os.WriteFile)	file_write	tools/sastemit	2
+tools/sinkinv/main.go (os.Create)	file_write	tools/sinkinv	2
 #
 # --- hand-curated: in-memory state that must agree with the DB, and external systems ---
 session/permission token cache	memory	server/middleware (authcache)	1

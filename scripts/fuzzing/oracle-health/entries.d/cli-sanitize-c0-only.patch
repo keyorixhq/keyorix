@@ -1,13 +1,13 @@
-diff --git a/cli/internal/cliout/table.go b/cli/internal/cliout/table.go
-index fcd3119ba3..18aad99935 100644
---- a/cli/internal/cliout/table.go
-+++ b/cli/internal/cliout/table.go
-@@ -73,7 +73,7 @@ func SanitizeForTerminal(s string) string {
- 		if r == '\t' {
- 			return ' '
- 		}
--		if unicode.IsControl(r) {
-+		if unicode.IsControl(r) && r < 0x20 {
- 			return -1
- 		}
- 		return r
+diff --git a/pkg/textsafety/textsafety.go b/pkg/textsafety/textsafety.go
+index d590afb8f..ddca4ebcb 100644
+--- a/pkg/textsafety/textsafety.go
++++ b/pkg/textsafety/textsafety.go
+@@ -42,7 +42,7 @@ func IsBidiFormatting(r rune) bool {
+ // bidi formatting rune. Invalid UTF-8 is a property of the bytes, not of a rune; Line,
+ // Block and CheckName handle it separately.
+ func IsUnsafeRune(r rune) bool {
+-	return unicode.IsControl(r) || IsBidiFormatting(r)
++	return (unicode.IsControl(r) && r < 0x20) || IsBidiFormatting(r)
+ }
+ 
+ // Line returns s made safe for a single-line display: a tab becomes a space, every other

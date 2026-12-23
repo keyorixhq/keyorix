@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [{
+    "tool": {"driver": {"name": "gosec", "rules": [
+      {"id": "G201", "relationships": [{"target": {"id": "89", "toolComponent": {"name": "CWE"}}}]},
+      {"id": "G304", "relationships": [{"target": {"id": "22", "toolComponent": {"name": "CWE"}}}]},
+      {"id": "G204", "relationships": [{"target": {"id": "78", "toolComponent": {"name": "CWE"}}}]},
+      {"id": "G107", "relationships": [{"target": {"id": "88", "toolComponent": {"name": "CWE"}}}]},
+      {"id": "G401", "relationships": [{"target": {"id": "326", "toolComponent": {"name": "CWE"}}}]},
+      {"id": "G104", "relationships": [{"target": {"id": "703", "toolComponent": {"name": "CWE"}}}]}
+    ]}},
+    "results": [
+      {"ruleId": "G201", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "store/store.go"}, "region": {"startLine": 16, "startColumn": 9}}}]},
+      {"ruleId": "G304", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "store/store.go"}, "region": {"startLine": 21}}}]},
+      {"ruleId": "G204", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "api/api.go"}, "region": {"startLine": 45}}}]},
+      {"ruleId": "G107", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "egress/egress.go"}, "region": {"startLine": 31}}}]},
+      {"ruleIndex": 4, "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "codec/codec.go"}, "region": {"startLine": 19}}}]},
+      {"ruleId": "G104", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "api/api.go"}, "region": {"startLine": 20}}}]},
+      {"ruleId": "G304", "message": {"text": "synthetic fixture"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "store/store_test.go"}, "region": {"startLine": 5}}}]}
+    ]
+  }]
+}

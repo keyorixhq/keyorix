@@ -1,0 +1,1 @@
+server/http/auth_fsm_transport_test.go	docs/fuzzing/transport-diff-allowlist.d/*,!docs/fuzzing/transport-diff.md	reads the committed allowlist of accepted differences; only names the how-to doc in skip messages

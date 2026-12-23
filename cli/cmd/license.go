@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/regularfile"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
 	"github.com/keyorixhq/keyorix/pkg/trust"
@@ -57,8 +58,18 @@ var licenseInstallCmd = &cobra.Command{
 }
 
 var licenseStatusCmd = &cobra.Command{
-	Use:          "status",
-	Short:        "Show the locally-evaluated license entitlement",
+	Use:   "status",
+	Short: "Show the locally-evaluated license entitlement",
+	Long: `Evaluate a license token offline against the license keys embedded in this binary and
+print its state, licensee, plan, expiry and features.
+
+Exit code 1 when the token is invalid or expired (it grants nothing); 0 when it is active,
+expiring soon (still granting), or when no token is given (the community baseline).
+
+This command reads no server state, so it judges the token by this host's clock alone. The
+server also checks the clock against the latest time it has recorded and grants nothing
+while the clock is more than a day behind it; that check is not made here, and the server's
+startup log line is authoritative.`,
 	SilenceUsage: true,
 	RunE:         runLicenseStatus,
 }
@@ -66,12 +77,12 @@ var licenseStatusCmd = &cobra.Command{
 func init() {
 	licenseInstallCmd.Flags().StringVar(&licenseInstallDest, "dest", "", "path to store the validated license token (required)")
 	licenseInstallCmd.Flags().StringVar(&licenseInstallDeployment, "deployment-id", "", "this deployment's id, to check a bound license")
-	licenseInstallCmd.Flags().IntVar(&licenseInstallGraceHours, "grace-hours", 0, "post-expiry grace window in hours (default 336 = 14d)")
+	licenseInstallCmd.Flags().IntVar(&licenseInstallGraceHours, "grace-hours", 0, graceHoursUsage)
 	_ = licenseInstallCmd.MarkFlagRequired("dest")
 
 	licenseStatusCmd.Flags().StringVar(&licenseStatusFile, "license", "", "license token file to evaluate")
 	licenseStatusCmd.Flags().StringVar(&licenseStatusDeployment, "deployment-id", "", "this deployment's id, to check a bound license")
-	licenseStatusCmd.Flags().IntVar(&licenseStatusGraceHours, "grace-hours", 0, "post-expiry grace window in hours (default 336 = 14d)")
+	licenseStatusCmd.Flags().IntVar(&licenseStatusGraceHours, "grace-hours", 0, graceHoursUsage)
 
 	licenseCmd.AddCommand(licenseInstallCmd)
 	licenseCmd.AddCommand(licenseStatusCmd)
@@ -95,15 +106,16 @@ func runLicenseInstall(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("load trusted keys: %w", err)
 	}
 	st := licenseverify.Evaluate(token, reg, licenseInstallDeployment, time.Now().UTC(), graceOf(licenseInstallGraceHours))
-	// Fail-safe: a degraded license still installs (so a later renewal/clock-fix can
-	// activate it), but never store an unparseable/forged token.
+	// Fail-safe: an expired or none-state license still installs (a later renewal activates
+	// it), but never store an invalid token: unparseable, forged, bound to another
+	// deployment, or issued after this host's clock (fix the clock, then install).
 	if st.State == licenseverify.StateInvalid {
 		return fmt.Errorf("refusing to install an invalid license: %s", st.Reason)
 	}
 	if err := writeLicenseFileNoFollow(licenseInstallDest, []byte(token+"\n")); err != nil {
 		return fmt.Errorf("write license: %w", err)
 	}
-	fmt.Printf("Installed license for %q (plan %s) -> %s\n", st.Licensee, st.Plan, licenseInstallDest)
+	fmt.Printf("Installed license for %q (plan %s) -> %s\n", st.Licensee, cliout.SanitizeForTerminal(st.Plan), licenseInstallDest)
 	printLicenseStatus(st)
 	return nil
 }
@@ -123,27 +135,37 @@ func runLicenseStatus(cmd *cobra.Command, args []string) error {
 	}
 	st := licenseverify.Evaluate(token, reg, licenseStatusDeployment, time.Now().UTC(), graceOf(licenseStatusGraceHours))
 	printLicenseStatus(st)
+	return licenseStatusError(st)
+}
+
+// licenseStatusError is the exit status of `license status`: a script branches on it, so a
+// token that grants nothing because it is invalid or expired is a failure (exit 1), not a
+// status like any other. No token (none) is the community baseline and exits 0.
+func licenseStatusError(st licenseverify.Status) error {
+	if st.State == licenseverify.StateInvalid || st.State == licenseverify.StateExpired {
+		return withExitCode(exitFailure, fmt.Errorf("license is %s: %s", st.State, st.Reason))
+	}
 	return nil
 }
 
 func printLicenseStatus(st licenseverify.Status) {
-	fmt.Printf("  state:    %s\n", st.State)
+	fmt.Printf("  state:    %s\n", cliout.SanitizeForTerminal(string(st.State)))
 	if st.Licensee != "" {
-		fmt.Printf("  licensee: %s\n", st.Licensee)
+		fmt.Printf("  licensee: %s\n", cliout.SanitizeForTerminal(st.Licensee))
 	}
 	if st.Plan != "" {
-		fmt.Printf("  plan:     %s\n", st.Plan)
+		fmt.Printf("  plan:     %s\n", cliout.SanitizeForTerminal(st.Plan))
 	}
 	if !st.NotAfter.IsZero() {
 		fmt.Printf("  expires:  %s\n", st.NotAfter.UTC().Format(time.RFC3339))
 	}
 	if st.Grants() && len(st.Features) > 0 {
-		fmt.Printf("  features: %s\n", strings.Join(st.Features, ", "))
+		fmt.Printf("  features: %s\n", cliout.SanitizeForTerminal(strings.Join(st.Features, ", ")))
 	} else {
 		fmt.Printf("  features: (community baseline -- no commercial features)\n")
 	}
 	if st.Reason != "" {
-		fmt.Printf("  note:     %s\n", st.Reason)
+		fmt.Printf("  note:     %s\n", cliout.SanitizeForTerminal(st.Reason))
 	}
 }
 
@@ -156,6 +178,12 @@ func readLicenseToken(path string) (string, error) {
 }
 
 // graceOf converts a grace flag (hours) into a duration, defaulting to 14 days when unset.
+// graceHoursUsage is the --grace-hours help. The cap is licenseverify.MaxGraceHours
+// (LICENSE-CLOCK-1, #5756): Evaluate applies at most that much grace whatever is passed, so
+// the number is read from there and cannot drift from what the verifier enforces.
+var graceHoursUsage = fmt.Sprintf("post-expiry grace window in hours (default 336 = 14d; at most %d = 90d, larger values are capped)",
+	licenseverify.MaxGraceHours)
+
 func graceOf(hours int) time.Duration {
 	if hours <= 0 {
 		return 14 * 24 * time.Hour

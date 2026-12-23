@@ -118,7 +118,8 @@ func TestEnforceProjectMFA_FailsClosedOnLookupError(t *testing.T) {
 
 	err := enforceProjectMFA(context.Background(), coreService, actor, 1)
 	require.Error(t, err, "a genuine ProjectRequiresMFA lookup error must deny, not silently allow")
-	assert.Equal(t, codes.Internal, status.Code(err))
+	// #5787: the denial is an outage (Unavailable, the HTTP 503 twin), not Internal.
+	assert.Equal(t, codes.Unavailable, status.Code(err))
 }
 
 // TestEnforceProjectMFA_NotFoundDoesNotBlock is #G17's necessary carve-out:

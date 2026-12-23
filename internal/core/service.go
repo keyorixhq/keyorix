@@ -988,6 +988,14 @@ func (c *KeyorixCore) SetRecipientNotificationSink(s NotificationSink) {
 	c.recipientNotificationSink = s
 }
 
+// NotificationSinks returns the broadcast and recipient sinks wired by the two
+// setters above (either may be nil). Shutdown uses it to close them; NotificationSink
+// declares only Deliver, so the caller reaches Close through a local interface, as
+// closeAuditForwarder does for AuditForwarder.
+func (c *KeyorixCore) NotificationSinks() (broadcast, recipient NotificationSink) {
+	return c.notificationSink, c.recipientNotificationSink
+}
+
 // NewKeyorixCore creates a new instance of the core business logic. Secret-value
 // encryption is off until SetSecretValueEncryptor wires an initialised service (the
 // server does this at startup when storage.encryption.enabled).

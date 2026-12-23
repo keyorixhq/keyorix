@@ -205,15 +205,20 @@ func (c *KeyorixCore) GetProject(ctx context.Context, id uint) (*models.Project,
 	return project, nil
 }
 
-// UpdateProject updates an existing project's name and description, and — when
-// requireMFA is non-nil — its per-project MFA requirement (ADR-037). A nil
-// requireMFA leaves the flag unchanged (backward-compatible).
-func (c *KeyorixCore) UpdateProject(ctx context.Context, id uint, name, description string, requireMFA *bool) (*models.Project, error) {
+// UpdateProject updates an existing project's name and — when description is
+// non-nil — its description, and — when requireMFA is non-nil — its per-project
+// MFA requirement (ADR-037). A nil description or requireMFA leaves that column
+// unchanged: the merge happens in the one UPDATE statement, so a concurrent edit
+// of the column the caller did not send is never written back (#5892). A pointer
+// to "" clears the description.
+func (c *KeyorixCore) UpdateProject(ctx context.Context, id uint, name string, description *string, requireMFA *bool) (*models.Project, error) {
 	if err := validateProjectName(name); err != nil {
 		return nil, err
 	}
-	if err := validateDescription(description); err != nil {
-		return nil, err
+	if description != nil {
+		if err := validateDescription(*description); err != nil {
+			return nil, err
+		}
 	}
 	project, err := c.storage.GetProject(ctx, id)
 	if err != nil {
@@ -295,7 +300,7 @@ func (c *KeyorixCore) updateProjectTx(ctx context.Context, audited, failClosed b
 // transaction otherwise, as UpdateProject's untagged rename). Whether commit 2 has
 // anything to do is decided on that same read, not on the request alone. A retry of
 // the same request finds the requirement on already, so only the rename runs.
-func (c *KeyorixCore) updateProjectSplit(ctx context.Context, id uint, name, description string, tagged bool, actor uint) (*models.Project, error) {
+func (c *KeyorixCore) updateProjectSplit(ctx context.Context, id uint, name string, description *string, tagged bool, actor uint) (*models.Project, error) {
 	var updated *models.Project
 	remainder := false
 	on := true
@@ -304,11 +309,11 @@ func (c *KeyorixCore) updateProjectSplit(ctx context.Context, id uint, name, des
 		if gerr != nil {
 			return gerr
 		}
-		updated, remainder = cur, name != cur.Name || description != cur.Description
+		updated, remainder = cur, name != cur.Name || (description != nil && *description != cur.Description)
 		if cur.RequireMFA {
 			return nil // already on: nothing to restrict, and no row owed
 		}
-		matched, uerr := tx.UpdateProjectFields(ctx, id, cur.Name, cur.Description, &on, c.now())
+		matched, uerr := tx.UpdateProjectFields(ctx, id, cur.Name, nil, &on, c.now())
 		if uerr != nil {
 			return translateProjectNameError(uerr)
 		}
@@ -354,11 +359,18 @@ func (c *KeyorixCore) updateProjectSplit(ctx context.Context, id uint, name, des
 }
 
 // ProjectRequiresMFA reports whether the project enforces a per-project MFA
-// requirement (ADR-037). A missing project is treated as not requiring MFA.
+// requirement (ADR-037). A missing project returns the storage error, which
+// matches storage.IsProjectNotFound (the transports treat it as not requiring
+// MFA). Any other read failure is an ErrStorageReadUnavailable (the driver cause
+// stays in errors.Unwrap for the log): the policy is unknown, so the transports
+// refuse with an outage answer, never with the "MFA required" verdict (#5787).
 func (c *KeyorixCore) ProjectRequiresMFA(ctx context.Context, projectID uint) (bool, error) {
 	project, err := c.storage.GetProject(ctx, projectID)
 	if err != nil {
-		return false, err
+		if storage.IsProjectNotFound(err) {
+			return false, err
+		}
+		return false, &storageReadFault{cause: err}
 	}
 	return project.RequireMFA, nil
 }

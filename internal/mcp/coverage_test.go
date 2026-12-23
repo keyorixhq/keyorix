@@ -146,6 +146,7 @@ func TestRequireHTTPSURL_UnknownScheme(t *testing.T) {
 // server returns a 200 with a non-null envelope but nil/absent "data" field.
 func TestGetJSON_EmptyData(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(agentPolicyHeader, "1")
 		_, _ = w.Write([]byte(`{"other_field":"value"}`))
 	}))
 	defer srv.Close()
@@ -159,6 +160,7 @@ func TestGetJSON_EmptyData(t *testing.T) {
 // TestGetJSON_MalformedJSON covers the json decode failure in getJSON.
 func TestGetJSON_MalformedJSON(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(agentPolicyHeader, "1")
 		_, _ = w.Write([]byte(`not-json`))
 	}))
 	defer srv.Close()
@@ -194,7 +196,7 @@ func TestListSecrets_HTTPError(t *testing.T) {
 	defer srv.Close()
 
 	c := mustClient(t, srv.URL, "tok")
-	_, _, err := c.ListSecrets(context.Background(), "")
+	_, _, err := c.ListSecrets(context.Background(), "", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "HTTP 500")
 }
@@ -210,6 +212,7 @@ func TestGetJSON_LargeBodyCapped(t *testing.T) {
 	// limit before finishing the read and return a decode error.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(agentPolicyHeader, "1")
 		// Write a valid prefix, then fill well past 10 MiB so LimitReader truncates.
 		_, _ = w.Write([]byte(`{"data":{"value":"`))
 		pad := make([]byte, 11<<20) // 11 MiB of 'A'
@@ -352,7 +355,7 @@ func TestToolListSecrets_MaxListCallsCapReached(t *testing.T) {
 // TestKeyorixClient_ListSecretsTruncated verifies that the KeyorixClient sets
 // the truncated flag when the server returns exactly 100 secrets.
 func TestKeyorixClient_ListSecretsTruncated(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(withProjects(func(w http.ResponseWriter, _ *http.Request) {
 		// Build a response with exactly 100 secrets.
 		type sec struct {
 			Name            string `json:"Name"`
@@ -374,7 +377,7 @@ func TestKeyorixClient_ListSecretsTruncated(t *testing.T) {
 	defer srv.Close()
 
 	c := mustClient(t, srv.URL, "tok")
-	_, truncated, err := c.ListSecrets(context.Background(), "")
+	_, truncated, err := c.ListSecrets(context.Background(), "", "")
 	require.NoError(t, err)
 	assert.True(t, truncated, "100 secrets returned → truncated must be true")
 }

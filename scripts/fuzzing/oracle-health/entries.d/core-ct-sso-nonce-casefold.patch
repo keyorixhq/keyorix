@@ -1,0 +1,12 @@
+diff --git a/internal/core/sso.go b/internal/core/sso.go
+--- a/internal/core/sso.go
++++ b/internal/core/sso.go
+@@ -1570,7 +1570,7 @@
+ 			return "", "", "", false, fmt.Errorf("id_token azp does not match the client id")
+ 		}
+ 	}
+-	if expectedNonce == "" || claims.Nonce != expectedNonce {
++	if expectedNonce == "" || !strings.EqualFold(claims.Nonce, expectedNonce) {
+ 		return "", "", "", false, fmt.Errorf("id_token nonce mismatch")
+ 	}
+ 	if strings.TrimSpace(claims.Subject) == "" {

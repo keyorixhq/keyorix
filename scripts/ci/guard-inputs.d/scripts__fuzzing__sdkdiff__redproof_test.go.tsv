@@ -1,0 +1,1 @@
+scripts/fuzzing/sdkdiff/redproof_test.go	server/http/handlers/openapi.yaml	the OpenAPI document the planted-difference check generates its operation sequence from (via loadSpec); the Go SDK sources it copies come from a keyorix-sdks checkout outside this repository and the check skips when there is none

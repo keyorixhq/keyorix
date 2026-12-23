@@ -517,7 +517,12 @@ export const RolesPoliciesPage: React.FC = () => {
             )}
 
             {/* Create Role */}
-            <Modal isOpen={createOpen} onClose={() => setCreateOpen(false)} title="New Role">
+            <Modal
+                isOpen={createOpen}
+                onClose={() => setCreateOpen(false)}
+                title="New Role"
+                closeOnOverlayClick={false}
+            >
                 <div className="space-y-4">
                     <Input
                         label="Name"

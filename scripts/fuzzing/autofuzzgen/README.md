@@ -48,7 +48,7 @@ go run scripts/fuzzing/autofuzzgen/main.go -tuples targets.json -out /tmp/afg
 #    rename to <pkg>_<name>_fuzz_test.go in the target package.
 
 # 4. Add a scripts/fuzzing/targets.d/<pkg-slug>__<FuzzName>.conf file so the rig discovers it
-#    (run scripts/fuzzing/gen-targets-conf.sh and commit targets.conf too); open a PR (DCO -s, no attribution).
+#    (targets.conf is not committed; nothing to regenerate); open a PR (DCO -s, no attribution).
 ```
 
 The model is a **lead generator**, never gating: an LLM's "looks wrong" never gates a finding, and

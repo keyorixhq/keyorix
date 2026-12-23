@@ -1,0 +1,1 @@
+AT-034-07	reorder	ADR-034	Decision	`POST /auth/mfa/verify` consumes the single-use, 5-minute, hashed challenge	the clock step moved before the challenge was issued, so the challenge is fresh

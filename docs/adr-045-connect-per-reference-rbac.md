@@ -109,5 +109,6 @@ implicit admin bypass.
 - Backward compatible: existing deployments (no grants) are unaffected; the policy is
   opt-in per connector.
 - Out of scope here (possible follow-ups): gRPC/CLI/web management surfaces for grants
-  (enforcement already covers all read transports); group-scoped grants;
+  (enforcement already covers all read transports; the gRPC grant RPCs `ListRefGrants`, `CreateRefGrant` and `DeleteRefGrant` have since been added,
+  `server/proto/keyorix.proto`); group-scoped grants;
   caching (still cautioned for stale-secret reasons).

@@ -14,8 +14,9 @@ It is checked on real data, not on a hand-made package graph:
   * the changed-file lists of the last 10 merged PRs (testdata/test-quick-shard/);
   * a change in internal/storage/store, the package that gets ci.yml's 1800 s clock:
     its leg's output must carry it as an exact line (ci.yml greps with -qx).
-The weights only move packages between shards, so nothing here depends on their values
-and a regenerated weight table cannot turn this red.
+The weights only move packages between shards, so the partition tests do not depend on
+their values. The recorded p95s do decide the per-shard timeout (ShardTimeout): a package
+whose p95 comes within 60% of the clock it would get turns that test red.
 """
 import importlib.util
 import os
@@ -162,6 +163,77 @@ class ShardSpec(unittest.TestCase):
     def test_empty_selection(self):
         q = load_script()
         self.assertEqual(q.shard_layout([], 3), [[], [], []])
+
+
+class ShardTimeout(unittest.TestCase):
+    """The per-shard `go test -timeout` the script prints (--print-timeout)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.q = load_script()
+        cls.pre = cls.q.MODULE_PREFIX
+
+    def test_bounds_and_unknown_package(self):
+        q = self.q
+        self.assertEqual(q.shard_timeout([]), q.MIN_TIMEOUT)
+        self.assertEqual(q.shard_timeout([self.pre + "no/such/package"]), q.MIN_TIMEOUT)
+        self.assertEqual(q.MIN_TIMEOUT, 480)
+        self.assertEqual(q.MAX_TIMEOUT, 1800)
+        # a fast package never gets less than today's 480 s
+        self.assertEqual(q.shard_timeout([self.pre + "internal/privateca"]), 480)
+        # the slowest package of the shard decides: >= 2x its recorded p95
+        slow = self.pre + "internal/core"
+        self.assertGreaterEqual(q.shard_timeout([slow, self.pre + "internal/privateca"]), 2 * q.package_p95(slow))
+        self.assertEqual(q.shard_timeout([slow]), q.shard_timeout([slow, self.pre + "internal/privateca"]))
+
+    def test_cap(self):
+        q = self.q
+        saved = dict(q.PACKAGE_TIMES)
+        try:
+            q.PACKAGE_TIMES["internal/core"] = (900, 1500)
+            self.assertEqual(q.shard_timeout([self.pre + "internal/core"]), q.MAX_TIMEOUT)
+        finally:
+            q.PACKAGE_TIMES.clear()
+            q.PACKAGE_TIMES.update(saved)
+
+    def test_recorded_p95_stays_within_60_percent_of_the_timeout(self):
+        # A package whose recorded p95 is within 60% of the clock it would get
+        # is one slow runner away from being killed again (the failure this
+        # replaces: 8m0s clocks on internal/core and server/http). With
+        # TIMEOUT_FACTOR 2 this only trips when the 1800 s cap binds, i.e. a
+        # package outgrew the largest clock: split it or guard its heavy tests.
+        q = self.q
+        for rel, (median, p95) in sorted(q.PACKAGE_TIMES.items()):
+            self.assertLessEqual(median, p95, rel)
+            timeout = q.shard_timeout([q.MODULE_PREFIX + rel])
+            self.assertLess(p95, 0.6 * timeout,
+                            "%s: recorded p95 %ds is within 60%% of its %ds clock" % (rel, p95, timeout))
+
+    def test_cli_print_timeout_matches_the_shard(self):
+        for i in range(3):
+            res = run_script(".github/workflows/ci.yml\n", "--shard", "%d/3" % i, "--print-timeout")
+            self.assertRegex(res.stdout, r"^\d+s\n$")
+            self.assertEqual(res.stdout.strip(), "%ds" % self.layout_timeout(i))
+        res = run_script("docs/operator/drill-upgrade.md\n", "--shard", "0/3", "--print-timeout")
+        self.assertEqual(res.stdout, "480s\n")
+
+    def layout_timeout(self, i):
+        packages = self.q.load_packages(".")
+        full = self.q.full_package_list(".", packages)
+        return self.q.shard_timeout(self.q.shard_layout(full, 3)[i])
+
+    def test_timings_from_logs_reads_ok_and_fail_lines(self):
+        import tempfile
+        log = (
+            "test-quick-root (1)\tstep\t2026-12-18T21:03:15.1Z ok  \tgithub.com/keyorixhq/keyorix/internal/core\t300.0s\n"
+            "test-quick-root (1)\tstep\t2026-12-18T21:04:15.1Z FAIL\tgithub.com/keyorixhq/keyorix/internal/core\t480.0s\n"
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
+            f.write(log)
+            f.flush()
+            res = subprocess.run([sys.executable, SCRIPT, "--timings-from-logs", f.name],
+                                 capture_output=True, text=True, check=True)
+        self.assertIn('"internal/core": (480, 480),  # n=2', res.stdout)
 
 
 if __name__ == "__main__":

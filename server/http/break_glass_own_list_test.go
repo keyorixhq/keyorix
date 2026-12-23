@@ -302,7 +302,7 @@ func TestBreakGlassOwnList_PATRestriction(t *testing.T) {
 func TestBreakGlassOwnList_ProjectMFAPolicyApplies(t *testing.T) {
 	f := newBGOwnFixture(t)
 	requireMFA := true
-	_, err := f.d.c.UpdateProject(context.Background(), f.d.projectID, "backend-api", "Backend API", &requireMFA)
+	_, err := f.d.c.UpdateProject(context.Background(), f.d.projectID, "backend-api", projDesc("Backend API"), &requireMFA)
 	require.NoError(t, err)
 
 	code, _, raw := f.list(t, f.aliceTok, f.d.projectID)

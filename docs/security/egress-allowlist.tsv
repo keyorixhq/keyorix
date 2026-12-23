@@ -12,11 +12,15 @@ cli/internal/apiclient/hardened_client.go	E16	The CLI's HTTP client (size cap, t
 cli/internal/apiclient/tlsinspect.go	E16	InspectTLS: one TLS handshake with the Keyorix server URL, for CLI TLS diagnostics
 examples/	DEV	Example programs, never built into a release artifact
 internal/acmecert/acmefake/	DEV	In-process fake ACME CA for the acme source tests: dials only the test listener on 127.0.0.1 to validate TLS-ALPN-01 and HTTP-01, imported only by _test.go files in internal/acmecert and server
+internal/acmecert/cache.go	E20	source acme: imports acme/autocert for the autocert.Cache interface and ErrCacheMiss only; opens no connection itself
+internal/acmecert/eab.go	E20	source acme: imports x/crypto/acme for the ExternalAccountBinding type only; opens no connection itself
+internal/acmecert/source.go	E20	source acme: the autocert.Manager and acme.Client that order and renew the server certificate from the ACME directory (Let's Encrypt or server.certificates.acme.directory_url), over the HTTP client server/boot_acme.go hands in
 internal/audit/siem/forwarder.go	E04	Splunk HEC / Datadog Logs / generic webhook forwarder, audit.siem.enabled
 internal/auditverify/db.go	E01	Opens the operator's database (SQLite file or PostgreSQL) to verify the audit chain
 internal/connect/awssm.go	E10	AWS Secrets Manager connector (build tag !noaws)
 internal/connect/azurekv.go	E10	Azure Key Vault connector (build tag !noazure)
 internal/connect/gcpsm.go	E10	GCP Secret Manager connector (build tag !nogcp)
+internal/connect/googleapi_client.go	E12	Shared Google REST client builder (hardened transport, timeout, no redirects) for the gcp-service-account rotation (E12) and GCP dynamic-secret (E13) backends (build tag !nogcp)
 internal/connect/hardened_client.go	E10	Shared hardened transport for the Vault and Azure connectors
 internal/connect/vault.go	E10	HashiCorp Vault connector (build tag !novault)
 internal/core/alert_escalation.go	E03	Webhook/Slack POST of an escalated anomaly alert to an admin-created notification channel
@@ -80,6 +84,7 @@ migrate/internal/azuresource/azure.go	E18	keyorix-migrate reads from Azure Key V
 migrate/internal/gcpsource/gcp.go	E18	keyorix-migrate reads from GCP Secret Manager
 migrate/internal/healthscan/client.go	E18	keyorix-migrate health scan of the source Vault
 migrate/internal/httpsafe/httpsafe.go	E18	keyorix-migrate size-capped HTTP client
+migrate/internal/vaultdiff/	DEV	Differential-test oracle: asks a throwaway Vault/OpenBao dev server named by VAULT_ADDR (loopback unless VAULTDIFF_ALLOW_REMOTE=1), redirects refused, imported only by _test.go files in migrate/internal/accessplan
 migrate/internal/vaultsource/vault.go	E18	keyorix-migrate reads from HashiCorp Vault
 operator/cmd/main.go	E15	Kubernetes operator: API server connection (controller-runtime manager)
 operator/internal/controller/keyorixsecret_controller.go	E15	Kubernetes operator: reconciles KeyorixSecret objects against the API server
@@ -91,4 +96,5 @@ server/admin/restore.go	E01	Opens a local SQLite file read-only during restore (
 server/admin/restore_postgres.go	E01	`admin restore` into a PostgreSQL target database
 server/boot_acme.go	E20	source acme: the HTTP client to the ACME directory (Let's Encrypt or server.certificates.acme.directory_url) handed to internal/acmecert, and a TCP probe of this server's own HTTPS listener before an order
 server/boot_exit_azure.go	E11	Azure sign-in probe for azure-kms at boot (!noazure half of the exit classification): imports azcore/azidentity only to classify the key provider's boot error into exit 75/78, no connection of its own
+server/tls_config.go	E20	Legacy server.http.tls.auto_cert: an autocert.Manager with the library's default client orders and renews the HTTP listener certificate from Let's Encrypt (off by default, refused by the air-gapped build)
 server/wire_sso.go	E08	OIDC discovery at boot and the SSO HTTP client (ssoIdPHTTPClient, also the code-exchange client), sso.providers[]

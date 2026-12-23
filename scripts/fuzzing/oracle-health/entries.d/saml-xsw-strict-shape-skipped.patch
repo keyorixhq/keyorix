@@ -1,0 +1,20 @@
+diff --git a/internal/saml/provider.go b/internal/saml/provider.go
+--- a/internal/saml/provider.go
++++ b/internal/saml/provider.go
+@@ -262,7 +262,6 @@ func (p *Provider) ParseResponse(r *http.Request, possibleRequestIDs []string)
+ 	strictNameID, err := strictAssertionShape(r)
+ 	if err != nil {
+ 		log.Printf("saml: provider %q: response validation failed: %v", p.name, err)
+-		return nil, errInvalidSAMLResponse
+ 	}
+ 	assertion, err := p.parseResponseRecovered(r, possibleRequestIDs)
+ 	if err != nil {
+@@ -277,7 +276,7 @@ func (p *Provider) ParseResponse(r *http.Request, possibleRequestIDs []string)
+ 	}
+ 	// The library binds Subject.NameID by local name only; confirm the identifier it
+ 	// authenticated is the one our namespace-strict parse found.
+-	if assertion.Subject == nil || assertion.Subject.NameID == nil || assertion.Subject.NameID.Value != strictNameID {
++	if assertion.Subject == nil || assertion.Subject.NameID == nil || (strictNameID != "" && assertion.Subject.NameID.Value != strictNameID) {
+ 		log.Printf("saml: provider %q: response validation failed: library NameID differs from the namespace-strict NameID", p.name)
+ 		return nil, errInvalidSAMLResponse
+ 	}

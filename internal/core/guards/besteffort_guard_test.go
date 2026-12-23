@@ -22,10 +22,12 @@
 package guards
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/besteffortguard"
+	"github.com/keyorixhq/keyorix/internal/guardrules"
 )
 
 const (
@@ -154,22 +156,45 @@ func TestBestEffortGuard_ExemptionGuardsHoldInSource(t *testing.T) {
 // once — indistinguishable from a clean package, and worse, because it looks
 // like evidence.
 func TestBestEffortGuard_ScanPreconditionHolds(t *testing.T) {
-	res := besteffortScan(t)
-	if res.Stats.FuncsWithWrite < besteffortMinFuncsWithWrite {
-		t.Errorf("besteffort guard: scan detected writes in only %d function(s) of %d, floor is %d -- the write-verb "+
+	for _, f := range besteffortFloorFindings(besteffortScan(t).Stats) {
+		t.Error(f)
+	}
+}
+
+// besteffortFloorFindings is the decision of the test above, pure so that
+// TestBestEffortGuard_FloorCalibration can feed it a collapsed scan.
+func besteffortFloorFindings(st besteffortguard.Stats) []string {
+	var out []string
+	if st.FuncsWithWrite < besteffortMinFuncsWithWrite {
+		out = append(out, fmt.Sprintf("besteffort guard: scan detected writes in only %d function(s) of %d, floor is %d -- the write-verb "+
 			"matcher has stopped recognising storage writes, so every \"post-write\" verdict above is vacuous",
-			res.Stats.FuncsWithWrite, res.Stats.Funcs, besteffortMinFuncsWithWrite)
+			st.FuncsWithWrite, st.Funcs, besteffortMinFuncsWithWrite))
 	}
-	if res.Stats.DiscardSites < besteffortMinDiscardSites {
-		t.Errorf("besteffort guard: scan found only %d discard site(s) anywhere in the package, floor is %d -- the "+
-			"discard matcher has stopped matching", res.Stats.DiscardSites, besteffortMinDiscardSites)
+	if st.DiscardSites < besteffortMinDiscardSites {
+		out = append(out, fmt.Sprintf("besteffort guard: scan found only %d discard site(s) anywhere in the package, floor is %d -- the "+
+			"discard matcher has stopped matching", st.DiscardSites, besteffortMinDiscardSites))
 	}
-	if res.Stats.ProtectedDiscards < besteffortMinProtectedDiscards {
-		t.Errorf("besteffort guard: scan classified only %d post-write discard(s) as already panic-safe, floor is %d -- "+
+	if st.ProtectedDiscards < besteffortMinProtectedDiscards {
+		out = append(out, fmt.Sprintf("besteffort guard: scan classified only %d post-write discard(s) as already panic-safe, floor is %d -- "+
 			"the panicSafetyIndex has stopped deriving protection. Since this package's hit count is legitimately zero, "+
 			"this number is the main thing standing between \"clean\" and \"the scanner resolved nothing\".",
-			res.Stats.ProtectedDiscards, besteffortMinProtectedDiscards)
+			st.ProtectedDiscards, besteffortMinProtectedDiscards))
 	}
+	return out
+}
+
+// TestBestEffortGuard_FloorCalibration (RATCHET-MUTANT-1): ScanPreconditionHolds
+// accepts a scan exactly at each floor and rejects each collapsed matcher.
+func TestBestEffortGuard_FloorCalibration(t *testing.T) {
+	at := besteffortguard.Stats{Funcs: 1000, FuncsWithWrite: besteffortMinFuncsWithWrite, DiscardSites: besteffortMinDiscardSites, ProtectedDiscards: besteffortMinProtectedDiscards}
+	with := func(f func(*besteffortguard.Stats)) besteffortguard.Stats { st := at; f(&st); return st }
+	guardrules.Calibrate(t, besteffortFloorFindings,
+		guardrules.Clean("scan exactly at every floor", at),
+		guardrules.Mutant("write matcher finds nothing", with(func(s *besteffortguard.Stats) { s.FuncsWithWrite = 0 }), "write-verb"),
+		guardrules.Mutant("write matcher one under the floor", with(func(s *besteffortguard.Stats) { s.FuncsWithWrite-- }), "write-verb"),
+		guardrules.Mutant("discard matcher finds nothing", with(func(s *besteffortguard.Stats) { s.DiscardSites = 0 }), "discard matcher"),
+		guardrules.Mutant("panic-safety derivation finds nothing", with(func(s *besteffortguard.Stats) { s.ProtectedDiscards = 0 }), "panicSafetyIndex"),
+	)
 }
 
 // TestBestEffortGuard_DerivedSafeCalleesAreRecognised asserts the scanner still

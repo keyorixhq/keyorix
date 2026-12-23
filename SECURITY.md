@@ -191,8 +191,10 @@ Keyorix server runs **entirely within your perimeter**:
 - Session tokens, personal access tokens and machine tokens are stored only as
   SHA-256 hashes, never in plaintext, and API client secrets are stored hashed
   too. TOTP shared secrets cannot be hashed and are encrypted at rest.
-- Every secret access and every administrative action is written to a hash-chained,
-  tamper-evident audit log in your database (an administrator can run an explicit,
+- Secret reads and changes and administrative actions are written to a hash-chained,
+  tamper-evident audit log in your database. Successful secret reads are audited
+  unless the operator sets `storage.database.insecure_audit_skip_reads`, which is
+  off by default (an administrator can run an explicit,
   audited purge of old events; see `docs/compliance/AUDIT-LOG-PROVISIONS.md`).
 - RBAC is enforced at the API level, not the UI.
 
@@ -323,7 +325,7 @@ Download releases only from `github.com/keyorixhq/keyorix/releases` over HTTPS.
 - External contributions require DCO sign-off (`git commit -s` — see
   [CONTRIBUTING.md](CONTRIBUTING.md)) and maintainer review. Branch protection
   on `main` is a GitHub ruleset requiring every required CI check to pass
-  before a PR can merge, via a merge queue (squash-only); force-pushing or
+  before a PR can merge, via a merge queue; force-pushing or
   deleting `main` is blocked outright. **Correction (2026-10-05):** this
   page previously stated that enforcement has "no bypass, including for
   maintainers." Reading the live ruleset directly showed a standing

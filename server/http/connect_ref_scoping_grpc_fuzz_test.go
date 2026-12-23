@@ -237,6 +237,10 @@ func FuzzConnectRefScopingGRPC(f *testing.F) {
 		"allowed/./prefix/x",    // dot segment -- must deny
 		"other/ref",             // outside scope entirely -- must deny
 		"",
+		"allowed/prefix/\x00",    // NUL in scope -- refused on both transports (#5858)
+		"other/\x00x",            // NUL outside scope -- must deny
+		"allowed/prefi\x00x",     // NUL breaking the prefix -- must deny
+		"allowed/prefix/../\x00", // NUL after traversal -- must deny
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -263,6 +267,11 @@ func runCRSIteration(t *testing.T, cw crsWorld, ref string) {
 	if !utf8.ValidString(ref) {
 		return
 	}
+	// A NUL byte is refused on both transports before the handler: REST answers 400
+	// (RejectNULInput), gRPC InvalidArgument (NULInputInterceptor; #5858,
+	// INV-GRPC-nul-input-refused-before-handler). So even a ref inside the granted
+	// prefix must be denied on both, and the positive control below does not apply.
+	nulRef := strings.ContainsRune(ref, 0)
 
 	doREST := func(tok string) (bool, string) {
 		body, _ := json.Marshal(map[string]string{"ref": ref})
@@ -318,6 +327,12 @@ func runCRSIteration(t *testing.T, cw crsWorld, ref string) {
 			t.Fatalf("[%s] OVER-GRANT/TRAVERSAL(gRPC): ref %q resolved outside grant prefix %q", w.backend, ref, crsGrantPrefix)
 		}
 	} else {
+		if nulRef {
+			if restOK || grpcOK {
+				t.Fatalf("[%s] NUL REF ACCEPTED: ref %q in scope resolved (REST=%v, gRPC=%v), both must refuse a NUL", w.backend, ref, restOK, grpcOK)
+			}
+			return
+		}
 		// Positive control (non-vacuous): an in-scope ref must actually be allowed on
 		// both transports -- a harness that denied everything could not pass this.
 		if !restOK {

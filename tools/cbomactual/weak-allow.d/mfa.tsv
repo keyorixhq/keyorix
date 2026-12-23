@@ -1,0 +1,2 @@
+# file	func	token	reason (all four columns required; a row that matches no reference is reported STALE-ALLOW)
+internal/core/mfa.go	KeyorixCore.validateTOTPStep	SHA-1	RFC 6238 TOTP default (HMAC-SHA-1) that authenticator apps expect; refused under FIPS enforcement (see totpFIPSEnforced guard in the same function); not used for any stored or transmitted integrity claim

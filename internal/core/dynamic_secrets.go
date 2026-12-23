@@ -239,8 +239,8 @@ func (c *KeyorixCore) CreateDynamicSecretConfig(ctx context.Context, req *Create
 		if err := tx.SetDynamicSecretConfigAdminDSN(ctx, row.ID, row.AdminDSNEnc, row.AdminDSNMeta); err != nil {
 			return fmt.Errorf("failed to persist encrypted admin DSN: %w", err)
 		}
-		pid := row.ProjectID
-		c.writeAuditEventFullOn(ctx, tgt, "dynamic_secret.config_created", nil, nil, &pid, "",
+		pid, actor := row.ProjectID, req.ActorID
+		c.writeAuditEventFullOn(ctx, tgt, "dynamic_secret.config_created", &actor, nil, &pid, "",
 			fmt.Sprintf("dynamic-secret config %q (%s) created in project %d", row.Name, row.BackendType, row.ProjectID))
 		c.auditAdminDSNTransportAllowedOnSave(ctx, tgt, req.ActorID, row, transportWeakness)
 		cfg = row
@@ -254,6 +254,9 @@ func (c *KeyorixCore) CreateDynamicSecretConfig(ctx context.Context, req *Create
 func validateCreateDynamicSecretConfigRequest(req *CreateDynamicSecretConfigRequest) error {
 	if req.Name == "" || req.ProjectID == 0 || req.AdminDSN == "" {
 		return validationErrorf("name, project_id and admin_dsn are required")
+	}
+	if err := checkNameText("dynamic-secret config name", "name", req.Name); err != nil {
+		return validationError(err)
 	}
 	if req.MaxTTLSeconds > 0 && req.DefaultTTLSeconds > req.MaxTTLSeconds {
 		return validationErrorf("default_ttl_seconds (%d) cannot exceed max_ttl_seconds (%d)", req.DefaultTTLSeconds, req.MaxTTLSeconds)
@@ -769,6 +772,13 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 		// fe's own text, with its per-backend reason, is in the log line above, not in the
 		// row an admin reads in the UI and API.
 		refusedOption := "" // named in the audit row; the driver error is not
+		// #5597: the target answered "already gone" but that answer could not be confirmed as
+		// the real API's or database's. The lease stays revoke_failed (unrevoked, retried by the
+		// sweep, counted live), marked as unconfirmed so an operator can tell it from a plain failure.
+		if errors.Is(rerr, dsn.ErrRevokeUnconfirmed) {
+			lease.RevokeError = "revocation unconfirmed: the target answered that the credential is already gone, but that answer could not be confirmed; the credential may still be live and the revoke is retried"
+			refusedOption = ": revocation unconfirmed (the target's not-found answer could not be confirmed)"
+		}
 		if fe, ok := errors.AsType[*dsn.ForbiddenOptionError](rerr); ok {
 			lease.RevokeError = fmt.Sprintf("backend revoke refused: admin_dsn option %q blocks the revoke; drop the lease's role by hand (the reason is in the server log)", fe.Option)
 			refusedOption = fmt.Sprintf(": admin_dsn option %q refused", fe.Option)

@@ -308,14 +308,17 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Sign-in and sessions
 
-- **The CLI cannot complete a WebAuthn passkey second factor.** An account whose only second
-  factor is a passkey cannot sign in with `keyorix login`.
-  - You see: `this account's only second factor is a WebAuthn passkey, which this CLI cannot
-    complete` (`cli/cmd/login.go`).
+- **Passkey (WebAuthn) sign-in is not available in the CLI or the web UI.** Passkeys are a
+  server API only, off by default (`webauthn.enabled`); no shipped client completes the
+  ceremony. An account whose only second factor is a passkey cannot sign in with
+  `keyorix login` or in the web UI.
+  - You see: `this account's only second factor is a WebAuthn passkey, and passkey sign-in is
+    not available yet` (`cli/cmd/login.go`).
   - Data or access: access only; the account is not locked and nothing is exposed.
-  - Workaround: sign in with the web UI, or create a personal access token there and set
-    `KEYORIX_TOKEN` for CLI use (the CLI's own error says so). WebAuthn is for interactive
-    human login, not for PAT, machine or OIDC paths.
+  - Workaround: use an existing personal access token (`KEYORIX_TOKEN`), or have an
+    administrator reset the account's second factor (`keyorix mfa-reset`, or on the server
+    host `keyorix-server admin reset-mfa`; see [lost-totp-runbook.md](lost-totp-runbook.md)),
+    then enrol an authenticator app at the next sign-in.
   - Tracked: ADR-036, "Deferred". Fix trigger: none set.
 - **WebAuthn policy is fixed.** The only settings are `webauthn.rp_id`, `rp_display_name` and
   `rp_origins`. There is no "remember this device" skip, no per-credential user-verification
@@ -382,7 +385,7 @@ The status of every runbook gap, with the command or test that proves it, is in
   (`TestLoadArchive_GroupsWithoutSCIMManagedRestoreNative`, `internal/backupfmt/loader_group_scim_managed_test.go`).
   - You see: on the IdP side, a failed sync of an existing group (read, rename, member change or
     delete) with `404` and the SCIM detail `group not found`
-    (`server/http/handlers/scim_errors.go:60`). A native group is absent from `GET /scim/v2/Groups`
+    (`classifySCIMError` in `server/http/handlers/scim_errors.go`). A native group is absent from `GET /scim/v2/Groups`
     and from its count. If the IdP then tries to create the group again it gets `409`, because the
     name is taken, and nothing is renamed or deleted
     (`TestSCIM_GroupNameOfNativeGroup_Is409AndNativeUntouched`, `server/http/handlers/scim_group_name_collision_test.go`).
@@ -492,18 +495,15 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Kubernetes operator
 
-- **A 403 from anything in front of Keyorix counts as "access revoked" and wipes the target
-  Secret under `prunePolicy: Delete`.** The operator reads every HTTP 403 from
-  `GET /api/v1/secrets/value?ref=` as `ErrSecretGone` (`operator/internal/keyorix/client.go`,
-  `case http.StatusForbidden`), including a 403 that a WAF, an ingress or a proxy sends without
-  the request reaching Keyorix. A 404 no longer has this problem: it counts as gone only with
-  the server's `details.reason: "secret_not_found"` (`INV-KOP-gone-only-on-server-reason`). What
-  you see: `Ready=False`, reason `UpstreamSecretGone`, and the target Secret deleted, behind the
-  mass-revocation circuit breaker when several `KeyorixSecret`s share a token. Data is not
-  exposed; a workload loses a Secret it should still have. Workaround: set
-  `spec.prunePolicy: Keep` on resources behind such a proxy, or make sure nothing in front of
-  Keyorix answers 403 for `/api/v1/secrets/value`. No operator issue yet; the same gap in
-  the k8s-sync agent is #5593. No fix date.
+- **Removing a workload's grant does not clear the operator's synced copy.** A 403 from
+  `GET /api/v1/secrets/value?ref=` without a recognised code is `ErrAccessDenied`, never
+  "gone" (#5977): the target Secret is kept, `Ready=False` with reason `KeyorixAccessDenied`,
+  and the controller retries. This is deliberate: no 403 proves a revocation, and a WAF, an
+  ingress, a proxy or a network rule answers 403 too (decision K8SSYNC-GONE-1-403, the same
+  rule as the k8s-sync agent). Workaround: to clear the copy, delete the secret in Keyorix
+  (the server's reasoned 404 removes it under `prunePolicy: Delete`), suspend it with *Also
+  clear copies synced to Kubernetes clusters*, or delete the `KeyorixSecret`. Not planned to
+  change: the server sends no revocation reason a 403 could carry.
 
 ## Tenancy
 
@@ -527,6 +527,16 @@ The status of every runbook gap, with the command or test that proves it, is in
   ([SUPPORT.md](../../SUPPORT.md), [SECURITY.md](../../SECURITY.md#supported-versions-pre-10)).
   - Workaround: for Medium and Low fixes, upgrade to the current minor.
   - Tracked: ADR-067. Fix trigger: v1.0, the first LTS.
+- **Offline update bundles are not usable with v0.97.0.** The v0.97.0 binaries embed no
+  update-signing key, so `keyorix bundle verify` and `bundle import` refuse every
+  bundle. No published release embeds a key yet and no official bundle is published.
+  - Workaround: upgrade an air-gapped install by replacing the binary or image and verifying
+    it as in [verifying-releases.md](verifying-releases.md).
+  - Tracked: [embedded-keys-caveat.md](../security/embedded-keys-caveat.md) (EMBEDDED-KEY-CAVEAT).
+- **The v0.97.0 CLI shows the typed second-factor code.** `mfa activate` and `mfa stepup`
+  show the typed code (TOTP, or a recovery code at `mfa stepup`) on screen. Hidden on `main`.
+  - Workaround: none in v0.97.0.
+  - Tracked: CLI-PROMPT-ECHO-1 (fixed on `main`, in no release yet).
 
 ## Fixed: no longer limitations
 
@@ -574,6 +584,12 @@ hash equals the hash a signed artifact certified, keeps the modified bytes in a 
 record, and checkpoints resume. The chain then reads `REPAIRED` (`verify-audit` exit 5), never
 valid ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 7, option 4). **It is on
 `main` and in no release yet.** A modified row with no surviving original copy, or no signed
-artifact certifying its original hash, still stays `BROKEN`. Proof: `TestRepairRow_Command_NothingWithoutConfirmThenRepaired`
+artifact certifying its original hash, still stays `BROKEN`; a restart of the chain with a signed
+break marker for that case is designed in [ADR-134](../adr-134-audit-segment-restart.md)
+(accepted 2026-12-22, not built). The recovery key and the two names are **not** two-person
+control: `admin recovery-key rotate` asks for neither the old key nor the passphrase, so one person
+with the passphrase and a shell on the host can rotate the key and repair alone with two typed
+names. Custody is one secret, the passphrase. A rotation shows afterwards as an
+`admin.recovery_key.rotated` event ("now generation N") in the chain. Proof: `TestRepairRow_Command_NothingWithoutConfirmThenRepaired`
 and `TestRepairRow_OriginalSources` (`server/admin`) and `TestRepairRow_CrashAtEachStep_ReadsBrokenThenResumes`
 (`internal/core`), each on SQLite and PostgreSQL, and `scripts/drills/repair-row.sh`.

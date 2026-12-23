@@ -1,0 +1,1413 @@
+rank	score	state	file	line	func	class	product	reachable	recent	adr_row	detail
+1	16	unit-only	internal/crypto/exec_provider.go	184	(ExecKeyProvider).KEK	exec	y	y	y	n	os/exec.CommandContext
+2	16	neither	internal/solewriter/poller.go	120	(Guard).pollOnce	sql-built	y	y	y	n	ExecContext with a built query string
+3	16	neither	internal/solewriter/poller.go	128	(Guard).pollOnce	sql-built	y	y	y	n	QueryRowContext with a built query string
+4	16	neither	internal/solewriter/solewriter.go	341	(Guard).start	sql-built	y	y	y	n	QueryRowContext with a built query string
+5	15	unit-only	internal/backupfmt/legacy_columns.go	145	ensureRawColumn	sql-built	y	y	y	n	Exec with a built query string
+6	15	unit-only	internal/dynamic/mysql.go	115	(MySQLEngine).Issue	sql-built	y	y	y	n	ExecContext with a built query string
+7	15	unit-only	internal/dynamic/mysql.go	125	(MySQLEngine).Issue	sql-built	y	y	y	n	ExecContext with a built query string
+8	15	unit-only	internal/dynamic/mysql.go	147	dropUserOnPanic	sql-built	y	y	y	n	ExecContext with a built query string
+9	15	unit-only	internal/dynamic/mysql.go	182	(MySQLEngine).Revoke	sql-built	y	y	y	n	ExecContext with a built query string
+10	15	unit-only	internal/dynamic/mysql.go	282	killUserConnections	sql-built	y	y	y	n	ExecContext with a built query string
+11	15	unit-only	internal/dynamic/postgres.go	289	(PostgresEngine).Issue	sql-built	y	y	y	n	Exec with a built query string
+12	15	unit-only	internal/dynamic/postgres.go	298	(PostgresEngine).Issue	sql-built	y	y	y	n	Exec with a built query string
+13	15	unit-only	internal/dynamic/postgres.go	324	(PostgresEngine).Revoke	sql-built	y	y	y	n	Exec with a built query string
+14	15	unit-only	internal/dynamic/postgres.go	325	(PostgresEngine).Revoke	sql-built	y	y	y	n	Exec with a built query string
+15	15	unit-only	internal/dynamic/postgres.go	326	(PostgresEngine).Revoke	sql-built	y	y	y	n	Exec with a built query string
+16	15	unit-only	internal/dynamic/postgres.go	345	(PostgresEngine).Renew	sql-built	y	y	y	n	Exec with a built query string
+17	14	unit-only	internal/crypto/passphrase.go	272	readPassphraseStdin	crypto-compare	y	y	y	n	subtle.ConstantTimeCompare
+18	14	unit-only	internal/crypto/tpm_blob.go	153	kekIDMatches	crypto-compare	y	y	y	n	subtle.ConstantTimeCompare
+19	14	neither	internal/encryption/fault_hooks.go	146	applyWriteFault	path	y	y	y	n	os.OpenFile non-constant path
+20	14	neither	internal/encryption/keymanager_lifecycle.go	436	(KeyManager).ensureWrappedDEKExists	path	y	y	y	n	os.Remove non-constant path
+21	14	unit-only	internal/encryption/keymanager_rotation.go	315	(KeyManager).settleUnboundPendingDEK	crypto-compare	y	y	y	n	subtle.ConstantTimeCompare
+22	14	unit-only	internal/k8ssync/health.go	139	(Status).HandlerWithToken	crypto-compare	y	y	y	n	subtle.ConstantTimeCompare
+23	14	neither	internal/privateca/passphrase.go	125	writeExport	path	y	y	y	n	os.Remove non-constant path
+24	14	neither	internal/storage/store/role_permission_generation_integrity.go	594	expireNewerTriggerDef	sql-built	y	y	y	y	Exec with a built query string
+25	14	neither	internal/storage/store/role_permission_generation_integrity.go	1053	(triggerIntegrityChecker).preRepairInvalidate	sql-built	y	y	y	y	Exec with a built query string
+26	14	neither	internal/storage/store/role_permission_generation_integrity.go	1131	(triggerIntegrityChecker).check	sql-built	y	y	y	y	Exec with a built query string
+27	14	neither	internal/storage/store/role_permission_generation_integrity.go	1215	(triggerIntegrityChecker).checkRepairFirst	sql-built	y	y	y	y	Exec with a built query string
+28	13	unit-only	internal/acmecert/source.go	237	(Source).redirect	redirect	y	y	y	n	http.Redirect
+29	13	unit-only	internal/backupfmt/legacy_columns.go	79	carryLegacyColumn	path	y	y	y	n	os.Open non-constant path
+30	13	unit-only	internal/crypto/key_file_write.go	50	writeKeyFileAtomic	path	y	y	y	n	os.Remove non-constant path
+31	13	unit-only	internal/crypto/key_file_write.go	54	writeKeyFileAtomic	path	y	y	y	n	os.Remove non-constant path
+32	13	unit-only	internal/crypto/kms_provider.go	89	(KMSKeyProvider).KEK	path	y	y	y	n	path/filepath.Join non-constant element
+33	13	unit-only	internal/crypto/shamir_provider.go	167	readShareFile	readall	y	y	y	n	ReadAll without a limit reader at the call
+34	13	unit-only	internal/dynamic/kubernetes.go	321	newRealK8sMinterWith	path	y	y	y	n	os.ReadFile non-constant path
+35	13	unit-only	internal/dynamic/kubernetes.go	326	newRealK8sMinterWith	path	y	y	y	n	os.ReadFile non-constant path
+36	13	unit-only	internal/dynamic/kubernetes.go	609	(realK8sMinter).getBounded	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+37	13	neither	internal/encryption/dek_epoch.go	635	(rotationEpochFence).lockSweptTables	sql-built	y	n	y	n	Exec with a built query string
+38	13	unit-only	internal/encryption/keymanager_rotation.go	186	(KeyManager).deleteBackupFiles	path	y	y	y	n	os.Remove non-constant path
+39	13	unit-only	internal/encryption/keymanager_rotation.go	263	(KeyManager).movePendingDEKAside	path	y	y	y	n	path/filepath.Join non-constant element
+40	13	unit-only	internal/encryption/keymanager_rotation.go	265	(KeyManager).movePendingDEKAside	path	y	y	y	n	path/filepath.Join non-constant element
+41	13	unit-only	internal/encryption/keymanager_rotation.go	269	(KeyManager).movePendingDEKAside	path	y	y	y	n	os.Rename non-constant path
+42	13	unit-only	internal/encryption/tpm_has_data.go	52	keyMaterialExists	path	y	y	y	n	path/filepath.Join non-constant element
+43	13	unit-only	internal/encryption/tpm_has_data.go	56	keyMaterialExists	path	y	y	y	n	path/filepath.Join non-constant element
+44	13	unit-only	internal/encryption/unwrap_hints.go	84	newestMigrateBackup	path	y	y	y	n	path/filepath.Join non-constant element
+45	13	unit-only	internal/guardrules/rollout.go	137	(reportOnly).summary	path	y	y	y	n	os.OpenFile non-constant path
+46	13	unit-only	internal/integrity/checks.go	248	keylimeInProc	path	y	y	y	n	os.ReadDir non-constant path
+47	13	unit-only	internal/integrity/checks.go	248	keylimeInProc	path	y	y	y	n	path/filepath.Join non-constant element
+48	13	unit-only	internal/integrity/checks.go	256	keylimeInProc	path	y	y	y	n	path/filepath.Join non-constant element
+49	13	unit-only	internal/k8ssync/rest_sink.go	408	(RESTSink).newRequest	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+50	13	unit-only	internal/k8ssync/rest_sink.go	410	(RESTSink).newRequest	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+51	13	unit-only	internal/mcp/keyorix.go	239	(KeyorixClient).getJSON	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+52	13	unit-only	internal/notifychan/chat.go	112	(ChatSink).send	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+53	13	unit-only	internal/notifychan/webhook.go	160	(WebhookSink).send	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+54	13	unit-only	internal/privateca/ca.go	309	removeQuiet	path	y	y	y	n	os.Remove non-constant path
+55	13	unit-only	internal/privateca/passphrase.go	86	checkExportPath	path	y	y	y	n	path/filepath.Join non-constant element
+56	13	unit-only	internal/privateca/passphrase.go	119	writeExport	path	y	y	y	n	os.OpenFile non-constant path
+57	13	unit-only	internal/privateca/passphrase.go	158	syncDir	path	y	y	y	n	os.Open non-constant path
+58	13	unit-only	internal/securefiles/securefiles.go	234	SecureOpenBeneath	path	y	y	y	n	path/filepath.Join non-constant element
+59	13	unit-only	internal/securefiles/securefiles.go	430	SecureDeleteFile	path	y	y	y	n	os.OpenFile non-constant path
+60	13	unit-only	internal/securefiles/securefiles.go	455	SecureDeleteFile	path	y	y	y	n	os.Remove non-constant path
+61	13	neither	internal/solewriter/fence.go	376	(Guard).InstallFence	sql-built	y	n	y	n	QueryRowContext with a built query string
+62	13	neither	internal/solewriter/fence.go	394	(Guard).InstallFence	sql-built	y	n	y	n	QueryRowContext with a built query string
+63	13	neither	internal/solewriter/fence.go	560	removeFence	sql-built	y	n	y	n	QueryRowContext with a built query string
+64	12	neither	internal/acmecert/source.go	271	(Source).GetCertificate	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+65	12	neither	internal/audit/siem/spool.go	217	(spool).rewrite	path	y	y	n	n	os.Remove non-constant path
+66	12	neither	internal/audit/siem/spool.go	223	(spool).rewrite	path	y	y	n	n	os.Remove non-constant path
+67	12	neither	internal/servercert/byo.go	184	(Validator).Check	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+68	12	neither	internal/servercert/byo.go	386	NewBYOReloader	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+69	12	unit-only	internal/storage/sqlitedialect/migrator.go	246	(Migrator).HasConstraint	sql-built	y	n	y	n	Raw with a built query string
+70	12	unit-only	internal/verifierflip/engine.go	161	GzipTarDigest	archive	y	n	y	n	compress/gzip.NewReader (decompression)
+71	12	unit-only	internal/verifierflip/engine.go	166	GzipTarDigest	archive	y	n	y	n	archive/tar.NewReader
+72	12	unit-only	server/admin/recovery_key_ceremony.go	544	(keyCeremony).check	crypto-compare	y	y	y	y	subtle.ConstantTimeCompare
+73	12	neither	server/admin/recovery_key_unattended.go	185	(recoveryKeyDelivery).deliver	path	y	y	y	y	os.Remove non-constant path
+74	12	neither	server/admin/recovery_sheet.go	182	writeRecoverySheet	path	y	y	y	y	os.Remove non-constant path
+75	12	neither	server/http/router.go	268	NewRouter	path	y	y	y	y	path/filepath.Join non-constant element
+76	12	neither	server/http/router.go	284	NewRouter	path	y	y	y	y	path/filepath.Join non-constant element
+77	12	unit-only	server/http/router.go	1660	metricsHandlerFor	crypto-compare	y	y	y	y	subtle.ConstantTimeCompare
+78	11	neither	cmd/statemapgen/main.go	37	main	path	y	n	y	n	path/filepath.Join non-constant element
+79	11	unit-only	internal/audit/siem/spool.go	228	(spool).rewrite	path	y	y	n	n	os.Remove non-constant path
+80	11	unit-only	internal/auditverify/anchor_publish.go	78	PublishAnchorFile	path	y	y	y	y	path/filepath.Join non-constant element
+81	11	unit-only	internal/auditverify/anchor_publish.go	87	PublishAnchorFile	path	y	y	y	y	os.Remove non-constant path
+82	11	unit-only	internal/auditverify/anchor_publish.go	141	syncDir	path	y	y	y	y	os.Open non-constant path
+83	11	neither	internal/besteffortguard/scan.go	244	parsePackageFiles	path	y	n	y	n	path/filepath.Join non-constant element
+84	11	unit-only	internal/config/config.go	401	ResolvedPath	path	y	y	y	y	path/filepath.Join non-constant element
+85	11	unit-only	internal/config/config.go	725	Save	path	y	y	y	y	path/filepath.Join non-constant element
+86	11	unit-only	internal/config/database_tls.go	49	resolveConfigRelativeFile	path	y	y	y	y	path/filepath.Join non-constant element
+87	11	unit-only	internal/config/key_paths.go	89	(EncryptionConfig).CheckRelativeKeyPathBase	path	y	y	y	y	path/filepath.Join non-constant element
+88	11	unit-only	internal/config/key_paths.go	89	(EncryptionConfig).CheckRelativeKeyPathBase	path	y	y	y	y	path/filepath.Join non-constant element
+89	11	unit-only	internal/config/roundtrip.go	48	SaveFields	path	y	y	y	y	path/filepath.Join non-constant element
+90	11	unit-only	internal/config/roundtrip.go	60	SaveFields	yaml	y	y	y	y	yaml.Unmarshal
+91	11	unit-only	internal/core/audit_checkpoint.go	987	writeFileAtomic0600	path	y	y	y	y	os.MkdirAll non-constant path
+92	11	unit-only	internal/core/audit_checkpoint.go	995	writeFileAtomic0600	path	y	y	y	y	os.Remove non-constant path
+93	11	unit-only	internal/core/audit_checkpoint.go	1008	writeFileAtomic0600	path	y	y	y	y	os.Chmod non-constant path
+94	11	unit-only	internal/core/audit_checkpoint.go	1011	writeFileAtomic0600	path	y	y	y	y	os.Rename non-constant path
+95	11	unit-only	internal/core/audit_seal_accept.go	639	(KeyorixCore).readAuditWitness	path	y	y	y	y	os.ReadFile non-constant path
+96	11	unit-only	internal/core/dsn/hostless.go	68	urlHostCandidates	url-parse	y	y	y	n	url.Parse
+97	11	unit-only	internal/core/dsn/revoke_target.go	333	redisRevokeAddrs	url-parse	y	y	y	n	url.Parse
+98	11	unit-only	internal/core/dsn/revoke_target.go	360	kubernetesRevokeTarget	url-parse	y	y	y	n	url.Parse
+99	11	unit-only	internal/core/rules/scim_token.go	95	CheckSCIMTokenShape	crypto-compare	y	n	y	n	subtle.ConstantTimeCompare
+100	11	unit-only	internal/crypto/azurekms/azurekms.go	86	versionMAC	crypto-prim	y	y	y	n	crypto/hmac.New
+101	11	unit-only	internal/crypto/azurekms/azurekms.go	154	validateKeyVaultHost	url-parse	y	y	y	n	url.Parse
+102	11	unit-only	internal/crypto/azurekms/azurekms.go	222	parseKeyID	url-parse	y	y	y	n	url.Parse
+103	11	unit-only	internal/cryptoinventory/cert.go	63	certificatesFromPEM	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+104	11	unit-only	internal/cryptoinventory/saml.go	113	samlCertInfo	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+105	11	unit-only	internal/dynamic/mongodb.go	259	connectMongoTracked	url-parse	y	y	y	n	url.Parse
+106	11	unit-only	internal/dynamic/nosql_transport.go	65	(MongoEngine).AdminDSNTransportWeakness	url-parse	y	y	y	n	url.Parse
+107	11	unit-only	internal/dynamic/postgres.go	212	postgresDSNOwnPassword	url-parse	y	y	y	n	url.Parse
+108	11	unit-only	internal/dynamic/redis.go	253	redisDSNWithoutSkipVerify	url-parse	y	y	y	n	url.Parse
+109	11	neither	internal/encryption/keymanager_kek_rotation.go	241	(KeyManager).commitNewKEKFiles	path	y	n	y	n	os.Remove non-constant path
+110	11	neither	internal/encryption/keymanager_kek_rotation.go	241	(KeyManager).commitNewKEKFiles	path	y	n	y	n	path/filepath.Join non-constant element
+111	11	neither	internal/encryption/keymanager_kek_rotation.go	242	(KeyManager).commitNewKEKFiles	path	y	n	y	n	os.Remove non-constant path
+112	11	neither	internal/encryption/keymanager_rewrap.go	138	(KeyManager).RewrapDEKWithPrepare	path	y	n	y	n	os.Remove non-constant path
+113	11	neither	internal/encryption/keymanager_rotation.go	91	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	os.Remove non-constant path
+114	11	neither	internal/encryption/keymanager_rotation.go	91	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	path/filepath.Join non-constant element
+115	11	neither	internal/encryption/keymanager_rotation.go	107	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	os.Remove non-constant path
+116	11	neither	internal/encryption/keymanager_rotation.go	107	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	path/filepath.Join non-constant element
+117	11	neither	internal/encryptionops/key_secret.go	512	UnpackKeySecret	path	y	n	y	n	path/filepath.Join non-constant element
+118	11	neither	internal/encryptionops/key_secret.go	514	UnpackKeySecret	path	y	n	y	n	path/filepath.Join non-constant element
+119	11	neither	internal/encryptionops/migrate_provider.go	285	MigrateProviderWithPassphrases	path	y	n	y	n	os.Remove non-constant path
+120	11	neither	internal/encryptionops/migrate_provider.go	285	MigrateProviderWithPassphrases	path	y	n	y	n	path/filepath.Join non-constant element
+121	11	neither	internal/encryptionops/migrate_provider.go	291	MigrateProviderWithPassphrases	path	y	n	y	n	os.Remove non-constant path
+122	11	neither	internal/encryptionops/migrate_provider.go	291	MigrateProviderWithPassphrases	path	y	n	y	n	path/filepath.Join non-constant element
+123	11	neither	internal/encryptionops/shamir_split.go	53	ShamirSplitWithConfig	path	y	n	y	n	path/filepath.Join non-constant element
+124	11	neither	internal/encryptionops/shamir_split.go	105	ShamirSplitWithConfig	path	y	n	y	n	os.Remove non-constant path
+125	11	neither	internal/encryptionops/shamir_split.go	105	ShamirSplitWithConfig	path	y	n	y	n	path/filepath.Join non-constant element
+126	11	neither	internal/faultstorage/gen/main.go	121	run	path	y	n	y	n	path/filepath.Join non-constant element
+127	11	neither	internal/faultstorage/gen/main.go	126	run	path	y	n	y	n	os.WriteFile non-constant path
+128	11	neither	internal/faultstorage/gen/main.go	133	run	path	y	n	y	n	os.WriteFile non-constant path
+129	11	neither	internal/guardrules/ratchet.go	150	LoadWaivers	path	y	n	y	n	os.ReadFile non-constant path
+130	11	neither	internal/k8ssync/rest_sink.go	70	NewInClusterSink	path	y	n	y	n	os.ReadFile non-constant path
+131	11	unit-only	internal/keyfiles/manifest.go	292	writeManifest	path	y	y	y	y	os.Remove non-constant path
+132	11	unit-only	internal/keyfiles/manifest.go	292	writeManifest	path	y	y	y	y	path/filepath.Join non-constant element
+133	11	unit-only	internal/keyfiles/manifest.go	296	writeManifest	path	y	y	y	y	os.Remove non-constant path
+134	11	unit-only	internal/keyfiles/manifest.go	296	writeManifest	path	y	y	y	y	path/filepath.Join non-constant element
+135	11	unit-only	internal/keyfiles/manifest.go	445	(SetWriter).resolveStaged	path	y	y	y	y	path/filepath.Join non-constant element
+136	11	unit-only	internal/localca/issuer.go	213	OpenIssuer	crypto-prim	y	y	y	n	crypto/x509.ParsePKCS8PrivateKey
+137	11	unit-only	internal/localca/rootkey.go	100	(RootKey).signer	crypto-prim	y	y	y	n	crypto/ecdsa.ParseRawPrivateKey
+138	11	unit-only	internal/localca/rootkey.go	130	NewRoot	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+139	11	unit-only	internal/localca/rootkey.go	145	newKey	crypto-prim	y	y	y	n	crypto/ecdsa.GenerateKey
+140	11	unit-only	internal/localca/rootkey.go	200	aeadFor	crypto-prim	y	y	y	n	crypto/pbkdf2.Key
+141	11	unit-only	internal/localca/rootkey.go	205	aeadFor	crypto-prim	y	y	y	n	crypto/aes.NewCipher
+142	11	unit-only	internal/localca/rootkey.go	209	aeadFor	crypto-prim	y	y	y	n	crypto/cipher.NewGCM
+143	11	unit-only	internal/localca/rootkey.go	286	decryptExport	crypto-prim	y	y	y	n	crypto/x509.ParsePKCS8PrivateKey
+144	11	unit-only	internal/notifychan/webhook.go	172	(WebhookSink).send	crypto-prim	y	y	y	n	crypto/hmac.New
+145	11	unit-only	internal/privateca/ca.go	345	StatusOf	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+146	11	unit-only	internal/privateca/source.go	99	NewSource	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+147	11	unit-only	internal/releaseverify/verify.go	176	VerifyManifest	crypto-compare	y	n	y	n	subtle.ConstantTimeCompare
+148	11	unit-only	internal/servercert/byo.go	127	loadBundle	crypto-prim	y	y	y	n	crypto/x509.NewCertPool
+149	11	unit-only	internal/servercert/byo.go	133	loadBundle	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+150	11	unit-only	internal/servercert/byo.go	279	(Validator).checkChain	crypto-prim	y	y	y	n	crypto/x509.NewCertPool
+151	11	unit-only	internal/servercert/byo.go	281	(Validator).checkChain	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+152	11	unit-only	internal/servercert/served.go	181	ServedLeafOf	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+153	11	neither	internal/storage/account_state_backfill.go	154	guardAccountStateValid	sql-built	y	n	y	y	Exec with a built query string
+154	11	neither	internal/storage/account_state_backfill.go	181	guardAccountStateValid	sql-built	y	n	y	y	Exec with a built query string
+155	11	neither	internal/storage/account_state_backfill.go	198	guardAccountStateValid	sql-built	y	n	y	y	Raw with a built query string
+156	11	neither	internal/storage/factory.go	634	rebuildRolePKPostgres	sql-built	y	n	y	y	Exec with a built query string
+157	11	neither	internal/storage/factory.go	643	rebuildRolePKPostgres	sql-built	y	n	y	y	Exec with a built query string
+158	11	neither	internal/storage/factory.go	644	rebuildRolePKPostgres	sql-built	y	n	y	y	Exec with a built query string
+159	11	neither	internal/storage/factory.go	648	rebuildRolePKPostgres	sql-built	y	n	y	y	Exec with a built query string
+160	11	neither	internal/storage/factory.go	655	rebuildRolePKPostgres	sql-built	y	n	y	y	Exec with a built query string
+161	11	neither	internal/storage/store/audit_list_indexes.go	371	buildIndexPlan	sql-built	y	n	y	y	ExecContext with a built query string
+162	11	neither	internal/storage/store/audit_list_indexes.go	397	buildIndexPlan	sql-built	y	n	y	y	ExecContext with a built query string
+163	11	neither	internal/storage/store/audit_retention_anchor_trigger.go	61	EnsureAuditRetentionAnchorTrigger	sql-built	y	n	y	y	Exec with a built query string
+164	11	neither	internal/storage/store/audit_retention_anchor_trigger.go	79	EnsureAuditRetentionAnchorTrigger	sql-built	y	n	y	y	Exec with a built query string
+165	11	neither	internal/storage/store/audit_retention_anchor_trigger.go	89	EnsureAuditRetentionAnchorTrigger	sql-built	y	n	y	y	Exec with a built query string
+166	11	neither	internal/storage/store/role_permission_generation_integrity.go	477	restoreSystemMetadataWriteTarget	sql-built	y	n	y	y	Raw with a built query string
+167	11	neither	internal/storage/store/role_permission_generation_integrity.go	481	restoreSystemMetadataWriteTarget	sql-built	y	n	y	y	Raw with a built query string
+168	11	neither	internal/storage/store/role_permission_generation_integrity.go	485	restoreSystemMetadataWriteTarget	sql-built	y	n	y	y	Raw with a built query string
+169	11	neither	internal/storage/store/role_permission_generation_integrity.go	574	leaveNewerTriggerDef	sql-built	y	n	y	y	Raw with a built query string
+170	11	neither	internal/storage/store/role_permission_generation_integrity.go	580	leaveNewerTriggerDef	sql-built	y	n	y	y	Exec with a built query string
+171	11	neither	internal/storage/store/role_permission_generation_integrity.go	606	ensureTriggerDefMarker	sql-built	y	n	y	y	Raw with a built query string
+172	11	neither	internal/storage/store/role_permission_generation_integrity.go	614	ensureTriggerDefMarker	sql-built	y	n	y	y	Exec with a built query string
+173	11	neither	internal/storage/store/role_permission_generation_integrity.go	662	<package-level>	sql-built	y	n	y	y	Exec with a built query string
+174	11	neither	internal/storage/store/role_permission_generation_trigger.go	201	installPostgresRolePermGenerationTriggers	sql-built	y	n	y	y	Raw with a built query string
+175	11	neither	internal/storage/store/role_permission_generation_trigger.go	212	installPostgresRolePermGenerationTriggers	sql-built	y	n	y	y	Exec with a built query string
+176	11	neither	internal/storage/store/role_permission_generation_trigger.go	226	installPostgresRolePermGenerationTriggers	sql-built	y	n	y	y	Raw with a built query string
+177	11	neither	internal/storage/store/role_permission_generation_trigger.go	236	installPostgresRolePermGenerationTriggers	sql-built	y	n	y	y	Exec with a built query string
+178	11	neither	internal/storage/store/role_permission_generation_trigger.go	243	installPostgresRolePermGenerationTriggers	sql-built	y	n	y	y	Exec with a built query string
+179	11	neither	internal/storage/store/role_permission_generation_trigger.go	249	installPostgresRolePermGenerationTriggers	sql-built	y	n	y	y	Exec with a built query string
+180	11	neither	internal/storage/store/secret_node_cache_epoch.go	238	installPostgresCacheEpochTrigger	sql-built	y	n	y	y	Raw with a built query string
+181	11	neither	internal/storage/store/secret_node_cache_epoch.go	253	installPostgresCacheEpochTrigger	sql-built	y	n	y	y	Exec with a built query string
+182	11	neither	internal/storage/store/secret_node_cache_epoch.go	266	installPostgresCacheEpochTrigger	sql-built	y	n	y	y	Raw with a built query string
+183	11	neither	internal/storage/store/secret_node_cache_epoch.go	277	installPostgresCacheEpochTrigger	sql-built	y	n	y	y	Exec with a built query string
+184	11	neither	internal/storage/store/secret_node_cache_epoch.go	289	installPostgresCacheEpochTrigger	sql-built	y	n	y	y	Exec with a built query string
+185	11	neither	internal/storage/store/secret_node_cache_epoch.go	303	installPostgresCacheEpochTrigger	sql-built	y	n	y	y	Exec with a built query string
+186	11	neither	internal/storage/store/secret_suspend_marker_trigger.go	59	EnsureSecretSuspendMarkerTrigger	sql-built	y	n	y	y	Exec with a built query string
+187	11	neither	internal/storage/store/secret_suspend_marker_trigger.go	78	EnsureSecretSuspendMarkerTrigger	sql-built	y	n	y	y	Exec with a built query string
+188	11	neither	internal/storage/store/secret_suspend_marker_trigger.go	90	EnsureSecretSuspendMarkerTrigger	sql-built	y	n	y	y	Exec with a built query string
+189	11	neither	internal/timingcheck/report.go	225	(Report).WriteJSON	path	y	n	y	n	os.WriteFile non-constant path
+190	11	unit-only	internal/tlsmetrics/tlsmetrics.go	69	Observe	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+191	11	neither	pkg/bundleverify/import.go	174	writeManifestRecord	path	y	n	y	n	os.Remove non-constant path
+192	11	neither	pkg/bundleverify/install_state.go	48	externalStateBaseDir	path	y	n	y	n	path/filepath.Join non-constant element
+193	11	unit-only	server/admin/recovery_key_encrypt.go	119	reserveRecoveryKeyOutputFile	path	y	y	y	y	os.OpenFile non-constant path
+194	11	unit-only	server/admin/recovery_sheet.go	82	recoverySheetDataDirs	path	y	y	y	y	path/filepath.Join non-constant element
+195	11	unit-only	server/admin/recovery_sheet.go	171	writeRecoverySheet	path	y	y	y	y	path/filepath.Join non-constant element
+196	11	neither	server/admin/restore_audit_id_floor.go	114	raisePostgresAuditIDFloor	sql-built	y	n	y	y	Raw with a built query string
+197	11	neither	server/admin/restore_commit.go	461	clearPostgresRestoreTarget	sql-built	y	n	y	y	Exec with a built query string
+198	11	neither	server/admin/restore_commit.go	471	writePostgresRestoreToken	sql-built	y	n	y	y	Exec with a built query string
+199	11	neither	server/admin/restore_populated_guard.go	129	restoreTargetTablesWithRows	sql-built	y	n	y	y	QueryRow with a built query string
+200	11	neither	server/admin/restore_postgres.go	236	resyncPostgresSequences	sql-built	y	n	y	y	Raw with a built query string
+201	11	neither	server/admin/restore_postgres.go	241	resyncPostgresSequences	sql-built	y	n	y	y	Raw with a built query string
+202	11	unit-only	server/http/handlers/audit.go	479	(AuditHandler).VerifyAuditChain	redirect	y	y	y	y	Location header
+203	11	neither	server/http/handlers/httpx/response_time_utc.go	118	utcTimesValue	reflect	y	y	y	n	reflect.New
+204	10	unit-only	cmd/statemapgen/main.go	51	generate	path	y	n	y	n	os.MkdirAll non-constant path
+205	10	unit-only	cmd/statemapgen/main.go	63	generate	path	y	n	y	n	path/filepath.Join non-constant element
+206	10	unit-only	cmd/statemapgen/main.go	69	generate	path	y	n	y	n	path/filepath.Join non-constant element
+207	10	unit-only	cmd/statemapgen/main.go	81	generate	path	y	n	y	n	path/filepath.Join non-constant element
+208	10	unit-only	cmd/statemapgen/main.go	110	findRepoRoot	path	y	n	y	n	path/filepath.Join non-constant element
+209	10	unit-only	cmd/statemapgen/main.go	147	writeEntrypoints	path	y	n	y	n	os.WriteFile non-constant path
+210	10	unit-only	cmd/statemapgen/main.go	196	writeStores	path	y	n	y	n	os.WriteFile non-constant path
+211	10	unit-only	internal/auditanchor/auditanchor.go	204	checkAtStart	path	y	n	y	n	os.Remove non-constant path
+212	10	unit-only	internal/besteffortguard/exempt.go	65	LoadExemptions	path	y	n	y	n	os.ReadFile non-constant path
+213	10	unit-only	internal/besteffortguard/scan.go	231	parsePackageFiles	path	y	n	y	n	os.ReadDir non-constant path
+214	10	unit-only	internal/besteffortguard/scan.go	242	parsePackageFiles	path	y	n	y	n	path/filepath.Join non-constant element
+215	10	unit-only	internal/bootchecks/key_file_permissions.go	44	KeyFilePermissions	path	y	n	y	n	path/filepath.Join non-constant element
+216	10	unit-only	internal/dynamic/contain.go	83	declaredInRuntime	reflect	y	y	y	n	reflect.TypeOf
+217	10	unit-only	internal/dynamic/kubernetes.go	636	isK8sVersionInfo	json-decode	y	y	y	n	json.NewDecoder
+218	10	unit-only	internal/encryption/dek_epoch.go	400	(Service).movedAsidePendingDEKHint	path	y	n	y	n	path/filepath.Glob non-constant element
+219	10	unit-only	internal/encryption/dek_epoch.go	400	(Service).movedAsidePendingDEKHint	path	y	n	y	n	path/filepath.Join non-constant element
+220	10	unit-only	internal/encryption/exclusive_lock.go	70	keyLockDisplayPath	path	y	n	y	n	path/filepath.Join non-constant element
+221	10	unit-only	internal/encryption/exclusive_lock.go	112	openKeyLockFile	path	y	n	y	n	path/filepath.Join non-constant element
+222	10	unit-only	internal/encryption/keymanager_filelock.go	105	(KeyManager).tryAcquireSharedKeyLock	path	y	n	y	n	path/filepath.Join non-constant element
+223	10	unit-only	internal/encryption/keymanager_filelock.go	108	(KeyManager).tryAcquireSharedKeyLock	path	y	n	y	n	os.OpenFile non-constant path
+224	10	unit-only	internal/encryption/keymanager_rotation.go	101	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	os.Remove non-constant path
+225	10	unit-only	internal/encryption/keymanager_rotation.go	101	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	path/filepath.Join non-constant element
+226	10	unit-only	internal/encryption/keymanager_rotation.go	119	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	os.Remove non-constant path
+227	10	unit-only	internal/encryption/keymanager_rotation.go	119	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	path/filepath.Join non-constant element
+228	10	unit-only	internal/encryptionops/dek.go	167	missingKeysError	path	y	n	y	n	path/filepath.Join non-constant element
+229	10	unit-only	internal/encryptionops/key_secret.go	160	readKeySet	path	y	n	y	n	path/filepath.Join non-constant element
+230	10	unit-only	internal/encryptionops/key_secret.go	164	readKeySet	path	y	n	y	n	path/filepath.Join non-constant element
+231	10	unit-only	internal/encryptionops/key_secret.go	374	removeKeyDir	path	y	n	y	n	os.ReadDir non-constant path
+232	10	unit-only	internal/encryptionops/key_secret.go	377	removeKeyDir	path	y	n	y	n	path/filepath.Join non-constant element
+233	10	unit-only	internal/encryptionops/key_secret.go	381	removeKeyDir	path	y	n	y	n	os.RemoveAll non-constant path
+234	10	unit-only	internal/encryptionops/key_secret.go	475	UnpackKeySecret	yaml	y	n	y	n	yaml.Unmarshal
+235	10	unit-only	internal/encryptionops/key_secret.go	557	prepareEmptyDir	path	y	n	y	n	os.Mkdir non-constant path
+236	10	unit-only	internal/encryptionops/key_secret.go	565	prepareEmptyDir	path	y	n	y	n	os.ReadDir non-constant path
+237	10	unit-only	internal/encryptionops/migrate_provider.go	387	CopyFile	path	y	n	y	n	path/filepath.Join non-constant element
+238	10	unit-only	internal/encryptionops/migrate_provider.go	475	RestoreBackup	path	y	n	y	n	os.Remove non-constant path
+239	10	unit-only	internal/encryptionops/migrate_provider.go	623	MigrateProviderCleanupWithConfig	path	y	n	y	n	path/filepath.Join non-constant element
+240	10	unit-only	internal/encryptionops/migrate_provider.go	634	FindMigrateBackups	path	y	n	y	n	path/filepath.Join non-constant element
+241	10	unit-only	internal/encryptionops/migrate_provider.go	636	FindMigrateBackups	path	y	n	y	n	os.ReadDir non-constant path
+242	10	unit-only	internal/encryptionops/migrate_provider.go	648	FindMigrateBackups	path	y	n	y	n	path/filepath.Join non-constant element
+243	10	unit-only	internal/encryptionops/shamir_split.go	50	ShamirSplitWithConfig	path	y	n	y	n	path/filepath.Join non-constant element
+244	10	unit-only	internal/encryptionops/shamir_split.go	51	ShamirSplitWithConfig	path	y	n	y	n	path/filepath.Join non-constant element
+245	10	unit-only	internal/encryptionops/shamir_split.go	115	ShamirSplitWithConfig	path	y	n	y	n	path/filepath.Join non-constant element
+246	10	unit-only	internal/encryptionops/shamir_split.go	132	ShamirSplitWithConfig	path	y	n	y	n	path/filepath.Join non-constant element
+247	10	unit-only	internal/faultstorage/gen/main.go	100	findModuleRoot	path	y	n	y	n	path/filepath.Join non-constant element
+248	10	unit-only	internal/faultstorage/gen/main.go	147	generate	path	y	n	y	n	path/filepath.Join non-constant element
+249	10	unit-only	internal/faultstorage/gen/main.go	149	generate	path	y	n	y	n	os.ReadDir non-constant path
+250	10	unit-only	internal/faultstorage/gen/main.go	162	generate	path	y	n	y	n	path/filepath.Join non-constant element
+251	10	unit-only	internal/guardrules/expiry.go	98	appendReport	path	y	n	y	n	os.OpenFile non-constant path
+252	10	unit-only	internal/guardrules/ratchet.go	143	LoadWaivers	path	y	n	y	n	path/filepath.Glob non-constant element
+253	10	unit-only	internal/guardrules/ratchet.go	143	LoadWaivers	path	y	n	y	n	path/filepath.Join non-constant element
+254	10	unit-only	internal/guardrules/rollout.go	65	Rollout	path	y	n	y	n	path/filepath.Join non-constant element
+255	10	unit-only	internal/guardrules/rollout.go	71	rollout	path	y	n	y	n	path/filepath.Join non-constant element
+256	10	unit-only	internal/guardrules/rollout.go	72	rollout	path	y	n	y	n	os.ReadFile non-constant path
+257	10	unit-only	internal/integrity/checks.go	25	readUnder	path	y	n	y	n	path/filepath.Join non-constant element
+258	10	unit-only	internal/integrity/checks.go	161	checkManifest	path	y	n	y	n	path/filepath.Join non-constant element
+259	10	unit-only	internal/integrity/checks.go	166	checkManifest	path	y	n	y	n	path/filepath.Join non-constant element
+260	10	unit-only	internal/k8ssync/config.go	117	LoadConfig	yaml	y	n	y	n	yaml.UnmarshalStrict
+261	10	unit-only	internal/k8ssync/rest_sink.go	66	NewInClusterSink	path	y	n	y	n	os.ReadFile non-constant path
+262	10	unit-only	internal/k8ssync/rest_sink.go	115	(RESTSink).Get	json-decode	y	y	y	n	json.NewDecoder
+263	10	unit-only	internal/k8ssync/rest_sink.go	312	(RESTSink).List	json-decode	y	y	y	n	json.NewDecoder
+264	10	unit-only	internal/k8ssync/rest_sink.go	392	(RESTSink).getOwnedMeta	json-decode	y	y	y	n	json.NewDecoder
+265	10	unit-only	internal/mcp/keyorix.go	223	secretStateRefusal	json-decode	y	y	y	n	json.NewDecoder
+266	10	unit-only	internal/mcp/keyorix.go	272	(KeyorixClient).getJSON	json-decode	y	y	y	n	json.NewDecoder
+267	10	unit-only	internal/releaseverify/verify.go	105	ReadManifest	path	y	n	y	n	path/filepath.Join non-constant element
+268	10	unit-only	internal/releaseverify/verify.go	143	VerifyManifest	path	y	n	y	n	os.ReadDir non-constant path
+269	10	unit-only	internal/releaseverify/verify.go	171	VerifyManifest	path	y	n	y	n	path/filepath.Join non-constant element
+270	10	unit-only	internal/releaseverify/verify.go	239	openRegular	path	y	n	y	n	os.Open non-constant path
+271	10	unit-only	internal/saml/provider.go	559	parseIDPMetadata	xml	y	n	y	n	xml.Unmarshal
+272	10	unit-only	internal/statemap/classify.go	196	buildFuncIndex	path	y	n	y	n	path/filepath.Join non-constant element
+273	10	unit-only	internal/statemap/classify.go	201	buildFuncIndex	path	y	n	y	n	path/filepath.Walk non-constant element
+274	10	unit-only	internal/statemap/overrides.go	28	LoadOverrides	path	y	n	y	n	os.ReadFile non-constant path
+275	10	unit-only	internal/statemap/statemap.go	103	RESTRoutes	path	y	n	y	n	path/filepath.Join non-constant element
+276	10	unit-only	internal/statemap/statemap.go	293	GRPCMethods	path	y	n	y	n	path/filepath.Join non-constant element
+277	10	unit-only	internal/statemap/statemap.go	294	GRPCMethods	path	y	n	y	n	os.ReadFile non-constant path
+278	10	unit-only	internal/statemap/statemap.go	376	parseServerMainPackage	path	y	n	y	n	path/filepath.Glob non-constant element
+279	10	unit-only	internal/statemap/statemap.go	376	parseServerMainPackage	path	y	n	y	n	path/filepath.Join non-constant element
+280	10	unit-only	internal/statemap/statemap.go	426	CLICommands	path	y	n	y	n	path/filepath.Join non-constant element
+281	10	unit-only	internal/statemap/statemap.go	431	CLICommands	path	y	n	y	n	path/filepath.Walk non-constant element
+282	10	unit-only	internal/statemap/statemap.go	639	MCPTools	path	y	n	y	n	path/filepath.Join non-constant element
+283	10	unit-only	internal/statemap/statemap.go	640	MCPTools	path	y	n	y	n	os.ReadFile non-constant path
+284	10	unit-only	internal/statemap/statemap.go	732	DBTables	path	y	n	y	n	path/filepath.Join non-constant element
+285	10	unit-only	internal/statemap/statemap.go	733	DBTables	path	y	n	y	n	os.ReadFile non-constant path
+286	10	unit-only	internal/statemap/statemap.go	759	FileWriteSites	path	y	n	y	n	path/filepath.Walk non-constant element
+287	10	unit-only	internal/statemap/statemap.go	779	FileWriteSites	path	y	n	y	n	os.ReadFile non-constant path
+288	10	unit-only	internal/storage/factory.go	612	rebuildRolePKSQLite	sql-built	y	n	y	y	Exec with a built query string
+289	10	unit-only	internal/storage/factory.go	616	rebuildRolePKSQLite	sql-built	y	n	y	y	Exec with a built query string
+290	10	unit-only	internal/storage/store/role_permission_generation_trigger.go	271	ensureSQLiteRolePermGenerationTriggers	sql-built	y	n	y	y	Exec with a built query string
+291	10	unit-only	internal/storage/store/role_permission_generation_trigger.go	337	RolePermissionsGenerationTriggersPresent	sql-built	y	n	y	y	Raw with a built query string
+292	10	unit-only	internal/storage/store/secret_node_cache_epoch.go	324	ensureSQLiteCacheEpochTrigger	sql-built	y	n	y	y	Exec with a built query string
+293	10	unit-only	internal/timingcheck/env.go	45	CollectEnvironment	path	y	n	y	n	os.ReadFile non-constant path
+294	10	unit-only	internal/yamlsafe/yamlsafe.go	50	unmarshal	yaml	y	n	y	n	yaml.Unmarshal
+295	10	unit-only	pkg/bundleverify/bundleverify.go	1005	readFileNoFollow	readall	y	n	y	n	ReadAll without a limit reader at the call
+296	10	unit-only	pkg/bundleverify/install_state.go	51	externalStateBaseDir	path	y	n	y	n	path/filepath.Join non-constant element
+297	10	unit-only	server/middleware/csrf.go	54	RequireCSRF	crypto-compare	y	y	n	y	subtle.ConstantTimeCompare
+298	9	unit-only	internal/config/config_certificates.go	358	validateACME	url-parse	y	y	y	y	url.Parse
+299	9	unit-only	internal/config/database_tls.go	211	LoadDatabaseCAPool	crypto-prim	y	y	y	y	crypto/x509.NewCertPool
+300	9	unit-only	internal/config/database_tls.go	225	LoadDatabaseCAPool	crypto-prim	y	y	y	y	crypto/x509.ParseCertificate
+301	9	unit-only	internal/core/audit_key_transition.go	120	auditKeyTransitionMAC	crypto-prim	y	y	y	y	crypto/hmac.New
+302	9	unit-only	internal/core/audit_retention_anchor.go	93	(KeyorixCore).signRetentionAnchorWithVersion	crypto-prim	y	y	y	y	crypto/hmac.New
+303	9	unit-only	internal/core/audit_retention_anchor.go	115	(KeyorixCore).signRetentionAnchorV3WithVersion	crypto-prim	y	y	y	y	crypto/hmac.New
+304	9	unit-only	internal/core/audit_seal.go	271	auditSealMAC	crypto-prim	y	y	y	y	crypto/hmac.New
+305	9	neither	internal/core/evidence_export.go	154	(KeyorixCore).ExportComplianceEvidence	path	y	n	y	y	path/filepath.Join non-constant element
+306	9	neither	internal/core/evidence_export.go	156	(KeyorixCore).ExportComplianceEvidence	path	y	n	y	y	path/filepath.Join non-constant element
+307	9	unit-only	internal/core/evidence_signing.go	57	(KeyorixCore).signEvidence	crypto-prim	y	y	y	y	crypto/hmac.New
+308	9	unit-only	internal/core/evidence_signing.go	94	(KeyorixCore).VerifyEvidenceSignature	crypto-prim	y	y	y	y	crypto/hmac.New
+309	9	neither	internal/k8ssync/rest_sink.go	74	NewInClusterSink	crypto-prim	y	n	y	n	crypto/x509.NewCertPool
+310	9	neither	server/admin/audit_export_checkpoint.go	144	runExportCheckpoint	path	y	n	y	y	os.Remove non-constant path
+311	9	neither	server/admin/audit_export_checkpoint.go	176	writeCheckpointExportFile	path	y	n	y	y	os.Remove non-constant path
+312	9	neither	server/admin/audit_export_checkpoint.go	180	writeCheckpointExportFile	path	y	n	y	y	os.Remove non-constant path
+313	9	neither	server/admin/audit_export_checkpoint_key.go	114	runExportCheckpointKey	path	y	n	y	y	os.Remove non-constant path
+314	9	neither	server/admin/audit_export_checkpoint_key.go	140	writeCheckpointKeyFile	path	y	n	y	y	os.Remove non-constant path
+315	9	neither	server/admin/audit_export_checkpoint_key.go	144	writeCheckpointKeyFile	path	y	n	y	y	os.Remove non-constant path
+316	9	neither	server/admin/backup.go	886	liveKeyMaterial	path	y	n	y	y	os.RemoveAll non-constant path
+317	9	neither	server/admin/backup.go	891	liveKeyMaterial	path	y	n	y	y	os.MkdirAll non-constant path
+318	9	neither	server/admin/backup.go	894	liveKeyMaterial	path	y	n	y	y	os.WriteFile non-constant path
+319	9	neither	server/admin/posture_audit_anchor.go	30	collectAuditAnchorPublicationPosture	path	y	n	y	y	os.ReadDir non-constant path
+320	9	neither	server/admin/posture_integrity.go	43	integrityEnv	path	y	n	y	y	path/filepath.Join non-constant element
+321	9	neither	server/admin/restore.go	1543	acquireRestoreKeyLock	path	y	n	y	y	os.Remove non-constant path
+322	9	neither	server/admin/restore.go	1680	prepareRestoredFile	path	y	n	y	y	os.Remove non-constant path
+323	9	neither	server/admin/restore.go	1685	prepareRestoredFile	path	y	n	y	y	os.Remove non-constant path
+324	9	neither	server/admin/restore.go	1689	prepareRestoredFile	path	y	n	y	y	os.Remove non-constant path
+325	9	neither	server/admin/restore.go	1693	prepareRestoredFile	path	y	n	y	y	os.Remove non-constant path
+326	9	neither	server/admin/restore_commit.go	192	removeOrphanStagedFiles	path	y	n	y	y	path/filepath.Join non-constant element
+327	9	neither	server/admin/restore_commit.go	193	removeOrphanStagedFiles	path	y	n	y	y	os.Remove non-constant path
+328	9	neither	server/admin/restore_commit.go	301	installJournalEntry	path	y	n	y	y	os.Remove non-constant path
+329	9	neither	server/admin/restore_postgres.go	55	postgresTargetIdentityPath	path	y	n	y	y	path/filepath.Join non-constant element
+330	9	neither	server/tls_config.go	101	buildAutoCertTLSConfig	path	y	n	y	y	os.MkdirAll non-constant path
+331	8	unit-only	cmd/validate-translations/main.go	89	validateTranslations	path	y	n	n	n	os.ReadDir non-constant path
+332	8	unit-only	cmd/validate-translations/main.go	135	validateTranslations	path	y	n	n	n	path/filepath.Join non-constant element
+333	8	unit-only	internal/auditverify/anchor_dir.go	73	ReadAnchorDirProgress	path	y	n	y	y	os.ReadDir non-constant path
+334	8	unit-only	internal/auditverify/anchor_dir.go	87	ReadAnchorDirProgress	path	y	n	y	y	path/filepath.Join non-constant element
+335	8	unit-only	internal/auditverify/anchor_publish.go	50	AnchorFilePublished	path	y	n	y	y	path/filepath.Join non-constant element
+336	8	unit-only	internal/evidencesink/objectstore.go	89	validateObjectStoreEndpoint	url-parse	y	n	y	n	url.Parse
+337	8	unit-only	internal/keyfiles/manifest.go	169	ManifestStagingFiles	path	y	n	y	y	path/filepath.Join non-constant element
+338	8	unit-only	internal/keyfiles/reconcile.go	201	removeManifestStagingFiles	path	y	n	y	y	os.Remove non-constant path
+339	8	unit-only	internal/mcp/keyorix.go	89	validateKeyorixClientURL	url-parse	y	n	y	n	url.Parse
+340	8	unit-only	internal/netutil/mysqlguard_tls.go	65	<package-level>	crypto-prim	y	n	y	n	crypto/ecdsa.GenerateKey
+341	8	unit-only	internal/netutil/mysqlguard_tls.go	87	<package-level>	crypto-prim	y	n	y	n	crypto/x509.ParseCertificate
+342	8	unit-only	internal/netutil/mysqlguard_tls.go	91	<package-level>	crypto-prim	y	n	y	n	crypto/x509.NewCertPool
+343	8	unit-only	internal/pqwrap/pqwrap.go	277	ParsePublicKey	crypto-prim	y	n	y	n	crypto/mlkem.NewEncapsulationKey768
+344	8	unit-only	internal/servercert/inspect.go	266	ReadFirstCert	crypto-prim	y	n	y	n	crypto/x509.ParseCertificate
+345	8	unit-only	internal/startup/validation.go	631	resolveKeyPath	path	y	n	y	y	path/filepath.Join non-constant element
+346	8	unit-only	internal/storage/factory_sqlite_wal_sync.go	106	fsyncFile	path	y	n	y	y	os.Open non-constant path
+347	8	unit-only	internal/storage/store/native_reads.go	74	rowCallbackChain	reflect	y	y	y	y	reflect.ValueOf
+348	8	unit-only	pkg/licenseverify/licenseverify.go	326	ParsePrivateKeyPEM	crypto-prim	y	n	y	n	crypto/x509.ParsePKCS8PrivateKey
+349	8	unit-only	server/admin/audit_accept_loss.go	342	acceptLoss	path	y	n	y	y	path/filepath.Join non-constant element
+350	8	unit-only	server/admin/audit_accept_loss.go	349	acceptLoss	path	y	n	y	y	path/filepath.Join non-constant element
+351	8	unit-only	server/admin/audit_export_checkpoint.go	167	writeCheckpointExportFile	path	y	n	y	y	os.OpenFile non-constant path
+352	8	unit-only	server/admin/audit_export_checkpoint_key.go	131	writeCheckpointKeyFile	path	y	n	y	y	os.OpenFile non-constant path
+353	8	unit-only	server/admin/audit_repair_row_original.go	124	readRepairOriginalArchive	path	y	n	y	y	os.RemoveAll non-constant path
+354	8	unit-only	server/admin/audit_repair_row_original.go	180	readRepairOriginalSQLite	path	y	n	y	y	os.RemoveAll non-constant path
+355	8	unit-only	server/admin/audit_repair_row_original.go	181	readRepairOriginalSQLite	path	y	n	y	y	path/filepath.Join non-constant element
+356	8	unit-only	server/admin/audit_repair_row_original.go	218	copyRepairFile	path	y	n	y	y	os.OpenFile non-constant path
+357	8	unit-only	server/admin/backup.go	438	runAdminBackup	path	y	n	y	y	os.Remove non-constant path
+358	8	unit-only	server/admin/backup.go	494	runAdminBackup	path	y	n	y	y	os.Remove non-constant path
+359	8	unit-only	server/admin/backup.go	511	runAdminBackup	path	y	n	y	y	os.Remove non-constant path
+360	8	unit-only	server/admin/backup.go	910	stagedKeyPath	path	y	n	y	y	path/filepath.Join non-constant element
+361	8	unit-only	server/admin/encryption_clear_stale_salt.go	189	removeStaleSaltPending	path	y	n	y	y	os.Remove non-constant path
+362	8	unit-only	server/admin/generate_secrets.go	94	runGenerateSecrets	path	y	n	y	y	path/filepath.Join non-constant element
+363	8	unit-only	server/admin/generate_secrets.go	95	runGenerateSecrets	path	y	n	y	y	path/filepath.Join non-constant element
+364	8	unit-only	server/admin/generate_secrets.go	126	runGenerateSecrets	path	y	n	y	y	path/filepath.Join non-constant element
+365	8	unit-only	server/admin/init_secure.go	267	createPrivateFile	path	y	n	y	y	os.Open non-constant path
+366	8	unit-only	server/admin/init_secure.go	311	removeEmptyLeftover	path	y	n	y	y	os.Remove non-constant path
+367	8	unit-only	server/admin/recovery_key_ceremony.go	582	(keyCeremony).deleteSheets	path	y	n	y	y	os.Remove non-constant path
+368	8	unit-only	server/admin/recovery_key_unattended.go	106	runRecoveryKeyUnattended	path	y	n	y	y	os.Remove non-constant path
+369	8	unit-only	server/admin/restore.go	767	buildStagedSQLiteRestore	path	y	n	y	y	os.Remove non-constant path
+370	8	unit-only	server/admin/restore.go	1536	acquireRestoreKeyLock	path	y	n	y	y	os.MkdirAll non-constant path
+371	8	unit-only	server/admin/restore.go	1745	commitRestoredFile	path	y	n	y	y	os.Remove non-constant path
+372	8	unit-only	server/admin/restore_commit.go	222	discardStagedEntries	path	y	n	y	y	os.Remove non-constant path
+373	8	unit-only	server/admin/restore_commit.go	427	resetWitnessAfterOverride	path	y	n	y	y	os.Rename non-constant path
+374	8	unit-only	server/http/handlers/rbac.go	884	CreateRole	json-decode	y	y	y	y	json.NewDecoder
+375	8	unit-only	server/http/handlers/rbac.go	923	UpdateRole	json-decode	y	y	y	y	json.NewDecoder
+376	8	unit-only	server/http/handlers/rbac.go	950	AssignRole	json-decode	y	y	y	y	json.NewDecoder
+377	8	unit-only	server/http/handlers/rbac.go	966	RemoveRole	json-decode	y	y	y	y	json.NewDecoder
+378	8	unit-only	server/http/handlers/users_handler.go	172	createUserLegacy	json-decode	y	y	y	y	json.NewDecoder
+379	8	unit-only	server/http/handlers/users_handler.go	216	updateUserLegacy	json-decode	y	y	y	y	json.NewDecoder
+380	7	unit-only	internal/solewriter/tracker.go	300	argIsKey	reflect	y	n	y	n	reflect.ValueOf
+381	7	neither	server/wire_checkpoint_notary.go	22	loadCertPool	crypto-prim	y	n	y	y	crypto/x509.NewCertPool
+382	6	unit-only	internal/auditverify/keytransition.go	70	keyTransitionMAC	crypto-prim	y	n	y	y	crypto/hmac.New
+383	6	unit-only	internal/auditverify/retention.go	66	SignRetentionAnchorV3	crypto-prim	y	n	y	y	crypto/hmac.New
+384	6	unit-only	internal/auditverify/seal.go	133	(Seal).MACValid	crypto-prim	y	n	y	y	crypto/hmac.New
+385	6	unit-only	internal/config/config_webauthn.go	48	validateWebAuthnRP	url-parse	y	n	y	y	url.Parse
+386	6	unit-only	server/admin/audit_verify.go	419	readTSARootsFile	crypto-prim	y	n	y	y	crypto/x509.NewCertPool
+	0	neither	devtools/authzmatrix/main.go	153	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	devtools/authzmatrix/main.go	179	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	devtools/authzmatrix/main.go	184	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	devtools/authzmatrix/main.go	193	(analyzer).restOps	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	devtools/authzmatrix/main.go	193	(analyzer).restOps	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	fuzz/thirdparty/azure/fakeserver.go	47	loopbackCert	crypto-prim	n	n	y	n	crypto/ecdsa.GenerateKey
+	0	fuzz-replay	internal/acmecert/acmefake/acmefake.go	106	New	crypto-prim	n	y	y	n	crypto/ecdsa.GenerateKey
+	0	fuzz-replay	internal/acmecert/acmefake/acmefake.go	118	New	crypto-prim	n	y	y	n	crypto/x509.ParseCertificate
+	0	unit-only	internal/acmecert/acmefake/acmefake.go	134	(CA).Roots	crypto-prim	n	y	y	n	crypto/x509.NewCertPool
+	0	fuzz-replay	internal/acmecert/acmefake/acmefake.go	182	(CA).IssueEntryValidity	crypto-prim	n	n	y	n	crypto/ecdsa.GenerateKey
+	0	fuzz-replay	internal/acmecert/acmefake/acmefake.go	282	(CA).newAccount	redirect	n	y	y	n	Location header
+	0	fuzz-replay	internal/acmecert/acmefake/acmefake.go	316	(CA).newAccount	redirect	n	y	y	n	Location header
+	0	unit-only	internal/acmecert/acmefake/acmefake.go	338	(CA).checkEAB	crypto-prim	n	y	y	n	crypto/hmac.New
+	0	fuzz-replay	internal/acmecert/acmefake/acmefake.go	383	(CA).newOrder	redirect	n	y	y	n	Location header
+	0	unit-only	internal/acmecert/acmefake/acmefake.go	484	(CA).finalize	crypto-prim	n	y	y	n	crypto/x509.ParseCertificateRequest
+	0	unit-only	internal/acmecert/acmefake/acmefake.go	563	validateHTTP01	url-outbound	n	y	y	n	http.NewRequest non-constant URL
+	0	fuzz-replay	internal/acmecert/acmefake/acmefake.go	592	parseJWS	json-decode	n	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/acmecert/acmefake/acmefake.go	625	(jws).verify	crypto-prim	n	y	y	n	crypto/ecdsa.ParseUncompressedPublicKey
+	0	fuzz-replay	internal/acmecert/acmefake/acmefake.go	631	(jws).verify	crypto-prim	n	y	y	n	crypto/ecdsa.Verify
+	0	fuzz-replay	internal/acmecert/cache.go	109	normaliseDirectoryURL	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/acmecert/cache.go	374	(Cache).tryLease	crypto-compare	y	y	y	n	subtle.ConstantTimeCompare
+	0	fuzz-replay	internal/acmecert/cache.go	398	(Cache).releaseLease	crypto-compare	y	y	y	n	subtle.ConstantTimeCompare
+	0	fuzz-replay	internal/acmecert/cache.go	478	leafOf	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+	0	fuzz-replay	internal/audit/siem/forwarder.go	215	newForwarder	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/audit/siem/forwarder.go	442	(Forwarder).buildRequest	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/audit/siem/spool.go	66	newSpool	path	y	y	n	n	os.MkdirAll non-constant path
+	0	fuzz-replay	internal/audit/siem/spool.go	72	newSpool	path	y	y	n	n	os.Chmod non-constant path
+	0	fuzz-replay	internal/audit/siem/spool.go	79	newSpool	path	y	y	n	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/audit/siem/spool.go	107	(spool).add	path	y	y	n	n	os.OpenFile non-constant path
+	0	fuzz-replay	internal/audit/siem/spool.go	148	(spool).replay	path	y	y	n	n	os.ReadFile non-constant path
+	0	fuzz-replay	internal/audit/siem/spool.go	185	(spool).replay	path	y	y	n	n	os.ReadFile non-constant path
+	0	fuzz-replay	internal/audit/siem/spool.go	200	(spool).replay	path	y	y	n	n	os.Remove non-constant path
+	0	fuzz-replay	internal/audit/siem/spool.go	227	(spool).rewrite	path	y	y	n	n	os.Rename non-constant path
+	0	fuzz-replay	internal/auditverify/backup_manifest_key.go	79	DeriveBackupManifestKey	crypto-prim	y	y	y	y	golang.org/x/crypto/hkdf.New
+	0	fuzz-replay	internal/auditverify/backup_manifest_key.go	84	DeriveBackupManifestKey	crypto-prim	y	y	y	y	golang.org/x/crypto/hkdf.New
+	0	fuzz-replay	internal/auditverify/checkpoint.go	67	SignCheckpoint	crypto-prim	y	n	y	y	crypto/hmac.New
+	0	fuzz-replay	internal/auditverify/retention.go	51	SignRetentionAnchorV2	crypto-prim	y	n	y	y	crypto/hmac.New
+	0	fuzz-replay	internal/auditverify/retention.go	149	SignRetentionAnchor	crypto-prim	y	n	y	y	crypto/hmac.New
+	0	fuzz-replay	internal/auditverify/sqlite_wal_copy.go	51	sqliteNeedsPrivateCopy	path	y	n	y	y	os.Open non-constant path
+	0	fuzz-replay	internal/auditverify/sqlite_wal_copy.go	104	copySQLiteToPrivateDir	path	y	n	y	y	os.RemoveAll non-constant path
+	0	fuzz-replay	internal/auditverify/sqlite_wal_copy.go	105	copySQLiteToPrivateDir	path	y	n	y	y	os.Chmod non-constant path
+	0	fuzz-replay	internal/auditverify/sqlite_wal_copy.go	116	copySQLiteToPrivateDir	path	y	n	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/auditverify/sqlite_wal_copy.go	164	copyFileExclusive	path	y	n	y	y	os.Open non-constant path
+	0	fuzz-replay	internal/auditverify/sqlite_wal_copy.go	169	copyFileExclusive	path	y	n	y	y	os.OpenFile non-constant path
+	0	fuzz-replay	internal/auditverify/verifystate.go	93	verifyStateMACValid	crypto-prim	y	n	y	y	crypto/hmac.New
+	0	fuzz-replay	internal/auditverify/witness.go	34	readRegularFile	path	y	y	y	y	os.OpenFile non-constant path
+	0	fuzz-replay	internal/auditverify/witness.go	49	readRegularFile	readall	y	y	y	y	ReadAll without a limit reader at the call
+	0	fuzz-replay	internal/auditverify/witness.go	69	WitnessPath	path	y	n	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/auditverify/witness.go	160	writeWitnessFile	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	internal/auditverify/witness.go	168	writeWitnessFile	path	y	n	y	y	os.Remove non-constant path
+	0	fuzz-replay	internal/auditverify/witness.go	181	writeWitnessFile	path	y	n	y	y	os.Chmod non-constant path
+	0	fuzz-replay	internal/auditverify/witness.go	184	writeWitnessFile	path	y	n	y	y	os.Rename non-constant path
+	0	fuzz-replay	internal/backupfmt/loader.go	194	loadTable	path	y	y	y	n	os.Open non-constant path
+	0	fuzz-replay	internal/backupfmt/loader.go	200	loadTable	reflect	y	y	y	n	reflect.TypeOf
+	0	fuzz-replay	internal/backupfmt/loader.go	201	loadTable	reflect	y	y	y	n	reflect.MakeSlice
+	0	fuzz-replay	internal/backupfmt/loader.go	201	loadTable	reflect	y	y	y	n	reflect.SliceOf
+	0	fuzz-replay	internal/backupfmt/loader.go	212	loadTable	reflect	y	y	y	n	reflect.MakeSlice
+	0	fuzz-replay	internal/backupfmt/loader.go	212	loadTable	reflect	y	y	y	n	reflect.SliceOf
+	0	fuzz-replay	internal/backupfmt/loader.go	224	loadTable	reflect	y	y	y	n	reflect.New
+	0	fuzz-replay	internal/backupfmt/loader.go	237	loadTable	reflect	y	y	y	n	reflect.Append
+	0	fuzz-replay	internal/backupfmt/manifest_sign.go	37	SignManifest	crypto-prim	y	y	y	n	crypto/hmac.New
+	0	fuzz-replay	internal/backupfmt/manifest_sign.go	70	VerifyManifestSignature	crypto-prim	y	y	y	n	crypto/hmac.New
+	0	fuzz-replay	internal/backupfmt/order.go	122	modelTypeNames	reflect	y	y	y	n	reflect.TypeOf
+	0	fuzz-replay	internal/backupfmt/order.go	143	idShapedFields	reflect	y	y	y	n	reflect.TypeOf
+	0	fuzz-replay	internal/backupfmt/reader.go	49	ExtractArchive	archive	y	y	y	n	compress/gzip.NewReader (decompression)
+	0	fuzz-replay	internal/backupfmt/reader.go	54	ExtractArchive	archive	y	y	y	n	archive/tar.NewReader
+	0	fuzz-replay	internal/backupfmt/reader.go	218	stageFile	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/backupfmt/reader.go	219	stageFile	path	y	y	y	n	os.MkdirAll non-constant path
+	0	fuzz-replay	internal/backupfmt/reader.go	222	stageFile	path	y	y	y	n	os.WriteFile non-constant path
+	0	fuzz-replay	internal/backupfmt/reader.go	239	stageEntry	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/backupfmt/reader.go	240	stageEntry	path	y	y	y	n	os.MkdirAll non-constant path
+	0	fuzz-replay	internal/backupfmt/reader.go	243	stageEntry	path	y	y	y	n	os.OpenFile non-constant path
+	0	fuzz-replay	internal/backupfmt/reader.go	252	stageEntry	path	y	y	y	n	os.Remove non-constant path
+	0	fuzz-replay	internal/backupfmt/row_codec.go	41	rowFieldsToMarshal	reflect	y	y	y	n	reflect.ValueOf
+	0	fuzz-replay	internal/backupfmt/row_codec.go	88	normalizeTimesToUTC	reflect	y	y	y	n	reflect.ValueOf
+	0	fuzz-replay	internal/backupfmt/row_codec.go	90	normalizeTimesToUTC	reflect	y	y	y	n	reflect.New
+	0	fuzz-replay	internal/backupfmt/row_codec.go	103	normalizeTimesToUTC	reflect	y	y	y	n	reflect.New
+	0	fuzz-replay	internal/backupfmt/row_codec.go	136	unmarshalRow	reflect	y	y	y	n	reflect.ValueOf
+	0	fuzz-replay	internal/backupfmt/row_codec.go	170	unmarshalRow	reflect	y	y	y	n	reflect.Zero
+	0	fuzz-replay	internal/backupfmt/staged_path.go	23	StagedPath	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/backupfmt/writer.go	61	walkTable	reflect	y	y	y	n	reflect.TypeOf
+	0	fuzz-replay	internal/backupfmt/writer.go	63	walkTable	reflect	y	y	y	n	reflect.New
+	0	fuzz-replay	internal/config/config.go	453	Load	yaml	y	y	y	y	yaml.NewDecoder
+	0	fuzz-replay	internal/config/config.go	569	explicitSecurityKeys	yaml	y	y	y	y	yaml.NewDecoder
+	0	fuzz-replay	internal/config/config.go	623	resolveConfigRelativePath	path	y	y	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/config/config_certificates_acme.go	47	(ACMECertConfig).ACMEDirectoryHost	url-parse	y	y	y	y	url.Parse
+	0	fuzz-replay	internal/config/config_server.go	454	validateAllowedOrigins	url-parse	y	n	y	y	url.Parse
+	0	fuzz-replay	internal/config/explicit_paths.go	49	explicitlySetPathsIn	yaml	y	y	y	y	yaml.Unmarshal
+	0	fuzz-replay	internal/config/insecure_settings_aliases.go	122	rejectRemovedSettings	yaml	y	y	y	y	yaml.Unmarshal
+	0	fuzz-replay	internal/config/insecure_settings_aliases.go	221	resolveDeprecatedAliases	yaml	y	y	y	y	yaml.Unmarshal
+	0	fuzz-replay	internal/config/key_paths.go	79	(EncryptionConfig).CheckRelativeKeyPathBase	path	y	y	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/config/sqlite_file_uri_legacy.go	22	refuseLegacyAnchoredFileURI	path	y	y	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/connect/hardened_client.go	389	validateConnectorAddressNotLinkLocal	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/connect/vault.go	113	(VaultConnector).CheckTokenTTL	url-outbound	y	n	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/connect/vault.go	162	validateConnectorURL	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/connect/vault.go	204	(VaultConnector).resolveKVMountVersion	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/connect/vault.go	360	(VaultConnector).GetSecret	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/core/audit_diff.go	112	eqMetadata	reflect	y	y	y	y	reflect.DeepEqual
+	0	fuzz-replay	internal/core/audit_retention_anchor.go	101	(KeyorixCore).signRetentionAnchorV2WithVersion	crypto-prim	y	y	y	y	crypto/hmac.New
+	0	fuzz-replay	internal/core/audit_seal.go	248	(KeyorixCore).checkpointMACUnder	crypto-prim	y	y	y	y	crypto/hmac.New
+	0	fuzz-replay	internal/core/audit_verify_state.go	501	(KeyorixCore).signAuditVerifyState	crypto-prim	y	y	y	y	crypto/hmac.New
+	0	fuzz-replay	internal/core/auth_bootstrap.go	288	(KeyorixCore).bootstrapSystemLocked	crypto-compare	y	y	y	y	subtle.ConstantTimeCompare
+	0	fuzz-replay	internal/core/bcrypt_cost.go	28	init	crypto-prim	y	n	y	y	golang.org/x/crypto/bcrypt.GenerateFromPassword
+	0	fuzz-replay	internal/core/bcrypt_cost.go	50	SetBcryptCostForTesting	crypto-prim	y	n	y	y	golang.org/x/crypto/bcrypt.GenerateFromPassword
+	0	fuzz-replay	internal/core/certparse/certparse.go	47	ParseLeafCertificate	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+	0	fuzz-replay	internal/core/certparse/certparse.go	53	ParseLeafCertificate	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+	0	fuzz-replay	internal/core/dsn/dsn.go	168	ParseDSNHostsFromURL	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/core/evidence_export.go	137	(KeyorixCore).ExportComplianceEvidence	path	y	n	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/core/evidence_export.go	158	(KeyorixCore).ExportComplianceEvidence	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	internal/core/evidence_export.go	166	(KeyorixCore).ExportComplianceEvidence	path	y	n	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/core/mfa.go	1033	(KeyorixCore).validateTOTPStep	crypto-compare	y	y	y	y	subtle.ConstantTimeCompare
+	0	fuzz-replay	internal/core/notification_channels.go	460	parseWebhookURLLiteral	url-parse	y	y	y	y	url.Parse
+	0	fuzz-replay	internal/core/rules/jwk.go	132	ParseJWK	crypto-prim	y	y	y	n	crypto/ecdsa.ParseUncompressedPublicKey
+	0	fuzz-replay	internal/core/rules/return_to.go	31	SanitizeReturnTo	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/core/secrets.go	822	(KeyorixCore).rotateSecret	crypto-compare	y	y	y	y	subtle.ConstantTimeCompare
+	0	fuzz-replay	internal/crypto/key_file_write.go	25	(osKeyFileStore).rename	path	y	y	y	n	os.Rename non-constant path
+	0	fuzz-replay	internal/crypto/key_file_write.go	47	writeKeyFileAtomic	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/crypto/key_file_write.go	48	writeKeyFileAtomic	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/crypto/passphrase.go	168	readPassphraseFDNamed	readall	y	y	y	n	ReadAll without a limit reader at the call
+	0	fuzz-replay	internal/crypto/passphrase.go	286	readPassphraseStdin	readall	y	y	y	n	ReadAll without a limit reader at the call
+	0	fuzz-replay	internal/crypto/password_provider.go	91	(PasswordKeyProvider).KEK	crypto-prim	y	y	y	n	golang.org/x/crypto/pbkdf2.Key
+	0	fuzz-replay	internal/crypto/password_provider.go	97	(PasswordKeyProvider).ensureSalt	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/crypto/raw_providers.go	101	(FileKeyProvider).KEK	readall	y	y	y	n	ReadAll without a limit reader at the call
+	0	fuzz-replay	internal/crypto/shamir_provider.go	59	CommitKEK	crypto-prim	y	y	y	n	crypto/hmac.New
+	0	fuzz-replay	internal/crypto/tpm_blob.go	72	tpmKEKID	crypto-prim	y	y	y	n	crypto/hkdf.Key
+	0	fuzz-replay	internal/crypto/tpm_blob.go	121	parseTPMBlobV2	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/crypto/tpm_provider.go	134	(TPMKeyProvider).KEK	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/cryptoinventory/saml.go	36	SAMLSigningCertificates	xml	y	y	y	n	xml.NewDecoder
+	0	unit-only	internal/dynamic/dynamictest/mysql_tls.go	100	selfSignedTLS	crypto-prim	n	n	y	n	crypto/ecdsa.GenerateKey
+	0	fuzz-replay	internal/dynamic/kubernetes.go	332	newRealK8sMinterWith	crypto-prim	y	y	y	n	crypto/x509.NewCertPool
+	0	fuzz-replay	internal/dynamic/kubernetes.go	370	validateAPIServerHost	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/dynamic/kubernetes.go	439	(realK8sMinter).mintToken	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/dynamic/kubernetes.go	465	(realK8sMinter).mintToken	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/dynamic/kubernetes.go	505	(realK8sMinter).createBoundSecret	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/dynamic/kubernetes.go	530	(realK8sMinter).createBoundSecret	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/dynamic/kubernetes.go	549	(realK8sMinter).deleteBoundSecret	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/dynamic/kubernetes.go	665	isK8sNotFoundStatus	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/encryption/aead/aead.go	112	(EncryptionService).Fingerprint	crypto-prim	y	y	y	n	crypto/hmac.New
+	0	fuzz-replay	internal/encryption/aead/aead.go	160	NewEncryptionService	crypto-prim	y	y	y	n	crypto/aes.NewCipher
+	0	fuzz-replay	internal/encryption/aead/aead.go	165	NewEncryptionService	crypto-prim	y	y	y	n	crypto/cipher.NewGCMWithRandomNonce
+	0	fuzz-replay	internal/encryption/encryption.go	84	GenerateKEK	crypto-prim	y	n	y	n	golang.org/x/crypto/pbkdf2.Key
+	0	fuzz-replay	internal/encryption/exclusive_lock.go	63	lockRelPath	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/fault_hooks.go	99	durableRename	path	y	y	y	n	os.Rename non-constant path
+	0	fuzz-replay	internal/encryption/fault_hooks.go	106	durableRename	path	y	y	y	n	os.Rename non-constant path
+	0	fuzz-replay	internal/encryption/fault_hooks.go	127	applyWriteFault	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/fault_hooks.go	133	applyWriteFault	path	y	y	y	n	os.OpenFile non-constant path
+	0	unit-only	internal/encryption/fips_selftest.go	269	selfTestKEKDerivedMAC	crypto-prim	n	n	y	n	crypto/hmac.New
+	0	fuzz-replay	internal/encryption/kek_epoch.go	87	deriveKEKEpoch	crypto-prim	y	y	y	n	golang.org/x/crypto/hkdf.New
+	0	fuzz-replay	internal/encryption/keymanager_filelock.go	76	(KeyManager).acquireExclusiveKeyLock	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_filelock.go	79	(KeyManager).acquireExclusiveKeyLock	path	y	n	y	n	os.OpenFile non-constant path
+	0	fuzz-replay	internal/encryption/keymanager_io.go	117	(KeyManager).keyFileSpecs	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_io.go	124	(KeyManager).keyFileSpecs	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_kek_rotation.go	228	(KeyManager).commitNewKEKFiles	path	y	n	y	n	os.Remove non-constant path
+	0	fuzz-replay	internal/encryption/keymanager_kek_rotation.go	228	(KeyManager).commitNewKEKFiles	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_kek_rotation.go	232	(KeyManager).commitNewKEKFiles	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_kek_rotation.go	233	(KeyManager).commitNewKEKFiles	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_kek_rotation.go	265	(KeyManager).commitNewKEKFiles	path	y	n	y	n	os.Remove non-constant path
+	0	fuzz-replay	internal/encryption/keymanager_kek_rotation.go	265	(KeyManager).commitNewKEKFiles	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_kek_rotation.go	266	(KeyManager).commitNewKEKFiles	path	y	n	y	n	os.Remove non-constant path
+	0	fuzz-replay	internal/encryption/keymanager_kek_rotation.go	291	(KeyManager).commitNewKEKFiles	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_kek_rotation.go	292	(KeyManager).commitNewKEKFiles	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	118	deriveEvidenceSignKey	crypto-prim	y	y	y	n	golang.org/x/crypto/hkdf.New
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	123	deriveEvidenceSignKey	crypto-prim	y	y	y	n	golang.org/x/crypto/hkdf.New
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	143	deriveAuditCheckpointKey	crypto-prim	y	y	y	n	golang.org/x/crypto/hkdf.New
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	148	deriveAuditCheckpointKey	crypto-prim	y	y	y	n	golang.org/x/crypto/hkdf.New
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	417	(KeyManager).ensureWrappedDEKExists	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	434	(KeyManager).ensureWrappedDEKExists	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	456	(KeyManager).wrappedDEKExists	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	485	wrapKey	crypto-prim	y	y	y	n	crypto/aes.NewCipher
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	489	wrapKey	crypto-prim	y	y	y	n	crypto/cipher.NewGCMWithRandomNonce
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	501	unwrapKey	crypto-prim	y	y	y	n	crypto/aes.NewCipher
+	0	fuzz-replay	internal/encryption/keymanager_lifecycle.go	505	unwrapKey	crypto-prim	y	y	y	n	crypto/cipher.NewGCMWithRandomNonce
+	0	fuzz-replay	internal/encryption/keymanager_manifest.go	33	defaultKeySetWriter	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_manifest.go	36	defaultKeySetWriter	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_manifest.go	61	(KeyManager).saltFullPath	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rewrap.go	134	(KeyManager).RewrapDEKWithPrepare	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rewrap.go	135	(KeyManager).RewrapDEKWithPrepare	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rewrap.go	142	(KeyManager).RewrapDEKWithPrepare	path	y	n	y	n	os.Remove non-constant path
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	89	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	128	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	129	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	138	(KeyManager).RotateDEKWithSweep	path	y	n	y	n	os.Rename non-constant path
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	179	(KeyManager).deleteBackupFiles	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	180	(KeyManager).deleteBackupFiles	path	y	y	y	n	path/filepath.Glob non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	192	(KeyManager).deleteBackupFiles	path	y	y	y	n	path/filepath.Glob non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	192	(KeyManager).deleteBackupFiles	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	222	(KeyManager).PromotePendingDEK	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	223	(KeyManager).PromotePendingDEK	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	241	(KeyManager).PromotePendingDEK	path	y	y	y	n	os.Rename non-constant path
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	327	(KeyManager).CleanPendingDEK	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/keymanager_rotation.go	330	(KeyManager).CleanPendingDEK	path	y	y	y	n	os.Remove non-constant path
+	0	fuzz-replay	internal/encryption/service_rotation.go	743	(Service).hasPendingDEK	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/sweep_verify.go	378	canaryRoundTrip	crypto-compare	y	n	y	n	subtle.ConstantTimeCompare
+	0	fuzz-replay	internal/encryption/unwrap_hints.go	29	(KeyManager).withInterruptedKeyOpHints	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/unwrap_hints.go	31	(KeyManager).withInterruptedKeyOpHints	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryption/unwrap_hints.go	67	newestMigrateBackup	path	y	y	y	n	os.ReadDir non-constant path
+	0	fuzz-replay	internal/encryptionops/dek.go	149	pendingDEKExists	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryptionops/migrate_provider.go	436	CreateMigrateBackup	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryptionops/migrate_provider.go	466	RestoreBackup	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryptionops/migrate_provider.go	473	RestoreBackup	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryptionops/migrate_provider.go	489	RestoreBackup	path	y	n	y	n	os.Rename non-constant path
+	0	fuzz-replay	internal/encryptionops/migrate_provider.go	489	RestoreBackup	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/encryptionops/migrate_provider.go	493	RestoreBackup	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/evidencesink/webhook.go	117	validateEndpoint	url-parse	y	n	y	n	url.Parse
+	0	fuzz-replay	internal/evidencesink/webhook.go	251	(Webhook).post	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	neither	internal/fuzzutil/canary/canary_capture.go	85	(Capture).Drain	readall	n	y	y	n	ReadAll without a limit reader at the call
+	0	neither	internal/fuzzutil/canary/canary_capture.go	181	(Capture).InstallStdio	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/fuzzutil/hostile/jtree.go	50	ParseJSON	json-decode	n	y	y	n	json.NewDecoder
+	0	neither	internal/fuzzutil/hostile/server.go	299	(Harness).CertPool	crypto-prim	n	y	y	n	crypto/x509.NewCertPool
+	0	neither	internal/fuzzutil/hostile/server.go	562	(Harness).writePlain	redirect	n	y	y	n	Location header
+	0	neither	internal/fuzzutil/milestonereach/milestonereach.go	81	ReadCorpusDir	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	internal/fuzzutil/osairgap/jail.go	81	Run	exec	n	n	y	n	os/exec.CommandContext
+	0	neither	internal/fuzzutil/osairgap/jail.go	164	RunNSInit	exec	n	n	y	n	os/exec.CommandContext
+	0	neither	internal/fuzzutil/osairgap/jail.go	283	sampleProcNet	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	internal/fuzzutil/persist/driver.go	33	Explore	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/fuzzutil/persist/driver.go	55	Explore	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/fuzzutil/persist/driver.go	58	Explore	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/fuzzutil/persist/driver.go	73	Explore	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/fuzzutil/persist/driver.go	105	Explore	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/fuzzutil/persist/driver.go	148	(explorer).runPoint	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/fuzzutil/persist/driver.go	310	mkdirFor	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	internal/fuzzutil/persist/persist.go	98	Image	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	internal/fuzzutil/persist/persist.go	101	Image	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/fuzzutil/persist/persist.go	111	copyFile	path	n	n	y	n	os.Open non-constant path
+	0	neither	internal/fuzzutil/persist/persist.go	116	copyFile	path	n	n	y	n	os.OpenFile non-constant path
+	0	neither	internal/fuzzutil/resguard/budget.go	268	(Budget).WriteJSON	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	internal/fuzzutil/resguard/budget.go	276	LoadBudget	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	internal/fuzzutil/resguard/disk.go	25	walkDisk	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	internal/fuzzutil/stall.go	188	appendStallLog	path	n	n	y	n	os.OpenFile non-constant path
+	0	neither	internal/fuzzutil/taint/taint.go	315	record	url-parse	n	n	y	n	url.Parse
+	0	neither	internal/fuzzutil/taint/taint.go	470	under	path	n	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/i18n/i18n.go	115	loadTranslationFiles	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/k8ssync/config.go	178	validateKeyorixURL	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/k8ssync/keyorix_fetcher.go	138	secretStateRefusal	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/k8ssync/keyorix_fetcher.go	196	notFoundError	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/k8ssync/keyorix_fetcher.go	298	validateFetcherBaseURL	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/k8ssync/keyorix_fetcher.go	516	(KeyorixFetcher).getJSON	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/k8ssync/keyorix_fetcher.go	555	(KeyorixFetcher).getJSON	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/kdfmeter/kdfmeter.go	96	GenerateFromPassword	crypto-prim	y	y	y	n	golang.org/x/crypto/bcrypt.GenerateFromPassword
+	0	fuzz-replay	internal/keyfiles/manifest.go	142	ManifestPath	path	y	y	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/keyfiles/manifest.go	158	ManifestStagingFiles	path	y	n	y	y	os.ReadDir non-constant path
+	0	fuzz-replay	internal/keyfiles/manifest.go	209	readKeyFile	readall	y	y	y	y	ReadAll without a limit reader at the call
+	0	fuzz-replay	internal/keyfiles/manifest.go	295	writeManifest	path	y	y	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/keyfiles/manifest.go	368	NewSetWriterForFiles	path	y	n	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/keyfiles/reconcile.go	246	adoptWholeSet	path	y	y	y	y	os.Rename non-constant path
+	0	fuzz-replay	internal/keyfiles/registry.go	80	resolve	path	y	y	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/localca/verify.go	64	parseDER	crypto-prim	y	y	y	n	crypto/x509.ParseCertificate
+	0	fuzz-replay	internal/localca/verify.go	106	VerifyLeaf	crypto-prim	y	y	y	n	crypto/x509.NewCertPool
+	0	fuzz-replay	internal/localca/verify.go	118	VerifyLeaf	crypto-prim	y	y	y	n	crypto/x509.NewCertPool
+	0	fuzz-replay	internal/mcp/server.go	186	(Server).Serve	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/netutil/redact.go	23	RedactURLHost	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/notary/notary.go	110	VerifyReceipt	crypto-compare	y	n	y	n	bytes.Equal on ts.HashedMessage / want
+	0	fuzz-replay	internal/notary/notary.go	162	VerifyReceipt	crypto-prim	y	n	y	n	crypto/x509.NewCertPool
+	0	fuzz-replay	internal/notary/rfc3161.go	100	validateTSAURL	url-parse	y	y	y	n	url.Parse
+	0	fuzz-replay	internal/notary/rfc3161.go	152	(RFC3161).Anchor	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/notifychan/secure_transport.go	32	validateEndpoint	url-parse	y	n	y	n	url.Parse
+	0	fuzz-replay	internal/oidcverify/oidc_jwks.go	151	validateJWKSScheme	url-parse	y	n	y	n	url.Parse
+	0	fuzz-replay	internal/oidcverify/oidc_jwks.go	275	(HTTPJWKSResolver).fetch	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/oidcverify/oidc_jwks.go	293	(HTTPJWKSResolver).fetch	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/pqwrap/keyset.go	139	kcv	crypto-prim	y	n	y	n	crypto/hkdf.Key
+	0	fuzz-replay	internal/pqwrap/keyset.go	143	keysetMAC	crypto-prim	y	n	y	n	crypto/hkdf.Key
+	0	fuzz-replay	internal/pqwrap/keyset.go	148	keysetMAC	crypto-prim	y	n	y	n	crypto/hmac.New
+	0	fuzz-replay	internal/pqwrap/keyset.go	157	checkKey	crypto-compare	y	n	y	n	subtle.ConstantTimeCompare
+	0	fuzz-replay	internal/pqwrap/pqwrap.go	186	NewPrivateKeyFromSeed	crypto-prim	y	n	y	n	crypto/mlkem.NewDecapsulationKey768
+	0	fuzz-replay	internal/pqwrap/pqwrap.go	190	NewPrivateKeyFromSeed	crypto-prim	y	n	y	n	crypto/mlkem.NewDecapsulationKey1024
+	0	fuzz-replay	internal/pqwrap/pqwrap.go	233	DeriveSeed	crypto-prim	y	n	y	n	crypto/hkdf.Key
+	0	fuzz-replay	internal/pqwrap/pqwrap.go	279	ParsePublicKey	crypto-prim	y	n	y	n	crypto/mlkem.NewEncapsulationKey1024
+	0	fuzz-replay	internal/pqwrap/pqwrap.go	430	randomNonceGCM	crypto-prim	y	n	y	n	crypto/aes.NewCipher
+	0	fuzz-replay	internal/pqwrap/pqwrap.go	434	randomNonceGCM	crypto-prim	y	n	y	n	crypto/cipher.NewGCMWithRandomNonce
+	0	fuzz-replay	internal/pqwrap/pqwrap.go	488	Wrap	crypto-prim	y	n	y	n	crypto/mlkem.NewEncapsulationKey768
+	0	fuzz-replay	internal/pqwrap/pqwrap.go	494	Wrap	crypto-prim	y	n	y	n	crypto/mlkem.NewEncapsulationKey1024
+	0	fuzz-replay	internal/recoverykey/recoverykey.go	141	Verify	crypto-compare	y	n	y	n	subtle.ConstantTimeCompare
+	0	fuzz-replay	internal/restorejournal/journal.go	128	Path	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/restorejournal/journal.go	134	Read	path	y	n	y	n	os.ReadFile non-constant path
+	0	fuzz-replay	internal/restorejournal/journal.go	170	Write	path	y	n	y	n	os.Remove non-constant path
+	0	fuzz-replay	internal/restorejournal/journal.go	182	Write	path	y	n	y	n	os.Rename non-constant path
+	0	fuzz-replay	internal/restorejournal/journal.go	190	Remove	path	y	n	y	n	os.Remove non-constant path
+	0	fuzz-replay	internal/restorejournal/journal.go	236	HashFile	path	y	n	y	n	os.Open non-constant path
+	0	fuzz-replay	internal/restorejournal/journal.go	261	SyncDir	path	y	n	y	n	os.Open non-constant path
+	0	fuzz-replay	internal/rotation/azure.go	244	(azureGraphClient).do	url-outbound	y	y	y	n	http.NewRequestWithContext non-constant URL
+	0	fuzz-replay	internal/rotation/azure.go	265	(azureGraphClient).do	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	internal/saml/provider.go	78	NewProvider	url-parse	y	n	y	n	url.Parse
+	0	fuzz-replay	internal/saml/provider.go	82	NewProvider	url-parse	y	n	y	n	url.Parse
+	0	fuzz-replay	internal/saml/provider.go	208	validatePostedResponseHasNoEpilogue	xml	y	y	y	n	xml.NewDecoder
+	0	fuzz-replay	internal/saml/provider.go	368	strictAssertionShape	xml	y	y	y	n	xml.NewDecoder
+	0	fuzz-replay	internal/saml/provider.go	556	parseIDPMetadata	xml	y	n	y	n	xml.Unmarshal
+	0	fuzz-replay	internal/saml/provider.go	593	validateMetadataStructure	xml	y	n	y	n	xml.NewDecoder
+	0	fuzz-replay	internal/saml/samltest/samltest.go	48	NewIdPFixture	crypto-prim	n	n	y	n	crypto/rsa.GenerateKey
+	0	fuzz-replay	internal/saml/samltest/samltest.go	62	NewIdPFixture	crypto-prim	n	n	y	n	crypto/x509.ParseCertificate
+	0	fuzz-replay	internal/saml/samltest/samltest.go	107	SignedResponse	url-parse	n	n	y	n	url.Parse
+	0	unit-only	internal/saml/samltest/samltest.go	140	CountElements	xml	n	n	y	n	xml.NewDecoder
+	0	fuzz-replay	internal/secretenv/secretenv.go	153	OpenRegular	path	y	y	y	n	os.OpenFile non-constant path
+	0	fuzz-replay	internal/secretenv/secretenv.go	207	ReadRegularFile	readall	y	y	y	n	ReadAll without a limit reader at the call
+	0	fuzz-replay	internal/securefiles/securefiles.go	76	resolveExistingAncestor	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/securefiles/securefiles.go	82	SafeReadFile	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/securefiles/securefiles.go	114	SafeReadFile	readall	y	y	y	n	ReadAll without a limit reader at the call
+	0	fuzz-replay	internal/securefiles/securefiles.go	124	resolveInside	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/securefiles/securefiles.go	239	SecureOpenBeneath	path	y	y	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/securefiles/securefiles.go	393	SyncDir	path	y	y	y	n	os.Open non-constant path
+	0	fuzz-replay	internal/serverguard/serverguard.go	292	openLockFile	path	y	y	y	n	os.MkdirAll non-constant path
+	0	fuzz-replay	internal/serverguard/serverguard.go	296	openLockFile	path	y	y	y	n	os.OpenFile non-constant path
+	0	fuzz-replay	internal/storage/factory.go	1348	ensureRoleNameIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1394	ensureShareRecordUniqueIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1415	ensureSecretNodeNameIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1445	ensureSecretVersionIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1474	ensureDynamicSecretConfigNameIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1518	ensureGroupNameIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1545	ensureProjectMembershipIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1576	ensureBreakGlassActiveIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1631	ensureUserNameIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1678	ensureUserEmailIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1706	ensureUserExternalIDIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1778	ensureProjectNameIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1782	ensureProjectNameIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1832	ensureLegalHoldActiveIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory.go	1874	ensureReminderNotificationDedupIndex	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/factory_local.go	156	prepareLocalStorageFile	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	internal/storage/factory_local.go	160	prepareLocalStorageFile	path	y	n	y	y	os.OpenFile non-constant path
+	0	fuzz-replay	internal/storage/factory_local.go	196	tightenExistingLocalStorageFiles	path	y	n	y	y	os.Chmod non-constant path
+	0	fuzz-replay	internal/storage/factory_sqlite_migration_lock.go	95	acquireSQLiteMigrationLock	path	y	n	y	y	os.OpenFile non-constant path
+	0	fuzz-replay	internal/storage/migrate_access.go	98	widenAccessRequestApprovals	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/migrate_access.go	101	widenAccessRequestApprovals	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/sqlitedialect/migrator.go	473	(Migrator).recreateTable	sql-built	y	n	y	n	Exec with a built query string
+	0	fuzz-replay	internal/storage/sqlitedialect/sqlite.go	261	(Dialector).SavePoint	sql-built	y	n	y	n	Exec with a built query string
+	0	fuzz-replay	internal/storage/sqlitedialect/sqlite.go	266	(Dialector).RollbackTo	sql-built	y	n	y	n	Exec with a built query string
+	0	fuzz-replay	internal/storage/store/audit_list_indexes.go	176	tableRowEstimate	sql-built	y	n	y	y	Raw with a built query string
+	0	fuzz-replay	internal/storage/store/audit_list_indexes.go	220	EnsureAuditListIndexesSQLite	sql-built	y	n	y	y	Exec with a built query string
+	0	fuzz-replay	internal/storage/store/local_secrets.go	109	(LocalStorage).ListProjectsWithCounts	sql-built	y	y	y	y	Raw with a built query string
+	0	fuzz-replay	internal/storage/store/stored_time.go	136	<package-level>	reflect	y	n	y	y	reflect.TypeOf
+	0	neither	internal/testutil/fuzzworld/fuzzworld.go	100	OpenPostgres	sql-built	n	n	y	n	Exec with a built query string
+	0	neither	internal/testutil/fuzzworld/fuzzworld.go	103	OpenPostgres	sql-built	n	n	y	n	Exec with a built query string
+	0	neither	internal/testutil/fuzzworld/fuzzworld.go	107	OpenPostgres	sql-built	n	n	y	n	Exec with a built query string
+	0	neither	internal/testutil/fuzzworld/fuzzworld.go	171	(World).Reset	sql-built	n	y	y	n	Exec with a built query string
+	0	neither	internal/testutil/fuzzworld/janitor.go	64	JanitorSchemas	sql-built	n	n	y	n	Raw with a built query string
+	0	neither	internal/testutil/fuzzworld/janitor.go	85	JanitorSchemas	sql-built	n	n	y	n	Exec with a built query string
+	0	neither	internal/testutil/pgcanary/pgcanary.go	242	baseDSN	sql-built	n	n	y	n	Exec with a built query string
+	0	neither	internal/testutil/pgcanary/pgcanary.go	347	(World).Snapshot	sql-built	n	y	y	n	Raw with a built query string
+	0	neither	internal/testutil/pgcanary/pgcanary.go	369	(World).Snapshot	sql-built	n	y	y	n	Raw with a built query string
+	0	neither	internal/testutil/pgcanary/pgcanary.go	503	SweepStale	sql-built	n	n	y	n	Exec with a built query string
+	0	neither	internal/testutil/pgcanary/pgcanary.go	504	SweepStale	sql-built	n	n	y	n	Exec with a built query string
+	0	neither	internal/testutil/pgdsn/application_name.go	32	WithApplicationName	url-parse	n	n	y	n	url.Parse
+	0	neither	internal/testutil/pgdsn/replace_dbname.go	16	replaceURLDBName	url-parse	n	n	y	n	url.Parse
+	0	neither	internal/testutil/pgdsn/template_database.go	176	ensureTemplate	sql-built	n	n	y	n	ExecContext with a built query string
+	0	neither	internal/testutil/pgdsn/template_database.go	184	ensureTemplate	sql-built	n	n	y	n	ExecContext with a built query string
+	0	neither	internal/testutil/pgdsn/template_database.go	185	ensureTemplate	sql-built	n	n	y	n	ExecContext with a built query string
+	0	neither	internal/testutil/pgdsn/template_database.go	191	ensureTemplate	sql-built	n	n	y	n	ExecContext with a built query string
+	0	neither	internal/testutil/pgdsn/template_database.go	200	ensureTemplate	sql-built	n	n	y	n	ExecContext with a built query string
+	0	neither	internal/testutil/pgdsn/template_database.go	204	ensureTemplate	sql-built	n	n	y	n	ExecContext with a built query string
+	0	neither	internal/testutil/pgdsn/template_database.go	272	dropStaleTemplates	sql-built	n	n	y	n	ExecContext with a built query string
+	0	neither	internal/testutil/pgdsn/template_database.go	273	dropStaleTemplates	sql-built	n	n	y	n	ExecContext with a built query string
+	0	neither	internal/testutil/pgdsn/template_database.go	280	setCreatedComment	sql-built	n	n	y	n	ExecContext with a built query string
+	0	neither	internal/testutil/pgdsn/template_database.go	343	DatabaseName	url-parse	n	n	y	n	url.Parse
+	0	neither	internal/testutil/pgdsn/template_database.go	374	SourceFingerprint	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	internal/testutil/pgdsn/template_database.go	374	SourceFingerprint	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/testutil/pgdsn/template_database.go	390	SourceFingerprint	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/testutil/pgdsn/template_database.go	390	SourceFingerprint	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/testutil/pgdsn/template_database.go	394	SourceFingerprint	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	internal/testutil/pgwirecount/pgwirecount.go	81	rewriteDSN	url-parse	n	n	y	n	url.Parse
+	0	neither	internal/testutil/sqlitetest/sqlitetest.go	137	FactoryPath	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/testutil/srcpath/corefamily.go	74	loadCoreFamily	path	n	n	y	n	path.Join non-constant element
+	0	neither	internal/testutil/srcpath/corefamily.go	153	CoreFamilyDirs	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/testutil/srcpath/corefamily.go	155	CoreFamilyDirs	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/testutil/srcpath/corefamily.go	170	CoreFamilyGoFiles	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	internal/testutil/srcpath/corefamily.go	179	CoreFamilyGoFiles	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/testutil/srcpath/corefamily.go	192	CoreFamilyRel	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/testutil/srcpath/srcpath.go	65	findRoot	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	internal/testutil/srcpath/srcpath.go	79	modulePath	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	internal/testutil/synctestfuzz/synctestfuzz.go	143	RunChild	exec	n	n	y	n	os/exec.Command
+	0	fuzz-replay	internal/webauthnrp/attestation_alg.go	75	checkStatementKeyAlg	crypto-prim	n	y	y	n	crypto/x509.ParseCertificate
+	0	fuzz-replay	internal/wycheproof/wvec/wvec.go	70	Dir	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	internal/wycheproof/wvec/wvec.go	80	Load	path	y	n	y	n	os.ReadFile non-constant path
+	0	fuzz-replay	internal/wycheproof/wvec/wvec.go	80	Load	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	214	BuildManifest	path	y	n	y	n	path/filepath.WalkDir non-constant element
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	270	WriteBundle	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	271	WriteBundle	path	y	n	y	n	os.Open non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	301	Sign	crypto-prim	y	n	y	n	crypto/ed25519.Sign
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	313	hashFile	path	y	n	y	n	os.Open non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	333	ParsePrivateKeyPEM	crypto-prim	y	n	y	n	crypto/x509.ParsePKCS8PrivateKey
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	395	process	archive	y	n	y	n	compress/gzip.NewReader (decompression)
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	400	process	archive	y	n	y	n	archive/tar.NewReader
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	446	process	path	y	n	y	n	os.RemoveAll non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	519	commitStaged	path	y	n	y	n	os.Rename non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	704	destDirHasContent	path	y	n	y	n	os.ReadDir non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	773	streamComponent	path	y	n	y	n	os.Rename non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	783	removeBundleTemp	path	y	n	y	n	os.Remove non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	836	walkNoSymlink	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	850	walkNoSymlink	path	y	n	y	n	os.Mkdir non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	867	safeJoin	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	974	writeFileNoFollow	path	y	n	y	n	os.OpenFile non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	974	writeFileNoFollow	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	1000	readFileNoFollow	path	y	n	y	n	os.OpenFile non-constant path
+	0	fuzz-replay	pkg/bundleverify/bundleverify.go	1000	readFileNoFollow	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	pkg/bundleverify/import.go	171	writeManifestRecord	path	y	n	y	n	os.Rename non-constant path
+	0	fuzz-replay	pkg/bundleverify/import.go	171	writeManifestRecord	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	pkg/bundleverify/install_state.go	45	externalStateBaseDir	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	pkg/bundleverify/install_state.go	85	externalStatePath	path	y	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	pkg/bundleverify/install_state.go	145	mkdirStateDirNoSymlink	path	y	n	y	n	os.MkdirAll non-constant path
+	0	fuzz-replay	pkg/bundleverify/install_state.go	159	mkdirStateDirNoSymlink	path	y	n	y	n	os.Mkdir non-constant path
+	0	fuzz-replay	pkg/licenseverify/licenseverify.go	160	Issue	crypto-prim	y	n	y	n	crypto/ed25519.Sign
+	0	fuzz-replay	pkg/trust/trust.go	253	(KeyRegistry).Verify	crypto-prim	y	y	y	n	crypto/ed25519.Verify
+	0	fuzz-replay	pkg/trust/trust.go	274	GenerateKey	crypto-prim	y	n	y	n	crypto/ed25519.GenerateKey
+	0	neither	scripts/airgap-proof/airgapkit/main.go	66	bundleBuild	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/airgap-proof/airgapkit/main.go	82	bundleBuild	path	n	n	y	n	os.OpenFile non-constant path
+	0	neither	scripts/airgap-proof/airgapkit/main.go	88	bundleBuild	path	n	n	y	n	os.Remove non-constant path
+	0	neither	scripts/airgap-proof/airgapkit/main.go	155	licenseIssue	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/airgap-proof/airgapkit/main.go	167	licenseIssue	path	n	n	y	n	os.OpenFile non-constant path
+	0	neither	scripts/airgap-proof/airgapkit/main.go	173	licenseIssue	path	n	n	y	n	os.Remove non-constant path
+	0	neither	scripts/analysis/raw_storage_bypass_enumerate.go	59	repoRoot	path	n	n	n	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/raw_storage_bypass_enumerate.go	63	parseDir	path	n	n	n	n	os.ReadDir non-constant path
+	0	neither	scripts/analysis/raw_storage_bypass_enumerate.go	73	parseDir	path	n	n	n	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/raw_storage_bypass_enumerate.go	111	keyorixCoreMethods	path	n	n	n	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/raw_storage_bypass_enumerate.go	224	registeredHandlerNames	path	n	n	n	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/raw_storage_bypass_enumerate.go	270	main	path	n	n	n	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/remote_storage_classify.go	90	repoRoot	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/remote_storage_classify.go	94	parseDir	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	scripts/analysis/remote_storage_classify.go	107	parseDir	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/remote_storage_classify.go	109	parseDir	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/remote_storage_classify.go	141	loadCoreMethods	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/remote_storage_classify.go	331	filesReferencingMethod	path	n	n	y	n	path/filepath.Walk non-constant element
+	0	neither	scripts/analysis/remote_storage_classify.go	335	filesReferencingMethod	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/analysis/remote_storage_classify.go	354	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/remote_storage_classify.go	364	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/analysis/remote_storage_classify.go	367	main	readall	n	n	y	n	ReadAll without a limit reader at the call
+	0	neither	scripts/analysis/remote_storage_classify.go	397	main	path	n	n	y	n	path/filepath.Walk non-constant element
+	0	neither	scripts/analysis/remote_storage_classify.go	407	main	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/analysis/remote_storage_classify.go	430	main	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/ci/authzgate/index.go	32	readTree	archive	n	n	y	n	archive/tar.NewReader
+	0	neither	scripts/ci/authzgate/index.go	44	readTree	readall	n	n	y	n	ReadAll without a limit reader at the call
+	0	neither	scripts/ci/authzgate/index.go	56	git	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/ci/authzgate/index.go	60	git	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/ci/authzgate/main.go	142	main	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/ci/declrefs/main.go	85	main	json-decode	n	n	y	n	json.NewDecoder
+	0	neither	scripts/ci/declrefs/main.go	110	run	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/ci/declrefs/main.go	321	scan	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/ci/fuzzplan/main.go	147	testFiles	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/ci/fuzzplan/main.go	162	testFiles	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/ci/guardinputs/main.go	106	LoadMap	path	n	n	y	n	os.Open non-constant path
+	0	neither	scripts/ci/guardinputs/main.go	144	loadFragments	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	scripts/ci/guardinputs/main.go	160	loadFragments	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/ci/guardinputs/main.go	161	loadFragments	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/ci/guardinputs/main.go	283	ModuleOf	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/ci/guardinputs/main.go	304	Plan	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/ci/guardinputs/main.go	304	Plan	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/ci/shadowprobe/main.go	206	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/ci/shadowprobe/main.go	207	main	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/ci/shadowprobe/main.go	217	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/ci/shadowprobe/main.go	221	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/ci/shadowprobe/main.go	221	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/ci/testreach/main.go	157	main	json-decode	n	n	y	n	json.NewDecoder
+	0	neither	scripts/ci/testreach/main.go	207	analyse	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/ci/testreach/main.go	368	parseDir	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	scripts/ci/testreach/main.go	379	parseDir	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/demo/fakevault/main.go	38	main	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/demo/oidcissuer/main.go	54	loadOrCreateKey	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/demo/oidcissuer/main.go	55	loadOrCreateKey	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/demo/oidcissuer/main.go	60	loadOrCreateKey	crypto-prim	n	n	y	n	crypto/x509.ParsePKCS1PrivateKey
+	0	neither	scripts/demo/oidcissuer/main.go	66	loadOrCreateKey	crypto-prim	n	n	y	n	crypto/rsa.GenerateKey
+	0	neither	scripts/demo/oidcissuer/main.go	70	loadOrCreateKey	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/demo/oidcissuer/main.go	74	loadOrCreateKey	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/audit_verify.go	31	verifyAuditChain	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/audit_verify.go	33	verifyAuditChain	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/e2e/client.go	75	(client).login	json-decode	n	y	y	n	json.NewDecoder
+	0	neither	scripts/e2e/client.go	167	(client).doRaw	url-outbound	n	y	y	n	http.NewRequest non-constant URL
+	0	neither	scripts/e2e/coverage.go	35	loadRoutes	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/coverage.go	36	loadRoutes	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	78	CleanupBinaries	path	n	n	y	n	os.RemoveAll non-constant path
+	0	neither	scripts/e2e/harness/harness.go	93	RepoRoot	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	119	BuildBinaries	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	120	BuildBinaries	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/e2e/harness/harness.go	127	BuildBinaries	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	128	BuildBinaries	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/e2e/harness/harness.go	129	BuildBinaries	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	193	EnableSCIMConfig	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	194	EnableSCIMConfig	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	206	EnableSCIMConfig	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	369	StartServer	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	370	StartServer	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	378	StartServer	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	384	StartServer	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	384	StartServer	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	404	StartServer	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	404	StartServer	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	437	RunAdminCmd	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/e2e/harness/harness.go	450	RewritePort	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	451	RewritePort	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	459	RewritePort	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	489	startProcess	path	n	n	y	n	os.Create non-constant path
+	0	neither	scripts/e2e/harness/harness.go	493	startProcess	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/e2e/harness/harness.go	560	pollHealthOrBindFailure	url-outbound	n	n	y	n	http.NewRequest non-constant URL
+	0	neither	scripts/e2e/harness/harness.go	594	childLoggedRequestFrom	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	638	WaitHealthy	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	645	WaitHealthy	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	659	WaitHealthy	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/harness.go	689	BootAndBootstrap	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/harness.go	701	BootAndBootstrap	url-outbound	n	n	y	n	http.NewRequest non-constant URL
+	0	neither	scripts/e2e/harness/harness.go	724	(Server).DumpLogAndFatal	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/harness/procgroup_unix.go	58	registryDir	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/procgroup_unix.go	124	openRegistryLocked	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/e2e/harness/procgroup_unix.go	134	openRegistryLocked	path	n	n	y	n	os.OpenFile non-constant path
+	0	neither	scripts/e2e/harness/procgroup_unix.go	134	openRegistryLocked	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/procgroup_unix.go	212	readRegistryFile	path	n	n	y	n	os.Open non-constant path
+	0	neither	scripts/e2e/harness/procgroup_unix.go	280	reapStaleProcessGroups	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	scripts/e2e/harness/procgroup_unix.go	290	reapStaleProcessGroups	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/harness/procgroup_unix.go	312	reapStaleProcessGroups	path	n	n	y	n	os.Remove non-constant path
+	0	neither	scripts/e2e/harness/procstart_linux.go	14	processStart	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/journeys/helpers.go	68	adminLogin	json-decode	n	n	y	n	json.NewDecoder
+	0	neither	scripts/e2e/journeys/helpers.go	101	restCall	url-outbound	n	n	y	n	http.NewRequest non-constant URL
+	0	neither	scripts/e2e/journeys/helpers.go	192	runCLIRawStdin	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/e2e/journeys/helpers.go	440	parsePGDSN	url-parse	n	n	y	n	url.Parse
+	0	neither	scripts/e2e/journeys/helpers.go	495	isolatedPGDatabase	sql-built	n	n	y	n	Exec with a built query string
+	0	neither	scripts/e2e/journeys/helpers.go	501	isolatedPGDatabase	sql-built	n	n	y	n	Exec with a built query string
+	0	neither	scripts/e2e/livereplay/loopback.go	12	validateLoopbackURL	url-parse	n	y	y	n	url.Parse
+	0	neither	scripts/e2e/livereplay/spec.go	58	LoadSpec	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/livereplay/spec.go	63	LoadSpec	yaml	n	n	y	n	yaml.Unmarshal
+	0	neither	scripts/e2e/livereplay/world.go	117	(World).Do	url-outbound	n	y	y	n	http.NewRequest non-constant URL
+	0	neither	scripts/e2e/sdkdiff/compare.go	69	canonJSONBytes	json-decode	n	y	y	n	json.NewDecoder
+	0	neither	scripts/e2e/sdkdiff/compare.go	456	valueShape	json-decode	n	y	y	n	json.NewDecoder
+	0	neither	scripts/e2e/sdkdiff/hostile_json.go	26	cmdJSONTable	path	n	y	y	n	os.ReadDir non-constant path
+	0	neither	scripts/e2e/sdkdiff/hostile_json.go	37	cmdJSONTable	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/hostile_json.go	37	cmdJSONTable	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_json.go	42	cmdJSONTable	json-decode	n	y	y	n	json.NewDecoder
+	0	neither	scripts/e2e/sdkdiff/hostile_json.go	55	cmdJSONTable	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_json.go	56	cmdJSONTable	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_json.go	58	cmdJSONTable	exec	n	y	y	n	os/exec.Command
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	80	hostileDriver	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	83	hostileDriver	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	85	hostileDriver	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	88	hostileDriver	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	97	(HDriver).start	exec	n	y	y	n	os/exec.Command
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	146	rssKB	exec	n	y	y	n	os/exec.Command
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	268	(HDriver).call	json-decode	n	y	y	n	json.NewDecoder
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	771	writeResults	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	774	writeResults	path	n	y	y	n	os.Create non-constant path
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	774	writeResults	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	813	hostileRun	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	813	hostileRun	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	1073	loadResults	path	n	y	y	n	os.Open non-constant path
+	0	neither	scripts/e2e/sdkdiff/hostile_run.go	1073	loadResults	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/hostile_srv.go	272	(HostSrv).serve	url-parse	n	y	y	n	url.ParseRequestURI
+	0	neither	scripts/e2e/sdkdiff/loopback.go	31	validateLoopbackURL	url-parse	n	y	y	n	url.Parse
+	0	neither	scripts/e2e/sdkdiff/main.go	58	(common).runner	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/main.go	58	(common).runner	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/main.go	119	writeJSONL	path	n	y	y	n	os.Create non-constant path
+	0	neither	scripts/e2e/sdkdiff/main.go	133	readJSONL	path	n	y	y	n	os.Open non-constant path
+	0	neither	scripts/e2e/sdkdiff/main.go	433	(Report).save	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/e2e/sdkdiff/main.go	437	(Report).save	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/main.go	437	(Report).save	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/main.go	452	cmdRun	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/e2e/sdkdiff/main.go	455	cmdRun	path	n	y	y	n	os.Create non-constant path
+	0	neither	scripts/e2e/sdkdiff/main.go	455	cmdRun	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/minimize.go	126	loadScenarioFile	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/minimize.go	178	cmdMinimize	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/minimize.go	191	cmdMinimize	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/e2e/sdkdiff/minimize.go	229	cmdMinimize	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/minimize.go	229	cmdMinimize	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/minimize.go	259	loadBaseline	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/minimize.go	294	cmdValidate	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/minimize.go	317	cmdValidate	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/minimize.go	341	cmdValidate	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/e2e/sdkdiff/minimize.go	342	cmdValidate	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/minimize.go	342	cmdValidate	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/mutations.go	229	reverseKeys	json-decode	n	y	y	n	json.NewDecoder
+	0	neither	scripts/e2e/sdkdiff/proxy.go	190	(Proxy).forward	url-parse	n	y	y	n	url.Parse
+	0	neither	scripts/e2e/sdkdiff/proxy.go	211	(Proxy).forward	url-outbound	n	y	y	n	http.NewRequestWithContext non-constant URL
+	0	neither	scripts/e2e/sdkdiff/proxy.go	270	shimKeys	json-decode	n	y	y	n	json.NewDecoder
+	0	neither	scripts/e2e/sdkdiff/proxy.go	343	(Proxy).synthetic	redirect	n	y	y	n	Location header
+	0	neither	scripts/e2e/sdkdiff/runner.go	30	(Driver).start	exec	n	y	y	n	os/exec.Command
+	0	neither	scripts/e2e/sdkdiff/runner.go	79	(Driver).call	json-decode	n	y	y	n	json.NewDecoder
+	0	neither	scripts/e2e/sdkdiff/runner.go	108	(DriverSet).make	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/runner.go	110	(DriverSet).make	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/runner.go	112	(DriverSet).make	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/runner.go	115	(DriverSet).make	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/runner.go	208	(Runner).runSDK	path	n	y	y	n	os.RemoveAll non-constant path
+	0	neither	scripts/e2e/sdkdiff/seed.go	64	buildSnapshot	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/e2e/sdkdiff/seed.go	72	buildSnapshot	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/seed.go	73	buildSnapshot	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/seed.go	81	buildSnapshot	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/seed.go	168	buildSnapshot	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/seed.go	168	buildSnapshot	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/server.go	53	setPort	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/server.go	54	setPort	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/server.go	62	setPort	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/server.go	86	startServer	path	n	y	y	n	os.Create non-constant path
+	0	neither	scripts/e2e/sdkdiff/server.go	86	startServer	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/server.go	90	startServer	exec	n	y	y	n	os/exec.Command
+	0	neither	scripts/e2e/sdkdiff/server.go	145	apiCall	url-outbound	n	y	y	n	http.NewRequest non-constant URL
+	0	neither	scripts/e2e/sdkdiff/server.go	214	copyTree	path	n	y	y	n	path/filepath.Walk non-constant element
+	0	neither	scripts/e2e/sdkdiff/server.go	219	copyTree	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/e2e/sdkdiff/server.go	221	copyTree	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/e2e/sdkdiff/server.go	226	copyTree	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/server.go	230	copyTree	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/server.go	235	adminCmd	exec	n	y	y	n	os/exec.Command
+	0	neither	scripts/e2e/sdkdiff/spec.go	19	loadSpec	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/e2e/sdkdiff/spec.go	29	loadSpec	yaml	n	y	y	n	yaml.Unmarshal
+	0	neither	scripts/fuzzing/apigen/main.go	248	main	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/apigen/main.go	252	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/autofuzzgen/main.go	120	runTuples	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/autofuzzgen/main.go	150	runTuples	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/autofuzzgen/main.go	156	runTuples	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/autofuzzgen/main.go	156	runTuples	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/autofuzzgen/main.go	263	runSignatureScan	path	n	n	y	n	path/filepath.Walk non-constant element
+	0	neither	scripts/fuzzing/autofuzzgen/main.go	286	runSignatureScan	path	n	n	y	n	path/filepath.Walk non-constant element
+	0	neither	scripts/fuzzing/autofuzzgen/main.go	388	runSignatureScan	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/autofuzzgen/main.go	389	runSignatureScan	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/bwgen/main.go	115	main	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/bwgen/main.go	234	main	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/bwgen/main.go	262	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/bwgen/main.go	262	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/bwgen/main.go	273	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/bwgen/main.go	273	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	81	main	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/calgap/main.go	103	main	path	n	n	y	n	os.Remove non-constant path
+	0	neither	scripts/fuzzing/calgap/main.go	105	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/calgap/main.go	105	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	113	runTarget	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	120	runTarget	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	136	runTarget	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/calgap/main.go	136	runTarget	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	147	runTarget	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	148	runTarget	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	174	runTarget	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	194	runTarget	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	248	stageCorpus	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	249	stageCorpus	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/calgap/main.go	255	stageCorpus	path	n	n	y	n	os.Remove non-constant path
+	0	neither	scripts/fuzzing/calgap/main.go	258	stageCorpus	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	262	stageCorpus	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/calgap/main.go	266	stageCorpus	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/calgap/main.go	268	stageCorpus	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/calgap/main.go	302	readProfile	path	n	n	y	n	os.Open non-constant path
+	0	neither	scripts/fuzzing/calgap/main.go	325	goCmd	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/fuzzing/calgap/main.go	335	runBin	exec	n	n	y	n	os/exec.CommandContext
+	0	neither	scripts/fuzzing/configcompat/alias.go	67	rawHasPath	yaml	n	n	y	n	yaml.Unmarshal
+	0	neither	scripts/fuzzing/configcompat/oracle.go	46	NewEnv	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configcompat/oracle.go	59	(Env).Load	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/configcompat/sinkspec.go	33	canaryOnlyInUnknownKeys	yaml	n	n	y	n	yaml.NewDecoder
+	0	neither	scripts/fuzzing/configspace/inproc.go	321	sameValue	reflect	n	y	y	n	reflect.DeepEqual
+	0	neither	scripts/fuzzing/configspace/model.go	101	ParseModel	yaml	n	n	y	n	yaml.Unmarshal
+	0	neither	scripts/fuzzing/configspace/proc.go	65	niceCmd	exec	n	y	y	n	os/exec.CommandContext
+	0	neither	scripts/fuzzing/configspace/proc.go	181	pinnedRoots	crypto-prim	n	y	y	n	crypto/x509.NewCertPool
+	0	neither	scripts/fuzzing/configspace/proc.go	183	pinnedRoots	path	n	y	y	n	path/filepath.Glob non-constant element
+	0	neither	scripts/fuzzing/configspace/proc.go	183	pinnedRoots	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/proc.go	189	pinnedRoots	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/proc.go	196	pinnedRoots	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	50	LoadTemplate	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	50	LoadTemplate	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	55	LoadTemplate	yaml	n	n	y	n	yaml.Unmarshal
+	0	neither	scripts/fuzzing/configspace/render.go	58	LoadTemplate	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	58	LoadTemplate	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	145	(Case).Materialize	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	146	(Case).Materialize	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	149	(Case).Materialize	path	n	y	y	n	os.ReadDir non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	160	(Case).Materialize	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	160	(Case).Materialize	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	169	(Case).Materialize	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	170	(Case).Materialize	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	251	(Case).Materialize	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	251	(Case).Materialize	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	266	(Case).resolve	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	268	(Case).resolve	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	292	(Case).basePW	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	292	(Case).basePW	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	302	(Case).materialiseFixtures	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	303	(Case).materialiseFixtures	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	304	(Case).materialiseFixtures	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	304	(Case).materialiseFixtures	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	305	(Case).materialiseFixtures	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	305	(Case).materialiseFixtures	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	306	(Case).materialiseFixtures	path	n	y	y	n	os.Chmod non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	306	(Case).materialiseFixtures	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	307	(Case).materialiseFixtures	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	307	(Case).materialiseFixtures	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	308	(Case).materialiseFixtures	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	308	(Case).materialiseFixtures	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	309	(Case).materialiseFixtures	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	309	(Case).materialiseFixtures	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	313	copyTree	path	n	y	y	n	path/filepath.Walk non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	318	copyTree	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/render.go	320	copyTree	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	325	copyTree	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/configspace/render.go	329	copyTree	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	81	(runState).inproc	path	n	y	y	n	os.RemoveAll non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	97	Run	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	100	Run	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	226	(runState).procCase	path	n	y	y	n	os.RemoveAll non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	250	(runState).procCase	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	250	(runState).procCase	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/runner.go	387	(runState).finish	path	n	y	y	n	os.Create non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	387	(runState).finish	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/runner.go	397	(runState).finish	path	n	y	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	397	(runState).finish	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/runner.go	412	(runState).confirm	path	n	y	y	n	os.RemoveAll non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	488	(runState).reproduces	path	n	y	y	n	os.RemoveAll non-constant path
+	0	neither	scripts/fuzzing/configspace/runner.go	497	(runState).reproduces	path	n	y	y	n	os.RemoveAll non-constant path
+	0	neither	scripts/fuzzing/configspace/surface.go	91	lookupEffective	reflect	n	y	y	n	reflect.ValueOf
+	0	neither	scripts/fuzzing/configspace/template.go	15	BuildTemplate	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/configspace/template.go	19	BuildTemplate	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/template.go	20	BuildTemplate	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/configspace/template.go	29	BuildTemplate	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/fuzzing/depmatrix/fuzz.go	148	loadTargetsD	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/fuzz.go	149	loadTargetsD	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	scripts/fuzzing/depmatrix/fuzz.go	161	loadTargetsD	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/fuzz.go	177	parseTargetsDConf	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/depmatrix/gaps.go	93	loadGapExemptions	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/gaps.go	94	loadGapExemptions	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	scripts/fuzzing/depmatrix/gaps.go	106	loadGapExemptions	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/depmatrix/gaps.go	106	loadGapExemptions	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/gomod.go	26	findGoMods	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/fuzzing/depmatrix/gomod.go	55	collectDirectDeps	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/gomod.go	73	parseDirectDepsFile	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/depmatrix/gomod.go	136	goModModulePath	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/depmatrix/main.go	64	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/main.go	68	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/main.go	122	generate	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/main.go	225	findRepoRoot	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/report.go	77	writeJSON	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/depmatrix/report.go	80	writeJSON	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/depmatrix/report.go	124	writeMarkdown	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/depmatrix/report.go	127	writeMarkdown	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/depmatrix/scan.go	96	scanRepo	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/depmatrix/scan.go	105	scanRepo	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/fuzzing/depmatrix/scan.go	150	scanFile	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/invariant-map/analyze.go	108	walk	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/fuzzing/invariant-map/analyze.go	133	walk	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/invariant-map/analyze.go	248	(index).fileExists	path	n	n	y	n	path.Join non-constant element
+	0	neither	scripts/fuzzing/invariant-map/main.go	81	run	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/invariant-map/main.go	104	writeFile	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/invariant-map/main.go	107	writeFile	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/invariant-map/main.go	116	findRoot	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/invariant-map/main.go	143	loadAllowlist	path	n	n	y	n	os.Open non-constant path
+	0	neither	scripts/fuzzing/reachgen/cmd/reachgen/main.go	80	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/reachgen/cmd/reachgen/main.go	106	modulePath	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/reachgen/cmd/reachgen/main.go	106	modulePath	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/reachgen/cmd/reachgen/main.go	125	buildCoverage	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/fuzzing/reachgen/cmd/reachgen/main.go	233	emitDrafts	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/reachgen/cmd/reachgen/main.go	249	emitDrafts	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/reachgen/cmd/reachgen/main.go	250	emitDrafts	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/reencode-seeds.go	54	main	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/fuzzing/reencode-seeds.go	68	main	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/reencode-seeds.go	104	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/reencode-seeds.go	117	run	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	209	main	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	235	main	path	n	n	y	n	os.Create non-constant path
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	235	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	241	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	246	main	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	252	main	path	n	n	y	n	os.Remove non-constant path
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	265	measureFunc	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	265	measureFunc	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	287	measureFunc	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	287	measureFunc	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	317	discover	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	331	discover	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	350	build	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/fuzzing/resguardmeasure/main.go	374	runBin	exec	n	n	y	n	os/exec.CommandContext
+	0	neither	scripts/fuzzing/resguardmeasure/report.go	132	writeResults	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/report.go	198	writeResults	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/report.go	199	writeResults	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/report.go	221	writeResults	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/resguardmeasure/report.go	280	write	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/sinkmap/main.go	79	run	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/sinkmap/main.go	80	run	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/sinkmap/main.go	95	run	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/sinkmap/main.go	104	run	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/fuzzing/sinkmap/scan.go	76	scanModule	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/sinkmap/scan.go	79	scanModule	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/fuzzing/sinkmap/scan.go	93	scanModule	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/fuzzing/sinkmap/scan.go	133	scanFile	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/sinkmap/scan.go	294	readModulePath	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/fuzzing/time-travel/compare.go	46	load	path	n	n	y	n	os.Open non-constant path
+	0	neither	scripts/metrics/cfgkeys/main.go	33	main	path	n	n	y	n	os.RemoveAll non-constant path
+	0	neither	scripts/metrics/cfgkeys/main.go	46	main	reflect	n	n	y	n	reflect.TypeOf
+	0	neither	scripts/metrics/cfgkeys/main.go	47	main	reflect	n	n	y	n	reflect.ValueOf
+	0	neither	scripts/metrics/cfgkeys/main.go	48	main	reflect	n	n	y	n	reflect.ValueOf
+	0	neither	scripts/metrics/cfgkeys/main.go	63	load	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/metrics/cfgkeys/main.go	64	load	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/metrics/cfgkeys/walk.go	49	isLeafType	reflect	n	n	y	n	reflect.PointerTo
+	0	neither	scripts/metrics/surfacewalk/cobrawalk.go	113	cobraLines	path	n	n	y	n	os.RemoveAll non-constant path
+	0	neither	scripts/metrics/surfacewalk/cobrawalk.go	119	cobraLines	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/metrics/surfacewalk/envvars.go	45	envVars	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/metrics/surfacewalk/envvars.go	49	envVars	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/metrics/surfacewalk/specs.go	23	openapiOps	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/metrics/surfacewalk/specs.go	34	parseOpenAPI	yaml	n	n	y	n	yaml.Unmarshal
+	0	neither	scripts/metrics/surfacewalk/specs.go	59	grpcMethods	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	scripts/metrics/surfacewalk/specs.go	63	grpcMethods	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/metrics/surfacewalk/specs.go	105	npmLock	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/metrics/surfacewalk/specs.go	134	parseLock	yaml	n	n	y	n	yaml.Unmarshal
+	0	neither	scripts/metrics/surfacewalk/startup.go	91	oneStart	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/metrics/surfacewalk/startup.go	92	oneStart	path	n	n	y	n	os.Create non-constant path
+	0	neither	scripts/metrics/surfacewalk/startup.go	97	oneStart	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/metrics/surfacewalk/startup.go	187	tailFile	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/metrics/surfacewalk/startup.go	205	requireLoopbackURL	url-parse	n	n	y	n	url.Parse
+	0	neither	scripts/migrate/rssrun/main.go	61	main	path	n	n	y	n	os.Create non-constant path
+	0	neither	scripts/migrate/rssrun/main.go	66	main	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/migrate/rssrun/main.go	92	main	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/migrate/rssrun/main.go	122	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/mutation-testing/survivor-fuzz/mutate/main.go	50	main	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/mutation-testing/survivor-fuzz/mutate/main.go	158	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/mutation-testing/survivor-fuzz/mutate/main.go	167	main	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/powercut-pg/main.go	188	runWrite	path	n	n	y	n	os.OpenFile non-constant path
+	0	neither	scripts/powercut-pg/main.go	210	readAcks	path	n	n	y	n	os.Open non-constant path
+	0	neither	scripts/powercut/main.go	176	runWrite	path	n	n	y	n	os.OpenFile non-constant path
+	0	neither	scripts/powercut/main.go	201	readAcks	path	n	n	y	n	os.Open non-constant path
+	0	neither	scripts/refactor/coretestclass/main.go	69	goList	exec	n	n	y	n	os/exec.Command
+	0	neither	scripts/refactor/coretestclass/main.go	102	run	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/refactor/coretestclass/main.go	116	run	path	n	n	y	n	os.Open non-constant path
+	0	neither	scripts/refactor/coretestclass/main.go	136	run	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/refactor/coretestclass/main.go	207	run	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	scripts/refactor/coretestclass/main.go	207	run	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/refactor/coretestclass/main.go	263	ledgerTestNames	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/refactor/coretestclass/main.go	269	ledgerTestNames	path	n	n	y	n	path/filepath.Glob non-constant element
+	0	neither	scripts/refactor/coretestclass/main.go	269	ledgerTestNames	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/refactor/coretestclass/main.go	272	ledgerTestNames	path	n	n	y	n	path/filepath.Glob non-constant element
+	0	neither	scripts/refactor/coretestclass/main.go	272	ledgerTestNames	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/refactor/coretestclass/main.go	274	ledgerTestNames	path	n	n	y	n	path/filepath.Glob non-constant element
+	0	neither	scripts/refactor/coretestclass/main.go	274	ledgerTestNames	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/refactor/coretestclass/main.go	279	ledgerTestNames	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	scripts/refactor/provemove/main.go	241	isDir	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/refactor/provemove/main.go	253	collect	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/refactor/provemove/main.go	254	collect	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	scripts/refactor/provemove/main.go	265	collect	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	scripts/timing-constant-time/main.go	163	ctCompare	crypto-compare	n	n	y	n	subtle.ConstantTimeCompare
+	0	neither	scripts/timing-constant-time/main.go	219	measureBcrypt	crypto-prim	n	n	y	n	golang.org/x/crypto/bcrypt.GenerateFromPassword
+	0	fuzz-replay	server/admin/backup.go	427	runAdminBackup	path	y	n	y	y	os.OpenFile non-constant path
+	0	fuzz-replay	server/admin/backup.go	721	readKeyFile	readall	y	n	y	y	ReadAll without a limit reader at the call
+	0	fuzz-replay	server/admin/backup.go	912	stagedKeyPath	path	y	n	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	server/admin/init.go	359	generateAdminConfigFile	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	server/admin/init.go	445	initializeAdminDatabase	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	server/admin/init.go	450	initializeAdminDatabase	path	y	n	y	y	os.OpenFile non-constant path
+	0	fuzz-replay	server/admin/init.go	471	initializeAdminEncryption	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	server/admin/init.go	476	initializeAdminEncryption	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	server/admin/init.go	485	initializeAdminLogging	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	server/admin/init.go	488	initializeAdminLogging	path	y	n	y	y	os.OpenFile non-constant path
+	0	fuzz-replay	server/admin/init_secure.go	152	ensureSelfSignedCert	crypto-prim	y	n	y	y	crypto/ecdsa.GenerateKey
+	0	fuzz-replay	server/admin/init_secure.go	257	createPrivateFile	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	server/admin/init_secure.go	281	createPrivateFile	path	y	n	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	server/admin/recovery_key_encrypt.go	54	parseRecoveryKeyRecipient	crypto-prim	y	n	y	y	golang.org/x/crypto/ssh.ParseAuthorizedKey
+	0	fuzz-replay	server/admin/restore.go	315	peekFormatVersion	archive	y	n	y	y	compress/gzip.NewReader (decompression)
+	0	fuzz-replay	server/admin/restore.go	320	peekFormatVersion	archive	y	n	y	y	archive/tar.NewReader
+	0	fuzz-replay	server/admin/restore.go	417	runAdminRestoreV2	path	y	n	y	y	os.RemoveAll non-constant path
+	0	fuzz-replay	server/admin/restore.go	571	runAdminRestoreV2	path	y	n	y	y	os.ReadFile non-constant path
+	0	fuzz-replay	server/admin/restore.go	812	buildStagedSQLiteRestore	path	y	n	y	y	os.Open non-constant path
+	0	fuzz-replay	server/admin/restore.go	879	stageKeyFilesForKEKUnwrap	path	y	n	y	y	path/filepath.Join non-constant element
+	0	fuzz-replay	server/admin/restore.go	880	stageKeyFilesForKEKUnwrap	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	server/admin/restore.go	891	stageKeyFilesForKEKUnwrap	path	y	n	y	y	os.ReadFile non-constant path
+	0	fuzz-replay	server/admin/restore.go	902	stageKeyFilesForKEKUnwrap	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	server/admin/restore.go	905	stageKeyFilesForKEKUnwrap	path	y	n	y	y	os.WriteFile non-constant path
+	0	fuzz-replay	server/admin/restore.go	998	archiveHeadFromStagedAuditEvents	path	y	n	y	y	os.Open non-constant path
+	0	fuzz-replay	server/admin/restore.go	1591	removeStagedSQLiteSidecars	path	y	n	y	y	os.Remove non-constant path
+	0	fuzz-replay	server/admin/restore.go	1599	removeStaleSQLiteSidecars	path	y	n	y	y	os.Remove non-constant path
+	0	fuzz-replay	server/admin/restore.go	1664	prepareRestoredFile	path	y	n	y	y	os.MkdirAll non-constant path
+	0	fuzz-replay	server/admin/restore.go	1692	prepareRestoredFile	path	y	n	y	y	os.Chmod non-constant path
+	0	fuzz-replay	server/admin/restore.go	1719	commitRestoredFile	path	y	n	y	y	os.Remove non-constant path
+	0	fuzz-replay	server/admin/restore.go	1724	commitRestoredFile	path	y	n	y	y	os.Rename non-constant path
+	0	fuzz-replay	server/admin/restore.go	1733	commitRestoredFile	path	y	n	y	y	os.Rename non-constant path
+	0	fuzz-replay	server/admin/restore.go	1773	fsyncDir	path	y	n	y	y	os.Open non-constant path
+	0	fuzz-replay	server/admin/restore_commit.go	181	removeOrphanStagedFiles	path	y	n	y	y	os.ReadDir non-constant path
+	0	fuzz-replay	server/admin/restore_commit.go	327	moveAsideSQLiteDB	path	y	n	y	y	os.Rename non-constant path
+	0	fuzz-replay	server/http/handlers/access_review_campaigns.go	76	(CatalogHandler).OpenAccessReviewCampaign	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/access_review_campaigns.go	153	(CatalogHandler).DecideAccessReviewCampaignItem	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/access_review_campaigns.go	192	(CatalogHandler).CloseAccessReviewCampaign	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/admin_impersonation.go	70	(ImpersonationHandler).Start	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/alert_escalation.go	81	(AlertEscalationHandler).Create	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/alert_escalation.go	162	(AlertEscalationHandler).Update	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/anomaly_config.go	46	UpdateAnomalyConfig	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/audit_retention_handler.go	37	(AdminJobsHandler).PurgeAuditLogsJob	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/auth.go	209	(AuthHandler).Login	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/auth.go	421	(AuthHandler).ConsumeSetup	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/auth.go	770	(AuthHandler).UpdateProfile	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/auth.go	901	(AuthHandler).ChangePassword	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/auth.go	1063	(AuthHandler).PasswordReset	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/auth.go	1102	(AuthHandler).InitSystem	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/break_glass.go	59	(CatalogHandler).ActivateBreakGlass	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/break_glass.go	246	(CatalogHandler).ReviewBreakGlass	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/catalog.go	459	(CatalogHandler).CreateProjectEnvironment	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/catalog.go	555	(CatalogHandler).CloneEnvironment	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/connect.go	89	(ConnectHandler).ReadSecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/connect.go	174	(ConnectHandler).CreateRefGrant	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/contracttest/exercising_tests_exist.go	20	<package-level>	path	n	n	y	n	path/filepath.Join non-constant element
+	0	unit-only	server/http/handlers/contracttest/exercising_tests_exist.go	94	resolveGoBinary	path	n	y	y	n	path/filepath.Join non-constant element
+	0	unit-only	server/http/handlers/contracttest/exercising_tests_exist.go	101	goBinaryFrom	path	n	y	y	n	path/filepath.Join non-constant element
+	0	unit-only	server/http/handlers/contracttest/exercising_tests_exist.go	118	realTestNames	exec	n	y	y	n	os/exec.Command
+	0	fuzz-replay	server/http/handlers/contracttest/spec.go	18	<package-level>	path	n	n	y	n	path/filepath.Join non-constant element
+	0	fuzz-replay	server/http/handlers/dashboard.go	96	(DashboardHandler).VerifyComplianceEvidence	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/dynamic_secrets.go	135	(DynamicSecretHandler).CreateConfig	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/dynamic_secrets.go	216	(DynamicSecretHandler).IssueLease	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/dynamic_secrets.go	285	(DynamicSecretHandler).RenewLease	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/dynamic_secrets.go	334	(DynamicSecretHandler).ClassifyConfig	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/dynamic_secrets.go	367	(DynamicSecretHandler).SetConfigEnabled	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/dynamic_secrets.go	399	(DynamicSecretHandler).UpdateConfigAdminDSN	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/groups_handler.go	80	(GroupHandler).CreateGroup	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/groups_handler.go	161	(GroupHandler).UpdateGroup	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/groups_members.go	69	(GroupHandler).AddGroupMember	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/httpx/helpers.go	200	MustDecodeBody	json-decode	y	y	y	n	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/httpx/response_time_utc.go	59	UTCTimes	reflect	y	y	y	n	reflect.ValueOf
+	0	fuzz-replay	server/http/handlers/httpx/response_time_utc.go	72	utcTimesValue	reflect	y	y	y	n	reflect.ValueOf
+	0	fuzz-replay	server/http/handlers/httpx/response_time_utc.go	82	utcTimesValue	reflect	y	y	y	n	reflect.New
+	0	fuzz-replay	server/http/handlers/httpx/response_time_utc.go	89	utcTimesValue	reflect	y	y	y	n	reflect.New
+	0	fuzz-replay	server/http/handlers/httpx/response_time_utc.go	96	utcTimesValue	reflect	y	y	y	n	reflect.New
+	0	fuzz-replay	server/http/handlers/httpx/response_time_utc.go	109	utcTimesValue	reflect	y	y	y	n	reflect.MakeSlice
+	0	fuzz-replay	server/http/handlers/httpx/response_time_utc.go	127	utcTimesValue	reflect	y	y	y	n	reflect.MakeMapWithSize
+	0	fuzz-replay	server/http/handlers/inactivity_suspend.go	37	(AdminJobsHandler).SuspendInactiveUsers	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/invitations.go	393	(CatalogHandler).ResolveAccessRequest	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/legal_hold.go	43	(DashboardHandler).PlaceLegalHold	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/legal_hold.go	84	(DashboardHandler).LiftLegalHold	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/machine_identities.go	416	(CatalogHandler).ClassifyMachineIdentity	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/machine_identities.go	447	(CatalogHandler).ClassifyMachineToken	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/machine_identities.go	505	(CatalogHandler).changeMachineRole	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/machine_identities.go	608	(CatalogHandler).CreateOIDCBinding	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/notification_channels.go	106	(NotificationChannelHandler).Create	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/notification_channels.go	172	(NotificationChannelHandler).Update	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/notification_channels.go	240	(NotificationChannelHandler).SetRetryPolicy	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/pat_handler.go	162	(PATHandler).CreatePAT	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/project_memberships.go	93	(CatalogHandler).InviteMember	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/project_memberships.go	151	(CatalogHandler).TransitionMembership	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/projects_suspend.go	36	(SecretHandler).SuspendProjectSecrets	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/rbac.go	148	(RBACHandler).CreateRole	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/rbac.go	301	(RBACHandler).UpdateRole	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/rbac.go	477	(RBACHandler).AssignRole	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/rbac.go	533	(RBACHandler).RemoveRole	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/rbac.go	682	(RBACHandler).AssignPermissionToRole	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/rbac.go	780	(RBACHandler).AssignRoleToGroup	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/risk_exceptions.go	51	(DashboardHandler).CreateRiskException	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/rotation_policies_handler.go	145	(RotationPolicyHandler).Create	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/rotation_policies_handler.go	260	(RotationPolicyHandler).Update	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/saml.go	63	(AuthHandler).BeginSAML	redirect	y	y	y	y	http.Redirect
+	0	fuzz-replay	server/http/handlers/secret_acl_handler.go	99	(SecretHandler).GrantSecretACL	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secret_dependencies.go	81	(SecretHandler).AddSecretDependency	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secret_schedule.go	57	(SecretHandler).SetSecretSchedule	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secret_templates.go	56	(SecretTemplateHandler).Create	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secret_templates.go	137	(SecretTemplateHandler).Update	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secret_templates.go	208	(SecretTemplateHandler).Apply	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secret_version_comments.go	54	(SecretVersionCommentHandler).CreateComment	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_bulk_delete.go	39	(SecretHandler).BulkDeleteSecrets	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_bulk_rename.go	37	(SecretHandler).BulkRenameSecrets	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_bulk_rotate.go	47	(SecretHandler).BulkRotateSecrets	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_copy.go	36	(SecretHandler).CopySecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_copy_environment.go	39	(SecretHandler).CopyEnvironmentSecrets	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_crud.go	58	(SecretHandler).CreateSecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_crud.go	179	(SecretHandler).ClassifySecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_crud.go	230	(SecretHandler).SetAutoRotate	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_crud.go	685	(SecretHandler).UpdateSecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_description.go	33	(SecretHandler).DescribeSecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_extend_expiring.go	40	(SecretHandler).ExtendExpiringSecrets	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_move.go	32	(SecretHandler).MoveSecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_ownership.go	37	(SecretHandler).TransferOwnership	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_reassign_owner.go	36	(SecretHandler).ReassignOwner	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_render.go	34	(SecretHandler).RenderTemplate	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_retention_override.go	38	(SecretHandler).SetRetentionOverride	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_suspend.go	36	(SecretHandler).SuspendSecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_tags.go	57	(SecretHandler).SetTags	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_versions.go	121	(SecretHandler).RotateSecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/secrets_versions.go	195	(SecretHandler).RollbackSecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/shares_crud.go	47	(ShareHandler).ShareSecret	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/shares_crud.go	122	(ShareHandler).UpdateSharePermission	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/sod.go	45	(CatalogHandler).CreateSoDPolicy	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/sso.go	114	(AuthHandler).BeginSSO	redirect	y	y	y	y	http.Redirect
+	0	fuzz-replay	server/http/handlers/sso.go	186	(AuthHandler).redirectFragment	redirect	y	y	y	y	http.Redirect
+	0	fuzz-replay	server/http/handlers/strict_body.go	19	decodeStrictJSONBody	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/users_crud.go	54	(UserHandler).CreateUser	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/users_crud.go	385	(UserHandler).UpdateUser	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/users_roles.go	289	(UsersRolesHandler).UpdateUserRoles	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/http/handlers/webauthn.go	568	decodeJSON	json-decode	y	y	y	y	json.NewDecoder
+	0	fuzz-replay	server/middleware/auth.go	1644	ScopeFromRoleAssignmentBody	readall	y	y	y	y	ReadAll without a limit reader at the call
+	0	fuzz-replay	server/middleware/scim.go	28	SCIMToken	crypto-compare	y	y	n	y	subtle.ConstantTimeCompare
+	0	fuzz-replay	server/validation/validator.go	61	(Validator).Validate	reflect	y	y	y	n	reflect.ValueOf
+	0	fuzz-replay	server/wire_sso.go	76	discoverOIDC	url-parse	y	n	y	y	url.Parse
+	0	fuzz-replay	server/wire_sso.go	94	discoverOIDC	json-decode	y	n	y	y	json.NewDecoder
+	0	fuzz-replay	server/wire_sso.go	109	discoverOIDC	url-parse	y	n	y	y	url.Parse
+	0	fuzz-replay	server/wire_sso.go	131	validateTokenEndpoint	url-parse	y	n	y	y	url.Parse
+	0	fuzz-replay	server/wire_sso.go	256	ssoCompleteURL	url-parse	y	n	y	y	url.Parse
+	0	neither	tools/oraclehealth/classify.go	171	treeHash	path	n	y	y	n	os.ReadDir non-constant path
+	0	neither	tools/oraclehealth/classify.go	180	treeHash	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	tools/oraclehealth/classify.go	180	treeHash	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/classify.go	207	harnessHash	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/classify.go	209	harnessHash	path	n	n	y	n	path/filepath.WalkDir non-constant element
+	0	neither	tools/oraclehealth/classify.go	217	harnessHash	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	tools/oraclehealth/classify.go	280	loadFrozenList	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	tools/oraclehealth/classify.go	311	(FrozenList).verify	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	tools/oraclehealth/classify.go	311	(FrozenList).verify	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/classify.go	422	runTrial	path	n	n	y	n	os.RemoveAll non-constant path
+	0	neither	tools/oraclehealth/classify.go	461	runClassify	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	tools/oraclehealth/copy.go	33	resolvePath	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/copy.go	42	resolvePath	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/copy.go	64	checkWorkDir	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	tools/oraclehealth/copy.go	73	checkWorkDir	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/copy.go	83	checkModuleDir	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/copy.go	86	checkModuleDir	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/copy.go	114	copyModule	path	n	n	y	n	path/filepath.Walk non-constant element
+	0	neither	tools/oraclehealth/copy.go	123	copyModule	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	tools/oraclehealth/copy.go	126	copyModule	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/copy.go	131	copyModule	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	tools/oraclehealth/copy.go	153	copyModule	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/copy.go	157	copyFile	path	n	n	y	n	os.Open non-constant path
+	0	neither	tools/oraclehealth/copy.go	168	writeFrom	path	n	n	y	n	os.MkdirAll non-constant path
+	0	neither	tools/oraclehealth/copy.go	171	writeFrom	path	n	n	y	n	os.OpenFile non-constant path
+	0	neither	tools/oraclehealth/coverage.go	29	(Env).coveredLines	path	n	n	y	n	os.Remove non-constant path
+	0	neither	tools/oraclehealth/coverage.go	38	(Env).coveredLines	path	n	n	y	n	os.Open non-constant path
+	0	neither	tools/oraclehealth/main.go	139	runCtx	path	n	n	y	n	os.RemoveAll non-constant path
+	0	neither	tools/oraclehealth/main.go	155	runCtx	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/main.go	294	applyMutant	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	tools/oraclehealth/main.go	299	applyMutant	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	tools/oraclehealth/main.go	302	applyMutant	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	tools/oraclehealth/main.go	367	writeJSON	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	tools/oraclehealth/mutate.go	40	collectMutations	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	tools/oraclehealth/mutate.go	49	collectMutations	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/mutate.go	69	collectFile	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	tools/oraclehealth/runner.go	63	(Env).goCmd	exec	n	n	y	n	os/exec.CommandContext
+	0	neither	tools/oraclehealth/runner.go	173	(Env).corpusDir	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/oraclehealth/runner.go	179	(Env).snapshotCorpus	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	tools/oraclehealth/runner.go	191	(Env).restoreCorpus	path	n	n	y	n	os.ReadDir non-constant path
+	0	neither	tools/oraclehealth/runner.go	197	(Env).restoreCorpus	path	n	n	y	n	os.Remove non-constant path
+	0	neither	tools/oraclehealth/runner.go	197	(Env).restoreCorpus	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/sast2fuzz/alert.go	107	LoadSARIF	path	n	n	y	n	os.ReadFile non-constant path
+	0	neither	tools/sast2fuzz/cmd/sast2fuzz/main.go	186	runClassify	path	n	n	y	n	os.Open non-constant path
+	0	neither	tools/sast2fuzz/cmd/sast2fuzz/main.go	197	runClassify	path	n	n	y	n	os.Open non-constant path
+	0	neither	tools/sast2fuzz/cmd/sast2fuzz/main.go	209	runClassify	path	n	n	y	n	os.Open non-constant path
+	0	neither	tools/sast2fuzz/cmd/sast2fuzz/main.go	234	runClassify	path	n	n	y	n	os.WriteFile non-constant path
+	0	neither	tools/sast2fuzz/emit.go	69	FindTarget	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/sast2fuzz/emit.go	363	ModulePath	path	n	n	y	n	os.Open non-constant path
+	0	neither	tools/sast2fuzz/emit.go	363	ModulePath	path	n	n	y	n	path/filepath.Join non-constant element
+	0	neither	tools/sast2fuzz/emit.go	418	(Plan).addHarness	path	n	n	y	n	path.Join non-constant element
+	0	neither	tools/sast2fuzz/emit.go	477	(Plan).Write	path	n	y	y	n	path/filepath.Join non-constant element
+	0	neither	tools/sast2fuzz/emit.go	479	(Plan).Write	path	n	y	y	n	os.ReadFile non-constant path
+	0	neither	tools/sast2fuzz/emit.go	483	(Plan).Write	path	n	y	y	n	os.MkdirAll non-constant path
+	0	neither	tools/sast2fuzz/emit.go	486	(Plan).Write	path	n	y	y	n	os.WriteFile non-constant path

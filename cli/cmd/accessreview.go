@@ -118,7 +118,7 @@ func runAccessReview(_ *cobra.Command, _ []string) error {
 		default:
 			detail = "secret=" + cliout.SanitizeForTerminal(e.SecretName)
 		}
-		fmt.Printf("%-13s %-6s %-24s %-7s %-11s %s\n", e.Source, e.PrincipalType, accessReviewTruncate(principal, 24), e.AccessLevel, lastUsedLabel(e.PrincipalType, e.LastUsedAt), detail)
+		fmt.Printf("%-13s %-6s %-24s %-7s %-11s %s\n", cliout.SanitizeForTerminal(e.Source), cliout.SanitizeForTerminal(e.PrincipalType), accessReviewTruncate(principal, 24), cliout.SanitizeForTerminal(e.AccessLevel), lastUsedLabel(e.PrincipalType, e.LastUsedAt), detail)
 	}
 	return nil
 }
@@ -418,7 +418,7 @@ var accessReviewCampaignListCmd = &cobra.Command{
 					state += "*"
 					anyDegraded = true
 				}
-				fmt.Printf("%-5d %-8s %-28s %s\n", c.Campaign.ID, state, accessReviewTruncate(cliout.SanitizeForTerminal(c.Campaign.Name), 28), progressStr(c.Progress))
+				fmt.Printf("%-5d %-8s %-28s %s\n", c.Campaign.ID, cliout.SanitizeForTerminal(state), accessReviewTruncate(cliout.SanitizeForTerminal(c.Campaign.Name), 28), progressStr(c.Progress))
 			}
 			if anyDegraded {
 				fmt.Println("\n(* = degraded snapshot; run `campaign show` on it for details)")
@@ -456,7 +456,7 @@ var accessReviewCampaignShowCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Campaign %d (%q) — %s — %s\n\n", out.Campaign.ID, cliout.SanitizeForTerminal(out.Campaign.Name), out.Campaign.State, progressStr(out.Progress))
+		fmt.Printf("Campaign %d (%q) — %s — %s\n\n", out.Campaign.ID, cliout.SanitizeForTerminal(out.Campaign.Name), cliout.SanitizeForTerminal(out.Campaign.State), progressStr(out.Progress))
 		printCampaignDegradedWarning(out.Campaign)
 		if len(out.Items) == 0 {
 			fmt.Println("No items.")
@@ -472,7 +472,7 @@ var accessReviewCampaignShowCmd = &cobra.Command{
 			if it.Source == "role" {
 				detail = "role=" + cliout.SanitizeForTerminal(it.RoleName)
 			}
-			fmt.Printf("%-6d %-10s %-13s %-22s %-7s %-11s %s\n", it.ID, it.Decision, it.Source, accessReviewTruncate(principal, 22), it.AccessLevel, lastUsedLabel(it.PrincipalType, it.LastUsedAt), detail)
+			fmt.Printf("%-6d %-10s %-13s %-22s %-7s %-11s %s\n", it.ID, cliout.SanitizeForTerminal(it.Decision), cliout.SanitizeForTerminal(it.Source), accessReviewTruncate(principal, 22), cliout.SanitizeForTerminal(it.AccessLevel), lastUsedLabel(it.PrincipalType, it.LastUsedAt), detail)
 		}
 		return nil
 	},

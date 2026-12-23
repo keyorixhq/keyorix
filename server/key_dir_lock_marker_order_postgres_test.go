@@ -52,9 +52,15 @@ func TestInitializeCoreService_DatabaseKeyDirLock_RecordsModeBeforeKeyInit(t *te
 	type bootResult struct{ err error }
 	booted := make(chan bootResult, 1)
 	go func() {
-		_, enc, err := initializeCoreService(cfg)
+		svc, enc, err := initializeCoreService(cfg)
 		if enc != nil {
 			enc.Shutdown()
+		}
+		// main() closes the storage on shutdown; the test must too. The Postgres storage
+		// runs the trigger integrity check until Close, and that goroutine dials the
+		// database (through net.DefaultResolver) for the rest of the test binary.
+		if svc != nil {
+			closeStorageWithin(svc.Storage(), nil, time.Minute)
 		}
 		booted <- bootResult{err}
 	}()

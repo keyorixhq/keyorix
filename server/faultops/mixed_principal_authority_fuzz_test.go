@@ -54,6 +54,7 @@ import (
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 )
 
 // ---- principal classes ----
@@ -748,6 +749,9 @@ func decodeMixedPrincipalFuzzInput(data []byte) (pIdx, opIdx int, tp uint, ok bo
 // above for the model's sources, v1 scope, and what is deliberately not
 // covered yet.
 func FuzzMixedPrincipalAuthority(f *testing.F) {
+	reachcheck.Declare("mixed-principal-authority",
+		"mixedprincipal.denied-op-compared",
+		"mixedprincipal.impersonation-active-during-check")
 	for p := range int(numPrincipalKinds) {
 		for o := range m1Ops {
 			f.Add([]byte{byte(p), byte(o), 0})
@@ -813,6 +817,10 @@ func FuzzMixedPrincipalAuthority(f *testing.F) {
 		after, err := snapshotDB(w.db)
 		if err != nil {
 			t.Fatalf("snapshotting post-execute world: %v", err)
+		}
+		reachcheck.Reached("mixedprincipal.denied-op-compared")
+		if p.isImpersonation {
+			reachcheck.Reached("mixedprincipal.impersonation-active-during-check")
 		}
 
 		if hashExcluding(before, "AuditEvent") != hashExcluding(after, "AuditEvent") {

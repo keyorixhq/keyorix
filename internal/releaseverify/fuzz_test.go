@@ -22,6 +22,7 @@ func FuzzParseChecksums(f *testing.F) {
 	f.Add([]byte("\n"))
 	f.Add([]byte(""))
 	f.Fuzz(func(t *testing.T, data []byte) {
+		checkChecksumsStream(t, data)
 		entries, err := ParseChecksums(bytes.NewReader(data))
 		if err != nil {
 			if entries != nil {

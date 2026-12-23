@@ -1,0 +1,2 @@
+### Documentation
+- **Private CA verifier matrix (ADR-126 section 3).** `scripts/tls-matrix/run.sh` starts a real `private-ca` server and runs Go, OpenSSL, curl, Java and Python against it and against generated name-constraint and path-length cases; the first result is in `docs/operations/tls-verifier-matrix.md` (incomplete: browsers, Windows and Safari did not run, so `private-ca` is not yet the default of `admin init`).

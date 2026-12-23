@@ -474,7 +474,9 @@ func licJudge(w *licWorld, o licOutcome, before, after map[string]string, keyOK 
 	}
 	if sc.dest == dFresh || sc.dest == dNested {
 		var perm uint32
-		fmt.Sscanf(after[rel(w.dest)], "file:%o:", &perm)
+		if _, err := fmt.Sscanf(after[rel(w.dest)], "file:%o:", &perm); err != nil {
+			return fmt.Sprintf("J4/dest-mode-unparsable %q", after[rel(w.dest)]), ""
+		}
 		if perm&^0o600 != 0 {
 			return fmt.Sprintf("J4/new-file-too-wide %o", perm), ""
 		}

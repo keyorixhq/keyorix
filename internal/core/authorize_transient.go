@@ -16,7 +16,8 @@ import (
 // lookup (Authorize, AuthorizePrincipal, AuthorizeSecret*, HoldsPermissionInAnyScope)
 // is a storage outage rather than a decision: the request context was canceled or
 // ran out of time, a credential/role lookup was already classified transient
-// (IsAuthTransient), or the database connection itself failed (refused, reset,
+// (IsAuthTransient), an authorization row such as a per-secret ACL grant could not
+// be read (authorizeReadFault), or the database connection itself failed (refused, reset,
 // closed, timed out, server shutting down).
 //
 // It is the authorization twin of the credential-lookup classification
@@ -34,6 +35,9 @@ func IsAuthorizeTransient(ctx context.Context, err error) bool {
 		return false
 	}
 	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	if _, ok := errors.AsType[*authorizeReadFault](err); ok {
 		return true
 	}
 	if IsAuthTransient(err) ||

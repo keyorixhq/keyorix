@@ -138,7 +138,12 @@ func TestRunSecretRollback_RequiresIDAndVersion(t *testing.T) {
 
 func TestVersionCommentAdd_MatchesOldCLIOutputShape(t *testing.T) {
 	srv := secretOpsServer(t,
-		secretJSONRoute(http.MethodPost, "/api/v1/secrets/1/versions/2/comments", `{"data":{"id":5,"comment":"rotated","username":"alice","created_at":"2026-01-02T00:00:00Z"}}`),
+		// The server answers 201 with the comment under data.comment (sendCreated).
+		secretOpsRoute{http.MethodPost, "/api/v1/secrets/1/versions/2/comments", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprint(w, `{"data":{"comment":{"id":5,"comment":"rotated","username":"alice","created_at":"2026-01-02T00:00:00Z"}}}`)
+		}},
 	)
 	setPATCreds(t, srv)
 

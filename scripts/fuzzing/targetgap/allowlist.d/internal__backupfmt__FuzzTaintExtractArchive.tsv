@@ -1,0 +1,1 @@
+internal/backupfmt|FuzzTaintExtractArchive	needs -tags taintoverlay AND the patched-toolchain overlay (runtime/taintsink, supplied by the fuzz-corpus overlay wrapper); does not compile on a stock toolchain (checked: go test -c -tags taintoverlay fails with "package runtime/taintsink is not in std")

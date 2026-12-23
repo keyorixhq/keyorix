@@ -48,6 +48,10 @@ func (h *AdminJobsHandler) PurgeAuditLogsJob(w http.ResponseWriter, r *http.Requ
 			sendError(w, "Bad Request", clientSafe(err), http.StatusBadRequest, nil)
 			return
 		}
+		if errors.Is(err, core.ErrLegalHoldActive) {
+			sendError(w, "ConflictError", "refusing to purge: a deployment-wide legal hold is active", http.StatusConflict, nil)
+			return
+		}
 		log.Printf("Error running purge-audit-logs job: %v", err)
 		sendError(w, "Error", clientSafe(err), http.StatusInternalServerError, nil)
 		return

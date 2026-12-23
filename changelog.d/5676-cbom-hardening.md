@@ -1,0 +1,2 @@
+### Fixed
+- **CBOM hardening.** `Build` now renames repeated asset IDs (for example two TLS entries with the same name) with a `.2`, `.3` suffix and warns, and `CBOM()` returns an error instead of emitting duplicate `bom-ref` values (a schema-invalid document). An algorithm primitive outside the CycloneDX 1.6 enum is rendered as `unknown`. An asymmetric RSA key whose size is not recorded is scored like a key below 2048 bits instead of less conservatively than a 1-bit key.

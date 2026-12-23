@@ -79,8 +79,7 @@ func (h *SecretHandler) CreateSecret(w http.ResponseWriter, r *http.Request) {
 	// Per-project MFA policy (ADR-037): create carries no path scope for the
 	// scoped-permission middleware, so enforce it here too (same as the other
 	// in-handler-authorized mutations).
-	if middleware.ProjectMFABlocked(r, h.coreService, scope.ProjectID) {
-		middleware.WriteProjectMFARequired(w)
+	if middleware.RefuseProjectMFA(w, r, h.coreService, scope.ProjectID) {
 		return
 	}
 
@@ -249,6 +248,8 @@ func (h *SecretHandler) SetAutoRotate(w http.ResponseWriter, r *http.Request) {
 		case isPermissionRefusal(err):
 			status = http.StatusForbidden
 			msg = errAccessDenied
+		case errors.Is(err, core.ErrRotationRefRefused):
+			status = http.StatusBadRequest
 		case strings.Contains(msg, "unknown rotation charset"),
 			strings.Contains(msg, "out of range"),
 			strings.Contains(msg, "must be set together"),
@@ -358,6 +359,7 @@ func (h *SecretHandler) GetSecret(w http.ResponseWriter, r *http.Request) { // N
 	var response any
 	valueIncluded := r.URL.Query().Get("include_value") == "true" //nolint:goconst
 	if valueIncluded {
+		markAgentPolicy(w)
 		var value []byte
 		if isMachine {
 			// Reuses the SAME resolved secret as above, instead of letting
@@ -547,6 +549,7 @@ func (h *SecretHandler) GetSecretValueByRef(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	markAgentPolicy(w)
 
 	secret := middleware.GetResolvedSecretRefFromContext(r.Context())
 	if secret == nil {

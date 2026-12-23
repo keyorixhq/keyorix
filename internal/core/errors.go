@@ -45,6 +45,10 @@ var (
 	// supplies a retention window that is below the minimum 7-day floor.
 	ErrInvalidAuditRetentionDays = errors.New("invalid retention_days")
 
+	// ErrLegalHoldActive is the refusal of a hard-delete purge while a deployment-wide
+	// legal hold is active. The purge changed nothing; a client refusal, not a fault.
+	ErrLegalHoldActive = errors.New("a deployment-wide legal hold is active")
+
 	// ErrUserActiveStateConflict is returned by UpdateUser when a request that
 	// explicitly asserts IsActive (an actual flip or a redundant same-value set)
 	// loses a race against another concurrent UpdateUser call touching the same

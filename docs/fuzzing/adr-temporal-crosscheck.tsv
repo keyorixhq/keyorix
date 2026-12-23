@@ -1,0 +1,36 @@
+# Verdict of each expressible claim against the learner's intended model (intendedAuthFSM):
+# agree | contradicts | not-covered. Read by TestADRTemporal_CrosscheckIntendedModel, which fails on
+# a new contradiction and on a pin that no longer comes out. The note says what the model cites,
+# or which step it cannot express.
+claim	verdict	note
+AT-034-01	agree	model source ADR-034
+AT-034-02	not-covered	list-tokens is outside the learner's alphabet
+AT-034-03	agree	model source router.go (an /api/v1 route needs a session)
+AT-034-04	agree	model source ADR-034
+AT-034-05	agree	model source ADR-034
+AT-034-06	agree	model source ADR-034
+AT-034-07	not-covered	the model has no clock
+AT-034-08	not-covered	the model has no clock
+AT-034-09	agree	model source ADR-034
+AT-034-10	agree	model source ADR-034
+AT-034-11	agree	model source ADR-027
+AT-027-01	agree	model source ADR-027
+AT-027-02	agree	model source ADR-027
+AT-027-03	agree	model source ADR-027
+AT-027-04	not-covered	the model has no clock
+AT-027-05	agree	model source account_state.go (ADR-025); the server agrees (a restricting change clears the auth cache, #5780)
+AT-042-01	not-covered	expects only a status code; the model has none
+AT-028-01	not-covered	list-tokens is outside the learner's alphabet
+AT-028-02	not-covered	list-tokens is outside the learner's alphabet
+AT-028-03	not-covered	the model has one device
+AT-028-04	not-covered	the model has one device
+AT-102-01	not-covered	suspend is outside the learner's alphabet
+AT-102-02	not-covered	suspend is outside the learner's alphabet
+AT-102-03	not-covered	suspend is outside the learner's alphabet
+AT-102-04	not-covered	suspend is outside the learner's alphabet
+AT-102-05	not-covered	suspend is outside the learner's alphabet
+AT-102-06	not-covered	the model has no impersonation target state
+AT-102-07	not-covered	the model has no impersonation target state
+AT-112-01	not-covered	the model has no replay of an old session cookie
+AT-112-02	not-covered	the model has no cache
+AT-115-01	not-covered	the model has one device

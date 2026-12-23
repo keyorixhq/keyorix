@@ -8,6 +8,8 @@ export const MACHINE_IDENTITY_KEYS = {
     list: (projectId: number) => [...MACHINE_IDENTITY_KEYS.all, 'list', projectId] as const,
     tokens: (projectId: number, machineId: number) =>
         [...MACHINE_IDENTITY_KEYS.all, 'tokens', projectId, machineId] as const,
+    roles: (projectId: number, machineId: number) =>
+        [...MACHINE_IDENTITY_KEYS.all, 'roles', projectId, machineId] as const,
 };
 
 export function useMachineIdentities(projectId: number) {
@@ -51,6 +53,31 @@ export function useClassifyMachineIdentity(projectId: number) {
         mutationFn: ({ machineId, classification }: { machineId: number; classification: string }) =>
             machineIdentitiesApi.classify(projectId, machineId, classification),
         onSuccess: () => queryClient.invalidateQueries({ queryKey: MACHINE_IDENTITY_KEYS.list(projectId) }),
+    });
+}
+
+export function useMachineRoles(projectId: number, machineId: number, enabled = true) {
+    return useQuery({
+        queryKey: MACHINE_IDENTITY_KEYS.roles(projectId, machineId),
+        queryFn: () => machineIdentitiesApi.listRoles(projectId, machineId),
+        enabled: enabled && !!projectId && !!machineId,
+        staleTime: 15_000,
+    });
+}
+
+export function useGrantMachineRole(projectId: number, machineId: number) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (roleId: number) => machineIdentitiesApi.grantRole(projectId, machineId, roleId),
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: MACHINE_IDENTITY_KEYS.roles(projectId, machineId) }),
+    });
+}
+
+export function useRevokeMachineRole(projectId: number, machineId: number) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (roleId: number) => machineIdentitiesApi.revokeRole(projectId, machineId, roleId),
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: MACHINE_IDENTITY_KEYS.roles(projectId, machineId) }),
     });
 }
 

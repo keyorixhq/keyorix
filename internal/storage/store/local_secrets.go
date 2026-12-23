@@ -175,8 +175,9 @@ func (ls *LocalStorage) GetProjectByName(ctx context.Context, name string) (*mod
 	return &project, nil
 }
 
-// UpdateProjectFields persists name, description and updated_at — plus
-// require_mfa only when requireMFA is non-nil — onto a live project row. See
+// UpdateProjectFields persists name and updated_at — plus description only when
+// description is non-nil (#5892) and require_mfa only when requireMFA is non-nil —
+// onto a live project row. See
 // the storage.Storage interface doc for the two things the full-row
 // UpdateProject this replaced (a bare Save) got wrong: resurrecting a
 // concurrently deleted project, and reverting a concurrently enabled ADR-037
@@ -184,12 +185,14 @@ func (ls *LocalStorage) GetProjectByName(ctx context.Context, name string) (*mod
 //
 // GORM adds `deleted_at IS NULL` for this soft-delete model, which is the clause
 // that stops the resurrection.
-func (ls *LocalStorage) UpdateProjectFields(ctx context.Context, id uint, name, description string, requireMFA *bool, updatedAt time.Time) (bool, error) {
+func (ls *LocalStorage) UpdateProjectFields(ctx context.Context, id uint, name string, description *string, requireMFA *bool, updatedAt time.Time) (bool, error) {
 	cols := map[string]any{
 		"name":        name,
 		"name_folded": identity.FoldProjectName(name), // a map update runs no BeforeSave hook
-		"description": description,
-		"updated_at":  updatedAt.UTC(), // a map update runs no NowFunc
+		"updated_at":  updatedAt.UTC(),                // a map update runs no NowFunc
+	}
+	if description != nil {
+		cols["description"] = *description
 	}
 	if requireMFA != nil {
 		cols["require_mfa"] = *requireMFA
@@ -213,7 +216,12 @@ func (ls *LocalStorage) UpdateProjectFields(ctx context.Context, id uint, name, 
 // DeleteProjectIfEmpty can run the exact SAME cascade, inside its own transaction,
 // immediately after its own empty-project check, without duplicating this logic or
 // splitting the check and the cascade across two top-level storage calls.
-func deleteProjectCascade(tx *gorm.DB, id uint, softDeleteDays int) error {
+//
+// It stores the IDs of the secrets it soft-deleted in *deleted so the caller can
+// evict their cache entries once tx commits (evictDeletedSecrets); the IDs are only
+// valid when the returned error is nil. The body keeps this name because the
+// secret_nodes soft-delete guards key their allowlists on it.
+func deleteProjectCascade(tx *gorm.DB, id uint, softDeleteDays int, deleted *[]uint) error {
 	// Stamp the project and the rows the cascade soft-deletes with ONE uniform
 	// deleted_at, so RestoreProject can bring back exactly this cascade's rows and not
 	// resurrect secrets/environments that were retired independently earlier (which
@@ -237,6 +245,7 @@ func deleteProjectCascade(tx *gorm.DB, id uint, softDeleteDays int) error {
 		Where(sqlWhereProjectID, id).Pluck("id", &liveSecretIDs).Error; err != nil {
 		return fmt.Errorf("failed to list project secrets: %w", err)
 	}
+	*deleted = liveSecretIDs
 	if err := tx.Model(&models.SecretNode{}).
 		Where(sqlWhereProjectID, id).Update("deleted_at", deletedAt).Error; err != nil {
 		return fmt.Errorf("failed to soft-delete project secrets: %w", err)
@@ -368,9 +377,16 @@ func lockProjectRowForCascade(tx *gorm.DB, id uint) error {
 }
 
 func (ls *LocalStorage) DeleteProject(ctx context.Context, id uint) error {
-	return ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return deleteProjectCascade(tx, id, ls.softDeleteRetentionDays())
+	var deleted []uint
+	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		deleted = nil // a retried closure must not carry a previous attempt's IDs
+		return deleteProjectCascade(tx, id, ls.softDeleteRetentionDays(), &deleted)
 	})
+	if err != nil {
+		return err
+	}
+	ls.evictDeletedSecrets(deleted)
+	return nil
 }
 
 // DeleteProjectIfEmpty is the atomic form of DeleteProject(force=false)'s guard+cascade
@@ -398,7 +414,9 @@ func (ls *LocalStorage) DeleteProject(ctx context.Context, id uint) error {
 // finds a blocking secret. Either outcome beats "reported created, silently swept".
 func (ls *LocalStorage) DeleteProjectIfEmpty(ctx context.Context, id uint) (int, error) {
 	var blockingSecretCount int
+	var deleted []uint
 	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		deleted = nil // a retried closure must not carry a previous attempt's IDs
 		if err := lockProjectRowForCascade(tx, id); err != nil {
 			return err
 		}
@@ -411,11 +429,12 @@ func (ls *LocalStorage) DeleteProjectIfEmpty(ctx context.Context, id uint) (int,
 			blockingSecretCount = int(secretCount)
 			return nil
 		}
-		return deleteProjectCascade(tx, id, ls.softDeleteRetentionDays())
+		return deleteProjectCascade(tx, id, ls.softDeleteRetentionDays(), &deleted)
 	})
 	if err != nil {
 		return 0, err
 	}
+	ls.evictDeletedSecrets(deleted)
 	return blockingSecretCount, nil
 }
 
@@ -652,7 +671,14 @@ func (ls *LocalStorage) DeleteEnvironment(ctx context.Context, id uint) error {
 		// exclude (or be excluded by) this call: if the restore holds the row, this lock
 		// waits and the count then sees the revived secrets; if this call holds it, the
 		// restore waits and the soft-delete below sees an already-deleted row.
-		return ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		//
+		// The environment's remaining live nodes (the count above only refuses on
+		// status 'active', so a suspended secret or a folder can remain) lose their
+		// cache entries once the delete commits: nothing may keep serving, or keep
+		// resident, a node whose environment is gone.
+		var remaining []uint
+		err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			remaining = nil // a retried closure must not carry a previous attempt's IDs
 			if err := lockEnvironmentRowUnscoped(tx, id); err != nil {
 				return err
 			}
@@ -667,6 +693,10 @@ func (ls *LocalStorage) DeleteEnvironment(ctx context.Context, id uint) error {
 					fmt.Sprintf("environment has %d active secret(s); move or delete them before removing this environment", secretCount), nil)
 			}
 
+			if err := tx.Model(&models.SecretNode{}).
+				Where("environment_id = ?", id).Pluck("id", &remaining).Error; err != nil {
+				return fmt.Errorf("failed to list environment secrets: %w", err)
+			}
 			result := tx.Delete(&models.Environment{}, id)
 			if result.Error != nil {
 				return fmt.Errorf("failed to delete environment: %w", result.Error)
@@ -676,6 +706,11 @@ func (ls *LocalStorage) DeleteEnvironment(ctx context.Context, id uint) error {
 			}
 			return nil
 		})
+		if err != nil {
+			return err
+		}
+		ls.evictDeletedSecrets(remaining)
+		return nil
 	})
 }
 
@@ -778,6 +813,9 @@ func (ls *LocalStorage) GetSecret(ctx context.Context, id uint) (*models.SecretN
 	if secret, ok := ls.getCachedSecret(ctx, id); ok {
 		return secret, nil
 	}
+	// Taken BEFORE the read: a delete that commits and evicts after this point
+	// makes setNodeAt below refuse, so this possibly pre-delete row is not put back.
+	tok := ls.secretMetaCache.token()
 	var secret models.SecretNode
 	if err := ls.db.WithContext(ctx).First(&secret, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -801,7 +839,7 @@ func (ls *LocalStorage) GetSecret(ctx context.Context, id uint) (*models.SecretN
 	// shared cache outlives the transaction (see cacheEnabled's doc comment).
 	if ls.cacheEnabled && ls.nodeStampTrusted() {
 		cp := secret
-		ls.secretMetaCache.setNode(id, nodeGeneration{cacheEpoch: secret.CacheEpoch}, &cp)
+		ls.secretMetaCache.setNodeAt(tok, id, nodeGeneration{cacheEpoch: secret.CacheEpoch}, &cp)
 	}
 	cp2 := secret
 	return &cp2, nil
@@ -1168,8 +1206,11 @@ func closeApprovedSecretAccessRequests(tx *gorm.DB, secretCond string, args ...a
 // secret was deleted specifically to sever a former grantee's access. "Delete
 // means gone" for sharing too, so revoke every active share for this secret in
 // the same transaction as the secret's own soft-delete.
+//
+// The secret's cached node, latest version (ciphertext) and schedule are evicted
+// once the delete commits (evictDeletedSecrets), not left to the TTL.
 func (ls *LocalStorage) DeleteSecret(ctx context.Context, id uint) error {
-	return ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Delete(&models.SecretNode{}, id)
 		if result.Error != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), result.Error)
@@ -1196,6 +1237,11 @@ func (ls *LocalStorage) DeleteSecret(ctx context.Context, id uint) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	ls.evictDeletedSecrets([]uint{id})
+	return nil
 }
 
 // GetSecretIncludingDeleted loads a secret even when soft-deleted (Unscoped).
@@ -1683,22 +1729,23 @@ func (ls *LocalStorage) GetLatestSecretVersion(ctx context.Context, secretID uin
 	// pre-rotation version under the post-rotation generation, and the old value
 	// would keep being served. Read first, a race can only produce an entry under
 	// an already-stale generation, which never hits.
+	tok := ls.secretMetaCache.token() // before the reads, see GetSecret
 	liveGen, genErr := liveVersionsGeneration(ctx, ls.db, secretID)
-	return ls.readLatestSecretVersionRow(ctx, secretID, liveGen, genErr)
+	return ls.readLatestSecretVersionRow(ctx, secretID, tok, liveGen, genErr)
 }
 
 // readLatestSecretVersionRow is GetLatestSecretVersion's cache-miss tail: the
-// version row query, and the publish under liveGen. liveGen/genErr MUST have
-// been read BEFORE this is called (see GetLatestSecretVersion); shared with
+// version row query, and the publish under liveGen. tok and liveGen/genErr MUST
+// have been read BEFORE this is called (see GetLatestSecretVersion); shared with
 // GetSecretScheduleAndLatestVersion, which reads the generation in its combined
 // statement.
-func (ls *LocalStorage) readLatestSecretVersionRow(ctx context.Context, secretID uint, liveGen versionsGeneration, genErr error) (*models.SecretVersion, error) {
+func (ls *LocalStorage) readLatestSecretVersionRow(ctx context.Context, secretID uint, tok cacheToken, liveGen versionsGeneration, genErr error) (*models.SecretVersion, error) {
 	var version models.SecretVersion
 	err := ls.db.WithContext(ctx).Where(sqlWhereSecretNodeID, secretID).Order("version_number DESC").First(&version).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if genErr == nil && ls.cacheEnabled {
-				ls.secretMetaCache.setVersion(secretID, liveGen, nil)
+				ls.secretMetaCache.setVersionAt(tok, secretID, liveGen, nil)
 			}
 			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorVersionNotFound", nil), storage.ErrSecretVersionNotFound)
 		}
@@ -1712,7 +1759,7 @@ func (ls *LocalStorage) readLatestSecretVersionRow(ctx context.Context, secretID
 	// next committed write that reproduces the same aggregate (see
 	// cacheEnabled's doc comment on LocalStorage).
 	if genErr == nil && ls.cacheEnabled {
-		ls.secretMetaCache.setVersion(secretID, liveGen, cloneSecretVersion(&version))
+		ls.secretMetaCache.setVersionAt(tok, secretID, liveGen, cloneSecretVersion(&version))
 	}
 	return &version, nil
 }

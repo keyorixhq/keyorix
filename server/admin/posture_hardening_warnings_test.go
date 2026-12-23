@@ -1,0 +1,81 @@
+package admin
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/config"
+)
+
+// safeHardeningConfig is a config that trips none of the hardening warnings.
+func safeHardeningConfig() *config.Config {
+	cfg := &config.Config{}
+	cfg.Environment = "production"
+	cfg.Storage.Type = "postgres"
+	cfg.Storage.Database.AuditDurability = string(config.AuditDurabilityStrict)
+	cfg.Session.AccessTTL = "30m"
+	cfg.Session.AbsoluteTTL = "12h"
+	return cfg
+}
+
+func hardeningWarnings(cfg *config.Config) *postureReport {
+	report := &postureReport{}
+	collectHardeningWarnings(cfg, report)
+	return report
+}
+
+func TestHardeningWarnings_SafeConfigIsQuiet(t *testing.T) {
+	report := hardeningWarnings(safeHardeningConfig())
+	assert.Empty(t, report.warnings)
+	assert.Empty(t, report.deviations)
+}
+
+func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
+	short := 6
+	for _, tc := range []struct {
+		name   string
+		mutate func(*config.Config)
+		want   string
+		fix    string
+	}{
+		{"password floor", func(c *config.Config) { c.PasswordPolicy.MinLength = &short }, "password_policy.min_length is 6", "raise it"},
+		{"development CORS", func(c *config.Config) { c.Environment = "development" }, "environment: development", "set environment: production"},
+		{"non-loopback bind", func(c *config.Config) {
+			c.Server.HTTP.Enabled = true
+			c.Server.HTTP.Host = "0.0.0.0"
+		}, "HTTP listener binds 0.0.0.0", "bind 127.0.0.1 behind a reverse proxy"},
+		{"audit durability standard", func(c *config.Config) { c.Storage.Database.AuditDurability = string(config.AuditDurabilityStandard) }, "audit_durability is standard", "audit_durability: strict"},
+		{"long access TTL", func(c *config.Config) { c.Session.AccessTTL = "72h" }, "session.access_ttl is 72h0m0s", "set it to 30m or 1h"},
+		{"no absolute ceiling", func(c *config.Config) { c.Session.AbsoluteTTL = "" }, "session.absolute_ttl is not set", "session.absolute_ttl: 12h"},
+		{"long absolute TTL", func(c *config.Config) { c.Session.AbsoluteTTL = "720h" }, "session.absolute_ttl is 720h0m0s", "set it to 12h or 24h"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := safeHardeningConfig()
+			tc.mutate(cfg)
+			report := hardeningWarnings(cfg)
+			require.Len(t, report.warnings, 1, "%v", report.warnings)
+			assert.Contains(t, report.warnings[0], tc.want)
+			assert.Contains(t, report.warnings[0], tc.fix)
+			assert.Empty(t, report.deviations, "a hardening warning must never count toward the exit code")
+		})
+	}
+}
+
+func TestHardeningWarnings_DeprecatedAuditAliasWarnsToo(t *testing.T) {
+	cfg := safeHardeningConfig()
+	cfg.Storage.Database.AuditDurability = ""
+	skip := true
+	cfg.Storage.Database.InsecureAuditSkipDurableSync = &skip
+	report := hardeningWarnings(cfg)
+	require.Len(t, report.warnings, 1)
+	assert.Contains(t, report.warnings[0], "insecure_audit_skip_durable_sync")
+}
+
+func TestHardeningWarnings_LoopbackBindDoesNotWarn(t *testing.T) {
+	cfg := safeHardeningConfig()
+	cfg.Server.HTTP.Enabled = true
+	cfg.Server.HTTP.Host = "127.0.0.1"
+	assert.Empty(t, hardeningWarnings(cfg).warnings)
+}

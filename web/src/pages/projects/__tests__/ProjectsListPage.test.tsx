@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, within, waitFor } from '../../../test/test-utils';
+import { render, screen, fireEvent, within, waitFor, act } from '../../../test/test-utils';
 import { ProjectsListPage } from '../ProjectsListPage';
 import { XSS_PAYLOADS, assertPayloadRenderedSafely } from '../../../test/xss-payloads';
 
@@ -305,6 +305,34 @@ describe('ProjectsListPage', () => {
 
         fireEvent.change(screen.getByLabelText(/Project name/), { target: { value: 'ok' } });
         expect(screen.getByRole('button', { name: 'Create Project' })).not.toBeDisabled();
+    });
+
+    it('keeps the create form and what was typed when the click lands outside it, and closes on Esc', async () => {
+        vi.useFakeTimers();
+        try {
+            hookState.projects = [];
+            const { baseElement } = render(<ProjectsListPage />);
+            fireEvent.click(screen.getByRole('button', { name: 'New Project' }));
+            fireEvent.change(screen.getByLabelText(/Project name/), { target: { value: 'half-typed' } });
+
+            // Radix attaches its outside-click listener on a later tick; see Modal.test.tsx.
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(0);
+            });
+            const overlay = baseElement.querySelector('.bg-black\\/40') as HTMLElement;
+            fireEvent.pointerDown(overlay, { button: 0 });
+            fireEvent.click(overlay);
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(0);
+            });
+            expect(screen.getByRole('heading', { name: 'New Project' })).toBeInTheDocument();
+            expect(screen.getByLabelText(/Project name/)).toHaveValue('half-typed');
+
+            fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape', code: 'Escape' });
+            expect(screen.queryByRole('heading', { name: 'New Project' })).not.toBeInTheDocument();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('closes the create modal without submitting when Cancel is clicked', () => {

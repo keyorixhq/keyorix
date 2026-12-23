@@ -1,6 +1,6 @@
 # Trust key custody: update and license signing keys
 
-Issue [#4889](https://github.com/keyorixhq/keyorix/issues/4889). Mechanism: ADR-062
+Issue [#4889](https://github.com/keyorixhq/keyorix/issues/4889) (closed: the build wiring is done; as of 2026-12-18 no published release embeds a key, the first release with a key is not tagged yet). Mechanism: ADR-062
 (`pkg/trust`), used by ADR-064 (update bundles) and ADR-065 (offline licenses).
 
 ## Decision (2026-12-01, Andrei Beshkov)
@@ -24,42 +24,95 @@ Interim keys until the pre-1.0 revisit below:
 Once, on the custodian's machine, offline:
 
 ```sh
-keyorix trust keygen --purpose update  --key-id update-2026  --dir <offline-dir>
-keyorix trust keygen --purpose license --key-id license-2026 --dir <offline-dir>
+keyorix trust keygen --purpose update  --key-id update-2026  --valid-until <YYYY-MM-DD> --dir <offline-dir>
+keyorix trust keygen --purpose license --key-id license-2026 --valid-until <YYYY-MM-DD> --dir <offline-dir>
 ```
 
-Each prints `-ldflags "-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=update-2026=<base64>"`
-(`licenseKeysB64` for the license key). The part after `KeysB64=` is the line to commit.
+Each prints the purpose, the key's [fingerprint](#key-fingerprint) in full and in paper form,
+and the line to commit, `update-2026=<base64>@<YYYY-MM-DD>` (the license key likewise).
+`--valid-until` is required. keygen never replaces an existing pair silently: `--force` needs
+`--replaces` with the public key line of the pair being replaced.
 
 Then, for the release: **commit the public halves, tag.**
 
-1. Put the `update-2026=<base64>` line in `update.pub` and the license line in `license.pub`,
-   both in `deploy/trust/` (with the header comment from the format above), and in the same
-   commit remove the caveat as `docs/security/embedded-keys-caveat.md` describes.
+1. Put the `update-2026=<base64>@YYYY-MM-DD` line (the validity end, below) in `update.pub`
+   and the license line in `license.pub`, both in `deploy/trust/` (with the header comment from
+   the format above), and in the same commit remove the caveat as
+   `docs/security/embedded-keys-caveat.md` describes.
 2. Tag `vX.Y.Z`. Two builds run, and both refuse to ship without the keys:
    - `release.yml` runs `make release`, which runs `make trust-keys-check` first (the CLI and
      server tarballs).
    - `docker-publish.yml` builds `server/Dockerfile` with `VERSION=vX.Y.Z`. The Dockerfile reads
      the same two files with the same script (`scripts/release/trust-keys.sh`) and, for a
      `v<digit>...` version, runs the same check before `go build`. Any other version (the
-     nightly `main` image) is a dev build that trusts no key.
+     nightly `main` image, `VERSION=main`) is a dev build that embeds no key, even with the
+     files committed: it refuses every bundle and license.
 
    The check stops with the file name if either file is missing, empty, malformed or the
-   all-zero key, or if the two purposes share a key-id or a key, and otherwise prints each
-   embedded key-id and public key into the release log (the Docker build log for the image).
+   all-zero key, if a line of it would be dropped (a stray `;`, a typographic quote, a
+   byte-order mark; the line is named), if a key is a small-order point or a non-canonical
+   encoding (pkg/trust refuses those keys at run time too: under the identity point a fixed
+   signature verifies for every message), if a line has no validity end (below) or one that is
+   not a date or already past, if a key-id is repeated or looks like another (ASCII case,
+   `o`/`0`, `i`/`l`/`1`), if one key appears under two key-ids, or if the two purposes share a
+   key-id or a key. Otherwise it prints each embedded key-id, public key
+   and validity end into the release log (the Docker build log for the image).
 
 A later release needs no step as long as the files stay committed.
 
 To check a built CLI: `keyorix bundle verify --installed-version <running> <bundle>` on a bundle
 signed by the update key prints `Bundle verified` and the signing key-id (`update-2026`).
 
+## Validity end per key
+
+A key line ends in `@YYYY-MM-DD`, the last day (UTC) the key is trusted:
+
+```
+update-2026=<base64>@2028-06-30
+```
+
+- Every binary built from that line refuses the key from 00:00 UTC on the next day, by its own
+  clock, with `trust: trusted key is past its validity end: key-id "update-2026" (update) was
+  trusted until the end of 2028-06-30 UTC`. Bundles and licenses signed with that key are
+  refused from then on, also ones signed before the date, so the date must leave room for the
+  rotation overlap (sign with the successor key from release N on, end the old key after the
+  last artifact signed with it has been replaced).
+- The release gate refuses a key file line without the suffix, naming the line (decision D1,
+  2026-12-18): a key without an end would be trusted by every binary built with it for ever. A
+  binary still accepts such a key (dev builds, `TRUST_*_KEYS` on the make command line), and an
+  older release built from an undated line keeps trusting it.
+- `make trust-keys-check` (and the image's tag build) refuses a suffix that is not a
+  zero-padded calendar date, and a date before the day the check runs (UTC): a release must
+  not ship a key that every binary already refuses. A date that passes later does not fail an
+  older release; it fails the next release build, which is the reminder to rotate.
+- It bounds a stolen key's lifetime in every binary built with the date, air-gapped ones
+  included. It relies on the host clock: an operator who sets the clock back keeps the key
+  trusted (the same limit as license expiry).
+- The dates for the first production keys are chosen at the key ceremony; `deploy/trust/`
+  holds no key yet.
+
+## Shells and awk the gate runs under
+
+`scripts/release/trust-keys.sh` is POSIX sh and awk with `LC_ALL=C`. `make` runs it under
+`/bin/sh` (bash in sh mode on macOS, dash on Debian and Ubuntu), the image build under busybox
+ash and busybox awk (`golang:*-alpine`). `TestTrustKeysGateSameVerdictUnderEveryShell`
+(`scripts/release/trustembed`) runs the case table `pkg/trust/testdata/keyfile-cases.tsv`
+under each of sh, dash, bash and ksh that is installed. Busybox is not covered by that test;
+to run the same table there:
+
+```sh
+docker run --rm -v "$PWD":/src -w /src golang:1.27.5-alpine \
+  sh -c 'apk add --no-cache make >/dev/null && go test ./scripts/release/trustembed/ -run "TestKeyFileCases|TestTrustKeysGateSameVerdictUnderEveryShell" -count=1 -v'
+```
+
 ## Rotation and revocation (interim)
 
 - Add the new key as a second line next to the old one, release, and remove the old line in a
   later release (several lines = several trusted keys).
 - Removing a line revokes the key only for binaries built afterwards. Binaries already shipped
-  keep trusting every key they embed; `pkg/trust` has no revocation list and no expiry. After a
-  compromise follow [incident-response.md section 6](incident-response.md#6-signing-and-trust-key-rotation-issue-4889).
+  keep trusting every key they embed until its validity end (above), or forever for a line
+  without one; `pkg/trust` has no revocation list. After a compromise follow
+  [incident-response.md section 6](incident-response.md#6-signing-and-trust-key-rotation-issue-4889).
 
 ## Revisit before 1.0
 
@@ -69,3 +122,20 @@ signed by the update key prints `Bundle verified` and the signing key-id (`updat
 3. Out-of-band fingerprint publication (security page and release notes, signed separately
    from the binaries), and a release check that the embedded keys equal the published
    fingerprints.
+
+## Key fingerprint
+
+The fingerprint of a trust key is the SHA-256 of the raw 32-byte Ed25519 public key (the bytes
+the base64 in the key line decodes to, not that text and not a PEM file), written as 64
+lowercase hex digits. `pkg/trust.Fingerprint` defines it; `keyorix trust keygen` and
+`keyorix trust list` print it. The paper form is its first 32 hex digits in eight groups of
+four (`21fe 31df a154 a261 ...`), a prefix of the full form. From a key line, with standard
+tools:
+
+```sh
+printf '%s' '<base64>' | base64 -d | shasum -a 256
+```
+
+`keyorix trust list` prints key-id, purpose, validity end, whether the key is past it and the
+fingerprint for the keys embedded in the binary it runs; `keyorix trust list deploy/trust` does
+the same for the committed lines.

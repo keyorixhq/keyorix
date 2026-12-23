@@ -91,6 +91,11 @@ var defaultPermissions = []bootstrapPermissionDef{
 	// surface, project-scoped connectors included) — this only narrows the
 	// platform-scoped subset.
 	{"connect.platform.use", "Read secrets from platform-scoped Keyorix Connect connectors (ADR-082 §B/§H)", "connect", "platform.use"},
+	// ADR-061 Amendment 1: held by an `agent` machine identity, never by an admin
+	// role's explicit list (adminPermissions) — the release check reads the
+	// permission literally, never through the admin bypass.
+	{permSecretsRelease, "Release static secret values to an agent identity (ADR-061 Amendment 1)", "secrets", "release_to_agent"},
+	{permDynamicLease, "Take dynamic-secret leases as an agent identity (ADR-061 Amendment 1)", "dynamic_secrets", "lease"},
 }
 
 // adminPermissions lists the permission names granted to the admin role.
@@ -159,6 +164,15 @@ var defaultRoles = []bootstrapRoleDef{
 	{"project_auditor", "Read-only access to a project's secrets plus its audit log",
 		[]string{permSecretsRead, permUsersRead, permAuditRead}},
 
+	// ADR-061 Amendment 1 — the agent roles, assign at a project scope. Neither
+	// carries the admin bypass, and an agent identity may hold no other
+	// administrative role (requireAgentRoleNotAdministrative). Seeded on an
+	// upgraded install by seedAgentRoles (rbac_agent_roles_reconcile.go).
+	{roleProjectAgent, "AI agent baseline: list and read secret references and take dynamic leases, no static values",
+		[]string{permSecretsRead, permDynamicLease}},
+	{roleProjectAgentStaticValues, "Additive for an agent identity: release static secret values to it (next to project_agent)",
+		[]string{permSecretsRelease}},
+
 	// F1 (ADR-110 follow-up) — a global-scope (project 0) alerting-operator
 	// persona: manages notification channels, escalation policies, and
 	// on-demand alert/reminder job triggers, without system.write's broader
@@ -187,6 +201,9 @@ var builtinRoleNames = map[string]bool{
 	"project_viewer":    true,
 	"project_auditor":   true,
 	"alert_operator":    true,
+	// ADR-061 Amendment 1.
+	roleProjectAgent:             true,
+	roleProjectAgentStaticValues: true,
 }
 
 // IsBuiltinRole reports whether a role name is a product built-in that the API

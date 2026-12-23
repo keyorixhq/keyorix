@@ -1,13 +1,13 @@
 diff --git a/internal/dynamic/kubernetes.go b/internal/dynamic/kubernetes.go
-index 06447e78a..23ff97aaa 100644
+index f2c0a9c60..34b7e001e 100644
 --- a/internal/dynamic/kubernetes.go
 +++ b/internal/dynamic/kubernetes.go
-@@ -530,7 +530,7 @@ func (m *realK8sMinter) createBoundSecret(ctx context.Context, namespace, name s
+@@ -590,7 +590,7 @@ func (m *realK8sMinter) createBoundSecret(ctx context.Context, namespace, name s
  	if err := json.NewDecoder(io.LimitReader(resp.Body, maxK8sAPIResponseBytes)).Decode(&out); err != nil {
- 		return "", fmt.Errorf("decode Secret response: %s", netutil.TextMalformedJSON)
+ 		return "", fmt.Errorf("decode Secret response: %s: %w", netutil.TextMalformedJSON, errBoundSecretMaybeCreated)
  	}
 -	if out.Metadata.UID == "" {
 +	if false && out.Metadata.UID == "" {
- 		return "", fmt.Errorf("create Secret returned no uid")
+ 		return "", fmt.Errorf("create Secret returned no uid: %w", errBoundSecretMaybeCreated)
  	}
  	return out.Metadata.UID, nil

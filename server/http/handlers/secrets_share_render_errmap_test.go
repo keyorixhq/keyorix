@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/errlogcheck"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -48,11 +49,14 @@ func TestRestoreSecret_RefusalsAnswerTheirStatus(t *testing.T) {
 		{"parent environment deleted", uintStrS28(orphan.ID), http.StatusConflict},
 		{"deleted secret restores", uintStrS28(deleted.ID), http.StatusOK},
 	}
+	logRec := errlogcheck.RecordErrors(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			mark := logRec.Mark()
 			rec := httptest.NewRecorder()
 			h.RestoreSecret(rec, withChiParam(errmapJSON(http.MethodPost, ""), "id", tc.id))
 			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
+			errlogcheck.RequireStatus(t, errlogcheck.Default(), "restore-secret-refusals", logRec, mark, tc.status, tc.name)
 		})
 	}
 }
@@ -75,12 +79,15 @@ func TestRenderTemplate_FailuresAnswerTheirStatus(t *testing.T) {
 		{"unknown environment", "x ${secret:nowhere/db}", http.StatusNotFound},
 		{"unknown secret", "x ${secret:errmap-env/nothing}", http.StatusNotFound},
 	}
+	logRec := errlogcheck.RecordErrors(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			mark := logRec.Mark()
 			rec := httptest.NewRecorder()
 			body := fmt.Sprintf(`{"template":%q}`, tc.template)
 			h.RenderTemplate(rec, withChiParam(errmapJSON(http.MethodPost, body), "id", uintStrS28(w.projectA)))
 			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
+			errlogcheck.RequireStatus(t, errlogcheck.Default(), "render-template-refusals", logRec, mark, tc.status, tc.name)
 		})
 	}
 }
@@ -131,12 +138,15 @@ func TestShareSecret_RefusalsAnswerTheirStatus(t *testing.T) {
 		{"absent secret", "987654", `{"recipient_id":2,"permission":"read"}`, http.StatusNotFound},
 		{"expiry in the past", "101", `{"recipient_id":2,"permission":"read","expires_at":"2001-01-01T00:00:00Z"}`, http.StatusBadRequest},
 	}
+	logRec := errlogcheck.RecordErrors(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			mark := logRec.Mark()
 			req := withUserCtx(withChiParam(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body)), "id", tc.secret))
 			rec := httptest.NewRecorder()
 			h.ShareSecret(rec, req)
 			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
+			errlogcheck.RequireStatus(t, errlogcheck.Default(), "share-secret-refusals", logRec, mark, tc.status, tc.name)
 		})
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/testutil/leakcheck"
 )
 
 // TestMain intercepts re-exec'd helper invocations (SERVERGUARD_HELPER_MODE
@@ -29,7 +30,7 @@ func TestMain(m *testing.M) {
 		runLockHolderHelper(mode)
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(leakcheck.Run(m))
 }
 
 func runLockHolderHelper(mode string) {

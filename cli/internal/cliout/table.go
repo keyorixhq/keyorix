@@ -10,8 +10,9 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/keyorixhq/keyorix/pkg/textsafety"
 )
 
 // Table accumulates a header and rows, then renders them tab-aligned on Flush.
@@ -33,11 +34,14 @@ func NewStdoutTable(header ...string) *Table {
 	return NewTable(os.Stdout, header...)
 }
 
-// Row appends one row. Each field is rendered with fmt.Sprint and joined with tabs.
+// Row appends one row. Each field is rendered with fmt.Sprint, passed through
+// SanitizeForTerminal (cells are server-supplied names and metadata, never secret
+// values) and joined with tabs, so a cell can neither carry an escape sequence nor
+// break the column layout.
 func (t *Table) Row(fields ...any) {
 	strs := make([]string, len(fields))
 	for i, f := range fields {
-		strs[i] = fmt.Sprint(f)
+		strs[i] = SanitizeForTerminal(fmt.Sprint(f))
 	}
 	fmt.Fprintln(t.w, strings.Join(strs, "\t")) //nolint:errcheck
 }
@@ -65,18 +69,21 @@ func CSVSafe(s string) string {
 	return s
 }
 
-// SanitizeForTerminal strips control characters (tabs become a single space) from
-// attacker-controlled free text (names, descriptions) before printing it, so a
-// crafted value can't inject terminal escape sequences or corrupt column alignment.
-// Mirrors the old CLI's internal/cli/common.SanitizeForTerminal exactly.
+// SanitizeForTerminal makes server-supplied or otherwise foreign text (names,
+// descriptions, comments, certificate fields, error messages) safe to print on one line:
+// control characters are removed (a tab becomes a space), as are bidirectional formatting
+// characters, and invalid UTF-8 becomes U+FFFD. So such text cannot inject terminal
+// escape sequences, start a forged line, reorder the line visually, or break column
+// alignment. It is pkg/textsafety.Line, the definition the server shares. Never apply it
+// to a secret value written for a pipe or a file: those are output byte for byte.
 func SanitizeForTerminal(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\t' {
-			return ' '
-		}
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
+	return textsafety.Line(s)
+}
+
+// SanitizeBlockForTerminal is SanitizeForTerminal for multi-line messages (an error with
+// a hint on its own line): line feeds and tabs are kept, every other control character,
+// bidirectional formatting character and invalid UTF-8 byte is handled as above. It is
+// pkg/textsafety.Block.
+func SanitizeBlockForTerminal(s string) string {
+	return textsafety.Block(s)
 }

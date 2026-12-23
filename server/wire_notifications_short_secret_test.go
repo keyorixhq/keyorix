@@ -23,8 +23,10 @@ func TestWireNotificationChannels_ShortSigningSecretWarning(t *testing.T) {
 			Enabled: true, Endpoint: "https://127.0.0.1:1/hook", AllowPrivateNetworkTarget: true, SigningSecret: secret,
 		}
 		var err error
-		out := captureLogs(func() { err = wireNotificationChannels(&coreWiring{cfg: cfg, core: core.NewKeyorixCore(nil)}) })
+		coreService := core.NewKeyorixCore(nil)
+		out := captureLogs(func() { err = wireNotificationChannels(&coreWiring{cfg: cfg, core: coreService}) })
 		require.NoError(t, err)
+		t.Cleanup(func() { closeNotificationSinks(coreService) }) // no sink worker outlives the test (#5818)
 		require.Contains(t, out, "Notification webhook channel enabled")
 		return out
 	}

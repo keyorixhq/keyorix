@@ -1371,11 +1371,14 @@ type RotationPolicyEvaluation struct {
 	IsApproaching *bool      `json:"is_approaching,omitempty"`
 	IsOverdue     *bool      `json:"is_overdue,omitempty"`
 	LastRotatedAt *time.Time `json:"last_rotated_at"`
-	PolicyId      *uint32    `json:"policy_id,omitempty"`
-	PolicyName    *string    `json:"policy_name,omitempty"`
-	ProjectId     *uint32    `json:"project_id,omitempty"`
-	SecretId      *uint32    `json:"secret_id,omitempty"`
-	SecretName    *string    `json:"secret_name,omitempty"`
+
+	// LastRotationFailed True when the covering policy's most recent rotation attempt failed after this secret was last rotated (the scheduler tried and failed). Omitted when false.
+	LastRotationFailed *bool   `json:"last_rotation_failed,omitempty"`
+	PolicyId           *uint32 `json:"policy_id,omitempty"`
+	PolicyName         *string `json:"policy_name,omitempty"`
+	ProjectId          *uint32 `json:"project_id,omitempty"`
+	SecretId           *uint32 `json:"secret_id,omitempty"`
+	SecretName         *string `json:"secret_name,omitempty"`
 }
 
 // RotationPosture Secret-rotation hygiene (ISO A.5.15 / NIS2).
@@ -2363,6 +2366,7 @@ type DeleteProjectParamsForce string
 
 // UpdateProjectJSONBody defines parameters for UpdateProject.
 type UpdateProjectJSONBody struct {
+	// Description Omit to keep the stored description; an empty string clears it.
 	Description *string `json:"description,omitempty"`
 	Name        string  `json:"name"`
 
@@ -2690,6 +2694,18 @@ type ResolveSecretAccessRequestJSONBodyAction string
 
 // CreateSecretTemplateJSONBody defines parameters for CreateSecretTemplate.
 type CreateSecretTemplateJSONBody struct {
+	DefaultClassification *string `json:"default_classification,omitempty"`
+
+	// DefaultTags Comma-separated tag names.
+	DefaultTags        *string `json:"default_tags,omitempty"`
+	Description        *string `json:"description,omitempty"`
+	DescriptionPattern *string `json:"description_pattern,omitempty"`
+	Name               string  `json:"name"`
+	RotationHintDays   *int    `json:"rotation_hint_days,omitempty"`
+}
+
+// UpdateSecretTemplateJSONBody defines parameters for UpdateSecretTemplate.
+type UpdateSecretTemplateJSONBody struct {
 	DefaultClassification *string `json:"default_classification,omitempty"`
 
 	// DefaultTags Comma-separated tag names.
@@ -3220,6 +3236,9 @@ type ResolveSecretAccessRequestJSONRequestBody ResolveSecretAccessRequestJSONBod
 
 // CreateSecretTemplateJSONRequestBody defines body for CreateSecretTemplate for application/json ContentType.
 type CreateSecretTemplateJSONRequestBody CreateSecretTemplateJSONBody
+
+// UpdateSecretTemplateJSONRequestBody defines body for UpdateSecretTemplate for application/json ContentType.
+type UpdateSecretTemplateJSONRequestBody UpdateSecretTemplateJSONBody
 
 // CreateSecretJSONRequestBody defines body for CreateSecret for application/json ContentType.
 type CreateSecretJSONRequestBody CreateSecretJSONBody

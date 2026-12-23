@@ -925,17 +925,11 @@ func (c *KeyorixCore) RequestProjectAccess(ctx context.Context, projectID, userI
 	// SECRET-scoped request (RequestSecretAccess, classification_gate.go)
 	// shares the same (UserID, ProjectID) shape but is a semantically
 	// different request the user may legitimately have pending at the same
-	// time as a project-role request. ListAccessRequests lazily expires stale
-	// pending rows on read, so this check is never blocked by a request
-	// that's actually expired.
-	existing, err := c.storage.ListAccessRequests(ctx, projectID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check existing access requests: %w", err)
-	}
-	for _, e := range existing {
-		if e.UserID == userID && e.State == AccessRequestPending && e.SecretID == nil {
-			return nil, fmt.Errorf("you already have a pending access request for this project")
-		}
+	// time as a project-role request. This read is the cheap early refusal; the
+	// decision that holds under concurrency is the same check inside the write
+	// transaction below (#5781).
+	if err := refuseIfProjectAccessPending(ctx, c.storage, projectID, userID); err != nil {
+		return nil, err
 	}
 	now := c.now().UTC()
 	expires := now.Add(accessRequestTTL)
@@ -951,6 +945,20 @@ func (c *KeyorixCore) RequestProjectAccess(ctx context.Context, projectID, userI
 	// AUDIT-TX-3: the request and its access_request.created row commit together.
 	var created *models.AccessRequest
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// Decided again on the requester's row lock (#5781): a request for the same
+		// (user, project) that committed after the read above makes this one fail, so
+		// at most one is pending per pair and only one notification goes out. No
+		// unique index backs this: a database that already holds duplicate pending
+		// rows (the race this closes) could not take one without deleting or
+		// re-stating a request, or failing the server start on it. On SQLite the
+		// write transaction (BEGIN IMMEDIATE) is already serialized, so the lock is a
+		// plain read there.
+		if _, lerr := tx.LockUserForUpdate(ctx, userID); lerr != nil {
+			return lerr
+		}
+		if perr := refuseIfProjectAccessPending(ctx, tx, projectID, userID); perr != nil {
+			return perr
+		}
 		var cerr error
 		if created, cerr = tx.CreateAccessRequest(ctx, req); cerr != nil {
 			return cerr
@@ -959,12 +967,35 @@ func (c *KeyorixCore) RequestProjectAccess(ctx context.Context, projectID, userI
 			fmt.Sprintf("user %d requested %s access to project %d", userID, suggestedRole, projectID))
 		return nil
 	}); err != nil {
+		if errors.Is(err, ErrProjectAccessRequestPending) {
+			return nil, err // the same answer as the early refusal, not a create failure
+		}
 		return nil, fmt.Errorf("failed to create access request: %w", err)
 	}
 	c.runPostCommitNotification(ctx, "access_request.created", userID, created, func() error {
 		return c.notifyAccessRequested(ctx, created)
 	})
 	return created, nil
+}
+
+// ErrProjectAccessRequestPending is RequestProjectAccess's refusal of a second
+// pending project-role request for one (user, project) pair (#G82).
+var ErrProjectAccessRequestPending = errors.New("you already have a pending access request for this project")
+
+// refuseIfProjectAccessPending returns ErrProjectAccessRequestPending when userID
+// already has a pending project-role (SecretID == nil) request on projectID. st is
+// c.storage for the early read and the transaction's handle for the decision.
+func refuseIfProjectAccessPending(ctx context.Context, st storage.Storage, projectID, userID uint) error {
+	existing, err := st.ListAccessRequests(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("failed to check existing access requests: %w", err)
+	}
+	for _, e := range existing {
+		if e.UserID == userID && e.State == AccessRequestPending && e.SecretID == nil {
+			return ErrProjectAccessRequestPending
+		}
+	}
+	return nil
 }
 
 // ListAccessRequests returns a project's access requests, expiring stale pending

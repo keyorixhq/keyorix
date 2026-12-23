@@ -14,7 +14,8 @@ machine-identity credentials, RBAC role grants, account state, and
 break-glass revocation is gone, not narrowed. Neither (a) nor (b) was chosen;
 the premise for asking either one disappeared. **ADR-110**
 (`docs/adr-110-system-write-scope.md`) reviews the much smaller replacement
-surface `system.write` actually gates today (26 gate sites / 32 routes, none
+surface `system.write` actually gates today (26 gate sites / 32 routes at the time of the review;
+the final count after ADR-110's `alerts.write` split is 19 `system.write` and 16 `alerts.write` gate sites, none
 of them a storage-relay primitive) and is the operative document for that
 question going forward — read this ADR as historical context for how
 `system.write` used to work, not as a live open decision. The rest of this

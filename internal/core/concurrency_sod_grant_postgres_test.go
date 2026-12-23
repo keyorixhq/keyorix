@@ -18,6 +18,9 @@ var sodGrantModels = []any{
 	&models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
 	&models.Project{}, &models.Environment{}, &models.SystemMetadata{},
 	&models.SoDPolicy{}, &models.AuditEvent{},
+	// AssignPermissionToRole of an admin-tier permission reads the machine
+	// identities holding the role (#5811).
+	&models.MachineIdentity{}, &models.MachineIdentityRole{},
 }
 
 // TestConcurrency_AssignUserRole_CrossReplicaPostgres_SoDBypass is #1646's SoD

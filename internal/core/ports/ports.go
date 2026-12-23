@@ -105,6 +105,15 @@ type RotationExecutor interface {
 	Rotate(ctx context.Context, ref, newValue string) error
 }
 
+// RotationRefChecker is optionally implemented by a RotationExecutor that can tell, without
+// contacting its upstream, whether a rotation ref is one the backend would rotate: it applies
+// the same allowed_refs rule the executor applies at rotation time. core type-asserts for it
+// in SetSecretAutoRotate so a ref the backend would refuse is refused at configuration time
+// with a clear error instead of failing at every scheduled rotation.
+type RotationRefChecker interface {
+	CheckRef(ref string) error
+}
+
 // GeneratingRotationExecutor is a RotationExecutor whose upstream mints the
 // new value itself (e.g. a cloud key API). Mirrors (and, as of ADR-109 step 2,
 // aliased by) internal/rotation.GeneratingExecutor — rotation_executor.go
@@ -113,6 +122,30 @@ type RotationExecutor interface {
 type GeneratingRotationExecutor interface {
 	RotationExecutor
 	GenerateUpstream(ctx context.Context, ref string) (string, error)
+}
+
+// CommitAwareGenerator is a GeneratingRotationExecutor that hands the new value to the
+// caller for durable storage BEFORE it deletes any prior credential (#5617). Optional:
+// core type-asserts for it and falls back to GenerateUpstream when a backend lacks it.
+//
+// GenerateUpstreamCommit creates the new credential and calls commit(newValue) once.
+// Only when commit returns nil may it delete the prior credential(s). When commit
+// returns an error it deletes ONLY the credential it created in this call, never a
+// prior one, and returns an error wrapping commit's error. A *RotationPartialError
+// returned after a nil commit means the value is ALREADY stored: the caller must not
+// store it again. commit must be called synchronously, before GenerateUpstreamCommit
+// returns, and never from another goroutine: the caller reads its results unsynchronised.
+type CommitAwareGenerator interface {
+	GeneratingRotationExecutor
+	GenerateUpstreamCommit(ctx context.Context, ref string, commit func(value string) error) error
+}
+
+// RotationRefResolver is optionally implemented by a RotationExecutorResolver (the real
+// internal/rotation.Manager does): it asks the named backend, through its
+// RotationRefChecker, whether ref is allowed, seeing through the Manager's panic-containment
+// wrapper that hides the executor's own methods.
+type RotationRefResolver interface {
+	CheckRef(backend, ref string) error
 }
 
 // RotationExecutorResolver resolves a configured rotation backend by name.

@@ -1,0 +1,1 @@
+scripts/ci/oracle_health_coverage_test.go	scripts/fuzzing/targets.d/*.conf,scripts/fuzzing/oracle-health/entries.d/*.conf,scripts/fuzzing/oracle-health/coverage-reasons.d/*.tsv	targets.d, entries.d and the reason rows; the entries' patch files are not read, and the derived table is written to .scratch/ only on demand, never read back

@@ -105,6 +105,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/fuzzutil/reachcheck"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -152,7 +153,7 @@ var (
 	clSecretSeq atomic.Int64
 )
 
-func buildLinearizabilityWorldSQLite(f *testing.F) *clWorld {
+func buildLinearizabilityWorldSQLite(f testing.TB) *clWorld {
 	f.Helper()
 	// A real file DB (not :memory:) with FKs on and a multi-connection pool:
 	// this fuzzer's whole point is concurrent operations, so it deliberately
@@ -164,7 +165,7 @@ func buildLinearizabilityWorldSQLite(f *testing.F) *clWorld {
 
 // buildLinearizabilityWorldPostgres returns nil (not a skip) when
 // KEYORIX_TEST_PG_DSN is unset — the caller decides whether that's fine.
-func buildLinearizabilityWorldPostgres(f *testing.F) *clWorld {
+func buildLinearizabilityWorldPostgres(f testing.TB) *clWorld {
 	f.Helper()
 	db := fuzzworld.OpenPostgres(f, "cl_fuzz")
 	if db == nil {
@@ -173,7 +174,7 @@ func buildLinearizabilityWorldPostgres(f *testing.F) *clWorld {
 	return buildLinearizabilityWorld(f, fuzzworld.BackendPostgres, db)
 }
 
-func buildLinearizabilityWorld(f *testing.F, backend string, db *gorm.DB) *clWorld {
+func buildLinearizabilityWorld(f testing.TB, backend string, db *gorm.DB) *clWorld {
 	f.Helper()
 	if err := i18n.InitializeForTesting(); err != nil {
 		f.Fatalf("i18n: %v", err)
@@ -543,6 +544,11 @@ func FuzzConcurrentOpsLinearizable(f *testing.F) {
 		f.Logf("KEYORIX_TEST_PG_DSN not set — PostgreSQL backend skipped, SQLite only")
 	}
 
+	reachcheck.Declare("concurrent-linearizable",
+		"linearizable.concurrent-goroutines",
+		"linearizable.grant-history-checked",
+		"linearizable.rotate-history-checked",
+		"linearizable.session-register-checked")
 	f.Add([]byte{3, 2, 0, 0, 0, 0, 1, 1, 1, 0, 2, 1, 2, 1, 0, 0, 3, 0, 1, 1, 4, 0, 1, 0})
 	f.Add([]byte{7, 0, 0, 0, 1, 0, 6, 0, 5, 0, 0, 0, 0, 0, 1, 1})
 	f.Add([]byte{})
@@ -558,8 +564,10 @@ func FuzzConcurrentOpsLinearizable(f *testing.F) {
 
 		runSessionRegister := len(program) > 0 && program[0]%3 == 0
 
+		pair := pairRegisterFor(program) // concurrent_pairs_linearizable_test.go
 		for _, w := range worlds {
 			runLinearizabilityIteration(t, w, goroutines, runSessionRegister)
+			runPairIteration(t, w, pair, goroutines)
 		}
 	})
 }
@@ -630,13 +638,19 @@ func runLinearizabilityIteration(t *testing.T, w *clWorld, goroutines [][]clOp, 
 	}
 	wg.Wait()
 
+	if len(goroutines) > 1 {
+		reachcheck.Reached("linearizable.concurrent-goroutines")
+	}
 	for key, h := range hist.grant {
+		reachcheck.Reached("linearizable.grant-history-checked")
 		checkLinearizable(t, fmt.Sprintf("[%s] grant principal=%d secret=%d", w.backend, key[0], key[1]), boolRegModelWithInit(false), h)
 	}
 	for secret, h := range hist.rotate {
+		reachcheck.Reached("linearizable.rotate-history-checked")
 		checkLinearizable(t, fmt.Sprintf("[%s] rotate secret=%d", w.backend, secret), stringRegModelWithInit(baseline[secret]), h)
 	}
 	if sessionValid {
+		reachcheck.Reached("linearizable.session-register-checked")
 		checkLinearizable(t, fmt.Sprintf("[%s] session revuser", w.backend), boolRegModelWithInit(true), hist.session)
 	}
 

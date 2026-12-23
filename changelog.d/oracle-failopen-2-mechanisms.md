@@ -1,0 +1,2 @@
+### Testing
+- **Four more fail-open oracles.** An empty-value oracle for the core decision functions, an upstream-reply oracle for the Vault, AWS Secrets Manager and Kubernetes clients, an error-class oracle for handler status codes, and a validation-strictness oracle that checks request bodies against the declared OpenAPI schema. Design: `docs/fuzzing/failopen-oracle.md`, "Beyond storage faults".

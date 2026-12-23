@@ -1,0 +1,235 @@
+package authzdiff
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3"
+
+	"github.com/keyorixhq/keyorix/internal/guardrules"
+	"github.com/keyorixhq/keyorix/internal/testutil/srcpath"
+)
+
+// HANDLER-ORACLE-1: which oracle families reach each op of matrix.json, and which
+// ops have none. Generated to docs/fuzzing/handler-oracle-coverage.md.
+// Regenerate: HANDLER_ORACLE_REGEN=1 go test ./server/authzdiff -run TestHandlerOracleCoverageIsCurrent
+//
+// Families (an op is "covered" if at least one applies):
+//
+//	authzdiff        a harness op in this package reaches the route/RPC (coveredKeys)
+//	openapi-stateful the REST op is in openapi.yaml, so FuzzOpenAPIStateful drives it
+//	grpc-protoreflect every gRPC RPC, via FuzzGRPCProtoreflectInvariants
+//	generic-batch1   the generic oracles of server/http generic_oracles_uncovered_test.go
+//
+// The canary route sweep reaches every route but checks only the canary oracle, so
+// it does not count as a family here.
+
+// genericBatch1 is the top-10 batch, in rank order, with the reason it ranks there.
+// server/http TestGenericOraclesBatchMatchesDoc keeps the table in the http test
+// equal to this list.
+var genericBatch1 = []struct{ key, why string }{
+	{"REST GET /status", "unauthenticated, reachable by anyone"},
+	{"REST GET /status-es", "unauthenticated, reachable by anyone"},
+	{"REST GET /readyz", "unauthenticated, reachable by anyone"},
+	{"REST POST /api/v1/secret-templates/{id}/apply", "write gated by the global secrets.read permission (a principal with no grants is refused)"},
+	{"REST GET /api/v1/secrets/policy", "read reachable by any authenticated user"},
+	{"REST PUT /api/v1/secret-templates/{id}", "write, template content that later seeds secrets"},
+	{"REST PATCH /api/v1/dynamic-secrets/configs/{id}/enabled", "write, switches credential issuance on or off"},
+	{"REST POST /api/v1/connect/ref-grants", "write, grants a role access to connector refs"},
+	{"REST DELETE /api/v1/connect/ref-grants/{id}", "write, revokes a ref grant"},
+	{"REST POST /api/v1/compliance/snapshots", "write, persists a posture snapshot and an audit event"},
+}
+
+// allOps is every op of matrix.json, in scope of the review families or not.
+func allOps(tb testing.TB) []matrixOp {
+	b, err := os.ReadFile("matrix.json")
+	if err != nil {
+		tb.Fatalf("matrix.json: %v", err)
+	}
+	var m struct {
+		Ops []matrixOp `json:"ops"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		tb.Fatalf("matrix.json: %v", err)
+	}
+	return m.Ops
+}
+
+// genericCoreEntries are core entries every authorized op passes through; sharing
+// one does not make two ops twins.
+var genericCoreEntries = map[string]bool{"AuthorizePrincipal": true, "ProjectRequiresMFA": true}
+
+// specificCore returns an op's core_entries without the generic ones.
+func specificCore(op matrixOp) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range op.CoreEntries {
+		if !genericCoreEntries[c] {
+			out[c] = true
+		}
+	}
+	return out
+}
+
+// grpcTwins returns, per REST op key, the gRPC op keys whose core_entries cover every
+// non-generic core_entries item of the REST op (the same core operation behind both
+// transports). Covering all of them, not sharing one, keeps a REST write that merely
+// reads through a helper a gRPC read also uses (GetDynamicSecretConfig) from being
+// paired with that read.
+func grpcTwins(ops []matrixOp) map[string][]string {
+	out := map[string][]string{}
+	for _, rest := range ops {
+		want := specificCore(rest)
+		if rest.Layer != "rest" || len(want) == 0 {
+			continue
+		}
+		for _, g := range ops {
+			if g.Layer == "rest" {
+				continue
+			}
+			have := specificCore(g)
+			covers := true
+			for c := range want {
+				covers = covers && have[c]
+			}
+			if covers {
+				out[rest.Key] = append(out[rest.Key], g.Key)
+			}
+		}
+		sort.Strings(out[rest.Key])
+	}
+	return out
+}
+
+// handlerOracleMarkdown returns the doc, the REST ops that had no family before the batch
+// and the ones left without after it, and the batch ops that have since gained another
+// family (their spec was described after batch 1 landed); they stay in the batch.
+func handlerOracleMarkdown(tb testing.TB) (string, int, int, []string) {
+	doc, err := openapi3.NewLoader().LoadFromFile(filepath.Join(srcpath.RepoRoot(), "server", "http", "handlers", "openapi.yaml"))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	spec := map[string]bool{}
+	for p, it := range doc.Paths.Map() {
+		for m := range it.Operations() {
+			spec["REST "+m+" "+p] = true
+		}
+	}
+	batch := map[string]bool{}
+	for _, b := range genericBatch1 {
+		batch[b.key] = true
+	}
+	cov := coveredKeys(tb)
+	ops := allOps(tb)
+	sort.Slice(ops, func(i, j int) bool { return ops[i].Key < ops[j].Key })
+
+	type row struct {
+		op      matrixOp
+		fams    []string
+		famsPre int // families excluding generic-batch1
+	}
+	var rows []row
+	var before, after int
+	var overlap []string
+	for _, op := range ops {
+		var f []string
+		if len(cov[op.Key]) > 0 {
+			f = append(f, "authzdiff")
+		}
+		if spec[op.Key] {
+			f = append(f, "openapi-stateful")
+		}
+		if op.Layer != "rest" {
+			f = append(f, "grpc-protoreflect")
+		}
+		pre := len(f)
+		if batch[op.Key] {
+			f = append(f, "generic-batch1")
+		}
+		if op.Layer == "rest" {
+			if pre == 0 {
+				before++
+			} else if batch[op.Key] {
+				overlap = append(overlap, op.Key)
+			}
+			if len(f) == 0 {
+				after++
+			}
+		}
+		rows = append(rows, row{op, f, pre})
+	}
+
+	var b strings.Builder
+	b.WriteString("<!-- Code generated by TestHandlerOracleCoverageIsCurrent (HANDLER_ORACLE_REGEN=1); DO NOT EDIT. -->\n")
+	b.WriteString("# Handler oracle coverage: every op in server/authzdiff/matrix.json\n\n")
+	b.WriteString("Families: `authzdiff` (a harness op reaches the route), `openapi-stateful` (REST op in openapi.yaml, driven by FuzzOpenAPIStateful), ")
+	b.WriteString("`grpc-protoreflect` (every gRPC RPC, FuzzGRPCProtoreflectInvariants), `generic-batch1` (generic oracles of server/http generic_oracles_uncovered_test.go). ")
+	b.WriteString("The canary route sweep reaches every route but checks only the canary oracle, so it is not counted as a family.\n\n")
+	b.WriteString("Generic oracles of batch 1: G1 never 5xx; G2 a 2xx body has the declared content type and matches the op's schema, a non-2xx on an API route is the error envelope; ")
+	b.WriteString("G3 no canary secret in body, headers, log or storage (the sweep scan); G4 REST/gRPC decision parity (not checked by batch 1; the twin of each op, derived from matrix.json core_entries, is listed per op below); ")
+	b.WriteString("G5 a gated op refuses anonymous and garbage credentials (and a principal without grants where a global permission gate applies).\n\n")
+	fmt.Fprintf(&b, "## Count\n\nREST ops with no oracle family: **%d before, %d after** this batch. ", before, after)
+	b.WriteString("gRPC ops with no oracle family: 0 before and after (every RPC is reached by grpc-protoreflect).\n\n")
+	if len(overlap) > 0 {
+		fmt.Fprintf(&b, "Batch ops that have since gained another family (counted in neither number, still checked by batch 1): `%s`.\n\n", strings.Join(overlap, "`, `"))
+	}
+	b.WriteString("## Batch 1 (top 10 by risk: unauthenticated or low-privilege reachable first, then writes, then secret-returning)\n\n")
+	twins := grpcTwins(ops)
+	for i, g := range genericBatch1 {
+		fmt.Fprintf(&b, "%d. `%s` — %s\n", i+1, g.key, g.why)
+		if tw := twins[g.key]; len(tw) > 0 {
+			fmt.Fprintf(&b, "   - G4: twin `%s`; parity not checked by batch 1\n", strings.Join(tw, "`, `"))
+		} else {
+			b.WriteString("   - G4: no gRPC twin in matrix.json\n")
+		}
+	}
+	b.WriteString("\n## Next batch (REST ops still without any oracle family)\n\n")
+	for _, r := range rows {
+		if r.op.Layer == "rest" && len(r.fams) == 0 {
+			fmt.Fprintf(&b, "- `%s`%s\n", r.op.Key, flags(r.op))
+		}
+	}
+	b.WriteString("\n## All ops\n\n| op | mutating | secret-reading | families |\n|---|---|---|---|\n")
+	for _, r := range rows {
+		fs := strings.Join(r.fams, ", ")
+		if fs == "" {
+			fs = "**none**"
+		}
+		fmt.Fprintf(&b, "| `%s` | %v | %v | %s |\n", r.op.Key, r.op.Mutating, r.op.SecretReading, fs)
+	}
+	return b.String(), before, after, overlap
+}
+
+func flags(op matrixOp) string {
+	var f []string
+	if op.Mutating {
+		f = append(f, "writes")
+	}
+	if op.SecretReading {
+		f = append(f, "secret-reading")
+	}
+	if len(f) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(f, ", ") + ")"
+}
+
+func TestHandlerOracleCoverageIsCurrent(t *testing.T) {
+	g := guardrules.Rollout(t)
+	got, before, after, overlap := handlerOracleMarkdown(g)
+	path := filepath.Join(srcpath.RepoRoot(), "docs", "fuzzing", "handler-oracle-coverage.md")
+	if os.Getenv("HANDLER_ORACLE_REGEN") != "" {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	} else if want, err := os.ReadFile(path); err != nil || string(want) != got {
+		g.Fatalf("docs/fuzzing/handler-oracle-coverage.md is stale; regenerate with HANDLER_ORACLE_REGEN=1 go test ./server/authzdiff -run TestHandlerOracleCoverageIsCurrent")
+	}
+	if before-after+len(overlap) != len(genericBatch1) {
+		g.Errorf("batch 1 lists %d ops but only %d were uncovered or have since gained a family (an op in the batch is not a REST op of matrix.json)", len(genericBatch1), before-after+len(overlap))
+	}
+}

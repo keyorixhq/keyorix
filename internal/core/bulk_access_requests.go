@@ -261,6 +261,9 @@ func (k *KeyorixCore) CreateRejectionReasonTemplate(ctx context.Context, created
 	if name == "" {
 		return nil, validationError(errors.New("name is required"))
 	}
+	if err := checkNameText("rejection reason template name", "name", name); err != nil {
+		return nil, validationError(err)
+	}
 	if reason == "" {
 		return nil, validationError(errors.New("reason is required"))
 	}

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 const (
@@ -168,14 +170,14 @@ func runSecretExplain(_ *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("Key:    %s\n", args[0])
-	fmt.Printf("Risk:   %s\n", match.RiskLevel)
-	fmt.Printf("\n%s\n", match.RiskSummary)
-	fmt.Printf("\nImpact:\n  %s\n", match.Impact)
+	fmt.Printf("Risk:   %s\n", cliout.SanitizeForTerminal(match.RiskLevel))
+	fmt.Printf("\n%s\n", cliout.SanitizeForTerminal(match.RiskSummary))
+	fmt.Printf("\nImpact:\n  %s\n", cliout.SanitizeForTerminal(match.Impact))
 	fmt.Printf("\nHow to fix:\n")
 	for i, fix := range match.Fix {
 		fmt.Printf("  %d. %s\n", i+1, fix)
 	}
-	fmt.Printf("\nExample (safe pattern):\n  %s\n", match.Example)
+	fmt.Printf("\nExample (safe pattern):\n  %s\n", cliout.SanitizeForTerminal(match.Example))
 	fmt.Printf("\nNext:\n  keyorix secret fix %s\n", args[0])
 
 	return nil

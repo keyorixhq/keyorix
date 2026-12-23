@@ -34,15 +34,15 @@ package cmd
 // number (only that an error is returned); the hang oracle for faults that never
 // answer (the CLI's round trip has its own 60 s timeout and takes no caller
 // context, so programs with the `hang`, `slow-drip` and `partial-headers-hang`
-// faults are folded into the pristine fault; `rst-mid-body` is folded too until
-// issue #5646 is fixed: the harness can fail to deliver the reset after a large
-// partial body, which no HTTP client can tell from a slow server); TLS; the interactive revoke prompt (--force);
+// faults are folded into the pristine fault; `rst-mid-body` is not folded: the
+// harness caps its partial body so the reset is always delivered); TLS; the interactive revoke prompt (--force);
 // the table and JSON output of list beyond "an error or a decoded array".
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -53,6 +53,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/credstore"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 )
@@ -266,10 +267,55 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program) *host
 				r.cmdErr = runMachineTokenList(machineTokenListCmd, []string{"ci-runner"})
 			}
 		})
-		return r.cmdErr
+		return hostileMTLeakView(r.h, r.cmdErr)
 	})
 	r.judge(p)
 	return r
+}
+
+// hostileMTLeakView is the error text the harness scans for O7. A command that
+// fails on a non-2xx answer prints the server's `message` by contract
+// (INV-CLI-http-status-error-carries-server-message), so that one string is
+// removed from the scanned text when it carries the canary. Everything else
+// still counts: the canary arriving through any other field, from a 2xx body, or
+// next to a credential the CLI sent.
+func hostileMTLeakView(h *hostile.Harness, err error) error {
+	if err == nil {
+		return nil
+	}
+	var bodies [][]byte
+	for _, route := range []string{"projects", "identities", "issue", "list", "revoke"} {
+		for _, s := range h.Served(route) {
+			if s.Status >= 300 {
+				bodies = append(bodies, s.Seen)
+			}
+		}
+	}
+	text := hostileMTRedactStatusMessages(err.Error(), bodies)
+	if text == err.Error() {
+		return err
+	}
+	return errors.New(text)
+}
+
+// hostileMTRedactStatusMessages replaces, once per non-2xx body, the slot
+// httpStatusError prints (": <message> (HTTP "), when the terminal-sanitised
+// `message` contains the canary. Any other copy of the canary stays in the text.
+// Messages without the canary are left alone so a short message cannot hide a
+// credential, and a message that carries the credential is never exempt.
+func hostileMTRedactStatusMessages(text string, bodies [][]byte) string {
+	for _, b := range bodies {
+		var eb struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(b, &eb) != nil || !strings.Contains(eb.Message, hostile.Canary) ||
+			strings.Contains(eb.Message, hostileMTToken) {
+			continue
+		}
+		slot := ": " + cliout.SanitizeForTerminal(eb.Message) + " (HTTP "
+		text = strings.Replace(text, slot, ": <server message> (HTTP ", 1)
+	}
+	return text
 }
 
 func (r *hostileMTRun) judge(p hostile.Program) {
@@ -415,7 +461,7 @@ func hostileMTShown(out, tok string) bool {
 // hostileMTFold removes the programs the CLI cannot be judged on (see header).
 func hostileMTFold(p hostile.Program) hostile.Program {
 	switch p.Fault {
-	case 2, 4, 5, 9: // rst-mid-body (harness, #5646), hang, slow-drip, partial-headers-hang: the CLI's 60 s timeout, no caller context
+	case 4, 5, 9: // hang, slow-drip, partial-headers-hang: the CLI's 60 s timeout, no caller context
 		p.Fault = 0
 	}
 	return p
@@ -442,6 +488,7 @@ func FuzzMachineTokenHostileServer(f *testing.F) {
 		{Route: 2, Occ: 1, Redir: 1}, {Route: 2, Occ: 1, Redir: 3},
 		{Route: 4, Occ: 1, Status: 4}, {Route: 4, Occ: 1, Status: 3}, // revoke 204 / 202
 		{Route: 4, Occ: 1, Trunc: 1}, {Route: 3, Occ: 1, Trunc: 10},
+		{Route: 4, Occ: 1, Status: 11, Ops: []hostile.Op{{Code: 12, A: 2}}}, // 401 whose message is the canary: printed by contract, not a leak
 		{Route: 0, Occ: 1, Ops: []hostile.Op{{Code: 1, A: 0}}}, {Route: 1, Occ: 1, Status: 1},
 	} {
 		for c := range 3 {
