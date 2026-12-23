@@ -1,1 +1,0 @@
-internal/core	FuzzCrossReplicaInvariants	heavy	needs two independent connections to a real PostgreSQL server; skips without KEYORIX_TEST_PG_DSN (cross_replica_invariants_fuzz_test.go)
