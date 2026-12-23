@@ -49,7 +49,10 @@ log() { echo "==> $1"; }
 
 cleanup() {
     log "Cleaning up"
-    [ -n "${WRITER_PID:-}" ] && kill "$WRITER_PID" >/dev/null 2>&1 || true
+    if [ -n "${WRITER_PID:-}" ]; then
+        pkill -P "$WRITER_PID" >/dev/null 2>&1 || true # the writer's current kubectl port-forward
+        kill "$WRITER_PID" >/dev/null 2>&1 || true
+    fi
     for pid in "${PORT_FORWARD_PIDS[@]:-}"; do
         [ -n "$pid" ] && kill "$pid" >/dev/null 2>&1 || true
     done
@@ -199,8 +202,11 @@ login() { # login <port>; each login uses the NEXT 30 s TOTP step and waits when
         sleep 5
         target=$(( $(date +%s) / 30 + 1 ))
     done
-    LAST_TOTP_STEP="$target"
-    KEYORIX_PASSWORD="$ADMIN_PASSWORD" KEYORIX_MFA_CODE="$(totp "$MFA_SECRET" 30)" \
+    local code
+    code="$(totp "$MFA_SECRET" 30)"
+    # totp compiles and runs Go for seconds and may cross a step boundary: record the step after it
+    LAST_TOTP_STEP=$(( $(date +%s) / 30 + 1 ))
+    KEYORIX_PASSWORD="$ADMIN_PASSWORD" KEYORIX_MFA_CODE="$code" \
         kx login --server "https://localhost:$1" --username admin >/dev/null || fail "login on :$1 failed"
 }
 read_value() { kx secret get --id 1 --show-value | awk '/^Decrypted Value/{getline; getline; print}'; }
@@ -354,13 +360,27 @@ wait_acked() { # wait_acked <count>: block until acked.txt has at least <count> 
     fail "the writer acknowledged fewer than $1 writes in 180 s"
 }
 verify_acked() { # verify_acked <label>: every acknowledged name is listed through each replica
-    local label="$1" p missing listed
+    local label="$1" p missing listed offset page_ok shown
     read -r POD1 POD2 <<<"$(server_pods | tr '\n' ' ')"
     for p in "$POD1" "$POD2"; do
         listed=0
         for _ in 1 2 3 4 5; do # a fresh port-forward can refuse its first connection
             port_forward "pod/$p" 18298:8080 # the CLI credentials name https://localhost:18298
-            if kx secret list --project 1 --limit 100 >"$WORK_DIR/list.txt" 2>"$WORK_DIR/list.err"; then
+            # the server caps a page at 100 rows (larger values are ignored): read every page
+            : >"$WORK_DIR/list.txt"
+            offset=0
+            page_ok=1
+            while :; do
+                if ! kx secret list --project 1 --limit 100 --offset "$offset" >"$WORK_DIR/page.txt" 2>"$WORK_DIR/list.err"; then
+                    page_ok=0
+                    break
+                fi
+                cat "$WORK_DIR/page.txt" >>"$WORK_DIR/list.txt"
+                shown="$(sed -n 's/.*Showing: \([0-9][0-9]*\).*/\1/p' "$WORK_DIR/page.txt" | head -n 1)"
+                [ "${shown:-0}" -ge 100 ] || break
+                offset=$((offset + 100))
+            done
+            if [ "$page_ok" = "1" ]; then
                 listed=1
                 break
             fi

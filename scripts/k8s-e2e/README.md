@@ -66,10 +66,12 @@ docs/multi-replica-keys.md) on its own kind cluster (`ha-secret-keys-1-kmrs`):
 - `admin verify-audit` with the checkpoint key: VALID.
 
 Status (2026-12-23, VM run, docs/operations/pg-pilot-proof.md 6.5): install,
-cross-replica write and read, rolling restart, kill and upgrade under writes and the
-audit chain pass on a kind cluster; the DEK rotation step could not connect from the
-host to the chart's PostgreSQL through `kubectl port-forward`, so the whole script has
-not yet run to its end.
+cross-replica write and read, rolling restart, kill and upgrade under writes pass on a
+kind cluster, and the audit chain is VALID by `keyorix audit verify --full` through a
+replica. Steps 4 (DEK rotation) and 6 (`admin verify-audit` from the host) both reach
+the chart's PostgreSQL through `kubectl port-forward` and could not connect
+([#5994](https://github.com/keyorixhq/keyorix/issues/5994)), so the committed script
+has not run past step 3 on the VM.
 
 Key material stays in a 0700 work directory and is never printed. Knobs:
 `KEYORIX_KMRS_CLUSTER`, `KEYORIX_KMRS_KEEP_CLUSTER=1`, `KEYORIX_KMRS_IMAGE_TAG`.

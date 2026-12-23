@@ -37,7 +37,7 @@ was re-run in containers on 2026-12-22 (PG-CONTAINER-DRILL-3, section 6.1a): **P
 v0.97.0 CLI echoes the TOTP code at `mfa activate` and `mfa stepup` (hidden on `main`), and `rotate-kek` showed no
 prompt on the v0.97.0 image. The recovery key is in no Docker log. Helm/kind: J1 to J6 pass nightly on
 GitHub, and two server replicas were run on a kind cluster on the VM (6.5): install, cross-replica write and
-read, rolling restart, kill of one replica during writes, `helm upgrade` under writes and the audit chain pass;
+read, rolling restart, kill of one replica during writes, `helm upgrade` under writes and the audit chain (VALID through the API) pass;
 the DEK rotation step is **not proven** on Kubernetes (6.5).
 
 ## 1. Fresh install on PostgreSQL
@@ -743,8 +743,9 @@ second login inside one 30-second TOTP step, so the script writes the CA with mo
 step. The kill and upgrade phases are new.
 
 The run that produced the last four rows used a copy of the script without the rotation step (rotation was the
-step that could not connect); the committed script still contains it, so it stops there on the VM. Repeat on a host where the
-admin CLI can reach the chart's PostgreSQL ([#5994](https://github.com/keyorixhq/keyorix/issues/5994)).
+step that could not connect) and with step 6 replaced by `keyorix audit verify --full` through a replica (step 6's
+host-side `admin verify-audit` hits the same #5994 path); the committed script still contains both, so it stops at
+the rotation step on the VM. Repeat on a host where the admin CLI can reach the chart's PostgreSQL ([#5994](https://github.com/keyorixhq/keyorix/issues/5994)).
 
 ## Existing drills, run on PostgreSQL in the same session
 
