@@ -27,9 +27,9 @@
   when a registered generate-upstream backend is not a `CommitAwareGenerator` and is not listed in
   `legacyDeleteBeforeStore`, and when a listed backend already is one; the list is empty since
   #5617 and stays empty (`TestCommitAwareGeneratorRatchet_GoesRed` proves it goes red on a planted
-  legacy backend and on any listed commit-aware one). **Not covered**: a create whose reply is lost
-  (key created upstream, reply unreadable) commits nothing and deletes nothing, so the priors stay
-  but the unnamed new key is orphaned upstream until an operator removes it; a process crash between
+  legacy backend and on any listed commit-aware one). A create whose reply is unreadable commits
+  nothing and deletes no prior; Azure then removes only its own new secret, GCP deletes nothing and
+  names the candidates (INV-ROTATION-unreadable-create-reply). **Not covered**: a process crash between
   the commit and the prior deletes leaves the priors live until the next rotation lists and deletes
   them (modelled as a contained panic in the commit, not as a real process death); the fakes and the
   loopback backend assert the request sequence, not real IAM/Graph behaviour.
