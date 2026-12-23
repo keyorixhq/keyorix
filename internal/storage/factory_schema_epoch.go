@@ -145,10 +145,13 @@ const schemaEpochMetadataKey = "schema_epoch"
 // version 3"): an epoch-14 binary appends audit rows with a NULL hash_version, and once
 // an epoch-15 binary has written a version-3 row, a later NULL row is BROKEN by the
 // registry's monotonic rule (audit_chain_hash_version.go). One such append would leave
-// the chain permanently broken, so no older binary may run against this schema. No
-// released binary is lost: epochs 3 to 14 all belong to the unreleased v0.97.0. Old
+// the chain permanently broken, so no older binary may run against this schema. This
+// does cost a released binary: v0.97.0 (epoch 10, released 2026-11-25) refuses to start
+// after the upgrade, so rollback to it is only a restore of a pre-upgrade backup. Old
 // replicas must be stopped before the first epoch-15 replica starts: a replica already
-// running does not re-check the floor (docs/upgrading.d/audit-hash-version-3.md).
+// running does not re-check the floor, and the Helm chart's RollingUpdate strategy for
+// server.replicas above 1 does not stop them, so HA installs scale down first
+// (docs/upgrading.d/audit-hash-version-3.md).
 const minCompatibleSchemaEpoch = 15
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's
