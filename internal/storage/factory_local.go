@@ -310,7 +310,7 @@ func (f *DefaultStorageFactory) createLocalStorage(cfg *config.Config) (storage.
 	db, err := openSQLiteGorm(sqliteDSN(dbPath))
 	migrationMu.Unlock()
 	if err != nil {
-		if ro := newReadOnlyDatabaseError(dbPath, err); ro != nil {
+		if ro := newReadOnlyDatabaseError("failed to connect to database", dbPath, err); ro != nil {
 			return nil, ro
 		}
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
@@ -328,6 +328,9 @@ func (f *DefaultStorageFactory) createLocalStorage(cfg *config.Config) (storage.
 	}
 
 	if err := withMigrationLock(db, false, dbPath, f.migrateSQLite); err != nil {
+		if ro := newReadOnlyDatabaseError("failed to migrate database", dbPath, err); ro != nil {
+			return nil, ro
+		}
 		return nil, migrateError(err)
 	}
 
