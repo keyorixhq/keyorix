@@ -63,7 +63,7 @@ func loadOrCreateKey(dir string) *rsa.PrivateKey {
 		}
 		return k
 	}
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	k, err := rsa.GenerateKey(rand.Reader, 3072)
 	if err != nil {
 		fail(err.Error())
 	}

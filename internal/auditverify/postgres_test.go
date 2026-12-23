@@ -74,6 +74,10 @@ func newPGFixture(t *testing.T) *pgFixture {
 	// max_connections (SQLSTATE 53300); TestPGFixture_ClosesConnections.
 	t.Cleanup(func() { closeGorm(db) })
 	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.AuditCheckpoint{}, &models.SystemMetadata{}, &models.LegalHold{}))
+	// The anchor-layout trigger production installs on PostgreSQL: an anchor
+	// write that passes only without it proves nothing about production
+	// (REVIEW-5967 F1).
+	require.NoError(t, store.EnsureAuditRetentionAnchorTrigger(db))
 
 	local := store.NewLocalStorage(db)
 	c := core.NewKeyorixCore(local)

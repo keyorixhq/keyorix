@@ -327,12 +327,17 @@ func (s *sweep) driveGenericOps(t *testing.T) {
 		}
 	}
 
+	s.driveGenericBatch2(t, admin)
+
 	routes := make([]string, 0, len(genericOps))
 	for k := range genericOps {
 		routes = append(routes, k)
 	}
 	sort.Strings(routes)
 	for _, k := range routes {
+		if s.genericOnly != "" && k != s.genericOnly {
+			continue
+		}
 		m, p, _ := strings.Cut(k, " ")
 		rt := sweepRoute{Method: m, Pattern: p}
 		for _, pr := range []string{"admin", "outsider", "anon", "garbage"} {
@@ -523,6 +528,8 @@ func TestGenericOracles_RedGreen(t *testing.T) {
 			}
 			t.Run(p.name+"/"+route, func(t *testing.T) {
 				reset()
+				s.genericOnly = route
+				defer func() { s.genericOnly = "" }()
 				s.w.router = plantFor(real, route, p.mutate)
 				s.driveGenericOps(t)
 				s.w.router = real
@@ -558,7 +565,7 @@ func TestGenericOraclesBatchMatchesDoc(t *testing.T) {
 	in := false
 	for l := range strings.SplitSeq(string(b), "\n") {
 		switch {
-		case strings.HasPrefix(l, "## Batch 1"):
+		case strings.HasPrefix(l, "## Batch 1"), strings.HasPrefix(l, "## Batch 2"):
 			in = true
 		case strings.HasPrefix(l, "## "):
 			in = false
@@ -570,12 +577,12 @@ func TestGenericOraclesBatchMatchesDoc(t *testing.T) {
 	}
 	for route := range genericOps {
 		if !inBatch[route] {
-			t.Errorf("%s is in genericOps but not in the Batch 1 list of docs/fuzzing/handler-oracle-coverage.md", route)
+			t.Errorf("%s is in genericOps but not in a Batch list of docs/fuzzing/handler-oracle-coverage.md", route)
 		}
 	}
 	for route := range inBatch {
 		if _, ok := genericOps[route]; !ok {
-			t.Errorf("%s is in the doc's Batch 1 list but has no entry in genericOps", route)
+			t.Errorf("%s is in the doc's Batch lists but has no entry in genericOps", route)
 		}
 	}
 }
