@@ -163,6 +163,10 @@ env:
   KUBE_SCORE_VERSION: 1.20.0
   KUBE_SCORE_LINUX_AMD64_SHA256: ff777b4b3f45905b2d22c69e93c57a7a170e61529a79d54e59cb95cca4bc2a55
   COVERAGE_FLOOR: '80'
+  # COV-SCOPE-1: the floor above holds code linked into a shipped binary; developer
+  # tooling (fuzz harnesses, scripts/, tools/, test fakes) is held to this lower one.
+  # The split is computed, not listed: scripts/ci/coverage-scope.sh.
+  COVERAGE_FLOOR_OTHER: '60'
 
 jobs:
   # Detects PR changes that touch nothing but *.md/docs/** (a "docs-only" PR),
@@ -2639,16 +2643,40 @@ jobs:
           tail -q -n +2 coverage_root1.out coverage_root2.out coverage_root4.out coverage_server1.out coverage_server2.out coverage_storage_store1.out coverage_encryption1.out coverage_encryption2.out coverage_encryption3.out coverage_faultops1.out coverage_faultops2.out coverage_faultops3.out coverage_faultops4.out coverage_faultops5.out coverage_admin1.out coverage_admin2.out coverage_admin3.out coverage_admin4.out coverage_authzdiff1.out coverage_authzdiff2.out coverage_grpc1.out coverage_grpc2.out coverage_grpc3.out coverage_handlers1.out coverage_handlers2.out coverage_http1.out coverage_http2.out coverage_http3.out coverage_http4.out coverage_http5.out coverage_http6.out | grep -v "${grep_args[@]}" >> coverage_merged.out
           mv coverage_merged.out coverage.out
 
+      - name: Split the coverage profile into shipped and dev-only code (COV-SCOPE-1)
+        if: steps.gate.outputs.full_tier == 'true' && steps.gate.outputs.selected != 'true'
+        run: |
+          scripts/ci/coverage-scope.sh shipped-packages > shipped-packages.txt
+          echo "shipped packages: $(wc -l < shipped-packages.txt)"
+          scripts/ci/coverage-scope.sh split coverage.out shipped-packages.txt coverage_shipped.out coverage_other.out
+
+      # The floor holds the code that reaches users: every package linked into a
+      # shipped binary (coverage-scope.sh). Tooling used to count here and each new
+      # tool lowered the number until an unrelated PR failed the merge queue.
       - name: Check coverage floor (≥${{ env.COVERAGE_FLOOR }}%)
         if: steps.gate.outputs.full_tier == 'true' && steps.gate.outputs.selected != 'true'
         run: |
-          pct=$(go tool cover -func=coverage.out | grep '^total:' | awk '{print $3}' | tr -d '%')
+          pct=$(go tool cover -func=coverage_shipped.out | grep '^total:' | awk '{print $3}' | tr -d '%')
+          all=$(go tool cover -func=coverage.out | grep '^total:' | awk '{print $3}')
+          echo "coverage of everything in the profile (information only): ${all}"
           awk -v pct="$pct" -v floor="${COVERAGE_FLOOR}" 'BEGIN {
             if (pct+0 < floor+0) {
-              print "FAIL: coverage " pct "% is below the " floor "% floor"
+              print "FAIL: coverage " pct "% is below the " floor "% floor (code linked into shipped binaries)"
               exit 1
             }
-            print "OK: coverage " pct "% meets the " floor "% floor"
+            print "OK: coverage " pct "% meets the " floor "% floor (code linked into shipped binaries)"
+          }'
+
+      - name: Check coverage floor for dev-only code (≥${{ env.COVERAGE_FLOOR_OTHER }}%)
+        if: steps.gate.outputs.full_tier == 'true' && steps.gate.outputs.selected != 'true'
+        run: |
+          pct=$(go tool cover -func=coverage_other.out | grep '^total:' | awk '{print $3}' | tr -d '%')
+          awk -v pct="$pct" -v floor="${COVERAGE_FLOOR_OTHER}" 'BEGIN {
+            if (pct+0 < floor+0) {
+              print "FAIL: dev-only coverage " pct "% is below the " floor "% floor (fuzz tooling, scripts, tools, test helpers)"
+              exit 1
+            }
+            print "OK: dev-only coverage " pct "% meets the " floor "% floor"
           }'
 
   # fuzz-changed (MQ-LEVERS-1 P1; was .github/workflows/fuzz-changed.yml):
