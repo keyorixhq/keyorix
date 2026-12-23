@@ -1,0 +1,14 @@
+diff --git a/internal/core/secrets_versions.go b/internal/core/secrets_versions.go
+index e42da19459..7a7641cd2d 100644
+--- a/internal/core/secrets_versions.go
++++ b/internal/core/secrets_versions.go
+@@ -125,9 +125,6 @@ func (c *KeyorixCore) storeNextSecretVersion(ctx context.Context, secret *models
+ 			lastErr = c.storeSecretVersion(ctx, c.storage, secret, value, nextVersionNumber)
+ 		} else {
+ 			lastErr = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+-				if err := c.storeSecretVersion(ctx, tx, secret, value, nextVersionNumber); err != nil {
+-					return err
+-				}
+ 				return inTx(tx)
+ 			})
+ 		}

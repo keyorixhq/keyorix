@@ -147,8 +147,8 @@ func runPATCreate(cmd *cobra.Command, args []string) error {
 		pat = *data.Pat
 	}
 	fmt.Println("Token created — copy it now, it will not be shown again:")
-	fmt.Printf("  %s\n", derefStr(data.Token))
-	fmt.Printf("  id:    %d\n  name:  %s\n  scope: %s\n", derefInt(pat.Id), derefStr(pat.Name), describePATScope(pat))
+	fmt.Printf("  %s\n", derefStr(data.Token)) //textsafety:raw server-minted token shown once, must copy byte for byte
+	fmt.Printf("  id:    %d\n  name:  %s\n  scope: %s\n", derefInt(pat.Id), cliout.SanitizeForTerminal(derefStr(pat.Name)), describePATScope(pat))
 	return nil
 }
 
@@ -280,7 +280,7 @@ func runPATHygiene(cmd *cobra.Command, args []string) error {
 		if last == "" {
 			last = "never"
 		}
-		fmt.Printf("%-5d %-22s %-14s %-7d %-8s %s\n", derefInt(r.Id), derefStr(r.Name), derefStr(r.TokenPrefix)+"…", derefInt(r.UserId), patHygieneFlagLabel(r), last)
+		fmt.Printf("%-5d %-22s %-14s %-7d %-8s %s\n", derefInt(r.Id), cliout.SanitizeForTerminal(derefStr(r.Name)), cliout.SanitizeForTerminal(derefStr(r.TokenPrefix))+"…", derefInt(r.UserId), patHygieneFlagLabel(r), last)
 	}
 	return nil
 }

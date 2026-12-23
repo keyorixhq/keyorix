@@ -191,7 +191,7 @@ var hostZoneWriters = []hostZoneWriter{
 	}},
 	{"UpdateProjectFields", func(ctx context.Context, w ppWorld, at time.Time) (string, string, any) {
 		id := w.project()
-		ok, err := w.ls.UpdateProjectFields(ctx, id, w.name("pp-project"), "d", nil, at)
+		ok, err := w.ls.UpdateProjectFields(ctx, id, w.name("pp-project"), projDesc("d"), nil, at)
 		require.NoError(w.t, err)
 		require.True(w.t, ok)
 		return "projects", "updated_at", id

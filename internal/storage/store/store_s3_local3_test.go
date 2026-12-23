@@ -53,7 +53,7 @@ func TestProject_CRUD(t *testing.T) {
 	require.Error(t, err)
 
 	// UpdateProjectFields.
-	matched, err := ls.UpdateProjectFields(ctx, p.ID, p.Name, "updated", nil, time.Now())
+	matched, err := ls.UpdateProjectFields(ctx, p.ID, p.Name, projDesc("updated"), nil, time.Now())
 	require.NoError(t, err)
 	require.True(t, matched)
 	updated, err := ls.GetProject(ctx, p.ID)

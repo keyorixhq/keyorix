@@ -80,12 +80,12 @@ func TestCTAReview_UpdateProject_vs_SetRequireMFA_CrossReplicaPostgres(t *testin
 	var mfaErr error
 	fired := f.beforeA("update", "projects", func() {
 		on := true
-		_, mfaErr = f.coreB.UpdateProject(f.ctx, proj.ID, "proj-2697-mfa", "d", &on)
+		_, mfaErr = f.coreB.UpdateProject(f.ctx, proj.ID, "proj-2697-mfa", projDesc("d"), &on)
 	})
 
 	// A does a plain rename: requireMFA is nil, so A is not asking to change the
 	// flag at all. It must therefore not change.
-	_, upErr := f.coreA.UpdateProject(f.ctx, proj.ID, "proj-2697-renamed", "d", nil)
+	_, upErr := f.coreA.UpdateProject(f.ctx, proj.ID, "proj-2697-renamed", projDesc("d"), nil)
 
 	require.True(t, fired(), "replica A never reached its projects UPDATE — the interleaving under test never happened")
 	require.NoError(t, mfaErr, "replica B's require_mfa change must report success")
@@ -108,7 +108,7 @@ func TestCTAReview_UpdateProject_vs_DeleteProject_CrossReplicaPostgres(t *testin
 		delErr = f.coreB.DeleteProject(f.ctx, 0, proj.ID, true)
 	})
 
-	_, upErr := f.coreA.UpdateProject(f.ctx, proj.ID, "proj-2697-del-renamed", "d", nil)
+	_, upErr := f.coreA.UpdateProject(f.ctx, proj.ID, "proj-2697-del-renamed", projDesc("d"), nil)
 
 	require.True(t, fired(), "replica A never reached its projects UPDATE — the interleaving under test never happened")
 	require.NoError(t, delErr, "replica B's delete must report success; the whole point is that it did")

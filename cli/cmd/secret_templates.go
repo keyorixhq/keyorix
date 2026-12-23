@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var secretTemplateCmd = &cobra.Command{
@@ -47,7 +48,7 @@ var secretTemplateListCmd = &cobra.Command{
 				return nil
 			}
 			for _, t := range templates {
-				fmt.Printf("%-4d  %-30s  %s\n", derefSecretInt(t.Id), derefStr(t.Name), derefStr(t.Description))
+				fmt.Printf("%-4d  %-30s  %s\n", derefSecretInt(t.Id), cliout.SanitizeForTerminal(derefStr(t.Name)), cliout.SanitizeForTerminal(derefStr(t.Description)))
 			}
 			return nil
 		})
