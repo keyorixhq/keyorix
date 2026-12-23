@@ -313,7 +313,7 @@ func (c *KeyorixCore) expectedRetentionAnchorSig(a storedRetentionAnchor) string
 // then written in the v4 layout.
 func (c *KeyorixCore) persistAuditRetentionAnchor(ctx context.Context, tx storage.Storage, rowID uint, prevHash, entryHash string, purged int64, brk *storage.AuditPurgedBreak) error {
 	if !c.AuditCheckpointsAvailable() {
-		log.Printf("audit retention: purge reached into the chained region but no checkpoint signing key is configured — the audit chain will not verify past this purge until encryption is enabled and a subsequent purge re-anchors it")
+		log.Printf("audit retention: purge reached into the chained region but no checkpoint signing key is configured — no retention anchor is written, so the audit chain will not verify past this purge; a later purge does not re-anchor it but records a purged chain break (#5926), which only a segment restart (ADR-134) clears")
 		return nil
 	}
 	dep := c.sealBinding().DeploymentID
@@ -336,9 +336,11 @@ func (c *KeyorixCore) persistAuditRetentionAnchor(ctx context.Context, tx storag
 // signing-key rotation (a KEK-provider migration; we hold only the CURRENT key,
 // so an anchor signed under a superseded one can never be re-verified here).
 // Either way it is safest to ignore an unverifiable anchor rather than trust
-// it: the walk then requires genesis and correctly reports the trail broken
-// until a fresh purge re-anchors it under the current key — never silently
-// treats an unauthenticated value as a valid seed point. Only a genuine storage
+// it: the walk then requires genesis and correctly reports the trail broken —
+// never silently treats an unauthenticated value as a valid seed point. A
+// later purge does not re-anchor such a trail: its walk from genesis breaks
+// at the first surviving row's link, so it signs a purged break (#5926) that
+// only a segment restart (ADR-134) clears. Only a genuine storage
 // failure reading it is returned as an error.
 //
 // The returned anchor's PurgedEvents is the authenticated cumulative purged
@@ -368,9 +370,9 @@ func (c *KeyorixCore) loadAuditRetentionAnchorFrom(ctx context.Context, st stora
 	}
 	if !hmac.Equal([]byte(c.expectedRetentionAnchorSig(a)), []byte(a.sig)) {
 		if a.keyVersion == c.auditCkptKeyVersion {
-			log.Printf("audit retention anchor fails its signature under the current key version %q — ignoring it (the marker was tampered with; chain verification requires genesis and will report broken until a fresh purge re-anchors it)", a.keyVersion)
+			log.Printf("audit retention anchor fails its signature under the current key version %q — ignoring it (the marker was tampered with; chain verification requires genesis and reports broken; a later retention purge records that as a purged chain break (#5926), which only a segment restart (ADR-134) clears)", a.keyVersion)
 		} else {
-			log.Printf("audit retention anchor is signed under a superseded key version %q — ignoring it (a KEK-provider migration likely occurred; a fresh retention purge re-anchors it under the current key)", a.keyVersion)
+			log.Printf("audit retention anchor is signed under a superseded key version %q — ignoring it (a KEK-provider migration likely occurred; chain verification requires genesis and reports broken, and a later retention purge records that as a purged chain break (#5926), which only a segment restart (ADR-134) clears)", a.keyVersion)
 		}
 		return nil, nil
 	}

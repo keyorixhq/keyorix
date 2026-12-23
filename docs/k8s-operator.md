@@ -47,14 +47,24 @@ A fetch failure is handled differently depending on what it means:
   state is entered, `keyorix_operator_auth_failures_total` counts each failed reconcile, and
   the controller retries with backoff. Fix or rotate the token Secret and the next retry
   syncs normally.
-- **Affirmatively gone or revoked** (Keyorix returns a 404 carrying
-  `details.reason: "secret_not_found"`, or a 403 — the referenced secret no
-  longer exists, or this workload's access to it was removed): the target Secret is
-  **wiped** per `spec.prunePolicy` (`Ready` goes `False` with reason
-  `UpstreamSecretGone`), subject to the mass-revocation circuit breaker. This is
-  deliberate — leaving a previously-synced plaintext value sitting in the cluster
-  indefinitely after access was deliberately cut would be a worse outcome than a workload
-  losing the Secret it depends on.
+- **A read refused with 403** (no recognised code: a WAF, an ingress, a proxy or a network
+  rule in front of Keyorix, or a grant that was removed or is being repaired): the target
+  Secret is **kept untouched**, whatever `spec.prunePolicy` says. No 403 proves a revocation,
+  so the operator never treats it as "gone". `Ready` goes `False` with reason
+  `KeyorixAccessDenied` and a message that says nothing was removed and what to check; one
+  Warning Event `KeyorixAccessDenied` is raised when the state is entered,
+  `keyorix_operator_access_denied_total` counts each failed reconcile, and the controller
+  retries with backoff. Removing a workload's grant therefore does **not** clear the cluster
+  copy: delete the secret in Keyorix, or suspend it with *Also clear copies synced to
+  Kubernetes clusters*. (403 answers that carry a secret-state code, such as a read outside
+  the access schedule, keep their own handling below.)
+- **Affirmatively gone** (Keyorix returns a 404 carrying
+  `details.reason: "secret_not_found"` — the referenced secret was deleted, or this token may
+  no longer see it): the target Secret is **wiped** per `spec.prunePolicy` (`Ready` goes
+  `False` with reason `UpstreamSecretGone`), subject to the mass-revocation circuit breaker.
+  This is deliberate — leaving a previously-synced plaintext value sitting in the cluster
+  indefinitely after the secret was deleted would be a worse outcome than a workload losing
+  the Secret it depends on.
 
 ## Suspended and expired secrets
 
@@ -68,7 +78,8 @@ revoked grant, so neither deletes the target Secret. What happens, by cause:
 | Token Secret missing / unlabelled, apply error | **Never modified or deleted.** Retried with backoff | `False`, reason `SyncError` | — |
 | **401** — the operator's own credential rejected | **Kept** (never wiped, whatever `prunePolicy` is). Retried with backoff; syncs normally once the token is fixed | `False`, reason `UpstreamAccessRevoked` (historical reason, kept for alerts), message `KeyorixAuthFailed: …` | Warning Event `KeyorixAuthFailed`, counter `keyorix_operator_auth_failures_total` |
 | **404 without `details.reason: "secret_not_found"`** — a proxy, a wrong `keyorixURL` path, a server older than the operator | **Kept** (never wiped). Retried with backoff | `False`, reason `SyncError`, message says the server did not recognise the request and that operator and server must come from the same release | — (the `Ready` condition only) |
-| **403 / reasoned 404** — grant revoked / secret deleted | **Pruned per `spec.prunePolicy`** (Delete by default; Keep leaves it), behind the mass-revocation circuit breaker | `False`, reason `UpstreamSecretGone` | — |
+| **403 without a recognised code** — a proxy, WAF, ingress or network rule, or a removed grant | **Kept** (never wiped, whatever `prunePolicy` is). Retried with backoff; syncs normally once the read is allowed again | `False`, reason `KeyorixAccessDenied`, message says nothing was removed and what to check | Warning Event `KeyorixAccessDenied` (once on entry), counter `keyorix_operator_access_denied_total` |
+| **Reasoned 404** — secret deleted | **Pruned per `spec.prunePolicy`** (Delete by default; Keep leaves it), behind the mass-revocation circuit breaker | `False`, reason `UpstreamSecretGone` | — |
 | Referenced secret **expired** | **Only that ref's keys are retained** (last value kept, never overwritten or deleted); the other refs' keys in the same Secret keep syncing in the same single update. When every ref is held nothing is written | `False`, reason `SourceSecretExpired` (the message names the held keys) | `SourceSecretHealthy=False`, Warning Event `SourceSecretExpired`, gauge `expired` |
 | Referenced secret **suspended**, `spec.onSuspend: Retain` (default) | **Only that ref's keys are retained**, as above | `False`, reason `SourceSecretSuspended` | `SourceSecretHealthy=False`, Warning Event `SourceSecretSuspended`, gauge `suspended` |
 | Referenced secret **suspended**, `spec.onSuspend: Clear` | The keys of suspended refs are **emptied** (also while another ref of the same target is expired: that one's keys are held, only the suspended ref's keys are cleared); keys of readable refs stay current. The Secret object is never deleted, and a Secret the operator does not own is never touched | `True` (the rest synced) | as above |
@@ -116,8 +127,8 @@ freeze stops there). Both refusals answer 500 with the same advice: *suspend wit
 clearing to cut access now* (a plain freeze).
 `resume-all` removes the choice from every secret it resumes.
 
-A confirmed 403 or reasoned 404 is a different signal and still follows `spec.prunePolicy` (see
-"How it works"); a 401 never wipes. The state-based reconcile above does not back off: it requeues at
+A reasoned 404 is a different signal and still follows `spec.prunePolicy` (see
+"How it works"); a 401 or a 403 never wipes. The state-based reconcile above does not back off: it requeues at
 `refreshInterval`, so a resume is picked up within one interval.
 
 **What running workloads see.** The operator only changes the Secret object:
@@ -299,8 +310,9 @@ Deleting the `KeyorixSecret` removes the `db-creds` Secret it created (owner ref
   (any other failure, and also unreachable / timeout / 5xx, where the message starts with
   `KeyorixUnreachable:` — target Secret kept), `InvalidSpec` (duplicate `spec.data[].secretKey`
   — nothing read or written), `UpstreamAccessRevoked` (401 — target Secret kept; the message starts with
-  `KeyorixAuthFailed:`), `SourceSecretExpired` / `SourceSecretSuspended` (held keys kept, the
-  other keys synced), or `UpstreamSecretGone` (403, or a 404 with `details.reason: "secret_not_found"` — wipes the target Secret per `prunePolicy`, see "How
+  `KeyorixAuthFailed:`), `KeyorixAccessDenied` (403 without a recognised code — target Secret
+  kept), `SourceSecretExpired` / `SourceSecretSuspended` (held keys kept, the
+  other keys synced), or `UpstreamSecretGone` (a 404 with `details.reason: "secret_not_found"` — wipes the target Secret per `prunePolicy`, see "How
   it works" above).
 - `status.lastSyncTime`, `status.syncedHash`, `status.observedGeneration`.
 - The manager serves Prometheus metrics on `:8080/metrics` and health probes on

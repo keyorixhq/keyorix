@@ -16,6 +16,8 @@ import (
 // "delete:<keyId>"), the input of commitOrderViolation (#5617).
 type commitFakeAzure struct {
 	ids         []string
+	names       map[string]string  // keyId -> displayName of the secrets this fake added
+	findErr     error              // the lookup by name fails
 	addErr      error              // add refused (Graph's cap answers 400), nothing added
 	replyLost   bool               // secret added upstream, reply unreadable
 	noKeyID     bool               // reply carries secretText but no keyId
@@ -29,7 +31,26 @@ func (f *commitFakeAzure) ListPasswordKeyIDs(context.Context, string) ([]string,
 	return slices.Clone(f.ids), nil
 }
 
-func (f *commitFakeAzure) AddPassword(context.Context, string) (string, string, error) {
+// FindPasswordKeyIDs refuses a done context, as the real client does.
+func (f *commitFakeAzure) FindPasswordKeyIDs(ctx context.Context, _, name string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		f.calls = append(f.calls, "find-refused-ctx-done")
+		return nil, err
+	}
+	f.calls = append(f.calls, "find")
+	if f.findErr != nil {
+		return nil, f.findErr
+	}
+	var out []string
+	for _, id := range f.ids {
+		if f.names[id] == name {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (f *commitFakeAzure) AddPassword(_ context.Context, _, name string) (string, string, error) {
 	f.calls = append(f.calls, "create")
 	if f.addErr != nil {
 		return "", "", f.addErr
@@ -37,6 +58,10 @@ func (f *commitFakeAzure) AddPassword(context.Context, string) (string, string, 
 	f.n++
 	id := fmt.Sprintf("new%d", f.n)
 	f.ids = append(f.ids, id)
+	if f.names == nil {
+		f.names = map[string]string{}
+	}
+	f.names[id] = name
 	if f.cancelAfter != nil {
 		f.cancelAfter()
 	}
@@ -133,18 +158,22 @@ func TestAzureCommit_PriorRemoveFailsAfterCommit_Partial(t *testing.T) {
 	assert.Equal(t, []string{"create", "commit", "delete:old1", "delete:old2"}, f.calls)
 }
 
-func TestAzureCommit_AddReplyLost_NoCommitNoRemove(t *testing.T) {
+// The secret is added upstream but the reply is lost: nothing is committed, the secret named
+// with this attempt's nonce is removed and the priors stay (issue #5919).
+func TestAzureCommit_AddReplyLost_RemovesOnlyNewSecret(t *testing.T) {
 	f := &commitFakeAzure{ids: []string{"old1", "old2"}, replyLost: true}
 	stored, err := f.run(context.Background(), t, nil)
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "was removed and the prior secrets were kept")
+	assertNoSecretText(t, err)
 	assert.Empty(t, stored)
-	assert.Equal(t, []string{"create"}, f.calls)
-	assert.Subset(t, f.ids, []string{"old1", "old2"})
+	assert.Equal(t, []string{"create", "find", "delete:new1"}, f.calls)
+	assert.Equal(t, []string{"old1", "old2"}, f.ids)
 }
 
 // Graph refuses addPassword at its cap: Azure has no eviction, so nothing is removed or committed.
 func TestAzureCommit_AtCap_AddRefused_NothingRemoved(t *testing.T) {
-	f := &commitFakeAzure{ids: []string{"old1", "old2"}, addErr: errors.New("graph POST returned 400")}
+	f := &commitFakeAzure{ids: []string{"old1", "old2"}, addErr: &azureGraphStatusError{method: "POST", status: 400}}
 	stored, err := f.run(context.Background(), t, nil)
 	require.Error(t, err)
 	assert.Empty(t, stored)
@@ -220,7 +249,10 @@ func TestAzureCommitOrder_NoDeleteBeforeCommit(t *testing.T) {
 		{name: "commit fails, rollback fails", f: &commitFakeAzure{ids: []string{"a"}, removeErr: map[string]error{"new1": errStoreDown}}, commitErr: errStoreDown},
 		{name: "prior remove fails", f: &commitFakeAzure{ids: []string{"a", "b"}, removeErr: map[string]error{"a": errStoreDown}}},
 		{name: "reply lost", f: &commitFakeAzure{ids: []string{"a"}, replyLost: true}},
-		{name: "at cap", f: &commitFakeAzure{ids: []string{"a"}, addErr: errStoreDown}},
+		{name: "at cap", f: &commitFakeAzure{ids: []string{"a"}, addErr: &azureGraphStatusError{method: "POST", status: 400}}},
+		{name: "add fails without a reply", f: &commitFakeAzure{ids: []string{"a"}, addErr: errStoreDown}},
+		{name: "reply lost, lookup fails", f: &commitFakeAzure{ids: []string{"a"}, replyLost: true, findErr: errStoreDown}},
+		{name: "reply lost, remove fails", f: &commitFakeAzure{ids: []string{"a"}, replyLost: true, removeErr: map[string]error{"new1": errStoreDown}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
