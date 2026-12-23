@@ -55,6 +55,7 @@ const acceptLossNoPurge = "accept-loss planning: `admin audit accept-loss` runs 
 var allowedPlainAuditWalkSites = map[string]string{
 	"audit_verify_purge_restart.go:KeyorixCore.walkAuditChainRacingPurge|walkAuditChain": "the racing-purge walk itself: its first walk and its re-walk from the moved anchor",
 	"audit_seal.go:KeyorixCore.walkAuditChain|walkAuditChainGaps":                        "walkAuditChain is walkAuditChainGaps with the trusted seal list; it is the plain walk callers must not reach directly",
+	"audit_seal_restart.go:KeyorixCore.walkRestartedChain|walkAuditChainGaps":            "walkAuditChain's branch for a chain with restart records (ADR-134): reached only from walkAuditChain, so it sits under walkAuditChainRacingPurge exactly as walkAuditChain does",
 	"audit_seal.go:KeyorixCore.walkAuditChainGapsOn|VerifyAuditChain":                    "the storage walk under walkAuditChainGaps",
 	"audit_seal.go:KeyorixCore.walkAuditChainGapsOn|VerifyAuditChainSegment":             "the storage walk under walkAuditChainGaps",
 	"audit_verify_incremental.go:KeyorixCore.auditTailCheck|walkAuditChain":              "tail walk from the latest checkpoint's head (AfterID != 0), not from the chain start: the anchor re-walk does not apply (walkAuditChainRacingPurge is for AfterID == 0)",

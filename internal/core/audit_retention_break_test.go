@@ -16,6 +16,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
 // The v4 forms. internal/auditverify's TestPurgedBreakV4_ExactByteFormat pins
@@ -99,7 +100,12 @@ func TestNextPurgedBreak(t *testing.T) {
 		{"survivor's link (its predecessor was removed)", nil, &storage.AuditChainVerification{FirstBrokenID: id(6), LinkBroken: true}, 6, &storage.AuditPurgedBreak{FirstBrokenID: 6, Kind: "link", Purges: 1}},
 		{"survivor's own row stays and breaks the walk", nil, &storage.AuditChainVerification{FirstBrokenID: id(6)}, 6, nil},
 		{"after the survivor", nil, &storage.AuditChainVerification{FirstBrokenID: id(8), LinkBroken: true}, 6, nil},
-		{"broken before any row (id 0)", nil, &storage.AuditChainVerification{FirstBrokenID: id(0)}, 6, nil},
+		// A broken walk that names no row fails closed: a link break at the
+		// walk's first row (the previous anchor's), or keep without one.
+		{"broken before any row (id 0)", nil, &storage.AuditChainVerification{FirstBrokenID: id(0)}, 6, &storage.AuditPurgedBreak{FirstBrokenID: 6, Kind: "link", Purges: 1}},
+		{"broken, no id", nil, &storage.AuditChainVerification{}, 6, &storage.AuditPurgedBreak{FirstBrokenID: 6, Kind: "link", Purges: 1}},
+		{"broken, no id, from an anchor", &storage.AuditChainAnchor{RowID: 2}, &storage.AuditChainVerification{}, 6, &storage.AuditPurgedBreak{FirstBrokenID: 2, Kind: "link", Purges: 1}},
+		{"carried plus a break with no id", carried, &storage.AuditChainVerification{}, 6, &storage.AuditPurgedBreak{FirstBrokenID: 2, Kind: "link", Purges: 2}},
 		{"carried, nothing new", carried, &storage.AuditChainVerification{Valid: true}, 6, &storage.AuditPurgedBreak{FirstBrokenID: 2, Kind: "link", Purges: 1}},
 		{"carried, no walk", carried, nil, 6, &storage.AuditPurgedBreak{FirstBrokenID: 2, Kind: "link", Purges: 1}},
 		{"carried plus a new break", carried, &storage.AuditChainVerification{FirstBrokenID: id(5)}, 6, &storage.AuditPurgedBreak{FirstBrokenID: 2, Kind: "link", Purges: 2}},
@@ -116,6 +122,15 @@ func prbAnchorValue(t *testing.T, db *gorm.DB) string {
 	var row models.SystemMetadata
 	require.NoError(t, db.Where(&models.SystemMetadata{Key: auditRetentionAnchorKey}).First(&row).Error)
 	return row.Value
+}
+
+// prbProductionTriggers installs the anchor-layout trigger production puts on
+// PostgreSQL (store.EnsureAuditRetentionAnchorTrigger; a no-op on SQLite):
+// fcRun's PG schema is AutoMigrate only, and an anchor write that only passes
+// without that trigger proves nothing about production (REVIEW-5967 F1).
+func prbProductionTriggers(t *testing.T, e *fcEnv) {
+	t.Helper()
+	require.NoError(t, store.EnsureAuditRetentionAnchorTrigger(e.db))
 }
 
 // prbForgeOldestRow changes the description of the oldest surviving row; the
@@ -163,6 +178,7 @@ func prbAssertNeverValid(t *testing.T, e *fcEnv, c *KeyorixCore, firstBroken uin
 // key change (rotate-kek, migrate-provider) re-signs it under the new key.
 func TestPurgedBreak_SurvivesLaterPurgesAndKeyChange(t *testing.T) {
 	fcRun(t, func(t *testing.T, e *fcEnv) {
+		prbProductionTriggers(t, e)
 		ctx := context.Background()
 		fcCertify(t, e)
 		forged := prbForgeOldestRow(t, e)
@@ -196,9 +212,12 @@ func TestPurgedBreak_SurvivesLaterPurgesAndKeyChange(t *testing.T) {
 
 // A database writer who puts back the anchor signed by an earlier healthy
 // purge (a genuine, authenticated v2 value) does not get a valid chain: the
-// rows it named are gone.
+// rows it named are gone. On PostgreSQL the healthy v2 anchor becomes v4
+// under the production trigger (the F1 path), and the writer deletes the row
+// and inserts the old value, which the UPDATE trigger does not see.
 func TestPurgedBreak_ReplayedPreBreakAnchorIsNotValid(t *testing.T) {
 	fcRun(t, func(t *testing.T, e *fcEnv) {
+		prbProductionTriggers(t, e)
 		fcCertify(t, e)
 		prbPurgeAll(t, e, e.c)
 		old := prbAnchorValue(t, e.db)
@@ -207,8 +226,8 @@ func TestPurgedBreak_ReplayedPreBreakAnchorIsNotValid(t *testing.T) {
 		prbPurgeAll(t, e, e.c)
 		require.Equal(t, "v4", prbAnchorValue(t, e.db)[:2])
 
-		require.NoError(t, e.db.Model(&models.SystemMetadata{}).Where(&models.SystemMetadata{Key: auditRetentionAnchorKey}).
-			Update("value", old).Error)
+		require.NoError(t, e.db.Where(&models.SystemMetadata{Key: auditRetentionAnchorKey}).Delete(&models.SystemMetadata{}).Error)
+		require.NoError(t, e.db.Create(&models.SystemMetadata{Key: auditRetentionAnchorKey, Value: old}).Error)
 		v, err := e.c.VerifyAuditChain(context.Background())
 		require.NoError(t, err)
 		assert.False(t, v.Valid, "a replayed pre-break anchor made the chain read valid (first forged row #%d)", forged)
@@ -219,6 +238,7 @@ func TestPurgedBreak_ReplayedPreBreakAnchorIsNotValid(t *testing.T) {
 // stays valid (the v2 layout, byte-compatible with older binaries).
 func TestPurgedBreak_HealthyPurgeWritesNoBreak(t *testing.T) {
 	fcRun(t, func(t *testing.T, e *fcEnv) {
+		prbProductionTriggers(t, e)
 		fcCertify(t, e)
 		prbPurgeAll(t, e, e.c)
 		prbPurgeAll(t, e, e.c)
@@ -266,4 +286,47 @@ func TestPurgedBreak_V4AnchorDeploymentBound(t *testing.T) {
 		setAuditDeployment(c, "dep-A")
 		assert.Nil(t, load(), "an unbound v4 anchor on a bound server")
 	})
+}
+
+// REVIEW-5967 F3: a purge with no authenticated previous anchor (here: run
+// before the checkpoint key was configured) does not get re-anchored by the
+// next keyed purge. That purge walks from genesis, breaks at the first
+// survivor's link (its predecessor went with the unkeyed purge) and signs a
+// purged break: fail-closed, because re-anchoring would let a database writer
+// launder a break by deleting the anchor. The server's log texts say so.
+func TestPurgedBreak_UnanchoredPurgeThenKeyedPurgeRecordsBreak(t *testing.T) {
+	ctx := context.Background()
+	c, db, fixed := newReanchorTestCore(t)
+	c.SetAuditCheckpointKey(nil, "")
+	for i := range 5 {
+		logChainedEvent(t, c, "secret.read", fixed.AddDate(0, 0, -90).Add(time.Duration(i)*time.Second))
+	}
+	var firstAfterUnkeyed uint
+	for i := range 5 {
+		ev := logChainedEvent(t, c, "secret.read", fixed.AddDate(0, 0, -50).Add(time.Duration(i)*time.Second))
+		if i == 0 {
+			firstAfterUnkeyed = ev.ID
+		}
+	}
+	for i := range 3 {
+		logChainedEvent(t, c, "secret.read", fixed.Add(-time.Hour+time.Duration(i)*time.Second))
+	}
+	_, err := c.PurgeAuditLogs(ctx, AuditLogRetentionConfig{RetentionDays: 60})
+	require.NoError(t, err)
+	_, ok, err := c.storage.GetSystemMetadata(ctx, auditRetentionAnchorKey)
+	require.NoError(t, err)
+	require.False(t, ok, "precondition: the unkeyed purge wrote no anchor")
+
+	c.SetAuditCheckpointKey([]byte("reanchor-test-key-32-bytes-long"), "v1")
+	_, err = c.PurgeAuditLogs(ctx, AuditLogRetentionConfig{RetentionDays: 30})
+	require.NoError(t, err)
+	assert.Equal(t, "v4", prbAnchorValue(t, db)[:2])
+	a, err := c.loadAuditRetentionAnchor(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, a)
+	assert.Equal(t, &storage.AuditPurgedBreak{FirstBrokenID: firstAfterUnkeyed, Kind: "link", Purges: 1}, a.PurgedBreak)
+	v, err := c.VerifyAuditChain(ctx)
+	require.NoError(t, err)
+	assert.False(t, v.Valid, "the keyed purge re-anchored a trail it could not verify")
+	assert.Contains(t, v.Reason, "a retention purge removed rows of a broken audit chain")
 }

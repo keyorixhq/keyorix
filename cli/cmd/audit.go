@@ -152,7 +152,7 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		}
 		fmt.Println(string(b))
 	} else {
-		label := map[string]string{"valid": "VALID", "broken": "BROKEN", "not_proven": "NOT PROVEN", "sealed": "SEALED", "repaired": "REPAIRED"}[status]
+		label := map[string]string{"valid": "VALID", "broken": "BROKEN", "not_proven": "NOT PROVEN", "sealed": "SEALED", "repaired": "REPAIRED", "restarted": "RESTARTED"}[status]
 		if label == "" {
 			label = strings.ToUpper(status)
 		}
@@ -187,6 +187,8 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 			fmt.Printf("  sealed:           %s\n", sealedReason(v))
 		case "repaired":
 			fmt.Printf("  repaired:         %s\n", repairedReason(v))
+		case "restarted":
+			fmt.Printf("  restarted:        %s\n", cliout.SanitizeForTerminal(v.StateReason))
 		default:
 			if v.CheckpointReason != "" {
 				fmt.Printf("  note:             %s\n", cliout.SanitizeForTerminal(v.CheckpointReason))
@@ -217,6 +219,10 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		// Exit 5 matches "keyorix-server admin verify-audit" (REPAIRED). It is also the
 		// CLI's not-found code; the printed status tells the two apart.
 		return withExitCode(exitRepaired, fmt.Errorf("audit chain REPAIRED: %s", repairedReason(v)))
+	case "restarted":
+		// Exit 1: the CLI's exit codes stop at 6 ("keyorix-server admin verify-audit"
+		// exits 7 on RESTARTED); the printed status names it.
+		return fmt.Errorf("audit chain RESTARTED: %s", v.StateReason)
 	default:
 		return fmt.Errorf("audit chain verification FAILED (first broken id %d): %s", v.FirstBrokenID, v.Reason)
 	}

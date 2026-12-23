@@ -6587,7 +6587,7 @@ export interface components {
             /** @description Why the chain is not fully verified, when it is not. */
             reason?: string;
             /** @enum {string} */
-            verification_status?: "valid" | "broken" | "not_proven" | "sealed" | "repaired";
+            verification_status?: "valid" | "broken" | "not_proven" | "sealed" | "repaired" | "restarted";
             /** Format: date-time */
             last_full_verification_at?: string;
             /**
@@ -14956,7 +14956,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope {data, message}. data: status (valid|broken|not_proven|sealed|repaired; sealed: an audit loss was accepted with admin audit accept-loss, state_reason names it; repaired: audit rows modified after they were written were restored to their certified originals (a signed repair record), every row verifies, state_reason names the repair; a chain with both reads sealed), valid (true only for status=valid), mode (incremental|full), chained_events, unchained_events, head_id, head_hash, checkpointed; when broken also first_broken_id and reason; when sealed or repaired also reason (the seal text, as in state_reason; never empty); when not_proven not_proven_reason; in incremental mode coverage {checkpoint_id, tail_from_id, tail_through_id, tail_complete}, last_full_verification_at (null if none), last_full_verification_started_at, last_full_verification_through_id, last_full_verification_source (rolling|job|checkpoint-full), rolling_cycle {started_at, target_id, verified_through_id}, state_reason. */
+            /** @description Envelope {data, message}. data: status (valid|broken|not_proven|sealed|repaired; sealed: an audit loss was accepted with admin audit accept-loss, state_reason names it; repaired: audit rows modified after they were written were restored to their certified originals (a signed repair record), every row verifies, state_reason names the repair; a chain with both reads sealed; restarted: the chain was broken and restarted in a new segment (ADR-134), every closed segment verifies against its restart record and the current segment walks cleanly, state_reason names the restarts; it outranks sealed and repaired), valid (true only for status=valid), mode (incremental|full), chained_events, unchained_events, head_id, head_hash, checkpointed; when broken also first_broken_id and reason; when sealed or repaired also reason (the seal text, as in state_reason; never empty); when not_proven not_proven_reason; in incremental mode coverage {checkpoint_id, tail_from_id, tail_through_id, tail_complete}, last_full_verification_at (null if none), last_full_verification_started_at, last_full_verification_through_id, last_full_verification_source (rolling|job|checkpoint-full), rolling_cycle {started_at, target_id, verified_through_id}, state_reason. */
             200: {
                 headers: {
                     [name: string]: unknown;

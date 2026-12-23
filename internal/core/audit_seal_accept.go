@@ -374,6 +374,9 @@ func (c *KeyorixCore) auditLossPreflight(ctx context.Context) (*auditLossFinding
 	if seals.problem != "" && !seals.pending {
 		return nil, auditLossRefused("the audit seal record cannot be trusted (%s): that is tampering with an earlier acceptance, not a row loss", seals.problem)
 	}
+	if slices.ContainsFunc(seals.recs, (*auditSeal).isRestart) {
+		return nil, auditLossRefused("the audit chain was restarted (a segment restart record is present): this server does not accept a loss on a restarted chain yet (ADR-134 §7)")
+	}
 	// An acceptance that stopped part way: its event is missing, or the
 	// checkpoint, high-water mark and state were not all written yet (an
 	// authentic state saved under fewer seals). A re-run completes it; the
