@@ -737,11 +737,9 @@ var errLeaseRowGone = errors.New("no lease row remained to record the revocation
 // RevokeLease revokes a lease on the target and marks it revoked (or
 // revoke_failed if the target drop fails, surfacing it to an operator).
 func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID uint, reason string) error {
-	lease, err := c.storage.GetDynamicSecretLease(ctx, leaseID)
+	lease, err := c.loadLeaseForRevoke(ctx, leaseID)
 	if err != nil {
-		// A fault is ErrStorageReadUnavailable, never "lease not found": the
-		// underlying credential may still be live and the revoke must be retried.
-		return classifyReadErrorAs(err, ErrDynamicSecretNotFound, "lease not found")
+		return err
 	}
 	// ADR-061 A1 §4: an agent identity revokes only the leases it issued, on
 	// every route, whatever else its roles say (secrets.write from an admin role
@@ -749,6 +747,31 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 	if caller := leaseIssuerFromContext(ctx, userID); caller.agent && !caller.owns(lease) {
 		return ErrLeaseNotOwn
 	}
+	return c.revokeLoadedLease(ctx, lease, userID, reason)
+}
+
+// revokeLeaseByID is RevokeLease without the agent ownership rule, for a
+// revocation the server makes on its own account: the project-deletion cascade
+// must revoke every lease of the project whoever deleted it.
+func (c *KeyorixCore) revokeLeaseByID(ctx context.Context, leaseID string, userID uint, reason string) error {
+	lease, err := c.loadLeaseForRevoke(ctx, leaseID)
+	if err != nil {
+		return err
+	}
+	return c.revokeLoadedLease(ctx, lease, userID, reason)
+}
+
+func (c *KeyorixCore) loadLeaseForRevoke(ctx context.Context, leaseID string) (*models.DynamicSecretLease, error) {
+	lease, err := c.storage.GetDynamicSecretLease(ctx, leaseID)
+	if err != nil {
+		// A fault is ErrStorageReadUnavailable, never "lease not found": the
+		// underlying credential may still be live and the revoke must be retried.
+		return nil, classifyReadErrorAs(err, ErrDynamicSecretNotFound, "lease not found")
+	}
+	return lease, nil
+}
+
+func (c *KeyorixCore) revokeLoadedLease(ctx context.Context, lease *models.DynamicSecretLease, userID uint, reason string) error {
 	// Admit revoke_failed too: a prior revoke whose target drop failed left the underlying
 	// credential LIVE, so it must remain retryable (manually or via the sweep). Only an
 	// already-revoked/expired lease is a no-op.
@@ -982,7 +1005,7 @@ func (c *KeyorixCore) RevokeExpiredLeases(ctx context.Context, before time.Time)
 	}
 	revoked, failed := 0, 0
 	for _, l := range expired {
-		if err := c.RevokeLease(ctx, l.LeaseID, 0, "expired"); err == nil {
+		if err := c.revokeLeaseByID(ctx, l.LeaseID, 0, "expired"); err == nil {
 			revoked++
 		} else {
 			failed++
@@ -1003,6 +1026,12 @@ func (c *KeyorixCore) RevokeLeasesForConfig(ctx context.Context, configID, userI
 	if leaseIssuerFromContext(ctx, userID).agent {
 		return 0, 0, ErrLeaseNotOwn // the kill switch revokes others' leases (ADR-061 A1 §4)
 	}
+	return c.revokeLeasesForConfig(ctx, configID, userID, reason)
+}
+
+// revokeLeasesForConfig is RevokeLeasesForConfig without the agent refusal, for
+// the project-deletion cascade (see revokeLeaseByID).
+func (c *KeyorixCore) revokeLeasesForConfig(ctx context.Context, configID, userID uint, reason string) (revoked, failed int, err error) {
 	leases, err := c.storage.ListDynamicSecretLeases(ctx, configID)
 	if err != nil {
 		return 0, 0, err
@@ -1012,7 +1041,7 @@ func (c *KeyorixCore) RevokeLeasesForConfig(ctx context.Context, configID, userI
 		if l.Status != "active" && l.Status != "revoke_failed" {
 			continue
 		}
-		if c.RevokeLease(ctx, l.LeaseID, userID, reason) != nil {
+		if c.revokeLeaseByID(ctx, l.LeaseID, userID, reason) != nil {
 			failed++
 		} else {
 			revoked++

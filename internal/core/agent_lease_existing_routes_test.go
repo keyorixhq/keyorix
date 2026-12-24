@@ -78,4 +78,9 @@ func TestAgentLease_ExistingRoutesKeepAgentRules(t *testing.T) {
 	assert.NotContains(t, fake.Revoked, humanLease.Username)
 
 	require.NoError(t, c.RevokeLease(agentCtx, own.LeaseID, 0, "manual"), "its own lease it may revoke")
+
+	// The project-deletion cascade revokes on the server's own account: the
+	// agent rule must not leave the project's other leases live.
+	require.NoError(t, c.DeleteProject(agentCtx, 0, proj.ID, true))
+	assert.Contains(t, fake.Revoked, humanLease.Username, "project deletion revokes every lease, whoever deleted it")
 }
