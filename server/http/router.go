@@ -419,7 +419,7 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		r.With(customMiddleware.RequirePermission(permAlertsWrite)).Put(pathNotificationChannelsID, notificationChannelHandler.Update)
 		r.With(customMiddleware.RequirePermission(permAlertsWrite)).Delete(pathNotificationChannelsID, notificationChannelHandler.Delete)
 		r.With(customMiddleware.RequirePermission(permAlertsWrite)).Put("/notification-channels/{id}/retry-policy", notificationChannelHandler.SetRetryPolicy)
-		r.With(customMiddleware.RequirePermission(permSystemRead)).Get("/notification-channels/{id}/retry-policy", notificationChannelHandler.GetRetryPolicy)
+		r.With(customMiddleware.RequirePermission(permAlertsWrite)).Get("/notification-channels/{id}/retry-policy", notificationChannelHandler.GetRetryPolicy)
 
 		// Alert escalation policy management — alerting-operator (alerts.write,
 		// same F1 split as notification channels immediately above).

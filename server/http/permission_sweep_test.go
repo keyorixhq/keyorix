@@ -73,11 +73,6 @@ import (
 // (and, where relevant, its core-layer implementation) to confirm it returns no
 // cross-tenant/cross-user disclosure that system.read's universal grant would expose.
 var permissionSweepAllowlist = map[string]string{
-	"GET /api/v1/notification-channels/{id}/retry-policy": "GET /notification-channels/{id}/retry-policy returns only " +
-		"max_retries/retry_backoff_ms for one channel ID -- numeric tuning knobs, no secret " +
-		"values, no PII, no cross-tenant project/user enumeration. Weaker than the parent " +
-		"resource's own read (system.write), a pre-existing minor inconsistency, but not the " +
-		"cross-tenant-disclosure bug shape this sweep guards against.",
 	"GET /api/v1/dashboard/stats": "GET /dashboard/stats is the caller's OWN home dashboard. " +
 		"core.GetDashboardStats (internal/core/dashboard.go) separately scopes the " +
 		"deployment-wide aggregate fields (active users, audit-event counts, failed-auth " +

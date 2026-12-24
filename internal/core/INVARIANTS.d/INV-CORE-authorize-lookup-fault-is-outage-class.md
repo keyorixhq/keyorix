@@ -19,6 +19,7 @@
   `TestAuthorizeLookup_ScanFaultIsOutageNotVerdict` (REST and gRPC, scan-shaped fault on
   every authorization lookup the request makes); the log cause by `server/grpc/services`
   `TestErrFamily7_*LogsTheStorageFaultCause` and `server/http/handlers`
-  `TestSystemInfo_GlobalProbeOutageOmitsAdminFieldsAndWarns`. **Not covered**: the gRPC auth
-  interceptor's identity load (`GetUserIdentity`) answers `Internal` for any fault; it is
-  not a verdict and is tracked in #6003.
+  `TestSystemInfo_GlobalProbeOutageOmitsAdminFieldsAndWarns`. The gRPC auth interceptor's
+  identity load (`GetUserIdentity`) answers the same `Unavailable` text for a storage fault
+  of any shape (#6003, `INV-GRPC-identity-load-fault-is-unavailable`); the faultops test
+  judges it like every other lookup.
