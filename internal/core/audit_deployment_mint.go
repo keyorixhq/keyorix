@@ -251,6 +251,8 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 		if err := c.deploymentMintHook("row"); err != nil {
 			return err
 		}
+		// audit-direct-ok: the server's start-up writes this system marker before any request
+		// exists, so no machine identity can be the actor.
 		if err := tx.LogAuditEvent(ctx, marker); err != nil {
 			return fmt.Errorf("append the deployment binding marker: %w", err)
 		}
@@ -283,7 +285,7 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 		}
 		err = c.commitAuditCheckpointWith(ctx, cp, write)
 	} else {
-		err = c.storage.WithTransaction(ctx, write)
+		err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return write(tx) })
 	}
 	if err != nil {
 		// A lost acknowledgement may hide a commit: the row decides.
