@@ -74,11 +74,6 @@ var historicalReferences = []HistoricalReference{
 			"approver would change the approval count of a live request. It goes with its request",
 	},
 	{
-		Table: "secret_nodes", Column: "owner_id", Parent: "users",
-		Why: "a secret outlives the user who created it; owner_id is attribution, the secret's own lifecycle " +
-			"(soft delete and PurgeDeletedSecretsBefore) decides when the row goes",
-	},
-	{
 		Table: "secret_version_comments", Column: "user_id", Parent: "users",
 		Why: "a version comment is part of the secret's change record and carries its own Username snapshot; it " +
 			"lives and dies with the secret (store.SecretPurgeCascades)",

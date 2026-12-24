@@ -30,6 +30,9 @@ func userPurgeCascadeModels() []any {
 	for _, c := range UserPurgeCascades() {
 		out = append(out, c.Model)
 	}
+	for _, n := range UserPurgeNullifies() {
+		out = append(out, n.Model)
+	}
 	return out
 }
 
@@ -75,6 +78,14 @@ func purgeBackends(t *testing.T, all ...any) []purgeBackend {
 	return append(out, purgeBackend{"postgres", pg})
 }
 
+// purgeModelTable returns the table name of model.
+func purgeModelTable(t *testing.T, db *gorm.DB, model any) string {
+	t.Helper()
+	stmt := &gorm.Statement{DB: db}
+	require.NoError(t, stmt.Parse(model))
+	return stmt.Schema.Table
+}
+
 // seedRowReferencing inserts one row of model's table whose column holds ref.
 // Every other string and []byte column gets a value unique to (column, ref) so
 // unique indexes on unrelated columns cannot collide between the rows of two
@@ -109,8 +120,11 @@ func seedRowReferencing(t *testing.T, db *gorm.DB, model any, column string, ref
 // TestPurgeDeletedUsersBefore_RemovesEveryUserPurgeCascade (F1,
 // FABLE-INFOSEC-DATA-1): for every UserPurgeCascades table, a row of a purged user
 // is gone after the purge and the same row of a live user survives; the children
-// of a cascaded row (UserPurgeIndirectCascades) go with it. The seed is derived
-// from the lists, so a new cascade entry is exercised without editing this test.
+// of a cascaded row (UserPurgeIndirectCascades) go with it. Every
+// UserPurgeNullifies column naming the purged user is 0 afterwards, on live and
+// soft-deleted rows alike, while the rows themselves and the live user's value
+// survive. The seed is derived from the lists, so a new cascade entry is
+// exercised without editing this test.
 // Runs on SQLite and, with KEYORIX_TEST_PG_DSN, on PostgreSQL.
 func TestPurgeDeletedUsersBefore_RemovesEveryUserPurgeCascade(t *testing.T) {
 	all := append([]any{&models.User{}, &models.UserRole{}, &models.UserGroup{}, &models.ShareRecord{},
@@ -139,6 +153,27 @@ func TestPurgeDeletedUsersBefore_RemovesEveryUserPurgeCascade(t *testing.T) {
 					seedRowReferencing(t, db, c.Model, c.Column, parentIDs[c.ParentTable][uid])
 				}
 			}
+			// Nullified columns: one live and one soft-deleted row per user (a
+			// soft-deleted secret can be restored, so it must lose the owner too).
+			nullRows := map[string]map[uint][]uint{} // table -> user id -> seeded row ids
+			for _, uid := range []uint{gone.ID, live.ID} {
+				for _, n := range UserPurgeNullifies() {
+					table := purgeModelTable(t, db, n.Model)
+					if nullRows[table] == nil {
+						nullRows[table] = map[uint][]uint{}
+					}
+					for i := range 2 {
+						// seed with a distinct ref so unique columns differ, then point it at uid
+						id := seedRowReferencing(t, db, n.Model, n.Column, uid+uint(i)*1000)
+						require.NoError(t, db.Table(table).Where("id = ?", id).Update(n.Column, uid).Error)
+						if i == 1 {
+							require.NoError(t, db.Table(table).Where("id = ?", id).
+								Update("deleted_at", time.Now().UTC().AddDate(0, 0, -1)).Error)
+						}
+						nullRows[table][uid] = append(nullRows[table][uid], id)
+					}
+				}
+			}
 
 			require.NoError(t, db.Model(&models.User{}).Where("id = ?", gone.ID).
 				Update("deleted_at", time.Now().UTC().AddDate(0, 0, -40)).Error)
@@ -157,6 +192,17 @@ func TestPurgeDeletedUsersBefore_RemovesEveryUserPurgeCascade(t *testing.T) {
 					"%s.%s: a child of the purged user's %s row remains", c.Table, c.Column, c.ParentTable)
 				require.EqualValues(t, 1, countPurgeRefRows(t, db, c.Table, c.Column+" = ?", parentIDs[c.ParentTable][live.ID]),
 					"%s.%s: the live user's child row must survive", c.Table, c.Column)
+			}
+			for _, n := range UserPurgeNullifies() {
+				table := purgeModelTable(t, db, n.Model)
+				require.Zero(t, countPurgeRefRows(t, db, table, n.Column+" = ?", gone.ID),
+					"%s.%s: a row still names the purged user (a reused id would inherit it)", table, n.Column)
+				for _, id := range nullRows[table][gone.ID] {
+					require.EqualValues(t, 1, countPurgeRefRows(t, db, table, "id = ? AND "+n.Column+" = 0", id),
+						"%s.%s: the purged user's row %d must survive with the column cleared to 0", table, n.Column, id)
+				}
+				require.EqualValues(t, 2, countPurgeRefRows(t, db, table, n.Column+" = ?", live.ID),
+					"%s.%s: the live user's rows must keep their value", table, n.Column)
 			}
 		})
 	}

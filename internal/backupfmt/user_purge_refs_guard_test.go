@@ -67,6 +67,8 @@ func discoverUserRefColumns(t *testing.T) map[tableColumn]bool {
 //
 //   - purged directly (userPurgedDirectly above),
 //   - CASCADE (store.UserPurgeCascades: the purge deletes the rows),
+//   - NULLIFIED (store.UserPurgeNullifies: the row stays, the purge sets the
+//     column to 0 because it is an authority grant a reused id would inherit),
 //   - HISTORICAL (HistoricalReferences with Parent "users": kept, with a reason,
 //     and skipped by restore's dangling-reference check),
 //
@@ -89,6 +91,14 @@ func TestUserReferencesAreClassified(t *testing.T) {
 	for k := range userPurgedDirectly {
 		deletedFrom[k.Table] = true
 	}
+	nullified := map[tableColumn]bool{}
+	for _, n := range store.UserPurgeNullifies() {
+		ns, err := parseSchema(n.Model)
+		require.NoError(t, err)
+		k := tableColumn{ns.Table, n.Column}
+		require.False(t, nullified[k], "%s.%s is listed twice in UserPurgeNullifies", ns.Table, n.Column)
+		nullified[k] = true
+	}
 	historical := map[tableColumn]bool{}
 	for _, h := range HistoricalReferences() {
 		if h.Parent != "users" {
@@ -101,7 +111,7 @@ func TestUserReferencesAreClassified(t *testing.T) {
 	var unclassified, ambiguous, stale []string
 	for k := range found {
 		n := 0
-		for _, set := range []map[tableColumn]bool{cascade, historical, userPurgedDirectly} {
+		for _, set := range []map[tableColumn]bool{cascade, nullified, historical, userPurgedDirectly} {
 			if set[k] {
 				n++
 			}
@@ -114,7 +124,7 @@ func TestUserReferencesAreClassified(t *testing.T) {
 			ambiguous = append(ambiguous, k.Table+"."+k.Column)
 		}
 	}
-	for _, set := range []map[tableColumn]bool{cascade, historical, userPurgedDirectly} {
+	for _, set := range []map[tableColumn]bool{cascade, nullified, historical, userPurgedDirectly} {
 		for k := range set {
 			if !found[k] {
 				stale = append(stale, k.Table+"."+k.Column)
@@ -125,7 +135,8 @@ func TestUserReferencesAreClassified(t *testing.T) {
 	sort.Strings(ambiguous)
 	sort.Strings(stale)
 	require.Empty(t, unclassified, "these columns reference a user but are not classified: add each to "+
-		"store.UserPurgeCascades (the user purge deletes the rows) or historical_refs.go (a record, with a reason)")
+		"store.UserPurgeCascades (the user purge deletes the rows), store.UserPurgeNullifies (the purge sets it to 0) "+
+		"or historical_refs.go (a record, with a reason)")
 	require.Empty(t, ambiguous, "these columns are classified more than once")
 	require.Empty(t, stale, "these classification entries name a column that no longer references a user")
 

@@ -10,10 +10,14 @@
 //   - CASCADE: deleted in the purge's transaction (UserPurgeCascades, plus
 //     UserPurgeIndirectCascades for the children of a cascaded table), or by
 //     one of PurgeDeletedUsersBefore's own statements.
+//   - NULLIFIED: a row that outlives the user but whose reference to it is an
+//     authority grant, not attribution (UserPurgeNullifies): the purge sets the
+//     column to 0 in the same transaction, so a later user who reuses the id
+//     (restore resyncs sequences to max(id)) can never inherit it.
 //   - HISTORICAL: a record with its own lifetime that keeps naming the purged
-//     user (audit trail, call log, break-glass review, approval sign-off, the
-//     secret a user created); backupfmt.HistoricalReferences lists those with a
-//     reason each, and restore's dangling-reference check skips exactly them.
+//     user (audit trail, call log, break-glass review, approval sign-off);
+//     backupfmt.HistoricalReferences lists those with a reason each, and
+//     restore's dangling-reference check skips exactly them.
 //
 // TestUserReferencesAreClassified (backupfmt/user_purge_refs_guard_test.go)
 // fails when a new column referencing a user is in neither list.
@@ -42,6 +46,28 @@ type UserPurgeIndirectCascade struct {
 	Table       string
 	Column      string
 	ParentTable string // the cascaded table the column references
+}
+
+// UserPurgeNullification is one column holding a users.id that
+// PurgeDeletedUsersBefore sets to 0 instead of deleting the row. The table is
+// the Model's: the update goes through the model, and readers derive the name.
+type UserPurgeNullification struct {
+	Model  any
+	Column string
+}
+
+// UserPurgeNullifies lists the columns the user purge clears to 0. Deleted rows
+// included (Unscoped): a soft-deleted secret can be restored later.
+//
+// secret_nodes.owner_id: ownership is an AUTHORITY GRANT (core
+// secret_ownership.go), so a purged owner's id left on the secret would hand
+// owner authority to whichever user next gets that id. 0 is the codebase's
+// "ownerless" state (ClearProjectSecretOwnership does the same for an offboarded
+// member); restore's dangling check skips 0 and still refuses any other value.
+func UserPurgeNullifies() []UserPurgeNullification {
+	return []UserPurgeNullification{
+		{&models.SecretNode{}, "owner_id"},
+	}
 }
 
 // UserPurgeCascades lists every mutable table whose rows belong to a purged
@@ -81,7 +107,8 @@ func UserPurgeIndirectCascades() []UserPurgeIndirectCascade {
 	}
 }
 
-// purgeUserReferences deletes every row classified CASCADE above. eligible
+// purgeUserReferences deletes every row classified CASCADE above and clears
+// every column classified NULLIFIED. eligible
 // returns a fresh subquery of the users ids being purged (a *gorm.DB is
 // stateful, so one per use).
 func purgeUserReferences(tx *gorm.DB, eligible func() *gorm.DB) error {
@@ -104,6 +131,11 @@ func purgeUserReferences(tx *gorm.DB, eligible func() *gorm.DB) error {
 	for _, c := range cascades {
 		if e := tx.Unscoped().Where(c.Column+" IN (?)", eligible()).Delete(c.Model).Error; e != nil {
 			return e
+		}
+	}
+	for _, n := range UserPurgeNullifies() {
+		if e := tx.Unscoped().Model(n.Model).Where(n.Column+" IN (?)", eligible()).Update(n.Column, 0).Error; e != nil {
+			return fmt.Errorf("user purge: clear %T.%s: %w", n.Model, n.Column, e)
 		}
 	}
 	return nil
