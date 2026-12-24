@@ -39,8 +39,8 @@ func leaseRow(t *testing.T, db *gorm.DB, leaseID string) models.DynamicSecretLea
 // once a lease is revoked its encrypted issued credential is gone from the row, so
 // it no longer sits in every backup and key sweep for a credential that is dead.
 // The lease status, revoked_at and the dynamic_lease.revoked audit row are as before.
-// A revoke_failed lease keeps the row's credential (unchanged behaviour); the retry
-// that succeeds clears it.
+// A revoke_failed lease drops it as well (PURGE-LIFECYCLE-2 item 3): the retry
+// that succeeds works from the role name, not from the stored credential.
 func TestDynamicSecrets_RevokeLease_ClearsStoredCredential(t *testing.T) {
 	t.Run("revoked", func(t *testing.T) {
 		c, db, _, _ := newDynamicTestCore(t)
@@ -74,14 +74,15 @@ func TestDynamicSecrets_RevokeLease_ClearsStoredCredential(t *testing.T) {
 		require.Error(t, c.RevokeLease(ctx, issued.LeaseID, 7, "manual"))
 		l := leaseRow(t, db, issued.LeaseID)
 		assert.Equal(t, "revoke_failed", l.Status)
-		assert.NotEmpty(t, l.CredentialEnc, "revoke_failed is unchanged: only a revoke that happened clears the credential")
+		assert.Empty(t, l.CredentialEnc, "a revoke_failed lease must not keep the credential either")
+		assert.Empty(t, l.CredentialMeta)
 		assert.Len(t, auditDescriptions(t, db, "dynamic_lease.revoke_failed"), 1)
 
 		fe.ok = true
 		require.NoError(t, c.RevokeLease(ctx, issued.LeaseID, 7, "manual"))
 		l = leaseRow(t, db, issued.LeaseID)
 		assert.Equal(t, "revoked", l.Status)
-		assert.Empty(t, l.CredentialEnc, "the successful retry clears it")
+		assert.Empty(t, l.CredentialEnc, "the successful retry still works from the role name")
 		assert.Empty(t, l.CredentialMeta)
 		assert.Len(t, auditDescriptions(t, db, "dynamic_lease.revoked"), 1)
 	})
