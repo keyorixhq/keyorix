@@ -57,6 +57,10 @@ func TestRequireNodeCredential_NoUserContext(t *testing.T) {
 func newBareNodeCredentialTestCore(t *testing.T) (*core.KeyorixCore, *gorm.DB) {
 	t.Helper()
 	db := newScopedTestDB(t)
+	// Machine role resolution's tables: without them the bare credential's refusal was
+	// a "no such table" storage error folded into a denial, which #5978 now answers as
+	// an outage (503), so the ceiling was never the thing refusing.
+	require.NoError(t, db.AutoMigrate(&models.MachineIdentity{}, &models.MachineIdentityRole{}, &models.SystemMetadata{}))
 
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "sync-operator", AccountState: "active"}).Error)
 	systemWrite := &models.Permission{Name: "system.write"}

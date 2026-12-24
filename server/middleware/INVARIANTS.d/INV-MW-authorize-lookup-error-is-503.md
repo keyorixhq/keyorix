@@ -36,8 +36,11 @@
   records `internal_error` (outcome=failed), not `forbidden`, so the outage is not counted as a
   denial of the caller. `(allowed=false, err=nil)` stays 403 / `PermissionDenied` with the same
   body and note, a PAT whose restriction disallows the permission still answers 403 with no
-  storage access, and an error that is not an outage (for example `errNoPrincipalPermission`)
-  stays a fail-closed, logged 403 / `PermissionDenied`. No decision changes: fail-closed before
+  storage access, and an error that is not an outage (for example `errNoPrincipalPermission`,
+  or a positive not-found from the lookup) stays a fail-closed, logged 403 / `PermissionDenied`.
+  Since #5978 core classifies every other storage error of a permission lookup as an outage
+  (INV-CORE-authorize-lookup-fault-is-outage-class), so the non-outage tests inject a
+  positive not-found; the 503 answer logs the driver cause (`core.StorageReadFaultDetail`). No decision changes: fail-closed before
   and after, only the status code. Why: #3458 (PROD-OPS-1 finding 6, same family as #3326).
   Guard: `authorize_lookup_503_test.go` (`TestAuthorizeLookupFault_Is503ThenRecovers`,
   `_SecretRouteIs503`, `_NotFoundProbeIs503`, `_PlainDenialStaysForbidden`,
