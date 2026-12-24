@@ -25,6 +25,11 @@ import (
 // internal/core/audit_seal_repair.go): a row modified after it was written and
 // restored to the hash a signed pin certified. A chain whose records are all
 // repairs reads REPAIRED, one with any accepted loss SEALED; never VALID.
+//
+// And segment restart records (v 3, kind "restart", ADR-134 §5.1, restart.go):
+// the chain before closed.tail is closed and committed byte for byte, and a
+// new segment starts at a version 4 genesis row. A chain with one reads
+// RESTARTED at best; never VALID.
 const (
 	auditSealsKey    = "audit_seals"
 	auditSealEvent   = "system.audit_loss_accepted"
@@ -32,8 +37,9 @@ const (
 	auditSealDomain  = "auditseal-v1\x00"
 	// SealKindLoss and SealKindRepair are the kinds of seal record
 	// (SealSummary.Kind).
-	SealKindLoss   = "loss"
-	SealKindRepair = "repair"
+	SealKindLoss    = "loss"
+	SealKindRepair  = "repair"
+	SealKindRestart = "restart"
 )
 
 // SealRepairRow is one repaired row (internal/core.AuditSealRepairRow).
@@ -107,10 +113,13 @@ type Seal struct {
 	// Unpinned: a rewrite of these rows before the acceptance cannot be
 	// excluded (#3802). Absent on records written before it was recorded.
 	Unpinned []SealSpan `json:"unpinned,omitempty"`
-	// Kind, Approver and Rows: a v 2 repair record only.
+	// Kind, Approver and Rows: a v 2 repair record only (Kind and Approver
+	// also on a v 3 restart record).
 	Kind     string          `json:"kind,omitempty"`
 	Approver string          `json:"approver,omitempty"`
 	Rows     []SealRepairRow `json:"rows,omitempty"`
+	// The rest: a v 3 segment restart record only (SegmentRestart).
+	SegmentRestart
 
 	payload  []byte
 	kid, mac string
@@ -124,6 +133,17 @@ func (s *Seal) Digest() string {
 
 // IsRepair reports whether the record is a row repair (v 2).
 func (s *Seal) IsRepair() bool { return s.Kind == SealKindRepair }
+
+// IsRestart reports whether the record is a segment restart (v 3).
+func (s *Seal) IsRestart() bool { return s.Kind == SealKindRestart }
+
+// kind is the record's SealKind*.
+func (s *Seal) kind() string {
+	if s.Kind == "" {
+		return SealKindLoss
+	}
+	return s.Kind
+}
 
 // KeyVersion is the key version the record claims it is signed under.
 func (s *Seal) KeyVersion() string { return s.kid }
@@ -168,6 +188,8 @@ type SealSummary struct {
 	Unpinned []SealSpan      `json:"unpinned,omitempty"`
 	Approver string          `json:"approver,omitempty"`
 	Rows     []SealRepairRow `json:"rows,omitempty"`
+	// Segment is the segment a restart record opened (SealKindRestart).
+	Segment int `json:"segment,omitempty"`
 }
 
 // Values of SealAnchorCheck.Check.
@@ -210,7 +232,7 @@ func ParseSeals(val string) ([]*Seal, error) {
 			return nil, errSealMalformed
 		}
 		r := &Seal{}
-		if err := json.Unmarshal(payload, r); err != nil || (r.V != 1 && r.V != 2) || !sealShapeValid(r) {
+		if err := json.Unmarshal(payload, r); err != nil || r.V < 1 || r.V > 3 || !sealShapeValid(r) {
 			return nil, errSealMalformed
 		}
 		r.payload, r.kid, r.mac = payload, parts[2], parts[3]
@@ -222,12 +244,18 @@ func ParseSeals(val string) ([]*Seal, error) {
 	return recs, nil
 }
 
-// sealShapeValid: a v 2 record is a well-formed repair (repairShapeValid);
-// any other is an accepted loss with nothing of a repair. ParseSeals refuses
-// every version but 1 and 2, so a reader that predates a version reads the row
-// as untrusted (BROKEN).
+// sealShapeValid: a v 2 record is a well-formed repair (repairShapeValid), a
+// v 3 record a well-formed segment restart (restartShapeValid); any other is
+// an accepted loss with nothing of a repair or a restart. ParseSeals refuses
+// every version but 1, 2 and 3, so a reader that predates a version reads the
+// row as untrusted (BROKEN).
 func sealShapeValid(r *Seal) bool {
-	if r.V == 2 {
+	switch {
+	case r.V == 3:
+		return restartShapeValid(r)
+	case !r.SegmentRestart.empty():
+		return false
+	case r.V == 2:
 		return repairShapeValid(r)
 	}
 	if r.Kind != "" || r.Approver != "" || len(r.Rows) > 0 {
@@ -381,8 +409,13 @@ func loadSeals(ctx context.Context, db *DB, opts Options) (*loadedSeals, error) 
 func checkSealEvents(result *Result, s *loadedSeals) {
 	named := map[string]uint64{}
 	for _, e := range result.sealEvents {
-		// An event names a record of its own kind only.
-		if e.digest == "" || !slices.ContainsFunc(s.recs, func(r *Seal) bool { return r.Digest() == e.digest && r.IsRepair() == e.repair }) {
+		// An event names a record of its own kind only (a restart is named
+		// by its genesis row, restart.go, never by one of these events).
+		want := SealKindLoss
+		if e.repair {
+			want = SealKindRepair
+		}
+		if e.digest == "" || !slices.ContainsFunc(s.recs, func(r *Seal) bool { return r.Digest() == e.digest && r.kind() == want }) {
 			what := "an accepted loss"
 			if e.repair {
 				what = "a row repair"
@@ -393,7 +426,7 @@ func checkSealEvents(result *Result, s *loadedSeals) {
 		named[e.digest] = e.id
 	}
 	for _, r := range s.recs {
-		if _, ok := named[r.Digest()]; ok {
+		if _, ok := named[r.Digest()]; ok || r.IsRestart() {
 			continue
 		}
 		if result.RetentionGap.Sanctioned && result.RetentionGap.RowID > r.After.HeadID+1 {
@@ -459,13 +492,12 @@ func sealsCover(recs []*Seal, k int, id uint64) bool {
 func summarizeSeals(recs []*Seal, opts Options, result *Result) []SealSummary {
 	out := make([]SealSummary, len(recs))
 	for i, r := range recs {
-		kind := SealKindLoss
-		if r.IsRepair() {
-			kind = SealKindRepair
-		}
-		out[i] = SealSummary{Seq: r.Seq, Kind: kind, At: r.At, Operator: r.Operator, Reason: r.Reason, Evidence: r.Evidence,
+		out[i] = SealSummary{Seq: r.Seq, Kind: r.kind(), At: r.At, Operator: r.Operator, Reason: r.Reason, Evidence: r.Evidence,
 			Gaps: r.Gaps, Truncated: r.Truncation != nil, LostEvents: r.LostEvents, Digest: r.Digest(),
 			Anchor: checkSealAnchor(r, opts, result), Unpinned: r.Unpinned, Approver: r.Approver, Rows: r.Rows}
+		if r.IsRestart() {
+			out[i].Segment = r.Segment
+		}
 	}
 	return out
 }
@@ -503,6 +535,9 @@ func checkSealAnchor(r *Seal, opts Options, result *Result) *SealAnchorCheck {
 // (internal/core.auditLossAnchor): a head past the last surviving row before
 // some gap, or past a truncation's surviving head.
 func sealAnchorCovers(r *Seal, headID uint64) bool {
+	if r.IsRestart() {
+		return headID >= r.Closed.Tail.ID
+	}
 	for _, g := range r.Gaps {
 		if headID > g.LastGoodID {
 			return true
