@@ -47,6 +47,11 @@ func requireAuditHashVersionAddedOnUpgrade(t *testing.T, db *gorm.DB, relfilenod
 			Updates(map[string]any{"prev_hash": prev, "entry_hash": entry, "hash_version": nil}).Error)
 		prev = entry
 	}
+	if db.Dialector.Name() == "postgres" {
+		// The epoch-14 schema has no #6027 trigger either (its WHEN clause
+		// reads the column); the upgrade below must install it again.
+		require.NoError(t, db.Exec("DROP TRIGGER "+store.AuditHashVersionTrigger+" ON audit_events").Error)
+	}
 	require.NoError(t, db.Exec("ALTER TABLE audit_events DROP COLUMN hash_version").Error)
 	require.False(t, columnExists(db, "audit_events", "hash_version"))
 
@@ -56,6 +61,11 @@ func requireAuditHashVersionAddedOnUpgrade(t *testing.T, db *gorm.DB, relfilenod
 	}
 	require.NoError(t, f.migrateDatabase(db), "the epoch-15 upgrade migration")
 	require.True(t, columnExists(db, "audit_events", "hash_version"), "the upgrade adds the column")
+	if db.Dialector.Name() == "postgres" {
+		var n int64
+		require.NoError(t, db.Raw("SELECT count(*) FROM pg_trigger WHERE tgrelid = 'audit_events'::regclass AND tgname = ?", store.AuditHashVersionTrigger).Scan(&n).Error)
+		require.EqualValues(t, 1, n, "the upgrade installs the #6027 trigger")
+	}
 	if relfilenode != nil {
 		require.Equal(t, before, relfilenode(), "adding the nullable column must not rewrite audit_events")
 	}
