@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 )
 
 // unfinishedRestart is brokenAtFive restarted, the verification state then
@@ -51,4 +53,18 @@ func TestRestart_PurgeWhileUnfinished_Refused(t *testing.T) {
 	res, err := f.c.PurgeAuditLogs(f.ctx, AuditLogRetentionConfig{RetentionDays: 30})
 	require.NoError(t, err, "after --resume-seal the purge runs")
 	assert.Positive(t, res.DeletedCount)
+}
+
+// TestRestart_ChainReencodeWhileUnfinished_RefusedByPreflight is the evidence
+// for the MigrateAuditChainEncoding row of restartUnfinishedExempt
+// (internal/core/guards): the re-encoding's own pre-flight refuses a chain that
+// holds a break, and a restarted chain always holds the break it closed, so
+// the migration rewrites nothing while the restart is unfinished.
+func TestRestart_ChainReencodeWhileUnfinished_RefusedByPreflight(t *testing.T) {
+	f, digest := unfinishedRestart(t)
+	before := f.auditRows()
+	_, err := f.c.MigrateAuditChainEncoding(f.ctx, 0, false)
+	require.ErrorIs(t, err, storage.ErrAuditChainReencodeRefused)
+	assert.Equal(t, before, f.auditRows(), "no audit.chain_migrated row")
+	f.requireUnfinished(digest)
 }
