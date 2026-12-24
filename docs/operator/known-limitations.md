@@ -57,6 +57,15 @@ The status of every runbook gap, with the command or test that proves it, is in
     changed with `UPDATE audit_events SET description=...`); the same result on SQLite is recorded
     in the runbook.
   - Tracked: no issue; the decision is open (NEEDS ADMIN). Fix trigger: that decision.
+- **With `encryption.enabled=false`, an audit retention purge cannot tell which of the rows it
+  removed were broken.** Without a checkpoint key the purge writes no anchor, so nothing records
+  that a removed row had been modified. Afterwards a purge of a modified row and a purge of a sound
+  row read the same: `audit verify` reports the chain as not valid, with a link break at the first
+  surviving event, and the reason text is identical. The break is never reported as valid; it is
+  only indistinguishable from an honest unkeyed purge until a keyed purge runs. This is a limit of
+  running without a key, not something the product can fix. Proof:
+  `TestAuditRetention_UnkeyedPurge_BrokenAndSoundReadAlike` in
+  `internal/core/audit_review_characterisation_test.go`.
 - **`admin init` on PostgreSQL is not in the audit chain when the schema does not exist yet.**
   Every other run of `admin init`, and every `admin migrate`, is recorded strictly: if the audit
   event cannot be written the command exits non-zero, and running it again records it (both are
@@ -365,11 +374,11 @@ The status of every runbook gap, with the command or test that proves it, is in
   OIDC and SAML, and for SCIM-managed and `sso:` accounts alike: a user who logs out at the IdP,
   or whose IdP session an administrator kills, stays signed in to Keyorix.
   - You see: nothing; the Keyorix session and any PAT keep working.
-  - Data or access: until the session expires or is refreshed past its ceiling. `session.absolute_ttl`
-    is unset by default, so by default a session refreshes indefinitely. For a SCIM-managed
+  - Data or access: until the session reaches its ceiling, `session.absolute_ttl` (12h after
+    login by default; with `"0"` a session refreshes indefinitely). For a SCIM-managed
     account a SCIM deactivate or delete still ends it at once; for an `sso:` account only a
     Keyorix administrator can.
-  - Workaround: set `session.absolute_ttl` (install-wide, sessions only; there is no SSO-only key
+  - Workaround: lower `session.absolute_ttl` (install-wide, sessions only; there is no SSO-only key
     yet) and disable leavers in Keyorix.
   - Tracked: SCIM-7 and BACKLOG `JIT-OFFBOARDING-GAP`; design in
     [jit-offboarding.md](../design/jit-offboarding.md) (§2a row E5; option (b) back-channel logout,

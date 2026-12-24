@@ -44,6 +44,7 @@ var alertsWriteScopeAllowlist = map[string]string{
 	"PUT /api/v1/notification-channels/{id}":              "Same family -- updates one channel's config.",
 	"DELETE /api/v1/notification-channels/{id}":           "Same family -- deletes a channel.",
 	"PUT /api/v1/notification-channels/{id}/retry-policy": "Same family -- tunes one channel's retry policy.",
+	"GET /api/v1/notification-channels/{id}/retry-policy": "Same family -- reads one channel's retry policy (was system.read, which every account holds; AUTHZ-TAILS-1).",
 	"POST /api/v1/alert-escalation-policies":              "Escalation-policy definitions (severity threshold, minutes-until-escalate, target channels) -- same alerting-operator persona as notification channels.",
 	"GET /api/v1/alert-escalation-policies":               "Same family -- lists policies.",
 	"GET /api/v1/alert-escalation-policies/{id}":          "Same family -- reads one policy.",

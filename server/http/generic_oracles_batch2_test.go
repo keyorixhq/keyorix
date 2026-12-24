@@ -59,8 +59,7 @@ func init() {
 		{route: "PUT /api/v1/alert-escalation-policies/{id}", outsiderDenied: true, okTypes: jsonT, apiErrEnvelope: true, data: policy},
 		{route: "GET /api/v1/alert-escalation-policies/{id}", outsiderDenied: true, okTypes: jsonT, apiErrEnvelope: true, data: policy},
 		{route: "PUT /api/v1/notification-channels/{id}/retry-policy", outsiderDenied: true, okTypes: jsonT, apiErrEnvelope: true, data: retry},
-		// system.read, which every authenticated user holds: the outsider is served (observed, see the report)
-		{route: "GET /api/v1/notification-channels/{id}/retry-policy", okTypes: jsonT, apiErrEnvelope: true, data: retry},
+		{route: "GET /api/v1/notification-channels/{id}/retry-policy", outsiderDenied: true, okTypes: jsonT, apiErrEnvelope: true, data: retry},
 		{route: "POST /api/v1/admin/jobs/record-hygiene-snapshot", outsiderDenied: true, okTypes: jsonT, apiErrEnvelope: true,
 			data: objSchema([]string{"date", "stale_pats", "expired_pats", "stale_machines", "total_pats", "total_machines"},
 				map[string]*openapi3.Schema{"date": openapi3.NewStringSchema(), "stale_pats": intS, "expired_pats": intS, "stale_machines": intS, "total_pats": intS, "total_machines": intS})},
@@ -219,6 +218,7 @@ func (s *sweep) driveGenericBatch2(t *testing.T, admin func(method, target strin
 		{"PUT /api/v1/alert-escalation-policies/{id}", fmt.Sprintf("/api/v1/alert-escalation-policies/%d", polID)},
 		{"GET /api/v1/alert-escalation-policies/{id}", fmt.Sprintf("/api/v1/alert-escalation-policies/%d", polID)},
 		{"PUT /api/v1/notification-channels/{id}/retry-policy", fmt.Sprintf("/api/v1/notification-channels/%d/retry-policy", chanID)},
+		{"GET /api/v1/notification-channels/{id}/retry-policy", fmt.Sprintf("/api/v1/notification-channels/%d/retry-policy", chanID)},
 	}
 	for route := range genericOps {
 		if strings.HasPrefix(route, "POST /api/v1/admin/jobs/") {

@@ -4504,7 +4504,7 @@ type VerifyAuditChainResponse struct {
 	Reason           string                 `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`                                             // set only when !valid
 	CheckpointReason string                 `protobuf:"bytes,9,opt,name=checkpoint_reason,json=checkpointReason,proto3" json:"checkpoint_reason,omitempty"` // non-fatal notes (e.g. checkpoint under a prior key)
 	// Incremental verification (docs/specs/audit-incremental-verification.md):
-	// status is valid | broken | not_proven | sealed | repaired, and valid is true only for "valid";
+	// status is valid | broken | not_proven | sealed | repaired | restarted, and valid is true only for "valid";
 	// "sealed" means the chain was walked but an audit loss was accepted with
 	// `audit accept-loss` (see state_reason); "repaired" means every row verifies but
 	// rows modified after they were written were restored to their certified originals

@@ -7,9 +7,10 @@
 // replica's error window right after N migrates (pgx-cached plans over
 // altered tables), drives reads, writes and deletes through both (also
 // concurrently), reproduces #3362 (N-1 resume + plain suspend after an N
-// clear-copies suspend) and #3359 (an N-1 audit purge over N's v2 retention
+// clear-copies suspend) and #3359 (an N-1 audit purge over N's retention
 // anchor), checks that a restarted N-1 binary is refused by the schema-epoch
-// floor, verifies the audit chain with both verifiers, and runs a DEK rotation
+// floor, checks that N-1's audit appends are refused rather than stored
+// (#6027) and that N's verifier reports the chain VALID, and runs a DEK rotation
 // (refused while any replica runs) that N then reads back.
 //
 // Needs KEYORIX_TEST_PG_DSN (keyword/value form). The N-1 binary is
@@ -36,14 +37,13 @@ import (
 	"github.com/keyorixhq/keyorix/scripts/e2e/harness"
 )
 
-// defaultMixedVersionOldTag is the N-1 release: the newest tag that is still
-// BELOW the schema-epoch floor HEAD enforces (minCompatibleSchemaEpoch = 3,
-// first shipped in v0.97.0). It is deliberately not "the latest tag": the test
-// asserts that a restarted N-1 binary is refused by that floor (step 4) and that
-// N-1 still shows the #3362 and #3359 defects, both fixed in v0.97.0, so a
-// v0.97.x N-1 would start fine and fail those assertions. Move it forward only
-// when HEAD raises the floor again (a release whose epoch is below the new
-// floor becomes the newest valid N-1).
+// defaultMixedVersionOldTag is the N-1 release: a tag BELOW the schema-epoch
+// floor HEAD enforces (3 from v0.97.0, 15 since #5962). It is deliberately not
+// "the latest tag": the test asserts that N-1 still shows the #3362 and #3359
+// defects, both fixed in v0.97.0, and that its value reads fail closed and its
+// post-commit change audits are lost under #6027 (v0.97.0 fails those changes
+// with 503 instead). v0.97.0 is also below floor 15 now; moving to it means
+// replacing those v0.96-specific assertions.
 const defaultMixedVersionOldTag = "v0.96.3"
 
 const mixedAdminPassword = "Lantern-Quartz-58-Harbor!"
@@ -116,11 +116,24 @@ func TestMixedVersion_RollingUpgrade_Postgres(t *testing.T) {
 	// 2. The N replica starts on the same database (it migrates on open) with
 	// its own copy of the key set, while N-1 keeps running.
 	copyMixedDir(t, dirOld, dirNew)
+	dropMixedKeys(t, dirNew, mixedRemovedKeys...)
 	portNew := harness.FreeTCPPort(t)
 	harness.RewritePort(t, dirNew, portNew)
 	newSrv := startMixedServer(t, newBin, dirNew, env(dirNew), portNew, "new")
 	nw := &mixedReplica{name: "N", srv: newSrv, c: newClient(t, newSrv.BaseURL)}
 	nw.c.login("mixedadmin", mixedAdminPassword)
+	pg, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close() //nolint:errcheck
+
+	// From here on N-1 writes audit rows without hash_version after N's
+	// version 3 rows, and the database refuses each one (#6027): N-1 fails
+	// closed where it waits for the row (a value read: 500 in v0.96.x, 503
+	// audit_unavailable from v0.97.0) and, in v0.96.x, loses the event of a
+	// change it audits after committing (its log: "SECURITY: failed to
+	// persist audit event"). No such row is ever stored; checked at each step.
 
 	// 2b. N added columns to existing tables (secret_nodes.suspend_clear_synced_copies
 	// since v0.96.1). The N-1 replica's pooled connections hold pgx-cached prepared
@@ -128,13 +141,14 @@ func TestMixedVersion_RollingUpgrade_Postgres(t *testing.T) {
 	// one once ("cached plan must not change result type", SQLSTATE 0A000); pgx then
 	// drops it from that connection's cache. Measure that window: it must close.
 	probeSchemaChangeWindow(t, old, s1, proj, envID)
+	expectNoUnversionedAuditRow(t, pg)
 
 	// 3. Reads and writes across versions.
 	expectValue(t, nw, s1, "v1-old")
 	s2 := secretOf(nw, "written-by-new", "v1-new")
-	expectValue(t, old, s2, "v1-new")
+	expectValueReadRefused(t, old, s2, "v1-new")
 	nw.c.callExpect("PUT", "PUT /api/v1/secrets/{id}", fmt.Sprintf("/api/v1/secrets/%d", s1), map[string]string{"value": "v2-new"}, 200)
-	expectValue(t, old, s1, "v2-new")
+	expectValueReadRefused(t, old, s1, "v2-new")
 	old.c.callExpect("PUT", "PUT /api/v1/secrets/{id}", fmt.Sprintf("/api/v1/secrets/%d", s2), map[string]string{"value": "v2-old"}, 200)
 	expectValue(t, nw, s2, "v2-old")
 	s3 := secretOf(old, "deleted-by-new", "gone")
@@ -163,9 +177,18 @@ func TestMixedVersion_RollingUpgrade_Postgres(t *testing.T) {
 	}
 	wg.Wait()
 	for id, v := range written {
-		expectValue(t, old, id, v)
 		expectValue(t, nw, id, v)
 	}
+	expectNoUnversionedAuditRow(t, pg)
+	// v0.96.x audits a create after committing it, so its creates landed
+	// without their secret.created rows: the gap an unreplaced old replica
+	// leaves (docs/upgrading.d/audit-hash-version-3.md).
+	var unaudited int
+	if err := pg.QueryRow(`SELECT count(*) FROM secret_nodes s WHERE s.name LIKE 'concurrent-N1-%'
+AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.event_type = 'secret.created' AND e.secret_node_id = s.id)`).Scan(&unaudited); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("N-1 creates committed without their audit row: %d of 15", unaudited)
 
 	// 3b. #3362: N suspends with clear_synced_copies, the still-running N-1
 	// replica (which knows nothing of the marker) resumes and then plainly
@@ -183,34 +206,39 @@ func TestMixedVersion_RollingUpgrade_Postgres(t *testing.T) {
 	nw.c.callExpect("POST", "POST /api/v1/secrets/{id}/resume", sp+"/resume", nil, 200)
 
 	// 4. Once N has migrated, an N-1 binary can no longer START (schema epoch
-	// floor 3: #3359, #3362): a crash-looping or evicted N-1 pod is refused
-	// rather than rejoining. The N-1 replica that was already running keeps
-	// serving until the rollout replaces it.
+	// floor, 3 since #3359 and #3362, 15 since #5962): a crash-looping or
+	// evicted N-1 pod is refused rather than rejoining. The N-1 replica that
+	// was already running keeps serving until the rollout replaces it. The
+	// floor's number is HEAD's, not this test's; any floor refusal passes.
 	dirOld2 := t.TempDir()
 	copyMixedDir(t, dirOld, dirOld2)
 	harness.RewritePort(t, dirOld2, harness.FreeTCPPort(t))
-	if out, err := runMixedServerUntilExit(oldBin, dirOld2, env(dirOld2), 60*time.Second); err == nil || !strings.Contains(out, "minimum compatible schema epoch of 3") {
+	if out, err := runMixedServerUntilExit(oldBin, dirOld2, env(dirOld2), 60*time.Second); err == nil || !strings.Contains(out, "minimum compatible schema epoch of ") {
 		t.Fatalf("an N-1 binary started against the database N migrated (want the ADR-101 floor refusal): err=%v\n%s", err, out)
 	}
-	expectValue(t, old, s1, "v2-new")
+	expectValueReadRefused(t, old, s1, "v2-new")
 	s4 := secretOf(old, "written-by-running-old", "v1-old-running")
 	expectValue(t, nw, s4, "v1-old-running")
 
-	// 5. The audit chain the two versions wrote verifies with both verifiers.
+	// 5. The audit chain the two versions wrote verifies with N's verifier.
+	// N-1's verifier predates hash version 3 and reports those rows BROKEN
+	// (the upgrade note says to upgrade the verifier with the server), so its
+	// verdict is only logged.
+	expectNoUnversionedAuditRow(t, pg)
 	verifyMixedAudit(t, newBin, dirNew, env(dirNew), dsn)
-	verifyMixedAudit(t, oldBin, dirOld, env(dirOld), dsn)
+	if out, err := harness.RunAdminCmd(oldBin, dirOld, env(dirOld), "verify-audit", "--json", "--pg-dsn", dsn); err == nil && strings.Contains(out, `"verdict": "VALID"`) {
+		t.Logf("N-1 verify-audit over version 3 rows: VALID")
+	} else {
+		t.Logf("N-1 verify-audit over version 3 rows (an older verifier, expected to fail): %v", err)
+	}
 
-	// 5b. #3359: N purges old audit events, writing a v2 retention anchor (with
+	// 5b. #3359: N purges old audit events, writing a retention anchor (v2 or later with
 	// the purged count); then the still-running N-1 replica runs a purge. Its
 	// v1 anchor would drop the count for good, so the database refuses it and
-	// its whole purge rolls back: nothing deleted, the anchor stays v2, and N's
-	// verify stays VALID. (The rows are backdated in SQL; event_time is outside
-	// what the purge leaves behind, so the surviving chain is untouched.)
-	pg, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pg.Close() //nolint:errcheck
+	// its whole purge rolls back: nothing deleted, the anchor keeps N's
+	// layout. (The rows are backdated in SQL, which breaks them, so from here
+	// N's verify reports only that break, kept by the anchor: step 5 above is
+	// the VALID check.)
 	backdate := func(n int) {
 		t.Helper()
 		if _, err := pg.Exec(`UPDATE audit_events SET event_time = now() - interval '30 days'
@@ -229,18 +257,21 @@ WHERE id IN (SELECT id FROM audit_events WHERE event_time > now() - interval '1 
 	purge := map[string]any{"retention_days": 7}
 	backdate(5)
 	nw.c.callExpect("POST", "POST /api/v1/admin/jobs/purge-audit-logs", "/api/v1/admin/jobs/purge-audit-logs", purge, 200)
-	if l := anchorLayout(); l != "v2" {
-		t.Fatalf("N's purge wrote a %q anchor, want v2", l)
+	// N's layout is v2 or later (v4 since the anchor also carries more); only
+	// v1, the one without the count, is wrong.
+	nLayout := anchorLayout()
+	if nLayout == "v1" {
+		t.Fatalf("N's purge wrote a v1 anchor, which has no purged count")
 	}
-	expectAPIAuditValid(t, nw)
+	expectAPIAuditFixtureBreakOnly(t, nw)
 	backdate(5)
 	resp := old.c.doRaw("POST", "POST /api/v1/admin/jobs/purge-audit-logs", "/api/v1/admin/jobs/purge-audit-logs", []byte(`{"retention_days":7}`), old.c.token)
 	_ = resp.Body.Close()
 	if resp.StatusCode < 400 {
-		t.Fatalf("#3359: the N-1 replica's purge succeeded (%d) over a v2 retention anchor", resp.StatusCode)
+		t.Fatalf("#3359: the N-1 replica's purge succeeded (%d) over a %s retention anchor", resp.StatusCode, nLayout)
 	}
-	if l := anchorLayout(); l != "v2" {
-		t.Fatalf("#3359: the N-1 replica's purge replaced the v2 anchor with %q, dropping the purged count", l)
+	if l := anchorLayout(); l != nLayout {
+		t.Fatalf("#3359: the N-1 replica's purge replaced the %s anchor with %q, dropping the purged count", nLayout, l)
 	}
 	var stillOld int
 	if err := pg.QueryRow("SELECT count(*) FROM audit_events WHERE event_time < now() - interval '7 days'").Scan(&stillOld); err != nil || stillOld != 5 {
@@ -249,12 +280,18 @@ WHERE id IN (SELECT id FROM audit_events WHERE event_time > now() - interval '1 
 	// The rows the refused purge left behind are backdated (a hashed field), so
 	// purge them with N, which keeps the cumulative count in the v2 anchor.
 	nw.c.callExpect("POST", "POST /api/v1/admin/jobs/purge-audit-logs", "/api/v1/admin/jobs/purge-audit-logs", purge, 200)
-	expectAPIAuditValid(t, nw)
-	nw.c.callExpect("POST", "POST /api/v1/audit/checkpoint", "/api/v1/audit/checkpoint", nil, 200, 201)
+	expectAPIAuditFixtureBreakOnly(t, nw)
+	// A checkpoint is refused over a chain that does not verify; the only
+	// break allowed here is the fixture's.
+	if ck := nw.c.callExpect("POST", "POST /api/v1/audit/checkpoint", "/api/v1/audit/checkpoint", nil, 200, 201, 409); ck.StatusCode == 409 {
+		if body := string(ck.Body); !strings.Contains(body, mixedFixturePurgeBreak) {
+			t.Fatalf("checkpoint refused for something other than the fixture's purged break: %s", body)
+		}
+	}
 	if out, err := harness.RunAdminCmd(oldBin, dirOld, env(dirOld), "verify-audit", "--json", "--pg-dsn", dsn); err == nil && strings.Contains(out, `"verdict": "VALID"`) {
-		t.Logf("N-1 verify-audit after a v2 anchor: VALID")
+		t.Logf("N-1 verify-audit after N's anchor: VALID")
 	} else {
-		t.Logf("N-1 verify-audit after a v2 anchor (expected false alarm until the rollout completes, docs/SELF_HOSTING.md): %v", err)
+		t.Logf("N-1 verify-audit after N's anchor (expected false alarm until the rollout completes, docs/SELF_HOSTING.md): %v", err)
 	}
 
 	// 6. Rotation. Refused while any replica runs (either version holds the
@@ -276,14 +313,29 @@ WHERE id IN (SELECT id FROM audit_events WHERE event_time > now() - interval '1 
 	for id, v := range written {
 		expectValue(t, nw, id, v)
 	}
-	expectAPIAuditValid(t, nw)
+	expectAPIAuditFixtureBreakOnly(t, nw)
 }
 
-// expectAPIAuditValid runs a full audit-chain verification on r
-// (GET /api/v1/audit/verify?full=true, then its job) and asserts "valid". The
-// server holds the checkpoint key, so a purged prefix is authenticated; the
-// offline verifier without --checkpoint-key-file reports it indeterminate.
-func expectAPIAuditValid(t *testing.T, r *mixedReplica) {
+// mixedFixturePurgeBreak is what verification reports once a purge removed the
+// rows 5b backdated in SQL: event_time is hashed, so the backdate is a break,
+// and since the v4 retention anchor (ADR-134) a purge keeps a break it
+// removes instead of erasing it.
+const mixedFixturePurgeBreak = "a retention purge removed rows of a broken audit chain"
+
+// expectAPIAuditFixtureBreakOnly runs a full audit-chain verification on r
+// (GET /api/v1/audit/verify?full=true, then its job) after 5b's purges: the
+// chain is valid, or broken only by the rows the fixture backdated and N
+// purged. The server holds the checkpoint key, so a purged prefix is
+// authenticated; the offline verifier without --checkpoint-key-file reports
+// it indeterminate.
+func expectAPIAuditFixtureBreakOnly(t *testing.T, r *mixedReplica) {
+	t.Helper()
+	expectAPIAudit(t, r, func(status, reason string) bool {
+		return status == "valid" || status == "broken" && strings.HasPrefix(reason, mixedFixturePurgeBreak)
+	})
+}
+
+func expectAPIAudit(t *testing.T, r *mixedReplica, accept func(status, reason string) bool) {
 	t.Helper()
 	c := r.c
 	type result struct {
@@ -294,7 +346,7 @@ func expectAPIAuditValid(t *testing.T, r *mixedReplica) {
 	if full.StatusCode == 200 {
 		var rep result
 		c.unmarshalData(full, &rep, "audit verify")
-		if rep.Status != "valid" {
+		if !accept(rep.Status, rep.Reason) {
 			r.srv.DumpLogAndFatal("%s replica: audit chain %s: %s", r.name, rep.Status, rep.Reason)
 		}
 		return
@@ -314,7 +366,7 @@ func expectAPIAuditValid(t *testing.T, r *mixedReplica) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if job.State != "succeeded" || job.Result == nil || job.Result.Status != "valid" {
+	if job.State != "succeeded" || job.Result == nil || !accept(job.Result.Status, job.Result.Reason) {
 		r.srv.DumpLogAndFatal("%s replica: full audit verification job %s: state=%q result=%+v", r.name, id, job.State, job.Result)
 	}
 }
@@ -418,6 +470,34 @@ func verifyMixedAudit(t *testing.T, bin, dir string, env []string, dsn string) {
 	t.Logf("%s verify-audit: %s", filepath.Base(bin), strings.TrimSpace(out))
 }
 
+// expectValueReadRefused: r is the N-1 replica after N migrated, so its value
+// read's audit row lacks hash_version and the database refuses it (#6027). The
+// read fails closed, a 5xx without the value (500 in v0.96.x, 503
+// audit_unavailable from v0.97.0).
+func expectValueReadRefused(t *testing.T, r *mixedReplica, id uint, value string) {
+	t.Helper()
+	resp := r.c.doRaw("GET", "GET /api/v1/secrets/{id}", fmt.Sprintf("/api/v1/secrets/%d?include_value=true", id), nil, r.c.token)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode < 500 || strings.Contains(string(body), value) {
+		t.Fatalf("%s replica read secret %d after N migrated: %d %s; want a 5xx without the value (#6027: its audit row is refused)", r.name, id, resp.StatusCode, body)
+	}
+}
+
+// expectNoUnversionedAuditRow fails when audit_events holds a row without
+// hash_version after a versioned one: the chain break #6027 refuses.
+func expectNoUnversionedAuditRow(t *testing.T, pg *sql.DB) {
+	t.Helper()
+	var n int
+	if err := pg.QueryRow(`SELECT count(*) FROM audit_events a WHERE a.hash_version IS NULL
+AND EXISTS (SELECT 1 FROM audit_events b WHERE b.id < a.id AND b.hash_version IS NOT NULL)`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("#6027: %d audit rows without hash_version after a versioned row (an N-1 replica's appends were stored)", n)
+	}
+}
+
 // rewriteMixedConfig swaps admin init's SQLite storage block for PostgreSQL and
 // turns require_mfa off (the driver logs in with a password only), the same
 // rewrites harness.StartServer applies.
@@ -446,6 +526,57 @@ func copyMixedDir(t *testing.T, from, to string) {
 	t.Helper()
 	copyMixedFile(t, filepath.Join(from, "keyorix.yaml"), filepath.Join(to, "keyorix.yaml"))
 	copyMixedKeys(t, from, to)
+}
+
+// mixedRemovedKeys are keys N-1's admin init writes that N refuses to start
+// with (internal/config/insecure_settings_aliases.go, removed in 0.98.0). An
+// operator upgrading drops them from the config; the N pod gets the edited one.
+var mixedRemovedKeys = []string{"secrets.chunking", "secrets.limits.max_secrets_per_user", "server.http.keepalive"}
+
+// dropMixedKeys removes each dotted key, with any block nested under it, from
+// dir's keyorix.yaml. The file is admin init's: two-space indentation, one key
+// per line.
+func dropMixedKeys(t *testing.T, dir string, keys ...string) {
+	t.Helper()
+	path := filepath.Join(dir, "keyorix.yaml")
+	raw, err := os.ReadFile(path) // #nosec G304 -- test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	drop := map[string]bool{}
+	for _, k := range keys {
+		drop[k] = true
+	}
+	var out, stack []string
+	skipBelow := -1 // indentation of a dropped key; deeper lines go with it
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		trimmed := strings.TrimLeft(line, " ")
+		indent := len(line) - len(trimmed)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			if skipBelow < 0 {
+				out = append(out, line)
+			}
+			continue
+		}
+		if skipBelow >= 0 && indent > skipBelow {
+			continue
+		}
+		skipBelow = -1
+		key, _, ok := strings.Cut(trimmed, ":")
+		if !ok || strings.HasPrefix(trimmed, "- ") {
+			out = append(out, line)
+			continue
+		}
+		stack = append(stack[:min(indent/2, len(stack))], key)
+		if drop[strings.Join(stack, ".")] {
+			skipBelow = indent
+			continue
+		}
+		out = append(out, line)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(out, "\n")), 0o600); err != nil { // #nosec G703 -- test temp dir
+		t.Fatal(err)
+	}
 }
 
 func copyMixedKeys(t *testing.T, from, to string) {
@@ -507,7 +638,9 @@ func probeSchemaChangeWindow(t *testing.T, r *mixedReplica, secretID, proj, envI
 		var body []byte
 		switch i % 3 {
 		case 0:
-			method, routeKey, path = "GET", "GET /api/v1/secrets/{id}", fmt.Sprintf("/api/v1/secrets/%d?include_value=true", secretID)
+			// Metadata only: a value read waits on its audit row, which
+			// the database refuses from N-1 (#6027), not a plan-cache error.
+			method, routeKey, path = "GET", "GET /api/v1/secrets/{id}", fmt.Sprintf("/api/v1/secrets/%d", secretID)
 		case 1:
 			method, routeKey, path = "GET", "GET /api/v1/secrets", "/api/v1/secrets"
 		default:

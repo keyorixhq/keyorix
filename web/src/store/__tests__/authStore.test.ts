@@ -599,6 +599,30 @@ describe('authStore', () => {
 
             expect(authService.refreshToken).not.toHaveBeenCalled();
             expect(authService.logout).toHaveBeenCalledOnce();
+            expect(window.location.href).toBe('/login?session_ended=1');
+        });
+
+        // ADR-135 D1: a session that ran out lands on a sign-in page that says so.
+        it('sends the user to "session ended" when the server refuses the refresh with 401', async () => {
+            useAuthStore.setState({ user: makeUser(), isAuthenticated: true });
+            vi.mocked(authService.logout).mockResolvedValueOnce(undefined);
+            vi.mocked(authService.refreshToken).mockRejectedValueOnce(
+                new Error('Session not found or expired', { cause: { response: { status: 401 } } })
+            );
+
+            await expect(useAuthStore.getState().refreshToken()).rejects.toThrow('Session not found or expired');
+
+            expect(window.location.href).toBe('/login?session_ended=1');
+        });
+
+        it('keeps the sign-out warning next to "session ended" when the server logout also failed', async () => {
+            useAuthStore.setState({ user: makeUser(), isAuthenticated: true });
+            vi.mocked(authUtils.isAbsoluteExpiryPassed).mockReturnValueOnce(true);
+            vi.mocked(authService.logout).mockRejectedValueOnce(new Error('network down'));
+
+            await expect(useAuthStore.getState().refreshToken()).rejects.toThrow('Session lifetime exceeded');
+
+            expect(window.location.href).toBe('/login?session_ended=1&logout_error=1');
         });
 
         it('coalesces concurrent callers onto a single in-flight POST /auth/refresh', async () => {

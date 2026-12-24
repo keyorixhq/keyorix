@@ -48,8 +48,9 @@ func (ls *LocalStorage) purgeDeletedBefore(ctx context.Context, model any, befor
 
 // PurgeDeletedUsersBefore hard-deletes soft-deleted users past the retention window,
 // together with every row that references them as a principal — role/group
-// membership, shares they RECEIVED, personal access tokens, and sessions — in one
-// transaction. None of those tables carry their own deleted_at, so a plain purge of
+// membership, shares they RECEIVED, personal access tokens, sessions, and every
+// UserPurgeCascades table (MFA, WebAuthn, password history, IdP links, tokens,
+// requests, inbox, settings) — in one transaction. None of those tables carry their own deleted_at, so a plain purge of
 // only the users row (as every other purgeDeletedBefore call does) left them
 // orphaned indefinitely: a stale UserRole/GroupRole grant referencing a purged ID
 // that could collide with a future reused ID, a PAT/session row that (before the
@@ -119,6 +120,13 @@ func (ls *LocalStorage) PurgeDeletedUsersBefore(ctx context.Context, before time
 		if e := tx.Where("user_id IN (?) OR impersonated_by IN (?)", stillEligible(), stillEligible()).Delete(&models.Session{}).Error; e != nil {
 			return e
 		}
+		// Second-factor material, password history, the IdP link, outstanding
+		// tokens, inbox, preferences and the user's own requests
+		// (local_purge_user_refs.go). Left behind they outlived the user in every
+		// backup and DEK sweep, and made `admin restore` refuse the archive.
+		if e := purgeUserReferences(tx, stillEligible); e != nil {
+			return e
+		}
 		ru := tx.Unscoped().
 			Where(sqlWhereIDsDeletedBefore, ids, before).
 			Delete(&models.User{})
@@ -154,6 +162,15 @@ func (ls *LocalStorage) PurgeDeletedUsersBefore(ctx context.Context, before time
 // "deleted_at IS NOT NULL AND deleted_at < before" predicate the SELECT used, keyed on
 // id — not just the ID list — so a project a restore raced out from under the purge is
 // left alone.
+//
+// F7 (FABLE-INFOSEC-DATA-1): the project's dynamic-secret configs (encrypted admin
+// DSN), their leases (encrypted issued credential), its invitations with their
+// accept tokens, and its memberships go too; none has a deleted_at of its own, so
+// nothing else ever removed them. A project with a lease that may still hold a
+// real credential on the target database (projectHasNoLiveLease) is held back:
+// the sweep revokes such a lease through its config's admin DSN, so deleting the
+// config would leave a database role nothing can drop. The next purge after the
+// lease finishes takes the project.
 func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before time.Time) (int64, error) {
 	before = before.UTC() // deleted_at is UTC text on SQLite; a host-zone bound mis-orders (#3914)
 	var purged int64
@@ -161,6 +178,7 @@ func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before t
 		var ids []uint
 		if e := tx.Unscoped().Model(&models.Project{}).
 			Where(sqlWhereDeletedBefore, before).
+			Where(projectHasNoLiveLease).
 			Pluck("id", &ids).Error; e != nil {
 			return e
 		}
@@ -175,7 +193,8 @@ func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before t
 		stillEligible := func() *gorm.DB {
 			return tx.Unscoped().Model(&models.Project{}).
 				Select("id").
-				Where(sqlWhereIDsDeletedBefore, ids, before)
+				Where(sqlWhereIDsDeletedBefore, ids, before).
+				Where(projectHasNoLiveLease)
 		}
 		if e := tx.Where("project_id IN (?)", stillEligible()).Delete(&models.UserRole{}).Error; e != nil {
 			return e
@@ -189,8 +208,12 @@ func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before t
 		if e := tx.Where("project_id IN (?)", stillEligible()).Delete(&models.MachineIdentityRole{}).Error; e != nil {
 			return e
 		}
+		if e := purgeProjectChildren(tx, stillEligible); e != nil {
+			return e
+		}
 		rp := tx.Unscoped().
 			Where(sqlWhereIDsDeletedBefore, ids, before).
+			Where(projectHasNoLiveLease).
 			Delete(&models.Project{})
 		if rp.Error != nil {
 			return rp.Error
@@ -202,6 +225,44 @@ func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before t
 		return 0, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	return purged, nil
+}
+
+// projectHasNoLiveLease is true for a projects row none of whose leases may still
+// hold a credential on the target database: no lease in status active or
+// revoke_failed names the project, or one of the project's configs (a lease is
+// revoked through its config, so config_id is checked on its own). Correlated on
+// projects.id; NOT EXISTS, not NOT IN, so a NULL never turns it unknown.
+const projectHasNoLiveLease = `NOT EXISTS (SELECT 1 FROM dynamic_secret_leases l WHERE l.status IN ('active', 'revoke_failed') AND ` +
+	`(l.project_id = projects.id OR l.config_id IN (SELECT c.id FROM dynamic_secret_configs c WHERE c.project_id = projects.id)))`
+
+// purgeProjectChildren deletes the purged projects' dynamic-secret leases and
+// configs, invitations (and the setup tokens that accept them) and memberships,
+// children before parents. eligible returns a fresh subquery of the project ids.
+func purgeProjectChildren(tx *gorm.DB, eligible func() *gorm.DB) error {
+	configs := func() *gorm.DB {
+		return tx.Model(&models.DynamicSecretConfig{}).Select("id").Where("project_id IN (?)", eligible())
+	}
+	invitations := func() *gorm.DB {
+		return tx.Model(&models.ProjectInvitation{}).Select("id").Where("project_id IN (?)", eligible())
+	}
+	steps := []struct {
+		model any
+		where string
+		arg   func() *gorm.DB
+	}{
+		{&models.DynamicSecretLease{}, "config_id IN (?)", configs},
+		{&models.DynamicSecretLease{}, "project_id IN (?)", eligible},
+		{&models.DynamicSecretConfig{}, "project_id IN (?)", eligible},
+		{&models.SetupToken{}, "invitation_id IN (?)", invitations},
+		{&models.ProjectInvitation{}, "project_id IN (?)", eligible},
+		{&models.ProjectMembership{}, "project_id IN (?)", eligible},
+	}
+	for _, st := range steps {
+		if e := tx.Unscoped().Where(st.where, st.arg()).Delete(st.model).Error; e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 // PurgeDeletedEnvironmentsBefore is NOT #276-sibling-affected despite RestoreEnvironment

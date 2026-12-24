@@ -82,6 +82,16 @@ func TestSensitiveFieldsAreNotJSONSerialized(t *testing.T) {
 			secrets: []string{"sha256hash", "TokenHash"},
 		},
 		{
+			name:    "MFARecoveryCode.CodeHash",
+			v:       &MFARecoveryCode{UserID: 1, CodeHash: "sha256hash"},
+			secrets: []string{"sha256hash", "CodeHash"},
+		},
+		{
+			name:    "SSOLoginState.CodeVerifier",
+			v:       &SSOLoginState{State: "st", CodeVerifier: "pkce-verifier"},
+			secrets: []string{"pkce-verifier", "CodeVerifier"},
+		},
+		{
 			name:    "MachineIdentityCredential.TokenHash",
 			v:       &MachineIdentityCredential{MachineIdentityID: 1, Name: "ci", TokenHash: "sha256hash"},
 			secrets: []string{"sha256hash", "TokenHash"},

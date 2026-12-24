@@ -13,8 +13,9 @@ package backupfmt
 type HistoricalReference struct {
 	Table  string
 	Column string
-	// Parent is the table whose id the column holds: "secret_nodes" or
-	// "secret_versions".
+	// Parent is the table whose id the column holds: "secret_nodes",
+	// "secret_versions" (TestSecretReferencesAreClassified) or "users"
+	// (TestUserReferencesAreClassified).
 	Parent string
 	Why    string
 }
@@ -48,6 +49,34 @@ var historicalReferences = []HistoricalReference{
 			"recertification record. It is not immutable forever: DeleteClosedAccessReviewsBefore removes the items " +
 			"of a closed campaign on the campaign's own retention window. A secret purge must not shorten that " +
 			"window, so the item keeps naming a secret that may have been purged",
+	},
+	// Columns that keep naming a user after PurgeDeletedUsersBefore removed it.
+	// Every other users reference is deleted with the user
+	// (store.UserPurgeCascades and the purge's own statements).
+	{
+		Table: "audit_events", Column: "user_id", Parent: "users",
+		Why: "audit_events is append-only and hash-chained: a user purge must not delete or rewrite the audit rows " +
+			"of what that user did; audit retention is the only thing that removes them",
+	},
+	{
+		Table: "api_call_logs", Column: "user_id", Parent: "users",
+		Why: "an API call log row is a record of a request that was made; a user purge must not shorten the life " +
+			"of the request log",
+	},
+	{
+		Table: "break_glass_activations", Column: "user_id", Parent: "users",
+		Why: "a break-glass activation is reviewed after the fact (ADR-112) and DeleteExpiredBreakGlassBefore owns " +
+			"its lifetime; purging the user who used emergency access must not destroy the record under review",
+	},
+	{
+		Table: "access_request_approvals", Column: "approver_id", Parent: "users",
+		Why: "an approval is one sign-off on SOMEONE ELSE's request (N-of-M dual control); deleting it with the " +
+			"approver would change the approval count of a live request. It goes with its request",
+	},
+	{
+		Table: "secret_version_comments", Column: "user_id", Parent: "users",
+		Why: "a version comment is part of the secret's change record and carries its own Username snapshot; it " +
+			"lives and dies with the secret (store.SecretPurgeCascades)",
 	},
 }
 

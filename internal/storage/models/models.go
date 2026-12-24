@@ -227,7 +227,7 @@ type SSOLoginState struct {
 	// replays it on the token exchange so an intercepted authorization code cannot be
 	// redeemed without it. Empty for SAML logins and for OIDC state rows created before
 	// PKCE was added (CompleteSSO then omits the verifier, preserving the prior flow).
-	CodeVerifier string
+	CodeVerifier string    `json:"-"`
 	ExpiresAt    time.Time `gorm:"index"`
 	CreatedAt    time.Time
 }
@@ -599,7 +599,7 @@ type MFASecret struct {
 type MFARecoveryCode struct {
 	ID       uint   `gorm:"primaryKey"`
 	UserID   uint   `gorm:"index"`
-	CodeHash string `gorm:"index"`
+	CodeHash string `gorm:"index" json:"-"`
 	UsedAt   *time.Time
 }
 

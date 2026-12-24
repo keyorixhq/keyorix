@@ -29,10 +29,7 @@ import (
 // was planned against. Nothing was written.
 var ErrAuditSealsChanged = errors.New("the audit_seals row changed since the restart was planned")
 
-const (
-	auditSealsMetadataKey = "audit_seals"
-	auditGenesisEventType = "system.audit_chain_restarted"
-)
+const auditSealsMetadataKey = "audit_seals"
 
 // AuditSegmentRestart is what the restart transaction writes.
 type AuditSegmentRestart struct {

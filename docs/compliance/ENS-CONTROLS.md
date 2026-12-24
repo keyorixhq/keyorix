@@ -48,7 +48,7 @@ for the secrets it manages:
   cross-project (cross-tenant) operations are rejected when the caller is not
   authorised in the target project.
 - **Mecanismo de autenticación (op.acc.5, op.acc.6)** — short-lived session
-  tokens with an optional absolute-lifetime ceiling (`session.absolute_ttl`, off by default); a configurable password policy
+  tokens under an absolute-lifetime ceiling (`session.absolute_ttl`, 12 h by default, `"0"` turns it off); a configurable password policy
   (length, complexity, common-password denylist, history, max-age); federated
   authentication for machine identities via **OIDC / Kubernetes-JWT** (signed,
   audience- and issuer-validated). **TOTP MFA (ADR-034) is shipped; WebAuthn/passkeys (ADR-036) exist as a server API only, off by default, with no web or CLI sign-in ceremony yet** — a second factor (TOTP, or a passkey where `webauthn.enabled`) is required for password sign-in by default (`security.require_mfa`, on unless set to false; existing installations get a 30-day grace window after upgrade), with two-step login + recovery codes; either factor satisfies the mandate.

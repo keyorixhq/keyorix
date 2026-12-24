@@ -1947,7 +1947,7 @@
       "layer": "rest",
       "handler": "notificationChannelHandler.GetRetryPolicy",
       "gate_perms": [
-        "permSystemRead"
+        "permAlertsWrite"
       ],
       "gated": true,
       "mutating": false,

@@ -755,9 +755,10 @@ func applyAuditIntegrityPosture(p *CompliancePosture, snap *complianceSnapshot) 
 	switch {
 	case v.Status == AuditVerifyStatusNotProven:
 		p.AuditIntegrity.Reason = v.NotProvenReason
-	case v.Status == AuditVerifyStatusSealed, v.Status == AuditVerifyStatusRepaired:
-		// An accepted audit loss (audit_seal.go) or a repaired row
-		// (audit_seal_repair.go): not verified, not broken.
+	case v.Status == AuditVerifyStatusSealed, v.Status == AuditVerifyStatusRepaired, v.Status == AuditVerifyStatusRestarted:
+		// An accepted audit loss (audit_seal.go), a repaired row
+		// (audit_seal_repair.go) or a segment restart (audit_seal_restart.go):
+		// not verified, not broken.
 		p.AuditIntegrity.Reason = v.StateReason
 	case !v.Valid:
 		p.AuditIntegrity.Reason = v.Reason

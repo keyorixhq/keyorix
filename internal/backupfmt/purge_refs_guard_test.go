@@ -92,6 +92,9 @@ func TestSecretReferencesAreClassified(t *testing.T) {
 	}
 	historical := map[tableColumn]bool{}
 	for _, h := range HistoricalReferences() {
+		if h.Parent != "secret_nodes" && h.Parent != "secret_versions" {
+			continue // a users reference: TestUserReferencesAreClassified
+		}
 		require.NotEmpty(t, h.Why, "%s.%s is a historical reference with no stated reason", h.Table, h.Column)
 		historical[tableColumn{h.Table, h.Column}] = true
 	}
