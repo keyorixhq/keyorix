@@ -1,5 +1,6 @@
 // audit_retention_anchor_trigger.go — refuses to replace a v2 audit retention
-// anchor with an older layout (#3359).
+// anchor with an older layout (#3359), and a v4 one with anything but v4
+// (#5926).
 //
 // The v2 anchor (#3258) carries the signed cumulative purged-event count that
 // checkpoints, the high-water check and `admin audit verify` add back to the
@@ -21,8 +22,22 @@
 // from starting once this binary has migrated; the trigger covers the ones
 // still running until the rollout replaces them.
 //
-// PostgreSQL only (SQLite is one process). The key and layout prefix mirror
-// internal/core's auditRetentionAnchorKey and auditRetentionAnchorValueV2.
+// #5926 (PURGE-BREAK-1): the v4 anchor carries a purged break, the record
+// that a purge removed rows of a broken chain. A binary from before v4 cannot
+// parse it and its purge would write a v2 anchor over it: the break, and with
+// it the BROKEN verdict, would be gone. So the trigger also refuses to replace
+// a v4 value with anything but v4. A v2 value may become v3 or v4 (the current
+// binary's purge on a bound deployment or of a broken chain); every other
+// change of a v2 value is refused as before.
+//
+// Limit: the function is rewritten on every boot, so an older replica that
+// restarts during the rollout puts its own body back (v2 guard only, v2->v4
+// refused) until an upgraded replica boots again. Only the schema-epoch floor
+// stops that restart.
+//
+// PostgreSQL only (SQLite is one process). The key and layout prefixes mirror
+// internal/core's auditRetentionAnchorKey and its auditRetentionAnchorValue*
+// layouts.
 package store
 
 import (
@@ -61,7 +76,11 @@ func EnsureAuditRetentionAnchorTrigger(db *gorm.DB) error {
 		if err := tx.Exec(`CREATE OR REPLACE FUNCTION ` + auditRetentionAnchorFunc + `() RETURNS trigger
 LANGUAGE plpgsql AS $keyorix$
 BEGIN
-  IF left(OLD.value, 3) = 'v2' || chr(31) AND left(NEW.value, 3) IS DISTINCT FROM 'v2' || chr(31) THEN
+  IF left(OLD.value, 3) = 'v4' || chr(31) AND left(NEW.value, 3) IS DISTINCT FROM 'v4' || chr(31) THEN
+    RAISE EXCEPTION 'refusing to replace the v4 audit retention anchor (it records a purged chain break, #5926) with an older layout: a Keyorix binary older than this database''s schema ran a retention purge; run it on an upgraded replica'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF left(OLD.value, 3) = 'v2' || chr(31) AND COALESCE(left(NEW.value, 3), '') NOT IN ('v2' || chr(31), 'v3' || chr(31), 'v4' || chr(31)) THEN
     RAISE EXCEPTION 'refusing to replace the v2 audit retention anchor with an older layout: a Keyorix binary older than this database''s schema ran a retention purge (#3359); run it on an upgraded replica'
       USING ERRCODE = 'check_violation';
   END IF;

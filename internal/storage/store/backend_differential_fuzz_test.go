@@ -146,6 +146,11 @@ func FuzzStorageBackendDifferential(f *testing.F) {
 	}
 
 	sls, pls := store.NewLocalStorage(sdb), store.NewLocalStorage(pdb)
+	// The one-connection cap above is deliberate, so the advisory-lock sessions of
+	// WithNamedLock (RestoreSecret of an environment secret, ...) need a pool of
+	// their own, as in production; on the request pool the callback's own query
+	// waits forever for the connection its lock session pins (NAMEDLOCK-POOL-1).
+	attachNamedLockPool(f, pls, pgTargetDSN)
 
 	// wipe resets both backends to an identical empty state (child tables first).
 	// There is no FK enforcement anywhere in this schema (no Go-level association
@@ -187,6 +192,7 @@ func FuzzStorageBackendDifferential(f *testing.F) {
 
 	f.Add([]byte{0, 1, 0, 1, 2, 1, 0, 1})
 	f.Add([]byte{3, 3, 4, 3, 1, 3, 5, 3, 3, 4}) // create-secret, get-secret, create-user, assign-role
+	f.Add([]byte{3, 0, 13, 0, 13, 0})           // create-secret, delete it, restore it (WithNamedLock on the PG leg)
 
 	f.Fuzz(func(t *testing.T, program []byte) {
 		resetBoth(t)

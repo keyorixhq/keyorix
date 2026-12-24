@@ -1,0 +1,131 @@
+// audit_retention_break.go — a retention purge never erases a chain break
+// (#5926, ADR-134 §10.1 rule 7).
+//
+// The retention anchor a purge signs names the first surviving row's stored
+// prev_hash/entry_hash, and the walk starts from it. Without more, a purge
+// that removes a changed, deleted or rewritten row also removes the only
+// evidence of the change: the chain reads valid again. Worse, event_time is
+// hashed, so a database writer who backdates recent rows breaks the chain
+// only until the next routine purge deletes those rows as if they were due.
+//
+// So the purge, inside its transaction and under the audit-chain lock, walks
+// the rows it is about to remove plus the first row it keeps (the link to the
+// survivor). When that walk breaks inside the removed range, or at the
+// survivor's link, the purge still runs (retention is a legal duty), but the
+// anchor it signs carries the fact (v4 layout, storage.AuditPurgedBreak).
+// Later purges carry it forward, key changes re-sign it, and while it is
+// present no verifier reports the chain valid. The way out is a segment
+// restart (ADR-134), not another purge.
+package core
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/keyorixhq/keyorix/internal/core/storage"
+)
+
+// purgedBreakReason is the verdict text while an authenticated retention
+// anchor carries a purged break (the offline verifier words it identically).
+func purgedBreakReason(rowID uint, b storage.AuditPurgedBreak) string {
+	return fmt.Sprintf("a retention purge removed rows of a broken audit chain (first broken #%d, %s break; %d purge(s)); "+
+		"the signed retention anchor at #%d keeps the break, and the removed rows can no longer be re-verified (ADR-134 segment restart)",
+		b.FirstBrokenID, b.Kind, b.Purges, rowID)
+}
+
+// applyPurgedBreak marks a valid verdict broken when the authenticated anchor
+// it was walked from carries a purged break. A verdict already broken keeps
+// its own (more specific) reason.
+func applyPurgedBreak(v *storage.AuditChainVerification, anchor *storage.AuditChainAnchor) {
+	if v == nil || !v.Valid || anchor == nil || anchor.PurgedBreak == nil {
+		return
+	}
+	id := anchor.PurgedBreak.FirstBrokenID
+	v.Valid, v.FirstBrokenID, v.LinkBroken = false, &id, false
+	v.Reason = purgedBreakReason(anchor.RowID, *anchor.PurgedBreak)
+}
+
+// purgeWalkGaps is the seal list walkPurgedPrefix steps over, read before
+// the purge transaction opens: the seal readers go through c.storage, which
+// on SQLite would wait for the connection the transaction holds. Reading it
+// early fails closed — a seal accepted in between only makes the walk
+// stricter (a gap read as a break), and an untrusted list steps over nothing.
+func (c *KeyorixCore) purgeWalkGaps(ctx context.Context) ([]sealedGap, error) {
+	if !c.AuditCheckpointsAvailable() {
+		return nil, nil
+	}
+	set, err := c.loadAuditSeals(ctx)
+	if err != nil || set.problem != "" {
+		return nil, err
+	}
+	return set.gaps(), nil
+}
+
+// walkPurgedPrefix walks, through tx, the chain from the previous
+// authenticated anchor (prev) through at least the first row a purge with
+// this cutoff keeps. It runs before the delete and under the same locks, so
+// no append or other purge interleaves. nil without a signing key: no anchor
+// is written then, so there is nothing to carry the result.
+func (c *KeyorixCore) walkPurgedPrefix(ctx context.Context, tx storage.Storage, prev *storage.AuditChainAnchor, cutoff time.Time, gaps []sealedGap) (*storage.AuditChainVerification, error) {
+	if !c.AuditCheckpointsAvailable() {
+		return nil, nil
+	}
+	// Any row with event_time >= cutoff has an id at or above the first row
+	// the purge keeps (DeleteAuditLogsBefore removes a contiguous id prefix),
+	// so walking through it covers the removed rows and the survivor's link.
+	// None: the purge may remove every row, so walk to the end.
+	seg := storage.AuditChainSegment{Anchor: prev}
+	keep, _, err := tx.GetAuditLogs(ctx, &storage.AuditFilter{StartTime: &cutoff, Ascending: true, PageSize: 1})
+	if err != nil {
+		return nil, err
+	}
+	if len(keep) > 0 {
+		seg.ThroughID = keep[0].ID
+	}
+	return c.walkAuditChainGapsOn(ctx, tx, seg, gaps)
+}
+
+// nextPurgedBreak returns the purged break the anchor written after a purge
+// carries: the previous anchor's, counted once more when this purge also
+// removed broken rows, or a new one when walk broke before keep (the first
+// row the purge kept) or at keep's link. nil when neither applies.
+//
+// A broken walk that names no row (rows put back in front of a sealed gap at
+// the chain's start: sealedWalkBroken with no last good row) is recorded as a
+// link break at the first row the walk started from, the previous anchor's
+// row, or keep without one: the purge may remove what broke it, so it fails
+// closed rather than record nothing.
+func nextPurgedBreak(prev *storage.AuditChainAnchor, walk *storage.AuditChainVerification, keep uint) *storage.AuditPurgedBreak {
+	var carried *storage.AuditPurgedBreak
+	if prev != nil && prev.PurgedBreak != nil {
+		b := *prev.PurgedBreak
+		carried = &b
+	}
+	if walk == nil || walk.Valid {
+		return carried
+	}
+	var id uint
+	linkBroken := walk.LinkBroken
+	if walk.FirstBrokenID != nil {
+		id = *walk.FirstBrokenID
+	}
+	if id == 0 {
+		id, linkBroken = keep, true
+		if prev != nil && prev.RowID != 0 && prev.RowID < keep {
+			id = prev.RowID
+		}
+	}
+	if id > keep || (id == keep && !linkBroken) {
+		return carried // the broken row survives the purge and still breaks the walk
+	}
+	if carried != nil {
+		carried.Purges++
+		return carried
+	}
+	kind := "row"
+	if linkBroken {
+		kind = "link"
+	}
+	return &storage.AuditPurgedBreak{FirstBrokenID: id, Kind: kind, Purges: 1}
+}

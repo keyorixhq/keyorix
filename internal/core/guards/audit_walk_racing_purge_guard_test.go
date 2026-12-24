@@ -55,8 +55,8 @@ const acceptLossNoPurge = "accept-loss planning: `admin audit accept-loss` runs 
 var allowedPlainAuditWalkSites = map[string]string{
 	"audit_verify_purge_restart.go:KeyorixCore.walkAuditChainRacingPurge|walkAuditChain": "the racing-purge walk itself: its first walk and its re-walk from the moved anchor",
 	"audit_seal.go:KeyorixCore.walkAuditChain|walkAuditChainGaps":                        "walkAuditChain is walkAuditChainGaps with the trusted seal list; it is the plain walk callers must not reach directly",
-	"audit_seal.go:KeyorixCore.walkAuditChainGaps|VerifyAuditChain":                      "the storage walk under walkAuditChainGaps",
-	"audit_seal.go:KeyorixCore.walkAuditChainGaps|VerifyAuditChainSegment":               "the storage walk under walkAuditChainGaps",
+	"audit_seal.go:KeyorixCore.walkAuditChainGapsOn|VerifyAuditChain":                    "the storage walk under walkAuditChainGaps",
+	"audit_seal.go:KeyorixCore.walkAuditChainGapsOn|VerifyAuditChainSegment":             "the storage walk under walkAuditChainGaps",
 	"audit_verify_incremental.go:KeyorixCore.auditTailCheck|walkAuditChain":              "tail walk from the latest checkpoint's head (AfterID != 0), not from the chain start: the anchor re-walk does not apply (walkAuditChainRacingPurge is for AfterID == 0)",
 	"audit_verify_incremental.go:KeyorixCore.advanceAuditRollingCycle|walkAuditChain":    "method value: the rolling cycle picks walkAuditChainRacingPurge for its chain-start segment (AfterID == 0) and the plain walk for a segment seeded from a previous one",
 	"audit_seal_accept.go:KeyorixCore.PlanAuditLossAcceptance|walkAuditChainGaps":        acceptLossNoPurge,

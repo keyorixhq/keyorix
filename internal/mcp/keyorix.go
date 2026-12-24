@@ -259,7 +259,7 @@ func (c *KeyorixClient) doJSON(ctx context.Context, path string, out any, requir
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return fmt.Errorf("request failed: %w", withCAHint(err))
 	}
 	defer resp.Body.Close() //nolint:errcheck
 

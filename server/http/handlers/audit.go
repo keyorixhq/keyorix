@@ -249,9 +249,9 @@ type AuditExportEntry struct {
 	// including tail-truncation, which on-box re-verification cannot catch.
 	PrevHash  string `json:"prev_hash,omitempty"`
 	EntryHash string `json:"entry_hash,omitempty"`
-	// HashVersion and MachineIdentityID are hash inputs from hash version 3 on
-	// (internal/auditverify/hash_version.go): without them an off-box verifier
-	// cannot re-derive entry_hash from the exported fields. Absent on legacy rows.
+	// HashVersion and MachineIdentityID are hash inputs from version 3 on: a
+	// verifier selects the encoding by hash_version (absent = a legacy row) and
+	// v3 hashes machine_identity_id, so a v3 row cannot be re-derived without both.
 	HashVersion       *int16 `json:"hash_version,omitempty"`
 	MachineIdentityID *uint  `json:"machine_identity_id,omitempty"`
 	// RequestID: see AuditLogEntry.RequestID. Not part of the chain.
@@ -344,6 +344,8 @@ func (h *AuditHandler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 			MachineIdentityID: e.MachineIdentityID,
 			RequestID:         auditRequestID(e),
 		}
+		entry.HashVersion = e.HashVersion
+		entry.MachineIdentityID = e.MachineIdentityID
 		if e.Diff != "" {
 			entry.Diff = json.RawMessage(e.Diff)
 		}

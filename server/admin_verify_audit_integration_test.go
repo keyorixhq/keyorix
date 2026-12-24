@@ -81,8 +81,11 @@ func seedAuditChain(t *testing.T, dbPath string, n int) (chainedEvents int64, he
 		t.Fatalf("count existing audit_events: %v", err)
 	}
 	prevHash := auditverify.GenesisHash
+	// Every row after the first versioned row is versioned (hash version
+	// registry), so seeded rows carry the version of the existing head.
+	var headVersion sql.NullInt64
 	if existingCount > 0 {
-		if err := sqlDB.QueryRow("SELECT entry_hash FROM audit_events ORDER BY id DESC LIMIT 1").Scan(&prevHash); err != nil {
+		if err := sqlDB.QueryRow("SELECT entry_hash, hash_version FROM audit_events ORDER BY id DESC LIMIT 1").Scan(&prevHash, &headVersion); err != nil {
 			t.Fatalf("read existing chain head: %v", err)
 		}
 	}
@@ -102,11 +105,15 @@ func seedAuditChain(t *testing.T, dbPath string, n int) (chainedEvents int64, he
 			ActorType:   "user",
 			HashVersion: &v3,
 		}
+		if headVersion.Valid {
+			v := headVersion.Int64
+			row.HashVersion = &v
+		}
 		entryHash := auditverify.ComputeEntryHash(row, prevHash)
 		res, err := sqlDB.Exec(`INSERT INTO audit_events
 			(event_type, ip_address, description, success, event_time, diff, impersonation, actor_type, prev_hash, entry_hash, hash_version)
 			VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-			row.EventType, row.IPAddress, row.Description, tr, row.EventTime, "", false, row.ActorType, prevHash, entryHash, v3)
+			row.EventType, row.IPAddress, row.Description, tr, row.EventTime, "", false, row.ActorType, prevHash, entryHash, headVersion)
 		if err != nil {
 			t.Fatalf("insert audit_events row %d: %v", i, err)
 		}

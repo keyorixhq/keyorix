@@ -216,7 +216,7 @@ func (c *KeyorixCore) HasSecretACL(ctx context.Context, userID, secretID uint, p
 	// Walk ancestor folders for inheritance.
 	ancestors, err := c.storage.GetSecretAncestors(ctx, secretID)
 	if err != nil {
-		return false, err
+		return false, aclWalkReadFault(err)
 	}
 	for _, ancestorID := range ancestors {
 		found, err := c.aclGrantsPermission(ctx, ancestorID, userID, perm)
@@ -265,13 +265,24 @@ func (c *KeyorixCore) aclGrantsPermission(ctx context.Context, nodeID, userID ui
 	// meantime. Fails closed: a lookup error denies the grant.
 	node, err := c.storage.GetSecret(ctx, nodeID)
 	if err != nil {
-		return false, err
+		return false, aclWalkReadFault(err)
 	}
 	isMember, err := c.IsProjectMember(ctx, userID, node.ProjectID)
 	if err != nil {
-		return false, err
+		return false, aclWalkReadFault(err)
 	}
 	return isMember, nil
+}
+
+// aclWalkReadFault classifies a failed read of the ACL walk other than the grant
+// row itself (the ancestor chain, the grant node, the grantee's membership): a
+// fault is an authorizeReadFault, so the gates answer 503 / Unavailable whatever
+// its shape (a scan error is not connection-shaped, and IsAuthorizeTransient would
+// otherwise leave it a 403 / PermissionDenied, #5972). A positive not-found (the
+// node went away under the walk) is a verdict on the row and is returned as is: it
+// still denies, with the answer it gave before.
+func aclWalkReadFault(err error) error {
+	return authorizeLookupFault(err)
 }
 
 // requireSecretOrFolderNode resolves id to any live SecretNode — a leaf secret OR

@@ -1,9 +1,9 @@
 diff --git a/internal/saml/provider.go b/internal/saml/provider.go
-index a918fee1b..13e03d418 100644
+index e1754050f..ec360edf7 100644
 --- a/internal/saml/provider.go
 +++ b/internal/saml/provider.go
-@@ -491,7 +491,7 @@ func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string
- 				info.Email = vals[0]
+@@ -538,7 +538,7 @@ func extractAssertion(a *csaml.Assertion, emailAttr, nameAttr, groupsAttr string
+ 				}
  			case attrMatches(attr, nameAttr):
  				info.Name = vals[0]
 -			case attrMatches(attr, groupsAttr):

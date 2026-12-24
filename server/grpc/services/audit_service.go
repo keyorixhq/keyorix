@@ -553,6 +553,13 @@ func (s *AuditGRPCService) StreamAuditLogs(req *pb.StreamAuditLogsRequest, strea
 			// Dedicated re-auth ticker fires on its own schedule regardless of event
 			// volume — high-frequency wakes can no longer starve this check (#108).
 			if err := s.reauthorizeAuditStream(ctx, actor); err != nil {
+				// The select picks at random when the client cancel and this tick are
+				// both ready, and the re-authorization reads storage on the cancelled
+				// context: that read failure is the client leaving, not a refusal
+				// (#5848). A failure with a live context still ends the stream closed.
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return ctxErr
+				}
 				return err
 			}
 		case <-wake:
