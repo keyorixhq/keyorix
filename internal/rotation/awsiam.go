@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
@@ -291,7 +290,7 @@ func (e *AWSIAMExecutor) generate(ctx context.Context, ref string, commit func(s
 // which means nothing was created. Any other error (no response, 5xx, unreadable reply,
 // cancelled context) leaves it unknown whether the key exists.
 func iamCreateRefused(err error) bool {
-	var re *awshttp.ResponseError
+	var re interface{ HTTPStatusCode() int } // *awshttp.ResponseError in production
 	if !errors.As(err, &re) {
 		return false
 	}

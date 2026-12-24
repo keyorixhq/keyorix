@@ -5,15 +5,12 @@ package rotation
 import (
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -73,12 +70,17 @@ func lostReplyRun(ctx context.Context, f *lostReplyIAM) (committed bool, err err
 	return committed, err
 }
 
-func iamStatusErr(status int, code string) error {
-	return &awshttp.ResponseError{ResponseError: &smithyhttp.ResponseError{
-		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: status}},
-		Err:      errors.New(code),
-	}}
+// statusErr stands in for *awshttp.ResponseError, which iamCreateRefused reads through its
+// HTTPStatusCode method.
+type statusErr struct {
+	status int
+	code   string
 }
+
+func (e *statusErr) Error() string       { return e.code }
+func (e *statusErr) HTTPStatusCode() int { return e.status }
+
+func iamStatusErr(status int, code string) error { return &statusErr{status, code} }
 
 // The request reached AWS, the reply was lost: the key AWS created must be removed, the prior
 // key must be untouched, and nothing is committed (INV-ROTATION-lost-create-reply-reconciled).
