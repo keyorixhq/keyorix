@@ -75,7 +75,8 @@ func tokensFor(path, name string, kind byte) (toks []string, known bool) {
 		t, ok := m[name]
 		return []string{t}, ok
 	case path == "crypto" && isConst:
-		return Canon(name), true // crypto.SHA256 ...
+		t := Canon(strings.ReplaceAll(name, "_", "-")) // crypto.SHA256, SHA3_256 ...; a hash constant with no token (BLAKE2b_256) is UNMAPPED, not dropped
+		return t, len(t) > 0
 	case path == "crypto/tls" && (isConst || isVar):
 		switch {
 		case strings.HasPrefix(name, "TLS_"):
@@ -89,6 +90,9 @@ func tokensFor(path, name string, kind byte) (toks []string, known bool) {
 	case path == "crypto/tls":
 		return nil, true // functions: dial, config helpers; the algorithms are the constants above
 	case path == "crypto/x509" && isConst:
+		if strings.HasPrefix(name, "PEMCipher") { // PEMCipherDES, PEMCipher3DES, PEMCipherAES128 ...
+			return Canon(strings.TrimPrefix(name, "PEMCipher")), true
+		}
 		if strings.Contains(name, "With") || name == "RSA" || name == "ECDSA" || name == "Ed25519" || name == "DSA" {
 			return Canon(name), true
 		}
