@@ -588,6 +588,19 @@ var noPermissionGateAllowlist = map[string]string{
 	"POST /api/v1/rotation-policies": "POST /rotation-policies (Create) is authorized INSIDE the handler: scope " +
 		"comes from the request body, the same in-handler pattern as CreateSecret/CreateFolder above. " +
 		"See router.go's own adjacent comment (\"create authorizes in-handler against the body\").",
+	"POST /api/v1/dynamic-secrets/issue": "POST /dynamic-secrets/issue (IssueLeaseByRef, ADR-061 A1 §4) is authorized " +
+		"INSIDE the handler: the scope comes from the ?ref= query, so no route gate can know it. " +
+		"DynamicSecretHandler.IssueLeaseByRef (server/http/handlers/agent_lease.go) calls " +
+		"core.AuthorizeLeaseRef (dynamic_secrets.lease or secrets.write at the ref's scope; an agent needs " +
+		"dynamic_secrets.lease literally) before any config lookup, and core.IssueLeaseByRef checks again.",
+	"POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own": "POST /dynamic-secrets/leases/{leaseID}/revoke-own " +
+		"(RevokeOwnLease, ADR-061 A1 §4) is authorized by ownership, not a permission: core.RevokeOwnLease " +
+		"(internal/core/agent_lease.go) revokes only a lease whose issuer columns name the caller, and answers " +
+		"ErrLeaseNotOwn (403) for another identity's lease or an unknown id.",
+	"GET /api/v1/agent/access": "GET /agent/access (AgentAccessHandler.Get, ADR-061 A1 §4) is a self-service view of " +
+		"the calling agent identity's own grants: core.AgentAccess refuses any principal that is not an agent " +
+		"machine identity, and lists only what the agent's own literal grants reach (refs and config names, " +
+		"never values or credentials; TestAgentAccess_NoValueOrCredentialInResponse).",
 	"POST /api/v1/dynamic-secrets/configs": "POST /dynamic-secrets/configs (CreateConfig) is authorized INSIDE the " +
 		"handler -- traced to the actual code, not just the group's header comment: " +
 		"DynamicSecretHandler.CreateConfig (server/http/handlers/dynamic_secrets.go) calls " +
