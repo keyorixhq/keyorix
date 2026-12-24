@@ -1,0 +1,1 @@
+ADR-061-A1-AGENT-LEASE-LITERAL-SHORT-OWN	./internal/core	TestAgentLease_SQLite	default-ci	pending	-	ADR-061 Amendment 1 §4: an agent identity leases only through the literal dynamic_secrets.lease grant at the config scope, gets at most 3600 s, cannot renew, and revokes only its own leases on every revoke path (INV-CORE-agent-lease-literal-short-own)

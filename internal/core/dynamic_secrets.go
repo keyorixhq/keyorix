@@ -571,6 +571,10 @@ func (c *KeyorixCore) IssueLease(ctx context.Context, configID uint, ttlSeconds 
 	if err != nil {
 		return nil, err
 	}
+	issuer := leaseIssuerFromContext(ctx, userID)
+	if issuer.agent {
+		ttlSeconds = agentLeaseTTLSeconds(ttlSeconds)
+	}
 	ttl, err := c.dynamicTTL(cfg, ttlSeconds)
 	if err != nil {
 		return nil, err
@@ -623,6 +627,7 @@ func (c *KeyorixCore) IssueLease(ctx context.Context, configID uint, ttlSeconds 
 			expiresAt = actual
 		}
 	}
+	issuedByUser, issuedByMachine := issuer.issuerColumns()
 	lease, err := c.storage.CreateDynamicSecretLease(ctx, &models.DynamicSecretLease{
 		ConfigID:       cfg.ID,
 		LeaseID:        leaseID,
@@ -634,6 +639,9 @@ func (c *KeyorixCore) IssueLease(ctx context.Context, configID uint, ttlSeconds 
 		Status:         "active",
 		IssuedAt:       c.now(),
 		ExpiresAt:      expiresAt,
+
+		IssuedByUserID:            issuedByUser,
+		IssuedByMachineIdentityID: issuedByMachine,
 	})
 	if err != nil {
 		// Also the #2652 path: storage refuses an active lease whose config a
@@ -734,6 +742,12 @@ func (c *KeyorixCore) RevokeLease(ctx context.Context, leaseID string, userID ui
 		// A fault is ErrStorageReadUnavailable, never "lease not found": the
 		// underlying credential may still be live and the revoke must be retried.
 		return classifyReadErrorAs(err, ErrDynamicSecretNotFound, "lease not found")
+	}
+	// ADR-061 A1 §4: an agent identity revokes only the leases it issued, on
+	// every route, whatever else its roles say (secrets.write from an admin role
+	// widens nothing for an agent).
+	if caller := leaseIssuerFromContext(ctx, userID); caller.agent && !caller.owns(lease) {
+		return ErrLeaseNotOwn
 	}
 	// Admit revoke_failed too: a prior revoke whose target drop failed left the underlying
 	// credential LIVE, so it must remain retryable (manually or via the sweep). Only an
@@ -986,6 +1000,9 @@ func (c *KeyorixCore) RevokeExpiredLeases(ctx context.Context, before time.Time)
 // (each revoke is audited per-lease as well). Best-effort: one lease's revoke
 // failure does not stop the others.
 func (c *KeyorixCore) RevokeLeasesForConfig(ctx context.Context, configID, userID uint, reason string) (revoked, failed int, err error) {
+	if leaseIssuerFromContext(ctx, userID).agent {
+		return 0, 0, ErrLeaseNotOwn // the kill switch revokes others' leases (ADR-061 A1 §4)
+	}
 	leases, err := c.storage.ListDynamicSecretLeases(ctx, configID)
 	if err != nil {
 		return 0, 0, err
@@ -1106,6 +1123,10 @@ func (c *KeyorixCore) dynamicTTL(cfg *models.DynamicSecretConfig, override int) 
 // config's MaxTTLSeconds. On backends with a DB-level expiry (PostgreSQL) it also
 // pushes the role's VALID UNTIL forward. Returns the new expiry.
 func (c *KeyorixCore) RenewLease(ctx context.Context, leaseID string, ttlSeconds int, userID uint) (time.Time, error) { // NOSONAR -- cognitive complexity 21, suppress go:S3776
+	// ADR-061 A1 §4: an agent's lease is short and not renewable; it issues anew.
+	if leaseIssuerFromContext(ctx, userID).agent {
+		return time.Time{}, ErrAgentLeaseRenewRefused
+	}
 	lease, err := c.storage.GetDynamicSecretLease(ctx, leaseID)
 	if err != nil {
 		return time.Time{}, classifyReadErrorAs(err, ErrDynamicSecretNotFound, "lease not found")
