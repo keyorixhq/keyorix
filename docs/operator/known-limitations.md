@@ -365,11 +365,11 @@ The status of every runbook gap, with the command or test that proves it, is in
   OIDC and SAML, and for SCIM-managed and `sso:` accounts alike: a user who logs out at the IdP,
   or whose IdP session an administrator kills, stays signed in to Keyorix.
   - You see: nothing; the Keyorix session and any PAT keep working.
-  - Data or access: until the session expires or is refreshed past its ceiling. `session.absolute_ttl`
-    is unset by default, so by default a session refreshes indefinitely. For a SCIM-managed
+  - Data or access: until the session reaches its ceiling, `session.absolute_ttl` (12h after
+    login by default; with `"0"` a session refreshes indefinitely). For a SCIM-managed
     account a SCIM deactivate or delete still ends it at once; for an `sso:` account only a
     Keyorix administrator can.
-  - Workaround: set `session.absolute_ttl` (install-wide, sessions only; there is no SSO-only key
+  - Workaround: lower `session.absolute_ttl` (install-wide, sessions only; there is no SSO-only key
     yet) and disable leavers in Keyorix.
   - Tracked: SCIM-7 and BACKLOG `JIT-OFFBOARDING-GAP`; design in
     [jit-offboarding.md](../design/jit-offboarding.md) (§2a row E5; option (b) back-channel logout,

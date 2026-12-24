@@ -266,9 +266,9 @@ membership:
   validation_mode: "allowlist"
 
 session:
-  # Short-lived session tokens with silent auto-refresh. Omit this whole block to
-  # keep the backward-compatible behaviour: a 24h access window and no absolute
-  # ceiling (a session can be refreshed indefinitely).
+  # Short-lived session tokens with silent auto-refresh. Omitting this whole block
+  # gives the same as the values below: a 24h access window under a 12h absolute
+  # ceiling (ADR-135).
   #
   # access_ttl is how long an issued token is valid before the client must call
   # POST /auth/refresh (which rotates the token and starts a new window). The login
@@ -277,11 +277,11 @@ session:
   access_ttl: "24h"
   # absolute_ttl caps total session lifetime from login. Refreshing the access
   # window can never extend a session past it — once reached, refresh is refused
-  # and the user must re-authenticate. Empty or "0" = no ceiling. The login/refresh
+  # and the user must re-authenticate. Unset = 12h. "0" = no ceiling (a session can
+  # be refreshed forever; the server warns about it at start-up). The login/refresh
   # responses return `absolute_expires_at` when a ceiling is set.
   #
-  # This file sets the 12h ceiling by default (#G37; set absolute_ttl to "" to
-  # restore the old unbounded-refresh behaviour) but keeps access_ttl at 24h. An
+  # This file writes the 12h ceiling explicitly but keeps access_ttl at 24h. An
   # access window longer than the ceiling is cut to it, so a session ends 12h after
   # login whatever access_ttl says. The recommended short-lived
   # configuration also shortens the access window:
