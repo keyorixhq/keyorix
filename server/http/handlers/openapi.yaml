@@ -91,7 +91,7 @@ paths:
     post:
       tags: [Auth]
       summary: Invalidate the supplied bearer token
-      description: Invalidate the current session token, logging the user out immediately.
+      description: Invalidate the current session token, logging the user out immediately, and end every MFA step-up grant of the user (ADR-135 D3), also when other sessions stay live.
       operationId: authLogout
       responses:
         '200': {description: Logged out}
@@ -405,7 +405,7 @@ paths:
     delete:
       tags: [Auth]
       summary: Revoke one of the caller's sessions
-      description: Revoke a specific active session by ID, immediately invalidating its token.
+      description: Revoke a specific active session by ID, immediately invalidating its token, and end every MFA step-up grant of the user (ADR-135 D3).
       operationId: revokeSession
       security: [{bearerAuth: []}]
       parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
@@ -704,7 +704,7 @@ paths:
       description: >-
         Re-verify the caller's TOTP (or a recovery code) without a full re-login. On
         success, opens a 15-minute server-side window permitting reads of "restricted"
-        classified secrets. Blocked under impersonation.
+        classified secrets. A logout or own session revoke ends the window early. Blocked under impersonation.
       operationId: mfaStepUp
       security: [{bearerAuth: []}]
       requestBody:
