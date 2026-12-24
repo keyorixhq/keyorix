@@ -79,12 +79,14 @@ func TestStreamAuthInterceptor_S23_InvalidMachineTokenRejected(t *testing.T) {
 // role_permissions is read only by GetUserIdentity's permission lookup.
 // ---------------------------------------------------------------------------
 
-// TestAuthInterceptor_S23_GetUserIdentityFailureReturnsInternal exercises the
-// branch at auth.go line 287-289 by deliberately corrupting the roles storage
-// after a valid session has been created.  The session token passes validation;
-// the subsequent identity resolution then fails because role_permissions no
-// longer exists, which must produce codes.Internal.
-func TestAuthInterceptor_S23_GetUserIdentityFailureReturnsInternal(t *testing.T) {
+// TestAuthInterceptor_S23_GetUserIdentityFailureReturnsUnavailable exercises the
+// GetUserIdentity error branch of the auth interceptor by deliberately corrupting
+// the roles storage after a valid session has been created.  The session token
+// passes validation; the subsequent identity resolution then fails because
+// role_permissions no longer exists.  That is a storage fault, so it must be
+// refused codes.Unavailable with the fixed outage text, never the cause (#6003;
+// until then this answered codes.Internal).
+func TestAuthInterceptor_S23_GetUserIdentityFailureReturnsUnavailable(t *testing.T) {
 	h := setupAuthHelper(t)
 	defer h.Cleanup()
 
@@ -103,13 +105,14 @@ func TestAuthInterceptor_S23_GetUserIdentityFailureReturnsInternal(t *testing.T)
 		&grpc.UnaryServerInfo{FullMethod: secretMethod}, okHandler(nil))
 
 	require.Error(t, err)
-	assert.Equal(t, codes.Internal, status.Code(err),
-		"a GetUserIdentity storage error must surface as codes.Internal, not panic or leak")
+	assert.Equal(t, codes.Unavailable, status.Code(err),
+		"a GetUserIdentity storage error must surface as codes.Unavailable, not panic or leak")
+	assert.Equal(t, identityLoadUnavailableMessage, status.Convert(err).Message())
 }
 
-// TestStreamAuthInterceptor_S23_GetUserIdentityFailureReturnsInternal confirms
-// the same branch is reachable via the stream interceptor.
-func TestStreamAuthInterceptor_S23_GetUserIdentityFailureReturnsInternal(t *testing.T) {
+// TestStreamAuthInterceptor_S23_GetUserIdentityFailureReturnsUnavailable confirms
+// the same branch, with the same answer, via the stream interceptor.
+func TestStreamAuthInterceptor_S23_GetUserIdentityFailureReturnsUnavailable(t *testing.T) {
 	h := setupAuthHelper(t)
 	defer h.Cleanup()
 
@@ -125,8 +128,9 @@ func TestStreamAuthInterceptor_S23_GetUserIdentityFailureReturnsInternal(t *test
 		func(_ any, _ grpc.ServerStream) error { return nil })
 
 	require.Error(t, err)
-	assert.Equal(t, codes.Internal, status.Code(err),
-		"a GetUserIdentity storage error must surface as codes.Internal over a stream")
+	assert.Equal(t, codes.Unavailable, status.Code(err),
+		"a GetUserIdentity storage error must surface as codes.Unavailable over a stream")
+	assert.Equal(t, identityLoadUnavailableMessage, status.Convert(err).Message())
 }
 
 // ---------------------------------------------------------------------------

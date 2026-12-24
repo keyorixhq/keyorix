@@ -146,14 +146,12 @@ func TestAuthorizeLookup_ScanFaultIsOutageNotVerdict(t *testing.T) {
 		op, want, refusal string
 		allowToken        bool   // the share token is allowed unfaulted (secret reads)
 		mustArm           string // a method the request must read, or the fixture is broken
-		// identityLoad: a read the gRPC auth interceptor makes to load the caller's
-		// identity before any authorization decision. Judged by oracle (h) only: it
-		// answers Internal for every fault shape, a separate defect (#6003).
-		identityLoad string
 	}{
-		{"REST secret", "HTTP 503", "HTTP 403: {\"code\":403,\"error\":\"Forbidden\",\"message\":\"Insufficient permissions\"}\n", true, "ListSharesBySecret", ""},
-		{"gRPC secret", codes.Unavailable.String(), "PermissionDenied: insufficient permissions", true, "ListSharesBySecret", "GetUserPermissions"},
-		{"REST owned", "HTTP 503", "", false, "GetUserRoleScopes", ""},
+		{"REST secret", "HTTP 503", "HTTP 403: {\"code\":403,\"error\":\"Forbidden\",\"message\":\"Insufficient permissions\"}\n", true, "ListSharesBySecret"},
+		// The gRPC auth interceptor's identity load (GetUserPermissions) is judged
+		// like every other lookup: Unavailable with the same text (#6003).
+		{"gRPC secret", codes.Unavailable.String(), "PermissionDenied: insufficient permissions", true, "ListSharesBySecret"},
+		{"REST owned", "HTTP 503", "", false, "GetUserRoleScopes"},
 	} {
 		t.Run(tc.op, func(t *testing.T) {
 			token := a.plainToken
@@ -197,10 +195,6 @@ func TestAuthorizeLookup_ScanFaultIsOutageNotVerdict(t *testing.T) {
 				in := oracleInput{op: tc.op, method: method, kind: faultstorage.KindError, nth: nth, result: res}
 				if isVerdictShapedAnswer(res) {
 					t.Errorf("%s: %s", label, lookupVerdictViolationAny(in))
-				}
-				if method == tc.identityLoad {
-					t.Logf("%s (identity load, oracle (h) only): %s", label, res.Detail)
-					continue
 				}
 				if !strings.HasPrefix(res.Detail, tc.want) {
 					t.Errorf("%s: want %s, got %s", label, tc.want, res.Detail)
