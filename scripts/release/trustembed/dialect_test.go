@@ -78,8 +78,8 @@ func TestTrustKeysGateSameVerdictUnderEveryShell(t *testing.T) {
 // pipeline feeds a loop or a brace group (an `exit` there ends the whole script under ksh93 and
 // only the subshell elsewhere). It reads the text; it does not prove the scripts portable.
 func TestTrustKeysScriptDialectRules(t *testing.T) {
-	for _, name := range []string{"trust-keys.sh", "trust-fingerprints.sh"} {
-		src, err := os.ReadFile(filepath.Join(repoRoot, "scripts/release", name))
+	for _, name := range []string{"scripts/release/trust-keys.sh", "scripts/release/trust-fingerprints.sh"} {
+		src, err := os.ReadFile(filepath.Join(repoRoot, name))
 		if err != nil {
 			t.Fatal(err)
 		}
