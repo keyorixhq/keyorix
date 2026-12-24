@@ -87,3 +87,19 @@ func TestRepairRow_ResealErrorsNameRepairRow(t *testing.T) {
 		assert.True(t, strings.HasPrefix(err.Error(), "repair-row: "), "%v", err)
 	})
 }
+
+// TestRestartChain_ResealErrorsNameRestartChain: after a segment restart the
+// re-seal's errors name restart-chain, the command the operator ran, not
+// accept-loss.
+func TestRestartChain_ResealErrorsNameRestartChain(t *testing.T) {
+	f := brokenAtFive(t)
+	line, _ := f.signedRestart(5)
+	_, err := f.c.ApplyAuditSegmentRestart(f.ctx, line, f.writer())
+	require.NoError(t, err)
+
+	head, err := f.c.storage.MaxAuditEventID(f.ctx)
+	require.NoError(t, err)
+	_, _, err = f.c.resealAuditCheckpoint(f.ctx, false, AuditSealCount{HeadID: head, HeadHash: strings.Repeat("0", 64)})
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(err.Error(), "restart-chain: "), "%v", err)
+}

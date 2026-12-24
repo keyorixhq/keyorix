@@ -1229,12 +1229,19 @@ func (c *KeyorixCore) auditSealPinProblem(ctx context.Context, pin AuditSealCoun
 }
 
 // sealOpName is the command the newest seal record belongs to, for the
-// re-seal's errors: repair-row for a row repair, accept-loss otherwise.
+// re-seal's errors: repair-row for a row repair, restart-chain for a segment
+// restart, accept-loss otherwise.
 func (c *KeyorixCore) sealOpName() string {
 	c.auditSealMu.Lock()
 	defer c.auditSealMu.Unlock()
-	if n := len(c.auditSealRecs); n > 0 && c.auditSealRecs[n-1].isRepair() {
+	n := len(c.auditSealRecs)
+	switch {
+	case n == 0:
+		return "accept-loss"
+	case c.auditSealRecs[n-1].isRepair():
 		return "repair-row"
+	case c.auditSealRecs[n-1].isRestart():
+		return "restart-chain"
 	}
 	return "accept-loss"
 }
