@@ -2,7 +2,11 @@
 
 **Status:** Accepted (Andrei, 2026-12-22). Andrei decided on 2026-12-10 to build this ("do
 it", #4824) and on 2026-12-22 accepted decisions D1 to D7 (§13) together with the
-FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. Nothing is built.
+FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. **As built (2026-12-24, `main`, in no release
+yet):** the #5926 fix, hash v3 and the version registry, the restart record format and the
+`RESTARTED` verdict, the notice (D7), and `admin audit restart-chain` with `--confirm --plan` and
+`--resume-seal` (#6024). Not built: the drill, and exit 7 in `keyorix audit verify` (it exits 1;
+section 11).
 **Date:** 2026-12-18, revised 2026-12-22
 **Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
 version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),
@@ -75,7 +79,7 @@ Nothing is rewritten or deleted.
   every break is new code in both.
 - The row hash is unkeyed (`internal/auditverify/hash.go`). The verifier tries the v2 TLV and
   the pre-#1452 encodings on every row; nothing in the row says which one it is. The hash-v3
-  amendment of ADR-029 (accepted 2026-12-22, not built) adds `audit_events.hash_version` and
+  amendment of ADR-029 (accepted 2026-12-22, built: `audit_events.hash_version`, `models.go`) adds `audit_events.hash_version` and
   the **version registry**: NULL = legacy trial; a registered value is verified with its
   encoder only; any other value is BROKEN; a NULL row after any non-NULL row is BROKEN; a value
   is never reused. Value 4 is reserved there for this ADR's genesis row.
@@ -98,7 +102,8 @@ Nothing is rewritten or deleted.
   genesis constant, does it write the **restart anchor** of #4351. Both carry the cumulative
   count of purged chained rows (#3257). `readAuditSeals` does not require the in-chain event
   of a seal record when the anchor proves it was purged. The purge does not look at the
-  verdict, and on a broken chain it can bring the verdict back to VALID. That is issue #5926,
+  verdict, and on a broken chain it can bring the verdict back to VALID. That was issue #5926
+  (closed 2026-12-23, fixed: §10.1 rule 7, the v4 retention anchor's `purged_break`),
   reproduced on SQLite and PostgreSQL in the ADR-134-REVISE-1 session.
 
 ## 3. What must hold
@@ -726,7 +731,10 @@ Nothing else breaks: chains without a segment restart verify as they do under ha
      written, it reads VALID online and INDETERMINATE offline, the same verdict it gave
      before the fix.
    - The way out is a segment restart, not another purge. Session 4 defines how a segment
-     restart takes up the break that the anchor carries. Until then the verdict stays BROKEN.
+     restart takes up the break that the anchor carries. As built: a chain with a restart record is
+     walked from the genesis row of its current segment and the anchor's purged break is not
+     applied again there (`internal/core/audit_seal_restart.go:225-227`); without a restart the
+     verdict stays BROKEN.
 8. Partition `DETACH`/`DROP` (ADR-132 step 2) is the same purge and follows the same rules.
 
 - **Backup and restore.** `admin backup` copies the seal row and every row. `admin restore`
@@ -930,6 +938,16 @@ New invariants with the implementation (as `INVARIANTS.d/` fragments):
    the metric label (`kind="restart"`, the observability owner), an `upgrading.d` note.
    Container and Kubernetes checks wait for the e2e VM.
 
+**As built (2026-12-24).** Sessions 2, 3 and 5 are on `main`, and session 4 as far as the command
+(`server/admin/audit_restart_chain.go`, #6024): plan, `--confirm --plan <digest>`, `--resume-seal`
+and the `RESTARTED` verdict with exit 7 in `admin verify-audit`. `keyorix audit verify` prints
+`RESTARTED` but exits 1 (`cli/cmd/audit.go:223-226`: the CLI's codes stop at 6), so D3's "exit 7
+in both tools" is not yet true. The drill is not built (`scripts/drills/` has only
+`repair-row.sh`). The `kind="restart"` metric label exists
+(`internal/core/audit_verify_metrics.go:186`). Not built (no reference to an unfinished restart in
+`internal/core/audit_retention.go`, `internal/core/audit_chain_migrate.go` or `internal/encryptionops`):
+the refusal of a purge, `rotate-kek` and `migrate-provider` while a restart is unfinished.
+
 ## 12. Docs that change when it is built
 
 - [Runbook](operator/audit-chain-break-runbook.md):
@@ -950,7 +968,8 @@ New invariants with the implementation (as `INVARIANTS.d/` fragments):
 - An `upgrading.d` note: exit 7, the new verdict and status, and upgrade every replica before
   the first start after a segment restart.
 
-Until then these documents point at this ADR as the accepted design, not yet built.
+As built, these documents describe the command, the verdict and the notice as on `main` and in no
+release yet; they say what is not built (the drill, exit 7 in `keyorix audit verify`).
 
 ## 13. Decisions (Andrei, 2026-12-22)
 
