@@ -292,7 +292,7 @@ var complianceReportCmd = &cobra.Command{
 			fmt.Println("*** DEGRADED SNAPSHOT — one or more controls could not be collected this run ***")
 			fmt.Println("*** Affected fields below hold an UNKNOWN value, NOT a verified-clean one.   ***")
 			for _, reason := range p.DegradedReasons {
-				fmt.Printf("    - %s\n", reason)
+				fmt.Printf("    - %s\n", cliout.SanitizeForTerminal(reason))
 			}
 			fmt.Println()
 		}
