@@ -86,10 +86,11 @@ func TestAuditSeal_AcceptLoss_ChainMovedAfterPlan_Refused(t *testing.T) {
 			plan, err := sealResumePlan(t, c, sealReq())
 			require.NoError(t, err)
 			require.True(t, plan.Resume, "precondition: the acceptance resumes")
-			require.Greater(t, plan.chain.HeadID, resume+2, "precondition: rows above the gap to delete")
-			// The plan-to-apply window itself: the resume path has no hook
-			// before the pin.
-			require.NoError(t, e.db.Exec("DELETE FROM audit_events WHERE id > ?", plan.chain.HeadID-2).Error)
+			require.Greater(t, plan.After.HeadID, resume+2, "precondition: rows above the gap to delete")
+			// The plan-to-apply window itself (the resume path has no hook
+			// before the pin): remove the head the record names, which the
+			// resume walk passed through, and every row above it.
+			require.NoError(t, e.db.Exec("DELETE FROM audit_events WHERE id > ?", plan.After.HeadID-2).Error)
 
 			_, err = c.AcceptAuditLoss(ctx, plan)
 			require.Error(t, err, "a resumed acceptance over rows lost after its plan must fail")
