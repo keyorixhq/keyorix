@@ -62,6 +62,11 @@ type ComplianceEvidence struct {
 	// AccessRequests is every project access request (dual-control workflow, #257),
 	// across all projects — the record set the AccessRequests posture rollup counts.
 	AccessRequests []*models.AccessRequest `json:"access_requests"`
+	// Segments are the closed, broken segments of a restarted audit chain
+	// (ADR-134 §6.4); empty when the chain was never restarted. IntegrityNotice
+	// is the notice text every audit response carries.
+	Segments        []AuditClosedSegment `json:"segments"`
+	IntegrityNotice string               `json:"integrity_notice,omitempty"`
 }
 
 // GenerateComplianceEvidence assembles the evidence pack. Like the posture, it is an
@@ -94,6 +99,7 @@ func (c *KeyorixCore) GenerateComplianceEvidence(ctx context.Context) (*Complian
 		SoDViolations:   []SoDViolation{},
 		RiskExceptions:  []*RiskExceptionView{},
 		AccessRequests:  []*models.AccessRequest{},
+		Segments:        []AuditClosedSegment{},
 	}
 
 	// Active risk exceptions (the governed-acceptance register) — the snapshot's one
@@ -137,6 +143,14 @@ func (c *KeyorixCore) GenerateComplianceEvidence(ctx context.Context) (*Complian
 		}
 	} else if snap.auditChainErr != nil {
 		posture.degrade("evidence:audit_anchor", snap.auditChainErr)
+	}
+
+	// A restarted chain's closed segments (ADR-134 §6.4). A read failure is not
+	// "none": it degrades the pack like every other section.
+	if notice, nerr := c.AuditIntegrityNotice(ctx); nerr != nil {
+		posture.degrade("evidence:audit_segments", nerr)
+	} else if notice != nil {
+		ev.Segments, ev.IntegrityNotice = notice.Segments, notice.Message
 	}
 
 	// Overdue rotations (deployment-wide) — shared with the posture's own Rotation

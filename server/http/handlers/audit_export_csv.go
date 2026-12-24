@@ -5,6 +5,7 @@ package handlers
 
 import (
 	"encoding/csv"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -66,9 +67,21 @@ func (h *AuditHandler) ExportAuditLogsCSV(w http.ResponseWriter, r *http.Request
 				}
 				return
 			}
+			// ADR-134 §6.4: the notice is the first line of the file, so a copy of the
+			// file carries it (an HTTP header would not survive the download). Read
+			// before any header is set, so a failure is a plain 500.
+			notice, nerr := h.coreService.AuditIntegrityNotice(r.Context())
+			if nerr != nil {
+				log.Printf("audit export.csv: reading the integrity notice: %v", nerr)
+				sendError(w, "InternalServerError", "Failed to read the audit integrity notice", http.StatusInternalServerError, nil)
+				return
+			}
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Content-Disposition", `attachment; filename="audit-export.csv"`)
+			if notice != nil {
+				_, _ = io.WriteString(w, "# "+notice.Message+"\n") // nosemgrep: go.lang.security.audit.xss.no-io-writestring-to-responsewriter.no-io-writestring-to-responsewriter -- text/csv attachment with nosniff, never HTML; the message is server-built from record ids and dates
+			}
 			cw = csv.NewWriter(w)
 			_ = cw.Write([]string{
 				"id", "event_time", "event_type", "actor", "actor_type",
