@@ -1,7 +1,7 @@
 package http
 
 // ADR-061 Amendment 1 §4 (PR 5) at the REST transport: the by-reference lease
-// route and revoke-own, through the real router and
+// route, revoke-own, and the agent access view, through the real router and
 // real bearer tokens. The core cases (TTL, ceiling, other identity's lease,
 // lookup failure) are in internal/core/agent_lease_test.go.
 
@@ -135,4 +135,68 @@ func TestAgentLease_HTTPIssueByRefAndRevokeOwn(t *testing.T) {
 		assert.Equal(t, tc.want, rec.Code, "%s: %s", name, rec.Body.String())
 	}
 	assert.Len(t, fake.Issued, 1, "only the first issue minted")
+}
+
+// TestAgentAccess_NoValueOrCredentialInResponse is the oracle for the access
+// view: after the agent has read nothing but holds a released secret and has
+// issued a lease, the view lists the secret ref (released) and the config ref,
+// and neither the secret value, the lease id nor any part of the lease
+// credential (or the config's admin DSN) appears anywhere in the response.
+func TestAgentAccess_NoValueOrCredentialInResponse(t *testing.T) {
+	w, _ := buildAgentLeaseWorld(t)
+	const value = "ORACLE-SECRET-VALUE-7f3a"
+	w.newSecret(t, "oracle-secret", value, w.envID)
+	lease := issueByRef(t, w, w.tokens["agent-leaser"])
+
+	rec := serveREST(w, "/api/v1/agent/access", w.tokens["agent-leaser"], "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	body := rec.Body.String()
+	for what, secret := range map[string]string{
+		"secret value": value, "lease id": lease.Data.LeaseID, "lease username": lease.Data.Username,
+		"lease password": lease.Data.Password, "admin DSN password": "s3cr3t",
+	} {
+		assert.NotContains(t, body, secret, "the access view must never carry the %s", what)
+	}
+
+	var got struct {
+		Data core.AgentAccess `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	var refs []string
+	for _, s := range got.Data.Secrets {
+		refs = append(refs, s.Ref)
+		if s.Ref == "guardproj/prod/oracle-secret" {
+			assert.True(t, s.Released, "agent-leaser holds secrets.release_to_agent")
+		}
+	}
+	assert.Contains(t, refs, "guardproj/prod/oracle-secret", "premise: the secret is listed, so its absence of value is meaningful")
+	require.Len(t, got.Data.DynamicConfigs, 1)
+	assert.Equal(t, agentLeaseHTTPRef, got.Data.DynamicConfigs[0].Ref)
+	assert.Equal(t, "postgres", got.Data.DynamicConfigs[0].BackendType)
+	assert.Equal(t, 900, got.Data.LeaseDefaultTTLSeconds)
+	assert.Equal(t, 3600, got.Data.LeaseMaxTTLSeconds)
+
+	// agent-released reads but holds no lease permission: refs, no configs, and
+	// the release flag follows its grant.
+	rec = serveREST(w, "/api/v1/agent/access", w.tokens["agent-released"], "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), value)
+	got.Data = core.AgentAccess{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Empty(t, got.Data.DynamicConfigs)
+	assert.NotEmpty(t, got.Data.Secrets)
+
+	rec = serveREST(w, "/api/v1/agent/access", w.tokens["agent-unreleased"], "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	got.Data = core.AgentAccess{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	for _, s := range got.Data.Secrets {
+		assert.False(t, s.Released, "%s: agent-unreleased holds no release grant", s.Ref)
+	}
+
+	// Not an agent: the service identity and the session are refused.
+	for _, label := range []string{"machine", "session"} {
+		rec = serveREST(w, "/api/v1/agent/access", w.tokens[label], "")
+		assert.Equal(t, http.StatusForbidden, rec.Code, "%s: %s", label, rec.Body.String())
+	}
 }

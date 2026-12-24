@@ -86,3 +86,37 @@ func (h *DynamicSecretHandler) RevokeOwnLease(w http.ResponseWriter, r *http.Req
 	}
 	sendSuccess(w, map[string]any{"lease_id": leaseID, "status": "revoked"}, "Lease revoked.")
 }
+
+// AgentAccessHandler serves the calling agent's read-only access view.
+type AgentAccessHandler struct {
+	coreService *core.KeyorixCore
+}
+
+// NewAgentAccessHandler creates an AgentAccessHandler.
+func NewAgentAccessHandler(coreService *core.KeyorixCore) *AgentAccessHandler {
+	return &AgentAccessHandler{coreService: coreService}
+}
+
+// Get handles GET /api/v1/agent/access: the secret refs the calling agent
+// identity may read (each marked released or not) and the dynamic configs it
+// may lease from. Never a value or a credential. Any other principal is 403.
+func (h *AgentAccessHandler) Get(w http.ResponseWriter, r *http.Request) {
+	if _, ok := mustGetUser(w, r); !ok {
+		return
+	}
+	view, err := h.coreService.AgentAccess(r.Context())
+	if err != nil {
+		if errors.Is(err, core.ErrPermissionDenied) {
+			sendError(w, "Forbidden", err.Error(), http.StatusForbidden, nil)
+			return
+		}
+		if sendStorageUnavailable(w, err) {
+			return
+		}
+		refuseUnlessAuthorized(w, r, false, err, func() {
+			sendError(w, "Forbidden", "Insufficient permissions", http.StatusForbidden, nil)
+		})
+		return
+	}
+	sendSuccess(w, view, "Access view of the calling agent identity.")
+}
