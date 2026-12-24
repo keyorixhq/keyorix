@@ -42,13 +42,13 @@ func isStringFlag(f *pflag.Flag) bool {
 
 // TestSecretFlagRegistry derives the list of secret-bearing flags from the cobra tree (the
 // tree is the source of truth, not a hand-kept list) and requires every candidate to be in
-// exactly one of three states:
+// exactly one of two states (INV-CLI-secrets-never-on-argv: a secret is never accepted on
+// argv, so "warn and accept" is not an end state; help text that says INSECURE does not
+// classify a flag):
 //
 //  1. refused: in refusedSecretFlags, hidden from --help, and the refusal names an
 //     env/stdin/file/prompt alternative;
-//  2. warned: the help text says "INSECURE on the command line" and names the same kind
-//     of alternative;
-//  3. reviewed: on the short, reasoned allow-list (reviewedNonSecretStringFlags or
+//  2. reviewed: on the short, reasoned allow-list (reviewedNonSecretStringFlags or
 //     notSecretFlags).
 //
 // A new --api-key, --token or --dsn therefore fails here until it is classified. It does
@@ -106,21 +106,15 @@ func TestSecretFlagRegistry(t *testing.T) {
 				}
 				return
 			}
-			if strings.Contains(f.Usage, "INSECURE on the command line") {
-				if !registryAlternativeRE.MatchString(f.Usage) {
-					t.Errorf("%s warns INSECURE but names no env/stdin/file/prompt alternative: %q", key, f.Usage)
-				}
-				return
-			}
 			if _, ok := reviewedNonSecretStringFlags[key]; ok {
 				return
 			}
 			if _, ok := notSecretFlags[key]; ok {
 				return
 			}
-			t.Errorf("%s looks secret-bearing (name matches %s or help says insecure) but is not refused, "+
-				"does not carry the \"INSECURE on the command line\" help text with an alternative, and is not reviewed: "+
-				"classify it in secretflags.go (refusedSecretFlags / notSecretFlags) or reviewedNonSecretStringFlags", key, registryNameRE)
+			t.Errorf("%s looks secret-bearing (name matches %s or help says insecure) but is neither refused nor reviewed: "+
+				"a secret is never accepted on argv, so classify it in secretflags.go (refusedSecretFlags / notSecretFlags) "+
+				"or reviewedNonSecretStringFlags; help text that merely warns INSECURE does not count", key, registryNameRE)
 		})
 	}
 	walk(rootCmd)
