@@ -243,6 +243,8 @@ type auditSegmentStart struct {
 // checkAuditSegments applies ADR-134 §6.1 to the closed segments and genesis
 // rows of restarts (authenticated, in seq order): broken is set when the chain
 // reads broken. The rules and their order are auditverify.checkSegments'.
+// restarts is read from the database by walkRestartedChain, never supplied by a caller.
+// nosemgrep: keyorix-unbounded-bulk-slice-param -- internal slice of authenticated restart seals read from storage, not a request parameter
 func (c *KeyorixCore) checkAuditSegments(ctx context.Context, restarts []*auditSeal, gaps []sealedGap, anchor *storage.AuditChainAnchor) (*auditSegmentStart, *storage.AuditChainVerification, error) {
 	brokenAt := func(id uint, reason string) (*auditSegmentStart, *storage.AuditChainVerification, error) {
 		return nil, sealedWalkBroken(&storage.AuditChainVerification{}, id, reason), nil
