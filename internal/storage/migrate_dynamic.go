@@ -53,6 +53,8 @@ func createDynamicSecretTables(db *gorm.DB, exec func(string) error, dynConfigEx
 		if err := db.AutoMigrate(&models.DynamicSecretLease{}); err != nil {
 			return fmt.Errorf("failed to migrate dynamic_secret_leases table: %w", err)
 		}
+	} else if err := addDynamicLeaseIssuerColumns(db, exec); err != nil {
+		return err
 	}
 	// At most one dynamic-secret config may exist per (project, environment, name)
 	// (#462), matching DynamicSecretConfig's own doc comment. The struct carries no
@@ -66,4 +68,22 @@ func createDynamicSecretTables(db *gorm.DB, exec func(string) error, dynConfigEx
 		}
 	}
 	return nil
+}
+
+// addDynamicLeaseIssuerColumns adds the lease issuer columns (ADR-061 Amendment 1
+// §4, schema epoch 16) to an existing dynamic_secret_leases table. Nullable, no
+// backfill: a lease that predates them has no recorded issuer, so revoke-own
+// refuses it (the safe direction) and secrets.write holders revoke it as before.
+// Migrator().AddColumn so the type matches a fresh install (bigint on Postgres,
+// INTEGER on SQLite), as for machine_identity_credentials.issued_by_credential_id.
+func addDynamicLeaseIssuerColumns(db *gorm.DB, exec func(string) error) error {
+	m := db.Migrator()
+	for _, field := range []string{"IssuedByUserID", "IssuedByMachineIdentityID"} {
+		if !m.HasColumn(&models.DynamicSecretLease{}, field) {
+			if err := m.AddColumn(&models.DynamicSecretLease{}, field); err != nil {
+				return fmt.Errorf("failed to add dynamic_secret_leases.%s column: %w", field, err)
+			}
+		}
+	}
+	return exec("CREATE INDEX IF NOT EXISTS idx_dynamic_secret_leases_issued_by_machine_identity_id ON dynamic_secret_leases (issued_by_machine_identity_id)")
 }

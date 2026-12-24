@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 15
+const currentSchemaEpoch = 16
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -152,6 +152,11 @@ const schemaEpochMetadataKey = "schema_epoch"
 // replica starts: a replica already running does not re-check the floor, and the Helm
 // chart's RollingUpdate (server.replicas > 1) would keep one serving, so the upgrade
 // note gives a scale-to-zero procedure (docs/upgrading.d/audit-hash-version-3.md).
+//
+// Epoch 16 (dynamic_secret_leases.issued_by_user_id and issued_by_machine_identity_id,
+// ADR-061 Amendment 1 §4) leaves it at 15: nullable columns an epoch-15 replica never
+// writes, so a lease it issues has no recorded issuer and revoke-own refuses it (the
+// safe direction); secrets.write holders revoke it exactly as before.
 const minCompatibleSchemaEpoch = 15
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's

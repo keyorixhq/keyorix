@@ -59,14 +59,17 @@
 // 14 -> 15 for audit_events.hash_version (AUDIT-HASH-V3-1, ADR-029 amendment "hash
 // version 3"). An epoch-14 binary appends rows with a NULL version, which after the
 // first version-3 row breaks the chain for good, so the floor is raised to 15.
+// 15 -> 16 for dynamic_secret_leases.issued_by_user_id and issued_by_machine_identity_id
+// (ADR-061 Amendment 1 §4, A1-LEASE-1): nullable, never written by an epoch-15 binary,
+// whose leases then have no issuer and are refused by revoke-own. The floor stays 15.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is15_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 15 {
+func TestCurrentSchemaEpoch_Is16_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 16 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 15) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 16) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+
