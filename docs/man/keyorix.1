@@ -2149,6 +2149,8 @@ Usage: \fBkeyorix machine token [command]\fR
 .SS keyorix machine token issue
 Issue a new bearer token for a machine identity
 .PP
+Issue a new bearer token for a machine identity. The token expires after 90 days unless \-\-expires\-in\-days sets another lifetime; \-\-never\-expires issues a token that never expires. The expiry date is printed with the token.
+.PP
 Usage: \fBkeyorix machine token issue <name|id> [flags]\fR
 .PP
 Examples:
@@ -2159,6 +2161,9 @@ keyorix machine token issue ci\-deployer \-\-project payments \-\-name github\-a
 
 # Or write it to a new 0600 file, so it never appears in your terminal or shell history
 keyorix machine token issue ci\-deployer \-\-project payments \-\-name github\-actions \-\-output\-file ./ci.token
+
+# Without \-\-expires\-in\-days the token expires after 90 days; a token that never expires must be asked for
+keyorix machine token issue ci\-deployer \-\-project payments \-\-name legacy\-cron \-\-never\-expires
 .fi
 .PP
 Flags:
@@ -2167,10 +2172,13 @@ Flags:
 Data classification: public | internal | confidential | restricted
 .TP
 \fB\-\-expires\-in\-days\fR \fIint\fR
-Token lifetime in days (0 = never expires)
+Token lifetime in days, 1\-36500 (default: 90 days)
 .TP
 \fB\-\-name\fR \fIstring\fR
 Token label (required)
+.TP
+\fB\-\-never\-expires\fR
+Issue a token that never expires (cannot be combined with \-\-expires\-in\-days)
 .TP
 \fB\-\-output\-file\fR \fIstring\fR
 Write the token to this new file (mode 0600, refuses to overwrite) instead of printing it, so it never passes through terminal scrollback or shell history

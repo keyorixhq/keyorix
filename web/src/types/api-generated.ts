@@ -9757,15 +9757,17 @@ export interface operations {
             content: {
                 "application/json": {
                     name: string;
-                    /** @description Optional; omit or 0 for no expiry */
+                    /** @description Lifetime in days, 1..36500; omit or 0 for the 90-day default */
                     expires_in_days?: number;
+                    /** @description Issue a token that never expires; refused (400) together with expires_in_days > 0 */
+                    never_expires?: boolean;
                     /** @description Data classification: public | internal | confidential | restricted */
                     classification?: string;
                 };
             };
         };
         responses: {
-            /** @description Envelope with `data.token` (raw token, returned ONCE), `data.id`, `data.prefix`, and `data.expires_at`. */
+            /** @description Envelope with `data.token` (raw token, returned ONCE), `data.id`, `data.prefix`, and `data.expires_at` (null only for a never_expires token). */
             201: {
                 headers: {
                     [name: string]: unknown;
