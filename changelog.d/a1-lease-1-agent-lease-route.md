@@ -1,0 +1,7 @@
+### Added
+
+- **Agent leases by reference and the agent access view (ADR-061 Amendment 1, step 5 of 8).** `POST /api/v1/dynamic-secrets/issue?ref=project/env/config-name` issues a dynamic-secret lease from the config the reference names; it needs `dynamic_secrets.lease` or `secrets.write` at that project and environment, and an `agent` machine identity needs a role listing `dynamic_secrets.lease` (`project_agent`); admin roles, `secrets.write` and the bypass flag do not count for an agent. An unknown project or environment answers the same 403 as no authority; an unknown config at an authorized scope answers 404. `POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own` revokes a lease only for the identity that issued it (another identity's lease or an unknown id: 403). `GET /api/v1/agent/access` lists, for the calling `agent` identity only, the secret references it may read (each marked released or not) and the dynamic configs it may lease from, never a value or a credential.
+
+### Security
+
+- **An `agent` identity's leases are short and its own.** A lease issued by an `agent` identity lasts 900 seconds by default and at most 3600 seconds (a longer request is lowered); an `agent` identity cannot renew a lease, and on every revoke route (single, revoke-all, revoke-own) it can revoke only the leases it issued. Each lease now records the user or machine identity that issued it (schema epoch 16); leases issued before the upgrade have no recorded issuer and cannot be revoked through revoke-own.
