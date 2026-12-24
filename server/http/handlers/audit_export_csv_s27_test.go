@@ -90,7 +90,7 @@ func TestAuditCSVActorName_NilID(t *testing.T) {
 func TestExportAuditLogsCSV_SuccessFalse(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}))
+	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.SystemMetadata{}))
 
 	fals := false
 	require.NoError(t, db.Create(&models.AuditEvent{

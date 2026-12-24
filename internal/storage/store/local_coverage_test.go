@@ -402,6 +402,7 @@ func TestPurgeDeletedUsersBefore_Cov_PurgesWithImpersonation(t *testing.T) {
 		&models.Session{},
 		&models.SecretACL{}, &models.AccessRequest{},
 	)
+	require.NoError(t, ls.db.AutoMigrate(userPurgeCascadeModels()...))
 	ctx := context.Background()
 	now := time.Now()
 

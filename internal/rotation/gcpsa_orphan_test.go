@@ -28,6 +28,10 @@ import (
 
 const orphanGCPRef = "rot@proj.iam.gserviceaccount.com"
 
+// orphanGCPKeyBase is how an error names a key: our own service-account name plus the key id
+// from the reply (gcpKeyNameForError), not the reply's own name text.
+const orphanGCPKeyBase = "projects/-/serviceAccounts/" + orphanGCPRef + "/keys/"
+
 // orphanFakeGCP creates the key in its store and then fails the reply with createErr
 // (returning replyName, if set, as a reply that named the key but whose data was unreadable).
 type orphanFakeGCP struct {
@@ -111,7 +115,7 @@ func TestGCPSAUnreadableCreateReply_NamesNewKeyDeletesNothing(t *testing.T) {
 	stored, err := f.run(context.Background(), t)
 	assertGCPOrphanErr(t, err, stored)
 	require.ErrorIs(t, err, errReplyLost)
-	assert.Contains(t, err.Error(), "may be live and unrecorded: keys/new1")
+	assert.Contains(t, err.Error(), "may be live and unrecorded: "+orphanGCPKeyBase+"new1")
 	assert.NotContains(t, err.Error(), "keys/old")
 	f.assertNothingDeleted(t)
 	assert.Equal(t, []string{"list", "create", "list"}, f.calls)
@@ -125,7 +129,7 @@ func TestGCPSAUnreadableCreateReply_ConcurrentKey_NamesCandidates(t *testing.T) 
 	}}
 	stored, err := f.run(context.Background(), t)
 	assertGCPOrphanErr(t, err, stored)
-	assert.Contains(t, err.Error(), "[keys/new1 keys/peer]")
+	assert.Contains(t, err.Error(), "["+orphanGCPKeyBase+"new1 "+orphanGCPKeyBase+"peer]")
 	f.assertNothingDeleted(t)
 }
 
@@ -245,7 +249,7 @@ func TestGCPSAUnreadableCreateReply_RealClientStatusClassification(t *testing.T)
 			assertGCPOrphanErr(t, err, stored)
 			assert.Equal(t, tc.wantLog, s.log)
 			if tc.wantName {
-				assert.Contains(t, err.Error(), gcpHostileKeyBase+"new1")
+				assert.Contains(t, err.Error(), orphanGCPKeyBase+"new1")
 			}
 		})
 	}

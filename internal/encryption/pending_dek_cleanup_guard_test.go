@@ -24,15 +24,13 @@ var cleanPendingDEKCallRe = regexp.MustCompile(`\.CleanPendingDEK\(\)`)
 // else must go through RecoverInterruptedRotation(db), which promotes it when
 // the redo marker committed.
 var allowedCleanPendingDEKCalls = map[string]int{
-	// RecoverInterruptedRotation itself (no DB, no table, no marker, a marker
-	// whose pending-DEK hash is not this directory's pending file: KEY-HYGIENE-1
-	// F12), the Service wrapper's delegation to the key manager, and
+	// The Service wrapper's delegation to the key manager, and
 	// settleUnboundRedoMarker, which removes a pending file that a hashless
-	// marker met and that unwraps to the active DEK (REVFIX-5512-1).
-	"internal/encryption/service_rotation.go": 6,
-	// The remote-storage branch: a remote backend runs no local sweep, so no
-	// marker can exist.
-	"server/boot_encryption.go": 1,
+	// marker met and that unwraps to the active DEK (REVFIX-5512-1). A start
+	// moves every other unclaimed pending file aside or refuses
+	// (settleUnmarkedPendingDEK, KEYS-ROTATE-FIX-1): no remote-storage, no-table,
+	// no-marker or hash-mismatch deletion is left.
+	"internal/encryption/service_rotation.go": 2,
 }
 
 // TestCleanPendingDEK_OnlyBehindTheRedoMarker fails when a production file

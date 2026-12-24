@@ -114,8 +114,8 @@ flowchart TB
   (`SuspendUser` and `DeleteUser` in `internal/core` both revoke every PAT
   and delete every session in the same transaction), until each PAT's own
   expiry passes, or until the session lifetime ends. The last bound is
-  weak by default: `session.absolute_ttl` is unset, so a session refreshes
-  indefinitely (`SessionConfig.GetAbsoluteTTL`). The inactivity sweep
+  12h by default (`session.absolute_ttl`, `SessionConfig.GetAbsoluteTTL`);
+  only an explicit `"0"` lets a session refresh indefinitely. The inactivity sweep
   (`SuspendInactiveUsers`, `internal/core/inactivity_suspend.go`) is **not
   scheduled**: its only caller is the on-demand
   `POST /api/v1/admin/jobs/suspend-inactive-users` handler

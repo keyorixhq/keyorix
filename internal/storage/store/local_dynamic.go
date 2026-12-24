@@ -138,15 +138,25 @@ func (ls *LocalStorage) ExtendDynamicSecretLeaseExpiry(ctx context.Context, leas
 // comes back — #2698).
 //
 // revoked_at is normalised to UTC: this map update bypasses BeforeSave.
+//
+// F6 (FABLE-INFOSEC-DATA-1): recording status "revoked" also empties
+// credential_enc and credential_meta in the same statement. Nothing reads the
+// issued credential after IssueLease returns it, so a revoked lease kept it only
+// for backups and key sweeps to carry. "revoke_failed" leaves them alone.
 func (ls *LocalStorage) RecordDynamicSecretLeaseRevocation(ctx context.Context, leaseID, status, revokeReason, revokeError string, revokedAt *time.Time) (bool, error) {
+	cols := map[string]any{
+		"status":        status,
+		"revoke_reason": revokeReason,
+		"revoke_error":  revokeError,
+		"revoked_at":    utcPtr(revokedAt),
+	}
+	if status == "revoked" {
+		cols["credential_enc"] = nil
+		cols["credential_meta"] = nil
+	}
 	res := ls.db.WithContext(ctx).Model(&models.DynamicSecretLease{}).
 		Where("lease_id = ?", leaseID).
-		Updates(map[string]any{
-			"status":        status,
-			"revoke_reason": revokeReason,
-			"revoke_error":  revokeError,
-			"revoked_at":    utcPtr(revokedAt),
-		})
+		Updates(cols)
 	if res.Error != nil {
 		return false, res.Error
 	}

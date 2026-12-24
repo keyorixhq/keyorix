@@ -59,6 +59,33 @@ type KMSKeyProvider struct {
 	name           string
 	// store is the wrapped KEK's durable-write path; tests swap it to inject faults.
 	store keyFileStore
+	// hasData reports whether key material wrapped under this provider's KEK
+	// already exists (SetHasDataProbe). Nil: no check, KEK() generates a KEK
+	// whenever the wrapped one is missing (a bare provider in tests).
+	hasData func() (bool, error)
+}
+
+// SetHasDataProbe installs the check KEK() runs before it generates a new KEK
+// because the wrapped one is missing: a KEK minted while a wrapped DEK exists
+// cannot unwrap it, so KEK() refuses instead and writes nothing.
+func (p *KMSKeyProvider) SetHasDataProbe(probe func() (bool, error)) { p.hasData = probe }
+
+// refuseMintOverData is the no-mint-over-data rule the KMS and password
+// providers share: nil when no probe is set or the probe reports no existing
+// key material, else an error naming the missing file. what names the
+// provider and its file ("aws-kms key provider: wrapped KEK").
+func refuseMintOverData(hasData func() (bool, error), what, path string) error {
+	if hasData == nil {
+		return nil
+	}
+	exists, err := hasData()
+	if err != nil {
+		return fmt.Errorf("%s %s is missing and existing key material could not be ruled out, so a new one is not generated: %w", what, path, err)
+	}
+	if exists {
+		return fmt.Errorf("%s %s is missing but key material wrapped under it exists; a new one could not unwrap that material, so none is generated: restore %s (or mount the volume that holds it) and start again", what, path, path)
+	}
+	return nil
 }
 
 // NewKMSKeyProvider builds a KMS-backed provider. name identifies the backend
@@ -88,6 +115,9 @@ func (p *KMSKeyProvider) KEK() ([]byte, error) {
 
 	full := filepath.Join(p.baseDir, p.wrappedKeyPath)
 	if _, err := os.Stat(full); os.IsNotExist(err) {
+		if rerr := refuseMintOverData(p.hasData, p.name+" key provider: wrapped KEK", full); rerr != nil {
+			return nil, rerr
+		}
 		return p.generateAndWrap(ctx)
 	}
 	wrapped, err := securefiles.SafeReadFile(p.baseDir, p.wrappedKeyPath)

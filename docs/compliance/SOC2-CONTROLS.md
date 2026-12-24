@@ -136,8 +136,8 @@ full in [`NIS2-DORA-ISO-CONTROLS.md`](./NIS2-DORA-ISO-CONTROLS.md) §1 and §4:
 
 **Keyorix provides:**
 - **Authentication** — TOTP MFA (ADR-034) and WebAuthn/passkeys (ADR-036; server API only, off by default),
-  configurable password policy, short-lived sessions with an optional absolute
-  lifetime ceiling (`absolute_ttl`, off by default), OIDC and SAML 2.0 federation for enterprise identity
+  configurable password policy, short-lived sessions under an absolute
+  lifetime ceiling (`absolute_ttl`, 12 h by default), OIDC and SAML 2.0 federation for enterprise identity
   providers.
 - **Authorization** — scoped RBAC (system/project/environment), least-
   privilege defaults, a 5-state project-membership lifecycle, PAT tokens

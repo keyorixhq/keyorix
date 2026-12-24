@@ -111,7 +111,7 @@ func TestHostileGCPSACommitBeforeDelete(t *testing.T) {
 			wantCommit: true, wantDelete: []string{old0, old1}, wantErr: isPartial},
 		{name: "commit fails, rollback refused", prog: hostile.Program{Route: deleteRoute, Occ: 1, Status: hostileStatus403},
 			commitErr: errStoreDown, wantCommit: true, wantDelete: []string{nw},
-			wantErr: func(err error) bool { return isStore(err) && strings.Contains(err.Error(), gcpHostileNewName) }},
+			wantErr: func(err error) bool { return isStore(err) && strings.Contains(err.Error(), orphanGCPKeyBase+"new1") }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { gcpsaCommitHostile(tc, nil).Finish(t.Fatalf) })

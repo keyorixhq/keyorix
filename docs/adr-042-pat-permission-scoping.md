@@ -77,7 +77,7 @@ runs. An existing token, or one created without a restriction, is unaffected
 
 - **API.** `POST /api/v1/auth/tokens` accepts optional `scopes` (`[]string`) and
   `project_scope` (`uint`). The list/create DTO surfaces both read-only — a
-  token's scope is immutable after creation (to change it, revoke and re-mint).
+  token's scope is immutable after creation (to change it, revoke and re-mint). *(Amendment 2026-12-24: no PAT field can be edited after creation; see the PAT lifecycle amendment in ADR-027.)*
   The raw token is still returned exactly once.
 
 ## Consequences
@@ -243,6 +243,31 @@ authorization call. Unrestricted PATs, sessions and machine tokens are unchanged
   effect, in-scope creates succeed and out-of-scope ones are refused by
   `Authorize`), and a pre-authentication route answers a restricted PAT exactly
   as it answers an unrestricted one.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): ending impersonation and the own-session revoke
+
+As built on origin/main, 2026-12-24.
+
+- **A restricted PAT cannot end impersonation.** `POST /api/v1/auth/end-impersonation`
+  is refused in `restrictedPATUngatedWrites`, and the HTTP handler also refuses any
+  bearer that is not an interactive session (a PAT of any kind) with 403. Ending
+  impersonation is done only by the impersonation session itself. Tests:
+  `TestImpersonationHandler_End_NonSessionBearerIs403`
+  (`server/http/handlers/admin_impersonation_end_nonsession_test.go`),
+  `TestPATRestriction_RefusedSelfServiceWritesHaveNoEffect`,
+  `TestEveryUngatedWriteDeclaresRestrictedPATPolicy`
+  (`server/http/pat_restriction_write_family_test.go`).
+- **What the allowed own-session revoke does.** `DELETE /api/v1/auth/sessions/{id}`
+  (`RevokeOwnSession`, `internal/core/account.go`) deletes one session whose owner is
+  the caller (another user's session is a 404), audits `session.revoked` in the same
+  transaction, and evicts the session from the auth cache. It checks only the owner:
+  it does not tell an impersonation session on the caller's account apart from the
+  caller's own sessions, so it can delete one. That delete is audited as
+  `session.revoked`, not `impersonation.end`, and does not restore the
+  administrator's session (the HTTP end handler does that, ADR-135 A2). Tests:
+  `TestPATRestriction_RestrictedPATRevokesOnlyOwnTokensAndSessions`
+  (`server/http/pat_restriction_self_service_test.go`); no test found for an
+  impersonation session revoked this way.
 
 ## Addendum (2026-11-08): machine tokens have a mint-time ceiling only (PAT-SCOPE-TAILS-1 item 4)
 

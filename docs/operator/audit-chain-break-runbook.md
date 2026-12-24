@@ -481,6 +481,50 @@ the older encoding.
 The upgrade procedure that avoids the first case is in
 [upgrading.d/audit-hash-version-3.md](../upgrading.d/audit-hash-version-3.md).
 
+### 3e. RESTARTED: a segment restart closed the broken part of the chain ([ADR-134](../adr-134-audit-segment-restart.md))
+
+A segment restart is the way forward for a chain broken by modified rows that have **no surviving
+original** (so `repair-row` refuses) and that no deletion explains (so `accept-loss` refuses).
+It closes the current segment with a signed record of it, byte for byte, and opens a new segment,
+so that rows written from then on are certified again. The chain is then **restarted, never valid**:
+the closed segment stays broken and its rows are not verified. The record is HMAC-signed with the
+checkpoint key, like every record in `audit_seals`.
+
+**What is built today, and what is not.** `keyorix-server admin audit restart-chain` (section 7,
+option 5) **plans only**: it verifies, prints the plan and its digest, and writes nothing;
+`--confirm` refuses. So no deployment can reach RESTARTED through the product yet. These pieces
+exist: the offline verifier's reading of a restart record (`internal/auditverify`), the plan, and
+the notice below. These do not: the write, the `RESTARTED` verdict and exit code 7 in
+`verify-audit` and `keyorix audit verify`, the online status `restarted`, and the
+`kind="restart"` metric label. Until they are built, treat a restart record you find in
+`audit_seals` like any other break and keep the evidence (section 6).
+
+**The notice.** Once the seal row holds a restart record, every response that returns audit events
+carries **one** notice naming the closed, broken segments. There is no per-row flag. It reads:
+
+> The audit chain was restarted after a break. Events #1–#1041 belong to closed segment 1,
+> BROKEN at #18 (segment restart #1, 2026-12-20). Do not treat the events of a closed segment as
+> verified.
+
+| Where | How |
+|---|---|
+| `GET /api/v1/audit/logs`, `/audit/search`, `/audit/export` | `data.integrity_notice` = `{message, segments[], unauthenticated}`; absent on a chain never restarted |
+| `GET /api/v1/audit/export.csv` | a first line `# <message>`; a spreadsheet shows it as a comment row, so a parser that expects a header on line 1 must skip lines starting with `#` |
+| Web, Audit log page | a persistent red banner above the list; the page's own CSV download carries the same first line |
+| `keyorix audit logs`, `audit search`, `audit export` | one line `audit integrity notice: ...` on **stderr**, once per command; stdout stays the events, so a pipe or `--json` stays parseable |
+| Evidence pack (`keyorix compliance export`, `GET /api/v1/compliance/evidence`) | `segments[]` and `integrity_notice` |
+
+The notice is read from the signed records themselves, on every request. A record that does not
+authenticate under the current checkpoint key (or no checkpoint key on the server) gives a notice
+that **names no range** and says the segments cannot be named (`unauthenticated: true`): it never
+falls back to naming a range from an unsigned record, and never to saying nothing. A closed segment
+that retention purged whole is no longer named. A response that cannot read the seal row is an
+error (HTTP 500), not a response without the notice.
+
+The notice is **not** in SIEM delivery, in the secret audit trail (`/api/v1/secrets/{id}/audit`),
+project activity, the RBAC audit log or the dashboard activity feed: those read the same rows
+without it (known limitations).
+
 ## 4. Benign causes first
 
 **a. Un-migrated hash encoding.** Only when the reason says the event was hashed with the old audit-hash format (`reason_code` `legacy_hash_encoding`). Preview, then apply in
@@ -875,6 +919,32 @@ after the break is not notarised: decide soon.
    `accept-loss` does not complete a repair record. A `rotate-kek` or `migrate-provider` carries the record over.
    `scripts/drills/repair-row.sh` runs the whole path with the real binaries.
 
+5. **Restart the chain in a new segment** (`keyorix-server admin audit restart-chain`, [ADR-134](../adr-134-audit-segment-restart.md)).
+   For a break caused by modified rows with **no** surviving original and no signed artifact that
+   certifies their original hash, where options 1 to 4 do not apply. **In this release it plans
+   only; `--confirm` refuses and writes nothing** (section 3e). Run it with the server stopped:
+
+   ```sh
+   keyorix-server admin audit restart-chain --expect-first-broken-id 18 \
+     --operator "A. Admin" --approver "B. Approver" \
+     --reason "INC-1234 rows 18-20 modified, no original" \
+     --evidence-sha256 <sha256 of the database copy and of the verify-audit JSON report> \
+     --recovery-key - --passphrase-file /run/keyorix/master --config ./keyorix.yaml < recovery.key
+   ```
+
+   The plan names the closed segment (its first and last row, the breaks, a digest over every row)
+   and prints a **plan digest**; a later `--confirm` must quote it, so the restart records exactly
+   what you read. The two names are typed, not authenticated: they are not two-person control, and
+   custody is one secret, the master passphrase. The command refuses a chain that is not broken,
+   a first broken row other than `--expect-first-broken-id`, a break that is not at a row, only
+   lost rows (use `accept-loss`) and rows written by a newer binary. It does not stand in for a
+   repair that is still possible: use `repair-row` when an original exists.
+
+   **Unfinished restart and `--resume-seal`.** The write is several steps, and a restart that stops
+   part way will be completed with `--resume-seal <digest> --confirm` after a fresh plan, as
+   `repair-row` is (option 4). Nothing is written in this release, so no unfinished restart can
+   exist yet and `--resume-seal` is not accepted.
+
 ## 8. Gaps in the product today
 
 - **Whole-trail rollback.** Someone with write access to the database and an older copy of it
@@ -938,9 +1008,10 @@ after the break is not notarised: decide soon.
 - A modified row with no surviving copy of the original, or with no signed artifact that
   certifies its original hash, stays BROKEN: `repair-row` refuses it and the ways forward are
   options 1 and 2 of section 7 (ADR draft §5.5; sealing forged content in place was rejected).
-  `system.audit_*` control events are not repaired by any command. A restart of the chain
-  with a signed break marker for these cases is designed in
-  [ADR-134](../adr-134-audit-segment-restart.md) (accepted 2026-12-22, not built).
+  `system.audit_*` control events are not repaired by any command. The way forward for these
+  cases is the segment restart (section 7, option 5, [ADR-134](../adr-134-audit-segment-restart.md)):
+  **planned only in this release, `--confirm` refuses**, so such a chain stays `BROKEN` and the
+  ways forward remain options 1 and 2.
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
   own tooling: this runbook uses file copies and `pg_dump`. `admin backup` does not check the
   chain. On a chain broken by a modified row (`UPDATE audit_events SET description=... WHERE id=18`,

@@ -117,10 +117,11 @@ authentication).
 
 **Keyorix provides:**
 - **Session tokens** with a configurable access TTL (default 24 h) and an
-  optional absolute lifetime ceiling (`absolute_ttl`, off by default) that
-  refresh cannot extend; `/auth/refresh` rotates the token and, when a ceiling is
-  set, refuses past it. Without a ceiling a session can be refreshed
-  indefinitely. Active sessions are listable and individually revocable.
+  absolute lifetime ceiling (`absolute_ttl`, 12 h by default) that refresh
+  cannot extend; `/auth/refresh` rotates the token and refuses past the ceiling.
+  Only an explicit `absolute_ttl: "0"` removes the ceiling, so a session can then
+  be refreshed indefinitely, and the server warns about it at start-up. Active
+  sessions are listable and individually revocable.
 - **Password policy** — configurable minimum length, character-class complexity,
   reject-personal-info, reject-common-passwords (offline denylist), password
   history (no-reuse), and max-age expiry.

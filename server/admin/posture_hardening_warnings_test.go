@@ -48,7 +48,6 @@ func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
 		}, "HTTP listener binds 0.0.0.0", "bind 127.0.0.1 behind a reverse proxy"},
 		{"audit durability standard", func(c *config.Config) { c.Storage.Database.AuditDurability = string(config.AuditDurabilityStandard) }, "audit_durability is standard", "audit_durability: strict"},
 		{"long access TTL", func(c *config.Config) { c.Session.AccessTTL = "72h" }, "session.access_ttl is 72h0m0s", "set it to 30m or 1h"},
-		{"no absolute ceiling", func(c *config.Config) { c.Session.AbsoluteTTL = "" }, "session.absolute_ttl is not set", "session.absolute_ttl: 12h"},
 		{"long absolute TTL", func(c *config.Config) { c.Session.AbsoluteTTL = "720h" }, "session.absolute_ttl is 720h0m0s", "set it to 12h or 24h"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,6 +60,25 @@ func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
 			assert.Empty(t, report.deviations, "a hardening warning must never count toward the exit code")
 		})
 	}
+}
+
+// ADR-135 D1: an unset absolute_ttl is the 12h ceiling, so it is not a finding;
+// an explicit "0" is reported once, as the registry deviation, not also here.
+func TestHardeningWarnings_AbsoluteTTLUnsetIsTheDefaultAndZeroIsADeviation(t *testing.T) {
+	cfg := safeHardeningConfig()
+	cfg.Session.AbsoluteTTL = ""
+	report := hardeningWarnings(cfg)
+	assert.Empty(t, report.warnings, "unset absolute_ttl means 12h")
+
+	cfg.Session.AbsoluteTTL = "0"
+	assert.Empty(t, hardeningWarnings(cfg).warnings, "the explicit 0 is a registry deviation, not a hardening warning")
+	off := false
+	for _, s := range config.InsecureSettingsRegistry {
+		if s.Name == "session.insecure_disable_absolute_ceiling" {
+			off = s.InEffect(cfg)
+		}
+	}
+	assert.True(t, off, "absolute_ttl: \"0\" is in effect as session.insecure_disable_absolute_ceiling")
 }
 
 func TestHardeningWarnings_DeprecatedAuditAliasWarnsToo(t *testing.T) {

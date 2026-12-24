@@ -412,6 +412,18 @@ var InsecureSettingsRegistry = []InsecureSetting{
 		InEffect:    func(c *Config) bool { return !c.Storage.Encryption.Enabled },
 		Value:       func(c *Config) string { return boolStr(!c.Storage.Encryption.Enabled) },
 	},
+	// ADR-135 D1: not a boolean. An unset session.absolute_ttl is the 12h
+	// ceiling; only an explicit "0" switches the ceiling off.
+	{
+		Name:        "session.insecure_disable_absolute_ceiling",
+		SourcePaths: []string{"session.absolute_ttl"},
+		Describe:    "sessions have no absolute ceiling and can be refreshed forever",
+		Cause: func(*Config) string {
+			return `session.absolute_ttl is "0"; remove it for the 12h default or set a duration such as 12h`
+		},
+		InEffect: func(c *Config) bool { return c.Session.AbsoluteCeilingOff() },
+		Value:    func(c *Config) string { return boolStr(c.Session.AbsoluteCeilingOff()) },
+	},
 	{
 		Name:        "membership.insecure_skip_membership_review",
 		SourcePaths: []string{"membership.validation_mode"},
