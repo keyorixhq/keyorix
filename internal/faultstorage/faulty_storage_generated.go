@@ -342,6 +342,23 @@ func (w *FaultyStorage) ClearProjectSecretOwnership(ctx context.Context, userID 
 	return w.real.ClearProjectSecretOwnership(ctx, userID, projectID)
 }
 
+func (w *FaultyStorage) CommitAuditClosedSegment(ctx context.Context, q storage.AuditClosedSegmentQuery) (*storage.AuditClosedSegment, error) {
+	fire, kind, injected := w.check("CommitAuditClosedSegment")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 *storage.AuditClosedSegment
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.CommitAuditClosedSegment(ctx, q)
+			return rv1, injected
+		}
+	}
+	return w.real.CommitAuditClosedSegment(ctx, q)
+}
+
 func (w *FaultyStorage) CompareAndSetSystemMetadata(ctx context.Context, key string, old string, oldFound bool, value string) (bool, error) {
 	fire, kind, injected := w.check("CompareAndSetSystemMetadata")
 	if fire {

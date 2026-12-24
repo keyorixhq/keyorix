@@ -1206,6 +1206,13 @@ func (ls *LocalStorage) pinAuditChainSeed(ctx context.Context, seg storage.Audit
 			"audit event #%d hash differs from the value it was certified/verified with (row rewritten)", seg.AfterID))
 		return nil, true, nil
 	}
+	genesis, broke, err := ls.pinAuditGenesisSeed(ctx, seg, seed, result)
+	if err != nil || broke {
+		return nil, broke, err
+	}
+	if genesis {
+		return seed, false, nil // versioned: the rows after it must be version 3
+	}
 	if reason := newAuditHashVersionWalk(nil).check(seed); reason != "" {
 		brokenChain(result, seg.AfterID, fmt.Sprintf("audit event #%d: %s", seg.AfterID, reason))
 		return nil, true, nil

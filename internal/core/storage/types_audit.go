@@ -223,10 +223,13 @@ type AuditChainVerification struct {
 	// valid. Never set by the storage layer. SealRepairs is how many of them
 	// are row repairs (internal/core/audit_seal_repair.go): with SealRepairs ==
 	// Seals the chain reads "repaired" (every row verifies, some were modified
-	// and restored), never valid either.
-	Seals       int
-	SealRepairs int
-	SealReason  string
+	// and restored), never valid either. SealRestarts is how many are segment
+	// restarts (internal/core/audit_seal_restart.go): with any, the chain
+	// reads "restarted", never valid.
+	Seals        int
+	SealRepairs  int
+	SealRestarts int
+	SealReason   string
 }
 
 // AuditChainAnchor is an authenticated re-anchor point for VerifyAuditChain's
@@ -295,6 +298,80 @@ type AuditChainSegment struct {
 	ThroughID uint
 	// MaxRows caps the rows walked after the pinned row; 0 = no cap.
 	MaxRows int
+	// Genesis, when set, lets the pinned seed be the version 4 genesis row of
+	// the current segment of a restarted chain (ADR-134 §6.1): the row with the
+	// lowest id after Genesis.AfterTailID, matching the restart record it names.
+	Genesis *AuditChainGenesis
+}
+
+// AuditChainGenesis names the genesis row a segment restart record opens
+// (ADR-134 §5.2): the lowest id after AfterTailID, hash version 4, its
+// prev_hash derived from DeploymentID, Segment and RecordDigest.
+type AuditChainGenesis struct {
+	AfterTailID  uint
+	DeploymentID string
+	Segment      int
+	RecordDigest string
+}
+
+// AuditSegmentGap is a gap an earlier accepted loss sealed inside a closed
+// segment: stepping from LastGoodID (LastGoodHash) to ResumeID (ResumeHash)
+// is not a break.
+type AuditSegmentGap struct {
+	LastGoodID   uint
+	LastGoodHash string
+	ResumeID     uint
+	ResumeHash   string
+}
+
+// AuditClosedSegmentQuery asks for one closed segment of a restarted chain,
+// ids FromID through TailID, walked from FromHash without stopping at a break.
+type AuditClosedSegmentQuery struct {
+	FromID   uint
+	FromHash string
+	TailID   uint
+	// Own is set for segment 2 or later: row FromID is its genesis row, and
+	// FromHash is the prev_hash Own derives.
+	Own  *AuditChainGenesis
+	Gaps []AuditSegmentGap
+	// Next is the genesis the segment's restart record opens, checked on the
+	// row with the lowest id after TailID.
+	Next AuditChainGenesis
+}
+
+// AuditSegmentBreak is one break of a closed segment (kinds and fields as in
+// the restart record, ADR-134 §5.1).
+type AuditSegmentBreak struct {
+	ID         uint
+	Kind       string
+	EntryHash  string
+	FromID     uint
+	ThroughID  uint
+	BeforeHash string
+}
+
+// AuditClosedSegment is what CommitAuditClosedSegment found: the rows of the
+// segment, their rows_digest (canonical row bytes v1), its last row, the
+// first 1,000 breaks and their total, and the row after the tail.
+type AuditClosedSegment struct {
+	Rows          int64
+	RowsDigest    string
+	TailID        uint
+	TailEntryHash string
+	Breaks        []AuditSegmentBreak
+	BreakCount    int64
+	// Next is the row with the lowest id after TailID (nil: none).
+	Next *AuditGenesisRow
+}
+
+// AuditGenesisRow is the row after a closed segment's tail: Version4 when its
+// hash_version is 4, Matches when it is exactly the genesis the query named.
+type AuditGenesisRow struct {
+	ID        uint
+	PrevHash  string
+	EntryHash string
+	Version4  bool
+	Matches   bool
 }
 
 // AuditChainMigrationResult reports the outcome of MigrateAuditChainEncoding.
