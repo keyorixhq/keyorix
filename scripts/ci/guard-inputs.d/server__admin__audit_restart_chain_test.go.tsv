@@ -1,0 +1,1 @@
+server/admin/audit_restart_chain_test.go	!operator/**/*.go	TestRestartChain_NoOnlineRoute walks every non-test .go file of this module for the segment restart entry points; it skips operator/, a separate Go module that cannot import internal packages

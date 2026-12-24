@@ -42,7 +42,7 @@ func openHandlerTestDB(t *testing.T) *gorm.DB {
 		&models.RotationPolicy{}, &models.Notification{},
 		&models.ProjectMembership{}, &models.SoDPolicy{},
 		&models.BreakGlassActivation{}, &models.AccessReviewCampaign{}, &models.AccessReviewItem{},
-		&models.LoginAttempt{},
+		&models.LoginAttempt{}, &models.SystemMetadata{},
 	))
 	return db
 }

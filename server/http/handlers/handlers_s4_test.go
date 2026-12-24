@@ -4219,7 +4219,9 @@ func TestRedirectFragment_Direct(t *testing.T) {
 
 func newAuditHandlerS4(t *testing.T) *AuditHandler {
 	t.Helper()
-	return NewAuditHandler(newHandlerCoreS4(t))
+	// A per-test core: the audit list and export read the seal row (the integrity
+	// notice), and the shared S4 core must keep lacking that table.
+	return NewAuditHandler(newHandlerCore(t))
 }
 
 func TestGetAuditLogs_Unauthorized(t *testing.T) {

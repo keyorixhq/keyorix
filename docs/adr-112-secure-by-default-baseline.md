@@ -126,6 +126,7 @@ Each item is a default that holds unless an `insecure_` setting says otherwise.
 - Scheduled KEK rotation on by default, with a configurable interval.
 - HSM/KMS key protection available as an option (exists: `server/admin/encryption.go`).
 - The recovery key can be split among several people (Shamir), so no single person can recover alone (exists: `internal/crypto/shamir_provider.go`).
+  - **Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1): the control exists, but for a different key.** `shamir_provider.go` splits the **KEK** (the `shamir` key provider: K of N shares unseal the key that wraps the DEK). It does not split the local admin recovery key; that one is a single key, and a Shamir M-of-N split of it is deliberately deferred (`internal/storage/store/local_recovery_key.go`, `docs/design-b2-recover-admin.md`). A K-of-N split of the TPM recovery code is a separate, allowed-as-an-option decision in ADR-117 (D11.3, resolved 2026-11-10). Read the bullet above as "the KEK can be split among several people".
 
 **Supply chain and updates**
 - Every binary is signed (Ed25519/cosign), with SBOM and SLSA provenance (exists).

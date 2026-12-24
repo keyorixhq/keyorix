@@ -29,7 +29,7 @@ import (
 func TestExportAuditLogs_CarriesChainLinks(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}))
+	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.SystemMetadata{}))
 
 	ls := store.NewLocalStorage(db)
 	ctx := context.Background()
