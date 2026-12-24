@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -262,7 +263,7 @@ func (e *GCPServiceAccountKeyExecutor) generate(ctx context.Context, ref string,
 	// failed because ctx was cancelled must still remove the key it would otherwise orphan.
 	if commit != nil {
 		if cerr := commit(keyJSON); cerr != nil {
-			return "", e.rollbackNewKey(ctx, cl, ref, newName, cerr)
+			return "", e.rollbackNewKey(ctx, cl, ref, saName, newName, cerr)
 		}
 	}
 
@@ -295,7 +296,7 @@ func (e *GCPServiceAccountKeyExecutor) generate(ctx context.Context, ref string,
 // rollbackNewKey deletes the key created in this call after commit failed, on a context that
 // survives the caller's cancellation, and returns the error to report: always wrapping cerr,
 // and naming the key (resource name only) when it could not be removed.
-func (e *GCPServiceAccountKeyExecutor) rollbackNewKey(ctx context.Context, cl gcpKeyAPI, ref, newName string, cerr error) error {
+func (e *GCPServiceAccountKeyExecutor) rollbackNewKey(ctx context.Context, cl gcpKeyAPI, ref, saName, newName string, cerr error) error {
 	if newName == "" {
 		return fmt.Errorf("gcp-service-account: storing the new key for %q failed and the create reply carried no key name, so the new key could not be removed (it is live but unrecorded; delete the newest user-managed key of this account in GCP IAM): %w", ref, cerr)
 	}
@@ -303,7 +304,7 @@ func (e *GCPServiceAccountKeyExecutor) rollbackNewKey(ctx context.Context, cl gc
 	defer cancel()
 	if derr := cl.DeleteKey(rbCtx, newName); derr != nil {
 		return fmt.Errorf("gcp-service-account: storing the new key for %q failed and the new key %s could not be removed (it is live but unrecorded; delete it in GCP IAM): %w: %w",
-			ref, gcpKeyNameForError("projects/-/serviceAccounts/"+ref, newName), derr, cerr)
+			ref, gcpKeyNameForError(saName, newName), derr, cerr)
 	}
 	return fmt.Errorf("gcp-service-account: storing the new key for %q failed; the new key was removed and the prior keys were kept: %w", ref, cerr)
 }
@@ -424,7 +425,7 @@ type gcpIAMClient struct{ svc *iam.Service }
 func (g *gcpIAMClient) ListKeys(ctx context.Context, saName string) ([]gcpServiceAccountKeyInfo, error) {
 	resp, err := g.svc.Projects.ServiceAccounts.Keys.List(saName).KeyTypes("USER_MANAGED").Context(ctx).Do()
 	if err != nil {
-		return nil, err
+		return nil, redactGCPURLErr(err)
 	}
 	keys := make([]gcpServiceAccountKeyInfo, 0, len(resp.Keys))
 	for _, k := range resp.Keys {
@@ -440,7 +441,7 @@ func (g *gcpIAMClient) ListKeys(ctx context.Context, saName string) ([]gcpServic
 func (g *gcpIAMClient) CreateKey(ctx context.Context, saName string) (string, string, error) {
 	key, err := g.svc.Projects.ServiceAccounts.Keys.Create(saName, &iam.CreateServiceAccountKeyRequest{}).Context(ctx).Do()
 	if err != nil {
-		return "", "", err
+		return "", "", redactGCPURLErr(err)
 	}
 	// PrivateKeyData is the base64-encoded key file; decode to the JSON credentials.
 	raw, err := base64.StdEncoding.DecodeString(key.PrivateKeyData)
@@ -452,8 +453,37 @@ func (g *gcpIAMClient) CreateKey(ctx context.Context, saName string) (string, st
 
 func (g *gcpIAMClient) DeleteKey(ctx context.Context, keyName string) error {
 	_, err := g.svc.Projects.ServiceAccounts.Keys.Delete(keyName).Context(ctx).Do()
-	return err
+	return redactGCPURLErr(err)
 }
+
+// gcpRedactedURL stands in for the request URL in a transport error from the IAM client.
+const gcpRedactedURL = "<IAM key resource URL>"
+
+// redactGCPURLErr removes the request URL from a transport error (*url.Error). A DeleteKey URL
+// is built from a key name taken from an IAM reply, which is server-controlled, so it must not
+// reach an error text (see gcpKeyNameForError). The wrapped cause is kept, so errors.Is on
+// context errors, Timeout() and gcpCreateRefused still see it.
+func redactGCPURLErr(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	red := &url.Error{Op: ue.Op, URL: gcpRedactedURL, Err: ue.Err}
+	if err == error(ue) {
+		return red
+	}
+	return &gcpRedactedErr{msg: strings.ReplaceAll(err.Error(), ue.URL, gcpRedactedURL), err: red}
+}
+
+// gcpRedactedErr is an error whose text had a request URL removed; it unwraps to the
+// redacted *url.Error.
+type gcpRedactedErr struct {
+	msg string
+	err error
+}
+
+func (e *gcpRedactedErr) Error() string { return e.msg }
+func (e *gcpRedactedErr) Unwrap() error { return e.err }
 
 func init() {
 	registerCloudExecutor("gcp-service-account", func(p CloudExecutorParams) Executor {

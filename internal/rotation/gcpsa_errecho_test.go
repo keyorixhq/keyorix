@@ -8,7 +8,13 @@ package rotation
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,4 +100,67 @@ func TestGCPSAErrorsNameWellFormedKeys(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "projects/-/serviceAccounts/"+orphanGCPRef+"/keys/0123456789abcdef0123456789abcdef01234567")
 	assert.NotContains(t, err.Error(), "not a recognised", "a well-formed name is not replaced by the placeholder")
+}
+
+// echoIAMServer is a fake IAM endpoint for the real client: it answers the listing and the
+// create from its fields and drops the connection on every DELETE, so the SDK returns a
+// transport error whose request URL holds the key name the reply supplied.
+type echoIAMServer struct {
+	keys    string // JSON array of the listed keys
+	newName string
+}
+
+func (s *echoIAMServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		_, _ = fmt.Fprintf(w, `{"keys":%s}`, s.keys)
+	case http.MethodPost:
+		_, _ = fmt.Fprintf(w, `{"name":%q,"privateKeyData":%q}`, s.newName, base64.StdEncoding.EncodeToString([]byte(`{"k":"v"}`)))
+	case http.MethodDelete:
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}
+}
+
+// Over the real IAM client a failed DELETE is a *url.Error carrying the request URL, which is
+// built from the reply's key name. The name must not reach the error text that way either.
+func TestGCPSAErrorsNeverEchoReplyKeyNames_RealClientTransport(t *testing.T) {
+	name := "projects/" + errEchoCanary + "/serviceAccounts/x/keys/abc123"
+	var full []string
+	for i := range gcpServiceAccountMaxKeys - 1 {
+		full = append(full, fmt.Sprintf(`{"name":"keys/k%02d"}`, i))
+	}
+	full = append(full, fmt.Sprintf(`{"name":%q,"disabled":true}`, name))
+	okCommit := func(string) error { return nil }
+	for what, tc := range map[string]struct {
+		srv    echoIAMServer
+		commit func(string) error
+	}{
+		"prior delete": {srv: echoIAMServer{keys: fmt.Sprintf(`[{"name":%q}]`, name), newName: "keys/new1"}, commit: okCommit},
+		"rollback":     {srv: echoIAMServer{keys: `[]`, newName: name}, commit: func(string) error { return errStoreDown }},
+		"eviction":     {srv: echoIAMServer{keys: "[" + strings.Join(full, ",") + "]", newName: "keys/new1"}, commit: okCommit},
+	} {
+		t.Run(what, func(t *testing.T) {
+			srv := httptest.NewServer(&tc.srv)
+			defer srv.Close()
+			e := NewGCPServiceAccountKeyExecutor("gcp-echo", []string{"rot@"})
+			e.newClient = func(ctx context.Context) (gcpKeyAPI, error) {
+				svc, err := newGCPIAMService(ctx, http.DefaultTransport, gcpTestEndpoint{endpoint: srv.URL, noAuth: true})
+				if err != nil {
+					return nil, err
+				}
+				return &gcpIAMClient{svc: svc}, nil
+			}
+			err := e.GenerateUpstreamCommit(context.Background(), orphanGCPRef, tc.commit)
+			require.Error(t, err)
+			var ue *url.Error
+			require.ErrorAs(t, err, &ue, "the transport error is still wrapped")
+			assert.NotContains(t, err.Error(), errEchoCanary)
+			if what == "rollback" {
+				assert.ErrorIs(t, err, errStoreDown, "the commit error is still wrapped")
+			}
+		})
+	}
 }

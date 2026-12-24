@@ -33,6 +33,14 @@ without such an id is replaced by a fixed placeholder. The functions that return
 callers (`PartialRotationError.Leftover`) are unchanged, so audit rows still carry the exact
 names the delete was attempted on.
 
+The name also reached the error text a second way: over the real IAM client a failed DELETE
+(connection reset, EOF, timeout) returns a `*url.Error` whose text holds the request URL, which
+is built from the reply's key name. The IAM client adapter now replaces that URL with a fixed
+placeholder (`redactGCPURLErr`) on every call, keeping the wrapped cause so timeout and
+cancellation checks still work. `TestGCPSAErrorsNeverEchoReplyKeyNames_RealClientTransport`
+covers the prior-delete, rollback and eviction paths against a fake endpoint that drops the
+DELETE connection.
+
 ## Severity
 
 Low. The only party who controls the text is the IAM endpoint, which the executor already
