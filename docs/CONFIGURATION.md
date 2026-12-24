@@ -1797,14 +1797,28 @@ no way to turn the bound off. Lower it for issuers that mint short-lived tokens
 
 ## session
 
-Short-lived access tokens with silent refresh. Absent = a 24h access window and no
-absolute ceiling (refreshable indefinitely — the legacy behaviour).
+Short-lived access tokens with silent refresh. Absent = a 24h access window under a 12h
+absolute ceiling, so a session ends 12 hours after sign-in.
 
 ```yaml
 session:
   access_ttl: "30m"     # access-token window before a refresh is needed (default 24h)
-  absolute_ttl: "12h"   # hard cap on total session lifetime; "" or "0" = no ceiling
+  absolute_ttl: "12h"   # hard cap on total session lifetime (default 12h); "0" = no ceiling
 ```
+
+`absolute_ttl` is the ceiling that refreshing the access window can never extend a session
+past. Unset or `""` gives the default, `12h`. Any other Go duration is used as written; an
+unparseable or negative value is refused at start-up. `"0"` (or `"0s"`) switches the ceiling
+off, so a session can be refreshed indefinitely. That is a weakened setting, reported in
+three places: the server logs `WARNING: session.insecure_disable_absolute_ceiling is in
+effect (true) ...` at every start, the start-to-start posture snapshot records it (a change
+writes a `security.posture_setting_changed` audit event), and `keyorix admin validate
+--posture` lists it as a deviation. `session.insecure_disable_absolute_ceiling` is the name
+those reports use, not a config key: the only key is `session.absolute_ttl: "0"`, and
+removing it restores the 12h default. `admin validate --posture` also warns when
+`absolute_ttl` is longer than 7 days (168h) and when `access_ttl` is longer than 24h. Upgrade
+note, including how sessions open at the upgrade are treated:
+[upgrading.d/session-absolute-ttl-default-12h.md](upgrading.d/session-absolute-ttl-default-12h.md).
 
 ### "Last used" / "last seen" freshness (not configurable)
 
@@ -2975,11 +2989,12 @@ For groups 1 to 3, the credentials stay valid until one of these happens:
 - a Keyorix administrator suspends, deactivates or deletes the user (below). This is the only
   complete step: it blocks the local password login too, and revokes sessions and PATs;
 - each PAT reaches its own expiry (a PAT created without one never does);
-- the session lifetime ends. `session.absolute_ttl` is **unset by default**, so a session can
-  be refreshed indefinitely. Set it (for example `session.absolute_ttl: "12h"`) if you rely
-  on a bound. It is the existing install-wide key and caps every session, native and SSO
-  alike; there is no SSO-only key yet (`sso.session_absolute_ttl` is only proposed, see
-  below). It bounds sessions only, not PATs and not the local password.
+- the session lifetime ends. `session.absolute_ttl` defaults to **12h**, so a session ends 12
+  hours after sign-in unless the install changed it (`"0"` removes the ceiling and is reported
+  as a weakened setting; see [session](#session)). It is the existing install-wide key and caps
+  every session, native and SSO alike; there is no SSO-only key yet
+  (`sso.session_absolute_ttl` is only proposed, see below). It bounds sessions only, not PATs
+  and not the local password.
 
 What an operator must do today:
 
@@ -2989,7 +3004,8 @@ What an operator must do today:
    password while the user stays active: `keyorix user force-password-reset` is **not** a
    mitigation (the user still authenticates and then sets a new password). Disable the
    account to close the password path.
-3. Set `session.absolute_ttl`, and give PATs of SSO users short expiries.
+3. Keep `session.absolute_ttl` at its 12h default or lower (do not set it to `"0"`), and give
+   PATs of SSO users short expiries.
 
 What is planned, none of it implemented yet (design:
 [jit-offboarding.md](design/jit-offboarding.md), follow-ups F1 to F4): a per-provider opt-in
