@@ -659,6 +659,19 @@ func (c *KeyorixCore) RefreshSession(ctx context.Context, token string) (*models
 		c.handleSessionReuse(ctx, old)
 		return nil, fmt.Errorf("session not found or expired")
 	}
+	if old.AbsoluteExpiresAt == nil && c.sessionAbsoluteTTL > 0 && old.ImpersonatedBy == nil {
+		// ADR-135 D1: a row stored before the install had a ceiling (an unset
+		// session.absolute_ttl used to mean none) gets one at its first refresh:
+		// its creation time plus the configured ceiling. Past that, it is refused
+		// below like any session past its ceiling; otherwise the replacement row
+		// carries it. Only this copy changes; the stored row is retired by the
+		// rotation or deleted by the refusal. An impersonation session keeps its
+		// own rule (1h, never refreshed) and is refused just below.
+		backfilled := *old
+		ceiling := old.CreatedAt.UTC().Add(c.sessionAbsoluteTTL)
+		backfilled.AbsoluteExpiresAt = &ceiling
+		old = &backfilled
+	}
 	if old.AbsoluteExpiresAt != nil {
 		// #1653: refuse a now that looks earlier than one this process has
 		// already legitimately observed for a session refresh -- see
