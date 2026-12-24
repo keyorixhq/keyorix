@@ -1797,13 +1797,14 @@ no way to turn the bound off. Lower it for issuers that mint short-lived tokens
 
 ## session
 
-Short-lived access tokens with silent refresh. Absent = a 24h access window and no
-absolute ceiling (refreshable indefinitely — the legacy behaviour).
+Short-lived access tokens with silent refresh. Absent = a 24h access window and a 12h
+absolute ceiling. Only an explicit `absolute_ttl: "0"` removes the ceiling (a session is then
+refreshable indefinitely; startup logs a WARNING and the posture report flags it).
 
 ```yaml
 session:
   access_ttl: "30m"     # access-token window before a refresh is needed (default 24h)
-  absolute_ttl: "12h"   # hard cap on total session lifetime; "" or "0" = no ceiling
+  absolute_ttl: "12h"   # hard cap on total session lifetime; unset = 12h; "0" = no ceiling
 ```
 
 ### "Last used" / "last seen" freshness (not configurable)
@@ -2975,9 +2976,10 @@ For groups 1 to 3, the credentials stay valid until one of these happens:
 - a Keyorix administrator suspends, deactivates or deletes the user (below). This is the only
   complete step: it blocks the local password login too, and revokes sessions and PATs;
 - each PAT reaches its own expiry (a PAT created without one never does);
-- the session lifetime ends. `session.absolute_ttl` is **unset by default**, so a session can
-  be refreshed indefinitely. Set it (for example `session.absolute_ttl: "12h"`) if you rely
-  on a bound. It is the existing install-wide key and caps every session, native and SSO
+- the session lifetime ends. An unset `session.absolute_ttl` means a 12h ceiling after login
+  (`DefaultAbsoluteTTL`); only an explicit `"0"` lets a session be refreshed indefinitely.
+  Lower it (for example `session.absolute_ttl: "4h"`) if you need a tighter bound. It is the
+  existing install-wide key and caps every session, native and SSO
   alike; there is no SSO-only key yet (`sso.session_absolute_ttl` is only proposed, see
   below). It bounds sessions only, not PATs and not the local password.
 
@@ -2989,7 +2991,7 @@ What an operator must do today:
    password while the user stays active: `keyorix user force-password-reset` is **not** a
    mitigation (the user still authenticates and then sets a new password). Disable the
    account to close the password path.
-3. Set `session.absolute_ttl`, and give PATs of SSO users short expiries.
+3. Lower `session.absolute_ttl` below its 12h default if you need to, and give PATs of SSO users short expiries.
 
 What is planned, none of it implemented yet (design:
 [jit-offboarding.md](design/jit-offboarding.md), follow-ups F1 to F4): a per-provider opt-in
