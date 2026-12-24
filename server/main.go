@@ -517,6 +517,7 @@ var coreWiringSteps = []coreWiringStep{
 	wireCredentialDelivery,
 	wireOIDCFederation,
 	wireAuditHighWaterWitness,
+	wireAuditDeployment,
 	wireAuditAnchorPublication,
 	wireWebAuthn,
 	wireLicenseGate,
