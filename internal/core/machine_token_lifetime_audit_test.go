@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -13,9 +14,27 @@ import (
 // MACHTOKEN-DEFAULT-1: the token_issued and token_rotated audit rows name the
 // lifetime the token was stored with (its expiry, or "never expires"), so an
 // auditor can find the non-expiring credentials without joining the credential table.
+// Runs on SQLite and, with KEYORIX_TEST_PG_DSN, on PostgreSQL.
 func TestIssueMachineToken_AuditRowNamesTheLifetime(t *testing.T) {
 	t.Parallel()
-	c, st := newBootstrappedCore(t)
+	t.Run("sqlite", func(t *testing.T) {
+		c, st := newBootstrappedCore(t)
+		assertAuditRowNamesTheLifetime(t, c, st)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		st := store.NewLocalStorage(pgOpen(t, pgMigratedDatabaseDSN(t, pgTestDSN(t))))
+		c := NewKeyorixCore(st)
+		c.SetBootstrapToken("test-bootstrap-token")
+		_, err := c.BootstrapSystem(context.Background(), &BootstrapRequest{
+			Username: "admin", Email: "admin@example.com", Password: "BootstrapPass123!", DisplayName: "Admin",
+			Token: "test-bootstrap-token",
+		})
+		require.NoError(t, err)
+		assertAuditRowNamesTheLifetime(t, c, st)
+	})
+}
+
+func assertAuditRowNamesTheLifetime(t *testing.T, c *KeyorixCore, st *store.LocalStorage) {
 	ctx := context.Background()
 	m, err := c.CreateMachineIdentity(ctx, 1, "lifetime-audit", MachineTypeService, "", "", 0, 0)
 	require.NoError(t, err)
