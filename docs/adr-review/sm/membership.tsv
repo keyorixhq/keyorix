@@ -1,0 +1,7 @@
+#object: membership
+#events-extra: role-change, project-delete, member-suspended
+# Project / environment membership. The defining ADR (ADR-022) has no file in docs/. The ten ADRs only use the effect: what a credential may do follows the owner's current permissions.
+from	event	guard	to	effects	source	quote
+[*]	membership-grant		active		INFERRED	ADR-042 speaks of an owner who "has since lost that permission"; how a membership starts is not in docs/
+active	membership-remove		removed	the owner's PATs grant nothing there from now on	ADR-042 §Decision	A token listing `secrets.write` whose owner has since lost that permission grants nothing.
+removed	membership-grant		active		INFERRED	nothing in docs/ says a removed member cannot be added again

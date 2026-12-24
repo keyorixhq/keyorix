@@ -1,0 +1,11 @@
+#object: impersonation-session
+#terminal: ended
+#events-extra: admin-suspended, admin-forced-reset, admin-demoted, target-suspended, target-promoted, pat-create, change-password
+# Impersonation session. No ADR in docs/ defines it. The only sentence among the ten ADRs is in ADR-042 (PAT-GUARD-3).
+from	event	guard	to	effects	source	quote
+[*]	impersonate		active	the admin acts as the target	INFERRED	no ADR; the learner's alphabet has impersonate and the intended model cites code, "no ADR"
+active	restore	caller=session	ended	the admin's own session is back	INFERRED	no ADR; the learner's alphabet has restore
+active	restore	caller=restricted-pat	active	refused	ADR-042 §PAT-GUARD-3	creation, ending impersonation, marking notifications read
+active	imp-expire		ended		INFERRED	docs/fuzzing/auth-fsm-learn.md names a 1 h impersonation expiry; no ADR states it
+active	refresh		active	refused	INFERRED	no ADR; whether an impersonation session can be refreshed is not stated
+active	logout		ended		INFERRED	no ADR; whether logout ends the impersonation, the admin's session or both is not stated

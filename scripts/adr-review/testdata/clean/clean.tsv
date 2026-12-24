@@ -1,0 +1,13 @@
+#object: clean
+#terminal: revoked
+# A table with no structural problem, so the self test also sees the checker stay quiet.
+from	event	guard	to	effects	source	quote
+[*]	create		active		ADR-900 §Decision	made up
+active	use		active	allowed	ADR-900 §Decision	made up
+active	revoke		revoked		ADR-900 §Decision	made up
+active	suspend		suspended		ADR-900 §Decision	made up
+active	owner-suspended		revoked		ADR-900 §Decision	made up
+suspended	use		suspended	refused	ADR-900 §Decision	made up
+suspended	revoke		revoked		ADR-900 §Decision	made up
+suspended	suspend		suspended	no change	ADR-900 §Decision	made up
+suspended	owner-suspended		revoked		ADR-900 §Decision	made up

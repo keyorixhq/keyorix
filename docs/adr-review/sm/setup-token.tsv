@@ -1,0 +1,13 @@
+#object: setup-token
+#terminal: consumed, expired, superseded
+#events-extra: subject-suspended, invitation-revoked
+# Setup token (invitation acceptance, account setup, password reset). Source: ADR-028. Not in the brief's list; added because ADR-028 gives it an explicit state enum.
+from	event	guard	to	effects	source	quote
+[*]	setup-token-mint		active	plaintext returned once	ADR-028 §Part A	state             (enum: active | consumed | expired | superseded)
+active	setup-token-consume		consumed	then, as a separate step, the effect is materialized	ADR-028 §Part A	Consuming a token transitions it `active → consumed`
+active	setup-token-mint	same-purpose-and-subject	superseded	the old link stops working	ADR-028 §Part A	Minting a new token for the same subject+purpose supersedes any prior `active` one (`active → superseded`).
+active	clock-25h		expired	flipped on read	ADR-028 §Part A	flips overdue tokens to `expired` on read
+consumed	setup-token-consume		consumed	rejected	ADR-028 §Part A	A replay finds `consumed` and is rejected either way.
+consumed	materialize-fail		consumed	token spent, nothing applied	ADR-028 §Part A	the failure mode is a consumed-but-not-materialized token
+expired	setup-token-consume		expired	rejected	INFERRED	an expired token is expected to be rejected; ADR-028 states the flip, not the answer
+superseded	setup-token-consume		superseded	rejected	ADR-028 §Part A	the old link dies the instant a new one is issued

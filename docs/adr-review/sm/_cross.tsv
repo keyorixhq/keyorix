@@ -1,0 +1,17 @@
+trigger_object	trigger_event	target_object	target_event	required_to	source	quote
+machine-identity	machine-suspend	machine-token	machine-suspend	disabled, revoked	ADR-030 §Consequences	Suspending/revoking a machine identity disables all its tokens immediately
+machine-identity	machine-revoke	machine-token	machine-revoke	disabled, revoked	ADR-030 §Consequences	Suspending/revoking a machine identity disables all its tokens immediately
+user-account	suspend	pat	owner-suspended	revoked	INFERRED	a PAT "resolves to its owner's identity" (ADR-027); no ADR among the ten says what the owner's suspension does to it
+user-account	suspend	session	owner-suspended	ended	INFERRED	ADR-102 says every session path consults the account-state gate; no ADR among the ten says a live session ends
+user-account	suspend	impersonation-session	admin-suspended	ended	INFERRED	no ADR; an admin who may no longer log in is expected to lose a session held as somebody else
+user-account	suspend	impersonation-session	target-suspended	ended	INFERRED	no ADR; acting as an account that may no longer log in
+user-account	suspend	mfa-challenge	owner-suspended	consumed, expired	INFERRED	the password step passed before the suspension; no ADR says whether the pending challenge can still mint a session
+user-account	suspend	setup-token	subject-suspended	consumed, expired, superseded	INFERRED	ADR-102 describes this order (blocked account, then setup completion) as an incident; ADR-028 has no rule for it
+user-account	password-expire	session	forced-reset	ended, confined	INFERRED	ADR-028 says the password "must be changed on first login"; what a live session may do meanwhile is not stated
+user-account	password-expire	impersonation-session	admin-forced-reset	ended	INFERRED	no ADR; the case the retrospective test starts from
+user-account	password-expire	pat	owner-forced-reset	revoked	INFERRED	no ADR says whether a PAT keeps working while its owner must reset the password
+mfa-enrolment	mfa-disable	session	mfa-disable	active-1f, ended	INFERRED	ADR-037 F-037-1 makes the session's own stamp decide, so a stamped session outlives the factor; stated here as a question
+webauthn-credential	passkey-delete	session	passkey-delete	active-1f, ended	INFERRED	same question for the last passkey: ADR-036 turns WebAuthn off for the account and is silent on live sessions
+webauthn-credential	passkey-clone-signal	session	passkey-clone-signal	ended	INFERRED	ADR-036 rejects the login and disables the credential; sessions minted earlier with that credential are not mentioned
+pat	pat-revoke	pat	parent-pat-revoked	revoked	INFERRED	a PAT minted with another PAT: no ADR says whether revoking the first reaches the second
+federated-identity	idp-user-removed	session	owner-suspended	ended	INFERRED	no ADR among the ten links IdP-side removal to local sessions

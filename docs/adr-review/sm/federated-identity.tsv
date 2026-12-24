@@ -1,0 +1,7 @@
+#object: federated-identity
+#events-extra: idp-user-removed, idp-group-change, provider-disabled, local-password-set
+# Link between an IdP subject and a local user. ADR-063 names JIT provisioning in one sentence and defers the rest to the OIDC implementation; no state is named.
+from	event	guard	to	effects	source	quote
+[*]	sso-assertion-ok	user=unknown	linked	user provisioned on first login; roles from groups	ADR-063 §Consequences	same sessions, JIT provisioning, group→role mapping, audit, and per-project MFA as OIDC
+linked	sso-assertion-ok		linked	roles mapped again from the groups in the assertion	INFERRED	"group→role mapping" on each login is the usual reading; ADR-063 does not say when the mapping is re-applied
+linked	idp-user-removed		unlinked		INFERRED	no ADR among the ten says what happens to the local user, its sessions or its PATs when the IdP stops asserting it

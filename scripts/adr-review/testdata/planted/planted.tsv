@@ -1,0 +1,24 @@
+#object: planted
+#terminal: revoked
+# Planted defects for sm-check.py --self-test. Every row is made up.
+from	event	guard	to	effects	source	quote
+[*]	create		active		INFERRED	planted
+active	use		active	allowed	INFERRED	planted
+active	use		flagged	allowed and flagged	INFERRED	planted nondeterminism: same from+event, no guard, two targets
+active	expire	clock-past=yes	revoked		INFERRED	planted, disjoint guard
+active	expire	clock-past=no	active		INFERRED	planted, disjoint guard
+active	suspend		suspended		INFERRED	planted
+active	suspend	admin	suspended		INFERRED	planted, same target twice
+active	revoke		revoked		INFERRED	planted
+active	owner-suspended		revoked		INFERRED	planted INFERRED-only cross-object transition
+suspended	use		suspended	refused	INFERRED	planted
+suspended	revoke		revoked		INFERRED	planted
+flagged	use		flagged	allowed	INFERRED	planted
+flagged	revoke		revoked		INFERRED	planted
+active	park		stuck		INFERRED	planted dead end: stuck has no way out
+active	spin-up		spin		INFERRED	planted
+spin	use		spin	refused	INFERRED	planted dead end: only a self loop
+active	drift		loop-a		INFERRED	planted trap entry
+loop-a	use		loop-b		INFERRED	planted trap
+loop-b	use		loop-a		INFERRED	planted trap
+orphan	revoke		revoked		INFERRED	planted unreachable: nothing leads to orphan

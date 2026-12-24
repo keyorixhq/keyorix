@@ -1,0 +1,10 @@
+#object: webauthn-ceremony
+#terminal: consumed, expired
+# Server-side ceremony state (web_authn_sessions). Source: ADR-036.
+from	event	guard	to	effects	source	quote
+[*]	passkey-ceremony-begin		pending	opaque token returned; SessionData stored hashed	ADR-036 §Decision	persisted in `web_authn_sessions` under the SHA-256 hash of an opaque token, 5-minute TTL, consumed atomically
+pending	passkey-ceremony-finish	owner=same	consumed		ADR-036 §Addendum (2026-06-12)	consumes the single-use session
+pending	passkey-ceremony-finish	owner=other	pending	refused before any crypto	ADR-036 §Verification	finish rejects a webauthn session belonging to another user/challenge before any crypto
+pending	clock-6m		expired		ADR-036 §Decision	5-minute TTL, consumed atomically
+consumed	passkey-ceremony-finish		consumed	refused	ADR-036 §Verification	the registration ceremony session is single-use and hashed
+expired	passkey-ceremony-finish		expired	refused	INFERRED	5-minute TTL: a finish after it is expected to be refused

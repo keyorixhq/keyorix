@@ -1,0 +1,20 @@
+#object: pat
+#terminal: revoked
+#events-extra: owner-suspended, owner-unsuspended, owner-forced-reset, owner-deleted, parent-pat-revoked, scoped-project-deleted
+# Personal access token. Sources: ADR-027, ADR-042, ADR-066.
+from	event	guard	to	effects	source	quote
+[*]	pat-create	caller=session & cidr=valid	active	raw token returned once; hash stored	ADR-027 §SHA-256 hashing, not bcrypt	The raw token is shown exactly once on creation and never persisted.
+[*]	pat-create	caller=restricted-pat	[*]	refused	ADR-042 §PAT-GUARD-1	a restricted PAT cannot create a PAT
+[*]	pat-create	caller=unrestricted-pat & cidr=valid	active	a PAT minted with a PAT	INFERRED	ADR-042 refuses only a restricted PAT, so an unrestricted one may mint; no ADR says how the two tokens stay related
+[*]	pat-create	cidr=invalid	[*]	refused	ADR-066 §Decision	CIDRs are validated at creation; an invalid block is rejected.
+active	use-pat	owner-holds-permission	active	allowed as the owner	ADR-027 §Middleware integration	Because a PAT resolves to its owner's identity
+active	use-pat	owner-lost-permission	active	denied	ADR-042 §Decision	A token listing `secrets.write` whose owner has since lost that permission grants nothing.
+active	use-pat	owner-lost-ceiling	active	refused	ADR-042 §machine tokens have a mint-time ceiling only	a PAT whose owner has lost the ceiling is refused at use time
+active	use-pat	source-ip-outside-allowlist	active	403	ADR-066 §Decision	otherwise it is denied with `403`
+active	use-pat	outside-project-scope	active	denied	ADR-042 §Decision	A project-scoped token is therefore denied at global/system scope
+active	pat-edit-scope		active	refused: scope cannot change	ADR-042 §Decision	token's scope is immutable after creation (to change it, revoke and re-mint)
+active	pat-revoke		revoked	Revoked = true; denied from the next request	ADR-027 §Revocation latency	a revoked PAT is denied on the very next request regardless of the cache's TTL
+active	pat-expire		expired		INFERRED	the model has ExpiresAt and ADR-042 speaks of "all expired ones", but no ADR sentence says what expiry does
+expired	use-pat		expired	denied	INFERRED	an expired credential is expected to be refused; no ADR sentence says so for a PAT
+expired	pat-revoke		revoked		ADR-042 §PAT-GUARD-3	revoking the owner's own PATs (one, or all expired ones)
+revoked	use-pat		revoked	denied	ADR-027 §Revocation latency	Revoking a PAT still marks `Revoked = true`

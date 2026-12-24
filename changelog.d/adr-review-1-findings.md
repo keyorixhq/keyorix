@@ -1,0 +1,2 @@
+### Documentation
+- **ADR review 1: lifecycle objects as state machines.** `docs/adr-review/2026-12-adr-review-1.md` models 17 lifecycle objects from the text of ten ADRs as transition tables (`docs/adr-review/sm/*.tsv`), lists 42 findings (contradictions, missing states, missing event orders, stale sentences) with verbatim quotes, and names the decisions that the ADR text does not contain. `scripts/adr-review/sm-check.py` (standard library only, with a self test) checks the tables and the quotes. No ADR and no code is changed.

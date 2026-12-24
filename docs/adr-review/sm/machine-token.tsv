@@ -1,0 +1,18 @@
+#object: machine-token
+#terminal: revoked, expired
+#events-extra: machine-expire
+# Machine identity credential. Sources: ADR-030, ADR-042 addendum of 2026-11-08.
+from	event	guard	to	effects	source	quote
+[*]	machine-token-issue	machine=active	active	raw token shown once; machine_identity.token_issued	ADR-030 §Credentials	Issuance requires the machine to be in state `active`.
+[*]	machine-token-issue	machine=not-active	[*]	refused	ADR-030 §Credentials	Issuance requires the machine to be in state `active`.
+active	use-machine-token		active	allowed with the machine's own roles	ADR-030 §Credentials	Validation requires the credential to be un-revoked + unexpired **and** the machine still `active`
+active	issuer-demoted		active	no change	ADR-042 §machine tokens have a mint-time ceiling only	An issuer's later demotion therefore does not revoke or narrow already-minted machine tokens
+active	machine-token-revoke		revoked	machine_identity.token_revoked	ADR-042 §machine tokens have a mint-time ceiling only	they stay valid until revoked or expired, and revoking one stays an explicit act
+active	machine-token-expire	expires-at-set	expired		ADR-030 §Credentials	Validation requires the credential to be un-revoked + unexpired
+active	machine-suspend		disabled	every token of the identity stops working	ADR-030 §Consequences	Suspending/revoking a machine identity disables all its tokens immediately
+active	machine-revoke		disabled	every token of the identity stops working	ADR-030 §Consequences	Suspending/revoking a machine identity disables all its tokens immediately
+disabled	use-machine-token		disabled	denied	ADR-030 §Credentials	suspending/revoking the identity instantly disables all its tokens
+disabled	machine-reactivate		active	the old tokens work again	INFERRED	validation looks at the machine state on each request, so a token row that was never revoked would pass again; no ADR sentence says so
+disabled	machine-token-revoke		revoked		INFERRED	revoking one token is an explicit act in ADR-042; nothing says it is refused while the identity is suspended
+expired	use-machine-token		expired	denied	ADR-030 §Credentials	Validation requires the credential to be un-revoked + unexpired
+revoked	use-machine-token		revoked	denied	ADR-030 §Credentials	Validation requires the credential to be un-revoked + unexpired

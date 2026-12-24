@@ -1,0 +1,3 @@
+trigger_object	trigger_event	target_object	target_event	required_to	source	quote
+owner	suspend	planted	owner-suspended	revoked	INFERRED	planted: three states lack the transition, one has it INFERRED only
+owner	suspend	ghost	owner-suspended	revoked	INFERRED	planted: the target object has no TSV

@@ -1,0 +1,2 @@
+trigger_object	trigger_event	target_object	target_event	required_to	source	quote
+owner	suspend	clean	owner-suspended	revoked	ADR-900 §Decision	made up

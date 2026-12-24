@@ -1,0 +1,5 @@
+#object: owner
+#terminal: suspended
+from	event	guard	to	effects	source	quote
+[*]	create		active		INFERRED	planted
+active	suspend		suspended		INFERRED	planted

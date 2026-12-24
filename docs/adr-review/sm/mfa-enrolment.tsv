@@ -1,0 +1,11 @@
+#object: mfa-enrolment
+#events-extra: pending-abandon, recovery-exhausted, admin-mfa-reset, owner-suspended
+# TOTP enrolment of one user. Source: ADR-034.
+from	event	guard	to	effects	source	quote
+[*]	mfa-enroll	encryptor=available	pending	secret generated and returned	ADR-034 §Decision	`POST /auth/mfa/enroll` generates a secret
+[*]	mfa-enroll	encryptor=unavailable	[*]	refused	ADR-034 §Decision	refuses to begin TOTP enrollment at all when the encryptor is unavailable
+pending	mfa-activate	code=ok	enabled	MFA on; 10 recovery codes shown once	ADR-034 §Decision	confirms it with a code, enables MFA, and returns 10 single-use **recovery codes**
+pending	mfa-activate	code=bad	pending	refused	INFERRED	a wrong confirmation code is expected to change nothing; not stated
+enabled	mfa-disable		off	needs a current code or the password	ADR-034 §Decision	`POST /auth/mfa/disable` requires a current code or the password.
+enabled	recovery-use		enabled	one recovery code spent	ADR-034 §Decision	verifies the TOTP (or a recovery) code
+off	mfa-enroll		pending		INFERRED	nothing says a user who disabled MFA cannot enrol again

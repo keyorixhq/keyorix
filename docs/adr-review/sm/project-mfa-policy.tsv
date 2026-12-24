@@ -1,0 +1,10 @@
+#object: project-mfa-policy
+#events-extra: project-delete
+# Per-project require_mfa flag. Source: ADR-037. Not in the brief's list; added because its toggle changes what existing sessions may do.
+from	event	guard	to	effects	source	quote
+[*]	project-create		off		INFERRED	ADR-037 describes turning the requirement on; the default for a new project is not stated
+off	project-mfa-on		on	audited; unstamped sessions lose access to the project	ADR-037 §Decision	The toggle is audited
+on	project-mfa-off		off	audited	ADR-037 §Decision	The toggle is audited
+on	use-on-mfa-project	session-stamp=none	on	403	ADR-037 §Decision	Sessions older than the upgrade carry no stamp, so on an MFA-required project they fail closed
+on	use-on-mfa-project	session-stamp=present	on	allowed	ADR-037 §Decision	only that stamp passes
+on	use-on-mfa-project	credential=non-interactive	on	allowed	ADR-037 §Decision	non-interactive credentials (PAT / machine token / OIDC) are **exempt**

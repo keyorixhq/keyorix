@@ -1,0 +1,10 @@
+#object: machine-identity
+#terminal: revoked
+#events-extra: machine-expire, creator-suspended
+# Machine identity. ADR-030 refers to "a lifecycle state machine" defined by ADR-023, which has no file in docs/.
+from	event	guard	to	effects	source	quote
+[*]	machine-create		active		INFERRED	ADR-030 issues tokens only to a machine "in state active"; how a machine gets there is in ADR-023, which is not in docs/
+active	machine-suspend		suspended	its tokens stop working	ADR-030 §Consequences	Suspending/revoking a machine identity disables all its tokens immediately
+active	machine-revoke		revoked	its tokens stop working	ADR-030 §Consequences	Suspending/revoking a machine identity disables all its tokens immediately
+suspended	machine-reactivate		active		INFERRED	"suspending" as distinct from "revoking" suggests a way back; no sentence in docs/ states it
+suspended	machine-revoke		revoked		INFERRED	nothing in docs/ says a suspended identity can or cannot be revoked

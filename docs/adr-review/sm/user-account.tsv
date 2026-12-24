@@ -1,0 +1,14 @@
+#object: user-account
+#events-extra: unsuspend, reprovision, forced-reset, account-delete, password-expire
+# User account. The defining ADR (ADR-025, "account state") has no file in docs/. Rows come from ADR-028, ADR-036, ADR-102, ADR-112.
+from	event	guard	to	effects	source	quote
+[*]	account-create	initial-password=admin-set	password_reset_required	one-time password shown once	ADR-028 §Part E	the account is forced into `password_reset_required` (ADR-025 account state) so it must be changed on first login
+[*]	account-create	initial-password=none	active	the user sets the password through a setup link	INFERRED	ADR-028 Part D lands the user "logged in" after consuming the setup token; the resulting account state is not named
+active	password-expire		password_reset_required	row owed	ADR-112 §Amendment 9 / What is on main	the password-expiry gate's move to password_reset_required
+password_reset_required	change-password		active		INFERRED	"must be changed on first login" implies the change lifts the state; no sentence in docs/ says so
+active	suspend		suspended	row owed	ADR-102 §A second instance	blocks only the recognized `suspended`/`deprovisioned` states
+active	deprovision		deprovisioned		ADR-102 §A second instance	deliberately put an account into
+suspended	login-ok		suspended	refused	ADR-102 §A second instance	blocks only the recognized `suspended`/`deprovisioned` states
+suspended	passkey-passwordless-ok		suspended	refused	ADR-036 §Addendum (2026-06-12)	The account-state gate (`AccountLoginBlocked`) is enforced here, since there is no password step to gate a suspended account.
+deprovisioned	login-ok		deprovisioned	refused	ADR-102 §A second instance	blocks only the recognized `suspended`/`deprovisioned` states
+suspended	deprovision		deprovisioned		INFERRED	nothing in docs/ orders the two blocked states

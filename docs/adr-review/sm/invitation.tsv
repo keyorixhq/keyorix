@@ -1,0 +1,9 @@
+#object: invitation
+#terminal: accepted, expired, revoked
+#events-extra: inviter-demoted, inviter-suspended, invitation-resend
+# Project invitation. The defining ADR (ADR-024) has no file in docs/. ADR-028 mentions the record and a lazy expiry; no state names are public.
+from	event	guard	to	effects	source	quote
+[*]	invitation-create		pending	a setup token of purpose invitation_accept is minted	INFERRED	ADR-028 says the record exists before the account; its states are defined by ADR-024, not in docs/
+pending	invitation-accept	setup-token=active	accepted	membership materialized; user lands logged in	ADR-028 §Part D	consumes the token, materializes the invitation/account in one transaction, and lands the user logged in
+pending	invitation-expire		expired	lazy, on read	ADR-028 §Part A	mirroring the ADR-024 invitation/access-request lazy expiry
+pending	invitation-revoke		revoked		INFERRED	a way to withdraw an invitation is expected; nothing in docs/ states it

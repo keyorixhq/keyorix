@@ -1,0 +1,5 @@
+#object: owner
+#terminal: suspended
+from	event	guard	to	effects	source	quote
+[*]	create		active		ADR-900 §Decision	made up
+active	suspend		suspended		ADR-900 §Decision	made up

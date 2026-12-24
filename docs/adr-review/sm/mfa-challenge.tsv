@@ -1,0 +1,13 @@
+#object: mfa-challenge
+#terminal: consumed, expired
+#events-extra: owner-suspended, passkey-clone-signal, login-ok, mfa-disable
+# Pre-auth challenge between the password step and the second factor. Sources: ADR-034, ADR-036.
+from	event	guard	to	effects	source	quote
+[*]	login-ok	second-factor=enrolled	pending	no session yet	ADR-034 §Decision	`/auth/login` returns **no session**
+pending	mfa-ok		consumed	session minted	ADR-034 §Decision	consumes the single-use, 5-minute, hashed challenge, verifies the TOTP (or a recovery) code, and only then mints the session
+pending	mfa-fail		consumed	the user starts again from the password	ADR-034 §Consequences	a wrong code burns the challenge and the user re-authenticates
+pending	clock-6m		expired		ADR-034 §Decision	single-use, 5-minute, hashed challenge
+pending	passkey-login-begin		pending	assertion options returned	ADR-036 §Verification	login-begin resolves the user from the (un-consumed) challenge
+pending	passkey-login-ok		consumed	signature counter advanced; session minted	ADR-036 §Decision	finish consumes the single-use challenge, verifies the assertion, advances the signature counter, and mints the session
+consumed	mfa-ok		consumed	refused	INFERRED	single-use: a second verify on a consumed challenge is expected to be refused
+expired	mfa-ok		expired	refused	INFERRED	5-minute bound: a verify after it is expected to be refused

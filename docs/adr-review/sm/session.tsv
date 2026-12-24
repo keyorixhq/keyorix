@@ -1,0 +1,32 @@
+#object: session
+#terminal: ended
+#events-extra: owner-suspended, forced-reset, mfa-disable, passkey-delete, passkey-clone-signal, role-removed
+# Interactive session. No ADR in docs/ defines it; rows come from ADR-034, 036, 037, 042, 063 and ADR-112.
+# active-1f = no second-factor stamp, active-2f = stamped, confined = limited to the enrolment endpoints.
+from	event	guard	to	effects	source	quote
+[*]	login-ok	second-factor=none & require-mfa=off	active-1f	session commits with its login row	ADR-112 §Amendment 9 / Decision	**Every session is a credential: it commits with its login row.**
+[*]	login-ok	second-factor=none & require-mfa=on	confined	only the enrolment endpoints answer	ADR-037 §Context	any interactive session without a second factor is confined to the enrolment endpoints until the user enrols
+[*]	login-ok	second-factor=enrolled	[*]	no session; an MFA challenge is issued	ADR-034 §Decision	`/auth/login` returns **no session**
+[*]	mfa-ok		active-2f	challenge consumed; sessions.second_factor stamped	ADR-037 §Decision	The login that verified a second factor stamps `sessions.second_factor` (schema epoch 13) and only that stamp passes
+[*]	passkey-passwordless-ok		active-2f	session without a password step	INFERRED	ADR-036 says the passkey alone mints a session and that it satisfies the mandate "inherently"; it does not say the session is stamped
+[*]	passkey-passwordless-ok		active-1f	session without a password step	INFERRED	the other reading: ADR-037 passes only a stamp, and no sentence says the passwordless login stamps
+[*]	sso-assertion-ok		active-1f	session issued after the assertion	INFERRED	ADR-063 promises "per-project MFA as OIDC"; no sentence says whether an IdP login stamps a second factor
+[*]	sso-assertion-ok		active-2f	session issued after the assertion	INFERRED	the other reading of the same sentence
+confined	mfa-enrolled		active-1f	confinement ends	INFERRED	ADR-037: confined "until the user enrols"; only a login stamps, so the session that enrolled stays unstamped
+active-1f	use-on-mfa-project		active-1f	403 ProjectMFARequired	ADR-037 §Decision	interactive session **without a second factor** is denied access to that project's scoped resources
+active-2f	use-on-mfa-project		active-2f	allowed	ADR-037 §Decision	only that stamp passes
+active-1f	refresh		active-1f		INFERRED	ADR-112 names refresh-token reuse, so a refresh exists; no ADR in docs/ says what a normal refresh does
+active-2f	refresh		active-2f	stamp kept	INFERRED	as above; that the stamp survives a refresh is not stated
+active-1f	refresh-reuse		ended	whole session family revoked, row owed	ADR-112 §Amendment 9 / Decision	the revoke of a session family on refresh-token reuse, logout, and a user's own password change are owed
+active-2f	refresh-reuse		ended	whole session family revoked, row owed	ADR-112 §Amendment 9 / Decision	the revoke of a session family on refresh-token reuse, logout, and a user's own password change are owed
+active-1f	logout		ended	row owed	ADR-112 §Amendment 9 / Decision	A revoke, removal, suspension, lock, expiry, deletion, deactivation or logout commits, and its audit row is owed
+active-2f	logout		ended	row owed	ADR-112 §Amendment 9 / Decision	A revoke, removal, suspension, lock, expiry, deletion, deactivation or logout commits, and its audit row is owed
+confined	logout		ended	row owed	ADR-112 §Amendment 9 / Decision	A revoke, removal, suspension, lock, expiry, deletion, deactivation or logout commits, and its audit row is owed
+active-1f	session-revoke		ended	own session ended from another credential	ADR-042 §PAT-GUARD-2	**Revoking the owner's own tokens and sessions stays allowed for a restricted PAT.**
+active-2f	session-revoke		ended	own session ended from another credential	ADR-042 §PAT-GUARD-2	**Revoking the owner's own tokens and sessions stays allowed for a restricted PAT.**
+active-1f	session-expire		ended	no bound given	ADR-112 §3. The baseline	Short default session lifetime
+active-2f	session-expire		ended	no bound given	ADR-112 §3. The baseline	Short default session lifetime
+active-1f	change-password	session=current	active-1f		INFERRED	ADR-112 treats a user's own password change as a narrowing; which sessions it ends is not stated
+active-1f	change-password	session=other	ended		INFERRED	as above
+active-2f	change-password	session=current	active-2f		INFERRED	as above
+active-2f	change-password	session=other	ended		INFERRED	as above

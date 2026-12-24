@@ -1,0 +1,13 @@
+#object: sso-login-state
+#terminal: consumed, expired
+#events-extra: provider-disabled, idp-initiated-assertion
+# One SP-initiated SAML login attempt (InResponseTo / RelayState). Source: ADR-063.
+from	event	guard	to	effects	source	quote
+[*]	sso-login-begin		pending	AuthnRequest built; request id stored	ADR-063 §Decision	reusing the `SSOLoginState` table for `InResponseTo` / `RelayState`
+pending	sso-assertion-ok	in-response-to=match	consumed	session issued	ADR-063 §Decision	`InResponseTo` matching, and one-time-use replay protection
+pending	sso-assertion-ok	in-response-to=mismatch	pending	refused	ADR-063 §Decision	`InResponseTo` matching, and one-time-use replay protection
+pending	sso-state-expire		expired		INFERRED	a stored login attempt needs a bound; ADR-063 gives none
+consumed	sso-assertion-ok		consumed	refused as a replay	ADR-063 §Decision	one-time-use replay protection
+expired	sso-assertion-ok		expired	refused	INFERRED	follows from the inferred bound above
+[*]	idp-initiated-assertion	provider-opt-in=off	[*]	refused	ADR-063 §Decision	**IdP-initiated SSO is off by default**
+[*]	idp-initiated-assertion	provider-opt-in=on	[*]	session issued with no stored state to match	ADR-063 §Decision	(it loses `InResponseTo`); opt-in per provider only

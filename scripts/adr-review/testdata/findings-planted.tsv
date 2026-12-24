@@ -1,0 +1,6 @@
+id	type	adr_1	section_1	quote_1	adr_2	section_2	quote_2	why	sequence	missing_events	confidence	known_as
+T-01	B	ADR-900	Decision	A revoked token is **denied** on the next request.				good row	none		high
+T-02	B	ADR-900	Decision	A revoked token is allowed.				altered quote	none		high
+T-03	A	ADR-900	Decision	A revoked token is **denied** on the next request.				type A with one quote	none		high
+T-04	B	ADR-900	Decision					no quote	none		high
+T-04	X	ADR-900	Addendum / Decision	Expiry is lazy.				repeated id and unknown type	none		high
