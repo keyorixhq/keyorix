@@ -8,8 +8,8 @@
 // the storage.Storage interface, so no request handler, RemoteStorage or core
 // method reachable online can call it; the admin command reaches it by a type
 // assertion while it holds the exclusive admin lock with every server stopped.
-// audit_events carries no trigger (the only audit trigger is on
-// system_metadata, audit_retention_anchor_trigger.go).
+// No trigger on audit_events fires on UPDATE (its one trigger,
+// audit_hash_version_trigger.go, fires on INSERT only).
 package store
 
 import (
