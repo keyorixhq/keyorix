@@ -91,3 +91,29 @@ func TestRedis_ConnErrorRedactsDSNCredential(t *testing.T) {
 	assert.NotContains(t, err.Error(), "S3cr3t-Live-Value!", "the admin DSN credential must never appear in the returned error")
 	assert.Contains(t, err.Error(), "svc-app", "the ref is still useful diagnostic context")
 }
+
+// dsnLeakPasswords are admin passwords whose characters are legal in a URL userinfo (or
+// are written raw by an operator): a redaction that stops at the first "/", "@" or ":"
+// leaves the tail of the password in the error text.
+var dsnLeakPasswords = []string{
+	"S3cr/et-Live",
+	"S3cr3t@Live-Value",
+	"S3cr3t:Live-Value",
+	"S3cr/et@Li:ve-Value",
+}
+
+// A password containing "/" (also "@" and ":") must be redacted whole from the error of a
+// malformed admin DSN: the userinfo pattern used to stop at the first "/", so the part of
+// the password after it reached the rotation-failure log and audit detail.
+func TestRedis_ConnErrorRedactsDSNPasswordWithSpecialChars(t *testing.T) {
+	for _, pw := range dsnLeakPasswords {
+		t.Run(pw, func(t *testing.T) {
+			e := NewRedisExecutor("redis", "redis://admin:"+pw+"@127.0.0.1:notaport/0", []string{"svc-"})
+			err := e.Rotate(context.Background(), "svc-app", "newpw")
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), pw)
+			assert.NotContains(t, err.Error(), "Live", "no fragment of the password may remain")
+			assert.Contains(t, err.Error(), "svc-app", "the ref is still useful diagnostic context")
+		})
+	}
+}
