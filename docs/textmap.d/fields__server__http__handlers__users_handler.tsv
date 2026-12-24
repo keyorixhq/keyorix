@@ -1,0 +1,12 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:legacyAPIUser.CreatedAt	system
+server/http/handlers:legacyAPIUser.DisplayName	claims
+server/http/handlers:legacyAPIUser.Email	claims
+server/http/handlers:legacyAPIUser.UpdatedAt	system
+server/http/handlers:legacyAPIUser.Username	names
+server/http/handlers:legacyCreateUserBody.DisplayName	claims
+server/http/handlers:legacyCreateUserBody.Email	claims
+server/http/handlers:legacyCreateUserBody.Password	values
+server/http/handlers:legacyCreateUserBody.Username	names
+server/http/handlers:legacyUpdateUserBody.DisplayName	claims
+server/http/handlers:legacyUpdateUserBody.Email	claims
