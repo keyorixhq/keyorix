@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-24
 **Component:** `server/grpc` (`protoreflect_fuzz_test.go` — `installColumnScopedUpdateTrigger`, `bestEffortSideEffectTables`)
-**Status:** Fixed (branch `kxsan-authz1/secretvalue-write-oracle`)
+**Status:** Fixed (PR #6048, branch `kxsan-authz1/secretvalue-write-oracle`)
 **Regression test:** `TestGetSecretValue_MaxReadsReadByReadOnlyChangesOnlyReadCount` (`server/grpc`)
 **Severity:** Informational (test-oracle defect; no product behaviour changed)
 
