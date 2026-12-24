@@ -38,6 +38,15 @@
    - Every new removal path, including `DETACH` / `DROP`, goes through `refuseUnderLegalHoldInTx`.
    - The #5438 static guard is extended to those statements.
 
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to item 4 above (original text kept):** "the
+retention anchor format and meaning" is no longer unchanged on main. The retention anchor is
+version 4 and carries `purged_break`: a purge that cuts a chain that was already broken is signed
+into the anchor, and a verifier that authenticates the anchor reads the chain as BROKEN
+(`internal/core/audit_retention_break.go`, `storage.AuditPurgedBreak`, #5926 closed). That text is
+superseded in part by ADR-134 §10.1 rules 1, 6, 7 and 8. A reader who designs the chunked purge from
+this ADR alone must start from the v4 anchor, not from the earlier one. The status of this ADR
+stays as written; accepting it is the owner's decision.
+
 ## Why id range and not time range for `audit_events`
 
 | Measured at 21 partitions (365) | Id range | Time range |

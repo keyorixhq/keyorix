@@ -254,6 +254,26 @@ runs:
 The original sentences stay true for a key change that no recorded transition explains;
 which regime applies when is stated in the next correction.
 
+## Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1): two regimes for a changed key
+
+Which behaviour an operator sees depends on whether a signed transition explains the key change.
+
+- **A recorded key transition (`rotate-kek`, `migrate-provider`):** state is carried across. The
+  checkpoint, high-water mark, verification state and retention anchor are re-signed under the new
+  key, so nothing is re-baselined and `verify` stays `VALID`.
+- **No recorded transition (the key changed by other means, or a replica still on the old key):**
+  the re-baselining rule of this ADR still applies. A checkpoint write over a prior checkpoint whose
+  signature fails and whose `key_version` is superseded re-baselines under the current key, unless
+  the high-water mark or the signed verification state contradicts it. A prior checkpoint that fails
+  its signature while claiming the *current* key version is not a rotation: the write is refused as
+  tampering, and a forged key version that the high-water mark contradicts is detected
+  (`internal/core/audit_checkpoint.go`, the block after `LatestAuditCheckpoint`).
+
+`TestAuditCheckpoint_RotationRebaselines`, `TestAuditCheckpoint_TamperedKeyVersionDetected` and
+`TestAuditCheckpoint_ForgedKeyVersionHighWaterDetected` (`internal/core`) pass at this commit. The
+re-baselining regime is what the original "Key rotation" bullet describes; it is not removed, only
+no longer the path `rotate-kek` takes.
+
 ## Which checkpoint fields the HMAC covers
 
 **Correction 2026-12-11 (ADR wording item 029-C12; a statement of what the code
