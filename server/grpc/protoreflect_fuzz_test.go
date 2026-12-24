@@ -141,7 +141,7 @@ func (w *prWorld) markReached(key string) {
 	w.reached[key] = true
 }
 
-func buildPRWorld(f *testing.F) *prWorld {
+func buildPRWorld(f testing.TB) *prWorld {
 	f.Helper()
 	if err := i18n.InitializeForTesting(); err != nil {
 		f.Fatalf("i18n: %v", err)
@@ -391,6 +391,26 @@ var bestEffortSideEffectTables = []writeExemption{
 	{table: "secret_versions", events: []string{"UPDATE"}, onlyColumns: []string{"read_count"}, principals: []string{"read-only", "admin"}},
 }
 
+// triggerMaintainedColumns are columns a product DATABASE TRIGGER rewrites as
+// a consequence of some other UPDATE on the same row, never set by a caller:
+// secret_nodes.cache_epoch, the read-path metadata cache's generation stamp,
+// which trg_secret_nodes_cache_epoch (internal/storage/store/
+// secret_node_cache_epoch.go) raises with a second, nested UPDATE after EVERY
+// UPDATE of a secret_nodes row. installColumnScopedUpdateTrigger leaves them
+// out of "some other column changed", so each UPDATE is judged only on the
+// columns its own statement changed: the read_count increment of a max_reads
+// value read stays exempt (it used to count as secret_nodes:+1 through the
+// nested cache_epoch UPDATE), and an UPDATE that changes any caller-set column
+// is still counted on its own. What this skips: a statement that changes ONLY
+// cache_epoch (the nested trigger UPDATE, or an explicit cache invalidation)
+// -- it carries no secret data, owner, grant or state.
+// TestPRWorldColumnScopedExemptionsHoldOnRealSchema proves the declaration
+// against the real schema, so a new product trigger on a column-scoped table
+// fails there instead of surfacing as a fuzz-rig finding.
+var triggerMaintainedColumns = map[string][]string{
+	"secret_nodes": {"cache_epoch"},
+}
+
 // writeExemption names one table (and optionally a specific subset of
 // INSERT/UPDATE/DELETE events on it) that unexplainedWrites must not flag.
 // events == nil/empty means every event on that table is exempt; a non-empty
@@ -618,6 +638,9 @@ func installColumnScopedUpdateTrigger(t testing.TB, db *sql.DB, table, key strin
 	t.Helper()
 	only := make(map[string]bool, len(onlyColumns))
 	for _, c := range onlyColumns {
+		only[c] = true
+	}
+	for _, c := range triggerMaintainedColumns[table] {
 		only[c] = true
 	}
 	var changedConds []string

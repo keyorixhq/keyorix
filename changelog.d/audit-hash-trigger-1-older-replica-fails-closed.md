@@ -1,0 +1,3 @@
+### Security
+
+- On PostgreSQL, the database now refuses an audit row without `hash_version` after a row that has one (#6027). An older replica that keeps serving during a rolling upgrade to schema epoch 15 used to append such rows, which break the audit chain beyond in-place repair; nothing is appended now. A v0.97.0 replica fails its audited changes and value reads as an audit outage (HTTP 503 `audit_unavailable`, the change rolled back); a v0.96.x replica fails value reads but still commits changes, whose audit events are then lost (logged as `SECURITY: failed to persist audit event`), so upgrades from v0.96.x should stop old replicas first. Rows written before the upgrade, and a restore of them, are unaffected. See `docs/upgrading.d/audit-hash-version-3.md`.

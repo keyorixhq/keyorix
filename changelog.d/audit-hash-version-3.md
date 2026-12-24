@@ -4,4 +4,4 @@
 
 ### Changed
 
-- Schema epoch 15, floor 15: the upgrade adds `audit_events.hash_version` (nullable, no backfill, no table rewrite). A server older than epoch 15 refuses to start on the upgraded database. Stop all old replicas before the first epoch-15 server starts; see `docs/upgrading.d/audit-hash-version-3.md`.
+- Schema epoch 15, floor 15: the upgrade adds `audit_events.hash_version` (nullable, no backfill, no table rewrite). A server older than epoch 15 refuses to start on the upgraded database, and one already running fails closed on PostgreSQL (#6027); replace every old replica; see `docs/upgrading.d/audit-hash-version-3.md`.
