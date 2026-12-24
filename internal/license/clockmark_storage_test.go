@@ -112,10 +112,10 @@ func TestClockMark_RealStorageTwoReplicas(t *testing.T) {
 					t.Fatalf("hour %d: stored mark went back from %s to %s", hour, last, s)
 				}
 				last = s
-				ha.advance(ClockMarkInterval)
-				hb.advance(ClockMarkInterval)
+				ha.advance(observeEvery)
+				hb.advance(observeEvery)
 			}
-			if want := ha.wall.Add(-ClockMarkInterval); !last.Equal(want) {
+			if want := ha.wall.Add(-observeEvery); !last.Equal(want) {
 				t.Fatalf("final mark %s, want the replica ahead's last record %s", last, want)
 			}
 
