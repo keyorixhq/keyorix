@@ -13,7 +13,8 @@
   Why: INFOSEC-VERIFY-1 item 1 (rows lost after the plan were sealed). Guard:
   `TestAuditSeal_AcceptLoss_ChainMovedAfterPlan_Refused`,
   `TestRepairRow_ChainMovedAfterRecord_Refused`, `TestRepairRow_PlannedRepairChainMoved_Refused`
-  (`internal/core`, SQLite and PostgreSQL),
+  (their `resume` subtests drive the resumed paths), `TestAuditSeal_ResealRefusesChainBelowPin`
+  (the re-seal's own pin and count floor) (`internal/core`, SQLite and PostgreSQL),
   `TestAcceptAuditLoss_PurgeOvertakingTheResealWalkStillSeals`. Not covered: a writer that
   removes rows and then re-chains forged rows up to a head with the planned id and hash
   needs the checkpoint key; a whole-database rollback is
