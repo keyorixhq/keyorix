@@ -274,8 +274,12 @@ docker compose run --rm backend ./keyorix-server admin encryption rotate --confi
 docker compose start backend
 ```
 
-The rotation re-encrypts all secrets, credentials, and session tokens in a
-single transaction.  If the server crashes mid-sweep, the orphaned pending key
+The rotation re-encrypts every DEK-encrypted row (for example secret versions, MFA secrets,
+dynamic-secret configs and leases, notification channels, and any legacy API-token,
+API-client-secret or password-reset rows left from before those were hashed) in a
+single transaction. Session, personal-access, machine and setup/reset-link tokens
+are stored as SHA-256 hashes, not encrypted, so a rotation has nothing to
+re-encrypt for them.  If the server crashes mid-sweep, the orphaned pending key
 file is detected and cleaned up automatically on the next `--confirm` run.
 Back up the `keyorix_keys` volume after a successful rotation.
 
