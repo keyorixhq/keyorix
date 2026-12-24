@@ -6221,6 +6221,23 @@ func (w *FaultyStorage) MarkScopedNotificationRead(ctx context.Context, id uint,
 	return w.real.MarkScopedNotificationRead(ctx, id, userID, scope)
 }
 
+func (w *FaultyStorage) MarkSessionSecondFactor(ctx context.Context, sessionID uint, userID uint) (bool, error) {
+	fire, kind, injected := w.check("MarkSessionSecondFactor")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 bool
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.MarkSessionSecondFactor(ctx, sessionID, userID)
+			return rv1, injected
+		}
+	}
+	return w.real.MarkSessionSecondFactor(ctx, sessionID, userID)
+}
+
 func (w *FaultyStorage) MarkSetupTokenConsumed(ctx context.Context, id uint, consumedAt time.Time) (bool, error) {
 	fire, kind, injected := w.check("MarkSetupTokenConsumed")
 	if fire {
