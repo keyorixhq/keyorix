@@ -102,7 +102,7 @@ Population: 389 REST routes (214 in scope), 89 gRPC methods (47 in scope).
 | `DeleteGroup` | Y |  | none |  | DELETE /api/v1/groups/{id} | keyorix.v1.GroupService.DeleteGroup |  |
 | `DeleteNotificationChannel` | Y |  | none |  | DELETE /api/v1/notification-channels/{id} | — | no gRPC |
 | `DeleteOIDCBinding` | Y |  | none |  | DELETE /api/v1/projects/{id}/machine-identities/{machineId}/oidc-bindings/{bindingId} | — | no gRPC |
-| `DeleteProject` | Y |  | typed |  | DELETE /api/v1/projects/{id} | keyorix.v1.ProjectService.DeleteProject |  |
+| `DeleteProject` | Y |  | none |  | DELETE /api/v1/projects/{id} | keyorix.v1.ProjectService.DeleteProject |  |
 | `DeleteRejectionReasonTemplate` | Y |  | none |  | DELETE /api/v1/rejection-reason-templates/{id} | — | no gRPC |
 | `DeleteRole` | Y |  | typed | Authorize | DELETE /api/v1/roles/{id} | keyorix.v1.RoleService.DeleteRole |  |
 | `DeleteRotationPolicy` | Y |  | none |  | DELETE /api/v1/rotation-policies/{id} | — | no gRPC |

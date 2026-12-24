@@ -69,7 +69,7 @@ func TestContractAgentLease_GetAgentAccess(t *testing.T) {
 	req := withUserCtx(httptest.NewRequest(http.MethodGet, "/api/v1/agent/access", nil))
 	req = req.WithContext(core.WithMachineIdentityType(core.WithMachineActor(req.Context(), m.ID), core.MachineTypeAgent))
 	w := httptest.NewRecorder()
-	NewAgentAccessHandler(cs).Get(w, req)
+	NewAgentAccessHandler(cs).GetAccess(w, req)
 
 	contracttest.AssertOpenAPIResponse(t, req, w)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())

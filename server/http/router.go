@@ -943,7 +943,7 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// identity may read and lease. Refs and lease types only, never a value
 		// or a credential. Authorization is in core (agent identities only,
 		// literal permission checks on the agent's own grants). REST only.
-		r.Get("/agent/access", agentAccessHandler.Get)
+		r.Get("/agent/access", agentAccessHandler.GetAccess)
 
 		// Users endpoints (RBAC)
 		r.Route("/users", func(r chi.Router) {

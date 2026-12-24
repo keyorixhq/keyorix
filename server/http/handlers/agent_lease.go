@@ -97,10 +97,10 @@ func NewAgentAccessHandler(coreService *core.KeyorixCore) *AgentAccessHandler {
 	return &AgentAccessHandler{coreService: coreService}
 }
 
-// Get handles GET /api/v1/agent/access: the secret refs the calling agent
+// GetAccess handles GET /api/v1/agent/access: the secret refs the calling agent
 // identity may read (each marked released or not) and the dynamic configs it
 // may lease from. Never a value or a credential. Any other principal is 403.
-func (h *AgentAccessHandler) Get(w http.ResponseWriter, r *http.Request) {
+func (h *AgentAccessHandler) GetAccess(w http.ResponseWriter, r *http.Request) {
 	if _, ok := mustGetUser(w, r); !ok {
 		return
 	}

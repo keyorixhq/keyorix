@@ -280,7 +280,7 @@
     {
       "key": "REST GET /api/v1/agent/access",
       "layer": "rest",
-      "handler": "agentAccessHandler.Get",
+      "handler": "agentAccessHandler.GetAccess",
       "gated": false,
       "mutating": false,
       "secret_reading": false,
@@ -8796,7 +8796,7 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "typed"
+      "core_refusal": "none"
     },
     {
       "core": "DeleteRejectionReasonTemplate",
