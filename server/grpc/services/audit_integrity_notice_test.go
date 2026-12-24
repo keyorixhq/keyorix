@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -299,4 +300,64 @@ func TestAuditIntegrityNotice_RESTAndGRPCSameText(t *testing.T) {
 		assert.Equal(t, rs.FirstBrokenID, gs.GetFirstBrokenId())
 		assert.Equal(t, rs.BreakCount, gs.GetBreakCount())
 	}
+}
+
+// cancelOnSealRead cancels the caller's context at the moment the notice's seal
+// row ("audit_seals") is read and fails that read with the context error, as the
+// production driver does: a client that leaves exactly during the notice read.
+func cancelOnSealRead(t *testing.T, db *gorm.DB, cancel context.CancelFunc) {
+	t.Helper()
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:cancel_on_seal_read", func(tx *gorm.DB) {
+		if tx.Statement.Table != "system_metadata" {
+			return
+		}
+		for _, v := range tx.Statement.Vars {
+			if v == "audit_seals" {
+				cancel()
+				tx.Error = tx.Statement.Context.Err() // what the driver returns for a cancelled context
+			}
+		}
+	}))
+}
+
+// A client that leaves during the notice read gets its own context error, not
+// Internal, and the server logs no "failed to read" line for it (the #5848
+// pattern the stream's other storage reads follow).
+func TestAuditService_GetAuditLogs_CancelDuringNoticeReadIsNotInternal(t *testing.T) {
+	svc, db := newAuditServiceDB(t)
+	ctx, cancel := context.WithCancel(auditCtx())
+	defer cancel()
+	cancelOnSealRead(t, db, cancel)
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	resp, err := svc.GetAuditLogs(ctx, &pb.GetAuditLogsRequest{})
+	log.SetOutput(prev)
+	require.Error(t, err)
+	assert.Nil(t, resp)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.NotEqual(t, codes.Internal, status.Code(err))
+	assert.NotContains(t, buf.String(), "failed to read the audit integrity notice")
+}
+
+func TestAuditService_StreamAuditLogs_CancelDuringNoticeReadIsNotInternal(t *testing.T) {
+	svc, db := newStreamCore(t)
+	ctx, cancel := context.WithCancel(auditCtx())
+	defer cancel()
+	cancelOnSealRead(t, db, cancel)
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	stream := &fakeAuditStream{ctx: ctx}
+	err := svc.StreamAuditLogs(&pb.StreamAuditLogsRequest{}, stream)
+	log.SetOutput(prev)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.NotEqual(t, codes.Internal, status.Code(err))
+	assert.NotContains(t, buf.String(), "failed to read the audit integrity notice")
+	assert.Zero(t, stream.count())
 }

@@ -267,6 +267,9 @@ func (s *AuditGRPCService) GetAuditLogs(ctx context.Context, req *pb.GetAuditLog
 	// read fails the call, never a response without it.
 	notice, err := s.core.AuditIntegrityNotice(ctx)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, internalFailure("failed to read the audit integrity notice", err)
 	}
 	resp.IntegrityNotice = auditIntegrityNoticeToProto(notice)
@@ -303,6 +306,11 @@ func auditIntegrityNoticeToProto(n *core.AuditIntegrityNotice) *pb.AuditIntegrit
 func (s *AuditGRPCService) auditIntegrityNoticeHeader(ctx context.Context) (metadata.MD, error) {
 	notice, err := s.core.AuditIntegrityNotice(ctx)
 	if err != nil {
+		// A client that left during the read gets its context error, not
+		// Internal (as the stream's other storage reads do).
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, internalFailure("failed to read the audit integrity notice", err)
 	}
 	md := metadata.MD{}
