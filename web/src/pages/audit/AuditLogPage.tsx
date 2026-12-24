@@ -5,7 +5,7 @@ import { Loading } from '../../components/ui/Loading';
 import { useUIStore } from '../../store/uiStore';
 import { Alert } from '../../components/ui/Alert';
 import { useQuery } from '@tanstack/react-query';
-import { useAuditLogFeed, AuditLogEntry, LoadMore, LoadMoreProps } from '../../features/audit';
+import { useAuditLogFeed, AuditLogEntry, AuditIntegrityBanner, LoadMore, LoadMoreProps } from '../../features/audit';
 import { useAnomalyAlerts, useAcknowledgeAnomaly } from '../../features/dashboard';
 import { useRoles, useGroups } from '../../features/admin';
 import { apiClient } from '../../services/client';
@@ -252,7 +252,7 @@ function toCsvCell(value: string): string {
     return v;
 }
 
-function exportCSV(entries: AuditLogEntry[], filename: string) {
+function exportCSV(entries: AuditLogEntry[], filename: string, integrityNotice?: string) {
     const header = ['Timestamp', 'Event', 'Actor', 'Actor Type', 'Description'];
     const rows = entries.map((e) => [
         new Date(e.timestamp).toISOString(),
@@ -261,7 +261,9 @@ function exportCSV(entries: AuditLogEntry[], filename: string) {
         toCsvCell(e.actor_type ?? 'user'),
         toCsvCell(e.description ?? ''),
     ]);
-    const csv = [header, ...rows].map((r) => r.join(',')).join('\n');
+    // A copy of the file must carry the notice of a restarted chain (ADR-134 D7).
+    const noticeLine = integrityNotice ? [`# ${integrityNotice.replaceAll(/\s+/g, ' ')}`] : [];
+    const csv = [...noticeLine, ...[header, ...rows].map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1193,7 +1195,7 @@ export const AuditLogPage: React.FC = () => {
 
     const handleExport = () => {
         const filename = `keyorix-${activeTab}-log-${new Date().toISOString().slice(0, 10)}.csv`;
-        exportCSV(activeEntries, filename);
+        exportCSV(activeEntries, filename, feed.integrityNotice?.message);
     };
 
     const resetPageOnTabChange = (tab: ActiveTab) => {
@@ -1215,6 +1217,8 @@ export const AuditLogPage: React.FC = () => {
                         {feed.total ? ` · ${feed.total.toLocaleString()}${feed.totalExact ? '' : '+'} events` : ''}
                     </p>
                 </div>
+
+                <AuditIntegrityBanner notice={feed.integrityNotice} />
 
                 {/* Tab toggle */}
                 <TabToggle activeTab={activeTab} openCount={openCount} onChange={resetPageOnTabChange} />

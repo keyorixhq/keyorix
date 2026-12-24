@@ -68,6 +68,8 @@ parallels the existing TOTP two-step login.
 - **Single-use, short-lived ceremony tokens** hashed at rest; the login assertion
   is gated by the same single-use challenge as TOTP — no second factor can be
   completed without first passing the password step.
+  *(Scope made explicit by Amendment 2026-12-24: this holds for the two-step
+  login only; passwordless login has no password step.)*
 - **Clone detection** via the FIDO signature counter, audited.
 - **Self-service only & user-scoped:** every endpoint acts on the authenticated
   caller; credential deletion is scoped by user id, so one user cannot remove
@@ -116,3 +118,44 @@ alone can mint a session, no password.
 Because the resulting session belongs to a `WebAuthnEnabled` user, it satisfies
 the `require_mfa` mandate inherently. Still deferred: trusted-device skip,
 per-credential UV/attestation policy, CLI WebAuthn.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): passwordless gates and disabled passkeys
+
+As built on origin/main, 2026-12-24 (`internal/core/webauthn.go`).
+
+- **"Password step first" covers only the two-step login.** The property under
+  "Security properties" describes the second-factor flow, where the passkey
+  assertion is bound to the challenge the password step issued. Passwordless
+  login (addendum above) has no password step by design.
+- **Passwordless: where the account state is checked.** After the assertion
+  verifies against the resolved user's own credentials and after the clone check,
+  `checkPasswordlessAccountState` refuses an inactive account, a login-blocked
+  account state (`AccountLoginBlocked`), an SSO-managed account without local
+  login, and a locked account; it re-checks the lock before the session is
+  minted. Tests: `TestFinishWebAuthnPasswordlessLogin_RejectsSuspendedAccount`
+  (`internal/core/webauthn_spec_vectors_test.go`),
+  `TestCheckPasswordlessAccountState_Inactive`,
+  `TestCheckPasswordlessAccountState_AccountBlocked`,
+  `TestCheckPasswordlessAccountState_Locked` (`internal/core/core_s27_test.go`).
+- **Passwordless: failed attempts are counted per IP, not per account.** A
+  failed discoverable assertion identifies no account, so it feeds the per-IP
+  login budget only and never the per-account lockout counter. An existing
+  per-account lock is still honoured. Tests:
+  `TestPasswordlessLogin_OutOfRangeUserHandleIsAFailedAttempt`
+  (`server/http/handlers/passwordless_out_of_range_user_handle_test.go`),
+  `TestFinishWebAuthnPasswordlessLogin_RecheckFaultIsPostVerdictButNotCounted`
+  (`internal/core/login_lockout_recheck_fault_parity_test.go`).
+- **A disabled passkey is never re-enabled.** A passkey disabled on a clone
+  signal (`markWebAuthnCredentialClonedDisabled`) stays disabled; no code path
+  sets it back. It is not offered at login
+  (`TestLoadWebAuthnUser_SkipsDisabledCredential`,
+  `internal/core/webauthn_storage_error_test.go`). The way back is to delete it
+  and register the authenticator again.
+- **Until deleted it still counts as a passkey of the account.** It counts
+  towards `MaxWebAuthnCredentialsPerUser`, and the account's `WebAuthnEnabled`
+  flag is not cleared by the disable. If it was the account's only second factor,
+  the user cannot complete a login, so the way back is an administrator MFA reset,
+  which removes every passkey, TOTP secret and recovery code and ends every
+  session and token (`TestMFAReset_TwoAdmins_FullCredentialReset_EverySessionAndPATDead`,
+  `internal/core/mfa_reset_test.go`). No test found for the login refusal of an
+  account whose only passkey is disabled.

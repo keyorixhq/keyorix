@@ -1,0 +1,1 @@
+KEYS-ROTATE-FIX-1-F6-KEK-NO-MINT-OVER-DEK	./internal/encryption	TestKEKProviders_NeverMintOverAnExistingWrappedDEK	default-ci	pending	-	admin encryption init with a wrapped DEK present and the KMS wrapped KEK or the password salt missing minted a new KEK file and left it next to the data; the KMS and password providers now refuse like TPM (FABLE-INFOSEC-KEYS-1 F6)

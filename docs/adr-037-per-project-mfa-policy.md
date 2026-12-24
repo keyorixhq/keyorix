@@ -39,8 +39,10 @@ scoped resources, even when the deployment-wide policy is off.
     a routing-detail correction, not a coverage gap.
 - **Exemptions mirror the deployment-wide policy:** non-interactive credentials
   (PAT / machine token / OIDC) are **exempt** — they cannot carry a second factor
-  and blocking them would break automation. A session whose user already has TOTP
-  or a passkey passes (their session is inherently second-factor-backed). The
+  and blocking them would break automation. ~~A session whose user already has TOTP
+  or a passkey passes (their session is inherently second-factor-backed).~~
+  *Replaced by the F-037-1 bullet below and Amendment 2026-12-24: the session's
+  second-factor stamp decides, not the account's enrolment.* The
   project lookup is skipped entirely unless the caller is interactive-without-MFA,
   so MFA-backed and automated callers pay no cost.
 - **Amended (F-037-1): the session's own second factor decides, not the account's
@@ -70,7 +72,7 @@ The two compose: `security.require_mfa` is a floor applied to every endpoint via
 `EnforceMFAEnrollment`; the per-project flag is an additional gate on a specific
 project's resources. When the global policy is on, an un-enrolled user never
 reaches a scoped route anyway; when it is off, the per-project flag still protects
-the projects that opt in. A passkey (ADR-036) satisfies either requirement.
+the projects that opt in. A passkey (ADR-036) satisfies either requirement. *(Amendment 2026-12-24: for the deployment-wide floor an enrolled passkey satisfies it; for the per-project gate only a session stamped by a passkey or TOTP login does.)*
 
 ## Verification
 
@@ -89,3 +91,23 @@ within an active session (today "the session carries a second factor" suffices, 
 amendment above); a project-level minimum factor
 strength (e.g. require a phishing-resistant passkey, not just TOTP); surfacing the
 flag in the CLI/gRPC project commands.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): the session stamp decides
+
+The per-project gate admits an interactive session only when the session itself
+carries the second-factor stamp (`Session.SecondFactor`), set by the login that
+verified TOTP, a recovery code or a passkey. Whether the account has TOTP or a
+passkey enrolled does not matter to this gate. The first Exemptions sentence,
+which said an enrolled account's session passes, contradicted the F-037-1 bullet
+under it; it is struck above and the F-037-1 bullet is the rule.
+
+The deployment-wide `security.require_mfa` floor is different: it checks
+enrolment, and an enrolled passkey satisfies it.
+
+The stamp's lifecycle (set at login, kept by a refresh, absent on impersonation
+sessions, what ends sessions when factors change) is in
+[ADR-135](adr-135-session-and-impersonation-lifecycle.md), section A3. Tests:
+`TestSessionSecondFactor_StampedOnlyBySecondFactorLogin`
+(`internal/core/session_second_factor_f037_test.go`),
+`TestProjectMFABlocked_EnrolledAccountWithoutSessionSecondFactor`
+(`server/middleware/project_mfa_session_factor_test.go`).

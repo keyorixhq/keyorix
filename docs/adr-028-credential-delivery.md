@@ -44,7 +44,7 @@ setup_tokens:
 Properties — these are non-negotiable security invariants:
 
 - **Random 256-bit token**, base64url-encoded, generated with `crypto/rand`. The plaintext is returned to the caller exactly once (to embed in a link or display out of band) and **never persisted**. Only `sha256(token)` is stored; lookup is by hash. This mirrors the existing session-token and PAT handling (ADR-027) — constant-time, hashed-at-rest.
-- **Single-use.** Consuming a token transitions it `active → consumed` (`ConsumeSetupToken`, one atomic UPDATE) *before* the separate step that materializes its effect (creates the session / accepts the invitation / sets the password). **Corrected 2026-09-07**: these were previously described as the same transaction; they are two separate operations. This is deliberate, not an oversight — the token is burned up front so a replay can never re-attempt consumption, even if materialization fails afterward; the failure mode is a consumed-but-not-materialized token (fails safe: no double-consume, no effect applied twice), not a security gap. A replay finds `consumed` and is rejected either way.
+- **Single-use.** Consuming a token transitions it `active → consumed` (`ConsumeSetupToken`, one atomic UPDATE) *before* the separate step that materializes its effect (creates the session / accepts the invitation / sets the password). **Corrected 2026-09-07**: these were previously described as the same transaction; they are two separate operations. This is deliberate, not an oversight — the token is burned up front so a replay can never re-attempt consumption, even if materialization fails afterward; the failure mode is a consumed-but-not-materialized token (fails safe: no double-consume, no effect applied twice), not a security gap. A replay finds `consumed` and is rejected either way. *(Corrected again by Amendment 2026-12-24: a password setup or reset now consumes the link and applies the effect in one transaction; only the invitation accept is still several steps.)*
 - **Short TTL.** Default 24h, configurable via `credential_delivery.setup_token_ttl`. A lazy-expire check (mirroring the ADR-024 invitation/access-request lazy expiry) flips overdue tokens to `expired` on read.
 - **One active token per (purpose, subject).** Minting a new token for the same subject+purpose supersedes any prior `active` one (`active → superseded`). This makes "resend" safe: the old link dies the instant a new one is issued.
 - **HTTPS-only delivery.** The link embeds the token in the path/fragment; it is only ever sent over the operator's TLS endpoint. The token is a bearer credential — treated with the same care as a session token.
@@ -207,6 +207,38 @@ Two fixes from an internal audit of this subsystem:
   an attacker holding a stolen session. It now drops all of the subject's other
   sessions (keeping the freshly minted one), matching `ChangePassword`'s
   invalidate-other-devices invariant.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): consume and effect, per purpose
+
+As built on origin/main, 2026-12-24 (`internal/core/setup_consume.go`). This
+replaces the 2026-09-07 correction above for the password purposes.
+
+- **Password setup and reset (`account_setup`, `password_reset_link`): one
+  transaction.** `completePasswordSetup` marks the link consumed
+  (`MarkSetupTokenConsumed`), sets the password hash, sets the account state,
+  revokes every PAT and session of the account, and creates the new session (or
+  the MFA challenge when a second factor is due) in one transaction, with its
+  `setup_token.consumed` and `account.setup_completed` audit rows. A failure
+  rolls all of it back and the link still works. Before it, a separate first
+  commit revokes the account's PATs and sessions with an owed audit row; that
+  commit does not spend the link, and it rolls back if the link is no longer
+  active. Tests: `TestCompleteSetup_FaultAtAnyWriteLeavesNothingAndTheLinkStillWorks`,
+  `TestCompleteSetup_SuccessIsTheFullEffect`
+  (`internal/core/setup_consume_atomic_test.go`).
+- **Invitation accept (`invitation_accept`): several steps, rolled back on
+  failure.** `completeInvitationAccept` creates the account, consumes the link,
+  applies the invitation's grants, then marks the invitation accepted (with its
+  audit row in that write's transaction). A failure at any step after the account
+  exists undoes the accept: grants already made are reverted and the new account
+  is removed (`abandonInvitationAccept`). The invitation stays pending. **The
+  spent link stays spent**: the invitee cannot retry it, and the inviter resends
+  the invitation, which issues a fresh link. Tests:
+  `TestCompleteInvitationAccept_FailureAtEachStep_UndoesAndSaysWhatHappened`
+  (`internal/core/invitation_accept_failure_steps_test.go`),
+  `TestCompleteInvitationAccept_PanicAtEachStep_UndoesTheAccept`
+  (`internal/core/invitation_accept_panic_steps_test.go`),
+  `TestCompleteInvitationAccept_GrantFailureRecoverableViaResend`
+  (`internal/core/invitation_accept_atomicity_test.go`).
 
 ## Related ADRs
 

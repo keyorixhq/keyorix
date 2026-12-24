@@ -1,0 +1,79 @@
+# ADR-137: Password hashing (as built)
+
+**Status:** Proposed. Part A describes the code on main as built. Nothing is decided and not built yet. The open points are listed under "Open decisions" and are not decided here.
+**Date:** 2026-12-24
+**Related:** ADR-135 (session lifecycle), `internal/kdfmeter/kdfmeter.go`, `internal/core/bcrypt_cost.go`, `internal/core/rules/password_policy.go`, `internal/core/INVARIANTS.md`.
+
+## Context
+
+How Keyorix hashes and checks passwords is written down only in code comments and invariant files: the algorithm, the cost, the ceiling on stored hashes, timing equalisation and password history. This ADR records the code on main and names the test that pins each rule.
+
+"No test found" means no test pins that rule today.
+
+## Decision
+
+### Part A: as built
+
+#### A1. Algorithm and cost
+
+| Rule | Where | Pinned by |
+|---|---|---|
+| Passwords are hashed with bcrypt (`golang.org/x/crypto/bcrypt`). | `internal/kdfmeter/kdfmeter.go` | `internal/kdfmeter/kdfmeter_test.go:TestBcryptImportedOnlyThroughKDFMeter` |
+| Production code reaches bcrypt only through `internal/kdfmeter`. The allowlisted exceptions are `internal/kdfmeter/kdfmeter.go`, `internal/core/bcrypt_cost.go` (it generates the dummy hash) and `scripts/timing-constant-time/main.go`. | `internal/kdfmeter/kdfmeter_test.go` (allowlist) | `internal/kdfmeter/kdfmeter_test.go:TestBcryptImportedOnlyThroughKDFMeter`, `internal/kdfmeter/kdfmeter_test.go:TestBcryptImportGuard_Calibration` |
+| The cost is 12. It is a package value set at start, not a configuration key. `SetBcryptCostForTesting` is for tests only. | `bcryptCost` and `PasswordHashCost` in `internal/core/bcrypt_cost.go` | No test found that pins the value 12. |
+| Every hash is generated at the live cost: user creation, password change, setup completion, the random password of a SCIM-created user, and the one-time passwords of MFA reset, OTP reissue, `admin recover-admin` and `admin reset-mfa`. | `internal/core/users.go`, `internal/core/account.go`, `internal/core/setup_consume.go`, `internal/core/scim.go`, `internal/core/mfa_reset.go`, `internal/core/reissue_otp.go`, `server/admin/recover_admin_logic.go`, `server/admin/reset_mfa_logic.go` | No test found for the full list of call sites. |
+| A stored hash that declares a cost above 16 (`MaxCompareCost`) is refused with `ErrHashCostTooHigh` before any bcrypt work. A malformed hash is passed to bcrypt, which reports its own error. | `CompareHashAndPassword` in `internal/kdfmeter/kdfmeter.go` | `internal/kdfmeter/cost_ceiling_test.go:TestCompareHashAndPassword_RefusesCostAboveCeiling`, `internal/kdfmeter/bcrypt_published_vectors_test.go:TestCompareHashAndPasswordPublishedHashAboveCeiling` |
+| A hash is not upgraded on login. A stored hash keeps its cost until the password changes. | (no such path) | No test found. |
+
+#### A2. Timing and enumeration
+
+| Rule | Where | Pinned by |
+|---|---|---|
+| Login paths that return before the real password check (unknown user, locked account, a lookup that did not complete) spend one dummy bcrypt compare, so an unknown account costs the same KDF work as a known one. | `internal/core/auth.go`, `internal/core/account.go`; `INV-CORE-password-login-timing-equalization` | `internal/core/guards/timing_equalization_guard_test.go:TestTimingEqualization_EveryPreCompareEarlyReturnSpendsDummy`, `internal/core/guards/timing_equalization_guard_test.go:TestTimingEqualization_VerifyPasswordCredentials_DummyBcryptOnPreRealBcryptPaths`, `internal/core/guards/timing_equalization_guard_test.go:TestTimingEqualization_VerifyCurrentPassword_DummyBcryptOnLockedPath` |
+| The KDF invocation count is the same for a known and an unknown account. | `INV-CORE-login-kdf-cost-is-existence-balanced` | `internal/core/kdf_enumeration_oracle_fuzz_test.go:FuzzKDFEnumerationOracle`, `internal/core/kdf_enumeration_oracle_fuzz_test.go:TestKDFEnumerationOracle_ParityCheckRedGreen` |
+| Authenticated requests that check the caller's password share the per-IP login budget of `/auth/login`. The per-principal budget is off by default. There is no process-wide limit on concurrent bcrypt work. | `admitCredentialCheck` in `server/http/handlers/auth.go` | No test named here pins the absence of a process-wide limit. |
+
+#### A3. Password policy and history
+
+| Rule | Where | Pinned by |
+|---|---|---|
+| The minimum length defaults to 16. A password with a NUL byte is refused. No maximum length is set by the policy. | `internal/core/rules/password_policy.go` | `internal/core/password_nul_refused_test.go:TestCreateUserAndChangePassword_NULPasswordIsRefused`, `internal/core/password_nul_refused_test.go:TestCompleteSetup_NULPasswordIsRefusedAndTheLinkStaysUsable`, `internal/core/password_nul_refused_test.go:TestBootstrapSystem_NULPasswordIsRefusedAndKeepsTheToken` |
+| The vendored bcrypt (`golang.org/x/crypto` v0.60.0) returns `ErrPasswordTooLong` for a password over 72 bytes. Keyorix does not map that error to a policy message. | `go.mod`; hash call sites in A1 | No test found. |
+| With history on (`HistoryCount > 0`), a new password is refused if it matches the current hash or one of the last `HistoryCount` stored hashes. Reuse is charged like a wrong password and audited without password material. | `passwordReused` in `internal/core/account.go` | `internal/core/change_password_policy_refusal_test.go:TestChangePassword_HistoryReuseIsChargedLikeAWrongPassword`, `internal/core/change_password_policy_refusal_test.go:TestChangePassword_HistoryReuseIsAuditedWithoutPasswordMaterial`, `internal/core/change_password_policy_refusal_test.go:TestChangePassword_HistoryRuleOffDisclosesNothing`, `internal/core/change_password_policy_refusal_test.go:TestChangePassword_CurrentPasswordResubmittedIsNamedAndFree` |
+| The history check is best effort: if the history lookup fails, the change is allowed. | `passwordInHistory` in `internal/core/account.go` | No test found. |
+
+### Decided, not built yet
+
+None.
+
+## Rejected alternatives
+
+- Calling bcrypt directly from each package: rejected for the single `kdfmeter` seam, so the KDF count can be measured (package comment in `internal/kdfmeter/kdfmeter.go`).
+- No ceiling on a stored hash's cost: rejected for `MaxCompareCost = 16`. A stored hash could otherwise make one login spend minutes of CPU (comment on `MaxCompareCost`).
+- Argon2id or another memory-hard KDF: not planned on main. No source records a reason.
+
+## Consequences
+
+- Raising the cost changes only new hashes. Without a rehash-on-login step, old hashes keep their cost until the password changes.
+- The cost is not tunable per install.
+- Every password check costs about one bcrypt-12 compare, including failed and unknown-account logins. Throughput under login load is bounded by the per-IP budget, not by a hashing limit.
+
+## Open decisions
+
+Not decided by this ADR. Each needs Andrei's decision.
+
+1. **Upgrade of stored hashes.**
+   - Options: (a) none (today); (b) rehash on a successful login when the stored cost is below the current cost.
+   - Recommendation: (b), behind the same `kdfmeter` seam, so a later cost change reaches existing users.
+2. **Passwords over 72 bytes.**
+   - Options: (a) leave bcrypt's error as it is; (b) set a policy maximum of 72 bytes with a clear message; (c) pre-hash before bcrypt.
+   - Recommendation: (b). It is the smallest change and keeps the stored format.
+3. **Concurrency limit for hashing.**
+   - Options: (a) none (today); (b) a process-wide cap on concurrent bcrypt work; (c) turn the per-principal budget on by default.
+   - Recommendation: (b), sized from the CPU count, with refusals counted in metrics.
+4. **History check when the lookup fails.**
+   - Options: (a) allow the change (today); (b) refuse the change.
+   - Recommendation: (b) when history is on; the user can retry.
+5. **Memory-hard KDF (Argon2id).**
+   - Options: (a) stay on bcrypt; (b) plan a migration on top of 1(b).
+   - Recommendation: (a) for now; decide again after 1 is built.

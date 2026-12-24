@@ -59,10 +59,25 @@ blocks; otherwise it is denied with `403`.
 ## Consequences
 
 - Additive and behaviour-neutral by default: a token with no allowlist behaves exactly as
-  before. The column is added by AutoMigrate; existing rows decode to "no restriction".
+  before. ~~The column is added by AutoMigrate;~~ *Corrected by Amendment 2026-12-24: the
+  column (`allowed_c_id_rs`) is already in the table of the oldest supported upgrade
+  source (v0.91.0); it is not added by the migration step.* Existing rows with an empty
+  value mean "no restriction".
 - Fail-closed: a misconfigured allowlist (or a proxy that hides the client IP) locks the
   token out rather than failing open — the safe direction for a credential control.
 - Composes with ADR-042: a token can be simultaneously permission-scoped, project/environment
   confined, and network-restricted.
 - A natural follow-up is the same allowlist on machine-identity tokens (ADR-023), which
   reuses `IPInCIDRs` and the same enforcement seam.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): column origin and check order
+
+- The allowlist column was part of the PAT table before v0.91.0, the oldest
+  upgrade source covered by the upgrade snapshots (SQLite and PostgreSQL);
+  `migrate_auth.go` does not add it. An empty value means no restriction.
+- The allowlist is checked after the token is validated: a revoked or expired
+  PAT is refused as such from any address. See the PAT lifecycle amendment in
+  [ADR-027](adr-027-personal-access-tokens.md). Tests for the allowlist itself:
+  `TestAuthentication_PATNetworkAllowlist`, `TestAuthentication_PATNetworkAllowlist_RefreshesOnCacheHit`
+  (`server/middleware/auth_test.go`), `TestAuthInterceptor_PATNetworkAllowlistOverGRPC`
+  (`server/grpc/interceptors/auth_test.go`).

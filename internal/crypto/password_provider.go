@@ -52,7 +52,14 @@ type PasswordKeyProvider struct {
 	// see that constructor's doc comment and
 	// TestNewPasswordKeyProviderWithIterations_NoProductionCallers.
 	iterations int
+	// hasData: see KMSKeyProvider.hasData; here it guards the salt.
+	hasData func() (bool, error)
 }
+
+// SetHasDataProbe installs the check ensureSalt runs before it generates a new
+// salt because kek.salt is missing: a KEK derived from a new salt cannot
+// unwrap an existing DEK, so it refuses instead and writes nothing.
+func (p *PasswordKeyProvider) SetHasDataProbe(probe func() (bool, error)) { p.hasData = probe }
 
 // NewPasswordKeyProvider builds the default passphrase-derived provider. saltPath
 // is resolved under baseDir via the same securefiles guard as before.
@@ -96,6 +103,9 @@ func (p *PasswordKeyProvider) KEK() ([]byte, error) {
 func (p *PasswordKeyProvider) ensureSalt() ([]byte, error) {
 	full := filepath.Join(p.baseDir, p.saltPath)
 	if _, err := os.Stat(full); os.IsNotExist(err) {
+		if rerr := refuseMintOverData(p.hasData, "password key provider: KEK salt", full); rerr != nil {
+			return nil, rerr
+		}
 		salt := make([]byte, saltSize)
 		if _, err := io.ReadFull(rand.Reader, salt); err != nil {
 			return nil, fmt.Errorf("failed to generate salt: %w", err)
