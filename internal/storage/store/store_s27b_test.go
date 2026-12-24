@@ -119,10 +119,10 @@ func TestPurgeDeletedUsersBefore_S27b_ZeroUsersNoOp(t *testing.T) {
 // TestPurgeDeletedUsersBefore_S27b_PurgesUser verifies that a soft-deleted user
 // (deleted_at before cutoff) is hard-deleted along with its role grants.
 func TestPurgeDeletedUsersBefore_S27b_PurgesUser(t *testing.T) {
-	ls := newS27bStore(t,
+	ls := newS27bStore(t, append([]any{
 		&models.User{}, &models.UserRole{}, &models.UserGroup{},
 		&models.ShareRecord{}, &models.PersonalAccessToken{}, &models.Session{}, &models.SecretACL{}, &models.AccessRequest{},
-	)
+	}, userPurgeCascadeModels()...)...)
 	ctx := context.Background()
 	past := time.Now().Add(-24 * time.Hour)
 
@@ -151,7 +151,7 @@ func TestPurgeDeletedUsersBefore_S27b_PurgesUser(t *testing.T) {
 // TestPurgeDeletedProjectsBefore_S27b_ZeroProjects verifies early-return when
 // no projects are eligible.
 func TestPurgeDeletedProjectsBefore_S27b_ZeroProjects(t *testing.T) {
-	ls := newS27bStore(t, &models.Project{}, &models.UserRole{}, &models.GroupRole{}, &models.MachineIdentityRole{})
+	ls := newS27bStore(t, projectPurgeModels()...)
 	n, err := ls.PurgeDeletedProjectsBefore(context.Background(), time.Now().UTC().Add(-time.Hour))
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), n)
@@ -160,7 +160,7 @@ func TestPurgeDeletedProjectsBefore_S27b_ZeroProjects(t *testing.T) {
 // TestPurgeDeletedProjectsBefore_S27b_PurgesProject verifies that a soft-deleted
 // project is hard-deleted along with its scoped role grants.
 func TestPurgeDeletedProjectsBefore_S27b_PurgesProject(t *testing.T) {
-	ls := newS27bStore(t, &models.Project{}, &models.UserRole{}, &models.GroupRole{}, &models.MachineIdentityRole{})
+	ls := newS27bStore(t, projectPurgeModels()...)
 	ctx := context.Background()
 	past := time.Now().Add(-24 * time.Hour)
 
