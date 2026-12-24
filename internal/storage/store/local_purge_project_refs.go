@@ -24,7 +24,9 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -138,6 +140,63 @@ func purgeProjectReferences(tx *gorm.DB, eligible func() *gorm.DB) error {
 		}
 		if e := tx.Unscoped().Model(n.Model).Where(n.Column+" IN (?)", eligible()).Updates(set).Error; e != nil {
 			return fmt.Errorf("project purge: clear %T.%s: %w", n.Model, n.Column, e)
+		}
+	}
+	return nil
+}
+
+// purgeInvitationAssignments removes the purged projects from the snapshot a
+// pending GLOBAL invitation carries (AssignmentsJSON, a JSON list of
+// {ProjectID, Role}). No foreign key protects that text, so without this the
+// invitation, accepted later, would grant a role at a project that no longer
+// exists (or, after a restore reuses the id, at an unrelated one). An
+// invitation left with no grant at all (no system role, no assignment) is
+// revoked: accepting it would create an account with nothing. Other invitations
+// are untouched; accepted and revoked ones are history.
+func purgeInvitationAssignments(tx *gorm.DB, purged []uint) error {
+	if len(purged) == 0 {
+		return nil
+	}
+	gone := make(map[uint]bool, len(purged))
+	for _, id := range purged {
+		gone[id] = true
+	}
+	var pending []models.ProjectInvitation
+	if e := tx.Where("project_id = 0 AND state = ? AND assignments_json <> ''", "pending").Find(&pending).Error; e != nil {
+		return e
+	}
+	for _, inv := range pending {
+		var raw []json.RawMessage
+		if json.Unmarshal([]byte(inv.AssignmentsJSON), &raw) != nil {
+			continue // not a snapshot this code wrote; leave it for the accept path to refuse
+		}
+		kept := make([]json.RawMessage, 0, len(raw))
+		for _, r := range raw {
+			var a struct{ ProjectID uint }
+			if json.Unmarshal(r, &a) == nil && gone[a.ProjectID] {
+				continue
+			}
+			kept = append(kept, r)
+		}
+		if len(kept) == len(raw) {
+			continue
+		}
+		set := map[string]any{}
+		if len(kept) == 0 && inv.SystemRole == "" {
+			set["assignments_json"] = ""
+			set["state"] = "revoked"
+			set["revoked_at"] = time.Now().UTC()
+		} else if len(kept) == 0 {
+			set["assignments_json"] = ""
+		} else {
+			b, e := json.Marshal(kept)
+			if e != nil {
+				return e
+			}
+			set["assignments_json"] = string(b)
+		}
+		if e := tx.Model(&models.ProjectInvitation{}).Where("id = ? AND state = ?", inv.ID, "pending").Updates(set).Error; e != nil {
+			return fmt.Errorf("project purge: drop purged projects from invitation %d: %w", inv.ID, e)
 		}
 	}
 	return nil

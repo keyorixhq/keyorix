@@ -214,6 +214,13 @@ func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before t
 		if e := purgeProjectReferences(tx, stillEligible); e != nil {
 			return e
 		}
+		var purging []uint
+		if e := stillEligible().Pluck("id", &purging).Error; e != nil {
+			return e
+		}
+		if e := purgeInvitationAssignments(tx, purging); e != nil {
+			return e
+		}
 		rp := tx.Unscoped().
 			Where(sqlWhereIDsDeletedBefore, ids, before).
 			Where(projectHasNoLiveLease).
