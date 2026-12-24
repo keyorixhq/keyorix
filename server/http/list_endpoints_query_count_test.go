@@ -25,6 +25,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
 // leQueryRecorder records the SQL of every statement while on.
@@ -261,10 +262,14 @@ func TestAuditLogs_QueryCountDoesNotGrowWithActors(t *testing.T) {
 			evs := make([]models.AuditEvent, 0, nUsers)
 			for i := range f.users {
 				uid := f.users[i].ID
-				evs = append(evs, models.AuditEvent{
+				ev := models.AuditEvent{
 					EventType: "secret.read", UserID: &uid, Success: &ok, ActorType: "user",
 					EventTime: f.now.Add(-time.Duration(i) * time.Second),
-				})
+				}
+				// The fixture's own writes are versioned; an unversioned row after them is
+				// what the hash-version trigger refuses (#6027).
+				store.StampAuditHashVersion(&ev)
+				evs = append(evs, ev)
 			}
 			require.NoError(t, f.w.a.db.CreateInBatches(&evs, 100).Error)
 
