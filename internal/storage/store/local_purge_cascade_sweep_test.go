@@ -67,12 +67,13 @@ func TestPurgeDeletedUsersBefore_SessionDeleteFails(t *testing.T) {
 
 func TestPurgeDeletedUsersBefore_FinalUserDeleteFails(t *testing.T) {
 	t.Parallel()
-	ls := newPurgeUsersFixture(t, &models.UserRole{}, &models.UserGroup{}, &models.ShareRecord{},
-		&models.PersonalAccessToken{}, &models.SecretACL{}, &models.Session{})
+	ls := newPurgeUsersFixture(t, append([]any{&models.UserRole{}, &models.UserGroup{}, &models.ShareRecord{},
+		&models.PersonalAccessToken{}, &models.SecretACL{}, &models.Session{}}, userPurgeCascadeModels()...)...)
 
-	// 6 delete-family statements precede the final User delete: UserRole,
-	// UserGroup, ShareRecord, PersonalAccessToken, SecretACL, Session.
-	dropTableAfterDeletes(t, ls.db, 6, "users")
+	// 6 delete-family statements (UserRole, UserGroup, ShareRecord,
+	// PersonalAccessToken, SecretACL, Session) and the user cascade precede the
+	// final User delete.
+	dropTableAfterDeletes(t, ls.db, 6+len(UserPurgeIndirectCascades())+len(UserPurgeCascades()), "users")
 
 	_, err := ls.PurgeDeletedUsersBefore(context.Background(), time.Now().UTC())
 	require.Error(t, err)

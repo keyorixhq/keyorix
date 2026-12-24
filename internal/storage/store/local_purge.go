@@ -48,8 +48,9 @@ func (ls *LocalStorage) purgeDeletedBefore(ctx context.Context, model any, befor
 
 // PurgeDeletedUsersBefore hard-deletes soft-deleted users past the retention window,
 // together with every row that references them as a principal — role/group
-// membership, shares they RECEIVED, personal access tokens, and sessions — in one
-// transaction. None of those tables carry their own deleted_at, so a plain purge of
+// membership, shares they RECEIVED, personal access tokens, sessions, and every
+// UserPurgeCascades table (MFA, WebAuthn, password history, IdP links, tokens,
+// requests, inbox, settings) — in one transaction. None of those tables carry their own deleted_at, so a plain purge of
 // only the users row (as every other purgeDeletedBefore call does) left them
 // orphaned indefinitely: a stale UserRole/GroupRole grant referencing a purged ID
 // that could collide with a future reused ID, a PAT/session row that (before the
@@ -117,6 +118,13 @@ func (ls *LocalStorage) PurgeDeletedUsersBefore(ctx context.Context, before time
 			return e
 		}
 		if e := tx.Where("user_id IN (?) OR impersonated_by IN (?)", stillEligible(), stillEligible()).Delete(&models.Session{}).Error; e != nil {
+			return e
+		}
+		// Second-factor material, password history, the IdP link, outstanding
+		// tokens, inbox, preferences and the user's own requests
+		// (local_purge_user_refs.go). Left behind they outlived the user in every
+		// backup and DEK sweep, and made `admin restore` refuse the archive.
+		if e := purgeUserReferences(tx, stillEligible); e != nil {
 			return e
 		}
 		ru := tx.Unscoped().

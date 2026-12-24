@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/i18n"
+	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
@@ -46,7 +47,7 @@ func purgeBackends() []purgeBackend {
 			name: "sqlite",
 			open: func(t *testing.T) *gorm.DB {
 				db := sqlitetest.OpenWithDialector(t, "purgestepisolation_", sqlite.Open, &gorm.Config{})
-				require.NoError(t, db.AutoMigrate(models.AllTestModels()...))
+				require.NoError(t, db.AutoMigrate(storage.AllModels()...))
 				return db
 			},
 			failDelete: func(t *testing.T, db *gorm.DB, table string) {
@@ -60,7 +61,7 @@ func purgeBackends() []purgeBackend {
 			open: func(t *testing.T) *gorm.DB {
 				dsn := pgIsolatedSchemaDSN(t, pgTestDSN(t))
 				db := pgOpen(t, dsn)
-				require.NoError(t, db.AutoMigrate(models.AllTestModels()...))
+				require.NoError(t, db.AutoMigrate(storage.AllModels()...))
 				return db
 			},
 			failDelete: func(t *testing.T, db *gorm.DB, table string) {

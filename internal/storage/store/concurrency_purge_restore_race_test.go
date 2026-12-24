@@ -112,8 +112,9 @@ func TestConcurrency_PurgeDeletedUsersBefore_RestoreWinsRace(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&models.User{}, &models.UserRole{}, &models.UserGroup{},
-		&models.ShareRecord{}, &models.PersonalAccessToken{}, &models.Session{}, &models.SecretACL{}, &models.AccessRequest{}))
+	require.NoError(t, db.AutoMigrate(append([]any{&models.User{}, &models.UserRole{}, &models.UserGroup{},
+		&models.ShareRecord{}, &models.PersonalAccessToken{}, &models.Session{}, &models.SecretACL{}, &models.AccessRequest{}},
+		userPurgeCascadeModels()...)...))
 	ls := NewLocalStorage(db)
 	ctx := context.Background()
 
