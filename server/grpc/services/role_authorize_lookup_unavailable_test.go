@@ -12,13 +12,14 @@ package services
 // ResolveUserPermissionAt call, not the second.
 
 import (
-	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
@@ -33,7 +34,8 @@ func TestRoleService_CreateRole_AuthorizeLookupFault(t *testing.T) {
 		msg  string
 	}{
 		{"outage is Unavailable", errAuthzDBDown, codes.Unavailable, authorizeUnavailableMessage},
-		{"non-outage error stays Internal", errors.New("boom"), codes.Internal, "failed to resolve actor authority"},
+		// Since #5978 core classifies every other storage error of the permission read as an outage: the non-outage shape left is a positive not-found, a verdict.
+		{"non-outage error stays Internal", fmt.Errorf("boom: %w", gorm.ErrRecordNotFound), codes.Internal, "failed to resolve actor authority"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -104,7 +104,8 @@ func TestCreateUser_AuthzReadFaultFailsClosed(t *testing.T) {
 		Username: "denieduser", Email: "denieduser@example.com", Password: strPtr("Qr7#Kp2$Lm5@Vn9!"),
 	})
 	require.Error(t, err)
-	assert.Equal(t, codes.PermissionDenied, status.Code(err), "an authz read fault must deny, not fail open")
+	// Refused as an outage (#5978: a fault on the role read is not "no permission").
+	assert.Equal(t, codes.Unavailable, status.Code(err), "an authz read fault must refuse, not fail open")
 	_, gerr := h.Storage.GetUserByUsername(context.Background(), "denieduser")
 	assert.Error(t, gerr, "a denied CreateUser must not have created the user")
 	assert.Empty(t, stub.recorded(), "GetUserRoleScopes must not be reached once authorization failed")

@@ -158,7 +158,8 @@ func (c *KeyorixCore) AuthorizePrincipal(ctx context.Context, actorType string, 
 		// never consulted for a machine.
 		r, err := c.storage.ResolveMachinePermissionAt(ctx, principalID, scope, permission)
 		if err != nil {
-			return false, err
+			// A fault is an outage (503), not "no permission" (#5978).
+			return false, authorizeLookupFault(err)
 		}
 		if r == nil {
 			return false, errNoPrincipalPermission
@@ -183,7 +184,8 @@ var errNoPrincipalPermission = errors.New("role resolution returned no result")
 func (c *KeyorixCore) userHasScopedPermission(ctx context.Context, userID uint, permission string, scope Scope) (bool, error) {
 	r, err := c.storage.ResolveUserPermissionAt(ctx, userID, scope, permission)
 	if err != nil {
-		return false, err
+		// A fault is an outage (503), not "no permission" (#5978).
+		return false, authorizeLookupFault(err)
 	}
 	if r == nil {
 		return false, errNoPrincipalPermission
@@ -1611,7 +1613,8 @@ func (c *KeyorixCore) HoldsPermissionInAnyScope(ctx context.Context, actorType s
 		scopes, err = c.storage.GetUserRoleScopes(ctx, principalID)
 	}
 	if err != nil {
-		return false, fmt.Errorf("failed to enumerate principal scopes: %w", err)
+		// A fault is an outage (503), not "no permission" (#5978).
+		return false, fmt.Errorf("failed to enumerate principal scopes: %w", authorizeLookupFault(err))
 	}
 	for _, scope := range scopes {
 		if scope.ProjectID == 0 {

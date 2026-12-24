@@ -19,6 +19,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"gorm.io/gorm"
 )
 
 func TestCreateUser_AssignmentPermissionLookupOutageIs503(t *testing.T) {
@@ -36,7 +37,9 @@ func TestCreateUser_AssignmentPermissionLookupOutageIs503(t *testing.T) {
 		wantStatus int
 	}{
 		{"storage outage", fmt.Errorf("injected: dial tcp: %w", syscall.ECONNREFUSED), http.StatusServiceUnavailable},
-		{"unrecognised error stays a fail-closed refusal", fmt.Errorf("injected: role resolution returned no result"), http.StatusForbidden},
+		// Since #5978 every other storage error of the permission read is an outage: the
+		// non-outage shape left is a positive not-found, a verdict on the row.
+		{"unrecognised error stays a fail-closed refusal", fmt.Errorf("injected: role resolution returned no result: %w", gorm.ErrRecordNotFound), http.StatusForbidden},
 	}
 	for bodyName, body := range bodies {
 		for _, tc := range cases {

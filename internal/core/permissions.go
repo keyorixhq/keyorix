@@ -76,7 +76,8 @@ func (c *KeyorixCore) requireLiveOwnerAuthority(ctx context.Context, secret *mod
 	}
 	member, err := c.IsProjectMember(ctx, actorID, secret.ProjectID)
 	if err != nil {
-		return false, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		// A fault is an outage (503), not "not the owner" (#5978).
+		return false, authorizeLookupFault(err)
 	}
 	return member, nil
 }
@@ -240,8 +241,8 @@ func (c *KeyorixCore) checkSecretPermission(ctx context.Context, secretID, userI
 			// !ok would (unchanged) — but a check that failed to EVALUATE is logged,
 			// since it would otherwise be indistinguishable from a caller who is
 			// legitimately ungranted here.
-			log.Printf("CheckSecretPermission: RBAC fallback authorization check failed (actor_type=%s principal_id=%d permission=%s project_id=%d environment_id=%d): %v",
-				actorType, userID, rbacPerm, scope.ProjectID, scope.EnvironmentID, aerr)
+			log.Printf("CheckSecretPermission: RBAC fallback authorization check failed (actor_type=%s principal_id=%d permission=%s project_id=%d environment_id=%d): %s",
+				actorType, userID, rbacPerm, scope.ProjectID, scope.EnvironmentID, StorageReadFaultDetail(aerr))
 			noteAuthorizeLookupFault(ctx, aerr)
 		} else if ok {
 			return &PermissionContext{

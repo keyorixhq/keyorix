@@ -368,6 +368,11 @@ type eventPayload struct {
 	// export consumer cannot tell a gap (a lost event) from a contiguous stream.
 	EntryHash string `json:"entry_hash,omitempty"`
 	PrevHash  string `json:"prev_hash,omitempty"`
+	// HashVersion and MachineIdentityID are hash inputs from version 3 on (ADR-029
+	// amendment): hash_version selects the encoding (absent = a legacy row) and v3
+	// hashes machine_identity_id, so the export API carries both too.
+	HashVersion       *int16 `json:"hash_version,omitempty"`
+	MachineIdentityID *uint  `json:"machine_identity_id,omitempty"`
 	// RequestID is the server's id of the request that wrote the event (advisory,
 	// outside the hash chain). The SIEM's copy is the off-box record of the value at
 	// write time (docs/specs/audit-request-id.md §5).
@@ -380,22 +385,24 @@ func toPayload(e *models.AuditEvent) eventPayload {
 		success = *e.Success
 	}
 	p := eventPayload{
-		ID:             e.ID,
-		EventType:      e.EventType,
-		Timestamp:      e.EventTime.UTC().Format(time.RFC3339),
-		UserID:         e.UserID,
-		ProjectID:      e.ProjectID,
-		SecretID:       e.SecretNodeID,
-		Description:    e.Description,
-		IPAddress:      e.IPAddress,
-		ActorType:      e.ActorType,
-		Success:        success,
-		Impersonation:  e.Impersonation,
-		ImpersonatedBy: e.ImpersonatedBy,
-		ActingAs:       e.ActingAs,
-		EntryHash:      e.EntryHash,
-		PrevHash:       e.PrevHash,
-		RequestID:      e.RequestID,
+		ID:                e.ID,
+		EventType:         e.EventType,
+		Timestamp:         e.EventTime.UTC().Format(time.RFC3339),
+		UserID:            e.UserID,
+		ProjectID:         e.ProjectID,
+		SecretID:          e.SecretNodeID,
+		Description:       e.Description,
+		IPAddress:         e.IPAddress,
+		ActorType:         e.ActorType,
+		Success:           success,
+		Impersonation:     e.Impersonation,
+		ImpersonatedBy:    e.ImpersonatedBy,
+		ActingAs:          e.ActingAs,
+		EntryHash:         e.EntryHash,
+		PrevHash:          e.PrevHash,
+		HashVersion:       e.HashVersion,
+		MachineIdentityID: e.MachineIdentityID,
+		RequestID:         e.RequestID,
 	}
 	if e.Diff != "" {
 		p.Diff = json.RawMessage(e.Diff)
