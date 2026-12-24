@@ -18,11 +18,25 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
+// insertSeq makes the generated values unique per call: one table can be
+// seeded through several columns (a lease names both its project and its config).
+var insertSeq int
+
 // insertRowReferencing inserts one zero-valued row of model with column set to
 // ref; string and []byte columns get values unique to (table, column, ref) so
 // unrelated unique indexes cannot collide.
 func insertRowReferencing(t *testing.T, db *gorm.DB, model any, column string, ref uint) uint {
 	t.Helper()
+	id, err := tryInsertRowReferencing(t, db, model, column, ref)
+	require.NoError(t, err, "insert %T.%s", model, column)
+	return id
+}
+
+// tryInsertRowReferencing is insertRowReferencing returning the insert error
+// instead of failing, for a caller that tolerates a unique-index collision.
+func tryInsertRowReferencing(t *testing.T, db *gorm.DB, model any, column string, ref uint) (uint, error) {
+	t.Helper()
+	insertSeq++
 	s, err := parseSchema(model)
 	require.NoError(t, err)
 	row := reflect.New(reflect.TypeOf(model).Elem())
@@ -33,20 +47,22 @@ func insertRowReferencing(t *testing.T, db *gorm.DB, model any, column string, r
 		}
 		switch {
 		case f.FieldType.Kind() == reflect.String:
-			require.NoError(t, f.Set(ctx, row.Elem(), fmt.Sprintf("%s-%s-%d", s.Table, f.DBName, ref)))
+			require.NoError(t, f.Set(ctx, row.Elem(), fmt.Sprintf("%s-%s-%d-%d", s.Table, f.DBName, ref, insertSeq)))
 		case f.FieldType.Kind() == reflect.Slice && f.FieldType.Elem().Kind() == reflect.Uint8:
-			require.NoError(t, f.Set(ctx, row.Elem(), fmt.Appendf(nil, "%s-%s-%d", s.Table, f.DBName, ref)))
+			require.NoError(t, f.Set(ctx, row.Elem(), fmt.Appendf(nil, "%s-%s-%d-%d", s.Table, f.DBName, ref, insertSeq)))
 		}
 	}
 	f := s.LookUpField(column)
 	require.NotNil(t, f, "%s has no column %s", s.Table, column)
 	require.NoError(t, f.Set(ctx, row.Elem(), ref))
-	require.NoError(t, db.Create(row.Interface()).Error, "insert %s.%s", s.Table, column)
+	if err := db.Create(row.Interface()).Error; err != nil {
+		return 0, err
+	}
 	if s.PrioritizedPrimaryField == nil {
-		return 0 // composite key: nothing references the row by id
+		return 0, nil // composite key: nothing references the row by id
 	}
 	id, _ := s.PrioritizedPrimaryField.ValueOf(ctx, row.Elem())
-	return uint(reflect.ValueOf(id).Uint())
+	return uint(reflect.ValueOf(id).Uint()), nil
 }
 
 // TestUserPurge_LeavesNoDanglingReference (F1, FABLE-INFOSEC-DATA-1) drives the

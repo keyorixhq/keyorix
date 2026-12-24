@@ -211,6 +211,9 @@ func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before t
 		if e := purgeProjectChildren(tx, stillEligible); e != nil {
 			return e
 		}
+		if e := purgeProjectReferences(tx, stillEligible); e != nil {
+			return e
+		}
 		rp := tx.Unscoped().
 			Where(sqlWhereIDsDeletedBefore, ids, before).
 			Where(projectHasNoLiveLease).

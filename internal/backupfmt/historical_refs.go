@@ -14,8 +14,9 @@ type HistoricalReference struct {
 	Table  string
 	Column string
 	// Parent is the table whose id the column holds: "secret_nodes",
-	// "secret_versions" (TestSecretReferencesAreClassified) or "users"
-	// (TestUserReferencesAreClassified).
+	// "secret_versions" (TestSecretReferencesAreClassified), "users"
+	// (TestUserReferencesAreClassified) or "projects"
+	// (TestProjectReferencesAreClassified).
 	Parent string
 	Why    string
 }
@@ -77,6 +78,40 @@ var historicalReferences = []HistoricalReference{
 		Table: "secret_version_comments", Column: "user_id", Parent: "users",
 		Why: "a version comment is part of the secret's change record and carries its own Username snapshot; it " +
 			"lives and dies with the secret (store.SecretPurgeCascades)",
+	},
+	// Columns that keep naming a project after PurgeDeletedProjectsBefore removed
+	// it. Every other projects reference is deleted, cleared or swept with the
+	// project (store.ProjectPurgeCascades, ProjectPurgeNullifies and the purge's
+	// own statements).
+	{
+		Table: "audit_events", Column: "project_id", Parent: "projects",
+		Why: "audit_events is append-only and hash-chained: a project purge must not delete or rewrite the audit rows " +
+			"of what happened in that project; audit retention is the only thing that removes them",
+	},
+	{
+		Table: "break_glass_activations", Column: "project_id", Parent: "projects",
+		Why: "a break-glass activation is reviewed after the fact (ADR-112) and DeleteExpiredBreakGlassBefore owns " +
+			"its lifetime; purging the project the emergency access was used in must not destroy the record under review",
+	},
+	{
+		Table: "access_review_campaigns", Column: "project_id", Parent: "projects",
+		Why: "a campaign is the recertification evidence that a review was performed (ISO 27001 A.5.18) and " +
+			"DeleteClosedAccessReviewsBefore owns its retention window; a project purge must not shorten it. " +
+			"Its items already keep naming purged secrets for the same reason",
+	},
+	{
+		Table: "machine_identities", Column: "project_id", Parent: "projects",
+		Why: "a machine identity is a principal that audit rows and attribution columns across the schema name, and it may " +
+			"hold live roles in other projects (a project soft-delete suspends only identities with none, #3433), so " +
+			"deleting it with its home project would silently revoke that access. The purge already removes its " +
+			"grants in the purged project (machine_identity_roles.project_id); the project id is never reused",
+	},
+	{
+		Table: "connector_project_bindings", Column: "project_id", Parent: "projects",
+		Why: "the binding pins a connector to a project by id and boot treats a pin to a project that no longer exists " +
+			"as a fail-closed problem the operator must resolve (server/wire_connect.go). Deleting it with the project " +
+			"would let the connector silently re-resolve its configured project name at the next boot, onto a " +
+			"project recreated under that name",
 	},
 }
 
