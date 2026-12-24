@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 14
+const currentSchemaEpoch = 15
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -140,7 +140,19 @@ const schemaEpochMetadataKey = "schema_epoch"
 // default, false, and is native: the safe direction, since SCIM then cannot touch it. Its
 // own SCIM group routes ignore the column and act as epoch 13 always did, never wider;
 // the narrowing applies once every replica runs epoch 14 (docs/upgrading.d note).
-const minCompatibleSchemaEpoch = 3
+//
+// Floor 15 (audit_events.hash_version, AUDIT-HASH-V3-1, ADR-029 amendment "hash
+// version 3"): an epoch-14 binary appends audit rows with a NULL hash_version, and once
+// an epoch-15 binary has written a version-3 row, a later NULL row is BROKEN by the
+// registry's monotonic rule (audit_chain_hash_version.go). One such append would leave
+// the chain permanently broken, so no older binary may run against this schema. This
+// does cost a released binary: v0.97.0 (released 2026-11-25) is epoch 10, so after the
+// upgrade it refuses to start and the only way back to it is a restore of a backup
+// taken before the upgrade. Old replicas must be stopped before the first epoch-15
+// replica starts: a replica already running does not re-check the floor, and the Helm
+// chart's RollingUpdate (server.replicas > 1) would keep one serving, so the upgrade
+// note gives a scale-to-zero procedure (docs/upgrading.d/audit-hash-version-3.md).
+const minCompatibleSchemaEpoch = 15
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's
 // compatibility floor (minCompatibleSchemaEpoch) is recorded under. #nosec

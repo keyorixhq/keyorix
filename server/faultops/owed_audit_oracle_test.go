@@ -96,6 +96,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -808,6 +809,11 @@ func owedAuditPendingPayloads(s dbSnapshot) ([]string, error) {
 		if err := json.Unmarshal([]byte(rec.Event), &ev); err != nil {
 			return nil, err
 		}
+		// The record is the event before its append; the append stamps hash version 3
+		// whatever the record carries (store stampAuditHashVersion), so the row the
+		// backfill writes carries 3.
+		v3 := int16(auditverify.HashVersionV3)
+		ev.HashVersion = &v3
 		line, err := canonicalRow(&ev)
 		if err != nil {
 			return nil, err

@@ -25,6 +25,13 @@ type AuditEventRow struct {
 	PrevHash       string
 	EntryHash      string
 
+	// MachineIdentityID is hashed from hash version 3 on; HashVersion is the
+	// row's audit_events.hash_version, read as stored (any value, NULL = nil)
+	// so the walk, not the decoder, judges it (hash_version.go). Both read nil
+	// from a database whose schema predates the column.
+	MachineIdentityID *uint64
+	HashVersion       *int64
+
 	// nullColumn names the first non-nullable column (text, event_time,
 	// impersonation) the row holds as NULL, read as its zero value; "" when
 	// none. The server never writes NULL there into a row it hashes, so on a

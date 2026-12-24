@@ -105,7 +105,10 @@ they cover every stored row.
 `GET /api/v1/audit/export` (the hash-chained SIEM export) is different: its
 `actor_type` is the **stored** value, unchanged, because it is an input to
 `entry_hash` and a verifier re-derives the hash from the exported fields. The
-displayed kind is in the separate `actor_kind_display` field.
+displayed kind is in the separate `actor_kind_display` field. From hash version 3
+on, `hash_version` (absent on a legacy row) and `machine_identity_id` are also
+exported, because they are hash inputs: a verifier picks the encoding by
+`hash_version`.
 
 ### Audit log request id
 Every audit row written while serving a request stores the id the **server**

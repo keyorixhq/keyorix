@@ -10,17 +10,17 @@ package auditverify_test
 // numeric nudge) and asserts the offline verifier's METAMORPHIC relation:
 //
 //   - if the mutation CHANGED the chain's authenticated content (the exact
-//     16-column read-set auditverify.Verify authenticates — see db.go
-//     auditEventColumns and hash.go ComputeEntryHash), Verify MUST NOT return
+//     read-set auditverify.Verify authenticates — see db.go auditEventColumns,
+//     optionalAuditColumns and hash.go ComputeEntryHash), Verify MUST NOT return
 //     VALID. BROKEN / INDETERMINATE / SEALED, or a typed non-nil error, are
 //     all acceptable "detected" outcomes; VALID is a MISS.
 //   - if the mutation left the authenticated content byte-identical (a true
 //     no-op, or a change confined to a column the verifier never reads, e.g.
-//     machine_identity_id), Verify MUST return VALID — a BROKEN here would be
+//     request_id), Verify MUST return VALID — a BROKEN here would be
 //     a false alarm (the verifier reacting to something it does not authenticate).
 //
-// The "authenticated content" fingerprint renders exactly the 16 columns the
-// verifier reads (db.go auditEventColumns), over EVERY row in audit_events —
+// The "authenticated content" fingerprint renders exactly the 18 columns the
+// verifier reads (db.go auditEventColumns and optionalAuditColumns), over EVERY row in audit_events —
 // including id 0, NULL ids and duplicate ids, which the keyset walk skips but
 // the held==walked count guard reacts to (see fingerprintChain). event_time is
 // rendered at UnixMicro precision, the same canonical form ComputeEntryHash
@@ -107,7 +107,8 @@ func (r *brd) intn(n int) int {
 var authTextColumns = []string{"event_type", "ip_address", "description", "diff", "actor_type", "prev_hash", "entry_hash"}
 
 // fingerprintChain renders the authenticated surface of the audit_events table
-// — EXACTLY the 16 columns auditverify.Verify reads (db.go auditEventColumns),
+// — EXACTLY the 18 columns auditverify.Verify reads (db.go auditEventColumns and
+// optionalAuditColumns),
 // over EVERY row including id 0, a NULL id and duplicate ids. The last three
 // are critical: the verifier's keyset walk (id > ?) never visits them, but its
 // held==walked count guard (verify.go, #3808) DOES react to their presence, so
@@ -119,12 +120,14 @@ var authTextColumns = []string{"event_type", "ip_address", "description", "diff"
 // ComputeEntryHash hashes — so a representation-only change that leaves the
 // instant identical does not spuriously change the fingerprint. The ordering
 // (id, then every column) makes the rendering total and deterministic even for
-// NULL/duplicate ids. machine_identity_id is deliberately absent: the verifier
-// never reads it, so a change there must NOT change the fingerprint.
+// NULL/duplicate ids. machine_identity_id and hash_version are included: the
+// fixture's rows are version 3, which hashes the one and is selected by the
+// other. request_id is deliberately absent: the verifier never reads it, so a
+// change there must NOT change the fingerprint.
 func fingerprintChain(f *diffFixture) string {
 	rows, err := f.db.Raw(`SELECT id, event_type, user_id, secret_node_id, project_id, ip_address,
 		description, success, event_time, diff, impersonated_by, acting_as, impersonation,
-		actor_type, prev_hash, entry_hash
+		actor_type, prev_hash, entry_hash, machine_identity_id, hash_version
 		FROM audit_events ORDER BY id IS NULL DESC, id ASC, prev_hash ASC, entry_hash ASC`).Rows()
 	if err != nil {
 		return "QUERY_ERR:" + err.Error()
@@ -139,12 +142,13 @@ func fingerprintChain(f *diffFixture) string {
 			actorType, prevHash, entryHash          sql.NullString
 			userID, secretNodeID, projectID         sql.NullInt64
 			impersonatedBy, actingAs                sql.NullInt64
+			machineIdentityID, hashVersion          sql.NullInt64
 			success, impersonation                  sql.NullBool
 			eventTime                               sql.NullTime
 		)
 		if err := rows.Scan(&id, &eventType, &userID, &secretNodeID, &projectID, &ipAddress,
 			&description, &success, &eventTime, &diff, &impersonatedBy, &actingAs, &impersonation,
-			&actorType, &prevHash, &entryHash); err != nil {
+			&actorType, &prevHash, &entryHash, &machineIdentityID, &hashVersion); err != nil {
 			return "SCAN_ERR:" + err.Error()
 		}
 		ni := func(v sql.NullInt64) string {
@@ -169,10 +173,10 @@ func fingerprintChain(f *diffFixture) string {
 		if eventTime.Valid {
 			et = strconv.FormatInt(eventTime.Time.UnixMicro(), 10)
 		}
-		fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n",
+		fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n",
 			ni(id), ns(prevHash), ns(entryHash), ns(eventType), ni(userID), ni(secretNodeID),
 			ni(projectID), ns(ipAddress), ns(description), nb(success), et, ns(diff),
-			ni(impersonatedBy), ni(actingAs), nb(impersonation), ns(actorType))
+			ni(impersonatedBy), ni(actingAs), nb(impersonation), ns(actorType), ni(machineIdentityID), ni(hashVersion))
 	}
 	if err := rows.Err(); err != nil {
 		return "ROWS_ERR:" + err.Error()
@@ -334,7 +338,7 @@ func applyMutation(r *brd, f *diffFixture, ids []uint64, foreign []foreignRow) s
 		return "replace-lastN"
 
 	case 8: // numeric nudge on an authenticated nullable int column
-		cols := []string{"user_id", "project_id", "secret_node_id"}
+		cols := []string{"user_id", "project_id", "secret_node_id", "machine_identity_id", "hash_version"}
 		col := cols[r.intn(len(cols))]
 		id := pick()
 		bestEffortExec(f, "UPDATE audit_events SET "+col+" = COALESCE("+col+",0) + 1 WHERE id = ?", id)
@@ -345,7 +349,7 @@ func applyMutation(r *brd, f *diffFixture, ids []uint64, foreign []foreignRow) s
 		return "control-noop"
 
 	case 10: // CONTROL: mutate a column the verifier never reads -> must stay VALID
-		bestEffortExec(f, "UPDATE audit_events SET machine_identity_id = COALESCE(machine_identity_id,0) + 1 WHERE id = ?", pick())
+		bestEffortExec(f, "UPDATE audit_events SET request_id = COALESCE(request_id,'') || 'x' WHERE id = ?", pick())
 		return "control-unauth-col"
 	}
 	return "unreached"

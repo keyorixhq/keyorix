@@ -268,12 +268,17 @@ func (c *KeyorixCore) auditRepairCandidate(ctx context.Context, f *auditLossFind
 	return &AuditRowRepairPlanRow{ID: id, Modified: row, Original: &o, Kept: keepUnprovenColumns(&o, row)}, nil
 }
 
-// keepUnprovenColumns sets o's machine_identity_id, which the entry hash does
-// not cover (store.ComputeAuditEntryHash), to the current row's: the hash match
-// proves every other column of the copy, never this one, so a repair does not
-// write it (request_id likewise; it is never read from a copy). It returns the
-// copy's value when it differs, for the plan.
+// keepUnprovenColumns sets o's machine_identity_id to the current row's when o
+// is a legacy (NULL hash_version) row, whose entry hash does not cover it
+// (store.ComputeAuditEntryHash): the hash match proves every other column of
+// the copy, never this one, so a repair does not write it (request_id
+// likewise; it is never read from a copy). It returns the copy's value when it
+// differs, for the plan. A versioned original keeps its own value: hash
+// version 3 covers it, so the proof below proves it too.
 func keepUnprovenColumns(o, row *models.AuditEvent) []AuditRowFieldDiff {
+	if o.HashVersion != nil {
+		return nil
+	}
 	uptr := func(p *uint) string {
 		if p == nil {
 			return "null"
@@ -600,7 +605,7 @@ func AuditRowFromContent(c AuditRowContent) *models.AuditEvent {
 	return &models.AuditEvent{ID: c.ID, EventType: c.EventType, UserID: c.UserID, SecretNodeID: c.SecretNodeID, ProjectID: c.ProjectID,
 		IPAddress: c.IPAddress, Description: c.Description, Success: c.Success, EventTime: time.UnixMicro(c.EventTimeMicros).UTC(), Diff: c.Diff,
 		ImpersonatedBy: c.ImpersonatedBy, ActingAs: c.ActingAs, Impersonation: c.Impersonation, ActorType: c.ActorType,
-		MachineIdentityID: c.MachineIdentityID, PrevHash: c.PrevHash, EntryHash: c.EntryHash}
+		MachineIdentityID: c.MachineIdentityID, PrevHash: c.PrevHash, EntryHash: c.EntryHash, HashVersion: c.HashVersion}
 }
 
 // auditRowContentJSON is e's canonical form as a repair record keeps it.

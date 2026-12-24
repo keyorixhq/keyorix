@@ -282,10 +282,7 @@ func (c *KeyorixCore) aclGrantsPermission(ctx context.Context, nodeID, userID ui
 // node went away under the walk) is a verdict on the row and is returned as is: it
 // still denies, with the answer it gave before.
 func aclWalkReadFault(err error) error {
-	if isPositiveNotFound(err) {
-		return err
-	}
-	return &authorizeReadFault{storageReadFault{cause: err}}
+	return authorizeLookupFault(err)
 }
 
 // requireSecretOrFolderNode resolves id to any live SecretNode — a leaf secret OR

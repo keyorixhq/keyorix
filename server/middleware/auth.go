@@ -1236,6 +1236,8 @@ func authorizeLookupUnavailable(w http.ResponseWriter, r *http.Request, err erro
 		return false
 	}
 	core.NoteSecretReadDenial(r.Context(), core.SecretReadDeniedInternalError)
+	// The body is the fixed message; the driver cause goes to the log (#5978).
+	log.Printf("authorization lookup failed, refusing (HTTP 503): %s", core.StorageReadFaultDetail(err))
 	serviceUnavailableResponse(w, authorizeLookupUnavailableMessage)
 	return true
 }
