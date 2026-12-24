@@ -121,7 +121,9 @@ docker run --rm -v "$PWD":/src -w /src golang:1.27.5-alpine \
    drops the old key; bundles and licenses signed with the new key only from release N on.
 3. Out-of-band fingerprint publication (security page and release notes, signed separately
    from the binaries), and a release check that the embedded keys equal the published
-   fingerprints.
+   fingerprints. The check and the block to publish exist (TRUST-FP-CHECK-1, [Fingerprint
+   reference](#fingerprint-reference)); still open: whether a release without a reference
+   fails, how `release.yml` gets the reference, and signing the published block.
 
 ## Key fingerprint
 
@@ -139,3 +141,71 @@ printf '%s' '<base64>' | base64 -d | shasum -a 256
 `keyorix trust list` prints key-id, purpose, validity end, whether the key is past it and the
 fingerprint for the keys embedded in the binary it runs; `keyorix trust list deploy/trust` does
 the same for the committed lines.
+
+## Fingerprint reference
+
+`make trust-keys-check` proves the committed keys are well formed; it cannot tell whether they
+are the keys made at the key ceremony. A changed line in `deploy/trust/*.pub` (or a
+`TRUST_*_KEYS` make variable) with another well-formed key passes it. The fingerprint check
+compares the keys a build embeds with a reference file that is **not in this repository**,
+written from the ceremony output on a second machine.
+
+### Record it at the key ceremony
+
+1. `keyorix trust keygen` prints each key's fingerprint (full and paper form) on the Mac.
+2. On a machine other than the Mac (a second computer you control; not a copy made on the Mac),
+   type the two full fingerprints from the keygen output into a plain text file, one
+   `<purpose> <key-id> <fingerprint>` line per key:
+
+   ```
+   # Keyorix release trust key fingerprints, recorded at the key ceremony on <YYYY-MM-DD>
+   update update-2026 <64 hex digits>
+   license license-2026 <64 hex digits>
+   ```
+
+   `#` starts a comment. Fingerprints are 64 lowercase hex digits; the paper form (32 digits)
+   is not accepted. A CRLF line end and a byte-order mark from another editor are fine.
+3. Read the paper forms back against the keygen screen. Keep the file on that machine, and a
+   second copy (paper, or a password manager entry) with the ceremony record. It is not secret;
+   what matters is that nobody who can change the repository can change it.
+4. After the public lines are committed, check them from the second machine:
+   `make trust-fingerprints-check TRUST_FINGERPRINTS_REF=<file>` in a clone of the commit.
+
+On rotation add the new key's line to the file (and remove the old one when its line leaves
+`deploy/trust/`): the check fails on a key with no reference line and on a line with no key.
+
+### Run it at release
+
+`make release` runs `make trust-fingerprints-check` right after `make trust-keys-check`
+(`scripts/release/trust-fingerprints.sh check`):
+
+```sh
+make release TRUST_FINGERPRINTS_REF=/path/to/fingerprints.txt TRUST_FINGERPRINTS_REQUIRED=1
+```
+
+- With a reference it prints `ok: <purpose> key "<key-id>" fingerprint <hex> matches the
+  reference` per key, or stops the release naming the key-id for a key with no reference
+  line, a reference line with no key, a different fingerprint, or a malformed reference line
+  (not three fields, an unknown purpose, a fingerprint that is not 64 lowercase hex digits, a
+  key listed twice). A reference path that does not exist, or a file with no line, stops it too.
+- Without one it prints an `UNVERIFIED: no out-of-band fingerprint reference` banner and the
+  fingerprints, and goes on. `TRUST_FINGERPRINTS_REQUIRED=1` makes that an error. The
+  `release.yml` build passes no reference today, so its log shows the banner.
+- It compares the key lists the build embeds (the Makefile's `TRUST_UPDATE_KEYS` and
+  `TRUST_LICENSE_KEYS`), so a key set by a make variable is compared too. The digest is
+  `pkg/trust.Fingerprint`, computed by `scripts/release/trustfp`.
+- It covers the `make release` tarballs. The container image build (`server/Dockerfile`) runs
+  `trust-keys.sh` only; `binary-readback.sh keys` ties a built binary to the key files, so
+  reference -> key files (this check) -> binary (readback) is the full chain.
+
+Before publishing a tag, run the check from the second machine against the tag:
+`git checkout vX.Y.Z` in a clone there, then
+`make trust-fingerprints-check TRUST_FINGERPRINTS_REF=<file> TRUST_FINGERPRINTS_REQUIRED=1`.
+
+### Publish it
+
+`make trust-fingerprints` prints a Markdown block (a heading, one line on what the fingerprint
+is, and the `<purpose> <key-id> <fingerprint>` lines) for the release notes and the security
+page. Users compare it with `keyorix trust list` on their binary. Paste it from the second
+machine's run, not only from the release machine, so a wrong block cannot come from the
+machine being checked.
