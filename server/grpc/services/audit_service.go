@@ -36,6 +36,12 @@ var auditStreamReauthInterval = 30 * time.Second
 
 const auditStreamBatch = 100
 
+// AuditIntegrityNoticeHeader is the response header key under which
+// StreamAuditLogs sends the ADR-134 D7 audit integrity notice, once, before the
+// first event: a serialized pb.AuditIntegrityNotice (a -bin key, because the
+// notice text is not ASCII). Absent on a chain never restarted.
+const AuditIntegrityNoticeHeader = "keyorix-audit-integrity-notice-bin"
+
 // auditStreamMaxPerPrincipal bounds how many concurrent StreamAuditLogs a single
 // principal may hold open — an unbounded caller could otherwise open arbitrarily many
 // streams, each subscribed to the audit broker, amplifying the fan-out cost of every
