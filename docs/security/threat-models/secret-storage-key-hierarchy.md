@@ -69,6 +69,15 @@ anyone who is not you."*
 | KEY-7 | Information disclosure | Key-derived material (KEK, evidence-signing key, audit-checkpoint key) survives in process memory after it's no longer needed, recoverable by a later memory capture. | Wiped on graceful shutdown and DEK rotation via a real byte-by-byte overwrite, confirmed at the compiler level (`runtime.memclrNoHeapPointers`, not eliminated as dead code). | `security-review-2026-09.md` "Memory zeroization" | **Open, stated honestly.** `KEYORIX_MASTER_PASSWORD` itself cannot be wiped (string-shaped from `os.Getenv`, and Go strings can't be zeroed once created). The *sourcing* half is fixed (ADR-099 gives a wipeable `[]byte` alternative); the env var remains the documented weakest, last-resort fallback. |
 | KEY-8 | Information disclosure | Secret-value plaintext accumulates unwiped heap copies between decryption and the wire. | None — structural to Go strings' immutability and `encoding/json`'s API, not a missed call site. | `../threat-model.md` §6 | **Open design gap, not a code defect.** At least three unwiped copies per read (the `gcm.Open` output, a `string()` conversion, a JSON/protobuf buffer). Closing it would mean threading `[]byte`-only plaintext through the entire read path — not attempted. |
 
+### Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1)
+
+Four statements above are corrected against the code on `origin/main`; the original text is kept.
+
+- **"Eight different sources" (section 1):** the diagram lists nine: `password`, `file`, `env`, `exec`, `shamir`, `tpm`, `aws-kms`, `gcp-kms`, `azure-kms` (`providerTiers`, `internal/crypto/provider_tier.go`).
+- **"KEK (never persisted)" (diagram):** the plaintext KEK is never written to disk. Material from which it is recovered is: the salt `kek.salt` for `password`, the TPM-sealed blob for `tpm`, and the KMS-wrapped KEK blob for the three `*-kms` providers.
+- **KEY-4:** the blob that is not install-bound under Azure is the **wrapped KEK** blob (KMS wraps the KEK, ADR-041), not the wrapped DEK. The wrapped DEK is wrapped under the KEK with no AAD (ADR-077 correction of the same date).
+- **KEY-7:** "wiped on graceful shutdown and DEK rotation" is true of the keys derived from the KEK (evidence-signing, audit-checkpoint, backup-manifest; `KeyManager.Wipe`, `internal/encryption/keymanager_io.go`) and of the superseded DEK. The KEK slice itself is wiped when the DEK has been unwrapped, not at shutdown. The three derived keys and the DEK stay in memory for the process lifetime, and with the `password` provider the passphrase string does too (ADR-099), so the KEK can be re-derived at any time during that lifetime. KEY-7 therefore covers "no stale copy after replacement", not "the key capability is absent from memory".
+
 ## 4. Residual risks, stated honestly
 
 Both items above marked "not fixed" are carried forward here rather than

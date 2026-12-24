@@ -1,0 +1,2 @@
+### Documentation
+- **ADR-135: session and impersonation lifecycle.** `docs/adr-135-session-and-impersonation-lifecycle.md` describes how a session and an impersonation session begin, refresh and end, the second-factor stamp and the account states, each rule with the test that pins it. It records three accepted decisions that are not built yet: a 12h absolute session lifetime by default, SSO users confirming a Keyorix-held second factor for the current session, and logout ending the restricted-read MFA confirmation.

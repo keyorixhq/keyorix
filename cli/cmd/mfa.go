@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
+	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var mfaCmd = &cobra.Command{
@@ -181,7 +182,7 @@ func runMFAActivate(cmd *cobra.Command, args []string) error {
 		fmt.Println("Save these recovery codes now -- they will not be shown again:")
 		fmt.Println()
 		for _, c := range codes {
-			fmt.Println("  " + c)
+			fmt.Println("  " + cliout.SanitizeForTerminal(c))
 		}
 	}
 	return nil
