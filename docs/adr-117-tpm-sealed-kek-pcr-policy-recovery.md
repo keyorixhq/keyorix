@@ -52,6 +52,8 @@ design note, §2):
 | 4 | One error message for every unseal failure | "Wrong TPM", "TPM cleared" and "blob corrupt" look the same to an operator |
 | 5 | Unseal response not parameter-encrypted | On a discrete TPM the KEK crosses the LPC/SPI bus in clear |
 
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to fact 3 (original row kept; status stays Proposed):** the defect in fact 3 is fixed on main. The TPM provider refuses to mint a new KEK when a wrapped DEK, a pending DEK write or a key-set manifest already exists (`refuseMintOverData`, `internal/crypto/tpm_provider.go`), so a deleted or unmounted blob file stops the start instead of writing a KEK that opens nothing (the start-time file check named in the row still runs first). Proven by `TestTPMBoot_BlobMissingWithDEKRefuses` (subtests `wrapped_DEK`, `pending_DEK_write`, `key-set_manifest`; run 2026-12-24, passing). The provider mints only when its has-data probe positively reports that no key material exists (a fresh install); with no probe configured, or a probe that errors, it refuses too. Facts 1, 2, 4 and 5 are not touched by this note.
+
 ## Decisions
 
 ### D1. Harden the existing `tpm` provider; do not add a new provider type
