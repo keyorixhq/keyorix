@@ -682,6 +682,15 @@ func (c *KeyorixCore) walkAuditChain(ctx context.Context, seg storage.AuditChain
 		return nil, err
 	}
 	if out.Valid {
+		why, err := c.auditRestartUnfinishedProblem(ctx, set)
+		if err != nil {
+			return nil, err
+		}
+		if why != "" {
+			return sealedWalkBroken(out, 0, why), nil
+		}
+	}
+	if out.Valid {
 		id, why, err := c.auditRepairedRowsProblem(ctx, set.recs)
 		if err != nil {
 			return nil, err
