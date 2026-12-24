@@ -966,6 +966,20 @@ func (c *KeyorixCore) saveAuditVerifyState(ctx context.Context, st *auditVerifyS
 	if !c.AuditCheckpointsAvailable() {
 		return nil
 	}
+	if err := c.prepareAuditVerifyStateSave(ctx, st); err != nil {
+		return err
+	}
+	if err := c.storeAuditVerifyStateOn(ctx, c.storage, st); err != nil {
+		return err
+	}
+	c.bumpAuditVerifyGen(st.Gen)
+	c.observeAuditVerifyState(st)
+	return nil
+}
+
+// prepareAuditVerifyStateSave is saveAuditVerifyState's read half: it fills
+// every field the save sets from c.storage. storeAuditVerifyStateOn writes it.
+func (c *KeyorixCore) prepareAuditVerifyStateSave(ctx context.Context, st *auditVerifyState) error {
 	if !st.stored.read {
 		val, ok, err := c.storage.GetSystemMetadata(ctx, auditVerifyStateKey)
 		if err != nil {
@@ -1006,12 +1020,18 @@ func (c *KeyorixCore) saveAuditVerifyState(ctx context.Context, st *auditVerifyS
 	st.AuditHead = head
 	st.Placed = true
 	st.DeploymentID = c.sealBinding().DeploymentID
+	return nil
+}
+
+// storeAuditVerifyStateOn signs st and compare-and-sets it through s against
+// the row it was read from (errAuditVerifyStateConflict when that row moved).
+func (c *KeyorixCore) storeAuditVerifyStateOn(ctx context.Context, s storage.Storage, st *auditVerifyState) error {
 	payload, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
 	val := strings.Join([]string{"avs-v1", base64.RawURLEncoding.EncodeToString(payload), c.signAuditVerifyState(payload)}, auditVerifyStateSep)
-	swapped, err := c.storage.CompareAndSetSystemMetadata(ctx, auditVerifyStateKey, st.stored.val, st.stored.found, val)
+	swapped, err := s.CompareAndSetSystemMetadata(ctx, auditVerifyStateKey, st.stored.val, st.stored.found, val)
 	if err != nil {
 		return err
 	}
@@ -1019,8 +1039,6 @@ func (c *KeyorixCore) saveAuditVerifyState(ctx context.Context, st *auditVerifyS
 		return errAuditVerifyStateConflict
 	}
 	st.stored = auditVerifyStoredRow{val: val, found: true, read: true}
-	c.bumpAuditVerifyGen(st.Gen)
-	c.observeAuditVerifyState(st)
 	return nil
 }
 

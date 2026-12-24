@@ -427,6 +427,15 @@ func (c *KeyorixCore) loadAuditSeals(ctx context.Context) (*auditSealSet, error)
 	if err != nil {
 		return nil, err
 	}
+	// Every keyed load also adopts the stored deployment id
+	// (audit_deployment_mint.go), so replicas and admin commands sign under it;
+	// a replaced or malformed row makes the binding untrusted. Without a key
+	// nothing is signed (BindAuditDeployment adopts it all the same).
+	if c.AuditCheckpointsAvailable() {
+		if err := c.adoptAuditDeploymentIDInto(ctx, set); err != nil {
+			return nil, err
+		}
+	}
 	c.auditSealMu.Lock()
 	defer c.auditSealMu.Unlock()
 	if set.problem == "" && len(set.recs) < c.auditSealSeen {
