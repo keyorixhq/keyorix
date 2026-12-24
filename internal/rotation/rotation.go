@@ -158,10 +158,12 @@ func redactSQLError(backend, ref string, err error) error {
 // connURICredentialPattern matches the userinfo segment of a URI (scheme://user:pass@ or
 // scheme://user@) — the shape the admin credential takes in redis.go's and mongodb.go's
 // dsn field (redis://user:pass@host, mongodb://user:pass@host). It is greedy up to the LAST
-// '@' before whitespace, the same shape as ports.RedactSensitive's dsnUserinfoPattern: a
-// password containing an unescaped '/' or '@' must not stop the match early and leave the
-// tail of the password in the error text.
-var connURICredentialPattern = regexp.MustCompile(`://[^\s]*@`)
+// '@' on the line: a password containing an unescaped '/', '@' or space must not stop the
+// match early and leave part of the password in the error text. It can over-redact text
+// after the URI that holds an '@'; that is the safe direction. Parse errors do not rely on
+// it: conn() reports them as a reason class (dynamic.RedisDSNParseError/MongoDSNParseError),
+// because net/url repeats part of such a password outside the URI.
+var connURICredentialPattern = regexp.MustCompile(`://[^\r\n]*@`)
 
 // redactConnError wraps err with a value-free message: the Redis and MongoDB rotation
 // backends (redis.go, mongodb.go) carry their admin credential IN the DSN/URI itself,

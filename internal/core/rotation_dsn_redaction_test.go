@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,8 +59,13 @@ func persistedRotationText(t *testing.T, db *gorm.DB) string {
 func assertNoDSNLeak(t *testing.T, what, text string) {
 	t.Helper()
 	assert.NotContains(t, text, dsnLeakPassword, what)
-	assert.NotContains(t, text, "ve-Value", what+": no fragment of the password may remain")
-	assert.NotContains(t, text, "Li:ve", what+": no fragment of the password may remain")
+	// net/url reads "S3cr" (the part before the "/") as the port and quotes it outside
+	// the URI, so every segment between "/", "@" and ":" is checked, not only the tail.
+	for _, seg := range strings.FieldsFunc(dsnLeakPassword, func(r rune) bool { return strings.ContainsRune("/@: ", r) }) {
+		if len(seg) >= 3 {
+			assert.NotContains(t, text, seg, what+": no segment of the password may remain")
+		}
+	}
 }
 
 func TestRotateSecretOnDemand_BackendDSNPasswordNeverLogged(t *testing.T) {

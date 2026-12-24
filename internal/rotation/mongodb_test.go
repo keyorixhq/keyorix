@@ -111,15 +111,13 @@ func TestMongo_ErrorRedactsDSNPasswordWithSpecialChars(t *testing.T) {
 			e.newConn = func(context.Context, string) (mongoConn, error) { return nil, echo }
 			err := e.Rotate(context.Background(), "app_svc", "v")
 			require.Error(t, err)
-			assert.NotContains(t, err.Error(), pw)
-			assert.NotContains(t, err.Error(), "Live", "no fragment of the password may remain")
+			assertNoPasswordSegment(t, err.Error(), pw)
 			assert.Contains(t, err.Error(), "app_svc")
 		})
 		t.Run("update/"+pw, func(t *testing.T) {
 			err := mongoWith(&fakeMongo{err: echo}, "app_").Rotate(context.Background(), "app_svc", "v")
 			require.Error(t, err)
-			assert.NotContains(t, err.Error(), pw)
-			assert.NotContains(t, err.Error(), "Live", "no fragment of the password may remain")
+			assertNoPasswordSegment(t, err.Error(), pw)
 		})
 	}
 }
@@ -131,8 +129,8 @@ func TestMongo_RealConnErrorRedactsDSNPasswordWithSpecialChars(t *testing.T) {
 			e := NewMongoExecutor("mongo", "mongodb://admin:"+pw+"@127.0.0.1:notaport/admin", []string{"app_"})
 			err := e.Rotate(context.Background(), "app_svc", "v")
 			require.Error(t, err)
-			assert.NotContains(t, err.Error(), pw)
-			assert.NotContains(t, err.Error(), "Live", "no fragment of the password may remain")
+			assertNoPasswordSegment(t, err.Error(), pw)
+			assert.Contains(t, err.Error(), "invalid mongodb connection settings", "the parse failure is reported as a reason class")
 		})
 	}
 }
