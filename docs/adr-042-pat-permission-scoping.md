@@ -77,7 +77,7 @@ runs. An existing token, or one created without a restriction, is unaffected
 
 - **API.** `POST /api/v1/auth/tokens` accepts optional `scopes` (`[]string`) and
   `project_scope` (`uint`). The list/create DTO surfaces both read-only — a
-  token's scope is immutable after creation (to change it, revoke and re-mint).
+  token's scope is immutable after creation (to change it, revoke and re-mint). *(Amendment 2026-12-24: no PAT field can be edited after creation; see the PAT lifecycle amendment in ADR-027.)*
   The raw token is still returned exactly once.
 
 ## Consequences
