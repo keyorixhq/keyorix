@@ -40,6 +40,7 @@ type restartChain struct {
 	dep     string
 	lines   []string
 	digests []string
+	db1     *auditverify.DB // the fixture's own reader, opened once
 }
 
 // newRestartChain binds a trail to dep and logs n more events: segment 1 is
@@ -52,9 +53,19 @@ func newRestartChain(e depEnv, dep string, n int) *restartChain {
 	return &restartChain{depEnv: e, dep: dep}
 }
 
+// reader is one independent reader for the fixture's own lookups: a pool per
+// lookup exhausts Postgres max_connections (SQLSTATE 53300) in the tests that
+// read a row per listed break.
+func (c *restartChain) reader() *auditverify.DB {
+	if c.db1 == nil {
+		c.db1 = c.open()
+	}
+	return c.db1
+}
+
 func (c *restartChain) rows(from, through uint64) []*auditverify.AuditEventRow {
 	c.t.Helper()
-	db := c.open()
+	db := c.reader()
 	var out []*auditverify.AuditEventRow
 	after := from - 1
 	for {
@@ -75,7 +86,7 @@ func (c *restartChain) rows(from, through uint64) []*auditverify.AuditEventRow {
 
 func (c *restartChain) head() uint64 {
 	c.t.Helper()
-	_, head, _, _, _, err := c.open().EventRange(c.ctx)
+	_, head, _, _, _, err := c.reader().EventRange(c.ctx)
 	require.NoError(c.t, err)
 	return head
 }
@@ -137,6 +148,8 @@ func (c *restartChain) store(rec any, key ...[]byte) string {
 
 // genesis inserts the genesis row of segment for the record with digest
 // (id 0: the next id), as the command will: directly, never through the append.
+// An explicit id moves the Postgres sequence past it, as the ids a gap skipped
+// would have: an insert with its own id leaves the sequence where it was.
 func (c *restartChain) genesis(dep string, segment int, digest string, id uint) uint64 {
 	c.t.Helper()
 	tr := true
@@ -182,7 +195,7 @@ func (c *restartChain) restart(from, tail uint64, breaks []auditverify.SegmentBr
 func (c *restartChain) certify(chained int64) {
 	c.t.Helper()
 	head := c.head()
-	hash, _, err := c.open().AuditEntryHashByID(c.ctx, head)
+	hash, _, err := c.reader().AuditEntryHashByID(c.ctx, head)
 	require.NoError(c.t, err)
 	cp := &auditverify.Checkpoint{ChainedEvents: chained, HeadID: head, HeadHash: hash, KeyVersion: "v1", DeploymentID: c.dep}
 	if n := len(c.digests); n > 0 {
@@ -192,6 +205,19 @@ func (c *restartChain) certify(chained int64) {
 	require.NoError(c.t, c.db.Create(&models.AuditCheckpoint{ChainedEvents: cp.ChainedEvents, HeadID: uint(head), HeadHash: hash,
 		KeyVersion: "v1", Signature: cp.Signature}).Error)
 	c.setMeta("audit_checkpoint_highwater", auditverify.EncodeHighWater(cp, cp.Signature))
+}
+
+// after returns the ids after id, in order. They are not contiguous on
+// Postgres: the store's first append after a row written outside it (the
+// genesis) finds its cached head moved, rolls back and retries, and the
+// sequence value the rolled-back attempt took is not handed out again (F15).
+func (c *restartChain) after(id uint64) []uint64 {
+	c.t.Helper()
+	var ids []uint64
+	for _, r := range c.rows(id+1, c.head()) {
+		ids = append(ids, r.ID)
+	}
+	return ids
 }
 
 func (c *restartChain) exec(sql string, args ...any) {
@@ -222,7 +248,8 @@ func requireBrokenWith(t *testing.T, r *auditverify.Result, want string) {
 // modifiedChain is the base case of ADR-134 §6.3: row 5 of segment 1 is
 // changed after it was written and no original exists, so the segment is
 // closed with that one break, two more events are logged in segment 2 and
-// the head is certified. Segment 1 is #1..#9, the genesis #10, #11..#12.
+// the head is certified. Segment 1 is #1..#9, the genesis #10, then two rows
+// (c.after(g): on Postgres their ids skip one).
 func modifiedChain(e depEnv) (*restartChain, uint64) {
 	c := newRestartChain(e, depA, 5)
 	c.exec("UPDATE audit_events SET description = ? WHERE id = 5", "forged")
@@ -243,7 +270,7 @@ func TestRestart_ModifiedRow_Restarted(t *testing.T) {
 		assert.Equal(t, auditverify.SegmentReport{Number: 1, Seq: 1, FromID: 1, ThroughID: 9, Closed: true, Verdict: auditverify.VerdictBroken,
 			FirstBrokenID: &five, Rows: 9, Unpinned: []auditverify.IDRange{{From: 1, Through: 4}, {From: 6, Through: 9}},
 			Breaks: []auditverify.SegmentBreak{{ID: 5, Kind: auditverify.BreakModified, EntryHash: c.entryHash(5)}}, BreakCount: 1, Status: "as_recorded"}, r.Segments[0])
-		assert.Equal(t, auditverify.SegmentReport{Number: 2, FromID: 10, ThroughID: 12, GenesisID: g, Verdict: auditverify.VerdictValid, Rows: 3, Status: "current"}, r.Segments[1])
+		assert.Equal(t, auditverify.SegmentReport{Number: 2, FromID: 10, ThroughID: c.head(), GenesisID: g, Verdict: auditverify.VerdictValid, Rows: 3, Status: "current"}, r.Segments[1])
 		require.Len(t, r.Seal.Seals, 1)
 		assert.Equal(t, auditverify.SealKindRestart, r.Seal.Seals[0].Kind)
 		assert.Equal(t, 2, r.Seal.Seals[0].Segment)
@@ -268,8 +295,9 @@ func TestHashVersion_Registry_UnknownAndReservedBroken(t *testing.T) {
 func TestHashVersion_NullAfterGenesis_Broken(t *testing.T) {
 	onBothBackends(t, func(t *testing.T, e depEnv) {
 		c, g := modifiedChain(e)
-		c.exec("UPDATE audit_events SET hash_version = NULL WHERE id = ?", g+1)
-		requireBrokenWith(t, c.verify(auditverify.Options{}), fmt.Sprintf("event #%d has no hash_version after an earlier row carried one", g+1))
+		next := c.after(g)[0]
+		c.exec("UPDATE audit_events SET hash_version = NULL WHERE id = ?", next)
+		requireBrokenWith(t, c.verify(auditverify.Options{}), fmt.Sprintf("event #%d has no hash_version after an earlier row carried one", next))
 	})
 }
 
@@ -514,9 +542,10 @@ func TestRestart_VerifyWithoutCheckpointKey_BrokenExit1(t *testing.T) {
 func TestRestart_BreakInCurrentSegment_Broken(t *testing.T) {
 	onBothBackends(t, func(t *testing.T, e depEnv) {
 		c, g := modifiedChain(e)
-		c.exec("UPDATE audit_events SET description = ? WHERE id = ?", "forged", g+1)
+		next := c.after(g)[0]
+		c.exec("UPDATE audit_events SET description = ? WHERE id = ?", "forged", next)
 		r := c.verify(auditverify.Options{})
-		requireBrokenWith(t, r, fmt.Sprintf("event #%d's recorded entry_hash does not match", g+1))
+		requireBrokenWith(t, r, fmt.Sprintf("event #%d's recorded entry_hash does not match", next))
 		require.Len(t, r.Segments, 2)
 		assert.Equal(t, "as_recorded", r.Segments[0].Status)
 		assert.Equal(t, auditverify.VerdictBroken, r.Segments[1].Verdict)
@@ -525,14 +554,16 @@ func TestRestart_BreakInCurrentSegment_Broken(t *testing.T) {
 
 func TestRestart_AcceptLossInCurrentSegment_Restarted(t *testing.T) {
 	onBothBackends(t, func(t *testing.T, e depEnv) {
-		c, g := modifiedChain(e) // current segment: genesis, g+1, g+2
-		c.events(2)              // g+3, g+4
-		last, resume := c.entryHash(g+1), c.entryHash(g+3)
-		c.exec("DELETE FROM audit_events WHERE id = ?", g+2)
+		c, g := modifiedChain(e) // current segment: genesis, then two rows
+		c.events(2)              // and two more
+		ids := c.after(g)
+		require.Len(t, ids, 4)
+		last, resume := c.entryHash(ids[0]), c.entryHash(ids[2])
+		c.exec("DELETE FROM audit_events WHERE id = ?", ids[1])
 		loss := &auditverify.Seal{V: 1, Seq: 2, Prev: c.digests[0], At: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC), Operator: "ops", OSUser: "root",
 			Reason: "row lost", Evidence: restartEvidence, LostEvents: 1,
-			Gaps:  []auditverify.SealGap{{LastGoodID: g + 1, LastGoodHash: last, ResumeID: g + 3, ResumeHash: resume}},
-			After: auditverify.SealCount{Events: 9 + 4, HeadID: g + 4, HeadHash: c.entryHash(g + 4)}}
+			Gaps:  []auditverify.SealGap{{LastGoodID: ids[0], LastGoodHash: last, ResumeID: ids[2], ResumeHash: resume}},
+			After: auditverify.SealCount{Events: 9 + 4, HeadID: ids[3], HeadHash: c.entryHash(ids[3])}}
 		d := c.store(loss)
 		c.event("system.audit_loss_accepted", fmt.Sprintf("audit loss accepted (record %s)", d))
 		c.certify(9 + 5)
@@ -616,10 +647,11 @@ func TestRestart_PurgeCutIntoClosedSegment_Broken(t *testing.T) {
 func TestRestart_PurgedGenesis_StaysRestarted(t *testing.T) {
 	onBothBackends(t, func(t *testing.T, e depEnv) {
 		c, g := modifiedChain(e)
+		next := c.after(g)[0]
 		c.exec("DELETE FROM audit_events WHERE id <= ?", g)
-		first := c.rows(g+1, g+1)[0]
-		c.setMeta("audit_retention_anchor", auditverify.EncodeRetentionAnchorV3(depA, g+1, first.PrevHash, first.EntryHash, 10, "v1",
-			auditverify.SignRetentionAnchorV3(depA, g+1, first.PrevHash, first.EntryHash, 10, "v1", fixedCheckpointKey)))
+		first := c.rows(next, next)[0]
+		c.setMeta("audit_retention_anchor", auditverify.EncodeRetentionAnchorV3(depA, next, first.PrevHash, first.EntryHash, 10, "v1",
+			auditverify.SignRetentionAnchorV3(depA, next, first.PrevHash, first.EntryHash, 10, "v1", fixedCheckpointKey)))
 		r := c.verify(auditverify.Options{})
 		requireRestarted(t, r)
 		assert.Equal(t, int64(2), r.ChainedEvents)
@@ -642,14 +674,15 @@ func TestRestart_GenesisRules_Broken(t *testing.T) {
 	t.Run("genesis deleted", func(t *testing.T) {
 		onBothBackends(t, func(t *testing.T, e depEnv) {
 			c, g := modifiedChain(e)
+			next := c.after(g)[0]
 			c.exec("DELETE FROM audit_events WHERE id = ?", g)
-			requireBrokenWith(t, c.verify(auditverify.Options{}), fmt.Sprintf("audit event #%d follows #9, the tail segment restart #1 (seal #1) closed, but is not the genesis row of segment 2", g+1))
+			requireBrokenWith(t, c.verify(auditverify.Options{}), fmt.Sprintf("audit event #%d follows #9, the tail segment restart #1 (seal #1) closed, but is not the genesis row of segment 2", next))
 		})
 	})
 	t.Run("two records one segment", func(t *testing.T) {
 		onBothBackends(t, func(t *testing.T, e depEnv) {
 			c, g := modifiedChain(e)
-			c.store(c.restartRecord(2, c.closed(g, g+2, auditverify.GenesisPrevHash(depA, 2, c.digests[0]), nil, 0), nil))
+			c.store(c.restartRecord(2, c.closed(g, c.head(), auditverify.GenesisPrevHash(depA, 2, c.digests[0]), nil, 0), nil))
 			requireBrokenWith(t, c.verify(auditverify.Options{}), "both name segment 2")
 		})
 	})

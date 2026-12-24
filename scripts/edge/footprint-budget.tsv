@@ -21,7 +21,7 @@ linux/amd64	airgap	66000000	-
 linux/arm64	full	82500000	-
 linux/arm64	airgap	59100000	-
 linux/arm	full	84800000	-
-linux/arm	airgap	60500000	-
+linux/arm	airgap	61000000	-
 # 2026-12-07: linux/amd64 airgap raised 63,200,000 -> 66,000,000. CI measured 63,799,456 on main (the web UI is embedded in the CI build) and
 # 63,852,704 with go-sql-driver/mysql v1.11.0, so the old row was already about 600 KB short; only PRs touching go.mod run release-dry-run, which is
 # why nobody saw it. About 3% headroom. The planned BINARY-SIZE work (BACKLOG) is where this number should go back down.
@@ -31,3 +31,4 @@ linux/arm	airgap	60500000	-
 # 58,589,344 (the latter 10 KB under its row). The binary was 60,290,786 at the go-redis/kin-openapi bump (970ad68a0) and 60,307,474 at the last
 # green push run, so the row was crossed by ordinary growth across several merges while edge-builds was skipped (it only runs on go.mod PRs);
 # the five commits after that run add 80 bytes. Not an accidental link-in. About 0.8% headroom.
+# 2026-12-24: linux/arm airgap raised 60,500,000 -> 61,000,000. main measured 60,555,424 (55 KB over the row; the 2026-12-16 value was 60,227,744), ordinary growth across several merges while edge-builds was skipped (it only runs on go.mod PRs). Not an accidental link-in. About 0.7% headroom.
