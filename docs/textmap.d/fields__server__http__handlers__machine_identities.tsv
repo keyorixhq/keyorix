@@ -1,0 +1,6 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:machineIdentityProxyWire.Classification	system
+server/http/handlers:machineIdentityProxyWire.Description	free-text
+server/http/handlers:machineIdentityProxyWire.IdentityType	system
+server/http/handlers:machineIdentityProxyWire.Name	names
+server/http/handlers:machineIdentityProxyWire.State	system
