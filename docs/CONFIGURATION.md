@@ -2973,12 +2973,16 @@ these accounts. What is true today:
   reaches Keyorix: there is no SCIM push, no back-channel logout, no single logout and no
   scheduled re-check of the IdP account. Disabling the user at the IdP only stops their
   *next* SSO sign-in. Sessions and PATs they already hold keep working.
-- **Group 3: an SSO-claimed native account keeps its local password.** Claiming writes only
-  `external_id`; the old password hash stays and the password login does not look at
-  `external_id`. A leaver who knew that password can sign in with it, and mint new sessions
-  and PATs, after the IdP has disabled them. Verified on 2026-12-08 against `main`: a native
-  user claimed through the SSO resolve step still passed `VerifyPasswordCredentials` with
-  the old password. (JIT-created accounts are not affected: they get a random password.)
+- **Group 3: an SSO-linked global administrator keeps local sign-in.** Every other `sso:`
+  account, JIT-created or a native account claimed by an SSO sign-in, is refused every local
+  sign-in (password, TOTP or recovery code, a passkey as second factor, passwordless passkey),
+  with the same `401` a wrong credential gets, so disabling the user at the IdP stops every
+  new sign-in. An `sso:` account that holds a global administrator role (directly or through
+  a group) is the exception: it keeps its local path as the break-glass for an IdP outage, so
+  disabling such an administrator at the IdP does not end their local sign-in. The server
+  prints a `SECURITY:` line at every start naming each of them (`name (id N)`), and
+  `admin validate --posture` prints the same list as a warning (not a counted deviation).
+  Details and the pre-upgrade checks: [UPGRADING.md §6zzl](UPGRADING.md#6zzl-sso-linked-accounts-can-no-longer-sign-in-with-a-local-password-totp-or-passkey).
 - **An IdP ending a session is not honoured.** Keyorix stores no IdP token or session id
   (only the `id_token` of the code exchange is read, with no `offline_access` scope), so a
   user logging out at the IdP, or an administrator killing their IdP session, does not end
@@ -2987,7 +2991,8 @@ these accounts. What is true today:
 For groups 1 to 3, the credentials stay valid until one of these happens:
 
 - a Keyorix administrator suspends, deactivates or deletes the user (below). This is the only
-  complete step: it blocks the local password login too, and revokes sessions and PATs;
+  complete step: it blocks the local login of an SSO-linked administrator too, and revokes
+  sessions and PATs;
 - each PAT reaches its own expiry (a PAT created without one never does);
 - the session lifetime ends. `session.absolute_ttl` defaults to **12h**, so a session ends 12
   hours after sign-in unless the install changed it (`"0"` removes the ceiling and is reported
@@ -3000,10 +3005,10 @@ What an operator must do today:
 
 1. Make "disable the account in Keyorix" a step of the leaver process, for every `sso:`
    account (commands below). Do not rely on the IdP, or on SCIM, for these accounts.
-2. For a claimed native account there is no setting or command that removes its local
-   password while the user stays active: `keyorix user force-password-reset` is **not** a
-   mitigation (the user still authenticates and then sets a new password). Disable the
-   account to close the password path.
+2. For an SSO-linked global administrator, whose local sign-in stays open, there is no
+   setting or command that removes it while the user stays active: `keyorix user
+   force-password-reset` is **not** a mitigation (the user still authenticates and then sets
+   a new password). Suspend the account (`keyorix user suspend --id <id>`) to close it.
 3. Keep `session.absolute_ttl` at its 12h default or lower (do not set it to `"0"`), and give
    PATs of SSO users short expiries.
 
