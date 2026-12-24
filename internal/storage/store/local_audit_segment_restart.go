@@ -57,7 +57,7 @@ type AuditSegmentRestart struct {
 // writer lock the transaction holds). It returns the genesis row's id. A row
 // that no longer holds OldSeals is ErrAuditSealsChanged with nothing written.
 func (ls *LocalStorage) AppendAuditSegmentRestart(ctx context.Context, r *AuditSegmentRestart) (uint, error) {
-	if r == nil || r.NewSeals == "" || r.Segment < 2 || r.DeploymentID == "" || len(r.RecordDigest) != 64 {
+	if r == nil || r.NewSeals == "" || r.Segment < 2 || r.DeploymentID == "" || len(r.RecordDigest) != 64 || r.At.IsZero() {
 		return 0, fmt.Errorf("segment restart: incomplete restart")
 	}
 	var id uint
