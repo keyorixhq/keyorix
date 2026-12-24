@@ -70,7 +70,7 @@ func printAccessListDegraded(degraded *bool, reasons *[]string) {
 	fmt.Println("WARNING: this list is incomplete; more users may have access than are shown.")
 	if reasons != nil {
 		for _, r := range *reasons {
-			fmt.Printf("  - %s\n", r)
+			fmt.Printf("  - %s\n", cliout.SanitizeForTerminal(r))
 		}
 	}
 }

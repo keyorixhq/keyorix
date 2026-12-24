@@ -335,14 +335,12 @@ func (h *AuditHandler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 			// The stored, hash-covered value (ADR-029): a verifier re-derives
 			// entry_hash from these fields, so it must not be rewritten here.
 			// The kind the UI shows is the separate actor_kind_display.
-			ActorType:         e.ActorType,
-			ActorKindDisplay:  storage.AuditActorKind(e),
-			Success:           success,
-			PrevHash:          e.PrevHash,
-			EntryHash:         e.EntryHash,
-			HashVersion:       e.HashVersion,
-			MachineIdentityID: e.MachineIdentityID,
-			RequestID:         auditRequestID(e),
+			ActorType:        e.ActorType,
+			ActorKindDisplay: storage.AuditActorKind(e),
+			Success:          success,
+			PrevHash:         e.PrevHash,
+			EntryHash:        e.EntryHash,
+			RequestID:        auditRequestID(e),
 		}
 		entry.HashVersion = e.HashVersion
 		entry.MachineIdentityID = e.MachineIdentityID

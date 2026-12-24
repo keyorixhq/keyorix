@@ -1,0 +1,12 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:createPATRequestBody.AllowedCIDRs	system
+server/http/handlers:createPATRequestBody.ExpiresAt	system
+server/http/handlers:createPATRequestBody.Name	names
+server/http/handlers:createPATRequestBody.Scopes	system
+server/http/handlers:patResponse.AllowedCIDRs	system
+server/http/handlers:patResponse.CreatedAt	system
+server/http/handlers:patResponse.ExpiresAt	system
+server/http/handlers:patResponse.LastUsedAt	system
+server/http/handlers:patResponse.Name	names
+server/http/handlers:patResponse.Scopes	system
+server/http/handlers:patResponse.TokenPrefix	system

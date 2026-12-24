@@ -66,11 +66,18 @@ contain the marker).
 
 1. **UNDECLARED**: a token referenced in product code that is not declared.
 2. **UNLISTED-WEAK**: a reference to MD5, SHA-1, DES, 3DES, RC4, NTLM, ECB, CBC (any
-   use of `cipher.NewCBC*` or a CBC suite name), DSA, TLS 1.0/1.1, or `rsa.GenerateKey`
+   use of `cipher.NewCBC*` or a CBC suite name), DSA, MD4, RIPEMD-160, TLS 1.0/1.1, or `rsa.GenerateKey`
    with a constant size below 2048, that has no row in
    `tools/cbomactual/weak-allow.d/*.tsv` (file, function, token, reason; the reason
    is mandatory; one fragment file per source file). Applies to product and tooling code alike.
 3. **STALE-ALLOW**: an allowlist row that matches no reference.
+4. **UNMAPPED**: a reference to a crypto package, or a `crypto.Hash` constant, that the
+   tool cannot turn into a token (for example `crypto.BLAKE2b_256`,
+   `x/crypto/curve25519`). It could be weak, so `-strict` exits 1 on it; the fix is a
+   row in `tools/cbomactual/scan.go`, not an exemption. A hash or curve constant that
+   Canon knows but the declared set lacks (`crypto.MD4`, `crypto.RIPEMD160`,
+   `elliptic.P224()`, `x509.PEMCipherDES`) is reported as UNLISTED-WEAK or UNDECLARED
+   like any other token.
 
 ### What it does NOT verify
 
@@ -102,5 +109,11 @@ contain the marker).
 `tools/cbomactual/cbomactual_test.go` builds a tiny module: the clean variant is green
 (a declared hash and cipher, an allowlisted MD5, a `_test.go` using RC4 that must not
 count), the planted variant adds an undeclared SHA-512, a SHA-1, a 1024-bit RSA key and
-a TLS 1.0 floor and a DSA call, and each must be reported. Disabling the undeclared check or the
+a TLS 1.0 floor, a DSA call, `crypto.MD4`, `crypto.RIPEMD160`, `elliptic.P224()` and
+`x509.PEMCipherDES`, and each must be reported; a planted `crypto.BLAKE2b_256` must come
+back UNMAPPED.
+
+On the real tree `-strict` still exits 1 (15 UNDECLARED product tokens, 2 UNLISTED-WEAK
+SHA-1 references in `internal/fuzzutil/archdiff/probes/libs.go`, 4 UNMAPPED `x/crypto`
+references in the same file), so it is not a CI gate yet. Disabling the undeclared check or the
 allowlist check turns the planted test red.

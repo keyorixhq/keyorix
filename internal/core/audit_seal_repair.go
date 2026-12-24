@@ -17,8 +17,8 @@
 // REPAIRED, exit 5), never valid; with an accepted loss as well, "sealed".
 //
 // This file holds the record and its write sequence (ApplyAuditRowRepair).
-// The command and the checks before it writes (offline, two people, the pin,
-// the original's hash, the plan: ADR §5.1-5.2) are `admin audit repair-row`.
+// The command and the checks before it writes (offline, two typed names, the
+// pin, the original's hash, the plan: ADR §5.1-5.2) are `admin audit repair-row`.
 package core
 
 import (
@@ -115,7 +115,7 @@ func isSHA256Hex(s string) bool {
 // auditRepairShapeValid: a v 2 record is a repair of at least one row, in
 // strictly ascending id order, each with a certified hash, the digest of its
 // recorded modified bytes (which name the same id) and the original source's
-// digest; it names two different people and holds nothing of a loss. The
+// digest; it holds two different typed names and nothing of a loss. The
 // independent verifier applies the same rules (internal/auditverify).
 func auditRepairShapeValid(r *auditSeal) bool {
 	if r.Kind != auditSealKindRepair || len(r.Rows) == 0 || len(r.Gaps) > 0 || r.Truncation != nil || len(r.Unpinned) > 0 {
@@ -214,7 +214,8 @@ type AuditRowRepairRow struct {
 // AuditRowRepair is a repair the caller has proven (ADR §5.2).
 type AuditRowRepair struct {
 	Rows []AuditRowRepairRow
-	// Operator and Approver are two different people; OSUser the host user.
+	// Operator and Approver are two different typed names (not authenticated:
+	// they do not prove two people took part); OSUser the host user.
 	Operator, Approver, OSUser, Reason string
 	// Evidence is the hex SHA-256 of the evidence the operator kept.
 	Evidence string
@@ -248,7 +249,7 @@ func auditRowRepairProblem(req *AuditRowRepair) error {
 	case op == "" || ap == "" || strings.TrimSpace(req.Reason) == "" || !isSHA256Hex(strings.ToLower(req.Evidence)):
 		return auditRepairRefused("an operator, an approver, a reason and the evidence SHA-256 are required")
 	case strings.EqualFold(op, ap):
-		return auditRepairRefused("the operator and the approver must be two different people")
+		return auditRepairRefused("the operator and the approver must be two different names (typed, not authenticated: they do not prove that two people took part)")
 	}
 	var prev uint
 	for _, row := range req.Rows {

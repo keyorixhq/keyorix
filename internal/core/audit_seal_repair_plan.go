@@ -41,7 +41,8 @@ type AuditRowRepairRequest struct {
 	Source       string
 	SourceDigest string
 	Hash         AuditEntryHasher
-	// Operator and Approver are two different people; OSUser the host user.
+	// Operator and Approver are two different typed names (not authenticated:
+	// they do not prove two people took part); OSUser the host user.
 	Operator, Approver, OSUser, Reason string
 	Evidence                           string
 	// ResumeSeal is the digest of the unfinished repair record the operator
@@ -152,7 +153,7 @@ func (c *KeyorixCore) PlanAuditRowRepair(ctx context.Context, req AuditRowRepair
 	case op == "" || ap == "" || strings.TrimSpace(req.Reason) == "" || !isSHA256Hex(strings.ToLower(req.Evidence)):
 		return nil, auditRepairRefused("an operator, an approver, a reason and the evidence SHA-256 are required")
 	case strings.EqualFold(op, ap):
-		return nil, auditRepairRefused("the operator and the approver must be two different people")
+		return nil, auditRepairRefused("the operator and the approver must be two different names (typed, not authenticated: they do not prove that two people took part)")
 	}
 	if why := AuditLossTextProblem(op, strings.TrimSpace(req.Reason)); why != "" {
 		return nil, auditRepairRefused("%s", why)

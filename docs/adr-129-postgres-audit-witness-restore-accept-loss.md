@@ -8,6 +8,12 @@ statement is in `docs/operator/known-limitations.md` (#5250). **Also implemented
 publication they read, which is ADR-127 step 2 (#5256, merged 2026-12-08, `4d9a2239c`); with
 `audit.anchor_publication.dir` unset the directory holds only `export-checkpoint` files the operator wrote. It does not reopen ADR-127's decisions D1-D4 or its Amendment 1; it decides
 what ADR-127 leaves open for the two offline readers of a witness, and in which order to build them.
+
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to the status paragraph above (original text kept):**
+the first line says "Proposed ... this text has not been moved to Accepted" and the rest says
+"Implemented on main". Both are true of the record today: the code is on main, the decision is not
+accepted. Moving the status to Accepted is the owner's decision and is not made here; the same
+open status question applies to ADR-116, ADR-131, ADR-132 and ADR-127 Amendment 1.
 **Date:** 2026-12-05
 **Origin:** #5016 (work item 2: "restore/accept-loss reads, step 6 running on PG"). The pilot gap:
 [pilot-runbook-gaps.md](operator/pilot-runbook-gaps.md) row 5b, accept-loss drill step 6 is
@@ -119,6 +125,25 @@ and it would have to be migrated away from.
   (with `--previous-checkpoint-key-file` for older epochs where the command takes it) and its seal
   binding is a prefix of the database's seal list, or exactly the seal list before an unfinished
   acceptance (the resume case of `auditLossWitness`).
+
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to 5.1 and to any text that says a key change
+re-signs the witness (original text kept):** the witness file is not rewritten at a key change. It
+is compared by count, seal count and head hash, never by signature (`auditWitnessAboveDatabase`,
+`internal/core/audit_witness_monotonic.go`, and `internal/core/audit_key_transition.go`), so a
+witness written before `rotate-kek` still counts what it certified. The anchors are what is
+re-published under the new key (ADR-127 §5.5).
+
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), the audit id floor on a rollback restore:** a
+restore that rolls the database back with `--allow-rollback` keeps the ids the lost events used
+vacant: in the transaction that loads the archive, the audit id is moved past the highest head known
+from the host witness, the anchors or the replaced database (`server/admin/restore_audit_id_floor.go`),
+so the restore's own events and the server's first writes cannot take an id a certified head used
+and `accept-loss` seals exactly the lost range.
+`TestRollbackRestore_AnchorHeadIDKeptVacant_AcceptLossSealsExactLoss` and
+`TestRollbackRestore_ServerReadsBrokenUntilAcceptLoss` (`server/admin/restore_rollback_accept_loss_test.go`)
+pass on SQLite at this commit; their PostgreSQL legs skip without `KEYORIX_TEST_PG_DSN` and were
+not run. Open part: with no anchor and no witness no floor is known, so nothing keeps those ids
+vacant.
 
 ### 5.2 How `accept-loss` reads it
 
