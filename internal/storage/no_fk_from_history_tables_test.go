@@ -152,7 +152,11 @@ func TestNoForeignKeysFromHistoryTables_DetectsPlantedFK_Postgres(t *testing.T) 
 		"the planted audit_events FK must be reported, and the live_child FK must not")
 }
 
-var historicalRefTableRe = regexp.MustCompile(`Table:\s+"([a-z_]+)"`)
+// historicalRefTableRe captures the table of each entry whose Parent is a secret
+// table. Entries whose Parent is "users" name columns of live tables too
+// (secret_nodes.owner_id, access_request_approvals.approver_id), which are not
+// history tables and may carry FKs.
+var historicalRefTableRe = regexp.MustCompile(`Table:\s+"([a-z_]+)",\s*Column:\s*"[a-z_]+",\s*Parent:\s*"secret_(?:nodes|versions)"`)
 
 // TestNoForeignKeysFromHistoryTables_CoversBackupfmtHistoricalReferences keeps
 // historyTables from drifting away from backupfmt.HistoricalReferences, the code's
