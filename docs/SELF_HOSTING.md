@@ -743,14 +743,23 @@ what it needs, what the replicas share, and the order to upgrade them in.
   generate a second one.
 - **Identical configuration** on every replica, `storage.database.single_writer`
   off, and `security.auth_rate_limit_fallback.replicas` set to the replica count.
-  Enforce login rate limits at the load balancer as well; the in-memory limits are
-  per replica.
+  The login, password-reset, SSO-begin and account-lockout limits are counted in
+  PostgreSQL, so they hold across replicas ([ADR-040](adr-040-distributed-rate-limiting.md)).
+  Only while the database cannot be read or written does a budget fall back to an
+  in-memory count in each replica, with the same window and its limit divided by
+  the `replicas` setting (see the table below). Left at 1 with N replicas, an
+  outage allows up to N times the limit. The fallback is audited
+  (`auth.rate_limit_error`), counted (`keyorix_auth_rate_limit_fallback_total`) and
+  shown by `/health` (`auth_rate_limit`). The per-principal API limiter and the
+  failed-credential budgets (bad API token, bootstrap token, metrics token) are
+  always per replica; enforce those at the
+  load balancer if you need a cluster-wide figure.
 
 **What is shared, and what is per replica**
 
 | Shared through PostgreSQL | Per replica (in memory) |
 |---|---|
-| secrets, sessions, tokens, audit chain (one append lock), scheduler leadership (one advisory lock per job), the server-presence lock, the key-initialisation lock, the DEK-rotation redo marker, the schema epoch | the DEK (loaded at start-up), 30-second token/session caches, the negative-auth cache, rate-limit windows |
+| secrets, sessions, tokens, audit chain (one append lock), scheduler leadership (one advisory lock per job), the server-presence lock, the key-initialisation lock, the DEK-rotation redo marker, the schema epoch, the login / password-reset / SSO-begin / account-lockout rate-limit counts | the DEK (loaded at start-up), 30-second token/session caches, the negative-auth cache, the per-principal API rate limiter, the failed-credential budgets, and the in-memory fallback of the shared rate limits (used only while the database fails) |
 
 **Key operations.** A DEK or KEK rotation, `migrate-provider`, and `admin restore`
 all need **every replica stopped**. The admin command takes the presence lock
