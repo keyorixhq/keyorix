@@ -1,0 +1,4 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:impersonationResponse.DisplayName	claims
+server/http/handlers:impersonationResponse.ExpiresAt	system
+server/http/handlers:impersonationResponse.Username	names

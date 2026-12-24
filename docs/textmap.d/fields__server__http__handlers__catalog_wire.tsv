@@ -1,0 +1,7 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:envCloneResultWire.DestEnv	names
+server/http/handlers:envCloneResultWire.Errors	free-text
+server/http/handlers:envCloneResultWire.SourceEnv	names
+server/http/handlers:environmentWire.Name	names
+server/http/handlers:projectWire.Description	free-text
+server/http/handlers:projectWire.Name	names
