@@ -361,7 +361,9 @@ func (c *KeyorixCore) completeAuditSegmentRestart(ctx context.Context, digest st
 			break
 		}
 	}
-	cp, hw, err := c.resealAuditCheckpoint(ctx, resume)
+	// A segment restart plans no surviving head: its record names a new
+	// segment whose genesis row is written with it, so the pin is empty.
+	cp, hw, err := c.resealAuditCheckpoint(ctx, resume, AuditSealCount{})
 	if err != nil {
 		return fmt.Errorf("step 2, the checkpoint, high-water mark and witness: %w", err)
 	}
