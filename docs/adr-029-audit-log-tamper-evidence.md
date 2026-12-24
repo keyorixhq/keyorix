@@ -128,7 +128,7 @@ double-migration hazard).
 - **Detectable**, not **prevented**: an attacker with DB write access can still
   modify rows, but cannot do so *undetectably* without recomputing the entire
   forward chain — and cannot at all if a verified `entry_hash` has been exported
-  off-box. Re-anchoring the head to an external notary is a future enhancement.
+  off-box. ~~Re-anchoring the head to an external notary is a future enhancement.~~ *Corrected by Amendment 2026-12-24: optional RFC 3161 anchoring of each checkpoint is built (`audit.checkpoint_notary`).*
 - **On-box re-verification cannot, by itself, detect tail-truncation or a
   genesis re-seed** (clarified 2026-06-13 after an internal audit). Because the
   genesis hash is a fixed public constant and nothing on-box records how long the
@@ -175,7 +175,10 @@ double-migration hazard).
     edit to skip enforcement. (Corrected 2026-12-11: this sentence used to say
     "any field"; the anchor columns, `id` and `created_at` are not signed.) A new
     checkpoint is refused over a chain shorter than an authenticated prior
-    checkpoint, so a truncation is never silently re-baselined away. Surfaced as `checkpointed`/`checkpoint_reason` on `/audit/verify` and in
+    checkpoint, so a truncation is never silently re-baselined away *(Amendment
+    2026-12-24: this holds while that authenticated checkpoint is present; when the
+    checkpoint rows are removed or made unverifiable, the next write re-baselines, as
+    the "Residual" bullet below says)*. Surfaced as `checkpointed`/`checkpoint_reason` on `/audit/verify` and in
     `keyorix audit verify`.
   - **Checkpoint-write serialization (#300):** `WriteAuditCheckpoint` is reachable
     from three unsynchronized triggers — the scheduler tick, the HTTP
@@ -321,10 +324,12 @@ in the registry as BROKEN until ADR-134 builds it. It supersedes the sentence in
 **only** for rows with `hash_version` 3 or higher. `request_id` stays outside
 the chain. Source: the AUDIT-HASH-MACHINE-ID-1 report (re-check on
 `origin/main` `ed0d5f0ea`, 2026-12-11) and the FABLE-AUDIT-SEGMENT-REVIEW-1
-review of ADR-134 (finding F13). No code changes with this amendment. The
+review of ADR-134 (finding F13). ~~No code changes with this amendment. The
 implementation waits for the audit append path to be free (PERF-AUDIT-LOCK-1,
 #5448, and OPT-AUDIT-RT-1 own it today). It lands before ADR-134, which adds
-version 4 to the registry below.
+version 4 to the registry below.~~ *Corrected by Amendment 2026-12-24: these
+sentences were written before the build; version 3 is built, as the Status line
+says.*
 
 **Why accepted (2026-12-22).** ADR-134 (audit chain segment restart) builds on
 a row hash version. The number it uses and the NULL rule it widens must be
@@ -419,3 +424,29 @@ chain is VALID; v3 followed by NULL is BROKEN; a row with `hash_version` 1, 2,
 5 or 6 is BROKEN; restore and verify of an old and a new archive; byte equality
 between the store and `auditverify` encoders, with a golden vector that fixes
 the tag bytes and both values of the presence byte.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): secret versions, and three corrections
+
+**Secret versions (as built on origin/main, 2026-12-24).** Each change of a
+secret's value adds a `SecretVersion` row (`internal/storage/models`) with the next
+version number and its own encrypted value; the newest row is the current value.
+A version row has no state of its own: nothing marks it active, retired or revoked,
+and `read_count` is display only. A rollback (`RollbackSecret`,
+`internal/core/versions.go`) does not move a pointer back: it writes a new version
+with the old value and audits `secret.rolled_back` in the same transaction, so the
+audit trail and the version list both grow forward; rolling back to the current
+version is refused. Versions are kept until the secret itself is purged. Test:
+`TestRollbackSecret` (`internal/core/rollback_test.go`).
+
+**Corrections in place** (marked where they stand above):
+
+- The external notary is not a future enhancement: optional RFC 3161 anchoring of
+  each written checkpoint is built (`audit.checkpoint_notary`, off unless enabled).
+  The anchor is best effort: a failed anchor call does not fail the checkpoint.
+  Tests: `TestAuditCheckpoint_AnchorsWhenNotarySet`,
+  `TestAuditCheckpoint_AnchorIsBestEffort` (`internal/core/audit_checkpoint_test.go`).
+- "A truncation is never silently re-baselined away" holds only while an
+  authenticated prior checkpoint is present. The "Residual (honest scope)" bullet
+  describes the case where it is not; that bullet is the complete statement.
+- The hash version 3 amendment said both "Built 2026-12-23" and "No code changes
+  with this amendment". The second sentence predates the build and is struck.
