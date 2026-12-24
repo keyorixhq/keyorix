@@ -47,7 +47,7 @@ flowchart LR
 | CONN-1 | Server-side request forgery | A connector/rotation-target/dynamic-secret config is pointed at an internal/link-local address to reach an otherwise-unreachable internal service. | Link-local/NAT64 address guards on outbound calls, actively fuzzed. | `internal/netutil`; `internal/core/dynamic_secrets_ssrf_test.go`, `internal/netutil/admindsn_host_fuzz_test.go`; `FuzzAzureGenerateUpstreamRef`, `FuzzPostgresQuoting`, `FuzzMySQLQuoteString` | None identified in the reviewed surfaces today. This is the exact class that already produced one real, shipped, fixed path-traversal vulnerability in `rotation_ref` handling, now additionally denylist-validated at configuration time. |
 | CONN-2 | Elevation of privilege / information disclosure | A caller reaches a connector outside their authorized `(scope, project, environment)`. | Connectors are scoped to `(scope, project, environment)`, with ownership enforcement and `ListConnectors` filtering by the caller's authorized scope, plus a dedicated `connect.platform.use` permission gated as a **terminal deny** with no delegation fallback. | ADR-082 (all four implementation branches shipped) | None identified after ADR-082's three rounds of revision — the ADR's own "Out of scope" section names what's deliberately deferred. |
 | CONN-3 | Spoofing | A connector's OIDC/federation trust is compromised via a signing-key MITM. | Same `jwks_uri`/issuer guards as [authentication.md](authentication.md) AUTH-4, regardless of which component performs the federation. | [authentication.md](authentication.md) | None identified. |
-| CONN-4 | Elevation of privilege / tampering | A vulnerability in a third-party connector SDK (not an attacker-controlled input — a compromised/buggy dependency) runs with the same process privileges as secret-handling code. | None today — see §4. | — | **Open.** Filed as [#2734](https://github.com/keyorixhq/keyorix/issues/2734) (`threat-model-gap`). |
+| CONN-4 | Elevation of privilege / tampering | A vulnerability in a third-party connector SDK (not an attacker-controlled input — a compromised/buggy dependency) runs with the same process privileges as secret-handling code. | None today — see §4. | — | **Closed NOT_PLANNED** (2026-11-24): [#2734](https://github.com/keyorixhq/keyorix/issues/2734) (`threat-model-gap`) was closed as not planned. The residual risk stays as stated in §4; no product change was made. |
 
 ## 4. Residual risks, stated honestly
 
@@ -60,7 +60,7 @@ flowchart LR
   is no sandboxing, separate process, or separate container boundary
   between connector execution and the rest of the server today. Filed
   as [#2734](https://github.com/keyorixhq/keyorix/issues/2734)
-  (`threat-model-gap`) — this is a design-exploration gap, not a known
+  (`threat-model-gap`, closed NOT_PLANNED 2026-11-24) — this is a design-exploration gap, not a known
   exploit; whether the engineering cost of a sandboxed
   connector-execution model is worth it is a product decision for
   Andrei, not something this document prescribes.

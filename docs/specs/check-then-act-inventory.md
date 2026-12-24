@@ -48,7 +48,7 @@ regardless of locking.
 | # | Decision | File:line (check / write) | Serialization | Correct lock key (if gap) | pg-gated test |
 |---|---|---|---|---|---|
 | 1 | Last-admin deactivation — direct API (`SuspendUser`/`UpdateUser`/`DeleteUser`) | account_state.go:209, users.go:584,802 | NAMED-LOCK (`lastAdminGuardLockKey`) | n/a — closed | y (`concurrency_2352_lastadmin_guard_sweep_postgres_test.go`, `concurrency_remove_user_role_project_postgres_test.go`) |
-| 2 | Last-admin deactivation — SCIM (`UpdateSCIMUser`, `DeprovisionSCIMUser`) | scim.go:255-269, scim.go:505-515 | **IN-PROCESS only** (`accountStateMu`) — self-documented gap, scim.go:422-435 | `lastAdminGuardLockKey` (same key as #1, not a new one) | **n — being added this PR series** |
+| 2 | Last-admin deactivation — SCIM (`UpdateSCIMUser`, `DeprovisionSCIMUser`) | scim.go:255-269, scim.go:505-515 | NAMED-LOCK (`lastAdminGuardLockKey`, then `accountStateMu` nested inside), scim.go:421, scim.go:826 — closed by #2587 (merged 2026-10-04) | n/a — closed | y for `UpdateSCIMUser` (`TestConcurrency_UpdateSCIMUser_CrossReplicaPostgres_LastAdminGuard`, `concurrency_scim_lastadmin_postgres_test.go`); no cross-replica test found for `DeprovisionSCIMUser` |
 | 3 | SoD preventive check — user role grant (`AssignUserRole`) | rbac_management.go:536-556 | NAMED-LOCK (`sodGrantLockKey("user", userID)`) | n/a — closed | y (`concurrency_sod_grant_postgres_test.go`) |
 | 4 | SoD preventive check — group role grant (`AssignRoleToGroup`) + member-side cross-check | rbac_management.go:218-221, 460-520 | NAMED-LOCK (`sodGrantLockKey("group", groupID)` + ordered per-member `sodGrantLockKey("user", id)`) | n/a — closed | y (`concurrency_sod_group_grant_postgres_test.go`) |
 | 5 | SoD preventive check — machine identity role grant (`AssignMachineRole`) | machine_token.go:429-448, sod.go:752-792 | **was NONE at all** — fixed this PR series | `sodGrantLockKey("machine", machineID)` (mirrors #3/#4) | **y — added this PR series** (`concurrency_sod_machine_grant_postgres_test.go`) |
@@ -112,7 +112,7 @@ test: `TestConcurrency_AssignMachineRole_CrossReplicaPostgres_SoDBypass`
 proof: 10/10 runs against real Postgres reproduce the bypass with the lock removed; 10/10 pass
 with it in place. See the fix PR body for both outputs.
 
-### Item B — SCIM last-admin-deactivation races are cross-replica-unsafe (open, next PR)
+### Item B — SCIM last-admin-deactivation races are cross-replica-unsafe (closed by #2587)
 
 `scim.go:262` (`UpdateSCIMUser`) and `scim.go:510` (`DeprovisionSCIMUser`) both call
 `guardLastAdminDeactivation` then their deactivating write, serialized only by
