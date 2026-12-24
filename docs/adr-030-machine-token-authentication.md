@@ -36,13 +36,16 @@ machine principal*; issuance/authorization/audit are identical.
 A new table holds hashed machine tokens (never plaintext), mirroring
 `personal_access_tokens`: `machine_identity_id`, `token_hash` (SHA-256 hex,
 unique), `token_prefix` (display, e.g. `kx_machine_ab12cd`), `expires_at`
-(nullable = non-expiring), `revoked`, `last_used_at`, `created_at`. Raw tokens
+(nullable = non-expiring; *the default lifetime changes, see Amendment
+2026-12-24*), `revoked`, `last_used_at`, `created_at`. Raw tokens
 are `kx_machine_` + base64url(32 random bytes), shown once at issuance. A machine
 may hold several active credentials (rotation).
 
 Issuance requires the machine to be in state `active`. Validation requires the
 credential to be un-revoked + unexpired **and** the machine still `active`, so
-suspending/revoking the identity instantly disables all its tokens.
+suspending/revoking the identity instantly disables all its tokens. *(Made more
+precise by Amendment 2026-12-24: re-activation restores the identity's own
+tokens; tokens it issued to peers stay revoked.)*
 
 ### Authorization — `machine_identity_roles` + actor-aware authorize
 
@@ -97,8 +100,9 @@ gate as human role assignment). Every mutation is audited
 - Machines get **no admin bypass** and are project-scoped by construction, so a
   leaked machine token is bounded to its grants.
 - Suspending/revoking a machine identity disables all its tokens immediately
-  (validation re-checks machine state every request; the token cache TTL bounds
-  the window).
+  (validation re-checks machine state every request; ~~the token cache TTL bounds
+  the window~~ *replaced by Amendment 2026-12-24: a cache hit re-checks too, so
+  there is no window*).
 - Blast radius is contained: `Authorize` stays source-compatible; only the gate
   call sites become principal-aware.
 - **Out of scope (follow-up ADR-031):** OIDC/Kubernetes-JWT federation —
@@ -106,3 +110,63 @@ gate as human role assignment). Every mutation is audited
   machine identity. It builds directly on this foundation (same credentials are
   unnecessary; same `machine_identity_roles` + `AuthorizePrincipal` authorize
   it; same audit actoring), so it is additive, not a rework.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): default token lifetime, and lifecycle as built
+
+### Decided, not built yet: a token issued without a lifetime expires after 90 days
+
+Decision by Andrei, 2026-12-24. MACHTOKEN-DEFAULT-1 builds it.
+
+- A machine token issued without a lifetime expires **90 days** after issuance.
+- A token that never expires is issued only when the caller asks for it
+  explicitly.
+- Tokens already issued do not change: a stored `expires_at` of NULL stays
+  non-expiring.
+
+Wire form. Today `expires_in_days` 0 or absent means "never expires" on every
+transport (`MachineTokenExpiresAt`, `internal/core/machine_token_lifetime.go`;
+HTTP `expires_in_days`; gRPC `uint32 expires_in_days = 4`; CLI
+`--expires-in-days`, default 0; web `expiresInDays?`; `openapi.yaml`). gRPC
+cannot tell 0 from absent, so 0 cannot keep a meaning of its own. The new form:
+
+| Request | Result |
+|---|---|
+| `expires_in_days` absent or 0, `never_expires` absent/false | expires after 90 days |
+| `expires_in_days` = N (1..36500) | expires after N days |
+| `never_expires` = true, `expires_in_days` absent or 0 | never expires |
+| `never_expires` = true and `expires_in_days` > 0 | refused as invalid input |
+
+- `never_expires` is a separate boolean on every transport: HTTP JSON
+  `never_expires`, a new gRPC `bool never_expires` field, CLI `--never-expires`,
+  and an explicit choice in the web form.
+- There are no customers yet, so compatibility with old clients is not a reason
+  to keep the old meaning of 0.
+- Today `TestGRPCIssueMachineToken_ExpiresInDaysBounds`
+  (`server/grpc/services/machine_identity_token_lifetime_bounds_test.go`) and
+  `internal/core/machine_token_lifetime_test.go` pin the current behaviour.
+  MACHTOKEN-DEFAULT-1 changes them.
+
+### As built (origin/main, 2026-12-24)
+
+- **Re-activation restores the identity's own tokens.** Suspending an identity
+  does not revoke its own credentials: validation (`ValidateMachineToken`)
+  refuses them while the state is not `active`, and they work again once the
+  identity is made `active`. Allowed transitions are pending→active/revoked,
+  active→suspended/revoked and suspended→active/revoked
+  (`TransitionMachineIdentity`, `internal/core/machine_identities.go`).
+- **Suspending or revoking an identity revokes the tokens it issued to
+  others.** A token minted by the identity's credentials for a peer identity is
+  revoked in the same transaction, with a `machine_identity.token_revoked`
+  audit row and a cache eviction each. Re-activation does not bring those peer
+  tokens back. Test:
+  `TestTransitionMachineIdentity_SuspendRevokesIssuedPeerTokens`
+  (`internal/core/machine_identity_suspend_lineage_test.go`), which also pins
+  the re-activation point above.
+- **Revocation is re-checked on a cache hit.** A cached machine token is
+  re-checked for revoked, expired and identity state on every request
+  (`CurrentMachineTokenRestriction`), so revocation and suspension take effect
+  on the next request, not after the cache TTL. Tests:
+  `TestAuthentication_MachineTokenRevokedAfterCache_DeniedOnCacheHit`
+  (`server/middleware/g18_cache_hit_revocation_test.go`),
+  `TestCacheHit_MachineIdentityInactive_IsDefinitiveNotTransient`
+  (`server/middleware/cache_hit_transient_refused_test.go`).
