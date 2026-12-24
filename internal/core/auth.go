@@ -668,7 +668,7 @@ func (c *KeyorixCore) RefreshSession(ctx context.Context, token string) (*models
 		// rotation or deleted by the refusal. An impersonation session keeps its
 		// own rule (1h, never refreshed) and is refused just below.
 		backfilled := *old
-		ceiling := old.CreatedAt.UTC().Add(c.sessionAbsoluteTTL)
+		ceiling := old.CreatedAt.Add(c.sessionAbsoluteTTL).UTC()
 		backfilled.AbsoluteExpiresAt = &ceiling
 		old = &backfilled
 	}
