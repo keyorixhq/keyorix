@@ -44,6 +44,7 @@ type boundedAnchorPublisher struct {
 
 	mu      sync.Mutex
 	timeout time.Duration
+	clock   AuditAnchorClock
 	// blocked counts calls past their bound that have not returned yet;
 	// blockedSince is when the oldest of them started.
 	blocked      int
@@ -53,7 +54,49 @@ type boundedAnchorPublisher struct {
 var _ ports.AuditAnchorPublisher = (*boundedAnchorPublisher)(nil)
 
 func newBoundedAnchorPublisher(p ports.AuditAnchorPublisher) *boundedAnchorPublisher {
-	return &boundedAnchorPublisher{pub: p, timeout: AuditAnchorIOTimeout}
+	return &boundedAnchorPublisher{pub: p, timeout: AuditAnchorIOTimeout, clock: realAnchorClock{}}
+}
+
+// AuditAnchorClock is the time source of the bounds: the real clock, or a
+// fake one a test advances so that a read crosses the bound by construction
+// instead of by a measured wall-clock time (#6030).
+type AuditAnchorClock interface {
+	Now() time.Time
+	NewTimer(d time.Duration) AuditAnchorTimer
+}
+
+// AuditAnchorTimer is the part of *time.Timer the bounds use.
+type AuditAnchorTimer interface {
+	C() <-chan time.Time
+	Reset(d time.Duration)
+	Stop()
+}
+
+type realAnchorClock struct{}
+
+func (realAnchorClock) Now() time.Time { return time.Now() }
+func (realAnchorClock) NewTimer(d time.Duration) AuditAnchorTimer {
+	return realAnchorTimer{time.NewTimer(d)}
+}
+
+type realAnchorTimer struct{ t *time.Timer }
+
+func (r realAnchorTimer) C() <-chan time.Time   { return r.t.C }
+func (r realAnchorTimer) Reset(d time.Duration) { r.t.Reset(d) }
+func (r realAnchorTimer) Stop()                 { r.t.Stop() }
+
+// SetAuditAnchorClock replaces the real clock of the bounds. Tests only, on
+// the same terms as SetAuditAnchorIOTimeout; nil keeps the current clock.
+func (c *KeyorixCore) SetAuditAnchorClock(clk AuditAnchorClock) {
+	ap := c.auditAnchors
+	if ap == nil || clk == nil {
+		return
+	}
+	if b, ok := ap.pub.(*boundedAnchorPublisher); ok {
+		b.mu.Lock()
+		b.clock = clk
+		b.mu.Unlock()
+	}
 }
 
 // SetAuditAnchorIOTimeout replaces AuditAnchorIOTimeout (and with it the read
@@ -109,16 +152,18 @@ func boundedAnchorCall[T any](ctx context.Context, b *boundedAnchorPublisher, op
 		return zero, fmt.Errorf("%s was not attempted: an earlier operation on the anchor directory has not returned since %s (a hung or unresponsive mount?)",
 			op, since.UTC().Format(time.RFC3339))
 	}
-	d := b.timeout
+	d, clk := b.timeout, b.clock
 	b.mu.Unlock()
 
-	start := time.Now()
+	start := clk.Now()
 	whole := d
 	if progress {
 		whole = auditAnchorReadCeilingFactor * d
 	}
-	callCtx, cancel := context.WithTimeout(ctx, whole)
+	callCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	ceiling := clk.NewTimer(whole)
+	defer ceiling.Stop()
 	moved := make(chan struct{}, 1)
 	if progress {
 		callCtx = ports.WithAuditAnchorReadProgress(callCtx, func() {
@@ -137,7 +182,7 @@ func boundedAnchorCall[T any](ctx context.Context, b *boundedAnchorPublisher, op
 		v, err := fn(callCtx)
 		done <- result{v, err}
 	}()
-	stall := time.NewTimer(d)
+	stall := clk.NewTimer(d)
 	defer stall.Stop()
 	var why error
 wait:
@@ -147,20 +192,21 @@ wait:
 			return r.v, r.err
 		case <-moved:
 			stall.Reset(d)
-		case <-stall.C:
+		case <-stall.C():
 			if !progress {
 				why = fmt.Errorf("%s did not finish within %s (a hung or unresponsive mount?): %w", op, d, context.DeadlineExceeded)
 			} else {
 				why = fmt.Errorf("%s did not finish within %s without progress (a hung or unresponsive mount?): %w", op, d, context.DeadlineExceeded)
 			}
 			break wait
-		case <-callCtx.Done():
-			if ctx.Err() != nil {
-				why = fmt.Errorf("%s was stopped by its caller: %w", op, ctx.Err())
-			} else if !progress {
-				why = fmt.Errorf("%s did not finish within %s (a hung or unresponsive mount?): %w", op, d, callCtx.Err())
+		case <-ctx.Done():
+			why = fmt.Errorf("%s was stopped by its caller: %w", op, ctx.Err())
+			break wait
+		case <-ceiling.C():
+			if !progress {
+				why = fmt.Errorf("%s did not finish within %s (a hung or unresponsive mount?): %w", op, d, context.DeadlineExceeded)
 			} else {
-				why = fmt.Errorf("%s did not finish within %s (a hung mount, or more files than can be read in that time: prune the directory as docs/configuration.d/audit__anchor_publication__dir.md \"Sizing and retention\" describes): %w", op, whole, callCtx.Err())
+				why = fmt.Errorf("%s did not finish within %s (a hung mount, or more files than can be read in that time: prune the directory as docs/configuration.d/audit__anchor_publication__dir.md \"Sizing and retention\" describes): %w", op, whole, context.DeadlineExceeded)
 			}
 			break wait
 		}
