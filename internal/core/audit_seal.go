@@ -223,6 +223,31 @@ func sealBindingOf(recs []*auditSeal) auditSealBinding {
 	return auditSealBinding{N: len(recs), Digest: recs[len(recs)-1].digest()}
 }
 
+// boundSealBindingOf is sealBindingOf(recs) under this process's deployment id
+// (none while unbound): the binding an artifact signed under the seal list
+// recs since the mint carries. Every historic binding (a prefix of the seal
+// list) that is compared with, or authenticates, an artifact the server signs
+// now goes through it; a bare sealBindingOf there misses every v3 artifact.
+func (c *KeyorixCore) boundSealBindingOf(recs []*auditSeal) auditSealBinding {
+	b := sealBindingOf(recs)
+	c.auditSealMu.Lock()
+	b.DeploymentID = c.auditDeploymentID
+	c.auditSealMu.Unlock()
+	return b
+}
+
+// anchorSealBindingOf is the binding an anchor that names deployment dep ("" for
+// one exported before the binding) was signed under for the seal list recs, ok
+// false for an anchor of another deployment.
+func (c *KeyorixCore) anchorSealBindingOf(recs []*auditSeal, dep string) (auditSealBinding, bool) {
+	b := sealBindingOf(recs)
+	if dep == "" {
+		return b, true
+	}
+	b.DeploymentID = dep
+	return b, dep == c.boundSealBindingOf(nil).DeploymentID
+}
+
 // checkpointCanonicalSealed is the signed byte string of a checkpoint (and
 // high-water mark) under binding b: the v1 form without seals, otherwise
 // "v2" with the seal count and the newest seal digest ahead of the v1 fields.
