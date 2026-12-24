@@ -145,8 +145,8 @@ the same for the committed lines.
 ## Fingerprint reference
 
 `make trust-keys-check` proves the committed keys are well formed; it cannot tell whether they
-are the keys made at the key ceremony. A changed line in `deploy/trust/*.pub` (or a
-`TRUST_*_KEYS` make variable) with another well-formed key passes it. The fingerprint check
+are the keys made at the key ceremony. A changed line in `update.pub` or `license.pub` in
+`deploy/trust/` (or a `TRUST_*_KEYS` make variable) with another well-formed key passes it. The fingerprint check
 compares the keys a build embeds with a reference file that is **not in this repository**,
 written from the ceremony output on a second machine.
 
