@@ -1,0 +1,7 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:licenseStatusResponse.ExpiresAt	system
+server/http/handlers:licenseStatusResponse.Features	system
+server/http/handlers:licenseStatusResponse.Licensee	names
+server/http/handlers:licenseStatusResponse.Plan	system
+server/http/handlers:licenseStatusResponse.Reason	system
+server/http/handlers:licenseStatusResponse.State	system

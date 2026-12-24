@@ -147,7 +147,7 @@ func runRBACListPermissions(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Printf("Permissions for user '%s':\n", rbacListPermissionsEmail)
 		for _, p := range perms {
-			fmt.Printf("  - %s\n", p)
+			fmt.Printf("  - %s\n", cliout.SanitizeForTerminal(p))
 		}
 		return nil
 	})

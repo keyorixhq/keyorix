@@ -185,7 +185,7 @@ var sodViolationsCmd = &cobra.Command{
 			fmt.Println("*** DEGRADED SCAN — one or more principals' permissions could not be read ***")
 			fmt.Println("*** This list may be MISSING a violation for them.                        ***")
 			for _, reason := range out.DegradedReasons {
-				fmt.Printf("    - %s\n", reason)
+				fmt.Printf("    - %s\n", cliout.SanitizeForTerminal(reason))
 			}
 			fmt.Println()
 		}
