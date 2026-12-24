@@ -253,6 +253,29 @@ describe('LoginPage', () => {
         expect(screen.queryByText(/Sign-out could not be confirmed/)).not.toBeInTheDocument();
     });
 
+    // ADR-135 D1: authStore.logout('session_ended') redirects here when the session ran out.
+    it('says the session ended from the session_ended query param, as a notice and not an error', () => {
+        window.history.pushState({}, '', '/login?session_ended=1');
+        render(<LoginPage />);
+
+        expect(screen.getByRole('status')).toHaveTextContent('Your session has ended. Sign in again to continue.');
+        expect(screen.queryByText(/Sign-out could not be confirmed/)).not.toBeInTheDocument();
+    });
+
+    it('shows both notices when the session ended and the server sign-out was not confirmed', () => {
+        window.history.pushState({}, '', '/login?session_ended=1&logout_error=1');
+        render(<LoginPage />);
+
+        expect(screen.getByRole('status')).toHaveTextContent(/session has ended/);
+        expect(screen.getByText(/Sign-out could not be confirmed/)).toBeInTheDocument();
+    });
+
+    it('shows no session-ended notice on a plain visit to the login page', () => {
+        render(<LoginPage />);
+
+        expect(screen.queryByText(/session has ended/)).not.toBeInTheDocument();
+    });
+
     it('shows no reauth notice on a plain visit to the login page', () => {
         render(<LoginPage />);
 

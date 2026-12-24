@@ -43,7 +43,7 @@ export const AbsoluteSessionExpiryWarning: React.FC<AbsoluteSessionExpiryWarning
             setRemaining(ms);
             // Ceiling reached: refresh can't help, so sign out (redirects to /login).
             if (ms !== null && ms <= 0) {
-                void logoutRef.current();
+                void logoutRef.current('session_ended');
             }
         };
 

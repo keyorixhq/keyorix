@@ -70,11 +70,10 @@ func warnSessionTTLs(cfg *config.Config, report *postureReport) {
 	if access := cfg.Session.GetAccessTTL(); access > warnMaxAccessTTL {
 		report.warn(fmt.Sprintf("session.access_ttl is %s, longer than %s: set it to 30m or 1h; clients refresh silently", access, warnMaxAccessTTL))
 	}
-	abs := cfg.Session.GetAbsoluteTTL()
-	switch {
-	case abs == 0:
-		report.warn("session.absolute_ttl is not set: a session can be refreshed forever; set session.absolute_ttl: 12h")
-	case abs > warnMaxAbsoluteTTL:
+	// An unset absolute_ttl is the 12h default (ADR-135 D1); an explicit "0" is
+	// the registry entry session.insecure_disable_absolute_ceiling, reported as a
+	// deviation with the other weakened settings, so it is not repeated here.
+	if abs := cfg.Session.GetAbsoluteTTL(); abs > warnMaxAbsoluteTTL {
 		report.warn(fmt.Sprintf("session.absolute_ttl is %s, longer than %s: set it to 12h or 24h", abs, warnMaxAbsoluteTTL))
 	}
 }

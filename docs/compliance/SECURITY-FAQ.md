@@ -92,11 +92,10 @@ is untouched), and **every** action under it is tagged in the audit log with
 
 **How long do sessions last?**
 Configurable. Access tokens have a TTL (`session.access_ttl`, default 24h) and an
-optional **absolute lifetime ceiling** (`session.absolute_ttl`) that token refresh
-cannot extend. The built-in default has no ceiling, so a session can be refreshed
-indefinitely until you set one (short-lived is opt-in). When `absolute_ttl` is set, a session ends at that
-ceiling even if `access_ttl` is longer. The shipped config template sets
-`absolute_ttl: "12h"`, so a session ends 12 hours after sign-in. Active sessions are listable and individually revocable.
+**absolute lifetime ceiling** (`session.absolute_ttl`, default 12h) that token refresh
+cannot extend, so by default a session ends 12 hours after sign-in, even though `access_ttl` is longer.
+Setting `absolute_ttl: "0"` removes the ceiling (a session can then be refreshed indefinitely); the
+server warns about that at start-up. Active sessions are listable and individually revocable.
 
 **What is your password policy?**
 Configurable: minimum length, character-class complexity, reject-personal-info,
