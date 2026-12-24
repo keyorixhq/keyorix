@@ -90,8 +90,8 @@ func tokensFor(path, name string, kind byte) (toks []string, known bool) {
 	case path == "crypto/tls":
 		return nil, true // functions: dial, config helpers; the algorithms are the constants above
 	case path == "crypto/x509" && isConst:
-		if strings.HasPrefix(name, "PEMCipher") { // PEMCipherDES, PEMCipher3DES, PEMCipherAES128 ...
-			return Canon(strings.TrimPrefix(name, "PEMCipher")), true
+		if rest, ok := strings.CutPrefix(name, "PEMCipher"); ok { // PEMCipherDES, PEMCipher3DES, PEMCipherAES128 ...
+			return Canon(rest), true
 		}
 		if strings.Contains(name, "With") || name == "RSA" || name == "ECDSA" || name == "Ed25519" || name == "DSA" {
 			return Canon(name), true

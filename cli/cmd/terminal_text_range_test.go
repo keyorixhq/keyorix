@@ -61,7 +61,7 @@ func TestTerminalText_RangeSite_SecretDepsNote(t *testing.T) {
 }
 
 func TestTerminalText_RangeSite_SecretListName(t *testing.T) {
-	name := "a\x1b[2J‮b"
+	name := "a\x1b[2J\u202eb"
 	out := captureStdout(t, func() {
 		displaySecretsTable([]apiclient.SecretListEntry{{Name: &name}}, 1, 1, 20)
 	})
@@ -74,7 +74,7 @@ func TestTerminalText_RangeSite_SecretDiffName(t *testing.T) {
 }
 
 func TestTerminalText_RangeSite_SecretTags(t *testing.T) {
-	out := captureStdout(t, func() { printSecretTags([]string{"a‮b"}) })
+	out := captureStdout(t, func() { printSecretTags([]string{"a\u202eb"}) })
 	rangeSiteCheck(t, "secret tags", out)
 }
 
