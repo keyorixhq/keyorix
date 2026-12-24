@@ -91,9 +91,6 @@ func seedAuditChain(t *testing.T, dbPath string, n int) (chainedEvents int64, he
 	}
 
 	tr := true
-	// The real writer stamps hash version 3 on every row; once one versioned row
-	// exists, a later NULL-version row is a downgrade the verifier rejects.
-	v3 := int64(auditverify.HashVersionV3)
 	base := time.Now().UTC().Truncate(time.Second)
 	for i := 1; i <= n; i++ {
 		row := &auditverify.AuditEventRow{
@@ -103,7 +100,6 @@ func seedAuditChain(t *testing.T, dbPath string, n int) (chainedEvents int64, he
 			Success:     &tr,
 			EventTime:   base.Add(time.Duration(i) * time.Second),
 			ActorType:   "user",
-			HashVersion: &v3,
 		}
 		if headVersion.Valid {
 			v := headVersion.Int64

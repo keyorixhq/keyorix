@@ -86,7 +86,6 @@ func seedAuditChainPG(t *testing.T, dsn string, n int) (chainedEvents int64, hea
 	}
 
 	tr := true
-	v3 := int64(auditverify.HashVersionV3)
 	base := time.Now().UTC().Truncate(time.Second)
 	for i := 1; i <= n; i++ {
 		row := &auditverify.AuditEventRow{
@@ -96,7 +95,6 @@ func seedAuditChainPG(t *testing.T, dsn string, n int) (chainedEvents int64, hea
 			Success:     &tr,
 			EventTime:   base.Add(time.Duration(i) * time.Second),
 			ActorType:   "user",
-			HashVersion: &v3,
 		}
 		if headVersion.Valid {
 			v := headVersion.Int64
