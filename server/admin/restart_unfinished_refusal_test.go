@@ -116,6 +116,7 @@ func (e *raEnv) auditRows(t *testing.T) int64 {
 func requireRestartUnfinishedRefusal(t *testing.T, err error, digest string) {
 	t.Helper()
 	require.Error(t, err, "the operation must be refused while the restart is unfinished")
+	t.Logf("refusal: %v", err)
 	assert.Contains(t, err.Error(), "segment restart #1 is unfinished")
 	assert.Contains(t, err.Error(), "--resume-seal "+digest)
 }
