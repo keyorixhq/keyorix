@@ -1,0 +1,10 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:permissionWire.Action	system
+server/http/handlers:permissionWire.Description	system
+server/http/handlers:permissionWire.Name	system
+server/http/handlers:permissionWire.Resource	system
+server/http/handlers:roleWire.AssignableScope	system
+server/http/handlers:roleWire.Description	free-text
+server/http/handlers:roleWire.Name	names
+server/http/handlers:userRoleAssignmentWire.Email	claims
+server/http/handlers:userRoleAssignmentWire.Username	names

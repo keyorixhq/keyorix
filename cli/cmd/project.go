@@ -457,7 +457,7 @@ func printProjectStatsTable(projectName string, s *projectStats) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			fmt.Printf("  %-22s %d\n", k+":", s.ClassificationCounts[k])
+			fmt.Printf("  %-22s %d\n", cliout.SanitizeForTerminal(k)+":", s.ClassificationCounts[k])
 		}
 	}
 }
@@ -602,7 +602,7 @@ func printProjectHealth(projectName string, s *projectHealthSummary) error {
 
 func printProjectHealthTable(projectName string, s *projectHealthSummary) {
 	fmt.Printf("Project: %s  (%d secrets: %d HIGH · %d MEDIUM · %d LOW)\n\n",
-		projectName, s.TotalSecrets, s.HighRiskCount, s.MediumRiskCount, s.LowRiskCount)
+		cliout.SanitizeForTerminal(projectName), s.TotalSecrets, s.HighRiskCount, s.MediumRiskCount, s.LowRiskCount)
 
 	if len(s.TopRiskSecrets) == 0 {
 		fmt.Println("No secrets found.")

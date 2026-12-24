@@ -12,6 +12,15 @@ today" describes the state before #5256 and the deployments that leave publicati
 PROPOSED, needs Andrei's OK) adds the threat model per option, write timing, deployments without
 shared storage and the migration of existing PostgreSQL installs; it changes none of D1-D4, and
 its write-timing and migration rules (A1.2, A1.4) are part of the unmerged #5256.
+
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to the status paragraph above (original text kept):**
+(1) "Not implemented: steps 5 and 6" is stale for step 5. The key-change step is built:
+`PublishAuditAnchorAfterKeyChange` (`internal/core/audit_anchor_publication.go`) is called from
+`internal/encryptionops/audit_transition.go` after the key transition commits, as §5.5 describes.
+Step 6 (Object Lock publication) is still not built. (2) The paragraph contradicts itself on #5256:
+it says "Implemented on main (#5256)" and, three lines later, "the unmerged #5256". The
+implemented statement is the current one; the "PROPOSED, needs Andrei's OK" status of Amendment 1 is
+a decision that stays with the owner and is not changed here.
 **Date:** 2026-12-02
 **Origin:** #5016 (the audit high-water witness is SQLite only; a whole-trail rollback on PostgreSQL
 is undetectable). Andrei's decision of 2026-12-02 on #5005 keeps the witness SQLite only for now and
@@ -215,6 +224,16 @@ VALID" as the end state. (d) is the interim, with the manual export procedure, u
 The marker event is written once, by the first server that starts with publication configured and
 finds no marker in the chain. A rollback to before the marker is still caught, because the directory
 then holds anchors newer than the chain.
+
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), a row missing from the table above:**
+
+| Situation | Behaviour |
+|---|---|
+| An anchor authenticates under the current key but names a seal list the database does not hold (a restore from before an accepted loss) | BROKEN, online and offline: "signed under the current checkpoint key and a seal list this database does not hold", and checkpoints are refused. The server keeps running; it does not refuse to start (any text that says it does, including ADR-134, is wrong). |
+
+Evidence: `internal/core/audit_anchor_read.go`, `internal/auditverify/anchor_dir_verify.go`;
+`TestRollbackProof_RestoredBeforeSeal_DetectedWithAnchorDir` (`internal/auditverify/rollback_anchor_seal_test.go`)
+passes on SQLite at this commit; its PostgreSQL leg skips without `KEYORIX_TEST_PG_DSN` and was not run.
 
 ### 5.5 Key changes and stale replicas
 

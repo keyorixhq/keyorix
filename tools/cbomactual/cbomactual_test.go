@@ -56,7 +56,14 @@ func SmallKey() { _, _ = rsa.GenerateKey(rand.Reader, 1024) }
 func Old() *tls.Config { return &tls.Config{MinVersion: tls.VersionTLS10} }
 
 func Legacy(p *dsa.Parameters) error { return dsa.GenerateParameters(p, rand.Reader, dsa.L2048N256) }
+
+func OldHashes() []crypto.Hash { return []crypto.Hash{crypto.MD4, crypto.RIPEMD160} }
+
+func SmallCurve() elliptic.Curve { return elliptic.P224() }
+
+func PemCipher() x509.PEMCipher { return x509.PEMCipherDES }
 `
+		app = strings.Replace(app, `"crypto/aes"`, "\"crypto\"\n\t\"crypto/aes\"\n\t\"crypto/elliptic\"\n\t\"crypto/x509\"", 1)
 		app = strings.Replace(app, `"crypto/sha256"`, "\"crypto/sha1\"\n\t\"crypto/sha256\"\n\t\"crypto/sha512\"", 1)
 		app = strings.Replace(app, `"crypto/md5"`, "\"crypto/dsa\"\n\t\"crypto/md5\"", 1)
 	}
@@ -149,10 +156,13 @@ func TestOracleReportsPlantedUndeclaredAndWeak(t *testing.T) {
 	for _, w := range r.UnlistedWeak {
 		got[w.Weak[0]+"@"+w.Func] = true
 	}
-	for _, want := range []string{"SHA-1@Weak", "RSA<2048@SmallKey", "TLS1.0@Old", "DSA@Legacy"} {
+	for _, want := range []string{"SHA-1@Weak", "RSA<2048@SmallKey", "TLS1.0@Old", "DSA@Legacy", "MD4@OldHashes", "RIPEMD160@OldHashes", "DES@PemCipher"} {
 		if !got[want] {
 			t.Errorf("UNLISTED-WEAK %s missing, got %v", want, got)
 		}
+	}
+	if _, ok := r.Undeclared["P-224"]; !ok {
+		t.Errorf("elliptic.P224() was dropped, not reported as undeclared: %v", r.Undeclared)
 	}
 	if got["MD5@Allowed"] {
 		t.Error("allowlisted md5 reported as unlisted")
@@ -255,12 +265,36 @@ func TestEmittedWeakTokensAreAllowlistable(t *testing.T) {
 	}
 }
 
-func TestStrictFailsOnLoadError(t *testing.T) {
-	if strictFails(Result{}, 0) {
+func TestStrictFailsOnLoadErrorAndUnmapped(t *testing.T) {
+	if strictFails(Result{}, 0, 0) {
 		t.Fatal("an empty result with no load errors fails -strict")
 	}
-	if !strictFails(Result{}, 1) {
+	if !strictFails(Result{}, 0, 1) {
 		t.Fatal("a package load error does not fail -strict")
+	}
+	if !strictFails(Result{}, 1, 0) {
+		t.Fatal("an UNMAPPED crypto reference does not fail -strict")
+	}
+}
+
+// A crypto reference the tool cannot classify is surfaced as UNMAPPED, never dropped:
+// the clean fixture has none, a planted crypto.BLAKE2b_256 is one.
+func TestUnclassifiedCryptoReferenceIsUnmapped(t *testing.T) {
+	load := func(files map[string]string) int {
+		refs, unm, _, loadErrs, err := Load(writeFixture(t, files))
+		if err != nil || loadErrs != 0 {
+			t.Fatalf("Load: err=%v loadErrs=%d refs=%d", err, loadErrs, len(refs))
+		}
+		return len(unm)
+	}
+	if n := load(synthFiles(false)); n != 0 {
+		t.Fatalf("clean fixture has %d unmapped references", n)
+	}
+	files := synthFiles(false)
+	files["app/app.go"] = strings.Replace(files["app/app.go"], `"crypto/aes"`, "\"crypto\"\n\t\"crypto/aes\"", 1) +
+		"\nvar _ = crypto.BLAKE2b_256\n"
+	if n := load(files); n == 0 {
+		t.Fatal("crypto.BLAKE2b_256 was dropped, not reported as UNMAPPED")
 	}
 }
 
