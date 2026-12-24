@@ -12,8 +12,9 @@
 // models: projects with one environment each, users, secret nodes with V versions
 // each (random ciphertext of a realistic size: the data set exercises row volume,
 // not decryption), shares, secret access-log rows and a chained audit log. The
-// audit chain is built with the exported store.ComputeAuditEntryHash, linked onto
-// the current head in id order, so `admin verify-audit` accepts it exactly as it
+// audit chain is built with the exported store.StampAuditHashVersion (hash version
+// 3, as every append writes) and store.ComputeAuditEntryHash, linked onto the
+// current head in id order, so `admin verify-audit` accepts it exactly as it
 // accepts rows written by the server (the check script runs verify-audit on the
 // seeded source before it measures anything).
 //
@@ -293,6 +294,7 @@ func seedAudit(gdb *gorm.DB, n int, projectIDs, userIDs, nodeIDs []uint, tag str
 				nid := nodeIDs[i%len(nodeIDs)]
 				ev.SecretNodeID = &nid
 			}
+			store.StampAuditHashVersion(&ev)
 			ev.PrevHash = prev
 			ev.EntryHash = store.ComputeAuditEntryHash(&ev, prev)
 			prev = ev.EntryHash

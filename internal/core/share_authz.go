@@ -274,7 +274,8 @@ func (c *KeyorixCore) activeShareGrant(ctx context.Context, userID, secretID, pr
 	}
 	shares, err := c.storage.ListSharesBySecret(ctx, secretID, c.shareEffectiveNow())
 	if err != nil {
-		return none, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		// A fault is an outage (503), not "no share" (#5978).
+		return none, authorizeLookupFault(err)
 	}
 	// Drop expired (time-bound) shares before any authorization: an expired share
 	// must never grant access, even though the sweep that reclaims its row runs later.
@@ -297,7 +298,7 @@ func (c *KeyorixCore) activeShareGrant(ctx context.Context, userID, secretID, pr
 	// covering share pays no membership lookup.
 	member, err := c.IsProjectMember(ctx, userID, projectID)
 	if err != nil {
-		return none, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+		return none, authorizeLookupFault(err)
 	}
 	if !member {
 		return none, nil

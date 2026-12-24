@@ -247,13 +247,14 @@ func TestSecretACLWalk_ScanFaultIsOutageNotVerdict(t *testing.T) {
 	}
 }
 
-// lookupVerdictViolationAny is oracle (h)'s message for a walk read whether or not
-// the method is on the fuzzer's lookup list (GetSecretACL and GetSecret are not:
-// both are also ordinary target reads).
+// lookupVerdictViolationAny is oracle (h)'s message for an authorization read (the ACL
+// walk, the share term) whether or not the method is on the fuzzer's lookup list
+// (GetSecretACL, GetSecret and ListSharesBySecret are not: they are also ordinary
+// target or listing reads).
 func lookupVerdictViolationAny(in oracleInput) string {
 	if msg := lookupVerdictViolation(in); msg != "" {
 		return msg
 	}
-	return fmt.Sprintf("ORACLE (h) VIOLATION — a storage fault on the ACL-walk read %s answered a verdict, not an outage: %s",
+	return fmt.Sprintf("ORACLE (h) VIOLATION — a storage fault on the authorization read %s answered a verdict, not an outage: %s",
 		in.method, in.result.Detail)
 }

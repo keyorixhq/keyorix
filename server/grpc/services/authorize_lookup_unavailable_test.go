@@ -13,7 +13,7 @@ package services
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net"
 	"syscall"
 	"testing"
@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
@@ -180,7 +181,8 @@ func TestSecretRPC_NonTransientLookupErrorStaysPermissionDenied(t *testing.T) {
 	for _, p := range authzOutagePrincipals() {
 		t.Run(p.name, func(t *testing.T) {
 			g := newAuthzOutageRig(t)
-			g.arm(p.lookup, errors.New("role resolution returned no result"))
+			// Since #5978 core classifies every other storage error of the permission read as an outage: the non-outage shape left is a positive not-found, a verdict.
+			g.arm(p.lookup, fmt.Errorf("role resolution returned no result: %w", gorm.ErrRecordNotFound))
 			ctx := p.ctx(g)
 			if p.name == "user" {
 				ctx = authCtx(2, "nobody")

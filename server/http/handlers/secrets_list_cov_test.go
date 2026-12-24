@@ -121,7 +121,9 @@ func TestListSecrets_EnvironmentNameParamRejected(t *testing.T) {
 }
 
 // TestListSecrets_ScopedRequest_ListError closes the DB so ListSecretsWithSharingInfo
-// fails on the scoped path and the handler returns 500 (line 178–182).
+// fails on the scoped path. The readable-scope enumeration it depends on is an
+// authorization lookup, so the outage answers a retryable 503, not a 500
+// (INV-MW-authorize-lookup-error-is-503).
 func TestListSecrets_ScopedRequest_ListError(t *testing.T) {
 	h, db := freshCovListFixture(t)
 
@@ -137,7 +139,8 @@ func TestListSecrets_ScopedRequest_ListError(t *testing.T) {
 		httptest.NewRequest(http.MethodGet, "/api/v1/secrets?project_id=10", nil), 20)
 	w := httptest.NewRecorder()
 	h.ListSecrets(w, req)
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.NotEmpty(t, w.Header().Get("Retry-After"))
 }
 
 // TestListSecrets_GetReadableScopesError closes the DB so GetReadableScopes

@@ -78,14 +78,14 @@ func seedAuditChainPG(t *testing.T, dsn string, n int) (chainedEvents int64, hea
 		t.Fatalf("count existing audit_events: %v", err)
 	}
 	prevHash := auditverify.GenesisHash
+	var headVersion sql.NullInt64
 	if existingCount > 0 {
-		if err := sqlDB.QueryRow("SELECT entry_hash FROM audit_events ORDER BY id DESC LIMIT 1").Scan(&prevHash); err != nil {
+		if err := sqlDB.QueryRow("SELECT entry_hash, hash_version FROM audit_events ORDER BY id DESC LIMIT 1").Scan(&prevHash, &headVersion); err != nil {
 			t.Fatalf("read existing chain head: %v", err)
 		}
 	}
 
 	tr := true
-	v3 := int64(auditverify.HashVersionV3)
 	base := time.Now().UTC().Truncate(time.Second)
 	for i := 1; i <= n; i++ {
 		row := &auditverify.AuditEventRow{
@@ -95,14 +95,17 @@ func seedAuditChainPG(t *testing.T, dsn string, n int) (chainedEvents int64, hea
 			Success:     &tr,
 			EventTime:   base.Add(time.Duration(i) * time.Second),
 			ActorType:   "user",
-			HashVersion: &v3,
+		}
+		if headVersion.Valid {
+			v := headVersion.Int64
+			row.HashVersion = &v
 		}
 		entryHash := auditverify.ComputeEntryHash(row, prevHash)
 		var id uint64
 		err := sqlDB.QueryRow(`INSERT INTO audit_events
 			(event_type, ip_address, description, success, event_time, diff, impersonation, actor_type, prev_hash, entry_hash, hash_version)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-			row.EventType, row.IPAddress, row.Description, tr, row.EventTime, "", false, row.ActorType, prevHash, entryHash, v3,
+			row.EventType, row.IPAddress, row.Description, tr, row.EventTime, "", false, row.ActorType, prevHash, entryHash, headVersion,
 		).Scan(&id)
 		if err != nil {
 			t.Fatalf("insert audit_events row %d: %v", i, err)
