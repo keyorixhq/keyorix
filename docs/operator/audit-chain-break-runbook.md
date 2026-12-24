@@ -463,10 +463,19 @@ covers `machine_identity_id`. Rows from before the upgrade keep `hash_version` N
 a versioned row exists, every later row must be versioned, so a writer cannot fall back to
 the older encoding.
 
-- **NULL after a versioned row, after an upgrade.** The usual cause is an old replica that
-  kept serving while the first epoch-15 replica started (a Helm `RollingUpdate` with
-  `server.replicas` above 1). Check the row's `event_time` against the rollout and which
-  pod wrote it. Stop every old replica now: each further row it writes is another break.
+- **NULL after a versioned row, after an upgrade.** On PostgreSQL the first epoch-15
+  server installs a trigger that refuses such a row (#6027), so an old replica that kept
+  serving during the rollout fails its audited requests instead of writing one; it shows
+  up as 503 `audit_unavailable` (v0.97.0) or 500 (v0.96.x) answers and `refusing an audit
+  row without hash_version` in the old pod's log, not as a break. A v0.96.x pod's changes
+  still commit and lose their audit events (`SECURITY: failed to persist audit event`
+  lines in its log); see the upgrade note. A break of this kind therefore means the trigger
+  was absent or disabled when the row was written (check
+  `SELECT tgenabled FROM pg_trigger WHERE tgname = 'trg_audit_events_hash_version'`; `A` is
+  expected, and the next server start reinstalls it), the database is SQLite with an old
+  binary started against it by hand, or someone wrote the row directly. Check the row's
+  `event_time` against the rollout and which pod wrote it. Stop every old replica now:
+  each further row it writes is another break.
   Accepted-loss seals cover only missing rows, `audit repair-row` needs a proven original
   and there is none (the row is genuine, written in the old encoding), and
   `keyorix audit migrate-chain-encoding` refuses a chain that breaks the version rules. So this
@@ -478,7 +487,8 @@ the older encoding.
 - **Unknown version on a database a newer release wrote.** An older verifier is reading
   it. Re-run with the verifier from the server's release before anything else.
 
-The upgrade procedure that avoids the first case is in
+What an operator does during the upgrade (replace every old replica; a rolling upgrade
+no longer breaks the chain, the old replicas fail closed until they are gone) is in
 [upgrading.d/audit-hash-version-3.md](../upgrading.d/audit-hash-version-3.md).
 
 ## 4. Benign causes first
