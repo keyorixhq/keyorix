@@ -100,9 +100,9 @@ gate as human role assignment). Every mutation is audited
 - Machines get **no admin bypass** and are project-scoped by construction, so a
   leaked machine token is bounded to its grants.
 - Suspending/revoking a machine identity disables all its tokens immediately
-  (validation re-checks machine state every request; ~~the token cache TTL bounds
-  the window~~ *replaced by Amendment 2026-12-24: a cache hit re-checks too, so
-  there is no window*).
+  (validation re-checks machine state every request; the token cache TTL bounds
+  the window). *(Replaced by Amendment 2026-12-24: a cache hit re-checks too, so
+  there is no window.)*
 - Blast radius is contained: `Authorize` stays source-compatible; only the gate
   call sites become principal-aware.
 - **Out of scope (follow-up ADR-031):** OIDC/Kubernetes-JWT federation —

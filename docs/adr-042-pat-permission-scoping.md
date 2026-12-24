@@ -269,7 +269,7 @@ As built on origin/main, 2026-12-24.
   (`server/http/pat_restriction_self_service_test.go`); no test found for an
   impersonation session revoked this way.
 
- (PAT-SCOPE-TAILS-1 item 4)
+## Addendum (2026-11-08): machine tokens have a mint-time ceiling only (PAT-SCOPE-TAILS-1 item 4)
 
 Decided by Andrei on 2026-11-08, answering whether a machine token should stop working
 when the user who issued it later loses the authority to issue it. **No: this is by
