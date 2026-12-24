@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -284,7 +285,7 @@ func (e *GCPServiceAccountKeyExecutor) generate(ctx context.Context, ref string,
 		return "", &PartialRotationError{
 			Value: keyJSON,
 			Err: fmt.Errorf("gcp-service-account: rotated %q but failed to delete prior key(s) %v (the old key is still live and must be removed manually): %w",
-				ref, undeleted, lastErr),
+				ref, gcpKeyNamesForError(saName, undeleted), lastErr),
 			Leftover: undeleted,
 		}
 	}
@@ -302,9 +303,42 @@ func (e *GCPServiceAccountKeyExecutor) rollbackNewKey(ctx context.Context, cl gc
 	defer cancel()
 	if derr := cl.DeleteKey(rbCtx, newName); derr != nil {
 		return fmt.Errorf("gcp-service-account: storing the new key for %q failed and the new key %s could not be removed (it is live but unrecorded; delete it in GCP IAM): %w: %w",
-			ref, newName, derr, cerr)
+			ref, gcpKeyNameForError("projects/-/serviceAccounts/"+ref, newName), derr, cerr)
 	}
 	return fmt.Errorf("gcp-service-account: storing the new key for %q failed; the new key was removed and the prior keys were kept: %w", ref, cerr)
+}
+
+// gcpKeyIDPattern is the shape of the id at the end of a GCP key resource name (GCP issues
+// 40 hex characters). Letters and digits only, so reply text cannot ride in it.
+var gcpKeyIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+
+// gcpUnrecognisedKeyName stands in for a key name the reply supplied in a shape that is not
+// a key resource name.
+const gcpUnrecognisedKeyName = "<key name in the IAM reply was not a recognised key resource name; compare the account's user-managed keys in GCP IAM>"
+
+// gcpKeyNameForError returns the text to show for a key name taken from an IAM reply. The
+// reply is server-controlled, so the text is rebuilt from our own service-account name and
+// the key id (the last path segment, letters and digits only) rather than echoed. A name
+// without that shape yields gcpUnrecognisedKeyName.
+func gcpKeyNameForError(saName, name string) string {
+	i := strings.LastIndex(name, "keys/")
+	if i < 0 || (i > 0 && name[i-1] != '/') {
+		return gcpUnrecognisedKeyName
+	}
+	id := name[i+len("keys/"):]
+	if !gcpKeyIDPattern.MatchString(id) {
+		return gcpUnrecognisedKeyName
+	}
+	return saName + "/keys/" + id
+}
+
+// gcpKeyNamesForError applies gcpKeyNameForError to each name.
+func gcpKeyNamesForError(saName string, names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = gcpKeyNameForError(saName, n)
+	}
+	return out
 }
 
 // nameUnreadableGCPKey runs after a create whose reply was unreadable (transport error,
@@ -316,7 +350,7 @@ func (e *GCPServiceAccountKeyExecutor) rollbackNewKey(ctx context.Context, cl gc
 func nameUnreadableGCPKey(ctx context.Context, cl gcpKeyAPI, ref, saName, newName string, prior []gcpServiceAccountKeyInfo, createErr error) error {
 	if newName != "" {
 		return fmt.Errorf("gcp-service-account: create key for %q: %w; the key this attempt created may be live and unrecorded: %s (nothing was deleted; delete it in GCP IAM)",
-			ref, createErr, newName)
+			ref, createErr, gcpKeyNameForError(saName, newName))
 	}
 	lsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gcpRollbackTimeout)
 	defer cancel()
@@ -340,10 +374,10 @@ func nameUnreadableGCPKey(ctx context.Context, cl gcpKeyAPI, ref, saName, newNam
 		return fmt.Errorf("gcp-service-account: create key for %q: %w (a second listing shows no new key; nothing was deleted)", ref, createErr)
 	case 1:
 		return fmt.Errorf("gcp-service-account: create key for %q: %w; a key created by this attempt may be live and unrecorded: %s (nothing was deleted; delete it in GCP IAM unless another rotation or an operator created it)",
-			ref, createErr, added[0])
+			ref, createErr, gcpKeyNameForError(saName, added[0]))
 	default:
 		return fmt.Errorf("gcp-service-account: create key for %q: %w; one of these new keys may have been created by this attempt and be live and unrecorded: %v (nothing was deleted; the others belong to another rotation or an operator, check before deleting)",
-			ref, createErr, added)
+			ref, createErr, gcpKeyNamesForError(saName, added))
 	}
 }
 

@@ -85,14 +85,14 @@ func TestGCPSA_GenerateUpstream_DeletesPriorKeys(t *testing.T) {
 // deleted surfaces as a PartialRotationError carrying the new key and naming the leftover
 // key in Leftover, which the INCOMPLETE audit row reads instead of the error text.
 func TestGCPSA_GenerateUpstream_PriorDeleteFailureIsSurfaced(t *testing.T) {
-	fake := &fakeGCP{existing: []string{"k/OLD1"}, newName: "k/NEW", newJSON: `{"k":"v"}`, deleteErr: errors.New("PermissionDenied: upstream detail")}
+	fake := &fakeGCP{existing: []string{"keys/OLD1"}, newName: "keys/NEW", newJSON: `{"k":"v"}`, deleteErr: errors.New("PermissionDenied: upstream detail")}
 	v, err := gcpWith(fake, "svc-").GenerateUpstream(context.Background(), "svc-app@p.iam.gserviceaccount.com")
 
 	require.Error(t, err)
 	var partial *PartialRotationError
 	require.ErrorAs(t, err, &partial, "a cleanup failure must surface as PartialRotationError, not a clean success")
-	assert.Contains(t, err.Error(), "k/OLD1")
-	assert.Equal(t, []string{"k/OLD1"}, partial.Leftover, "the audit row names the leftover from Leftover, not from the error text")
+	assert.Contains(t, err.Error(), "/keys/OLD1")
+	assert.Equal(t, []string{"keys/OLD1"}, partial.Leftover, "the audit row names the leftover from Leftover, not from the error text")
 	for _, l := range partial.Leftover {
 		assert.NotContains(t, l, "PermissionDenied", "Leftover carries key names only, never the upstream error")
 	}
