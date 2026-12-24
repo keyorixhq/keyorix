@@ -27,6 +27,10 @@
 #                             nothing listens on. It must come out INVALID and the
 #                             verdict MATRIX FAIL for every verifier that ran (proves a
 #                             harness error is never counted as a verifier rejection).
+#        TLS_MATRIX_TOOLS=<dir>  toolchain of the Chromium and Firefox rows, made by
+#                             scripts/tls-matrix/browser/setup.sh (default
+#                             .scratch/tls-matrix-tools); without it both rows are NOT RUN.
+#                             Python requests: put a venv that has it first on PATH.
 #        REAL_PORT, GRPC_PORT, BASE_PORT   loopback ports (default 18126, 19126, 18130..)
 # Exit:  0 MATRIX PASS, 1 MATRIX FAIL, 3 MATRIX INCOMPLETE (every row that ran passed,
 #        some are NOT RUN).
@@ -95,9 +99,9 @@ grep -q 'host: "127.0.0.1"' "$SRV/keyorix.yaml" || fail "could not set the loopb
 if grep -q 'host: "0\.0\.0\.0"' "$SRV/keyorix.yaml"; then fail "the generated config still binds 0.0.0.0"; fi
 (cd "$SRV" && KEYORIX_MASTER_PASSWORD="$MASTER_PW" "$SERVER_BIN" admin encryption init --config ./keyorix.yaml) >>"$WORK/init.log" 2>&1 || fail "encryption init failed (see $WORK/init.log)"
 (cd "$SRV" && KEYORIX_MASTER_PASSWORD="$MASTER_PW" "$SERVER_BIN" admin migrate --config ./keyorix.yaml) >>"$WORK/init.log" 2>&1 || fail "migrate failed (see $WORK/init.log)"
-log "starting keyorix-server on 127.0.0.1:$REAL_PORT (self-terminates after 20 minutes)"
+log "starting keyorix-server on 127.0.0.1:$REAL_PORT (self-terminates after 60 minutes)"
 (cd "$SRV" && KEYORIX_MASTER_PASSWORD="$MASTER_PW" KEYORIX_CONFIG_PATH=./keyorix.yaml KEYORIX_BOOTSTRAP_TOKEN="$BOOTSTRAP_TOKEN" \
-    exec "${TMO[@]}" 1200 "$SERVER_BIN") >"$WORK/server.log" 2>&1 &
+    exec "${TMO[@]}" 3600 "$SERVER_BIN") >"$WORK/server.log" 2>&1 &
 SRV_PID=$!
 CA_PEM="$WORK/ca.pem"
 for _ in $(seq 1 60); do
@@ -119,7 +123,7 @@ CH="$WORK/chains"
 mkdir -p "$CH"
 "$TM" gen "$CH" "$DNS_NAME" "$IP_NAME"
 log "serving the generated chains from port $BASE_PORT" "$CH"
-"${TMO[@]}" 1200 "$TM" serve "$CH" "$BASE_PORT" >"$WORK/serve.log" 2>&1 &
+"${TMO[@]}" 3600 "$TM" serve "$CH" "$BASE_PORT" >"$WORK/serve.log" 2>&1 &
 CHAIN_PID=$!
 want="$(wc -l <"$CH/manifest.tsv" | tr -d ' ')"
 for _ in $(seq 1 40); do
@@ -160,11 +164,45 @@ not_run() {
     log "NOT RUN: $1: $3"
 }
 
-# rejected_by_verification <verifier-key> <exit code> <output>: succeeds only when the
-# failure is the verifier refusing the certificate chain or name, not a connect error.
+# browser_reject_kind <browser> <case id> <expect> <output>: a browser row is a reject only
+# when the browser reports a certificate error, and for a case that must be refused it has
+# to be the error the case is about (a name mismatch, an unknown issuer, a name-constraint
+# violation, a path-length violation); a refusal for any other reason is not evidence
+# about the case and the row becomes INVALID. A case that must be accepted counts any
+# certificate error as a reject (the row then FAILs).
+browser_reject_kind() {
+    local b="$1" id="$2" expect="$3" out="$4" want detail=""
+    grep -q '^reject: ' <<<"$out" || return 1
+    [ "$expect" = accept ] && return 0
+    case "$b:$id" in
+    chromium:*other-name) want='ERR_CERT_COMMON_NAME_INVALID' ;;
+    firefox:*other-name) want='SSL_ERROR_BAD_CERT_DOMAIN' ;;
+    chromium:*unknown* | chromium:*noimport) want='ERR_CERT_AUTHORITY_INVALID' ;;
+    firefox:*noimport) want='SEC_ERROR_UNKNOWN_ISSUER' ;;
+    # Chromium reports a name-constraint or path-length refusal as ERR_CERT_INVALID; what
+    # makes it the expected kind is the verifier's own reason from the net log, which
+    # must be in the line
+    chromium:*outside | chromium:*outside-ip) want='ERR_CERT_NAME_CONSTRAINT_VIOLATION|ERR_CERT_INVALID'; detail='Not permitted by name constraints' ;;
+    chromium:*extra) want='ERR_CERT_AUTHORITY_INVALID|ERR_CERT_INVALID'; detail='max_path_length reached' ;;
+    # Playwright's Firefox names only some NSS errors; the others arrive as SEC_ERROR_UNKNOWN.
+    # So for these rows the kind is "an NSS certificate error", and the case-specific proof
+    # is the pairing with A-control/B-control (same issuer and trust, only the leaf's names
+    # or the extra intermediate differ). The page says so.
+    firefox:*unknown* | firefox:*outside | firefox:*outside-ip | firefox:*extra) want='SEC_ERROR_[A-Z0-9_]+|SSL_ERROR_[A-Z0-9_]+|MOZILLA_PKIX_ERROR_[A-Z0-9_]+' ;;
+    *) return 1 ;;
+    esac
+    grep -Eq "^reject: ($want):" <<<"$out" || return 1
+    [ -z "$detail" ] && return 0
+    grep -Fq "$detail" <<<"$out"
+}
+
+# rejected_by_verification <verifier-key> <exit code> <output> <case id> <expect>: succeeds
+# only when the failure is the verifier refusing the certificate chain or name, not a
+# connect error.
 rejected_by_verification() {
-    local key="$1" rc="$2" out="$3"
+    local key="$1" rc="$2" out="$3" id="${4:-}" expect="${5:-reject}"
     case "$key" in
+    chromium | firefox) browser_reject_kind "$key" "$id" "$expect" "$out" ;;
     go) grep -Eq 'x509:|tls: failed to verify' <<<"$out" ;;
     openssl:*) grep -Eq 'verify error|certificate verify failed|Verify return code: [1-9]' <<<"$out" ;;
     curl) [ "$rc" -eq 60 ] || { [ "$rc" -eq 35 ] && grep -Eiq 'certificate|SSL' <<<"$out"; } ;;
@@ -189,6 +227,13 @@ run_one() {
     java) cmd=("$JAVA" "$HERE/Verify.java" "$trust" "$port" "$host") ;;
     python-ssl) cmd=(python3 -I "$HERE/verify.py" ssl "$trust" "$port" "$host") ;;
     python-requests) cmd=(python3 -I "$HERE/verify.py" requests "$trust" "$port" "$host") ;;
+    chromium | firefox)
+        # the page must load for real: the generated chains' servers answer "ok" with HTTP 200
+        # (the real server's page is whatever it serves, any status proves the TLS handshake)
+        local body=()
+        [ "$port" != "$REAL_PORT" ] && body=(ok)
+        cmd=("${TMO[@]}" 300 node "$HERE/browser/verify-browser.mjs" "$key" "$trust" "$port" "$host" ${body[@]+"${body[@]}"})
+        ;;
     macos)
         cmd=(security verify-cert)
         local c
@@ -198,6 +243,11 @@ run_one() {
     esac
     local out rc=0 actual
     out="$("${cmd[@]}" </dev/null 2>&1)" || rc=$?
+    case "$key" in
+    chromium | firefox) # only the harness's own result line; Playwright prints notices of its own
+        out="$(grep -E '^(accept|reject: |error: )' <<<"$out" | tail -n 1)" || true
+        [ -n "$out" ] || out="error: the browser harness printed no result line" ;;
+    esac
     if [ "$key" = python-requests ] && [ "$rc" -eq 3 ]; then
         return 3
     fi
@@ -205,24 +255,24 @@ run_one() {
     # verification itself failed. Anything else (connection refused, timeout, a server
     # that died, a wrong argument) is a harness error: "error", which becomes INVALID.
     if [ "$rc" -eq 0 ]; then actual=accept
-    elif rejected_by_verification "$key" "$rc" "$out"; then actual=reject
+    elif rejected_by_verification "$key" "$rc" "$out" "$id" "$expect"; then actual=reject
     else actual=error; fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$ver" "$id" "$scope" "$expect" "$actual" \
         "$(printf '%s ' "${cmd[@]}" | clean)" "$(printf '%s' "$out" | clean)" >>"$RAW"
 }
 
-run_verifier() { # <key> <label> <version>
-    local key="$1" label="$2" ver="$3" id trust port host expect scope chain rc=0
+run_verifier() { # <key> <label> <version> [cases file, default $CASES]
+    local key="$1" label="$2" ver="$3" cases="${4:-$CASES}" id trust port host expect scope chain rc=0
     log "verifier: $label ($ver)"
     while IFS=$'\t' read -r id trust port host expect scope chain; do
         run_one "$key" "$label" "$ver" "$id" "$trust" "$port" "$host" "$expect" "$scope" "$chain" || rc=$?
         [ "$rc" -eq 3 ] && break
-    done <"$CASES"
+    done <"$cases"
     # the verifier's own control again after every case: a server that died or a
     # verifier that broke between rows makes the whole verifier INVALID (see section 5)
     if [ "$rc" -ne 3 ]; then
         local post
-        post="$(awk -F'\t' '$1 == "A-control" {print; exit}' "$CASES")"
+        post="$(awk -F'\t' '$1 == "A-control" {print; exit}' "$cases")"
         IFS=$'\t' read -r id trust port host expect scope chain <<<"$post"
         run_one "$key" "$label" "$ver" "A-control-post" "$trust" "$port" "$host" "$expect" "$scope" "$chain" || rc=$?
     fi
@@ -281,6 +331,38 @@ else
     not_run "Python" "-" "python3 not found"
 fi
 
+# Chromium and Firefox, driven by Playwright (scripts/tls-matrix/browser). One throwaway
+# profile per case; the CA is imported into that profile's NSS database only. Chromium
+# verifies with its own verifier (the exact build is in the version column); Firefox with
+# its own mozilla::pkix. No ignore-certificate-errors flag, no system trust store, no
+# /etc/hosts entry. Rows: every case above plus `A-control-noimport` (the right chain with
+# NO CA imported must be refused for an unknown issuer: proves the harness can fail; the
+# same page loads in `A-control`, where the CA is imported).
+TOOLS="${TLS_MATRIX_TOOLS:-$REPO_ROOT/.scratch/tls-matrix-tools}"
+export TLS_MATRIX_TOOLS="$TOOLS" TLS_MATRIX_PROFILES="$WORK/browser-profiles"
+BCASES="$WORK/cases.browser.tsv"
+{
+    cat "$CASES"
+    ctl_idx="$(awk -F'\t' '$1 == "A-control" {print $2}' "$CH/manifest.tsv")"
+    printf 'A-control-noimport\t-\t%s\t%s\treject\tgate\t%s\n' "$((BASE_PORT + ctl_idx))" "$DNS_NAME" "$CH/A-control"
+} >"$BCASES"
+browser_why() {
+    command -v node >/dev/null || { echo "node not found"; return; }
+    [ -d "$TOOLS/pw/node_modules/playwright-core" ] || { echo "no browser toolchain in $TOOLS (run scripts/tls-matrix/browser/setup.sh)"; return; }
+    ls -d "$TOOLS/browsers/$1"-* >/dev/null 2>&1 || { echo "no $1 build in $TOOLS/browsers (run scripts/tls-matrix/browser/setup.sh)"; return; }
+    [ -x "$TOOLS/nss/root/usr/bin/certutil" ] || command -v certutil >/dev/null || { echo "certutil not found (libnss3-tools; setup.sh fetches it)"; return; }
+}
+for b in chromium firefox; do
+    case "$b" in chromium) bl="Chromium (Playwright, own verifier)" ;; firefox) bl="Firefox (Playwright, own verifier)" ;; esac
+    why="$(browser_why "$b")"
+    if [ -n "$why" ]; then not_run "$bl" "-" "$why"; continue; fi
+    if bv="$("${TMO[@]}" 300 node "$HERE/browser/verify-browser.mjs" "$b" --version 2>/dev/null)" && [ -n "$bv" ]; then
+        run_verifier "$b" "$bl" "$bv, playwright-core $(node -p "require('$TOOLS/pw/node_modules/playwright-core/package.json').version"), headless, $(uname -sm)" "$BCASES" || true
+    else
+        not_run "$bl" "-" "the browser does not start with the toolchain in $TOOLS"
+    fi
+done
+
 # macOS Security.framework (what Safari and curl-SecureTransport use)
 if [ "$(uname -s)" = "Darwin" ] && [ "${TLS_MATRIX_MACOS:-}" = "1" ]; then
     run_verifier macos "macOS security verify-cert" "macOS $(sw_vers -productVersion)"
@@ -291,8 +373,6 @@ else
 fi
 
 # Verifiers this script cannot drive
-not_run "Chrome" "-" "browser run not automated here: needs Playwright and Chrome on the e2e VM with the CA in a throwaway profile"
-not_run "Firefox" "-" "browser run not automated here: needs Playwright and Firefox on the e2e VM with the CA in a throwaway profile"
 not_run "Safari" "-" "Safari's UI cannot be driven from a session"
 not_run "Windows CryptoAPI" "-" "no Windows host available"
 

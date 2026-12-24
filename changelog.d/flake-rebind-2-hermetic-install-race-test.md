@@ -1,0 +1,2 @@
+### Testing
+- **Fixed the merge-queue flake in `TestRebindDNS_InstallDoesNotRaceWithALookup` (#5992).** Its final lookup asked the same name as the readers, so under `-race` load it joined a lookup a reader had abandoned at its 50 ms deadline (the net package shares one in-flight lookup per name) and got that lookup's "no such host". The test now keeps a stub server installed for its whole run (no lookup reaches the system resolver), drops the reader deadline, and checks a name no reader asks against a server that answers every query the same way.

@@ -26,8 +26,17 @@ for f in "${rows[@]}"; do
 		echo "guard-rollout-status: $f: malformed row or missing package '${pkg:-}'" >&2
 		exit 2
 	fi
+	# cli/ and operator/ are separate Go modules that the root go.work does not list: run
+	# inside the nearest module root with the workspace off, or the root module reports
+	# "does not contain package" and a passing guard reads as failed.
+	moddir=$pkg
+	while [ ! -f "$moddir/go.mod" ] && [ "$moddir" != . ]; do moddir=$(dirname "$moddir"); done
+	relpkg=.
+	[ "$moddir" = "$pkg" ] || relpkg=./${pkg#"$moddir"/}
+	gowork=${GOWORK:-}
+	[ "$moddir" = . ] || gowork=off
 	verdict=pass
-	KEYORIX_GUARD_ROLLOUT=enforce go test -count=1 -v -run "^${test}\$" "./$pkg" >"$log" 2>&1 || verdict=fail
+	GOWORK=$gowork KEYORIX_GUARD_ROLLOUT=enforce go -C "$moddir" test -count=1 -v -run "^${test}\$" "$relpkg" >"$log" 2>&1 || verdict=fail
 	if ! grep -q -- "--- PASS: ${test} \|--- FAIL: ${test} " "$log" && [ "$verdict" = pass ]; then
 		verdict=fail # the test did not run at all: renamed or deleted
 		echo "guard-rollout-status: $test did not run in ./$pkg" >&2

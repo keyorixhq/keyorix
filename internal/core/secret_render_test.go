@@ -35,6 +35,10 @@ func newRenderFixture(t *testing.T) (*KeyorixCore, *gorm.DB, uint, uint) {
 		&models.Project{}, &models.Environment{}, &models.SecretAccessLog{}, &models.AuditEvent{},
 		&models.ShareRecord{}, &models.AccessRequest{}, &models.SecretACL{}, &models.Group{}, &models.UserGroup{}, &models.UserRole{},
 		&models.SecretAccessSchedule{},
+		// Role resolution's tables (ResolveUserPermissionAt): without them the
+		// "forbidden" case was a "no such table" storage error folded into a denial,
+		// which #5978 now answers as an outage, not a verdict.
+		&models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.GroupRole{}, &models.SystemMetadata{},
 	))
 	for _, u := range []models.User{
 		{ID: 1, Username: "owner", Email: "o@test.com"},

@@ -1396,30 +1396,27 @@ jobs:
           # followed by this leg's slice; a one-line layout summary goes to stderr.
           sel=$(echo "$changed" | python3 scripts/ci-test-quick.py . --shard "$SHARD/$SHARDS")
           pkgs=$(echo "$sel" | grep -vx 'FULL' || true)
-          # 480s (8min) is right for the common case -- a handful of affected
-          # packages. The FULL fallback runs the entire root-module package
-          # list, which includes packages the full test-suite matrix gives
-          # their own 1800s-timeout leg specifically because they're slow
-          # (internal/storage/store measured 867s-1363s alone; server/http
-          # measured 1904s alone -- see test-suite's own leg comments below).
-          # 480s killed a real, still-running test package on this exact PR
-          # (#2052's own first CI run: `panic: test timed out after 8m0s`
-          # mid server/http, not a real failure, just too short a clock) --
-          # match test-suite's own generous-timeout precedent instead of
-          # re-discovering that the hard way on every future ci.yml/go.mod
-          # change.
-          timeout=480s
-          # internal/storage/store alone runs longer than 480s even with -short (test-suite
-          # gives it two 1800s legs), so any PR whose affected set includes it timed out
-          # (#2054). Give the quick tier the 1800s clock whenever that package is selected
-          # (on the leg whose shard holds it).
-          if echo "$pkgs" | grep -qx 'github.com/keyorixhq/keyorix/internal/storage/store'; then
-            timeout=1800s
+          # The clock is chosen by the script from measured per-package p95s
+          # (2x the slowest package of this shard, 480s..1800s; QUICK-TIMEOUT-1):
+          # go test's -timeout is per package binary and a flat 480s killed healthy
+          # internal/core and server/http runs on slow runners.
+          timeout=$(echo "$changed" | python3 scripts/ci-test-quick.py . --shard "$SHARD/$SHARDS" --print-timeout 2>/dev/null || true)
+          if ! echo "$timeout" | grep -qE '^[0-9]+s$'; then
+            # An older ci-test-quick.py (no --print-timeout) prints nothing usable:
+            # keep the clocks this step had before -- 480s, 1800s when the shard
+            # holds internal/storage/store (#2054) or the FULL fallback ran.
+            timeout=480s
+            if echo "$pkgs" | grep -qx 'github.com/keyorixhq/keyorix/internal/storage/store'; then
+              timeout=1800s
+            fi
+            if [ "$(echo "$sel" | head -n 1)" = "FULL" ]; then
+              timeout=1800s
+            fi
           fi
           if [ "$(echo "$sel" | head -n 1)" = "FULL" ]; then
             echo "Fallback trigger fired (go.mod/go.sum/.github/ or internal/testutil/ changed) -- running shard $SHARD of $SHARDS of the full root-module package list."
-            timeout=1800s
           fi
+          echo "go test -timeout for this shard: $timeout"
           if [ -z "$pkgs" ]; then
             echo "No root-module package affected by this PR's diff falls in shard $SHARD of $SHARDS -- nothing to run."
             exit 0

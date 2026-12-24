@@ -54,6 +54,13 @@ func stampAuditHashVersion(event *models.AuditEvent) {
 	event.HashVersion = &v
 }
 
+// StampAuditHashVersion is stampAuditHashVersion for tools that build chain rows
+// outside the store (scripts/migrate/scalegen, test seeders): stamp, then hash
+// with ComputeAuditEntryHash, so the row links on after rows the server wrote.
+func StampAuditHashVersion(event *models.AuditEvent) {
+	stampAuditHashVersion(event)
+}
+
 // auditEntryHashParts is the hash input of e around its prev_hash: head comes
 // before the length-prefixed prev_hash, tail after it. ok is false for a
 // version outside the registry, which has no encoding.

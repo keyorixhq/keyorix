@@ -235,7 +235,7 @@ func MakeSystemInfoHandler(cfg *config.Config, coreService *core.KeyorixCore) ht
 		canSystemWrite, aerr := middleware.AuthorizedAtGlobalScope(r.Context(), coreService, userCtx, permSystemWrite)
 		if aerr != nil {
 			canSystemWrite = false
-			log.Printf("WARNING: system info: system.write lookup failed, omitting admin-only fields: error=%q", aerr.Error())
+			log.Printf("WARNING: system info: system.write lookup failed, omitting admin-only fields: error=%q", core.StorageReadFaultDetail(aerr))
 		}
 		if canSystemWrite {
 			if status, err := coreService.GetRecoveryKeyStatus(r.Context()); err == nil {

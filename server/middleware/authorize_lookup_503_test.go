@@ -16,7 +16,7 @@ package middleware
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +26,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
@@ -245,7 +246,9 @@ func TestAuthorizeLookupFault_NonTransientErrorStaysForbidden(t *testing.T) {
 	for _, p := range a503Principals() {
 		t.Run(p.name, func(t *testing.T) {
 			w := newA503World(t)
-			w.arm(p.lookup, errors.New("role resolution returned no result"))
+			// Since #5978 core classifies every other storage error of the permission read
+			// as an outage: the non-outage shape left is a positive not-found, a verdict.
+			w.arm(p.lookup, fmt.Errorf("role resolution returned no result: %w", gorm.ErrRecordNotFound))
 			rec := httptest.NewRecorder()
 			RequirePermission("secrets.write")(failIfReached(t)).ServeHTTP(rec, makeRequest(t, http.MethodPut, "/x", nil, p.ctx(w), w.cs))
 			require.True(t, w.fs.Fired())

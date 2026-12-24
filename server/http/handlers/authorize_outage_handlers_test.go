@@ -13,7 +13,6 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -262,14 +261,16 @@ func TestHandlerPermissionDenialStays403(t *testing.T) {
 	}
 }
 
-// A lookup error the classifier does not recognise is not an outage: the route
-// stays fail-closed 403, so nothing is ever reported as retryable by mistake.
+// A lookup error that is not an outage stays fail-closed 403, so nothing is ever
+// reported as retryable by mistake. Since #5978 core classifies every other storage
+// error of the permission read as an outage, so the non-outage shape left is a
+// positive not-found ("no result"), a verdict on the row.
 func TestHandlerPermissionLookupUnrecognisedErrorStays403(t *testing.T) {
 	for _, site := range outageSites() {
 		t.Run(site.name, func(t *testing.T) {
 			_, db := freshCoreS12WithAdmin(t)
 			fx := seedSecretsFixture(t, db)
-			fcs, faulty := outageFaultCore(db, site.fault, errors.New("injected: role resolution returned no result"))
+			fcs, faulty := outageFaultCore(db, site.fault, fmt.Errorf("injected: role resolution returned no result: %w", gorm.ErrRecordNotFound))
 
 			w := site.call(t, fcs, fx, outageActor(site, false))
 
