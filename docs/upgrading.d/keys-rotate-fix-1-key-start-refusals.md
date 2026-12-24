@@ -27,3 +27,12 @@ before the real one could be put back. Now init refuses with `... is missing but
 wrapped under it exists ... none is generated: restore <path>` and writes nothing, as the TPM
 provider already did. Restore the file from backup (or mount the volume that holds it). Server
 start is unchanged: it already refused this key set as incomplete.
+
+With the default `storage.encryption.key_dir_lock` (the key-directory flock), a server started
+with an empty key directory against a database that is already in use (it records a DEK epoch
+or holds secret versions) is now refused before it writes any key file, with the same `refusing
+to generate a new DEK` message `key_dir_lock: database` already gave. Before, it generated
+`dek.key`, `kek.salt` and `keyset.manifest.json` there first and was refused only afterwards by
+the DEK epoch check, which left a second, unrelated key set in that directory. Point the server
+at the deployment's key directory (or restore the key set from backup); there is nothing to
+clean up after the new refusal.
