@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	auditSealKindRestart = "restart"
 	// auditCanonVersion is the canonical row bytes version this server reads.
 	auditCanonVersion = 1
 	// auditMaxRecordedBreaks is how many breaks a record lists.
