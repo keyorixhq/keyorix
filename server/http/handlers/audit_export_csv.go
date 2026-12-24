@@ -80,7 +80,7 @@ func (h *AuditHandler) ExportAuditLogsCSV(w http.ResponseWriter, r *http.Request
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Content-Disposition", `attachment; filename="audit-export.csv"`)
 			if notice != nil {
-				_, _ = io.WriteString(w, "# "+notice.Message+"\n")
+				_, _ = io.WriteString(w, "# "+notice.Message+"\n") // nosemgrep: go.lang.security.audit.xss.no-io-writestring-to-responsewriter.no-io-writestring-to-responsewriter -- text/csv attachment with nosniff, never HTML; the message is server-built from record ids and dates
 			}
 			cw = csv.NewWriter(w)
 			_ = cw.Write([]string{
