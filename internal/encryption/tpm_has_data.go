@@ -11,7 +11,8 @@ import (
 )
 
 // providerUse says what a KEK provider is built for, which decides whether a
-// TPM provider may seal a new KEK when its blob is missing (ADR-117 D5).
+// provider may generate a new KEK when its KEK file is missing (ADR-117 D5;
+// for kms and password, KEYS-ROTATE-FIX-1 item 2).
 type providerUse int
 
 const (
@@ -24,19 +25,28 @@ const (
 	useMigrationTarget
 )
 
-// wireTPMHasDataProbe installs the has-data probe on a TPM provider; any other
-// provider is left alone. A TPM provider built without this (for example by
-// buildSingleProvider alone) has no probe and never seals a new KEK.
-func wireTPMHasDataProbe(p crypto.KeyProvider, use providerUse, baseDir, dekPath string) {
-	tp, ok := p.(*crypto.TPMKeyProvider)
+// hasDataProber is a KEK provider that generates its KEK file (sealed blob,
+// wrapped KEK, salt) on first use and checks for existing key material first:
+// tpm, the cloud KMS providers and password.
+type hasDataProber interface {
+	SetHasDataProbe(probe func() (bool, error))
+}
+
+// wireHasDataProbe installs the has-data probe on a provider that generates
+// its KEK file (hasDataProber); any other provider is left alone. A TPM
+// provider built without this (for example by buildSingleProvider alone) has
+// no probe and never seals a new KEK; a KMS or password provider without one
+// generates as before (a bare provider in tests).
+func wireHasDataProbe(p crypto.KeyProvider, use providerUse, baseDir, dekPath string) {
+	hp, ok := p.(hasDataProber)
 	if !ok {
 		return
 	}
 	switch use {
 	case useMigrationTarget:
-		tp.SetHasDataProbe(func() (bool, error) { return false, nil })
+		hp.SetHasDataProbe(func() (bool, error) { return false, nil })
 	default:
-		tp.SetHasDataProbe(func() (bool, error) { return keyMaterialExists(baseDir, dekPath) })
+		hp.SetHasDataProbe(func() (bool, error) { return keyMaterialExists(baseDir, dekPath) })
 	}
 }
 

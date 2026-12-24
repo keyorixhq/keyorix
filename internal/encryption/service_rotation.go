@@ -585,17 +585,19 @@ func (s *Service) CleanPendingDEK() {
 //     no-op if the rename already happened), then clear the marker. This is the fix for the
 //     crash window between the sweep commit and the file rename — without it CleanPendingDEK
 //     would discard the only copy of the new DEK and every swept row would be unrecoverable.
-//   - marker ABSENT   ⇒ no committed sweep. Any dek.key.pending is a leftover from a
-//     pre-commit crash (or an interrupted KEK-rotation/rewrap, which keep the SAME DEK), so
-//     discard it — the existing CleanPendingDEK behavior, which is correct there.
+//   - marker ABSENT   ⇒ no committed sweep IN THIS DATABASE. Any dek.key.pending is a
+//     leftover from a pre-commit crash (or an interrupted KEK-rotation/rewrap, which keep the
+//     SAME DEK), or the staged DEK of a rotation that committed in another database: this
+//     start may be pointed at the wrong one (a wrong DSN, a data volume that is not
+//     mounted). So the file is never deleted (settleUnmarkedPendingDEK): a database with no
+//     DEK epoch and no encrypted row refuses the start, any other moves the file aside.
 //
 // Deterministic, no data-probing: the marker either committed with the rows or it did not.
 func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 	if db == nil {
-		// No local DB to consult (e.g. remote storage): fall back to the leftover-cleanup
-		// behavior. A remote backend does not run this sweep, so no marker can exist.
-		s.CleanPendingDEK()
-		return nil
+		// No local DB to consult (e.g. remote storage). A remote backend does not run this
+		// sweep, so no marker can exist; the file is still moved aside, never deleted.
+		return s.settleUnmarkedPendingDEK(nil, false)
 	}
 	// On a brand-new install the schema may not be migrated yet; no table ⇒ no marker.
 	// A failed check is not "no table": discarding the pending DEK then could
@@ -603,15 +605,13 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 	if present, err := tableprobe.Exists(db, &models.SystemMetadata{}); err != nil {
 		return fmt.Errorf("read DEK-rotation redo marker: %w", err)
 	} else if !present {
-		s.CleanPendingDEK()
-		return nil
+		return s.settleUnmarkedPendingDEK(db, false)
 	}
 
 	var m models.SystemMetadata
 	err := db.Where("key = ?", dekRotationPromotePendingKey).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		s.CleanPendingDEK() // no committed rotation → discard any stray pending file
-		return nil
+		return s.settleUnmarkedPendingDEK(db, true) // no committed rotation in this database
 	}
 	if err != nil {
 		return fmt.Errorf("read DEK-rotation redo marker: %w", err)
@@ -621,8 +621,8 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 	// A marker bound to a pending DEK (dekRotationPendingHashTag) whose hash is not
 	// this directory's dek.key.pending belongs to a rotation that is over: the
 	// pending file is another key change's (rotate-kek, migrate-provider), wrapped
-	// under a KEK this directory does not have. Settle it as with no marker: discard
-	// the file. SQLite (one key directory) also clears the marker; on PostgreSQL it
+	// under a KEK this directory does not have. Move the file aside (never delete
+	// it: the hash only says it is not this marker's DEK). SQLite (one key directory) also clears the marker; on PostgreSQL it
 	// stays for clearCompletedRotationMarker, which removes it once this directory's
 	// DEK is the database's current one.
 	if pendingHash != "" && s.hasPendingDEK() {
@@ -631,8 +631,11 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 			return fmt.Errorf("read the pending DEK for the DEK-rotation redo marker: %w", err)
 		}
 		if sum := sha256.Sum256(pending); hex.EncodeToString(sum[:]) != pendingHash {
-			log.Printf("[WARN] the DEK-rotation redo marker (key version %s) is for another pending DEK than %s.pending: that rotation is over, and this file was left by another key change (rotate-kek or migrate-provider) that did not finish; discarding it", version, s.keyManager.dekPath)
-			s.CleanPendingDEK()
+			aside, err := s.keyManager.movePendingDEKAside()
+			if err != nil {
+				return err
+			}
+			log.Printf("SECURITY: the DEK-rotation redo marker (key version %s) is for another pending DEK than %s.pending: that rotation is over, and this file was left by another key change (rotate-kek or migrate-provider) that did not finish; it was moved aside to %s", version, s.keyManager.dekPath, aside)
 			if dekEpochApplies(db) {
 				return nil
 			}
@@ -686,6 +689,86 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 	}
 	log.Printf("recovered interrupted DEK rotation: promoted pending DEK to active (new key version %s)", version)
 	return nil
+}
+
+// ErrPendingDEKWithoutDEKEpoch refuses a start whose database records no DEK
+// epoch nor any other system_metadata row and holds no row in any swept table
+// while the key directory holds
+// dek.key.pending and no redo marker claims it: such a database (empty, or no
+// schema yet) cannot be the one a rotation ran against, and that file may be
+// the only copy of the DEK the right database's rows are under.
+var ErrPendingDEKWithoutDEKEpoch = errors.New("the key directory holds dek.key.pending but the database has no DEK epoch and no encrypted data")
+
+// settleUnmarkedPendingDEK settles a dek.key.pending that no redo marker in db
+// claims, without ever deleting it (FABLE-INFOSEC-KEYS-1 F1): it may be the
+// staged DEK of a rotation that committed in another database, and then it is
+// the only copy of the DEK that database's rows are under. When db is not nil,
+// holds no system_metadata row (so no DEK epoch; hasSchema false: no
+// system_metadata table) and no row in any swept table, the start is refused with
+// ErrPendingDEKWithoutDEKEpoch and the file is kept in place; otherwise it is
+// moved aside (movePendingDEKAside), where the DEK epoch refusal names it
+// (movedAsidePendingDEKHint). A database with data but no epoch yet (not
+// started since the epoch was introduced, or initialised and not started) is
+// not refused: a rotation that crashed before its commit there is an ordinary
+// leftover.
+func (s *Service) settleUnmarkedPendingDEK(db *gorm.DB, hasSchema bool) error {
+	if !s.hasPendingDEK() {
+		return nil
+	}
+	pendingPath := filepath.Join(s.keyManager.baseDir, s.keyManager.dekPath+".pending")
+	if db != nil {
+		used := false
+		if hasSchema {
+			var one []int
+			if err := db.Model(&models.SystemMetadata{}).Select("1").Limit(1).Scan(&one).Error; err != nil {
+				return fmt.Errorf("decide what %s is: %w", pendingPath, err)
+			}
+			used = len(one) > 0
+		}
+		if !used {
+			rows, err := holdsSweptRows(db)
+			if err != nil {
+				return fmt.Errorf("decide what %s is: %w", pendingPath, err)
+			}
+			used = rows
+		}
+		if !used {
+			return fmt.Errorf("%w: %s is a DEK rotation's staged key and this database records no DEK, no rotation and no encrypted row, "+
+				"so it is not the database that rotation ran against (wrong DSN, data volume not mounted?). "+
+				"Start against the database the rotation ran on: that start finishes the rotation. "+
+				"If this really is the right database, move %s out of the key directory (keep it) and start again", ErrPendingDEKWithoutDEKEpoch, pendingPath, pendingPath)
+		}
+	}
+	aside, err := s.keyManager.movePendingDEKAside()
+	if err != nil {
+		return err
+	}
+	log.Printf("SECURITY: %s matches no DEK-rotation redo marker in this database: it is the leftover of a rotation that did not commit, "+
+		"of another key change (rotate-kek or migrate-provider) that did not finish, or of a rotation that committed in another database. "+
+		"It was moved aside to %s, not deleted; delete it once the server is healthy on the right database", pendingPath, aside)
+	return nil
+}
+
+// holdsSweptRows reports whether any swept table (sweptModels) of db holds a
+// row, soft-deleted rows included. A missing table holds none.
+func holdsSweptRows(db *gorm.DB) (bool, error) {
+	for _, m := range sweptModels() {
+		present, err := tableprobe.Exists(db, m)
+		if err != nil {
+			return false, err
+		}
+		if !present {
+			continue
+		}
+		var one []int
+		if err := db.Unscoped().Model(m).Select("1").Limit(1).Scan(&one).Error; err != nil {
+			return false, err
+		}
+		if len(one) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // unboundRedoMarker is a redo marker without a pending-DEK hash that
