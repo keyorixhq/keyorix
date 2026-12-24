@@ -1228,6 +1228,17 @@ func (c *KeyorixCore) auditSealPinProblem(ctx context.Context, pin AuditSealCoun
 	return "", nil
 }
 
+// sealOpName is the command the newest seal record belongs to, for the
+// re-seal's errors: repair-row for a row repair, accept-loss otherwise.
+func (c *KeyorixCore) sealOpName() string {
+	c.auditSealMu.Lock()
+	defer c.auditSealMu.Unlock()
+	if n := len(c.auditSealRecs); n > 0 && c.auditSealRecs[n-1].isRepair() {
+		return "repair-row"
+	}
+	return "accept-loss"
+}
+
 func (c *KeyorixCore) sealHook(step string) error {
 	if c.auditSealHook == nil {
 		return nil
@@ -1243,6 +1254,7 @@ func (c *KeyorixCore) sealHook(step string) error {
 // caller's plan walked (auditSealPinProblem); a chain that lost rows since is refused
 // before anything is written.
 func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool, pin AuditSealCount) (*models.AuditCheckpoint, string, error) {
+	op := c.sealOpName()
 	anchor, err := c.loadAuditRetentionAnchor(ctx)
 	if err != nil {
 		return nil, "", err
@@ -1252,7 +1264,7 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool, pi
 		return nil, "", err
 	}
 	if !v.Valid {
-		return nil, "", fmt.Errorf("accept-loss: the sealed chain does not verify: %s", v.Reason)
+		return nil, "", fmt.Errorf("%s: the sealed chain does not verify: %s", op, v.Reason)
 	}
 	if v.Reanchored != nil {
 		anchor = v.Reanchored
@@ -1269,11 +1281,11 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool, pi
 		why = fmt.Sprintf("the plan walked %d events with the in-chain event, the chain now holds %d", pin.Events, cp.ChainedEvents)
 	}
 	if why != "" {
-		return nil, "", fmt.Errorf("accept-loss: the audit chain changed while the seal was written: %s; it stays incomplete and reads broken, investigate", why)
+		return nil, "", fmt.Errorf("%s: the audit chain changed while the seal was written: %s; it stays incomplete and reads broken, investigate", op, why)
 	}
 	bind := c.sealBinding()
 	if cp.Signature, err = c.signCheckpointUnder(cp, bind); err != nil {
-		return nil, "", fmt.Errorf("accept-loss: %w", err)
+		return nil, "", fmt.Errorf("%s: %w", op, err)
 	}
 	// A witness under the current seal list certified rows written after this
 	// seal, and one from before it may count rows the record does not name;
@@ -1283,11 +1295,11 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool, pi
 	recs := c.auditSealRecs
 	c.auditSealMu.Unlock()
 	if len(recs) == 0 {
-		return nil, "", errors.New("accept-loss: no seal record to re-seal under")
+		return nil, "", fmt.Errorf("%s: no seal record to re-seal under", op)
 	}
 	last := recs[len(recs)-1]
 	if why := c.auditWitnessLowerProblem(sealBindingOf(recs[:len(recs)-1]), bind, last.Before, cp.ChainedEvents, resume); why != "" {
-		return nil, "", fmt.Errorf("accept-loss: %s", why)
+		return nil, "", fmt.Errorf("%s: %s", op, why)
 	}
 	// The row and the mark commit together (AUDIT-ACCEPT-ATOMIC-1): a failure
 	// between them leaves neither, so no checkpoint signed under this seal list
@@ -1302,19 +1314,19 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool, pi
 		}
 		return nil
 	}); err != nil {
-		return nil, "", fmt.Errorf("accept-loss: write the checkpoint and the high-water mark: %w", err)
+		return nil, "", fmt.Errorf("%s: write the checkpoint and the high-water mark: %w", op, err)
 	}
 	c.anchorCheckpoint(ctx, cp)
 	if c.auditHighWaterWitnessPath != "" {
 		// Checked above (auditWitnessLowerProblem) and again right before the
 		// write: the re-seal never lowers a witness that certifies more.
 		if why, err := c.auditWitnessAboveDatabase(ctx, cp, bind); err != nil {
-			return nil, "", fmt.Errorf("accept-loss: %w", err)
+			return nil, "", fmt.Errorf("%s: %w", op, err)
 		} else if why != "" {
-			return nil, "", fmt.Errorf("accept-loss: %s", why)
+			return nil, "", fmt.Errorf("%s: %s", op, why)
 		}
 		if err := writeFileAtomic0600(c.auditHighWaterWitnessPath, []byte(hw)); err != nil {
-			return nil, "", fmt.Errorf("accept-loss: update the rollback-protection witness: %w", err)
+			return nil, "", fmt.Errorf("%s: update the rollback-protection witness: %w", op, err)
 		}
 	}
 	return cp, hw, nil
