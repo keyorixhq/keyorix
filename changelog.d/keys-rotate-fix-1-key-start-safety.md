@@ -1,0 +1,2 @@
+### Security
+- **A start never deletes a DEK rotation's `dek.key.pending`.** A start against another or an empty database after a rotation committed elsewhere deleted the only copy of the swept rows' DEK. It now refuses when the database records nothing and otherwise moves the file aside to `dek.key.unbound-pending-<UTC stamp>` (docs/upgrading.d/keys-rotate-fix-1-key-start-refusals.md). Guarded by `TestStart_OtherDatabaseKeepsCommittedRotationPendingDEK`.

@@ -1,0 +1,1 @@
+KEYS-ROTATE-FIX-1-F1-PENDING-DEK-OTHER-DB	./internal/encryption	TestStart_OtherDatabaseKeepsCommittedRotationPendingDEK	default-ci	pending	-	a start against another or empty database after a DEK rotation committed elsewhere deleted dek.key.pending, the only copy of the swept rows' DEK; it now refuses (database records nothing) or moves the file aside (FABLE-INFOSEC-KEYS-1 F1)
