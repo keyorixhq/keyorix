@@ -5,14 +5,23 @@ package rotation
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 // lostReplyIAM is a stateful IAM: CreateAccessKey records the new key in its store and then
@@ -168,4 +177,118 @@ func TestAWSIAMCreateRefused_NoReconcile(t *testing.T) {
 	assert.ErrorIs(t, err, createErr)
 	assert.Equal(t, 1, f.lists, "no second listing after a refusal")
 	assert.Empty(t, f.deleted)
+}
+
+// iamServer is an httptest IAM (query protocol: POST / with an Action form field) holding one
+// user's keys. The first CreateAccessKey stores AKIALOST and then loses its reply through
+// loseReply; a later one answers 409 LimitExceeded when the user already has two keys, as IAM
+// does, and otherwise stores AKIARETRY and answers normally.
+type iamServer struct {
+	mu        sync.Mutex
+	keys      []string
+	creates   int
+	deleted   []string
+	loseReply func(w http.ResponseWriter)
+}
+
+const iamNS = `xmlns="https://iam.amazonaws.com/doc/2010-05-08/"`
+
+func iamXML(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Content-Type", "text/xml")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body))
+}
+
+func (s *iamServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	const meta = `<ResponseMetadata><RequestId>req-1</RequestId></ResponseMetadata>`
+	switch r.PostForm.Get("Action") {
+	case "ListAccessKeys":
+		var b strings.Builder
+		for _, id := range s.keys {
+			fmt.Fprintf(&b, `<member><UserName>svc-app</UserName><AccessKeyId>%s</AccessKeyId><Status>Active</Status><CreateDate>2020-01-01T00:00:00Z</CreateDate></member>`, id)
+		}
+		iamXML(w, http.StatusOK, `<ListAccessKeysResponse `+iamNS+`><ListAccessKeysResult><AccessKeyMetadata>`+b.String()+`</AccessKeyMetadata><IsTruncated>false</IsTruncated></ListAccessKeysResult>`+meta+`</ListAccessKeysResponse>`)
+	case "CreateAccessKey":
+		s.creates++
+		if len(s.keys) >= 2 {
+			iamXML(w, http.StatusConflict, `<ErrorResponse `+iamNS+`><Error><Type>Sender</Type><Code>LimitExceeded</Code><Message>Cannot exceed quota for AccessKeysPerUser: 2</Message></Error><RequestId>req-1</RequestId></ErrorResponse>`)
+			return
+		}
+		if s.creates == 1 {
+			s.keys = append(s.keys, "AKIALOST")
+			s.loseReply(w)
+			return
+		}
+		s.keys = append(s.keys, "AKIARETRY")
+		iamXML(w, http.StatusOK, `<CreateAccessKeyResponse `+iamNS+`><CreateAccessKeyResult><AccessKey><UserName>svc-app</UserName><AccessKeyId>AKIARETRY</AccessKeyId><Status>Active</Status><SecretAccessKey>retry-secret</SecretAccessKey><CreateDate>2031-01-02T03:04:05Z</CreateDate></AccessKey></CreateAccessKeyResult>`+meta+`</CreateAccessKeyResponse>`)
+	case "DeleteAccessKey":
+		id := r.PostForm.Get("AccessKeyId")
+		s.deleted = append(s.deleted, id)
+		s.keys = slices.DeleteFunc(s.keys, func(k string) bool { return k == id })
+		iamXML(w, http.StatusOK, `<DeleteAccessKeyResponse `+iamNS+`>`+meta+`</DeleteAccessKeyResponse>`)
+	default:
+		http.Error(w, "unexpected action", http.StatusBadRequest)
+	}
+}
+
+// A lost create reply through the production IAM client with its default retryer: the SDK must
+// not re-send CreateAccessKey, or the retry meets 409 LimitExceeded (one prior key), which reads
+// as a refusal and skips the reconcile, or mints a second key (no prior key), which hides the
+// first one (INV-ROTATION-lost-create-reply-reconciled). The fakes above have no retry layer and
+// cannot catch this.
+func TestAWSIAMLostCreateReply_RealClient(t *testing.T) {
+	answer503 := func(w http.ResponseWriter) {
+		iamXML(w, http.StatusServiceUnavailable, `<ErrorResponse `+iamNS+`><Error><Type>Receiver</Type><Code>ServiceUnavailable</Code><Message>down</Message></Error><RequestId>req-1</RequestId></ErrorResponse>`)
+	}
+	reset := func(w http.ResponseWriter) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		if tc, ok := conn.(*net.TCPConn); ok {
+			_ = tc.SetLinger(0) // close with RST: the client reads "connection reset by peer"
+		}
+		_ = conn.Close()
+	}
+	for _, tc := range []struct {
+		name      string
+		prior     []string
+		loseReply func(http.ResponseWriter)
+	}{
+		{"503 then 409, one prior key", []string{"AKIAOLD"}, answer503},
+		{"connection reset then 409, one prior key", []string{"AKIAOLD"}, reset},
+		{"503, no prior key", nil, answer503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &iamServer{keys: slices.Clone(tc.prior), loseReply: tc.loseReply}
+			srv := httptest.NewServer(s)
+			t.Cleanup(srv.Close)
+			e := NewAWSIAMExecutor("aws-lost", "us-east-1", []string{"svc-"})
+			e.newClient = func(context.Context) (iamAPI, error) {
+				// no Retryer set: the SDK default (standard, 3 attempts), as in production
+				cfg := aws.Config{
+					Region:       "us-east-1",
+					Credentials:  credentials.NewStaticCredentialsProvider("AKIATEST", "test-secret", ""),
+					BaseEndpoint: aws.String(srv.URL),
+				}
+				return newHardenedIAMClient(cfg, &http.Client{Transport: connect.CapResponseBody(srv.Client().Transport)}), nil
+			}
+			committed := false
+			err := e.GenerateUpstreamCommit(context.Background(), "svc-app", func(string) error { committed = true; return nil })
+			require.Error(t, err)
+			assert.False(t, committed)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			assert.Equal(t, 1, s.creates, "CreateAccessKey is sent once")
+			assert.ElementsMatch(t, tc.prior, s.keys, "the unrecorded key is gone, the prior key is untouched")
+			assert.Equal(t, []string{"AKIALOST"}, s.deleted)
+			assert.Contains(t, err.Error(), "AKIALOST")
+		})
+	}
 }

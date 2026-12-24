@@ -23,7 +23,7 @@ import (
 var lostReplyProofs = map[string]lostReplyProof{
 	"aws-iam": {
 		disposition: "re-lists the user's keys and deletes every key not in the listing taken before the create",
-		tests:       []string{"TestAWSIAMLostCreateReply_RemovesOnlyTheNewKey", "TestAWSIAMCreateRefused_NoReconcile"},
+		tests:       []string{"TestAWSIAMLostCreateReply_RemovesOnlyTheNewKey", "TestAWSIAMCreateRefused_NoReconcile", "TestAWSIAMLostCreateReply_RealClient"},
 	},
 	"azure-app": {
 		disposition: "removes only the secret carrying this attempt's random displayName",

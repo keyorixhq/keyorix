@@ -219,7 +219,11 @@ func (e *AWSIAMExecutor) generate(ctx context.Context, ref string, commit func(s
 		prior = filtered
 	}
 
-	created, err := cl.CreateAccessKey(ctx, &iam.CreateAccessKeyInput{UserName: aws.String(ref)})
+	// One attempt only: CreateAccessKey is not idempotent, and the SDK's default retryer re-sends
+	// it after a 5xx or a connection reset. A retry after a lost reply meets 409 LimitExceeded
+	// (or mints a second key), which hides the lost create from the reconcile below. List and
+	// Delete keep the retryer; the rotation itself is retried by the scheduler.
+	created, err := cl.CreateAccessKey(ctx, &iam.CreateAccessKeyInput{UserName: aws.String(ref)}, iamSingleAttempt)
 	if err != nil {
 		// The request may have reached AWS although the reply was lost (timeout, connection
 		// reset, 5xx, cancelled caller): a live key nobody recorded. A 4xx is a refusal
@@ -286,6 +290,9 @@ func (e *AWSIAMExecutor) generate(ctx context.Context, ref string, commit func(s
 	return string(out), nil
 }
 
+// iamSingleAttempt turns off the SDK retryer for one call (INV-ROTATION-lost-create-reply-reconciled).
+func iamSingleAttempt(o *iam.Options) { o.RetryMaxAttempts = 1 }
+
 // iamCreateRefused reports whether a CreateAccessKey error is an HTTP 4xx answer from IAM,
 // which means nothing was created. Any other error (no response, 5xx, unreadable reply,
 // cancelled context) leaves it unknown whether the key exists.
@@ -333,10 +340,10 @@ func (e *AWSIAMExecutor) reconcileLostCreate(ctx context.Context, cl iamAPI, ref
 		}
 	}
 	if len(left) > 0 {
-		return fmt.Errorf("aws-iam: create access key for %q: %w; the key this attempt created (%v) could not be removed (it is live but unrecorded; delete it in AWS IAM): %w",
+		return fmt.Errorf("aws-iam: create access key for %q: %w; the key(s) not present before this attempt (%v) could not be removed (it is live but unrecorded; delete it in AWS IAM): %w",
 			ref, createErr, left, lastErr)
 	}
-	return fmt.Errorf("aws-iam: create access key for %q: %w; the key this attempt created (%v) was removed and the prior keys were kept", ref, createErr, fresh)
+	return fmt.Errorf("aws-iam: create access key for %q: %w; the key(s) not present before this attempt (%v) were removed and the prior keys were kept", ref, createErr, fresh)
 }
 
 // evictableAccessKey returns the id of an Inactive key, the only kind that may be
