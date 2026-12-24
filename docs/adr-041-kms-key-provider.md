@@ -156,6 +156,11 @@ prints the exact block). Migrating *to* `password` reads the new passphrase from
 `KEYORIX_NEW_MASTER_PASSWORD`; this also doubles as a master-passphrase rotation
 (same salt, new passphrase) with no data re-encryption.
 
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to this addendum (original text kept):**
+
+- **Salt.** "A fresh salt for `password`" and "same salt, new passphrase" are both written for one command. Code (`internal/crypto/password_provider.go`, `ensureSalt`): a fresh salt is written only when no salt file exists at the target provider's `salt_path`; if one exists it is read and reused. So `migrate-provider --to-type password` from `password` keeps the salt, and the KEK changes only through the new passphrase. A fresh salt appears only when the target has none (for example from `file`, `env` or a KMS provider to `password`). `rotate-kek` is the command that replaces the salt, but it is not the only one that can create `kek.salt`.
+- **"Takes no database lock".** `migrate-provider` is an admin command: it refuses to run beside a live server or another admin command (the database presence lock; `--force` overrides it) and holds the key-directory lock (`dek.lock`) exclusively from start to finish. The sentence meant that it does not fence writers or re-encrypt rows the way `encryption rotate` does. `docs/operator/key-rotation-runbook.md` has the exact refusals.
+
 The re-wrap core (`KeyManager.RewrapDEK`) and the provider builder
 (`encryption.NewKeyProviderFromConfig`, shared with service startup) carry no cloud
 dependency. Verified by unit tests (DEK preserved across re-wrap; the new provider

@@ -28,7 +28,9 @@ import (
 // reference path does not exist. It does not decide whether a classification is right:
 // that stays a review question. It scans only the directories in textmapScanDirs; a type
 // defined elsewhere is not covered, and unexported fields and non-string fields are
-// skipped on purpose.
+// skipped on purpose. Unexported struct types are scanned (the handler response types
+// are unexported) and so are anonymous nested structs; a struct type declared inside a
+// function body is not seen.
 
 var textmapScanDirs = []string{
 	"internal/storage/models",
@@ -64,7 +66,31 @@ func textmapIsString(e ast.Expr) bool {
 	return false
 }
 
-// textmapFields lists every exported string-carrying field as "dir:Type.Field".
+// textmapStructFields records the exported string-carrying fields of st under prefix and
+// descends into anonymous nested structs (a field `Item struct{ Name string }` is keyed
+// "prefix.Item.Name"). The type itself may be unexported: the handler response types are.
+func textmapStructFields(out map[string]bool, prefix string, st *ast.StructType) {
+	for _, fl := range st.Fields.List {
+		nested, isStruct := fl.Type.(*ast.StructType)
+		if isStruct {
+			for _, n := range fl.Names {
+				textmapStructFields(out, prefix+"."+n.Name, nested)
+			}
+			continue
+		}
+		if !textmapIsString(fl.Type) {
+			continue
+		}
+		for _, n := range fl.Names {
+			if n.IsExported() {
+				out[prefix+"."+n.Name] = true
+			}
+		}
+	}
+}
+
+// textmapFields lists every exported string-carrying field as "dir:Type.Field", for
+// exported and unexported struct types alike.
 func textmapFields(t testing.TB, root string, dirs []string) map[string]bool {
 	t.Helper()
 	out := map[string]bool{}
@@ -89,23 +115,14 @@ func textmapFields(t testing.TB, root string, dirs []string) map[string]bool {
 				}
 				for _, s := range gd.Specs {
 					ts, ok := s.(*ast.TypeSpec)
-					if !ok || !ts.Name.IsExported() {
+					if !ok {
 						continue
 					}
 					st, ok := ts.Type.(*ast.StructType)
 					if !ok {
 						continue
 					}
-					for _, fl := range st.Fields.List {
-						if !textmapIsString(fl.Type) {
-							continue
-						}
-						for _, n := range fl.Names {
-							if n.IsExported() {
-								out[dir+":"+ts.Name.Name+"."+n.Name] = true
-							}
-						}
-					}
+					textmapStructFields(out, dir+":"+ts.Name.Name, st)
 				}
 			}
 		}
@@ -273,6 +290,20 @@ func TestTextMap_Calibration(t *testing.T) {
 		root := build(t, "\tName string\n", "m:T.Name\tnames\n", "claims/MCP")
 		if got := textmapFindings(t, root, dirs); len(got) != 1 || !strings.Contains(got[0], "claims/MCP is missing") {
 			t.Fatalf("want one missing-cell finding, got %v", got)
+		}
+	})
+	t.Run("a string field in an unexported type is red", func(t *testing.T) {
+		root := build(t, "\tName string\n}\n\ntype resp struct {\n\tNew string\n", "m:T.Name\tnames\n", "")
+		got := textmapFindings(t, root, dirs)
+		if len(got) != 1 || !strings.Contains(got[0], "m:resp.New is not classified") {
+			t.Fatalf("want one unclassified finding for the unexported type, got %v", got)
+		}
+	})
+	t.Run("a string field in an anonymous nested struct is red", func(t *testing.T) {
+		root := build(t, "\tName string\n\tItem struct {\n\t\tLabel string\n\t}\n", "m:T.Name\tnames\n", "")
+		got := textmapFindings(t, root, dirs)
+		if len(got) != 1 || !strings.Contains(got[0], "m:T.Item.Label is not classified") {
+			t.Fatalf("want one unclassified finding for the nested field, got %v", got)
 		}
 	})
 	t.Run("non-string and unexported fields are not required", func(t *testing.T) {

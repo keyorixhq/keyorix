@@ -57,6 +57,15 @@ The current domain-separated helpers are in `internal/encryption/encryption.go`
 `DynamicSecretConfigAAD`, `DynamicSecretLeaseAAD`, `NotificationChannelURLAAD`) plus
 `TLSCAIssuerKeyAAD` and `ACMECacheAAD`.
 
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to the DEK-wrapping bullet above (original text kept):** the
+quoted call `gcm.Seal(nonce, nonce, plainKey, nil)` no longer exists. `wrapKey`
+(`internal/encryption/keymanager_lifecycle.go`) now calls `gcm.Seal(nil, nil, plainKey, nil)` on a
+`cipher.NewGCMWithRandomNonce` cipher, which draws the nonce and prepends it; the output layout
+`nonce(12B) || ciphertext || tag(16B)` is unchanged. What the old and the new call share is the final
+argument: the DEK wrap carries **no additional authenticated data**. A wrapped DEK is therefore not bound
+to its path, install or key version by the AEAD; any blob wrapped under the same KEK unwraps at `dek_path`.
+Whether that is acceptable is a decision for the owner and is not made by this note.
+
 **AAD (Additional Authenticated Data) binds ciphertext to its logical context**, so a
 ciphertext copied to a different row (a different secret, project, or version)
 fails to decrypt even though the raw bytes are otherwise valid. The canonical form

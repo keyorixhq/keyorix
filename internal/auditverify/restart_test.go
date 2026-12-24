@@ -160,8 +160,6 @@ func (c *restartChain) genesis(dep string, segment int, digest string, id uint) 
 		EventTime:   time.Date(2026, 12, 20, 10, 15, 3, 0, time.UTC), PrevHash: prev, EntryHash: "pending", HashVersion: &v}
 	require.NoError(c.t, c.db.Create(row).Error)
 	if id != 0 && c.db.Dialector.Name() == "postgres" {
-		// An explicit id leaves the sequence behind it; on Postgres an id gap
-		// is spent sequence values (F15), so spend them.
 		c.exec("SELECT setval(pg_get_serial_sequence('audit_events', 'id'), ?)", id)
 	}
 	got := c.rows(uint64(row.ID), uint64(row.ID))

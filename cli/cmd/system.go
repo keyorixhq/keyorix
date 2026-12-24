@@ -122,7 +122,7 @@ Requires a connection to a server and system.read.`,
 				if i > 0 {
 					fmt.Print(", ")
 				}
-				fmt.Printf("%s=%t", n, info.Features[n])
+				fmt.Printf("%s=%t", cliout.SanitizeForTerminal(n), info.Features[n])
 			}
 			fmt.Println()
 		}
