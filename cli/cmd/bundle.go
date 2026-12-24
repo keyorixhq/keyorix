@@ -255,11 +255,11 @@ func printImportAudit(res *bundleverify.ImportResult, floor string) {
 	if len(res.StaleRemoved) > 0 {
 		fmt.Printf("  removed %d file(s) the previous import staged and this release no longer ships:\n", len(res.StaleRemoved))
 		for _, p := range res.StaleRemoved {
-			fmt.Printf("    - %s\n", p)
+			fmt.Printf("    - %s\n", cliout.SanitizeForTerminal(p))
 		}
 	}
 	for _, p := range res.StaleKept {
-		fmt.Fprintf(os.Stderr, "WARNING: left in place, remove it by hand if it is not yours: %s\n", p)
+		fmt.Fprintf(os.Stderr, "WARNING: left in place, remove it by hand if it is not yours: %s\n", cliout.SanitizeForTerminal(p))
 	}
 }
 

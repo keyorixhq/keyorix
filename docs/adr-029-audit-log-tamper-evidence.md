@@ -206,6 +206,8 @@ double-migration hazard).
     signing key is KEK-derived, not DEK-derived (see above), so a routine
     `RotateDEKWithSweep` no longer triggers this at all — only a genuine
     KEK-provider migration (ADR-041, a far rarer, deliberate operator action) does.
+    **⚠️ Predates `rotate-kek` and the signed key transition; see "Correction 2026-12-24
+    (INFOSEC-DOCS-TRUTH-1)" below.**
   - **Residual (honest scope):** enforcement consults the latest checkpoint row.
     A DB-level actor who can write `audit_checkpoints` can therefore *neutralise*
     on-box enforcement — delete every row, or overwrite the latest slot with an
@@ -230,6 +232,47 @@ double-migration hazard).
   operator-owned; this ADR delivers tamper-*evidence*, moving compliance
   checklist row 11 from "⚠️ Roadmap" to "✅ hash-chained (verification API);
   physical immutability operator-owned".
+
+## Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1): key change and the checkpoint
+
+The "Key rotation" bullet in Consequences was written before `rotate-kek` and before the
+signed key transition (#3648, `docs/design-audit-key-transition.md`, which is a design
+document, not an ADR). Two of its sentences no longer describe the commands an operator
+runs:
+
+- "`verify` fails closed (reports invalid) until the next checkpoint write re-baselines
+  under the new key". For `rotate-kek` and `migrate-provider` this does not happen:
+  before any key file is written they verify the chain under the old key and record a key
+  transition signed by both keys; after the commit they re-sign the state, the high-water
+  mark and the retention anchor, append a `system.audit_key_transition` event and write a
+  fresh checkpoint. `keyorix audit verify` reads `VALID` straight after an honest rotation
+  (`docs/operator/key-rotation-runbook.md` section 5).
+- The KEK "only changes on a rare, deliberate KEK-provider migration". `rotate-kek` changes
+  the KEK, and with it the audit-checkpoint key, on the operator's schedule
+  (runbook section 1).
+
+The original sentences stay true for a key change that no recorded transition explains;
+which regime applies when is stated in the next correction.
+
+## Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1): two regimes for a changed key
+
+Which behaviour an operator sees depends on whether a signed transition explains the key change.
+
+- **A recorded key transition (`rotate-kek`, `migrate-provider`):** state is carried across. The
+  checkpoint, high-water mark, verification state and retention anchor are re-signed under the new
+  key, so nothing is re-baselined and `verify` stays `VALID`.
+- **No recorded transition (the key changed by other means, or a replica still on the old key):**
+  the re-baselining rule of this ADR still applies. A checkpoint write over a prior checkpoint whose
+  signature fails and whose `key_version` is superseded re-baselines under the current key, unless
+  the high-water mark or the signed verification state contradicts it. A prior checkpoint that fails
+  its signature while claiming the *current* key version is not a rotation: the write is refused as
+  tampering, and a forged key version that the high-water mark contradicts is detected
+  (`internal/core/audit_checkpoint.go`, the block after `LatestAuditCheckpoint`).
+
+`TestAuditCheckpoint_RotationRebaselines`, `TestAuditCheckpoint_TamperedKeyVersionDetected` and
+`TestAuditCheckpoint_ForgedKeyVersionHighWaterDetected` (`internal/core`) pass at this commit. The
+re-baselining regime is what the original "Key rotation" bullet describes; it is not removed, only
+no longer the path `rotate-kek` takes.
 
 ## Which checkpoint fields the HMAC covers
 

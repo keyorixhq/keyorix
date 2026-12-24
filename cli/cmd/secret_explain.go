@@ -175,7 +175,7 @@ func runSecretExplain(_ *cobra.Command, args []string) error {
 	fmt.Printf("\nImpact:\n  %s\n", cliout.SanitizeForTerminal(match.Impact))
 	fmt.Printf("\nHow to fix:\n")
 	for i, fix := range match.Fix {
-		fmt.Printf("  %d. %s\n", i+1, fix)
+		fmt.Printf("  %d. %s\n", i+1, cliout.SanitizeForTerminal(fix))
 	}
 	fmt.Printf("\nExample (safe pattern):\n  %s\n", cliout.SanitizeForTerminal(match.Example))
 	fmt.Printf("\nNext:\n  keyorix secret fix %s\n", args[0])

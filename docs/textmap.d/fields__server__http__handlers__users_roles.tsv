@@ -1,0 +1,11 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:apiPermission.Action	system
+server/http/handlers:apiPermission.Description	system
+server/http/handlers:apiPermission.Name	system
+server/http/handlers:apiPermission.Resource	system
+server/http/handlers:apiRole.Name	names
+server/http/handlers:apiScopedRole.Name	names
+server/http/handlers:apiUserMembership.ProjectName	names
+server/http/handlers:apiUserMembership.Role	system
+server/http/handlers:apiUserMembership.Roles	system
+server/http/handlers:apiUserMembership.State	system

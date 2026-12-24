@@ -37,15 +37,18 @@ import (
 // dereference, or such a value passed through `+`, a slice or index expression, a
 // strings.* function, or a function of this package that returns a string
 // (dashIfEmpty(r.Reason), derefStr(x.Name), depNoteSuffix(note)). A local assigned from
-// any of these (label := dashIfEmpty(r.Reason)) counts as the field. A call to
+// any of these (label := dashIfEmpty(r.Reason)) counts as the field, and so does the
+// value variable of a range over such a list or over a bare []string name or its
+// dereference (for _, reason := range p.DegradedReasons, range *reasons); a range over
+// a literal list the code wrote itself does not. A call to
 // cliout.SanitizeForTerminal, or to any other package, ends the search. Same-package
 // helpers that return only text of their own are named in fixedTextHelpers. A value
 // printed byte for byte on purpose (a credential the server mints and shows once)
 // carries a `//textsafety:raw <reason>` comment: at the end of the call line, or alone
 // on the line above it.
 //
-// What it does not check: text that reaches a print call through a function parameter
-// (printSecretTags(tags)), a loop variable, a struct- or map-typed value handed to a
+// What it does not check: text that reaches a print call through a string function
+// parameter (printHeader(name) printing name), a struct- or map-typed value handed to a
 // helper (topProjectHealthFactorDetail(rs.Factors)), a value a helper fetches itself
 // (requestUserLabel), fmt.Sprintf, or a method call; a non-constant format; %q (already
 // escaped); Table.Row (it encodes every cell); other packages. Errors returned to Run are
@@ -116,6 +119,24 @@ func f(p *item) {
 	fmt.Println(p.Title) //textsafety:raw test
 	fmt.Println(*p.Comment)
 }
+
+func g(p *item, reasons *[]string) {
+	for _, r := range p.Tags {
+		fmt.Printf("  - %s\n", r)
+	}
+	for _, r := range *reasons {
+		fmt.Printf("  - %s\n", r)
+	}
+	for _, r := range []string{"fixed"} {
+		fmt.Println(r)
+	}
+	for _, r := range p.Tags {
+		fmt.Println(cliout.SanitizeForTerminal(r))
+	}
+	for i := range p.Tags {
+		fmt.Println(i)
+	}
+}
 `
 	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
@@ -129,7 +150,7 @@ func f(p *item) {
 		got = append(got, f.expr)
 	}
 	want := []string{"derefStr(p.Name)", "p.Title", "*p.Comment", "p.State", "p.Title", "desc",
-		"pass(p.Title)", `p.Title + "x"`, "p.Title[:1]", `strings.Join(p.Tags, ",")`, "label", "p.Title", "*p.Comment"}
+		"pass(p.Title)", `p.Title + "x"`, "p.Title[:1]", `strings.Join(p.Tags, ",")`, "label", "p.Title", "*p.Comment", "r", "r"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("findings = %q, want %q", got, want)
 	}
@@ -251,6 +272,13 @@ func scanRawFieldPrints(t *testing.T, dir string) ([]rawFieldPrint, error) {
 		changed = false
 		for _, file := range files {
 			ast.Inspect(file, func(n ast.Node) bool {
+				if rs, ok := n.(*ast.RangeStmt); ok && rangesOverText(rs.X, carries, info) {
+					if id, ok := rs.Value.(*ast.Ident); ok {
+						if obj := info.Defs[id]; obj != nil && !fromField[obj] {
+							fromField[obj], changed = true, true
+						}
+					}
+				}
 				if as, ok := n.(*ast.AssignStmt); ok && len(as.Lhs) == len(as.Rhs) {
 					for i, l := range as.Lhs {
 						id, ok := l.(*ast.Ident)
@@ -440,6 +468,41 @@ func textTyped(t types.Type) bool {
 		return textTyped(u.Elem())
 	case *types.Slice:
 		return textTyped(u.Elem())
+	}
+	return false
+}
+
+// rangesOverText reports whether the value variable of `for _, v := range x` holds server
+// text: x is a text-typed list (a []string field, or a list parameter or local handed to
+// this function) and not a literal list the code wrote itself. A list that carries a
+// field is covered by carries; a bare name or its dereference (`range *reasons`) is
+// treated as foreign because the guard does not follow values into parameters.
+func rangesOverText(x ast.Expr, carries func(ast.Expr) bool, info *types.Info) bool {
+	if carries(x) {
+		return true
+	}
+	for {
+		switch v := x.(type) {
+		case *ast.ParenExpr:
+			x = v.X
+			continue
+		case *ast.StarExpr:
+			x = v.X
+			continue
+		}
+		break
+	}
+	if _, ok := x.(*ast.Ident); !ok {
+		return false
+	}
+	t := info.Types[x].Type
+	if s, ok := t.Underlying().(*types.Slice); ok {
+		return textTyped(s)
+	}
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		if s, ok := p.Elem().Underlying().(*types.Slice); ok {
+			return textTyped(s)
+		}
 	}
 	return false
 }

@@ -73,7 +73,7 @@ var (
 	sha1      = regexp.MustCompile(`SHA-?1([^0-9]|$)`)
 	mlkem     = regexp.MustCompile(`ML-?KEM-?(512|768|1024)`)
 	mldsa     = regexp.MustCompile(`ML-?DSA-?(44|65|87)`)
-	curve     = regexp.MustCompile(`(?:SEC)?P-?(256|384|521)`)
+	curve     = regexp.MustCompile(`(?:SEC)?P-?(224|256|384|521)`)
 )
 
 var simple = []struct {
@@ -81,6 +81,8 @@ var simple = []struct {
 	tok string
 }{
 	{regexp.MustCompile(`MD5`), "MD5"},
+	{regexp.MustCompile(`(^|[^A-Z0-9])MD4($|[^A-Z0-9])`), "MD4"},
+	{regexp.MustCompile(`RIPEMD-?160`), "RIPEMD160"},
 	{regexp.MustCompile(`(^|[^A-Z0-9])DES($|[^A-Z0-9])`), "DES"},
 	{regexp.MustCompile(`RC4`), "RC4"},
 	{regexp.MustCompile(`(^|[^A-Z])NTLM($|[^A-Z])`), "NTLM"},
@@ -118,7 +120,7 @@ var simple = []struct {
 var weakTokens = map[string]string{
 	"MD5": "MD5", "SHA-1": "SHA-1", "DES": "DES", "3DES": "3DES", "RC4": "RC4",
 	"ECB": "ECB", "CBC": "CBC", "NTLM": "NTLM", "DSA": "DSA", "TLS1.0": "TLS1.0", "TLS1.1": "TLS1.1",
-	"RSA<2048": "RSA<2048", "MD4": "MD4", "Blowfish": "Blowfish", "CAST5": "CAST5",
+	"RSA<2048": "RSA<2048", "MD4": "MD4", "RIPEMD160": "RIPEMD160", "Blowfish": "Blowfish", "CAST5": "CAST5",
 }
 
 // tlsSuite converts a crypto/tls cipher-suite constant name to tokens. A

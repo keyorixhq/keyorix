@@ -286,7 +286,7 @@ func printCampaignDegradedWarning(c campaignView) {
 	fmt.Println("*** DEGRADED SNAPSHOT — part of this review could not be computed when this campaign was opened ***")
 	fmt.Println("*** This campaign may be MISSING items. Reported by the server:                                  ***")
 	for _, reason := range c.DegradedReasons {
-		fmt.Printf("    - %s\n", reason)
+		fmt.Printf("    - %s\n", cliout.SanitizeForTerminal(reason))
 	}
 	if len(c.DegradedReasons) == 0 {
 		fmt.Println("    (the server gave no reason)")

@@ -1,6 +1,6 @@
 - **INV-AUDITVERIFY-restarted-never-valid** A segment restart record in `audit_seals` (v 3,
   kind `restart`, ADR-134 §5) is parsed by `restartShapeValid`: kind restart, nothing of a loss
-  or repair, two different people, a valid deployment id, segment ≥ 2, canon 1, a closed segment
+  or repair, two different names, a valid deployment id, segment ≥ 2, canon 1, a closed segment
   commitment with rows ≥ 1, a hex `rows_digest`, at most 1,000 listed breaks in ascending id order
   and `break_count` ≥ the list. Any other record version or canon version, or restart fields on a
   v 1 or v 2 record, is malformed and reads BROKEN, so an older reader never reads VALID. An

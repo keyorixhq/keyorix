@@ -14,7 +14,9 @@ of output, which encoder applies and where a test covers it.
   reports a field with no row, a row whose field is gone, an unknown class or status, a
   missing matrix cell and a reference path that does not exist. It does not judge whether
   a classification is right; that stays a review question. It scans only the directories
-  listed in `textmapScanDirs` and skips unexported and non-string fields.
+  listed in `textmapScanDirs` and skips unexported and non-string fields. It scans
+  unexported struct types (the HTTP response types are unexported) and anonymous nested
+  structs, keyed `Type.Outer.Inner`; a struct declared inside a function body is not seen.
 
 When you add a string field to one of those types, add a row to the fragment for its source
 file. When you add an output kind, extend the matrix and the guard's list.
