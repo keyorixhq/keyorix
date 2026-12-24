@@ -1,0 +1,5 @@
+# key (dir:Type.Field)	input class (names, free-text, values, claims, system)
+server/http/handlers:machineTokenHygieneEntry.ExpiresAt	system
+server/http/handlers:machineTokenHygieneEntry.LastUsedAt	system
+server/http/handlers:machineTokenHygieneEntry.Name	names
+server/http/handlers:machineTokenHygieneEntry.TokenPrefix	system

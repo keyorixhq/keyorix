@@ -21,6 +21,14 @@ hashes, paths and times differ on your install.
 Rotating the DEK does not change the audit-checkpoint key (it is KEK-derived); rotating the KEK
 does. That matters for the audit chain: section 5.
 
+**`rotate-kek` does not revoke.** It re-wraps the same DEK under a new KEK, so anyone who kept the
+old passphrase and any old copy of `dek.key` (a backup archive, a `*.migrate-backup.*` file, an old
+Secret revision) can still open the current DEK. A cut-off after a departure or an exposure is
+`rotate-kek`, then `admin encryption rotate`, then `admin encryption migrate-provider cleanup`, in that
+order: the DEK rotation after the KEK change is what makes the old copies useless for new data,
+and the cleanup removes the leftover wrapped DEKs on this host. Copies outside this host, older
+backup archives included, still open what they held; only deleting them closes that.
+
 ## 2. Preflight (all of it, every time)
 
 1. **Back up, off the host.** `admin backup` is the only rollback for a DEK rotation.

@@ -46,7 +46,7 @@ in the purge (a soft-deleted project's environments carry their own
 `deleted_at` and are purged by their own query). This keeps the job simple and
 idempotent.
 
-## Consequences
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to the paragraph above and to the last Consequences bullet (original text kept):** "no cascade logic in the purge" describes how rows are *selected* (each entity on its own `deleted_at`). It is not true of what a purge *deletes*. Each purge also removes the rows that depend on what it removes: a secret purge (`PurgeDeletedSecretsBefore`, `internal/storage/store/local_purge.go`) deletes the secret's ciphertext-bearing versions, dependency edges, ACL grants and references in the same transaction before the node rows, so a reader of this ADR alone must not conclude that versions survive a purge; a project purge also hard-deletes machine-identity role grants at the project (#2795); a user purge cleans up the user's secret ACL grants. `docs/project-soft-delete-lifecycle.md` has the table of what each child does on soft-delete, restore and purge. Secrets are also no longer a follow-up: `secret_nodes` have their own soft-delete and purge.
 
 - Operators get a real retention lifecycle: a configurable grace period, then
   permanent removal — the GDPR/NIS2 "erasure after grace" story, opt-in.
