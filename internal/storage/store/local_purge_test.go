@@ -24,6 +24,7 @@ func newPurgeTestStore(t *testing.T) *LocalStorage {
 		&models.UserRole{}, &models.GroupRole{}, &models.Group{}, &models.UserGroup{}, &models.ShareRecord{},
 		&models.PersonalAccessToken{}, &models.Session{}, &models.SecretACL{}, &models.MachineIdentityRole{}))
 	require.NoError(t, db.AutoMigrate(userPurgeCascadeModels()...))
+	require.NoError(t, db.AutoMigrate(projectPurgeChildModels()...))
 	return NewLocalStorage(db)
 }
 

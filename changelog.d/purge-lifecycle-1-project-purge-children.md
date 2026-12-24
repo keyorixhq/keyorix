@@ -1,0 +1,2 @@
+### Security
+- **Purging a soft-deleted project now deletes its dynamic-secret configs, leases, invitations and memberships.** The configs (with the encrypted admin connection string), finished leases (with the encrypted issued credential), invitations and their accept tokens, and memberships used to outlive the project indefinitely. A project that still has an active or `revoke_failed` lease is held back until the expiry sweep has revoked the lease, because revoking it needs the config. The next purge after that removes the project.

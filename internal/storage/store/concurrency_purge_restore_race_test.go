@@ -169,7 +169,8 @@ func TestConcurrency_PurgeDeletedProjectsBefore_RestoreWinsRace(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&models.Project{}, &models.UserRole{}, &models.Group{}, &models.GroupRole{}, &models.MachineIdentityRole{}))
+	require.NoError(t, db.AutoMigrate(append([]any{&models.Project{}, &models.UserRole{}, &models.Group{}, &models.GroupRole{},
+		&models.MachineIdentityRole{}}, projectPurgeChildModels()...)...))
 	ls := NewLocalStorage(db)
 	ctx := context.Background()
 

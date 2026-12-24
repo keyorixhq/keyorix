@@ -1007,7 +1007,7 @@ func newPurgeStore(t *testing.T) *LocalStorage {
 		&models.BreakGlassActivation{},
 		&models.AccessRequest{}, &models.AccessRequestApproval{},
 		&models.DynamicSecretConfig{},
-	}, append(secretPurgeCascadeModels(), userPurgeCascadeModels()...)...)...)
+	}, append(append(secretPurgeCascadeModels(), userPurgeCascadeModels()...), projectPurgeChildModels()...)...)...)
 }
 
 // PurgeDeletedUsersBefore — nothing to purge.
