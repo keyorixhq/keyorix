@@ -47,6 +47,7 @@ internal/fuzzutil/resguard/	DEV	Fuzz resource-measurement layer: the air-gap Net
 internal/fuzzutil/sqltenant/install.go	DEV	Tenant-isolation SQL oracle: sql.Open on an empty DSN only to look up the already-registered driver it wraps (no connection is made), imported only by fuzz tests
 internal/k8ssync/keyorix_fetcher.go	E14	keyorix-k8s-sync reads secrets from the configured Keyorix server
 internal/k8ssync/rest_sink.go	E14	keyorix-k8s-sync writes Kubernetes Secrets through the in-cluster API server
+internal/mcp/ca_file.go	E17	keyorix-mcp trusts the operator's KEYORIX_CA_FILE for the same configured Keyorix server (clones net/http.DefaultTransport; no new destination)
 internal/mcp/keyorix.go	E17	keyorix-mcp calls the configured Keyorix server
 internal/netutil/admindsn_host.go	E13	DNS lookup of an admin-supplied dynamic-secret target host to refuse private addresses (called from internal/core/dynamic_secrets.go at save)
 internal/netutil/dialer.go	E19	Egress-guarded dialer: resolves and checks a destination configured for E02-E06 before connecting
