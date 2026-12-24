@@ -40,8 +40,8 @@ func StaleSaltPendingCandidate(enc *config.EncryptionConfig, baseDir string) (st
 	}
 	if len(dek) > 0 {
 		return "", fmt.Errorf("%s is present: an interrupted DEK operation may need it, and it can be the only copy of the "+
-			"new DEK, so nothing is removed while it exists. Start the server once so boot recovery promotes or discards it "+
-			"(it is never deleted by hand), then run this command again", strings.Join(dek, ", "))
+			"new DEK, so nothing is removed while it exists. Start the server once so boot recovery settles it (promotes it, "+
+			"refuses to start, or moves it aside; it is never deleted by hand), then run this command again", strings.Join(dek, ", "))
 	}
 	if salt == "" {
 		return "", nil
