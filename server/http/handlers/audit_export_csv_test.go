@@ -23,7 +23,7 @@ import (
 func TestExportAuditLogsCSV(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}))
+	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.SystemMetadata{}))
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "alice", Email: "a@t.com"}).Error)
 
 	uid := uint(1)
@@ -69,7 +69,7 @@ func TestExportAuditLogsCSV(t *testing.T) {
 func TestExportAuditLogsCSV_FormulaInjection(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}))
+	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.SystemMetadata{}))
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "alice", Email: "a@t.com"}).Error)
 
 	uid := uint(1)
@@ -104,7 +104,7 @@ func TestExportAuditLogsCSV_FormulaInjection(t *testing.T) {
 func TestExportAuditLogsCSV_MachineRowCarriesMachineActor(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.MachineIdentity{}))
+	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.MachineIdentity{}, &models.SystemMetadata{}))
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "alice", Email: "a@t.com"}).Error)
 	require.NoError(t, db.Create(&models.MachineIdentity{ID: 7, Name: "ci-app"}).Error)
 
@@ -140,7 +140,7 @@ func TestExportAuditLogsCSV_MachineRowCarriesMachineActor(t *testing.T) {
 func TestExportAuditLogs_MachineRowCarriesMachineActor(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.MachineIdentity{}))
+	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.MachineIdentity{}, &models.SystemMetadata{}))
 	require.NoError(t, db.Create(&models.MachineIdentity{ID: 7, Name: "ci-app"}).Error)
 	mid := uint(7)
 	tru := true

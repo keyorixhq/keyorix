@@ -40,6 +40,7 @@ vi.mock('../../../features/audit', async (importOriginal) => {
     const actual = await importOriginal<typeof import('../../../features/audit')>();
     return {
         LoadMore: actual.LoadMore,
+        AuditIntegrityBanner: actual.AuditIntegrityBanner,
         useAuditLogFeed: (...args: any[]) => toFeed(useAuditLog(...args)),
     };
 });
