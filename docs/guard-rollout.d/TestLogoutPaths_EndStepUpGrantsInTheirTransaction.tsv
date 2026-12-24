@@ -1,0 +1,1 @@
+TestLogoutPaths_EndStepUpGrantsInTheirTransaction	internal/core/guards	#6045	new logout/own-revoke step-up grant purge guard (LOGOUT-STEPUP-1, ADR-135 D3): report-only until the first green nightly on main. Introduced by this PR.
