@@ -12,5 +12,5 @@
   Guard: `internal/core` `TestAgentLease_SQLite` / `TestAgentLease_Postgres`
   (`AdminRoleWithoutPermissionRefused`, `TTLAbove3600IsClamped`, `NoRenew`,
   `AgentAdminCannotRevokeOthersOnAnyRoute`, `OtherIdentityLeaseRefused`,
-  `LookupErrorFailsClosed`); `server/http` `TestAgentLease_HTTPIssueByRefAndRevokeOwn`,
+  `LookupErrorFailsClosed`), `TestAgentLease_ExistingRoutesKeepAgentRules`; `server/http` `TestAgentLease_HTTPIssueByRefAndRevokeOwn`,
   `TestAgentAccess_NoValueOrCredentialInResponse`.
