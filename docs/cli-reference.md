@@ -2372,6 +2372,7 @@ keyorix machine grant-role ci-deployer --project payments --role project_develop
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--environment` | `string` | — | Scope the grant to this environment of the project (default: every environment) |
 | `--project` | `string` | — | Project name or numeric ID |
 | `--role` | `string` | — | Role name to grant (required) |
 

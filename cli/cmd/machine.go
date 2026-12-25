@@ -358,6 +358,7 @@ func runMachineMigrateFromUser(cmd *cobra.Command, args []string) error {
 var (
 	machineGrantRoleProjectName  string
 	machineGrantRoleName         string
+	machineGrantRoleEnv          string
 	machineRevokeRoleProjectName string
 	machineRevokeRoleName        string
 	machineRolesProjectName      string
@@ -374,7 +375,34 @@ var machineGrantRoleCmd = &cobra.Command{
 func init() {
 	machineGrantRoleCmd.Flags().StringVar(&machineGrantRoleProjectName, "project", "", "Project name or numeric ID")
 	machineGrantRoleCmd.Flags().StringVar(&machineGrantRoleName, "role", "", "Role name to grant (required)")
+	machineGrantRoleCmd.Flags().StringVar(&machineGrantRoleEnv, "environment", "", "Scope the grant to this environment of the project (default: every environment)")
 	machineCmd.AddCommand(machineGrantRoleCmd)
+}
+
+// resolveMachineGrantEnvironmentID finds the id of the named environment within the project
+// for `machine grant-role --environment`. An unknown name is refused with the project's
+// environment names, so the reader sees what to pass instead.
+func resolveMachineGrantEnvironmentID(ctx context.Context, client *apiclient.ClientWithResponses, projectID int, name string) (int, error) {
+	envs, err := listEnvironments(ctx, client, uint(projectID)) // #nosec G115 -- projectID comes from a resolved project ID
+	if err != nil {
+		return 0, err
+	}
+	names := make([]*string, len(envs))
+	for i := range envs {
+		names[i] = &envs[i].Name
+	}
+	i, err := matchEnvironmentIndex(names, name)
+	if err != nil {
+		return 0, err
+	}
+	if i < 0 {
+		valid := make([]string, len(envs))
+		for k, e := range envs {
+			valid[k] = cliout.SanitizeForTerminal(e.Name)
+		}
+		return 0, usageErrorf("environment %q not found in project; valid environments: %s", name, strings.Join(valid, ", "))
+	}
+	return int(envs[i].ID), nil // #nosec G115 -- an environment id from the server's own listing
 }
 
 func runMachineGrantRole(cmd *cobra.Command, args []string) error {
@@ -398,12 +426,24 @@ func runMachineGrantRole(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := client.GrantMachineRoleWithResponse(ctx, projectID, derefInt(m.Id), apiclient.GrantMachineRoleJSONRequestBody{RoleId: roleID})
+	body := apiclient.GrantMachineRoleJSONRequestBody{RoleId: roleID}
+	if machineGrantRoleEnv != "" {
+		envID, err := resolveMachineGrantEnvironmentID(ctx, client, projectID, machineGrantRoleEnv)
+		if err != nil {
+			return err
+		}
+		body.EnvironmentId = &envID
+	}
+	resp, err := client.GrantMachineRoleWithResponse(ctx, projectID, derefInt(m.Id), body)
 	if err != nil {
 		return fmt.Errorf("failed to grant role: %w", err)
 	}
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
 		return machineGrantRoleStatusError("grant machine role", resp.StatusCode(), resp.Body)
+	}
+	if machineGrantRoleEnv != "" {
+		fmt.Printf("Granted role '%s' to machine identity '%s' in environment '%s'\n", machineGrantRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)), cliout.SanitizeForTerminal(machineGrantRoleEnv))
+		return nil
 	}
 	fmt.Printf("Granted role '%s' to machine identity '%s'\n", machineGrantRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)))
 	return nil
