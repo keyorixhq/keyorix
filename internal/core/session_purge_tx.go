@@ -34,6 +34,23 @@ func purgeSessionsAndStepUpGrantsInTx(ctx context.Context, tx storage.Storage, u
 	return ev, nil
 }
 
+// endSessionAndStepUpGrantsInTx deletes the session sessionID and every MFA step-up
+// grant of userID (restricted-secret-read and reauth), on tx: a logout and an own
+// session revoke (ADR-135 D3). A grant is held per user, not per session, so it is
+// ended even when the user has other live sessions; they confirm the factor again
+// before their next restricted read. Either delete failing fails the transaction,
+// so nothing is deleted and the caller answers its storage failure (the user
+// retries); there is no half state where the session is gone but a grant is live.
+func endSessionAndStepUpGrantsInTx(ctx context.Context, tx storage.Storage, userID, sessionID uint) error {
+	if err := tx.DeleteSession(ctx, sessionID); err != nil {
+		return err
+	}
+	if err := tx.DeleteMFAStepUpGrantsFor(ctx, userID); err != nil {
+		return fmt.Errorf("end the account's step-up grants: %w", err)
+	}
+	return nil
+}
+
 // retryablePurgeFault answers a failed in-transaction purge of a factor change as the
 // retryable storage fault (503 + Retry-After on the MFA and WebAuthn routes, which
 // would otherwise answer a misleading 400): nothing changed, retry. nil stays nil.
