@@ -638,7 +638,7 @@ func TestRunSecretAutoRotate_RequiresBackendAndRefTogether(t *testing.T) {
 }
 
 func TestRunSecretBulkRotate_RequiresProject(t *testing.T) {
-	bulkRotateProject = 0
+	bulkRotateProject = ""
 	bulkRotateConfirm = true
 	defer func() { bulkRotateConfirm = false }()
 	if err := runSecretBulkRotate(&cobra.Command{}, nil); err == nil {
@@ -647,16 +647,16 @@ func TestRunSecretBulkRotate_RequiresProject(t *testing.T) {
 }
 
 func TestRunSecretBulkRotate_RequiresConfirm(t *testing.T) {
-	bulkRotateProject = 1
+	bulkRotateProject = "1"
 	bulkRotateConfirm = false
-	defer func() { bulkRotateProject = 0 }()
+	defer func() { bulkRotateProject = "" }()
 	if err := runSecretBulkRotate(&cobra.Command{}, nil); err == nil {
 		t.Fatal("expected an error when --confirm is omitted")
 	}
 }
 
 func TestRunSecretBulkRename_RequiresProject(t *testing.T) {
-	bulkRenameProject = 0
+	bulkRenameProject = ""
 	bulkRenamePairs = []string{"1=NEW_NAME"}
 	defer func() { bulkRenamePairs = nil }()
 	if err := runSecretBulkRename(&cobra.Command{}, nil); err == nil {
@@ -665,9 +665,9 @@ func TestRunSecretBulkRename_RequiresProject(t *testing.T) {
 }
 
 func TestRunSecretBulkRename_RequiresAtLeastOneRename(t *testing.T) {
-	bulkRenameProject = 1
+	bulkRenameProject = "1"
 	bulkRenamePairs = nil
-	defer func() { bulkRenameProject = 0 }()
+	defer func() { bulkRenameProject = "" }()
 	if err := runSecretBulkRename(&cobra.Command{}, nil); err == nil {
 		t.Fatal("expected an error when no --rename is given")
 	}
@@ -695,7 +695,7 @@ func TestRunSecretBulkDelete_RequiresIDsOrNames(t *testing.T) {
 func TestRunSecretBulkDelete_NamesRequireProjectAndEnv(t *testing.T) {
 	bulkDeleteIDs = nil
 	bulkDeleteNames = []string{"s1"}
-	bulkDeleteProject, bulkDeleteEnv = 0, 0
+	bulkDeleteProject, bulkDeleteEnv = "", ""
 	defer func() { bulkDeleteNames = nil }()
 	if err := runSecretBulkDelete(&cobra.Command{}, nil); err == nil {
 		t.Fatal("expected an error when --names is used without --project/--env")
@@ -927,8 +927,8 @@ func TestRunSecretBulkRotate_MatchesExpectedOutputShape(t *testing.T) {
 	}))
 	defer srv.Close()
 	setPATCreds(t, srv)
-	bulkRotateProject, bulkRotateConfirm = 1, true
-	defer func() { bulkRotateProject, bulkRotateConfirm = 0, false }()
+	bulkRotateProject, bulkRotateConfirm = "1", true
+	defer func() { bulkRotateProject, bulkRotateConfirm = "", false }()
 
 	out := captureStdout(t, func() {
 		if err := runSecretBulkRotate(&cobra.Command{}, nil); err != nil {
