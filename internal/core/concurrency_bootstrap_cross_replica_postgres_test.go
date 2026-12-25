@@ -8,7 +8,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
-	"github.com/keyorixhq/keyorix/internal/storage/models"
+	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,11 +45,7 @@ func TestConcurrency_BootstrapSystem_CrossReplicaPostgres_ExactlyOneAdmin(t *tes
 	cores := make([]*KeyorixCore, replicas)
 	for i := range replicas {
 		db := pgOpen(t, dsn)
-		require.NoError(t, db.AutoMigrate(
-			&models.User{}, &models.Role{}, &models.Permission{}, &models.RolePermission{},
-			&models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-			&models.Project{}, &models.Environment{}, &models.SystemMetadata{}, &models.AuditEvent{},
-		))
+		require.NoError(t, db.AutoMigrate(kxstorage.AllModels()...))
 		ls := localstore.NewLocalStorage(db)
 		c := NewKeyorixCore(ls)
 		c.SetBootstrapToken(token)
