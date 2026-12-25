@@ -35,6 +35,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"weak"
+
+	"github.com/keyorixhq/keyorix/internal/core"
 )
 
 // residentBytes reads this process's resident set size from /proc/self/statm
@@ -59,7 +62,15 @@ func residentBytes(tb tbLite) uint64 {
 // It runs inside its own t.Run so the per-input t.Cleanup semantics a fuzz
 // iteration has are reproduced exactly (servers/conn/DB torn down here).
 func buildAndExerciseWorld(t *testing.T) {
+	buildAndExerciseWorldCore(t)
+}
+
+// buildAndExerciseWorldCore is buildAndExerciseWorld, returning a weak reference
+// to the world's core so a caller can ask, after the world is torn down, whether
+// anything still pins it.
+func buildAndExerciseWorldCore(t *testing.T) weak.Pointer[core.KeyorixCore] {
 	w := newFaultWorld(t, nil)
+	ref := weak.Make(w.core)
 	ctx := context.Background()
 	op := opCatalog[0] // REST PUT /api/v1/roles/{id} — authenticated REST round-trip
 	state, err := op.Setup(ctx, w)
@@ -69,6 +80,7 @@ func buildAndExerciseWorld(t *testing.T) {
 	if _, err := op.Execute(ctx, w, state); err != nil {
 		t.Fatalf("op.Execute: %v", err)
 	}
+	return ref
 }
 
 // heapAllocAfterGC returns HeapAlloc after two GC cycles so finalizers and
@@ -150,14 +162,14 @@ func TestWorldFixtureLeakProfile(t *testing.T) {
 // TestWorldFixtureNoRetainedMemoryGrowth is the correctness gate for the
 // memory fix: it builds a warmup world (to pay one-time init costs — i18n,
 // package-level caches, first gorm pool), measures HeapAlloc, builds N more
-// worlds, and asserts the per-world retained HeapAlloc is bounded. With the leak
-// present each world pins a whole *KeyorixCore (hundreds of KiB to MiB); with the
-// fix the delta per world is near zero. The bound is deliberately loose (256 KiB
-// per world) so it fails loudly on a regression that re-pins the core graph but
-// does not flake on ordinary allocator noise.
+// worlds, tears them down and asserts that none of those worlds' *KeyorixCore is
+// still reachable (weak references, after GC). With the leak present each world
+// pins a whole *KeyorixCore (hundreds of KiB to MiB); with the fix none does. The
+// per-world HeapAlloc delta is logged for the profiling record but does not gate:
+// it is a whole-process number and moves with whatever other tests left running.
 //
 // Red proof: temporarily make newFaultWorld's quiesce-cleanup a no-op (or revert
-// the FlushLastUsed cleanup) and this fails with per-world growth in the MiB.
+// the FlushLastUsed cleanup) and this fails with every world's core still pinned.
 func TestWorldFixtureNoRetainedMemoryGrowth(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds many worlds; skipped under -short")
@@ -170,9 +182,16 @@ func TestWorldFixtureNoRetainedMemoryGrowth(t *testing.T) {
 	before := heapAllocAfterGC()
 	beforeGoroutines := runtime.NumGoroutine()
 
+	cores := make([]weak.Pointer[core.KeyorixCore], 0, n)
 	for range n {
-		t.Run("", buildAndExerciseWorld)
+		t.Run("", func(t *testing.T) { cores = append(cores, buildAndExerciseWorldCore(t)) })
 	}
+	// The most recently torn-down world stays reachable until the next world
+	// replaces it (measured: with 24 worlds and nothing after them exactly index
+	// 23 is pinned, and one more world frees it). That is one world held, not
+	// growth, so one more world is built and not recorded: a leak is N worlds
+	// pinned and still fails below.
+	t.Run("displace-the-last-world", buildAndExerciseWorld)
 	waitAuditFlushersIdle(t)
 	after := heapAllocAfterGC()
 	afterGoroutines := runtime.NumGoroutine()
@@ -185,9 +204,35 @@ func TestWorldFixtureNoRetainedMemoryGrowth(t *testing.T) {
 	t.Logf("retained heap: before=%dKiB after=%dKiB grown=%dKiB over %d worlds = %dKiB/world; goroutines %d->%d",
 		before/1024, after/1024, grown/1024, n, perWorld/1024, beforeGoroutines, afterGoroutines)
 
-	if perWorld > maxPerWorldBytes {
-		t.Fatalf("world fixture retains %d bytes/world (> %d bound): a torn-down world is still pinned "+
-			"(most likely the last-used coalescer's armed timer holding its *KeyorixCore). "+
-			"Confirm newFaultWorld quiesces the coalescer before the DB closes.", perWorld, maxPerWorldBytes)
+	// The gate is the core itself, not the heap delta. HeapAlloc is a
+	// whole-process number: in the full package run it also carries whatever
+	// other tests left running (70 goroutines alive here, a 134 MiB heap), and
+	// that read 98 KiB/world natively and 322 KiB/world in the CI air-gapped
+	// job against a standalone ~2 KiB/world (#6069; 160 worlds standalone plateau
+	// at +2.4 KiB/world). What a leak pins is a world's *KeyorixCore, so ask the
+	// runtime whether any torn-down world's core is still reachable: zero
+	// tolerance, and no dependence on what else the process is doing.
+	var pinned int
+	var pinnedWorlds []int
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		runtime.GC()
+		pinned, pinnedWorlds = 0, pinnedWorlds[:0]
+		for i, ref := range cores {
+			if ref.Value() != nil {
+				pinned++
+				pinnedWorlds = append(pinnedWorlds, i)
+			}
+		}
+		if pinned == 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pinned != 0 {
+		t.Fatalf("%d of %d torn-down worlds (indices %v) still have a reachable *KeyorixCore 5 s after teardown "+
+			"(heap grew %d bytes/world; informational bound %d): a torn-down world is still pinned, "+
+			"most likely by the last-used coalescer's armed timer. "+
+			"Confirm newFaultWorld quiesces the coalescer before the DB closes.", pinned, n, pinnedWorlds, perWorld, maxPerWorldBytes)
 	}
 }
