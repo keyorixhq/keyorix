@@ -11,23 +11,43 @@ import (
 )
 
 // TestMachineTokenExpiresAt is the shared validator both IssueMachineToken
-// transports call (IDENTITY-INPUT-BOUNDS-1 item 2).
+// transports call (IDENTITY-INPUT-BOUNDS-1 item 2), with the request table of
+// ADR-030's amendment 2026-12-24 (MACHTOKEN-DEFAULT-1).
 func TestMachineTokenExpiresAt(t *testing.T) {
 	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 
-	got, err := MachineTokenExpiresAt(0, now)
+	got, err := MachineTokenExpiresAt(0, false, now)
 	require.NoError(t, err)
-	assert.Nil(t, got, "0 = never expires")
+	require.NotNil(t, got, "0/absent without never_expires = the default, never 'never expires'")
+	assert.Equal(t, now.AddDate(0, 0, 90), *got)
+	assert.Equal(t, 90, DefaultMachineTokenLifetimeDays)
 
-	got, err = MachineTokenExpiresAt(MaxMachineTokenLifetimeDays, now)
+	got, err = MachineTokenExpiresAt(1, false, now)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, now.AddDate(0, 0, 1), *got)
+
+	got, err = MachineTokenExpiresAt(MaxMachineTokenLifetimeDays, false, now)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, now.AddDate(0, 0, MaxMachineTokenLifetimeDays), *got)
 
-	for _, d := range []int64{-1, math.MinInt32, MaxMachineTokenLifetimeDays + 1, math.MaxInt32, math.MaxUint32, math.MaxInt64, math.MinInt64} {
-		got, err := MachineTokenExpiresAt(d, now)
-		assert.ErrorIs(t, err, ErrInvalidInput, "%d", d)
+	got, err = MachineTokenExpiresAt(0, true, now)
+	require.NoError(t, err)
+	assert.Nil(t, got, "never_expires alone = never expires")
+
+	for _, d := range []int64{1, 90, MaxMachineTokenLifetimeDays} {
+		got, err := MachineTokenExpiresAt(d, true, now)
+		assert.ErrorIs(t, err, ErrInvalidInput, "never_expires with %d days", d)
 		assert.Nil(t, got, "%d", d)
+	}
+
+	for _, d := range []int64{-1, math.MinInt32, MaxMachineTokenLifetimeDays + 1, math.MaxInt32, math.MaxUint32, math.MaxInt64, math.MinInt64} {
+		for _, never := range []bool{false, true} {
+			got, err := MachineTokenExpiresAt(d, never, now)
+			assert.ErrorIs(t, err, ErrInvalidInput, "%d never=%v", d, never)
+			assert.Nil(t, got, "%d never=%v", d, never)
+		}
 	}
 }
 
@@ -39,7 +59,7 @@ func TestMachineTokenExpiresAt_CrossesDSTChange(t *testing.T) {
 	require.NoError(t, err)
 	now := time.Date(2026, 10, 20, 12, 0, 0, 0, loc)
 
-	got, err := MachineTokenExpiresAt(30, now)
+	got, err := MachineTokenExpiresAt(30, false, now)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, time.UTC, got.Location())
@@ -77,7 +97,7 @@ func TestMachineTokenExpiresAt_IsUTCWhateverTheClockZone(t *testing.T) {
 		loc, err := time.LoadLocation(zone)
 		require.NoError(t, err)
 		now := time.Date(2026, 11, 11, 12, 0, 0, 0, loc)
-		got, err := MachineTokenExpiresAt(30, now)
+		got, err := MachineTokenExpiresAt(30, false, now)
 		require.NoError(t, err)
 		require.NotNil(t, got)
 		assert.Equal(t, time.UTC, got.Location(), zone)

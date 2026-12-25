@@ -1280,8 +1280,12 @@ message IssueMachineTokenRequest {
   uint32 project_id = 1;
   uint32 machine_id = 2;
   string name = 3;
-  uint32 expires_in_days = 4; // 0 = never expires
+  // Lifetime in days, 1..36500. 0 (or unset) = 90 days unless never_expires is set
+  // (ADR-030 amendment 2026-12-24).
+  uint32 expires_in_days = 4;
   string classification = 5;
+  // A token that never expires; refused together with expires_in_days > 0.
+  bool never_expires = 6;
 }
 
 message IssueMachineTokenResponse {

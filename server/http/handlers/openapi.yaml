@@ -2630,13 +2630,14 @@ paths:
               required: [name]
               properties:
                 name: {type: string}
-                expires_in_days: {type: integer, description: Optional; omit or 0 for no expiry}
+                expires_in_days: {type: integer, description: 'Lifetime in days, 1..36500; omit or 0 for the 90-day default'}
+                never_expires: {type: boolean, description: 'Issue a token that never expires; refused (400) together with expires_in_days > 0'}
                 classification: {type: string, description: 'Data classification: public | internal | confidential | restricted'}
       responses:
         '201':
           description: >-
             Envelope with `data.token` (raw token, returned ONCE), `data.id`,
-            `data.prefix`, and `data.expires_at`.
+            `data.prefix`, and `data.expires_at` (null only for a never_expires token).
           content:
             application/json:
               schema:
