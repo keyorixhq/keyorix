@@ -638,7 +638,8 @@ Format: `INV-CORE-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   Why: QA-1 report pattern #3 (~51 PRs of this shape), #1646, #1780, #1955.
   Full inventory: `docs/specs/check-then-act-inventory.md`. Guard (regression, the two new
   cases): `TestConcurrency_AssignMachineRole_CrossReplicaPostgres_SoDBypass`,
-  `TestConcurrency_UpdateSCIMUser_CrossReplicaPostgres_LastAdminGuard` (pg-gated). Guard
+  `TestConcurrency_UpdateSCIMUser_CrossReplicaPostgres_LastAdminGuard`,
+  `TestConcurrency_DeprovisionSCIMUser_CrossReplicaPostgres_LastAdminGuard` (pg-gated). Guard
   (structural, enforces this rule going forward for NEW code):
   `guards/check_then_act_lock_guard_test.go:TestCheckThenActLockGuard_UnlockedSecurityCheck` (AST
   walk over every `require*`/`guard*` check call followed by a later write with no shared
