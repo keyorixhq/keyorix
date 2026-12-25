@@ -34,7 +34,7 @@ Package manager is **pnpm** (Node 22). The lockfile is committed; use `--frozen-
 
 ## Architecture
 
-Single-page React app. Entry: `index.html` → `src/main.tsx` (an inline pre-paint script applies the persisted theme to avoid flash, then renders `QueryClientProvider` → `BrowserRouter` → `App`). `src/App.tsx` declares every route, each wrapped in a route guard and the shared `Layout`.
+Single-page React app. Entry: `index.html` → `src/main.tsx` (no inline script: the CSP is `script-src 'self'`, so the persisted theme is applied from the bundled module before it renders `QueryClientProvider` → `BrowserRouter` → `App`). `src/App.tsx` declares every route, each wrapped in a route guard and the shared `Layout`.
 
 **Three layers, in dependency order:**
 
@@ -51,4 +51,4 @@ Single-page React app. Entry: `index.html` → `src/main.tsx` (an inline pre-pai
 
 **Auth flow:** `useAuth()` (`src/features/auth/api.ts`) wraps `useAuthStore` and adds two effects — a mount-only bootstrap (`persist.rehydrate()` then `checkAuth()`) and a session-inactivity timeout. Token persistence/expiry helpers live in `src/utils/auth.ts` (note: values there are JSON-encoded via the `storage` helper in `src/utils/index.ts` — writing a raw string directly to `localStorage` for those keys will silently fail to parse). Route guards in `src/components/layout/` (`ProtectedRoute`, `PublicRoute`, `AdminRoute`) consume `useAuth` to gate routes by auth state, role, and permissions; `App.tsx` wires them onto routes from `ROUTES` in `src/constants.ts`. Guards key their full-page spinner off `hasCheckedAuth` (true once the *initial* `checkAuth()` bootstrap has resolved), not the general-purpose `isLoading` flag — `isLoading` also flips true/false on every subsequent login/logout/refresh call, and gating the spinner on it would unmount the guarded page mid-action.
 
-**Theming:** dark/light/system via a `data-theme` attribute and CSS variables. Set pre-paint in `main.tsx` and thereafter by the UI store. Components reference `var(--…)` tokens rather than hardcoded colors.
+**Theming:** dark/light/system via a `data-theme` attribute and CSS variables. Applied from `main.tsx` (bundled module, no inline script; the CSP is `script-src 'self'`) and thereafter by the UI store. Components reference `var(--…)` tokens rather than hardcoded colors.
