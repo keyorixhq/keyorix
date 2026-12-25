@@ -346,8 +346,13 @@ config is addressed by numeric id, and a lease row has no issuer column
   identity can see, type `dynamic/<backend>`.
 - **Route** `POST /api/v1/dynamic-secrets/issue?ref=` (by reference, like
   ADR-059), gated by `dynamic_secrets.lease` **or** `secrets.write` at the
-  config scope, so humans keep what they have. The id route keeps
-  `secrets.write`. Config names become unique per project/environment; existing
+  config scope, so humans keep what they have. The id route
+  (`configs/{id}/issue`, gRPC `IssueLease`) stays gated by `secrets.write` for
+  humans and service identities, but an `agent` identity needs a role that
+  lists `dynamic_secrets.lease` there too, and a non-agent caller carrying the
+  `keyorix-mcp` client claim is refused (both checks run in `IssueLease`, owner
+  decision 2026-12-25). An `agent` identity may not hold `secrets.write` at all:
+  the grant and the role edit that would add it are refused. Config names become unique per project/environment; existing
   duplicates (if any) answer 409 "rename one of them" on the by-ref route only.
 - **Schema.** `dynamic_secret_leases` gains `issued_by_user_id` and
   `issued_by_machine_identity_id` (nullable; old rows stay NULL), used for

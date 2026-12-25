@@ -223,7 +223,7 @@ var agentLeaseCases = []agentLeaseCase{
 		_, err = w.c.RenewLease(machineCtx(agent), got.LeaseID, 900, 0)
 		requireLeaseRefused(t, err, ErrAgentLeaseRenewRefused)
 		assert.Empty(t, w.fake.Renewed)
-		assert.Equal(t, got.ExpiresAt, w.lease(t, got.LeaseID).ExpiresAt)
+		assert.True(t, got.ExpiresAt.Equal(w.lease(t, got.LeaseID).ExpiresAt), "the same instant; Postgres returns it in the local zone")
 	}},
 	{"UnknownScopeAnswersAsDenial", func(t *testing.T, w *agentLeaseWorld) {
 		agent := w.machine(t, "agent-a", MachineTypeAgent, "project_agent")

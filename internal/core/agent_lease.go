@@ -60,10 +60,11 @@ func leaseCallerFromContext(ctx context.Context, userID uint) (leaseCaller, erro
 	return leaseCaller{machineID: machineID, isMachine: true, agent: t == MachineTypeAgent}, nil
 }
 
-// leaseIssuerFromContext is the caller as IssueLease records it. Unlike
-// leaseCallerFromContext it never refuses: IssueLease's own authority was checked
-// by its transport, and a machine actor whose identity type is missing is still
-// recorded by id. It is an agent only when the type says so.
+// leaseIssuerFromContext is the caller as the revoke and renew paths read it.
+// Unlike leaseCallerFromContext it never refuses: those paths' own authority was
+// checked by their transport, and a machine actor whose identity type is missing
+// is still read by id. It is an agent only when the type says so. IssueLease uses
+// the strict leaseCallerFromContext.
 func leaseIssuerFromContext(ctx context.Context, userID uint) leaseCaller {
 	if machineID, ok := machineActorFromContext(ctx); ok {
 		t, _ := machineIdentityTypeFromContext(ctx)
@@ -172,18 +173,11 @@ func (c *KeyorixCore) IssueLeaseByRef(ctx context.Context, ref string, ttlSecond
 // requireLeaseIssueAuthority is the by-reference route's ceiling, derived from
 // the caller's own grants at scope. Any lookup error refuses.
 func (c *KeyorixCore) requireLeaseIssueAuthority(ctx context.Context, caller leaseCaller, scope Scope) error {
-	if caller.agent {
-		ok, err := c.machineHoldsLiteralPermission(ctx, caller.machineID, permDynamicLease, scope)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return permissionDeniedf("this agent identity holds no role listing %s at this scope; grant %s", permDynamicLease, roleProjectAgent)
-		}
-		return nil
+	if err := c.requireAgentLeaseRules(ctx, caller, scope); err != nil {
+		return err
 	}
-	if isMcpClientClaim(keyorixClientFromContext(ctx)) {
-		return ErrMcpRequiresAgentIdentity
+	if caller.agent {
+		return nil
 	}
 	kind, id := ActorTypeUser, caller.userID
 	if caller.isMachine {
@@ -199,6 +193,29 @@ func (c *KeyorixCore) requireLeaseIssueAuthority(ctx context.Context, caller lea
 		}
 	}
 	return markPermissionDenied(errors.New(errAccessDeniedText))
+}
+
+// requireAgentLeaseRules is the agent and MCP half of the lease authority, shared
+// by the by-reference route and IssueLease (so the by-id REST route and gRPC get
+// it too; owner decision 2026-12-25). An `agent` identity needs a role listing
+// dynamic_secrets.lease at scope, checked literally; a non-agent caller carrying
+// the keyorix-mcp client claim is refused. Any other caller passes here and is
+// held to its own authority by its transport.
+func (c *KeyorixCore) requireAgentLeaseRules(ctx context.Context, caller leaseCaller, scope Scope) error {
+	if caller.agent {
+		ok, err := c.machineHoldsLiteralPermission(ctx, caller.machineID, permDynamicLease, scope)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return permissionDeniedf("this agent identity holds no role listing %s at this scope; grant %s", permDynamicLease, roleProjectAgent)
+		}
+		return nil
+	}
+	if isMcpClientClaim(keyorixClientFromContext(ctx)) {
+		return ErrMcpRequiresAgentIdentity
+	}
+	return nil
 }
 
 // resolveProjectEnvironmentByName finds the live project and environment a

@@ -1038,6 +1038,7 @@ table user_roles
 table users
 table web_authn_credentials
 table web_authn_sessions
+trigger trg_audit_events_hash_version on audit_events enabled=A: CREATE TRIGGER trg_audit_events_hash_version BEFORE INSERT ON audit_events FOR EACH ROW WHEN ((new.hash_version IS NULL)) EXECUTE FUNCTION keyorix_refuse_unversioned_audit_row()
 trigger trg_permissions_generation on permissions enabled=A: CREATE TRIGGER trg_permissions_generation AFTER INSERT OR DELETE OR UPDATE OR TRUNCATE ON permissions FOR EACH STATEMENT EXECUTE FUNCTION keyorix_bump_role_permissions_generation()
 trigger trg_role_permissions_generation on role_permissions enabled=A: CREATE TRIGGER trg_role_permissions_generation AFTER INSERT OR DELETE OR UPDATE OR TRUNCATE ON role_permissions FOR EACH STATEMENT EXECUTE FUNCTION keyorix_bump_role_permissions_generation()
 trigger trg_secret_nodes_cache_epoch on secret_nodes enabled=A: CREATE TRIGGER trg_secret_nodes_cache_epoch BEFORE UPDATE ON secret_nodes FOR EACH ROW EXECUTE FUNCTION keyorix_secret_nodes_bump_cache_epoch()

@@ -528,6 +528,15 @@ func (c *KeyorixCore) IssueLease(ctx context.Context, configID uint, ttlSeconds 
 	if err != nil {
 		return nil, classifyReadErrorAs(err, ErrDynamicSecretNotFound, "dynamic-secret config not found")
 	}
+	// ADR-061 A1 §4: the agent and MCP rules hold on every route that mints, by id
+	// as well as by reference. A machine actor without its identity type refuses.
+	issuer, err := leaseCallerFromContext(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.requireAgentLeaseRules(ctx, issuer, Scope{ProjectID: cfg.ProjectID, EnvironmentID: cfg.EnvironmentID}); err != nil {
+		return nil, err
+	}
 	// #369: refuse to mint against a config DeleteProject's cascade (or an admin)
 	// disabled, and refuse when the owning project/environment has since been
 	// soft-deleted directly — a principal who still holds a role scoped to a
@@ -571,7 +580,6 @@ func (c *KeyorixCore) IssueLease(ctx context.Context, configID uint, ttlSeconds 
 	if err != nil {
 		return nil, err
 	}
-	issuer := leaseIssuerFromContext(ctx, userID)
 	if issuer.agent {
 		ttlSeconds = agentLeaseTTLSeconds(ttlSeconds)
 	}
