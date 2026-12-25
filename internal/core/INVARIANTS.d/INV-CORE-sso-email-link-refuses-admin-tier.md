@@ -6,7 +6,7 @@
   role name, or `roles.assign`): the same predicate the SSO GroupRoleMap reconcile, the SSO
   group membership and the SCIM group membership refusals use. The login mints no session,
   leaves `external_id` empty, does not fall through to auto-provisioning, returns an error
-  whose `Error()` is exactly the unknown-identity text (`ssoMsgNoAccountMatches`, listed in
+  whose `Error()` is exactly the unknown-identity text (`SSOMsgNoAccountMatches`, listed in
   `server/http/handlers` safeSSOErrors) with `ErrSSOEmailLinkAdminRefused` in its chain,
   and writes one failed `auth.sso_link_admin_refused` row and a `SECURITY:` log line naming
   the account id and the provider only. A role lookup failure refuses the same way (fail

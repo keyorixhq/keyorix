@@ -20,6 +20,6 @@ func TestSSOEmailLink_RefusalWrapsSentinel(t *testing.T) {
 
 		_, err := w.login()
 		require.ErrorIs(t, err, ErrSSOEmailLinkAdminRefused)
-		require.Equal(t, ssoMsgNoAccountMatches, err.Error())
+		require.Equal(t, SSOMsgNoAccountMatches, err.Error())
 	})
 }
