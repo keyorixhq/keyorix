@@ -26,6 +26,7 @@ helm install keyorix-operator deploy/helm/keyorix-operator -n keyorix-system --c
 | `watchNamespaces` | Restrict this instance (and its RBAC) to these namespaces instead of just its own — see [RBAC](#rbac) |
 | `rbac.clusterScoped` | `true` for a genuinely cluster-wide instance (default `false`) — see [RBAC](#rbac). Do not use it on a cluster that hosts the Keyorix server |
 | `insecureAllowServerNamespace` | `true` skips the refusal to bind the operator to the Keyorix server's namespace (default `false`) — see [RBAC](#rbac) |
+| `caBundle.pem` / `caBundle.existingConfigMap` / `caBundle.existingSecret` / `caBundle.key` | CA certificate(s) the manager trusts for TLS to the Keyorix server (one source; mounted at `/etc/keyorix-operator/ca/ca.crt`, `SSL_CERT_FILE`) — see [Trusting a private CA](../../../docs/k8s-operator.md#trusting-a-private-ca) |
 | `resources`, `nodeSelector`, `tolerations`, `affinity`, `podAnnotations` | Standard pod scheduling/resourcing |
 
 ## Failure modes

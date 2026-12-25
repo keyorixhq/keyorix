@@ -116,3 +116,44 @@ insecureAllowServerNamespace=true skips the check for those who accept the risk.
 {{- end -}}
 {{- end -}}
 
+{{/*
+kxop.caBundle resolves the caBundle values (FABLE-INFOSEC-OPERATOR-1 F2) into YAML the
+caller parses with `fromYaml`:
+  source: "" (no bundle) | "inline" | "configMap" | "secret"
+  name:   the ConfigMap or Secret that holds the bundle
+  key:    the key inside it
+Exactly one of caBundle.pem, caBundle.existingConfigMap and caBundle.existingSecret may
+be set; more than one fails the render rather than picking one. An inline pem must hold a
+PEM certificate and no private key (it ends up in a ConfigMap).
+*/}}
+{{- define "kxop.caBundle" -}}
+{{- $c := .Values.caBundle | default dict -}}
+{{- $set := list -}}
+{{- if $c.pem }}{{ $set = append $set "caBundle.pem" }}{{ end -}}
+{{- if $c.existingConfigMap }}{{ $set = append $set "caBundle.existingConfigMap" }}{{ end -}}
+{{- if $c.existingSecret }}{{ $set = append $set "caBundle.existingSecret" }}{{ end -}}
+{{- if gt (len $set) 1 -}}
+{{- fail (printf "keyorix-operator: %s are all set -- set exactly one source for the CA bundle." (join ", " $set)) -}}
+{{- end -}}
+{{- if $c.pem -}}
+{{- if not (contains "-----BEGIN CERTIFICATE-----" $c.pem) -}}
+{{- fail "keyorix-operator: caBundle.pem holds no PEM certificate (expected -----BEGIN CERTIFICATE-----). Paste the CA certificate itself, not a file path." -}}
+{{- end -}}
+{{- if contains "PRIVATE KEY" $c.pem -}}
+{{- fail "keyorix-operator: caBundle.pem contains a private key. The bundle is rendered into a ConfigMap; give only the CA certificate." -}}
+{{- end -}}
+source: inline
+name: {{ printf "%s-ca-bundle" (include "kxop.fullname" .) | trunc 63 | trimSuffix "-" | quote }}
+key: ca.crt
+{{- else if $c.existingConfigMap -}}
+source: configMap
+name: {{ $c.existingConfigMap | quote }}
+key: {{ $c.key | default "ca.crt" | quote }}
+{{- else if $c.existingSecret -}}
+source: secret
+name: {{ $c.existingSecret | quote }}
+key: {{ $c.key | default "ca.crt" | quote }}
+{{- else -}}
+source: ""
+{{- end -}}
+{{- end -}}

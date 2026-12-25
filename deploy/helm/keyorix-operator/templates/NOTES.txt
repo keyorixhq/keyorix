@@ -66,4 +66,14 @@ Keyorix secrets into native Kubernetes Secrets.
    kubectl get keyorixsecret -n <ns>
    kubectl get secret db-creds -n <ns>
 
+{{- with (include "kxop.caBundle" . | fromYaml) }}
+{{- if .source }}
+
+TLS to the Keyorix server uses the CA bundle from {{ .source }} {{ .name | quote }}
+(key {{ .key }}), mounted at /etc/keyorix-operator/ca/ca.crt (SSL_CERT_FILE).
+The manager reads it at start; after changing it, run:
+  kubectl -n {{ $.Release.Namespace }} rollout restart deploy/{{ include "kxop.fullname" $ }}
+{{- end }}
+{{- end }}
+
 Deleting the KeyorixSecret garbage-collects the Secret it created (owner reference).

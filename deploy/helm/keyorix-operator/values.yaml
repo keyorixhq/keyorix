@@ -130,6 +130,26 @@ rbac:
 # operator".
 insecureAllowServerNamespace: false
 
+# caBundle (OPTIONAL): the CA certificate(s) the manager trusts for TLS to the Keyorix
+# server(s) in allowedServers, for a server behind a private CA. The image trusts public
+# roots only; without this, a private-CA server fails with a certificate error (there is
+# no skip-verify option). Set exactly ONE source:
+#   pem:               the PEM text itself; the chart renders it into a ConfigMap.
+#   existingConfigMap: name of a ConfigMap in the release namespace holding the bundle.
+#   existingSecret:    name of a Secret in the release namespace holding the bundle.
+# key is the entry inside existingConfigMap / existingSecret (default ca.crt). The bundle
+# is mounted read-only at /etc/keyorix-operator/ca/ca.crt and SSL_CERT_FILE points at it.
+# The manager reads it at start: after changing a referenced ConfigMap or Secret, run
+# `kubectl rollout restart` on the operator Deployment (an inline pem change rolls the
+# pod by itself). A referenced object that does not exist keeps the pod from starting.
+#   caBundle:
+#     existingConfigMap: keyorix-ca
+caBundle:
+  pem: ""
+  existingConfigMap: ""
+  existingSecret: ""
+  key: ca.crt
+
 serviceAccount:
   create: true
   # name overrides the generated ServiceAccount name.

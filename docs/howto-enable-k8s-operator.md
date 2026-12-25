@@ -16,7 +16,7 @@ runs in your cluster and calls the Keyorix API over HTTPS. You need:
 |---|---|
 | A cluster and `helm` + `kubectl` | The chart installs a CRD, so the person installing needs rights to create CRDs (usually a cluster administrator). |
 | The chart | `deploy/helm/keyorix-operator` in a checkout of the repository at your release tag. The release also publishes it as `oci://ghcr.io/keyorixhq/charts/keyorix-operator` (not verified: that registry was not reachable from the session that wrote this page). The operator image is `ghcr.io/keyorixhq/keyorix-operator`. |
-| A reachable Keyorix server | `https://` only. The cluster must be able to open that address; a certificate from a private CA is not covered by this page (how the operator trusts a private CA: not verified). |
+| A reachable Keyorix server | `https://` only. The cluster must be able to open that address; for a certificate from a private CA set the chart's `caBundle` ([k8s-operator.md, Trusting a private CA](k8s-operator.md#trusting-a-private-ca)). |
 | A machine token | An identity with `project_viewer` on the project the secrets live in. A token with no role cannot read anything: see [howto-members-and-ci.md](howto-members-and-ci.md). |
 | A namespace choice | By default one operator instance watches `KeyorixSecret` objects in **its own namespace only**. Install it in the namespace of your application, or list namespaces with `watchNamespaces`. Never the Keyorix server's namespace: [Where not to install the operator](k8s-operator.md#where-not-to-install-the-operator). |
 

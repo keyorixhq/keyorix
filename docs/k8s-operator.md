@@ -266,6 +266,42 @@ If you accept the risk (for example a throwaway test cluster), set
 `insecureAllowServerNamespace=true`; `NOTES.txt` then prints a warning on every install and
 upgrade.
 
+### Trusting a private CA
+
+The operator image trusts public CAs only and has no option to skip certificate checks.
+When the Keyorix server's certificate comes from a private or internal CA (the usual case
+on an air-gapped site), give the operator
+the CA certificate with `caBundle`. Set exactly one source:
+
+```sh
+# 1. From an existing ConfigMap (or existingSecret for a Secret) in the operator namespace
+kubectl -n keyorix-system create configmap keyorix-ca --from-file=ca.crt=./keyorix-ca.crt
+helm upgrade --install keyorix-operator deploy/helm/keyorix-operator -n keyorix-system \
+  --set allowedServers[0]=https://keyorix.internal \
+  --set caBundle.existingConfigMap=keyorix-ca          # caBundle.key defaults to ca.crt
+
+# 2. Inline: the chart renders the PEM into its own ConfigMap
+helm upgrade --install keyorix-operator deploy/helm/keyorix-operator -n keyorix-system \
+  --set allowedServers[0]=https://keyorix.internal \
+  --set-file caBundle.pem=./keyorix-ca.crt
+```
+
+The chart mounts the bundle read-only at `/etc/keyorix-operator/ca/ca.crt` and sets
+`SSL_CERT_FILE` to it, which Go's TLS stack reads on Linux. Put every CA that signs a
+server in `allowedServers` into the bundle. The manager reads it once at start: an inline
+`pem` change rolls the pod by itself (checksum annotation); after changing a referenced
+ConfigMap or Secret, run `kubectl -n keyorix-system rollout restart
+deploy/keyorix-operator-keyorix-operator`. If the referenced object does not exist, the pod
+stays in `ContainerCreating` with a mount event naming it. The chart refuses a render that
+sets more than one source, an inline `pem` without a certificate, or one containing a
+private key.
+
+A server installed by the `keyorix` chart in the same cluster listens on port 8080 and its
+NetworkPolicy admits only its own namespace. To reach it from the operator, add an egress
+rule for that port (`networkPolicy.egress.extraRules`) and allow the operator's namespace
+in the server's NetworkPolicy; the operator's default egress permits ports 443 and 6443
+only.
+
 For an air-gapped install that mirrors the operator image to a private, authenticated
 registry, set `image.repository` to the mirror and `imagePullSecrets` to a
 `docker-registry` Secret in the release namespace — see the chart's
