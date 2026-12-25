@@ -66,9 +66,29 @@ line.
   --vault-mount secret --vault-path payments
 ```
 
+The Vault token here has to read the values, which the scan-only policy of step 2 does not
+allow: with it the dry run stops with `vault denied access (HTTP 403) for .../v1/secret/data/...`.
+Add `read` on `secret/data/<path>/*` and `read` plus `list` on `secret/metadata/<path>/*`
+(for a KV v1 mount, `read` and `list` on `<mount>/*`) to the token, or use a second one.
+
 Read the plan (`create`, `update`, `skip`, `conflict`) and the summary line: it must say
-`0 error`. A dry run that found errors prints `N errors, nothing written` as its last line and
-exits non-zero, so a script can chain it with `--apply`; a clean dry run exits 0. `--ca-file`
+`0 error`. A dry run that found errors ends its output with `N errors, nothing written` and then
+an `Error: dry run found N errors; ...` line on stderr, and exits non-zero (1), so a script can
+chain it with `--apply`; a clean dry run exits 0. `--apply` itself exits 0 even when some items
+failed ([#6107](https://github.com/keyorixhq/keyorix/issues/6107)), and its summary line counts
+the plan, not the writes ([#6118](https://github.com/keyorixhq/keyorix/issues/6118)): an item
+whose write failed (HTTP 429, a 5xx, `toolarge`) is still counted under `create` or `update`, so
+`0 error` on that line does not mean every item was written. Count the failures from the report
+instead: `jq -s 'map(select(.outcome=="error")) | length' migration-report.json` must print `0`
+(or, on the output, `grep -cE '^(error|toolarge) '` must print `0`). A value above Keyorix's
+default `max_secret_size` (64 KiB) but at most 1 MiB is `create` in the dry run, with a warning
+in its reason; if the server refuses it on `--apply`, it shows as `toolarge`, is not written, a
+notice line follows the summary, and it stays counted under `create`. A value above 1 MiB, the
+hard maximum no server configuration can raise, is a plan-time `error` shown as `toolarge`: it
+is counted under `error` and the dry run exits 1. A server on the default rate limit (50 requests/s, burst 100) answers a migration
+of a few hundred secrets with `HTTP 429` for many items, and the tool does not retry
+([#6106](https://github.com/keyorixhq/keyorix/issues/6106)): raise `server.http.ratelimit`
+for the run, or migrate one sub-path at a time. `--ca-file`
 (or `KEYORIX_CA_FILE`, the same variable the `keyorix` CLI reads) is only for a Keyorix server
 that uses the self-signed certificate from `admin init` or a private CA: the Keyorix server's
 certificate is then checked against exactly that file. Leave it out when the server has a
@@ -105,7 +125,13 @@ field, named `<path>-<field>` with `/` turned into `-`:
 
 **Access policies and roles** (AppRole, Kubernetes auth, policies) are a separate, reviewed
 step: `keyorix-migrate vault plan-access`, read the report, then `apply-access`. See
-[demo/vault-migration.md](demo/vault-migration.md) and the sections below.
+[demo/vault-migration.md](demo/vault-migration.md) and the sections below. These two commands
+read and create roles and machine identities in Keyorix, so the environment-scoped migration
+token from step 3 is not enough: `plan-access` with it stops with `list machine identities
+failed: Insufficient permissions (HTTP 403)`. Use a token made without `--scope`
+(`pat create --name vault-access-migration --expires <date>`), and revoke it afterwards.
+On the Vault side, the token needs the policy in [vault-health-scan.md](vault-health-scan.md)
+with the corrections listed there.
 
 **What was run for this page.** On 2026-12-16, macOS on Apple silicon, release v0.97.0:
 `scan`, the dry run, `--apply`, the report and the read-back ran against a local stand-in for
@@ -114,7 +140,9 @@ Vault's KV API (`scripts/demo/fakevault`, three fixture secrets), not a real Vau
 were checked against `--help` only. The `--ca-file` flag, the missing-scope message and the
 non-zero exit of a dry run with errors were added after that walk-through and are covered by
 unit tests, not yet by a run against a release binary. The access mapping against a real OpenBao is recorded under
-"Recorded results" below.
+"Recorded results" below, and the whole flow (`scan`, dry run, `--apply`, `plan-access`,
+`apply-access`) against a real OpenBao and a native Keyorix server in "Full flow against a real
+OpenBao, 2026-12-25".
 
 ## Reference
 
@@ -391,3 +419,70 @@ legacy widened grant that the current plan still creates.
 against this test (it needs the e2e VM's Docker or a Vault binary): HashiCorp Vault
 validation stays **pending e2e VM**. A case that behaves differently between the two is
 to be documented here, not coded around in the mapping.
+
+### Full flow against a real OpenBao, 2026-12-25
+
+The steps of the shortest path, plus `plan-access` and `apply-access`, run as written above
+against a real OpenBao and a native Keyorix server, on a Mac (darwin/arm64) with no Docker.
+
+| Part | What it was |
+|---|---|
+| Source | OpenBao v2.7.4 (commit d4c9022, committed 2026-12-17), `server -dev` on loopback over plain HTTP, token auth, a fixed dev root token |
+| Seed | `scripts/vault-migration-testbed/seed-native.sh` (run once, on a fresh server): KV v2 `secret/` and `team-b/`, KV v1 `kv1-legacy/`, 319 secret fields in all; nested paths; a path and key name with a space and unicode; an empty value, a 60 KB value, a 100 KB value, a base64 value, a JSON value, multi-line values with and without a trailing newline; a KV v2 secret with five versions and one soft-deleted behind the latest; a soft-deleted and a destroyed latest version; nine policies (read, write, glob, templated, deny overlap, one secret, list-only, `sudo`, KV v1); nine AppRole roles, two Kubernetes roles, one userpass user, one token |
+| Target | `keyorix-server` from this checkout on SQLite, HTTPS with the self-signed certificate (`--ca-file`), set up with the steps of getting-started.md |
+
+| Step | Command (flags abbreviated) | Exit | Result |
+|---|---|---|---|
+| 2. scan | `vault scan --addr <addr> --token-file vault.token --output vault-scan` | 0 | 17 findings, 4 not checked: `audit-devices`, `approle-secret-id-hygiene`, `token-accessor-count` denied ([#6105](https://github.com/keyorixhq/keyorix/issues/6105)), `root-tokens` by design |
+| 4. dry run, scan token | `vault ... --vault-mount secret --vault-path payments` with the step-2 token | 1 | `vault denied access (HTTP 403)` on the first value read: the doc now says the token needs read access |
+| 4. dry run | same, with a token that can read `payments` | 0 | 7 create, 0 error; ends with `Dry run only — pass --apply to execute this plan.` |
+| 4. dry run, whole mount | `--vault-mount secret`, default rate limit | 1 | 166 create, 3 skip, 150 error (HTTP 429); ends `150 errors, nothing written`, then `Error: dry run found 150 errors; ...` ([#6106](https://github.com/keyorixhq/keyorix/issues/6106)) |
+| 5. migrate | `--vault-path payments --apply --report ./migration-report.json` | 0 | 7 create, 0 error |
+| 5. migrate, whole mount, default rate limit | `--vault-mount secret --apply` | 0 | run 1: 247 create, 3 skip, 69 error; run 2: 62 create, 36 skip, 221 error; later runs stopped at the preflight with HTTP 429. Exit 0 with errors ([#6107](https://github.com/keyorixhq/keyorix/issues/6107)). The `create` counts include writes that failed with HTTP 429 ([#6118](https://github.com/keyorixhq/keyorix/issues/6118)): run 2 found only 36 secrets of run 1 to skip |
+| 5. migrate, whole mount, `ratelimit` 1000/s, burst 2000 | `--vault-mount secret --apply` | 0 | 151 create, 168 skip, 0 error (150 secrets written; the 151st `create` is the 100 KB value, shown as `toolarge`, not written) |
+| 5. again | same | 0 | 1 create (the same `toolarge` item), 318 skip, 0 error: nothing is written twice |
+| 5. KV v1 and second KV v2 | `--vault-mount kv1-legacy`, `--vault-mount team-b`, `--apply` | 0 | 4 create and 1 create, 0 error |
+| 6. verify | `secret list`, `secret get --name payments-db-primary-password --show-value` | 0 | 7 secrets listed after the payments run; the value is the one in OpenBao |
+| plan-access | `vault plan-access --path-map secret/data/payments=1:2 --k8s-issuer <url> --output access-plan`, an unscoped Keyorix token | 0 | 10 to create, 9 need human review (see below) |
+| apply-access | `vault apply-access --plan access-plan.json --credentials-out migrated-credentials.txt` | 0 | 9 created, 1 skipped (already applied), 0 failed |
+| audit verify | `keyorix audit verify` on the target | 0 | `Audit chain: VALID`, 1863 chained events, 0 unchained |
+
+**Values.** Five values were compared with OpenBao byte for byte (same size and SHA-256 of the
+`secret get --show-value` output and the `bao kv get -field=value` output): a multi-line
+PEM-shaped value, a second one ending in a newline, a 5464-byte base64 value, a two-line value
+and a value ending in two newlines. All five are identical. The unicode path and field names
+(`payments/team a/crédentials`, field `密码`) were imported under their derived names and
+listed; their values were not compared. The empty
+value, the soft-deleted latest and the destroyed latest are `skip` with their reason, and the
+`secret/versioned/rotating-key` secret imports its latest version (v5; v2 was soft-deleted).
+
+**Access mapping.** `plan-access` and `apply-access` did what ADR-114 describes: the two payments
+AppRole roles became machine identities with a freshly issued credential and the roles
+`vault-migrated-read` and `vault-migrated-read-write`; the Kubernetes role bound to one exact
+service account became a machine identity with an OIDC binding; unmappable, with the reason
+printed: the deny overlap, the whole-mount globs (`secret/data/*`, `kv1-legacy/*`), the list-only
+stanza, the one-secret path, `sudo`, the templated path, the wildcard Kubernetes role and the
+userpass user. The check against the role grants is behavioural: for both migrated AppRole
+identities and six secrets, the Keyorix read with the migrated credential was compared with
+what OpenBao's `sys/capabilities-self` says for that AppRole's own token. All 12 pairs agree:
+the four payments secrets are readable in the mapped environment (HTTP 200) and in no other
+(HTTP 403), `bulk/` and `users/` are denied in both systems.
+
+**Where the documented flow did not hold as written** (fixed in this page unless an issue is
+named): the Vault token of step 2 cannot do step 4 (above); the migration token of step 3 cannot
+run `plan-access` (above); the last line of a failing dry run; how a value over
+`max_secret_size` shows up; the summary line of `--apply`, which counts failed writes under
+`create`/`update` ([#6118](https://github.com/keyorixhq/keyorix/issues/6118); the page now
+says to count failures from the report); the scan policy ([#6105](https://github.com/keyorixhq/keyorix/issues/6105)) and the silent empty
+plan ([#6104](https://github.com/keyorixhq/keyorix/issues/6104)); the missing retry on 429
+([#6106](https://github.com/keyorixhq/keyorix/issues/6106)); the exit code of `--apply`
+([#6107](https://github.com/keyorixhq/keyorix/issues/6107)).
+
+**What this run did not cover.** HashiCorp Vault (not run; OpenBao only); Vault Enterprise
+features and namespaces; auth methods other than a token for the migration itself (AppRole,
+Kubernetes and userpass exist only as source data); a Vault cluster (one dev node); TLS to the
+source (plain HTTP on loopback, so the `https://` addresses in steps 2 to 5 were not
+exercised); the release binaries (built from the checkout); a Keyorix server on PostgreSQL (the
+sandbox this was run in could not start the PostgreSQL helper; the SQLite run is complete and
+the PostgreSQL run is still to be done); KV v2 `check-and-set` and versions older than the
+latest.
