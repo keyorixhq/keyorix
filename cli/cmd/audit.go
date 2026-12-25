@@ -736,7 +736,7 @@ func printIntegrityNotice(w io.Writer, n *auditIntegrityNotice) {
 	if n == nil || n.Message == "" {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "audit integrity notice: %s\n", serverText(n.Message))
+	_, _ = fmt.Fprintf(w, "audit integrity notice: %s\n", cliout.SanitizeForTerminal(serverText(n.Message)))
 }
 
 type logsPage struct {
