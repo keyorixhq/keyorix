@@ -102,7 +102,7 @@ var historicalReferences = []HistoricalReference{
 	{
 		Table: "machine_identities", Column: "project_id", Parent: "projects",
 		Why: "a machine identity is a principal that audit rows and attribution columns across the schema name, and it may " +
-			"hold live roles in other projects (a project soft-delete suspends only identities with none, #3433), so " +
+			"hold live roles in other projects (a project soft-delete suspends only identities with none), so " +
 			"deleting it with its home project would silently revoke that access. The purge already removes its " +
 			"grants in the purged project (machine_identity_roles.project_id); the project id is never reused",
 	},
