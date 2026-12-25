@@ -707,18 +707,21 @@ func applySCIMActiveState(user *models.User, active *bool, deactivated *bool) {
 // member. A target whose sole route to admin authority is membership in a
 // single-member admin group was therefore never recognized as the last admin.
 //
-// CROSS-REPLICA SERIALIZATION (#1646, closed for SCIM by #2587): every caller
-// runs this guard and the deactivating write that follows it inside
-// storage.WithNamedLock(lastAdminGuardLockKey, ...), a Postgres advisory lock that
-// serializes the check-then-act sequence across every replica of an HA
-// deployment, not just within one process. That covers SuspendUser, UpdateUser,
-// DeleteUser and the two SCIM callers, UpdateSCIMUser (a deactivation) and
-// DeprovisionSCIMUser. The SCIM callers nest accountStateMu inside the named lock
-// (the order SuspendUser uses via setAccountState); accountStateMu is only the
-// in-process #344 clobber protection there, no longer the cross-replica
-// serialization. Inside the write transaction each caller then re-checks the
-// verdict on the global admin grant row locks (fenceLastAdminDeactivationOn,
-// NAMEDLOCK-OVERLAP-1), so the invariant also holds if the advisory lock is lost.
+// Cross-replica serialization (#1646, GUARD-2, NAMEDLOCK-OVERLAP-1): every
+// caller runs this guard and the deactivating write that follows it under
+// storage.WithNamedLock(lastAdminGuardLockKey, ...), a Postgres advisory lock
+// that serializes the check-then-act across every replica of an HA deployment,
+// with accountStateMu nested inside it for the in-process #344 clobber
+// protection. The write transaction then re-runs the guard on the admin grant
+// row locks (fenceLastAdminDeactivationOn), which keeps the invariant in the
+// window where the advisory lock's connection died and a second replica took
+// the key. That holds for the direct API (SuspendUser via setAccountState,
+// UpdateUser, DeleteUser) and for both SCIM paths: UpdateSCIMUser with
+// active=false (its deactivation is scimUpdateUserTx/applySCIMActiveState
+// inside the fenced transaction) and DeprovisionSCIMUser. Guards:
+// TestConcurrency_{UpdateSCIMUser,DeprovisionSCIMUser}_CrossReplicaPostgres_LastAdminGuard
+// (two connections, pg-gated) and TestNamedLockOverlap_UserDeactivation_LastAdminSurvives
+// (the fence alone, with the named lock overlapping).
 func (c *KeyorixCore) guardLastAdminDeactivation(ctx context.Context, targetID uint) error {
 	return guardLastAdminDeactivationOn(ctx, c.storage, targetID)
 }
