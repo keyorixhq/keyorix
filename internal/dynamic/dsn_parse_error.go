@@ -2,9 +2,12 @@ package dynamic
 
 import (
 	"errors"
+	"net"
+	"net/url"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
 )
 
 // DSNParseError reports a connection string a database driver refused to parse.
@@ -18,7 +21,7 @@ import (
 // cycle). The driver's error is deliberately not wrapped, so errors.Is/As cannot
 // reach its text either. No caller inspects it that way.
 type DSNParseError struct {
-	Backend string // "postgresql" or "mysql"
+	Backend string // "postgresql", "mysql", "redis" or "mongodb"
 	Reason  string
 }
 
@@ -36,6 +39,22 @@ func PostgresDSNParseError(err error) error {
 // MySQLDSNParseError turns an error from mysql.ParseDSN into a *DSNParseError.
 func MySQLDSNParseError(err error) error {
 	return &DSNParseError{Backend: "mysql", Reason: mysqlDSNParseReason(err)}
+}
+
+// RedisDSNParseError turns an error from redis.ParseURL into a *DSNParseError.
+// net/url's *url.Error quotes the raw URL (userinfo included) and, for a password
+// with a raw '/', reads the part before the '/' as the port and repeats it as
+// `invalid port ":<prefix>"` outside the quoted URL; go-redis repeats the path
+// it rejects, which holds the rest of such a password when the prefix is a
+// number. A regex over that text cannot know where the password ends.
+func RedisDSNParseError(err error) error {
+	return &DSNParseError{Backend: "redis", Reason: redisDSNParseReason(err)}
+}
+
+// MongoDSNParseError turns an error from options.ClientOptions.Validate after
+// ApplyURI (the connstring parse) into a *DSNParseError.
+func MongoDSNParseError(err error) error {
+	return &DSNParseError{Backend: "mongodb", Reason: mongoDSNParseReason(err)}
 }
 
 const genericDSNParseReason = "the connection string could not be parsed"
@@ -72,6 +91,70 @@ func mysqlDSNParseReason(err error) string {
 		return "the database name is not valid URL escaping"
 	case strings.HasPrefix(msg, "invalid "), strings.HasPrefix(msg, "unknown "):
 		return "a DSN parameter has a value the driver does not accept"
+	}
+	return genericDSNParseReason
+}
+
+const escapeUserinfoReason = "a character in the user name or password must be percent-encoded (/ as %2F, @ as %40, : as %3A, a space as %20)"
+
+// redisDSNParseReason matches net/url's fixed messages through *url.Error and
+// the fixed start of go-redis's own messages; neither text is copied.
+func redisDSNParseReason(err error) string {
+	if err == nil {
+		return genericDSNParseReason
+	}
+	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
+		if _, ok := errors.AsType[url.EscapeError](ue.Err); ok {
+			return "a part of the URL has an invalid percent-encoding"
+		}
+		msg := ue.Err.Error()
+		switch {
+		case strings.HasPrefix(msg, "invalid port"):
+			return "the port is not a number (a raw / in the password ends the host part early: " + escapeUserinfoReason + ")"
+		case strings.Contains(msg, "invalid userinfo"):
+			return escapeUserinfoReason
+		case strings.HasPrefix(msg, "missing protocol scheme"), strings.HasPrefix(msg, "first path segment in URL cannot contain colon"):
+			return "the URL has no redis:// scheme"
+		}
+		return "the URL could not be parsed"
+	}
+	msg := err.Error()
+	switch {
+	case strings.HasPrefix(msg, "redis: invalid URL scheme"):
+		return "the URL scheme is not redis, rediss or unix"
+	case strings.HasPrefix(msg, "redis: invalid database number"), strings.HasPrefix(msg, "redis: invalid URL path"):
+		return "the URL path is not a database number (a raw / in the password also ends up here: " + escapeUserinfoReason + ")"
+	case strings.HasPrefix(msg, "redis: unexpected option"):
+		return "a URL query option is not known to the driver"
+	case strings.HasPrefix(msg, "redis: invalid "):
+		return "a URL query option has a value the driver does not accept"
+	case strings.HasPrefix(msg, "redis: empty unix socket path"):
+		return "the unix socket path is empty"
+	}
+	return genericDSNParseReason
+}
+
+// mongoDSNParseReason matches the connstring sentinels and the fixed reasons the
+// parser appends to them; the text is not copied.
+func mongoDSNParseReason(err error) string {
+	if err == nil {
+		return genericDSNParseReason
+	}
+	msg := err.Error()
+	switch {
+	case errors.Is(err, connstring.ErrInvalidPercentEncoding):
+		return "a part of the URI has an invalid percent-encoding"
+	case errors.Is(err, connstring.ErrInvalidOption):
+		return "a URI option is not known to the driver or has a value it does not accept"
+	case errors.Is(err, connstring.ErrInvalidConnString) && strings.Contains(msg, "unescaped"):
+		return escapeUserinfoReason
+	case errors.Is(err, connstring.ErrInvalidConnString) && strings.Contains(msg, "port"):
+		return "the port is not a number"
+	case errors.Is(err, connstring.ErrInvalidConnString):
+		return "the URI is malformed"
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return "the DNS lookup for the mongodb+srv host failed"
 	}
 	return genericDSNParseReason
 }
