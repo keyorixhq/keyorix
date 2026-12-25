@@ -48,11 +48,13 @@ const (
 	conditionReady     = "Ready"
 	// maxConcurrentReconciles bounds how many KeyorixSecret reconciles run in parallel
 	// (r143). ctrl.NewControllerManagedBy defaults to exactly 1 with no override — the
-	// operator is deployed as a single cluster-wide instance (see cmd/main.go), so that
-	// default means ONE shared worker services every KeyorixSecret in every namespace: a
-	// single slow or malicious reconcile (a large Data array, or an entry pointed at an
-	// allow-listed-but-slow server) stalls the sole worker and starves reconciliation of
-	// every other tenant's KeyorixSecret cluster-wide. A small, fixed pool bounds how much
+	// operator is one instance per release (own namespace by default, a bounded list with
+	// watchNamespaces, every namespace only with rbac.clusterScoped=true: ADR-076, see
+	// cmd/main.go), so that default means ONE shared worker services every KeyorixSecret in
+	// every namespace the instance watches: a single slow or malicious reconcile (a large
+	// Data array, or an entry pointed at an allow-listed-but-slow server) stalls the sole
+	// worker and starves reconciliation of every other tenant's KeyorixSecret in that scope
+	// (cluster-wide in the opt-in cluster mode). A small, fixed pool bounds how much
 	// one bad reconcile can crowd out — kept low (rather than "unbounded") because higher
 	// concurrency multiplies simultaneous outbound calls to the (trusted, but still
 	// external) Keyorix server and simultaneous token-Secret reads; nothing else in this
@@ -227,7 +229,8 @@ type KeyorixSecretReconciler struct {
 	Scheme *runtime.Scheme
 	// AllowedServers is the set of trusted Keyorix base URLs (scheme://host) the operator
 	// will send tokens to. A CR's spec.server MUST match one of these. Without it the
-	// operator is a confused deputy: it holds cluster-wide Secret read and would ship a
+	// operator is a confused deputy: it holds Secret read in every namespace it watches
+	// (own namespace by default, cluster-wide only in the opt-in cluster mode, ADR-076) and would ship a
 	// CR-named Secret's value (the "token") to a CR-chosen server — letting a tenant who
 	// can only create a CR exfiltrate any namespace Secret to an attacker. Empty = reject
 	// every CR (fail closed); configured at startup from --allowed-servers.
@@ -236,7 +239,7 @@ type KeyorixSecretReconciler struct {
 	// Overridden in tests.
 	newClient func(server, token string) valueFetcher
 	// APIReader bypasses the manager's shared cache for reads that must not be
-	// cached/watched cluster-wide — the token Secret lookup (#124). It is set from
+	// cached/watched across the whole watch scope — the token Secret lookup (#124). It is set from
 	// mgr.GetAPIReader() at startup; nil falls back to the cached Client (tests
 	// construct a reconciler directly and don't need the distinction).
 	APIReader client.Reader
@@ -332,22 +335,24 @@ type valueFetcher interface {
 // happened once already: an unpinned `make manifests` run stripped this exact
 // explanation from role.yaml before anyone had committed it).
 //
-// This grants a ClusterRole (not a namespaced Role) because by DEFAULT the
-// operator is deployed as a single cluster-wide instance that watches
-// KeyorixSecret CRs (a namespaced CRD) across every namespace -- with no
-// static namespace list configured it genuinely cannot predict ahead of time
-// which namespace the next CR (and its TokenSecretRef/target Secret) will
+// This is a ClusterRole (not a namespaced Role) so that one role definition serves
+// every scope; what a ClusterRole grants depends on how it is bound (ADR-076).
+// The chart's DEFAULT binds it with a RoleBinding in the release namespace only,
+// and the manager defaults to the same namespace (POD_NAMESPACE). Only
+// rbac.clusterScoped=true binds it with a ClusterRoleBinding, for the instance
+// that watches KeyorixSecret CRs (a namespaced CRD) across every namespace --
+// with no static namespace list configured it genuinely cannot predict ahead of
+// time which namespace the next CR (and its TokenSecretRef/target Secret) will
 // land in. Kubernetes RBAC also has no way to scope list/watch by
 // resourceNames or to a dynamically changing namespace set, so narrowing this
 // to per-namespace RoleBindings isn't possible for that deployment model.
 //
-// Operators who instead run one instance PER namespace (or per bounded tenant
-// set) can opt into least-privilege, namespace-scoped RBAC: see the
+// A bounded list of namespaces (one instance per tenant set) is the
 // watchNamespaces value in deploy/helm/keyorix-operator, which passes the
-// corresponding -watch-namespaces flag (operator/cmd/main.go) and swaps this
-// same ClusterRole's binding from a cluster-wide ClusterRoleBinding to a
-// namespace-scoped RoleBinding per watched namespace -- the ClusterRole
-// definition here stays reusable across both modes (ADR-076).
+// corresponding -watch-namespaces flag (operator/cmd/main.go) and renders a
+// namespace-scoped RoleBinding per watched namespace instead of a
+// ClusterRoleBinding. watchNamespaces and rbac.clusterScoped=true are mutually
+// exclusive (the chart refuses to render both).
 //
 // The verbs below are the minimum the reconcile logic actually uses:
 // create/update/patch/get/list/watch to materialise and refresh the target
@@ -356,7 +361,7 @@ type valueFetcher interface {
 // -- no broader verb (e.g. deletecollection) is granted.
 //
 // What operator/cmd/main.go ALSO does to bound the blast radius of this (in
-// the default cluster-wide mode, necessarily cluster-wide) grant: it scopes
+// the opt-in cluster-wide mode, necessarily cluster-wide) grant: it scopes
 // the manager's Secret informer cache to only Secrets carrying the operator's
 // managed-by label (see secretCacheOptions in operator/cmd/main.go), so a
 // compromised operator process can't trivially dump every cluster Secret
@@ -557,8 +562,8 @@ func (r *KeyorixSecretReconciler) buildDesired(ctx context.Context, ks *secretsv
 	}
 	// A CRD-write-only principal (the CRD's own documented least-privilege deployment
 	// model has no direct core-Secret read/write RBAC) can name ANY pre-existing Secret
-	// in the namespace here — the operator resolves it with its own cluster-wide `get
-	// secrets` RBAC, not the requester's. validateServer above already stops the token
+	// in the namespace here — the operator resolves it with its own `get
+	// secrets` RBAC in the namespaces it watches (ADR-076), not the requester's. validateServer above already stops the token
 	// from being shipped to an attacker-controlled destination, but without this gate
 	// the operator would still read an arbitrary Secret's bytes and send them as a
 	// bearer token to the (now-trusted) Keyorix server — a residual probe/abuse
@@ -732,8 +737,8 @@ func carryOverHeld(desired, live map[string][]byte, held []string) map[string][]
 
 // adopt or overwrite a Secret it didn't create. Exported so cmd/main.go can scope the
 // manager's Secret informer cache to only Secrets carrying this label (see #327): the
-// operator is deployed as a single cluster-wide instance, so its RBAC necessarily grants
-// Secret access in every namespace, but the informer backing Owns(&corev1.Secret{}) has no
+// operator's RBAC grants Secret access in every namespace it watches (its own by default,
+// every namespace only in the opt-in cluster mode, ADR-076), but the informer backing Owns(&corev1.Secret{}) has no
 // reason to list/watch/cache Secrets it doesn't manage. Token Secrets and pre-existing
 // unmanaged target Secrets never carry this label, so reads of those are excluded from that
 // cache (they're read live instead) and remain unaffected.
@@ -1204,7 +1209,7 @@ func (r *KeyorixSecretReconciler) setupController(mgr ctrl.Manager) (controller.
 		Owns(&corev1.Secret{}).
 		// See maxConcurrentReconciles (r143): without this, controller-runtime's default
 		// of exactly 1 concurrent reconcile means a single shared worker services every
-		// KeyorixSecret in every namespace cluster-wide.
+		// KeyorixSecret in every namespace the instance watches.
 		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles}).
 		Build(r)
 }
