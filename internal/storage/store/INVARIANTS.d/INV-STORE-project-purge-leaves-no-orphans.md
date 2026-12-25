@@ -12,17 +12,24 @@
   `backupfmt.HistoricalReferences` with Parent `projects` and a reason (audit
   events, break-glass activations, access-review campaigns, a machine identity's
   home project, connector bindings), which restore's dangling-reference check
-  skips. Pending global invitations lose the purged project from their assignment
+  skips. The same holds one level down: a column that references one of the
+  project's environments or secrets, which the same retention run purges, is in a
+  row the project purge or the secret purge deletes, or is historical
+  (`access_review_items.environment_id` and `.secret_id`: a kept campaign's
+  snapshot). Pending global invitations lose the purged project from their assignment
   snapshot in the same transaction, and one left with no grant is revoked. Every
   cascade delete re-applies the eligibility predicate, so a concurrent restore
   still wins. Why: PURGE-LIFECYCLE-2. Every archive taken after a project purge was
   refused by `admin restore` (dangling `projects` references, no override). Guard:
   `internal/backupfmt` `TestProjectReferencesAreClassified` (derived from
-  `storage.AllModels()`: fails on an unclassified, doubly classified or stale column
-  and on an unlisted child of a purged table) and
+  `storage.AllModels()`: fails on an unclassified, doubly classified or stale column,
+  on an unlisted child of a purged table, and on a reference to the project's
+  environments or secrets from a row the purge keeps) and
   `TestProjectPurge_LeavesNoDanglingReference` (one row in every table that
-  references a project, the real purge order, then restore's own check finds
-  nothing); `internal/storage/store`
+  references the project or its environment, a review item of a kept campaign, the
+  real purge order, then restore's own check finds nothing); `server/admin`
+  `TestAdminBackupRestore_AfterProjectPurgeWithReviewCampaign` (real backup and
+  restore of that case); `internal/storage/store`
   `TestPurgeDeletedProjectsBefore_ProjectReferences` and
   `TestPurgeDeletedProjectsBefore_DropsPurgedProjectFromPendingGlobalInvitations`
   (SQLite, and PostgreSQL when `KEYORIX_TEST_PG_DSN` is set). A restore never
