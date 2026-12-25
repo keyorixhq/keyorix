@@ -19,6 +19,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -111,7 +112,9 @@ func TestFidelity_VaultMigration(t *testing.T) {
 			"mig1-deep-unicode-pw-7a21", "mig1-naive-pw-55bb", "mig1-rotating-v5",
 			"mig1-will-be-soft-deleted", "mig1-will-be-destroyed")
 
-		applyOut := runMigrateBin(t, migrateBin, nil, "vault",
+		// The seed holds values/oversized-value, which the server refuses on write, so this
+		// apply must exit non-zero and list it (#6107).
+		applyOut := runMigrateBinExpectItemFailures(t, migrateBin, "oversized-value", "vault",
 			"--vault-addr", env.addr, "--vault-token", env.token, "--vault-mount", "secret", "--vault-path", "",
 			"--server", s.BaseURL, "--token", pat,
 			"--project", strconv.Itoa(projID), "--environment", strconv.Itoa(envID),
@@ -222,7 +225,7 @@ func TestFidelity_VaultMigration(t *testing.T) {
 
 		// ── Dimension: idempotent re-run -- second pass is all skip, no duplicates, no changes ──
 		reportPath2 := filepath.Join(t.TempDir(), "report2.jsonl")
-		runMigrateBin(t, migrateBin, nil, "vault",
+		runMigrateBinExpectItemFailures(t, migrateBin, "oversized-value", "vault",
 			"--vault-addr", env.addr, "--vault-token", env.token, "--vault-mount", "secret", "--vault-path", "",
 			"--server", s.BaseURL, "--token", pat,
 			"--project", strconv.Itoa(projID), "--environment", strconv.Itoa(envID),
@@ -446,6 +449,36 @@ func runMigrateBin(t *testing.T, bin string, env []string, args ...string) strin
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("keyorix-migrate %v: %v\n%s", redactSensitiveArgs(args), err, out)
+	}
+	return string(out)
+}
+
+// applyFailedLineRE is the last line of an --apply run that left items unwritten.
+var applyFailedLineRE = regexp.MustCompile(`^[0-9]+ items? failed, [0-9]+ written$`)
+
+// runMigrateBinExpectItemFailures runs an --apply that is expected to leave some items unwritten:
+// it must exit non-zero (not fail to start), list failedPath under "Failed items:" and end on the
+// "N item(s) failed, M written" line. It returns the combined output.
+func runMigrateBinExpectItemFailures(t *testing.T, bin, failedPath string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(bin, args...) // #nosec G204 -- bin is this test's own built binary, args are the test's own fixed arguments nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- runs the keyorix binary this e2e harness itself built, with the harness's own fixed arguments; no external input reaches it
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("keyorix-migrate %v: want a non-zero exit for unwritten items, got %v\n%s", redactSensitiveArgs(args), err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if last := lines[len(lines)-1]; !applyFailedLineRE.MatchString(last) {
+		t.Fatalf("keyorix-migrate %v: last line %q is not the failed-items summary\n%s", redactSensitiveArgs(args), last, out)
+	}
+	failedList := string(out)
+	if i := strings.Index(failedList, "Failed items:"); i >= 0 {
+		failedList = failedList[i:]
+	} else {
+		failedList = ""
+	}
+	if !strings.Contains(failedList, failedPath) {
+		t.Fatalf("keyorix-migrate %v: %q not listed under \"Failed items:\"\n%s", redactSensitiveArgs(args), failedPath, out)
 	}
 	return string(out)
 }
