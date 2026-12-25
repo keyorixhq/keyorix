@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/i18n"
+	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/stretchr/testify/assert"
@@ -13,13 +14,9 @@ import (
 	"gorm.io/gorm"
 )
 
-var dualControlModels = []any{
-	&models.User{}, &models.Role{}, &models.Permission{}, &models.RolePermission{},
-	&models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-	&models.Project{}, &models.Environment{}, &models.SystemMetadata{},
-	&models.AccessRequest{}, &models.AccessRequestApproval{}, &models.AuditEvent{},
-	&models.SoDPolicy{},
-}
+// dualControlModels is the whole production schema: a hand-picked list missed
+// notifications and password_histories, which the approval path writes.
+var dualControlModels = kxstorage.AllModels()
 
 // TestConcurrency_ApproveAccessRequestWithExpiry_CrossReplicaPostgres_ThresholdRace
 // is #1646's dual-control residual, reproduced (not just inspected) before deciding
