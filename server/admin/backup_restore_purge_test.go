@@ -108,8 +108,8 @@ func requirePurgedSecretLeavesOnlyHistory(t *testing.T, db *gorm.DB, s purgeRefs
 		require.Zero(t, n, "%s.%s still references the purged secret", c.Table, c.Column)
 	}
 	for _, h := range backupfmt.HistoricalReferences() {
-		if h.Parent == "users" {
-			// Columns naming a purged user, not a purged secret: this test purges a secret.
+		if h.Parent == "users" || h.Parent == "projects" {
+			// Columns naming a purged user or project, not a purged secret: this test purges a secret.
 			continue
 		}
 		id := s.purgedID
