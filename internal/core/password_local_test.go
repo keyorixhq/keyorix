@@ -28,7 +28,9 @@ func TestChangePassword_LocalStoragePersistsHashAndClearsRestriction(t *testing.
 	t.Parallel()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Session{}, &models.PersonalAccessToken{}, &models.PasswordHistory{}))
+	// AUDIT-PWCHANGE-1: the change commits with its auth.password_changed row, so
+	// the audit table must exist or the change is refused.
+	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Session{}, &models.PersonalAccessToken{}, &models.PasswordHistory{}, &models.AuditEvent{}))
 	oldHash, err := bcrypt.GenerateFromPassword([]byte("oldpassword"), bcrypt.DefaultCost)
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&models.User{

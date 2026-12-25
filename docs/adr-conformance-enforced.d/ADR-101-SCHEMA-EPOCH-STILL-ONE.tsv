@@ -1,1 +1,1 @@
-ADR-101-SCHEMA-EPOCH-STILL-ONE	./internal/storage	TestCurrentSchemaEpoch_Is15_SeeADR101	default-ci	pre-existing	-	currentSchemaEpoch (15) and minCompatibleSchemaEpoch (15) have not changed without an explicit compatibility-floor decision
+ADR-101-SCHEMA-EPOCH-STILL-ONE	./internal/storage	TestCurrentSchemaEpoch_Is16_SeeADR101	default-ci	pre-existing	-	currentSchemaEpoch (16) and minCompatibleSchemaEpoch (16) have not changed without an explicit compatibility-floor decision

@@ -333,6 +333,7 @@ func TestChangePassword_ClearsRestriction(t *testing.T) {
 	store.On("ListSessionTokenHashesForUser", ctx, uint(1)).Return([]string{}, nil)
 	store.On("DeleteSessionsForUserExcept", ctx, uint(1), uint(7)).Return(nil)
 	store.On("RevokeAllPersonalAccessTokensForUser", mock.Anything, mock.Anything).Return(nil, nil)
+	store.On("LogAuditEvent", mock.Anything, mock.AnythingOfType("*models.AuditEvent")).Return(nil) // AUDIT-PWCHANGE-1: the change commits with its audit row
 
 	err := c.ChangePassword(ctx, 1, "oldpassword", "Brandnew#Passw0rd!", "tok")
 	require.NoError(t, err)
