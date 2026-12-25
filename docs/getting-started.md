@@ -56,7 +56,9 @@ offline: losing it makes every stored secret unreadable.** `rotate` shows the ad
 key once, on the terminal: have somewhere offline to save it before you run it. Newer builds
 than v0.97.0 then clear the screen and ask you to type one group of the key back from your
 saved copy, and refuse to print it without a terminal (add `--recovery-key-file <path>` or
-`--recipient <age1pq1...>` for a script). `admin init` writes `keyorix.yaml`, a self-signed
+`--recipient <age1pq1...>` for a script; the file must be outside this directory, for example
+on a USB stick, or the command refuses with "is inside the server's data directory").
+`admin init` writes `keyorix.yaml`, a self-signed
 TLS certificate in `certs/` and an empty SQLite database `keyorix.db`.
 
 ## 3. Start the server
