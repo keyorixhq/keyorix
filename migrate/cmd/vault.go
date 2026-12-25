@@ -247,7 +247,7 @@ func runVault(cmd *cobra.Command, _ []string) error {
 	if failed, written := applyOutcome(allResults); len(failed) > 0 {
 		_, _ = fmt.Fprintln(os.Stdout, "\nFailed items:")
 		for _, res := range failed {
-			_, _ = fmt.Fprintf(os.Stdout, "  %s: %s\n", res.Item.Entry.Path, res.Error)
+			_, _ = fmt.Fprintf(os.Stdout, "  %s: %s\n", res.Item.Entry.Path, failureReason(res))
 		}
 		line := applyFailedLine(len(failed), written)
 		_, _ = fmt.Fprintf(os.Stdout, "\n%s\n", line)
@@ -257,16 +257,27 @@ func runVault(cmd *cobra.Command, _ []string) error {
 }
 
 // applyOutcome splits apply results into the failed ones and the count of items actually written.
+// A failure is a write that returned an error, or an item that planned as an error (a lookup that
+// failed, a value over the size ceiling) and so was never attempted: both leave the item unwritten.
 func applyOutcome(results []plan.Result) (failed []plan.Result, written int) {
 	for _, res := range results {
 		switch {
-		case res.Error != "":
+		case res.Error != "", res.Item.Outcome == plan.Error:
 			failed = append(failed, res)
 		case res.Ran:
 			written++
 		}
 	}
 	return failed, written
+}
+
+// failureReason is the value-free reason a failed result is listed with: the write error, or for
+// an item that failed at plan time, its plan reason.
+func failureReason(res plan.Result) string {
+	if res.Error != "" {
+		return res.Error
+	}
+	return res.Item.Reason
 }
 
 // applyFailedLine is the last line of an --apply run in which n items failed and written were
