@@ -27,7 +27,9 @@ import (
 var machineCmd = &cobra.Command{
 	Use:   "machine",
 	Short: "Manage machine identities",
-	Long:  "Commands for listing, creating, and managing the lifecycle of project machine identities (CI, k8s, services, automation).",
+	Long: "Commands for listing, creating, and managing the lifecycle of project machine identities (CI, k8s, services, automation).\n\n" +
+		"An `agent` identity (--type agent) is for an AI assistant. It does not receive secret values by default: it can name a secret and read its metadata, and when it asks for the value the server refuses. " +
+		"A value reaches it only after an administrator grants the identity the role `project_agent_static_values` in that project, a separate, audited step (`keyorix machine grant-role`).",
 }
 
 func init() {
@@ -122,7 +124,10 @@ var (
 var machineCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a machine identity in a project",
-	RunE:  runMachineCreate,
+	Long: "Create a machine identity in a project.\n\n" +
+		"With --type agent the identity is for an AI assistant. It does not receive secret values by default, and it cannot be given an administrative role. " +
+		"Grant it `project_agent` to list the project's secrets and read their metadata; a value reaches it only after an administrator also grants `project_agent_static_values` (`keyorix machine grant-role`).",
+	RunE: runMachineCreate,
 }
 
 func init() {
@@ -367,9 +372,12 @@ var (
 var machineGrantRoleCmd = &cobra.Command{
 	Use:   "grant-role <name|id>",
 	Short: "Grant a machine identity a project-scoped role",
-	Long:  "Grant a machine identity a role at its project's scope, so tokens it issues can act with that role's permissions.",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runMachineGrantRole,
+	Long: "Grant a machine identity a role at its project's scope, so tokens it issues can act with that role's permissions.\n\n" +
+		"For an `agent` identity: `project_agent` lets it list the project's secrets and read their metadata but does not release a value. " +
+		"`project_agent_static_values` is the explicit release grant: it releases every static secret in the project that the identity may read, not one. " +
+		"An `agent` identity cannot be given an administrative role.",
+	Args: cobra.ExactArgs(1),
+	RunE: runMachineGrantRole,
 }
 
 func init() {

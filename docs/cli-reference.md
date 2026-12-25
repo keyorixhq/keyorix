@@ -2199,6 +2199,8 @@ Manage machine identities
 
 Commands for listing, creating, and managing the lifecycle of project machine identities (CI, k8s, services, automation).
 
+An `agent` identity (--type agent) is for an AI assistant. It does not receive secret values by default: it can name a secret and read its metadata, and when it asks for the value the server refuses. A value reaches it only after an administrator grants the identity the role `project_agent_static_values` in that project, a separate, audited step (`keyorix machine grant-role`).
+
 **Usage:** `keyorix machine [command]`
 
 **Subcommands:**
@@ -2318,6 +2320,10 @@ keyorix machine binding rm ci-deployer 4 --project payments
 
 Create a machine identity in a project
 
+Create a machine identity in a project.
+
+With --type agent the identity is for an AI assistant. It does not receive secret values by default, and it cannot be given an administrative role. Grant it `project_agent` to list the project's secrets and read their metadata; a value reaches it only after an administrator also grants `project_agent_static_values` (`keyorix machine grant-role`).
+
 **Usage:** `keyorix machine create [flags]`
 
 **Examples:**
@@ -2359,6 +2365,8 @@ keyorix machine describe ci-deployer --project payments
 Grant a machine identity a project-scoped role
 
 Grant a machine identity a role at its project's scope, so tokens it issues can act with that role's permissions.
+
+For an `agent` identity: `project_agent` lets it list the project's secrets and read their metadata but does not release a value. `project_agent_static_values` is the explicit release grant: it releases every static secret in the project that the identity may read, not one. An `agent` identity cannot be given an administrative role.
 
 **Usage:** `keyorix machine grant-role <name|id> [flags]`
 

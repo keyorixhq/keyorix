@@ -1870,6 +1870,8 @@ Manage machine identities
 .PP
 Commands for listing, creating, and managing the lifecycle of project machine identities (CI, k8s, services, automation).
 .PP
+An `agent` identity (\-\-type agent) is for an AI assistant. It does not receive secret values by default: it can name a secret and read its metadata, and when it asks for the value the server refuses. A value reaches it only after an administrator grants the identity the role `project_agent_static_values` in that project, a separate, audited step (`keyorix machine grant\-role`).
+.PP
 Usage: \fBkeyorix machine [command]\fR
 .SS keyorix machine audit
 Print a machine identity audit report (admin)
@@ -1954,6 +1956,10 @@ Project name or numeric ID
 .SS keyorix machine create
 Create a machine identity in a project
 .PP
+Create a machine identity in a project.
+.PP
+With \-\-type agent the identity is for an AI assistant. It does not receive secret values by default, and it cannot be given an administrative role. Grant it `project_agent` to list the project's secrets and read their metadata; a value reaches it only after an administrator also grants `project_agent_static_values` (`keyorix machine grant\-role`).
+.PP
 Usage: \fBkeyorix machine create [flags]\fR
 .PP
 Examples:
@@ -1997,6 +2003,8 @@ Project name or numeric ID
 Grant a machine identity a project\-scoped role
 .PP
 Grant a machine identity a role at its project's scope, so tokens it issues can act with that role's permissions.
+.PP
+For an `agent` identity: `project_agent` lets it list the project's secrets and read their metadata but does not release a value. `project_agent_static_values` is the explicit release grant: it releases every static secret in the project that the identity may read, not one. An `agent` identity cannot be given an administrative role.
 .PP
 Usage: \fBkeyorix machine grant\-role <name|id> [flags]\fR
 .PP
