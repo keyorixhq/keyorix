@@ -36,8 +36,8 @@ machine principal*; issuance/authorization/audit are identical.
 A new table holds hashed machine tokens (never plaintext), mirroring
 `personal_access_tokens`: `machine_identity_id`, `token_hash` (SHA-256 hex,
 unique), `token_prefix` (display, e.g. `kx_machine_ab12cd`), `expires_at`
-(nullable = non-expiring; *the default lifetime changes, see Amendment
-2026-12-24*), `revoked`, `last_used_at`, `created_at`. Raw tokens
+(nullable = non-expiring; *a token issued without a lifetime expires after
+90 days, see Amendment 2026-12-24*), `revoked`, `last_used_at`, `created_at`. Raw tokens
 are `kx_machine_` + base64url(32 random bytes), shown once at issuance. A machine
 may hold several active credentials (rotation).
 
@@ -113,9 +113,9 @@ gate as human role assignment). Every mutation is audited
 
 ## Amendment 2026-12-24 (ADR-AMEND-1): default token lifetime, and lifecycle as built
 
-### Decided, not built yet: a token issued without a lifetime expires after 90 days
+### Built: a token issued without a lifetime expires after 90 days
 
-Decision by Andrei, 2026-12-24. MACHTOKEN-DEFAULT-1 builds it.
+Decision by Andrei, 2026-12-24. Built by MACHTOKEN-DEFAULT-1 (2026-12-24).
 
 - A machine token issued without a lifetime expires **90 days** after issuance.
 - A token that never expires is issued only when the caller asks for it
@@ -123,11 +123,11 @@ Decision by Andrei, 2026-12-24. MACHTOKEN-DEFAULT-1 builds it.
 - Tokens already issued do not change: a stored `expires_at` of NULL stays
   non-expiring.
 
-Wire form. Today `expires_in_days` 0 or absent means "never expires" on every
-transport (`MachineTokenExpiresAt`, `internal/core/machine_token_lifetime.go`;
-HTTP `expires_in_days`; gRPC `uint32 expires_in_days = 4`; CLI
-`--expires-in-days`, default 0; web `expiresInDays?`; `openapi.yaml`). gRPC
-cannot tell 0 from absent, so 0 cannot keep a meaning of its own. The new form:
+Wire form. Before this change `expires_in_days` 0 or absent meant "never
+expires" on every transport. gRPC cannot tell 0 from absent, so 0 cannot keep a
+meaning of its own. The form as built, with one source for the rule,
+`MachineTokenExpiresAt` (`internal/core/machine_token_lifetime.go`), called by
+both the HTTP and the gRPC handler:
 
 | Request | Result |
 |---|---|
@@ -137,14 +137,24 @@ cannot tell 0 from absent, so 0 cannot keep a meaning of its own. The new form:
 | `never_expires` = true and `expires_in_days` > 0 | refused as invalid input |
 
 - `never_expires` is a separate boolean on every transport: HTTP JSON
-  `never_expires`, a new gRPC `bool never_expires` field, CLI `--never-expires`,
-  and an explicit choice in the web form.
+  `never_expires` (`openapi.yaml`), gRPC `bool never_expires = 6` on
+  `IssueMachineTokenRequest`, CLI `--never-expires` (refused together with
+  `--expires-in-days` before any request), and the "Never expires" choice in the
+  web form's lifetime select (default "90 days").
+- The CLI and the web form show the resulting expiry with the issued token.
+- The `machine_identity.token_issued` and `machine_identity.token_rotated` audit
+  rows name the lifetime: `token expires <RFC 3339>` or `token never expires`.
+- The migration tool (`keyorix-migrate`) asks for 90 days explicitly for the
+  credentials it issues; it never asks for a never-expiring one.
 - There are no customers yet, so compatibility with old clients is not a reason
   to keep the old meaning of 0.
-- Today `TestGRPCIssueMachineToken_ExpiresInDaysBounds`
-  (`server/grpc/services/machine_identity_token_lifetime_bounds_test.go`) and
-  `internal/core/machine_token_lifetime_test.go` pin the current behaviour.
-  MACHTOKEN-DEFAULT-1 changes them.
+- Tests: `TestMachineTokenExpiresAt`
+  (`internal/core/machine_token_lifetime_test.go`),
+  `TestIssueMachineToken_HTTP_LifetimeForms`
+  (`server/http/handlers/machine_token_default_lifetime_test.go`),
+  `TestGRPCIssueMachineToken_NoLifetime_Expires90Days` and
+  `TestGRPCIssueMachineToken_ExpiresInDaysBounds` (`server/grpc/services`),
+  `TestIssueMachineToken_AuditRowNamesTheLifetime` (`internal/core`).
 
 ### As built (origin/main, 2026-12-24)
 

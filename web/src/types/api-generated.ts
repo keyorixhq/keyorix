@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * Invalidate the supplied bearer token
-         * @description Invalidate the current session token, logging the user out immediately.
+         * @description Invalidate the current session token, logging the user out immediately, and end every MFA step-up grant of the user (ADR-135 D3), also when other sessions stay live.
          */
         post: operations["authLogout"];
         delete?: never;
@@ -300,7 +300,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke one of the caller's sessions
-         * @description Revoke a specific active session by ID, immediately invalidating its token.
+         * @description Revoke a specific active session by ID, immediately invalidating its token, and end every MFA step-up grant of the user (ADR-135 D3).
          */
         delete: operations["revokeSession"];
         options?: never;
@@ -507,7 +507,7 @@ export interface paths {
         put?: never;
         /**
          * Re-verify TOTP/recovery code to open a restricted-secret read window
-         * @description Re-verify the caller's TOTP (or a recovery code) without a full re-login. On success, opens a 15-minute server-side window permitting reads of "restricted" classified secrets. Blocked under impersonation.
+         * @description Re-verify the caller's TOTP (or a recovery code) without a full re-login. On success, opens a 15-minute server-side window permitting reads of "restricted" classified secrets. A logout or own session revoke ends the window early. Blocked under impersonation.
          */
         post: operations["mfaStepUp"];
         delete?: never;
@@ -9757,15 +9757,17 @@ export interface operations {
             content: {
                 "application/json": {
                     name: string;
-                    /** @description Optional; omit or 0 for no expiry */
+                    /** @description Lifetime in days, 1..36500; omit or 0 for the 90-day default */
                     expires_in_days?: number;
+                    /** @description Issue a token that never expires; refused (400) together with expires_in_days > 0 */
+                    never_expires?: boolean;
                     /** @description Data classification: public | internal | confidential | restricted */
                     classification?: string;
                 };
             };
         };
         responses: {
-            /** @description Envelope with `data.token` (raw token, returned ONCE), `data.id`, `data.prefix`, and `data.expires_at`. */
+            /** @description Envelope with `data.token` (raw token, returned ONCE), `data.id`, `data.prefix`, and `data.expires_at` (null only for a never_expires token). */
             201: {
                 headers: {
                     [name: string]: unknown;

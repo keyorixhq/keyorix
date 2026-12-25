@@ -900,12 +900,13 @@ func (c *KeyorixCore) markTOTPStepUsedAfterMatch(ctx context.Context, userID uin
 // The identity is resolved BEFORE the session/step-up-token writes, and returned
 // so the handler does not re-read it — see resolveLoginIdentityBeforeMint
 // (#2841). This path is the TOTP sibling of the two WebAuthn login paths: it
-// mints no MFAStepUpGrant, but it DOES write a user-scoped MFAStepupToken, which
-// HasActiveMFAStepup reads per-user rather than per-session. A login reported as
-// failed because the handler's identity read failed used to leave that token
-// behind (completeLogin revoked only the session), so the restricted-secret MFA
-// gate stayed satisfied for the rest of the window on a later session the user
-// never completed a second factor for.
+// mints no MFAStepUpGrant, but it DOES write a user-scoped MFAStepupToken (no
+// production code reads it any more; the restricted-secret gate reads grants).
+// A login reported as failed because the handler's identity read failed used to
+// leave that token behind (completeLogin revoked only the session); it was then
+// read per-user rather than per-session, so the restricted-secret MFA gate
+// stayed satisfied for the rest of the window on a later session the user never
+// completed a second factor for.
 //
 // Convenience wrapper over VerifyMFALoginPending for callers that own nothing
 // further after this returns; every TRANSPORT must use the Pending form — see

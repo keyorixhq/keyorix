@@ -573,6 +573,11 @@ var ErrSessionNotFound = errors.New("session not found")
 // handler's existing non-ErrSessionNotFound branch (500) to report — that branch
 // already existed and was already correct; it was simply unreachable for this
 // specific failure before now.
+//
+// ADR-135 D3: the session and every MFA step-up grant of its user are deleted in one
+// transaction (endSessionAndStepUpGrantsInTx), so a PAT or another session of the
+// user cannot read a restricted secret under a grant earned before the logout. If
+// that transaction fails nothing is deleted and the error propagates (500).
 func (c *KeyorixCore) Logout(ctx context.Context, token string) error {
 	session, err := c.storage.GetSession(ctx, token)
 	if err != nil {
@@ -581,7 +586,9 @@ func (c *KeyorixCore) Logout(ctx context.Context, token string) error {
 		}
 		return fmt.Errorf("logout: session lookup failed: %w", err)
 	}
-	return c.storage.DeleteSession(ctx, session.ID)
+	return c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		return endSessionAndStepUpGrantsInTx(ctx, tx, session.UserID, session.ID)
+	})
 }
 
 // EventSessionReuseDetected audits a refresh attempt against an already-rotated

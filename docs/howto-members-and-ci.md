@@ -66,8 +66,22 @@ To give the person access without email, create their account and assign the rol
 ```
 
 The command prints the id of the invitation it created (`Invitation created: id=8 ...`); `invite
-list` shows it too. Setting `base_url` and running the resend against a live server was not run
-for this page: not verified.
+list` shows it too. Set `credential_delivery.base_url` in `keyorix.yaml` (for example
+`base_url: https://keyorix.example.com`), restart the server, then run the resend. With no mail
+relay configured the resend does not fail: it prints the link for you to pass on (exit 0):
+
+```text
+$ keyorix invite resend --project payments --id 8
+Invitation link reissued for invitation 8.
+Setup link (relay this to bob@example.com securely — it is single-use and expires):
+  https://keyorix.example.com/auth/setup/kx_setup_<token>
+```
+
+`base_url` only sets the start of that link: it is the server's public URL, followed by
+`/auth/setup/` and a single-use token. `invite send` run after the restart behaves the same way
+(`Invitation sent: id=...`, then the same `Setup link` lines). `invite resend --help` says a
+resend invalidates any prior link. (Run natively against a SQLite server with `mode` unset, i.e. `auto`,
+and no `smtp` block; sending through a real SMTP relay was not run for this page.)
 
 If you cannot set up delivery, create the account yourself, hand over a one-time password, and
 assign the role (all three commands were run for this page):
