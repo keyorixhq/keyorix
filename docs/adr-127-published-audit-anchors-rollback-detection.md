@@ -243,8 +243,11 @@ passes on SQLite at this commit; its PostgreSQL leg skips without `KEYORIX_TEST_
   with `--previous-checkpoint-key-file`.
 - A replica on pre-rotation keys (#4992) publishes files signed under the old key. A server on the
   new key cannot authenticate them: they are reported as "N anchors from another key epoch" (which
-  also surfaces such a replica) and never used. The fix of #4992 itself (refuse the stale replica)
-  stays with that issue; this design does not depend on it and does not make it worse.
+  also surfaces such a replica) and never used. This design does not depend on the fix of #4992
+  and does not make it worse. That fix is now on main: a replica on pre-rotation key files is
+  refused at start once a KEK rotation has committed
+  (`TestKEKEpoch_StaleReplicaRefusedAfterRotateKEK_Postgres`,
+  `server/kek_epoch_cross_replica_postgres_test.go`).
 - When ADR-116 statements exist, the same files carry the statement and its signatures, and the
   auditor verifies with a pinned public key instead of the HMAC key. The directory, the naming and
   the reading rules do not change.

@@ -15,12 +15,15 @@ floor. The remainder of this document is the original design record.
 **Original status, superseded by the Implemented note above:** Accepted — deferred (2026-09-04). This is a design decision for a fix that has
 not been implemented yet. It must land **before `currentSchemaEpoch`
 (`internal/storage/factory_schema_epoch.go`, formerly `factory.go`) is first bumped past 1** (the current number is `currentSchemaEpoch` in `internal/storage/factory_schema_epoch.go`; this list ends at 9, later epochs are described where they are bumped: 2 for `secret_nodes.purge_at`, with the floor raised to 2 because an epoch-1 binary does not maintain the column and a stale date could purge early, see ADR-032's amendment; 3 for the additive `pending_audit_events` table together with the v2 audit retention anchor and `secret_nodes.suspend_clear_synced_copies` (one epoch, no release shipped between them), with the floor raised to 3 because an epoch-2 binary misreads the v2 anchor and never writes the suspend-clear column (#3359, #3362); 4 for `machine_identities.cascade_suspended_project_id/_at` (#3433), floor unchanged at 3 because an epoch-3 binary leaves the identities suspended on restore, which fails closed; 5 for the degraded break-glass columns (BREAKGLASS-OWED-1), floor unchanged at 3 because an epoch-4 binary leaves them at their "not degraded" defaults and still drains the owed rows; 6 for `audit_events.request_id` (AUDIT-REQUEST-ID-1), floor unchanged at 3 because an epoch-5 binary never reads the column and its rows are NULL, which means "no request id"; 7 for `roles.assignable_scope` (#3546), floor unchanged at 3 because an epoch-6 binary never writes it and its roles take the fail-closed project default; 8 for `users.mfa_enrolment_required` and the `mfa_reset_requests` table (RECOVERY-MFA-RESET-1), floor unchanged at 3 because an epoch-7 binary never reads or writes either (a reset account also carries `password_reset_required` and a one-time password, which every older binary honours, so an older replica still confines it to a password change); 9 for `pending_audit_events.request_id` (AUDIT-REQUEST-ID-2), floor unchanged at 3 because an epoch-8 binary records owed rows with NULL, which backfills as "no request id"; the floor mechanism itself is implemented, see the status note above) — see
-Trigger below. A test enforces this (`TestCurrentSchemaEpoch_Is<N>_SeeADR101`, named for the current epoch; `Is14` at the time of this edit, /
+Trigger below. A test enforces this (`TestCurrentSchemaEpoch_Is<N>_SeeADR101`, named for the current epoch; `Is16` on main as of 2026-12-25, /
 `internal/storage/schema_epoch_tripwire_test.go`); its failure message points here.
 
-Until this lands, ADR-097's guard stays exactly as it is: a hard, unconditional
-refusal whenever the database's recorded epoch exceeds the binary's. That refusal
-is deliberately NOT weakened by this ADR — see "What this ADR does not do" below.
+*Historical (before #2502):* Until this lands, ADR-097's guard stays exactly as it is: a hard,
+unconditional refusal whenever the database's recorded epoch exceeds the binary's. That refusal
+is deliberately NOT weakened by this ADR — see "What this ADR does not do" below. Since #2502
+the guard follows the floor: a newer database epoch with a recorded floor at or below the
+binary's epoch starts; with no floor recorded, ADR-097's refusal still applies (comment above
+`checkSchemaEpochFor`, `internal/storage/factory_schema_epoch.go`).
 
 ## Context
 
@@ -101,6 +104,10 @@ This does not eliminate every refusal — it eliminates the refusals that were n
 actually warranted, and keeps the ones that are.
 
 ## What this ADR does not do
+
+*Historical: this section described the design before #2502. The implemented guard does
+change `checkSchemaEpoch`, as the Status note says; ADR-097's refusal remains only for a
+database with no floor recorded.*
 
 **It does not modify `checkSchemaEpoch`'s current behavior.** The guard implemented
 under ADR-097 continues to hard-refuse on any `dbEpoch > currentSchemaEpoch` exactly

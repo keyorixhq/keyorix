@@ -2,6 +2,14 @@
 
 **Status:** Proposed (2026-12-11, PERF-AUDIT-SEQ-DESIGN-1). A design record only: no product code
 changes with it. Each implementation step in "Decision" needs its own PR, invariant and red proof.
+**Implementation state (main, 2026-12-25):** the single-statement head read and link is built for
+the in-transaction (direct) append, `internal/storage/store/local_audit_chain_direct_postgres.go`
+(PERF-AUDIT-LOCK-1), with the two-replica test
+`TestDirectAppend_PostgresReplicasStayChainedInCommitOrder`. Decision step 1 for the audit
+flusher is not built: the flusher still uses the one-flight head cache
+(`internal/storage/store/local_audit_chain_one_flight.go`, `INV-STORE-audit-one-flight-commit`).
+Step 2, option (5), is not built. The mixed-version statements below predate the schema-epoch
+floor 15 and are no longer true; see "Consequences".
 **Date:** 2026-12-11
 **Origin:** finding F2 of the HA performance sessions (PERF-HA-BASELINE-1, PERF-HA-CLOUD-1,
 PERF-HA-GROWTH-1): audited throughput falls as replicas are added.
@@ -169,7 +177,9 @@ READ COMMITTED rule #5448 documents).
   Leader crash and split brain do not apply.
 - **Verifier, exports, seals:** unchanged.
 - **Upgrade:** rolling. Old two-flight replicas and new one-flight replicas interleave correctly,
-  because both take KEYAUDIT and both read the head under it.
+  because both take KEYAUDIT and both read the head under it. *(Superseded: since floor 15, for
+  audit hash version 3, no older binary may run against the schema and the upgrade is scale to
+  zero; see "Consequences".)*
 - **Gain:** see Measurements. It removes the per-batch extra round trip that F2 adds with turns.
 
 ### (5) `strict` durability outside the lock (with 4b)
@@ -344,6 +354,11 @@ Every number is a medians-of-three, emulated-latency figure from one laptop.
   visible-but-not-yet-durable window for audit rows. That is what `standard` already has, and the
   publication invariant in step 2 covers it.
 - No change to the chain format, the verifier, exports, checkpoints, anchors or retention. Mixed
-  old and new replicas stay correct during a rolling upgrade.
+  old and new replicas stay correct during a rolling upgrade. *(No longer true, for reasons
+  outside this ADR: audit hash version 3 raised the schema-epoch floor to 15 and the segment
+  restart raised it to 16. Old replicas must be stopped before the first new one starts; the
+  reasons are in the comments above `minCompatibleSchemaEpoch`,
+  `internal/storage/factory_schema_epoch.go`, and in
+  `docs/upgrading.d/audit-hash-version-3.md`.)*
 - The remaining serial work per batch is one round trip plus the SQL hashing under the lock. That
   is the next ceiling if cluster audit load grows beyond what these numbers show.

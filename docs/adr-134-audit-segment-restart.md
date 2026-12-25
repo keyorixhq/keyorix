@@ -2,7 +2,10 @@
 
 **Status:** Accepted (Andrei, 2026-12-22). Andrei decided on 2026-12-10 to build this ("do
 it", #4824) and on 2026-12-22 accepted decisions D1 to D7 (§13) together with the
-FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. Nothing is built.
+FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. Built on main since (checked
+2026-12-25): the admin restart command (`server/admin/audit_restart_chain.go`) and the schema-epoch
+floor 16, which makes an epoch-15 binary refuse to start once an epoch-16 binary has opened the
+database (`internal/storage/factory_schema_epoch.go`).
 **Date:** 2026-12-18, revised 2026-12-22
 **Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
 version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),

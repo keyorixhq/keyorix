@@ -37,7 +37,13 @@ Run each background scheduler on **one replica at a time**, gated by a PostgreSQ
   SQLite (inherently single-instance) `fn` always runs. Each of the three
   schedulers uses a distinct, namespaced key, separate from the audit-chain key.
   This is **per-tick** gating — no long-lived leader, no leader-death handling: if
-  the running replica dies, the next replica simply wins the next tick.
+  the running replica dies, the next replica simply wins the next tick. A holder that
+  is alive but loses its lock connection (a pooler, a `pg_terminate_backend`, a database
+  failover) is handled: a liveness ping on the lock connection cancels the job's context
+  with `ErrAdvisoryLockLost` (`internal/storage/store/advisory_lock_session.go`,
+  `internal/config/pinned_lock_watch.go`). Until the ping notices, another replica can take
+  the lock and run the same tick; that overlap window is at most one ping interval plus the
+  ping timeout, 5 s + 5 s by default ([design/pooler-lock-loss.md](design/pooler-lock-loss.md)).
 - **Shared KEK.** For multiple replicas, configure
   `storage.encryption.key_provider` as `file` or `env` (ADR-038) so every replica
   unwraps the same DEK. The default `password` provider also works if every
@@ -97,16 +103,18 @@ moment and does the periodic work; the rest serve API traffic and skip the job.
   The per-job audit and the reasons for leaving both as they are, are in
   [design/pooler-lock-loss.md](design/pooler-lock-loss.md) ("Scheduler jobs", "Left as it
   is").
-- **A rolling upgrade that bumps the schema epoch (ADR-097) transiently
-  CrashLoopBackOffs any replica still on the old binary once a sibling has
-  migrated.** This is a real, known gap in this topology — see
-  [`docs/SELF_HOSTING.md`'s troubleshooting table](SELF_HOSTING.md) for the
-  operator-facing symptom/fix, and [ADR-101](adr-101-schema-epoch-compatibility-floor.md)
-  for the actual design fix (deferred; must land before `currentSchemaEpoch` is
-  first bumped past its current value of 1). Neither this repo nor the bundled
-  Helm chart (pinned to 1 replica) currently orchestrates or tests the rollout
-  ordering that would avoid it — a genuine bring-your-own-manifests deployment
-  concern for anyone running this topology today.
+- **Rolling upgrades and the schema epoch.** [ADR-101](adr-101-schema-epoch-compatibility-floor.md)
+  is implemented: a binary below the recorded compatibility floor refuses to start, and an
+  epoch bump that leaves the floor alone keeps older replicas starting. The floor is checked
+  at start only; a replica that is already running does not re-check it. When a release
+  raises the floor, the old replicas must be stopped before the first new one starts
+  (scale to zero); the upgrade note of that release says so (floor 15:
+  `docs/upgrading.d/audit-hash-version-3.md`; floor 16:
+  `docs/upgrading.d/audit-restart-rolling-update.md`; reasons in the comments above
+  `minCompatibleSchemaEpoch`, `internal/storage/factory_schema_epoch.go`). The bundled Helm
+  chart renders `server.replicas > 1` with a `RollingUpdate` strategy (`maxUnavailable: 1`,
+  `maxSurge: 1`, `deploy/helm/keyorix/templates/server-deployment.yaml`), which does not
+  stop old replicas first; for a floor-raising release follow the upgrade note.
 
 ## Verification
 
@@ -120,8 +128,14 @@ vet` green.
 
 Centralized (Redis/DB-backed) login rate limiting across replicas; making anomaly
 detection opt-in; a config-time warning when the `password` KEK provider is used
-without a shared salt; automated multi-replica integration tests against a live
-PostgreSQL.
+without a shared salt.
+
+No longer deferred: multi-replica integration tests against a live PostgreSQL exist, with
+two or more independent connections per test (for example
+`TestConcurrency_WithSchedulerLock_MultiInstancePostgres_ExactlyOneRunsAtOnce` and
+`TestWithSchedulerLock_TransactionPooling_KilledLockBackendIsReported` in
+`internal/storage/store`, `TestKEKEpoch_StaleReplicaRefusedAfterRotateKEK_Postgres` in
+`server`).
 
 ## Pending amendment from ADR-122 (Proposed)
 
