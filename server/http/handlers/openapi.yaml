@@ -91,7 +91,7 @@ paths:
     post:
       tags: [Auth]
       summary: Invalidate the supplied bearer token
-      description: Invalidate the current session token, logging the user out immediately.
+      description: Invalidate the current session token, logging the user out immediately, and end every MFA step-up grant of the user (ADR-135 D3), also when other sessions stay live.
       operationId: authLogout
       responses:
         '200': {description: Logged out}
@@ -405,7 +405,7 @@ paths:
     delete:
       tags: [Auth]
       summary: Revoke one of the caller's sessions
-      description: Revoke a specific active session by ID, immediately invalidating its token.
+      description: Revoke a specific active session by ID, immediately invalidating its token, and end every MFA step-up grant of the user (ADR-135 D3).
       operationId: revokeSession
       security: [{bearerAuth: []}]
       parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
@@ -704,7 +704,7 @@ paths:
       description: >-
         Re-verify the caller's TOTP (or a recovery code) without a full re-login. On
         success, opens a 15-minute server-side window permitting reads of "restricted"
-        classified secrets. Blocked under impersonation.
+        classified secrets. A logout or own session revoke ends the window early. Blocked under impersonation.
       operationId: mfaStepUp
       security: [{bearerAuth: []}]
       requestBody:
@@ -2630,13 +2630,14 @@ paths:
               required: [name]
               properties:
                 name: {type: string}
-                expires_in_days: {type: integer, description: Optional; omit or 0 for no expiry}
+                expires_in_days: {type: integer, description: 'Lifetime in days, 1..36500; omit or 0 for the 90-day default'}
+                never_expires: {type: boolean, description: 'Issue a token that never expires; refused (400) together with expires_in_days > 0'}
                 classification: {type: string, description: 'Data classification: public | internal | confidential | restricted'}
       responses:
         '201':
           description: >-
             Envelope with `data.token` (raw token, returned ONCE), `data.id`,
-            `data.prefix`, and `data.expires_at`.
+            `data.prefix`, and `data.expires_at` (null only for a never_expires token).
           content:
             application/json:
               schema:

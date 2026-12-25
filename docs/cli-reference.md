@@ -2531,6 +2531,8 @@ Issue, list, and revoke bearer tokens for a machine identity.
 
 Issue a new bearer token for a machine identity
 
+Issue a new bearer token for a machine identity. The token expires after 90 days unless --expires-in-days sets another lifetime; --never-expires issues a token that never expires. The expiry date is printed with the token.
+
 **Usage:** `keyorix machine token issue <name|id> [flags]`
 
 **Examples:**
@@ -2541,6 +2543,9 @@ keyorix machine token issue ci-deployer --project payments --name github-actions
 
 # Or write it to a new 0600 file, so it never appears in your terminal or shell history
 keyorix machine token issue ci-deployer --project payments --name github-actions --output-file ./ci.token
+
+# Without --expires-in-days the token expires after 90 days; a token that never expires must be asked for
+keyorix machine token issue ci-deployer --project payments --name legacy-cron --never-expires
 ```
 
 **Flags:**
@@ -2548,8 +2553,9 @@ keyorix machine token issue ci-deployer --project payments --name github-actions
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--classification` | `string` | — | Data classification: public \| internal \| confidential \| restricted |
-| `--expires-in-days` | `int` | — | Token lifetime in days (0 = never expires) |
+| `--expires-in-days` | `int` | — | Token lifetime in days, 1-36500 (default: 90 days) |
 | `--name` | `string` | — | Token label (required) |
+| `--never-expires` | — | — | Issue a token that never expires (cannot be combined with --expires-in-days) |
 | `--output-file` | `string` | — | Write the token to this new file (mode 0600, refuses to overwrite) instead of printing it, so it never passes through terminal scrollback or shell history |
 | `--project` | `string` | — | Project name or numeric ID |
 

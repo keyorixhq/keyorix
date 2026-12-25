@@ -1,0 +1,2 @@
+### Testing
+- **Migrate hostile-endpoint fuzz targets: O4 allocation limit now allows for the in-process server's gzip encoder.** The AWS and Azure source targets (`FuzzAWSSourceHostileEndpoint`, `FuzzAzureSourceHostileEndpoint`) set `AllocPerRequest`, as the healthscan target already did, so a fast machine that serves several hundred gzip responses within the call timeout no longer fails O4 on server-side allocation. Pinned by `TestAWSHostileAllocAllowanceCoversGzipFanOut` and `TestAzureHostileAllocAllowanceCoversGzipFanOut`; the allowance stays linear in the request count.

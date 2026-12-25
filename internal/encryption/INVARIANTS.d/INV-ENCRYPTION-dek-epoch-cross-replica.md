@@ -18,7 +18,9 @@
   `_StartupLiftsStaleFence`, `_SeedRefusedForStaleDEK`, `_RotateRefusedFromStaleHost`,
   `_FenceLiftedDuringRotation_RollsBack`, `_SweepWaitsForInFlightWriter`), `dek_epoch_test.go`
   (`TestDEKEpoch_SQLiteBootSeedsAndRotationKeepsEpoch` confirms no watcher runs on SQLite,
-  `TestDEKEpochWatch_AllowWrite`, `TestSweptModels_MatchSweptFields`), end to end
+  `TestDEKEpochWatch_AllowWrite`, `TestSweptModels_MatchSweptFields`,
+  `TestDEKEpochTiming_FenceWaitExceedsStaleness` pins `dekEpochFenceWait > dekEpochMaxStaleness`
+  on the production values), end to end
   `server/dek_epoch_cross_replica_postgres_test.go` (pg-gated). **Not covered**: a write
   encrypted before its replica saw the fence whose INSERT starts more than
   `dekEpochFenceWait - dekEpochMaxStaleness` later while the presence guard is also bypassed;
