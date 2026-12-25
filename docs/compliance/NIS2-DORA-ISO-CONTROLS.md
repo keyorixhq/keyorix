@@ -143,7 +143,9 @@ authentication).
   factor are confined to enrolment; PAT / machine / OIDC are exempt). The mandate
   is enforceable **deployment-wide or per-project** (ADR-037: a sensitive project
   can require MFA even when the global policy is off), giving risk-proportionate
-  step-up.
+  step-up. A project that requires MFA admits only a session carrying a second
+  factor: one opened with it, or an SSO session that confirmed a Keyorix-held
+  TOTP code or passkey (ADR-135); the identity provider's own MFA is not trusted.
 
 **Status:** Shipped.
 

@@ -82,6 +82,42 @@ func heapAllocAfterGC() uint64 {
 	return m.HeapAlloc
 }
 
+// settledHeapAlloc returns the lowest HeapAlloc (after two GCs each) seen once the heap
+// has stopped falling: it samples every settleStep and returns after the heap has gone
+// settleQuiet without falling by more than settleSlackBytes, or at settleDeadline.
+//
+// A single post-GC sample is not a retained-memory figure. After the whole package ran
+// (goroutines 61-70, 115-133 MiB live) the same 24 worlds read 53-257 KiB/world (411 KiB
+// on a loaded CI runner) and the heap then fell by 2.3-3.5 MiB in ONE step about 4.5 s
+// after the loop, with an identical goroutine profile before and after (a pprof diff of
+// the step shows gorm schemas and chi routers of torn-down worlds being freed). So
+// something that is not a goroutine releases them on a seconds-scale clock; this
+// harness has not identified which holder. Polling for 300 ms (the first attempt)
+// ended before the step. The quiet window is longer than the step was ever seen to take
+// to arrive. Memory a world holds permanently never falls, so the minimum still equals
+// it: a real per-world leak is reported in full, and a leaking goroutine is caught by
+// the goroutine check in the test.
+func settledHeapAlloc() uint64 {
+	const (
+		settleSlackBytes = 64 << 10
+		settleStep       = 250 * time.Millisecond
+		settleQuiet      = 7 * time.Second
+		settleDeadline   = 30 * time.Second
+	)
+	start := time.Now()
+	best := heapAllocAfterGC()
+	lastFall := start
+	for time.Since(lastFall) < settleQuiet && time.Since(start) < settleDeadline {
+		time.Sleep(settleStep)
+		h := heapAllocAfterGC()
+		if h+settleSlackBytes < best {
+			lastFall = time.Now()
+		}
+		best = min(best, h)
+	}
+	return best
+}
+
 // waitAuditFlushersIdle waits until no LocalStorage audit flusher goroutine is alive.
 // A world's flusher outlives the world by up to auditFlusherIdleTimeout (200 ms) and
 // pins the world's storage graph until it idles out; worlds are built ~15 ms apart, so
@@ -167,15 +203,23 @@ func TestWorldFixtureNoRetainedMemoryGrowth(t *testing.T) {
 
 	t.Run("warmup", buildAndExerciseWorld)
 	waitAuditFlushersIdle(t)
-	before := heapAllocAfterGC()
+	before := settledHeapAlloc()
 	beforeGoroutines := runtime.NumGoroutine()
 
 	for range n {
 		t.Run("", buildAndExerciseWorld)
 	}
 	waitAuditFlushersIdle(t)
-	after := heapAllocAfterGC()
+	after := settledHeapAlloc()
+	// A world that leaves one goroutine behind adds n here; the slack only absorbs
+	// goroutines that were still exiting (the count is polled down for up to 5 s).
+	const maxGoroutineGrowth = n / 3
+	goroutineDeadline := time.Now().Add(5 * time.Second)
 	afterGoroutines := runtime.NumGoroutine()
+	for afterGoroutines > beforeGoroutines+maxGoroutineGrowth && time.Now().Before(goroutineDeadline) {
+		time.Sleep(50 * time.Millisecond)
+		afterGoroutines = runtime.NumGoroutine()
+	}
 
 	var grown int64
 	if after > before {
@@ -189,5 +233,9 @@ func TestWorldFixtureNoRetainedMemoryGrowth(t *testing.T) {
 		t.Fatalf("world fixture retains %d bytes/world (> %d bound): a torn-down world is still pinned "+
 			"(most likely the last-used coalescer's armed timer holding its *KeyorixCore). "+
 			"Confirm newFaultWorld quiesces the coalescer before the DB closes.", perWorld, maxPerWorldBytes)
+	}
+	if afterGoroutines > beforeGoroutines+maxGoroutineGrowth {
+		t.Fatalf("world fixture leaks goroutines: %d -> %d over %d worlds (> +%d allowed); "+
+			"a torn-down world still has a goroutine running", beforeGoroutines, afterGoroutines, n, maxGoroutineGrowth)
 	}
 }
