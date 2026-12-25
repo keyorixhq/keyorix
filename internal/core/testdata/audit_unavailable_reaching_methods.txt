@@ -86,6 +86,7 @@ FinishWebAuthnLoginPending
 FinishWebAuthnPasswordlessLogin
 FinishWebAuthnPasswordlessLoginPending
 FinishWebAuthnReauth
+FinishWebAuthnReauthForSession
 FinishWebAuthnRegistration
 GrantSecretACL
 InviteGlobal
@@ -182,3 +183,4 @@ UpdateUser
 VerifyMFALogin
 VerifyMFALoginPending
 VerifyMFAStepUp
+VerifyMFAStepUpForSession
