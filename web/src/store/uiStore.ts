@@ -72,6 +72,7 @@ export const useUIStore = create<UIState>()(
                 },
             }
         ),
-        { name: 'ui-store' }
+        // Devtools exposes every state change (modal payloads included) to any browser extension; dev builds only.
+        { name: 'ui-store', enabled: import.meta.env.DEV }
     )
 );
