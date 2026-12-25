@@ -20,7 +20,7 @@
 # arch), matching every other base image in this file. pnpm comes from corepack, which
 # honours web/package.json's own `packageManager` field including its integrity hash --
 # so the pnpm version and its checksum are pinned by the repo, not by this file.
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS webui
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS webui
 WORKDIR /web
 # Manifests first, so a source-only change does not re-resolve dependencies.
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -36,7 +36,7 @@ RUN pnpm build && test -d dist/assets
 # even when cross-building for a different $TARGETPLATFORM: the Go toolchain
 # cross-compiles natively via GOOS/GOARCH below, which is far faster than
 # running the whole build stage under QEMU emulation for the target arch.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 # Build-stage tooling only (not in the final image); an exact pin breaks the build when Alpine drops the revision.
 # hadolint ignore=DL3018
 RUN apk add --no-cache git make
@@ -122,7 +122,7 @@ RUN upd= && lic= && \
 #   libcrypto3 >= 3.5.10-r0  CVE-2026-107494/124709 (HIGH)
 #   libssl3    >= 3.5.10-r0  CVE-2026-107494/124709 (HIGH)
 # Drop a floor once a refreshed base digest ships the fixed version.
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # The security-relevant packages carry floors (see above); ca-certificates and tzdata follow the pinned
 # base digest, and an exact pin breaks the build when Alpine drops the revision.
 # hadolint ignore=DL3018
