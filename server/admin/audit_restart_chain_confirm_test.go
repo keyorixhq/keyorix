@@ -144,10 +144,13 @@ func TestRestartChain_UnfinishedThenResume(t *testing.T) {
 	out, err := e.run(t)
 	require.NoError(t, err)
 	assert.Contains(t, out, "Resumed: segment restart seal #1")
-	assert.Contains(t, out, "certifies 11 events through #11")
+	// #11 is the --confirm run's completion event, #12 the row written
+	// while unfinished, #13 the resume's completion event.
+	assert.Contains(t, out, "certifies 12 events through #12")
+	assert.Contains(t, out, "completion recorded: audit event #13")
 	r := e.offline(t)
 	require.Equal(t, auditverify.VerdictRestarted, r.Verdict, r.Reason)
-	assert.Equal(t, int64(11), r.ChainedEvents)
+	assert.Equal(t, int64(13), r.ChainedEvents)
 
 	_, err = e.run(t)
 	require.Error(t, err)

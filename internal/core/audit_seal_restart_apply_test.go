@@ -207,7 +207,7 @@ func TestRestartChain_ServerAppendsWhileUnfinished_ResumeCompletes(t *testing.T)
 	assert.Equal(t, uint(13), res.Checkpoint.HeadID, "the resume certifies the rows appended in between")
 	assert.Zero(t, res.GenesisID, "the resume did not write the genesis row")
 	r, _ := f.agree(auditverify.VerdictRestarted)
-	assert.Equal(t, int64(13), r.ChainedEvents)
+	assert.Equal(t, int64(14), r.ChainedEvents, "13 certified, then the completion event #14")
 }
 
 // TestRestartChain_UnfinishedWithBrokenNewSegment_RestartAllowed is §10.2

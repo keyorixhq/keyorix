@@ -398,6 +398,12 @@ func printRestartResult(res *core.AuditSegmentRestartResult, anchorDir, verb str
 	}
 	fmt.Printf("  new checkpoint #%d certifies %d events through #%d\n", res.Checkpoint.ID, res.Checkpoint.ChainedEvents, res.Checkpoint.HeadID)
 	switch {
+	case res.CompletionID != 0:
+		fmt.Printf("  completion recorded: audit event #%d (system.audit_chain_restart_completed)\n", res.CompletionID)
+	case res.CompletionProblem != "":
+		fmt.Printf("WARNING: the restart stands, but its completion is not recorded in the audit chain: %s.\n", res.CompletionProblem)
+	}
+	switch {
 	case res.AnchorPath != "":
 		fmt.Printf("Published the new checkpoint to %s (audit.anchor_publication.dir).\n", res.AnchorPath)
 	case res.AnchorProblem != "":

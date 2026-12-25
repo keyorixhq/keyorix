@@ -10,6 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/auditverify"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 )
 
 // TestRestartChain_CheckpointFailure_RestartPrefix: a failure in step 2 of a
@@ -69,4 +72,58 @@ func TestRestartChain_StepFailure_NamesResumeDigest(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+// restartCompletions are the descriptions of the in-chain restart completion
+// events, oldest first.
+func (f *restartDiff) restartCompletions() []string {
+	f.t.Helper()
+	action := "system.audit_chain_restart_completed"
+	evs, _, err := f.c.storage.GetAuditLogs(f.ctx, &storage.AuditFilter{Action: &action, Ascending: true, PageSize: 100})
+	require.NoError(f.t, err)
+	var out []string
+	for _, e := range evs {
+		out = append(out, e.Description)
+	}
+	return out
+}
+
+// TestRestartChain_Completion_Recorded: a completed restart appends one
+// in-chain event naming its seal and record digest and how it was completed
+// (--confirm, or resumed with --resume-seal and which digest); a run that
+// stops part way appends none. The chain still reads restarted.
+func TestRestartChain_Completion_Recorded(t *testing.T) {
+	t.Run("confirm", func(t *testing.T) {
+		f := brokenAtFive(t)
+		line, digest := f.signedRestart(5)
+		_, err := f.c.ApplyAuditSegmentRestart(f.ctx, line, f.writer())
+		require.NoError(t, err)
+		got := f.restartCompletions()
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "seal #1 (record "+digest+")")
+		assert.Contains(t, got[0], "completed by restart-chain --confirm")
+		assert.NotContains(t, got[0], "resume")
+		f.agree(auditverify.VerdictRestarted)
+	})
+	t.Run("resume", func(t *testing.T) {
+		f := brokenAtFive(t)
+		line, digest := f.signedRestart(5)
+		f.c.auditSealHook = func(s string) error {
+			if s == "verify-state" {
+				return errors.New("injected crash")
+			}
+			return nil
+		}
+		_, err := f.c.ApplyAuditSegmentRestart(f.ctx, line, f.writer())
+		require.Error(t, err)
+		assert.Empty(t, f.restartCompletions(), "an unfinished restart records no completion")
+		f.c.auditSealHook = nil
+		_, err = f.c.ResumeAuditSegmentRestart(f.ctx, digest)
+		require.NoError(t, err)
+		got := f.restartCompletions()
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "seal #1 (record "+digest+")")
+		assert.Contains(t, got[0], "resumed with restart-chain --resume-seal "+digest)
+		f.agree(auditverify.VerdictRestarted)
+	})
 }

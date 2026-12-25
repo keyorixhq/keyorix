@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
+	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -176,4 +177,50 @@ func TestRestartChain_StepFailure_PrintsResumeCommand(t *testing.T) {
 			})
 		})
 	}
+}
+
+// lowsRestartCompletions are the descriptions of the in-chain restart
+// completion events, oldest first.
+func (e *raEnv) lowsRestartCompletions(t *testing.T) []string {
+	t.Helper()
+	action := "system.audit_chain_restart_completed"
+	evs, _, err := e.st.GetAuditLogs(context.Background(), &corestorage.AuditFilter{Action: &action, Ascending: true, PageSize: 100})
+	require.NoError(t, err)
+	var out []string
+	for _, ev := range evs {
+		out = append(out, ev.Description)
+	}
+	return out
+}
+
+// TestRestartChain_Resume_Recorded: --confirm records its completion, and a
+// --resume-seal that completes an unfinished restart records that it was
+// resumed and with which digest.
+func TestRestartChain_Resume_Recorded(t *testing.T) {
+	raRun(t, func(t *testing.T, e *raEnv) {
+		e.lowsPlannedRestart(t)
+		drop := e.lowsFailStep(t, "verify-state")
+		out, err := e.lowsRunRestartChain(t)
+		require.Error(t, err, out)
+		drop()
+		assert.Empty(t, e.lowsRestartCompletions(t), "an unfinished restart records no completion")
+
+		p, err := e.c.AuditSegmentRestartUnfinished(context.Background())
+		require.NoError(t, err)
+		require.NotNil(t, p)
+		resetRestartChainFlags(t)
+		restartChainRecoveryKey, restartChainResumeSeal = "-", p.Digest
+		out, err = e.lowsRunRestartChain(t)
+		require.NoError(t, err, out)
+		resetRestartChainFlags(t)
+		got := e.lowsRestartCompletions(t)
+		require.Len(t, got, 1, "the resume is recorded")
+		t.Logf("recorded: %s", got[0])
+		assert.Contains(t, got[0], "seal #1 (record "+p.Digest+")")
+		assert.Contains(t, got[0], "resumed with restart-chain --resume-seal "+p.Digest)
+
+		rep, err := e.c.AuditVerificationStatus(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, "restarted", string(rep.Status), "%+v", rep)
+	})
 }

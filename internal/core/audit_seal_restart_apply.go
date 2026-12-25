@@ -91,6 +91,29 @@ type AuditSegmentRestartResult struct {
 	// AnchorProblem why it was not published. Both "" when publication is off.
 	AnchorPath    string
 	AnchorProblem string
+	// CompletionID is the in-chain auditRestartCompletedEvent that records
+	// the completion; CompletionProblem why it could not be appended (the
+	// restart stands, its completion is then unrecorded).
+	CompletionID      uint
+	CompletionProblem string
+}
+
+// auditRestartCompletedEvent records, in the chain, that a segment restart
+// completed (step 4 saved) and how: by the --confirm run that wrote it, or
+// resumed with --resume-seal and which digest. Its description names the
+// record digest (auditSealEventDigestRE), so a later diagnosis can tell a
+// completed restart put back from one that never finished.
+const auditRestartCompletedEvent = "system.audit_chain_restart_completed"
+
+// auditRestartCompletedText is the description of the completion event of
+// restart rec, certified by checkpoint cp.
+func auditRestartCompletedText(rec *auditSeal, cp *models.AuditCheckpoint, resume bool) string {
+	how := "completed by restart-chain --confirm"
+	if resume {
+		how = "resumed with restart-chain --resume-seal " + rec.digest()
+	}
+	return fmt.Sprintf("segment restart completed: seal #%d (record %s) closed segment %d (#%d..#%d), certified by checkpoint #%d through #%d; %s",
+		rec.Seq, rec.digest(), rec.Segment-1, rec.Closed.From.ID, rec.Closed.Tail.ID, cp.ID, cp.HeadID, how)
 }
 
 // AuditSegmentRestartPending describes an unfinished segment restart: the
@@ -410,6 +433,17 @@ func (c *KeyorixCore) completeAuditSegmentRestart(ctx context.Context, digest st
 	}
 	if err := c.saveRestartAuditVerifyState(ctx, last, st, accepted, cp); err != nil {
 		return fmt.Errorf("step 4, the verification state: %w", err)
+	}
+	// The restart is complete; the record of it is appended after, so it
+	// never claims a completion step 4 did not save.
+	if !c.writeAuditEventFull(ctx, auditRestartCompletedEvent, nil, nil, nil, "", auditRestartCompletedText(last, cp, resume)) {
+		res.CompletionProblem = "the in-chain " + auditRestartCompletedEvent + " event could not be appended"
+		return nil
+	}
+	// The command runs under the exclusive database lock: the head is the
+	// event just appended.
+	if head, err := c.storage.MaxAuditEventID(ctx); err == nil && head > cp.HeadID {
+		res.CompletionID = head
 	}
 	return nil
 }
