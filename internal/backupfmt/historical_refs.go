@@ -15,7 +15,7 @@ type HistoricalReference struct {
 	Column string
 	// Parent is the table whose id the column holds: "secret_nodes",
 	// "secret_versions" (TestSecretReferencesAreClassified), "users"
-	// (TestUserReferencesAreClassified) or "projects"
+	// (TestUserReferencesAreClassified), "projects" or "environments"
 	// (TestProjectReferencesAreClassified).
 	Parent string
 	Why    string
@@ -50,6 +50,14 @@ var historicalReferences = []HistoricalReference{
 			"recertification record. It is not immutable forever: DeleteClosedAccessReviewsBefore removes the items " +
 			"of a closed campaign on the campaign's own retention window. A secret purge must not shorten that " +
 			"window, so the item keeps naming a secret that may have been purged",
+	},
+	{
+		Table: "access_review_items", Column: "environment_id", Parent: "environments",
+		Why: "same snapshot as access_review_items.secret_id: the item records the environment an environment-scoped " +
+			"grant covered when the campaign opened. A project purge keeps the campaign as history " +
+			"(access_review_campaigns.project_id) and purges the project's environments in the same retention run; the " +
+			"item has no project_id, so it outlives them until DeleteClosedAccessReviewsBefore removes it. A restore " +
+			"never issues the purged id to a new environment (server/admin restore_historical_id_floor.go)",
 	},
 	// Columns that keep naming a user after PurgeDeletedUsersBefore removed it.
 	// Every other users reference is deleted with the user

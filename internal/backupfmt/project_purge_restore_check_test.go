@@ -64,6 +64,16 @@ func TestProjectPurge_LeavesNoDanglingReference(t *testing.T) {
 			}
 		}
 	}
+	// A review campaign of the project snapshots an environment-scoped grant: its
+	// item names the campaign (kept as history) and an environment of the project
+	// (purged in the same run). The table has no project_id, so the project purge
+	// cannot reach the item (REVFIX-6076-2 F-1).
+	require.Contains(t, seeded, "access_review_campaigns")
+	require.Contains(t, seeded, "environments")
+	require.NoError(t, db.Create(&models.AccessReviewItem{
+		CampaignID: seeded["access_review_campaigns"], PrincipalType: "user", Source: "role",
+		AccessLevel: "read", EnvironmentID: seeded["environments"], Decision: "pending",
+	}).Error)
 
 	// A project's soft-delete cascades its deleted_at onto its environments and
 	// secrets; each is removed by its own step of the same retention run, in the
