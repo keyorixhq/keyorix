@@ -2,9 +2,10 @@ package httpsafe
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
-	"math/rand/v2"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,7 +43,7 @@ type RetryTransport struct {
 	MaxTotalWait time.Duration // 0 = DefaultRetryMaxTotalWait
 
 	// Sleep and Jitter are test seams. Sleep waits d or returns the context's error (nil = real
-	// timer); Jitter returns a value in [0, n) (nil = math/rand/v2).
+	// timer); Jitter returns a value in [0, n) (nil = crypto/rand).
 	Sleep  func(ctx context.Context, d time.Duration) error
 	Jitter func(n int64) int64
 }
@@ -128,7 +129,11 @@ func (t RetryTransport) jitter(n int64) int64 {
 	if t.Jitter != nil {
 		return t.Jitter(n)
 	}
-	return rand.Int64N(n)
+	v, err := rand.Int(rand.Reader, big.NewInt(n))
+	if err != nil {
+		return 0
+	}
+	return v.Int64()
 }
 
 func (t RetryTransport) sleep(ctx context.Context, d time.Duration) error {
