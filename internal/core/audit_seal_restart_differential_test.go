@@ -54,6 +54,9 @@ type restartDiff struct {
 	c       *KeyorixCore
 	lines   []string
 	digests []string
+	// pgDSN, when set, is the PostgreSQL database the offline verifier reads
+	// instead of the SQLite file at path.
+	pgDSN string
 }
 
 // newRestartDiff binds a trail to restartDiffDep: ids 1..3 events, #4 the
@@ -100,7 +103,11 @@ func (f *restartDiff) exec(sql string, args ...any) {
 
 func (f *restartDiff) offlineDB() *auditverify.DB {
 	f.t.Helper()
-	db, err := auditverify.OpenSQLiteReadOnly(f.path)
+	open := func() (*auditverify.DB, error) { return auditverify.OpenSQLiteReadOnly(f.path) }
+	if f.pgDSN != "" {
+		open = func() (*auditverify.DB, error) { return auditverify.OpenPostgres(f.pgDSN) }
+	}
+	db, err := open()
 	require.NoError(f.t, err)
 	f.t.Cleanup(func() { _ = db.Close() })
 	return db
