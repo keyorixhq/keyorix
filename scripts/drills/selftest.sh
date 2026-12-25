@@ -219,5 +219,22 @@ for pat in 'E\. PostgreSQL-only rows' 'DRILL_PG_DSN_FILE3' 'DRILL_OLD_SERVER_BIN
 done
 check "key-rotation.sh keeps leg E (fence, stale host, older admin binary) behind the PostgreSQL switch, with SKIP lines" "$rc"
 
+# --- 9. restart-chain.sh keeps its contract (RESTART-CHAIN-DRILL-1) ---------------------------------
+# The drill needs two real binaries and a deployment-bound trail, so it cannot run here: pin what
+# makes it honest. The plan digest it confirms with comes from the plan run (a skipped plan leaves
+# no digest and the drill fails); the plan refusal "not bound to a deployment id" ends it as
+# `BLOCKED: deployment id not bound` with exit 77, never as a pass; the modified row must read
+# BROKEN offline and online before any restart; and the crash leg completes through --resume-seal.
+rc=0
+# shellcheck disable=SC2016 # the patterns are grep -E text, not shell expansions
+for pat in 'plan_digest "\$DRILL_DIR/rc-plan.log"' 'fail "the plan does not print its digest"' \
+    'the trail is not bound to a deployment id' 'BLOCKED: deployment id not bound' 'exit 77' \
+    'offline 1 "\$DRILL_DIR/offline-broken.log"' 'wait_status broken 60' '--confirm --plan "\$DIGEST"' \
+    'offline 7' 'wait_status restarted 60' '--resume-seal "\$RSEAL"' 'no-anchor-dir-acknowledged' \
+    'RESTART-CHAIN DRILL'; do
+    grep -qE -- "$pat" "$HERE/restart-chain.sh" || { echo "restart-chain.sh lacks: $pat"; rc=1; }
+done
+check "restart-chain.sh keeps the plan digest, BLOCKED exit 77, BROKEN-before-restart and --resume-seal steps" "$rc"
+
 [ "$FAILS" -eq 0 ] || { echo "drills selftest: $FAILS case(s) failed"; exit 1; }
 echo "drills selftest: all cases green"

@@ -520,6 +520,8 @@ carries **one** notice naming the closed, broken segments. There is no per-row f
 | Where | How |
 |---|---|
 | `GET /api/v1/audit/logs`, `/audit/search`, `/audit/export` | `data.integrity_notice` = `{message, segments[], unauthenticated}`; absent on a chain never restarted |
+| gRPC `AuditService.GetAuditLogs` | `integrity_notice` (`AuditIntegrityNotice`: `message`, `segments`, `unauthenticated`), the same content; absent on a chain never restarted |
+| gRPC `AuditService.StreamAuditLogs` | response header `keyorix-audit-integrity-notice-bin`, a serialized `AuditIntegrityNotice`, sent once before the first event; a restart needs every server stopped, so a running stream cannot miss one |
 | `GET /api/v1/audit/export.csv` | a first line `# <message>`; a spreadsheet shows it as a comment row, so a parser that expects a header on line 1 must skip lines starting with `#` |
 | Web, Audit log page | a persistent red banner above the list; the page's own CSV download carries the same first line |
 | `keyorix audit logs`, `audit search`, `audit export` | one line `audit integrity notice: ...` on **stderr**, once per command; stdout stays the events, so a pipe or `--json` stays parseable |
@@ -530,11 +532,12 @@ authenticate under the current checkpoint key (or no checkpoint key on the serve
 that **names no range** and says the segments cannot be named (`unauthenticated: true`): it never
 falls back to naming a range from an unsigned record, and never to saying nothing. A closed segment
 that retention purged whole is no longer named. A response that cannot read the seal row is an
-error (HTTP 500), not a response without the notice.
+error (HTTP 500, gRPC `Internal`; a stream fails before its first event), not a response without
+the notice.
 
 The notice is **not** in SIEM delivery, in the secret audit trail (`/api/v1/secrets/{id}/audit`),
-project activity, the RBAC audit log or the dashboard activity feed: those read the same rows
-without it (known limitations).
+project activity, the RBAC audit log (REST or gRPC `GetRBACAuditLogs`) or the dashboard activity
+feed: those read the same rows without it (known limitations).
 
 ## 4. Benign causes first
 
