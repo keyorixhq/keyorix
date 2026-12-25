@@ -104,7 +104,9 @@ var historicalReferences = []HistoricalReference{
 		Why: "a machine identity is a principal that audit rows and attribution columns across the schema name, and it may " +
 			"hold live roles in other projects (a project soft-delete suspends only identities with none), so " +
 			"deleting it with its home project would silently revoke that access. The purge already removes its " +
-			"grants in the purged project (machine_identity_roles.project_id); the project id is never reused",
+			"grants in the purged project (machine_identity_roles.project_id). A restore never issues the purged id to a new " +
+			"project: it raises the projects id counter past every id a historical column still names " +
+			"(server/admin restore_historical_id_floor.go), so no new project inherits the identity",
 	},
 	{
 		Table: "connector_project_bindings", Column: "project_id", Parent: "projects",

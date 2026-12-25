@@ -15,8 +15,8 @@ import (
 
 // A pending global invitation snapshots its project assignments as JSON, which
 // no foreign key protects. Once a project is purged, accepting the invitation
-// must not create a membership or role at the vanished project (the id could be
-// reused after a restore), and must not fail: the other assignments still apply.
+// must not create a membership or role at the vanished project, and must not
+// fail: the other assignments still apply.
 func TestGlobalInvitation_AssignmentToPurgedProjectIsDropped(t *testing.T) {
 	t.Parallel()
 	c, st := newBootstrappedCore(t)

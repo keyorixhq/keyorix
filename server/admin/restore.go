@@ -736,6 +736,9 @@ func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagin
 		if err := raisePostgresAuditIDFloor(tx, floor); err != nil {
 			return err
 		}
+		if err := raisePostgresHistoricalIDFloors(tx); err != nil {
+			return err
+		}
 		if err := writePostgresRestoreToken(tx, token); err != nil {
 			return fmt.Errorf("record the restore's commit token: %w", err)
 		}
@@ -759,7 +762,8 @@ func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagin
 // buildStagedSQLiteRestore creates, migrates and loads the restored database
 // at stagedDB (next to the live one, which stays untouched), moves its
 // audit_events id past auditIDFloor and the restored retention anchor signed
-// with ckptKey, then closes it and folds any WAL into
+// with ckptKey and every parent id past the ids a purge kept as history
+// (raiseSQLiteHistoricalIDFloors), then closes it and folds any WAL into
 // the file so a single rename can install it.
 func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest backupfmt.Manifest, stagingDir string, auditIDFloor int64, ckptKey []byte) (err error) {
 	defer func() {
@@ -794,7 +798,10 @@ func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest back
 		if err != nil {
 			return err
 		}
-		return raiseSQLiteAuditIDFloor(tx, floor)
+		if err := raiseSQLiteAuditIDFloor(tx, floor); err != nil {
+			return err
+		}
+		return raiseSQLiteHistoricalIDFloors(tx)
 	})
 	if loadErr == nil {
 		loadErr = targetDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error

@@ -149,7 +149,7 @@ func purgeProjectReferences(tx *gorm.DB, eligible func() *gorm.DB) error {
 // pending GLOBAL invitation carries (AssignmentsJSON, a JSON list of
 // {ProjectID, Role}). No foreign key protects that text, so without this the
 // invitation, accepted later, would grant a role at a project that no longer
-// exists (or, after a restore reuses the id, at an unrelated one). An
+// exists. An
 // invitation left with no grant at all (no system role, no assignment) is
 // revoked: accepting it would create an account with nothing. Other invitations
 // are untouched; accepted and revoked ones are history.
