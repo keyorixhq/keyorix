@@ -462,8 +462,9 @@ restore into SQLite, so getting an old SQLite-era install onto v0.95.2 on
 Postgres is a 3-hop procedure, not a direct restore:
 
 1. Restore the old binary's v1 archive into an **intermediate SQLite**
-   database, using v0.95.2's `admin restore` (v1 reading is kept
-   indefinitely, see section 4).
+   database, using the `admin restore` of a v0.97.x binary or any earlier
+   release that reads v1. Current releases refuse a v1 archive (section 4,
+   6zzk), so this first hop needs that older binary.
 2. Take a fresh v2 backup of that intermediate SQLite database.
 3. Restore that v2 archive into the real Postgres target.
 
@@ -474,9 +475,9 @@ paths; `target.yaml`: `storage.type: postgres` and an empty database), with the
 same `KEYORIX_MASTER_PASSWORD` throughout:
 
 ```sh
-keyorix-server admin restore --config intermediate.yaml --input old-v1-backup.tar.gz
-keyorix-server admin backup  --config intermediate.yaml --output intermediate-v2.tar.gz
-keyorix-server admin restore --config target.yaml --input intermediate-v2.tar.gz
+keyorix-server admin restore --config intermediate.yaml --input old-v1-backup.tar.gz   # v0.97.x or older binary
+keyorix-server admin backup  --config intermediate.yaml --output intermediate-v2.tar.gz # same older binary
+keyorix-server admin restore --config target.yaml --input intermediate-v2.tar.gz        # the release you upgrade to
 ```
 
 (An earlier revision of this page showed `--output-db`, `--db` and `--target-dsn`;
@@ -499,12 +500,15 @@ skip.
 
 - **v0.95.2 writes only the v2 format.** `admin backup` produces the new
   backend-neutral, NDJSON/logical archive — there is no v1-output mode.
-- **v1 archives still restore.** `admin restore` auto-detects the archive's
-  declared format version and dispatches to the right reader; v1-reading
-  support is kept "until 1.0" per the design doc's own decision
-  (`design-b3-backup-v2.md` §3.6 decision 3). You do not need to convert an
-  old v1 archive before restoring it — `admin restore --input old.tar.gz`
-  works directly on v0.95.2.
+- **v1 archives are refused by current releases.** `admin restore` reads
+  only v2 and refuses an archive in the retired v1 format with `backup
+  archive "<path>" is in the retired v1 format, which this binary no longer
+  reads ...`, changing nothing. A v1 archive carries no manifest signature,
+  and the v1 reader was removed (KFZ-2026-186, section 6zzk). To use one,
+  restore it with a v0.97.x or earlier binary into an intermediate SQLite
+  database, take a v2 backup there, and restore that (section 3). v0.95.2
+  and v0.95.3 still read v1; the design doc's "until 1.0" decision
+  (`design-b3-backup-v2.md` §3.6 decision 3) no longer holds.
 - **v2 supports PostgreSQL.** `admin backup`/`admin restore` now work
   against both SQLite and PostgreSQL targets, not SQLite-only as before.
 - **The manifest signing key depends on the KEK, not on anything global.**
@@ -536,7 +540,8 @@ skip.
   witness behind that mark exists on SQLite only, and it advances only when a signed
   checkpoint is certified; PostgreSQL has none (section 7).
 - **Restoring a v0.95.x backup into this release (#3452).** A backup taken
-  by v0.95.0–v0.95.3 restores directly, on SQLite and on PostgreSQL; no
+  by v0.95.2–v0.95.3 (the releases that write v2; v0.95.0 and v0.95.1 wrote v1,
+  see above) restores directly, on SQLite and on PostgreSQL; no
   intermediate version is needed. Those releases stored a notification
   channel's webhook URL in plaintext (the `url` column); restore loads it,
   then encrypts it under the restored keys and clears the plaintext column
@@ -2427,39 +2432,6 @@ release, although the change is only an added table.
 encrypted column. `keyorix-server admin tls status` prints the CA's fingerprint and the export
 location at any time, from the database, without the keys (`--ca-pem` prints the CA certificate).
 
-## 6zzf. admin restore refuses a v1 backup archive unless --accept-unsigned-v1 is given
-
-From v0.98.0, `admin restore` refuses an archive in the retired v1 format (physical,
-SQLite-only, written by `admin backup` before 2026-09-28) and changes nothing. Up to v0.97.x
-it read a v1 archive directly.
-
-Why: restore chose its reader from the archive's own `format_version`, and a v1 archive
-carries no manifest signature. A signed v2 archive whose database file was edited and then
-relabelled `format_version: 1` skipped the signature check altogether and restored the
-edited rows. Anyone who could change the archive file could do this; no passphrase or KEK
-was needed (KFZ-2026-186).
-
-Who is affected: only an operator who still restores a v1 archive, which in practice means
-the first hop of the SQLite-era upgrade in section 3 ("Upgrading from v0.94.x or v0.93.x").
-Restoring a v2 archive is unchanged.
-
-What you see without the flag: `backup archive "<path>" is in the retired v1 format, which
-carries no manifest signature ... Refusing to restore it.`
-
-What to do: pass `--accept-unsigned-v1` only for a v1 archive whose whole path from the old
-install to this host you trust, restore it into an intermediate SQLite database, and take a
-v2 backup straight away. Restore prints a WARNING that the database file is not
-authenticated. The first hop of section 3 becomes:
-
-```sh
-keyorix-server admin restore --config intermediate.yaml --input old-v1-backup.tar.gz --accept-unsigned-v1
-keyorix-server admin backup  --config intermediate.yaml --output intermediate-v2.tar.gz
-keyorix-server admin restore --config target.yaml --input intermediate-v2.tar.gz
-```
-
-When this note is folded, the section 3 command block and the section 4 bullet "v1 archives
-still restore" change to match it.
-
 ## 6zzg. SQLite now checks the DEK at start, and the schema epoch is unchanged
 
 **New refusal on SQLite.** A populated SQLite database now records which DEK encrypts it (the
@@ -2545,6 +2517,78 @@ from 2 to 3; it is never lowered.
 - Nothing to do for a database that was last served by an older release: the new binary rotates it
   (recorded protocol absent or 2, with or without a `tls_ca` table) and records 3.
 - `admin restore` refuses a target recorded at 3 with an older binary in the same way (UPGRADING §6zs).
+
+## 6zzk. admin restore no longer reads v1 backup archives
+
+From the release that carries this note, `admin restore` refuses an archive in the retired v1 format
+(physical, SQLite-only, written by `admin backup` before 2026-09-28) outright and changes nothing.
+The v1 reader was removed, and there is no flag that brings it back.
+
+Why: a v1 archive carries no manifest signature. Restore chose its reader from the archive's own
+`format_version`, so a signed v2 archive whose database file was edited and relabelled `format_version: 1`
+skipped the signature check altogether (KFZ-2026-186). Keeping the reader behind a flag kept the
+unsigned path alive for no remaining user.
+
+Who is affected: only an operator who still holds a v1 archive. Restoring a v2 archive is unchanged.
+
+What you see: `backup archive "<path>" is in the retired v1 format, which this binary no longer reads ...`.
+
+What to do: restore the v1 archive with a release that still reads it (v0.97.x, or any release before
+this note's) into an intermediate SQLite database, take a v2 backup there, and restore that with this
+release. The first hop of the SQLite-era upgrade therefore needs that older binary, not this one.
+
+Sections 3 and 4 above show the first hop with the older binary.
+
+## 6zzl. SSO-linked accounts can no longer sign in with a local password, TOTP or passkey
+
+**What changes.** An account whose `external_id` starts with `sso:` is refused every local
+sign-in: password, TOTP or recovery code, a passkey as second factor, and passwordless passkey
+sign-in. Such an account was either created just-in-time by an SSO provider with
+`auto_provision`, or is a local account that an SSO sign-in claimed by its verified email.
+These accounts now sign in through their identity provider only, so disabling the user at the
+IdP stops every new sign-in. Before this release the claimed account's old password (and any
+TOTP or passkey it had) kept working after the IdP disabled the user. That was the local-login
+part of SCIM-7 in `docs/security/threat-models/scim-and-sso-accounts.md`.
+
+The refusal is the `401` that path already sends for a failed attempt (`Invalid credentials`
+for a password, `Code not accepted.` for TOTP, `Assertion failed or challenge expired` /
+`Passwordless login failed` for passkeys), so it reveals neither whether the credential was
+right nor that the account is SSO-linked. On the password path a right password is counted
+toward the account lockout exactly like a wrong one; the TOTP and passkey refusals happen
+before the code or assertion is checked.
+
+**Exception: global administrators.** An SSO-linked account that holds a global administrator
+role (directly or through a group) keeps local sign-in, as the break-glass for an IdP outage.
+Because disabling such an administrator at the IdP does not end their local sign-in, the server
+prints a `SECURITY:` line at startup naming each one (`name (id N)`), and
+`admin validate --posture` prints the same list as a warning (not a counted deviation). When one
+of them leaves, suspend them in Keyorix as well: `keyorix user suspend --id <id>`.
+
+**Who is affected, and what to do before upgrading.**
+
+- Users who signed in once with SSO and still use their old local password, TOTP or passkey
+  for the web UI or the CLI must sign in with SSO from now on. List the affected accounts
+  (read-only):
+
+  ```sql
+  SELECT id, username, external_id FROM users
+   WHERE external_id LIKE 'sso:%' AND deleted_at IS NULL;
+  ```
+
+- An install that has since disabled its SSO provider, or whose IdP is unreachable, leaves
+  those non-administrator users with no way to sign in. Re-enable the provider, or, for a user
+  who should keep local sign-in, an administrator can recreate them as a local account.
+- Make sure at least one administrator can sign in without the IdP: either a local
+  (non-SSO) administrator or an SSO-linked global administrator (listed at startup).
+
+**Not changed.** Sessions and personal access tokens that already exist are not revoked by this
+release; an IdP disable still does not end them (see "Offboarding an SSO / JIT account" in
+`docs/CONFIGURATION.md`). SCIM-provisioned accounts (a bare `externalId`, deactivated by SCIM
+itself) and local accounts that never signed in through SSO are unaffected.
+
+**Supersedes.** The old "Group 3: an SSO-claimed native account keeps its local password" in
+`docs/CONFIGURATION.md` ("Offboarding an SSO / JIT account") no longer holds except for global
+administrators, as described above; that section now says so.
 
 ## 7. Rollback
 
