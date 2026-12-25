@@ -625,11 +625,16 @@ func (c *KeyorixCore) resignCarriedHighWater(ctx context.Context, t *auditKeyTra
 	// Only over the mark the record names (pooler-lock-loss.md row 15): when
 	// another holder of the lock wrote a mark since, that mark is not the
 	// one to carry over, and it must not be replaced by this older count.
-	swapped, err := c.storage.CompareAndSetSystemMetadata(ctx, auditHighWaterKey, val, true, auditHighWaterValueSealed(hw, bind, sig))
+	resigned := auditHighWaterValueSealed(hw, bind, sig)
+	swapped, err := c.storage.CompareAndSetSystemMetadata(ctx, auditHighWaterKey, val, true, resigned)
 	if err != nil || !swapped {
 		return false, err
 	}
-	c.bumpWatermark(hw.ChainedEvents)
+	// The host witness mirrors every mark write (settleAuditHighWater), this
+	// one too: left under the old key, `verify-audit` with the new key alone
+	// cannot authenticate it and reads INDETERMINATE (#6114). mirrorAuditWitness
+	// still leaves a witness that certifies more than the database in place.
+	c.settleAuditHighWater(ctx, hw, bind, resigned, hw.ChainedEvents, true)
 	return true, nil
 }
 
