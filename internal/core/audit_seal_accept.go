@@ -149,6 +149,9 @@ type AuditLossPlan struct {
 
 	seal        *auditSeal
 	resumeNamed bool
+	// chain is the sealed chain as the plan walked it (count, head id and
+	// hash); the apply refuses a chain that lost rows since (auditSealPinProblem).
+	chain AuditSealCount
 }
 
 // Describe is the human summary the command prints before confirming.
@@ -261,13 +264,14 @@ func (c *KeyorixCore) PlanAuditLossAcceptance(ctx context.Context, req AuditLoss
 		if err != nil {
 			return nil, err
 		}
-		if err := c.auditLossResumeCheck(ctx, f, last, anchors); err != nil {
+		chain, err := c.auditLossResumeCheck(ctx, f, last, anchors)
+		if err != nil {
 			return nil, err
 		}
 		return &AuditLossPlan{Seq: last.Seq, Gaps: last.Gaps, Truncation: last.Truncation, Before: last.Before, After: last.After,
 			LostEvents: last.LostEvents, Anchor: last.Anchor, Accepted: auditLossResumeAccepted(last, f.state), Unpinned: last.Unpinned,
 			AnchorDirs: reports, AnchorRef: auditLossNewestDirAnchor(anchors, len(f.seals.recs)), AnchorForks: auditLossDirAnchorForks(anchors, len(f.seals.recs)),
-			Resume: true, ResumeDigest: digest, seal: last, resumeNamed: req.ResumeSeal != ""}, nil
+			Resume: true, ResumeDigest: digest, seal: last, resumeNamed: req.ResumeSeal != "", chain: chain}, nil
 	}
 	if req.ResumeSeal != "" {
 		return nil, auditLossRefused("--resume-seal names seal record %s, but no acceptance is unfinished: there is nothing to resume (drop --resume-seal to accept a new loss)", req.ResumeSeal)
@@ -301,6 +305,7 @@ func (c *KeyorixCore) PlanAuditLossAcceptance(ctx context.Context, req AuditLoss
 	}
 	purged := anchorPurgedEvents(f.anchor)
 	plan.After = AuditSealCount{Events: full.ChainedEvents + purged, HeadID: full.HeadID, HeadHash: full.HeadHash, Source: "walk"}
+	plan.chain = plan.After
 
 	if plan.Witness, plan.WitnessNote, err = c.auditLossWitness(f); err != nil {
 		return nil, err
@@ -477,25 +482,26 @@ func (c *KeyorixCore) auditStateBehindSeals(ctx context.Context, n int) (bool, e
 // what the seal recorded as surviving, with its head unchanged (nothing was
 // cut since the record was written). anchors are the directory anchors: one
 // under the current seal list certified the sealed chain, as the witness
-// does; one under an earlier list predates this acceptance.
-func (c *KeyorixCore) auditLossResumeCheck(ctx context.Context, f *auditLossFindings, last *auditSeal, anchors []auditDirAnchor) error {
+// does; one under an earlier list predates this acceptance. It returns the
+// sealed chain it walked, which the apply must still find under the lock.
+func (c *KeyorixCore) auditLossResumeCheck(ctx context.Context, f *auditLossFindings, last *auditSeal, anchors []auditDirAnchor) (AuditSealCount, error) {
 	v, err := c.walkAuditChainGaps(ctx, storage.AuditChainSegment{Anchor: f.anchor}, sealedGaps(f.seals.recs, nil))
 	if err != nil {
-		return err
+		return AuditSealCount{}, err
 	}
 	if !v.Valid {
-		return auditLossRefused("the sealed chain does not verify (%s): investigate before completing seal #%d", v.Reason, last.Seq)
+		return AuditSealCount{}, auditLossRefused("the sealed chain does not verify (%s): investigate before completing seal #%d", v.Reason, last.Seq)
 	}
 	if got := v.ChainedEvents + anchorPurgedEvents(f.anchor); got < last.After.Events {
-		return auditLossRefused("seal #%d recorded %d surviving events, only %d remain: rows were removed since, investigate", last.Seq, last.After.Events, got)
+		return AuditSealCount{}, auditLossRefused("seal #%d recorded %d surviving events, only %d remain: rows were removed since, investigate", last.Seq, last.After.Events, got)
 	}
 	if last.After.HeadID != 0 {
 		hash, found, err := c.storage.AuditEntryHashByID(ctx, last.After.HeadID)
 		if err != nil {
-			return err
+			return AuditSealCount{}, err
 		}
 		if !found || hash != last.After.HeadHash {
-			return auditLossRefused("audit event #%d, the surviving head seal #%d recorded, is missing or rewritten: investigate", last.After.HeadID, last.Seq)
+			return AuditSealCount{}, auditLossRefused("audit event #%d, the surviving head seal #%d recorded, is missing or rewritten: investigate", last.After.HeadID, last.Seq)
 		}
 	}
 	// Rows certified after the seal are not what it recorded as surviving. A
@@ -506,7 +512,7 @@ func (c *KeyorixCore) auditLossResumeCheck(ctx context.Context, f *auditLossFind
 	// seal the loss unrecorded.
 	certs, err := c.auditLossSealedCertifications(ctx, f, last)
 	if err != nil {
-		return err
+		return AuditSealCount{}, err
 	}
 	for _, d := range anchors {
 		if d.seals == len(f.seals.recs) {
@@ -515,7 +521,7 @@ func (c *KeyorixCore) auditLossResumeCheck(ctx context.Context, f *auditLossFind
 	}
 	for _, cert := range certs {
 		if cert.Events > v.ChainedEvents+anchorPurgedEvents(f.anchor) {
-			return auditLossRefused("%s certifies %d events through #%d under seal #%d, only %d remain: rows certified after the seal are gone, which seal #%d did not accept; investigate",
+			return AuditSealCount{}, auditLossRefused("%s certifies %d events through #%d under seal #%d, only %d remain: rows certified after the seal are gone, which seal #%d did not accept; investigate",
 				cert.Source, cert.Events, cert.HeadID, last.Seq, v.ChainedEvents+anchorPurgedEvents(f.anchor), last.Seq)
 		}
 		if cert.HeadID == 0 || (f.anchor != nil && cert.HeadID < f.anchor.RowID) {
@@ -523,14 +529,14 @@ func (c *KeyorixCore) auditLossResumeCheck(ctx context.Context, f *auditLossFind
 		}
 		hash, found, err := c.storage.AuditEntryHashByID(ctx, cert.HeadID)
 		if err != nil {
-			return err
+			return AuditSealCount{}, err
 		}
 		if !found || hash != cert.HeadHash {
-			return auditLossRefused("audit event #%d, certified by %s under seal #%d, is missing or rewritten: rows certified after the seal are gone, which seal #%d did not accept; investigate",
+			return AuditSealCount{}, auditLossRefused("audit event #%d, certified by %s under seal #%d, is missing or rewritten: rows certified after the seal are gone, which seal #%d did not accept; investigate",
 				cert.HeadID, cert.Source, last.Seq, last.Seq)
 		}
 	}
-	return nil
+	return AuditSealCount{Events: v.ChainedEvents + anchorPurgedEvents(f.anchor), HeadID: v.HeadID, HeadHash: v.HeadHash, Source: "walk"}, nil
 }
 
 // auditLossSealedCertifications are the certifications a resumed acceptance
@@ -1150,7 +1156,18 @@ func (c *KeyorixCore) AcceptAuditLoss(ctx context.Context, plan *AuditLossPlan) 
 		}
 		last := set.recs[len(set.recs)-1]
 		res.Digest = last.digest()
+		// The chain must still end on the head the plan walked: a row removed
+		// since is a loss the operator never confirmed, and re-sealing over it
+		// would lower the high-water mark past it. The re-seal walk checks the
+		// rows below the head and the count (resealAuditCheckpoint).
+		pin := plan.chain
+		if why, err := c.auditSealPinProblem(ctx, pin); err != nil {
+			return err
+		} else if why != "" {
+			return fmt.Errorf("accept-loss: the audit chain changed since the plan was made: %s; the seal stays incomplete and reads broken: investigate before re-running", why)
+		}
 		if set.pending {
+			pin.Events++ // the in-chain event below
 			if !c.writeAuditEventFull(ctx, auditSealEvent, nil, nil, nil, "", auditSealEventText(last)) {
 				return fmt.Errorf("accept-loss: the in-chain %s event could not be appended (the seal stays incomplete and reads broken; re-run)", auditSealEvent)
 			}
@@ -1164,7 +1181,7 @@ func (c *KeyorixCore) AcceptAuditLoss(ctx context.Context, plan *AuditLossPlan) 
 		if set.problem != "" {
 			return fmt.Errorf("accept-loss: the seal record does not verify after writing it: %s", set.problem)
 		}
-		cp, hw, err := c.resealAuditCheckpoint(ctx, plan.Resume)
+		cp, hw, err := c.resealAuditCheckpoint(ctx, plan.Resume, pin)
 		if err != nil {
 			return err
 		}
@@ -1184,6 +1201,55 @@ func (c *KeyorixCore) AcceptAuditLoss(ctx context.Context, plan *AuditLossPlan) 
 	return res, nil
 }
 
+// auditSealPinProblem says why the chain no longer holds pin's head row with
+// its hash ("" when it does). pin is the sealed chain a plan walked (count,
+// head id and hash), or the head a repair record named: an acceptance or a
+// repair runs under the exclusive lock, so a head that went missing or changed
+// since is a database writer's doing, and sealing over it would certify the
+// loss unrecorded. A head purged under the authenticated retention anchor is
+// not a loss.
+func (c *KeyorixCore) auditSealPinProblem(ctx context.Context, pin AuditSealCount) (string, error) {
+	if pin.HeadID == 0 {
+		return "", nil
+	}
+	anchor, err := c.loadAuditRetentionAnchor(ctx)
+	if err != nil {
+		return "", err
+	}
+	if anchor != nil && pin.HeadID < anchor.RowID {
+		return "", nil
+	}
+	hash, found, err := c.storage.AuditEntryHashByID(ctx, pin.HeadID)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case !found:
+		return fmt.Sprintf("audit event #%d, the chain head when it was planned, is gone", pin.HeadID), nil
+	case hash != pin.HeadHash:
+		return fmt.Sprintf("audit event #%d, the chain head when it was planned, was rewritten", pin.HeadID), nil
+	}
+	return "", nil
+}
+
+// sealOpName is the command the newest seal record belongs to, for the
+// re-seal's errors: repair-row for a row repair, restart-chain for a segment
+// restart, accept-loss otherwise.
+func (c *KeyorixCore) sealOpName() string {
+	c.auditSealMu.Lock()
+	defer c.auditSealMu.Unlock()
+	n := len(c.auditSealRecs)
+	switch {
+	case n == 0:
+		return "accept-loss"
+	case c.auditSealRecs[n-1].isRepair():
+		return "repair-row"
+	case c.auditSealRecs[n-1].isRestart():
+		return "restart-chain"
+	}
+	return "accept-loss"
+}
+
 func (c *KeyorixCore) sealHook(step string) error {
 	if c.auditSealHook == nil {
 		return nil
@@ -1195,8 +1261,11 @@ func (c *KeyorixCore) sealHook(step string) error {
 // chain under the current seal binding. The mark is overwritten, not advanced:
 // it is lowered to what survives (the accepted loss). The witness is lowered
 // with it only from the binding before the newest seal, and only as far as
-// that seal's record names (auditWitnessLowerProblem).
-func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool) (*models.AuditCheckpoint, string, error) {
+// that seal's record names (auditWitnessLowerProblem). pin is what the
+// caller's plan walked (auditSealPinProblem); a chain that lost rows since is refused
+// before anything is written.
+func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool, pin AuditSealCount) (*models.AuditCheckpoint, string, error) {
+	op := c.sealOpName()
 	anchor, err := c.loadAuditRetentionAnchor(ctx)
 	if err != nil {
 		return nil, "", err
@@ -1206,15 +1275,28 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool) (*
 		return nil, "", err
 	}
 	if !v.Valid {
-		return nil, "", fmt.Errorf("accept-loss: the sealed chain does not verify: %s", v.Reason)
+		return nil, "", fmt.Errorf("%s: the sealed chain does not verify: %s", op, v.Reason)
 	}
 	if v.Reanchored != nil {
 		anchor = v.Reanchored
 	}
 	cp := &models.AuditCheckpoint{ChainedEvents: v.ChainedEvents + anchorPurgedEvents(anchor), HeadID: v.HeadID, HeadHash: v.HeadHash, KeyVersion: c.auditCkptKeyVersion}
+	// Every row up to the pinned head is still chained (the walk verifies and
+	// the head keeps its hash), and nothing above it was removed: what the
+	// plan walked plus its event, plus any retention purge summary since.
+	why, err := c.auditSealPinProblem(ctx, pin)
+	if err != nil {
+		return nil, "", err
+	}
+	if why == "" && cp.ChainedEvents < pin.Events {
+		why = fmt.Sprintf("the plan walked %d events with the in-chain event, the chain now holds %d", pin.Events, cp.ChainedEvents)
+	}
+	if why != "" {
+		return nil, "", fmt.Errorf("%s: the audit chain changed while the seal was written: %s; it stays incomplete and reads broken, investigate", op, why)
+	}
 	bind := c.sealBinding()
 	if cp.Signature, err = c.signCheckpointUnder(cp, bind); err != nil {
-		return nil, "", fmt.Errorf("accept-loss: %w", err)
+		return nil, "", fmt.Errorf("%s: %w", op, err)
 	}
 	// A witness under the current seal list certified rows written after this
 	// seal, and one from before it may count rows the record does not name;
@@ -1224,11 +1306,11 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool) (*
 	recs := c.auditSealRecs
 	c.auditSealMu.Unlock()
 	if len(recs) == 0 {
-		return nil, "", errors.New("accept-loss: no seal record to re-seal under")
+		return nil, "", fmt.Errorf("%s: no seal record to re-seal under", op)
 	}
 	last := recs[len(recs)-1]
 	if why := c.auditWitnessLowerProblem(c.boundSealBindingOf(recs[:len(recs)-1]), bind, last.Before, cp.ChainedEvents, resume); why != "" {
-		return nil, "", fmt.Errorf("accept-loss: %s", why)
+		return nil, "", fmt.Errorf("%s: %s", op, why)
 	}
 	// The row and the mark commit together (AUDIT-ACCEPT-ATOMIC-1): a failure
 	// between them leaves neither, so no checkpoint signed under this seal list
@@ -1243,19 +1325,19 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool) (*
 		}
 		return nil
 	}); err != nil {
-		return nil, "", fmt.Errorf("accept-loss: write the checkpoint and the high-water mark: %w", err)
+		return nil, "", fmt.Errorf("%s: write the checkpoint and the high-water mark: %w", op, err)
 	}
 	c.anchorCheckpoint(ctx, cp)
 	if c.auditHighWaterWitnessPath != "" {
 		// Checked above (auditWitnessLowerProblem) and again right before the
 		// write: the re-seal never lowers a witness that certifies more.
 		if why, err := c.auditWitnessAboveDatabase(ctx, cp, bind); err != nil {
-			return nil, "", fmt.Errorf("accept-loss: %w", err)
+			return nil, "", fmt.Errorf("%s: %w", op, err)
 		} else if why != "" {
-			return nil, "", fmt.Errorf("accept-loss: %s", why)
+			return nil, "", fmt.Errorf("%s: %s", op, why)
 		}
 		if err := writeFileAtomic0600(c.auditHighWaterWitnessPath, []byte(hw)); err != nil {
-			return nil, "", fmt.Errorf("accept-loss: update the rollback-protection witness: %w", err)
+			return nil, "", fmt.Errorf("%s: update the rollback-protection witness: %w", op, err)
 		}
 	}
 	return cp, hw, nil
