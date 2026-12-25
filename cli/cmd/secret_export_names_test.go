@@ -119,7 +119,6 @@ func TestSecretExport_MissingScopeIsUsageError(t *testing.T) {
 	srv, _ := exportNamesServer(t)
 	isolateCredentials(t)
 	setPATCreds(t, srv)
-	t.Cleanup(func() { exportProject, exportEnv = "", "" })
 	code, stderr := runCLIForTest(t, "secret", "export", "--project", "payments", "--env", "", "--format", "json")
 	if code != exitUsage || !strings.Contains(stderr, "--project and --env are both required") {
 		t.Fatalf("code=%d stderr=%q, want usage error", code, stderr)
