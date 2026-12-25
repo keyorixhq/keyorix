@@ -1797,16 +1797,12 @@ no way to turn the bound off. Lower it for issuers that mint short-lived tokens
 
 ## session
 
-Short-lived access tokens with silent refresh. Absent = a 24h access window and a 12h
-absolute ceiling. Only an explicit `absolute_ttl: "0"` removes the ceiling (a session is then
-refreshable indefinitely; startup logs a WARNING and the posture report flags it).
 Short-lived access tokens with silent refresh. Absent = a 24h access window under a 12h
 absolute ceiling, so a session ends 12 hours after sign-in.
 
 ```yaml
 session:
   access_ttl: "30m"     # access-token window before a refresh is needed (default 24h)
-  absolute_ttl: "12h"   # hard cap on total session lifetime; unset = 12h; "0" = no ceiling
   absolute_ttl: "12h"   # hard cap on total session lifetime (default 12h); "0" = no ceiling
 ```
 
@@ -2998,12 +2994,6 @@ For groups 1 to 3, the credentials stay valid until one of these happens:
   complete step: it blocks the local login of an SSO-linked administrator too, and revokes
   sessions and PATs;
 - each PAT reaches its own expiry (a PAT created without one never does);
-- the session lifetime ends. An unset `session.absolute_ttl` means a 12h ceiling after login
-  (`DefaultAbsoluteTTL`); only an explicit `"0"` lets a session be refreshed indefinitely.
-  Lower it (for example `session.absolute_ttl: "4h"`) if you need a tighter bound. It is the
-  existing install-wide key and caps every session, native and SSO
-  alike; there is no SSO-only key yet (`sso.session_absolute_ttl` is only proposed, see
-  below). It bounds sessions only, not PATs and not the local password.
 - the session lifetime ends. `session.absolute_ttl` defaults to **12h**, so a session ends 12
   hours after sign-in unless the install changed it (`"0"` removes the ceiling and is reported
   as a weakened setting; see [session](#session)). It is the existing install-wide key and caps
@@ -3015,11 +3005,6 @@ What an operator must do today:
 
 1. Make "disable the account in Keyorix" a step of the leaver process, for every `sso:`
    account (commands below). Do not rely on the IdP, or on SCIM, for these accounts.
-2. For a claimed native account there is no setting or command that removes its local
-   password while the user stays active: `keyorix user force-password-reset` is **not** a
-   mitigation (the user still authenticates and then sets a new password). Disable the
-   account to close the password path.
-3. Lower `session.absolute_ttl` below its 12h default if you need to, and give PATs of SSO users short expiries.
 2. For an SSO-linked global administrator, whose local sign-in stays open, there is no
    setting or command that removes it while the user stays active: `keyorix user
    force-password-reset` is **not** a mitigation (the user still authenticates and then sets
