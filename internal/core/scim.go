@@ -707,14 +707,21 @@ func applySCIMActiveState(user *models.User, active *bool, deactivated *bool) {
 // member. A target whose sole route to admin authority is membership in a
 // single-member admin group was therefore never recognized as the last admin.
 //
-// LOCKING (#1646, GUARD-2): every caller of this guard wraps the call, plus the
-// deactivating write that follows it, in storage.WithNamedLock(lastAdminGuardLockKey, ...)
-// -- a Postgres advisory lock that serializes the check-then-act sequence across every
-// replica of an HA deployment, not just within one process. That covers SuspendUser
-// (via setAccountState), UpdateUser, DeleteUser, the user-to-machine migration, and
-// both SCIM callers, UpdateSCIMUser and DeprovisionSCIMUser. In the SCIM callers
-// accountStateMu is taken INSIDE the named lock and only provides the in-process
-// #344 clobber protection; it is not what makes the guard cross-replica-safe.
+// Cross-replica serialization (#1646, GUARD-2, NAMEDLOCK-OVERLAP-1): every
+// caller runs this guard and the deactivating write that follows it under
+// storage.WithNamedLock(lastAdminGuardLockKey, ...), a Postgres advisory lock
+// that serializes the check-then-act across every replica of an HA deployment,
+// with accountStateMu nested inside it for the in-process #344 clobber
+// protection. The write transaction then re-runs the guard on the admin grant
+// row locks (fenceLastAdminDeactivationOn), which keeps the invariant in the
+// window where the advisory lock's connection died and a second replica took
+// the key. That holds for the direct API (SuspendUser via setAccountState,
+// UpdateUser, DeleteUser) and for both SCIM paths: UpdateSCIMUser with
+// active=false (its deactivation is scimUpdateUserTx/applySCIMActiveState
+// inside the fenced transaction) and DeprovisionSCIMUser. Guards:
+// TestConcurrency_{UpdateSCIMUser,DeprovisionSCIMUser}_CrossReplicaPostgres_LastAdminGuard
+// (two connections, pg-gated) and TestNamedLockOverlap_UserDeactivation_LastAdminSurvives
+// (the fence alone, with the named lock overlapping).
 func (c *KeyorixCore) guardLastAdminDeactivation(ctx context.Context, targetID uint) error {
 	return guardLastAdminDeactivationOn(ctx, c.storage, targetID)
 }
