@@ -109,8 +109,9 @@ The last command prints `my first secret`. That is the first run. To check the i
 
 ## If something stops you
 
-- `invalid bootstrap token (HTTP 403)` from `system init`: the terminal you ran it in is
-  missing `KEYORIX_BOOTSTRAP_TOKEN_FILE` (step 2).
+- `invalid bootstrap token (HTTP 403)` from `system init`: `KEYORIX_BOOTSTRAP_TOKEN_FILE`
+  must point at the same token file in both terminals. Check the server's terminal (step 3:
+  it was started without the variable, so restart it) and the one you ran `system init` in.
 - `cannot trust the TLS certificate of the Keyorix server` (exit code 6): `KEYORIX_CA_FILE`
   is not set in this terminal (step 4). `login` remembers it afterwards.
 - The server refuses to start: stop it and run `./keyorix-server admin diagnose` in the
