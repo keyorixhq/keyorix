@@ -120,7 +120,8 @@ The last command prints `my first secret`. That is the first run. To check the i
   server's terminal, with the two `export` lines.
 - Everything the install keeps is in this directory. Before you rely on anything stored,
   stop the server (SQLite refuses a backup beside a running server) and take a backup of the
-  database and the keys together, in the server's terminal with the two `export` lines:
+  database and the keys together, from this directory with `KEYORIX_MASTER_PASSWORD_FILE`
+  exported (step 3):
   `./keyorix-server admin backup --output ../keyorix-backup.tar.gz`. Keep the archive off this
   host. To restore into an empty directory with the same config:
   `./keyorix-server admin restore --input ../keyorix-backup.tar.gz`
