@@ -47,10 +47,20 @@ var (
 	cliBuildOnce sync.Once
 	cliBuildPath string
 	cliBuildErr  error
+	cliBuildDir  string
 )
 
+// TestMain removes the directory cliBinary built the CLI into, once every test is done.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if cliBuildDir != "" {
+		_ = os.RemoveAll(cliBuildDir)
+	}
+	os.Exit(code)
+}
+
 // cliBinary builds cli/ (a separate module, outside go.work) into a directory that outlives
-// the first test, once per test binary. It skips with an explicit reason only when the Go
+// the first test, once per test binary (TestMain removes it). It skips with an explicit reason only when the Go
 // toolchain is absent.
 func cliBinary(t *testing.T) string {
 	t.Helper()
@@ -64,6 +74,7 @@ func cliBinary(t *testing.T) string {
 			cliBuildErr = err
 			return
 		}
+		cliBuildDir = dir
 		out := filepath.Join(dir, "keyorix")
 		cmd := exec.Command(goBin, "build", "-o", out, ".")
 		cmd.Dir = filepath.Join("..", "..", "cli")
