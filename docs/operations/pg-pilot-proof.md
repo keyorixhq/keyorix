@@ -719,6 +719,77 @@ exercised beyond the lint, so no chart defect is reported. Next: look at the nod
 logs on a host where `kind create cluster` works (or give the VM a kind node image that starts), then
 run `KEYORIX_K8S_E2E_ONLY=j6 scripts/k8s-e2e/run.sh` first, since it needs only the server and web images.
 
+## 7. Risk register, access review and secret export, native walk (PILOT-WALK-1, 2026-12-25)
+
+Three commands that earlier proof passes left unrun, walked with the real `keyorix-server` and `keyorix`
+binaries built from `main` at `0adcf84da`, each twice: once on SQLite and once on PostgreSQL 16.16 (Homebrew
+build on loopback, `sslmode=disable`). No containers. A fresh instance per backend (`admin init`, `encryption
+init`, `migrate`), the first admin from `system init` with MFA, a second admin (`system_admin`, MFA) for the
+steps that need an independent actor, and a third user with a read-only project role. Passwords, TOTP secrets,
+recovery codes and the key pair of the export were generated for the run and are not shown. The CLI refuses
+absolute paths for `--from-file`, `--file`, `--output` and `--encrypt-for`; the walk used paths relative to the
+working directory. **Both backends gave the same exit code and the same output** (the order in which an import
+assigns ids to the imported secrets differs), so one column of results is shown. Exit codes are the commands' own.
+
+### 7.1 `keyorix risk`
+
+| # | Command | Exit | Relevant output |
+|---|---|---|---|
+| 7.1.1 | `risk list` (empty) | 0 | `No risk exceptions.` |
+| 7.1.2 | `risk add --title ... --category mfa --justification ... --expires 2027-12-31T00:00:00Z` (more than 365 days out) | 1 | `expires_at must be within 365 days (exceptions must sunset and be re-reviewed) (HTTP 400)` |
+| 7.1.3 | `risk add ... --expires 2027-06-30T00:00:00Z --reference "user admin"` | 0 | `Risk exception recorded (id=1), expiring 2027-06-30T00:00:00Z.` |
+| 7.1.4 | `risk approve --id 1`, as the creator | 4 | `the exception's creator cannot approve it (dual control); a different system.write holder must approve (HTTP 403)` |
+| 7.1.5 | `risk approve --id 1`, as the second admin | 0 | `Risk exception 1 approved.` |
+| 7.1.6 | `risk list` | 0 | `[active, approved] #1 Shared admin account (category=mfa, ref="user admin")` and its expiry line |
+| 7.1.7 | `risk add ... --category dormant_access` (id 2), then `risk revoke --id 2` | 0, 0 | `Risk exception 2 revoked.` |
+| 7.1.8 | `risk list --all`, then `risk list` | 0, 0 | `--all`: `[revoked, pending approval] #2 ...` and `[active, approved] #1 ...`; plain: only `#1` |
+
+Item 7.1: **PASS** on both backends. The two refusals (7.1.2, 7.1.4) are the documented controls, not
+defects.
+
+### 7.2 `keyorix access-review`
+
+Project 1 (`default`), alice with `project_viewer`, the first admin with `project_admin`.
+
+| # | Command | Exit | Relevant output |
+|---|---|---|---|
+| 7.2.1 | `access-review --project-id 1` | 0 | `Access review — project 1 (2 grant(s)):` with the two role grants |
+| 7.2.2 | `access-review campaign open --project-id 1 --name "..."` | 0 | `Opened campaign 1 (...) for project 1 — 2 total — 2 pending, 0 attested, 0 revoked.` |
+| 7.2.3 | `access-review campaign close --project-id 1 --campaign-id 1` with items pending | 1 | `2 item(s) still pending — decide them or close with force (HTTP 400)` |
+| 7.2.4 | `access-review attest --project-id 1 --source role --role-id 9 --principal-id 3` | 0 | `Attested role grant for user 3 in project 1.` |
+| 7.2.5 | `campaign decide ... --item-id 1 --action attest` | 0 | `Item 1 attested in campaign 1.` |
+| 7.2.6 | `campaign decide ... --item-id 2 --action attest`, the reviewer being the subject of the item | 1 | `you cannot review your own access; an independent reviewer is required (HTTP 400)` |
+| 7.2.7 | the same decision by the second admin | 0 | `Item 2 attested in campaign 1.` |
+| 7.2.8 | `campaign close`, `campaign list`, `campaign show` | 0, 0, 0 | `Closed campaign 1 — 2 total — 0 pending, 2 attested, 0 revoked.`; the list row has state `closed`; both items `attested` |
+| 7.2.9 | campaign 2: `campaign decide ... --item-id 3 --action revoke --reason "..."`, then `access-review --project-id 1` | 0, 0 | the revoked grant is gone from the listing (1 grant left). The confirmation line reads `Item 3 revokeed in campaign 2.`: wording defect, [#6091](https://github.com/keyorixhq/keyorix/issues/6091) |
+| 7.2.10 | `campaign close --campaign-id 2 --force`, first by the admin whose own item is still pending, then by the second admin | 1, 0 | `you cannot force-close a campaign while your own access item is still pending; an independent reviewer must decide it first (HTTP 400)`; then `Closed campaign 2 — 2 total — 1 pending, 0 attested, 1 revoked.` |
+| 7.2.11 | `access-review revoke --project-id 1 --source role --role-id 9 --principal-id 3` (grant given again first) | 0 | `Revoked role grant for user 3 in project 1.`; the listing no longer shows it |
+
+Item 7.2: **PASS** on both backends; the commands do what their help says and the independence checks hold.
+One defect, the wording in 7.2.9 (#6091); the revoke itself works.
+
+### 7.3 `keyorix secret export`
+
+Three secrets in project 1, environment 1; values written from 0600 files.
+
+| # | Command | Exit | Relevant output |
+|---|---|---|---|
+| 7.3.1 | `secret export --project 1 --env 1 --format dotenv --output ./export/out.env` | 0 | stderr: `WARNING: exported secrets are in plaintext. Handle with care.`, `Exported 3 secrets`; each `NAME=value` line equals the value written |
+| 7.3.2 | the same with `--format json` | 0 | `Exported 3 secrets`; each key equals the value written |
+| 7.3.3 | `secret export --project 1 --env 1 --encrypt-for ./export/walk.pub.pem --output ./export/out.enc.json` (3072-bit RSA key) | 0 | `NOTE: --encrypt-for is set; switching format to encrypted-json.`, `Exported 3 secrets`; the file has the keys `algorithm, ciphertext, encrypted_key, format, nonce` and contains none of the plaintext values |
+| 7.3.4 | `secret import --file ./export/out.enc.json --project 1 --env 2` (no key) | 2 | `is an encrypted export (keyorix-encrypted-export-v1): pass the recipient's RSA private key with --decrypt-with <private-key.pem> to import it` |
+| 7.3.5 | `secret import --file ./export/out.enc.json --decrypt-with ./export/walk.key --project 1 --env 2` | 0 | `Imported 3/3 secrets` |
+| 7.3.6 | `secret export --project 1 --env 2 --format json`, compared with the values written | 0 | all three values equal, byte for byte |
+| 7.3.7 | `secret export --project 1 --format dotenv` (no `--env`) | 2 | `--project and --env are both required` |
+| 7.3.8 | `secret export ... --encrypt-for ./export/nope.pem` (missing key file) | 1 | `failed to write output: read public key "./export/nope.pem": open ./export/nope.pem: no such file or directory` |
+
+Item 7.3: **PASS** on both backends: plain and encrypted exports decrypt and compare equal. The CI snippets in
+[CI_CD.md](../CI_CD.md) pass project and environment names to `--project` and `--env`, which take integer ids:
+`secret export --project default --env development --format dotenv` exits 2 with `invalid argument "default" for
+"--project" flag: must be an integer` ([#6092](https://github.com/keyorixhq/keyorix/issues/6092)).
+
+Not run here: a pty, the container and VM shapes (pending e2e VM).
+
 ## Existing drills, run on PostgreSQL in the same session
 
 Run from `scripts/drills/` at `e1248df7f`, one empty database per run, nothing in the scripts changed
