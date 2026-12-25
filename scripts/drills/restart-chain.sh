@@ -1,19 +1,32 @@
 #!/usr/bin/env bash
-# scripts/drills/restart-chain.sh -- restarting a broken audit chain in a new segment when the
-# modified row has no original (ADR-134, #4824), on a trail the real server bound (DEPLOYBIND-3).
+# shellcheck disable=SC2016  # the SQL bodies below are meant to be single-quoted
+# scripts/drills/restart-chain.sh -- restarting the audit chain in a new segment after a modified
+# row that has no original copy (RESTART-CHAIN-DRILL-1; ADR-134, #4824; AUDIT-RESTART-CMD-2).
 #
-# The real binaries, the way an operator drives them (docs/operator/audit-chain-break-runbook.md §5):
-#   1. a fresh install's first start mints the audit deployment id ("... (marker audit event #N)"), a later
-#      start loads it ("bound to deployment"); the certified trail reads VALID offline;
-#   2. one audit row is changed in place behind keyorix's back: offline reads BROKEN;
-#   3. `admin audit restart-chain` without --confirm prints the plan and writes nothing (before the
-#      binding it refused every server-written trail as "not bound to a deployment id");
-#   4. --confirm --plan <digest> writes the restart: verify-audit reads RESTARTED, never VALID, and
-#      after a start the server writes checkpoints again.
+# The real binaries, the way an operator drives them (docs/operator/audit-chain-break-runbook.md):
+#   1. a fresh install's first start mints the audit deployment id ("... (marker audit event #N)"), a
+#      later start loads it ("bound to deployment", DEPLOYBIND-3); the certified trail reads VALID
+#      offline; a recovery key is generated and a signed anchor (export-checkpoint) is taken before
+#      the change;
+#   2. one audit row is changed in place behind keyorix's back: `verify-audit` exits 1 (BROKEN);
+#   3. `admin audit restart-chain` without --confirm prints the plan and its digest and writes
+#      nothing; a wrong plan digest writes nothing either;
+#   4. with `--confirm --plan <digest>` it closes the segment and opens the next one:
+#      `verify-audit` exits 7 (RESTARTED, never valid); after a start the online status reads
+#      `restarted` and the checkpoints resume;
+#   5. the crash path: a second modified row, a restart whose write stops after the record and the
+#      genesis row (a database trigger refuses the fresh checkpoint): the command exits non-zero,
+#      the chain reads BROKEN offline and online naming `--resume-seal <digest>`, a run on
+#      --confirm alone writes nothing, and `--resume-seal <digest>` completes it: RESTARTED again.
+#
+# Exit codes: 0 = RESTART-CHAIN DRILL PASSED; 1 = a step failed. A plan refused as "not bound to a
+# deployment id" is a failure: the server binds the trail it writes (DEPLOYBIND-3).
 #
 # Usage: [DRILL_BACKEND=postgres DRILL_PG_DSN_FILE=a.txt] [DRILL_SERVER_BIN=... DRILL_CLI_BIN=...] \
 #        scripts/drills/restart-chain.sh
-# On PostgreSQL there is no SQLite witness, so the plan runs with --no-anchor-dir-acknowledged.
+# Postgres changes the audit row with psql when it is on PATH and otherwise with the go-run
+# stand-in tools/pgsql.go. A PostgreSQL trail has no host witness file, so the plan runs with
+# --no-anchor-dir-acknowledged (rollback_check none) there.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -24,39 +37,99 @@ if [ "$DRILL_BACKEND" = "postgres" ] && ! command -v psql >/dev/null; then
     (cd "$DRILL_REPO_ROOT/scripts/drills/tools" && go build -o "$DRILL_DIR/bin/pgsql" pgsql.go) || fail "cannot build pgsql helper"
 fi
 I=inst
-P="$(drill_port 34)"
+P="$(drill_port 91)"
 d="$DRILL_DIR/$I"
 
-# db_sql <exec|query> <sql>: run SQL against the instance database behind keyorix's back.
-db_sql() {
-    if [ "$DRILL_BACKEND" = "postgres" ]; then
-        local url="postgres://$PG_USER@$PG_HOST:$PG_PORT/$PG_DB?sslmode=disable"
-        if command -v psql >/dev/null; then
-            PGPASSWORD="$PG_PASS" psql "$url" -v ON_ERROR_STOP=1 -qAt -c "$2"
+# pg_sql <exec|query> <sql>: psql when installed, else tools/pgsql.go (hosts without a psql client).
+pg_sql() {
+    local url="postgres://$PG_USER@$PG_HOST:$PG_PORT/$PG_DB?sslmode=disable"
+    if command -v psql >/dev/null; then
+        if [ "$1" = exec ]; then
+            PGPASSWORD="$PG_PASS" psql "$url" -v ON_ERROR_STOP=1 -q -c "$2"
         else
-            PGPASSWORD="$PG_PASS" "$DRILL_DIR/bin/pgsql" "$1" "$url" "$2"
+            PGPASSWORD="$PG_PASS" psql "$url" -v ON_ERROR_STOP=1 -At -c "$2"
         fi
     else
-        sqlite3 "$d/keyorix.db" "$2"
+        PGPASSWORD="$PG_PASS" "$DRILL_DIR/bin/pgsql" "$1" "$url" "$2"
     fi
 }
 
-# offline <want-exit>: verify-audit with the checkpoint key; prints the verdict line.
-offline() {
-    local want="$1" rc=0 out
-    out="$(inst_admin "$I" verify-audit --checkpoint-key-file ./ckpt.key 2>&1)" || rc=$?
-    [ "$rc" = "$want" ] || { echo "$out" >&2; fail "verify-audit exited $rc, want $want"; }
-    ok "verify-audit exit $rc: $(grep -m1 '^Verdict:' <<<"$out")"
+# db_exec <sql>: run SQL against the instance database behind keyorix's back.
+db_exec() {
+    if [ "$DRILL_BACKEND" = "postgres" ]; then pg_sql exec "$1"; else sqlite3 "$d/keyorix.db" "$1"; fi
 }
 
-# restart <log> [args]: restart-chain with the recovery key on stdin; returns its exit status.
+# db_query <sql>: one value from the instance database (no headers).
+db_query() {
+    if [ "$DRILL_BACKEND" = "postgres" ]; then pg_sql query "$1"; else sqlite3 "$d/keyorix.db" "$1"; fi
+}
+
+# online_json: GET /api/v1/audit/verify (incremental mode), as the logged-in admin (login_admin
+# after each srv_start).
+online_json() { cli "$I" "$P" audit verify --json 2>&1 || true; }
+
+online_status() {
+    online_json | jq -r '.status // (if .valid then "valid" else "broken" end)' 2>/dev/null || true
+}
+
+# wait_status <want> <seconds>: poll the online status (the checkpoint scheduler ticks every 2s).
+wait_status() {
+    local want="$1" secs="$2" got="" _
+    for _ in $(seq 1 "$secs"); do
+        got="$(online_status)"
+        [ "$got" = "$want" ] && { ok "online status: $got"; return 0; }
+        sleep 1
+    done
+    fail "online status is '$got' after ${secs}s, want '$want'"
+}
+
+# offline <want-exit> [logfile]: verify-audit with the checkpoint key; prints the verdict line and,
+# with a logfile, keeps the whole output there.
+offline() {
+    local want="$1" log="${2:-$DRILL_DIR/offline.log}" rc=0
+    inst_admin "$I" verify-audit --checkpoint-key-file ./ckpt.key >"$log" 2>&1 || rc=$?
+    [ "$rc" = "$want" ] || { cat "$log" >&2; fail "verify-audit exited $rc, want $want"; }
+    ok "verify-audit exit $rc: $(grep -m1 '^Verdict:' "$log")"
+}
+
+# restart <log> [args]: restart-chain with the recovery key on stdin; returns its exit status. The
+# passphrase comes from KEYORIX_MASTER_PASSWORD (the recovery key owns stdin).
 restart() {
     local log="$1"
     shift
     printf '%s\n' "$RK" | inst_admin "$I" audit restart-chain --recovery-key - "$@" >"$log" 2>&1
 }
 
-step "1. provision with a 2s checkpoint schedule; the first start mints the deployment id"
+# bound_check <log>: the plan must not be refused as "not bound to a deployment id": the server
+# mints the id on its first start (DEPLOYBIND-3), so a trail it wrote is always bound.
+bound_check() {
+    if grep -q "not bound to a deployment id" "$1"; then
+        cat "$1" >&2
+        fail "the plan refused the server-written trail as not bound to a deployment id"
+    fi
+}
+
+# expect_refused <log> <text> <what>: the run failed (checked by the caller) and said <text>.
+expect_refused() {
+    grep -q -- "$2" "$1" || { cat "$1" >&2; fail "$3: the refusal does not say '$2'"; }
+    ok "$3 refused: $(grep -m1 -- "$2" "$1" | sed 's/^ *//' | cut -c1-140)"
+}
+
+# plan_digest <log>: the 64-hex digest the plan run printed.
+plan_digest() {
+    sed -n 's/^Plan digest: \([0-9a-f]\{64\}\)$/\1/p' "$1" | head -n 1
+}
+
+# modify_row <min-id-above>: change one ordinary audit row below the newest checkpoint head in
+# place; sets ROW.
+modify_row() {
+    ROW="$(db_query "SELECT MIN(id) FROM audit_events WHERE id > $1 AND event_type NOT LIKE 'system.audit_%' AND id < (SELECT MAX(head_id) FROM audit_checkpoints)")"
+    [ -n "$ROW" ] && [ "$ROW" -gt 0 ] || fail "no ordinary audit row above #$1 and below the checkpoint head"
+    ok "row #$ROW ($(db_query "SELECT event_type FROM audit_events WHERE id = $ROW"))"
+    db_exec "UPDATE audit_events SET description = 'forged by the restart-chain drill' WHERE id = $ROW" >/dev/null
+}
+
+step "1. provision with a 2s checkpoint schedule, seed, certify, recovery key, signed anchor"
 inst_new "$I" "$P"
 printf '\naudit_checkpoints:\n  schedule: "2s"\n' >>"$d/keyorix.yaml"
 srv_start "$I" "$P"
@@ -66,6 +139,7 @@ ok "$(grep -m1 -o 'audit trail bound to deployment .*' "$d/server.log")"
 seed_data "$I" "$P"
 login_admin "$I" "$P"
 cli "$I" "$P" audit checkpoint >/dev/null || fail "audit checkpoint failed"
+wait_status valid 60
 srv_stop "$I"
 : >"$d/server.log"
 srv_start "$I" "$P"
@@ -73,45 +147,135 @@ grep -q 'audit trail bound to deployment [^ ]*$' "$d/server.log" \
     || { tail -30 "$d/server.log" >&2; fail "the second start did not load the deployment id"; }
 ok "second start: $(grep -m1 -o 'audit trail bound to deployment .*' "$d/server.log")"
 srv_stop "$I"
-ok "stored id rows: $(db_sql query "SELECT COUNT(*) FROM system_metadata WHERE key = 'audit_deployment_id'")"
+ok "stored id rows: $(db_query "SELECT COUNT(*) FROM system_metadata WHERE key = 'audit_deployment_id'")"
 inst_admin "$I" audit export-checkpoint-key --output ./ckpt.key >/dev/null || fail "export-checkpoint-key failed"
+inst_admin "$I" audit export-checkpoint --output ./anchor-before-change.json >/dev/null || fail "export-checkpoint failed"
 offline 0
 RK="$(rotate_recovery_key "$I")" || fail "recovery-key rotate failed"
+EVIDENCE="$(shasum -a 256 "$d/ckpt.key" | cut -d' ' -f1)"
+ok "anchor before the change: $(shasum -a 256 "$d/anchor-before-change.json" | cut -c1-16)..."
 
 step "2. change one audit row in place behind keyorix's back"
-ROW="$(db_sql query "SELECT MIN(id) FROM audit_events WHERE id > 5 AND event_type NOT LIKE 'system.audit_%' AND id < (SELECT MAX(head_id) FROM audit_checkpoints)")"
-[ -n "$ROW" ] && [ "$ROW" -gt 0 ] || fail "no ordinary audit row below the checkpoint head"
-ok "row #$ROW ($(db_sql query "SELECT event_type FROM audit_events WHERE id = $ROW"))"
-db_sql exec "UPDATE audit_events SET description = 'forged by the restart-chain drill' WHERE id = $ROW" >/dev/null
-offline 1
+modify_row 5
+offline 1 "$DRILL_DIR/offline-broken.log"
+srv_start "$I" "$P"
+login_admin "$I" "$P"
+wait_status broken 60
+srv_stop "$I"
 
-step "3. the plan without --confirm: printed, nothing written"
-EVIDENCE="$(shasum -a 256 "$d/ckpt.key" | cut -d' ' -f1)"
+step "3. restart-chain without --confirm: the plan, nothing written"
+EXTRA=()
+if [ "$DRILL_BACKEND" = "postgres" ]; then EXTRA+=(--no-anchor-dir-acknowledged); fi
 common=(--expect-first-broken-id "$ROW" --operator drill-oncall --approver drill-security
-    --reason "DRILL-RC1: row $ROW rewritten, no original" --evidence-sha256 "$EVIDENCE")
-[ "$DRILL_BACKEND" = "postgres" ] && common+=(--no-anchor-dir-acknowledged)
+    --reason "DRILL-R1: row $ROW modified, no original" --evidence-sha256 "$EVIDENCE" ${EXTRA[@]+"${EXTRA[@]}"})
+EV1="$(db_query "SELECT COUNT(*) FROM audit_events")"
+CP1="$(db_query "SELECT COUNT(*) FROM audit_checkpoints")"
 if restart "$DRILL_DIR/rc-plan.log" "${common[@]}"; then
     fail "restart-chain wrote without --confirm"
 fi
-grep -q 'not bound to a deployment id' "$DRILL_DIR/rc-plan.log" && { cat "$DRILL_DIR/rc-plan.log" >&2; fail "the plan refused the server-written trail as not bound"; }
-grep -q 're-run with --confirm --plan' "$DRILL_DIR/rc-plan.log" || { cat "$DRILL_DIR/rc-plan.log" >&2; fail "no plan printed"; }
-PLAN="$(grep -o 're-run with --confirm --plan [0-9a-f]\{64\}' "$DRILL_DIR/rc-plan.log" | awk '{print $NF}')"
+bound_check "$DRILL_DIR/rc-plan.log"
+expect_refused "$DRILL_DIR/rc-plan.log" "nothing was written" "the plan without --confirm"
+DIGEST="$(plan_digest "$DRILL_DIR/rc-plan.log")"
+[ -n "$DIGEST" ] || { cat "$DRILL_DIR/rc-plan.log" >&2; fail "the plan does not print its digest"; }
+grep -q "breaks: .* (first #$ROW)" "$DRILL_DIR/rc-plan.log" || { cat "$DRILL_DIR/rc-plan.log" >&2; fail "the plan does not name #$ROW as the first break"; }
+[ "$(db_query "SELECT COUNT(*) FROM audit_events")" = "$EV1" ] || fail "the plan run appended an audit event"
+[ "$(db_query "SELECT COUNT(*) FROM audit_checkpoints")" = "$CP1" ] || fail "the plan run wrote a checkpoint"
 offline 1
-ok "plan printed, nothing written:"
+ok "plan printed, digest ${DIGEST:0:16}..., nothing written:"
 sed 's/^/      /' "$DRILL_DIR/rc-plan.log"
+WRONG="$(printf '%064d' 0)"
+if restart "$DRILL_DIR/rc-wrong.log" "${common[@]}" --confirm --plan "$WRONG"; then
+    fail "restart-chain wrote with a plan digest that is not the plan's"
+fi
+expect_refused "$DRILL_DIR/rc-wrong.log" "nothing was written" "a wrong plan digest"
+[ "$(db_query "SELECT COUNT(*) FROM audit_events")" = "$EV1" ] || fail "the wrong-digest run appended an audit event"
+offline 1
 
-step "4. --confirm --plan: RESTARTED, never VALID; checkpoints resume"
-restart "$DRILL_DIR/rc.log" "${common[@]}" --confirm --plan "$PLAN" \
+step "4. restart-chain --confirm --plan: RESTARTED (exit 7), checkpoints resume"
+restart "$DRILL_DIR/rc.log" "${common[@]}" --confirm --plan "$DIGEST" \
     || { cat "$DRILL_DIR/rc.log" >&2; fail "restart-chain --confirm failed"; }
-sed 's/^/      /' "$DRILL_DIR/rc.log"
-rc=0
-out="$(inst_admin "$I" verify-audit --checkpoint-key-file ./ckpt.key 2>&1)" || rc=$?
-grep -qi '^Verdict:.*restarted' <<<"$out" || { echo "$out" >&2; fail "verify-audit after the restart does not read RESTARTED (exit $rc)"; }
-ok "verify-audit exit $rc: $(grep -m1 '^Verdict:' <<<"$out")"
+grep -q "^Restarted: segment restart seal #1 " "$DRILL_DIR/rc.log" || { cat "$DRILL_DIR/rc.log" >&2; fail "restart-chain did not report the restart"; }
+ok "$(grep -m1 '^Restarted:' "$DRILL_DIR/rc.log" | cut -c1-160)"
+GENESIS="$(sed -n 's/^  genesis row: audit event #\([0-9][0-9]*\)$/\1/p' "$DRILL_DIR/rc.log" | head -n 1)"
+[ -n "$GENESIS" ] || { cat "$DRILL_DIR/rc.log" >&2; fail "restart-chain did not name the genesis row"; }
+offline 7
 srv_start "$I" "$P"
 login_admin "$I" "$P"
+wait_status restarted 60
+cli "$I" "$P" audit verify >"$DRILL_DIR/cli-verify.log" 2>&1 && fail "keyorix audit verify exited 0 on a restarted chain"
+ok "keyorix audit verify: $(head -1 "$DRILL_DIR/cli-verify.log") (non-zero exit)"
 cli "$I" "$P" audit checkpoint >/dev/null || fail "audit checkpoint after the restart failed"
 ok "a checkpoint is written after the restart"
 srv_stop "$I"
+offline 7
+
+step "5. crash path: a second modified row, a restart that stops after its first write"
+srv_start "$I" "$P"
+for _ in 1 2 3 4 5 6; do login_admin "$I" "$P"; done
+cli "$I" "$P" audit checkpoint >/dev/null || fail "audit checkpoint failed"
+srv_stop "$I"
+modify_row "$GENESIS"
+offline 1 "$DRILL_DIR/offline-broken2.log"
+common2=(--expect-first-broken-id "$ROW" --operator drill-oncall --approver drill-security
+    --reason "DRILL-R2: row $ROW modified, no original" --evidence-sha256 "$EVIDENCE" ${EXTRA[@]+"${EXTRA[@]}"})
+if restart "$DRILL_DIR/rc2-plan.log" "${common2[@]}"; then
+    fail "restart-chain wrote without --confirm (second restart)"
+fi
+bound_check "$DRILL_DIR/rc2-plan.log"
+DIGEST2="$(plan_digest "$DRILL_DIR/rc2-plan.log")"
+[ -n "$DIGEST2" ] || { cat "$DRILL_DIR/rc2-plan.log" >&2; fail "the second plan does not print its digest"; }
+# A real failure of the write after the record and the genesis row: a database trigger refuses the
+# fresh checkpoint, so the restart stops at its second write.
+if [ "$DRILL_BACKEND" = "postgres" ]; then
+    db_exec 'CREATE FUNCTION drill_crash_fn() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION '"'injected crash'"'; END $f$; CREATE TRIGGER drill_crash BEFORE INSERT ON audit_checkpoints FOR EACH ROW EXECUTE FUNCTION drill_crash_fn()' >/dev/null
+    drop_crash() { db_exec 'DROP TRIGGER drill_crash ON audit_checkpoints; DROP FUNCTION drill_crash_fn()' >/dev/null; }
+else
+    db_exec "CREATE TRIGGER drill_crash BEFORE INSERT ON audit_checkpoints BEGIN SELECT RAISE(ABORT, 'injected crash'); END" >/dev/null
+    drop_crash() { db_exec "DROP TRIGGER drill_crash" >/dev/null; }
+fi
+CRASH_RE='--resume-seal ([0-9a-f]{64})'
+if restart "$DRILL_DIR/rc2-crash.log" "${common2[@]}" --confirm --plan "$DIGEST2"; then
+    drop_crash
+    cat "$DRILL_DIR/rc2-crash.log" >&2; fail "restart-chain reported success although its checkpoint write was refused"
+fi
+drop_crash
+if ! [[ "$(cat "$DRILL_DIR/rc2-crash.log")" =~ $CRASH_RE ]]; then
+    cat "$DRILL_DIR/rc2-crash.log" >&2; fail "the failed restart does not name --resume-seal"
+fi
+ok "stopped part way: exit non-zero, the error names --resume-seal"
+offline 1 "$DRILL_DIR/offline-unfinished.log"
+if [[ "$(cat "$DRILL_DIR/offline-unfinished.log")" =~ $CRASH_RE ]]; then
+    RSEAL="${BASH_REMATCH[1]}"
+else
+    cat "$DRILL_DIR/offline-unfinished.log" >&2; fail "verify-audit of an unfinished restart does not name --resume-seal"
+fi
+ok "verify-audit names --resume-seal ${RSEAL:0:16}..."
+srv_start "$I" "$P"
+login_admin "$I" "$P"
+wait_status broken 60
+online_json >"$DRILL_DIR/online-unfinished.json"
+grep -q -- "--resume-seal" "$DRILL_DIR/online-unfinished.json" || { cat "$DRILL_DIR/online-unfinished.json" >&2; fail "the online verification of an unfinished restart does not name --resume-seal"; }
+ok "online status broken, naming --resume-seal"
+srv_stop "$I"
+EV2="$(db_query "SELECT COUNT(*) FROM audit_events")"
+CP2="$(db_query "SELECT COUNT(*) FROM audit_checkpoints")"
+if restart "$DRILL_DIR/rc2-habit.log" "${common2[@]}" --confirm --plan "$DIGEST2"; then
+    cat "$DRILL_DIR/rc2-habit.log" >&2; fail "a re-run on --confirm alone completed the unfinished restart"
+fi
+expect_refused "$DRILL_DIR/rc2-habit.log" "nothing was written" "a re-run on --confirm alone"
+grep -q -- "--resume-seal $RSEAL" "$DRILL_DIR/rc2-habit.log" || { cat "$DRILL_DIR/rc2-habit.log" >&2; fail "the re-run does not offer the digest the crash named"; }
+[ "$(db_query "SELECT COUNT(*) FROM audit_events")" = "$EV2" ] || fail "the refused re-run appended an audit event"
+[ "$(db_query "SELECT COUNT(*) FROM audit_checkpoints")" = "$CP2" ] || fail "the refused re-run wrote a checkpoint"
+restart "$DRILL_DIR/rc2-resume.log" --resume-seal "$RSEAL" \
+    || { cat "$DRILL_DIR/rc2-resume.log" >&2; fail "restart-chain --resume-seal failed"; }
+grep -q "^Resumed: segment restart seal #2 (record $RSEAL)" "$DRILL_DIR/rc2-resume.log" \
+    || { cat "$DRILL_DIR/rc2-resume.log" >&2; fail "--resume-seal did not complete the record the crash named"; }
+ok "$(grep -m1 '^Resumed:' "$DRILL_DIR/rc2-resume.log" | cut -c1-160)"
+offline 7
+srv_start "$I" "$P"
+login_admin "$I" "$P"
+wait_status restarted 60
+srv_stop "$I"
+offline 7
 
 drill_end "RESTART-CHAIN DRILL"
