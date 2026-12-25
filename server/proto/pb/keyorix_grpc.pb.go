@@ -1638,7 +1638,11 @@ type AuditServiceClient interface {
 	GetAuditLogs(ctx context.Context, in *GetAuditLogsRequest, opts ...grpc.CallOption) (*GetAuditLogsResponse, error)
 	// Read RBAC-specific audit events
 	GetRBACAuditLogs(ctx context.Context, in *GetRBACAuditLogsRequest, opts ...grpc.CallOption) (*GetRBACAuditLogsResponse, error)
-	// Stream audit events as they occur
+	// Stream audit events as they occur. The response header metadata, sent
+	// before the first event, carries the audit integrity notice under
+	// keyorix-audit-integrity-notice-bin (a serialized AuditIntegrityNotice) once
+	// the chain was restarted (ADR-134 D7); absent on a chain never restarted. A
+	// notice that cannot be read fails the stream with Internal before any event.
 	StreamAuditLogs(ctx context.Context, in *StreamAuditLogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[AuditLog], error)
 	// Verify the tamper-evidence hash chain (ADR-029): re-walk the chain and report
 	// whether the trail is intact, naming the first divergent event on failure.
@@ -1738,7 +1742,11 @@ type AuditServiceServer interface {
 	GetAuditLogs(context.Context, *GetAuditLogsRequest) (*GetAuditLogsResponse, error)
 	// Read RBAC-specific audit events
 	GetRBACAuditLogs(context.Context, *GetRBACAuditLogsRequest) (*GetRBACAuditLogsResponse, error)
-	// Stream audit events as they occur
+	// Stream audit events as they occur. The response header metadata, sent
+	// before the first event, carries the audit integrity notice under
+	// keyorix-audit-integrity-notice-bin (a serialized AuditIntegrityNotice) once
+	// the chain was restarted (ADR-134 D7); absent on a chain never restarted. A
+	// notice that cannot be read fails the stream with Internal before any event.
 	StreamAuditLogs(*StreamAuditLogsRequest, grpc.ServerStreamingServer[AuditLog]) error
 	// Verify the tamper-evidence hash chain (ADR-029): re-walk the chain and report
 	// whether the trail is intact, naming the first divergent event on failure.
