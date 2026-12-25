@@ -22,7 +22,7 @@ To run a migration, start with the shortest path at the top of
 | What | What you'll see |
 |---|---|
 | A Vault secret whose latest version was soft-deleted or destroyed | Listed in the migration report as **skipped**, with the reason — not silently missing |
-| A secret value larger than Keyorix's configured limit | Reported as an error for that one item — the rest of the migration still completes |
+| A secret value larger than Keyorix's configured limit | Listed as `toolarge` for that one item (not written, a notice line after the summary), and counted under `create` in the summary — the rest of the migration still completes |
 
 ## Access control: assisted, reviewed, never silent
 
