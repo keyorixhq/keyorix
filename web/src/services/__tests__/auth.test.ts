@@ -288,50 +288,6 @@ describe('authService.getSSOProviders', () => {
     });
 });
 
-// ── requestPasswordReset ──────────────────────────────────────────────────────
-
-describe('authService.requestPasswordReset', () => {
-    it('resolves when the server confirms with a message', async () => {
-        mockPost.mockResolvedValueOnce({ data: { message: 'Reset link sent' } });
-        await expect(authService.requestPasswordReset({ email: 'a@x.io' })).resolves.toBeUndefined();
-    });
-
-    it('throws when the server omits the message field', async () => {
-        mockPost.mockResolvedValueOnce({ data: {} });
-        await expect(authService.requestPasswordReset({ email: 'a@x.io' })).rejects.toThrow(
-            'Password reset request failed'
-        );
-    });
-
-    it('throws with server message on 422', async () => {
-        mockPost.mockRejectedValueOnce(axiosErr(422, { error: 'Unknown email' }));
-        await expect(authService.requestPasswordReset({ email: 'x@x.io' })).rejects.toThrow('Unknown email');
-    });
-});
-
-// ── confirmPasswordReset ──────────────────────────────────────────────────────
-
-describe('authService.confirmPasswordReset', () => {
-    it('resolves when the server confirms with a message', async () => {
-        mockPost.mockResolvedValueOnce({ data: { message: 'Password updated' } });
-        await expect(authService.confirmPasswordReset({ token: 'tok', password: 'newpass' })).resolves.toBeUndefined();
-    });
-
-    it('throws when the server omits the message field', async () => {
-        mockPost.mockResolvedValueOnce({ data: {} });
-        await expect(authService.confirmPasswordReset({ token: 'tok', password: 'newpass' })).rejects.toThrow(
-            'Password reset failed'
-        );
-    });
-
-    it('throws with server error message on 410 (token expired)', async () => {
-        mockPost.mockRejectedValueOnce(axiosErr(410, { error: 'Token expired' }));
-        await expect(authService.confirmPasswordReset({ token: 'bad', password: 'x' })).rejects.toThrow(
-            'Token expired'
-        );
-    });
-});
-
 // ── endImpersonation ──────────────────────────────────────────────────────────
 
 describe('authService.endImpersonation', () => {
@@ -347,8 +303,8 @@ describe('authService.endImpersonation', () => {
     });
 });
 
-// ── refreshToken / getProfile / password-reset default error messages ────────
-// These four handlers share the `error.response?.data?.error || ...message ||
+// ── refreshToken / getProfile default error messages ─────────────────────────
+// These handlers share the `error.response?.data?.error || ...message ||
 // '<default>'` catch-block pattern. The 401/422/410-with-a-message tests above
 // only exercise the first two operands; hit the final default by rejecting
 // with an axios error that carries neither field.
@@ -362,20 +318,6 @@ describe('default error messages when the server sends neither error nor message
     it('getProfile falls back to "Failed to get profile"', async () => {
         mockGet.mockRejectedValueOnce(axiosErr(500, {}));
         await expect(authService.getProfile()).rejects.toThrow('Failed to get profile');
-    });
-
-    it('requestPasswordReset falls back to "Password reset request failed"', async () => {
-        mockPost.mockRejectedValueOnce(axiosErr(500, {}));
-        await expect(authService.requestPasswordReset({ email: 'a@x.io' })).rejects.toThrow(
-            'Password reset request failed'
-        );
-    });
-
-    it('confirmPasswordReset falls back to "Password reset failed"', async () => {
-        mockPost.mockRejectedValueOnce(axiosErr(500, {}));
-        await expect(authService.confirmPasswordReset({ token: 'tok', password: 'x' })).rejects.toThrow(
-            'Password reset failed'
-        );
     });
 });
 

@@ -43,12 +43,10 @@ vi.mock('../../../store/authStore', () => {
 });
 
 const getSSOProvidersMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
-const requestPasswordResetMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../services/auth', () => ({
     authService: {
         getSSOProviders: (...args: unknown[]) => getSSOProvidersMock(...args),
-        requestPasswordReset: (...args: unknown[]) => requestPasswordResetMock(...args),
     },
 }));
 
@@ -80,7 +78,6 @@ beforeEach(() => {
     setErrorMock.mockReset();
     rehydrateMock.mockReset().mockResolvedValue(undefined);
     getSSOProvidersMock.mockReset().mockResolvedValue([]);
-    requestPasswordResetMock.mockReset();
     navigateMock.mockReset();
 });
 
@@ -333,63 +330,14 @@ describe('LoginPage', () => {
         expect(screen.queryByRole('link', { name: /Sign in with/ })).not.toBeInTheDocument();
     });
 
-    it('switches to the password-reset form via the "Forgot password?" link', async () => {
+    it('offers no password-reset form: the user is told to ask an administrator (F12)', async () => {
         render(<LoginPage />);
 
         await waitFor(() => expect(getSSOProvidersMock).toHaveBeenCalled());
-        fireEvent.click(screen.getByText('Forgot password?'));
-
-        expect(screen.getByText('Reset Password')).toBeInTheDocument();
-        expect(screen.queryByTestId('username-input')).not.toBeInTheDocument();
-    });
-
-    it('requests a password reset and shows the success state', async () => {
-        requestPasswordResetMock.mockResolvedValue(undefined);
-        render(<LoginPage />);
-
-        fireEvent.click(screen.getByText('Forgot password?'));
-        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'dana@example.com' } });
-        fireEvent.click(screen.getByText('Send Reset Link'));
-
-        await waitFor(() => expect(requestPasswordResetMock).toHaveBeenCalledWith({ email: 'dana@example.com' }));
-        expect(await screen.findByText('Reset Link Sent')).toBeInTheDocument();
-    });
-
-    it('surfaces the Error message when the password-reset request fails', async () => {
-        requestPasswordResetMock.mockRejectedValue(new Error('No account with that email'));
-        render(<LoginPage />);
-
-        fireEvent.click(screen.getByText('Forgot password?'));
-        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'dana@example.com' } });
-        fireEvent.click(screen.getByText('Send Reset Link'));
-
-        expect(await screen.findByText('No account with that email')).toBeInTheDocument();
-    });
-
-    it('falls back to a generic message when the password-reset rejection is not an Error', async () => {
-        requestPasswordResetMock.mockRejectedValue('network down');
-        render(<LoginPage />);
-
-        fireEvent.click(screen.getByText('Forgot password?'));
-        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'dana@example.com' } });
-        fireEvent.click(screen.getByText('Send Reset Link'));
-
-        expect(await screen.findByText('Password reset failed')).toBeInTheDocument();
-    });
-
-    it('returns to the login form via "Back to Login", clearing any reset error', async () => {
-        requestPasswordResetMock.mockRejectedValue(new Error('No account with that email'));
-        render(<LoginPage />);
-
-        fireEvent.click(screen.getByText('Forgot password?'));
-        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'dana@example.com' } });
-        fireEvent.click(screen.getByText('Send Reset Link'));
-        expect(await screen.findByText('No account with that email')).toBeInTheDocument();
-
-        fireEvent.click(screen.getByText('Back to Login'));
-
+        expect(screen.queryByText('Forgot password?')).not.toBeInTheDocument();
+        expect(screen.queryByText('Reset Password')).not.toBeInTheDocument();
+        expect(screen.getByTestId('lost-password-hint')).toHaveTextContent(/Ask a Keyorix administrator/);
         expect(screen.getByTestId('username-input')).toBeInTheDocument();
-        expect(screen.queryByText('No account with that email')).not.toBeInTheDocument();
     });
 
     it('ignores a late SSO providers response after the component unmounts', async () => {
@@ -407,9 +355,4 @@ describe('LoginPage', () => {
         // cleanup flips `active` to false, so the .then callback is a no-op).
         await expect(pending).resolves.toEqual(['google']);
     });
-
-    // NOTE: handlePasswordReset (lines 56-67) and the onBack callback passed to
-    // PasswordResetForm (lines 146-149) are unreachable for the same reason as the
-    // BUG documented above — mode never becomes 'reset', so PasswordResetForm (and
-    // its callback props) never mount. Left uncovered deliberately.
 });

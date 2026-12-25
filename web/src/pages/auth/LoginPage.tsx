@@ -1,15 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router';
-import { LoginForm, MfaChallengeForm, PasswordResetForm, useAuth } from '../../features/auth';
+import { LoginForm, MfaChallengeForm, useAuth } from '../../features/auth';
 import { authService } from '../../services/auth';
-import { LoginFormData, PasswordResetRequest } from '../../types';
+import { LoginFormData } from '../../types';
 import { ROUTES } from '../../constants';
 import { isSafeReturnTo } from '../../utils/routing';
 import { ssoErrorBanner } from '../../utils/ssoError';
 import { userOwesMfaEnrolment } from '../../features/auth/setup';
 import { MFA_ENROLMENT_URL } from '../../services/client';
 
-type AuthMode = 'login' | 'reset' | 'reset-success' | 'mfa';
+type AuthMode = 'login' | 'mfa';
 
 export const LoginPage: React.FC = () => {
     const navigate = useNavigate();
@@ -18,8 +18,6 @@ export const LoginPage: React.FC = () => {
         useAuth();
 
     const [mode, setMode] = useState<AuthMode>('login');
-    const [resetLoading, setResetLoading] = useState(false);
-    const [resetError, setResetError] = useState<string | null>(null);
     const [ssoProviders, setSsoProviders] = useState<string[]>([]);
     const ssoError = new URLSearchParams(location.search).get('sso_error');
     // G65: authStore.logout() redirects here via window.location.href (a hard
@@ -71,7 +69,6 @@ export const LoginPage: React.FC = () => {
 
     useEffect(() => {
         clearError();
-        setResetError(null);
     }, [mode, clearError]);
 
     const handleLogin = async (data: LoginFormData) => {
@@ -94,19 +91,6 @@ export const LoginPage: React.FC = () => {
     const handleBackToLogin = () => {
         clearMfaChallenge();
         setMode('login');
-    };
-
-    const handlePasswordReset = async (data: PasswordResetRequest) => {
-        setResetLoading(true);
-        setResetError(null);
-        try {
-            await authService.requestPasswordReset(data);
-            setMode('reset-success');
-        } catch (error) {
-            setResetError(error instanceof Error ? error.message : 'Password reset failed');
-        } finally {
-            setResetLoading(false);
-        }
     };
 
     if (isLoading && isAuthenticated) {
@@ -178,12 +162,7 @@ export const LoginPage: React.FC = () => {
                                     {ssoErrorBanner(ssoError)}
                                 </div>
                             )}
-                            <LoginForm
-                                onSubmit={handleLogin}
-                                isLoading={isLoading}
-                                error={error}
-                                onForgotPassword={() => setMode('reset')}
-                            />
+                            <LoginForm onSubmit={handleLogin} isLoading={isLoading} error={error} />
                             {ssoProviders.length > 0 && (
                                 <div className="mt-6">
                                     <div className="relative flex items-center my-4">
@@ -222,18 +201,6 @@ export const LoginPage: React.FC = () => {
                             onBack={handleBackToLogin}
                             isLoading={isLoading}
                             error={error}
-                        />
-                    )}
-                    {(mode === 'reset' || mode === 'reset-success') && (
-                        <PasswordResetForm
-                            onSubmit={handlePasswordReset}
-                            onBack={() => {
-                                setMode('login');
-                                setResetError(null);
-                            }}
-                            isLoading={resetLoading}
-                            error={resetError}
-                            success={mode === 'reset-success'}
                         />
                     )}
                 </div>

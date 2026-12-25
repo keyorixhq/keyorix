@@ -103,7 +103,7 @@ export const matchesRoutePrefix = (path: string, route: string): boolean =>
  * Checks if a route requires authentication
  */
 export const isProtectedRoute = (path: string): boolean => {
-    const publicRoutes = [ROUTES.LOGIN, '/auth', '/forgot-password', '/reset-password'];
+    const publicRoutes = [ROUTES.LOGIN, '/auth'];
 
     return !publicRoutes.some((route) => matchesRoutePrefix(path, route));
 };

@@ -173,9 +173,12 @@ describe('isProtectedRoute', () => {
         expect(isProtectedRoute(ROUTES.LOGIN)).toBe(false);
         expect(isProtectedRoute('/auth')).toBe(false);
         expect(isProtectedRoute('/auth/callback')).toBe(false);
-        expect(isProtectedRoute('/forgot-password')).toBe(false);
-        expect(isProtectedRoute('/reset-password')).toBe(false);
-        expect(isProtectedRoute('/reset-password/some-token')).toBe(false);
+    });
+
+    it('no longer treats the removed /forgot-password and /reset-password routes as public (F12)', () => {
+        expect(isProtectedRoute('/forgot-password')).toBe(true);
+        expect(isProtectedRoute('/reset-password')).toBe(true);
+        expect(isProtectedRoute('/reset-password/some-token')).toBe(true);
     });
 
     it('treats other routes as protected', () => {
