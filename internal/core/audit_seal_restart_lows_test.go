@@ -127,3 +127,47 @@ func TestRestartChain_Completion_Recorded(t *testing.T) {
 		f.agree(auditverify.VerdictRestarted)
 	})
 }
+
+// TestRestartChain_CompletedThenPutBack_NotUnfinished: a completed restart
+// whose verification state is later put back (an older row restored over it)
+// or removed is diagnosed as completed and put back, naming the completion
+// event, never as an unfinished restart. It still reads broken, and
+// --resume-seal certifies it again.
+func TestRestartChain_CompletedThenPutBack_NotUnfinished(t *testing.T) {
+	for _, how := range []string{"older row", "row removed"} {
+		t.Run(how, func(t *testing.T) {
+			f := brokenAtFive(t)
+			// A state row from before the restart, as a running server keeps one.
+			err := f.c.updateAuditVerifyState(f.ctx, func(*auditVerifyState) *auditVerifyFailure { return nil })
+			require.NoError(t, err)
+			old, found, err := f.c.storage.GetSystemMetadata(f.ctx, auditVerifyStateKey)
+			require.NoError(t, err)
+			require.True(t, found, "the verification saved a state before the restart")
+			line, digest := f.signedRestart(5)
+			_, err = f.c.ApplyAuditSegmentRestart(f.ctx, line, f.writer())
+			require.NoError(t, err)
+			f.agree(auditverify.VerdictRestarted)
+			if how == "older row" {
+				f.exec("UPDATE system_metadata SET value = ? WHERE key = ?", old, auditVerifyStateKey)
+			} else {
+				f.exec("DELETE FROM system_metadata WHERE key = ?", auditVerifyStateKey)
+			}
+
+			p, err := f.c.AuditSegmentRestartUnfinished(f.ctx)
+			require.NoError(t, err)
+			require.NotNil(t, p, "the state lacks the restart: --resume-seal can certify it again")
+			rep, err := f.c.AuditVerificationStatus(f.ctx)
+			require.NoError(t, err)
+			why := rep.StateReason + " " + rep.Reason
+			t.Logf("%s: %s", rep.Status, why)
+			assert.Equal(t, AuditVerifyStatusBroken, rep.Status, "%+v", rep)
+			assert.Contains(t, why, "segment restart #1 (record "+digest+") completed at audit event #")
+			assert.Contains(t, why, "--resume-seal "+digest)
+			assert.NotContains(t, why, "is unfinished")
+
+			_, err = f.c.ResumeAuditSegmentRestart(f.ctx, digest)
+			require.NoError(t, err)
+			assert.Len(t, f.restartCompletions(), 2, "the --confirm completion, then the resume")
+		})
+	}
+}

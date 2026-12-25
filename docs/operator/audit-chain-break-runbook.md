@@ -967,6 +967,15 @@ after the break is not notarised: decide soon.
    Fix what failed and run it. `--resume-seal` takes only the recovery key and the passphrase, and
    a resume that fails again prints the same command. `admin verify-audit` names the digest too.
 
+   A completed restart, or a resume, appends a `system.audit_chain_restart_completed` event
+   ("Audit chain restart completed") that names the record digest and says whether it was
+   `completed by restart-chain --confirm` or `resumed with restart-chain --resume-seal <digest>`.
+   If the verification state later loses the restart (an older row put back over it, or the row
+   removed), the chain reads broken with "segment restart #N (record <digest>) completed at audit
+   event #M, but the persisted verification state does not carry it", not "is unfinished". The
+   restart did finish: find out who restored the state row before you run `--resume-seal <digest>`
+   to certify it again.
+
 ## 8. Gaps in the product today
 
 - **Whole-trail rollback.** Someone with write access to the database and an older copy of it

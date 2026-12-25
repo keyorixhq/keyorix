@@ -131,7 +131,11 @@ func TestRestartChain_UnfinishedThenResume(t *testing.T) {
 	restartChainConfirm, restartChainPlanDigest = false, ""
 	_, err = e.run(t)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "complete it with --resume-seal "+digest)
+	// The --confirm run completed (its completion event is #11): the removed
+	// row reads as put back over a completed restart, not as unfinished.
+	assert.Contains(t, err.Error(), "completed at audit event #11")
+	assert.Contains(t, err.Error(), "certify it again with --resume-seal "+digest)
+	assert.NotContains(t, err.Error(), "is unfinished")
 
 	resetRestartChainFlags(t)
 	restartChainRecoveryKey, restartChainResumeSeal = "-", restartDiffWrongDigest

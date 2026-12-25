@@ -224,3 +224,43 @@ func TestRestartChain_Resume_Recorded(t *testing.T) {
 		assert.Equal(t, "restarted", string(rep.Status), "%+v", rep)
 	})
 }
+
+// TestRestartChain_CompletedThenPutBack_NotUnfinished: after a completed
+// restart, its verification state row is removed (the core test also puts an
+// older row back). The command and the status name the completed restart and
+// its completion event, not an unfinished one, and --resume-seal certifies it
+// again.
+func TestRestartChain_CompletedThenPutBack_NotUnfinished(t *testing.T) {
+	raRun(t, func(t *testing.T, e *raEnv) {
+		e.lowsPlannedRestart(t)
+		out, err := e.lowsRunRestartChain(t)
+		require.NoError(t, err, out)
+		resetRestartChainFlags(t)
+		require.NoError(t, e.srcDB(t).Where("key = ?", "audit_verification_state").Delete(&models.SystemMetadata{}).Error)
+
+		p, err := e.c.AuditSegmentRestartUnfinished(context.Background())
+		require.NoError(t, err)
+		require.NotNil(t, p)
+		rep, err := e.c.AuditVerificationStatus(context.Background())
+		require.NoError(t, err)
+		why := rep.StateReason + " " + rep.Reason
+		assert.Equal(t, "broken", string(rep.Status), "%+v", rep)
+		assert.Contains(t, why, "(record "+p.Digest+") completed at audit event #")
+		assert.NotContains(t, why, "is unfinished")
+
+		restartChainSetFlags(9)
+		out, err = e.lowsRunRestartChain(t)
+		require.Error(t, err, out)
+		t.Logf("new restart: %v", err)
+		assert.Contains(t, err.Error(), "completed at audit event #")
+		assert.Contains(t, err.Error(), "--resume-seal "+p.Digest)
+		assert.NotContains(t, err.Error(), "is unfinished")
+
+		resetRestartChainFlags(t)
+		restartChainRecoveryKey, restartChainResumeSeal = "-", p.Digest
+		out, err = e.lowsRunRestartChain(t)
+		require.NoError(t, err, out)
+		resetRestartChainFlags(t)
+		assert.Len(t, e.lowsRestartCompletions(t), 2)
+	})
+}

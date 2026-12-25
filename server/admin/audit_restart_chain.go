@@ -311,6 +311,10 @@ func restartChain(ctx context.Context, db *auditverify.DB, key []byte, t restart
 		}
 		return printRestartResult(res, t.anchorDir, "Resumed")
 	}
+	if pending != nil && !pending.NewSegmentBroken && pending.CompletedAt != 0 {
+		return fmt.Errorf("nothing was written: segment restart #%d (seal #%d) completed at audit event #%d, but the persisted verification state no longer carries it (an older row put back over the completed restart, or the row removed) and its segment %d walks cleanly; find out who restored it, then certify it again with --resume-seal %s",
+			pending.Segment-1, pending.Seq, pending.CompletedAt, pending.Segment, pending.Digest)
+	}
 	if pending != nil && !pending.NewSegmentBroken {
 		return fmt.Errorf("nothing was written: segment restart #%d (seal #%d) is unfinished and its segment %d walks cleanly; complete it with --resume-seal %s",
 			pending.Segment-1, pending.Seq, pending.Segment, pending.Digest)
