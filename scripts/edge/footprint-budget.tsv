@@ -35,3 +35,4 @@ linux/arm	airgap	61000000	-
 # 2026-12-24: darwin/arm64 airgap raised 60,800,000 -> 61,300,000 and linux/arm64 airgap 59,100,000 -> 59,600,000. main (e5236e701) already measured
 # 60,832,530 and 59,113,632, over both rows (merge_group runs of #6047 and #6024 failed edge-builds on them); #6047 (gRPC audit integrity notice proto
 # messages) adds 384 and 65,536 bytes (60,832,914 / 59,179,168, the CI values). Ordinary growth while edge-builds was skipped, not an accidental link-in. About 0.7% headroom.
+# 2026-12-24: darwin/arm64 airgap raised 60,800,000 -> 61,300,000 and linux/arm64 airgap 59,100,000 -> 59,600,000. main at 229e153b5 measured 60,866,434 (66 KB over) and 59,179,168 (79 KB over): ordinary growth across several merges (audit restart chain, purge, docs-driven code) while edge-builds was skipped (it only runs on go.mod PRs). Not an accidental link-in. About 0.7% headroom.
