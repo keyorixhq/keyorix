@@ -85,7 +85,7 @@ type site struct {
 var sites = []site{
 	{"api-bearer-token", "server/http/router.go:1645 (metrics); operator/cmd/main.go:214; internal/k8ssync/health.go:139", "ct", 43, "base64 token body after 'Bearer '"},
 	{"scim-token", "internal/core/rules/scim_token.go:95; server/middleware/scim.go:28", "ct", 43, "SCIM bearer token"},
-	{"csrf-token", "server/middleware/csrfguard/csrfguard.go:57", "ct", 64, "CSRF double-submit cookie value"},
+	{"csrf-token", "server/middleware/csrfguard/keyring.go:164", "ct", 43, "session-bound CSRF token MAC (base64url HMAC-SHA256)"},
 	{"bootstrap-token", "internal/core/auth_bootstrap.go:271", "ct", 43, "cluster bootstrap token"},
 	{"mfa-totp-code", "internal/core/mfa.go:828", "ct", 6, "6-digit TOTP / recovery code"},
 	{"recovery-key-hash", "internal/recoverykey/recoverykey.go:141", "ct", 64, "hex-encoded recovery-key hash"},

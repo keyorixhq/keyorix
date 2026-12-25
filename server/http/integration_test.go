@@ -1140,10 +1140,10 @@ func TestCSRF_RequiredForCookieAuthenticatedMutations(t *testing.T) {
 
 // TestCSRF_RequiredForLogout is the dedicated regression test the security
 // review's frontend adversarial pass flagged as missing: unlike every other
-// mutating route (covered by the group-wide r.Use(RequireCSRF) at
+// mutating route (covered by the group-wide r.Use(csrf.Require) at
 // router.go's /api/v1 registration, which TestCSRF_RequiredForCookieAuthenticatedMutations
 // above would catch losing), POST /auth/logout is wired individually
-// (r.With(customMiddleware.RequireCSRF).Post("/auth/logout", ...)) because it
+// (r.With(csrf.Require).Post("/auth/logout", ...)) because it
 // lives in the pre-session route group alongside login/refresh/SSO, which are
 // correctly NOT CSRF-gated (no session cookie exists yet at that point).
 // Nothing previously asserted that lone .With(...) call is still there --
@@ -1645,7 +1645,7 @@ func TestSessionCookieAttrs_AcrossAuthFlows(t *testing.T) {
 	_ = endResp.Body.Close()
 
 	// Logout, of the restored admin session. /auth/logout requires CSRF
-	// (router.go applies RequireCSRF individually to this route).
+	// (router.go applies csrf.Require individually to this route).
 	logoutReq, err := http.NewRequest(http.MethodPost, server.URL+"/auth/logout", nil)
 	require.NoError(t, err)
 	logoutReq.Header.Set("X-CSRF-Token", csrfCookieValue(t, client, server.URL))
