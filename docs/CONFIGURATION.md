@@ -1800,12 +1800,29 @@ no way to turn the bound off. Lower it for issuers that mint short-lived tokens
 Short-lived access tokens with silent refresh. Absent = a 24h access window and a 12h
 absolute ceiling. Only an explicit `absolute_ttl: "0"` removes the ceiling (a session is then
 refreshable indefinitely; startup logs a WARNING and the posture report flags it).
+Short-lived access tokens with silent refresh. Absent = a 24h access window under a 12h
+absolute ceiling, so a session ends 12 hours after sign-in.
 
 ```yaml
 session:
   access_ttl: "30m"     # access-token window before a refresh is needed (default 24h)
   absolute_ttl: "12h"   # hard cap on total session lifetime; unset = 12h; "0" = no ceiling
+  absolute_ttl: "12h"   # hard cap on total session lifetime (default 12h); "0" = no ceiling
 ```
+
+`absolute_ttl` is the ceiling that refreshing the access window can never extend a session
+past. Unset or `""` gives the default, `12h`. Any other Go duration is used as written; an
+unparseable or negative value is refused at start-up. `"0"` (or `"0s"`) switches the ceiling
+off, so a session can be refreshed indefinitely. That is a weakened setting, reported in
+three places: the server logs `WARNING: session.insecure_disable_absolute_ceiling is in
+effect (true) ...` at every start, the start-to-start posture snapshot records it (a change
+writes a `security.posture_setting_changed` audit event), and `keyorix admin validate
+--posture` lists it as a deviation. `session.insecure_disable_absolute_ceiling` is the name
+those reports use, not a config key: the only key is `session.absolute_ttl: "0"`, and
+removing it restores the 12h default. `admin validate --posture` also warns when
+`absolute_ttl` is longer than 7 days (168h) and when `access_ttl` is longer than 24h. Upgrade
+note, including how sessions open at the upgrade are treated:
+[upgrading.d/session-absolute-ttl-default-12h.md](upgrading.d/session-absolute-ttl-default-12h.md).
 
 ### "Last used" / "last seen" freshness (not configurable)
 
@@ -2960,12 +2977,16 @@ these accounts. What is true today:
   reaches Keyorix: there is no SCIM push, no back-channel logout, no single logout and no
   scheduled re-check of the IdP account. Disabling the user at the IdP only stops their
   *next* SSO sign-in. Sessions and PATs they already hold keep working.
-- **Group 3: an SSO-claimed native account keeps its local password.** Claiming writes only
-  `external_id`; the old password hash stays and the password login does not look at
-  `external_id`. A leaver who knew that password can sign in with it, and mint new sessions
-  and PATs, after the IdP has disabled them. Verified on 2026-12-08 against `main`: a native
-  user claimed through the SSO resolve step still passed `VerifyPasswordCredentials` with
-  the old password. (JIT-created accounts are not affected: they get a random password.)
+- **Group 3: an SSO-linked global administrator keeps local sign-in.** Every other `sso:`
+  account, JIT-created or a native account claimed by an SSO sign-in, is refused every local
+  sign-in (password, TOTP or recovery code, a passkey as second factor, passwordless passkey),
+  with the same `401` a wrong credential gets, so disabling the user at the IdP stops every
+  new sign-in. An `sso:` account that holds a global administrator role (directly or through
+  a group) is the exception: it keeps its local path as the break-glass for an IdP outage, so
+  disabling such an administrator at the IdP does not end their local sign-in. The server
+  prints a `SECURITY:` line at every start naming each of them (`name (id N)`), and
+  `admin validate --posture` prints the same list as a warning (not a counted deviation).
+  Details and the pre-upgrade checks: [UPGRADING.md §6zzl](UPGRADING.md#6zzl-sso-linked-accounts-can-no-longer-sign-in-with-a-local-password-totp-or-passkey).
 - **An IdP ending a session is not honoured.** Keyorix stores no IdP token or session id
   (only the `id_token` of the code exchange is read, with no `offline_access` scope), so a
   user logging out at the IdP, or an administrator killing their IdP session, does not end
@@ -2974,7 +2995,8 @@ these accounts. What is true today:
 For groups 1 to 3, the credentials stay valid until one of these happens:
 
 - a Keyorix administrator suspends, deactivates or deletes the user (below). This is the only
-  complete step: it blocks the local password login too, and revokes sessions and PATs;
+  complete step: it blocks the local login of an SSO-linked administrator too, and revokes
+  sessions and PATs;
 - each PAT reaches its own expiry (a PAT created without one never does);
 - the session lifetime ends. An unset `session.absolute_ttl` means a 12h ceiling after login
   (`DefaultAbsoluteTTL`); only an explicit `"0"` lets a session be refreshed indefinitely.
@@ -2982,6 +3004,12 @@ For groups 1 to 3, the credentials stay valid until one of these happens:
   existing install-wide key and caps every session, native and SSO
   alike; there is no SSO-only key yet (`sso.session_absolute_ttl` is only proposed, see
   below). It bounds sessions only, not PATs and not the local password.
+- the session lifetime ends. `session.absolute_ttl` defaults to **12h**, so a session ends 12
+  hours after sign-in unless the install changed it (`"0"` removes the ceiling and is reported
+  as a weakened setting; see [session](#session)). It is the existing install-wide key and caps
+  every session, native and SSO alike; there is no SSO-only key yet
+  (`sso.session_absolute_ttl` is only proposed, see below). It bounds sessions only, not PATs
+  and not the local password.
 
 What an operator must do today:
 
@@ -2992,6 +3020,12 @@ What an operator must do today:
    mitigation (the user still authenticates and then sets a new password). Disable the
    account to close the password path.
 3. Lower `session.absolute_ttl` below its 12h default if you need to, and give PATs of SSO users short expiries.
+2. For an SSO-linked global administrator, whose local sign-in stays open, there is no
+   setting or command that removes it while the user stays active: `keyorix user
+   force-password-reset` is **not** a mitigation (the user still authenticates and then sets
+   a new password). Suspend the account (`keyorix user suspend --id <id>`) to close it.
+3. Keep `session.absolute_ttl` at its 12h default or lower (do not set it to `"0"`), and give
+   PATs of SSO users short expiries.
 
 What is planned, none of it implemented yet (design:
 [jit-offboarding.md](design/jit-offboarding.md), follow-ups F1 to F4): a per-provider opt-in
