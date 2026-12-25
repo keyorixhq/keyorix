@@ -131,7 +131,11 @@ func TestRestartChain_UnfinishedThenResume(t *testing.T) {
 	restartChainConfirm, restartChainPlanDigest = false, ""
 	_, err = e.run(t)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "complete it with --resume-seal "+digest)
+	// The --confirm run completed (its completion event is #11): the removed
+	// row reads as put back over a completed restart, not as unfinished.
+	assert.Contains(t, err.Error(), "completed at audit event #11")
+	assert.Contains(t, err.Error(), "certify it again with --resume-seal "+digest)
+	assert.NotContains(t, err.Error(), "is unfinished")
 
 	resetRestartChainFlags(t)
 	restartChainRecoveryKey, restartChainResumeSeal = "-", restartDiffWrongDigest
@@ -144,10 +148,13 @@ func TestRestartChain_UnfinishedThenResume(t *testing.T) {
 	out, err := e.run(t)
 	require.NoError(t, err)
 	assert.Contains(t, out, "Resumed: segment restart seal #1")
-	assert.Contains(t, out, "certifies 11 events through #11")
+	// #11 is the --confirm run's completion event, #12 the row written
+	// while unfinished, #13 the resume's completion event.
+	assert.Contains(t, out, "certifies 12 events through #12")
+	assert.Contains(t, out, "completion recorded: audit event #13")
 	r := e.offline(t)
 	require.Equal(t, auditverify.VerdictRestarted, r.Verdict, r.Reason)
-	assert.Equal(t, int64(11), r.ChainedEvents)
+	assert.Equal(t, int64(13), r.ChainedEvents)
 
 	_, err = e.run(t)
 	require.Error(t, err)

@@ -41,6 +41,23 @@ func auditRestartRefused(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrAuditRestartRefused, fmt.Sprintf(format, args...))
 }
 
+// AuditSegmentRestartIncomplete is the error of a segment restart, or of its
+// resume, that stopped after the record was written (ADR-134 §4.4 steps 2-4,
+// §10.2 row 10): the restart is unfinished, the chain reads broken, and
+// --resume-seal Digest completes it.
+type AuditSegmentRestartIncomplete struct {
+	Seq    int
+	Digest string
+	Err    error
+}
+
+func (e *AuditSegmentRestartIncomplete) Error() string {
+	return fmt.Sprintf("%v; segment restart seal #%d (record %s) is unfinished: the chain reads broken until --resume-seal %s completes it",
+		e.Err, e.Seq, e.Digest, e.Digest)
+}
+
+func (e *AuditSegmentRestartIncomplete) Unwrap() error { return e.Err }
+
 // AuditSegmentRestartWrite is step 1 of a segment restart: swap the
 // audit_seals row from OldSeals (OldFound: it existed) to NewSeals and insert
 // the genesis row of Segment, bound to DeploymentID and RecordDigest, at At.
@@ -74,6 +91,29 @@ type AuditSegmentRestartResult struct {
 	// AnchorProblem why it was not published. Both "" when publication is off.
 	AnchorPath    string
 	AnchorProblem string
+	// CompletionID is the in-chain auditRestartCompletedEvent that records
+	// the completion; CompletionProblem why it could not be appended (the
+	// restart stands, its completion is then unrecorded).
+	CompletionID      uint
+	CompletionProblem string
+}
+
+// auditRestartCompletedEvent records, in the chain, that a segment restart
+// completed (step 4 saved) and how: by the --confirm run that wrote it, or
+// resumed with --resume-seal and which digest. Its description names the
+// record digest (auditSealEventDigestRE), so a later diagnosis can tell a
+// completed restart put back from one that never finished.
+const auditRestartCompletedEvent = "system.audit_chain_restart_completed"
+
+// auditRestartCompletedText is the description of the completion event of
+// restart rec, certified by checkpoint cp.
+func auditRestartCompletedText(rec *auditSeal, cp *models.AuditCheckpoint, resume bool) string {
+	how := "completed by restart-chain --confirm"
+	if resume {
+		how = "resumed with restart-chain --resume-seal " + rec.digest()
+	}
+	return fmt.Sprintf("segment restart completed: seal #%d (record %s) closed segment %d (#%d..#%d), certified by checkpoint #%d through #%d; %s",
+		rec.Seq, rec.digest(), rec.Segment-1, rec.Closed.From.ID, rec.Closed.Tail.ID, cp.ID, cp.HeadID, how)
 }
 
 // AuditSegmentRestartPending describes an unfinished segment restart: the
@@ -86,6 +126,10 @@ type AuditSegmentRestartPending struct {
 	Segment          int
 	NewSegmentBroken bool
 	Reason           string
+	// CompletedAt is the auditRestartCompletedEvent recording that this
+	// restart did complete (0 = none): its verification state was put back
+	// or removed since, not left unfinished by the command.
+	CompletedAt uint
 }
 
 // AuditSegmentRestartUnfinished reports the unfinished segment restart, or
@@ -125,6 +169,9 @@ func (c *KeyorixCore) auditRestartPending(ctx context.Context, set *auditSealSet
 		return nil, err
 	}
 	p := &AuditSegmentRestartPending{Seq: last.Seq, Digest: last.digest(), Segment: last.Segment}
+	if p.CompletedAt, err = c.auditRestartCompletedAt(ctx, last); err != nil {
+		return nil, err
+	}
 	anchor, err := c.loadAuditRetentionAnchor(ctx)
 	if err != nil {
 		return nil, err
@@ -191,7 +238,42 @@ func (c *KeyorixCore) auditRestartUnfinishedProblem(ctx context.Context, set *au
 	if err != nil || !missing {
 		return "", err
 	}
-	return fmt.Sprintf("segment restart #%d is unfinished: run admin audit restart-chain --resume-seal %s", last.Seq, last.digest()), nil
+	done, err := c.auditRestartCompletedAt(ctx, last)
+	if err != nil {
+		return "", err
+	}
+	return auditRestartMissingProblem(last, done), nil
+}
+
+// auditRestartCompletedAt is the newest auditRestartCompletedEvent naming
+// rec's digest, or 0. Completions are rare (one per restart or resume), so
+// one page holds them.
+func (c *KeyorixCore) auditRestartCompletedAt(ctx context.Context, rec *auditSeal) (uint, error) {
+	action := auditRestartCompletedEvent
+	evs, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{Action: &action, PageSize: 1000, Count: storage.AuditCountNone})
+	if err != nil {
+		return 0, fmt.Errorf("failed to read the segment restart completion events: %w", err)
+	}
+	var id uint
+	for _, e := range evs {
+		if m := auditSealEventDigestRE.FindStringSubmatch(e.Description); m != nil && m[1] == rec.digest() {
+			id = max(id, e.ID)
+		}
+	}
+	return id, nil
+}
+
+// auditRestartMissingProblem is the verdict on a verification state that
+// lacks restart rec's step-4 entry. done is rec's completion event (0 = none):
+// with it the restart did complete and the state was put back or removed
+// since; without it the command stopped before step 4. Either way the chain
+// reads broken until --resume-seal saves the entry.
+func auditRestartMissingProblem(rec *auditSeal, done uint) string {
+	if done == 0 {
+		return fmt.Sprintf("segment restart #%d is unfinished: run admin audit restart-chain --resume-seal %s", rec.Seq, rec.digest())
+	}
+	return fmt.Sprintf("segment restart #%d (record %s) completed at audit event #%d, but the persisted verification state does not carry it (an older row put back over the completed restart, or the row removed): find out who restored it, then run admin audit restart-chain --resume-seal %s to certify it again",
+		rec.Seq, rec.digest(), done, rec.digest())
 }
 
 // bindAuditRestartDeployment binds this process's checkpoint signatures to
@@ -269,6 +351,10 @@ func (c *KeyorixCore) ApplyAuditSegmentRestart(ctx context.Context, line string,
 			return err
 		}
 		if pending != nil && !pending.NewSegmentBroken {
+			if pending.CompletedAt != 0 {
+				return auditRestartRefused("segment restart seal #%d completed at audit event #%d, but the verification state no longer carries it, and its segment %d walks cleanly: certify it again with --resume-seal %s",
+					pending.Seq, pending.CompletedAt, pending.Segment, pending.Digest)
+			}
 			return auditRestartRefused("segment restart seal #%d is unfinished and its segment %d walks cleanly: complete it with --resume-seal %s",
 				pending.Seq, pending.Segment, pending.Digest)
 		}
@@ -288,10 +374,13 @@ func (c *KeyorixCore) ApplyAuditSegmentRestart(ctx context.Context, line string,
 			return fmt.Errorf("write the restart record and the genesis row (one transaction: nothing was written): %w", err)
 		}
 		if err := c.sealHook("record"); err != nil {
-			return err
+			return &AuditSegmentRestartIncomplete{Seq: rec.Seq, Digest: rec.digest(), Err: err}
 		}
 		res.GenesisID = gid
-		return c.completeAuditSegmentRestart(ctx, rec.digest(), false, res)
+		if err := c.completeAuditSegmentRestart(ctx, rec.digest(), false, res); err != nil {
+			return &AuditSegmentRestartIncomplete{Seq: rec.Seq, Digest: rec.digest(), Err: err}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -328,7 +417,10 @@ func (c *KeyorixCore) ResumeAuditSegmentRestart(ctx context.Context, digest stri
 		case pending.NewSegmentBroken:
 			return auditRestartRefused("segment %d is broken (%s): it cannot be certified; run admin audit restart-chain to close it with a new record", pending.Segment, pending.Reason)
 		}
-		return c.completeAuditSegmentRestart(ctx, digest, true, res)
+		if err := c.completeAuditSegmentRestart(ctx, digest, true, res); err != nil {
+			return &AuditSegmentRestartIncomplete{Seq: pending.Seq, Digest: digest, Err: err}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -337,7 +429,8 @@ func (c *KeyorixCore) ResumeAuditSegmentRestart(ctx context.Context, digest stri
 }
 
 // completeAuditSegmentRestart is steps 2 to 4 for the newest record (digest),
-// under the checkpoint lock.
+// under the checkpoint lock. Its callers report a failure as
+// AuditSegmentRestartIncomplete: the record stands, the restart is unfinished.
 func (c *KeyorixCore) completeAuditSegmentRestart(ctx context.Context, digest string, resume bool, res *AuditSegmentRestartResult) error {
 	set, err := c.loadAuditSeals(ctx)
 	if err != nil {
@@ -381,8 +474,22 @@ func (c *KeyorixCore) completeAuditSegmentRestart(ctx context.Context, digest st
 	}
 	accepted := auditLossResumeAccepted(&auditSeal{}, st)
 	accepted = append([]AuditSealAccepted{{What: "walk", Kind: auditSealKindRestart, Reason: auditRestartAcceptedReason(last, res.FirstBreak)}}, accepted...)
+	if err := c.sealHook("verify-state"); err != nil {
+		return err
+	}
 	if err := c.saveRestartAuditVerifyState(ctx, last, st, accepted, cp); err != nil {
 		return fmt.Errorf("step 4, the verification state: %w", err)
+	}
+	// The restart is complete; the record of it is appended after, so it
+	// never claims a completion step 4 did not save.
+	if !c.writeAuditEventFull(ctx, auditRestartCompletedEvent, nil, nil, nil, "", auditRestartCompletedText(last, cp, resume)) {
+		res.CompletionProblem = "the in-chain " + auditRestartCompletedEvent + " event could not be appended"
+		return nil
+	}
+	// The command runs under the exclusive database lock: the head is the
+	// event just appended.
+	if head, err := c.storage.MaxAuditEventID(ctx); err == nil && head > cp.HeadID {
+		res.CompletionID = head
 	}
 	return nil
 }
