@@ -468,8 +468,8 @@ func TestReconcile_DeliveryNeverLogsValues(t *testing.T) {
 					require.NoError(t, c.Update(ctx, &ks))
 				}
 				// The priming reconcile's log lines are scanned for leaks too; only the
-					// measured reconcile's lines are held to wantLog.
-					require.Empty(t, findLeaks("priming operator log", sink.text()), "a value or token leaked out of the priming reconcile")
+				// measured reconcile's lines are held to wantLog.
+				require.Empty(t, findLeaks("priming operator log", sink.text()), "a value or token leaked out of the priming reconcile")
 				sink.mu.Lock()
 				sink.lines = nil
 				sink.mu.Unlock()
