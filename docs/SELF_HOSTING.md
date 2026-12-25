@@ -314,6 +314,14 @@ chain BROKEN. Also record
 `KEYORIX_MASTER_PASSWORD` separately (it is required to derive the KEK that
 unwraps the backed-up DEK).
 
+**Shamir shares are not in the archive.** With `key_provider.type: shamir`,
+`admin backup` leaves the `shamir_share_files` out, so a stolen archive alone
+cannot rebuild the KEK. The share holders keep the shares, and their own copies
+of them, apart from the backups. `admin restore` needs every configured share
+file at its path on the target host and refuses before changing anything when
+one is missing or empty. Archives taken before this change do carry the share
+files: treat them as key material (`docs/upgrading.d/shamir-shares-not-in-backups.md`).
+
 **Backup** (run inside the `backend` container, against whichever storage
 this stack is configured for):
 
@@ -344,7 +352,8 @@ On a binary install (no Docker), run the same commands directly:
 `KEYORIX_MASTER_PASSWORD` and `KEYORIX_DB_PASSWORD` (or their `_FILE` forms) set for
 **every** command, as for the server itself. The replacement host needs the config,
 the certificates and the secrets files, not `keys/`: restore installs the key files
-from the archive. Server stopped is only required for restore (and for
+from the archive (with the `shamir` provider, the share holders put the share files
+in place first). Server stopped is only required for restore (and for
 `admin audit export-checkpoint`, `admin verify-audit`, `admin validate` and
 `--exclusive`): `admin validate --posture` beside a live server is refused like those
 (`a Keyorix server (or another admin command) appears to be using this database`).
