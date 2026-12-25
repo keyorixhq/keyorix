@@ -14,7 +14,7 @@ import (
 )
 
 // TestDynamicLeaseIssuer_UpgradeKeepsExistingLeases: an install that predates the
-// lease issuer columns (ADR-061 Amendment 1 §4, schema epoch 16) and already holds
+// lease issuer columns (ADR-061 Amendment 1 §4, schema epoch 17) and already holds
 // leases gains both columns on its next boot. Every existing lease keeps its data
 // and has no issuer (NULL, nobody's own: revoke-own refuses it), a lease written
 // after the upgrade stores its issuer, and a second boot changes nothing.

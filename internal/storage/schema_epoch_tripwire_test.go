@@ -59,25 +59,30 @@
 // 14 -> 15 for audit_events.hash_version (AUDIT-HASH-V3-1, ADR-029 amendment "hash
 // version 3"). An epoch-14 binary appends rows with a NULL version, which after the
 // first version-3 row breaks the chain for good, so the floor is raised to 15.
-// 15 -> 16 for dynamic_secret_leases.issued_by_user_id and issued_by_machine_identity_id
-// (ADR-061 Amendment 1 §4, A1-LEASE-1): nullable, never written by an epoch-15 binary,
-// whose leases then have no issuer and are refused by revoke-own. The floor stays 15.
+// 15 -> 16 for the audit segment restart (ADR-134), no DDL. An epoch-15 binary reads the
+// restart's version-3 seal record as malformed and saves a sticky discontinuity into the
+// shared verification state (#6027 F5), so the floor is raised to 16.
+// 16 -> 17 for dynamic_secret_leases.issued_by_user_id and issued_by_machine_identity_id
+// (ADR-061 Amendment 1 §4, A1-LEASE-1): nullable, never written by an epoch-16 binary,
+// whose leases then have no issuer and are refused by revoke-own. The floor stays 16.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is16_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 16 {
+func TestCurrentSchemaEpoch_Is17_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 17 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 16) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 17) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+
 				"epoch bump -- do not just raise the constant here.",
 			currentSchemaEpoch)
 	}
-	if minCompatibleSchemaEpoch != 15 {
-		t.Fatalf("minCompatibleSchemaEpoch is %d; the floor must be 15. Epoch-14 binaries append audit rows with a NULL "+
+	if minCompatibleSchemaEpoch != 16 {
+		t.Fatalf("minCompatibleSchemaEpoch is %d; the floor must be 16. Epoch-15 binaries read an audit segment restart's "+
+			"seal record as malformed and record a sticky discontinuity into the shared verification state (#6027 F5); "+
+			"epoch-14 binaries append audit rows with a NULL "+
 			"hash_version, which after a version-3 row breaks the chain for good (ADR-029 amendment \"hash version 3\"); "+
 			"epoch-2 binaries also rewrite the v2 audit retention anchor as v1 (#3359)", minCompatibleSchemaEpoch)
 	}

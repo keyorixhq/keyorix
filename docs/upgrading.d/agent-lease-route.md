@@ -1,4 +1,4 @@
-## Schema epoch 16: leases record their issuer, and agent identities get short leases
+## Schema epoch 17: leases record their issuer, and agent identities get short leases
 
 **Who is affected.** Every install, at the schema level; behaviour changes only for
 machine identities of type `agent` (ADR-061 Amendment 1).
@@ -7,7 +7,7 @@ machine identities of type `agent` (ADR-061 Amendment 1).
 
 - The upgrade adds two nullable columns to the dynamic-secret lease table:
   `issued_by_user_id` and `issued_by_machine_identity_id` (indexed). The schema
-  epoch moves to 16 and the compatibility floor stays at 15, so a binary of the
+  epoch moves to 17 and the compatibility floor stays at 16, so a binary of the
   previous release still starts against an upgraded database (mixed versions
   mid-rollout, or a one-release rollback); it ignores the new columns, and the
   agent lease rules below do not apply on it. Leases that exist before the upgrade,

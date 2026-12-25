@@ -71,7 +71,7 @@ func createDynamicSecretTables(db *gorm.DB, exec func(string) error, dynConfigEx
 }
 
 // addDynamicLeaseIssuerColumns adds the lease issuer columns (ADR-061 Amendment 1
-// §4, schema epoch 16) to an existing dynamic_secret_leases table. Nullable, no
+// §4, schema epoch 17) to an existing dynamic_secret_leases table. Nullable, no
 // backfill: a lease that predates them has no recorded issuer, so revoke-own
 // refuses it (the safe direction) and secrets.write holders revoke it as before.
 // Migrator().AddColumn so the type matches a fresh install (bigint on Postgres,

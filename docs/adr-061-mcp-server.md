@@ -87,7 +87,7 @@ come from the read-only audit MCP-AUDIT-1 and were re-checked at `origin/main`
 (§2 to §4, §7 PRs 2 to 4) is on `main`: the `agent` identity type and roles (#5723),
 the refusal to widen a role an agent holds to an admin tier (#5852), the release gate
 (#5853) and the `keyorix-mcp` client header, refusal texts and old-server check (#5854).
-§7 PR 5 is built (A1-LEASE-1): the lease's issuer columns (schema epoch 16),
+§7 PR 5 is built (A1-LEASE-1): the lease's issuer columns (schema epoch 17),
 `POST /api/v1/dynamic-secrets/issue?ref=`, revoke-own, the agent TTL (900 s default,
 3600 s ceiling, no renew), an agent revoking only its own leases on every route, and
 `GET /api/v1/agent/access`. Not built: the `keyorix-mcp` tools on them (§7 PR 6) and

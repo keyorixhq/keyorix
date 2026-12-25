@@ -674,7 +674,7 @@
         "LogCurrentPasswordFailure",
         "ReleaseLoginAttempt",
         "ReserveLoginAttempt",
-        "VerifyMFAStepUp"
+        "VerifyMFAStepUpForSession"
       ],
       "decrypts_internally": true
     },
@@ -838,7 +838,7 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
-        "FinishWebAuthnReauth"
+        "FinishWebAuthnReauthForSession"
       ]
     },
     {
@@ -9099,7 +9099,7 @@
       "core_refusal": "none"
     },
     {
-      "core": "FinishWebAuthnReauth",
+      "core": "FinishWebAuthnReauthForSession",
       "rest": [
         "POST /api/v1/auth/webauthn/reauth/finish"
       ],
@@ -11692,7 +11692,7 @@
       "core_refusal": "none"
     },
     {
-      "core": "VerifyMFAStepUp",
+      "core": "VerifyMFAStepUpForSession",
       "rest": [
         "POST /api/v1/auth/mfa/stepup"
       ],

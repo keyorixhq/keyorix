@@ -23,6 +23,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'auth.session_reuse_family_revoke_failed': 'Sessions not revoked after reuse was detected',
     'auth.session_revocation_failed': 'Session revocation failed',
     'session.revoked': 'Session revoked',
+    'auth.session_second_factor_confirmed': 'Second factor confirmed for session',
     // MFA
     'mfa.enrolled': 'MFA enrolled',
     'mfa.activated': 'MFA activated',
