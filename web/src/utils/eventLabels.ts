@@ -23,6 +23,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'auth.session_reuse_family_revoke_failed': 'Sessions not revoked after reuse was detected',
     'auth.session_revocation_failed': 'Session revocation failed',
     'session.revoked': 'Session revoked',
+    'auth.session_second_factor_confirmed': 'Second factor confirmed for session',
     // MFA
     'mfa.enrolled': 'MFA enrolled',
     'mfa.activated': 'MFA activated',
@@ -233,6 +234,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     // Audit log integrity
     'system.audit_chain_verification_failed': 'Audit chain verification failed',
     'system.audit_chain_restarted': 'Audit chain restarted',
+    'system.audit_chain_restart_completed': 'Audit chain restart completed',
     'system.audit_loss_accepted': 'Audit gap accepted by admin',
     'system.audit_row_repaired': 'Modified audit record restored by admin',
     'system.audit_key_transition': 'Audit signing key changed',
