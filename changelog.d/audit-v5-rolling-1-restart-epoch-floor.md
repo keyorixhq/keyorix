@@ -1,0 +1,3 @@
+### Security
+
+- Schema epoch and its compatibility floor are now 16 (no schema change). After `admin audit restart-chain`, a binary at schema epoch 15 read the restart's seal record as malformed. If it ran, its first checkpoint or verification tick saved a sticky discontinuity into the shared verification state, so every replica, upgraded ones included, read the audit chain BROKEN for good (#6027 F5). Such a binary now refuses to start once a server or admin command of this release has opened the database. No released binary is at epoch 15. See the upgrade note "Audit segment restart: schema epoch 16".

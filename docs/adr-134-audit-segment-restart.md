@@ -679,8 +679,10 @@ Nothing else breaks: chains without a segment restart verify as they do under ha
   links to the genesis row as to any head. A segment restart is one sequential segment after
   another. It is not ADR-131 option (3) (several concurrent chains), which stays rejected.
 - **Replicas.** Every server is stopped for the segment restart. Before any of them starts
-  again, every replica runs a binary that knows version 4. A binary that knows only v3 reads
-  the chain BROKEN (fail closed) and refuses checkpoints on that replica.
+  again, every replica runs a binary that knows version 4. A binary that knows only v3 does
+  not start: schema-epoch floor 16 refuses it. Without the floor it read the record as
+  malformed and saved a sticky seal-record discontinuity into the shared verification state,
+  so every replica read BROKEN, not only that one (#6027 F5, AUDIT-V5-ROLLING-1).
 
 > **Decided (D5, Andrei, 2026-12-22): normal retention and legal hold, with the purge rules
 > below (F1).** ADR-132 keeps legal-hold semantics unchanged. An operator who needs the closed

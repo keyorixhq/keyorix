@@ -807,6 +807,10 @@ Secret manifest as long as you keep database backups taken under it.
      is left before `helm upgrade`; the note has the commands. There is no way back
      to v0.97.0 (schema epoch 10) or any release below epoch 15 except restoring a
      backup taken before the upgrade.
+   - **Exception: the upgrade to schema epoch 16 (audit segment restart) is not
+     rolling either.** Stop every epoch-15 replica before the first epoch-16 server
+     or admin command opens the database
+     ([upgrading.d/audit-restart-rolling-update.md](upgrading.d/audit-restart-rolling-update.md)).
    - Do not run audit purges (`POST /api/v1/admin/jobs/purge-audit-logs`), key
      rotations or restores until the rollout has finished. A purge that lands on an
      old replica is refused. After a purge, old replicas report the audit chain
