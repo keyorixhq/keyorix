@@ -154,9 +154,17 @@ RBAC:
 ```sh
 helm install keyorix-operator deploy/helm/keyorix-operator \
   -n keyorix-system --create-namespace \
-  --set allowedServers[0]=https://keyorix.internal
+  --set 'allowedServers[0]=https://keyorix.internal' \
+  --set 'watchNamespaces={app}'
 kubectl -n keyorix-system rollout status deploy/keyorix-operator-keyorix-operator
 ```
+
+**`watchNamespaces` must list every namespace that holds a `KeyorixSecret`.** Without it
+the operator watches only the namespace it is installed into (`keyorix-system` above), so
+a `KeyorixSecret` in `app` is never reconciled and nothing reports why: it is not watched,
+so it gets no condition, no Event and no metric. The Usage steps below create the token
+Secret and the `KeyorixSecret` in `app`, so this example lists `app`. See
+[Choosing a namespace scope](#choosing-a-namespace-scope-adr-076).
 
 **`allowedServers` is required to sync anything.** It's the confused-deputy control: a
 `KeyorixSecret`'s `spec.server` must match one of these trusted base URLs, or the
@@ -171,8 +179,12 @@ For HA, run multiple replicas with leader election (only one is active):
 
 ```sh
 helm upgrade keyorix-operator deploy/helm/keyorix-operator -n keyorix-system \
-  --set replicas=2 --set leaderElection=true
+  --reuse-values --set replicas=2 --set leaderElection=true
 ```
+
+`--reuse-values` keeps `allowedServers` and `watchNamespaces` from the install: without it
+`helm upgrade` resets every value to the chart default, and the operator would again
+reconcile only its own namespace with an empty `allowedServers`.
 
 ### Choosing a namespace scope (ADR-076)
 
@@ -229,11 +241,6 @@ can never disagree with each other (`_helpers.tpl`'s `kxop.scope` — see the ch
   equivalent in your values file) to clear it.
 
 See the CHANGELOG's `BREAKING` entry for this release for the full detail.
-
-For an air-gapped install that mirrors the operator image to a private, authenticated
-registry, set `image.repository` to the mirror and `imagePullSecrets` to a
-`docker-registry` Secret in the release namespace — see the chart's
-[README](../deploy/helm/keyorix-operator/README.md#private-registries).
 
 For an air-gapped install that mirrors the operator image to a private, authenticated
 registry, set `image.repository` to the mirror and `imagePullSecrets` to a
