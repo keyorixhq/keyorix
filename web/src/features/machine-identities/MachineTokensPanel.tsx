@@ -8,7 +8,19 @@ import { IssuedMachineToken } from '../../services/machineIdentities';
 import { classificationMeta, CLASSIFICATION_LEVELS } from '../secrets/classification';
 import { useMachineTokens, useIssueMachineToken, useRevokeMachineToken, useClassifyMachineToken } from './api';
 import { useAutoClearOnIdle } from '../../hooks/useAutoClearOnIdle';
-import { copyToClipboard } from '../../utils';
+import { copyToClipboard, formatDate } from '../../utils';
+
+// Lifetime choices for a new token (ADR-030, amendment 2026-12-24). '' leaves the
+// lifetime to the server's 90-day default; 'never' is the explicit never-expiring form.
+const LIFETIME_OPTIONS: { value: string; label: string }[] = [
+    { value: '30', label: '30 days' },
+    { value: '', label: '90 days (default)' },
+    { value: '365', label: '1 year' },
+    { value: 'never', label: 'Never expires' },
+];
+
+const lifetimeRequest = (lifetime: string): { expiresInDays?: number; neverExpires?: boolean } =>
+    lifetime === 'never' ? { neverExpires: true } : lifetime ? { expiresInDays: Number(lifetime) } : {};
 
 /**
  * Machine-token credentials for one machine identity (ADR-030): issue an opaque
@@ -30,6 +42,7 @@ export const MachineTokensPanel: React.FC<{
     const [issued, setIssued] = useState<IssuedMachineToken | null>(null);
     const [error, setError] = useState('');
     const [name, setName] = useState('');
+    const [lifetime, setLifetime] = useState('');
     const [copied, setCopied] = useState(false);
 
     // G28: the token otherwise stays rendered in the modal indefinitely until the
@@ -44,11 +57,12 @@ export const MachineTokensPanel: React.FC<{
         if (!name.trim()) return;
         setError('');
         issue.mutate(
-            { name: name.trim() },
+            { name: name.trim(), ...lifetimeRequest(lifetime) },
             {
                 onSuccess: (t) => {
                     setIssued(t);
                     setName('');
+                    setLifetime('');
                 },
                 onError: (err) => surface(err, 'Failed to issue token.'),
             }
@@ -167,6 +181,19 @@ export const MachineTokensPanel: React.FC<{
                         className="flex-1 min-w-[10rem] rounded-lg px-3 py-1.5 text-sm outline-hidden"
                         style={selectStyle}
                     />
+                    <select
+                        aria-label="Token lifetime"
+                        value={lifetime}
+                        onChange={(e) => setLifetime(e.target.value)}
+                        className="rounded-lg px-2 py-1.5 text-sm outline-hidden"
+                        style={selectStyle}
+                    >
+                        {LIFETIME_OPTIONS.map((o) => (
+                            <option key={o.value || 'default'} value={o.value}>
+                                {o.label}
+                            </option>
+                        ))}
+                    </select>
                     <Button size="sm" onClick={handleIssue} disabled={!name.trim() || issue.isPending}>
                         <KeyIcon className="size-4" />
                         Issue token
@@ -205,6 +232,11 @@ export const MachineTokensPanel: React.FC<{
                                 {copied ? 'Copied' : 'Copy'}
                             </Button>
                         </div>
+                    )}
+                    {issued && (
+                        <p data-testid="mt-issued-expiry" className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                            {issued.expiresAt ? `Expires: ${formatDate(issued.expiresAt)}` : 'Never expires'}
+                        </p>
                     )}
                     <div className="flex justify-end">
                         <Button variant="secondary" onClick={() => setIssued(null)}>

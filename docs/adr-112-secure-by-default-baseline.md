@@ -110,7 +110,7 @@ Each item is a default that holds unless an `insecure_` setting says otherwise.
 **Identity and access**
 - No default credentials; first access uses the one-time bootstrap token.
 - MFA required for admin accounts by default.
-- Short default session lifetime; short-lived machine tokens; revocation takes effect immediately (#G18). *(Machine tokens: see Amendment 2026-12-24 — today a token issued without a lifetime never expires; the decided 90-day default is not built yet.)*
+- Short default session lifetime; short-lived machine tokens; revocation takes effect immediately (#G18). *(Machine tokens: see Amendment 2026-12-24 — a token issued without a lifetime expires after 90 days; a never-expiring token needs an explicit `never_expires` request.)*
 - Break-glass stays single-person, so it works in a real emergency, but it always produces an immediate alert and an audit event, and every activation must be reviewed afterwards: an open activation without a recorded review shows as a posture deviation. This matches the market (Infisical's "bypass approvals" works the same way) and DORA, which requires emergency access on a need-to-use basis and segregation of duties but not multiple approvers (RTS 2024/1774 Art. 21).
 - Approval workflows ("dual control": a second person must approve before a secret is read, for selected policies) are a separate, later feature, not part of this baseline. Vault (control groups) and Infisical (access requests) both sell this as an enterprise feature; whether Keyorix includes it in the AGPL core or gates it is an open licensing decision (see open questions). Key-management dual control (PCI DSS 3.6/3.7) is already covered by the Shamir recovery split.
 - Authorization is deny by default; any error while resolving permissions denies (fail closed). The fault-injection fuzzer's oracle (c) enforces this; #2412 is a current violation.
@@ -1251,11 +1251,12 @@ destroys data and is fail closed, as above.
 - A user's own password change is not yet owed: its audit row is written after
   the commit. No test found for an owed row.
 
-**Machine tokens.** The baseline's "short-lived machine tokens" is not what the
-code does today: a machine token issued without a lifetime never expires
-(`MachineTokenExpiresAt`, `internal/core/machine_token_lifetime.go`). Andrei
-decided on 2026-12-24 that such a token expires after 90 days, and that a token
-that never expires needs an explicit request. Not built yet (MACHTOKEN-DEFAULT-1).
+**Machine tokens.** A machine token issued without a lifetime expires after 90
+days (`MachineTokenExpiresAt`, `internal/core/machine_token_lifetime.go`;
+decided by Andrei on 2026-12-24, built by MACHTOKEN-DEFAULT-1). A token that never
+expires needs an explicit `never_expires` request. Tokens issued before the
+change keep their stored lifetime, so a never-expiring one stays never-expiring
+until it is rotated or revoked.
 The decision and its wire form are in [ADR-030](adr-030-machine-token-authentication.md),
 Amendment 2026-12-24.
 
