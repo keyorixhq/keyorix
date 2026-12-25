@@ -98,6 +98,19 @@ vault token create -policy=healthscan-readonly -ttl=1h
 
 (Or mint an AppRole with this policy for a repeatable, non-interactive scan.)
 
+**Checked against a real server, 2026-12-25 (OpenBao v2.7.4, `server -dev`):** with this file as
+shipped, three checks still end up under "Not checked" with "permission denied", and the
+"enable with" hint repeats a stanza the file already has
+([#6105](https://github.com/keyorixhq/keyorix/issues/6105)):
+
+- `audit-devices` (`sys/audit`) and `token-accessor-count` (`auth/token/accessors`) need the
+  `sudo` capability on that server, which this file does not grant.
+- `approle-secret-id-hygiene` needs the trailing slash on the list path:
+  `path "auth/+/role/" { capabilities = ["list"] }` (`LIST sys/policies/acl` worked as shipped;
+  `auth/+/users` was not tested on its own). Without it `vault plan-access` sees no AppRole roles and writes an empty
+  plan, exit 0, without saying why ([#6104](https://github.com/keyorixhq/keyorix/issues/6104)).
+  Check that the plan lists your AppRole roles before you trust it.
+
 ### The same policy for `vault plan-access`, `apply-access` and `audit-access`
 
 The access-migration commands read Vault with the same GET/LIST-only client, so this file is

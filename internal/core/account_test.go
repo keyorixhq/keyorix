@@ -133,6 +133,7 @@ func TestChangePassword(t *testing.T) {
 		ms.On("RecentPasswordHashes", ctx, uint(1), 5).Return([]string{}, nil)
 		ms.On("AddPasswordHistory", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
 		ms.On("PrunePasswordHistory", ctx, uint(1), 5).Return(nil)
+		ms.On("LogAuditEvent", mock.Anything, mock.AnythingOfType("*models.AuditEvent")).Return(nil) // AUDIT-PWCHANGE-1: the change commits with its audit row
 
 		const newPw = "Brandnew#Passw0rd!" // policy-compliant: 16+, upper/lower/digit/special
 		err := c.ChangePassword(ctx, 1, "oldpassword", newPw, "current-token")
@@ -160,6 +161,7 @@ func TestChangePassword(t *testing.T) {
 		ms.On("RecentPasswordHashes", ctx, uint(1), 5).Return([]string{}, nil)
 		ms.On("AddPasswordHistory", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
 		ms.On("PrunePasswordHistory", ctx, uint(1), 5).Return(nil)
+		ms.On("LogAuditEvent", mock.Anything, mock.AnythingOfType("*models.AuditEvent")).Return(nil) // AUDIT-PWCHANGE-1: the change commits with its audit row
 
 		require.NoError(t, c.ChangePassword(ctx, 1, "oldpassword", "Brandnew#Passw0rd!", "current-token"))
 		ms.AssertCalled(t, "RevokeAllPersonalAccessTokensForUser", ctx, uint(1))
