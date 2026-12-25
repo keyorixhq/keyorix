@@ -188,9 +188,10 @@ Keyorix server runs **entirely within your perimeter**:
   export-checkpoint-key` writes the KEK-derived audit-checkpoint HMAC key (0600).
   The `file` key provider reads a plaintext KEK that you supply and manage, and
   refuses it when it is readable by group or others.
-- Session tokens, personal access tokens and machine tokens are stored only as
-  SHA-256 hashes, never in plaintext, and API client secrets are stored hashed
-  too. TOTP shared secrets cannot be hashed and are encrypted at rest.
+- Session tokens, personal access tokens, machine tokens and the single-use
+  setup, invitation and password-reset link tokens are stored only as SHA-256
+  hashes, never in plaintext or as ciphertext, and API client secrets are stored
+  hashed too. TOTP shared secrets cannot be hashed and are encrypted at rest.
 - Secret reads and changes and administrative actions are written to a hash-chained,
   tamper-evident audit log in your database. Successful secret reads are audited
   unless the operator sets `storage.database.insecure_audit_skip_reads`, which is
