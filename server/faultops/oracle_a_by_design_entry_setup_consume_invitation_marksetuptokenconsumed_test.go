@@ -28,7 +28,7 @@ const (
 func init() {
 	// effect-then-error: since #4718 the spend rolls back with its audit row, so the
 	// link stays live and the consume-first entry (requiresConsumption) does not
-	// apply; its row is in oracle_a_by_design_entry_setup_consume_invitation_spend_tx_test.go.
+	// apply; its row is in oracle_a_by_design_entry_setup_consume_invitation_audit_tail_test.go.
 	for _, kind := range []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic} {
 		name := fmt.Sprintf("post_auth_setup_consume_invitation_marksetuptokenconsumed_1_%s", strings.ReplaceAll(kind.String(), "-", "_"))
 		registerOracleAByDesign(name, oracleAByDesignError{
