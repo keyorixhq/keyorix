@@ -910,8 +910,10 @@ func (c *KeyorixCore) LogSetupConsumeError(ctx context.Context, ip string, err e
 func (c *KeyorixCore) LogAuthLogout(ctx context.Context, userID uint, username, ip, ua string) {
 	uid := userID
 	// audit-best-effort: called by the server/http logout handler after the revoke committed; the handler owns the outcome (FIX-3277)
+	// The handler calls it only after Logout succeeded, which also ended the user's
+	// step-up grants in the same transaction (ADR-135 D3).
 	c.writeAuditEventFull(ctx, "auth.logout", &uid, nil, nil, ip,
-		fmt.Sprintf("User %s logged out", username))
+		fmt.Sprintf("User %s logged out; their MFA step-up grants were ended", username))
 }
 
 // LookupSessionUser returns the userID and username for a session token.

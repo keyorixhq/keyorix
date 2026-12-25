@@ -1,6 +1,7 @@
 # key (dir:Type.Field)	input class (names, free-text, values, claims, system)
 server/proto/pb:ActivateBreakGlassRequest.Justification	free-text
 server/proto/pb:ActivateBreakGlassRequest.Ttl	system
+server/proto/pb:AuditIntegrityNotice.Message	system
 server/proto/pb:AuditIntegrityPosture.Reason	free-text
 server/proto/pb:AuditLog.ActingAs	names
 server/proto/pb:AuditLog.Actor	names

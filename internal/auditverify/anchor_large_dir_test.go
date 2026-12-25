@@ -31,7 +31,9 @@ const largeDirFiles = 2000
 // moves 1/500 of the bound per entry read: the whole read takes several
 // bounds by construction (no wall-clock measurement, #6030) while every step
 // makes progress within one, and the full verification reads it as it does
-// with the default bound, never "cannot be read".
+// with the default bound, never "cannot be read". Each step waits until the
+// bound has taken the previous progress report, so no goroutine schedule can
+// let fake time run past the bound between two reports.
 func TestAnchorRead_LargeDirectoryPastBound_FullVerificationReadsIt(t *testing.T) {
 	// Not parallel: a full verification takes the cross-replica advisory
 	// lock (see rollback_anchor_dir_test.go).
@@ -63,11 +65,11 @@ func TestAnchorRead_LargeDirectoryPastBound_FullVerificationReadsIt(t *testing.T
 }
 
 // clockedAnchorReader advances clk by step at every progress report of the
-// wrapped reader, before passing the report on to the bound, and then waits
-// until the bound has taken the report (re-armed its stall timer). Without that
-// wait the fake clock runs ahead of the bound's waiter goroutine: on a loaded
-// machine the reader can cross a whole bound of fake time before the waiter is
-// scheduled, and the stall timer fires with no stall (#6030).
+// wrapped reader, passes the report on to the bound, and returns to the
+// reader only once the bound has re-armed its stall timer for it. Without
+// that wait the bound's goroutine took the reports asynchronously, and a
+// reader that was not descheduled could move fake time a whole bound ahead
+// of it (main at 2286517bf: 3 of 30 runs not_proven under -cpu=1,2,4).
 type clockedAnchorReader struct {
 	ports.AuditAnchorPublisher
 	clk  *fakeAnchorClock
@@ -76,54 +78,31 @@ type clockedAnchorReader struct {
 
 func (r *clockedAnchorReader) ReadAuditAnchors(ctx context.Context) ([]ports.AuditAnchorFile, error) {
 	return r.AuditAnchorPublisher.ReadAuditAnchors(ports.WithAuditAnchorReadProgress(ctx, func() {
-		seen := r.clk.resetCount()
 		r.clk.advance(r.step)
 		ports.ReportAuditAnchorReadProgress(ctx)
-		r.clk.waitReset(ctx, seen)
+		// A wait that times out lets the read go on unsynchronised: the
+		// stall bound then fires in fake time and the assertions fail.
+		select {
+		case <-r.clk.resets:
+		case <-time.After(hungDirWait):
+		}
 	}))
 }
 
 // fakeAnchorClock is a core.AuditAnchorClock that moves only when advanced;
-// a timer fires once its deadline is reached.
+// a timer fires once its deadline is reached. Every timer Reset (the bound
+// re-arming its stall timer on a progress report) sends on resets.
 type fakeAnchorClock struct {
 	mu     sync.Mutex
 	start  time.Time
 	now    time.Time
 	timers []*fakeAnchorTimer
-	// resets counts timer Reset calls; resetCh is closed (and replaced) at each
-	// one so waitReset can block until the bound has taken a progress report.
-	resets  int
-	resetCh chan struct{}
+	resets chan struct{}
 }
 
 func newFakeAnchorClock() *fakeAnchorClock {
 	t0 := time.Unix(0, 0)
-	return &fakeAnchorClock{start: t0, now: t0, resetCh: make(chan struct{})}
-}
-
-func (c *fakeAnchorClock) resetCount() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.resets
-}
-
-// waitReset blocks until a timer has been Reset since resetCount returned
-// seen, or ctx ends (the bound gave up on the read).
-func (c *fakeAnchorClock) waitReset(ctx context.Context, seen int) {
-	for {
-		c.mu.Lock()
-		if c.resets > seen {
-			c.mu.Unlock()
-			return
-		}
-		ch := c.resetCh
-		c.mu.Unlock()
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return
-		}
-	}
+	return &fakeAnchorClock{start: t0, now: t0, resets: make(chan struct{}, 1)}
 }
 
 func (c *fakeAnchorClock) Now() time.Time {
@@ -172,11 +151,12 @@ func (t *fakeAnchorTimer) C() <-chan time.Time { return t.c }
 
 func (t *fakeAnchorTimer) Reset(d time.Duration) {
 	t.clk.mu.Lock()
-	defer t.clk.mu.Unlock()
 	t.at, t.armed = t.clk.now.Add(d), true
-	t.clk.resets++
-	close(t.clk.resetCh)
-	t.clk.resetCh = make(chan struct{})
+	t.clk.mu.Unlock()
+	select {
+	case t.clk.resets <- struct{}{}:
+	default:
+	}
 }
 
 func (t *fakeAnchorTimer) Stop() {
