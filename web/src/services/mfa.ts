@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { apiClient } from './client';
 
 // Self-service TOTP MFA API (Profile → Security). All endpoints are scoped to the
@@ -62,5 +63,16 @@ export const mfaApi = {
     async regenerateRecoveryCodes(proof: MfaReauthProof): Promise<string[]> {
         const response = await apiClient.post('/api/v1/auth/mfa/recovery-codes/regenerate', proof);
         return (response.data.data?.recovery_codes ?? []) as string[];
+    },
+
+    // ADR-135 D2: confirm an authenticator code for THIS session, so a project that
+    // requires MFA admits it (an SSO session has no second factor of its own). Returns
+    // whether the server marked the session. A wrong code answers 401: _retry stops the
+    // client from treating it as an expired session (refresh, retry, log out).
+    async confirmSessionSecondFactor(code: string): Promise<boolean> {
+        const response = await apiClient.post('/api/v1/auth/mfa/stepup', { code }, {
+            _retry: true,
+        } as AxiosRequestConfig);
+        return Boolean(response.data.data?.session_second_factor);
     },
 };

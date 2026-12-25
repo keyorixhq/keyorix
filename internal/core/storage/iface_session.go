@@ -70,6 +70,11 @@ type SessionStore interface {
 	// DeleteSessionsForUserExcept removes every session owned by userID except the
 	// one with id exceptID. Used to drop other sessions on a password change.
 	DeleteSessionsForUserExcept(ctx context.Context, userID, exceptID uint) error
+	// MarkSessionSecondFactor stamps SecondFactor=true on the one live session
+	// sessionID owned by userID (ADR-135 D2): a conditional UPDATE that matches
+	// nothing for another user's session, an impersonation or setup-only session,
+	// or a rotated one. marked=false (no error) when no row matched.
+	MarkSessionSecondFactor(ctx context.Context, sessionID, userID uint) (marked bool, err error)
 	// ListSessionTokenHashesForUser returns the stored session_token values (SHA-256
 	// hashes — equal to the auth-cache key) for every session owned by or impersonating
 	// userID, so a state change can evict them from the auth cache immediately.
