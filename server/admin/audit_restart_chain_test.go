@@ -8,6 +8,8 @@ package admin
 import (
 	"context"
 	"fmt"
+	"go/scanner"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -228,12 +230,15 @@ func TestRestartChain_RequiresRecoveryKeyAndTwoNames(t *testing.T) {
 
 // TestRestartChain_NoOnlineRoute: no non-test Go file outside the planner,
 // the store writer, the core's write and resume and the offline command
-// names the restart planner, writer, write or resume, the writer is not on the storage interface, and neither the route
-// registry nor the gRPC service names a restart. Like
-// TestRepairRow_NoOnlineRoute it does not see a call made through reflection
-// or a function value taken inside an allowed file.
+// names the restart planner, writer, write, resume or unfinished check in its
+// code (identifiers; a comment naming one is not a route), the writer is not
+// on the storage interface, and neither the route registry nor the gRPC
+// service names a restart. Like TestRepairRow_NoOnlineRoute it does not see a
+// call made through reflection or a function value taken inside an allowed
+// file. TestRestartChain_NoOnlineRoute_CoversEveryEntry checks the regex
+// against the exported entry points.
 func TestRestartChain_NoOnlineRoute(t *testing.T) {
-	entry := regexp.MustCompile(`\b(PlanRestart|AppendAuditSegmentRestart|ApplyAuditSegmentRestart|ResumeAuditSegmentRestart)\b`)
+	entry := regexp.MustCompile(`\b(PlanRestart|AppendAuditSegmentRestart|ApplyAuditSegmentRestart|ResumeAuditSegmentRestart|AuditSegmentRestartUnfinished)\b`)
 	allowed := map[string]bool{
 		"internal/auditverify/restart_plan.go":                  true,
 		"internal/core/audit_seal_restart_apply.go":             true,
@@ -266,7 +271,7 @@ func TestRestartChain_NoOnlineRoute(t *testing.T) {
 			return err
 		}
 		scanned++
-		if entry.Match(data) && !allowed[rel] {
+		if goIdentMatches(data, entry) && !allowed[rel] {
 			offenders = append(offenders, rel)
 		}
 		return nil
@@ -277,11 +282,37 @@ func TestRestartChain_NoOnlineRoute(t *testing.T) {
 	for f := range allowed {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f))) // #nosec G304 -- a fixed path in this repository
 		require.NoError(t, err)
-		assert.Regexp(t, entry, string(data), "%s: the allowed set is stale", f)
+		assert.True(t, goIdentMatches(data, entry), "%s: the allowed set is stale", f)
 	}
 	for _, f := range []string{"scripts/e2e/routes.json", "server/proto/keyorix.proto", "server/http/handlers/openapi.yaml"} {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f))) // #nosec G304 -- a fixed path in this repository
 		require.NoError(t, err)
 		assert.NotRegexp(t, `(?i)restart[-_]?chain|SegmentRestart`, string(data), "%s names a restart route", f)
 	}
+}
+
+// goIdentMatches reports whether an identifier of the Go source src matches
+// re. Comments and string literals are not code and do not count.
+func goIdentMatches(src []byte, re *regexp.Regexp) bool {
+	fset := token.NewFileSet()
+	var sc scanner.Scanner
+	sc.Init(fset.AddFile("", fset.Base(), len(src)), src, nil, 0)
+	for {
+		_, tok, lit := sc.Scan()
+		switch {
+		case tok == token.EOF:
+			return false
+		case tok == token.IDENT && re.MatchString(lit):
+			return true
+		}
+	}
+}
+
+// TestRestartChain_NoOnlineRoute_IdentScan: the scan sees a call and a
+// function value, not a comment or a string naming the entry point.
+func TestRestartChain_NoOnlineRoute_IdentScan(t *testing.T) {
+	re := regexp.MustCompile(`\bAuditSegmentRestartUnfinished\b`)
+	assert.True(t, goIdentMatches([]byte("package x\nfunc f() { c.AuditSegmentRestartUnfinished(ctx) }\n"), re))
+	assert.True(t, goIdentMatches([]byte("package x\nvar g = (*core.KeyorixCore).AuditSegmentRestartUnfinished\n"), re))
+	assert.False(t, goIdentMatches([]byte("package x\n// see AuditSegmentRestartUnfinished\n/* AuditSegmentRestartUnfinished */\nvar s = \"AuditSegmentRestartUnfinished\"\n"), re))
 }

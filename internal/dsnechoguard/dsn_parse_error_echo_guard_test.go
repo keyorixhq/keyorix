@@ -37,6 +37,11 @@ import (
 //   - github.com/jackc/pgx/v5/pgconn:   ParseConfig, ParseConfigWithOptions
 //   - github.com/jackc/pgx/v5/pgxpool:  ParseConfig, ParseConfigWithOptions
 //   - github.com/go-sql-driver/mysql:   ParseDSN
+//   - github.com/redis/go-redis/v9:     ParseURL, ParseClusterURL, ParseFailoverURL
+//     (DSN-ECHO-DYNAMIC-1: net/url's error inside quotes the raw URL, repeats the
+//     text before a raw '/' in the password as `invalid port ":<prefix>"` and a
+//     space makes it quote the whole URL as `invalid userinfo`; go-redis repeats
+//     the rest of a password with a numeric prefix as `invalid URL path`)
 //
 // The source's error is the LAST name on the left of `x, err := pkg.F(...)`,
 // `x, err = ...` or `var x, err = ...`. It stays tainted from the end of that
@@ -57,14 +62,16 @@ import (
 //
 // A tainted name inside a call to a function whose name ends in DSNParseError
 // or DSNParseReason (dynamic.PostgresDSNParseError, MySQLDSNParseError,
-// config.postgresDSNParseError, ...) is the sanctioned redaction and is not a
+// RedisDSNParseError, config.postgresDSNParseError, ...) is the sanctioned
+// redaction and is not a
 // use. errors.Is/As/AsType, strings.* and regexp.* on the error are not sinks.
 //
 // NOT covered: the error copied to another variable (`e := err`), stored in a
 // struct field or composite literal (`&T{Err: err}`), sent on a channel, or
 // returned from a closure the parser call does not sit in; a driver call made
 // through a function value or an interface; parsers other than the four listed
-// (pgx v4, lib/pq, sql.Open's lazy DSN parse, mongo/redis URL parsers); a
+// (pgx v4, lib/pq, sql.Open's lazy DSN parse, the mongo URI parsers, a bare
+// net/url.Parse of a DSN); a
 // wrapper in another package that formats the error it receives. Exempted
 // files below are skipped whole.
 
@@ -99,6 +106,9 @@ var sources = map[string]func(name string) bool{
 	"github.com/jackc/pgx/v5/pgconn":  func(n string) bool { return strings.HasPrefix(n, "ParseConfig") },
 	"github.com/jackc/pgx/v5/pgxpool": func(n string) bool { return strings.HasPrefix(n, "ParseConfig") },
 	"github.com/go-sql-driver/mysql":  func(n string) bool { return n == "ParseDSN" },
+	"github.com/redis/go-redis/v9": func(n string) bool {
+		return n == "ParseURL" || n == "ParseClusterURL" || n == "ParseFailoverURL"
+	},
 }
 
 var logMethods = map[string]bool{
@@ -130,8 +140,11 @@ func importNames(f *ast.File) map[string]string {
 			continue
 		}
 		name := path.Base(p)
-		if p == "github.com/jackc/pgx/v5" {
+		switch p { // the package name is not the last path element
+		case "github.com/jackc/pgx/v5":
 			name = "pgx"
+		case "github.com/redis/go-redis/v9":
+			name = "redis"
 		}
 		if is.Name != nil {
 			name = is.Name.Name
@@ -439,7 +452,7 @@ func TestNoDSNParseErrorWrappedIntoErrorsOrLogs(t *testing.T) {
 	g := guardrules.Rollout(t)
 	for _, h := range scanRepo(t) {
 		g.Errorf("%s -- the driver's parse error quotes the connection string (and with it the password): "+
-			"return dynamic.PostgresDSNParseError(err) / dynamic.MySQLDSNParseError(err) or a fixed message, never the driver error", h)
+			"return dynamic.PostgresDSNParseError(err) / MySQLDSNParseError(err) / RedisDSNParseError(err) or a fixed message, never the driver error", h)
 	}
 }
 
@@ -483,8 +496,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	pgc "github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
+var _ = redis.ParseURL
 var _ = errors.New
 var _ = fmt.Sprint
 var _ = slog.Info
@@ -513,8 +528,18 @@ var logger *slog.Logger
 		{"if-init form", `func f(d string) error { if _, err := mysql.ParseDSN(d); err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 1},
 		{"var form", `func f(d string) error { var _, err = mysql.ParseDSN(d); return fmt.Errorf("%w", err) }`, 1},
 		{"closure", `func f(d string) { _, err := pgx.ParseConfig(d); func() { slog.Info("x", "e", err) }() }`, 1},
+		{"redis %w", `func f(d string) error { _, err := redis.ParseURL(d); if err != nil { return fmt.Errorf("invalid redis admin URI: %w", err) }; return nil }`, 1},
+		{"redis ParseClusterURL", `func f(d string) error { _, err := redis.ParseClusterURL(d); if err != nil { return fmt.Errorf("x: %v", err) }; return nil }`, 1},
+		{"redis ParseFailoverURL Error()", `func f(d string) error { _, err := redis.ParseFailoverURL(d); if err != nil { return errors.New(err.Error()) }; return nil }`, 1},
+		{"redis returned unchanged", `func f(d string) (*redis.Options, error) { return redis.ParseURL(d) }`, 1},
+		{"redis log", `func f(d string) { _, err := redis.ParseURL(d); if err != nil { slog.Warn("bad", "err", err) } }`, 1},
+		{"redis name not imported", `func f(d string) error { _, err := rds.ParseURL(d); return fmt.Errorf("x: %w", err) }`, 0}, // rds is not an import of the header: not a source
 
 		{"sanctioned redactor", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return fmt.Errorf("x: %w", PostgresDSNParseError(err)) }; return nil }`, 0},
+		{"redis sanctioned redactor", `func f(d string) error { _, err := redis.ParseURL(d); if err != nil { return fmt.Errorf("x: %w", dynamic.RedisDSNParseError(err)) }; return nil }`, 0},
+		{"redis error discarded", `func f(d string) bool { _, err := redis.ParseURL(d); if err != nil { return false }; return true }`, 0},
+		{"redis literal argument", `func f() error { _, err := redis.ParseURL("redis://localhost:6379/0"); if err != nil { return err }; return nil }`, 0},
+		{"redis other function", `func f(d string) error { _, err := redis.NewClient(d); return fmt.Errorf("x: %w", err) }`, 0},
 		{"fixed message", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return errors.New("bad dsn") }; return nil }`, 0},
 		{"matching only", `func f(d string) bool { _, err := pgx.ParseConfig(d); return err != nil && strings.Contains(err.Error(), "x") }`, 0},
 		{"errors.As only", `func f(d string) bool { _, err := pgx.ParseConfig(d); var p *pgc.ParseConfigError; return errors.As(err, &p) }`, 0},
