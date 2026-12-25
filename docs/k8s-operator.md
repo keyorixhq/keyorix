@@ -325,6 +325,60 @@ Deleting the `KeyorixSecret` removes the `db-creds` Secret it created (owner ref
 - The manager serves Prometheus metrics on `:8080/metrics` and health probes on
   `:8081/healthz`,`/readyz` (the chart wires both).
 
+### Alert on the operator's own token, and renew it before it expires
+
+The machine token in `tokenSecretRef` expires (90 days unless it was issued with another
+lifetime or `--never-expires`). **Nothing warns you ahead of time.** Source secrets get
+expiry warnings at 30, 7 and 1 days (see "Suspended and expired secrets"); the operator's own
+token does not. The first signal is the 401 on the day it expires, after which the synced
+Secrets are kept but stop following Keyorix (see "How it works"). The server has a scan that
+notifies global administrators in-app 7 and 1 days before a machine credential expires, but
+it runs only when someone calls it (`keyorix system token-expiry-check`) and nothing in the
+server schedules it, so it is not a safety net unless you run it from a cron job.
+
+Alert on the counter, which rises on every failed reconcile while the token is rejected:
+
+```yaml
+- alert: KeyorixOperatorAuthFailing
+  expr: increase(keyorix_operator_auth_failures_total[30m]) > 0
+  annotations:
+    summary: "The Keyorix operator's token is rejected (401): synced Secrets are no longer refreshed"
+```
+
+The same state shows as `Ready=False` with reason `UpstreamAccessRevoked` and a message
+starting `KeyorixAuthFailed:` on each `KeyorixSecret`, and as a `KeyorixAuthFailed` Warning
+Event. Also write down the expiry date when you issue the token (it is printed with it, and
+`keyorix machine token list <name|id> --project <project>` shows it in the `EXPIRES` column)
+and renew before then:
+
+1. Issue a new token for the same machine identity, to a new file, so it never reaches your
+   terminal history (the old token keeps working until step 3):
+
+   ```sh
+   keyorix machine token issue <identity> --project <project> \
+     --name "operator-$(date +%Y%m%d)" --output-file ./operator.token
+   ```
+
+2. Replace the value in the token Secret. A merge patch keeps the
+   `secrets.keyorix.io/token-secret=true` label, which the operator requires; `$(cat …)`
+   strips the trailing newline the file ends with, which the operator does not trim:
+
+   ```sh
+   kubectl -n app patch secret keyorix-token --type merge \
+     -p "{\"stringData\":{\"token\":\"$(cat ./operator.token)\"}}"
+   ```
+
+   The operator reads the token Secret on every reconcile, so no restart is needed; a
+   `KeyorixSecret` that was already failing retries with backoff and recovers on its next
+   retry. Check that `kubectl get keyorixsecret -n app` shows `READY=True`.
+
+3. Revoke the old token (`keyorix machine token list <identity> --project <project>` shows
+   the ids) and delete `./operator.token`:
+
+   ```sh
+   keyorix machine token revoke <identity> <old-token-id> --project <project>
+   ```
+
 ## Security
 
 - **Least-privilege token per KeyorixSecret.** Each resource names its own token Secret;
