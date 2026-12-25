@@ -124,5 +124,13 @@ workflows:
 ## Token scope
 
 Issue a dedicated **machine identity** token (ADR-030) scoped to just the
-project/environment the pipeline needs, with `secrets.read` only — not an admin
-token. Rotate it like any other CI credential.
+project the pipeline needs, with a read-only role such as `project_viewer` — not
+an admin token. The role is granted per project, so the token can read every
+environment of that project, not only the one the pipeline exports. Rotate it
+like any other CI credential:
+
+```bash
+keyorix machine create --project payments --name ci-deployer --type ci
+keyorix machine grant-role ci-deployer --project payments --role project_viewer
+keyorix machine token issue ci-deployer --project payments --name ci --expires-in-days 90 --output-file ./ci.token
+```
