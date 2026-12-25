@@ -17,5 +17,5 @@ A response that cannot read the seal row is HTTP 500, not a response without the
 
 Built with the write: the `RESTARTED` verdict and exit code 7 in `keyorix-server admin
 verify-audit`, and the online status `restarted`. `keyorix audit verify` prints `RESTARTED` but
-exits 1, not 7. Upgrade every replica and every CLI before the first start after a segment restart: an older binary reads a
-restarted chain `BROKEN` and does not print the notice.
+exits 1, not 7. Upgrade every replica and every CLI before the first start after a segment
+restart: an older binary reads a restarted chain `BROKEN` and does not print the notice.

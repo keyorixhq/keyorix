@@ -36,9 +36,10 @@ ADR-129 and the two drafts below are Proposed and wait for the owner's decision;
   yet, and the row stays open for the drill**: `restart-chain` plans, writes with `--confirm --plan
   <digest>` and completes an unfinished restart with `--resume-seal`; `verify-audit` reads
   `RESTARTED` (exit 7), the online status is `restarted`, and every audit surface carries the notice
-  of a restarted chain (`keyorix audit verify` exits 1 on it, not 7). Not built: the drill
-  (`scripts/drills/` has only `repair-row.sh`). The row becomes "works" when the drill lands and a
-  release carries the command.
+  of a restarted chain (`keyorix audit verify` exits 1 on it, not 7). The drill
+  `scripts/drills/restart-chain.sh` exists but exits 77 (`BLOCKED: deployment id not bound`, not a
+  pass) until the server mints a deployment id. The row becomes "works" when that block clears,
+  the drill passes, and a release carries the command.
 - 5a and 5b, no audit high-water witness on PostgreSQL: #5016, built by #5249 (`audit.anchor_publication.dir`).
   Without that key, a restore of the whole PostgreSQL database to an earlier point while no server
   runs reads `VALID` in `audit verify`;

@@ -600,7 +600,8 @@ break marker for that case is [ADR-134](../adr-134-audit-segment-restart.md) (ac
 <digest>` completes one that stopped part way), the `RESTARTED` verdict (`verify-audit` exit 7), the
 online status `restarted`, the `kind="restart"` seal-record metric label and the D7 notice (next
 paragraph). `keyorix audit verify` prints `RESTARTED` but exits 1, not 7 (the CLI's codes stop at 6).
-Not built: the drill (`scripts/drills/` has only `repair-row.sh`).** So in a release without these,
+The drill `scripts/drills/restart-chain.sh` exists but exits 77 (`BLOCKED: deployment id not
+bound`, not a pass) until the server mints a deployment id.** So in a release without these,
 such a chain still reads `BROKEN`. Once a restart exists: the deployment is never valid
 again and cannot run an older binary (it reads the chain `BROKEN`); the two names in the record
 are typed, not authenticated. The recovery key and the two names are **not** two-person
