@@ -241,7 +241,9 @@ func (h *CatalogHandler) TransitionMachineIdentity(w http.ResponseWriter, r *htt
 }
 
 // IssueMachineToken handles POST /api/v1/projects/{id}/machine-identities/{machineId}/tokens.
-// Returns the raw token ONCE. Body: {"name": "...", "expires_in_days": 90}.
+// Returns the raw token ONCE. Body: {"name": "...", "expires_in_days": 30} or
+// {"name": "...", "never_expires": true}; without either the token expires after
+// 90 days (core.MachineTokenExpiresAt, ADR-030 amendment 2026-12-24).
 func (h *CatalogHandler) IssueMachineToken(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := mustParseProjectID(w, r)
 	if !ok {
@@ -259,6 +261,7 @@ func (h *CatalogHandler) IssueMachineToken(w http.ResponseWriter, r *http.Reques
 	var body struct {
 		Name                string   `json:"name"`
 		ExpiresInDays       int      `json:"expires_in_days"`
+		NeverExpires        bool     `json:"never_expires"`
 		Classification      string   `json:"classification"`
 		AllowedCIDRs        []string `json:"allowed_cidrs"`
 		ReplaceCredentialID uint     `json:"replace_credential_id"` // PAT-006: atomic rotation
@@ -266,7 +269,7 @@ func (h *CatalogHandler) IssueMachineToken(w http.ResponseWriter, r *http.Reques
 	if !mustDecodeBody(w, r, &body) {
 		return
 	}
-	expiresAt, err := core.MachineTokenExpiresAt(int64(body.ExpiresInDays), time.Now())
+	expiresAt, err := core.MachineTokenExpiresAt(int64(body.ExpiresInDays), body.NeverExpires, time.Now())
 	if err != nil {
 		sendError(w, "InvalidParameter", err.Error(), http.StatusBadRequest, nil)
 		return

@@ -199,8 +199,9 @@ func TestFinishWebAuthnPasswordlessLogin_IdentityReadFailureLeavesNoSessionOrGra
 // TOTP sibling (#2841).
 //
 // This path mints no MFAStepUpGrant — it writes the user-scoped
-// MFAStepupToken instead, which HasActiveMFAStepup reads per-USER, not per
-// session. So the same window existed in the same shape: completeLogin revoked
+// MFAStepupToken instead, which was read per-USER, not per session (the reader,
+// HasActiveMFAStepup, has since been removed). So the same window existed in
+// the same shape: completeLogin revoked
 // the session its identity read had failed after, and left the step-up token,
 // keeping the restricted-secret MFA gate satisfied for the rest of the window
 // on a later session the user never completed a second factor for.
@@ -251,15 +252,15 @@ func TestVerifyMFALogin_IdentityReadFailureLeavesNoSessionOrStepUpToken(t *testi
 	assert.Equal(t, UserIdentity{}, identity)
 
 	c.storage = base
-	// Asserted on the ROW, not on HasActiveMFAStepup's verdict: that verdict
-	// compares expires_at against time.Now(), while this harness's c.now() is a
-	// fixed date in the past, so it would answer false whether or not the token
-	// was written — a guard that can never fire. The row's presence is the thing
+	// Asserted on the ROW, not on an expiry check: that would compare expires_at
+	// against time.Now(), while this harness's c.now() is a fixed date in the
+	// past, so it would answer false whether or not the token was written — a
+	// guard that can never fire. The row's presence is the thing
 	// the fix actually changes, and it is what satisfies the gate on any clock
 	// where the window is still open.
 	sessions, grants, tokens := countLoginArtifacts(t, db)
 	assert.Zero(t, tokens, "a login reported as FAILED must leave no MFA step-up token — "+
-		"HasActiveMFAStepup is keyed on the USER, so that token satisfies the restricted-secret gate "+
+		"that token is keyed on the USER, so it would satisfy a per-user gate "+
 		"from any later session, including one the user never completed a second factor for (#2841)")
 	assert.Zero(t, sessions, "a login reported as FAILED must leave no session")
 	assert.Zero(t, grants, "the TOTP path mints no step-up GRANT; if one appears here, this test's "+

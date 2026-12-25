@@ -955,11 +955,31 @@ after the break is not notarised: decide soon.
    lost rows (use `accept-loss`) and rows written by a newer binary. It does not stand in for a
    repair that is still possible: use `repair-row` when an original exists.
 
-   **Unfinished restart and `--resume-seal`.** The write is several steps, and a restart that stops
-   part way reads `BROKEN` and names the record digest. Complete it with `--resume-seal <digest>`
-   (with `--recovery-key -` and the passphrase only; unlike `repair-row`, it takes no `--confirm`,
-   no plan flags and no fresh plan). It certifies the rows written in between. While a restart is
-   unfinished, a new one is refused unless the new segment is itself broken.
+   **Unfinished restart and `--resume-seal`.** `--confirm --plan <digest>` writes the record and
+   the genesis row in one transaction, then the checkpoint, the high-water mark and the witness,
+   the anchor publication and the verification state. If a step after the record fails, the
+   restart is unfinished and the chain reads broken; the error names the record digest and ends
+   with the command that completes it, with this run's `--config` and passphrase flags filled in:
+
+   ```
+   The restart record was written: complete the restart (with the server still stopped) by running
+     keyorix-server admin audit restart-chain --config ./keyorix.yaml --recovery-key - --resume-seal <record digest> --passphrase-file /run/keyorix/master < recovery.key
+   ```
+
+   Fix what failed and run it. `--resume-seal` takes only the recovery key and the passphrase
+   (unlike `repair-row`, it takes no `--confirm`, no plan flags and no fresh plan), and it
+   certifies the rows written in between. A resume that fails again prints the same command.
+   `admin verify-audit` names the digest too. While a restart is unfinished, a new one is refused
+   unless the new segment is itself broken.
+
+   A completed restart, or a resume, appends a `system.audit_chain_restart_completed` event
+   ("Audit chain restart completed") that names the record digest and says whether it was
+   `completed by restart-chain --confirm` or `resumed with restart-chain --resume-seal <digest>`.
+   If the verification state later loses the restart (an older row put back over it, or the row
+   removed), the chain reads broken with "segment restart #N (record <digest>) completed at audit
+   event #M, but the persisted verification state does not carry it", not "is unfinished". The
+   restart did finish: find out who restored the state row before you run `--resume-seal <digest>`
+   to certify it again.
 
 ## 8. Gaps in the product today
 

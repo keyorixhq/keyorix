@@ -52,10 +52,6 @@ func (m *MockStorage) UpsertMFAStepupToken(_ context.Context, _ uint, _ time.Tim
 	return nil
 }
 
-func (m *MockStorage) HasActiveMFAStepup(_ context.Context, _ uint) (bool, error) {
-	return false, nil
-}
-
 func (m *MockStorage) CreateMFAStepUpGrant(_ context.Context, _ *models.MFAStepUpGrant) error {
 	return nil
 }
