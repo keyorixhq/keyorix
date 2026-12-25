@@ -245,7 +245,8 @@ docker compose start backend
 Expected: `No deviations found.` Anything listed is a deviation from the secure baseline;
 fix it before real secrets go in ([CONFIGURATION.md](../CONFIGURATION.md#security),
 [hardening guide](../security/hardening-guide.md)). Then store a first secret and read it
-back ([QUICK_START.md](../../QUICK_START.md#use-it)).
+back ([QUICK_START.md](../../QUICK_START.md#use-it)). The CLI session from step 5 ends 12 hours
+after login (`session.absolute_ttl`); run `keyorix login` again after that.
 
 To check the connection from your workstation at any time, run `keyorix status` (server,
 logged in, health, version compatibility) or `keyorix doctor` (v0.97.0 and newer: reachability,
@@ -281,7 +282,8 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
   `export-checkpoint` only exports the latest checkpoint the scheduler wrote (every 24 hours
   by default); it does not write a new one, so an anchor taken without a fresh checkpoint can
   stop far behind the chain (a walk showed a head 100 events behind). First write one
-  with the backend still running: `keyorix audit checkpoint`. The export needs the database
+  with the backend still running: `keyorix audit checkpoint` (a CLI login ends after 12 hours,
+  so a login saved on the host does not keep a scheduled job working). The export needs the database
   to itself, so schedule it in a maintenance window:
   `docker compose stop backend`, then
   `docker compose run --rm -v "$PWD/anchors:/out" backend ./keyorix-server admin audit export-checkpoint --output /out/checkpoint-DATE.json`,

@@ -124,9 +124,11 @@ the key-encryption key is derived from it plus the on-disk salt, so the server
 refuses to start without it. Set it in your shell profile, a systemd unit, or a
 secrets file your init system reads — anywhere but a committed file.
 
-Keep `keys/` and the database file together and back them up together. Losing
-`keys/kek.salt` means losing every secret in the database; there is no recovery
-path, by design.
+Keep `keys/` and the database file together and back them up together, with
+`keyorix-server admin backup` ([Back up and restore](#back-up-and-restore)), which
+refuses to run beside a live SQLite server. Copying the two by hand next to a running
+server is not a backup. Losing `keys/kek.salt` means losing every secret in the
+database; there is no recovery path, by design.
 
 ### Generate the admin recovery key
 
@@ -314,6 +316,10 @@ install (the file is then `<dir>/keyorix/credentials.yaml`); macOS ignores
 `keyorix logout` revokes the session and removes the token from this file; the server URL and
 `ca_file` stay (v0.96.3 and older deleted the whole file, `ca_file` included: there, run
 `keyorix config set ca_file ...` again before the next `login`, #3735).
+
+A session ends 12 hours after login (`session.absolute_ttl` in the generated `keyorix.yaml`);
+after that, run `keyorix login` again. A script that
+outlives a login uses a personal access token (see "Enrol MFA").
 
 With no terminal (a script, CI), `login` reads `KEYORIX_PASSWORD` or the file named
 by `KEYORIX_PASSWORD_FILE` (a 0600 file; v0.97.0 and later, not in v0.96.3).

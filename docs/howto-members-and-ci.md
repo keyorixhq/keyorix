@@ -6,7 +6,8 @@ project. This page has the exact commands, what to expect, and which steps the w
 
 **You need:** a running server, the `keyorix` CLI logged in as an administrator of the
 project (a project admin, or an install administrator; see
-[getting-started.md](getting-started.md) for the login), and the project name. The examples
+[getting-started.md](getting-started.md) for the login; a session ends 12 hours after login,
+so run `keyorix login` again if a command stops working later in the day), and the project name. The examples
 use a project called `payments`. There is no single `project member add` command: a member is
 a user with a role in that project, so you either assign a role to an existing user or send an
 invitation.
