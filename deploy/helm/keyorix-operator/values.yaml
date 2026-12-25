@@ -119,6 +119,17 @@ rbac:
   # BREAKING entry for this release.
   clusterScoped: false
 
+# insecureAllowServerNamespace (default false): the chart refuses, on `helm install` and
+# `helm upgrade`, to bind the operator to a namespace that holds the Keyorix server
+# (its own release namespace, or one listed in watchNamespaces). There the operator's
+# ServiceAccount could read, change and delete the server's Secrets: master password,
+# database password, bootstrap token, TLS keys. Set true only if you accept that risk.
+# The check uses Helm's `lookup`: it does nothing under `helm template`, Argo CD or Flux,
+# and it does not apply to rbac.clusterScoped=true (do not run that mode on a cluster
+# that hosts the Keyorix server). See docs/k8s-operator.md, "Where not to install the
+# operator".
+insecureAllowServerNamespace: false
+
 serviceAccount:
   create: true
   # name overrides the generated ServiceAccount name.

@@ -75,3 +75,44 @@ namespaces: {{ toJson $namespaces }}
 flag: {{ printf "-watch-namespaces=%s" (join "," $namespaces) | quote }}
 {{- end -}}
 {{- end -}}
+
+{{/*
+kxop.serverNamespaceGuard refuses to bind the operator to a namespace that holds the
+Keyorix server (REDTEAM D-5, FABLE-INFOSEC-OPERATOR-1 F1). The operator's Secret grant
+has no resourceNames, so in that namespace its ServiceAccount could read, change and
+delete the server's own Secrets: master password, database password, bootstrap token
+and TLS keys.
+
+For every namespace kxop.scope binds, `lookup` lists the Deployments and fails the render
+on one the keyorix server chart made: component label `server` plus either the chart's
+`helm.sh/chart` label (keyorix-<version>; nameOverride does not change it) or
+`app.kubernetes.io/name: keyorix`. The Secret name cannot be the signal, because the
+server chart's auth.existingSecret lets the user pick it.
+
+Limits, stated in NOTES.txt and docs/k8s-operator.md:
+  - `lookup` sees a cluster only on `helm install` / `helm upgrade` (and
+    `--dry-run=server`). Under `helm template`, Argo CD and Flux it returns nothing and
+    this guard passes silently.
+  - A server installed after the operator, or not by the keyorix chart, is not seen.
+  - rbac.clusterScoped=true is not checked: that mode includes every namespace, the
+    server's too, by definition. NOTES.txt and the docs warn instead.
+insecureAllowServerNamespace=true skips the check for those who accept the risk.
+*/}}
+{{- define "kxop.serverNamespaceGuard" -}}
+{{- $scope := include "kxop.scope" . | fromYaml -}}
+{{- if and (eq $scope.mode "namespaces") (not .Values.insecureAllowServerNamespace) -}}
+{{- range $ns := $scope.namespaces -}}
+{{- $found := lookup "apps/v1" "Deployment" $ns "" -}}
+{{- range $d := (get $found "items" | default list) -}}
+{{- $l := $d.metadata.labels | default dict -}}
+{{- $isServer := eq (get $l "app.kubernetes.io/component" | toString) "server" -}}
+{{- $byChart := regexMatch "^keyorix-v?[0-9]" (get $l "helm.sh/chart" | toString) -}}
+{{- $byName := eq (get $l "app.kubernetes.io/name" | toString) "keyorix" -}}
+{{- if and $isServer (or $byChart $byName) -}}
+{{- fail (printf "keyorix-operator: namespace %q holds the Keyorix server (Deployment %q). An operator bound to that namespace can read, change and delete the server's Secrets (master password, database password, bootstrap token, TLS keys). Install the operator in its own namespace and keep %q out of watchNamespaces. If you accept that risk, set insecureAllowServerNamespace=true (docs/k8s-operator.md, \"Where not to install the operator\")." $ns $d.metadata.name $ns) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+

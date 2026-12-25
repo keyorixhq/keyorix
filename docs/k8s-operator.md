@@ -230,10 +230,39 @@ can never disagree with each other (`_helpers.tpl`'s `kxop.scope` — see the ch
 
 See the CHANGELOG's `BREAKING` entry for this release for the full detail.
 
-For an air-gapped install that mirrors the operator image to a private, authenticated
-registry, set `image.repository` to the mirror and `imagePullSecrets` to a
-`docker-registry` Secret in the release namespace — see the chart's
-[README](../deploy/helm/keyorix-operator/README.md#private-registries).
+### Where not to install the operator
+
+**Never bind the operator to the namespace of the Keyorix server.** The operator's
+ServiceAccount gets get/list/watch/create/update/patch/delete on every Secret in each
+namespace it watches (Kubernetes RBAC cannot narrow that by label). In the server's
+namespace those Secrets include the master password, the database password, the bootstrap
+token and the server and Postgres TLS keys: a compromised operator process or a stolen
+ServiceAccount token could read them, and changing or deleting the master password Secret
+makes the stored secrets undecryptable after the next server restart. Install the operator
+in its own namespace (or the application's) and keep the server's namespace out of
+`watchNamespaces`.
+
+What the chart enforces:
+
+| Mode | Check |
+|---|---|
+| Default (own namespace) and `watchNamespaces` | On `helm install` and `helm upgrade` the chart uses Helm's `lookup` to list the Deployments in every namespace it would bind, and refuses to render if one of them is the Keyorix server chart's server Deployment (label `app.kubernetes.io/component: server` plus the chart's `helm.sh/chart: keyorix-<version>` or `app.kubernetes.io/name: keyorix`). The error names the namespace and the Deployment. |
+| `rbac.clusterScoped=true` | No check: this mode includes the server's namespace by definition. Do not use it on a cluster that hosts the Keyorix server; `NOTES.txt` prints the same warning. |
+
+Limits of the check:
+
+- **`helm template`, Argo CD and Flux do not run it.** `lookup` returns nothing when Helm
+  renders without a cluster connection, so those paths render without refusing. If you
+  deploy through them, keeping the server's namespace out of scope is up to you (a review
+  rule or admission policy on the rendered `RoleBinding` namespaces does it).
+- It sees only a server already installed by the `keyorix` Helm chart. A server installed
+  later, or by other means, is not detected.
+- The account running `helm` needs `list` on Deployments in the namespaces checked; without
+  it the render fails with the API error.
+
+If you accept the risk (for example a throwaway test cluster), set
+`insecureAllowServerNamespace=true`; `NOTES.txt` then prints a warning on every install and
+upgrade.
 
 For an air-gapped install that mirrors the operator image to a private, authenticated
 registry, set `image.repository` to the mirror and `imagePullSecrets` to a
@@ -326,6 +355,9 @@ Deleting the `KeyorixSecret` removes the `db-creds` Secret it created (owner ref
 - **Keyorix-side controls apply.** Every read goes through scoped `secrets.read`,
   `max_reads`, suspension, and audit — avoid pointing the operator at a tight `max_reads`
   secret, since each refresh counts as a read.
+- **Not in the server's namespace.** The chart refuses to bind the operator to a namespace
+  that holds the Keyorix server, on `helm install`/`helm upgrade` only; see
+  [Where not to install the operator](#where-not-to-install-the-operator).
 - The controller image is a distroless non-root static binary with a read-only root
   filesystem and all capabilities dropped.
 
