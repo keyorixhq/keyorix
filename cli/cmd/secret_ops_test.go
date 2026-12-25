@@ -764,7 +764,7 @@ func TestRunSecretRender_RequiresProject(t *testing.T) {
 }
 
 func TestRunSecretExport_RequiresProjectAndEnv(t *testing.T) {
-	exportProject, exportEnv = 0, 0
+	exportProject, exportEnv = "", ""
 	if err := runSecretExport(&cobra.Command{}, nil); err == nil {
 		t.Fatal("expected an error when --project/--env are omitted")
 	}
