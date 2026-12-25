@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/go-logr/logr"
-	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zapcore"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
+	crzap "sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	secretsv1alpha1 "github.com/keyorixhq/keyorix/operator/api/v1alpha1"
 	"github.com/keyorixhq/keyorix/operator/internal/keyorix"
@@ -140,18 +141,46 @@ func TestLeakScanner_FindsEveryShape(t *testing.T) {
 	require.Empty(t, findLeaks("probe", `failed to apply target Secret {"error":"boom","name":"db-creds"}`))
 }
 
+// TestLogSink_RendersBytesLikeProduction pins the sink to the production encoder: a
+// []byte value (the type of Secret.Data and FetchValue results) must come out in a
+// shape the scanner detects. A sink that prints []byte as decimal numbers (funcr) fails.
+func TestLogSink_RendersBytesLikeProduction(t *testing.T) {
+	sink := &logSink{}
+	log := sink.logger()
+	log.V(1).Info("probe map", "data", map[string][]byte{"k": []byte(leakValue)})
+	log.V(1).Info("probe bytes", "value", []byte(leakValue))
+	// A whole *corev1.Secret is deliberately not probed: the production encoder
+	// (KubeAwareEncoder) reduces Kubernetes objects to name and namespace.
+	for _, line := range []string{"probe map", "probe bytes"} {
+		var found string
+		for _, l := range sink.lines {
+			if strings.Contains(l, line) {
+				found = l
+			}
+		}
+		require.NotEmpty(t, found, "sink must record V(1) line %q", line)
+		require.NotEmpty(t, findLeaks("probe", found), "the sink must render %q so the scanner sees the value", line)
+	}
+}
+
 // logSink records every line a logr.Logger emits, error lines and V(1..10) included.
 type logSink struct {
 	mu    sync.Mutex
 	lines []string
 }
 
+func (s *logSink) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lines = append(s.lines, strings.TrimSpace(string(p)))
+	return len(p), nil
+}
+
+// logger uses the production encoder (cmd/main.go: controller-runtime zap, JSON), so
+// values render exactly as in a real operator log ([]byte as base64). funcr prints a
+// []byte as decimal numbers, which no scanner shape matches.
 func (s *logSink) logger() logr.Logger {
-	return funcr.New(func(prefix, args string) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.lines = append(s.lines, strings.TrimSpace(prefix+" "+args))
-	}, funcr.Options{Verbosity: 10})
+	return crzap.New(crzap.WriteTo(s), crzap.Level(zapcore.Level(-10)))
 }
 
 func (s *logSink) text() string {
@@ -438,7 +467,9 @@ func TestReconcile_DeliveryNeverLogsValues(t *testing.T) {
 					tc.spec(&ks)
 					require.NoError(t, c.Update(ctx, &ks))
 				}
-				// Only the measured reconcile's log lines are held to wantLog.
+				// The priming reconcile's log lines are scanned for leaks too; only the
+					// measured reconcile's lines are held to wantLog.
+					require.Empty(t, findLeaks("priming operator log", sink.text()), "a value or token leaked out of the priming reconcile")
 				sink.mu.Lock()
 				sink.lines = nil
 				sink.mu.Unlock()
