@@ -708,9 +708,16 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	}
 
 	// The token is spent: a panic in the insert is answered like its error
-	// (#3277 follow-up, mintLoginSession), never the Recovery 500 a dead token
-	// cannot get.
-	session, err := c.mintLoginSession(ctx, user.ID, userAgent, ip, false)
+	// (#3277 follow-up, mintAuditedLoginSession), never the Recovery 500 a dead
+	// token cannot get. The session commits with its invitation.accept_signed_in
+	// row (AUDIT-INVENTORY-REPRO-1), as the second-factor logins commit theirs:
+	// the transport's auth.login comes after delivery and is best effort, so a
+	// refused row rolls the session back and takes the sign-in-failed path below.
+	uid, pid := user.ID, inv.ProjectID
+	session, err := c.mintAuditedLoginSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, EventInvitationAcceptSignedIn, &uid, nil, &pid, ip,
+			fmt.Sprintf("user %s (user %d) signed in by accepting invitation %d", user.Username, uid, inv.ID))
+	})
 	if err != nil {
 		// Everything else committed: the account exists with its grants and the
 		// invitation is accepted. Only the automatic sign-in failed, so the
@@ -721,6 +728,10 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	}
 	return &SetupConsumeResult{Session: session, User: user}, nil
 }
+
+// EventInvitationAcceptSignedIn records the automatic sign-in of an invitation
+// accept; it commits with the session it records (completeInvitationAccept).
+const EventInvitationAcceptSignedIn = "invitation.accept_signed_in"
 
 // The steps of completeInvitationAccept that can fail after the account exists.
 const (
