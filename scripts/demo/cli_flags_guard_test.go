@@ -123,7 +123,7 @@ func parseHelp(out string) *helpInfo {
 	h := &helpInfo{subs: map[string]bool{}, long: map[string]bool{}, short: map[byte]bool{}}
 	section := ""
 	sawUsage := false
-	for _, ln := range strings.Split(out, "\n") {
+	for ln := range strings.SplitSeq(out, "\n") {
 		if reHelpHeading.MatchString(ln) {
 			head := strings.TrimSuffix(ln, ":")
 			switch head {
@@ -281,7 +281,7 @@ func derivedCLIVars(srcs map[string]string) []string {
 func argWords(rest string, quote byte) []string {
 	var words []string
 	depth := 0
-	for _, tok := range strings.Fields(rest) {
+	for tok := range strings.FieldsSeq(rest) {
 		if reTerm.MatchString(tok) {
 			break
 		}
