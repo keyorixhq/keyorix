@@ -4,7 +4,7 @@
 # static JS/CSS/HTML bundle with no architecture dependence, so this stage gets
 # no benefit from running under the target arch, only the cost of QEMU
 # emulation when TARGETPLATFORM differs from the runner's own arch.
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS builder
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 # Exact version, not just the major (docker:S8543) — reproducible builds need
 # a resolved pin, not a moving target. Corepack (bundled with node:22-alpine)
 # fetches the pnpm tarball from the npm registry and verifies it against the
@@ -45,7 +45,7 @@ RUN pnpm build
 # than left to float. Closes CVE-2026-53612/53613/53614/76642/78408/78409/
 # 78410 (util-linux, all in the libuuid sub-package this minimal image
 # actually installs -- nothing else from util-linux is present here).
-FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS production
+FROM nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS production
 # v0.96.1: same pattern for pcre2 (CVE-2026-103111) and tiff (CVE-2026-4775),
 # both HIGH. Checked 2026-10-13: the newest nginx:alpine digest still ships
 # pcre2 10.48-r0 / tiff 4.7.1-r0, so no base-image bump carries the fix yet.

@@ -149,6 +149,10 @@ func samlLinkRun(in samlLinkIn, relay string) (obs samlLinkObs, err error) {
 	store.On("GetUserByEmail", mock.Anything, samlLinkVictimEm).Return(victim(), nil)
 	store.On("GetUserByEmail", mock.Anything, "bound@x.io").Return(bound(), nil)
 	store.On("GetUserByEmail", mock.Anything, mock.Anything).Return((*models.User)(nil), userNotFound())
+	// The victim holds no role, so the administrator-tier refusal of the email
+	// claim (refuseSSOEmailLinkOfAdmin) lets the claim proceed.
+	store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+	store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 	store.On("GetUser", mock.Anything, samlLinkVictimID).Return(live, nil).Maybe()
 	store.On("GetUser", mock.Anything, samlLinkBoundID).Return(bound(), nil).Maybe()
 	store.On("ClaimUserExternalIDIfUnset", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(a mock.Arguments) {

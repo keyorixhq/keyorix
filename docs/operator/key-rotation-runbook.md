@@ -23,11 +23,31 @@ does. That matters for the audit chain: section 5.
 
 **`rotate-kek` does not revoke.** It re-wraps the same DEK under a new KEK, so anyone who kept the
 old passphrase and any old copy of `dek.key` (a backup archive, a `*.migrate-backup.*` file, an old
-Secret revision) can still open the current DEK. A cut-off after a departure or an exposure is
-`rotate-kek`, then `admin encryption rotate`, then `admin encryption migrate-provider cleanup`, in that
-order: the DEK rotation after the KEK change is what makes the old copies useless for new data,
-and the cleanup removes the leftover wrapped DEKs on this host. Copies outside this host, older
-backup archives included, still open what they held; only deleting them closes that.
+Secret revision) can still open the current DEK. Copies of the key files sit beside the live ones
+(`dek.key.backup.*`, `dek.key.unbound-pending-*`, `*.pre-restore-*`) and in every earlier archive.
+
+Cut-off after a departure or an exposure, three steps, in this order (file KEK, password provider):
+
+1. `admin encryption rotate-kek --confirm`: the new passphrase. It does not touch the old copies.
+2. `admin encryption rotate --confirm`: a new DEK, every row re-encrypted. After this an old
+   passphrase with an old wrapped DEK yields only the superseded DEK, which opens no current row.
+   A committed rotation also deletes `dek.key.backup.*` and shreds `*.migrate-backup.*` in the key
+   directory, so on this host those two need no further step.
+3. Delete the copies no command removes. `admin encryption migrate-provider cleanup --dry-run`,
+   then `--confirm`, covers only `*.migrate-backup.*` (and a leftover `<backup>.restoring`); it is
+   the fallback when the shred in step 2 logged a warning. `dek.key.unbound-pending-*` and
+   `*.pre-restore-*` (key files and whole previous databases) have no cleanup command: list them
+   in the key and data directories and delete them yourself once the restored instance is verified.
+   A command that removes them is not built yet.
+
+What stays valid after step 3: the data written or re-encrypted since step 2 is safe from the old
+passphrase. Anything an attacker already holds a copy of stays readable: an archive taken before
+step 2 opens with the passphrase that was current when it was taken (see "An archive taken before
+`rotate-kek`", section 4) and holds the old DEK and the data under it. Copies outside this host,
+older backup archives included, are closed only by deleting them. With any provider other than
+`password` (a KMS included) step 1 is refused with "rotate-kek changes the master passphrase of
+the password key provider": there is no passphrase to change, so the cut-off is step 2 and step 3
+only, plus ending the old principal's access to the KMS key or secret store.
 
 ## 2. Preflight (all of it, every time)
 
