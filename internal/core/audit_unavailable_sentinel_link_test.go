@@ -8,10 +8,13 @@ package core
 // errors.New, so secret create/update/delete answered 500 with no retry signal.
 //
 // The set is DERIVED: every `var Err…AuditUnavailable = …` declared in a non-test file
-// of this package. A new one fails here until it is linked or listed below with the
+// of internal/core or a package extracted from it (srcpath.CoreFamilyGoFiles). A new one fails here until it is linked or listed below with the
 // reason it deliberately answers something else.
 //
-// What it does not see: sentinels outside internal/core, names that do not end in
+// A sentinel moved into an extracted package fails here as unlisted, because this
+// package cannot reference it; link it there and move this check with it.
+//
+// What it does not see: sentinels outside the core family, names that do not end in
 // AuditUnavailable (ErrValueReadUnrecorded and ErrCredentialDisplayUnrecorded are
 // message selectors returned together with ErrMutationAuditUnavailable at their call
 // sites, not linked by value), and a sentinel wrapped correctly but returned through a
@@ -24,10 +27,11 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/testutil/srcpath"
 )
 
 // auditUnavailableSentinels maps each derived name to its value. Add a new sentinel here.
@@ -47,20 +51,16 @@ var auditUnavailableNotLinked = map[string]string{
 
 func derivedAuditUnavailableSentinels(t *testing.T) []string {
 	t.Helper()
-	entries, err := os.ReadDir(".")
+	paths, err := srcpath.CoreFamilyGoFiles()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("listing the core family: %v", err)
 	}
 	fset := token.NewFileSet()
 	var names []string
-	for _, e := range entries {
-		n := e.Name()
-		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, n, nil, parser.SkipObjectResolution)
+	for _, path := range paths {
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 		if err != nil {
-			t.Fatalf("parse %s: %v", n, err)
+			t.Fatalf("parse %s: %v", srcpath.CoreFamilyRel(path), err)
 		}
 		for _, d := range f.Decls {
 			gd, ok := d.(*ast.GenDecl)
