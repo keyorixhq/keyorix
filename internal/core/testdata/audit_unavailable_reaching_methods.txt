@@ -28,6 +28,7 @@ BulkApproveAccessRequests
 BulkDeleteSecrets
 BulkRenameSecrets
 BulkRotateSecrets
+ChangePassword
 ClassifyDynamicSecretConfig
 ClassifyMachineIdentity
 ClassifyMachineToken
