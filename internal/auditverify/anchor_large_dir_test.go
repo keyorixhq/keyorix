@@ -63,7 +63,12 @@ func TestAnchorRead_LargeDirectoryPastBound_FullVerificationReadsIt(t *testing.T
 }
 
 // clockedAnchorReader advances clk by step at every progress report of the
-// wrapped reader, before passing the report on to the bound.
+// wrapped reader, before passing the report on to the bound. It then waits
+// until the bound has taken the report (it re-arms its stall timer): on a
+// real clock that takes microseconds, but the fake clock does not move by
+// itself, so without the wait a reader that is scheduled ahead of the bound's
+// watcher can move the clock past the stall deadline before the report is
+// seen (observed at GOMAXPROCS=1).
 type clockedAnchorReader struct {
 	ports.AuditAnchorPublisher
 	clk  *fakeAnchorClock
@@ -74,21 +79,27 @@ func (r *clockedAnchorReader) ReadAuditAnchors(ctx context.Context) ([]ports.Aud
 	return r.AuditAnchorPublisher.ReadAuditAnchors(ports.WithAuditAnchorReadProgress(ctx, func() {
 		r.clk.advance(r.step)
 		ports.ReportAuditAnchorReadProgress(ctx)
+		select {
+		case <-r.clk.rearmed:
+		case <-ctx.Done(): // the bound ended the read
+		}
 	}))
 }
 
 // fakeAnchorClock is a core.AuditAnchorClock that moves only when advanced;
-// a timer fires once its deadline is reached.
+// a timer fires once its deadline is reached. rearmed gets a signal each time
+// a timer is Reset.
 type fakeAnchorClock struct {
-	mu     sync.Mutex
-	start  time.Time
-	now    time.Time
-	timers []*fakeAnchorTimer
+	mu      sync.Mutex
+	start   time.Time
+	now     time.Time
+	timers  []*fakeAnchorTimer
+	rearmed chan struct{}
 }
 
 func newFakeAnchorClock() *fakeAnchorClock {
 	t0 := time.Unix(0, 0)
-	return &fakeAnchorClock{start: t0, now: t0}
+	return &fakeAnchorClock{start: t0, now: t0, rearmed: make(chan struct{}, 1)}
 }
 
 func (c *fakeAnchorClock) Now() time.Time {
@@ -139,6 +150,10 @@ func (t *fakeAnchorTimer) Reset(d time.Duration) {
 	t.clk.mu.Lock()
 	defer t.clk.mu.Unlock()
 	t.at, t.armed = t.clk.now.Add(d), true
+	select {
+	case t.clk.rearmed <- struct{}{}:
+	default:
+	}
 }
 
 func (t *fakeAnchorTimer) Stop() {
