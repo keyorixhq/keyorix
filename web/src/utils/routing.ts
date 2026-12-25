@@ -8,11 +8,33 @@ const INTENDED_ROUTE_KEY = 'intendedRoute';
 // another origin (browsers reject a cross-origin pushState), but a stored
 // intended-route path still ends up passed straight to <Navigate> after
 // login, so require it to look like an in-app relative path as
-// defense-in-depth: a single leading '/' (not '//' or '/\', both of which
-// some browsers treat as protocol-relative). Shared with the SSO `return_to`
-// flow (see SSOCompletePage.tsx) so both post-login redirect paths apply the
-// same rule instead of maintaining it twice.
-export const isSafeReturnTo = (path: string): boolean => /^\/(?![/\\])/.test(path);
+// defense-in-depth. Shared with the SSO `return_to` flow (see
+// SSOCompletePage.tsx) so both post-login redirect paths apply the same rule
+// instead of maintaining it twice, and the same rule as the server's
+// SanitizeReturnTo (internal/core/rules/return_to.go): a single leading '/',
+// no backslash, no control character (browsers strip tab/CR/LF from a URL, so
+// '/\t/host' would become '//host'), and the parsed URL stays on this origin.
+const hasBackslashOrControlChar = (s: string): boolean => {
+    for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        if (c === 0x5c || c <= 0x1f || c === 0x7f) {
+            return true;
+        }
+    }
+    return false;
+};
+
+export const isSafeReturnTo = (path: string): boolean => {
+    if (!path.startsWith('/') || path.startsWith('//') || hasBackslashOrControlChar(path)) {
+        return false;
+    }
+    try {
+        const origin = window.location.origin;
+        return new URL(path, origin).origin === origin;
+    } catch {
+        return false;
+    }
+};
 
 /**
  * Stores the intended route for redirect after authentication
