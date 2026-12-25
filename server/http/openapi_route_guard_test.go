@@ -90,7 +90,6 @@ var ogNotAPI = []struct {
 	{func(r ogRoute) bool { return ogStaticFile(r, "/favicon.ico") }, "GET,HEAD /favicon.ico", "embedded web UI icon file"},
 	{func(r ogRoute) bool { return ogStaticFile(r, "/favicon.svg") }, "GET,HEAD /favicon.svg", "embedded web UI icon file"},
 	{func(r ogRoute) bool { return ogStaticFile(r, "/manifest.json") }, "GET,HEAD /manifest.json", "embedded web UI manifest file"},
-	{func(r ogRoute) bool { return ogStaticFile(r, "/sw.js") }, "GET,HEAD /sw.js", "embedded web UI service-worker file"},
 	{func(r ogRoute) bool { return r.Method == "GET" && r.Path == "/openapi.yaml" }, "GET /openapi.yaml", "serves the spec file itself; swagger gate, turned on by ogRouteGates"},
 	{func(r ogRoute) bool { return strings.HasPrefix(r.Path, "/swagger/") || r.Path == "/swagger" }, "/swagger/*", "mounted swagger UI, every method; swagger gate, turned on by ogRouteGates"},
 }

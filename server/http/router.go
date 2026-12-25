@@ -1515,7 +1515,6 @@ func registerWebUI(r chi.Router, fsys http.FileSystem) {
 	// Content-Type is set explicitly: Go's mime table has no .woff2 and a minimal
 	// image has no /etc/mime.types, and nosniff is on, so it must not be left to chance.
 	serveStatic("/fonts/*", fontContentType(assetServer), setCacheHeaders)
-	serveStatic("/sw.js", assetServer)
 	serveStatic("/manifest.json", assetServer)
 	serveStatic("/favicon.ico", assetServer)
 	serveStatic("/favicon.svg", assetServer) // the <link rel="icon"> in index.html
