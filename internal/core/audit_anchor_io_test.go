@@ -68,3 +68,38 @@ func TestBoundedAnchorCall_CallerCancelNotCountedAsBlocked(t *testing.T) {
 	require.ErrorContains(t, err, "was not attempted", "a call past its own bound is counted as blocked")
 	require.Equal(t, int32(2), d.calls.Load())
 }
+
+// #6030: the clock seam is test-only. A publisher wired the production way
+// runs its bounds on the real clock with AuditAnchorIOTimeout (10s) and a
+// 5-minute read ceiling; SetAuditAnchorClock(nil) and SetAuditAnchorIOTimeout(0)
+// keep them; and the real clock is time.Now and time.NewTimer.
+func TestBoundedAnchorPublisher_DefaultsToRealClockAndTimeout(t *testing.T) {
+	require.Equal(t, 10*time.Second, AuditAnchorIOTimeout)
+	require.Equal(t, 5*time.Minute, AuditAnchorReadCeiling)
+
+	c := &KeyorixCore{}
+	c.SetAuditAnchorPublisher(&blockingAnchorDir{release: make(chan struct{})})
+	c.SetAuditAnchorClock(nil)
+	c.SetAuditAnchorIOTimeout(0)
+	b, ok := c.auditAnchors.pub.(*boundedAnchorPublisher)
+	require.True(t, ok, "SetAuditAnchorPublisher must wrap the publisher in the bound")
+	b.mu.Lock()
+	clk, timeout := b.clock, b.timeout
+	b.mu.Unlock()
+	require.Equal(t, AuditAnchorIOTimeout, timeout)
+	require.IsType(t, realAnchorClock{}, clk)
+
+	before := time.Now()
+	now := clk.Now()
+	require.False(t, now.Before(before) || now.After(time.Now()), "the real clock is time.Now")
+	tm := clk.NewTimer(time.Millisecond)
+	defer tm.Stop()
+	for _, what := range []string{"a real-clock timer", "a reset real-clock timer"} {
+		select {
+		case <-tm.C():
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s did not fire", what)
+		}
+		tm.Reset(time.Millisecond)
+	}
+}
