@@ -116,8 +116,13 @@ The last command prints `my first secret`. That is the first run. To check the i
   is not set in this terminal (step 4). `login` remembers it afterwards.
 - The server refuses to start: stop it and run `./keyorix-server admin diagnose` in the
   server's terminal, with the two `export` lines.
-- Everything the install keeps is in this directory. Back up `keys/` and `keyorix.db`
-  together before you rely on anything stored.
+- Everything the install keeps is in this directory. Before you rely on anything stored,
+  stop the server (SQLite refuses a backup beside a running server) and take a backup of the
+  database and the keys together, in the server's terminal with the two `export` lines:
+  `./keyorix-server admin backup --output ../keyorix-backup.tar.gz`. Keep the archive off this
+  host. To restore into an empty directory with the same config:
+  `./keyorix-server admin restore --input ../keyorix-backup.tar.gz`
+  (see [SELF_HOSTING.md](SELF_HOSTING.md) for the details).
 
 ## Next steps
 
