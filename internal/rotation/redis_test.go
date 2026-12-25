@@ -3,6 +3,7 @@ package rotation
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -90,4 +91,55 @@ func TestRedis_ConnErrorRedactsDSNCredential(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "S3cr3t-Live-Value!", "the admin DSN credential must never appear in the returned error")
 	assert.Contains(t, err.Error(), "svc-app", "the ref is still useful diagnostic context")
+}
+
+// dsnLeakPasswords are admin passwords whose characters are legal in a URL userinfo (or
+// are written raw by an operator): a redaction that stops at the first "/", "@", ":" or
+// space leaves part of the password in the error text. "Pr3fixSecret/tail" and
+// "S3cr et-Live" are the shapes net/url reports outside the quoted URI (`invalid port
+// ":Pr3fixSecret"`) or with the whole raw DSN (`invalid userinfo`); "1234/S3cretTail" has
+// a numeric prefix, so the authority parses and go-redis reports the rest as the path.
+var dsnLeakPasswords = []string{
+	"S3cr/et-Live",
+	"S3cr3t@Live-Value",
+	"S3cr3t:Live-Value",
+	"S3cr/et@Li:ve-Value",
+	"Pr3fixSecret/tail",
+	"S3cr et-Live",
+	"1234/S3cretTail",
+}
+
+// assertNoPasswordSegment fails when text holds the password or any of its segments
+// between "/", "@", ":" and space of three or more characters: a redaction that cut the
+// password at one of those characters leaves such a segment behind.
+func assertNoPasswordSegment(t *testing.T, text, pw string) {
+	t.Helper()
+	assert.NotContains(t, text, pw)
+	for _, seg := range strings.FieldsFunc(pw, func(r rune) bool { return strings.ContainsRune("/@: ", r) }) {
+		if len(seg) >= 3 {
+			assert.NotContains(t, text, seg, "no segment of the password may remain")
+		}
+	}
+}
+
+// A password containing "/", "@", ":" or a space must not reach the error of a malformed
+// admin DSN in any part: the parse error is reported as a reason class, never as the
+// driver's text. The valid host:port variant matters for "/": net/url then reads the part
+// of the password before the "/" as the port and quotes it outside the URI.
+func TestRedis_ConnErrorRedactsDSNPasswordWithSpecialChars(t *testing.T) {
+	for _, host := range []string{"127.0.0.1:notaport", "127.0.0.1:6379"} {
+		for _, pw := range dsnLeakPasswords {
+			if host == "127.0.0.1:6379" && !strings.ContainsAny(pw, "/ ") {
+				continue // parses, so Rotate would dial a real port: not a parse-error case
+			}
+			t.Run(host+"/"+pw, func(t *testing.T) {
+				e := NewRedisExecutor("redis", "redis://admin:"+pw+"@"+host+"/0", []string{"svc-"})
+				err := e.Rotate(context.Background(), "svc-app", "newpw")
+				require.Error(t, err)
+				assertNoPasswordSegment(t, err.Error(), pw)
+				assert.Contains(t, err.Error(), "svc-app", "the ref is still useful diagnostic context")
+				assert.Contains(t, err.Error(), "invalid redis connection settings", "the parse failure is reported as a reason class")
+			})
+		}
+	}
 }
