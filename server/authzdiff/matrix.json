@@ -1361,7 +1361,6 @@
       "guard_reach": [
         "Authorize"
       ],
-      "seed_gap": "mutating verb but absent from faultops knownOperations",
       "decrypts_internally": true
     },
     {
@@ -1406,7 +1405,6 @@
       "core_entries": [
         "RevokeOwnLease"
       ],
-      "seed_gap": "mutating verb but absent from faultops knownOperations",
       "decrypts_internally": true
     },
     {

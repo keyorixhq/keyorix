@@ -301,8 +301,6 @@ Population: 389 REST routes (214 in scope), 89 gRPC methods (47 in scope).
 
 ## Seed gaps: REST mutating-verb routes absent from faultops knownOperations
 
-- `REST POST /api/v1/dynamic-secrets/issue`
-- `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own`
 
 ## Infra core methods (excluded from operation rows)
 
