@@ -78,7 +78,10 @@ an enrolled passkey) is required for password sign-in by default (`security.requ
 on unless set to false). Existing installations get a 30-day grace window after
 upgrade. Either factor satisfies the mandate, and the mandate
 can be scoped to a single sensitive project even when the global policy is off
-(ADR-037). Password policy, short-lived sessions with an optional absolute
+(ADR-037). Such a project admits only a session that carries a second factor:
+one opened with it, or an SSO session whose user then confirmed a TOTP code or
+passkey held by Keyorix (ADR-135); the identity provider's own MFA is not
+trusted for this. Password policy, short-lived sessions with an optional absolute
 lifetime ceiling (see "How long do sessions last?" below), and first-login
 password-change enforcement are also shipped.
 
