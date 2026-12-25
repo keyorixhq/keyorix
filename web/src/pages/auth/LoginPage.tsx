@@ -5,6 +5,7 @@ import { authService } from '../../services/auth';
 import { LoginFormData, PasswordResetRequest } from '../../types';
 import { ROUTES } from '../../constants';
 import { isSafeReturnTo } from '../../utils/routing';
+import { ssoErrorBanner } from '../../utils/ssoError';
 import { userOwesMfaEnrolment } from '../../features/auth/setup';
 import { MFA_ENROLMENT_URL } from '../../services/client';
 
@@ -174,7 +175,7 @@ export const LoginPage: React.FC = () => {
                                     className="mb-4 rounded-lg px-3 py-2 text-sm"
                                     style={{ backgroundColor: 'var(--error-subtle)', color: 'var(--error)' }}
                                 >
-                                    SSO sign-in failed: {ssoError}
+                                    {ssoErrorBanner(ssoError)}
                                 </div>
                             )}
                             <LoginForm

@@ -232,6 +232,14 @@ describe('LoginPage', () => {
         expect(screen.getByText('SSO sign-in failed: access_denied')).toBeInTheDocument();
     });
 
+    it('does not print attacker-chosen text from the sso_error query param (F6)', () => {
+        window.history.pushState({}, '', '/login?sso_error=' + encodeURIComponent('Call +1 555 0100 to unlock'));
+        render(<LoginPage />);
+
+        expect(screen.getByText('SSO sign-in failed')).toBeInTheDocument();
+        expect(screen.queryByText(/555 0100/)).not.toBeInTheDocument();
+    });
+
     it('does not show an SSO error banner when there is no sso_error param', () => {
         render(<LoginPage />);
 
