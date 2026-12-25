@@ -27,7 +27,9 @@ const (
 )
 
 // RetryTransport wraps Base and retries a request the server answered 429 (Too Many Requests) or
-// 503 (Service Unavailable): both mean "not now", so the write was not performed. The wait honours
+// 503 (Service Unavailable): both mean "not now", so the write was usually not performed (a server
+// can answer 503 after a partial write; a retried create then fails per item, typically with 409,
+// and a re-run skips it). The wait honours
 // Retry-After (delta-seconds or an HTTP date), never shorter than the server asked, plus jitter so
 // a batch does not return in lock-step; without the header it is exponential from BaseDelay with
 // full jitter. Attempts, per-request total wait and the request context all bound it; when the
