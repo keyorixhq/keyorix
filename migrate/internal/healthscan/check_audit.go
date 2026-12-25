@@ -24,7 +24,9 @@ func checkAuditDevices(ctx context.Context, c *Client) Result {
 		return Result{Err: err}
 	}
 	if status == StatusForbidden {
-		return denied("audit-devices", "sys/audit", `path "sys/audit" { capabilities = ["read"] }`)
+		return deniedNeeding("audit-devices", "sys/audit",
+			`the server requires the "sudo" capability on this path in addition to "read" (granting it widens the token)`,
+			`path "sys/audit" { capabilities = ["read", "sudo"] }`)
 	}
 	if status != StatusOK {
 		return Result{Err: fmt.Errorf("unexpected HTTP %d from sys/audit", status)}
