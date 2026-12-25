@@ -2004,7 +2004,9 @@ Grant a machine identity a project\-scoped role
 .PP
 Grant a machine identity a role at its project's scope, so tokens it issues can act with that role's permissions.
 .PP
-For an `agent` identity: `project_agent` lets it list the project's secrets and read their metadata but does not release a value. `project_agent_static_values` is the explicit release grant: it releases every static secret in the project that the identity may read, not one. An `agent` identity cannot be given an administrative role.
+For an `agent` identity: `project_agent` lets it list the project's secrets and read their metadata but does not release a value. `project_agent_static_values` is the explicit release grant: it releases every static secret in the project that the identity may read, not one; with \-\-environment it releases only those in that one environment. An `agent` identity cannot be given an administrative role.
+.PP
+An environment\-scoped grant is revoked only with the same \-\-environment on `machine revoke\-role`; `machine roles` does not show the scope.
 .PP
 Usage: \fBkeyorix machine grant\-role <name|id> [flags]\fR
 .PP
@@ -2106,6 +2108,8 @@ Remove a project\-scoped role grant from a machine identity
 .PP
 Revoke a previously granted project\-scoped role (distinct from `machine revoke`, which revokes the whole machine identity).
 .PP
+A grant made with `machine grant\-role \-\-environment <env>` is removed only by passing the same \-\-environment here; without it the command removes the project\-wide grant and answers "role not assigned" while the environment\-scoped grant stays live.
+.PP
 Usage: \fBkeyorix machine revoke\-role <name|id> [flags]\fR
 .PP
 Examples:
@@ -2115,6 +2119,9 @@ keyorix machine revoke\-role ci\-deployer \-\-project payments \-\-role project_
 .fi
 .PP
 Flags:
+.TP
+\fB\-\-environment\fR \fIstring\fR
+Revoke the grant scoped to this environment of the project (default: the project\-wide grant)
 .TP
 \fB\-\-project\fR \fIstring\fR
 Project name or numeric ID

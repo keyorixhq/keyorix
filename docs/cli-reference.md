@@ -2366,7 +2366,9 @@ Grant a machine identity a project-scoped role
 
 Grant a machine identity a role at its project's scope, so tokens it issues can act with that role's permissions.
 
-For an `agent` identity: `project_agent` lets it list the project's secrets and read their metadata but does not release a value. `project_agent_static_values` is the explicit release grant: it releases every static secret in the project that the identity may read, not one. An `agent` identity cannot be given an administrative role.
+For an `agent` identity: `project_agent` lets it list the project's secrets and read their metadata but does not release a value. `project_agent_static_values` is the explicit release grant: it releases every static secret in the project that the identity may read, not one; with --environment it releases only those in that one environment. An `agent` identity cannot be given an administrative role.
+
+An environment-scoped grant is revoked only with the same --environment on `machine revoke-role`; `machine roles` does not show the scope.
 
 **Usage:** `keyorix machine grant-role <name|id> [flags]`
 
@@ -2471,6 +2473,8 @@ Remove a project-scoped role grant from a machine identity
 
 Revoke a previously granted project-scoped role (distinct from `machine revoke`, which revokes the whole machine identity).
 
+A grant made with `machine grant-role --environment \<env\>` is removed only by passing the same --environment here; without it the command removes the project-wide grant and answers "role not assigned" while the environment-scoped grant stays live.
+
 **Usage:** `keyorix machine revoke-role <name|id> [flags]`
 
 **Examples:**
@@ -2483,6 +2487,7 @@ keyorix machine revoke-role ci-deployer --project payments --role project_develo
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--environment` | `string` | — | Revoke the grant scoped to this environment of the project (default: the project-wide grant) |
 | `--project` | `string` | — | Project name or numeric ID |
 | `--role` | `string` | — | Role name to revoke (required) |
 

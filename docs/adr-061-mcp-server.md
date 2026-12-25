@@ -5,8 +5,9 @@
 Accepted. Amendment 1 (2026-12-17, accepted 2026-12-18, #5689) replaces the value-release
 rule of `keyorix_get_secret`; see the end of this ADR. The release rule is implemented
 (§7 PRs 1 to 4: #5689, #5723 with #5852, #5853, #5854). The lease tool and the "what can I
-access" tool (§7 PRs 5 and 6) and the CLI `--environment` flag and web identity type list
-(§7 PR 8) are not built. §7 PR 7 is the documentation, without the lease part.
+access" tool (§7 PRs 5 and 6) are not built. §7 PR 8 (the CLI `--environment` flag for
+`grant-role` and `revoke-role`, the web identity type list) is built. §7 PR 7 is the
+documentation, without the lease part.
 
 ## Context
 
@@ -86,8 +87,9 @@ come from the read-only audit MCP-AUDIT-1 and were re-checked at `origin/main`
 (§2 to §4, §7 PRs 2 to 4) is on `main`: the `agent` identity type and roles (#5723),
 the refusal to widen a role an agent holds to an admin tier (#5852), the release gate
 (#5853) and the `keyorix-mcp` client header, refusal texts and old-server check (#5854).
-Not built: the lease and the "what can I access" route and tool (§7 PRs 5 and 6), and
-§7 PR 8 (`--environment` for `grant-role`, the web identity type list). The "Decision"
+Not built: the lease and the "what can I access" route and tool (§7 PRs 5 and 6).
+§7 PR 8 (`--environment` for `grant-role` and `revoke-role`, the web identity type list)
+is built. The "Decision"
 section above is the original v1 text; where it says a value is returned to any token
 that may read it, the rule in this amendment replaces it. The sections below are
 unchanged and describe the decision; they are not all in force until PRs 5, 6 and 8 land.
@@ -237,9 +239,10 @@ this control (§8, residual risk R1).
 escalation ceiling (the granter must hold the role's permissions) and the
 separation-of-duties check. With the built-in roles that means `project_admin`
 of that project or `system_admin`. CLI today: `keyorix machine grant-role
-<agent> --project <p> --role project_agent_static_values` (project scope; the
-CLI has no environment flag, `cli/cmd/machine.go:369-370`, so an
-environment-scoped grant uses the API until the CLI gains one). The web UI cannot
+<agent> --project <p> --role project_agent_static_values` (project scope; add
+`--environment <env>` for an environment-scoped grant, and pass the same
+`--environment` to `machine revoke-role`, which removes the grant at that
+scope only). The web UI cannot
 grant a machine role yet (N16(c)).
 
 **How it is audited.**
