@@ -956,8 +956,9 @@ func (c *KeyorixCore) auditLossBeforeHeadNamed(ctx context.Context, f *auditLoss
 // least pre's length is a rollback. A damaged witness, and one that claims
 // the current key version without authenticating under it, is not treated as
 // absent. resume: the run completes an unfinished acceptance, whose record
-// cannot change, so a re-run does not help.
-func (c *KeyorixCore) auditWitnessLowerProblem(pre, post auditSealBinding, before *AuditSealCount, survivors int64, resume bool) string {
+// cannot change, so a re-run does not help. op is the command that re-seals
+// (accept-loss, repair-row, restart-chain; sealOpName), named in the message.
+func (c *KeyorixCore) auditWitnessLowerProblem(op string, pre, post auditSealBinding, before *AuditSealCount, survivors int64, resume bool) string {
 	w, wb, sig, found, err := c.readAuditWitness()
 	if err != nil {
 		return fmt.Sprintf("the host's high-water witness file cannot be used (%v): a damaged witness is not treated as absent; investigate", err)
@@ -983,12 +984,19 @@ func (c *KeyorixCore) auditWitnessLowerProblem(pre, post auditSealBinding, befor
 			if before != nil {
 				named = fmt.Sprintf("%d events through #%d, %s", before.Events, before.HeadID, before.Source)
 			}
-			way := "re-run accept-loss so the plan shows it"
+			way := "re-run " + op + " so the plan shows it"
 			if resume {
 				way = "a resume cannot change the record, so re-running refuses the same way: compare the trail with an off-host anchor (an export-checkpoint file kept elsewhere), and only if it accounts for those rows move the witness file aside and re-run"
 			}
-			return fmt.Sprintf("the host's high-water witness file certifies %d events through #%d from before this acceptance, more than the certification its record names (%s): it would be lowered without being named; %s",
-				w.ChainedEvents, w.HeadID, named, way)
+			what := "acceptance"
+			switch op {
+			case "restart-chain":
+				what = "restart"
+			case "repair-row":
+				what = "repair"
+			}
+			return fmt.Sprintf("the host's high-water witness file certifies %d events through #%d from before this %s, more than the certification its record names (%s): it would be lowered without being named; %s",
+				w.ChainedEvents, w.HeadID, what, named, way)
 		}
 	case wb.N >= pre.N:
 		return auditWitnessRollback(w, wb, pre)
@@ -1137,7 +1145,7 @@ func (c *KeyorixCore) AcceptAuditLoss(ctx context.Context, plan *AuditLossPlan) 
 			r.mac = auditSealMAC(c.auditCkptKey, r.kid, r.payload)
 			// The witness the re-seal will lower must be the one the plan
 			// named: checked before anything is written.
-			if why := c.auditWitnessLowerProblem(sealBindingOf(recs), sealBindingOf(append(slices.Clone(recs), r)), r.Before, r.After.Events, false); why != "" {
+			if why := c.auditWitnessLowerProblem("accept-loss", sealBindingOf(recs), sealBindingOf(append(slices.Clone(recs), r)), r.Before, r.After.Events, false); why != "" {
 				return fmt.Errorf("accept-loss: %s", why)
 			}
 			if err := c.storage.SetSystemMetadata(ctx, auditSealsKey, encodeAuditSeals(append(recs, r))); err != nil {
@@ -1305,7 +1313,7 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool, pi
 		return nil, "", fmt.Errorf("%s: no seal record to re-seal under", op)
 	}
 	last := recs[len(recs)-1]
-	if why := c.auditWitnessLowerProblem(sealBindingOf(recs[:len(recs)-1]), bind, last.Before, cp.ChainedEvents, resume); why != "" {
+	if why := c.auditWitnessLowerProblem(op, sealBindingOf(recs[:len(recs)-1]), bind, last.Before, cp.ChainedEvents, resume); why != "" {
 		return nil, "", fmt.Errorf("%s: %s", op, why)
 	}
 	// The row and the mark commit together (AUDIT-ACCEPT-ATOMIC-1): a failure

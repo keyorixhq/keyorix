@@ -209,7 +209,7 @@ curl -X GET "https://api.keyorix.com/api/v1/secrets/123/shares" \
 Only the secret's owner can list its shares (the owner must still be a member of
 the secret's project); anyone else, even with `secrets.read` on the project, gets
 `403 Not authorized to view this secret's shares`. A secret that does not exist, or
-has expired, is `404 Secret not found` for every caller. The list is not paged and
+has expired, is `404 Resource not found` for every caller. The list is not paged and
 leaves out shares whose expiry has passed. The share records use snake_case keys,
 and `expires_at` is absent for a permanent share:
 
@@ -500,12 +500,11 @@ or removed user gets the same answer)
 4. Clear browser cache (web interface)
 
 #### API Rate Limiting
-**Problem**: Too many requests error
+**Problem**: `429 too many requests; slow down`
 **Solutions**:
-1. Implement exponential backoff
+1. Wait for the number of seconds in the `Retry-After` header, then retry
 2. Reduce request frequency
-3. Use batch operations when available
-4. Contact support for rate limit increases
+3. Ask your administrator to raise `server.http.ratelimit` (default 50 requests/s, burst 100, per user)
 
 ### Getting Help
 
