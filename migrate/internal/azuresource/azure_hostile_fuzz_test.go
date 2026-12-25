@@ -138,6 +138,15 @@ var azHostileSeeds = []hostile.Program{
 	{Route: 48, Ops: []hostile.Op{{Code: 48, A: 66}}},     // list: duplicate "enabled" key (false then true): importing "off" is correct
 }
 
+// azHostileAllocPerRequest widens O4's allocation limit for every backend request. O4 reads
+// the process-wide TotalAlloc, so it also counts the in-process hostile server, which builds
+// a fresh gzip.Writer per response (KFZ-2026-205). List makes one GetSecret per listed item,
+// so with gzip on every response that cost grows with the request count while the flat
+// 256 MiB limit does not. 2 MiB is about 3.5x the measured per-request cost
+// (TestAzureHostileAllocAllowanceCoversGzipFanOut pins it) and stays linear in the request
+// count, so an unbounded read still exceeds it.
+const azHostileAllocPerRequest = 2 << 20
+
 func FuzzAzureSourceHostileEndpoint(f *testing.F) {
 	f.Add([]byte{})
 	for _, p := range azHostileSeeds {
@@ -156,8 +165,9 @@ func FuzzAzureSourceHostileEndpoint(f *testing.F) {
 			// up to listSizes[2]=60,000 items; ceiling of 65,000 covers that while still
 			// catching a genuine SDK retry storm. O2 (hang) bounds the absolute wall-clock
 			// for very large N.
-			RequestCeiling: 65000,
-			Retries:        false,
+			RequestCeiling:  65000,
+			Retries:         false,
+			AllocPerRequest: azHostileAllocPerRequest,
 		})
 		defer h.Close()
 

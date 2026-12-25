@@ -293,7 +293,7 @@ describe('ProjectBreakGlassTab — member view', () => {
         fireEvent.change(await screen.findByLabelText('Justification'), { target: { value: 'prod outage INC-123' } });
         fireEvent.click(screen.getByRole('button', { name: 'Request emergency access' }));
         expect(await screen.findByText('This project requires multi-factor authentication')).toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'Set up MFA' })).toHaveAttribute(
+        expect(screen.getByRole('link', { name: 'enrol one first' })).toHaveAttribute(
             'href',
             expect.stringContaining('mfa=required')
         );

@@ -123,7 +123,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `ExtendExpiringSecrets` | Y |  | typed | Authorize | POST /api/v1/projects/{id}/secrets/extend-expiring | — | no gRPC |
 | `FinishWebAuthnLoginPending` | Y |  | none |  | POST /auth/webauthn/login/finish | — | no gRPC |
 | `FinishWebAuthnPasswordlessLoginPending` | Y |  | none |  | POST /auth/webauthn/passwordless/finish | — | no gRPC |
-| `FinishWebAuthnReauth` | Y |  | none |  | POST /api/v1/auth/webauthn/reauth/finish | — | no gRPC |
+| `FinishWebAuthnReauthForSession` | Y |  | none |  | POST /api/v1/auth/webauthn/reauth/finish | — | no gRPC |
 | `FinishWebAuthnRegistration` | Y |  | none |  | POST /api/v1/auth/webauthn/register/finish | — | no gRPC |
 | `GetDynamicSecretConfig` | Y |  | none |  | PATCH /api/v1/dynamic-secrets/configs/{id}/admin-dsn<br>PATCH /api/v1/dynamic-secrets/configs/{id}/classification<br>PATCH /api/v1/dynamic-secrets/configs/{id}/enabled<br>POST /api/v1/dynamic-secrets/configs/{id}/issue<br>POST /api/v1/dynamic-secrets/configs/{id}/revoke-all | keyorix.v1.DynamicSecretService.ClassifyConfig<br>keyorix.v1.DynamicSecretService.IssueLease<br>keyorix.v1.DynamicSecretService.RevokeAllLeases<br>keyorix.v1.DynamicSecretService.UpdateConfigAdminDSN |  |
 | `GetDynamicSecretLease` | Y |  | none |  | POST /api/v1/dynamic-secrets/leases/{leaseID}/renew<br>POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke | keyorix.v1.DynamicSecretService.RenewLease<br>keyorix.v1.DynamicSecretService.RevokeLease |  |
@@ -292,7 +292,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `ValidateSessionToken` | Y |  | none | Authorize | POST /api/v1/auth/end-impersonation | — | no gRPC |
 | `VerifyEvidenceSignature` | Y |  | none |  | POST /api/v1/compliance/evidence/verify | — | no gRPC |
 | `VerifyMFALoginPending` | Y |  | none |  | POST /auth/mfa/verify | — | no gRPC |
-| `VerifyMFAStepUp` | Y |  | none |  | POST /api/v1/auth/mfa/stepup | — | no gRPC |
+| `VerifyMFAStepUpForSession` | Y |  | none |  | POST /api/v1/auth/mfa/stepup | — | no gRPC |
 | `WithdrawAccessRequest` | Y |  | none |  | POST /api/v1/projects/{id}/access-requests/{requestId}/withdraw<br>POST /api/v1/secret-access-requests/{requestId}/withdraw | — | no gRPC |
 | `WriteAuditCheckpointIncremental` | Y |  | none |  | POST /api/v1/audit/checkpoint | keyorix.v1.AuditService.WriteAuditCheckpoint |  |
 

@@ -286,7 +286,7 @@ func (m model) allowed(p *principal, req requirement) bool {
 		}
 	}
 	if req.mfaRequired && !m.mfaEnabled(p) {
-		// VerifyMFAStepUp: "MFA is not enabled on this account; enrol first"
+		// VerifyMFAStepUp: ErrNoSecondFactorEnrolled ("no authenticator app is enrolled ...")
 		// Machines never have MFA; this check covers both user and machine paths.
 		return false
 	}
@@ -400,7 +400,7 @@ type requirement struct {
 	// caller on a restricted PAT is refused outright (see allowed).
 	tokenForMachineID uint
 	// mfaRequired: the op checks that the calling user has MFA enrolled and
-	// enabled (VerifyMFAStepUp: "MFA is not enabled on this account"). The check
+	// enabled (VerifyMFAStepUp: core.ErrNoSecondFactorEnrolled). The check
 	// is on the CALLER's own account property (users.mfa_enabled), not a
 	// permission or scope. Machines never have MFA; actor-0 is excluded by
 	// systemActor. The model reads users.mfa_enabled from the grant DB.

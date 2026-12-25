@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 15
+const currentSchemaEpoch = 16
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -152,7 +152,19 @@ const schemaEpochMetadataKey = "schema_epoch"
 // replica starts: a replica already running does not re-check the floor, and the Helm
 // chart's RollingUpdate (server.replicas > 1) would keep one serving, so the upgrade
 // note gives a scale-to-zero procedure (docs/upgrading.d/audit-hash-version-3.md).
-const minCompatibleSchemaEpoch = 15
+//
+// Floor 16 (the audit segment restart, ADR-134; no DDL): `admin audit restart-chain`
+// writes a version-3 seal record and a hash-version-4 genesis row. An epoch-15 binary
+// knows neither: it reads the seal record as malformed, refuses checkpoints, and its
+// first checkpoint or verification tick saves a seal-record discontinuity into the
+// shared verification state. A discontinuity is sticky, so every replica, upgraded ones
+// included, then reads the chain BROKEN for good (#6027 F5,
+// TestRestartChain_OlderReplicaPoisonsSharedState). The floor makes an epoch-15 binary
+// refuse to start once an epoch-16 binary (restart-chain itself included, which migrates
+// before it writes) has opened the database. No released binary is epoch 15 (v0.97.0 is
+// epoch 10 and already refused by floor 15), so this costs no release. The same
+// scale-to-zero rule applies (docs/upgrading.d/audit-restart-rolling-update.md).
+const minCompatibleSchemaEpoch = 16
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's
 // compatibility floor (minCompatibleSchemaEpoch) is recorded under. #nosec

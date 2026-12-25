@@ -519,6 +519,8 @@ carries **one** notice naming the closed, broken segments. There is no per-row f
 | Where | How |
 |---|---|
 | `GET /api/v1/audit/logs`, `/audit/search`, `/audit/export` | `data.integrity_notice` = `{message, segments[], unauthenticated}`; absent on a chain never restarted |
+| gRPC `AuditService.GetAuditLogs` | `integrity_notice` (`AuditIntegrityNotice`: `message`, `segments`, `unauthenticated`), the same content; absent on a chain never restarted |
+| gRPC `AuditService.StreamAuditLogs` | response header `keyorix-audit-integrity-notice-bin`, a serialized `AuditIntegrityNotice`, sent once before the first event; a restart needs every server stopped, so a running stream cannot miss one |
 | `GET /api/v1/audit/export.csv` | a first line `# <message>`; a spreadsheet shows it as a comment row, so a parser that expects a header on line 1 must skip lines starting with `#` |
 | Web, Audit log page | a persistent red banner above the list; the page's own CSV download carries the same first line |
 | `keyorix audit logs`, `audit search`, `audit export` | one line `audit integrity notice: ...` on **stderr**, once per command; stdout stays the events, so a pipe or `--json` stays parseable |
@@ -529,11 +531,12 @@ authenticate under the current checkpoint key (or no checkpoint key on the serve
 that **names no range** and says the segments cannot be named (`unauthenticated: true`): it never
 falls back to naming a range from an unsigned record, and never to saying nothing. A closed segment
 that retention purged whole is no longer named. A response that cannot read the seal row is an
-error (HTTP 500), not a response without the notice.
+error (HTTP 500, gRPC `Internal`; a stream fails before its first event), not a response without
+the notice.
 
 The notice is **not** in SIEM delivery, in the secret audit trail (`/api/v1/secrets/{id}/audit`),
-project activity, the RBAC audit log or the dashboard activity feed: those read the same rows
-without it (known limitations).
+project activity, the RBAC audit log (REST or gRPC `GetRBACAuditLogs`) or the dashboard activity
+feed: those read the same rows without it (known limitations).
 
 ## 4. Benign causes first
 
@@ -950,10 +953,28 @@ after the break is not notarised: decide soon.
    lost rows (use `accept-loss`) and rows written by a newer binary. It does not stand in for a
    repair that is still possible: use `repair-row` when an original exists.
 
-   **Unfinished restart and `--resume-seal`.** The write is several steps, and a restart that stops
-   part way will be completed with `--resume-seal <digest> --confirm` after a fresh plan, as
-   `repair-row` is (option 4). Nothing is written in this release, so no unfinished restart can
-   exist yet and `--resume-seal` is not accepted.
+   **Unfinished restart and `--resume-seal`.** `--confirm --plan <digest>` writes the record and
+   the genesis row in one transaction, then the checkpoint, the high-water mark and the witness,
+   the anchor publication and the verification state. If a step after the record fails, the
+   restart is unfinished and the chain reads broken; the error names the record digest and ends
+   with the command that completes it, with this run's `--config` and passphrase flags filled in:
+
+   ```
+   The restart record was written: complete the restart (with the server still stopped) by running
+     keyorix-server admin audit restart-chain --config ./keyorix.yaml --recovery-key - --resume-seal <record digest> --passphrase-file /run/keyorix/master < recovery.key
+   ```
+
+   Fix what failed and run it. `--resume-seal` takes only the recovery key and the passphrase, and
+   a resume that fails again prints the same command. `admin verify-audit` names the digest too.
+
+   A completed restart, or a resume, appends a `system.audit_chain_restart_completed` event
+   ("Audit chain restart completed") that names the record digest and says whether it was
+   `completed by restart-chain --confirm` or `resumed with restart-chain --resume-seal <digest>`.
+   If the verification state later loses the restart (an older row put back over it, or the row
+   removed), the chain reads broken with "segment restart #N (record <digest>) completed at audit
+   event #M, but the persisted verification state does not carry it", not "is unfinished". The
+   restart did finish: find out who restored the state row before you run `--resume-seal <digest>`
+   to certify it again.
 
 ## 8. Gaps in the product today
 
