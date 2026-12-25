@@ -139,6 +139,7 @@ func raceSCIMLastAdminCrossReplica(t *testing.T, fn string, op func(ctx context.
 	t.Logf("both replicas past the last-admin check before either wrote: %v", bothPastCheck)
 	t.Logf("%s admin1 (replica A): %v", fn, gotA)
 	t.Logf("%s admin2 (replica B): %v", fn, gotB)
+	failOnMissingRelation(t, fn, gotA, gotB)
 
 	// Verify from a fresh connection, independent of either replica.
 	verifierDB := pgOpen(t, dsn)

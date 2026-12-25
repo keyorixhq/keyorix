@@ -4078,23 +4078,6 @@ func (w *FaultyStorage) GetWebAuthnCredentialByCredID(ctx context.Context, crede
 	return w.real.GetWebAuthnCredentialByCredID(ctx, credentialID, userID)
 }
 
-func (w *FaultyStorage) HasActiveMFAStepup(ctx context.Context, userID uint) (bool, error) {
-	fire, kind, injected := w.check("HasActiveMFAStepup")
-	if fire {
-		switch kind {
-		case KindPanic:
-			panic(injected)
-		case KindError:
-			var zero1 bool
-			return zero1, injected
-		case KindEffectThenError:
-			rv1, _ := w.real.HasActiveMFAStepup(ctx, userID)
-			return rv1, injected
-		}
-	}
-	return w.real.HasActiveMFAStepup(ctx, userID)
-}
-
 func (w *FaultyStorage) HasUnreadNotification(ctx context.Context, userID uint, nType string, projectID uint) (bool, error) {
 	fire, kind, injected := w.check("HasUnreadNotification")
 	if fire {

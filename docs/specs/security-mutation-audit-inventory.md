@@ -255,7 +255,7 @@ its `user.updated` row to the owed record and adds
   above; the summary itself changes nothing.
 - **Access-review campaign proxy path**: the `/system` proxy path was deleted under
   ADR-108 (Phase 6), together with its `AuditCampaignCreated` helper; the human path
-  above is covered.
+  above is covered and is the only campaign-open path.
 - **Operator-configured startup settings** (`SetPasswordPolicy`, `SetSessionTTLs`, …):
   process configuration read at start, not runtime mutations;
   `security.posture_setting_changed` records a change between starts, and since #4718

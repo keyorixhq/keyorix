@@ -66,8 +66,31 @@ To give the person access without email, create their account and assign the rol
 ```
 
 The command prints the id of the invitation it created (`Invitation created: id=8 ...`); `invite
-list` shows it too. Setting `base_url` and running the resend against a live server was not run
-for this page: not verified.
+list` shows it too. Set `credential_delivery.base_url` in `keyorix.yaml` (for example
+`base_url: https://keyorix.example.com`), restart the server, then run the resend. With no mail
+relay configured the resend does not fail: it prints the link for you to pass on (exit 0):
+
+```text
+$ keyorix invite resend --project payments --id 8
+Invitation link reissued for invitation 8.
+Setup link (relay this to bob@example.com securely — it is single-use and expires):
+  https://keyorix.example.com/auth/setup/kx_setup_<token>
+```
+
+`base_url` only sets the start of that link: it is the server's public URL, followed by
+`/auth/setup/` and a single-use token. `invite send` run after the restart behaves the same way
+(`Invitation sent: id=...`, then the same `Setup link` lines).
+
+With an SMTP relay configured (`credential_delivery.mode: smtp` and a `smtp` block), the link is
+mailed and not printed: `invite send` and `invite resend` end with `Setup link delivered to
+bob@example.com via smtp.`. The mail contains the link built from `base_url`
+(`https://keyorix.example.com/auth/setup/kx_setup_<token>`, in both the text and the HTML part).
+A resend invalidates the earlier link: after a resend the old link answers `410 Gone` ("This setup
+link is no longer valid") and only the link in the new mail works. Resends are throttled: a second
+one less than 60 seconds after the previous link was issued fails with `please wait before
+requesting another setup link (HTTP 429)`; wait a minute and run it again. (Run natively against a
+SQLite server and a loopback SMTP listener; the first mode, no relay, was run with `mode` unset,
+i.e. `auto`. A real production relay with TLS was not run.)
 
 If you cannot set up delivery, create the account yourself, hand over a one-time password, and
 assign the role (all three commands were run for this page):
