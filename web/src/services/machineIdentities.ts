@@ -9,7 +9,7 @@ import { apiClient } from './client';
 // (ID, ProjectID, …). The normalizer also tolerates snake_case/camelCase so the
 // UI keeps working if tags are added later.
 
-export type MachineIdentityType = 'ci' | 'k8s' | 'service' | 'automation' | 'other';
+export type MachineIdentityType = 'ci' | 'k8s' | 'service' | 'automation' | 'other' | 'agent';
 
 export interface MachineRole {
     id: number;
@@ -33,7 +33,13 @@ export interface MachineIdentity {
     revokedAt?: string;
 }
 
-export const MACHINE_IDENTITY_TYPES: MachineIdentityType[] = ['ci', 'k8s', 'service', 'automation', 'other'];
+export const MACHINE_IDENTITY_TYPES: MachineIdentityType[] = ['ci', 'k8s', 'service', 'automation', 'other', 'agent'];
+
+// MACHINE_IDENTITY_TYPE_DESCRIPTIONS is the one-line description shown next to a type in the
+// create form, for a type that needs one. The agent wording is that of docs/howto-enable-mcp.md.
+export const MACHINE_IDENTITY_TYPE_DESCRIPTIONS: Partial<Record<MachineIdentityType, string>> = {
+    agent: 'An AI assistant; gets no secret values unless an administrator grants project_agent_static_values',
+};
 
 // STALE_MACHINE_IDENTITY_DAYS mirrors the server's default stale window (#319).
 export const STALE_MACHINE_IDENTITY_DAYS = 90;
