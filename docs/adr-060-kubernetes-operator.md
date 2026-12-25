@@ -37,11 +37,14 @@ resource (`secrets.keyorix.io/v1alpha1`) into a native Kubernetes Secret.
   target Secret with an **owner reference** to the `KeyorixSecret`. A fetch failure fails
   the whole reconcile (never a partial Secret) and records `Ready=False`/`SyncError` with
   backoff; success records `Ready=True` and requeues after `refreshInterval`.
-  *(Superseded in part: an expired or suspended reference is now held or cleared per key
-  while the other keys keep syncing (`buildDesired`,
-  `operator/internal/controller/keyorixsecret_controller.go`; the table in
-  [k8s-operator.md](k8s-operator.md)). A server that cannot be reached, or rejects the
-  operator's credential, still leaves the target untouched.)*
+  *(As built, a reference that is suspended or expired is held or cleared per key and the
+  other keys sync (`buildDesired`,
+  `operator/internal/controller/keyorixsecret_controller.go`), so a partially refreshed
+  Secret is possible; see
+  [k8s-operator.md](k8s-operator.md#suspended-and-expired-secrets). Every other fetch
+  failure, including a server that cannot be reached or rejects the operator's
+  credential, still fails the whole reconcile and leaves the target untouched. This is
+  not part of ADR-076, which covers the scope only.)*
 - **Owner-reference GC.** Because the target Secret is owned by the CR, deleting the CR
   garbage-collects the Secret — orphan cleanup is native, with no agent-side reaping
   logic (contrast ADR-057's label-based cleanup, which the agent needs because its
@@ -51,9 +54,9 @@ resource (`secrets.keyorix.io/v1alpha1`) into a native Kubernetes Secret.
   controller Deployment, its ServiceAccount, and RBAC (cluster read on KeyorixSecrets +
   read/write on Secrets, namespaced lease/event access for optional leader election). The
   image is a distroless non-root static binary. *(Superseded in part by
-  [ADR-076](adr-076-operator-rbac-scope.md): by default the chart grants these rules through a
-  RoleBinding in the release namespace only, and cluster-wide RBAC is an explicit opt-in. ADR-076 section F records the
-  verb set on Secrets.)*
+  [ADR-076](adr-076-operator-rbac-scope.md): the Secrets grant is bound by a `RoleBinding`
+  in the release namespace by default, and by a `ClusterRoleBinding` only with
+  `rbac.clusterScoped=true`. ADR-076 section F records the verb set on Secrets.)*
 
 ## Alternatives considered
 

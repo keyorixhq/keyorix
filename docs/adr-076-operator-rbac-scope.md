@@ -5,8 +5,9 @@
 Accepted; implemented on main. The binary's scope resolution is `resolveScope` and the
 Secret cache scope is `secretCacheOptions` (`operator/cmd/main.go`); the chart derives the
 binding and the flags from one helper, `kxop.scope`
-(`deploy/helm/keyorix-operator/templates/_helpers.tpl`). Section F (2026-12-25) records the
-Secret verb set that section E had deferred.
+(`deploy/helm/keyorix-operator/templates/_helpers.tpl`). It supersedes in part
+[ADR-060](adr-060-kubernetes-operator.md), whose RBAC text (packaging) predates it.
+Section F (2026-12-25) records the Secret verb set that section E had deferred.
 
 ## Context
 
