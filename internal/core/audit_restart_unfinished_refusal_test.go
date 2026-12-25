@@ -6,6 +6,7 @@ package core
 // digest, and deletes nothing. After --resume-seal it runs again.
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -15,15 +16,23 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 )
 
-// unfinishedRestart is brokenAtFive restarted, the verification state then
-// removed (a crash between step 1 and step 4); it returns the record digest.
+// unfinishedRestart is brokenAtFive restarted, the run crashing before step 4
+// saves the verification state (no completion event is written); it returns
+// the record digest. Removing the state row after a completed restart is not
+// this: that reads "completed, then put back", never "is unfinished".
 func unfinishedRestart(t *testing.T) (*restartDiff, string) {
 	t.Helper()
 	f := brokenAtFive(t)
 	line, digest := f.signedRestart(5)
+	f.c.auditSealHook = func(s string) error {
+		if s == "verify-state" {
+			return errors.New("injected crash")
+		}
+		return nil
+	}
 	_, err := f.c.ApplyAuditSegmentRestart(f.ctx, line, f.writer())
-	require.NoError(t, err)
-	f.exec("DELETE FROM system_metadata WHERE key = ?", auditVerifyStateKey)
+	require.Error(t, err)
+	f.c.auditSealHook = nil
 	f.requireUnfinished(digest)
 	return f, digest
 }

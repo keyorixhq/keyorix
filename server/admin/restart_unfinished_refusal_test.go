@@ -43,7 +43,7 @@ func (e *raEnv) runRestartChain(t *testing.T) (string, error) {
 
 // unfinishedRestart binds the trail to a deployment, certifies 9 events,
 // rewrites the 5th behind keyorix's back, restarts the chain through the
-// plan and --confirm, then removes the verification state step 4 wrote. It
+// plan and --confirm with the step-4 verification state write failing. It
 // returns the record digest.
 func (e *raEnv) unfinishedRestart(t *testing.T) string {
 	t.Helper()
@@ -73,9 +73,12 @@ func (e *raEnv) unfinishedRestart(t *testing.T) string {
 	m := restartPlanDigestRE.FindStringSubmatch(out)
 	require.Len(t, m, 2, out)
 	restartChainConfirm, restartChainPlanDigest = true, m[1]
+	// The run crashes at step 4 (the database refuses the verification state),
+	// so no completion event is written: the restart is unfinished.
+	drop := e.lowsFailStep(t, "verify-state")
 	out, err = e.runRestartChain(t)
-	require.NoError(t, err, out)
-	require.Contains(t, out, "Restarted: segment restart seal #1")
+	require.Error(t, err, out)
+	drop()
 	resetRestartChainFlags(t)
 
 	var row models.SystemMetadata
@@ -84,7 +87,6 @@ func (e *raEnv) unfinishedRestart(t *testing.T) string {
 	require.NoError(t, err)
 	require.Len(t, recs, 1)
 	digest := recs[0].Digest()
-	require.NoError(t, raw.Where("key = ?", "audit_verification_state").Delete(&models.SystemMetadata{}).Error)
 
 	p, err := e.c.AuditSegmentRestartUnfinished(ctx)
 	require.NoError(t, err)
