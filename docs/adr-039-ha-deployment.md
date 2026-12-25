@@ -19,8 +19,10 @@ PostgreSQL advisory lock (ADR-029). Two gaps remained:
    auto-revoke) ran unconditionally on *every* replica — so N replicas duplicated
    the work: N copies of each anomaly alert, concurrent purge DELETEs, and N
    replicas connecting to the same target databases to revoke the same expired
-   leases. None corrupts data (the operations are idempotent), but it is wasteful
-   and operationally noisy, and the lease sweep could storm target DBs.
+   leases. None of those three corrupts data (their operations are idempotent), but
+   it is wasteful and operationally noisy, and the lease sweep could storm target DBs.
+   (Jobs added to the scheduler later are not all idempotent; see "Consequences &
+   caveats".)
 
 ## Decision
 
@@ -77,9 +79,24 @@ moment and does the periodic work; the rest serve API traffic and skip the job.
   attempts. For HA, enforce login/auth rate limits at the **load balancer / API
   gateway / WAF**, or treat the per-replica limit as a backstop. Documented, not
   yet centralized.
-- **No data-loss risk from the schedulers either way**: the gating is an
-  efficiency/cleanliness improvement; the underlying operations were already
-  idempotent (status checks on revoke, soft-delete cutoffs on purge).
+- **Scheduler jobs that run twice.** The gating is an efficiency/cleanliness
+  improvement, not a correctness guarantee: in the lock-loss overlap window (one ping
+  interval plus the ping timeout, 5 s + 5 s by default), two replicas can run the same tick. Most jobs are idempotent or only
+  repeat output (status checks on revoke, cutoffs on purge, unique indexes on reminders).
+  Two are not, and the behaviour is kept as it is (decided 2026-12-25):
+  - **auto-rotation with a backend** (password-set backends such as PostgreSQL, MySQL,
+    Redis, MongoDB, and key-minting backends such as AWS IAM, GCP, Azure): both runs change
+    the credential upstream and both store a value. The serialisation per (backend, ref) is
+    in-process only (`rotationBackendLocks`, `internal/core/service.go`), so Keyorix can end
+    up holding a credential that is not the one upstream. It stays out of step until the
+    next rotation of that secret.
+  - **recertification with `auto_open`**: the check for an open campaign and its creation
+    are not atomic and no unique index covers open campaigns, so one project can get two
+    open campaigns. This is duplicate review work; no access changes.
+
+  The per-job audit and the reasons for leaving both as they are, are in
+  [design/pooler-lock-loss.md](design/pooler-lock-loss.md) ("Scheduler jobs", "Left as it
+  is").
 - **A rolling upgrade that bumps the schema epoch (ADR-097) transiently
   CrashLoopBackOffs any replica still on the old binary once a sibling has
   migrated.** This is a real, known gap in this topology — see
