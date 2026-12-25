@@ -59,7 +59,7 @@ new_machine_token() {
   local name="$1" out
   scn_cli_as admin machine create --name "$name" --project default --type ci --classification internal >/dev/null
   scn_cli_as admin machine grant-role "$name" --project default --role project_viewer >/dev/null
-  out="$(scn_cli_as admin machine token issue "$name" --name "${name}-token" --project default --classification internal)"
+  out="$(scn_cli_as admin machine token issue "$name" --name "${name}-token" --project default --classification internal --expires-in-days 90)"
   printf '%s\n' "$name" >> "$ACTORS_FILE"
   printf '%s\n' "$out" | grep -oE 'kx_machine_[A-Za-z0-9_-]+' | head -1
 }

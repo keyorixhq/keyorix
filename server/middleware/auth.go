@@ -2230,13 +2230,14 @@ func projectsMFABlocked(r *http.Request, cs *core.KeyorixCore, projectIDs []uint
 }
 
 // projectMFARequiredResponse sends a 403 with a distinct code so the client can
-// prompt the user to enrol a second factor (ADR-037 per-project MFA policy).
+// offer to confirm a second factor for this session, or to enrol one first
+// (ADR-037 per-project MFA policy, ADR-135 D2).
 func projectMFARequiredResponse(w http.ResponseWriter) {
 	w.Header().Set(hdrContentType, mimeJSON)
 	w.WriteHeader(http.StatusForbidden)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error":   "ProjectMFARequired",
-		"message": "This project requires multi-factor authentication. Sign in with a second factor (enrol one first if you have none) to access it.",
+		"message": core.ProjectMFARequiredMessage,
 		"code":    http.StatusForbidden,
 	})
 }

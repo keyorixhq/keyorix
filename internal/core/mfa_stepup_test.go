@@ -54,7 +54,7 @@ func TestVerifyMFAStepUp_MFANotEnabled(t *testing.T) {
 	// alice was created without MFA enabled (MFAEnabled defaults to false).
 	err := c.VerifyMFAStepUp(context.Background(), 1, "000000")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "MFA is not enabled")
+	assert.ErrorIs(t, err, ErrNoSecondFactorEnrolled)
 }
 
 // TestVerifyMFAStepUp_WrongCode verifies that an incorrect TOTP code is rejected.

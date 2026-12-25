@@ -39,9 +39,12 @@ func (h *AuthHandler) MFAStepUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.releaseCredentialSlotOnPanic(r, att)
-	err := h.coreService.VerifyMFAStepUp(r.Context(), userCtx.UserID, body.Code)
+	stamped, err := h.coreService.VerifyMFAStepUpForSession(r.Context(), userCtx.UserID, confirmingSessionID(userCtx), body.Code)
 	h.settleCredentialCheck(r, att, userCtx, "mfa_stepup", err)
 	if err != nil {
+		if writeSessionConfirmRefusal(w, err) {
+			return
+		}
 		if writeTOTPUnavailable(w, err) {
 			return
 		}
@@ -74,7 +77,35 @@ func (h *AuthHandler) MFAStepUp(w http.ResponseWriter, r *http.Request) {
 		sendError(w, "Unauthorized", stepUpRefusalMessage(err), http.StatusUnauthorized, nil)
 		return
 	}
-	sendSuccess(w, nil, "MFA step-up verified. Restricted secrets are accessible for 15 minutes.")
+	msg := "MFA step-up verified. Restricted secrets are accessible for 15 minutes."
+	if stamped {
+		msg += " This session now counts as signed in with a second factor."
+	}
+	sendSuccess(w, map[string]bool{"session_second_factor": stamped}, msg)
+}
+
+// confirmingSessionID is the session a confirmed factor stamps (ADR-135 D2): the
+// caller's own session, and nothing for a PAT or machine principal.
+func confirmingSessionID(userCtx *middleware.UserContext) *uint {
+	if !userCtx.SessionAuth {
+		return nil
+	}
+	return userCtx.SessionID
+}
+
+// writeSessionConfirmRefusal answers the two pre-verdict refusals of a confirm
+// that tell the caller what to do instead, both 403: no factor enrolled yet (enrol
+// first) and a session that may never carry the stamp.
+func writeSessionConfirmRefusal(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, core.ErrNoSecondFactorEnrolled):
+		sendError(w, "SecondFactorNotEnrolled", err.Error(), http.StatusForbidden, nil)
+	case errors.Is(err, core.ErrSessionCannotConfirmSecondFactor):
+		sendError(w, "SessionCannotConfirmSecondFactor", err.Error(), http.StatusForbidden, nil)
+	default:
+		return false
+	}
+	return true
 }
 
 // stepUpRefusalMessage is the client text for every other step-up refusal. The
