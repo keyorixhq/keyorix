@@ -269,9 +269,12 @@ const defaultMixedRefuseOldTag = "v0.97.0"
 // closed with nothing stored: a grant-shaped change (project and environment
 // create) with 503 audit_unavailable and a Retry-After, a secret create,
 // update or delete with a 5xx (v0.97.0 answers 500 there; its rollback is
-// what is asserted), a value read with a 5xx without the value (500). N keeps
-// working, no unversioned row is ever stored, and N's verifier (offline and
-// the server's full verification) reports the chain VALID. The N-1 binary is
+// what is asserted), a value read with a 5xx without the value (500). N, its
+// secret rows refused the same way for a moment (refuseSecretAuditRows),
+// answers each of those secret changes with exactly 503 audit_unavailable and
+// a Retry-After, nothing stored. N keeps working, no unversioned row is ever
+// stored, and N's verifier (offline and the server's full verification)
+// reports the chain VALID. The N-1 binary is
 // KEYORIX_E2E_MIXED_REFUSE_OLD_BIN when set, otherwise the release asset for
 // KEYORIX_E2E_MIXED_REFUSE_FROM_TAG (default defaultMixedRefuseOldTag).
 func TestMixedVersion_V097RefusesAuditedChanges_Postgres(t *testing.T) {
@@ -322,6 +325,26 @@ func TestMixedVersion_V097RefusesAuditedChanges_Postgres(t *testing.T) {
 	expectChangeRefused(t, old, "secret delete", status, body)
 	expectValue(t, nw, p.s1, "v1-old")
 	expectValueReadRefused(t, old, p.s1, "v1-old")
+	expectNoUnversionedAuditRow(t, pg)
+
+	// N answers the same refusal of a secret change's row exactly: 503
+	// audit_unavailable with a Retry-After (ErrSecretMutationAuditUnavailable
+	// wraps ErrMutationAuditUnavailable), nothing changed. Only N-1 (v0.97.0)
+	// answers a bare 5xx above.
+	restore := refuseSecretAuditRows(t, pg)
+	status, hdr, body = mixedRequest(t, nw, "POST", "POST /api/v1/secrets", "/api/v1/secrets", map[string]any{
+		"name": "refused-create-new", "value": "never", "project_id": p.proj, "environment_id": p.envID, "type": "generic",
+	})
+	expectAuditUnavailable(t, nw, "secret create", status, hdr, body)
+	if n := count("SELECT count(*) FROM secret_nodes WHERE name = $1", "refused-create-new"); n != 0 {
+		t.Fatalf("N's refused secret create was stored (%d rows)", n)
+	}
+	status, hdr, body = mixedRequest(t, nw, "PUT", "PUT /api/v1/secrets/{id}", sp, map[string]string{"value": "v2-refused-new"})
+	expectAuditUnavailable(t, nw, "secret update", status, hdr, body)
+	status, hdr, body = mixedRequest(t, nw, "DELETE", "DELETE /api/v1/secrets/{id}", sp, nil)
+	expectAuditUnavailable(t, nw, "secret delete", status, hdr, body)
+	restore()
+	expectValue(t, nw, p.s1, "v1-old")
 	expectNoUnversionedAuditRow(t, pg)
 
 	// N is unaffected: its changes commit with their rows, and the chain both
@@ -464,13 +487,40 @@ func expectAuditUnavailable(t *testing.T, r *mixedReplica, what string, status i
 }
 
 // expectChangeRefused: r's secret change after N migrated must fail with a 5xx;
-// the caller checks that nothing changed.
+// the caller checks that nothing changed. Lenient for the N-1 release only
+// (v0.97.0 answers 500 there); N's answer is pinned to 503 by
+// expectAuditUnavailable.
 func expectChangeRefused(t *testing.T, r *mixedReplica, what string, status int, body string) {
 	t.Helper()
 	if status < 500 {
 		r.srv.DumpLogAndFatal("%s replica %s after N migrated: %d %s; want a 5xx (#6027: its audit row is refused)", r.name, what, status, body)
 	}
 	t.Logf("%s replica %s after N migrated: %d %s", r.name, what, status, strings.TrimSpace(body))
+}
+
+// refuseSecretAuditRows makes the database refuse every secret.* audit row, from
+// either replica, the way it refuses N-1's unversioned rows (a BEFORE INSERT
+// trigger, #6027), and returns the function that lifts the refusal (also run at
+// cleanup). Other rows (logins, checkpoints) still commit.
+func refuseSecretAuditRows(t *testing.T, pg *sql.DB) (restore func()) {
+	t.Helper()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := pg.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`CREATE FUNCTION e2e_refuse_secret_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'e2e: secret audit row refused'; END $$`)
+	exec(`CREATE TRIGGER e2e_refuse_secret_audit BEFORE INSERT ON audit_events FOR EACH ROW WHEN (NEW.event_type LIKE 'secret.%') EXECUTE FUNCTION e2e_refuse_secret_audit()`)
+	var once sync.Once
+	restore = func() {
+		once.Do(func() {
+			exec(`DROP TRIGGER e2e_refuse_secret_audit ON audit_events`)
+			exec(`DROP FUNCTION e2e_refuse_secret_audit()`)
+		})
+	}
+	t.Cleanup(restore)
+	return restore
 }
 
 // mixedFixturePurgeBreak is what verification reports once a purge removed the
