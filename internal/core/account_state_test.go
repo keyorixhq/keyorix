@@ -326,7 +326,7 @@ func TestChangePassword_ClearsRestriction(t *testing.T) {
 	store.On("GetUser", ctx, uint(1)).Return(user, nil)
 	store.On("RecentPasswordHashes", ctx, uint(1), 5).Return([]string{}, nil)
 	store.On("SetPasswordHash", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
-	store.On("SetAccountState", ctx, uint(1), AccountActive, mock.Anything).Return(nil) // restriction cleared
+	store.On("SetAccountStateIfMatches", ctx, uint(1), AccountPasswordResetRequired, AccountActive, mock.Anything).Return(true, nil) // restriction cleared, conditional on the state read (C12)
 	store.On("AddPasswordHistory", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
 	store.On("PrunePasswordHistory", ctx, uint(1), 5).Return(nil)
 	store.On("GetSession", ctx, "tok").Return(&models.Session{ID: 7, UserID: 1}, nil)
