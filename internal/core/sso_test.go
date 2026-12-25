@@ -49,6 +49,10 @@ func ssoTestCore(t *testing.T) (*KeyorixCore, *MockStorage, *rsa.PrivateKey, *SS
 		ssoJWKS:      staticResolver{kid: "kid-1", key: &key.PublicKey},
 		ssoProviders: map[string]*SSOProvider{"okta": p},
 	}
+	// No account here holds a role, so the administrator-tier refusal of the
+	// email claim (refuseSSOEmailLinkOfAdmin) lets the claim proceed.
+	store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+	store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 	return c, store, key, p
 }
 

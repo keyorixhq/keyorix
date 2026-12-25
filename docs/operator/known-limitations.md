@@ -368,6 +368,23 @@ The status of every runbook gap, with the command or test that proves it, is in
     `internal/core/INVARIANTS.d/INV-CORE-sso-account-no-local-login.md`; design in
     [jit-offboarding.md](../design/jit-offboarding.md) (§1 group 3, F3, NA-3 b). Fix trigger:
     none set (the exception is by decision).
+- **A local administrator cannot be linked to an SSO identity by its email.** Since
+  INFOSEC-SSO-ADMIN-LINK-1 a first SSO sign-in whose verified email (OIDC `email_verified`, SAML
+  with `TrustAssertedEmail`) matches a local account that has never signed in through SSO is
+  refused when that account holds an administrator-tier role at the global scope, directly or
+  through a group: an admin-bypass role, a canonical admin role, or a role with `roles.assign`.
+  Otherwise anyone who can edit users at the IdP could take the account over, without its local
+  MFA. Keyorix has no way to link an SSO identity from a signed-in local session.
+  - You see: the sign-in page says "no Keyorix account matches this SSO identity"; the server
+    log has a `SECURITY:` line and the audit log an `auth.sso_link_admin_refused` event naming
+    the account id and the provider.
+  - Data or access: none lost; the administrator keeps local sign-in. An account an SSO sign-in
+    linked before the upgrade keeps signing in through SSO.
+  - Workaround: give the administrator's IdP user a different email, let it sign in as its own
+    account (auto-provisioning or SCIM), and grant that account the role in Keyorix. Keep the
+    local account as the break-glass.
+  - Tracked: `internal/core/INVARIANTS.d/INV-CORE-sso-email-link-refuses-admin-tier.md`. Fix
+    trigger: a linking flow from a signed-in local session.
 - **Ending a user's session at the IdP does not end their Keyorix session.** Keyorix keeps no IdP
   token or session id (only the `id_token` of the code exchange is read, without
   `offline_access`) and has no back-channel logout, single logout or CAEP receiver. This holds for
