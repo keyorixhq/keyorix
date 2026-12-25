@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -54,7 +55,13 @@ func (e *MongoExecutor) conn(ctx context.Context) (mongoConn, error) {
 	if e.newConn != nil {
 		return e.newConn(ctx, e.dsn)
 	}
-	client, err := mongo.Connect(options.Client().ApplyURI(e.dsn))
+	// The URI parse error is reported as a reason class, never the parser's text,
+	// for the same reason as redis.go's ParseURL error.
+	opts := options.Client().ApplyURI(e.dsn)
+	if err := opts.Validate(); err != nil {
+		return nil, fmt.Errorf("mongodb: connect: %w", dynamic.MongoDSNParseError(err))
+	}
+	client, err := mongo.Connect(opts)
 	if err != nil {
 		return nil, fmt.Errorf("mongodb: connect: %w", err)
 	}
