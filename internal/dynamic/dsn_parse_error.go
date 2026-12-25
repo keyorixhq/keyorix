@@ -97,6 +97,24 @@ func mysqlDSNParseReason(err error) string {
 
 const escapeUserinfoReason = "a character in the user name or password must be percent-encoded (/ as %2F, @ as %40, : as %3A, a space as %20)"
 
+// urlParseReason maps a net/url parse failure to a fixed reason. The scheme is the
+// one the caller's URL is expected to carry.
+func urlParseReason(ue *url.Error, scheme string) string {
+	if _, ok := errors.AsType[url.EscapeError](ue.Err); ok {
+		return "a part of the URL has an invalid percent-encoding"
+	}
+	msg := ue.Err.Error()
+	switch {
+	case strings.HasPrefix(msg, "invalid port"):
+		return "the port is not a number (a raw / in the password ends the host part early: " + escapeUserinfoReason + ")"
+	case strings.Contains(msg, "invalid userinfo"):
+		return escapeUserinfoReason
+	case strings.HasPrefix(msg, "missing protocol scheme"), strings.HasPrefix(msg, "first path segment in URL cannot contain colon"):
+		return "the URL has no " + scheme + ":// scheme"
+	}
+	return "the URL could not be parsed"
+}
+
 // redisDSNParseReason matches net/url's fixed messages through *url.Error and
 // the fixed start of go-redis's own messages; neither text is copied.
 func redisDSNParseReason(err error) string {
@@ -104,19 +122,7 @@ func redisDSNParseReason(err error) string {
 		return genericDSNParseReason
 	}
 	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
-		if _, ok := errors.AsType[url.EscapeError](ue.Err); ok {
-			return "a part of the URL has an invalid percent-encoding"
-		}
-		msg := ue.Err.Error()
-		switch {
-		case strings.HasPrefix(msg, "invalid port"):
-			return "the port is not a number (a raw / in the password ends the host part early: " + escapeUserinfoReason + ")"
-		case strings.Contains(msg, "invalid userinfo"):
-			return escapeUserinfoReason
-		case strings.HasPrefix(msg, "missing protocol scheme"), strings.HasPrefix(msg, "first path segment in URL cannot contain colon"):
-			return "the URL has no redis:// scheme"
-		}
-		return "the URL could not be parsed"
+		return urlParseReason(ue, "redis")
 	}
 	msg := err.Error()
 	switch {
@@ -139,6 +145,10 @@ func redisDSNParseReason(err error) string {
 func mongoDSNParseReason(err error) string {
 	if err == nil {
 		return genericDSNParseReason
+	}
+	// connectMongoTracked reads the URI with net/url first, which quotes it too.
+	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
+		return urlParseReason(ue, "mongodb")
 	}
 	msg := err.Error()
 	switch {

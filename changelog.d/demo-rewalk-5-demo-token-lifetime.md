@@ -1,0 +1,2 @@
+### Changed
+- **The demo's machine tokens now state a 90-day lifetime, and `docs/demo.md` says how long a demo login and token last.** `seed.sh`, `check.sh`, `trigger-anomaly.sh` and the MCP scenario issued machine tokens without a lifetime, so their life followed the server default; they now pass `--expires-in-days 90` (`"expires_in_days":90` on the API). The demo guide gains a section on the 12-hour session ceiling (how to log in again in the browser, the CLI and the scripts) and the 90-day token. Demo scripts and docs only; no product change.
