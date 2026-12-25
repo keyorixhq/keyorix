@@ -68,13 +68,17 @@ Two distinct tiers, deliberately not conflated:
   parsing) — not blanket coverage of every declared target.
 
 **Scale, stated precisely rather than as one headline number:**
-`scripts/fuzzing/targets.d/` declares **93** `FuzzXxx` targets across the
-tree as of this writing — the CI drift-guard's complete, bidirectionally-checked
-list (a target existing in code but missing from this directory fails CI, and
-vice versa). This is the full declared population subject to per-PR/weekly bounded
-fuzzing; it is a materially larger number than, and should not be confused
-with, the smaller rotation the continuous discovery rig runs at any one time
-on dedicated hardware.
+`scripts/fuzzing/targets.d/` is the CI drift-guard's complete,
+bidirectionally-checked list of `FuzzXxx` targets (a target existing in code
+but missing from this directory fails CI, and vice versa). This is the full
+declared population subject to per-PR/weekly bounded fuzzing; it is a
+materially larger set than, and should not be confused with, the smaller
+rotation the continuous discovery rig runs at any one time on dedicated
+hardware. No count is published here, because a number written into prose
+goes stale: derive it. The number of fuzz declarations (declarations, not
+scheduled targets) is `rg --no-filename -N -o '^func Fuzz\w*' --glob '*.go' . | wc -l`
+run at the repository root; the number of declared target files is
+`ls scripts/fuzzing/targets.d | wc -l`.
 
 **Crash handling is deliberately private by default.** The rig's report sink
 defaults to a private corpus repository, not a public issue or PR — an
