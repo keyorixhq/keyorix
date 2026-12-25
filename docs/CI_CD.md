@@ -12,6 +12,15 @@ Set two values as CI secrets/variables in every system:
 | `KEYORIX_SERVER` | Your server URL, e.g. `https://keyorix.your-company.internal` |
 | `KEYORIX_TOKEN` | A machine/PAT token with `secrets.read` on the target project |
 
+`keyorix secret export` takes **integer ids** for `--project` and `--env`, not
+names; `--project payments --env production` fails with `invalid argument
+"payments" for "--project" flag: must be an integer` (exit 2). The GitLab and
+CircleCI examples below use `--project 2 --env 6` as placeholders for the
+`payments` project and its `production` environment. Read your own ids with
+`keyorix project list` (project ids) and `keyorix project environments <project-id>`
+(the environment ids of that project, one `ID NAME` row each); both need only a
+token that can read the project.
+
 ## GitHub Actions
 
 Use the bundled action. It installs the Keyorix CLI, fetches the chosen
@@ -71,7 +80,7 @@ deploy:
     - curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/b8f79619d29fa35355f6ed695e04e24929131a94/install.sh | sh
   script:
     # Export to a dotenv file, then load it into the environment.
-    - keyorix secret export --project payments --env production --format dotenv > keyorix.env
+    - keyorix secret export --project 2 --env 6 --format dotenv > keyorix.env
     - set -a && . ./keyorix.env && set +a
     - ./deploy.sh
   after_script:
@@ -103,7 +112,7 @@ jobs:
           name: Load Keyorix secrets
           command: |
             curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/b8f79619d29fa35355f6ed695e04e24929131a94/install.sh | sh
-            keyorix secret export --project payments --env production --format dotenv > keyorix.env
+            keyorix secret export --project 2 --env 6 --format dotenv > keyorix.env
             set -a && . ./keyorix.env && set +a
             ./deploy.sh
 workflows:
