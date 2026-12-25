@@ -8114,14 +8114,18 @@ func (x *ClassifyMachineIdentityRequest) GetClassification() string {
 }
 
 type IssueMachineTokenRequest struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	ProjectId      uint32                 `protobuf:"varint,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	MachineId      uint32                 `protobuf:"varint,2,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
-	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	ExpiresInDays  uint32                 `protobuf:"varint,4,opt,name=expires_in_days,json=expiresInDays,proto3" json:"expires_in_days,omitempty"` // 0 = never expires
-	Classification string                 `protobuf:"bytes,5,opt,name=classification,proto3" json:"classification,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId uint32                 `protobuf:"varint,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	MachineId uint32                 `protobuf:"varint,2,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	Name      string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Lifetime in days, 1..36500. 0 (or unset) = 90 days unless never_expires is set
+	// (ADR-030 amendment 2026-12-24).
+	ExpiresInDays  uint32 `protobuf:"varint,4,opt,name=expires_in_days,json=expiresInDays,proto3" json:"expires_in_days,omitempty"`
+	Classification string `protobuf:"bytes,5,opt,name=classification,proto3" json:"classification,omitempty"`
+	// A token that never expires; refused together with expires_in_days > 0.
+	NeverExpires  bool `protobuf:"varint,6,opt,name=never_expires,json=neverExpires,proto3" json:"never_expires,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *IssueMachineTokenRequest) Reset() {
@@ -8187,6 +8191,13 @@ func (x *IssueMachineTokenRequest) GetClassification() string {
 		return x.Classification
 	}
 	return ""
+}
+
+func (x *IssueMachineTokenRequest) GetNeverExpires() bool {
+	if x != nil {
+		return x.NeverExpires
+	}
+	return false
 }
 
 type IssueMachineTokenResponse struct {
@@ -12482,7 +12493,7 @@ const file_keyorix_proto_rawDesc = "" +
 	"project_id\x18\x01 \x01(\rR\tprojectId\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x02 \x01(\rR\tmachineId\x12&\n" +
-	"\x0eclassification\x18\x03 \x01(\tR\x0eclassification\"\xbc\x01\n" +
+	"\x0eclassification\x18\x03 \x01(\tR\x0eclassification\"\xe1\x01\n" +
 	"\x18IssueMachineTokenRequest\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\rR\tprojectId\x12\x1d\n" +
@@ -12490,7 +12501,8 @@ const file_keyorix_proto_rawDesc = "" +
 	"machine_id\x18\x02 \x01(\rR\tmachineId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12&\n" +
 	"\x0fexpires_in_days\x18\x04 \x01(\rR\rexpiresInDays\x12&\n" +
-	"\x0eclassification\x18\x05 \x01(\tR\x0eclassification\"\xd0\x01\n" +
+	"\x0eclassification\x18\x05 \x01(\tR\x0eclassification\x12#\n" +
+	"\rnever_expires\x18\x06 \x01(\bR\fneverExpires\"\xd0\x01\n" +
 	"\x19IssueMachineTokenResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\rR\x02id\x12\x16\n" +

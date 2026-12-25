@@ -14,13 +14,15 @@ package healthscan
 //     on a crafted body would trip this. Does NOT measure fine-grained CPU, only a gross hang.
 //   - DETERMINISM: identical input, identical blocks.
 //   - CONTRACT/BOUNDED: the number of path blocks is bounded by the input length, and each
-//     captured Path/Capability is a substring of the input (the scanner only extracts, never
-//     synthesises). Does NOT verify the scanner is a COMPLETE HCL parser — it is documented
+//     captured Path/Capability is a substring of the comment-stripped input, the text the
+//     scanner reads (the scanner only extracts, never synthesises; see policyContractViolation
+//     for why raw is the wrong reference). Does NOT verify the scanner is a COMPLETE HCL parser — it is documented
 //     NOT to be (see pathBlockRE's doc comment: a nested brace can truncate a stanza early);
 //     this target does not assert the scanner finds every grant, only that it is safe and
 //     faithful to what it does extract.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +40,32 @@ func runWithWatchdog(t *testing.T, d time.Duration, label string, fn func()) {
 	case <-time.After(d):
 		t.Fatalf("O2 HANG: %s did not return within %s", label, d)
 	}
+}
+
+// policyContractViolation returns "" when every Path and Capability of blocks is a substring of
+// the text ParsePolicyHCL actually scans, or a description of the first violation. That text is
+// stripHCLComments(raw), not raw: a stray quote earlier in the input can flip the comment
+// stripper's string state so that a `#` or `//` between two quotes is deleted, and the quoted
+// token the regexes then see is not contiguous in raw. Such input is not a policy Vault
+// accepts, so the scanner is not wrong to extract it. It also checks the stripper itself only
+// ever deletes or blanks (never grows the input), so "extract-only" still has teeth: a token
+// absent from the stripped text, or a stripper that invented bytes, is reported.
+func policyContractViolation(raw string, blocks []PolicyPathBlock) string {
+	text := stripHCLComments(raw)
+	if len(text) > len(raw) {
+		return fmt.Sprintf("stripHCLComments grew the input from %d to %d bytes", len(raw), len(text))
+	}
+	for _, b := range blocks {
+		if !strings.Contains(text, b.Path) {
+			return fmt.Sprintf("ParsePolicyHCL invented a Path %q not present in the comment-stripped text", b.Path)
+		}
+		for _, c := range b.Capabilities {
+			if !strings.Contains(text, c) {
+				return fmt.Sprintf("ParsePolicyHCL invented a capability %q not present in the comment-stripped text", c)
+			}
+		}
+	}
+	return ""
 }
 
 func FuzzParsePolicyHCL(f *testing.F) {
@@ -78,16 +106,11 @@ func FuzzParsePolicyHCL(f *testing.F) {
 		if len(blocks) > len(data)+1 {
 			t.Fatalf("ParsePolicyHCL produced %d blocks from %d bytes for %q", len(blocks), len(data), data)
 		}
+		// CONTRACT: Path and every Capability are substrings of the text the scanner reads.
+		if msg := policyContractViolation(raw, blocks); msg != "" {
+			t.Fatalf("%s in %q", msg, data)
+		}
 		for _, b := range blocks {
-			// CONTRACT: Path and every Capability are substrings of the input (extract-only).
-			if !strings.Contains(raw, b.Path) {
-				t.Fatalf("ParsePolicyHCL invented a Path %q not present in %q", b.Path, data)
-			}
-			for _, c := range b.Capabilities {
-				if !strings.Contains(raw, c) {
-					t.Fatalf("ParsePolicyHCL invented a capability %q not present in %q", c, data)
-				}
-			}
 			// The classifier must also be panic/hang-free on whatever the scanner produced.
 			runWithWatchdog(t, 6*time.Second, "isWildcardSudoGrant", func() {
 				_ = isWildcardSudoGrant(b)
