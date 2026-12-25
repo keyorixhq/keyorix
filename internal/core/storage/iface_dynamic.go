@@ -91,8 +91,9 @@ type DynamicStore interface {
 	// backend, so it must land regardless of what else moved meanwhile — a
 	// lease whose target drop failed must never be left reading `active`.
 	// What it must not do is carry the caller's whole pre-read row with it.
-	// Recording status "revoked" also empties credential_enc and
-	// credential_meta (F6): a revoked lease keeps no issued credential.
+	// Recording status "revoked" or "revoke_failed" also empties credential_enc
+	// and credential_meta (F6): such a lease keeps no issued credential (a
+	// retry revokes by role_name).
 	RecordDynamicSecretLeaseRevocation(ctx context.Context, leaseID, status, revokeReason, revokeError string, revokedAt *time.Time) (matched bool, err error)
 	ListExpiredActiveLeases(ctx context.Context, before time.Time) ([]*models.DynamicSecretLease, error)
 }
