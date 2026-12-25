@@ -99,3 +99,38 @@ func TestMongo_ConnErrorRedactsURICredentialIfEchoed(t *testing.T) {
 	assert.NotContains(t, err.Error(), "S3cr3t-Live-Value!", "the live credential must never appear in the returned error")
 	assert.Contains(t, err.Error(), "app_svc", "the ref is still useful diagnostic context")
 }
+
+// A driver error that echoes a DSN whose password contains "/", "@" or ":" must be
+// redacted whole (the userinfo pattern used to stop at the first "/"), on the connect
+// path and on the mutate path.
+func TestMongo_ErrorRedactsDSNPasswordWithSpecialChars(t *testing.T) {
+	for _, pw := range dsnLeakPasswords {
+		echo := errors.New("dial failed: mongodb://admin:" + pw + "@db:27017/admin: connection refused")
+		t.Run("conn/"+pw, func(t *testing.T) {
+			e := NewMongoExecutor("mongo", "mongodb://admin:pw@db:27017", []string{"app_"})
+			e.newConn = func(context.Context, string) (mongoConn, error) { return nil, echo }
+			err := e.Rotate(context.Background(), "app_svc", "v")
+			require.Error(t, err)
+			assertNoPasswordSegment(t, err.Error(), pw)
+			assert.Contains(t, err.Error(), "app_svc")
+		})
+		t.Run("update/"+pw, func(t *testing.T) {
+			err := mongoWith(&fakeMongo{err: echo}, "app_").Rotate(context.Background(), "app_svc", "v")
+			require.Error(t, err)
+			assertNoPasswordSegment(t, err.Error(), pw)
+		})
+	}
+}
+
+// The REAL mongo.Connect path (no newConn override) with a malformed admin DSN.
+func TestMongo_RealConnErrorRedactsDSNPasswordWithSpecialChars(t *testing.T) {
+	for _, pw := range dsnLeakPasswords {
+		t.Run(pw, func(t *testing.T) {
+			e := NewMongoExecutor("mongo", "mongodb://admin:"+pw+"@127.0.0.1:notaport/admin", []string{"app_"})
+			err := e.Rotate(context.Background(), "app_svc", "v")
+			require.Error(t, err)
+			assertNoPasswordSegment(t, err.Error(), pw)
+			assert.Contains(t, err.Error(), "invalid mongodb connection settings", "the parse failure is reported as a reason class")
+		})
+	}
+}
