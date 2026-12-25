@@ -4451,10 +4451,10 @@ keyorix secret bulk-delete --project 3 --env 2 --names OLD_KEY,UNUSED_TOKEN --co
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--confirm` | — | — | Required to actually delete (omit to preview) |
-| `--env` | `int` | — | Environment ID (required for --names) |
+| `--env` | `string` | — | Environment name or numeric ID; a value made only of digits is taken as an ID (required for --names) |
 | `--ids` | `intSlice` | — | Comma-separated secret IDs to delete |
 | `--names` | `stringSlice` | — | Comma-separated secret names to delete (requires --project and --env) |
-| `--project` | `int` | — | Project ID (required for --names and for cross-project guard) |
+| `--project` | `string` | — | Project name or numeric ID; a value made only of digits is taken as an ID (required for --names and for cross-project guard) |
 
 ## `keyorix secret bulk-rename`
 
@@ -4485,7 +4485,7 @@ keyorix secret bulk-rename --project 3 --rename 42=DB_PASSWORD --rename 43=DB_US
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--apply` | — | — | Actually rename (default is a dry run) |
-| `--project` | `int` | — | Project ID (required) |
+| `--project` | `string` | — | Project name or numeric ID; a value made only of digits is taken as an ID (required) |
 | `--rename` | `stringArray` | — | Rename as \<id\>=\<new-name\> (repeatable) |
 
 ## `keyorix secret bulk-rotate`
@@ -4521,9 +4521,9 @@ keyorix secret bulk-rotate --project 3 --classification confidential --confirm
 |---|---|---|---|
 | `--classification` | `string` | — | Classification label filter (e.g. confidential) |
 | `--confirm` | — | — | Required: confirm you want to trigger bulk rotation |
-| `--env` | `int` | — | Environment ID (optional filter) |
+| `--env` | `string` | — | Environment name or numeric ID; a value made only of digits is taken as an ID (optional filter) |
 | `--names` | `string` | — | Comma-separated secret names to rotate (omit to rotate all matching) |
-| `--project` | `int` | — | Project ID (required) |
+| `--project` | `string` | — | Project name or numeric ID; a value made only of digits is taken as an ID (required) |
 
 ## `keyorix secret cert`
 
@@ -4719,12 +4719,12 @@ keyorix secret delete --project 3 --environment 2 --name DB_PASSWORD --force
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--environment` | `int` | `1` | Environment ID (required with --name) |
+| `--environment` | `string` | `1` | Environment name or numeric ID; a value made only of digits is taken as an ID (used with --name) |
 | `--force` | — | — | Skip confirmation prompt, and delete even if other secrets depend on this one |
 | `--format` | `string` | `text` | Output format: text or json (json is non-interactive and requires --force) |
 | `--id` | `int` | — | Secret ID |
 | `--name` | `string` | — | Secret name |
-| `--project` | `int` | `1` | Project ID (required with --name) |
+| `--project` | `string` | `1` | Project name or numeric ID; a value made only of digits is taken as an ID (used with --name) |
 
 ## `keyorix secret deps`
 
@@ -4904,6 +4904,7 @@ Export secrets from Keyorix to dotenv, JSON, Vault YAML, or encrypted-json forma
 
 Examples:
 ```text
+  keyorix secret export --project payments --env production --format dotenv
   keyorix secret export --project 7 --env 3 --format dotenv
   keyorix secret export --project 7 --env 3 --format json --output secrets.json
   keyorix secret export --project 7 --env 3 --format vault --output vault-export.yaml
@@ -4918,6 +4919,10 @@ Supported formats:
   encrypted-json RSA-OAEP-SHA256 + AES-256-GCM encrypted envelope (safe for airgap transfer)
 
 ```
+--project and --env each take a name or a numeric ID. A value made only of digits is
+taken as an ID (a project or environment whose name is all digits is reached by its ID).
+To see names and IDs: 'keyorix project list' and 'keyorix project environments \<id\>'.
+
 Output goes to stdout unless --output is specified.
 Warnings and summary are always printed to stderr.
 
@@ -4935,10 +4940,10 @@ keyorix secret export --project 3 --env 2 --format json
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--encrypt-for` | `string` | — | Path to RSA public key PEM (switches format to encrypted-json) |
-| `--env` | `int` | — | Environment ID (required) |
+| `--env` | `string` | — | Environment name or numeric ID; a value made only of digits is taken as an ID (required) |
 | `--format` | `string` | `dotenv` | Output format: dotenv, json, vault, encrypted-json |
 | `--output` | `string` | — | Output file path (default: stdout) |
-| `--project` | `int` | — | Project ID (required) |
+| `--project` | `string` | — | Project name or numeric ID; a value made only of digits is taken as an ID (required) |
 
 ## `keyorix secret fix`
 
@@ -5060,10 +5065,10 @@ keyorix secret get --ref payments/production/DB_PASSWORD
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--environment` | `int` | `1` | Environment ID (required with --name) |
+| `--environment` | `string` | `1` | Environment name or numeric ID; a value made only of digits is taken as an ID (used with --name) |
 | `--id` | `int` | — | Secret ID |
 | `--name` | `string` | — | Secret name |
-| `--project` | `int` | `1` | Project ID (required with --name) |
+| `--project` | `string` | `1` | Project name or numeric ID; a value made only of digits is taken as an ID (used with --name) |
 | `--ref` | `string` | — | Reference: project/environment/name (reads the value) |
 | `--show-value` | — | — | Show the decrypted secret value |
 
@@ -5086,6 +5091,7 @@ Import secrets from a file
 Import secrets from a local file.
 
 ```text
+  keyorix secret import --file .env --format dotenv --project payments --env production
   keyorix secret import --file .env --format dotenv --project 7 --env 3
   keyorix secret import --file vault-export.yaml --format vault --project 7 --env 3
   keyorix secret import --file secrets.json --format json --project 7 --env 3
@@ -5127,10 +5133,10 @@ keyorix secret import --project 3 --env 2 --file .env --format dotenv --dry-run
 |---|---|---|---|
 | `--decrypt-with` | `string` | — | Path to RSA private key PEM to decrypt an encrypted-json export |
 | `--dry-run` | — | — | Show what would be imported without creating anything |
-| `--env` | `int` | — | Environment ID (required) |
+| `--env` | `string` | — | Environment name or numeric ID; a value made only of digits is taken as an ID (required) |
 | `--file` | `string` | — | Path to the file to import (required) |
 | `--format` | `string` | `dotenv` | File format: dotenv, vault, json |
-| `--project` | `int` | — | Project ID (required) |
+| `--project` | `string` | — | Project name or numeric ID; a value made only of digits is taken as an ID (required) |
 | `--skip-existing` | — | `true` | Skip secrets that already exist instead of failing |
 
 ## `keyorix secret info`

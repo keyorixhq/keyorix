@@ -11,7 +11,7 @@ import (
 
 // scopeRefHelp is the sentence every --project / --env flag that takes a name or an ID
 // ends with, so the rule is stated the same way in every --help.
-const scopeRefHelp = "a name or a numeric ID; a value made only of digits is taken as an ID"
+const scopeRefHelp = "name or numeric ID; a value made only of digits is taken as an ID"
 
 // resolveProjectIDRef turns a --project value (a project name or its numeric ID) into the
 // numeric ID. A value that is a positive integer is an ID and is used as-is, with no
