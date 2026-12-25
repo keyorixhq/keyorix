@@ -183,4 +183,51 @@ func TestProjectReferencesAreClassified(t *testing.T) {
 	for k := range projectPurgedChildren {
 		require.True(t, seen[k], "projectPurgedChildren entry %s.%s no longer references a deleted table", k.Table, k.Column)
 	}
+
+	requireSweptChildrenClassified(t, edges, deletedFrom)
+}
+
+// requireSweptChildrenClassified (REVFIX-6076-2 item 2) closes the gap that let
+// F-1 through: the same retention run that purges a project also purges its
+// environments and secrets (projectSweptByOwnStep), so a column that references
+// one of THOSE rows from a row the project purge keeps dangles just the same.
+// Every such column must be one of
+//
+//   - in a table the project purge deletes from (the row also carries the project
+//     id: grants, dynamic-secret configs and leases, rotation policies),
+//   - in a table swept by its own step of the run (secret_nodes.environment_id),
+//   - deleted by the secret purge (store.SecretPurgeCascades or its own
+//     statements, purgedDirectly; the full secret classification is
+//     TestSecretReferencesAreClassified's),
+//   - HISTORICAL (historical_refs.go, with a reason).
+//
+// It covers a project purge only. An environment deleted on its own, with its
+// project kept, is a separate path (F-2) this guard does not claim.
+func requireSweptChildrenClassified(t *testing.T, edges []referenceEdge, deletedFrom map[string]bool) {
+	t.Helper()
+	swept := map[string]bool{}
+	for k := range projectSweptByOwnStep {
+		swept[k.Table] = true
+	}
+	secretCascade := map[tableColumn]bool{}
+	for _, c := range store.SecretPurgeCascades() {
+		secretCascade[tableColumn{c.Table, c.Column}] = true
+	}
+	var open []string
+	for _, e := range edges {
+		if !swept[e.ParentTable] || e.ChildTable == e.ParentTable {
+			continue
+		}
+		k := tableColumn{e.ChildTable, e.ChildColumn}
+		switch {
+		case deletedFrom[e.ChildTable], swept[e.ChildTable], isHistoricalReference(e.ChildTable, e.ChildColumn):
+		case e.ParentTable == "secret_nodes" && (secretCascade[k] || purgedDirectly[[2]string{k.Table, k.Column}]):
+		default:
+			open = append(open, e.ChildTable+"."+e.ChildColumn+" -> "+e.ParentTable)
+		}
+	}
+	sort.Strings(open)
+	require.Empty(t, open, "these columns reference an environment or secret that the project's retention run purges, "+
+		"from a row the project purge keeps: cascade the row with the project, or add the column to historical_refs.go "+
+		"(a record, with a reason) so restore's check skips it and the restore id floor keeps the id vacant")
 }

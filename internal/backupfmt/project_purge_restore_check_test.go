@@ -52,7 +52,9 @@ func TestProjectPurge_LeavesNoDanglingReference(t *testing.T) {
 	}
 	require.NotEmpty(t, seeded)
 	for _, e := range edges {
-		// Children of environments and secrets belong to those purges' own guards.
+		// Children of secrets belong to the secret purge's own guard and test
+		// (TestSecretReferencesAreClassified, TestAdminBackupRestore_AfterSecretPurge_*).
+		// Children of the purged project's environments are seeded below.
 		if id, ok := seeded[e.ParentTable]; ok && e.ParentTable != e.ChildTable && e.ParentTable != "projects" &&
 			e.ParentTable != "environments" && e.ParentTable != "secret_nodes" {
 			// A child table whose unique index spans several reference columns
@@ -64,12 +66,30 @@ func TestProjectPurge_LeavesNoDanglingReference(t *testing.T) {
 			}
 		}
 	}
+	// One row naming the purged project's environment in every table that
+	// references environments (REVFIX-6076-2 item 2). A row of a table that also
+	// has a project_id carries the project too, as every environment-scoped row
+	// written by the product does; a row without one (access_review_items) is
+	// reached by nothing but the environment.
+	require.Contains(t, seeded, "environments")
+	for _, e := range edges {
+		if e.ParentTable != "environments" || e.ChildTable == "environments" {
+			continue
+		}
+		_, err := tryInsertRowReferencing(t, db, byTable[e.ChildTable], e.ChildColumn, seeded["environments"])
+		require.NoError(t, err, "child %s.%s", e.ChildTable, e.ChildColumn)
+		cs, err := parseSchema(byTable[e.ChildTable])
+		require.NoError(t, err)
+		if cs.LookUpField("project_id") != nil {
+			require.NoError(t, db.Table(e.ChildTable).Where(e.ChildColumn+" = ?", seeded["environments"]).
+				Update("project_id", gone.ID).Error)
+		}
+	}
 	// A review campaign of the project snapshots an environment-scoped grant: its
 	// item names the campaign (kept as history) and an environment of the project
 	// (purged in the same run). The table has no project_id, so the project purge
 	// cannot reach the item (REVFIX-6076-2 F-1).
 	require.Contains(t, seeded, "access_review_campaigns")
-	require.Contains(t, seeded, "environments")
 	require.NoError(t, db.Create(&models.AccessReviewItem{
 		CampaignID: seeded["access_review_campaigns"], PrincipalType: "user", Source: "role",
 		AccessLevel: "read", EnvironmentID: seeded["environments"], Decision: "pending",
