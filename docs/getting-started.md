@@ -90,7 +90,9 @@ export KEYORIX_PASSWORD_FILE=$PWD/secrets/admin_password
 `KEYORIX_PASSWORD_FILE` makes `login` and `mfa activate` read the admin password from the
 file, so you do not copy it. `mfa enroll` prints an `otpauth://` link and the secret, not a
 QR code: enter the secret by hand in the app (time-based, 6 digits). A code works once: if you
-log in again right after `mfa activate`, wait for the app's next code.
+log in again right after `mfa activate`, wait for the app's next code. A session ends 12 hours
+after login (`session.absolute_ttl` in the generated `keyorix.yaml`); run
+`./keyorix login` again after that.
 
 ## 5. Store a secret and read it back
 
