@@ -5,8 +5,8 @@ only a SHA-256 hash of the secret, and the admin-managed API-client issuance rou
 The column is filled only on databases from installs that predate that removal. On those, the
 next DEK rotation (`keyorix-server admin encryption rotate` or
 `keyorix-server admin encryption auth-encryption rotate`), or
-`keyorix-server admin encryption upgrade-aad` without rotating the DEK, re-encrypts each such secret with associated data naming its client ID, as password-reset tokens
-(and, on those same pre-removal databases, any leftover API tokens) already are, so an encrypted
+`keyorix-server admin encryption upgrade-aad` without rotating the DEK, re-encrypts each such secret with associated data naming its client ID, as legacy password-reset tokens
+(`password_resets` rows from older releases; no current version writes that table) and, on those same pre-removal databases, any leftover API tokens already are, so an encrypted
 secret copied onto another client's row no longer decrypts. Once the `service_accounts_purge_v1`
 marker reads `empty` (see "Legacy service-account tables are checked at every start"), the
 database holds no API clients or API tokens and this does not apply to it. The rotation summary counts these rows under the legacy AAD upgrades.

@@ -60,6 +60,7 @@ func freshCoreS11(t *testing.T) *core.KeyorixCore {
 		&models.MachineIdentityRole{}, &models.MachineIdentityOIDCBinding{},
 		&models.SecretDependency{}, &models.RiskException{},
 		&models.MFASecret{}, &models.MFARecoveryCode{},
+		&models.MFAStepUpGrant{}, // logout and own session revoke end the step-up grants in their transaction (ADR-135 D3)
 		&models.IdentityProvider{}, &models.ExternalIdentity{},
 		&models.LegalHold{}, &models.ShareRecord{}, &models.AccessRequest{}, &models.SecretACL{},
 		&models.PersonalAccessToken{},

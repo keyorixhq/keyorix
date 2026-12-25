@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * Invalidate the supplied bearer token
-         * @description Invalidate the current session token, logging the user out immediately.
+         * @description Invalidate the current session token, logging the user out immediately, and end every MFA step-up grant of the user (ADR-135 D3), also when other sessions stay live.
          */
         post: operations["authLogout"];
         delete?: never;
@@ -300,7 +300,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke one of the caller's sessions
-         * @description Revoke a specific active session by ID, immediately invalidating its token.
+         * @description Revoke a specific active session by ID, immediately invalidating its token, and end every MFA step-up grant of the user (ADR-135 D3).
          */
         delete: operations["revokeSession"];
         options?: never;
@@ -507,7 +507,7 @@ export interface paths {
         put?: never;
         /**
          * Re-verify TOTP/recovery code to open a restricted-secret read window
-         * @description Re-verify the caller's TOTP (or a recovery code) without a full re-login. On success, opens a 15-minute server-side window permitting reads of "restricted" classified secrets. Blocked under impersonation.
+         * @description Re-verify the caller's TOTP (or a recovery code) without a full re-login. On success, opens a 15-minute server-side window permitting reads of "restricted" classified secrets. A logout or own session revoke ends the window early. Blocked under impersonation.
          */
         post: operations["mfaStepUp"];
         delete?: never;
