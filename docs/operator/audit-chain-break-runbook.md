@@ -953,10 +953,19 @@ after the break is not notarised: decide soon.
    lost rows (use `accept-loss`) and rows written by a newer binary. It does not stand in for a
    repair that is still possible: use `repair-row` when an original exists.
 
-   **Unfinished restart and `--resume-seal`.** The write is several steps, and a restart that stops
-   part way will be completed with `--resume-seal <digest> --confirm` after a fresh plan, as
-   `repair-row` is (option 4). Nothing is written in this release, so no unfinished restart can
-   exist yet and `--resume-seal` is not accepted.
+   **Unfinished restart and `--resume-seal`.** `--confirm --plan <digest>` writes the record and
+   the genesis row in one transaction, then the checkpoint, the high-water mark and the witness,
+   the anchor publication and the verification state. If a step after the record fails, the
+   restart is unfinished and the chain reads broken; the error names the record digest and ends
+   with the command that completes it, with this run's `--config` and passphrase flags filled in:
+
+   ```
+   The restart record was written: complete the restart (with the server still stopped) by running
+     keyorix-server admin audit restart-chain --config ./keyorix.yaml --recovery-key - --resume-seal <record digest> --passphrase-file /run/keyorix/master < recovery.key
+   ```
+
+   Fix what failed and run it. `--resume-seal` takes only the recovery key and the passphrase, and
+   a resume that fails again prints the same command. `admin verify-audit` names the digest too.
 
 ## 8. Gaps in the product today
 

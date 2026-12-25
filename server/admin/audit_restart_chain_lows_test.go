@@ -140,3 +140,40 @@ func TestRestartChain_StepTwoFailure_RestartPrefix(t *testing.T) {
 		resetRestartChainFlags(t)
 	})
 }
+
+// TestRestartChain_StepFailure_PrintsResumeCommand: a --confirm or a
+// --resume-seal whose checkpoint (step 2) or verification state (step 4)
+// write fails prints the exact command that completes the restart, and that
+// command completes it.
+func TestRestartChain_StepFailure_PrintsResumeCommand(t *testing.T) {
+	for _, step := range []string{"checkpoint", "verify-state"} {
+		t.Run(step, func(t *testing.T) {
+			raRun(t, func(t *testing.T, e *raEnv) {
+				e.lowsPlannedRestart(t)
+				drop := e.lowsFailStep(t, step)
+				out, err := e.lowsRunRestartChain(t)
+				require.Error(t, err, out)
+				t.Logf("confirm: %v", err)
+				p, perr := e.c.AuditSegmentRestartUnfinished(context.Background())
+				require.NoError(t, perr)
+				require.NotNil(t, p, "the record was written: the restart is unfinished")
+				cmd := "keyorix-server admin audit restart-chain --config " + e.srcCfgPath + " --recovery-key - --resume-seal " + p.Digest + " < recovery.key"
+				assert.Contains(t, err.Error(), cmd)
+				assert.NotContains(t, err.Error(), "<the record digest")
+
+				resetRestartChainFlags(t)
+				restartChainRecoveryKey, restartChainResumeSeal = "-", p.Digest
+				out, err = e.lowsRunRestartChain(t)
+				require.Error(t, err, out)
+				t.Logf("resume: %v", err)
+				assert.Contains(t, err.Error(), cmd, "a failed resume prints the same command")
+
+				drop()
+				out, err = e.lowsRunRestartChain(t)
+				require.NoError(t, err, out)
+				assert.Contains(t, out, "Resumed: segment restart seal #1")
+				resetRestartChainFlags(t)
+			})
+		})
+	}
+}

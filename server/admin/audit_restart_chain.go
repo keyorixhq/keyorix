@@ -307,7 +307,7 @@ func restartChain(ctx context.Context, db *auditverify.DB, key []byte, t restart
 		fmt.Fprintln(os.Stderr, "Completing the unfinished segment restart: a fresh checkpoint, the high-water mark, the witness and the verification state...")
 		res, err := c.ResumeAuditSegmentRestart(ctx, restartChainResumeSeal)
 		if err != nil {
-			return err
+			return withRestartResumeCommand(err)
 		}
 		return printRestartResult(res, t.anchorDir, "Resumed")
 	}
@@ -359,9 +359,34 @@ func restartChain(ctx context.Context, db *auditverify.DB, key []byte, t restart
 		if errors.Is(err, core.ErrAuditRestartRefused) {
 			return err
 		}
-		return fmt.Errorf("%w (if the record was written, the chain reads broken until the restart is completed: run this command again with --recovery-key - and --resume-seal <the record digest the error or 'admin verify-audit' names>)", err)
+		if _, ok := errors.AsType[*core.AuditSegmentRestartIncomplete](err); ok {
+			return withRestartResumeCommand(err)
+		}
+		return fmt.Errorf("%w (nothing was written: the restart record and the genesis row are one transaction)", err)
 	}
 	return printRestartResult(res, t.anchorDir, "Restarted")
+}
+
+// withRestartResumeCommand adds to err, when it is a restart that stopped
+// after its record was written, the command that completes it: this run's
+// --config and passphrase flags, the record digest, the recovery key on stdin.
+func withRestartResumeCommand(err error) error {
+	var inc *core.AuditSegmentRestartIncomplete
+	if !errors.As(err, &inc) {
+		return err
+	}
+	cmd := "keyorix-server admin audit restart-chain"
+	if configPathFlag != "" {
+		cmd += " --config " + configPathFlag
+	}
+	cmd += " --recovery-key - --resume-seal " + inc.Digest
+	switch {
+	case restartChainPassphrase.FilePath != "":
+		cmd += " --passphrase-file " + restartChainPassphrase.FilePath
+	case restartChainPassphrase.FDSet:
+		cmd += fmt.Sprintf(" --passphrase-fd %d", restartChainPassphrase.FD)
+	}
+	return fmt.Errorf("%w\nThe restart record was written: complete the restart (with the server still stopped) by running\n  %s < recovery.key", err, cmd)
 }
 
 // printRestartResult is ADR-134 §4.5's output of a completed restart.
