@@ -765,12 +765,14 @@ func (c *KeyorixCore) RevokeOwnSession(ctx context.Context, userID, sessionID ui
 	}
 	// AUDIT-TX-3: a revocation: its row is owed from the delete's transaction and
 	// appended after the eviction below, so the audit log never delays the logout.
+	// ADR-135 D3: the user's MFA step-up grants end with the session, in the same
+	// transaction.
 	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		if err := tx.DeleteSession(ctx, sessionID); err != nil {
+		if err := endSessionAndStepUpGrantsInTx(ctx, tx, userID, sessionID); err != nil {
 			return err
 		}
 		c.writeAuditEventFullOn(ctx, tgt, EventSessionRevoked, actorPtr(userID), nil, nil, "",
-			fmt.Sprintf("user %d revoked their own session %d", userID, sessionID))
+			fmt.Sprintf("user %d revoked their own session %d and their MFA step-up grants were ended", userID, sessionID))
 		return nil
 	})
 	if err != nil {
