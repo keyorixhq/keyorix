@@ -6556,6 +6556,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "AuthorizePrincipal",
         "ListAuditPage",
         "ProjectRequiresMFA",
@@ -6606,6 +6607,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "AuthorizePrincipal",
         "ProjectRequiresMFA",
         "ReauthorizeImpersonation",
