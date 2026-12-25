@@ -206,7 +206,9 @@ can never disagree with each other (`_helpers.tpl`'s `kxop.scope` — see the ch
   ```
 
   RBAC is bound via a cluster-wide `ClusterRoleBinding` — this is now the **only** way to
-  get that grant; it is no longer the default. `watchNamespaces` and
+  get that grant; it is no longer the default. **Do not run this mode on a cluster that
+  hosts the Keyorix server**: it covers the server's namespace too (see
+  [Where not to install the operator](#where-not-to-install-the-operator)). `watchNamespaces` and
   `rbac.clusterScoped: true` are mutually exclusive — setting both makes the chart refuse
   to render (`helm template`/`helm install` fails with an error naming both values), rather
   than silently picking one.

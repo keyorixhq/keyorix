@@ -1,6 +1,11 @@
 keyorix-operator is installed.
 
 {{- if .Values.rbac.clusterScoped }}
+
+WARNING: rbac.clusterScoped=true grants this operator get/list/watch/create/update/
+patch/delete on Secrets in EVERY namespace. Do not run it on a cluster that hosts the
+Keyorix server: it can read, change and delete the server's master password, database
+password, bootstrap token and TLS keys. The chart does not check this mode.
 {{- else if .Values.insecureAllowServerNamespace }}
 
 WARNING: insecureAllowServerNamespace=true. The check that keeps this operator out of
