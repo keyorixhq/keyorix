@@ -79,9 +79,18 @@ Setup link (relay this to bob@example.com securely — it is single-use and expi
 
 `base_url` only sets the start of that link: it is the server's public URL, followed by
 `/auth/setup/` and a single-use token. `invite send` run after the restart behaves the same way
-(`Invitation sent: id=...`, then the same `Setup link` lines). `invite resend --help` says a
-resend invalidates any prior link. (Run natively against a SQLite server with `mode` unset, i.e. `auto`,
-and no `smtp` block; sending through a real SMTP relay was not run for this page.)
+(`Invitation sent: id=...`, then the same `Setup link` lines).
+
+With an SMTP relay configured (`credential_delivery.mode: smtp` and a `smtp` block), the link is
+mailed and not printed: `invite send` and `invite resend` end with `Setup link delivered to
+bob@example.com via smtp.`. The mail contains the link built from `base_url`
+(`https://keyorix.example.com/auth/setup/kx_setup_<token>`, in both the text and the HTML part).
+A resend invalidates the earlier link: after a resend the old link answers `410 Gone` ("This setup
+link is no longer valid") and only the link in the new mail works. Resends are throttled: a second
+one less than 60 seconds after the previous link was issued fails with `please wait before
+requesting another setup link (HTTP 429)`; wait a minute and run it again. (Run natively against a
+SQLite server and a loopback SMTP listener; the first mode, no relay, was run with `mode` unset,
+i.e. `auto`. A real production relay with TLS was not run.)
 
 If you cannot set up delivery, create the account yourself, hand over a one-time password, and
 assign the role (all three commands were run for this page):
