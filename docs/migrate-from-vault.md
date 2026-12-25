@@ -75,10 +75,17 @@ Read the plan (`create`, `update`, `skip`, `conflict`) and the summary line: it 
 `0 error`. A dry run that found errors ends its output with `N errors, nothing written` and then
 an `Error: dry run found N errors; ...` line on stderr, and exits non-zero (1), so a script can
 chain it with `--apply`; a clean dry run exits 0. `--apply` itself exits 0 even when some items
-failed ([#6107](https://github.com/keyorixhq/keyorix/issues/6107)): read its `error` count and
-the report. A value above the server's `max_secret_size` is not an `error`: it shows as
-`toolarge`, is counted under `create` in the summary, is not written, and a notice line follows
-the summary. A server on the default rate limit (50 requests/s, burst 100) answers a migration
+failed ([#6107](https://github.com/keyorixhq/keyorix/issues/6107)), and its summary line counts
+the plan, not the writes ([#6118](https://github.com/keyorixhq/keyorix/issues/6118)): an item
+whose write failed (HTTP 429, a 5xx, `toolarge`) is still counted under `create` or `update`, so
+`0 error` on that line does not mean every item was written. Count the failures from the report
+instead: `jq -s 'map(select(.outcome=="error")) | length' migration-report.json` must print `0`
+(or, on the output, `grep -cE '^(error|toolarge) '` must print `0`). A value above Keyorix's
+default `max_secret_size` (64 KiB) but at most 1 MiB is `create` in the dry run, with a warning
+in its reason; if the server refuses it on `--apply`, it shows as `toolarge`, is not written, a
+notice line follows the summary, and it stays counted under `create`. A value above 1 MiB, the
+hard maximum no server configuration can raise, is a plan-time `error` shown as `toolarge`: it
+is counted under `error` and the dry run exits 1. A server on the default rate limit (50 requests/s, burst 100) answers a migration
 of a few hundred secrets with `HTTP 429` for many items, and the tool does not retry
 ([#6106](https://github.com/keyorixhq/keyorix/issues/6106)): raise `server.http.ratelimit`
 for the run, or migrate one sub-path at a time. `--ca-file`
@@ -431,7 +438,7 @@ against a real OpenBao and a native Keyorix server, on a Mac (darwin/arm64) with
 | 4. dry run | same, with a token that can read `payments` | 0 | 7 create, 0 error; ends with `Dry run only — pass --apply to execute this plan.` |
 | 4. dry run, whole mount | `--vault-mount secret`, default rate limit | 1 | 166 create, 3 skip, 150 error (HTTP 429); ends `150 errors, nothing written`, then `Error: dry run found 150 errors; ...` ([#6106](https://github.com/keyorixhq/keyorix/issues/6106)) |
 | 5. migrate | `--vault-path payments --apply --report ./migration-report.json` | 0 | 7 create, 0 error |
-| 5. migrate, whole mount, default rate limit | `--vault-mount secret --apply` | 0 | run 1: 247 create, 3 skip, 69 error; run 2: 62 create, 36 skip, 221 error; later runs stopped at the preflight with HTTP 429. Exit 0 with errors ([#6107](https://github.com/keyorixhq/keyorix/issues/6107)) |
+| 5. migrate, whole mount, default rate limit | `--vault-mount secret --apply` | 0 | run 1: 247 create, 3 skip, 69 error; run 2: 62 create, 36 skip, 221 error; later runs stopped at the preflight with HTTP 429. Exit 0 with errors ([#6107](https://github.com/keyorixhq/keyorix/issues/6107)). The `create` counts include writes that failed with HTTP 429 ([#6118](https://github.com/keyorixhq/keyorix/issues/6118)): run 2 found only 36 secrets of run 1 to skip |
 | 5. migrate, whole mount, `ratelimit` 1000/s, burst 2000 | `--vault-mount secret --apply` | 0 | 151 create, 168 skip, 0 error (150 secrets written; the 151st `create` is the 100 KB value, shown as `toolarge`, not written) |
 | 5. again | same | 0 | 1 create (the same `toolarge` item), 318 skip, 0 error: nothing is written twice |
 | 5. KV v1 and second KV v2 | `--vault-mount kv1-legacy`, `--vault-mount team-b`, `--apply` | 0 | 4 create and 1 create, 0 error |
@@ -463,8 +470,10 @@ the four payments secrets are readable in the mapped environment (HTTP 200) and 
 
 **Where the documented flow did not hold as written** (fixed in this page unless an issue is
 named): the Vault token of step 2 cannot do step 4 (above); the migration token of step 3 cannot
-run `plan-access` (above); the last line of a failing dry run; `toolarge` is not an `error`;
-the scan policy ([#6105](https://github.com/keyorixhq/keyorix/issues/6105)) and the silent empty
+run `plan-access` (above); the last line of a failing dry run; how a value over
+`max_secret_size` shows up; the summary line of `--apply`, which counts failed writes under
+`create`/`update` ([#6118](https://github.com/keyorixhq/keyorix/issues/6118); the page now
+says to count failures from the report); the scan policy ([#6105](https://github.com/keyorixhq/keyorix/issues/6105)) and the silent empty
 plan ([#6104](https://github.com/keyorixhq/keyorix/issues/6104)); the missing retry on 429
 ([#6106](https://github.com/keyorixhq/keyorix/issues/6106)); the exit code of `--apply`
 ([#6107](https://github.com/keyorixhq/keyorix/issues/6107)).

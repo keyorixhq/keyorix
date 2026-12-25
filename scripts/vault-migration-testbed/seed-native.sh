@@ -25,7 +25,10 @@ set -euo pipefail
 : "${VAULT_TOKEN:?VAULT_TOKEN is required (the dev server root token)}"
 BULK="${1:-300}"
 
+# A userinfo part (`http://127.0.0.1:1@example.invalid/`) would match the loopback patterns below
+# while curl sends the token to the host after the `@`: refuse any `@` first.
 case "$VAULT_ADDR" in
+  *@*) echo "seed-native: refusing an address with a userinfo part (@)" >&2; exit 2 ;;
   http://127.0.0.1:*|http://localhost:*|http://\[::1\]:*) ;;
   *) echo "seed-native: refusing to seed a non-loopback address" >&2; exit 2 ;;
 esac
@@ -40,16 +43,21 @@ HDR="@${SECRET_TMP}/vault.hdr"
 enc() { jq -rn --arg p "$1" '$p | split("/") | map(@uri) | join("/")'; }
 
 # req METHOD PATH [JSON|-]: path segments are percent-encoded; the body (a JSON argument, or stdin
-# when the argument is "-") goes to curl on stdin, never on an argv.
+# when the argument is "-") goes to curl on stdin, never on an argv. A failed request names the
+# method and path on stderr (never the body or the token) before the script stops.
 req() {
-  local method="$1" path body="${3:-}"
+  local method="$1" path body="${3:-}" rc=0
   path="$(enc "$2")"
   if [[ "$body" == "-" ]]; then
-    curl -sf -m 30 -H "$HDR" -X "$method" "${VAULT_ADDR}/v1/${path}" --data-binary @-
+    curl -sSf -m 30 -H "$HDR" -X "$method" "${VAULT_ADDR}/v1/${path}" --data-binary @- || rc=$?
   elif [[ -n "$body" ]]; then
-    printf '%s' "$body" | curl -sf -m 30 -H "$HDR" -X "$method" "${VAULT_ADDR}/v1/${path}" --data-binary @-
+    printf '%s' "$body" | curl -sSf -m 30 -H "$HDR" -X "$method" "${VAULT_ADDR}/v1/${path}" --data-binary @- || rc=$?
   else
-    curl -sf -m 30 -H "$HDR" -X "$method" "${VAULT_ADDR}/v1/${path}"
+    curl -sSf -m 30 -H "$HDR" -X "$method" "${VAULT_ADDR}/v1/${path}" || rc=$?
+  fi
+  if (( rc != 0 )); then
+    echo "seed-native: ${method} ${2} failed (curl exit ${rc})" >&2
+    return "$rc"
   fi
 }
 # kv2put PATH KEY VALUE [KEY VALUE ...]: one KV v2 write; jq builds the body so values need no escaping.
@@ -61,7 +69,7 @@ kv2put() {
 policy() { jq -n --arg p "$2" '{policy: $p}' | req PUT "sys/policies/acl/$1" - >/dev/null; }
 
 log "health check ${VAULT_ADDR}"
-curl -sf -m 5 "${VAULT_ADDR}/v1/sys/health" >/dev/null || { echo "seed-native: server not healthy" >&2; exit 1; }
+curl -sSf -m 5 "${VAULT_ADDR}/v1/sys/health" >/dev/null || { echo "seed-native: server not healthy" >&2; exit 1; }
 
 log "mounts: KV v1 kv1-legacy/, KV v2 team-b/ (secret/ is KV v2 in dev mode)"
 MOUNTED="$(req GET sys/mounts | jq -r '.data | keys[]')"
@@ -80,7 +88,9 @@ kv2put "secret/data/users/alice/prefs" value "run1-templated-target-1a2b"
 log "values: empty, ~60 KB, binary-looking (base64 of random bytes), JSON blob, multi-line PEM-shaped"
 kv2put "secret/data/values/empty-value" value ""
 kv2put "secret/data/values/large-value" value "$(head -c 45000 /dev/urandom | base64 | tr -d '\n')"
-# ~100 KB: over Keyorix's default 64 KiB secret size limit, so it must show up as an error for this item only.
+# ~100 KB: over Keyorix's default 64 KiB secret size limit (below the 1 MiB hard maximum), so with the
+# default limit it must show up as `toolarge` for this item only: `create` with a warning in the dry
+# run, refused by the server on --apply and not written (still counted under `create` in the summary, #6118).
 kv2put "secret/data/values/oversized-value" value "$(head -c 75000 /dev/urandom | base64 | tr -d '\n')"
 kv2put "secret/data/values/binary-value" value "$(head -c 4096 /dev/urandom | base64 | tr -d '\n')"
 kv2put "secret/data/values/json-blob" value '{"nested":{"array":[1,2,3],"flag":true}}'
@@ -109,8 +119,9 @@ kv2put "team-b/data/standalone-secret" value "run1-team-b-value-44dd"
 log "bulk: ${BULK} small KV v2 secrets under secret/bulk/"
 export SEED_HDR="$HDR" SEED_ADDR="$VAULT_ADDR"
 seq 1 "$BULK" | xargs -P 8 -I{} bash -c '
-  printf "{\"data\":{\"value\":\"run1-bulk-value-{}\"}}" | curl -sf -m 30 -H "$SEED_HDR" -X POST \
-    "$SEED_ADDR/v1/secret/data/bulk/secret-{}" --data-binary @- >/dev/null
+  printf "{\"data\":{\"value\":\"run1-bulk-value-{}\"}}" | curl -sSf -m 30 -H "$SEED_HDR" -X POST \
+    "$SEED_ADDR/v1/secret/data/bulk/secret-{}" --data-binary @- >/dev/null \
+    || { echo "seed-native: POST secret/data/bulk/secret-{} failed" >&2; exit 1; }
 '
 
 log "policies"

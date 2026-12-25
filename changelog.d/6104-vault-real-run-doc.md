@@ -1,2 +1,0 @@
-### Changed
-- **`docs/migrate-from-vault.md` now records a full run of `scan`, the dry run, `--apply`, `plan-access` and `apply-access` against a real OpenBao v2.7.4.** It corrects the dry-run last-line wording, the Vault token and Keyorix token each step needs, the `toolarge` status and the default rate limit, and `docs/vault-health-scan.md` lists what the scan policy does not enable on a real server. `scripts/vault-migration-testbed/seed-native.sh` seeds a native dev server without Docker.
