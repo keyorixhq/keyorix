@@ -9476,7 +9476,7 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "IssueLeaseByRef",

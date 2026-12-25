@@ -134,6 +134,10 @@ func TestAgentLease_HTTPIssueByRefAndRevokeOwn(t *testing.T) {
 		rec := servePOST(w, "/api/v1/dynamic-secrets/issue?ref="+tc.ref, tc.token, "")
 		assert.Equal(t, tc.want, rec.Code, "%s: %s", name, rec.Body.String())
 	}
+	// The body is optional (the empty bodies above reach core), but a malformed
+	// one is refused before anything is minted, never read as "no TTL asked".
+	rec = servePOST(w, "/api/v1/dynamic-secrets/issue?ref="+agentLeaseHTTPRef, w.tokens["agent-leaser"], `{"ttl_seconds":`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "malformed body: %s", rec.Body.String())
 	assert.Len(t, fake.Issued, 1, "only the first issue minted")
 }
 

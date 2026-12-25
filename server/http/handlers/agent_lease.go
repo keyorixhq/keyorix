@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -38,7 +39,12 @@ func (h *DynamicSecretHandler) IssueLeaseByRef(w http.ResponseWriter, r *http.Re
 	var body struct {
 		TTLSeconds int `json:"ttl_seconds"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body) // body optional; default TTL on absence
+	// The body is optional (default TTL on absence); a malformed one is refused,
+	// never read as "no TTL asked".
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		sendError(w, "InvalidBody", "invalid JSON request body", http.StatusBadRequest, nil)
+		return
+	}
 	lease, err := h.coreService.IssueLeaseByRef(r.Context(), ref, body.TTLSeconds, userCtx.UserID)
 	if err != nil {
 		if sendStorageUnavailable(w, err) || sendAuditUnavailable(w, err) {

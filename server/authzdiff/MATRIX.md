@@ -147,7 +147,7 @@ Population: 389 REST routes (214 in scope), 89 gRPC methods (47 in scope).
 | `IsLoginRateLimited` | Y |  | none |  | DELETE /api/v1/auth/webauthn/credentials/{id}<br>POST /api/v1/auth/change-password<br>POST /api/v1/auth/mfa/activate<br>POST /api/v1/auth/mfa/disable<br>POST /api/v1/auth/mfa/recovery-codes/regenerate<br>POST /api/v1/auth/mfa/stepup<br>POST /api/v1/auth/webauthn/register/finish<br>POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/refresh<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/begin<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/begin<br>POST /auth/webauthn/passwordless/finish<br>PUT /api/v1/auth/profile | — | no gRPC |
 | `IsPasswordResetRateLimited` | Y |  | none |  | POST /auth/password-reset | — | no gRPC |
 | `IsSSOBeginRateLimited` | Y |  | none |  | GET /auth/saml/{provider}/login<br>GET /auth/sso/{provider}/login | — | no gRPC |
-| `IssueLease` | Y |  | none |  | POST /api/v1/dynamic-secrets/configs/{id}/issue | keyorix.v1.DynamicSecretService.IssueLease |  |
+| `IssueLease` | Y |  | typed |  | POST /api/v1/dynamic-secrets/configs/{id}/issue | keyorix.v1.DynamicSecretService.IssueLease |  |
 | `IssueLeaseByRef` | Y |  | typed | Authorize | POST /api/v1/dynamic-secrets/issue | — | no gRPC |
 | `IssueMachineToken` | Y |  | typed | Authorize | POST /api/v1/projects/{id}/machine-identities/{machineId}/tokens | keyorix.v1.MachineIdentityService.IssueMachineToken |  |
 | `LiftLegalHold` | Y |  | typed |  | DELETE /api/v1/legal-hold | — | no gRPC |

@@ -524,6 +524,11 @@ func (c *KeyorixCore) GetDynamicSecretLease(ctx context.Context, leaseID string)
 // searchable breadcrumb (config, backend, target-ish role hint) to correlate against
 // server logs during incident response if a mint never resulted in a lease row.
 func (c *KeyorixCore) IssueLease(ctx context.Context, configID uint, ttlSeconds int, userID uint) (*IssuedLease, error) { // NOSONAR -- cognitive complexity 19, suppress go:S3776
+	// #4159: a suspended or deprovisioned human actor is refused here too, not
+	// only at the transports' authentication (a machine actor is not checked).
+	if err := c.requireActorActive(ctx, userID); err != nil {
+		return nil, err
+	}
 	cfg, err := c.storage.GetDynamicSecretConfig(ctx, configID)
 	if err != nil {
 		return nil, classifyReadErrorAs(err, ErrDynamicSecretNotFound, "dynamic-secret config not found")
