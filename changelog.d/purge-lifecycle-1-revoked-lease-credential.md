@@ -1,0 +1,2 @@
+### Security
+- **A revoked dynamic-secret lease no longer keeps its encrypted credential.** Revoking a lease (manually, through the expiry sweep, or when an unaudited issue is aborted) now empties the stored credential columns in the same update that marks the lease revoked. The lease status, revocation time and audit event are unchanged. A lease whose revoke failed keeps its row as before until a retry succeeds.

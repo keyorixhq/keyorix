@@ -11,14 +11,16 @@
   and names every key new since the first listing (one, or all candidates), or says the second
   listing failed or showed no new key. The lookup, removal and second listing run on a 30 s
   context detached from the caller's. Error texts carry names, keyIds and displayNames only, never
-  secret text or key material; every text wraps the create error. Why: keyorix issue #5919
+  secret text or key material; every text wraps the create error. A GCP key name taken from an IAM
+  reply (server-controlled) is never echoed: the text shows our own service-account name plus the
+  letters-and-digits key id, or a fixed placeholder when the name has no such id (`gcpKeyNameForError`); the IAM client also strips the request URL (built from that name) out of a transport error (`redactGCPURLErr`). Why: keyorix issue #5919
   (an unreadable create reply orphaned a live, unrecorded credential upstream).
   Guard: `internal/rotation` `TestAzureUnreadableAddReply_*` (real Graph client against a stateful
   fake that adds the secret and then resets, truncates, answers 504 or omits secretText; concurrent
   rotation's key survives; caller cancelled; lookup fails; remove fails), `TestAzureAddRefused_NoLookupNoRemove`,
   `TestAzureAddPassword_PerAttemptDisplayName`, `TestAzureCommit_AddReplyLost_RemovesOnlyNewSecret`,
   `TestGCPSAUnreadableCreateReply_*` (one new key named, concurrent candidates named, list fails,
-  caller cancelled, reply named the key, real IAM client 400 vs 502) and `TestGCPSACreateRefused_NoSecondList`;
+  caller cancelled, reply named the key, real IAM client 400 vs 502) and `TestGCPSACreateRefused_NoSecondList`, `TestGCPSAErrorsNeverEchoReplyKeyNames`, `TestGCPSAErrorsNeverEchoReplyKeyNames_RealClientTransport` (real IAM client, DELETE connection dropped: prior delete, rollback, eviction), `TestRedactGCPURLErr` and `TestGCPSAErrorsNameWellFormedKeys` (reply key names never reach the error text);
   oracle plant `rot-azure-empty-secret-ok`. **Not covered**: Graph or IAM listing lag (a just-created
   credential missing from the immediate listing is reported as "not listed / no new key", not
   retried); a process crash between the create and the cleanup leaves the Azure secret for an

@@ -163,6 +163,9 @@ type auditSeal struct {
 	Kind     string               `json:"kind,omitempty"`
 	Approver string               `json:"approver,omitempty"`
 	Rows     []AuditSealRepairRow `json:"rows,omitempty"`
+	// The segment restart fields are set only on a v 3 restart record
+	// (audit_seal_restart.go, ADR-134 §5.1).
+	auditSegmentRestart
 
 	payload  []byte
 	kid, mac string
@@ -172,6 +175,10 @@ func (s *auditSeal) digest() string { return auditDigest(string(s.payload)) }
 
 // lostRange describes the accepted range (or the repaired rows) in messages.
 func (s *auditSeal) lostRange() string {
+	if s.isRestart() {
+		return fmt.Sprintf("segment %d opened after audit event #%d (closed segment #%d..#%d, %d break(s))",
+			s.Segment, s.Closed.Tail.ID, s.Closed.From.ID, s.Closed.Tail.ID, s.Closed.BreakCount)
+	}
 	if s.isRepair() {
 		return "audit event(s) " + s.repairedIDs() + " modified after they were written, restored to their certified originals"
 	}
@@ -284,12 +291,20 @@ func encodeAuditSeals(recs []*auditSeal) string {
 
 var errAuditSealMalformed = errors.New("the audit_seals record is malformed")
 
-// auditSealShapeValid: a v 2 record is a well-formed repair
+// auditSealShapeValid: a v 3 record is a well-formed segment restart
+// (auditRestartShapeValid), a v 2 record a well-formed repair
 // (auditRepairShapeValid); any other holds at least one loss, gaps in id
-// order, each resuming past the row before it, and nothing of a repair.
-// parseAuditSeals refuses every version but 1 and 2, so a reader that predates
-// a version reads the row as untrusted (BROKEN), never as no seals.
+// order, each resuming past the row before it, and nothing of a repair. Only a
+// v 3 record carries restart fields. parseAuditSeals refuses every version but
+// 1, 2 and 3, so a reader that predates a version reads the row as untrusted
+// (BROKEN), never as no seals.
 func auditSealShapeValid(r *auditSeal) bool {
+	if r.V == 3 {
+		return auditRestartShapeValid(r)
+	}
+	if !r.auditSegmentRestart.empty() {
+		return false
+	}
 	if r.V == 2 {
 		return auditRepairShapeValid(r)
 	}
@@ -323,7 +338,7 @@ func parseAuditSeals(val string) ([]*auditSeal, error) {
 			return nil, errAuditSealMalformed
 		}
 		r := &auditSeal{}
-		if err := json.Unmarshal(payload, r); err != nil || (r.V != 1 && r.V != 2) || !auditSealShapeValid(r) {
+		if err := json.Unmarshal(payload, r); err != nil || r.V < 1 || r.V > 3 || !auditSealShapeValid(r) {
 			return nil, errAuditSealMalformed
 		}
 		r.payload, r.kid, r.mac = payload, parts[2], parts[3]
@@ -500,6 +515,9 @@ func (c *KeyorixCore) readAuditSeals(ctx context.Context) (*auditSealSet, error)
 		return nil, fmt.Errorf("failed to load audit chain re-anchor: %w", err)
 	}
 	for i, r := range recs {
+		if r.isRestart() {
+			continue // its genesis row names it, checked by the walk (walkRestartedChain)
+		}
 		named := ev.sealNamed
 		if r.isRepair() {
 			named = ev.repairNamed
@@ -529,7 +547,7 @@ func (c *KeyorixCore) readAuditSeals(ctx context.Context) (*auditSealSet, error)
 // record of the other is a replaced record.
 func auditSealNamed(recs []*auditSeal, digest string, repair bool) bool {
 	for _, r := range recs {
-		if r.digest() == digest && r.isRepair() == repair {
+		if r.digest() == digest && r.isRepair() == repair && !r.isRestart() {
 			return true
 		}
 	}
@@ -589,6 +607,9 @@ func (c *KeyorixCore) auditSealsAuthentic(val string) bool {
 
 // auditSealText is the reported reason of a sealed (or repaired) chain.
 func auditSealText(recs []*auditSeal) string {
+	if auditSealsStatus(recs) == AuditVerifyStatusRestarted {
+		return auditRestartText(recs)
+	}
 	parts := make([]string, len(recs))
 	for i, r := range recs {
 		by := r.Operator
@@ -605,12 +626,16 @@ func auditSealText(recs []*auditSeal) string {
 		"). The rows that remain verify; the chain is not whole and is never reported valid again (docs/operator/audit-chain-break-runbook.md)"
 }
 
-// auditSealsStatus is the status a verified chain under recs reads: repaired
-// when every record is a repair, sealed when any is an accepted loss (it
-// outranks a repair), valid without records.
+// auditSealsStatus is the status a verified chain under recs reads:
+// restarted when any record is a segment restart (it outranks the others),
+// repaired when every record is a repair, sealed when any is an accepted loss
+// (it outranks a repair), valid without records.
 func auditSealsStatus(recs []*auditSeal) string {
 	if len(recs) == 0 {
 		return AuditVerifyStatusValid
+	}
+	if slices.ContainsFunc(recs, (*auditSeal).isRestart) {
+		return AuditVerifyStatusRestarted
 	}
 	for _, r := range recs {
 		if !r.isRepair() {
@@ -644,12 +669,26 @@ func (c *KeyorixCore) walkAuditChain(ctx context.Context, seg storage.AuditChain
 	if set.problem != "" {
 		return sealedWalkBroken(&storage.AuditChainVerification{}, 0, "the audit seal record cannot be trusted: "+set.problem), nil
 	}
-	out, err := c.walkAuditChainGaps(ctx, seg, set.gaps())
+	var out *storage.AuditChainVerification
+	if restarts := set.restarts(); len(restarts) > 0 {
+		out, err = c.walkRestartedChain(ctx, seg, set, restarts)
+	} else {
+		out, err = c.walkAuditChainGaps(ctx, seg, set.gaps())
+		if err == nil && seg.AfterID == 0 {
+			applyPurgedBreak(out, seg.Anchor) // #5926: walked from the anchor
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	if seg.AfterID == 0 {
-		applyPurgedBreak(out, seg.Anchor) // #5926: walked from the anchor
+	if out.Valid {
+		why, err := c.auditRestartUnfinishedProblem(ctx, set)
+		if err != nil {
+			return nil, err
+		}
+		if why != "" {
+			return sealedWalkBroken(out, 0, why), nil
+		}
 	}
 	if out.Valid {
 		id, why, err := c.auditRepairedRowsProblem(ctx, set.recs)
@@ -664,8 +703,11 @@ func (c *KeyorixCore) walkAuditChain(ctx context.Context, seg storage.AuditChain
 		out.Seals = len(set.recs)
 		out.SealReason = auditSealText(set.recs)
 		for _, r := range set.recs {
-			if r.isRepair() {
+			switch {
+			case r.isRepair():
 				out.SealRepairs++
+			case r.isRestart():
+				out.SealRestarts++
 			}
 		}
 	}

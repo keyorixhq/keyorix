@@ -89,6 +89,16 @@ func initializeKeysAndStartEpochGuard(cfg *config.Config, svc *encryption.Servic
 	if cfg.Storage.Encryption.KeyDirLockIsDatabase() {
 		return initializeKeysUnderDatabaseLock(cfg, svc, run)
 	}
+	// Under the flock, the same check before boot can generate anything: an
+	// empty key directory on a database that is already in use is refused
+	// before Initialize writes a second key set into it, not by the epoch
+	// guard afterwards (KEYS-ROTATE-FIX-1 item 3). Remote storage has no local
+	// database to check.
+	if cfg.Storage.Type != "remote" && !svc.WrappedDEKExists() {
+		if err := refuseKeyGenerationOverEncryptedData(cfg); err != nil {
+			return err
+		}
+	}
 	return run()
 }
 

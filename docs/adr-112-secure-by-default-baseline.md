@@ -110,7 +110,7 @@ Each item is a default that holds unless an `insecure_` setting says otherwise.
 **Identity and access**
 - No default credentials; first access uses the one-time bootstrap token.
 - MFA required for admin accounts by default.
-- Short default session lifetime; short-lived machine tokens; revocation takes effect immediately (#G18).
+- Short default session lifetime; short-lived machine tokens; revocation takes effect immediately (#G18). *(Machine tokens: see Amendment 2026-12-24 — today a token issued without a lifetime never expires; the decided 90-day default is not built yet.)*
 - Break-glass stays single-person, so it works in a real emergency, but it always produces an immediate alert and an audit event, and every activation must be reviewed afterwards: an open activation without a recorded review shows as a posture deviation. This matches the market (Infisical's "bypass approvals" works the same way) and DORA, which requires emergency access on a need-to-use basis and segregation of duties but not multiple approvers (RTS 2024/1774 Art. 21).
 - Approval workflows ("dual control": a second person must approve before a secret is read, for selected policies) are a separate, later feature, not part of this baseline. Vault (control groups) and Infisical (access requests) both sell this as an enterprise feature; whether Keyorix includes it in the AGPL core or gates it is an open licensing decision (see open questions). Key-management dual control (PCI DSS 3.6/3.7) is already covered by the Shamir recovery split.
 - Authorization is deny by default; any error while resolving permissions denies (fail closed). The fault-injection fuzzer's oracle (c) enforces this; #2412 is a current violation.
@@ -1034,6 +1034,8 @@ within the write path's bound.
 
 2. **Narrowing is never blocked.** A revoke, removal, suspension, lock, expiry,
    deletion, deactivation or logout commits, and its audit row is owed: a durable
+   *("deletion" is narrowed by Amendment 2026-12-24: it means deleting an access
+   path, not deleting a secret)*
    `pending_audit_events` record in the same transaction, appended later by any
    replica and marked as written late. This is Andrei's rule of 2026-10-14
    (revocation is never blocked by the audit log) and is unchanged for every
@@ -1143,7 +1145,7 @@ stops it.
 | Rule | State |
 |---|---|
 | 1, 3, 4 | In force. The connector's first grant is fail closed (commit a52c6dbc2, `TestCreateConnectRefGrant_FirstGrantOpensDelegation_FailsClosed`). The offline `admin recover-admin` and `admin recovery-key rotate` and the first-admin bootstrap commit with their rows: a refused row grants nothing (#5427, `TestPerformRecoverAdmin_AuditOutage_GrantsNothing`, `TestRotateRecoveryKey_AuditOutage_StoresNothing`, `TestBootstrapSystem_AuditOutage_InitializesNothing`). |
-| 2 | In force for every operation it already covered, for passkey removal that leaves another passkey (#5210, `TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`), for placing a legal hold (#5373, `TestPlaceLegalHold_AuditOutage_HoldCommitsRowOwedAndPurgeStopped`) and, since #5420, for the narrowing operations G16-G20: an access-review revoke decision (G16, `DecideAccessReviewItem`), an access-review grant revoke (G17, `RevokeAccessReviewGrant`; `AttestAccessReviewGrant` is a widening and answers 503, `TestAccessReviewAttestGrant_AuditOutage_FailsClosed`), a dynamic lease revoke and revoke-all (G18, `RevokeLease`, `RevokeLeasesForConfig`), the password-expiry gate's move to password_reset_required (G19, `setPasswordResetRequiredAfterMatch`) and ending a completed setup-only session (G20, `EndSetupSessionIfComplete`). Tests: `TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost`, `TestDynamicLeaseRevokeAuditRows_RevokeCommitsRowOwed`, `TestDynamicLeaseRevoke_LeaseRowGone_TargetDropRowStillOwed`, `TestPasswordExpiryGate_AuditOutage_RowOwed`, `TestEndSetupSession_AuditOutage_RowOwed`. Not yet: session-family revoke on reuse, logout, own password change. |
+| 2 | In force for every operation it already covered, for passkey removal that leaves another passkey (#5210, `TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`), for placing a legal hold (#5373, `TestPlaceLegalHold_AuditOutage_HoldCommitsRowOwedAndPurgeStopped`) and, since #5420, for the narrowing operations G16-G20: an access-review revoke decision (G16, `DecideAccessReviewItem`), an access-review grant revoke (G17, `RevokeAccessReviewGrant`; `AttestAccessReviewGrant` is a widening and answers 503, `TestAccessReviewAttestGrant_AuditOutage_FailsClosed`), a dynamic lease revoke and revoke-all (G18, `RevokeLease`, `RevokeLeasesForConfig`), the password-expiry gate's move to password_reset_required (G19, `setPasswordResetRequiredAfterMatch`) and ending a completed setup-only session (G20, `EndSetupSessionIfComplete`). Tests: `TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost`, `TestDynamicLeaseRevokeAuditRows_RevokeCommitsRowOwed`, `TestDynamicLeaseRevoke_LeaseRowGone_TargetDropRowStillOwed`, `TestPasswordExpiryGate_AuditOutage_RowOwed`, `TestEndSetupSession_AuditOutage_RowOwed`. ~~Not yet: session-family revoke on reuse, logout, own password change.~~ *Corrected by Amendment 2026-12-24: the session-family revoke on reuse is owed; logout and own password change are not yet.* |
 | 5 | A TOTP or recovery-code login refused for its row answers and counts like a wrong code (#5210, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`; #5394, `TestVerifyMFA_RecoveryRowRefusedIsIdenticalToAWrongCode`). Not yet as decided: the TOTP step is given back instead of staying consumed, and a spent recovery code's row is rolled back instead of owed. The passkey, SSO and SAML logins refuse with the audit-unavailable answer (503, nothing counted toward the lockout), as decided (`FinishWebAuthnLogin`, `FinishWebAuthnPasswordlessLogin`, `sendAuditUnavailable`). |
 | 6 | Not yet: the re-authentication still writes its own row and refuses on it. |
 | 7 | In force (#5394): the password-only login commits its session with its login row, and a refused row answers like a wrong password (`TestPasswordLogin_SessionCommitsWithItsLoginRow`, `TestLogin_PasswordOnlyLoginRowRefusedIsIdenticalToAWrongPassword`). The consequence is the one under "Consequences": no interactive login completes during an outage (`docs/upgrading.d/password-login-fails-closed-on-audit-outage.md`). |
@@ -1216,6 +1218,46 @@ that goes stale, and the review that changes a row updates it.
   re-authentication row in the same transaction; the password-only login commits
   with its login row; placing a legal hold is owed and lifting one stays fail
   closed.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): secret read and delete, the reach of rule 2, and machine tokens
+
+Decision by Andrei, 2026-12-05, recorded here: **a secret read and a secret
+delete are both refused while the audit log cannot record them.**
+
+- **Secret read (as built).** The value is not returned; the answer is 503
+  audit-unavailable (#5411, `TestLogSecretReadWithProject_RefusedRowIsAuditUnavailable`,
+  `TestSecretValueRead_AuditRowRefused_Is503AuditUnavailable`). This is rule 8.
+- **Secret delete (as built).** The delete appends its `secret.deleted` row in its
+  own transaction (AUDIT-MUTATION-TX-1, `internal/core/secret_mutation_audit.go`),
+  so a refused row rolls the delete back and the secret stays. Tests:
+  `TestSecretMutationAudit_RowExistsIffMutationCommitted`
+  (`internal/core/secret_mutation_audit_tx_test.go`, delete among the mutations),
+  `TestBulkDeleteSecrets_AuditOutageReportsRetryableMessageAndDeletesNothing`
+  (`internal/core/bulk_delete_audit_outage_test.go`).
+
+**Rule 2, "deletion", narrowed.** In Amendment 9 rule 2 the word "deletion" covers
+the end of an access path: a session, a token, a grant or membership, a passkey
+that is not the last one. It does not cover deleting a secret. A secret delete
+destroys data and is fail closed, as above.
+
+**Rule 2, "Not yet", corrected.** Checked on origin/main 2026-12-24:
+
+- The session-family revoke on refresh-token reuse is owed (#4718,
+  `TestRefreshSession_ReplayOfRotatedTokenDetectedAndFamilyRevoked`,
+  `internal/core/session_ttl_test.go`). Done.
+- Logout is not yet owed: `Logout` (`internal/core/auth.go`) deletes the session,
+  and the handler writes the audit row afterwards. No test found for an owed
+  logout row.
+- A user's own password change is not yet owed: its audit row is written after
+  the commit. No test found for an owed row.
+
+**Machine tokens.** The baseline's "short-lived machine tokens" is not what the
+code does today: a machine token issued without a lifetime never expires
+(`MachineTokenExpiresAt`, `internal/core/machine_token_lifetime.go`). Andrei
+decided on 2026-12-24 that such a token expires after 90 days, and that a token
+that never expires needs an explicit request. Not built yet (MACHTOKEN-DEFAULT-1).
+The decision and its wire form are in [ADR-030](adr-030-machine-token-authentication.md),
+Amendment 2026-12-24.
 
 ## Definition of done
 

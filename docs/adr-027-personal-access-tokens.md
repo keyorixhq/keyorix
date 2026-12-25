@@ -46,8 +46,10 @@ Session tokens keep their hex format, so prefix discrimination is unambiguous.
 
 ### Middleware integration
 `validateToken` routes by prefix: `kx_pat_*` → `ValidatePATToken`, otherwise
-`ValidateSessionToken`. **Both produce an identical `UserContext`** (UserID / Username /
-Email / Roles). Because a PAT resolves to its owner's identity, the existing SHA-256
+`ValidateSessionToken`. ~~**Both produce an identical `UserContext`** (UserID / Username /
+Email / Roles).~~ *Corrected by Amendment 2026-12-24: both produce a `UserContext` with
+the same identity fields (UserID / Username / Email / Roles), but it is not identical:
+`SessionAuth`, `SessionSecondFactor` and the PAT's own restriction differ by credential.* Because a PAT resolves to its owner's identity, the existing SHA-256
 token cache and all downstream per-scope `core.Authorize` checks work unchanged — there
 is no separate authorization path for PATs.
 
@@ -68,7 +70,7 @@ expiry). That is no longer the behavior: `serveAuthCacheHit` re-checks
 very next request regardless of the cache's TTL — proven by
 `TestAuthentication_PATRevokedAfterCache_DeniedOnCacheHit`
 (`server/middleware/g18_cache_hit_revocation_test.go`). Revoking a PAT still
-marks `Revoked = true`; only the latency claim below it needs updating.
+marks `Revoked = true`. *(Amendment 2026-12-24: the original latency claim this sentence pointed "below" to is no longer in this section; the paragraph above is the whole rule.)*
 
 ### `last_used_at` write throttling
 `last_used_at` is **not** written on every request (that would turn each authenticated
@@ -87,6 +89,51 @@ throttling applies to session `last_seen_at`.
   **Update (ADR-042):** optional per-token least-privilege scoping has now landed — a
   PAT may carry a permission allowlist and/or a single-project confinement that narrows
   it below its owner. Full inheritance remains the default for back-compat.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): PAT lifecycle as built
+
+As built on origin/main, 2026-12-24. `ValidatePATToken` (`internal/core/pat.go`)
+checks, in this order: revoked, expired, owner active, owner's account state; the
+network allowlist (ADR-066) is checked by the caller afterwards. The same checks
+run again on every auth-cache hit.
+
+- **An expired PAT is refused** (`ErrPATExpired`), also on a cache hit. Tests:
+  `TestValidatePATToken_ExpiredPAT_ReturnsErrPATExpired`
+  (`internal/core/pat_expiry_enforce_test.go`),
+  `TestAuthentication_PATExpiredAfterCache_DeniedOnCacheHit`
+  (`server/middleware/g18_cache_hit_revocation_test.go`).
+- **A blocked owner is refused.** A PAT whose owner is inactive, suspended or
+  deprovisioned (`AccountLoginBlocked`) authenticates nothing. Tests:
+  `TestValidatePATToken_SuspendRevokesTokenAccess`
+  (`internal/core/pat_suspend_test.go`),
+  `TestCacheHit_PATOwnerSuspended_DeniedAndEvicted`
+  (`server/middleware/pat_cache_hit_owner_recheck_test.go`).
+- **A restricted owner is restricted.** When the owner must change the password
+  (pending first login, or an administrator reset), the PAT still authenticates
+  but carries `Restricted`, so it reaches only the endpoints a restricted session
+  reaches. Tests: `TestReissueOneTimePassword_PATsFollowAdminPasswordReset`
+  (`internal/core/reissue_otp_test.go`), `TestRequirePasswordReset_EvictsPATCache`
+  (`internal/core/account_state_test.go`).
+- **The owner's own password change revokes all of the owner's PATs**, after the
+  password commit, and evicts them from the auth cache. If the revocation fails
+  after the commit, `user.password_change_pat_revoke_failed` is audited. Tests:
+  `TestChangePassword` ("revokes the user's PATs and evicts them from the auth
+  cache", `internal/core/account_test.go`),
+  `TestChangePassword_PATRevocationPanicAfterCommitIsAuditedNotEscaped`
+  (`internal/core/account_current_password_lockout_test.go`).
+- **Revoking a PAT revokes the PATs created with it.** A PAT created by a request
+  authenticated with another PAT records it as its parent, cannot outlive it, and
+  is revoked in the same transaction as any ancestor. Test:
+  `TestCreateOwnPAT_ChildOfCallingPAT_CappedAndRevokedWithParent`
+  (`internal/core/token_lineage_f042_test.go`).
+- **No edit after creation.** There is no update path for a PAT: HTTP offers list,
+  create, revoke one and revoke expired (`/api/v1/auth/tokens`), and gRPC has no
+  PAT RPC. Name, scopes, project and environment scope, network allowlist and
+  expiry are fixed at creation; to change one, revoke and create a new token. No
+  test found that pins the absence of an update route.
+- **Revoked and expired are checked before the network allowlist**, so such a
+  token is refused as revoked or expired from any address. No test found for the
+  order itself.
 
 ## What this is not
 

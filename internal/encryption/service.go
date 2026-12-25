@@ -244,7 +244,7 @@ func newKeyProviderFromConfig(cfg *config.EncryptionConfig, baseDir, passphrase 
 		}
 		// The DEK lives at normBaseDir/normDEKPath (as NewKeyManager resolves it),
 		// whatever base the provider's own blob path is resolved against.
-		wireTPMHasDataProbe(p, use, normBaseDir, normDEKPath)
+		wireHasDataProbe(p, use, normBaseDir, normDEKPath)
 		return p, nil
 	}
 	primary, err := build(&cfg.KeyProvider)

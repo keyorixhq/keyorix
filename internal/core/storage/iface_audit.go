@@ -163,6 +163,13 @@ type AuditStore interface {
 	// ChainedEvents counts the rows walked after the pinned row. Truncated
 	// reports that MaxRows stopped the walk before ThroughID / the end.
 	VerifyAuditChainSegment(ctx context.Context, seg AuditChainSegment) (*AuditChainVerification, error)
+	// CommitAuditClosedSegment re-reads one closed segment of a restarted chain
+	// (ADR-134 §6.1): every row goes into rows_digest and every break is
+	// enumerated (the first 1,000 listed, all counted), and the row after the
+	// tail is compared with the genesis the segment's record opens. It never
+	// stops at a break and judges nothing: the caller compares the result with
+	// the record's commitment.
+	CommitAuditClosedSegment(ctx context.Context, q AuditClosedSegmentQuery) (*AuditClosedSegment, error)
 	// MigrateAuditChainEncoding re-derives entry_hash/prev_hash for every chained
 	// audit_events row, in ascending id order, under computeAuditEntryHash's
 	// current (length-prefixed) encoding — closing the gap left when that

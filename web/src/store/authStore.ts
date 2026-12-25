@@ -50,7 +50,9 @@ interface AuthStore extends AuthState {
     // the session cookie on its redirect response, so this just loads the
     // profile and persists the expiry bookkeeping.
     completeSSOLogin: (expiresAt?: string, absoluteExpiresAt?: string) => Promise<void>;
-    logout: () => Promise<void>;
+    // reason 'session_ended': the session ran out (past its ceiling or its access window,
+    // or the server refused to refresh it), so the sign-in page says so.
+    logout: (reason?: LogoutReason) => Promise<void>;
     // The server has already ended this session (setup finished, RECOVER-1): drop the local
     // state without calling the server and go to the sign-in page with an explanation.
     endSessionForReauth: () => void;
@@ -99,6 +101,25 @@ function buildUserFromLoginResponse(response: LoginResponse): User {
 export function mfaGraceFromWire(g: MfaGraceWire): MfaGrace {
     return { endsAt: g.ends_at, daysLeft: g.days_left };
 }
+
+export type LogoutReason = 'session_ended';
+
+// Where logout() sends the browser. session_ended=1 tells the user why they are
+// signed out; logout_error=1 (G65) is kept alongside it, because a session the
+// client judged over by its own clock may still be live on the server.
+const loginRedirect = (reason: LogoutReason | undefined, serverLogoutFailed: boolean): string => {
+    const params = new URLSearchParams();
+    if (reason === 'session_ended') params.set('session_ended', '1');
+    if (serverLogoutFailed) params.set('logout_error', '1');
+    const query = params.toString();
+    return query ? `/login?${query}` : '/login';
+};
+
+// authService.refreshToken wraps the axios error as the cause.
+const refreshRefusedByServer = (error: unknown): boolean => {
+    const cause = error instanceof Error ? (error.cause as { response?: { status?: number } } | undefined) : undefined;
+    return cause?.response?.status === 401;
+};
 
 // Shared in-flight refresh promise so concurrent callers coalesce onto a single
 // POST /auth/refresh (see refreshToken). Module-scoped: there is one auth store.
@@ -243,7 +264,7 @@ export const useAuthStore = create<AuthStore>()(
                     }
                 },
 
-                logout: () => {
+                logout: (reason?: LogoutReason) => {
                     // Single-flight (see inFlightLogout): a caller that arrives while a
                     // logout runs waits for that one instead of starting another.
                     if (inFlightLogout) {
@@ -285,7 +306,7 @@ export const useAuthStore = create<AuthStore>()(
                             // needs to know their session may still be valid
                             // server-side (e.g. on a shared machine) even though the
                             // client has cleared its own local state.
-                            window.location.href = serverLogoutFailed ? '/login?logout_error=1' : '/login';
+                            window.location.href = loginRedirect(reason, serverLogoutFailed);
                         }
                     })().finally(() => {
                         inFlightLogout = null;
@@ -313,7 +334,7 @@ export const useAuthStore = create<AuthStore>()(
                             // Past the absolute ceiling there is nothing to refresh into —
                             // re-authentication is required. Skip the round-trip and log out.
                             if (isAbsoluteExpiryPassed()) {
-                                if (get().isAuthenticated) await get().logout();
+                                if (get().isAuthenticated) await get().logout('session_ended');
                                 throw new Error('Session lifetime exceeded');
                             }
 
@@ -329,8 +350,12 @@ export const useAuthStore = create<AuthStore>()(
                                 updateAbsoluteTokenExpiry(response.absolute_expires_at);
                             } catch (error) {
                                 // If refresh fails, log the user out, unless a logout that
-                                // already ran revoked the session (see inFlightLogout).
-                                if (get().isAuthenticated) await get().logout();
+                                // already ran revoked the session (see inFlightLogout). A 401
+                                // means the server ended the session (past its ceiling, expired
+                                // or revoked); anything else (network, 5xx) is a plain logout.
+                                if (get().isAuthenticated) {
+                                    await get().logout(refreshRefusedByServer(error) ? 'session_ended' : undefined);
+                                }
                                 throw error;
                             }
                         } finally {

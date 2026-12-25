@@ -1,5 +1,5 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
-import { useAuthStore, shouldRefreshToken, isTokenExpired } from '../store/authStore';
+import { useAuthStore, shouldRefreshToken, isTokenExpired, type LogoutReason } from '../store/authStore';
 import { getEnvConfig, generateId } from '../utils';
 import { getCsrfToken, CSRF_HEADER_NAME, CSRF_PROTECTED_METHODS } from '../utils/auth';
 
@@ -45,7 +45,7 @@ apiClient.interceptors.request.use(
         // (utils/auth.ts), not the token itself, so this needs no other change.
         if (!isAuthEndpoint && authStore.isAuthenticated) {
             if (isTokenExpired()) {
-                await authStore.logout();
+                await authStore.logout('session_ended');
                 throw new Error('Session expired');
             }
 
@@ -96,10 +96,10 @@ const sessionEndFlag = (body: unknown): boolean => {
 // from before its awaits, and a logout that finished meanwhile already revoked the
 // session and is redirecting; a second one would redirect again (authStore.ts,
 // inFlightLogout). A logout still running reads as signed in, and is joined.
-const logoutIfStillSignedIn = async (): Promise<void> => {
+const logoutIfStillSignedIn = async (reason?: LogoutReason): Promise<void> => {
     const current = useAuthStore.getState();
     if (current.isAuthenticated) {
-        await current.logout();
+        await current.logout(reason);
     }
 };
 
@@ -116,7 +116,7 @@ const handle401 = async (
         return;
     }
     if (error.config?.url?.includes('/auth/refresh')) {
-        await logoutIfStillSignedIn();
+        await logoutIfStillSignedIn('session_ended');
         authStore.setError('Your session has expired. Please log in again.');
         return;
     }

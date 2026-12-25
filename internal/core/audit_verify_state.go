@@ -699,6 +699,9 @@ func auditVerifyStateSealProblem(s *auditVerifyState, seals *auditSealSet, ev au
 		return fmt.Sprintf("audit event #%d records an accepted loss or a row repair, but the audit_seals record is missing", ev.seal)
 	case seals.problem != "":
 		return "the audit seal record cannot be trusted: " + seals.problem
+	case s.Seals == len(seals.recs)-1 && seals.recs[s.Seals].isRestart():
+		r := seals.recs[s.Seals]
+		return fmt.Sprintf("segment restart #%d is unfinished: run admin audit restart-chain --resume-seal %s", r.Seq, r.digest())
 	case s.Seals < len(seals.recs):
 		return fmt.Sprintf("the persisted verification state was saved before accepted loss #%d (an older row put back over an acceptance)", s.Seals+1)
 	case s.Seals > len(seals.recs):

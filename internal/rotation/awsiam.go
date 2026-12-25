@@ -17,8 +17,10 @@ package rotation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -48,6 +50,9 @@ type AWSIAMExecutor struct {
 	allowedRefs []string
 	// newClient builds an IAM client; nil uses the real client (ambient chain). Tests inject.
 	newClient func(ctx context.Context) (iamAPI, error)
+	// reconcileTimeout bounds the lost-create reconcile; zero means iamRollbackTimeout. Tests
+	// shorten it so a hung IAM cannot outlast a hang oracle's deadline.
+	reconcileTimeout time.Duration
 }
 
 // NewAWSIAMExecutor builds an AWS IAM rotation executor. region configures the client
@@ -185,6 +190,9 @@ func (e *AWSIAMExecutor) generate(ctx context.Context, ref string, commit func(s
 			prior = append(prior, *k.AccessKeyId)
 		}
 	}
+	// listed is every key the user had before this attempt, the eviction victim included: a
+	// lost create reply is reconciled against it, and a key in it is never deleted for that.
+	listed := slices.Clone(prior)
 	// IAM caps a user at two access keys. Only when both slots are full must we delete
 	// one BEFORE creating the new key (the create would otherwise fail) — the one
 	// unavoidable "revoke-before-mint" window. INV-ROTATION-awsiam-at-cap-evicts-inactive-only:
@@ -211,9 +219,19 @@ func (e *AWSIAMExecutor) generate(ctx context.Context, ref string, commit func(s
 		prior = filtered
 	}
 
-	created, err := cl.CreateAccessKey(ctx, &iam.CreateAccessKeyInput{UserName: aws.String(ref)})
+	// One attempt only: CreateAccessKey is not idempotent, and the SDK's default retryer re-sends
+	// it after a 5xx or a connection reset. A retry after a lost reply meets 409 LimitExceeded
+	// (or mints a second key), which hides the lost create from the reconcile below. List and
+	// Delete keep the retryer; the rotation itself is retried by the scheduler.
+	created, err := cl.CreateAccessKey(ctx, &iam.CreateAccessKeyInput{UserName: aws.String(ref)}, iamSingleAttempt)
 	if err != nil {
-		return "", fmt.Errorf("aws-iam: create access key for %q: %w", ref, err)
+		// The request may have reached AWS although the reply was lost (timeout, connection
+		// reset, 5xx, cancelled caller): a live key nobody recorded. A 4xx is a refusal
+		// (LimitExceeded, AccessDenied): nothing was created.
+		if iamCreateRefused(err) {
+			return "", fmt.Errorf("aws-iam: create access key for %q: %w", ref, err)
+		}
+		return "", e.reconcileLostCreate(ctx, cl, ref, listed, err)
 	}
 	if created.AccessKey == nil || aws.ToString(created.AccessKey.AccessKeyId) == "" || aws.ToString(created.AccessKey.SecretAccessKey) == "" {
 		return "", fmt.Errorf("aws-iam: create access key for %q returned no credential", ref)
@@ -270,6 +288,62 @@ func (e *AWSIAMExecutor) generate(ctx context.Context, ref string, commit func(s
 		}
 	}
 	return string(out), nil
+}
+
+// iamSingleAttempt turns off the SDK retryer for one call (INV-ROTATION-lost-create-reply-reconciled).
+func iamSingleAttempt(o *iam.Options) { o.RetryMaxAttempts = 1 }
+
+// iamCreateRefused reports whether a CreateAccessKey error is an HTTP 4xx answer from IAM,
+// which means nothing was created. Any other error (no response, 5xx, unreadable reply,
+// cancelled context) leaves it unknown whether the key exists.
+func iamCreateRefused(err error) bool {
+	var re interface{ HTTPStatusCode() int } // *awshttp.ResponseError in production
+	if !errors.As(err, &re) {
+		return false
+	}
+	code := re.HTTPStatusCode()
+	return code >= 400 && code < 500
+}
+
+// reconcileLostCreate runs after a CreateAccessKey whose outcome is unknown (INV-ROTATION-lost-
+// create-reply-reconciled). It lists the user's keys again and deletes every key that was not in
+// prior, the listing taken before the create, on a context that survives the caller's
+// cancellation. A key in prior is never deleted. Nothing is committed. The returned error
+// always wraps createErr and names every key that could not be removed or found out about.
+func (e *AWSIAMExecutor) reconcileLostCreate(ctx context.Context, cl iamAPI, ref string, prior []string, createErr error) error {
+	budget := iamRollbackTimeout
+	if e.reconcileTimeout > 0 {
+		budget = e.reconcileTimeout
+	}
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+	defer cancel()
+	list, lerr := cl.ListAccessKeys(rbCtx, &iam.ListAccessKeysInput{UserName: aws.String(ref)})
+	if lerr != nil {
+		return fmt.Errorf("aws-iam: create access key for %q: %w; listing the keys to find one this attempt may have created also failed (a new access key may be live but unrecorded; check the user's keys in AWS IAM): %w",
+			ref, createErr, lerr)
+	}
+	var fresh []string
+	for _, k := range list.AccessKeyMetadata {
+		if id := aws.ToString(k.AccessKeyId); id != "" && !slices.Contains(prior, id) {
+			fresh = append(fresh, id)
+		}
+	}
+	if len(fresh) == 0 {
+		return fmt.Errorf("aws-iam: create access key for %q: %w (no new access key is listed, so nothing was removed)", ref, createErr)
+	}
+	var left []string
+	var lastErr error
+	for _, id := range fresh {
+		if derr := e.deleteKey(rbCtx, cl, ref, id); derr != nil {
+			left = append(left, id)
+			lastErr = derr
+		}
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("aws-iam: create access key for %q: %w; the key(s) not present before this attempt (%v) could not be removed (it is live but unrecorded; delete it in AWS IAM): %w",
+			ref, createErr, left, lastErr)
+	}
+	return fmt.Errorf("aws-iam: create access key for %q: %w; the key(s) not present before this attempt (%v) were removed and the prior keys were kept", ref, createErr, fresh)
 }
 
 // evictableAccessKey returns the id of an Inactive key, the only kind that may be

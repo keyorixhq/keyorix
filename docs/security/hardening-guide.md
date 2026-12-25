@@ -78,6 +78,15 @@ never change the exit code. Currently one finding is reported there:
 | TLS 1.3-only | `server.http.tls_mode` / `server.grpc.tls_mode` (`"strict"`) | Set once every client that will ever connect can speak TLS 1.3 — the default (1.2 floor, forward-secret AEAD ciphers) is already compliant, not a weaker fallback to graduate away from on a fixed timeline; `allowed_ciphers` has no effect once set. |
 | Bundled auto-HTTPS | `docker compose --profile tls up` | Simplest path for a real public domain — auto-provisions a publicly-trusted certificate via Caddy. |
 
+**Legacy `tls.auto_cert` stores its keys unsealed.** `server.http.tls.auto_cert: true` keeps
+the ACME account key and the certificate keys as plaintext PEM under the `certs/` directory
+(`autocert.DirCache`, directory mode 0700; `server/tls_config.go`). That is the same posture as
+`tls.key_file`: protection is the file system and the account that owns it. The promise that
+the certificate keys are sealed under the data-encryption key (DEK) applies to
+`server.certificates.source: acme` only
+([UPGRADING note](../upgrading.d/acme-certificates-served.md)). Prefer `source: acme` over
+`auto_cert`.
+
 **`cert_file` and a CA file are on different sides.** `server.*.tls.cert_file` (with `key_file`)
 is the certificate the *server presents*. The server's `tls.Config` is built with a
 certificate callback only (`server/tls_config.go`, `server/grpc/server.go`; the key set is

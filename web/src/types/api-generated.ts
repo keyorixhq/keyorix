@@ -4497,7 +4497,7 @@ export interface paths {
         };
         /**
          * Download audit events as CSV (compliance hand-off)
-         * @description Returns a bounded, human/auditor-friendly CSV attachment with a header row. Distinct from the JSON /audit/export SIEM feed — this is a single one-shot download capped at 10 000 rows, newest first, streamed in batches. Gated by audit.read AND system.read (same bar as /audit/anomalies): the export includes ip_address, which /audit/logs and /audit/search deliberately omit.
+         * @description Returns a bounded, human/auditor-friendly CSV attachment with a header row. Distinct from the JSON /audit/export SIEM feed — this is a single one-shot download capped at 10 000 rows, newest first, streamed in batches. Gated by audit.read AND system.read (same bar as /audit/anomalies): the export includes ip_address, which /audit/logs and /audit/search deliberately omit. When the chain was restarted after a break, the first line of the file is "# <integrity notice>" naming the closed, broken segments (ADR-134).
          */
         get: operations["exportAuditLogsCSV"];
         put?: never;
@@ -6647,7 +6647,7 @@ export interface components {
             /** @description Why the chain is not fully verified, when it is not. */
             reason?: string;
             /** @enum {string} */
-            verification_status?: "valid" | "broken" | "not_proven" | "sealed" | "repaired";
+            verification_status?: "valid" | "broken" | "not_proven" | "sealed" | "repaired" | "restarted";
             /** Format: date-time */
             last_full_verification_at?: string;
             /**
@@ -14910,7 +14910,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope {data, message}. data has logs[] (each: id, event_type, actor, actor_type, description, timestamp, optional diff, optional request_id, and impersonation / impersonated_by / acting_as when impersonated), page, page_size, next_cursor (null on the last page), and total, total_exact, total_pages (absent on a cursor page without include_total). */
+            /** @description Envelope {data, message}. data has logs[] (each: id, event_type, actor, actor_type, description, timestamp, optional diff, optional request_id, and impersonation / impersonated_by / acting_as when impersonated), page, page_size, next_cursor (null on the last page), and total, total_exact, total_pages (absent on a cursor page without include_total). When the chain was restarted after a break, data also has integrity_notice ({message, segments[]}) naming the closed, broken segments. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14937,7 +14937,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope {data, message}. data has events[] (each: id, event_type, timestamp, actor, user_id, project_id, secret_id, description, ip_address, actor_type, success, optional diff/impersonation/impersonated_by/acting_as, and request_id (the server-minted id, outside the hash chain; absent when the row has none)), count, and next_cursor (the id for the next after_id, or null when caught up). */
+            /** @description Envelope {data, message}. data has events[] (each: id, event_type, timestamp, actor, user_id, project_id, secret_id, description, ip_address, actor_type, success, optional diff/impersonation/impersonated_by/acting_as, and request_id (the server-minted id, outside the hash chain; absent when the row has none)), count, and next_cursor (the id for the next after_id, or null when caught up). When the chain was restarted after a break, data also has integrity_notice ({message, segments[]}). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15023,7 +15023,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope {data, message}. data has events[] -- the same shape GET /audit/logs returns (each: id, event_type, actor, actor_type, description, timestamp, optional diff, optional request_id, and impersonation / impersonated_by / acting_as when impersonated; never ip_address or the tamper-evidence hash chain) -- next_cursor (null on the last page), and total and total_exact (absent on a cursor page without include_total). */
+            /** @description Envelope {data, message}. data has events[] -- the same shape GET /audit/logs returns (each: id, event_type, actor, actor_type, description, timestamp, optional diff, optional request_id, and impersonation / impersonated_by / acting_as when impersonated; never ip_address or the tamper-evidence hash chain) -- next_cursor (null on the last page), and total and total_exact (absent on a cursor page without include_total). When the chain was restarted after a break, data also has integrity_notice ({message, segments[]}). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15131,7 +15131,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Envelope {data, message}. data: status (valid|broken|not_proven|sealed|repaired; sealed: an audit loss was accepted with admin audit accept-loss, state_reason names it; repaired: audit rows modified after they were written were restored to their certified originals (a signed repair record), every row verifies, state_reason names the repair; a chain with both reads sealed), valid (true only for status=valid), mode (incremental|full), chained_events, unchained_events, head_id, head_hash, checkpointed; when broken also first_broken_id and reason; when sealed or repaired also reason (the seal text, as in state_reason; never empty); when not_proven not_proven_reason; in incremental mode coverage {checkpoint_id, tail_from_id, tail_through_id, tail_complete}, last_full_verification_at (null if none), last_full_verification_started_at, last_full_verification_through_id, last_full_verification_source (rolling|job|checkpoint-full), rolling_cycle {started_at, target_id, verified_through_id}, state_reason. */
+            /** @description Envelope {data, message}. data: status (valid|broken|not_proven|sealed|repaired; sealed: an audit loss was accepted with admin audit accept-loss, state_reason names it; repaired: audit rows modified after they were written were restored to their certified originals (a signed repair record), every row verifies, state_reason names the repair; a chain with both reads sealed; restarted: the chain was broken and restarted in a new segment (ADR-134), every closed segment verifies against its restart record and the current segment walks cleanly, state_reason names the restarts; it outranks sealed and repaired), valid (true only for status=valid), mode (incremental|full), chained_events, unchained_events, head_id, head_hash, checkpointed; when broken also first_broken_id and reason; when sealed or repaired also reason (the seal text, as in state_reason; never empty); when not_proven not_proven_reason; in incremental mode coverage {checkpoint_id, tail_from_id, tail_through_id, tail_complete}, last_full_verification_at (null if none), last_full_verification_started_at, last_full_verification_through_id, last_full_verification_source (rolling|job|checkpoint-full), rolling_cycle {started_at, target_id, verified_through_id}, state_reason. */
             200: {
                 headers: {
                     [name: string]: unknown;

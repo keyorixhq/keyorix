@@ -178,6 +178,37 @@ envFrom:
 Inspect status with `kubectl describe externalsecret <name> -n <ns>` and the ESO
 controller logs. Keyorix's audit log records each read (actor = the machine identity).
 
+## What ESO keeps after a Keyorix delete or purge
+
+Nothing in this repository sets the ESO `deletionPolicy` (not the table above, the
+`creationPolicy: Owner` example here, nor [`external-secret.yaml`](../deploy/eso/external-secret.yaml)),
+so what the cluster still holds after a secret is deleted or purged in Keyorix depends on
+the ESO configuration you run. ESO's default is `Retain`: once the reference no longer
+resolves (ESO's webhook provider treats an HTTP 404 as "no secret"), the `ExternalSecret`
+goes to `SecretSyncedError` and the Kubernetes Secret keeps the last value it synced;
+`creationPolicy: Owner` does not change that, it only prunes keys ESO stops mapping and
+garbage-collects the Secret when the `ExternalSecret` itself is deleted. A 401/403 (for
+example a revoked token) is a sync error, not a deletion, so ESO keeps the copy under every
+`deletionPolicy`. To have ESO remove the copy when Keyorix no longer has the secret, set
+`spec.target.deletionPolicy: Delete` (ESO accepts `Retain`, `Delete` and `Merge`; `Delete`
+requires `creationPolicy: Owner`, and ESO supports it for the generic Webhook provider):
+
+```yaml
+  target:
+    name: db-creds
+    creationPolicy: Owner
+    deletionPolicy: Delete   # remove the Secret when the Keyorix reference no longer resolves
+```
+
+ESO only notices at the next sync, so the copy lives up to one `refreshInterval` longer
+(and for as long as the `ExternalSecret` is not re-synced under `refreshPolicy: OnChange` or
+`CreatedOnce`). The [Keyorix operator](k8s-operator.md) and the
+[keyorix-k8s-sync agent](k8s-sync.md) do prune the target Secret when the upstream secret is
+gone or access is revoked: `TestReconcile_UpstreamGoneWipesTargetSecret` (operator) and
+`TestReconcile_RevokedUpstreamWipesSecretByDefault` (k8s-sync). Source for the ESO behaviour:
+the [ESO lifecycle guide](https://external-secrets.io/latest/guides/ownership-deletion-policy/)
+(this repository does not pin an ESO version; check the field against the version you run).
+
 ## Uninstalling
 
 Delete the `ExternalSecret`s, then the `ClusterSecretStore`, then the token/CA Secrets.

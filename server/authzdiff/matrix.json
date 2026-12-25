@@ -417,6 +417,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "ResolveMachineNames",
         "ResolveUsernames",
         "Storage"
@@ -437,6 +438,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "LogAuditLogExported",
         "ResolveMachineNames",
         "ResolveUsernames",
@@ -457,6 +459,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "ListAuditPage",
         "ResolveMachineNames",
         "ResolveUsernames"
@@ -516,6 +519,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "ResolveMachineNames",
         "ResolveUsernames",
         "SearchAuditLogs"
@@ -1985,7 +1989,7 @@
       "layer": "rest",
       "handler": "notificationChannelHandler.GetRetryPolicy",
       "gate_perms": [
-        "permSystemRead"
+        "permAlertsWrite"
       ],
       "gated": true,
       "mutating": false,

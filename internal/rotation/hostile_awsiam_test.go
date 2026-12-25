@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -46,6 +47,9 @@ func TestHostileAWSIAMGenerateUpstream(t *testing.T) {
 		}},
 		build: func(_ context.Context, h *hostile.Harness) (Executor, string) {
 			e := NewAWSIAMExecutor("iam", "us-east-1", []string{"app_"})
+			// production detaches the lost-create reconcile for 30 s; the O2 oracle wants a return
+			// within seconds of the call deadline
+			e.reconcileTimeout = 2 * time.Second
 			e.newClient = func(ctx context.Context) (iamAPI, error) {
 				cfg, err := awsconfig.LoadDefaultConfig(ctx,
 					awsconfig.WithRegion("us-east-1"),

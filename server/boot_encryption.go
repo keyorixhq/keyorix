@@ -117,7 +117,9 @@ func initializeEncryption(cfg *config.Config, auditSink encryption.AuditSink) (*
 			return nil, operatorFix(fmt.Errorf("key file consistency: %w", err))
 		}
 		if cfg.Storage.Type == "remote" {
-			svc.CleanPendingDEK()
+			if err := svc.RecoverInterruptedRotation(nil); err != nil {
+				return nil, fmt.Errorf("DEK-rotation crash recovery failed: %w", err)
+			}
 			return nil, initializeKeys(svc, passphrase, providerType)
 		}
 		recoverDB, derr := appstorage.OpenGormDB(cfg)

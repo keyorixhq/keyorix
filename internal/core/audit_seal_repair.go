@@ -306,6 +306,9 @@ func (c *KeyorixCore) ApplyAuditRowRepair(ctx context.Context, req *AuditRowRepa
 			return auditRepairRefused("the audit seal record cannot be trusted: %s", set.problem)
 		}
 		recs := set.recs
+		if slices.ContainsFunc(recs, (*auditSeal).isRestart) {
+			return auditRepairRefused("the audit chain was restarted (a segment restart record is present): this server does not repair rows of a restarted chain yet (ADR-134 §7)")
+		}
 		for _, row := range req.Rows {
 			for _, r := range recs {
 				if r.isRepair() && slices.ContainsFunc(r.Rows, func(x AuditSealRepairRow) bool { return x.ID == row.Modified.ID }) {
