@@ -307,9 +307,13 @@ func restartChain(ctx context.Context, db *auditverify.DB, key []byte, t restart
 		fmt.Fprintln(os.Stderr, "Completing the unfinished segment restart: a fresh checkpoint, the high-water mark, the witness and the verification state...")
 		res, err := c.ResumeAuditSegmentRestart(ctx, restartChainResumeSeal)
 		if err != nil {
-			return err
+			return withRestartResumeCommand(err)
 		}
 		return printRestartResult(res, t.anchorDir, "Resumed")
+	}
+	if pending != nil && !pending.NewSegmentBroken && pending.CompletedAt != 0 {
+		return fmt.Errorf("nothing was written: segment restart #%d (seal #%d) completed at audit event #%d, but the persisted verification state no longer carries it (an older row put back over the completed restart, or the row removed) and its segment %d walks cleanly; find out who restored it, then certify it again with --resume-seal %s",
+			pending.Segment-1, pending.Seq, pending.CompletedAt, pending.Segment, pending.Digest)
 	}
 	if pending != nil && !pending.NewSegmentBroken {
 		return fmt.Errorf("nothing was written: segment restart #%d (seal #%d) is unfinished and its segment %d walks cleanly; complete it with --resume-seal %s",
@@ -359,9 +363,34 @@ func restartChain(ctx context.Context, db *auditverify.DB, key []byte, t restart
 		if errors.Is(err, core.ErrAuditRestartRefused) {
 			return err
 		}
-		return fmt.Errorf("%w (if the record was written, the chain reads broken until the restart is completed: run this command again with --recovery-key - and --resume-seal <the record digest the error or 'admin verify-audit' names>)", err)
+		if _, ok := errors.AsType[*core.AuditSegmentRestartIncomplete](err); ok {
+			return withRestartResumeCommand(err)
+		}
+		return fmt.Errorf("%w (nothing was written: the restart record and the genesis row are one transaction)", err)
 	}
 	return printRestartResult(res, t.anchorDir, "Restarted")
+}
+
+// withRestartResumeCommand adds to err, when it is a restart that stopped
+// after its record was written, the command that completes it: this run's
+// --config and passphrase flags, the record digest, the recovery key on stdin.
+func withRestartResumeCommand(err error) error {
+	var inc *core.AuditSegmentRestartIncomplete
+	if !errors.As(err, &inc) {
+		return err
+	}
+	cmd := "keyorix-server admin audit restart-chain"
+	if configPathFlag != "" {
+		cmd += " --config " + configPathFlag
+	}
+	cmd += " --recovery-key - --resume-seal " + inc.Digest
+	switch {
+	case restartChainPassphrase.FilePath != "":
+		cmd += " --passphrase-file " + restartChainPassphrase.FilePath
+	case restartChainPassphrase.FDSet:
+		cmd += fmt.Sprintf(" --passphrase-fd %d", restartChainPassphrase.FD)
+	}
+	return fmt.Errorf("%w\nThe restart record was written: complete the restart (with the server still stopped) by running\n  %s < recovery.key", err, cmd)
 }
 
 // printRestartResult is ADR-134 §4.5's output of a completed restart.
@@ -372,6 +401,12 @@ func printRestartResult(res *core.AuditSegmentRestartResult, anchorDir, verb str
 		fmt.Printf("  genesis row: audit event #%d\n", res.GenesisID)
 	}
 	fmt.Printf("  new checkpoint #%d certifies %d events through #%d\n", res.Checkpoint.ID, res.Checkpoint.ChainedEvents, res.Checkpoint.HeadID)
+	switch {
+	case res.CompletionID != 0:
+		fmt.Printf("  completion recorded: audit event #%d (system.audit_chain_restart_completed)\n", res.CompletionID)
+	case res.CompletionProblem != "":
+		fmt.Printf("WARNING: the restart stands, but its completion is not recorded in the audit chain: %s.\n", res.CompletionProblem)
+	}
 	switch {
 	case res.AnchorPath != "":
 		fmt.Printf("Published the new checkpoint to %s (audit.anchor_publication.dir).\n", res.AnchorPath)

@@ -66,8 +66,9 @@ Share a secret with a user or group.
 - `403 Forbidden`: Insufficient permissions. `message` says why when the share
   itself is refused: only the owner can share; the owner is not a member of the
   secret's project; or the recipient (user or group) is not a member of it.
-- `404 Not Found`: Secret not found
-- `409 Conflict`: Share already exists
+- `404 Not Found`: `Resource not found`
+
+Sharing with a recipient that already has a share updates it; there is no `409`.
 
 A share applies only to members of the secret's project. For them, the
 effective permission on the secret is the higher of their project role and the
@@ -547,80 +548,69 @@ When sharing with a group:
 
 ## Error Handling
 
-### Common Error Codes
+Errors are flat JSON objects, not an `error` object with a nested `code`. The `error`
+field is a short class name, `message` is the text, `code` repeats the HTTP status. The
+shape varies a little by route; these are the responses the sharing routes return
+(checked against a running server).
 
-**400 Bad Request**
+**400 Bad Request: field validation**
 ```json
 {
   "success": false,
-  "error": {
-    "code": "INVALID_REQUEST",
-    "message": "Invalid request data",
-    "details": {
-      "field": "permission",
-      "issue": "must be 'read' or 'write'"
-    }
+  "error": "ValidationError",
+  "message": "Invalid request data",
+  "code": 400,
+  "details": {
+    "errors": [
+      {"field": "permission", "message": "Validation error: must be one of: read, write"}
+    ]
   }
 }
+```
+
+**400 Bad Request: body is not JSON**
+```json
+{"success": false, "error": "InvalidJSON", "message": "Invalid JSON in request body", "code": 400}
 ```
 
 **401 Unauthorized**
 ```json
-{
-  "success": false,
-  "error": {
-    "code": "UNAUTHORIZED",
-    "message": "Authentication required"
-  }
-}
+{"code": 401, "error": "Unauthorized", "message": "missing authorization header"}
 ```
 
-**403 Forbidden**
-```json
-{
-  "success": false,
-  "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "You don't have permission to perform this action"
-  }
-}
-```
+**403 Forbidden**: `error` is `Forbidden`; `message` says why (see the share routes above).
 
 **404 Not Found**
 ```json
-{
-  "success": false,
-  "error": {
-    "code": "RESOURCE_NOT_FOUND",
-    "message": "Secret not found"
-  }
-}
+{"code": 404, "error": "NotFound", "message": "Resource not found"}
+```
+A missing secret also carries `"details": {"reason": "secret_not_found"}`. The text does not
+name the resource, so a missing share and a missing secret read the same.
+
+**405 Method Not Allowed**
+```json
+{"code": 405, "error": "MethodNotAllowed", "message": "method not allowed", "success": false}
 ```
 
-**409 Conflict**
-```json
-{
-  "success": false,
-  "error": {
-    "code": "SHARE_EXISTS",
-    "message": "Secret is already shared with this user"
-  }
-}
-```
+**409 Conflict** is not returned by the sharing routes. Sharing a secret with a recipient
+that already has a share updates that share's permission and answers `201 Created`.
 
 ## Rate Limiting
 
-API endpoints are rate limited to prevent abuse:
-- **Standard endpoints**: 100 requests per minute per user
-- **List endpoints**: 50 requests per minute per user
-- **Share creation**: 20 requests per minute per user
+Every authenticated route shares one per-principal budget: a token bucket of
+`server.http.ratelimit.requests_per_second` (default 50) with `burst` (default 100), kept in
+memory per server process. There are no separate limits for list or share-creation routes.
+When the budget is spent the server answers:
 
-Rate limit headers are included in responses:
 ```
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 95
-X-RateLimit-Reset: 1642694400
+HTTP/1.1 429 Too Many Requests
+Retry-After: 1
+
+{"code":429,"error":"RateLimited","message":"too many requests; slow down"}
 ```
+
+The response carries `Retry-After` and no `X-RateLimit-*` headers. A setting of
+`enabled: false` turns the limit off (see [CONFIGURATION.md](CONFIGURATION.md)).
 
 ## Pagination
 
@@ -664,125 +654,23 @@ is ignored and does not narrow the list.
 
 There is no sort parameter: shares come back in the server's order.
 
-## Webhooks
+## Notifications
 
-Configure webhooks to receive notifications about sharing events:
+There is no `share.*` webhook. Sharing raises two notification types, sent to the recipient
+(every member, for a group share; never to the person who made the change):
 
-### Supported Events
-- `share.created`: New share created
-- `share.updated`: Share permission updated
-- `share.revoked`: Share access revoked
-- `share.accessed`: Shared secret accessed
+- `secret.shared`: a secret was shared with the recipient
+- `secret.share_revoked`: the recipient's access was revoked (direct shares only)
 
-### Webhook Payload Example
-```json
-{
-  "event": "share.created",
-  "timestamp": "2025-07-22T10:30:00Z",
-  "data": {
-    "share_id": 456,
-    "secret_id": 123,
-    "secret_name": "Database Password",
-    "owner_id": 1,
-    "recipient_id": 789,
-    "permission": "read",
-    "is_group": false
-  }
-}
-```
+A permission update and a read of a shared secret raise no notification. How notifications
+reach a person or a chat channel is configured on the server; see
+[SECRET_SHARING_WORKFLOWS.md](SECRET_SHARING_WORKFLOWS.md).
 
-## SDK Examples
+## Client libraries
 
-### JavaScript/Node.js
-```javascript
-const KeyorixClient = require('@keyorix/client');
-
-const client = new KeyorixClient({
-  baseURL: 'https://api.keyorix.com',
-  token: 'your-api-token'
-});
-
-// Share a secret
-const share = await client.shares.create({
-  secretId: 123,
-  recipientId: 456,
-  permission: 'read'
-});
-
-// List shared secrets (no paging: the whole list comes back)
-const sharedSecrets = await client.sharedSecrets.list();
-
-// Update share permission
-await client.shares.update(share.id, {
-  permission: 'write'
-});
-
-// Revoke share
-await client.shares.delete(share.id);
-```
-
-### Python
-```python
-from keyorix import KeyorixClient
-
-client = KeyorixClient(
-    base_url='https://api.keyorix.com',
-    token='your-api-token'
-)
-
-# Share a secret
-share = client.shares.create(
-    secret_id=123,
-    recipient_id=456,
-    permission='read'
-)
-
-# List shared secrets (no paging: the whole list comes back)
-shared_secrets = client.shared_secrets.list()
-
-# Update share permission
-client.shares.update(share['id'], permission='write')
-
-# Revoke share
-client.shares.delete(share['id'])
-```
-
-### Go
-```go
-package main
-
-import (
-    "github.com/keyorix/go-client"
-)
-
-func main() {
-    client := keyorix.NewClient(&keyorix.Config{
-        BaseURL: "https://api.keyorix.com",
-        Token:   "your-api-token",
-    })
-
-    // Share a secret
-    share, err := client.Shares.Create(&keyorix.ShareRequest{
-        SecretID:    123,
-        RecipientID: 456,
-        Permission:  "read",
-    })
-
-    // List shared secrets
-    secrets, err := client.SharedSecrets.List(&keyorix.ListOptions{
-        Page:     1,
-        PageSize: 10,
-    })
-
-    // Update share permission
-    err = client.Shares.Update(share.ID, &keyorix.UpdateShareRequest{
-        Permission: "write",
-    })
-
-    // Revoke share
-    err = client.Shares.Delete(share.ID)
-}
-```
+This repository ships no JavaScript, Python or Go client for this API. An earlier version of
+this page showed `@keyorix/client`, a `keyorix` Python package and `keyorix/go-client`; nothing
+in the project defines them. Call the HTTP routes above directly, or use the `keyorix share` commands.
 
 ## Best Practices
 
