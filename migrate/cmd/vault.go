@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -50,7 +51,8 @@ var vaultCmd = &cobra.Command{
 Defaults to a dry run: prints the mapping plan (source path -> Keyorix secret
 name, and create/update/skip/conflict for each) without writing anything. A dry
 run that found errors ends with "N errors, nothing written" and exits non-zero.
-Pass --apply to execute it. Before printing the plan (and again before
+Pass --apply to execute it; an apply in which items failed lists them and ends
+with "N items failed, M written" and exits non-zero. Before printing the plan (and again before
 executing it), the Keyorix token is checked: valid, not revoked, not
 expiring within the next hour, and scoped to write in the target
 project/environment.
@@ -239,7 +241,38 @@ func runVault(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	printSummary(items, allResults)
+	// An apply that left items unwritten must not exit 0: a script chaining it with the next
+	// migration step would carry on as if everything had landed. List each failure (source path and
+	// reason, never a value) and end the output on the count, like the dry run does.
+	if failed, written := applyOutcome(allResults); len(failed) > 0 {
+		_, _ = fmt.Fprintln(os.Stdout, "\nFailed items:")
+		for _, res := range failed {
+			_, _ = fmt.Fprintf(os.Stdout, "  %s: %s\n", res.Item.Entry.Path, res.Error)
+		}
+		line := applyFailedLine(len(failed), written)
+		_, _ = fmt.Fprintf(os.Stdout, "\n%s\n", line)
+		return errors.New(line)
+	}
 	return nil
+}
+
+// applyOutcome splits apply results into the failed ones and the count of items actually written.
+func applyOutcome(results []plan.Result) (failed []plan.Result, written int) {
+	for _, res := range results {
+		switch {
+		case res.Error != "":
+			failed = append(failed, res)
+		case res.Ran:
+			written++
+		}
+	}
+	return failed, written
+}
+
+// applyFailedLine is the last line of an --apply run in which n items failed and written were
+// written.
+func applyFailedLine(n, written int) string {
+	return fmt.Sprintf("%s failed, %d written", countNoun(n, "item"), written)
 }
 
 // dryRunErrorsLine is the last line of a dry run that found n errors.
