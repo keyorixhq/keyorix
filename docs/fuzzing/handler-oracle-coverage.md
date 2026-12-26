@@ -315,10 +315,12 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST GET /api/v1/projects/{id}/invitations` | false | false | openapi-stateful |
 | `REST GET /api/v1/projects/{id}/machine-identities` | false | false | openapi-stateful |
 | `REST GET /api/v1/projects/{id}/machine-identities/stale` | false | false | **none** |
+| `REST GET /api/v1/projects/{id}/machine-identities/{machineId}/issued-credentials` | false | false | openapi-stateful |
 | `REST GET /api/v1/projects/{id}/machine-identities/{machineId}/oidc-bindings` | false | false | openapi-stateful |
 | `REST GET /api/v1/projects/{id}/machine-identities/{machineId}/roles` | false | false | openapi-stateful |
 | `REST GET /api/v1/projects/{id}/machine-identities/{machineId}/tokens` | false | false | openapi-stateful |
 | `REST GET /api/v1/projects/{id}/members` | false | false | openapi-stateful |
+| `REST GET /api/v1/projects/{id}/members/{userId}/issued-credentials` | false | false | openapi-stateful |
 | `REST GET /api/v1/projects/{id}/memberships` | false | false | openapi-stateful |
 | `REST GET /api/v1/projects/{id}/rotation-order` | false | false | openapi-stateful |
 | `REST GET /api/v1/projects/{id}/rotation-plan` | false | false | openapi-stateful |
@@ -394,6 +396,7 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST GET /api/v1/users/search` | false | false | openapi-stateful |
 | `REST GET /api/v1/users/stale` | false | false | openapi-stateful |
 | `REST GET /api/v1/users/{id}` | false | false | openapi-stateful |
+| `REST GET /api/v1/users/{id}/issued-credentials` | false | false | openapi-stateful |
 | `REST GET /api/v1/users/{id}/memberships` | false | false | openapi-stateful |
 | `REST GET /api/v1/users/{id}/permissions` | false | false | **none** |
 | `REST GET /api/v1/users/{id}/roles` | false | false | openapi-stateful |

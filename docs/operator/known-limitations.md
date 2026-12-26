@@ -356,6 +356,19 @@ The status of every runbook gap, with the command or test that proves it, is in
   policy and no attestation-format allowlist.
   - Data or access: none; these are missing options, not a weaker check.
   - Tracked: ADR-036, "Deferred". Fix trigger: none set.
+- **Suspending, deleting or removing a user from a project does not revoke the leases and
+  machine tokens that user issued.** Dynamic-secret leases stay valid on their targets until
+  they expire, and machine tokens keep authenticating as their machine identity. This is
+  deliberate (FABLE-INFOSEC-AUTHZ-1 decision D-B (a)): an automatic revoke could break a
+  workload someone started on purpose.
+  - You see: the items in `GET /api/v1/users/{id}/issued-credentials` (or the project-member
+    and machine-identity variants), each with the route that revokes it.
+  - Data or access: until revoked, whoever holds the credential or token keeps its access.
+    Leases issued before schema epoch 17 and machine tokens issued before epoch 18 have no
+    recorded issuer and are not listed.
+  - Workaround: follow [offboarding.md](offboarding.md) as part of the leaver process.
+  - Tracked: INFOSEC-LEASE-HOLDER-1 (the view); an automatic revoke option (D-B (b)) is not
+    decided. Fix trigger: none set.
 - **If revoking an account's sessions or tokens keeps failing, the account stays blocked but
   the leftover rows stay in storage.** Suspending or deactivating an account, requiring a
   password reset, reissuing a one-time password and migrating a user to a machine identity sweep

@@ -535,6 +535,9 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		r.With(customMiddleware.RequireScopedPermission(permRolesAssign, projectScope)).Post(pathProjectMembers, catalogHandler.AddProjectMember)
 		r.With(customMiddleware.RequireScopedPermission(permRolesAssign, projectScope)).Put("/projects/{id}/members/{userId}", catalogHandler.UpdateProjectMember)
 		r.With(customMiddleware.RequireScopedPermission(permRolesAssign, projectScope)).Delete("/projects/{id}/members/{userId}", catalogHandler.RemoveProjectMember)
+		// Offboarding view (INFOSEC-LEASE-HOLDER-1): the member's live leases and machine
+		// tokens in this project; core filters each item by the caller's read permission.
+		r.With(customMiddleware.RequireScopedPermission(permRolesAssign, projectScope)).Get("/projects/{id}/members/{userId}/issued-credentials", catalogHandler.ListProjectMemberIssuedCredentials)
 		// Membership lifecycle (ADR-022): onboarding state machine, separate from
 		// the role grant above. List is project-read; mutations need roles.assign.
 		r.With(customMiddleware.RequireScopedPermission(permUsersRead, projectScope)).Get("/projects/{id}/memberships", catalogHandler.ListProjectMemberships)
@@ -621,6 +624,7 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// bounded, audited impersonation session.
 		r.With(customMiddleware.BlockWhenImpersonating, customMiddleware.RequireScopedPermission(permRolesAssign, projectScope)).Post("/projects/{id}/machine-identities/{machineId}/tokens", catalogHandler.IssueMachineToken)
 		r.With(customMiddleware.RequireScopedPermission(permUsersRead, projectScope)).Get("/projects/{id}/machine-identities/{machineId}/tokens", catalogHandler.ListMachineTokens)
+		r.With(customMiddleware.RequireScopedPermission(permUsersRead, projectScope)).Get("/projects/{id}/machine-identities/{machineId}/issued-credentials", catalogHandler.ListMachineIssuedCredentials)
 		r.With(customMiddleware.RequireScopedPermission(permRolesAssign, projectScope)).Delete("/projects/{id}/machine-identities/{machineId}/tokens/{tokenId}", catalogHandler.RevokeMachineToken)
 		r.With(customMiddleware.RequireScopedPermission(permRolesAssign, projectScope)).Post("/projects/{id}/machine-identities/{machineId}/roles", catalogHandler.GrantMachineRole)
 		r.With(customMiddleware.RequireScopedPermission(permRolesAssign, projectScope)).Delete("/projects/{id}/machine-identities/{machineId}/roles/{roleId}", catalogHandler.RemoveMachineRole)
@@ -988,6 +992,8 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 			r.With(customMiddleware.RequirePermission(permUsersWrite)).Post("/{id}/revoke-sessions", handlers.RevokeSessions)
 			// Account state transitions (ADR-025).
 			r.With(customMiddleware.RequirePermission(permUsersWrite)).Post("/{id}/suspend", handlers.SuspendUser)
+			// Offboarding view (INFOSEC-LEASE-HOLDER-1), under the group-wide users.read gate.
+			r.Get("/{id}/issued-credentials", catalogHandler.ListUserIssuedCredentials)
 			r.With(customMiddleware.RequirePermission(permUsersWrite)).Post("/{id}/reactivate", handlers.ReactivateUser)
 			r.With(customMiddleware.RequirePermission(permUsersWrite)).Post("/{id}/require-password-reset", handlers.RequirePasswordReset)
 			// Credential-delivery resend (ADR-028): reissue + redeliver a setup link.

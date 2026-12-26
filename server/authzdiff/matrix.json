@@ -2684,6 +2684,23 @@
       ]
     },
     {
+      "key": "REST GET /api/v1/projects/{id}/machine-identities/{machineId}/issued-credentials",
+      "layer": "rest",
+      "handler": "catalogHandler.ListMachineIssuedCredentials",
+      "gate_perms": [
+        "permUsersRead"
+      ],
+      "gated": true,
+      "mutating": false,
+      "secret_reading": false,
+      "core_entries": [
+        "ListIssuedCredentials"
+      ],
+      "guard_reach": [
+        "Authorize"
+      ]
+    },
+    {
       "key": "REST GET /api/v1/projects/{id}/machine-identities/{machineId}/oidc-bindings",
       "layer": "rest",
       "handler": "catalogHandler.ListOIDCBindings",
@@ -2907,6 +2924,23 @@
         "Authorize",
         "guardLastProjectAdmin",
         "requireGranterHoldsRolePermissions"
+      ]
+    },
+    {
+      "key": "REST GET /api/v1/projects/{id}/members/{userId}/issued-credentials",
+      "layer": "rest",
+      "handler": "catalogHandler.ListProjectMemberIssuedCredentials",
+      "gate_perms": [
+        "permRolesAssign"
+      ],
+      "gated": true,
+      "mutating": false,
+      "secret_reading": false,
+      "core_entries": [
+        "ListIssuedCredentials"
+      ],
+      "guard_reach": [
+        "Authorize"
       ]
     },
     {
@@ -5163,6 +5197,23 @@
       "secret_reading": false,
       "core_entries": [
         "UpdateUser"
+      ],
+      "guard_reach": [
+        "Authorize"
+      ]
+    },
+    {
+      "key": "REST GET /api/v1/users/{id}/issued-credentials",
+      "layer": "rest",
+      "handler": "catalogHandler.ListUserIssuedCredentials",
+      "gate_perms": [
+        "permUsersRead"
+      ],
+      "gated": true,
+      "mutating": false,
+      "secret_reading": false,
+      "core_entries": [
+        "ListIssuedCredentials"
       ],
       "guard_reach": [
         "Authorize"

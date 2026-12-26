@@ -41,6 +41,7 @@ func groupUsersRolesRBAC(ctx *smokeCtx) {
 	c.callExpect("POST", "POST /api/v1/users/{id}/require-password-reset", u+"/require-password-reset", nil, 200)
 	c.callExpect("POST", "POST /api/v1/users/{id}/resend-setup-link", u+"/resend-setup-link", nil, 200, 400)
 	c.callExpect("POST", "POST /api/v1/users/{id}/suspend", u+"/suspend", map[string]string{"reason": "e2e smoke"}, 200)
+	c.callExpect("GET", "GET /api/v1/users/{id}/issued-credentials", u+"/issued-credentials", nil, 200)
 	c.callExpect("POST", "POST /api/v1/users/{id}/unlock", u+"/unlock", nil, 200)
 	c.callExpect("POST", "POST /api/v1/users/{id}/reactivate", u+"/reactivate", nil, 200)
 	c.callExpect("POST", "POST /api/v1/users/{id}/revoke-sessions", u+"/revoke-sessions", nil, 200)
@@ -178,6 +179,8 @@ func groupUsersRolesRBAC(ctx *smokeCtx) {
 	c.callExpect("GET", "GET /api/v1/projects/{id}/share-recipients", p+"/share-recipients?q=a&page_size=5", nil, 200)
 	c.callExpect("PUT", "PUT /api/v1/projects/{id}/members/{userId}", fmt.Sprintf("%s/members/%d", p, ctx.userID),
 		map[string]string{"role": "project_viewer"}, 200)
+	c.callExpect("GET", "GET /api/v1/projects/{id}/members/{userId}/issued-credentials",
+		fmt.Sprintf("%s/members/%d/issued-credentials", p, ctx.userID), nil, 200)
 
 	// InviteMember (the real handler behind POST /memberships) takes
 	// {"user_id", "role": <role NAME, not id>} -- best-effort since ctx.userID

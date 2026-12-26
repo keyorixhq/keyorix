@@ -1678,6 +1678,36 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
 
+  /api/v1/projects/{id}/members/{userId}/issued-credentials:
+    get:
+      tags: [Projects]
+      summary: List the live leases and machine tokens a project member issued in this project
+      description: >-
+        Offboarding view for project-member removal: as GET
+        /users/{id}/issued-credentials, narrowed to this project. Each item is
+        listed only if the caller holds secrets.read at the lease's scope or
+        users.read at the project. Read-only.
+      operationId: listProjectMemberIssuedCredentials
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: userId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: >-
+            Envelope with `data.leases` and `data.machine_tokens`: the live items
+            this principal issued that the caller may read. Each item carries
+            `revoke_path`, the existing route that revokes it. No credential or
+            token value. Items issued before the issuer was recorded are not listed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/IssuedCredentials'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
   /api/v1/projects/{id}/members/{userId}:
     put:
       tags: [Members]
@@ -2592,6 +2622,37 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /api/v1/projects/{id}/machine-identities/{machineId}/issued-credentials:
+    get:
+      tags: [MachineIdentities]
+      summary: List the live leases a machine identity issued
+      description: >-
+        Offboarding view: the machine identity's dynamic-secret leases that may
+        still be live (active or revoke_failed), each listed only if the caller
+        holds secrets.read at its scope. `machine_tokens` is always empty (tokens
+        a machine issues for peers are revoked with it). Read-only.
+      operationId: listMachineIssuedCredentials
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: machineId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: >-
+            Envelope with `data.leases` and `data.machine_tokens`: the live items
+            this principal issued that the caller may read. Each item carries
+            `revoke_path`, the existing route that revokes it. No credential or
+            token value. Items issued before the issuer was recorded are not listed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/IssuedCredentials'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /api/v1/projects/{id}/machine-identities/{machineId}/tokens:
     get:
       tags: [MachineIdentities]
@@ -6106,6 +6167,39 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
 
+  /api/v1/users/{id}/issued-credentials:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+    get:
+      tags: [Users]
+      summary: List the live leases and machine tokens a user issued
+      description: >-
+        Offboarding view: the user's dynamic-secret leases that may still be live
+        (active or revoke_failed) and the unrevoked, unexpired machine tokens the
+        user issued, for review after suspend or delete. Each item is listed only
+        if the caller holds secrets.read at the lease's scope or users.read at the
+        token's project. Read-only; nothing is revoked automatically.
+      operationId: listUserIssuedCredentials
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: project_id, in: query, required: false, schema: {type: integer}, description: 'Only items in this project'}
+      responses:
+        '200':
+          description: >-
+            Envelope with `data.leases` and `data.machine_tokens`: the live items
+            this principal issued that the caller may read. Each item carries
+            `revoke_path`, the existing route that revokes it. No credential or
+            token value. Items issued before the issuer was recorded are not listed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/IssuedCredentials'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+
   /api/v1/users/{id}/reactivate:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}}
@@ -9408,6 +9502,37 @@ components:
         last_used_at: {type: string, format: date-time, nullable: true}
         expires_at: {type: string, format: date-time, nullable: true}
         revoked: {type: boolean}
+    IssuedCredentials:
+      type: object
+      description: The offboarding view of one principal (live items it issued; never a credential or token value).
+      properties:
+        leases:
+          type: array
+          items:
+            type: object
+            properties:
+              lease_id: {type: string}
+              config_id: {type: integer}
+              project_id: {type: integer}
+              environment_id: {type: integer}
+              role_name: {type: string}
+              status: {type: string, enum: [active, revoke_failed]}
+              issued_at: {type: string, format: date-time}
+              expires_at: {type: string, format: date-time}
+              revoke_path: {type: string, description: 'POST here to revoke (secrets.write at the lease scope)'}
+        machine_tokens:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: integer}
+              machine_identity_id: {type: integer}
+              project_id: {type: integer}
+              name: {type: string}
+              prefix: {type: string}
+              created_at: {type: string, format: date-time}
+              expires_at: {type: string, format: date-time, nullable: true}
+              revoke_path: {type: string, description: 'DELETE here to revoke (roles.assign at the project)'}
     MachineTokenHygieneRow:
       type: object
       description: >-

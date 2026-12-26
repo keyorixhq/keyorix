@@ -126,6 +126,13 @@ var actorSentinelAllowlist = map[string]actorSentinelEntry{
 		class: classAuditOnly,
 		note:  "attribution-only audit pointer; the write-permission gate at the transport already authorized the call.",
 	},
+	"machine_token.go:IssueMachineToken": {
+		class: classAuditOnly,
+		note: "INFOSEC-LEASE-HOLDER-1 (REDTEAM D-4): actorID != 0 decides only whether to stamp the issuing user " +
+			"(IssuedByUserID) on the new token row, read by the offboarding view; every authorization check in " +
+			"IssueMachineToken runs before it and is unchanged. A machine actor (UserID 0) records its credential " +
+			"in IssuedByCredentialID instead and never reaches the stamp.",
+	},
 	"audit.go:writeRBACAuditOn": {
 		class: classAuditOnly,
 		note: "attribution-only audit pointer, shared writer for RBAC audit events. Renamed from " +

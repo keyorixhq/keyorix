@@ -267,6 +267,13 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 			cred.ExpiresAt = &capped
 		}
 	}
+	// REDTEAM D-4: a token a user issues records that user, so the offboarding
+	// view (ListIssuedCredentials) lists it once the user is suspended, deleted
+	// or removed from the project.
+	if issuer == nil && actorID != 0 {
+		uid := actorID
+		cred.IssuedByUserID = &uid
+	}
 	// AUDIT-TX-2: the token_issued row is the last statement of the transaction that
 	// creates the credential, so a credential never commits unaudited.
 	if params.ReplaceCredentialID == 0 {

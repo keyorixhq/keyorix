@@ -65,14 +65,18 @@
 // 16 -> 17 for dynamic_secret_leases.issued_by_user_id and issued_by_machine_identity_id
 // (ADR-061 Amendment 1 §4, A1-LEASE-1): nullable, never written by an epoch-16 binary,
 // whose leases then have no issuer and are refused by revoke-own. The floor stays 16.
+// 17 -> 18 for machine_identity_credentials.issued_by_user_id and the
+// dynamic_secret_leases.issued_by_user_id index (INFOSEC-LEASE-HOLDER-1): attribution
+// for the offboarding view, never written by an epoch-17 binary (issuer unknown) and
+// never read for an access decision. The floor stays 16.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is17_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 17 {
+func TestCurrentSchemaEpoch_Is18_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 18 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 17) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 18) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+

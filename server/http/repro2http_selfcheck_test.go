@@ -41,10 +41,11 @@ var echoExpect = map[string]int{
 
 	// The entries pick a route by index modulo the route count, so a PR that adds
 	// routes moves them onto other routes; these keys are where the three committed
-	// entries land with the agent-lease routes registered.
-	"POST /api/v1/secret-access-requests/{requestId}/withdraw admin 12":    4,
-	"pg POST /api/v1/secret-access-requests/{requestId}/withdraw admin 19": 4,
-	"pg POST /api/v1/dynamic-secrets/leases/{leaseID}/renew admin 12":      4,
+	// entries land with the agent-lease routes and the issuer-offboarding routes
+	// registered.
+	"POST /api/v1/roles/{id}/permissions admin 12":                4,
+	"pg POST /api/v1/roles/{id}/permissions admin 19":             4,
+	"pg POST /api/v1/dynamic-secrets/configs/{id}/issue admin 12": 4,
 }
 
 func echoSecretRegistry(r *requestEchoRun) map[string]repro2http.Class {

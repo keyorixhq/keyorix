@@ -245,6 +245,27 @@ func (ls *LocalStorage) ListDynamicSecretLeases(ctx context.Context, configID ui
 	return ls2, nil
 }
 
+// ListLiveLeasesIssuedBy: see the storage.Storage interface doc.
+func (ls *LocalStorage) ListLiveLeasesIssuedBy(ctx context.Context, userID, machineIdentityID, projectID uint) ([]*models.DynamicSecretLease, error) {
+	q := ls.db.WithContext(ctx).Where("status IN ?", []string{"active", "revoke_failed"})
+	switch {
+	case userID != 0 && machineIdentityID == 0:
+		q = q.Where("issued_by_user_id = ?", userID)
+	case machineIdentityID != 0 && userID == 0:
+		q = q.Where("issued_by_machine_identity_id = ?", machineIdentityID)
+	default:
+		return nil, fmt.Errorf("ListLiveLeasesIssuedBy: exactly one of userID and machineIdentityID must be set")
+	}
+	if projectID != 0 {
+		q = q.Where("project_id = ?", projectID)
+	}
+	var rows []*models.DynamicSecretLease
+	if err := q.Order("issued_at desc").Limit(maxUnboundedListRows).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
 // CountActiveLeases returns the number of leases for a config that still hold a live
 // credential upstream — status "active" AND "revoke_failed" (#411: a revoke_failed
 // lease's earlier revoke attempt failed on the target, so its credential is still live,

@@ -301,6 +301,12 @@ func TestEnforcedSetMatchesADR074(t *testing.T) {
 		"issueDynamicSecretLeaseByRef": true,
 		"revokeOwnDynamicSecretLease":  true,
 		"getAgentAccess":               true,
+
+		// INFOSEC-LEASE-HOLDER-1: the offboarding view of what a principal issued --
+		// openapi_contract_issued_credentials_test.go.
+		"listUserIssuedCredentials":          true,
+		"listProjectMemberIssuedCredentials": true,
+		"listMachineIssuedCredentials":       true,
 	}
 
 	loadSpec()
