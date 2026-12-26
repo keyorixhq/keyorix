@@ -20,6 +20,7 @@ var (
 	verifyReleaseTag         string
 	verifyReleaseIdentity    string
 	verifyReleaseIssuer      string
+	verifyReleaseRequireSig  bool
 )
 
 // releaseTagPattern is the shape of a keyorix release tag; --tag builds the required
@@ -43,8 +44,10 @@ checksums.txt is repeated, absolute or leaves the directory, or a file or checks
 a symlink. checksums.txt.sig, .pem, .sigstore.json and .bundle may sit in the directory
 unlisted.
 
-Without --trusted-root it does NOT check who produced checksums.txt and says
-SIGNATURE NOT VERIFIED.
+Without --trusted-root it does NOT check who produced checksums.txt, says
+SIGNATURE NOT VERIFIED and that only checksums were verified, and exits 0. In a script or
+pipeline that must not accept an unsigned release, add --require-signature: it exits 2
+without --trusted-root (nothing is checked), and with it a missing or bad signature exits 1.
 
 With --trusted-root <file> (a Sigstore trusted root copied from a connected host) it first
 verifies the Sigstore bundle over checksums.txt, offline: --bundle, or else
@@ -76,6 +79,8 @@ func init() {
 		"required signing identity (certificate SAN), matched exactly; overrides the one --tag implies; needs --trusted-root")
 	f.StringVar(&verifyReleaseIssuer, "certificate-oidc-issuer", "",
 		"required OIDC issuer of the signing certificate, matched exactly (default "+sigverify.GitHubActionsIssuer+"); needs --trusted-root")
+	f.BoolVar(&verifyReleaseRequireSig, "require-signature", false,
+		"exit non-zero unless the signature of checksums.txt was verified (refuses to run without --trusted-root); without it a checksums-only run exits 0 and says so")
 }
 
 func runVerifyRelease(cmd *cobra.Command, args []string) error {
@@ -87,6 +92,9 @@ func runVerifyRelease(cmd *cobra.Command, args []string) error {
 		opts sigverify.Options
 	)
 	if verifyReleaseTrustedRoot == "" {
+		if verifyReleaseRequireSig {
+			return usageErrorf("--require-signature needs --trusted-root (and --tag): without a trusted root no signature is checked, so nothing was checked")
+		}
 		for _, fl := range []struct{ name, val string }{{"--bundle", verifyReleaseBundle}, {"--tag", verifyReleaseTag},
 			{"--certificate-identity", verifyReleaseIdentity}, {"--certificate-oidc-issuer", verifyReleaseIssuer}} {
 			if fl.val != "" {
@@ -148,7 +156,7 @@ func runVerifyRelease(cmd *cobra.Command, args []string) error {
 	}
 	_, _ = fmt.Fprintf(out, "CHECKSUMS OK: %d files match %s.\n", len(res.Files), releaseverify.ChecksumsFile)
 	if sig == nil {
-		_, _ = fmt.Fprintf(out, "SIGNATURE NOT VERIFIED: the signature of %s (no --trusted-root given). The files are the ones checksums.txt lists; that proves nothing about who made checksums.txt.\n", releaseverify.ChecksumsFile)
+		_, _ = fmt.Fprintf(out, "SIGNATURE NOT VERIFIED: the signature of %s (no --trusted-root given). Only checksums were verified: the files are the ones checksums.txt lists; that proves nothing about who made checksums.txt. Add --require-signature to make this a failure.\n", releaseverify.ChecksumsFile)
 		return nil
 	}
 	_, _ = fmt.Fprintf(out, "SIGNATURE VERIFIED: %s was signed by %s and recorded in the transparency log; the files are the ones it lists.\n",

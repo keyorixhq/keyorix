@@ -171,6 +171,7 @@ var grpcOnlyReason = map[string]string{
 var restOnlyFamilies = map[string]string{
 	"access-requests":            "secret access-request workflow (approve/reject); governance flow, HTTP-only per ADR-105",
 	"admin":                      "operator endpoints: impersonation, scheduler jobs, usage/billing; deliberately not on the data-plane gRPC surface",
+	"agent":                      "the agent identity's read-only access view (ADR-061 Amendment 1 §4); its client, keyorix-mcp, speaks REST only",
 	"alert-escalation-policies":  "alerting configuration; HTTP-only governance surface",
 	"auth":                       "login, MFA, WebAuthn, SSO, password and session management; interactive flows with no gRPC counterpart (the interceptor refuses setup-only sessions outright, INV-GRPC-setup-only-session-refused)",
 	"dashboard":                  "web UI aggregate; no API consumer on gRPC",

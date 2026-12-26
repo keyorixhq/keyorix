@@ -7,21 +7,22 @@ import (
 	"time"
 )
 
-// TestAwaitShutdown_LostProcessLockEndsTheServer: a lost presence lock or a
-// lost single_writer holder lock ends the wait and is reported (main exits 1
+// TestAwaitShutdown_LostProcessLockEndsTheServer: a lost presence lock, a
+// lost single_writer holder lock or a raised schema floor ends the wait and is reported (main exits 1
 // after the graceful shutdown); a signal ends it unreported (exit 0); a nil
 // channel (no such lock) never fires.
 func TestAwaitShutdown_LostProcessLockEndsTheServer(t *testing.T) {
 	closed := func() <-chan struct{} { c := make(chan struct{}); close(c); return c }
 	for _, tc := range []struct {
-		name               string
-		sig                bool
-		presence, soleWrtr <-chan struct{}
-		want               string
+		name                      string
+		sig                       bool
+		presence, soleWrtr, floor <-chan struct{}
+		want                      string
 	}{
-		{"signal", true, nil, nil, ""},
-		{"presence lock lost", false, closed(), nil, lostPresenceLock},
-		{"single_writer lock lost", false, nil, closed(), lostSoleWriterLock},
+		{"signal", true, nil, nil, nil, ""},
+		{"presence lock lost", false, closed(), nil, nil, lostPresenceLock},
+		{"single_writer lock lost", false, nil, closed(), nil, lostSoleWriterLock},
+		{"schema floor raised", false, nil, nil, closed(), lostSchemaFloor},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sig := make(chan os.Signal, 1)
@@ -29,7 +30,7 @@ func TestAwaitShutdown_LostProcessLockEndsTheServer(t *testing.T) {
 				sig <- syscall.SIGTERM
 			}
 			got := make(chan string, 1)
-			go func() { got <- awaitShutdown(sig, tc.presence, tc.soleWrtr) }()
+			go func() { got <- awaitShutdown(sig, tc.presence, tc.soleWrtr, tc.floor) }()
 			select {
 			case g := <-got:
 				if g != tc.want {
@@ -43,7 +44,7 @@ func TestAwaitShutdown_LostProcessLockEndsTheServer(t *testing.T) {
 
 	// No signal and no lost lock: it keeps waiting (nil channels never fire).
 	done := make(chan struct{})
-	go func() { awaitShutdown(make(chan os.Signal), nil, nil); close(done) }()
+	go func() { awaitShutdown(make(chan os.Signal), nil, nil, nil); close(done) }()
 	select {
 	case <-done:
 		t.Fatal("awaitShutdown returned with no signal and no lost lock")

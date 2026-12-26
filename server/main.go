@@ -426,7 +426,10 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 	// failover, a pooler timeout), so an admin command or a second single
 	// writer could now start beside this server. Stop serving rather than run
 	// unguarded; the supervisor restarts the process.
-	if awaitShutdown(sigChan, presence.Lost(), swGuard.Lost()) != "" {
+	// ADR-101 amendment: also stop when a newer binary raises the schema
+	// compatibility floor above this one while it runs (schema_floor_watch.go).
+	floorRaised := startSchemaFloorWatch(ctx, cfg, coreService)
+	if awaitShutdown(sigChan, presence.Lost(), swGuard.Lost(), floorRaised) != "" {
 		lockLost.Store(true)
 	}
 
@@ -517,6 +520,7 @@ var coreWiringSteps = []coreWiringStep{
 	wireCredentialDelivery,
 	wireOIDCFederation,
 	wireAuditHighWaterWitness,
+	wireAuditDeployment,
 	wireAuditAnchorPublication,
 	wireWebAuthn,
 	wireLicenseGate,

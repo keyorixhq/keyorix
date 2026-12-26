@@ -218,7 +218,9 @@ can never disagree with each other (`_helpers.tpl`'s `kxop.scope` — see the ch
   ```
 
   RBAC is bound via a cluster-wide `ClusterRoleBinding` — this is now the **only** way to
-  get that grant; it is no longer the default. `watchNamespaces` and
+  get that grant; it is no longer the default. **Do not run this mode on a cluster that
+  hosts the Keyorix server**: it covers the server's namespace too (see
+  [Where not to install the operator](#where-not-to-install-the-operator)). `watchNamespaces` and
   `rbac.clusterScoped: true` are mutually exclusive — setting both makes the chart refuse
   to render (`helm template`/`helm install` fails with an error naming both values), rather
   than silently picking one.
@@ -242,10 +244,75 @@ can never disagree with each other (`_helpers.tpl`'s `kxop.scope` — see the ch
 
 See the CHANGELOG's `BREAKING` entry for this release for the full detail.
 
-For an air-gapped install that mirrors the operator image to a private, authenticated
-registry, set `image.repository` to the mirror and `imagePullSecrets` to a
-`docker-registry` Secret in the release namespace — see the chart's
-[README](../deploy/helm/keyorix-operator/README.md#private-registries).
+### Where not to install the operator
+
+**Never bind the operator to the namespace of the Keyorix server.** The operator's
+ServiceAccount gets get/list/watch/create/update/patch/delete on every Secret in each
+namespace it watches (Kubernetes RBAC cannot narrow that by label). In the server's
+namespace those Secrets include the master password, the database password, the bootstrap
+token and the server and Postgres TLS keys: a compromised operator process or a stolen
+ServiceAccount token could read them, and changing or deleting the master password Secret
+makes the stored secrets undecryptable after the next server restart. Install the operator
+in its own namespace (or the application's) and keep the server's namespace out of
+`watchNamespaces`.
+
+What the chart enforces:
+
+| Mode | Check |
+|---|---|
+| Default (own namespace) and `watchNamespaces` | On `helm install` and `helm upgrade` the chart uses Helm's `lookup` to list the Deployments in every namespace it would bind, and refuses to render if one of them is the Keyorix server chart's server Deployment (label `app.kubernetes.io/component: server` plus the chart's `helm.sh/chart: keyorix-<version>` or `app.kubernetes.io/name: keyorix`). The error names the namespace and the Deployment. |
+| `rbac.clusterScoped=true` | No check: this mode includes the server's namespace by definition. Do not use it on a cluster that hosts the Keyorix server; `NOTES.txt` prints the same warning. |
+
+Limits of the check:
+
+- **`helm template`, Argo CD and Flux do not run it.** `lookup` returns nothing when Helm
+  renders without a cluster connection, so those paths render without refusing. If you
+  deploy through them, keeping the server's namespace out of scope is up to you (a review
+  rule or admission policy on the rendered `RoleBinding` namespaces does it).
+- It sees only a server already installed by the `keyorix` Helm chart. A server installed
+  later, or by other means, is not detected.
+- The account running `helm` needs `list` on Deployments in the namespaces checked; without
+  it the render fails with the API error.
+
+If you accept the risk (for example a throwaway test cluster), set
+`insecureAllowServerNamespace=true`; `NOTES.txt` then prints a warning on every install and
+upgrade.
+
+### Trusting a private CA
+
+The operator image trusts public CAs only and has no option to skip certificate checks.
+When the Keyorix server's certificate comes from a private or internal CA (the usual case
+on an air-gapped site), give the operator
+the CA certificate with `caBundle`. Set exactly one source:
+
+```sh
+# 1. From an existing ConfigMap (or existingSecret for a Secret) in the operator namespace
+kubectl -n keyorix-system create configmap keyorix-ca --from-file=ca.crt=./keyorix-ca.crt
+helm upgrade --install keyorix-operator deploy/helm/keyorix-operator -n keyorix-system \
+  --set allowedServers[0]=https://keyorix.internal \
+  --set caBundle.existingConfigMap=keyorix-ca          # caBundle.key defaults to ca.crt
+
+# 2. Inline: the chart renders the PEM into its own ConfigMap
+helm upgrade --install keyorix-operator deploy/helm/keyorix-operator -n keyorix-system \
+  --set allowedServers[0]=https://keyorix.internal \
+  --set-file caBundle.pem=./keyorix-ca.crt
+```
+
+The chart mounts the bundle read-only at `/etc/keyorix-operator/ca/ca.crt` and sets
+`SSL_CERT_FILE` to it, which Go's TLS stack reads on Linux. Put every CA that signs a
+server in `allowedServers` into the bundle. The manager reads it once at start: an inline
+`pem` change rolls the pod by itself (checksum annotation); after changing a referenced
+ConfigMap or Secret, run `kubectl -n keyorix-system rollout restart
+deploy/keyorix-operator-keyorix-operator`. If the referenced object does not exist, the pod
+stays in `ContainerCreating` with a mount event naming it. The chart refuses a render that
+sets more than one source, an inline `pem` without a certificate, or one containing a
+private key.
+
+A server installed by the `keyorix` chart in the same cluster listens on port 8080 and its
+NetworkPolicy admits only its own namespace. To reach it from the operator, add an egress
+rule for that port (`networkPolicy.egress.extraRules`) and allow the operator's namespace
+in the server's NetworkPolicy; the operator's default egress permits ports 443 and 6443
+only.
 
 ## Usage
 
@@ -387,6 +454,9 @@ and renew before then:
 - **Keyorix-side controls apply.** Every read goes through scoped `secrets.read`,
   `max_reads`, suspension, and audit — avoid pointing the operator at a tight `max_reads`
   secret, since each refresh counts as a read.
+- **Not in the server's namespace.** The chart refuses to bind the operator to a namespace
+  that holds the Keyorix server, on `helm install`/`helm upgrade` only; see
+  [Where not to install the operator](#where-not-to-install-the-operator).
 - The controller image is a distroless non-root static binary with a read-only root
   filesystem and all capabilities dropped.
 

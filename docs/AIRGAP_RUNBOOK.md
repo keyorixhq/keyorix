@@ -14,7 +14,10 @@ Every release carries the air-gapped server build as `keyorix-server-airgap_linu
 (and `_arm64`; no cloud SDK linked, see `scripts/airgap-dependency-guard.sh`) next to the
 `keyorix_linux_amd64` CLI and `checksums.txt`. Download them on a connected machine, check
 them (`sha256sum -c --ignore-missing checksums.txt`), carry them over, and install the
-server as `bin/keyorix-server`. Then follow the offline checklist,
+server as `bin/keyorix-server`. To upgrade an install that is already running, use
+["Upgrading an air-gapped install from v0.97.0"](#upgrading-an-air-gapped-install-from-v0970-with-the-way-back)
+below instead: it keeps the old binary and the pre-upgrade backup the rollback needs. For
+a new install, follow the offline checklist,
 ["Without an assistant"](../INSTALL-WITH-AI.md#without-an-assistant-offline-checklist),
 not the numbered steps at the top of INSTALL-WITH-AI.md: those begin with `git clone`,
 `make build` and `curl` from github.com. The checklist uses `docs/install/offline-install.sh`,
@@ -265,6 +268,57 @@ against this database". Do not count an unauthenticated anchor as a check. Read 
 does NOT prove" section (or `--help`) — a compliance claim from this tool
 should always be read alongside what it explicitly did not check, not just
 the top-line verdict.
+
+## Upgrading an air-gapped install from v0.97.0, with the way back
+
+One procedure, from the release you carry across to the rollback. The rules behind it are
+[UPGRADING.md](UPGRADING.md) §1a (the upgrade) and §7 (why the way back is a restore);
+read §7 first. `vOLD` is the release you run (v0.97.0), `vNEW` the one you move to. Every
+step runs on the isolated host unless it says "connected host".
+
+1. **Connected host: fetch and check the new release.** Download `checksums.txt`, the
+   air-gapped server `keyorix-server-airgap_linux_<arch>` and the `keyorix_linux_<arch>` CLI
+   of `vNEW`, plus `checksums.txt.sigstore.json` if the release has it, and a fresh Sigstore
+   `trusted_root.json` ([operator/verifying-releases.md](operator/verifying-releases.md),
+   "Trusted root"). Check the signature of `checksums.txt` with cosign there
+   (`cosign verify-blob`, same page). A release that carries no `.sigstore.json` cannot be
+   verified offline; the cosign check on the connected host is then the only signature
+   check, and you carry its output across.
+2. **Carry across, then check on the isolated host.** From inside the directory that holds
+   the files: `sha256sum -c --ignore-missing checksums.txt`. If the release has a bundle and
+   the host already has a `keyorix` CLI that contains `verify-release` (it does from the
+   first release after v0.97.0; **v0.97.0's CLI does not**, so the first hop cannot use it),
+   run `keyorix verify-release <dir> --trusted-root trusted_root.json --tag vNEW`: it checks
+   who signed `checksums.txt` and every file against it, with no network, and prints
+   `SIGNATURE VERIFIED`. Without that CLI, the checksum check against the `checksums.txt`
+   that the connected host verified is what you have; say so in your change record.
+3. **Keep the old binary.** Do not overwrite `keyorix-server` of `vOLD`: copy it to
+   `keyorix-server-vOLD` next to its `checksums.txt` and the configuration file it ran with.
+   The rollback restores with that binary, and an isolated host cannot download it again.
+   (v0.97.0 published no `.sigstore.json`; its binary is checked by checksum only.)
+4. **Take the pre-upgrade backup with the OLD binary, and move it off the host.** With the
+   server stopped (above, "Routine backup"):
+   `keyorix-server-vOLD admin backup --output pre-upgrade-<date>.tar.gz`, then
+   `keyorix-server-vOLD admin verify-audit` (must be VALID) and `sha256sum` of the archive.
+   Keep the master passphrase that was current when it was taken. Export an anchor too
+   (above). This archive is the only way back.
+5. **Upgrade.** Install the `vNEW` air-gapped server and CLI, check the configuration
+   (UPGRADING.md §1a, `keyorix-server admin validate`), start it and run
+   `keyorix-server admin verify-audit`, which must be VALID.
+6. **Roll back, if it has to be undone.** Stop every server and replica of `vNEW`. Run
+   **no** `vOLD` command on the upgraded database: its `admin backup` exits 0 with an
+   incomplete archive and its `admin verify-audit` reports BROKEN on healthy data
+   (UPGRADING.md §7). Put the upgraded database and key files aside, prepare an empty target,
+   restore the step 4 archive with `keyorix-server-vOLD admin restore --input
+   pre-upgrade-<date>.tar.gz`, and run `keyorix-server-vOLD admin verify-audit`: it must be
+   VALID before you start the old server. Everything written after step 4 is gone, and so
+   are revocations made after it. The checklist and the per-backend notes (`--allow-rollback`
+   and when it is asked for) are in UPGRADING.md §7.
+
+The upgrade and the restore into a fresh target were run with v0.97.0 and `main` binaries on
+SQLite and PostgreSQL by `scripts/drills/upgrade.sh` (2026-12-26, passed). The offline signature
+step was not run on a published release for this text: no release after v0.97.0 has been
+published, and v0.97.0 carries no bundle.
 
 ## Automated end-to-end drill
 

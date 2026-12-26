@@ -120,7 +120,9 @@ func checkAppRoleSecretIDHygiene(ctx context.Context, c *Client) Result {
 			return Result{Err: err}
 		}
 		if rStatus == StatusForbidden {
-			return denied("approle-secret-id-hygiene", mount+"/role", fmt.Sprintf(`path "%s/role" { capabilities = ["list"] }`, mount))
+			return deniedNeeding("approle-secret-id-hygiene", mount+"/role",
+				"a LIST is matched against the policy with a trailing slash, so the stanza path must end in one",
+				fmt.Sprintf(`path "%s/role/" { capabilities = ["list"] }`, mount))
 		}
 		for _, role := range roles.Data.Keys {
 			if inspected >= maxAppRoleRolesInspected {

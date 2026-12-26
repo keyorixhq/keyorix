@@ -107,7 +107,7 @@ func (c *KeyorixCore) auditKeyTransitionSealingFor(ctx context.Context, prior *a
 	}
 	recs := set.recs
 	last := recs[len(recs)-1]
-	before, under := sealBindingOf(recs[:len(recs)-1]), sealBindingOf(recs)
+	before, under := c.boundSealBindingOf(recs[:len(recs)-1]), c.boundSealBindingOf(recs)
 	carried := auditSealingCarried(prior, recs)
 	s := &auditKeyTransitionSealing{Seq: last.Seq, Seal: last.digest()}
 	name := func(d string, authentic func(auditSealBinding) bool) {

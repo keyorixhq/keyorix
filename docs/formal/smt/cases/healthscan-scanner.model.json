@@ -66,14 +66,16 @@
       "policy": "keyorix-healthscan",
       "path": "sys/audit",
       "capabilities": [
-        "read"
+        "read",
+        "sudo"
       ]
     },
     {
       "policy": "keyorix-healthscan",
       "path": "auth/token/accessors",
       "capabilities": [
-        "list"
+        "list",
+        "sudo"
       ]
     },
     {
@@ -85,7 +87,7 @@
     },
     {
       "policy": "keyorix-healthscan",
-      "path": "auth/+/role",
+      "path": "auth/+/role/",
       "capabilities": [
         "list"
       ]
@@ -99,7 +101,7 @@
     },
     {
       "policy": "keyorix-healthscan",
-      "path": "auth/+/users",
+      "path": "auth/+/users/",
       "capabilities": [
         "list"
       ]
@@ -195,15 +197,19 @@
   "grants": [],
   "unmappable": [
     {
+      "source_ref": "policy:keyorix-healthscan path:sys/audit",
+      "category": "sudo"
+    },
+    {
       "source_ref": "policy:keyorix-healthscan path:auth/token/accessors",
+      "category": "sudo"
+    },
+    {
+      "source_ref": "policy:keyorix-healthscan path:auth/+/role/",
       "category": "metadata-only"
     },
     {
-      "source_ref": "policy:keyorix-healthscan path:auth/+/role",
-      "category": "metadata-only"
-    },
-    {
-      "source_ref": "policy:keyorix-healthscan path:auth/+/users",
+      "source_ref": "policy:keyorix-healthscan path:auth/+/users/",
       "category": "metadata-only"
     },
     {
@@ -244,10 +250,6 @@
     },
     {
       "source_ref": "policy:keyorix-healthscan path:sys/storage/raft/autopilot/state",
-      "category": "mount-management"
-    },
-    {
-      "source_ref": "policy:keyorix-healthscan path:sys/audit",
       "category": "mount-management"
     },
     {

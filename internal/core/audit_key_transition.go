@@ -304,7 +304,13 @@ func (c *KeyorixCore) auditKeyTransitionHeadGone(ctx context.Context, t *auditKe
 // broken chain is carried over as broken) and appends the cross-signed record
 // for newKey/newKeyVersion. A pending record from an aborted earlier attempt is
 // replaced. A no-op without a checkpoint key or when the key does not change.
+// It refuses while a segment restart is unfinished (ADR-134 §10.2 row 20):
+// rotate-kek and migrate-provider call it before writing any key file, so the
+// refusal leaves the old key in place for restart-chain --resume-seal.
 func (c *KeyorixCore) PrepareAuditKeyTransition(ctx context.Context, newKey []byte, newKeyVersion string) error {
+	if err := c.refuseWhileAuditRestartUnfinished(ctx, "checkpoint key change"); err != nil {
+		return err
+	}
 	if !c.AuditCheckpointsAvailable() || newKeyVersion == c.auditCkptKeyVersion {
 		return nil
 	}
@@ -625,11 +631,16 @@ func (c *KeyorixCore) resignCarriedHighWater(ctx context.Context, t *auditKeyTra
 	// Only over the mark the record names (pooler-lock-loss.md row 15): when
 	// another holder of the lock wrote a mark since, that mark is not the
 	// one to carry over, and it must not be replaced by this older count.
-	swapped, err := c.storage.CompareAndSetSystemMetadata(ctx, auditHighWaterKey, val, true, auditHighWaterValueSealed(hw, bind, sig))
+	resigned := auditHighWaterValueSealed(hw, bind, sig)
+	swapped, err := c.storage.CompareAndSetSystemMetadata(ctx, auditHighWaterKey, val, true, resigned)
 	if err != nil || !swapped {
 		return false, err
 	}
-	c.bumpWatermark(hw.ChainedEvents)
+	// The host witness mirrors every mark write (settleAuditHighWater), this
+	// one too: left under the old key, `verify-audit` with the new key alone
+	// cannot authenticate it and reads INDETERMINATE (#6114). mirrorAuditWitness
+	// still leaves a witness that certifies more than the database in place.
+	c.settleAuditHighWater(ctx, hw, bind, resigned, hw.ChainedEvents, true)
 	return true, nil
 }
 

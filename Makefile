@@ -76,7 +76,7 @@ CLI_RELEASE_LDFLAGS=-ldflags "-s -w $(CLI_VERSION_LDFLAGS)"
 MIGRATE_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/migrate/internal/migrateversion.Version=$(VERSION)
 MIGRATE_RELEASE_LDFLAGS=-ldflags "-s -w $(MIGRATE_VERSION_LDFLAGS)"
 
-.PHONY: build build-cli build-server build-server-airgap trust-keys-check airgap-dependency-guard cgo-dependency-guard build-ui populate-webui-dist install install-cli install-server clean run db-up dev docker-build docker-up docker-down docker-logs proto proto-deps proto-lint release sbom _sbom-generate smoke check-release-assets airgap-e2e k8s-e2e demo-check
+.PHONY: build build-cli build-server build-server-airgap trust-keys-check trust-fingerprints-check trust-fingerprints airgap-dependency-guard cgo-dependency-guard build-ui populate-webui-dist install install-cli install-server clean run db-up dev docker-build docker-up docker-down docker-logs proto proto-deps proto-lint release sbom _sbom-generate smoke check-release-assets airgap-e2e k8s-e2e demo-check
 
 # Pinned protoc-gen plugin versions (match google.golang.org/{protobuf,grpc} in go.mod).
 PROTOC_GEN_GO_VERSION=v1.36.11
@@ -207,7 +207,18 @@ dev: install-cli
 trust-keys-check:
 	@sh scripts/release/trust-keys.sh check "$(TRUST_UPDATE_KEYS)" "$(TRUST_UPDATE_KEYS_SOURCE)" "$(TRUST_LICENSE_KEYS)" "$(TRUST_LICENSE_KEYS_SOURCE)"
 
-release: trust-keys-check populate-webui-dist
+# The out-of-band check of the embedded trust keys (TRUST-FP-CHECK-1): their fingerprints must
+# equal the reference file TRUST_FINGERPRINTS_REF, a copy kept outside this repository
+# (docs/operations/trust-key-custody.md). Without one it prints UNVERIFIED and passes, unless
+# TRUST_FINGERPRINTS_REQUIRED=1 (scripts/release/trust-fingerprints.sh check).
+trust-fingerprints-check: trust-keys-check
+	@TRUST_UPDATE_KEYS='$(TRUST_UPDATE_KEYS)' TRUST_LICENSE_KEYS='$(TRUST_LICENSE_KEYS)' sh scripts/release/trust-fingerprints.sh check
+
+# The fingerprint block for the release notes and the security page.
+trust-fingerprints:
+	@TRUST_UPDATE_KEYS='$(TRUST_UPDATE_KEYS)' TRUST_LICENSE_KEYS='$(TRUST_LICENSE_KEYS)' sh scripts/release/trust-fingerprints.sh notes
+
+release: trust-keys-check trust-fingerprints-check populate-webui-dist
 	@echo "→ Cross-compiling $(VERSION)"
 	@mkdir -p dist
 	(cd cli && GOWORK=off GOOS=linux  GOARCH=amd64  CGO_ENABLED=0 go build $(CLI_RELEASE_LDFLAGS) -trimpath -o $(CURDIR)/dist/$(BINARY_CLI)_linux_amd64    .)

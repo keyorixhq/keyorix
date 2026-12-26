@@ -1,0 +1,1 @@
+scripts/demo/trigger_anomaly_reset_test.go	scripts/demo/**/*.sh,scripts/demo/trigger-anomaly.sh	runs the real trigger-anomaly.sh reset (with scn-lib.sh and lib.sh) against a stub keyorix

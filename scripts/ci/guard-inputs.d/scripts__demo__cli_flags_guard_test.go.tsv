@@ -1,0 +1,1 @@
+scripts/demo/cli_flags_guard_test.go	scripts/demo/*.sh,scripts/e2e/*.sh,scripts/**/*.sh	every keyorix flag in the demo and e2e shell scripts is checked against the built cli --help

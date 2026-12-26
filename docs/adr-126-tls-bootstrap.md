@@ -287,7 +287,7 @@ row the first wrote. The server then prints to stdout and the log, on the box's 
 Keyorix private CA created (names: keyorix.lab.example, 10.20.0.5)
   Root key        exported, encrypted, to /media/usb/keyorix-root.key: keep it offline, off this box
   CA fingerprint  SHA256:3f:9a:...:c1
-  CA certificate  https://keyorix.lab.example:8080/.well-known/keyorix/ca.pem
+  CA certificate  keyorix-server admin tls status --ca-pem > ca.pem
   CLI             keyorix login --server https://keyorix.lab.example:8080 --ca-fingerprint SHA256:3f9a...c1
   Trust it in browsers on each client:
     macOS    sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.pem
@@ -309,18 +309,35 @@ The 30-day margin is what makes audit-before-use safe: an audit outage delays re
 cause a TLS outage until it has lasted 30 days. The source feeds `tlsmetrics.Wrap` like the other
 two, so the existing gauge works unchanged, and it never sets `CurvePreferences`.
 
-**CA rotation.** `admin tls rotate-ca` creates root R2 (exported or discarded per `root_key`, the
-same passphrase rules) and issuer I2 while R1 is valid; the server
-serves leaves from I2, and `/.well-known/keyorix/ca.pem` serves R1+R2 for a transition window
-(default 30 days). Browsers and OS stores need R2 installed (printed as above). The CLI follows
-automatically only with a **successor statement**: I1 signs "R2 replaces R1, fingerprint X" and the
-CLI, still trusting R1, verifies it and re-pins (PR-9, optional). Without it, re-pinning is
-manual. Expiry warnings for the CA start 180 days ahead (posture, compliance, metric).
+**CA rotation (as built: staged).** `admin tls rotate-ca --confirm` creates root R2 (exported or
+discarded per `root_key`, the same passphrase rules) and issuer I2 while R1 is valid and stages
+them: the server keeps serving leaves from I1, and `admin tls status --ca-pem` and
+`export_ca_file` publish R1+R2 so clients can trust R2 before the switch. Browsers and OS stores
+need R2 installed (printed as above). `rotate-ca --activate --confirm` switches: the server serves
+leaves from I2 from its next start and R1's row is deleted. Every CLI re-pins manually with the
+printed `keyorix login --ca-fingerprint` command (no trust-on-first-use).
+
+~~`/.well-known/keyorix/ca.pem` serves R1+R2 for a transition window (default 30 days). The CLI
+follows automatically only with a successor statement: I1 signs "R2 replaces R1, fingerprint X" and
+the CLI, still trusting R1, verifies it and re-pins (PR-9, optional).~~ **Not built, not planned
+(2026-12-25, decision D6 (a) of FABLE-INFOSEC-SUPPLY-1):** no well-known CA endpoint, no transition
+window timer and no successor statement. The staged flow above is the stricter one: the overlap
+lasts exactly as long as the operator leaves R2 staged, and a successor statement would be signed by
+an issuer key that lives on the server, so it would add nothing against a compromised box.
+
+**CA expiry notice (built, INFOSEC-CA-EXPIRY-NOTICE-1).** The CA's end is the earlier of its root's
+and its issuer's end. From 180 days before it, `admin validate --posture` reports a
+`tls-certificate` deviation and the running server logs a warning once a day, both naming the date;
+the log line at most 90 days before the issuer's end ("the server certificate cannot outlive it")
+stays. At the end the server refuses to start in `private-ca` mode, and the refusal says the CA
+expired and on which date. ~~compliance, metric~~ Not built: no metric and no compliance control
+for the CA's end.
 
 **Compromise.** If the box is compromised, the attacker holds the issuer key and can impersonate
 **only the Keyorix names** for the rest of the issuer's lifetime. There is no usable revocation for
-a private root on air-gapped clients, so the response is `admin tls rotate-ca --compromised` (no
-successor statement, no transition window: R1 is withdrawn from the well-known bundle at once),
+a private root on air-gapped clients, so the response is `admin tls rotate-ca --compromised` (a
+staged CA is deleted too, and R1 is no longer published by `admin tls status --ca-pem` or
+`export_ca_file`),
 plus removing R1 from every client store. CLIs pinned to R1 then refuse the server and say why.
 The ADR does not claim more than this.
 
@@ -357,8 +374,9 @@ the root CA, never the leaf, so leaf renewal is invisible to clients.
 
 The CLI takes the root from the TLS handshake (the server sends it in the chain), not from an
 unauthenticated HTTP fetch, so the fingerprint path adds no "skip verification" request path.
-`/.well-known/keyorix/ca.pem` exists for humans and for browsers' "download, then install" step;
-its integrity comes only from the fingerprint comparison.
+The CA file for humans and for browsers' "download, then install" step comes from
+`admin tls status --ca-pem` or `export_ca_file` (~~`/.well-known/keyorix/ca.pem`~~: not built, not
+planned, 2026-12-25, D6 (a)); its integrity comes only from the fingerprint comparison.
 
 ### 2.5 `byo` (enterprise PKI)
 
@@ -583,7 +601,7 @@ Safari, Windows CryptoAPI, Python `requests` and macOS `security verify-cert` di
 | PR-6 | Cleartext rule + proxy-mode peer filter + upgrade grace; posture deviations | ~250 + tests | **yes** (transport, fail-closed defaults) |
 | PR-7 | `admin init` question and flags, entrypoint env, names → webauthn/origins seeding | ~300 + tests | yes (init defaults) |
 | PR-8 | Docker compose: 8088 on loopback, private-ca through the web container; SELF_HOSTING/AIRGAP docs via `upgrading.d` / `configuration.d` fragments | ~150 | yes (deployment default) |
-| PR-9 | CLI: `--ca-fingerprint`, pin-as-ca_file, refusal when neither fingerprint nor CA file is given (no TOFU prompt), changed-CA hard error, doctor wording; optional successor statement | ~350 + tests | **yes** (client trust) |
+| PR-9 | CLI: `--ca-fingerprint`, pin-as-ca_file, refusal when neither fingerprint nor CA file is given (no TOFU prompt), changed-CA hard error, doctor wording; ~~optional successor statement~~ (not built, not planned, 2026-12-25, D6 (a)) | ~350 + tests | **yes** (client trust) |
 | PR-10 | `transport-certificate` compliance control + crypto inventory from the live source + web tile | ~250 + tests | no (read-only reporting) |
 | PR-11 | acme: `directory_url`, EAB, DB-backed autocert cache, air-gapped public-directory refusal | ~300 + tests | **yes** |
 | PR-12 | `admin tls rotate-ca` (prints R2's fingerprint and the `--ca-fingerprint` re-login command, since there is no TOFU re-pin), `reissue-issuer --root-key`, `names add/remove`, `migrate` | ~350 + tests | **yes** |
@@ -655,7 +673,8 @@ competitor-checked".
 
 ## Verification
 
-This ADR enforces nothing yet. The facts in §1 were read on main at `36325a505`. Statements about
+(2026-12-26) This line predates the implementation: the private CA, staged rotation and the CA
+expiry notice are enforced in code (`internal/privateca`, the ledger rows above). The facts in §1 were read on main at `36325a505`. Statements about
 RFC 5280 trust-anchor constraint processing, browser and OS verifier behaviour, Firefox's store and
 the per-OS trust commands are general knowledge and are to be confirmed by the verifier matrix (§3)
 before `private-ca` ships (acceptance of the decisions does not wait for it).

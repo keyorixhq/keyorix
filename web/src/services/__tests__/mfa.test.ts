@@ -87,3 +87,73 @@ describe('mfaApi.regenerateRecoveryCodes', () => {
         await expect(mfaApi.regenerateRecoveryCodes({ password: 'hunter2' })).resolves.toEqual([]);
     });
 });
+
+// ── passkey step-up ceremony ──────────────────────────────────────────────────
+
+describe('mfaApi.confirmSessionWithPasskey', () => {
+    const options = { publicKey: { challenge: 'AQID', allowCredentials: [{ id: 'BAUG', type: 'public-key' }] } };
+    const begin = { data: { data: { publicKey: options, webauthn_session: 'sess' } } };
+    const assertion = {
+        id: 'cred',
+        rawId: new Uint8Array([4, 5, 6]).buffer,
+        type: 'public-key',
+        response: {
+            authenticatorData: new Uint8Array([1]).buffer,
+            clientDataJSON: new Uint8Array([2]).buffer,
+            signature: new Uint8Array([3]).buffer,
+            userHandle: null,
+        },
+        getClientExtensionResults: () => ({}),
+    };
+    const setCredentials = (get: unknown) => {
+        vi.stubGlobal('PublicKeyCredential', function () {});
+        Object.defineProperty(navigator, 'credentials', { value: { get }, configurable: true });
+    };
+
+    it('begins, asks the browser with decoded options, and finishes with the encoded assertion', async () => {
+        const get = vi.fn().mockResolvedValue(assertion);
+        setCredentials(get);
+        mock.post
+            .mockResolvedValueOnce(begin)
+            .mockResolvedValueOnce({ data: { data: { session_second_factor: true } } });
+
+        await expect(mfaApi.confirmSessionWithPasskey()).resolves.toBe(true);
+
+        const pk = get.mock.calls[0][0].publicKey;
+        expect(new Uint8Array(pk.challenge)).toEqual(new Uint8Array([1, 2, 3]));
+        expect(new Uint8Array(pk.allowCredentials[0].id)).toEqual(new Uint8Array([4, 5, 6]));
+        expect(mock.post.mock.calls[0][0]).toBe('/api/v1/auth/webauthn/reauth/begin');
+        expect(mock.post.mock.calls[1][0]).toBe('/api/v1/auth/webauthn/reauth/finish');
+        const body = mock.post.mock.calls[1][1];
+        expect(body.webauthn_session).toBe('sess');
+        expect(body.credential.rawId).toBe('BAUG');
+        expect(body.credential.response.signature).toBe('Aw');
+    });
+
+    it('maps a dismissed prompt to a cancelled error and never calls finish', async () => {
+        setCredentials(vi.fn().mockRejectedValue(Object.assign(new Error('x'), { name: 'NotAllowedError' })));
+        mock.post.mockResolvedValueOnce(begin);
+        await expect(mfaApi.confirmSessionWithPasskey()).rejects.toMatchObject({ kind: 'cancelled' });
+        expect(mock.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports an unavailable authenticator without a browser prompt', async () => {
+        vi.stubGlobal('PublicKeyCredential', undefined);
+        mock.post.mockResolvedValueOnce(begin);
+        await expect(mfaApi.confirmSessionWithPasskey()).rejects.toMatchObject({ kind: 'unavailable' });
+    });
+});
+
+describe('mfaApi.secondFactors', () => {
+    it('reports an authenticator app by recovery-code total and a passkey by the list', async () => {
+        mock.get
+            .mockResolvedValueOnce({ data: { data: { total: 0 } } })
+            .mockResolvedValueOnce({ data: { data: [{ id: 1 }] } });
+        await expect(mfaApi.secondFactors()).resolves.toEqual({ totp: false, passkey: true });
+    });
+
+    it('never hides the code field when the status lookup fails', async () => {
+        mock.get.mockRejectedValueOnce(new Error('503')).mockRejectedValueOnce(new Error('503'));
+        await expect(mfaApi.secondFactors()).resolves.toEqual({ totp: true, passkey: false });
+    });
+});

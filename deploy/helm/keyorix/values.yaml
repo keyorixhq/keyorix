@@ -298,6 +298,14 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
+  # false (default): the chart adds nginx.ingress.kubernetes.io/enable-access-log:
+  # "false", so ingress-nginx does not log this Ingress's request URIs (they can
+  # carry a setup-link token or an OIDC code/state; its log format is controller-
+  # wide and cannot be masked per Ingress). The web pod still logs every request,
+  # masked. true keeps the controller's access log: then mask it in the controller's
+  # log-format-upstream (docs/operator/proxy-access-logs.md). An explicit
+  # enable-access-log entry in annotations always wins. Other controllers ignore it.
+  controllerAccessLog: false
   host: keyorix.local
   # e.g. [{ secretName: keyorix-tls, hosts: [keyorix.example.com] }]
   # #479: left empty, the ingress serves plaintext HTTP only — session cookies,

@@ -59,7 +59,8 @@ func pinTestCore(t *testing.T, stateVal string, stateFound bool, stateErr error)
 	ms.On("CompareAndSetSystemMetadata", mock.Anything, auditHighWaterKey, "", false, mock.Anything).Return(true, nil).Maybe()
 	c := NewKeyorixCore(ms)
 	c.SetAuditCheckpointKey(pinTestKey, "v1")
-	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe() // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe()        // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditDeploymentIDKey).Return("", false, nil).Maybe() // unbound (audit_deployment_mint.go)
 	return c, ms
 }
 

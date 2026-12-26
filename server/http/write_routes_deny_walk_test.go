@@ -121,7 +121,7 @@ var awSelfServiceWrites = map[string]awAllow{
 var awReadOnlyPosts = map[string]string{
 	"POST /api/v1/compliance/evidence/verify":     "verifies a caller-supplied evidence bundle",
 	"POST /api/v1/projects/{id}/secrets/render":   "renders a template against secrets the caller can read",
-	"POST /api/v1/connect/{name}/secret:read":     "connector read, gated by RequireScopedPermission",
+	"POST /api/v1/connect/{name}/secret:read":     "connector read, gated by connect.read (route + core.AuthorizeConnectRead)",
 	"POST /api/v1/secrets/{id}/rotation/simulate": "dry-run of a rotation",
 }
 

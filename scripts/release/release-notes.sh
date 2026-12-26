@@ -19,6 +19,9 @@
 #            RELNOTES_TARGET characters (default 100000).
 # Pre-1.0 (ADR-067): a final tag below v1.0.0 starts with the fixed notice that no support period is
 # declared and that the tag is a development tag; the notice counts against the length limits.
+# Trust key fingerprints (TRUST-FP-RELEASE-1): a final tag whose environment has TRUST_FINGERPRINTS_REF
+# (the reference file of `make trust-fingerprints-check`) gets the update-key and licence-key fingerprints
+# block after the notice, from trust-fingerprints.sh notes-ref. An rc body stays the fixed short text.
 # Characters, not bytes. Test hooks: RELNOTES_GENERATED_FILE replaces the `gh api` call,
 # RELNOTES_DOCS_DIR replaces docs/releases.
 set -euo pipefail
@@ -63,7 +66,7 @@ esac
 
 OUT="$(mktemp)"
 NOTICE="$(mktemp)"
-trap 'rm -f "$OUT" "$OUT.cut" "$NOTICE"' EXIT
+trap 'rm -f "$OUT" "$OUT.cut" "$NOTICE" "$NOTICE.fp"' EXIT
 
 # ADR-067 decision 1 and the "Pre-1.0" row: every pre-1.0 release states that it is a development tag
 # and declares no support period. Empty file for v1.0.0 and later.
@@ -77,6 +80,21 @@ v0.*)
 NOTICE_EOF
     ;;
 esac
+# TRUST-FP-RELEASE-1: the trust key fingerprints go into the body of a final release, read from the same
+# reference file `make release` compares the embedded keys with (TRUST_FINGERPRINTS_REF), never retyped.
+# They follow the notice, so they count against the length limits and the footer stays the last line.
+# No reference: the block is left out and the skip is logged; TRUST_FINGERPRINTS_REQUIRED=1 makes that an
+# error, as it does for `make release`. A malformed reference is always an error.
+if [ -n "${TRUST_FINGERPRINTS_REF:-}" ]; then
+    echo "release-notes.sh: adding the trust key fingerprints of $TRUST_FINGERPRINTS_REF to the notes of $TAG" >&2
+    sh "$HERE/trust-fingerprints.sh" notes-ref "$TRUST_FINGERPRINTS_REF" >"$NOTICE.fp" ||
+        die "cannot build the trust key fingerprint block from $TRUST_FINGERPRINTS_REF (above)"
+    { cat "$NOTICE.fp"; echo; } >>"$NOTICE"
+elif [ "${TRUST_FINGERPRINTS_REQUIRED:-}" = 1 ]; then
+    die "TRUST_FINGERPRINTS_REQUIRED=1 but TRUST_FINGERPRINTS_REF is not set: the release notes cannot carry the trust key fingerprints"
+else
+    echo "release-notes.sh: no TRUST_FINGERPRINTS_REF: the notes of $TAG carry no trust key fingerprint block" >&2
+fi
 NOTICE_LEN="$(chars "$NOTICE")"
 NOTICE_LEN="${NOTICE_LEN:-0}" # perl prints nothing for an empty file
 

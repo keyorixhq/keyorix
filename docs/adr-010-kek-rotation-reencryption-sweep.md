@@ -426,3 +426,17 @@ Corrections to statements above; the original text is kept as written and marked
 2. **"The old DEK is gone from memory and disk" is narrower than it reads.** What the sweep does: it unlinks the live `dek.key.backup.*` files after a verified sweep (overwrite is best effort, not guaranteed on journaling or copy-on-write filesystems), and it wipes the superseded in-memory DEK (`TestRotateDEKWithSweep_WipesSupersededEncryptionServiceDEK`, passing). What it does not do: reach copies it did not make. Every earlier archive or backup still holds the old wrapped DEK and the old ciphertext, by design; in Secret mode (`server.keysSecret`) old Secret revisions also remain in etcd. After a suspected DEK leak, rotation protects data written from then on and the live database, not the old archives.
 3. **"The attack window from a previously exfiltrated DEK backup is closed" is true only for the live key directory and the live database,** for the same reason. Treat any archive taken before the rotation as readable with the old DEK.
 4. **"Scope of Encrypted Data" is stale in both directions.** The sweep (`internal/encryption/service_rotation.go`, `sweep_auth.go`) also covers `mfa_secrets`, `dynamic_secret_configs`, `dynamic_secret_leases`, `notification_channels`, TLS CA material and the ACME cache, and its summary line no longer reports `sessions`. Three columns in the table are legacy and unused: `api_clients.encrypted_client_secret`, `api_tokens.encrypted_token` and `password_resets.encrypted_token` (`internal/storage/models/models.go`: "legacy/unused encrypt-at-rest column; creation now hashes"). The tokens and client secrets are stored as SHA-256 hashes; the sweep still re-encrypts any value in those columns, so they are not an exposure, only dead weight. `TestSweepCompleteness_EveryEncryptedModelFieldHasASweep` (passing) is the current list of record, not this table. Whether to drop the three columns and the `password_resets` table is a separate decision and is not made here.
+
+## Decision note 2026-12-25 (Andrei; INFOSEC-DOCS-DATA-1)
+
+Andrei adopted this wording on 2026-12-25 (audit FABLE-INFOSEC-DATA-1, finding F3) for the
+Consequences bullet "the old DEK is gone from memory and disk":
+
+> After a committed DEK rotation the old DEK is gone from the live key files; archives keep it by design.
+
+Correction 2026-12-24 items 2 and 3 above give the detail: the sweep deletes the live
+`dek.key.backup.*` files and wipes the superseded DEK in memory, and every archive taken before the
+rotation still holds the old wrapped DEK and the data under it. That archive is the documented way
+back from a rotation (`docs/operator/known-limitations.md`, "No command reverses a DEK rotation").
+The order to follow after a leaked passphrase or DEK is in `docs/operator/key-rotation-runbook.md`,
+section 1. What deletion promises in the same situation is in ADR-032, "Decision note 2026-12-25".

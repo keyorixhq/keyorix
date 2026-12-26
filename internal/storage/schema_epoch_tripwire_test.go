@@ -62,14 +62,17 @@
 // 15 -> 16 for the audit segment restart (ADR-134), no DDL. An epoch-15 binary reads the
 // restart's version-3 seal record as malformed and saves a sticky discontinuity into the
 // shared verification state (#6027 F5), so the floor is raised to 16.
+// 16 -> 17 for dynamic_secret_leases.issued_by_user_id and issued_by_machine_identity_id
+// (ADR-061 Amendment 1 §4, A1-LEASE-1): nullable, never written by an epoch-16 binary,
+// whose leases then have no issuer and are refused by revoke-own. The floor stays 16.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is16_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 16 {
+func TestCurrentSchemaEpoch_Is17_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 17 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 16) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 17) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+

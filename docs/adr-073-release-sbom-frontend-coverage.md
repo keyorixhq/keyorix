@@ -399,7 +399,7 @@ frontend SBOM, keeping the two targets in the parity they already have.**
 
 ## Decision summary
 
-1. Generate a frontend SBOM from `web/` via `cdxgen` v12.8.2, **no `--type`
+1. Generate a frontend SBOM from `web/` via `cdxgen` v12.9.3 (measured above with v12.8.2), **no `--type`
    flag** (autodetection — forcing `npm` silently breaks pnpm resolution).
 2. Filter to production scope by matching cdxgen's output against
    `pnpm list --prod --depth Infinity --json` on group+name+version, pruning
@@ -488,7 +488,7 @@ frontend SBOM, keeping the two targets in the parity they already have.**
   cache, times 6 additional invocations), against an existing ~10% release
   pipeline failure rate — recorded as the actual number so this trade was
   made with the cost known, not assumed negligible.
-- `cdxgen` v12.8.2 becomes a new pinned build-time dependency, following the
+- `cdxgen` becomes a new pinned build-time dependency (pinned at 12.9.3 in `package.json:7`; this ADR was written at v12.8.2), following the
   existing `cyclonedx-gomod` pinning convention exactly.
 - `make sbom` and `make release` stay in the parity they already had for the
   Go SBOMs — both generate the same 8+1 SBOM set, so an ad-hoc audit via

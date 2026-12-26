@@ -119,6 +119,37 @@ rbac:
   # BREAKING entry for this release.
   clusterScoped: false
 
+# insecureAllowServerNamespace (default false): the chart refuses, on `helm install` and
+# `helm upgrade`, to bind the operator to a namespace that holds the Keyorix server
+# (its own release namespace, or one listed in watchNamespaces). There the operator's
+# ServiceAccount could read, change and delete the server's Secrets: master password,
+# database password, bootstrap token, TLS keys. Set true only if you accept that risk.
+# The check uses Helm's `lookup`: it does nothing under `helm template`, Argo CD or Flux,
+# and it does not apply to rbac.clusterScoped=true (do not run that mode on a cluster
+# that hosts the Keyorix server). See docs/k8s-operator.md, "Where not to install the
+# operator".
+insecureAllowServerNamespace: false
+
+# caBundle (OPTIONAL): the CA certificate(s) the manager trusts for TLS to the Keyorix
+# server(s) in allowedServers, for a server behind a private CA. The image trusts public
+# roots only; without this, a private-CA server fails with a certificate error (there is
+# no skip-verify option). Set exactly ONE source:
+#   pem:               the PEM text itself; the chart renders it into a ConfigMap.
+#   existingConfigMap: name of a ConfigMap in the release namespace holding the bundle.
+#   existingSecret:    name of a Secret in the release namespace holding the bundle.
+# key is the entry inside existingConfigMap / existingSecret (default ca.crt). The bundle
+# is mounted read-only at /etc/keyorix-operator/ca/ca.crt and SSL_CERT_FILE points at it.
+# The manager reads it at start: after changing a referenced ConfigMap or Secret, run
+# `kubectl rollout restart` on the operator Deployment (an inline pem change rolls the
+# pod by itself). A referenced object that does not exist keeps the pod from starting.
+#   caBundle:
+#     existingConfigMap: keyorix-ca
+caBundle:
+  pem: ""
+  existingConfigMap: ""
+  existingSecret: ""
+  key: ca.crt
+
 serviceAccount:
   create: true
   # name overrides the generated ServiceAccount name.

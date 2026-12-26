@@ -53,6 +53,14 @@ type DatabaseConfig struct {
 	// backend.
 	Fdatasync bool `yaml:"fdatasync"`
 
+	// SchemaFloorCheckInterval is how often a running server re-reads the
+	// schema compatibility floor (ADR-101 amendment 2026-12-25) and shuts
+	// down when a newer binary has raised it above this binary's schema
+	// epoch. A Go duration; empty is DefaultSchemaFloorCheckInterval; outside
+	// [MinSchemaFloorCheckInterval, MaxSchemaFloorCheckInterval] refuses to
+	// start. Read it through EffectiveSchemaFloorCheckInterval.
+	SchemaFloorCheckInterval string `yaml:"schema_floor_check_interval"`
+
 	// PostgreSQL — use DSN directly or set individual fields
 	DSN      string `yaml:"dsn"` // e.g. "host=localhost user=keyorix dbname=keyorix port=5432 sslmode=require"
 	Host     string `yaml:"host"`
@@ -493,6 +501,9 @@ func validateStorageSection(c *Config) error {
 	// ADR-112 Amendment 8, Decision 1: audit_sync_interval in range, and only
 	// on SQLite standard.
 	if err := c.Storage.Database.validateAuditSyncInterval(c.Storage.Type); err != nil {
+		return err
+	}
+	if _, err := c.Storage.Database.EffectiveSchemaFloorCheckInterval(); err != nil {
 		return err
 	}
 	// ADR-112 Amendment 4: a compliance profile refuses insecure_audit_skip_reads.

@@ -69,3 +69,32 @@ func TestBuildFreshAccessPlan_UnreadableAttachedPolicyRefusesTheAllow(t *testing
 		}
 	}
 }
+
+// An AppRole role LIST Vault refuses must stop plan-access (and apply-access, audit-access, which
+// share the read) with an error naming the path and the capability, not yield an empty plan that
+// reads as "nothing to migrate" (#6104).
+func TestBuildFreshAccessPlan_DeniedAppRoleListIsAnError(t *testing.T) {
+	vault := &fakeAccessVault{forbidden: map[string]bool{"LIST /v1/auth/approle/role": true}}
+	vsrv := httptest.NewServer(vault)
+	defer vsrv.Close()
+	ksrv := httptest.NewServer(&fakeAccessKeyorix{})
+	defer ksrv.Close()
+	ctx := context.Background()
+	vc, err := healthscan.New(ctx, healthscan.Config{Addr: vsrv.URL, Token: "vault-token"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := newAPIClient(ksrv.URL, "pat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := buildFreshAccessPlan(ctx, vc, accesstarget.New(api), "", nil)
+	if err == nil {
+		t.Fatalf("denied AppRole role LIST built a plan with %d items and no error", len(plan.Items))
+	}
+	for _, want := range []string{"auth/approle/role/", `"list"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q lacks %q", err, want)
+		}
+	}
+}

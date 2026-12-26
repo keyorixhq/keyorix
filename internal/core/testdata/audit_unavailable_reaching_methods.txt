@@ -96,6 +96,7 @@ InviteMember
 InviteToProject
 InviteToProjectWithLink
 IssueLease
+IssueLeaseByRef
 IssueMachineToken
 IssueSetupToken
 LiftLegalHold

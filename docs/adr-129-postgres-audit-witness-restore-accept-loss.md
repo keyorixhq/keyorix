@@ -133,6 +133,15 @@ is compared by count, seal count and head hash, never by signature (`auditWitnes
 witness written before `rotate-kek` still counts what it certified. The anchors are what is
 re-published under the new key (ADR-127 §5.5).
 
+**Correction 2026-12-25 (KEYS-ROTATE-REAL-BOOT-1, #6114), to the correction above:** on SQLite
+the key change now mirrors the high-water mark it re-signs under the new key into the host witness
+file, as every other mark write does (`resignCarriedHighWater` in
+`internal/core/audit_key_transition.go`; the witness path is set in
+`internal/encryptionops/audit_transition.go`). Before, the witness kept the old key version and
+`verify-audit` with the new key alone read INDETERMINATE. The comparison is unchanged: by count,
+seal count and head hash, and a witness that certifies more than the database is left in place.
+Proven by `TestRotateKEK_HostWitnessVerifiesUnderNewKeyAlone` (`internal/encryptionops`).
+
 **Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), the audit id floor on a rollback restore:** a
 restore that rolls the database back with `--allow-rollback` keeps the ids the lost events used
 vacant: in the transaction that loads the archive, the audit id is moved past the highest head known

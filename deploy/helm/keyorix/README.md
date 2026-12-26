@@ -113,7 +113,7 @@ existing release or `existingSecret` keeps working on upgrade.
 | `web.image.tag` | chart `appVersion` | Web UI image tag (same default/precedence as `server.image.tag`). |
 | `server.keysPersistence.*` | 1Gi RWO | The encryption-keys PVC (`resource-policy: keep`). |
 | `web.enabled` | `true` | Deploy the UI (with a k8s-adapted nginx that proxies to the server Service). |
-| `ingress.*` | disabled | Ingress for the web UI. |
+| `ingress.*` | disabled | Ingress for the web UI. `ingress.controllerAccessLog` (default `false`) switches the ingress-nginx access log off for it: that log format cannot mask setup tokens or OIDC codes per Ingress ([proxy access logs](../../../docs/operator/proxy-access-logs.md)). |
 | `postgresql.enabled` | `true` | Bundled Postgres for evaluation. |
 | `postgresql.auth.password` | — | Required when bundled DB is enabled. |
 | `postgresql.settings` | `{}` | Extra bundled-Postgres settings (`postgres -c key=value`). Durability and secure-baseline settings are refused; see `values.yaml` and docs/PERFORMANCE.md. |

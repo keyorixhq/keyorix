@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 16
+const currentSchemaEpoch = 17
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -164,6 +164,11 @@ const schemaEpochMetadataKey = "schema_epoch"
 // before it writes) has opened the database. No released binary is epoch 15 (v0.97.0 is
 // epoch 10 and already refused by floor 15), so this costs no release. The same
 // scale-to-zero rule applies (docs/upgrading.d/audit-restart-rolling-update.md).
+//
+// Epoch 17 (dynamic_secret_leases.issued_by_user_id and issued_by_machine_identity_id,
+// ADR-061 Amendment 1 §4) leaves it at 16: nullable columns an epoch-16 replica never
+// writes, so a lease it issues has no recorded issuer and revoke-own refuses it (the
+// safe direction); secrets.write holders revoke it exactly as before.
 const minCompatibleSchemaEpoch = 16
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's

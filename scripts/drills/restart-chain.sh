@@ -4,8 +4,10 @@
 # row that has no original copy (RESTART-CHAIN-DRILL-1; ADR-134, #4824; AUDIT-RESTART-CMD-2).
 #
 # The real binaries, the way an operator drives them (docs/operator/audit-chain-break-runbook.md):
-#   1. a certified deployment reads VALID offline; a recovery key is generated and a signed anchor
-#      (export-checkpoint) is taken before the change;
+#   1. a fresh install's first start mints the audit deployment id ("... (marker audit event #N)"), a
+#      later start loads it ("bound to deployment", DEPLOYBIND-3); the certified trail reads VALID
+#      offline; a recovery key is generated and a signed anchor (export-checkpoint) is taken before
+#      the change;
 #   2. one audit row is changed in place behind keyorix's back: `verify-audit` exits 1 (BROKEN);
 #   3. `admin audit restart-chain` without --confirm prints the plan and its digest and writes
 #      nothing; a wrong plan digest writes nothing either;
@@ -17,9 +19,8 @@
 #      the chain reads BROKEN offline and online naming `--resume-seal <digest>`, a run on
 #      --confirm alone writes nothing, and `--resume-seal <digest>` completes it: RESTARTED again.
 #
-# Exit codes: 0 = RESTART-CHAIN DRILL PASSED; 1 = a step failed; 77 = BLOCKED: the plan step is
-# refused because the trail is not bound to a deployment id (DEPLOYBIND-2 has not landed, so no
-# server-written trail can be restarted yet). 77 is not a pass: the drill has not run.
+# Exit codes: 0 = RESTART-CHAIN DRILL PASSED; 1 = a step failed. A plan refused as "not bound to a
+# deployment id" is a failure: the server binds the trail it writes (DEPLOYBIND-3).
 #
 # Usage: [DRILL_BACKEND=postgres DRILL_PG_DSN_FILE=a.txt] [DRILL_SERVER_BIN=... DRILL_CLI_BIN=...] \
 #        scripts/drills/restart-chain.sh
@@ -99,18 +100,12 @@ restart() {
     printf '%s\n' "$RK" | inst_admin "$I" audit restart-chain --recovery-key - "$@" >"$log" 2>&1
 }
 
-# blocked_check <log>: the plan was refused because the trail has no deployment id (DEPLOYBIND-2
-# has not landed). That is a blocker for the drill, not a failure of it and not a pass: say so and
-# exit 77.
-blocked_check() {
-    if grep -q "the trail is not bound to a deployment id" "$1"; then
-        echo "BLOCKED: deployment id not bound" >&2
-        echo "    $(grep -m1 'not bound to a deployment id' "$1" | sed 's/^ *//' | cut -c1-200)" >&2
-        echo "    the trail the server wrote has no deployment id, so restart-chain refuses to plan it;" >&2
-        echo "    the drill cannot run until DEPLOYBIND-2 (the server minting the id) has merged" >&2
-        # shellcheck disable=SC2034  # read by drill_cleanup (lib.sh): a blocked run is not a failed one
-        DRILL_FAILED=0
-        exit 77
+# bound_check <log>: the plan must not be refused as "not bound to a deployment id": the server
+# mints the id on its first start (DEPLOYBIND-3), so a trail it wrote is always bound.
+bound_check() {
+    if grep -q "not bound to a deployment id" "$1"; then
+        cat "$1" >&2
+        fail "the plan refused the server-written trail as not bound to a deployment id"
     fi
 }
 
@@ -138,11 +133,21 @@ step "1. provision with a 2s checkpoint schedule, seed, certify, recovery key, s
 inst_new "$I" "$P"
 printf '\naudit_checkpoints:\n  schedule: "2s"\n' >>"$d/keyorix.yaml"
 srv_start "$I" "$P"
+grep -q 'audit trail bound to deployment .* (marker audit event #[0-9]*)' "$d/server.log" \
+    || { tail -30 "$d/server.log" >&2; fail "the first start did not mint the deployment id"; }
+ok "$(grep -m1 -o 'audit trail bound to deployment .*' "$d/server.log")"
 seed_data "$I" "$P"
 login_admin "$I" "$P"
 cli "$I" "$P" audit checkpoint >/dev/null || fail "audit checkpoint failed"
 wait_status valid 60
 srv_stop "$I"
+: >"$d/server.log"
+srv_start "$I" "$P"
+grep -q 'audit trail bound to deployment [^ ]*$' "$d/server.log" \
+    || { tail -30 "$d/server.log" >&2; fail "the second start did not load the deployment id"; }
+ok "second start: $(grep -m1 -o 'audit trail bound to deployment .*' "$d/server.log")"
+srv_stop "$I"
+ok "stored id rows: $(db_query "SELECT COUNT(*) FROM system_metadata WHERE key = 'audit_deployment_id'")"
 inst_admin "$I" audit export-checkpoint-key --output ./ckpt.key >/dev/null || fail "export-checkpoint-key failed"
 inst_admin "$I" audit export-checkpoint --output ./anchor-before-change.json >/dev/null || fail "export-checkpoint failed"
 offline 0
@@ -168,7 +173,7 @@ CP1="$(db_query "SELECT COUNT(*) FROM audit_checkpoints")"
 if restart "$DRILL_DIR/rc-plan.log" "${common[@]}"; then
     fail "restart-chain wrote without --confirm"
 fi
-blocked_check "$DRILL_DIR/rc-plan.log"
+bound_check "$DRILL_DIR/rc-plan.log"
 expect_refused "$DRILL_DIR/rc-plan.log" "nothing was written" "the plan without --confirm"
 DIGEST="$(plan_digest "$DRILL_DIR/rc-plan.log")"
 [ -n "$DIGEST" ] || { cat "$DRILL_DIR/rc-plan.log" >&2; fail "the plan does not print its digest"; }
@@ -216,7 +221,7 @@ common2=(--expect-first-broken-id "$ROW" --operator drill-oncall --approver dril
 if restart "$DRILL_DIR/rc2-plan.log" "${common2[@]}"; then
     fail "restart-chain wrote without --confirm (second restart)"
 fi
-blocked_check "$DRILL_DIR/rc2-plan.log"
+bound_check "$DRILL_DIR/rc2-plan.log"
 DIGEST2="$(plan_digest "$DRILL_DIR/rc2-plan.log")"
 [ -n "$DIGEST2" ] || { cat "$DRILL_DIR/rc2-plan.log" >&2; fail "the second plan does not print its digest"; }
 # A real failure of the write after the record and the genesis row: a database trigger refuses the

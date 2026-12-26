@@ -971,6 +971,12 @@ Decision 1 (implemented):
   `TestSQLiteWALSync_RepeatedFailureFailsClosedToStrict`,
   `TestSQLiteWALSync_KillMinus9LosesNothingAcknowledged` (kill -9 with the task
   running: nothing acknowledged lost, chain valid), `TestSQLiteWALSyncTracker_*`.
+- Added 2026-12-26 (see the note below):
+  `TestSQLiteWALSync_PowerCutUnderSustainedLoadLosesAtMostOneInterval` (loss
+  bound under load), `TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline`,
+  `TestSQLiteWALSync_StalledFsyncReturningLate`,
+  `TestSQLiteWALSync_CloseDoesNotWaitForAHungFsync` (hung sync), and
+  `scripts/powercut` `TestCheckStandardTail` (the real-cut acceptance rule).
 - Config: `internal/config/audit_sync_interval_test.go` (default, range, refused
   on PostgreSQL and SQLite `strict`, settings-diff value).
 - `GET /system/info`: `TestMakeSystemInfoHandler_ReportsAuditSync`.
@@ -986,6 +992,64 @@ Decision 2 (not implemented; to write with it):
   the power-state override active stays VALID.
 - Power-loss behaviour stays "pending e2e VM (dm-flakey)", as in Amendment 7: no
   claim beyond the WAL-prefix argument is made without that test.
+
+### Note (2026-12-26): Decision 1 built and measured; the rule for a hung sync
+
+Decision 1 (R1.20) is on main (`internal/storage/factory_sqlite_wal_sync.go`) and is
+now measured under load, not only after an idle interval.
+
+- **What is lost at most.** Only successful read audits committed on the NORMAL
+  connection, and only as a tail: rows acknowledged since the last completed
+  fsync of the `-wal` file. Every FULL commit (writes, denials, failures, admin
+  events), every row before the last fsync, and the chain over the survivors
+  are kept. The oldest lost row is younger than one `audit_sync_interval` plus
+  the time of one fsync. `TestSQLiteWALSync_PowerCutUnderSustainedLoadLosesAtMostOneInterval`
+  holds the bound "younger than the interval + 100 ms" as a permanent test: a
+  read audit every 10 ms for 1.3 s, a simulated power cut every 50 ms. Measured
+  on the developer machine (macOS, APFS) on 2026-12-26: at 100 ms at most 6 rows
+  lost, the oldest 59 ms old (bound 200 ms); at 500 ms at most 41 rows, the oldest
+  450 ms old (bound 600 ms). A real power cut is the separate
+  `scripts/powercut` standard mode (`run-dmflakey.sh --standard`), whose verify
+  accepts a lost tail within the interval + `-slack` (default 100 ms) and
+  nothing else.
+- **Real power cut, 2026-12-26: failed the 100 ms slack.** One run on the e2e VM
+  (dm-flakey `drop_writes` on ext4 over a loop device, kernel 6.12, interval
+  500 ms): 15 read audits lost, all a tail (no gap), chain valid, e2fsck clean,
+  positive control red as it must be. The oldest lost row had been acknowledged
+  624 ms before the cut, so it was over the 600 ms window. Cause, from the
+  acknowledgement times: the fsync that would have covered it began on its tick
+  about 215 ms before the cut and had not finished. fsync on that disk measures
+  p50 42 ms and p99 192 ms (strict commit bench, same VM). The loss bound on
+  real disks is therefore one interval plus one fsync. A fixed 100 ms only
+  holds on fast disks. The longest a stalled fsync can delay it is the
+  three-interval deadline, after which the server fails closed. The
+  "pending e2e VM" lines of Amendments 7 and 8 stay until a run passes.
+- **A hung sync.** Failures that return an error were already bounded (three in
+  a row fail closed). A disk that hangs inside fsync returned nothing, so before
+  this note the task counted no failure, never failed closed, and held the mutex
+  that `GET /system/info` and shutdown waited on: the window grew without bound
+  and without an error. The rule now:
+  1. One fsync has a deadline of three intervals. When it passes, the task
+     counts one failure and one stall (`keyorix_audit_wal_sync_stalls_total`,
+     `security.audit_sync.stalls_total`), logs one `ERROR`, and fails closed to
+     `strict` until restart (the tracker's existing `FailClosedToStrict`).
+  2. No second fsync starts while the stalled one hangs. Status is read from
+     atomics with no lock the fsync holds, so `GET /system/info` answers,
+     showing `stalled_since`.
+  3. If the stalled fsync returns later with success, it is counted and marks
+     durable the commits counted before it began (an fsync covers every earlier
+     frame, so this is safe). A late error is only logged, since the stall was
+     already counted. In both cases audit stays `strict` until restart: a disk
+     that stalled once does not get the NORMAL connection back.
+  4. Shutdown waits for the task's final sync for at most two deadlines and not
+     at all for an fsync that has already stalled. `Close` then returns an
+     error saying the rows since the last sync may not be durable.
+  The deadline is a hang detector and not a speed limit. At the lowest
+  interval (10 ms, deadline 30 ms) a slow but working disk can trip it. That is
+  the safe direction (strict, slower reads), and the upgrade note says so.
+  Enforcement: `TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline`,
+  `TestSQLiteWALSync_StalledFsyncReturningLate`,
+  `TestSQLiteWALSync_CloseDoesNotWaitForAHungFsync`.
 
 ### Open questions
 

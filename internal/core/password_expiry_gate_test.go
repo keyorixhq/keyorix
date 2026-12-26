@@ -38,7 +38,7 @@ func TestEnforcePasswordExpiryGate(t *testing.T) {
 		user := &models.User{ID: 1, AccountState: AccountActive, PasswordChangedAt: &expiryExpired}
 		require.NoError(t, c.enforcePasswordExpiryGate(ctx, user))
 		assert.Equal(t, AccountActive, user.AccountState)
-		ms.AssertNotCalled(t, "SetAccountState", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		ms.AssertNotCalled(t, "SetAccountStateIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("no-op when password is not yet expired", func(t *testing.T) {
@@ -47,7 +47,7 @@ func TestEnforcePasswordExpiryGate(t *testing.T) {
 		user := &models.User{ID: 1, AccountState: AccountActive, PasswordChangedAt: &expiryRecent}
 		require.NoError(t, c.enforcePasswordExpiryGate(ctx, user))
 		assert.Equal(t, AccountActive, user.AccountState)
-		ms.AssertNotCalled(t, "SetAccountState", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		ms.AssertNotCalled(t, "SetAccountStateIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("no-op when already password_reset_required", func(t *testing.T) {
@@ -56,7 +56,7 @@ func TestEnforcePasswordExpiryGate(t *testing.T) {
 		user := &models.User{ID: 1, AccountState: AccountPasswordResetRequired, PasswordChangedAt: &expiryExpired}
 		require.NoError(t, c.enforcePasswordExpiryGate(ctx, user))
 		assert.Equal(t, AccountPasswordResetRequired, user.AccountState)
-		ms.AssertNotCalled(t, "SetAccountState", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		ms.AssertNotCalled(t, "SetAccountStateIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("no-op when suspended", func(t *testing.T) {
@@ -65,7 +65,7 @@ func TestEnforcePasswordExpiryGate(t *testing.T) {
 		user := &models.User{ID: 1, AccountState: AccountSuspended, PasswordChangedAt: &expiryExpired}
 		require.NoError(t, c.enforcePasswordExpiryGate(ctx, user))
 		assert.Equal(t, AccountSuspended, user.AccountState)
-		ms.AssertNotCalled(t, "SetAccountState", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		ms.AssertNotCalled(t, "SetAccountStateIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("no-op when pending_first_login", func(t *testing.T) {
@@ -74,19 +74,19 @@ func TestEnforcePasswordExpiryGate(t *testing.T) {
 		user := &models.User{ID: 1, AccountState: AccountPendingFirstLogin, PasswordChangedAt: &expiryExpired}
 		require.NoError(t, c.enforcePasswordExpiryGate(ctx, user))
 		assert.Equal(t, AccountPendingFirstLogin, user.AccountState)
-		ms.AssertNotCalled(t, "SetAccountState", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		ms.AssertNotCalled(t, "SetAccountStateIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("transitions active user to password_reset_required on expiry", func(t *testing.T) {
 		ms := new(MockStorage)
 		c := newExpiryCore(ms)
 		user := &models.User{ID: 7, AccountState: AccountActive, PasswordChangedAt: &expiryExpired}
-		ms.On("SetAccountState", ctx, uint(7), AccountPasswordResetRequired, expiryFixed).Return(nil)
+		ms.On("SetAccountStateIfMatches", ctx, uint(7), AccountActive, AccountPasswordResetRequired, expiryFixed).Return(true, nil)
 		expectExpiryGateOwedRow(ms)
 		require.NoError(t, c.enforcePasswordExpiryGate(ctx, user))
 		assert.Equal(t, AccountPasswordResetRequired, user.AccountState)
 		assert.Equal(t, expiryFixed, user.UpdatedAt)
-		ms.AssertCalled(t, "SetAccountState", ctx, uint(7), AccountPasswordResetRequired, expiryFixed)
+		ms.AssertCalled(t, "SetAccountStateIfMatches", ctx, uint(7), AccountActive, AccountPasswordResetRequired, expiryFixed)
 		ms.AssertCalled(t, "LogAuditEvent", mock.Anything, mock.MatchedBy(isExpiryGateRow))
 	})
 
@@ -95,7 +95,7 @@ func TestEnforcePasswordExpiryGate(t *testing.T) {
 		c := newExpiryCore(ms)
 		user := &models.User{ID: 7, AccountState: AccountActive, PasswordChangedAt: &expiryExpired}
 		storageErr := errors.New("db unreachable")
-		ms.On("SetAccountState", ctx, uint(7), AccountPasswordResetRequired, expiryFixed).Return(storageErr)
+		ms.On("SetAccountStateIfMatches", ctx, uint(7), AccountActive, AccountPasswordResetRequired, expiryFixed).Return(false, storageErr)
 		err := c.enforcePasswordExpiryGate(ctx, user)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to enforce password expiry")
@@ -123,7 +123,7 @@ func TestLogin_ExpiredPassword(t *testing.T) {
 	}
 
 	ms.On("GetUserByUsername", ctx, "expireduser").Return(user, nil)
-	ms.On("SetAccountState", ctx, uint(7), AccountPasswordResetRequired, expiryFixed).Return(nil)
+	ms.On("SetAccountStateIfMatches", ctx, uint(7), AccountActive, AccountPasswordResetRequired, expiryFixed).Return(true, nil)
 	sessionRow := &models.Session{ID: 1, UserID: 7, SessionToken: "tok"}
 	ms.On("CreateSession", ctx, mock.AnythingOfType("*models.Session")).Return(sessionRow, nil)
 	ms.On("LogAuditEvent", ctx, mock.MatchedBy(isAuthLoginEvent)).Return(nil) // committed with the session (LOGIN-OUTAGE-SALVAGE-1)
@@ -138,7 +138,7 @@ func TestLogin_ExpiredPassword(t *testing.T) {
 	assert.NotNil(t, session)
 	assert.Equal(t, AccountPasswordResetRequired, returnedUser.AccountState,
 		"Login must gate the returned user to password_reset_required when password is expired")
-	ms.AssertCalled(t, "SetAccountState", ctx, uint(7), AccountPasswordResetRequired, expiryFixed)
+	ms.AssertCalled(t, "SetAccountStateIfMatches", ctx, uint(7), AccountActive, AccountPasswordResetRequired, expiryFixed)
 }
 
 // TestLogin_ExpiredPassword_StorageError verifies that Login fails closed when the
@@ -158,7 +158,7 @@ func TestLogin_ExpiredPassword_StorageError(t *testing.T) {
 		PasswordChangedAt: &expiryExpired,
 	}
 	ms.On("GetUserByUsername", ctx, "expireduser").Return(user, nil)
-	ms.On("SetAccountState", ctx, uint(7), AccountPasswordResetRequired, expiryFixed).Return(errors.New("db down"))
+	ms.On("SetAccountStateIfMatches", ctx, uint(7), AccountActive, AccountPasswordResetRequired, expiryFixed).Return(false, errors.New("db down"))
 
 	c := NewKeyorixCore(ms)
 	c.now = func() time.Time { return expiryFixed }
@@ -198,7 +198,7 @@ func TestLogin_NotExpired_NoStateChange(t *testing.T) {
 	_, returnedUser, loginErr := c.Login(ctx, &LoginRequest{Username: "freshuser", Password: "Secret#Passw0rd!"})
 	require.NoError(t, loginErr)
 	assert.Equal(t, AccountActive, returnedUser.AccountState)
-	ms.AssertNotCalled(t, "SetAccountState", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	ms.AssertNotCalled(t, "SetAccountStateIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func isAuthLoginEvent(e *models.AuditEvent) bool { return e.EventType == "auth.login" }

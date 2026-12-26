@@ -1818,7 +1818,7 @@ those reports use, not a config key: the only key is `session.absolute_ttl: "0"`
 removing it restores the 12h default. `admin validate --posture` also warns when
 `absolute_ttl` is longer than 7 days (168h) and when `access_ttl` is longer than 24h. Upgrade
 note, including how sessions open at the upgrade are treated:
-[upgrading.d/session-absolute-ttl-default-12h.md](upgrading.d/session-absolute-ttl-default-12h.md).
+[UPGRADING.md §6zzr](UPGRADING.md#6zzr-sessions-end-12-hours-after-login-by-default).
 
 ### "Last used" / "last seen" freshness (not configurable)
 

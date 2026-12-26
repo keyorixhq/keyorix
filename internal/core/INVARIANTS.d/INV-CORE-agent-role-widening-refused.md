@@ -1,7 +1,8 @@
 - **INV-CORE-agent-role-widening-refused** A role that a machine identity of type `agent`
   holds (at any scope, in any state) never gains an admin-tier permission (`roleIsAdminTier`:
   secrets.delete, secrets.admin, roles.assign/write/delete, users.write/delete,
-  system.write/admin). `AssignPermissionToRole` and `UpdateRole` refuse that widening inside
+  system.write/admin) or `secrets.write` (owner decision 2026-12-25; both through
+  `roleGrantsAgentForbiddenPermission`, grant and edit alike). `AssignPermissionToRole` and `UpdateRole` refuse that widening inside
   the role edit's transaction with the role row locked (`requireNoAgentHoldsAdminWidening`,
   `ErrAgentRoleWideningDenied`, the text names the agent count), and `AssignMachineRole`
   repeats its agent admin-tier check under the same lock in its own transaction, so a grant
@@ -14,4 +15,4 @@
   Amendment 1 §2 b, #5811.
   Guard: `internal/core` `TestAgentRoleWidening_AssignPermissionToRoleRefused`,
   `TestAgentRoleWidening_UpdateRoleRefused`, `TestAgentRoleWidening_UnaffectedEditsAllowed`,
-  `TestAgentRoleWidening_GrantRecheckedInTransaction`.
+  `TestAgentRoleWidening_GrantRecheckedInTransaction`, `TestAgentRole_SecretsWriteRefused`.

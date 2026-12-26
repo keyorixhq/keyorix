@@ -1,0 +1,5 @@
+### Security
+- **Private CA expiry notice from 180 days before the CA's end.** With `server.certificates.source: private-ca`, `keyorix-server admin validate --posture` reports a `tls-certificate` deviation from 180 days before the CA's end (the earlier of its root's and its issuer's end) and after it, and the running server logs a warning once a day naming the date and the `admin tls rotate-ca` steps. The existing log line at most 90 days before the issuer's end stays. A server that refuses to start because its CA has ended now says so in the refusal, with the date. Guarded by `TestSource_ExpiryNoticeFrom180Days`, `TestOpen_ExpiredCARefusalNamesTheDate` (`internal/privateca`) and `TestPrivateCAExpiryPosture` (`server/admin`).
+
+### Documentation
+- **ADR-126: CA publication endpoint, 30-day transition window and successor statement struck as not built, not planned** (decision D6 (a), 2026-12-25). The built staged rotation (`admin tls rotate-ca --confirm`, then `--activate --confirm`, roots published by `admin tls status --ca-pem` and `export_ca_file`) is the documented flow.

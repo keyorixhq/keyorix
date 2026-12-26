@@ -146,11 +146,11 @@ func TestAgentRoleWidening_UpdateRoleRefused(t *testing.T) {
 	t.Parallel()
 	w := newAgentWideningWorld(t)
 	agent := w.machine("agent-1", MachineTypeAgent)
-	role := w.customRole("agent_rw", "secrets.read", "secrets.write")
+	role := w.customRole("agent_rw", "secrets.read", "dynamic_secrets.lease")
 	w.grant(agent, role)
 
 	t.Run("add only", func(t *testing.T) {
-		want := []uint{w.perm("secrets.read"), w.perm("secrets.write"), w.perm("roles.write")}
+		want := []uint{w.perm("secrets.read"), w.perm("dynamic_secrets.lease"), w.perm("roles.write")}
 		_, _, err := w.c.UpdateRole(w.ctx, w.adminID, &models.Role{ID: role.ID, Name: role.Name, Description: "wider"}, &want)
 		w.requireWideningRefused(err, role.Name, "roles.write", "1 agent identity")
 		assert.NotContains(t, err.Error(), "storage", "a policy refusal, not reported as a storage failure")
@@ -163,7 +163,7 @@ func TestAgentRoleWidening_UpdateRoleRefused(t *testing.T) {
 		_, _, err := w.c.UpdateRole(w.ctx, w.adminID, &models.Role{ID: role.ID, Name: role.Name, Description: "wider"}, &want)
 		w.requireWideningRefused(err, role.Name, "secrets.delete", "1 agent identity")
 		assert.ErrorIs(t, err, ErrMutationPartiallyApplied)
-		assert.False(t, w.roleHas(role, "secrets.write"), "the removal committed")
+		assert.False(t, w.roleHas(role, "dynamic_secrets.lease"), "the removal committed")
 		assert.False(t, w.roleHas(role, "secrets.delete"), "the addition did not")
 		assert.False(t, w.agentMay(agent, "secrets.delete"))
 	})
@@ -180,9 +180,9 @@ func TestAgentRoleWidening_UnaffectedEditsAllowed(t *testing.T) {
 
 	held := w.customRole("agent_held", "secrets.read")
 	w.grant(agent, held)
-	require.NoError(t, w.c.AssignPermissionToRole(w.ctx, w.adminID, held.ID, w.perm("secrets.write"), false),
+	require.NoError(t, w.c.AssignPermissionToRole(w.ctx, w.adminID, held.ID, w.perm("dynamic_secrets.lease"), false),
 		"a non-administrative permission")
-	assert.True(t, w.agentMay(agent, "secrets.write"))
+	assert.True(t, w.agentMay(agent, "dynamic_secrets.lease"))
 
 	svcRole := w.customRole("service_held", "secrets.read")
 	w.grant(svc, svcRole)

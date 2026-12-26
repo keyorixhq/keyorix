@@ -250,6 +250,7 @@ func TestDeleteProject_RealStorage_DisablesDynamicSecretConfigsAndRevokesLeases(
 	})
 	require.NoError(t, err)
 
+	seedActiveActors(t, db, 7) // IssueLease refuses an actor with no active account (#4159)
 	lease, err := c.IssueLease(ctx, cfg.ID, 0, 7)
 	require.NoError(t, err)
 

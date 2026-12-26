@@ -75,3 +75,37 @@ own ADR; nothing changes default behaviour until built.
   evidence/audit integrity.
 
 **Amendment (docs correction, 2026-12-17):** the verify side lives in `pkg/trust`, `pkg/bundleverify` and `pkg/licenseverify`; `bundle build` and `license issue` are no longer in the public CLI, and signing today is done with `scripts/airgap-proof/airgapkit` (test keys only), with a production signing tool planned (no date). Found by TRUST-AUDIT-1; status and decision unchanged.
+
+## Key validity end and what it signed
+
+**Amendment (decision D1 (a), 2026-12-25).** Every trust key line carries a validity end
+(`keyID=base64@YYYY-MM-DD`); a binary refuses the key from 00:00 UTC of the next day by its own
+clock (`ErrKeyExpired`, `pkg/trust/trust.go:52-55`, message built at `pkg/trust/trust.go:251`;
+`TestVerify_KeyValidityEnd` in `pkg/trust/validity_test.go`). From then on every bundle and
+every licence signed with that key is refused, also ones signed before the date: a licence
+whose own `not_after` is later evaluates to `invalid` (`pkg/licenseverify/licenseverify.go:257-258`),
+and because `keyorix bundle import` is gated by the licence (`cli/cmd/bundle.go:266-275`) the
+import of the bundle that would bring the successor key is refused too. A new bundle under an
+expired update key is refused by design (`TestImportAfterKeyExpiry` in
+`pkg/bundleverify/rotation_expiry_test.go`). An air-gapped site receives new keys only inside a
+new binary.
+
+Decision: keep the hard cut-off, the only revocation-like control a shipped binary has, and add
+three machine-checked rules before the first key is issued:
+
+1. The issuing tool refuses a licence whose `not_after` is later than its signing key's
+   validity end.
+2. The release key gate refuses to build when a purpose has no key valid for the whole support
+   period ([ADR-067](adr-067-release-lifecycle-support-policy.md)) of the line being built.
+3. A release built within a fixed margin of a key's end must embed the successor key.
+
+The dates of the first keys are therefore chosen from the support period of the lines that will
+embed them, not 2028-06-30 by default ([operations/trust-key-custody.md](operations/trust-key-custody.md#validity-end-per-key)).
+None of the three rules is built yet; until they are, the custodian checks them by hand at
+issuance and at release. The compromise procedure for this model is
+[operations/incident-response.md section 6](operations/incident-response.md#6-signing-and-trust-key-rotation-issue-4889).
+
+Rejected: accepting a signature after the key's end when the artefact's own signed date is
+before it (the date is signed by the same key, so a stolen key can backdate, and the cut-off
+stops being a control); keys without a validity end (removes the only time limit on a stolen
+key). Source: FABLE-INFOSEC-SUPPLY-1 F1, decision D1.

@@ -64,11 +64,10 @@ var loginStateWriters = map[string]string{
 	// Writes that never block login.
 	"account_state.go:ReactivateUser":                "never:target state is active",
 	"account_state.go:RequirePasswordReset":          "never:target state is password_reset_required (restricted, still logs in)",
-	"account.go:applyNewPassword":                    "never:clearRestrictionOnPasswordChange only clears a restriction or keeps the state",
+	"account.go:settlePasswordWriteState":            "never:the password write of applyNewPassword and completePasswordSetup; clearRestrictionOnPasswordChange only clears a restriction or keeps the state, conditionally on the state read (D-1)",
 	"account.go:setPasswordResetRequiredAfterMatch":  "never:target state is password_reset_required",
 	"mfa_reset_effect.go:ResetMFACredentialsInTx":    "never:target state is password_reset_required",
 	"reissue_otp.go:ReissueOneTimePassword":          "never:target state is password_reset_required",
-	"setup_consume.go:completePasswordSetup":         "never:clearRestrictionOnPasswordChange only clears a restriction or keeps the state",
 	"setup_consume.go:removeInvitationAcceptAccount": "never:soft-deletes an account created by the same failed invitation accept, before any session is minted; it holds no credential",
 	"sso.go:completeIdPFirstLogin":                   "never:pending_first_login to active",
 	"users.go:RestoreUser":                           "never:restores to is_active=true, password_reset_required",

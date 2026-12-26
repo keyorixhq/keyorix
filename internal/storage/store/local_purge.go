@@ -342,12 +342,20 @@ func (ls *LocalStorage) PurgeDeletedSecretsBefore(ctx context.Context, before ti
 	// too, not just a longer one; GetEffectiveRetentionDays (the same helper
 	// SetSecretRetentionOverride's own doc points callers to) then decides per row
 	// whether `before` (no override) or `now - override days` (override set) applies.
-	// now is a single wall-clock read for the whole sweep, not per-row, so every
-	// candidate in this run is judged against the same instant.
-	now := time.Now().UTC()
+	// now is a single clock read for the whole sweep, not per-row, so every
+	// candidate in this run is judged against the same instant: the database's
+	// clock on PostgreSQL (DatabaseNow, FABLE-INFOSEC-HA-1 F2), so the replica
+	// that runs the purge cannot judge purge_at by its own clock; the host's on SQLite.
 	var purgedIDs []uint
 	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		purgedIDs = nil // a retried closure must not carry a previous attempt's IDs
+		now, fromDB, err := databaseNow(tx)
+		if err != nil {
+			return err
+		}
+		if !fromDB {
+			now = hostClock().UTC()
+		}
 		var candidates []secretPurgeCandidate
 		if e := tx.Unscoped().Model(&models.SecretNode{}).
 			Select("id, deleted_at, retention_override_days, purge_at").

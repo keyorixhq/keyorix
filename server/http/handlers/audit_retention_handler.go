@@ -44,16 +44,7 @@ func (h *AdminJobsHandler) PurgeAuditLogsJob(w http.ResponseWriter, r *http.Requ
 		ActorID:       uc.UserID,
 	})
 	if err != nil {
-		if errors.Is(err, core.ErrInvalidAuditRetentionDays) {
-			sendError(w, "Bad Request", clientSafe(err), http.StatusBadRequest, nil)
-			return
-		}
-		if errors.Is(err, core.ErrLegalHoldActive) {
-			sendError(w, "ConflictError", "refusing to purge: a deployment-wide legal hold is active", http.StatusConflict, nil)
-			return
-		}
-		log.Printf("Error running purge-audit-logs job: %v", err)
-		sendError(w, "Error", clientSafe(err), http.StatusInternalServerError, nil)
+		writePurgeAuditLogsError(w, err)
 		return
 	}
 
@@ -61,4 +52,27 @@ func (h *AdminJobsHandler) PurgeAuditLogsJob(w http.ResponseWriter, r *http.Requ
 		"deleted_count": result.DeletedCount,
 		"cutoff_time":   result.CutoffTime,
 	}, "")
+}
+
+// writePurgeAuditLogsError maps a PurgeAuditLogs failure to its response: the
+// refusals (retention floor, legal hold, unfinished segment restart) are
+// client errors that deleted nothing; anything else is a 500 with the generic
+// message.
+func writePurgeAuditLogsError(w http.ResponseWriter, err error) {
+	if errors.Is(err, core.ErrInvalidAuditRetentionDays) {
+		sendError(w, "Bad Request", clientSafe(err), http.StatusBadRequest, nil)
+		return
+	}
+	if errors.Is(err, core.ErrLegalHoldActive) {
+		sendError(w, "ConflictError", "refusing to purge: a deployment-wide legal hold is active", http.StatusConflict, nil)
+		return
+	}
+	if errors.Is(err, core.ErrAuditRestartUnfinished) {
+		// The refusal names the --resume-seal digest the operator needs;
+		// it carries no storage detail (ADR-134 §10.2 row 19).
+		sendError(w, "ConflictError", err.Error(), http.StatusConflict, nil)
+		return
+	}
+	log.Printf("Error running purge-audit-logs job: %v", err)
+	sendError(w, "Error", clientSafe(err), http.StatusInternalServerError, nil)
 }

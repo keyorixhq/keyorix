@@ -157,6 +157,16 @@ func groupDynamicSecrets(ctx *smokeCtx) {
 		fmt.Sprintf("/api/v1/dynamic-secrets/configs/refused-admin-dsn?project_id=%d", ctx.projectID), nil, 200)
 	c.callExpect("GET", "GET /api/v1/dynamic-secrets/configs/{id}/leases", dc+"/leases", nil, 200)
 	c.callExpect("POST", "POST /api/v1/dynamic-secrets/configs/{id}/revoke-all", dc+"/revoke-all", nil, 200)
+
+	// ADR-061 A1 §4 agent routes, reached as the admin session: a malformed ref
+	// is 400 before any backend dial, an unknown lease id on revoke-own is the
+	// same 403 as another identity's lease, and the access view is for agent
+	// identities only. Issuing for real would dial the unreachable backend (502;
+	// see the lease-lifecycle skip in groupAdminAndSystem).
+	c.callExpect("POST", "POST /api/v1/dynamic-secrets/issue", "/api/v1/dynamic-secrets/issue?ref=not-a-ref", nil, 400)
+	c.callExpect("POST", "POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own",
+		"/api/v1/dynamic-secrets/leases/e2e-smoke-no-such-lease/revoke-own", nil, 403)
+	c.callExpect("GET", "GET /api/v1/agent/access", "/api/v1/agent/access", nil, 403)
 }
 
 // groupAccessRequests exercises the PROJECT-scoped access-request family

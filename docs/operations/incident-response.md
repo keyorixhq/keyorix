@@ -228,38 +228,68 @@ encryption path that writes undecryptable data, a key-handling bug.
   maintainer's laptop (mode 0600, outside any repository, never in CI secrets), with an
   encrypted backup off the laptop. Nothing signed with them is promised to customers.
   Custody (hardware token or HSM, off the laptop) is revisited before 1.0.
-- `pkg/trust` has no revocation list and no key expiry. A binary trusts every key it
-  embeds until it is replaced. `DefaultRegistry` accepts several `keyID=pubkey` entries,
-  so a new key can be added next to an old one, but only by shipping a new binary.
+- `pkg/trust` has no revocation list, but every key line carries a validity end
+  (`keyID=base64@YYYY-MM-DD`). A binary refuses the key from 00:00 UTC of the next day, by
+  its own clock (`ErrKeyExpired`, `pkg/trust/trust.go:52-55`; `TestVerify_KeyValidityEnd`
+  in `pkg/trust/validity_test.go`), and the release gate refuses a key line without a date
+  or with a date already past ([trust-key-custody.md](trust-key-custody.md#validity-end-per-key)).
+  The cut-off is hard: from that day every bundle and licence signed with the key is
+  refused, also ones signed before it. `DefaultRegistry` accepts several entries, so a
+  successor key can be added next to an old one, but only by shipping a new binary.
+- Decision of 2026-12-25 (D1 (a), [ADR-062](../adr-062-air-gap-updates.md#key-validity-end-and-what-it-signed)):
+  the hard cut-off stays, and three machine-checked rules are added before the first key
+  is issued: (1) the issuing tool refuses a licence whose `not_after` is later than its
+  key's validity end; (2) the release key gate refuses to build when a purpose has no key
+  valid for the whole support period of the line being built; (3) a release built within a
+  fixed margin of a key's end must embed the successor key. None of the three is built yet;
+  until they are, the custodian checks them by hand at issuance and at release.
 
 **Consequences for the plan, when keys exist:**
 
-1. Rotation means: generate a new key pair (`keyorix trust keygen` prints the ldflags
-   snippet) away from the machine that held the old one; build and verify a new release
-   with the new key set; ship it by routes the customers already trust.
-2. After a compromise, **old binaries keep trusting the old key**. Only replacing the
-   binary closes the exposure. Dropping the old key from the new build removes trust in
-   it; keeping it (an overlap period) keeps it. The decision and its reason go in the
-   record. Overlap policy: one release of overlap for a planned rotation (listed for
-   revisit before 1.0 in #4889); no overlap after a compromise, the new build drops the
-   compromised key at once.
-3. A forged bundle needs a delivery path to a customer. The advisory says that, without
+1. Rotation means: generate a new key pair (`keyorix trust keygen --valid-until <date>`
+   prints the line to commit, with its validity end) away from the machine that held the
+   old one; choose the date by rule (2) above; build and verify a new release with the new
+   key set; ship it by routes the customers already trust.
+2. After a compromise, **binaries already shipped keep trusting the old key until its
+   validity end**, by their own clock, or until they are replaced, whichever comes first. A
+   customer who sets the host clock back extends that (a residual risk in
+   [trust-key-custody.md](trust-key-custody.md)). Write the exposure window into the record
+   and the advisory as a date: the key's validity end. Overlap policy: one release of
+   overlap for a planned rotation (listed for revisit before 1.0 in #4889); no overlap
+   after a compromise, the new build drops the compromised key at once and embeds the
+   successor.
+3. **The hard cut-off works in both directions.** On the compromised key's validity end
+   every licence and bundle it signed stops working on every binary that still embeds it,
+   whatever the licence's own `not_after` says. So, after a compromise:
+   - Re-issue every licence signed with the compromised key under the successor key. By
+     rule (1) the new `not_after` is not later than the successor's validity end.
+   - A binary that does not know the successor key refuses everything the successor signs,
+     including the bundle that carries the replacement binaries. Air-gapped customers get
+     the replacement release by the release route (keyless checksums signature, offline
+     check in [`../operator/verifying-releases.md`](../operator/verifying-releases.md)),
+     which does not depend on the compromised key. After an update-key compromise, do not
+     ask them to trust a bundle signed with the compromised key.
+   - If the compromised key is near its end, rule (3) means the replacement release already
+     embeds the successor; check that it does before announcing.
+4. A forged bundle needs a delivery path to a customer. The advisory says that, without
    minimising it, and tells air-gapped customers how to obtain a fixed binary.
-4. Licence tokens signed by a compromised key cannot be told apart from forgeries
+5. Licence tokens signed by a compromised key cannot be told apart from forgeries
    without a vendor record. Keep a register of issued tokens.
    The register is an append-only file (token id, customer, issue and expiry dates, key
    id) in the private `keyorixhq/keyorix-private` repository, owned by Andrei, created
    when the first token is issued, with an offline encrypted copy kept like the contact
    sheet so a GitHub compromise does not reach the only record.
-5. Custody record: [trust-key-custody.md](trust-key-custody.md) (where each private half is
+6. Custody record: [trust-key-custody.md](trust-key-custody.md) (where each private half is
    stored and who can use it). Interim custody is stated above. The encrypted backup is on
    an offline medium kept away from the laptop, and its location is recorded in the private
    contact sheet. Andrei is the only signer until a second maintainer exists. Open:
    hardware-token or HSM custody and a second signer, decided in #4889 before 1.0.
-6. A check that the key list embedded in a built binary equals the published production
-   fingerprint, failing the release when it differs, does not exist today. Written as a
-   CI need, not done here: needs a change under `.github/workflows` and the release
-   process, which this docs-only change does not touch.
+7. The check that the keys a build embeds equal the ceremony fingerprints exists
+   (`make trust-fingerprints-check`, run by `make release`;
+   [trust-key-custody.md](trust-key-custody.md#fingerprint-reference)), but the
+   `release.yml` build passes no reference today and prints an `UNVERIFIED` banner instead.
+   After a compromise, run the check from the second machine against the replacement tag
+   before announcing it.
 
 ## 7. Customer communication
 

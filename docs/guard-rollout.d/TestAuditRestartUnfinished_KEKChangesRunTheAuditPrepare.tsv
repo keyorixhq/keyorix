@@ -1,0 +1,1 @@
+TestAuditRestartUnfinished_KEKChangesRunTheAuditPrepare	internal/core/guards	#6082	new repo-wide scan (RESTART-UNFINISHED-GUARD-1): a KEK change outside internal/encryption without the audit prepare; report-only until the first green nightly on main

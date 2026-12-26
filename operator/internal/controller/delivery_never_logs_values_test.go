@@ -1,13 +1,18 @@
 package controller
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,8 +47,9 @@ import (
 // error for a canary, and say in their doc comment that operator logs are NOT covered.
 // This test closes that gap: it injects a recording logr.Logger through the reconcile
 // context (the reconciler reads it with log.FromContext) at verbosity 10, so V(1) lines
-// are recorded too, and scans the lot for the canary in plain text and in five base64
-// shapes (see leakNeedles).
+// are recorded too, and scans the lot for the canary in plain text, in five base64
+// shapes, in hex and as a gzip stream (see leakNeedles), and inside any base64 or hex
+// blob that decodes (optionally through gzip) to text carrying the canary (see findLeaks).
 //
 // Paths driven, each as its own subtest:
 //   - success;
@@ -54,16 +60,20 @@ import (
 //     whose bodies echo the value;
 //   - apply errors: create fails, update fails (live Secret holds the old value, the
 //     rotated one is in memory), refusal to overwrite an unmanaged Secret;
-//   - clear-on-suspend update fails; orphan wipe after a retarget fails.
+//   - clear-on-suspend update fails; orphan wipe after a retarget fails;
+//   - the 429 back-off path of the real client (keyorix/backoff.go): 429 answers whose
+//     body and headers echo the value, retried to success and retried to exhaustion.
 //
 // Every error case also asserts the log line that the path is expected to emit, so a
 // logger that is not wired (or a path that never ran) cannot make the scan pass vacuously.
 //
-// What this does NOT verify: the 429 back-off line in keyorix/backoff.go (it logs only
-// attempt counts and a wait; driving it takes real seconds of back-off); log lines of
-// controller-runtime itself outside Reconcile (the workqueue "Reconciler error" line is
-// covered only through the returned error it prints); value shapes other than the five
-// encodings in leakNeedles (hex, gzip, ...).
+// What this does NOT verify: log lines of controller-runtime itself outside Reconcile
+// (the workqueue "Reconciler error" line is covered only through the returned error it
+// prints); value shapes other than the ones in leakNeedles and the decode pass (a value
+// hashed, encrypted, split across fields or compressed with another algorithm). The 429
+// cases use Retry-After: 0 (the client floors it at 100 ms) so the real back-off runs
+// without real seconds of waiting; a Retry-After the client cannot parse would take the
+// exponential 500 ms+ waits and is not driven.
 
 const (
 	leakValue   = "KXLEAKCANARYVALUE0a1b2c3d4e5f"
@@ -97,7 +107,63 @@ func leakNeedles(v string) map[string]string {
 			out[fmt.Sprintf("base64-core-%s-offset%d", name, k)] = s[lead[k] : len(s)-2]
 		}
 	}
+	// Hex is byte-aligned, so no offset variants are needed. A gzip stream of the value
+	// alone is deterministic and is matched as the stream itself in each text encoding;
+	// a stream of a larger blob is caught by the decode pass in findLeaks instead.
+	out["hex-lower"] = hex.EncodeToString(b)
+	out["hex-upper"] = strings.ToUpper(hex.EncodeToString(b))
+	z := gzipBytes(b)
+	out["gzip-hex-lower"] = hex.EncodeToString(z)
+	out["gzip-hex-upper"] = strings.ToUpper(hex.EncodeToString(z))
+	out["gzip-base64-std"] = base64.StdEncoding.EncodeToString(z)
+	out["gzip-base64-url"] = base64.URLEncoding.EncodeToString(z)
+	out["gzip-base64-raw-std"] = base64.RawStdEncoding.EncodeToString(z)
+	out["gzip-base64-raw-url"] = base64.RawURLEncoding.EncodeToString(z)
 	return out
+}
+
+func gzipBytes(b []byte) []byte {
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	_, _ = w.Write(b)
+	_ = w.Close()
+	return buf.Bytes()
+}
+
+var (
+	base64RunRE = regexp.MustCompile(`[A-Za-z0-9+/_=-]{16,}`)
+	hexRunRE    = regexp.MustCompile(`(?:[0-9a-fA-F]{2}){8,}`)
+)
+
+// decodedViews returns, for every base64 or hex run in text that decodes, the decoded
+// bytes and, when those are a gzip stream, the inflated bytes. It lets findLeaks see a
+// value that was compressed together with other data and then text-encoded, which no
+// fixed needle can match.
+func decodedViews(text string) []string {
+	var views []string
+	add := func(b []byte) {
+		views = append(views, string(b))
+		if len(b) > 2 && b[0] == 0x1f && b[1] == 0x8b {
+			if r, err := gzip.NewReader(bytes.NewReader(b)); err == nil {
+				if plain, err := io.ReadAll(io.LimitReader(r, 1<<20)); err == nil {
+					views = append(views, string(plain))
+				}
+			}
+		}
+	}
+	for _, run := range base64RunRE.FindAllString(text, -1) {
+		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
+			if b, err := enc.DecodeString(run); err == nil {
+				add(b)
+			}
+		}
+	}
+	for _, run := range hexRunRE.FindAllString(text, -1) {
+		if b, err := hex.DecodeString(run); err == nil {
+			add(b)
+		}
+	}
+	return views
 }
 
 // leakCanaries are the values no output channel may carry.
@@ -115,6 +181,13 @@ func findLeaks(channel, text string) []string {
 		for shape, needle := range leakNeedles(v) {
 			if strings.Contains(text, needle) {
 				hits = append(hits, fmt.Sprintf("%s: %s appears as %s", channel, what, shape))
+			}
+		}
+	}
+	for _, view := range decodedViews(text) {
+		for what, v := range leakCanaries {
+			if strings.Contains(view, v) {
+				hits = append(hits, fmt.Sprintf("%s: %s appears inside a decoded base64/hex (or gzip) blob", channel, what))
 			}
 		}
 	}
@@ -136,8 +209,16 @@ func TestLeakScanner_FindsEveryShape(t *testing.T) {
 	} {
 		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
 			require.NotEmpty(t, findLeaks("probe", "blob="+enc.EncodeToString([]byte(dump))), "base64 of %q must be detected", dump)
+			// The same dump compressed first, then text-encoded: only the decode pass sees it.
+			require.NotEmpty(t, findLeaks("probe", "blob="+enc.EncodeToString(gzipBytes([]byte(dump)))), "base64 of gzip of %q must be detected", dump)
 		}
+		require.NotEmpty(t, findLeaks("probe", "blob="+hex.EncodeToString([]byte(dump))), "hex of %q must be detected", dump)
+		require.NotEmpty(t, findLeaks("probe", "blob="+strings.ToUpper(hex.EncodeToString([]byte(dump)))), "upper hex of %q must be detected", dump)
+		require.NotEmpty(t, findLeaks("probe", "blob="+hex.EncodeToString(gzipBytes([]byte(dump)))), "hex of gzip of %q must be detected", dump)
 	}
+	// A canary-free blob, compressed or not, is not flagged.
+	clean := []byte(`{"name":"db-creds","namespace":"app","attempt":2,"wait":"100ms"}`)
+	require.Empty(t, findLeaks("probe", "a="+base64.StdEncoding.EncodeToString(clean)+" b="+hex.EncodeToString(gzipBytes(clean))))
 	require.Empty(t, findLeaks("probe", `failed to apply target Secret {"error":"boom","name":"db-creds"}`))
 }
 
@@ -149,9 +230,11 @@ func TestLogSink_RendersBytesLikeProduction(t *testing.T) {
 	log := sink.logger()
 	log.V(1).Info("probe map", "data", map[string][]byte{"k": []byte(leakValue)})
 	log.V(1).Info("probe bytes", "value", []byte(leakValue))
+	log.V(1).Info("probe gzip", "blob", gzipBytes([]byte(`{"v":"`+leakValue+`"}`)))
+	log.V(1).Info("probe hex", "blob", hex.EncodeToString([]byte(leakValue)))
 	// A whole *corev1.Secret is deliberately not probed: the production encoder
 	// (KubeAwareEncoder) reduces Kubernetes objects to name and namespace.
-	for _, line := range []string{"probe map", "probe bytes"} {
+	for _, line := range []string{"probe map", "probe bytes", "probe gzip", "probe hex"} {
 		var found string
 		for _, l := range sink.lines {
 			if strings.Contains(l, line) {
@@ -286,6 +369,30 @@ func jsonBody(status int, body string) http.HandlerFunc {
 	}
 }
 
+// rateLimitedThen answers the first failFirst requests for each ref with a 429 whose body
+// and headers echo the value and the bearer token (a hostile or buggy server), then hands
+// over to final. failFirst < 0 never hands over. Retry-After: 0 makes the real client
+// wait its 100 ms floor per retry instead of seconds.
+func rateLimitedThen(failFirst int, final http.HandlerFunc) http.HandlerFunc {
+	var mu sync.Mutex
+	seen := map[string]int{}
+	return func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen[r.URL.Query().Get("ref")]++
+		n := seen[r.URL.Query().Get("ref")]
+		mu.Unlock()
+		if failFirst < 0 || n <= failFirst {
+			w.Header().Set("Retry-After", "0")
+			w.Header().Set("X-Echo", leakValue)
+			jsonBody(http.StatusTooManyRequests, `{"error":"`+leakValue+`","token":"`+leakToken+`"}`)(w, r)
+			return
+		}
+		final(w, r)
+	}
+}
+
+const rateLimitedLog = "keyorix rate limited the request (HTTP 429); retrying"
+
 func deliveryLogCases() []deliveryLogCase {
 	wrap := func(sentinel error) error { return fmt.Errorf("upstream said no: %w", sentinel) }
 	ok := scriptResult{val: leakValue}
@@ -407,6 +514,18 @@ func deliveryLogCases() []deliveryLogCase {
 			name:    "malformed_403_echoes_value",
 			handler: jsonBody(403, `{"error":"`+leakValue+`"}`),
 			wantErr: true, wantLog: assemble,
+		},
+		// The 429 back-off of the real client (keyorix/backoff.go) logs "attempt", "of" and
+		// "wait" at V(1) for every retry. 429 answers echo the value and the token.
+		{
+			name:    "rate_limited_then_success",
+			handler: rateLimitedThen(2, jsonBody(200, `{"data":{"value":"`+leakValue+`"}}`)),
+			wantLog: []string{rateLimitedLog, `"attempt":2`},
+		},
+		{
+			name:    "rate_limited_exhausted_echoes_value",
+			handler: rateLimitedThen(-1, nil),
+			wantErr: true, wantLog: append([]string{rateLimitedLog, `"attempt":4`}, assemble...),
 		},
 	}
 }

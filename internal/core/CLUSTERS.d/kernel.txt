@@ -9,6 +9,7 @@ account_state_metrics.go
 actor_active.go
 admin_posture.go
 agent_value_release.go
+agent_access.go
 alerts_write_role_reconcile.go
 auth.go
 auth_bootstrap.go
@@ -26,6 +27,7 @@ catalog.go
 classification.go
 classification_gate.go
 connect.go
+connect_read_gate.go
 constants.go
 errors.go
 errors_permission.go

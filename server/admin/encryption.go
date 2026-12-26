@@ -329,6 +329,9 @@ func runEncRotateKEK(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
+	if err := refuseForcedKEKChange(cfg, "admin encryption rotate-kek"); err != nil {
+		return err
+	}
 	return runEncryptionopsAuditedAction(cfg, "admin.encryption.rotate_kek", "ran `keyorix-server admin encryption rotate-kek`", func(opts ...encryptionops.Option) error {
 		return encryptionops.RotateKEKWithPassphrases(cfg, encRotateKEKConfirm, oldPassphrase, newPassphrase, opts...)
 	})
@@ -442,6 +445,9 @@ func runEncMigrateProvider(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer lock.Release() //nolint:errcheck
+	if err := refuseForcedKEKChange(cfg, "admin encryption migrate-provider"); err != nil {
+		return err
+	}
 	migrate := func(callOpts ...encryptionops.Option) error {
 		return encryptionops.MigrateProviderWithPassphrases(cfg, opts, encMPConfirm, oldPassphrase, newPassphrase, callOpts...)
 	}

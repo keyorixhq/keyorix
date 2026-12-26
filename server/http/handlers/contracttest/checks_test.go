@@ -296,6 +296,11 @@ func TestEnforcedSetMatchesADR074(t *testing.T) {
 		// DYNAMIC-ADMIN-DSN-1 -- openapi_contract_dynamic_admin_dsn_test.go.
 		"updateDynamicSecretConfigAdminDSN":           true,
 		"listDynamicSecretConfigsWithRefusedAdminDSN": true,
+
+		// ADR-061 A1 §4 (PR 5) -- openapi_contract_agent_lease_test.go.
+		"issueDynamicSecretLeaseByRef": true,
+		"revokeOwnDynamicSecretLease":  true,
+		"getAgentAccess":               true,
 	}
 
 	loadSpec()

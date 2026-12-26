@@ -1,1 +1,1 @@
-TestNoDSNParseErrorWrappedIntoErrorsOrLogs	internal/dsnechoguard	#6054	widened (DSN-ECHO-DYNAMIC-1): go-redis ParseURL/ParseClusterURL/ParseFailoverURL are now parse-error sources; report-only until the first green nightly on main.
+TestNoDSNParseErrorWrappedIntoErrorsOrLogs	internal/dsnechoguard	#6087	widened (DSN-ECHO-DYNAMIC-1): go-redis ParseURL/ParseClusterURL/ParseFailoverURL are now parse-error sources; report-only until the first green nightly on main.

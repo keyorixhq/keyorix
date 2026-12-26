@@ -49,6 +49,12 @@ var (
 	// legal hold is active. The purge changed nothing; a client refusal, not a fault.
 	ErrLegalHoldActive = errors.New("a deployment-wide legal hold is active")
 
+	// ErrAuditRestartUnfinished is the refusal of an audit purge or a checkpoint
+	// key change while a segment restart is unfinished (ADR-134 §10.1 rule 6,
+	// §10.2 rows 19-20). Nothing was changed; the operator completes the restart
+	// with restart-chain --resume-seal first.
+	ErrAuditRestartUnfinished = errors.New("a segment restart is unfinished")
+
 	// ErrUserActiveStateConflict is returned by UpdateUser when a request that
 	// explicitly asserts IsActive (an actual flip or a redundant same-value set)
 	// loses a race against another concurrent UpdateUser call touching the same

@@ -8,7 +8,15 @@ metadata:
   name: {{ include "keyorix.fullname" . }}
   labels:
     {{- include "keyorix.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
+  {{- /* ingress.controllerAccessLog=false (default): ingress-nginx writes no access
+  log line for this Ingress, because its log format (a controller-wide setting) logs
+  the full request URI with the setup-link token and the OIDC code/state. The web
+  nginx behind it logs every request masked. An explicit annotation wins. */}}
+  {{- $annotations := deepCopy (default (dict) .Values.ingress.annotations) }}
+  {{- if and (not .Values.ingress.controllerAccessLog) (not (hasKey $annotations "nginx.ingress.kubernetes.io/enable-access-log")) }}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/enable-access-log" "false" }}
+  {{- end }}
+  {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}

@@ -1,0 +1,1 @@
+TestAuditRestartUnfinished_NoAuditRowRemovalOutsideCore	internal/core/guards	#6082	new repo-wide scan (RESTART-UNFINISHED-GUARD-1): audit row removal outside core; report-only until the first green nightly on main

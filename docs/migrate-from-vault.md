@@ -105,7 +105,10 @@ a private CA add `--vault-cacert <pem>`.
   --vault-mount secret --vault-path payments --apply --report ./migration-report.json
 ```
 
-Re-running is safe: items already imported and unchanged are skipped.
+Re-running is safe: items already imported and unchanged are skipped. If any item fails to
+write, `--apply` prints each failed path with its reason (never a value), ends with
+`N items failed, M written` and exits non-zero. A `429` or `503` from Vault or the Keyorix server
+is retried a few times, honouring `Retry-After`, before the item counts as failed.
 
 **6. Verify.** The report lists every item and its outcome and never a value. Then read a
 secret back and compare it with Vault. A multi-field Vault secret becomes one Keyorix secret per

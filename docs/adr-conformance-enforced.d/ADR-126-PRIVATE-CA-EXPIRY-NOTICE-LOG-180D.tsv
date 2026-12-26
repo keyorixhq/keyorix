@@ -1,0 +1,1 @@
+ADR-126-PRIVATE-CA-EXPIRY-NOTICE-LOG-180D	./internal/privateca	TestSource_ExpiryNoticeFrom180Days	default-ci	pending	-	ADR-126 2.3: the private-ca server logs the dated CA expiry notice from 180 days before the CA end (earlier of root and issuer NotAfter), not earlier, at most once a day (INV-PRIVATECA-expiry-notice-180d)

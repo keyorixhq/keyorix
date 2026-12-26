@@ -163,6 +163,39 @@ add_header Strict-Transport-Security $keyorix_hsts always;
 {{- end -}}
 
 {{/*
+Access-log masking (http context), D-W3. Same rules as web/nginx.conf (first
+matching rule wins): the setup-link token after /auth/setup/ (old links; new links
+carry it in the fragment), the whole query of an SSO/SAML path, and the whole query
+of any URL with a code, state or *token parameter. The format logs the masked URI
+and Referer instead of $request / $request_uri / $http_referer. Checked against
+web/nginx.conf, with sample lines, by deploy/nginx_access_log_mask_test.go.
+*/}}
+{{- define "keyorix.web.logMasking" -}}
+{{- $rules := list
+  `"~*^((https?://[^/?]*)?/+auth/+setup/+consume/*)$" "$1";`
+  `"~*^([^?]*?/auth/+setup/+)" "$1[MASKED]";`
+  `"~*^([^?]*/auth/+(sso|saml)/[^?]*)[?]" "$1?[MASKED]";`
+  `"~*^([^?]*)[?](.*[&;])?(code|state|[a-z_]*token)=" "$1?[MASKED]";` -}}
+map $request_uri $keyorix_log_uri {
+  default $request_uri;
+{{- range $rules }}
+  {{ . }}
+{{- end }}
+}
+map $http_referer $keyorix_log_referer {
+  default $http_referer;
+{{- range $rules }}
+  {{ . }}
+{{- end }}
+}
+log_format keyorix_masked '$remote_addr - $remote_user [$time_local] '
+                          '"$request_method $keyorix_log_uri $server_protocol" '
+                          '$status $body_bytes_sent "$keyorix_log_referer" '
+                          '"$http_user_agent" "$http_x_forwarded_for"';
+access_log /var/log/nginx/access.log keyorix_masked;
+{{- end -}}
+
+{{/*
 geo/map defining $keyorix_trusted_proxy and $keyorix_hsts (http context). Mirrors
 web/nginx-hsts.conf + web/docker-entrypoint.d/40-keyorix-hsts.sh for the compose
 image. Values are validated here because they land in nginx config unquoted.

@@ -8,8 +8,11 @@
 # need to grant every stanza here; grant what you're comfortable with and read the "Not checked"
 # section of the report for the rest.
 #
-# This policy grants "read" and "list" capabilities only. It never grants "create", "update",
-# "delete", "sudo", or "*" — the scan's client (migrate/internal/healthscan) refuses to issue any
+# This policy grants "read" and "list" capabilities, plus "sudo" on exactly two paths (sys/audit and
+# auth/token/accessors) because the server refuses those two reads without it. "sudo" is not a
+# write: it only lifts the server's root-protected-path check for the capabilities already granted
+# on that path, so those two stanzas still read and list nothing more. It never grants "create",
+# "update", "delete", or "*" — the scan's client (migrate/internal/healthscan) refuses to issue any
 # HTTP method other than GET/LIST at the code level regardless of what a token is scoped to (see
 # client.go's request()), so a broader policy would not let the scan do more, only let a
 # *different* tool holding the same token do more. Least-privilege still means granting only
@@ -44,22 +47,26 @@ path "sys/storage/raft/autopilot/state" {
   capabilities = ["read"]
 }
 
-# checkAuditDevices (item d).
+# checkAuditDevices (item d). The server requires "sudo" on sys/audit; with "read" alone the read
+# is a 403 (#6105). Skip this stanza if you do not want the token to carry "sudo": the check then
+# reports NOT CHECKED and says so.
 path "sys/audit" {
-  capabilities = ["read"]
+  capabilities = ["read", "sudo"]
 }
 
 # checkTokenAccessorCount (item e — total count only; see the note above on why the actual
-# root-token identification can never be granted).
+# root-token identification can never be granted). Also needs "sudo" on the server (#6105).
 path "auth/token/accessors" {
-  capabilities = ["list"]
+  capabilities = ["list", "sudo"]
 }
 
 # checkAuthMethods / checkAppRoleSecretIDHygiene (item f).
 path "sys/auth" {
   capabilities = ["read"]
 }
-path "auth/+/role" {
+# A LIST is matched against the policy WITH its trailing slash: "auth/+/role" never applies to
+# LIST auth/approle/role/ (#6105).
+path "auth/+/role/" {
   capabilities = ["list"]
 }
 path "auth/+/role/+" {
@@ -67,7 +74,7 @@ path "auth/+/role/+" {
 }
 # userpass users, read by `vault plan-access` / `apply-access` / `audit-access` for the report
 # (names and attached token policies; Vault has no API that returns a password).
-path "auth/+/users" {
+path "auth/+/users/" {
   capabilities = ["list"]
 }
 path "auth/+/users/+" {

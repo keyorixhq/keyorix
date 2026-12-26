@@ -42,8 +42,8 @@ func TestClockMark_KilledRestartLoopStillAdvances(t *testing.T) {
 		t.Fatalf("%d killed processes of %s each moved the mark %s, want at least %s", cycles, life, got, least)
 	}
 	h, k := killedProcess(t, store, held, 0)
-	if got := status(h, k); got != licenseverify.StateInvalid {
-		t.Fatalf("clock held at %s after %d restarts: state %s, want invalid (mark %s)", held, cycles, got, k.Mark())
+	if got := rollback(t, h, k); got != licenseverify.StateExpired {
+		t.Fatalf("clock held at %s after %d restarts: a licence expiring at the held clock is %s, want expired (mark %s)", held, cycles, got, k.Mark())
 	}
 }
 

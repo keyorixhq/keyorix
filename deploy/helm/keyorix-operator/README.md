@@ -24,7 +24,9 @@ helm install keyorix-operator deploy/helm/keyorix-operator -n keyorix-system --c
 | `metricsPort` / `healthPort` | Manager metrics (`/metrics`) and probe (`/healthz`,`/readyz`) ports |
 | `serviceAccount.create` / `serviceAccount.name` | ServiceAccount control |
 | `watchNamespaces` | Restrict this instance (and its RBAC) to these namespaces instead of just its own — see [RBAC](#rbac) |
-| `rbac.clusterScoped` | `true` for a genuinely cluster-wide instance (default `false`) — see [RBAC](#rbac) |
+| `rbac.clusterScoped` | `true` for a genuinely cluster-wide instance (default `false`) — see [RBAC](#rbac). Do not use it on a cluster that hosts the Keyorix server |
+| `insecureAllowServerNamespace` | `true` skips the refusal to bind the operator to the Keyorix server's namespace (default `false`) — see [RBAC](#rbac) |
+| `caBundle.pem` / `caBundle.existingConfigMap` / `caBundle.existingSecret` / `caBundle.key` | CA certificate(s) the manager trusts for TLS to the Keyorix server (one source; mounted at `/etc/keyorix-operator/ca/ca.crt`, `SSL_CERT_FILE`) — see [Trusting a private CA](../../../docs/k8s-operator.md#trusting-a-private-ca) |
 | `resources`, `nodeSelector`, `tolerations`, `affinity`, `podAnnotations` | Standard pod scheduling/resourcing |
 
 ## Failure modes
@@ -130,6 +132,14 @@ makes the chart refuse to render, naming both values in the error):
 - **`rbac.clusterScoped: true`** — one instance managing every namespace in the cluster,
   with no static list (the only way to reach this; it is no longer the default). Binds a
   cluster-wide `ClusterRoleBinding`.
+
+**Not in the Keyorix server's namespace.** On `helm install`/`helm upgrade` the chart looks
+up the Deployments of every namespace it would bind and refuses to render if one is the
+`keyorix` chart's server: there the Secret grant would cover the server's master password,
+database password, bootstrap token and TLS keys. The check uses `lookup`, so `helm template`,
+Argo CD and Flux skip it; `rbac.clusterScoped=true` is not checked (do not run it on a
+cluster that hosts the server). `insecureAllowServerNamespace=true` overrides it. Details:
+[Where not to install the operator](../../../docs/k8s-operator.md#where-not-to-install-the-operator).
 
 ```sh
 # Bounded multi-namespace

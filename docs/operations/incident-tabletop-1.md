@@ -22,6 +22,10 @@ Real, checked on `origin/main` when this page was written:
   each a list of `keyID=base64pubkey`). A build without them trusts no keys.
 - `pkg/trust/trust.go` has no revocation list and no key expiry (no `revoke`/`expire`
   match). A binary that embeds a key trusts it until that binary is replaced.
+  *(Superseded, 2026-12-25: keys now carry a validity end that every binary enforces
+  (`ErrKeyExpired`, `pkg/trust/trust.go:52-55`); there is still no revocation list. Run the
+  exercise against [incident-response.md section 6](incident-response.md#6-signing-and-trust-key-rotation-issue-4889)
+  as it reads now.)*
 - Today published binaries embed **no** key: issue
   [#4889](https://github.com/keyorixhq/keyorix/issues/4889) (open) records that the key
   custody and rotation decision has not been made.

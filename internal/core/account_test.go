@@ -125,6 +125,7 @@ func TestChangePassword(t *testing.T) {
 
 		ms.On("GetUser", ctx, uint(1)).Return(user, nil)
 		ms.On("SetPasswordHash", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
+		ms.On("SetAccountStateIfMatches", ctx, uint(1), "", "", mock.Anything).Return(true, nil) // no state change, still conditional on the state read (C12)
 		ms.On("GetSession", ctx, "current-token").Return(&models.Session{ID: 7, UserID: 1}, nil)
 		ms.On("ListSessionTokenHashesForUser", ctx, uint(1)).Return([]string{}, nil)
 		ms.On("DeleteSessionsForUserExcept", ctx, uint(1), uint(7)).Return(nil)
@@ -153,6 +154,7 @@ func TestChangePassword(t *testing.T) {
 
 		ms.On("GetUser", ctx, uint(1)).Return(user, nil)
 		ms.On("SetPasswordHash", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
+		ms.On("SetAccountStateIfMatches", ctx, uint(1), "", "", mock.Anything).Return(true, nil) // no state change, still conditional on the state read (C12)
 		ms.On("GetSession", ctx, "current-token").Return(&models.Session{ID: 7, UserID: 1}, nil)
 		ms.On("ListSessionTokenHashesForUser", ctx, uint(1)).Return([]string{}, nil)
 		ms.On("DeleteSessionsForUserExcept", ctx, uint(1), uint(7)).Return(nil)
@@ -181,6 +183,7 @@ func TestChangePassword(t *testing.T) {
 
 		ms.On("GetUser", ctx, uint(1)).Return(user, nil)
 		ms.On("SetPasswordHash", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
+		ms.On("SetAccountStateIfMatches", ctx, uint(1), "", "", mock.Anything).Return(true, nil) // no state change, still conditional on the state read (C12)
 		ms.On("GetSession", ctx, "current-token").Return(&models.Session{ID: 7, UserID: 1}, nil)
 		ms.On("ListSessionTokenHashesForUser", ctx, uint(1)).Return([]string{}, nil)
 		ms.On("DeleteSessionsForUserExcept", ctx, uint(1), uint(7)).Return(nil)
