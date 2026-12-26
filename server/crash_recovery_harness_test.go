@@ -33,14 +33,22 @@ func fakeServerBin(t *testing.T, script string) string {
 // only if SIGKILL actually ended the child. The first case has a child that
 // exits by itself while a background process keeps its stdout open, so Wait has
 // not returned when the planned kill fires; the signal then reaches nothing.
+//
+// The first case must not depend on a timer: under load the shell can still be
+// alive when a fixed delay passes, and the kill would then land and count. So
+// the kill is keyed to a file the background process writes only after the
+// shell is gone (kill -0 fails once runChild's Wait has reaped it), and the
+// "change" plan fires on that write. The background process keeps stdout open
+// for a further 2 s, which is the window in which the kill is delivered.
 func TestRunChild_KilledComesFromWaitStatus(t *testing.T) {
+	const afterExit = "P=$$\n( while kill -0 $P 2>/dev/null; do sleep 0.01; done; echo gone > shell-exited; sleep 2 ) &\nexit 0"
 	cases := []struct {
 		name       string
 		script     string
 		plan       killPlan
 		wantKilled bool
 	}{
-		{"child already exited", "sleep 1 &\nexit 0", killPlan{kind: "time", after: 200 * time.Millisecond}, false},
+		{"child already exited", afterExit, killPlan{kind: "change", n: 1}, false},
 		{"child still running", "exec sleep 30", killPlan{kind: "time", after: 100 * time.Millisecond}, true},
 	}
 	for _, c := range cases {
