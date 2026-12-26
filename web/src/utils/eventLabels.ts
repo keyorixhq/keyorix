@@ -17,6 +17,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'auth.sso_groups_synced': 'SSO groups synced',
     'auth.sso_roles_synced': 'SSO roles synced',
     'auth.sso_linked': 'SSO account linked',
+    'auth.sso_link_admin_refused': 'SSO login refused: administrator account not linked by email',
     'auth.sso_reconcile_refused': 'SSO login refused: group or role sync incomplete',
     'auth.sso_reconcile_last_admin_removal_refused': 'SSO login refused: last administrator would be removed',
     'auth.session_reuse_detected': 'Session reuse detected',
