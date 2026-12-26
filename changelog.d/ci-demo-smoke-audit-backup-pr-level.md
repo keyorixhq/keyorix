@@ -1,0 +1,2 @@
+### Internal
+- **`demo-up-smoke` (the `airgap-e2e` drill) now also runs on the pull request for changes to `internal/auditverify/`, `internal/backupfmt/` and `server/admin/`.** The drill's `admin backup` / `admin restore` / `admin verify-audit` round trip exercises that code, but a pull request without the `ci:full` label ran the FAST profile and skipped the job, so a restore regression first failed in the merge queue and failed the groups queued behind it. The path list is the `harness_demo` filter in `ci.yml`; merge_group behaviour is unchanged.
