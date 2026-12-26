@@ -193,7 +193,7 @@ export interface paths {
         };
         /**
          * Version-skew check (unauthenticated)
-         * @description Return the server's REST API version and the minimum CLI version it accepts (ADR-108 PR 0). Unauthenticated, unlike /api/v1/system/info -- a thin CLI must be able to check compatibility before it has credentials. Deliberately narrow: never returns the build version or commit (see /health's own description for the same disclosure rationale).
+         * @description Return the server's REST API epoch (ADR-108 PR 0), the same number every response carries in the Keyorix-Api-Version header. The CLI only reports it; nothing is refused because of a version (ADR-108 Amendment 2). Unauthenticated, unlike /api/v1/system/info, so `keyorix status` and `doctor` can show it before login. Deliberately narrow: never returns the build version or commit (see /health's own description for the same disclosure rationale).
          */
         get: operations["getVersion"];
         put?: never;
@@ -6913,7 +6913,10 @@ export interface components {
     };
     parameters: never;
     requestBodies: never;
-    headers: never;
+    headers: {
+        /** @description The server's REST API epoch, sent on every response (see "API version header" above). */
+        KeyorixApiVersion: number;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -7219,14 +7222,13 @@ export interface operations {
             /** @description Version-skew info */
             200: {
                 headers: {
+                    "Keyorix-Api-Version": components["headers"]["KeyorixApiVersion"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
                         /** @example 1 */
                         api_version?: number;
-                        /** @example 1.0.0 */
-                        minimum_cli_version?: string;
                     };
                 };
             };

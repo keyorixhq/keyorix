@@ -80,7 +80,10 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 	// into a clean 500 rather than propagating out to net/http's own bare panic
 	// recovery (which just logs and drops the connection, with none of Recovery's
 	// structured JSON response or panic-context logging). Recovery itself only reads
-	// the raw request (best-effort, nil-safe), so it needs nothing after it; only LogContext (request id) goes before it.
+	// the raw request (best-effort, nil-safe), so it needs nothing after it; only APIVersion and LogContext (request id) go before it.
+	// APIVersion goes before everything (ADR-108 Amendment 2): the API epoch header must be
+	// on every answer, including Recovery's 500; setting a header cannot panic.
+	r.Use(customMiddleware.APIVersion)
 	r.Use(customMiddleware.LogContext)
 	r.Use(customMiddleware.Recovery())
 	r.Use(middleware.RequestID)
@@ -237,7 +240,7 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 	// like /health, so a thin CLI can check compatibility before it has credentials. Kept
 	// separate from /system/info (system.read-gated) rather than adding fields there —
 	// see server/http/handlers/version.go's VersionInfo doc comment for why.
-	r.Get("/api/v1/version", handlers.MakeVersionHandler(cfg))
+	r.Get("/api/v1/version", handlers.MakeVersionHandler())
 
 	// Readiness probe — verifies the database is reachable before routing traffic to
 	// this replica. Unauthenticated, like /health (k8s probes are unauthenticated).

@@ -8,14 +8,16 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
 var statusCmd = &cobra.Command{
 	Use:   "status",
-	Short: "Show the configured server, login state, and version-skew check",
+	Short: "Show the configured server, login state, and API version",
 	Long: `status shows which server the CLI talks to and whether you are logged in. It parses
-GET /health's response body and reports the GET /api/v1/version skew check.
+GET /health's response body and reports the server's API version (GET /api/v1/version) against the one this CLI
+was built for, naming the side to update; it never refuses because of a version.
 
 status also prints the credential file it reads: keyorix/credentials.yaml under the OS user
 config directory (~/.config on Linux, ~/Library/Application Support on macOS). The file is
@@ -67,17 +69,18 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		fmt.Printf("Health: unreachable or unexpected response (HTTP %d)\n", healthResp.StatusCode())
 	}
 
-	skewResult, err := checkVersionSkew(ctx, client)
-	if err != nil {
-		return fmt.Errorf("version-skew check: %w", err)
-	}
+	// This command reports the API version itself, so the transport's one-line notice is
+	// not printed as well.
+	apiclient.SuppressVersionNotice()
+	serverAPI, predates, err := serverAPIVersion(ctx, client)
 	switch {
-	case skewResult.Refuse:
-		return fmt.Errorf("incompatible with this server: %s", skewResult.Reason)
-	case skewResult.Warning != "":
-		fmt.Printf("Version: %s\n", cliout.SanitizeForTerminal(skewResult.Warning))
+	case err != nil:
+		return err
+	case predates:
+		fmt.Println("Version: the server predates GET /api/v1/version, so it is older than this CLI: update the server")
 	default:
-		fmt.Println("Version: compatible")
+		verdict, _ := apiVersionVerdict(serverAPI)
+		fmt.Printf("Version: %s: %s\n", apiVersionDetail(serverAPI), verdict)
 	}
 
 	if token != "" {

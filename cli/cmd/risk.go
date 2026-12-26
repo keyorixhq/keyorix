@@ -53,7 +53,7 @@ var riskListCmd = &cobra.Command{
 			return err
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -110,7 +110,7 @@ var riskAddCmd = &cobra.Command{
 			return fmt.Errorf("--expires must be RFC3339 (e.g. 2026-12-31T00:00:00Z)")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -155,7 +155,7 @@ unilaterally creating and self-approving a suppression of their own risk.`,
 			return usageErrorf("--id is required")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -182,7 +182,7 @@ var riskRevokeCmd = &cobra.Command{
 			return usageErrorf("--id is required")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}

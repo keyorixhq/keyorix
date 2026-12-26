@@ -5217,9 +5217,9 @@ Examples:
 keyorix sod violations
 .fi
 .SS keyorix status
-Show the configured server, login state, and version\-skew check
+Show the configured server, login state, and API version
 .PP
-status shows which server the CLI talks to and whether you are logged in. It parses GET /health's response body and reports the GET /api/v1/version skew check.
+status shows which server the CLI talks to and whether you are logged in. It parses GET /health's response body and reports the server's API version (GET /api/v1/version) against the one this CLI was built for, naming the side to update; it never refuses because of a version.
 .PP
 status also prints the credential file it reads: keyorix/credentials.yaml under the OS user config directory (~/.config on Linux, ~/Library/Application Support on macOS). The file is per OS user, so two installs on one account share it. On Linux, XDG_CONFIG_HOME moves it (a separate login, ca_file and token per value); macOS ignores XDG_CONFIG_HOME, so use a different HOME there.
 .PP

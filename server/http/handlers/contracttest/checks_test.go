@@ -44,8 +44,8 @@ func TestSpecLoadsAndValidates(t *testing.T) {
 // visible here, not just via a silently growing/shrinking set.
 //
 // getVersion added by ADR-108 PR 0 (docs/cli-split-inventory.md §5):
-// GET /api/v1/version carries a real `api_version`/`minimum_cli_version`
-// schema from the day it was added, not a later backfill.
+// GET /api/v1/version carries a real `api_version` schema (its `minimum_cli_version`
+// was removed by CLI-VERSION-SIGNAL-1) from the day it was added, not a later backfill.
 //
 // The 13 machine/PAT/project operations below were added by ADR-108 PR 2
 // (docs/cli-split-inventory.md §7): the thin CLI's generated client needs a
