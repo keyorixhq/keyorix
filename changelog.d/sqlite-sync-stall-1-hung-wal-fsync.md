@@ -9,3 +9,6 @@
   Now status answers while an fsync hangs (`security.audit_sync` gains `stalls_total` and
   `stalled_since`), and shutdown returns an error instead of waiting. See the upgrade note
   "A hung SQLite `-wal` fsync fails audit closed to strict".
+- `scripts/powercut` gains a `standard` mode (`-durability standard -event secret.read
+  -sync-interval`, `run-dmflakey.sh --standard`). Its verify step accepts only a lost tail
+  of read audits acknowledged within the interval + 100ms before the cut.

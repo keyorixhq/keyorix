@@ -1009,8 +1009,21 @@ now measured under load, not only after an idle interval.
   on the developer machine (macOS, APFS) on 2026-12-26: at 100 ms at most 6 rows
   lost, the oldest 59 ms old (bound 200 ms); at 500 ms at most 41 rows, the oldest
   450 ms old (bound 600 ms). A real power cut is the separate
-  `scripts/powercut` standard mode (`run-dmflakey.sh --standard`), with the
-  same acceptance rule: a lost tail within the interval + 100 ms, nothing else.
+  `scripts/powercut` standard mode (`run-dmflakey.sh --standard`), whose verify
+  accepts a lost tail within the interval + `-slack` (default 100 ms) and
+  nothing else.
+- **Real power cut, 2026-12-26: failed the 100 ms slack.** One run on the e2e VM
+  (dm-flakey `drop_writes` on ext4 over a loop device, kernel 6.12, interval
+  500 ms): 15 read audits lost, all a tail (no gap), chain valid, e2fsck clean,
+  positive control red as it must be. The oldest lost row had been acknowledged
+  624 ms before the cut, so it was over the 600 ms window. Cause, from the
+  acknowledgement times: the fsync that would have covered it began on its tick
+  about 215 ms before the cut and had not finished. fsync on that disk measures
+  p50 42 ms and p99 192 ms (strict commit bench, same VM). The loss bound on
+  real disks is therefore one interval plus one fsync. A fixed 100 ms only
+  holds on fast disks. The longest a stalled fsync can delay it is the
+  three-interval deadline, after which the server fails closed. The
+  "pending e2e VM" lines of Amendments 7 and 8 stay until a run passes.
 - **A hung sync.** Failures that return an error were already bounded (three in
   a row fail closed). A disk that hangs inside fsync returned nothing, so before
   this note the task counted no failure, never failed closed, and held the mutex
