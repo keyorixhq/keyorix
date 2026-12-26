@@ -242,7 +242,8 @@ func (c *KeyorixCore) RecordLoginAttemptRelay(ctx context.Context, key string, a
 	if at.After(c.now()) {
 		return ErrFutureLoginAttemptTimestamp
 	}
-	if err := c.storage.RecordLoginAttempt(ctx, prefix+canon, at); err != nil {
+	// Stored under the budget key (the /64 for IPv6), the key the limiter reads.
+	if err := c.storage.RecordLoginAttempt(ctx, prefix+budgetKey(canon), at); err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	return nil
