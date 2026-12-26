@@ -87,10 +87,18 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 		return err
 	}
 
+	// The schema check runs before the result block so a refusal turns the
+	// summary into "Some validations failed" instead of printing "All
+	// validations passed!" ahead of a FAILED line.
+	schemaReport, schemaErr := schemaEpochCheck(cfg)
+	if schemaErr != nil {
+		result.DatabaseOK = false
+		result.Errors = append(result.Errors, schemaErr.Error())
+	}
 	startup.PrintValidationResult(result)
-
-	if err := reportSchemaEpochCheck(cfg); err != nil {
-		return err
+	fmt.Print(schemaReport)
+	if schemaErr != nil {
+		return schemaErr
 	}
 
 	if line := auditAnchorPublicationLine(cfg); line != "" {
@@ -116,19 +124,24 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 // with the reason, never as passed, and does not change the exit code: a first
 // install has no database yet, and the server creates it.
 func reportSchemaEpochCheck(cfg *config.Config) error {
+	report, err := schemaEpochCheck(cfg)
+	fmt.Print(report)
+	return err
+}
+
+// schemaEpochCheck is reportSchemaEpochCheck without the printing: it returns the
+// text to print and the refusal, so the caller can print the result block after it.
+func schemaEpochCheck(cfg *config.Config) (string, error) {
 	db, notChecked := openForSchemaEpochCheck(cfg)
 	if db == nil {
-		fmt.Printf("\nSchema epoch and compatibility floor: NOT CHECKED (%s)\n", notChecked)
-		fmt.Println("The server runs this check at start; this validation did not, so it says nothing about it.")
-		return nil
+		return fmt.Sprintf("\nSchema epoch and compatibility floor: NOT CHECKED (%s)\n"+
+			"The server runs this check at start; this validation did not, so it says nothing about it.\n", notChecked), nil
 	}
 	defer closeGormDB(db)
 	if err := storage.CheckSchemaEpochAtStart(db); err != nil {
-		fmt.Println("\nSchema epoch and compatibility floor: FAILED, the server would refuse to start on this database")
-		return err
+		return "\nSchema epoch and compatibility floor: FAILED, the server would refuse to start on this database\n", err
 	}
-	fmt.Println("\nSchema epoch and compatibility floor: OK (the check the server runs at start; nothing was migrated or written)")
-	return nil
+	return "\nSchema epoch and compatibility floor: OK (the check the server runs at start; nothing was migrated or written)\n", nil
 }
 
 // openForSchemaEpochCheck opens the configured database without creating it. It

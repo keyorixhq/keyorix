@@ -94,6 +94,8 @@ func TestValidate_RefusesWhereTheServerRefuses_SQLite(t *testing.T) {
 			require.Equal(t, refusalClock.ReplaceAllString(want, "(T)"), refusalClock.ReplaceAllString(err.Error(), "(T)"))
 			require.Contains(t, out, validateFailedLine)
 			require.NotContains(t, out, validateOKLine)
+			require.NotContains(t, out, "All validations passed")
+			require.Contains(t, out, "Some validations failed")
 		})
 	}
 }
