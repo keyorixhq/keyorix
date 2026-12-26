@@ -253,6 +253,24 @@ such a purge is unsupported (upgrade note). Evidence:
 and `TestAdminRestore_ConfiguredAnchorDirEmpty_MarkerPurged_Refused` (`server/admin/`), red on main at
 `db4e96917`, green with the change, SQLite and PostgreSQL.
 
+**Note 2026-12-26 (INFOSEC-AUDIT-ANCHOR-1, B4 of FABLE-INFOSEC-AUDIT-1):** the third row above let
+anyone who can write into the directory turn the second row's BROKEN into `not_proven`: delete
+every authentic anchor and leave one file that does not authenticate (garbage, or an anchor under
+an invented key version). Once publication has been on (the second row's evidence, marker or
+signed retention anchor), the third row now reads BROKEN, with three exceptions that keep
+`not_proven`: a file authenticates under a prefix of the seal list (this deployment's anchor from
+before an accepted loss); the seal record itself is untrusted (reported on its own); or a file is
+signed under the key version that the completed key transition to the current key replaced (the
+transition record authenticates under the current key). The last is the fresh `rotate-kek` window
+this row was written for: the start's catch-up re-publishes the newest checkpoint under the new
+key, which a BROKEN read would block. The file's key version is only a name in the file, so a
+planted file under the replaced version still gets `not_proven`, never valid. Evidence:
+`TestAnchorRead_MarkerAndOnlyForeignEpochFile_Broken`, `TestAnchorRead_MarkerAndOnlyGarbageFile_Broken`
+(`internal/auditverify/anchor_marker_foreign_file_test.go`, red on main), and
+`TestAnchorRead_AfterKeyChange_CatchUpRepublishes_Valid`, `TestAnchorRead_AfterKeyChange_OnlyReplacedKeyAnchors_NotProven`,
+`TestAnchorRead_AfterKeyChange_OnlyUnrelatedKeyAnchor_Broken`, `TestAnchorRead_OnlyPreSealAnchor_NotBroken`
+(`internal/auditverify/anchor_no_authentic_file_test.go`), SQLite and PostgreSQL.
+
 ### 5.5 Key changes and stale replicas
 
 - `rotate-kek` and `migrate-provider` hold the old and the new key. After the key transition

@@ -265,10 +265,14 @@ The status of every runbook gap, with the command or test that proves it, is in
     trail behind the newest anchor that authenticates, or a different event at that anchor's
     head, reads `BROKEN`, and the server then refuses to checkpoint. So does an anchor signed under
     the current key and a seal list the database does not hold (the database was restored to a copy
-    from before an `accept-loss` or `repair-row`). If the marker is in the trail and the directory holds no anchor, the verdict is
-    `BROKEN` ("anchor publication has been on since audit event #N") and nothing is published into
-    the empty directory until an anchor is copied back. An unreadable directory, or one where no
-    anchor authenticates, reads `not_proven`. Offline, `admin verify-audit --anchor-dir <dir>
+    from before an `accept-loss` or `repair-row`). If publication has been on (the marker is in the trail, or, after a
+    retention purge removed it, the signed retention anchor carries its id) and the directory holds no anchor,
+    the verdict is `BROKEN` ("anchor publication has been on since audit event #N") and nothing is published into
+    the empty directory until an anchor is copied back. The same holds when the directory holds files but none
+    authenticates under the current key (since 2026-12-26), except right after a checkpoint key change while the
+    files are signed under the replaced key: that reads `not_proven` until the newest checkpoint is re-published.
+    An unreadable directory reads `not_proven`, and so does an anchor under an earlier key that names an event
+    the database lacks or holds with another hash. Offline, `admin verify-audit --anchor-dir <dir>
     --checkpoint-key-file <key>` checks the same directory with every server stopped. Not covered:
     events written after the newest checkpoint; a snapshot that rolls back the directory together
     with the database (same volume or whole host, A1.3 row 1); with a local directory per replica,

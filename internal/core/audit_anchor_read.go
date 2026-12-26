@@ -111,7 +111,12 @@ func auditAnchorMarkerIDIn(ctx context.Context, st storage.Storage) (uint, error
 // not prove is kept for the reports (applyAuditAnchorToReport):
 //   - the directory cannot be read now: not_proven (at start a missing or
 //     unreadable directory has already refused the start, server wiring);
-//   - files exist but none authenticates: not_proven;
+//   - files exist but none authenticates: BROKEN once publication has been
+//     on (B4 of FABLE-INFOSEC-AUDIT-1, like an emptied directory), unless one
+//     authenticates under a prefix of the seal list, the seal record is
+//     untrusted, or one is signed under the key version the completed key
+//     transition to the current key replaced (the window before the newest
+//     checkpoint is re-published): not_proven, as when publication was never on;
 //   - the directory has no anchor while publication has been on (the trail
 //     holds the marker event, or the signed retention anchor carries its id
 //     after a purge removed it): BROKEN (the anchors were removed, or the
@@ -145,6 +150,7 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 		newestPath string
 		authentic  []ports.AuditAnchorFile
 		unheld     []string
+		preSeal    int
 		foreign    = map[string]ports.AuditAnchorFile{}
 	)
 	for _, f := range files {
@@ -169,6 +175,7 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 			unheld = append(unheld, f.Path)
 			continue
 		case k < len(seals.recs):
+			preSeal++
 			continue
 		}
 		authentic = append(authentic, f)
@@ -177,9 +184,18 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 		}
 	}
 	marker, merr := uint(0), error(nil)
-	if err == nil && len(files) == 0 {
+	if err == nil && serr == nil && newest == nil {
 		marker, merr = c.auditPublicationSince(ctx)
 	}
+	replaced, terr := "", error(nil)
+	if marker != 0 && newest == nil && len(foreign) > 0 {
+		replaced, terr = c.auditReplacedKeyVersion(ctx, foreign)
+	}
+	// B4: the files are evidence of this deployment only when one of them
+	// authenticates (under a seal list prefix too: an anchor from before an
+	// accepted loss), or sits under the key the completed transition to the
+	// current key replaced (not re-published yet). Junk never excuses.
+	noOwnAnchor := len(files) > 0 && newest == nil && preSeal == 0 && seals.problem == "" && replaced == "" && terr == nil
 	ahead, aerr := "", error(nil)
 	if err == nil && serr == nil {
 		ahead, aerr = c.auditForeignAnchorAhead(ctx, foreign, seals.recs)
@@ -202,6 +218,9 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 			ap.broken += fmt.Sprintf(" (%d such files)", len(unheld))
 		}
 		ap.rolledBack = ap.broken
+	case noOwnAnchor && marker != 0:
+		ap.broken = fmt.Sprintf("none of the %d files in the anchor directory %s authenticates under the current checkpoint key and seal list, but anchor publication has been on since audit event #%d (%s): this deployment's anchors were removed or replaced, or the wrong directory is mounted, and a rollback of the whole trail cannot be ruled out",
+			len(files), ap.pub.Dir(), marker, auditAnchorPublicationMarkerEvent)
 	case aerr != nil:
 		ap.readProblem = fmt.Sprintf("the anchors in %s under earlier key versions could not be checked against the audit trail (%v): a rollback across a key change would not be detected", ap.pub.Dir(), aerr)
 	case ahead != "":
@@ -209,6 +228,15 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	case newest != nil:
 	case len(files) > 0:
 		ap.readProblem = fmt.Sprintf("none of the %d anchor files in %s authenticates under the current checkpoint key and seal list", len(files), ap.pub.Dir())
+		switch {
+		case merr != nil:
+			ap.readProblem += fmt.Sprintf(", and the audit trail could not be searched for %s (%v)", auditAnchorPublicationMarkerEvent, merr)
+		case terr != nil:
+			ap.readProblem += fmt.Sprintf(", and the audit key transition record could not be read (%v)", terr)
+		case replaced != "":
+			ap.readProblem += fmt.Sprintf(": they are signed under the key version %q the completed key transition replaced, and the newest checkpoint is not yet published under %q",
+				replaced, c.auditCkptKeyVersion)
+		}
 	case merr != nil:
 		ap.readProblem = fmt.Sprintf("the anchor directory %s is empty and the audit trail could not be searched for %s (%v)", ap.pub.Dir(), auditAnchorPublicationMarkerEvent, merr)
 	case marker != 0:

@@ -73,3 +73,19 @@ func auditSealsExplainLoss(recs []*auditSeal, id uint) bool {
 	}
 	return false
 }
+
+// auditReplacedKeyVersion returns the key version the completed key
+// transition to the current key replaced when foreign holds an anchor under
+// it, else "". The transition record authenticates under the current key; the
+// file's key version does not (it is only a name in the file), so a planted
+// file under that name turns B4's BROKEN into not_proven, never valid.
+func (c *KeyorixCore) auditReplacedKeyVersion(ctx context.Context, foreign map[string]ports.AuditAnchorFile) (string, error) {
+	tr, err := c.activeAuditKeyTransition(ctx)
+	if err != nil || tr == nil {
+		return "", err
+	}
+	if _, ok := foreign[tr.OldKID]; !ok {
+		return "", nil
+	}
+	return tr.OldKID, nil
+}
