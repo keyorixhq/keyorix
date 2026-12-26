@@ -33,6 +33,11 @@ optional `max_seats`, and the signing `key_id`. The signature is `ed25519` over 
 payload bytes; verification decodes the payload bytes from the token and verifies against
 the **embedded** license key named by `key_id` — trust follows the pinned chain.
 
+**Note (2026-12-26, format only, trust model unchanged):** the token is now
+`base64url(payload).base64url(signature set)`. The payload carries `"format": 1` and no
+`key_id`, requires `issued_at`, and is decoded strictly; the signature set names the algorithm
+and key-id of each signature. See [security/signed-formats.md](security/signed-formats.md).
+
 **Fail-safe enforcement — the deliberate inverse of update bundles.** Bundles are
 fail-CLOSED (an unverifiable bundle must never be trusted). A license is **fail-SAFE**:
 `Evaluate` never returns an error. Every failure mode — no token, malformed token, bad

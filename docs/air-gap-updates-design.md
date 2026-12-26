@@ -83,6 +83,8 @@ CHANGELOG.md
 transitively authenticates the whole bundle — verify the signature, then verify each
 file's digest against the manifest.
 
+(2026-12-26) The bundle and licence formats as built differ from this sketch: the signed payload carries `"format": 1` and no `key_id`, and the signature part is a signature set naming the algorithm and key-id of each signature. See [security/signed-formats.md](security/signed-formats.md).
+
 ### 3.2 Signing & trust
 
 - **`ed25519` update-signing keypair.** Private key lives only in the release/issuance
@@ -116,6 +118,8 @@ bundle only makes the artifacts **available and verified** offline.
 ## 4. Offline license / entitlement
 
 ### 4.1 License format
+
+(2026-12-26) The bundle and licence formats as built differ from this sketch: the signed payload carries `"format": 1` and no `key_id`, and the signature part is a signature set naming the algorithm and key-id of each signature. See [security/signed-formats.md](security/signed-formats.md).
 
 A compact, signed token (EdDSA JWS, or `base64url(payload).base64url(sig)`):
 

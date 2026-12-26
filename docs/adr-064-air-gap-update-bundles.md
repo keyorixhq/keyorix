@@ -40,6 +40,13 @@ a forged `key_id` is not in the registry, and an attacker cannot sign with a tru
 private key (the key never ships). The manifest is signed over its canonical (deterministic,
 sorted-components) bytes, so the same inputs reproduce byte-identical, re-verifiable output.
 
+**Note (2026-12-26, format only, trust model unchanged):** the manifest no longer carries
+`key_id`. It carries `"format": 1`, `"product": "keyorix"` and `server_variant` and is decoded
+strictly. `manifest.sig` is now a signature set naming the algorithm and key-id of each of
+up to four signatures; the verifier picks the trusted key by that key-id and runs the key's own
+algorithm. `bundle import` needs `--server-variant`. See
+[security/signed-formats.md](security/signed-formats.md).
+
 **Verify is streaming and fail-closed.** It reads the manifest + signature first (size-
 bounded), checks the signature, then streams each component, hashing it against its pinned
 digest with the read bounded to the pinned size (a decompression-bomb guard that also
