@@ -82,6 +82,15 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err != nil {
 			return fmt.Errorf("failed to verify the audit rows the purge removes: %w", err)
 		}
+		// D2: the publication marker may be among the rows the purge
+		// removes; its id is signed into the anchor, so an empty anchor
+		// directory stays evidence after it is gone.
+		pub := anchorPublicationSince(prev)
+		if pub == 0 {
+			if pub, err = auditAnchorMarkerIDIn(ctx, tx); err != nil {
+				return fmt.Errorf("failed to look up the audit anchor publication marker: %w", err)
+			}
+		}
 		var anchor *storage.AuditChainAnchor
 		n, anchor, err = tx.DeleteAuditLogsBefore(ctx, cutoff)
 		if err != nil {
@@ -109,7 +118,7 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if anchor != nil {
 			purged := anchorPurgedEvents(prev) + anchor.PurgedEvents
 			brk = nextPurgedBreak(prev, walk, anchor.RowID)
-			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, purged, brk); err != nil {
+			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, purged, brk, pub); err != nil {
 				return fmt.Errorf("failed to persist audit chain re-anchor: %w", err)
 			}
 		}

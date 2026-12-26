@@ -260,7 +260,7 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 			return err
 		}
 		if anchor != nil {
-			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak); err != nil {
+			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak, anchor.PublicationSince); err != nil {
 				return fmt.Errorf("re-sign the retention anchor: %w", err)
 			}
 			if err := c.deploymentMintHook("anchor"); err != nil {

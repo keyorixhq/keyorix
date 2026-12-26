@@ -65,17 +65,40 @@ func auditAnchorNewer(a, b *ports.AuditAnchor) bool {
 // commands that read the configured directory offline (ADR-129 §5.6).
 const AuditAnchorPublicationMarkerEvent = auditAnchorPublicationMarkerEvent
 
-// AuditAnchorPublicationMarkerID is the id of the publication marker event in
-// the trail, 0 for none (offline admin commands: an empty configured
-// directory is evidence once the trail holds it).
+// AuditAnchorPublicationMarkerID is the id of the publication marker event,
+// 0 for none (offline admin commands: an empty configured directory is
+// evidence once publication has been on): the marker in the trail, or the one
+// a retention purge signed into the retention anchor (auditPublicationSince).
 func (c *KeyorixCore) AuditAnchorPublicationMarkerID(ctx context.Context) (uint, error) {
-	return c.auditAnchorMarkerID(ctx)
+	return c.auditPublicationSince(ctx)
+}
+
+// auditPublicationSince is the publication fact (D2 of FABLE-INFOSEC-AUDIT-1):
+// the marker event's id while the trail holds it, else the marker id the
+// authenticated retention anchor carries (a purge removed the row and signed
+// its id in), else 0.
+func (c *KeyorixCore) auditPublicationSince(ctx context.Context) (uint, error) {
+	id, err := c.auditAnchorMarkerID(ctx)
+	if err != nil || id != 0 {
+		return id, err
+	}
+	retention, err := c.loadAuditRetentionAnchor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return anchorPublicationSince(retention), nil
 }
 
 // auditAnchorMarkerID is the id of a marker event in the trail, 0 for none.
 func (c *KeyorixCore) auditAnchorMarkerID(ctx context.Context) (uint, error) {
+	return auditAnchorMarkerIDIn(ctx, c.storage)
+}
+
+// auditAnchorMarkerIDIn is auditAnchorMarkerID reading through st (the
+// purge's transaction).
+func auditAnchorMarkerIDIn(ctx context.Context, st storage.Storage) (uint, error) {
 	ev := auditAnchorPublicationMarkerEvent
-	evs, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{Action: &ev, PageSize: 1, Count: storage.AuditCountNone})
+	evs, _, err := st.GetAuditLogs(ctx, &storage.AuditFilter{Action: &ev, PageSize: 1, Count: storage.AuditCountNone})
 	if err != nil || len(evs) == 0 {
 		return 0, err
 	}
@@ -89,8 +112,10 @@ func (c *KeyorixCore) auditAnchorMarkerID(ctx context.Context) (uint, error) {
 //   - the directory cannot be read now: not_proven (at start a missing or
 //     unreadable directory has already refused the start, server wiring);
 //   - files exist but none authenticates: not_proven;
-//   - the directory has no anchor while the trail holds the marker event:
-//     BROKEN (the anchors were removed, or the wrong directory is mounted);
+//   - the directory has no anchor while publication has been on (the trail
+//     holds the marker event, or the signed retention anchor carries its id
+//     after a purge removed it): BROKEN (the anchors were removed, or the
+//     wrong directory is mounted);
 //   - a file claims the current key version but authenticates under none of
 //     the seal lists the database holds (none, the first record, ..., all of
 //     them): BROKEN, whatever else the directory holds. The database, seal
@@ -153,7 +178,7 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	}
 	marker, merr := uint(0), error(nil)
 	if err == nil && len(files) == 0 {
-		marker, merr = c.auditAnchorMarkerID(ctx)
+		marker, merr = c.auditPublicationSince(ctx)
 	}
 	ahead, aerr := "", error(nil)
 	if err == nil && serr == nil {

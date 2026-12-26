@@ -557,7 +557,7 @@ func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) 
 		for _, line := range anchors.lines {
 			fmt.Println(line)
 		}
-		if err := refuseEmptyConfiguredAnchorDir(configuredAnchorDir, stagingDir, manifest); err != nil {
+		if err := refuseEmptyConfiguredAnchorDir(configuredAnchorDir, stagingDir, manifest, ckptKey); err != nil {
 			return err
 		}
 	case isPG:

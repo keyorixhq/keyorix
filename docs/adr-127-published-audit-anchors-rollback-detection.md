@@ -235,6 +235,24 @@ Evidence: `internal/core/audit_anchor_read.go`, `internal/auditverify/anchor_dir
 `TestRollbackProof_RestoredBeforeSeal_DetectedWithAnchorDir` (`internal/auditverify/rollback_anchor_seal_test.go`)
 passes on SQLite at this commit; its PostgreSQL leg skips without `KEYORIX_TEST_PG_DSN` and was not run.
 
+**Note 2026-12-26 (INFOSEC-AUDIT-ANCHOR-1, D2 of FABLE-INFOSEC-AUDIT-1):** the second row above
+keyed on the marker event alone, and the marker is an ordinary audit row: a retention purge
+removed it, after which an emptied directory read as a fresh install and a rollback of the whole
+trail went unnoticed. The fact "publication was on" is now also kept in signed state. A purge
+that removes rows signs the marker's id into the retention anchor (`audit_retention_anchor`,
+layout v4p: the stored `v4` tag with a twelfth field, signed under its own `retanchor-v4p`
+prefix), and later purges and key changes carry it. The row now reads: "no anchor in it, but
+the chain holds the marker event, or the authenticated retention anchor carries its id". The same
+holds for `admin restore` (the archive's retention anchor, authenticated with the checkpoint key)
+and `admin audit accept-loss`. An older binary cannot parse the new value and walks the chain
+from genesis, which reads BROKEN after a purge (it fails closed), and its next purge records a
+purged chain break that only an ADR-134 segment restart clears: a downgrade past this change after
+such a purge is unsupported (upgrade note). Evidence:
+`TestAnchorRead_MarkerPurgedThenDirEmptied_Broken` (`internal/auditverify/anchor_publication_fact_test.go`),
+`TestPublicationFact_SurvivesLaterPurgesAndKeyChange` (`internal/core/audit_retention_publication_test.go`)
+and `TestAdminRestore_ConfiguredAnchorDirEmpty_MarkerPurged_Refused` (`server/admin/`), red on main at
+`db4e96917`, green with the change, SQLite and PostgreSQL.
+
 ### 5.5 Key changes and stale replicas
 
 - `rotate-kek` and `migrate-provider` hold the old and the new key. After the key transition
