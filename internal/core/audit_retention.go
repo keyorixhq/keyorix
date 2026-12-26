@@ -33,6 +33,9 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		return nil, fmt.Errorf("%w: retention_days must be at least %d (got %d)",
 			ErrInvalidAuditRetentionDays, minRetentionDays, cfg.RetentionDays)
 	}
+	if err := c.refuseWhileAuditRestartUnfinished(ctx, "audit log purge"); err != nil {
+		return nil, err
+	}
 	// #G21: the legal-hold check and the delete run inside ONE transaction — not
 	// a plain re-check immediately before an otherwise-separate delete call. A
 	// bare "check, then separately delete" still leaves a real (if narrow)
