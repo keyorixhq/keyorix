@@ -248,7 +248,7 @@ func (h *AuthHandler) BeginWebAuthnLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// F2 (2026-09-20): reserve before resolving the challenge — see
-	// reserveLoginAttempt's doc (reserved after decode, matching Login).
+	// admitLoginAttempt's doc (reserved after decode, matching Login).
 	//
 	// #2936 / #2956 review: the slot is KEPT, bound to the ceremony row Begin
 	// writes. Begin does not consume the MFA challenge, so handing the slot back
@@ -256,7 +256,10 @@ func (h *AuthHandler) BeginWebAuthnLogin(w http.ResponseWriter, r *http.Request)
 	// cost for its whole TTL. FinishWebAuthnLogin hands it back (with the
 	// password step's) only when it delivers a session; an unfinished Begin
 	// stays counted.
-	slot := h.reserveLoginAttempt(r.Context(), ip)
+	slot, admitted := h.admitLoginAttempt(r.Context(), w, ip, errTooManyAttempts)
+	if !admitted {
+		return
+	}
 	assertion, sessionToken, err := h.coreService.BeginWebAuthnLoginHoldingLoginSlot(r.Context(), body.Challenge, slot.heldID())
 	if err != nil {
 		h.writeWebAuthnErr(w, err)
@@ -291,7 +294,7 @@ func (h *AuthHandler) FinishWebAuthnLogin(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// F2 (2026-09-20): reserve before the (slow) assertion verification — see
-	// reserveLoginAttempt's doc (reserved after decode+parse, matching Login).
+	// admitLoginAttempt's doc (reserved after decode+parse, matching Login).
 	//
 	// #2565: releasable, like VerifyMFA's. When FinishWebAuthnLogin fails with
 	// core.ErrWebAuthnLoginNotEvaluated (a storage error before any verdict on
@@ -299,7 +302,11 @@ func (h *AuthHandler) FinishWebAuthnLogin(w http.ResponseWriter, r *http.Request
 	// released: a request that was never evaluated must not consume the
 	// budget slot a genuine failed assertion does. An invalid/expired
 	// challenge or session, or a failed assertion, stays counted.
-	attemptID, reserved := h.coreService.ReserveLoginAttempt(r.Context(), ip)
+	slot, admitted := h.admitLoginAttempt(r.Context(), w, ip, errTooManyAttempts)
+	if !admitted {
+		return
+	}
+	attemptID, reserved := slot.id, slot.ok
 	// #2619 release-on-error only covers a RETURNED storage error; a PANIC inside
 	// FinishWebAuthnLogin (e.g. ConsumeMFAChallenge#1/panic, FuzzStorageFaultOperations)
 	// skips the err!=nil branch below entirely, bypassing ReleaseLoginAttempt the exact
@@ -417,7 +424,7 @@ func (h *AuthHandler) BeginWebAuthnPasswordlessLogin(w http.ResponseWriter, r *h
 	// creates a WebAuthnSession row and, unlike BeginWebAuthnLogin's sibling
 	// two lines up the call chain, this endpoint has no bearer challenge from a
 	// prior /auth/login call, so it's callable from a cold start by anyone) —
-	// see reserveLoginAttempt's doc. This endpoint shared checkLoginRateLimit's
+	// see admitLoginAttempt's doc. This endpoint shared checkLoginRateLimit's
 	// gate but never reserved a slot at all (F2/#1981 left it out of scope), so
 	// unlike BeginWebAuthnLogin it never contributed to the shared per-IP
 	// budget and could be called without limit.
@@ -428,7 +435,10 @@ func (h *AuthHandler) BeginWebAuthnPasswordlessLogin(w http.ResponseWriter, r *h
 	// closed. It is bound to the ceremony row instead, and only the Finish that
 	// consumes that row AND delivers a session hands it back; an unfinished
 	// Begin stays counted.
-	slot := h.reserveLoginAttempt(r.Context(), ip)
+	slot, admitted := h.admitLoginAttempt(r.Context(), w, ip, errTooManyAttempts)
+	if !admitted {
+		return
+	}
 	assertion, sessionToken, err := h.coreService.BeginWebAuthnPasswordlessLoginHoldingLoginSlot(r.Context(), slot.heldID())
 	if err != nil {
 		h.writeWebAuthnErr(w, err)
@@ -462,8 +472,11 @@ func (h *AuthHandler) FinishWebAuthnPasswordlessLogin(w http.ResponseWriter, r *
 		return
 	}
 	// F2 (2026-09-20): reserve before the (slow) assertion verification — see
-	// reserveLoginAttempt's doc (reserved after decode+parse, matching Login).
-	slot := h.reserveLoginAttempt(r.Context(), ip)
+	// admitLoginAttempt's doc (reserved after decode+parse, matching Login).
+	slot, admitted := h.admitLoginAttempt(r.Context(), w, ip, errTooManyAttempts)
+	if !admitted {
+		return
+	}
 	session, user, identity, lc, err := h.coreService.FinishWebAuthnPasswordlessLoginPending(r.Context(), body.WebAuthnSession, r.Header.Get(hdrUserAgent), ip, parsed)
 	if err != nil {
 		// #4718 (AUDIT-FAILCLOSED-LOGIN-1): the factor matched but the login's audit

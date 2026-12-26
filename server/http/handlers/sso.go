@@ -96,7 +96,11 @@ func (h *AuthHandler) BeginSSO(w http.ResponseWriter, r *http.Request) {
 		sendError(w, "TooManyRequests", "Too many login attempts. Try again later.", http.StatusTooManyRequests, nil)
 		return
 	}
-	h.coreService.RecordSSOBeginAttempt(r.Context(), ip)
+	// AUTH-BUDGET-EXACT-1 (F1): the count is the check (see AdmitSSOBeginAttempt).
+	if !h.coreService.AdmitSSOBeginAttempt(r.Context(), ip) {
+		sendError(w, "TooManyRequests", "Too many login attempts. Try again later.", http.StatusTooManyRequests, nil)
+		return
+	}
 
 	provider := chi.URLParam(r, "provider")
 	authURL, err := h.coreService.BeginSSO(r.Context(), provider, r.URL.Query().Get("return_to"))

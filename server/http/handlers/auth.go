@@ -27,7 +27,7 @@ func (h *AuthHandler) checkLoginRateLimit(ctx context.Context, ip string) bool {
 	return h.coreService.IsLoginRateLimited(ctx, ip)
 }
 
-// reserveLoginAttempt consumes one slot from the IP's login-attempt budget
+// admitLoginAttempt consumes one slot from the IP's login-attempt budget
 // (best-effort). Callers MUST call this immediately after checkLoginRateLimit
 // passes and BEFORE running the actual (slow — bcrypt, TOTP, WebAuthn
 // assertion verification) credential check, regardless of whether that check
@@ -76,9 +76,23 @@ func (h *AuthHandler) checkLoginRateLimit(ctx context.Context, ip string) bool {
 // loginSlot.heldID). Core's LoginCompletion.Succeeded hands those back when
 // the finishing step delivers a session (#2936 item 4), so a delivered login
 // flow costs nothing and a failed, expired or abandoned one keeps every slot.
-func (h *AuthHandler) reserveLoginAttempt(ctx context.Context, ip string) loginSlot {
-	id, ok := h.coreService.ReserveLoginAttempt(ctx, ip)
-	return loginSlot{id: id, ok: ok}
+//
+// AUTH-BUDGET-EXACT-1 (F1, 2026-12-26): reserving up front was not enough on
+// its own. The check (checkLoginRateLimit) and the reservation were still two
+// statements, so a concurrent burst all passed the check before any of them
+// had reserved: measured 30 to 99 credential checks for a budget of 10. The
+// reservation is now the check (core.AdmitLoginAttempt): reserve first, count
+// everybody else's attempts, and when they have spent the budget release the
+// own slot and answer 429 with msg. checkLoginRateLimit stays in front as the
+// cheap early refusal for an address that is already over budget; it is no
+// longer what holds the limit.
+func (h *AuthHandler) admitLoginAttempt(ctx context.Context, w http.ResponseWriter, ip, msg string) (loginSlot, bool) {
+	id, reserved, admitted := h.coreService.AdmitLoginAttempt(ctx, ip)
+	if !admitted {
+		sendError(w, "TooManyRequests", msg, http.StatusTooManyRequests, nil)
+		return loginSlot{}, false
+	}
+	return loginSlot{id: id, ok: reserved}, true
 }
 
 // loginSlot is one reserved unit of an IP's login budget (#2936). ok is false
@@ -211,12 +225,15 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// F2 (2026-09-20): reserve the slot BEFORE the slow credential check runs
-	// (bcrypt) — see reserveLoginAttempt's doc for why recording only after a
+	// (bcrypt) — see admitLoginAttempt's doc for why recording only after a
 	// failure let a concurrent burst outrun the budget. Reserved here, after
 	// decode, rather than right after the rate-limit check: decode is not the
 	// slow step an attacker exploits, so a structurally-malformed request
 	// (never a real credential guess) need not consume a slot.
-	slot := h.reserveLoginAttempt(r.Context(), ip)
+	slot, admitted := h.admitLoginAttempt(r.Context(), w, ip, "Too many login attempts. Try again later.")
+	if !admitted {
+		return
+	}
 
 	// LoginWithIdentityPending: the response identity is resolved BEFORE the
 	// session is written (#2844, the #2841 ordering) — reading it here afterwards
@@ -433,14 +450,17 @@ func (h *AuthHandler) ConsumeSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// G1 (2026-09-27): reserve before the (slow) setup-token lookup + password-set —
-	// see reserveLoginAttempt's doc. This endpoint used to share checkLoginRateLimit's
+	// see admitLoginAttempt's doc. This endpoint used to share checkLoginRateLimit's
 	// gate but never reserve a slot at all (unlike every sibling login-adjacent
 	// endpoint, F2/#1981), so a burst of concurrent ConsumeSetup calls from one IP
 	// never contributed to the shared budget and could never be throttled by it —
 	// an unbounded setup-token-guessing/DoS surface on an otherwise rate-limited
 	// unauthenticated endpoint. Reserved after the trivial field-presence check,
 	// matching every other call site's "not a structurally-malformed request" bar.
-	slot := h.reserveLoginAttempt(r.Context(), ip)
+	slot, admitted := h.admitLoginAttempt(r.Context(), w, ip, "Too many requests. Try again later.")
+	if !admitted {
+		return
+	}
 	// AUTH-2 item 1, split by #4718: core first revokes the account's PATs and
 	// sessions (commit 1, its row owed), then spends the token, sets the password
 	// and inserts the session (or, with a second factor, the MFA challenge holding
@@ -585,11 +605,14 @@ func (h *AuthHandler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 		sendError(w, "BadRequest", "Missing authorization token", http.StatusBadRequest, nil)
 		return
 	}
-	// F2 (2026-09-20): reserve before the token lookup — see reserveLoginAttempt's
+	// F2 (2026-09-20): reserve before the token lookup — see admitLoginAttempt's
 	// doc. Reserved after the trivial "is a token even present" check, matching
 	// Login's "after decode" placement — a request with no token at all is not a
 	// real guess attempt.
-	slot := h.reserveLoginAttempt(r.Context(), ip)
+	slot, admitted := h.admitLoginAttempt(r.Context(), w, ip, "Too many requests. Try again later.")
+	if !admitted {
+		return
+	}
 
 	session, err := h.coreService.RefreshSession(r.Context(), token)
 	if err != nil {
@@ -808,7 +831,7 @@ func (h *AuthHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 // admitCredentialCheck puts an AUTHENTICATED request that checks the caller's
 // password (or second factor) under the same per-IP login budget /auth/login
 // uses (AUTH-PW-BUDGET): refused with 429 once the IP's budget is spent,
-// otherwise a slot is reserved before the slow check, as reserveLoginAttempt
+// otherwise a slot is reserved before the slow check, as admitLoginAttempt
 // requires. The per-account lockout is core's (verifyCurrentPassword,
 // requireReauth). Without both, a stolen session or PAT could guess the
 // account's password at bcrypt speed: the per-principal budget is off by default.
@@ -821,7 +844,11 @@ func (h *AuthHandler) admitCredentialCheck(w http.ResponseWriter, r *http.Reques
 		sendError(w, "TooManyRequests", "Too many attempts. Try again later.", http.StatusTooManyRequests, nil)
 		return nil, false
 	}
-	return &credentialAttempt{slot: h.reserveLoginAttempt(r.Context(), ip)}, true
+	slot, admitted := h.admitLoginAttempt(r.Context(), w, ip, "Too many attempts. Try again later.")
+	if !admitted {
+		return nil, false
+	}
+	return &credentialAttempt{slot: slot}, true
 }
 
 // credentialAttempt is one admitted credential check's budget slot, until it
@@ -1063,7 +1090,12 @@ func (h *AuthHandler) PasswordReset(w http.ResponseWriter, r *http.Request) {
 		sendError(w, "TooManyRequests", "Too many password reset requests. Try again later.", http.StatusTooManyRequests, nil)
 		return
 	}
-	h.coreService.RecordPasswordResetAttempt(r.Context(), ip)
+	// AUTH-BUDGET-EXACT-1 (F1): the count is the check, so a concurrent burst
+	// cannot all pass IsPasswordResetRateLimited before any of them counted.
+	if !h.coreService.AdmitPasswordResetAttempt(r.Context(), ip) {
+		sendError(w, "TooManyRequests", "Too many password reset requests. Try again later.", http.StatusTooManyRequests, nil)
+		return
+	}
 
 	var body passwordResetRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {

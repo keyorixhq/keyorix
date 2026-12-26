@@ -1,8 +1,7 @@
 diff --git a/server/middleware/auth.go b/server/middleware/auth.go
-index 68792faef..4cae869b1 100644
 --- a/server/middleware/auth.go
 +++ b/server/middleware/auth.go
-@@ -466,7 +466,7 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
+@@ -490,7 +490,7 @@
  			tooManyRequestsResponse(w, "too many invalid token attempts")
  			return
  		}
@@ -10,4 +9,4 @@ index 68792faef..4cae869b1 100644
 +		unauthorizedResponse(w, "Invalid or expired token: "+token)
  		return
  	}
- 
+ 	// The store judged the token valid: a token Admit reserved goes back.

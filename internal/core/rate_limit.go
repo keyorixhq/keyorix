@@ -135,6 +135,21 @@ func (c *KeyorixCore) ReserveLoginAttempt(ctx context.Context, ip string) (id ui
 	return c.budgetReserve(withBudgetAddr(ctx, ip), loginBudget, budgetKey(ip)), true
 }
 
+// AdmitLoginAttempt reserves a login-attempt slot for ip and reports whether
+// the attempt may go ahead: the reservation is the check (AUTH-BUDGET-EXACT-1,
+// budgetAdmit). admitted=false means ip has spent its budget: nothing is held
+// and the caller must answer 429 without checking any credential. Otherwise
+// reserved reports whether id is a slot to hand back with ReleaseLoginAttempt
+// (false only for an empty ip, which is never limited). Every login handler
+// takes its slot here; ReserveLoginAttempt alone does not check the budget.
+func (c *KeyorixCore) AdmitLoginAttempt(ctx context.Context, ip string) (id uint, reserved, admitted bool) {
+	if ip == "" {
+		return 0, false, true
+	}
+	id, ok := c.budgetAdmit(withBudgetAddr(ctx, ip), loginBudget, budgetKey(ip))
+	return id, ok, ok
+}
+
 // ReleaseLoginAttempt undoes a ReserveLoginAttempt reservation. Best-effort,
 // mirroring RecordFailedLogin: a storage error here does not surface to the
 // caller, it just leaves the reservation counted as if release had never been
@@ -347,6 +362,18 @@ func (c *KeyorixCore) RecordPasswordResetAttempt(ctx context.Context, ip string)
 	c.budgetRecord(withBudgetAddr(ctx, ip), passwordResetBudget, budgetKey(ip))
 }
 
+// AdmitPasswordResetAttempt counts a password-reset request from ip and
+// reports whether it may go ahead, the count being the check (budgetAdmit):
+// false means ip has spent its budget and nothing was counted. An empty ip is
+// always admitted.
+func (c *KeyorixCore) AdmitPasswordResetAttempt(ctx context.Context, ip string) bool {
+	if ip == "" {
+		return true
+	}
+	_, ok := c.budgetAdmit(withBudgetAddr(ctx, ip), passwordResetBudget, budgetKey(ip))
+	return ok
+}
+
 // ssoRateLimitPrefix namespaces SSO/SAML login-initiation attempts within the
 // SAME LoginAttempt table (ADR-040), mirroring passwordResetRateLimitPrefix.
 // #G82: BeginSSO/BeginSAML are both fully unauthenticated and each write a
@@ -383,4 +410,16 @@ func (c *KeyorixCore) RecordSSOBeginAttempt(ctx context.Context, ip string) {
 		return
 	}
 	c.budgetRecord(withBudgetAddr(ctx, ip), ssoBeginBudget, budgetKey(ip))
+}
+
+// AdmitSSOBeginAttempt counts an SSO/SAML login-initiation request from ip
+// and reports whether it may go ahead, the count being the check
+// (budgetAdmit): false means ip has spent its budget and nothing was counted.
+// An empty ip is always admitted.
+func (c *KeyorixCore) AdmitSSOBeginAttempt(ctx context.Context, ip string) bool {
+	if ip == "" {
+		return true
+	}
+	_, ok := c.budgetAdmit(withBudgetAddr(ctx, ip), ssoBeginBudget, budgetKey(ip))
+	return ok
 }
