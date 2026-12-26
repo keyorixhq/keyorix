@@ -57,7 +57,7 @@ Exit codes:
 - [`keyorix secret`](#keyorix-secret) — Manage secrets
 - [`keyorix share`](#keyorix-share) — Share secrets with users and groups
 - [`keyorix sod`](#keyorix-sod) — Separation-of-duties policies and violations (ISO 27001 A.5.3)
-- [`keyorix status`](#keyorix-status) — Show the configured server, login state, and version-skew check
+- [`keyorix status`](#keyorix-status) — Show the configured server, login state, and API version
 - [`keyorix system`](#keyorix-system) — Server info and on-demand admin job triggers
 - [`keyorix trust`](#keyorix-trust) — Air-gap signing keys: generate a key pair, list the trusted public keys
 - [`keyorix usage`](#keyorix-usage) — View usage and activity reports
@@ -6003,10 +6003,11 @@ keyorix sod violations
 
 ## `keyorix status`
 
-Show the configured server, login state, and version-skew check
+Show the configured server, login state, and API version
 
 status shows which server the CLI talks to and whether you are logged in. It parses
-GET /health's response body and reports the GET /api/v1/version skew check.
+GET /health's response body and reports the server's API version (GET /api/v1/version) against the one this CLI
+was built for, naming the side to update; it never refuses because of a version.
 
 status also prints the credential file it reads: keyorix/credentials.yaml under the OS user
 config directory (~/.config on Linux, ~/Library/Application Support on macOS). The file is

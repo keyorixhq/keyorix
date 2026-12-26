@@ -122,7 +122,7 @@ type verifyJob struct {
 
 func runAuditVerify(_ *cobra.Command, _ []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -371,7 +371,7 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 		sinceTime = &t
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -564,7 +564,7 @@ type checkpointResult struct {
 
 func runAuditCheckpoint(_ *cobra.Command, _ []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -623,7 +623,7 @@ type migrateChainResult struct {
 
 func runAuditMigrateChain(_ *cobra.Command, _ []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -794,7 +794,7 @@ func runAuditLogs(cmd *cobra.Command, _ []string) error {
 	}
 
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -1016,7 +1016,7 @@ func runAuditSearch(cmd *cobra.Command, _ []string) error {
 	}
 
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
