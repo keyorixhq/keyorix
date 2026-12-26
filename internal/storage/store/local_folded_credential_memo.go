@@ -144,6 +144,7 @@ func cloneCred(c models.MachineIdentityCredential) models.MachineIdentityCredent
 	c.LastUsedAt = clonePtr(c.LastUsedAt)
 	c.ExpiresAt = clonePtr(c.ExpiresAt)
 	c.IssuedByCredentialID = clonePtr(c.IssuedByCredentialID)
+	c.IssuedByUserID = clonePtr(c.IssuedByUserID)
 	return c
 }
 

@@ -87,6 +87,16 @@ func createMachineIdentityCredentials(db *gorm.DB, exec func(string) error, mach
 		if err := exec("CREATE INDEX IF NOT EXISTS idx_machine_identity_credentials_issued_by_credential_id ON machine_identity_credentials (issued_by_credential_id)"); err != nil {
 			return err
 		}
+		// REDTEAM D-4 (schema epoch 18): the issuing user. NULL on existing rows =
+		// issuer unknown; no backfill (the audit log is the only earlier record).
+		if !db.Migrator().HasColumn(&models.MachineIdentityCredential{}, "IssuedByUserID") {
+			if err := db.Migrator().AddColumn(&models.MachineIdentityCredential{}, "IssuedByUserID"); err != nil {
+				return fmt.Errorf("failed to add machine_identity_credentials.issued_by_user_id column: %w", err)
+			}
+		}
+		if err := exec("CREATE INDEX IF NOT EXISTS idx_machine_identity_credentials_issued_by_user_id ON machine_identity_credentials (issued_by_user_id)"); err != nil {
+			return err
+		}
 	}
 	return nil
 }

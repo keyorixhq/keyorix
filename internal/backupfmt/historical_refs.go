@@ -85,6 +85,12 @@ var historicalReferences = []HistoricalReference{
 			"issuer) and only removes access, so a reused user id gains nothing; nullifying it would erase who issued " +
 			"the credential",
 	},
+	{
+		Table: "machine_identity_credentials", Column: "issued_by_user_id", Parent: "users",
+		Why: "the human issuer of a machine token (REDTEAM D-4) is attribution for the offboarding view, kept with " +
+			"the credential record. Nothing reads it to grant or refuse access; nullifying it would hide which " +
+			"tokens a removed person left behind",
+	},
 }
 
 // HistoricalReferences returns the columns CheckDanglingReferences skips.
