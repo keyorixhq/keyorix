@@ -23,6 +23,11 @@ integrations/
 # (#4889): deploy TestDockerignoreKeepsTrustKeyInputs.
 scripts/*
 !scripts/release/trust-keys.sh
+# The fingerprint check of the built binary (TRUST-FP-RELEASE-1): the script and the two small Go
+# programs it runs (deploy TestDockerfileChecksTrustFingerprintsOfTheBinary).
+!scripts/release/trust-fingerprints.sh
+!scripts/release/trustfp
+!scripts/release/readbackkeys
 deploy/*
 !deploy/trust/update.pub
 !deploy/trust/license.pub
