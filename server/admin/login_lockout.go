@@ -137,16 +137,17 @@ func performClearLoginLockout(ctx context.Context, db *gorm.DB, store corestorag
 
 	var parts []string
 	if canonical != "" {
-		// Exactly the key the login handlers count under (core.CanonicalIP),
-		// never a namespaced one: the password-reset and SSO-begin budgets share
-		// this table under their own prefixes and are not what a login 429 is.
-		res := db.WithContext(ctx).Where("ip = ?", canonical).Delete(&models.LoginAttempt{})
+		// Exactly the key the login handlers count under (core.LoginBudgetKey:
+		// the address for IPv4, its /64 for IPv6, AUTH-BUDGET-EXACT-1), never a
+		// namespaced one: the password-reset and SSO-begin budgets share this
+		// table under their own prefixes and are not what a login 429 is.
+		res := db.WithContext(ctx).Where("ip = ?", core.LoginBudgetKey(canonical)).Delete(&models.LoginAttempt{})
 		if res.Error != nil {
 			return "", failedClear(ctx, store, description, target,
 				"the IP's counted login attempts could not be cleared",
 				fmt.Errorf("clear login attempts for %s: %w", canonical, res.Error))
 		}
-		parts = append(parts, fmt.Sprintf("cleared %d counted login attempt(s) for IP %s", res.RowsAffected, canonical))
+		parts = append(parts, fmt.Sprintf("cleared %d counted login attempt(s) for IP %s (counted under %s)", res.RowsAffected, canonical, core.LoginBudgetKey(canonical)))
 	}
 	if target != nil {
 		if err := store.UpdateLoginLockoutState(ctx, target.ID, 0, nil, nil, 0); err != nil {

@@ -389,7 +389,7 @@ func (c *KeyorixCore) noteAuthBudgetFallback(ctx context.Context, b authBudget, 
 	}
 	c.authFallbackLast[b.name] = authFallbackMark{at: c.now(), window: b.window}
 	c.authFallbackMu.Unlock()
-	ip := key
+	ip := budgetAuditAddr(ctx, key)
 	if userID != nil {
 		ip = ""
 	}

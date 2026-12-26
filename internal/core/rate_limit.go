@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/addrbudget"
 	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
@@ -48,6 +49,34 @@ func CanonicalIP(addr string) string {
 	return host
 }
 
+// budgetKey is the key every per-address authentication budget (login,
+// password reset, SSO begin) counts ip under: the address itself for IPv4 and
+// IPv4-mapped IPv6, the /64 network for any other IPv6 address
+// (addrbudget.Key, AUTH-BUDGET-EXACT-1 F3). A client owning a /64 used to get a
+// fresh budget per address, so in effect none at all.
+func budgetKey(ip string) string { return addrbudget.Key(ip) }
+
+// LoginBudgetKey is budgetKey for callers outside core that address the login
+// budget's rows directly (keyorix-server admin clear-login-lockout).
+func LoginBudgetKey(ip string) string { return budgetKey(ip) }
+
+type budgetAddrCtxKey struct{}
+
+// withBudgetAddr carries the full client address alongside a budget key, so an
+// audit event about that budget names the client, not its /64.
+func withBudgetAddr(ctx context.Context, ip string) context.Context {
+	return context.WithValue(ctx, budgetAddrCtxKey{}, CanonicalIP(ip))
+}
+
+// budgetAuditAddr is the address an audit event about key should name: the
+// full client address withBudgetAddr recorded, or key itself.
+func budgetAuditAddr(ctx context.Context, key string) string {
+	if addr, ok := ctx.Value(budgetAddrCtxKey{}).(string); ok && addr != "" {
+		return addr
+	}
+	return key
+}
+
 const (
 	// LoginMaxAttempts is the failed-attempt budget per IP within LoginWindow.
 	LoginMaxAttempts = 10
@@ -65,7 +94,7 @@ func (c *KeyorixCore) IsLoginRateLimited(ctx context.Context, ip string) bool {
 	if ip == "" {
 		return false
 	}
-	return c.budgetLimited(ctx, loginBudget, CanonicalIP(ip))
+	return c.budgetLimited(withBudgetAddr(ctx, ip), loginBudget, budgetKey(ip))
 }
 
 // RecordFailedLogin records a failed authentication attempt from an IP. A
@@ -75,7 +104,7 @@ func (c *KeyorixCore) RecordFailedLogin(ctx context.Context, ip string) {
 	if ip == "" {
 		return
 	}
-	c.budgetRecord(ctx, loginBudget, CanonicalIP(ip))
+	c.budgetRecord(withBudgetAddr(ctx, ip), loginBudget, budgetKey(ip))
 }
 
 // ReserveLoginAttempt is RecordFailedLogin's releasable counterpart: it
@@ -103,7 +132,7 @@ func (c *KeyorixCore) ReserveLoginAttempt(ctx context.Context, ip string) (id ui
 	if ip == "" {
 		return 0, false
 	}
-	return c.budgetReserve(ctx, loginBudget, CanonicalIP(ip)), true
+	return c.budgetReserve(withBudgetAddr(ctx, ip), loginBudget, budgetKey(ip)), true
 }
 
 // ReleaseLoginAttempt undoes a ReserveLoginAttempt reservation. Best-effort,
@@ -301,7 +330,7 @@ func (c *KeyorixCore) IsPasswordResetRateLimited(ctx context.Context, ip string)
 	if ip == "" {
 		return false
 	}
-	return c.budgetLimited(ctx, passwordResetBudget, CanonicalIP(ip))
+	return c.budgetLimited(withBudgetAddr(ctx, ip), passwordResetBudget, budgetKey(ip))
 }
 
 // RecordPasswordResetAttempt records a password-reset request from an IP.
@@ -315,7 +344,7 @@ func (c *KeyorixCore) RecordPasswordResetAttempt(ctx context.Context, ip string)
 	if ip == "" {
 		return
 	}
-	c.budgetRecord(ctx, passwordResetBudget, CanonicalIP(ip))
+	c.budgetRecord(withBudgetAddr(ctx, ip), passwordResetBudget, budgetKey(ip))
 }
 
 // ssoRateLimitPrefix namespaces SSO/SAML login-initiation attempts within the
@@ -342,7 +371,7 @@ func (c *KeyorixCore) IsSSOBeginRateLimited(ctx context.Context, ip string) bool
 	if ip == "" {
 		return false
 	}
-	return c.budgetLimited(ctx, ssoBeginBudget, CanonicalIP(ip))
+	return c.budgetLimited(withBudgetAddr(ctx, ip), ssoBeginBudget, budgetKey(ip))
 }
 
 // RecordSSOBeginAttempt records an SSO/SAML login-initiation request from an
@@ -353,5 +382,5 @@ func (c *KeyorixCore) RecordSSOBeginAttempt(ctx context.Context, ip string) {
 	if ip == "" {
 		return
 	}
-	c.budgetRecord(ctx, ssoBeginBudget, CanonicalIP(ip))
+	c.budgetRecord(withBudgetAddr(ctx, ip), ssoBeginBudget, budgetKey(ip))
 }
