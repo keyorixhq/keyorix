@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/internal/core/dsn"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
 )
 
@@ -51,9 +52,17 @@ func TestCheckAdminDSNParses_RefusesWhatConnectRefuses(t *testing.T) {
 			t.Errorf("%s: a well-formed admin_dsn is refused: %v", ok.dsn, err)
 		}
 	}
-	// A local-file option is refused as connect refuses it, before ApplyURI reads the file.
-	if err := checker(t, "mongodb").CheckAdminDSNParses("mongodb://admin:pw@db.example:27017/?tls=true&tlsCAFile=/etc/passwd"); err == nil {
-		t.Error("a mongodb tlsCAFile option passed the parse check")
+	// A mongodb+srv URI skips the driver's parse (it would look up DNS), so net/url
+	// alone has to refuse one it cannot read, with the same fixed reason.
+	srvErr := checker(t, "mongodb").CheckAdminDSNParses("mongodb+srv://admin:" + leakHalfA + "/" + leakHalfB + "@cluster.invalid/admin")
+	if pe, ok := errors.AsType[*DSNParseError](srvErr); !ok || pe.Backend != "mongodb" || carriesLeakHalf(srvErr.Error()) {
+		t.Errorf("unparsable mongodb+srv URI: want a fixed-reason mongodb *DSNParseError, got %v", srvErr)
+	}
+	// A local-file option is refused as connect refuses it, before ApplyURI reads the
+	// file: the refusal is the option's, not a parse failure after the read.
+	fileErr := checker(t, "mongodb").CheckAdminDSNParses("mongodb://admin:pw@db.example:27017/?tls=true&tlsCAFile=/etc/passwd")
+	if _, ok := errors.AsType[*dsn.ForbiddenOptionError](fileErr); !ok {
+		t.Errorf("a mongodb tlsCAFile option: want *dsn.ForbiddenOptionError before ApplyURI, got %v", fileErr)
 	}
 	// Engines whose parsers are covered elsewhere answer nil through Contain.
 	for _, backend := range []string{"postgres", "mysql"} {
