@@ -100,6 +100,7 @@ func TestCLIInputPaths_RefuseFIFO(t *testing.T) {
 		}},
 		{"bundle import --license", func(t *testing.T, fifo string) error {
 			setStr(t, &bundleImportDest, t.TempDir())
+			setStr(t, &bundleImportVariant, "standard")
 			setStr(t, &bundleImportLicense, fifo)
 			return runBundleImport(bundleImportCmd, []string{regularFile(t, "x")})
 		}},

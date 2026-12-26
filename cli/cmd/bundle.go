@@ -58,6 +58,7 @@ var (
 	bundleImportDeployment string
 	bundleImportResetState bool
 	bundleImportAllowOlder bool
+	bundleImportVariant    string
 
 	// bundleTrustRegistry loads the keys bundles and licenses are verified against: the ones
 	// embedded at build time. Tests substitute a registry holding their own keys.
@@ -109,7 +110,11 @@ func init() {
 		"import a bundle whose version is older than this CLI's own version (refused otherwise as a possible "+
 			"replay of an old signed release); the override is printed in the command output. No other flag, "+
 			"state reset or new --dest lifts this check")
+	bundleImportCmd.Flags().StringVar(&bundleImportVariant, "server-variant", "",
+		"the server build --dest is for: "+bundleverify.VariantStandard+" or "+bundleverify.VariantAirgap+
+			" (required); a bundle signed for the other variant is refused")
 	_ = bundleImportCmd.MarkFlagRequired("dest")
+	_ = bundleImportCmd.MarkFlagRequired("server-variant")
 
 	bundleCmd.AddCommand(bundleVerifyCmd)
 	bundleCmd.AddCommand(bundleImportCmd)
@@ -140,6 +145,7 @@ func runBundleVerify(cmd *cobra.Command, args []string) error {
 
 	fmt.Printf("Bundle verified\n")
 	fmt.Printf("  version:    %s\n", cliout.SanitizeForTerminal(m.Version))
+	fmt.Printf("  server:     %s %s\n", cliout.SanitizeForTerminal(m.Product), cliout.SanitizeForTerminal(m.ServerVariant))
 	fmt.Printf("  signed by:  key-id %s (trusted, embedded)\n", cliout.SanitizeForTerminal(m.KeyID))
 	printReleaseAge(m, "  released:   ")
 	if m.MinUpgradeFrom != "" {
@@ -161,6 +167,9 @@ func runBundleVerify(cmd *cobra.Command, args []string) error {
 func runBundleImport(cmd *cobra.Command, args []string) error {
 	if bundleImportDest == "" {
 		return usageErrorf("--dest is required")
+	}
+	if bundleImportVariant != bundleverify.VariantStandard && bundleImportVariant != bundleverify.VariantAirgap {
+		return usageErrorf("--server-variant must be %s or %s", bundleverify.VariantStandard, bundleverify.VariantAirgap)
 	}
 	reg, err := bundleTrustRegistry()
 	if err != nil {
@@ -188,6 +197,7 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 		AcknowledgeReset:      bundleImportResetState,
 		ReplayFloor:           floor,
 		AllowBelowReplayFloor: bundleImportAllowOlder,
+		ServerVariant:         bundleImportVariant,
 	})
 	if errors.Is(err, bundleverify.ErrAfterCommit) {
 		printImportAudit(res, floor)
@@ -224,6 +234,7 @@ func runBundleImport(cmd *cobra.Command, args []string) error {
 	m := res.Manifest
 
 	fmt.Printf("Imported %s -- staged %d verified components under %s\n", cliout.SanitizeForTerminal(m.Version), len(m.Components), bundleImportDest)
+	fmt.Printf("  server:    %s %s\n", cliout.SanitizeForTerminal(m.Product), cliout.SanitizeForTerminal(m.ServerVariant))
 	fmt.Printf("  signed by: key-id %s (trusted, embedded)\n", cliout.SanitizeForTerminal(m.KeyID))
 	printReleaseAge(m, "  released:  ")
 	for _, c := range m.Components {
