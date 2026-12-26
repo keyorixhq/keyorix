@@ -30,7 +30,7 @@ package cmd
 //   goroutines  the goroutine count returns to baseline+8 within 3s of teardown.
 //
 // NOT verified here: anything printed straight to os.Stderr/os.Stdout by a command (the
-// calls are made through checkVersionSkew and the generated client, not through cobra);
+// calls are made through serverAPIVersion and the generated client, not through cobra);
 // the 60s production http.Client timeout under a real slow link (the test deadline is a
 // context deadline; the client's own Timeout field is only asserted to be set); memory
 // of the process heap peak (TotalAlloc is cumulative, the read-limit is the sharper
@@ -457,7 +457,7 @@ func runHostileCase(t *testing.T, c hostileCase) hostileVerdict {
 				v.fail("panic: %v", r)
 			}
 		}()
-		_, skewErr = checkVersionSkew(ctx, client)
+		_, _, skewErr = serverAPIVersion(ctx, client)
 		resp, err := client.ListPATsWithResponse(ctx)
 		listErr = err
 		if err == nil {
