@@ -1,7 +1,7 @@
 # Keyorix MCP server
 
-`keyorix-mcp` gives an AI agent **read-only, least-privilege, audited** access to Keyorix
-secrets over the [Model Context Protocol](https://modelcontextprotocol.io/) (MCP). Instead
+`keyorix-mcp` gives an AI agent **least-privilege, audited** access to Keyorix secrets
+(read-only for static secrets, short-lived leases for dynamic ones) over the [Model Context Protocol](https://modelcontextprotocol.io/) (MCP). Instead
 of pasting a secret into a prompt or baking a broad token into an agent's environment, the
 agent calls a tool and Keyorix serves the value *through* its normal controls — scoped
 `secrets.read`, `max_reads`, suspension, and audit logging all apply (ADR-061).
@@ -21,9 +21,14 @@ to it over stdin/stdout. There is no network listener and no inbound surface.
 |---|---|---|
 | `keyorix_get_secret` | `ref` — `project/environment/name` | The secret's current value (text), **only if the agent identity holds the release grant**; otherwise a refusal text (see Troubleshooting). |
 | `keyorix_list_secrets` | `project` *(optional when the token is scoped to one project)*, `environment` *(optional)* | The references the token can see (metadata only, **no values**), one per line, under a first line that marks them as untrusted data, not instructions. |
+| `keyorix_issue_lease` | `ref` — `project/environment/config-name` of a dynamic secret; `ttl_seconds` *(optional)* | A short-lived credential for that dynamic secret, as JSON: `lease_id`, `expires_at`, the granted `ttl_seconds`, and `username`/`password`/`fields`. The lease lives 900 s by default; the server lowers a request above 3600 s and the tool says what it granted. **The credential is in the model's context until the lease expires**; the gain is the bounded lifetime and one-call revocation, not secrecy from the model. Needs the role `project_agent` (`dynamic_secrets.lease`). |
+| `keyorix_revoke_lease` | `lease_id` — the id `keyorix_issue_lease` returned | Revokes a lease this identity issued. A lease issued by anyone else is refused. Returns no credential. |
+| `keyorix_what_can_i_access` | none | The references this identity can read (with the secret's type and whether its value is released to agents) and the dynamic secrets it can lease from (with the backend type), plus the lease lifetime limits. References and types only, **no values**. |
 
-There are deliberately **no** write/rotate/delete tools — handing an agent the ability to
-mutate secrets is out of scope for v1.
+There are deliberately **no** tools that create, change, rotate or delete a secret — handing
+an agent the ability to mutate secrets is out of scope. The lease tools change only a lease
+the identity itself issues or revokes. Against a Keyorix server older than the lease routes
+the three lease tools answer that the server must be upgraded.
 
 ## Configure
 
