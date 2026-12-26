@@ -85,8 +85,10 @@ file's digest against the manifest.
 
 ### 3.2 Signing & trust
 
-- **`ed25519` update-signing keypair.** Private key lives only in the release/issuance
-  path (CI secret today; offline HSM-backed at scale). The **public key is embedded in
+- **`ed25519` update-signing keypair.** The private key is kept offline on the
+  custodian's machine and never enters this repository, CI secrets or a release runner
+  (custody decision of 2026-12-01, [operations/trust-key-custody.md](operations/trust-key-custody.md));
+  a hardware token or HSM is revisited before 1.0. The **public key is embedded in
   the binary at build time** and its fingerprint published out-of-band (website, docs) so
   customers can pin it independently of any download.
 - Verification trusts **only** the embedded pinned key (and its `key_id`), never a key

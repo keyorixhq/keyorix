@@ -275,11 +275,15 @@ with no network access, using a verifier built into `keyorix` (Go standard libra
 It needs three things in addition to the files:
 
 - **A Sigstore bundle over `checksums.txt`**: `checksums.txt.sigstore.json` (or
-  `checksums.txt.bundle`) in the directory, or any path given with `--bundle`. Releases
-  publish this file only once the release workflow signs with `cosign sign-blob --bundle`;
-  a release that ships only `checksums.txt.sig` and `.pem` cannot be verified offline, and
-  the command says so (`bundle-missing`) instead of skipping the check. Verify such a
-  release with cosign on a connected host as described above.
+  `checksums.txt.bundle`) in the directory, or any path given with `--bundle`. The release
+  workflow writes `checksums.txt.sigstore.json` with `cosign sign-blob --new-bundle-format
+  --bundle`, stops if the file is empty, and uploads it with the other `dist/*` files
+  (`.github/workflows/release.yml:187-197`, held by
+  `TestReleaseSignsChecksumsWithOfflineBundle` in `scripts/release/release_workflows_test.go`).
+  This step was added on 2026-12-21, after v0.97.0: v0.97.0 and earlier releases ship only
+  `checksums.txt.sig` and `.pem`, cannot be verified offline, and the command says so
+  (`bundle-missing`) instead of skipping the check. Verify such a release with cosign on a
+  connected host as described above.
 - **A Sigstore trusted root** (see below).
 - **The tag you downloaded**, `--tag vX.Y.Z`. The signer must then be exactly
   `https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/vX.Y.Z`
@@ -383,9 +387,10 @@ and does not help either. Tested on v0.96.3 with cosign 2.5.2 and 3.0.6 in an em
 network namespace: every variant fails.
 
 **Fully offline verification of `checksums.txt` needs a Sigstore bundle**
-(`checksums.txt.bundle`: signature, certificate and the Rekor entry in one file). The
-release pipeline does not publish one yet (tracked as RC-ARTIFACTS-1 gap 1). Until it
-does, the strongest offline statement is: *I verified the full cosign signature on a
+(`checksums.txt.sigstore.json`: signature, certificate and the Rekor entry in one file). The
+release pipeline publishes it for every release tagged after 2026-12-21 (see "Signature,
+offline" above); v0.97.0 and earlier do not have it. For those releases the strongest
+offline statement is: *I verified the full cosign signature on a
 connected host, and the files here match the `checksums.txt` that run verified*. The two
 partial checks add nothing to that on their own. Do the connected-host run (below), keep its output, and compare the
 digests it prints with the ones the isolated run prints.
