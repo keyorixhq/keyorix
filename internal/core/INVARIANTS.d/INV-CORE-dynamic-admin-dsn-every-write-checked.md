@@ -14,7 +14,7 @@
   DSN that names no host (`dsn.CheckNamesHost`, checked before the transport policy: a unix socket
   path counts as a host, DSN-SAVE-TAILS-2, redis and mongodb DSN-SAVE-TAILS-1), a redis or mongodb DSN
   that its parser refuses (`checkAdminDSNParsesOnSave`, through `ports.DynamicAdminDSNParseChecker`,
-  checked before the host: the engine runs the parse steps its connect runs, a `mongodb+srv://`
+  checked after the host, which stays silent on a DSN net/url cannot read: the engine runs the parse steps its connect runs, a `mongodb+srv://`
   one only through net/url since the driver's parse looks up DNS, and answers a fixed-reason
   `*dynamic.DSNParseError` that repeats no part of the DSN, INFOSEC-DSN-REFUSE-1; a stored one
   fails at issue with the same fixed reason); the API client gets both refusals' own text, HTTP 400
