@@ -87,8 +87,6 @@ UpsertMFAStepupToken	MFAStepupToken	User	NO-CASCADE: no user delete/deactivate/p
 assignGroupRole	GroupRole	Environment	NO-CASCADE: DeleteEnvironment sweeps nothing; resolution excludes deleted envs (local_rbac.go).	-	C-GUARD-3	C-GUARD3-EXEMPT-REVIEW
 assignGroupRole	GroupRole	Group	NO-CASCADE: DeleteGroup deliberately keeps GroupRole for RestoreGroup; no group purge; group-derived authority excludes deleted groups.	-	C-GUARD-3	C-GUARD3-EXEMPT-REVIEW
 assignGroupRole	GroupRole	Project	NO-CASCADE: deleteProjectCascade keeps GroupRole; the purge removes it by project_id at purge time; resolution excludes deleted projects.	-	C-GUARD-3	C-GUARD3-EXEMPT-REVIEW
-assignUserRole	UserRole	Environment	NO-CASCADE: DeleteEnvironment sweeps nothing; resolution excludes deleted envs.	-	C-GUARD-3	C-GUARD3-EXEMPT-REVIEW
-assignUserRole	UserRole	Project	NO-CASCADE: deleteProjectCascade keeps UserRole by design; PurgeDeletedProjectsBefore reaps it at purge time; resolution excludes deleted projects.	-	C-GUARD-3	C-GUARD3-EXEMPT-REVIEW
 assignUserRole	UserRole	User	NO-CASCADE: user soft-delete/deactivation does not touch user_roles; PurgeDeletedUsersBefore reaps them at purge time; authority flows only through liveness-gated authentication.	-	C-GUARD-3	C-GUARD3-EXEMPT-REVIEW
 createShareRecordTx	ShareRecord	Group	NO-CASCADE: LocalStorage.DeleteGroup soft-deletes only the group row and sweeps no shares; group-share enforcement queries exclude deleted groups.	-	C-GUARD-3	C-GUARD3-EXEMPT-REVIEW
 createShareRecordTx	ShareRecord	User	NO-CASCADE: user soft-delete/deactivation does not revoke shares; PurgeDeletedUsersBefore hard-deletes shares by recipient/owner at purge time. The SecretNode parent is locked by the caller.	-	C-GUARD-3	C-GUARD3-EXEMPT-REVIEW

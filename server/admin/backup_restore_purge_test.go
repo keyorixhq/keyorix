@@ -12,6 +12,7 @@ package admin
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/i18n"
@@ -108,8 +110,8 @@ func requirePurgedSecretLeavesOnlyHistory(t *testing.T, db *gorm.DB, s purgeRefs
 		require.Zero(t, n, "%s.%s still references the purged secret", c.Table, c.Column)
 	}
 	for _, h := range backupfmt.HistoricalReferences() {
-		if h.Parent == "users" {
-			// Columns naming a purged user, not a purged secret: this test purges a secret.
+		if h.Parent == "users" || h.Parent == "projects" || h.Parent == "environments" {
+			// Columns naming a purged user, project or environment, not a purged secret: this test purges a secret.
 			continue
 		}
 		id := s.purgedID
@@ -211,4 +213,105 @@ func TestAdminBackupRestore_AfterSecretPurge_Postgres(t *testing.T) {
 	requirePurgedSecretLeavesOnlyHistory(t, dstDB, seed)
 	var live models.SecretNode
 	require.NoError(t, dstDB.First(&live, seed.liveID).Error, "the live secret must be restored")
+}
+
+// TestAdminBackupRestore_AfterProjectPurgeWithReviewCampaign covers
+// REVFIX-6076-2 F-1: a project with an access-review campaign whose item names
+// one of the project's environments is purged (projects, then environments, then
+// secrets, as core.PurgeExpiredSoftDeletes runs them). `admin backup` and
+// `admin restore` onto a clean host must succeed, the campaign and its item stay
+// as history, and an environment created after the restore never takes the
+// purged environment's id, so the kept item cannot point at it. SQLite always;
+// PostgreSQL when KEYORIX_TEST_PG_DSN is set. Not t.Parallel(): package-level
+// cobra flag vars and chdir.
+func TestAdminBackupRestore_AfterProjectPurgeWithReviewCampaign(t *testing.T) {
+	backends := []string{"sqlite"}
+	if os.Getenv("KEYORIX_TEST_PG_DSN") != "" {
+		backends = append(backends, "postgres")
+	}
+	for _, backend := range backends {
+		t.Run(backend, func(t *testing.T) { runRestoreAfterProjectPurgeWithReviewCampaign(t, backend) })
+	}
+}
+
+func runRestoreAfterProjectPurgeWithReviewCampaign(t *testing.T, backend string) {
+	resetBackupRestoreFlags(t)
+	require.NoError(t, i18n.InitializeForTesting())
+	t.Setenv("KEYORIX_MASTER_PASSWORD", roundTripPassphrase)
+	var pgBaseDSN string
+	if backend == "postgres" {
+		pgBaseDSN = bkPgBaseDSN(t)
+	}
+	srcDir := t.TempDir()
+	chdirTest(t, srcDir)
+	encCfg := &config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}
+	encS := encryption.NewService(encCfg, srcDir)
+	require.NoError(t, encS.Initialize(roundTripPassphrase))
+	configPathFlag = bkConfigureBackend(t, backend, srcDir, pgBaseDSN)
+	cfg, err := loadConfig()
+	require.NoError(t, err)
+	storeS, err := createStorageClosedAtCleanup(t, cfg)
+	require.NoError(t, err)
+	serveFirstAuditTick(t, cfg)
+	gdbS, err := storage.OpenGormDB(cfg)
+	require.NoError(t, err)
+	coreS := core.NewKeyorixCore(storeS)
+	coreS.SetSecretValueEncryptor(encS)
+	ctx := context.Background()
+
+	keep, err := coreS.CreateProject(ctx, "keep", "stays")
+	require.NoError(t, err)
+	gone, err := coreS.CreateProject(ctx, "gone", "purged")
+	require.NoError(t, err)
+	// Created last, so the purged environment holds the highest environments id:
+	// without a floor, a restore would hand that id to the next environment.
+	reviewed, err := coreS.CreateEnvironment(ctx, gone.ID, "reviewed")
+	require.NoError(t, err)
+	user := models.User{Username: "rita", UsernameFolded: "rita", Email: "rita@example.test", IsActive: true}
+	require.NoError(t, gdbS.Create(&user).Error)
+	campaign := models.AccessReviewCampaign{ProjectID: gone.ID, Name: "q4 review"}
+	require.NoError(t, gdbS.Create(&campaign).Error)
+	item := models.AccessReviewItem{CampaignID: campaign.ID, PrincipalType: "user", PrincipalID: user.ID, Source: "role",
+		AccessLevel: "read", EnvironmentID: reviewed.ID, Decision: "pending"}
+	require.NoError(t, gdbS.Create(&item).Error)
+
+	past := time.Now().UTC().AddDate(0, 0, -40)
+	for _, m := range []any{&models.Project{}, &models.Environment{}, &models.SecretNode{}} {
+		col := "project_id"
+		if _, ok := m.(*models.Project); ok {
+			col = "id"
+		}
+		require.NoError(t, gdbS.Model(m).Where(col+" = ?", gone.ID).Update("deleted_at", past).Error)
+	}
+	ls := store.NewLocalStorage(gdbS)
+	cutoff := time.Now().UTC().AddDate(0, 0, -30)
+	n, err := ls.PurgeDeletedProjectsBefore(ctx, cutoff)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n, "the soft-deleted project must be purged")
+	n, err = ls.PurgeDeletedEnvironmentsBefore(ctx, cutoff)
+	require.NoError(t, err)
+	require.Positive(t, n, "the purged project's environments must be purged")
+	_, err = ls.PurgeDeletedSecretsBefore(ctx, cutoff)
+	require.NoError(t, err)
+	var envLeft int64
+	require.NoError(t, gdbS.Unscoped().Model(&models.Environment{}).Where("id = ?", reviewed.ID).Count(&envLeft).Error)
+	require.Zero(t, envLeft, "the reviewed environment is gone from the source before the backup")
+
+	archive := filepath.Join(t.TempDir(), "after-project-purge-review.tar.gz")
+	_, _, _, err = backupTables(t, archive)
+	require.NoError(t, err)
+	dstDir, out, rerr := restoreInto(t, backend, pgBaseDSN, archive)
+	require.NoError(t, rerr, "[%s] restore must accept a backup taken after a project purge with a review campaign: %s", backend, out)
+	coreR, _, gdbR := wiredCore(t, dstDir, configPathFlag, roundTripPassphrase)
+
+	var keptItem models.AccessReviewItem
+	require.NoError(t, gdbR.First(&keptItem, item.ID).Error, "the review item is kept as history")
+	require.Equal(t, reviewed.ID, keptItem.EnvironmentID, "the item keeps naming the purged environment")
+	var keptCampaign models.AccessReviewCampaign
+	require.NoError(t, gdbR.First(&keptCampaign, campaign.ID).Error, "the campaign is kept as history")
+
+	fresh, err := coreR.CreateEnvironment(ctx, keep.ID, "fresh")
+	require.NoError(t, err)
+	require.Greater(t, fresh.ID, reviewed.ID,
+		"[%s] restore reissued the purged environment's id %d: review item %d now points at a new environment", backend, reviewed.ID, keptItem.ID)
 }

@@ -1,8 +1,9 @@
 // sso.go — human SSO login endpoints (OIDC authorization-code flow). All three are
 // unauthenticated (mounted outside the session middleware): the login redirect, the
 // IdP callback, and the provider list the login page reads. On success the callback
-// hands the SPA its session by redirecting to the web completion page with the token
-// in the URL fragment (kept out of server logs / the Referer header).
+// hands the SPA its session in the HttpOnly session cookie and redirects to the web
+// completion page; the URL fragment carries only expiry times, return_to or an error,
+// never the token.
 package handlers
 
 import (
@@ -115,7 +116,8 @@ func (h *AuthHandler) BeginSSO(w http.ResponseWriter, r *http.Request) {
 }
 
 // CompleteSSO handles GET /auth/sso/{provider}/callback — exchanges the code, mints a
-// session, and redirects to the SPA completion page with the token in the fragment.
+// session, sets it as a cookie, and redirects to the SPA completion page (the token is
+// not in the fragment).
 func (h *AuthHandler) CompleteSSO(w http.ResponseWriter, r *http.Request) {
 	provider := chi.URLParam(r, "provider")
 	completeURL, ok := h.coreService.SSOCompleteURL(provider)
@@ -177,8 +179,9 @@ func (h *AuthHandler) CompleteSSO(w http.ResponseWriter, r *http.Request) {
 	h.redirectFragment(w, r, completeURL, frag)
 }
 
-// redirectFragment 302-redirects to base#<encoded values>, delivering the token (or
-// an error) to the SPA without it touching query logs. base is the provider's
+// redirectFragment 302-redirects to base#<encoded values>, delivering non-secret data
+// (expiry times, return_to, or an error) to the SPA without it touching query logs. The
+// session token is never put here; it travels in the cookie. base is the provider's
 // operator-configured completion URL (SSOCompleteURL); the fragment carries data.
 func (h *AuthHandler) redirectFragment(w http.ResponseWriter, r *http.Request, base string, values url.Values) {
 	// base is operator-configured (the SSO completion URL derived from redirect_url),

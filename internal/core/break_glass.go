@@ -538,6 +538,18 @@ func (c *KeyorixCore) grantBreakGlassTx(
 	if err := validateRoleScope(role, scope); err != nil {
 		return nil, err
 	}
+	// INFOSEC-LIVENESS-RECHECK-1 (C11): ActivateBreakGlass checks membership before
+	// it takes the project-admin-guard lock, and RemoveProjectMember holds that same
+	// lock while it removes the member. A removal that committed in between must
+	// refuse the activation, so the check is repeated here, under the lock and the
+	// user's row lock, through tx.
+	member, err := isProjectMemberOn(ctx, tx, userID, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	if !member {
+		return nil, refuseBreakGlass(fmt.Sprintf("%s: %s", i18n.T("ErrorPermissionDenied", nil), "break-glass is available only to members of the project"), ErrBreakGlassNotProjectMember, ErrPermissionDenied)
+	}
 	a, err := tx.CreateBreakGlassActivation(ctx, &models.BreakGlassActivation{
 		ProjectID:     projectID,
 		UserID:        userID,
@@ -646,7 +658,9 @@ func (c *KeyorixCore) activateBreakGlassDegraded(
 		return nil
 	})
 	if err != nil {
-		if !errors.Is(err, storage.ErrBreakGlassAlreadyActive) {
+		// A refusal of the activation itself (already active, or the member was
+		// removed under the lock, C11) is not a database failure: pass it through.
+		if !errors.Is(err, storage.ErrBreakGlassAlreadyActive) && !errors.Is(err, ErrBreakGlassNotProjectMember) {
 			logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: break-glass activation REFUSED for user %d on project %d: the audit log refused it (%v) and the degraded commit with an owed-audit record failed too (%v); %s",
 				userID, projectID, auditErr, err, BreakGlassRecoverAdminHint), "event_type", EventBreakGlassActivated)
 			return nil, refuseBreakGlass(fmt.Sprintf("%s: emergency access was NOT granted: the audit log refused the activation and it could not be recorded as owed either; %s",

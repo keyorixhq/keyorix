@@ -11,6 +11,7 @@ const (
 	errFailedGetUser             = "Failed to get user"
 	errFailedToListSecrets       = "Failed to list secrets" // #nosec G101 -- error message string, not a hardcoded credential
 	errGroupNotFound             = "Group not found"
+	errGrantScopeGone            = "cannot grant the role: the project or environment does not exist or is deleted"
 	errGroupNotFoundLower        = "group not found"
 	errInvalidAccessRequestID    = "invalid access request ID"
 	errInvalidActivationID       = "invalid activation id"

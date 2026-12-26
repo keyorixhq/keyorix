@@ -510,6 +510,8 @@ func newRBACAdvancedStore(t *testing.T) *LocalStorage {
 func TestRBAC_RemoveAllProjectRoleGrants(t *testing.T) {
 	ctx := context.Background()
 	ls := newRBACAdvancedStore(t)
+	seedLiveProjects(t, ls, 1) // a scoped grant needs live parent rows (INFOSEC-LIVENESS-RECHECK-1)
+	seedLiveEnv(t, ls.db, 2, 1)
 
 	projRoleName, err := identity.NewFoldedName("proj-role")
 	require.NoError(t, err)
@@ -536,6 +538,8 @@ func TestRBAC_RemoveAllProjectRoleGrants(t *testing.T) {
 func TestRBAC_GetUserRoleScopes(t *testing.T) {
 	ctx := context.Background()
 	ls := newRBACAdvancedStore(t)
+	seedLiveProjects(t, ls, 5) // a scoped grant needs live parent rows (INFOSEC-LIVENESS-RECHECK-1)
+	seedLiveEnv(t, ls.db, 3, 5)
 
 	scopeRoleName, err := identity.NewFoldedName("scope-role")
 	require.NoError(t, err)
@@ -556,6 +560,7 @@ func TestRBAC_GetUserRoleScopes(t *testing.T) {
 func TestRBAC_ListProjectRoleAssignments(t *testing.T) {
 	ctx := context.Background()
 	ls := newRBACAdvancedStore(t)
+	seedLiveProjects(t, ls, 10) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 
 	listRoleName, err := identity.NewFoldedName("list-role")
 	require.NoError(t, err)
@@ -614,6 +619,7 @@ func TestRBAC_ListProjectMachineRoleAssignments(t *testing.T) {
 func TestRBAC_IsProjectMember(t *testing.T) {
 	ctx := context.Background()
 	ls := newRBACAdvancedStore(t)
+	seedLiveProjects(t, ls, 30) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 
 	memberRoleName, err := identity.NewFoldedName("member-role")
 	require.NoError(t, err)
