@@ -12,7 +12,12 @@
   a redis `redis://` or mongodb DSN without TLS is refused the same way, as a validation error
   whose text names the option and the fix but no host, DSN-SAVE-TAILS-2), a postgres/mysql/redis/mongodb
   DSN that names no host (`dsn.CheckNamesHost`, checked before the transport policy: a unix socket
-  path counts as a host, DSN-SAVE-TAILS-2, redis and mongodb DSN-SAVE-TAILS-1); the API client gets both refusals' own text, HTTP 400
+  path counts as a host, DSN-SAVE-TAILS-2, redis and mongodb DSN-SAVE-TAILS-1), a redis or mongodb DSN
+  that its parser refuses (`checkAdminDSNParsesOnSave`, through `ports.DynamicAdminDSNParseChecker`,
+  checked after the host, which stays silent on a DSN net/url cannot read: the engine runs the parse steps its connect runs, a `mongodb+srv://`
+  one only through net/url since the driver's parse looks up DNS, and answers a fixed-reason
+  `*dynamic.DSNParseError` that repeats no part of the DSN, INFOSEC-DSN-REFUSE-1; a stored one
+  fails at issue with the same fixed reason); the API client gets both refusals' own text, HTTP 400
   (`server/http/handlers` `TestDynamic_CreateConfig_SaveRefusalReachesClient`,
   `TestDynamic_UpdateAdminDSN_SaveRefusalReachesClient`); it stores the DSN only encrypted, bound to the config's
   (id, project, environment), through the column-scoped `SetDynamicSecretConfigAdminDSN`; and
@@ -39,6 +44,10 @@
   `TestDynamicSecrets_UpdateAdminDSN_RefusesPlaintextNoSQL` for the transport policy;
   `TestDynamicSecrets_CreateConfig_RefusesHostlessDSN`,
   `TestDynamicSecrets_UpdateAdminDSN_RefusesHostlessDSN` and `_HostNamedDSNAccepted` for the host;
+  `TestDynamicSecrets_CreateConfig_RefusesUnparsableNoSQLDSN`,
+  `TestDynamicSecrets_UpdateAdminDSN_RefusesUnparsableNoSQLDSN`,
+  `TestDynamicSecrets_IssueFromStoredUnparsableNoSQLDSN_FixedReason` and internal/dynamic
+  `TestCheckAdminDSNParses_RefusesWhatConnectRefuses` for the parse;
   `TestValidateAdminDSNHost_EmptyHost` and `internal/core/dsn`
   `TestCheckLocalFileOptions_MySQLCompress` for the empty host and mysql compress. Configs
   stored before a check existed are logged once per config at startup

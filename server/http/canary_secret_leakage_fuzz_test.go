@@ -1335,7 +1335,16 @@ func buildCanaryWorld(tb worldBuilderTB) *canaryWorld {
 	}
 	c.SetAuthEncryptor(enc) // MFA secrets + dynamic-secret admin DSNs/lease credentials
 	fakeDyn := &dynamictest.FakeEngine{NativeExpiry: true}
-	c.SetDynamicEngineFactory(func(string) (dynamic.CredentialEngine, error) { return fakeDyn, nil })
+	c.SetDynamicEngineFactory(func(backend string) (dynamic.CredentialEngine, error) {
+		// The real redis and mongodb engines, so the sweep's malformed-DSN step runs
+		// their parsers, whose text quotes the password (INFOSEC-DSN-REFUSE-1, A-2).
+		// Nothing dials: every DSN that step sends fails to parse.
+		if backend == "redis" || backend == "mongodb" {
+			return dynamic.New(backend, false, false)
+		}
+		return fakeDyn, nil
+	})
+	c.SetDynamicSweepEnabled(true) // redis and mongodb issue only with the sweeper on
 	c.SetTokenCacheInvalidator(customMiddleware.InvalidateTokenCacheByHash)
 	ls := store.NewLocalStorage(db)
 	ctx := context.Background()

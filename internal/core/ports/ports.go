@@ -222,6 +222,17 @@ type DynamicAdminDSNTransportInspector interface {
 	AdminDSNTransportWeakness(adminDSN string) *dsn.TransportWeakness
 }
 
+// DynamicAdminDSNParseChecker is the optional half of DynamicBackendEngine for an
+// engine whose admin_dsn is parsed by a library that quotes its input in the parse
+// error (redis, mongodb; INFOSEC-DSN-REFUSE-1). CheckAdminDSNParses parses adminDSN
+// as the engine will connect with it, without any I/O, and returns nil when it
+// parses, otherwise an error with a fixed reason that carries no part of adminDSN.
+// Core refuses such a DSN when it is saved, so none is stored. internal/dynamic's
+// Contain wrapper implements it for every engine New returns.
+type DynamicAdminDSNParseChecker interface {
+	CheckAdminDSNParses(adminDSN string) error
+}
+
 // issuedRoleReporterKey carries the callback IssueLease hands an engine through the
 // context of DynamicBackendEngine.Issue.
 type issuedRoleReporterKey struct{}
