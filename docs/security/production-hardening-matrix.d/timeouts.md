@@ -43,3 +43,11 @@ row rules.
   controller-runtime's.
 - A reverse proxy or ingress in front of keyorix-server should set its own, tighter
   client timeouts; these are the server's floor, not a substitute.
+- The number of connections is not limited by the server, on either listener: the
+  controls above bound how long and how much one connection may hold, not how many
+  connections one client (or everyone) may open. Limiting connections, per client and
+  in total, is the job of the load balancer or reverse proxy in front, and of the
+  process's file-descriptor limit (`ulimit -n`, systemd `LimitNOFILE=`, the container
+  runtime's `nofile`). Set both in production. The per-address request budgets
+  ([`../../operations/api-rate-limits.md`](../../operations/api-rate-limits.md)) count
+  requests, not connections. (AUTH-BUDGET-EXACT-1, 2026-12-26.)
