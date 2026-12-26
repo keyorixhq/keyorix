@@ -43,3 +43,18 @@ Nothing stronger than this is promised. In practice:
 - **A value that leaked** is rotated at its source. Deleting it in Keyorix does not end its life
   in the copies above. After a leaked master passphrase follow
   [key-rotation-runbook.md](operator/key-rotation-runbook.md#leaked-master-passphrase-the-response-in-order).
+
+## Old secret versions
+
+Every version of a secret is kept until the secret itself is purged. Updating or rotating a secret
+adds a version; the previous value stays stored, encrypted, as an older version, and is removed
+only by the secret purge above (the only delete of `secret_versions` rows is in
+`PurgeDeletedSecretsBefore`, `internal/storage/store/local_purge.go`; there is no setting that
+limits versions). So rotation after a leak gives the secret a new current value but does not end
+the storage life of the leaked one: it stays in `secret_versions`, and in every backup, until the
+secret is purged.
+
+Decided (Andrei, 2026-12-25, audit FABLE-INFOSEC-DATA-1 finding F14): keep all versions as
+described. Still to be decided: an optional limit on old versions, by count (keep-N) or by age
+(keep-days), together with its default and the floor below which it cannot be set. No default is
+set until then.
