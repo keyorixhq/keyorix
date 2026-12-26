@@ -17,8 +17,10 @@ package main
 //      yields the token "" (no hang: a FIFO is refused, not waited on) and a gate in StateNone
 //      that grants nothing.
 //   G2 NEVER-GRANTS-WITHOUT-A-VERIFIABLE-TOKEN. Status.Grants() / HasFeature(f) only when an
-//      independent decider (a local restatement of the token format: strict base64url,
-//      ed25519 over the payload bytes by the trusted key, deployment binding, expiry+grace)
+//      independent decider (a local restatement of the token format: strict base64url, a
+//      strict format-1 payload, a strict signature set in which an ed25519 signature by the
+//      trusted key verifies and no entry is malformed, of an unknown algorithm or a bad
+//      signature by that key, deployment binding, expiry+grace)
 //      says the token is verifiable and in date, under a registry that trusts the key. A nil or
 //      empty registry, a tampered / foreign / unknown-key / truncated token, an expired one or a
 //      deployment mismatch never grants.
@@ -39,7 +41,7 @@ package main
 import (
 	"crypto/ed25519"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"log"
@@ -191,27 +193,52 @@ func gfDecide(content []byte, dep string, keyTrusted bool) (gfDecision, []string
 	if err != nil {
 		return gfInvalid, nil
 	}
-	sig, err := enc.DecodeString(strings.TrimSpace(parts[1]))
+	sigs, err := enc.DecodeString(strings.TrimSpace(parts[1]))
 	if err != nil {
 		return gfInvalid, nil
 	}
+	var set struct {
+		Format     int `json:"format"`
+		Signatures []struct {
+			Alg   string `json:"alg"`
+			KeyID string `json:"key_id"`
+			Sig   string `json:"sig"`
+		} `json:"signatures"`
+	}
+	if json.Unmarshal(sigs, &set, json.RejectUnknownMembers(true)) != nil || set.Format != 1 ||
+		len(set.Signatures) == 0 || len(set.Signatures) > 4 {
+		return gfInvalid, nil
+	}
+	verified, seen := false, map[string]bool{}
+	for _, s := range set.Signatures {
+		raw, derr := base64.StdEncoding.Strict().DecodeString(s.Sig)
+		if derr != nil || s.Sig == "" || s.Alg != "ed25519" || strings.TrimSpace(s.KeyID) == "" || seen[s.KeyID] {
+			return gfInvalid, nil
+		}
+		seen[s.KeyID] = true
+		if !keyTrusted || s.KeyID != gfKeyID {
+			continue // a key the registry does not trust counts for nothing
+		}
+		if !ed25519.Verify(gfPriv.Public().(ed25519.PublicKey), payload, raw) {
+			return gfInvalid, nil
+		}
+		verified = true
+	}
+	if !verified {
+		return gfInvalid, nil
+	}
 	var l struct {
+		Format       *int      `json:"format"`
 		Features     []string  `json:"features"`
 		IssuedAt     time.Time `json:"issued_at"`
 		NotAfter     time.Time `json:"not_after"`
 		DeploymentID string    `json:"deployment_id,omitempty"`
 		MaxSeats     int       `json:"max_seats,omitempty"`
-		KeyID        string    `json:"key_id"`
 		Licensee     string    `json:"licensee"`
 		Plan         string    `json:"plan"`
 	}
-	if json.Unmarshal(payload, &l) != nil {
-		return gfInvalid, nil
-	}
-	if strings.TrimSpace(l.KeyID) == "" || !keyTrusted || l.KeyID != gfKeyID {
-		return gfInvalid, nil
-	}
-	if !ed25519.Verify(gfPriv.Public().(ed25519.PublicKey), payload, sig) {
+	if json.Unmarshal(payload, &l, json.RejectUnknownMembers(true)) != nil || l.Format == nil || *l.Format != 1 ||
+		strings.TrimSpace(l.Licensee) == "" || l.IssuedAt.IsZero() || l.NotAfter.IsZero() {
 		return gfInvalid, nil
 	}
 	if l.DeploymentID != "" && (dep == "" || dep != l.DeploymentID) {
