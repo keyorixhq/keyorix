@@ -972,8 +972,11 @@ after the break is not notarised: decide soon.
    Fix what failed and run it. `--resume-seal` takes only the recovery key and the passphrase
    (unlike `repair-row`, it takes no `--confirm`, no plan flags and no fresh plan), and it
    certifies the rows written in between. A resume that fails again prints the same command.
-   `admin verify-audit` names the digest too. While a restart is unfinished, a new one is refused
-   unless the new segment is itself broken.
+   If you no longer have the failed command's output, the online status names the digest: start
+   the server (safe in this state: it reads broken and takes no checkpoint) and read
+   `GET /api/v1/audit/verify`. The offline `admin verify-audit` reads BROKEN but does not name
+   the digest yet (#6169). While a restart is unfinished, a new one is refused unless the new
+   segment is itself broken.
 
    A completed restart, or a resume, appends a `system.audit_chain_restart_completed` event
    ("Audit chain restart completed") that names the record digest and says whether it was

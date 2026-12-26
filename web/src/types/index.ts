@@ -408,16 +408,6 @@ export interface RefreshTokenResponse {
     absolute_expires_at?: string;
 }
 
-export interface PasswordResetRequest {
-    email: string;
-}
-
-export interface PasswordResetConfirm {
-    token: string;
-    newPassword: string;
-    confirmPassword: string;
-}
-
 // Rotation policy types
 export interface RotationPolicy {
     id: number;

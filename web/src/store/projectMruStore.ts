@@ -31,6 +31,7 @@ export const useProjectMruStore = create<ProjectMruState>()(
                 partialize: (state) => ({ recentIds: state.recentIds }),
             }
         ),
-        { name: 'project-mru-store' }
+        // Dev builds only: see uiStore.ts.
+        { name: 'project-mru-store', enabled: import.meta.env.DEV }
     )
 );

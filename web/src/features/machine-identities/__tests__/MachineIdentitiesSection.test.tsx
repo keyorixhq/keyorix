@@ -121,6 +121,35 @@ describe('MachineIdentitiesSection', () => {
         });
     });
 
+    it('the type list offers every type, and the agent type carries its description in the title only', () => {
+        render(<MachineIdentitiesSection projectId={3} />);
+
+        const select = screen.getByDisplayValue('CI') as HTMLSelectElement;
+        const options = Array.from(select.options);
+        expect(options.map((o) => o.value)).toEqual(['ci', 'k8s', 'service', 'automation', 'other', 'agent']);
+
+        const agent = options.find((o) => o.value === 'agent')!;
+        // The visible text stays short so the select cannot widen past a 390 px viewport.
+        expect(agent.textContent).toBe('Agent');
+        expect(agent.title).toBe(
+            'An AI assistant; gets no secret values unless an administrator grants project_agent_static_values'
+        );
+        // The other types stay plain labels.
+        expect(options.find((o) => o.value === 'ci')!.textContent).toBe('CI');
+    });
+
+    it('creates an agent identity when the agent type is selected', () => {
+        render(<MachineIdentitiesSection projectId={3} />);
+
+        fireEvent.change(screen.getByDisplayValue('CI'), { target: { value: 'agent' } });
+        fireEvent.change(screen.getByPlaceholderText('Machine identity name…'), {
+            target: { value: 'assistant' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /^add$/i }));
+
+        expect(createMutate.mock.calls[0][0]).toMatchObject({ name: 'assistant', identityType: 'agent' });
+    });
+
     it('clears the name field once creation succeeds', () => {
         createMutate.mockImplementation((_vars, opts) => opts.onSuccess());
         render(<MachineIdentitiesSection projectId={3} />);

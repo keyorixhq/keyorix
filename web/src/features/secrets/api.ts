@@ -71,6 +71,7 @@ export const useCreateSecret = () => {
 
     return useMutation({
         mutationFn: (data: SecretFormData) => secretsApi.create(data),
+        gcTime: SENSITIVE_GC_TIME,
         onSuccess: (newSecret) => {
             invalidateQueries.secrets.all();
             queryClient.setQueryData(queryKeys.secrets.detail(newSecret.id), newSecret);
@@ -83,6 +84,7 @@ export const useUpdateSecret = (id: number) => {
 
     return useMutation({
         mutationFn: (data: Partial<SecretFormData>) => secretsApi.update(id, data),
+        gcTime: SENSITIVE_GC_TIME,
         onSuccess: (updatedSecret) => {
             queryClient.setQueryData(queryKeys.secrets.detail(id), updatedSecret);
             invalidateSecretActivity(id);
@@ -105,6 +107,7 @@ export const useRotateSecret = (id: number) => {
 
     return useMutation({
         mutationFn: (newValue: string) => secretsApi.rotate(id, newValue),
+        gcTime: SENSITIVE_GC_TIME,
         onSuccess: () => {
             // A rotation stores a new version and stamps last_rotated_at, so the
             // version history, the secret detail, and the lists are all stale.
