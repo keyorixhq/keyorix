@@ -121,7 +121,7 @@ describe('MachineIdentitiesSection', () => {
         });
     });
 
-    it('the type list offers every type, and the agent type carries a one-line description', () => {
+    it('the type list offers every type, and the agent type carries its description in the title only', () => {
         render(<MachineIdentitiesSection projectId={3} />);
 
         const select = screen.getByDisplayValue('CI') as HTMLSelectElement;
@@ -129,10 +129,11 @@ describe('MachineIdentitiesSection', () => {
         expect(options.map((o) => o.value)).toEqual(['ci', 'k8s', 'service', 'automation', 'other', 'agent']);
 
         const agent = options.find((o) => o.value === 'agent')!;
-        expect(agent.textContent).toBe(
-            'Agent — An AI assistant; gets no secret values unless an administrator grants project_agent_static_values'
+        // The visible text stays short so the select cannot widen past a 390 px viewport.
+        expect(agent.textContent).toBe('Agent');
+        expect(agent.title).toBe(
+            'An AI assistant; gets no secret values unless an administrator grants project_agent_static_values'
         );
-        expect(agent.textContent).not.toContain('\n');
         // The other types stay plain labels.
         expect(options.find((o) => o.value === 'ci')!.textContent).toBe('CI');
     });

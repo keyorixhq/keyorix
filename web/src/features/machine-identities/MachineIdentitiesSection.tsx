@@ -299,13 +299,11 @@ export const MachineIdentitiesSection: React.FC<{ projectId: number }> = ({ proj
                         value={identityType}
                         onChange={(e) => setIdentityType(e.target.value as MachineIdentityType)}
                         className="rounded-lg px-3 py-1.5 text-sm outline-hidden"
-                        style={selectStyle}
+                        style={{ ...selectStyle, maxWidth: '100%' }}
                     >
                         {MACHINE_IDENTITY_TYPES.map((t) => (
                             <option key={t} value={t} title={MACHINE_IDENTITY_TYPE_DESCRIPTIONS[t]}>
-                                {MACHINE_IDENTITY_TYPE_DESCRIPTIONS[t]
-                                    ? `${typeLabel[t]} — ${MACHINE_IDENTITY_TYPE_DESCRIPTIONS[t]}`
-                                    : typeLabel[t]}
+                                {typeLabel[t]}
                             </option>
                         ))}
                     </select>
