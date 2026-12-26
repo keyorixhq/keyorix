@@ -46,6 +46,25 @@ func (c *KeyorixCore) checkAdminDSNTransportOnSave(backendType, adminDSN string)
 	return w, nil
 }
 
+// checkAdminDSNParsesOnSave refuses a new or replacing admin_dsn that the engine's
+// parser refuses (ports.DynamicAdminDSNParseChecker: redis, mongodb), so no
+// unparsable DSN is stored (INFOSEC-DSN-REFUSE-1). The engine's error names a fixed
+// reason and no part of the DSN; it reaches the API client as a validation error.
+// An engine without the check answers nil (postgres and mysql are refused by
+// dsn.CheckNamesHost and their own save checks).
+func (c *KeyorixCore) checkAdminDSNParsesOnSave(backendType, adminDSN string) error {
+	engine, err := c.dynamicEngine(backendType)
+	if err != nil {
+		return err
+	}
+	if checker, ok := engine.(ports.DynamicAdminDSNParseChecker); ok {
+		if err := checker.CheckAdminDSNParses(adminDSN); err != nil {
+			return validationError(err)
+		}
+	}
+	return nil
+}
+
 // transportRefusal is the error for an admin_dsn the policy refuses: the
 // ForbiddenOptionError, which names the option and the fix but no host, so the API
 // client sees it. A DSN with no TLS at all (redis://, mongodb:// without tls=true)

@@ -63,6 +63,10 @@ func (c *KeyorixCore) UpdateDynamicSecretConfigAdminDSN(ctx context.Context, req
 	// while leases are live, with its own precondition error (DSN-SAVE-TAILS-2).
 	// Before the transport check, as at create: pgx reads a hostless postgres DSN as
 	// a unix socket, which the transport check would name instead of the real fault.
+	// The parse check first, as at create (INFOSEC-DSN-REFUSE-1).
+	if err := c.checkAdminDSNParsesOnSave(cfg.BackendType, req.AdminDSN); err != nil {
+		return nil, err
+	}
 	if err := dsn.CheckNamesHost(cfg.BackendType, req.AdminDSN); err != nil {
 		return nil, validationError(err)
 	}
