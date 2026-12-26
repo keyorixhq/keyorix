@@ -41,10 +41,26 @@ func (c *KeyorixCore) requireAgentRoleNotAdministrative(ctx context.Context, m *
 	if err != nil {
 		return grantCeilingReadFault("failed to resolve role permissions", err)
 	}
-	if roleIsAdminTier(perms) {
+	if roleGrantsAgentForbiddenPermission(perms) {
 		return ErrAgentAdminRoleDenied
 	}
 	return nil
+}
+
+// roleGrantsAgentForbiddenPermission is the test every agent grant and role
+// edit applies: the admin tier (roleIsAdminTier) or secrets.write. An agent may
+// not hold secrets.write (ADR-061 Amendment 1 §2 b, owner decision 2026-12-25);
+// roleIsAdminTier itself stays as it is because it also drives the access review.
+func roleGrantsAgentForbiddenPermission(perms []*models.Permission) bool {
+	if roleIsAdminTier(perms) {
+		return true
+	}
+	for _, p := range perms {
+		if p.Name == permSecretsWrite || (p.Resource == "secrets" && p.Action == "write") {
+			return true
+		}
+	}
+	return false
 }
 
 // requireAgentRoleNotAdministrativeOn is the admin-tier half of
@@ -65,7 +81,7 @@ func requireAgentRoleNotAdministrativeOn(ctx context.Context, tx storage.Storage
 	if err != nil {
 		return grantCeilingReadFault("failed to resolve role permissions", err)
 	}
-	if roleIsAdminTier(perms) {
+	if roleGrantsAgentForbiddenPermission(perms) {
 		return ErrAgentAdminRoleDenied
 	}
 	return nil
@@ -91,7 +107,7 @@ var ErrAgentRoleWideningDenied = newPermissionSentinel("an agent identity cannot
 func requireNoAgentHoldsAdminWidening(ctx context.Context, tx storage.Storage, role *models.Role, added []*models.Permission) error {
 	var admin []string
 	for _, p := range added {
-		if roleIsAdminTier([]*models.Permission{p}) {
+		if roleGrantsAgentForbiddenPermission([]*models.Permission{p}) {
 			admin = append(admin, p.Name)
 		}
 	}
