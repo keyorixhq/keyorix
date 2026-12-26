@@ -178,14 +178,41 @@ func (ls *LocalStorage) TransitionDynamicSecretConfigDisabled(ctx context.Contex
 	// Select("*") here would silently revert that concurrent edit back to
 	// this call's stale copy even though the enable/disable toggle itself is
 	// legitimate. Whitelist only the columns this transition actually owns.
-	res := ls.db.WithContext(ctx).Model(&models.DynamicSecretConfig{}).
-		Where("id = ? AND disabled = ?", c.ID, fromDisabled).
-		Select("Disabled", "UpdatedAt").
-		Updates(c)
-	if res.Error != nil {
-		return false, res.Error
+	//
+	// INFOSEC-LIVENESS-RECHECK-1 (C1): an ENABLE re-checks the config's project with
+	// lockLiveParent after the UPDATE, in the same transaction, and rolls back when
+	// the project is gone (INV-STORE-21). DeleteProject's #369 cascade row-locks the
+	// project before it disables the configs, so either it disables this config or
+	// this enable fails; the caller's pre-check alone let a delete commit in between,
+	// and RestoreProject then returned a config that mints with no enable decision
+	// taken after the restore. A DISABLE is never gated: it is the kill switch.
+	matched := false
+	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.DynamicSecretConfig{}).
+			Where("id = ? AND disabled = ?", c.ID, fromDisabled).
+			Select("Disabled", "UpdatedAt").
+			Updates(c)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 || c.Disabled {
+			matched = res.RowsAffected == 1
+			return nil
+		}
+		live, err := lockLiveParent(tx, &models.Project{}, sqlWhereID, c.ProjectID)
+		if err != nil {
+			return err
+		}
+		if !live {
+			return storage.Typed(storage.ErrParentDeleted, "cannot enable the dynamic-secret config: its project is deleted — restore the project first", nil)
+		}
+		matched = true
+		return nil
+	})
+	if err != nil {
+		return false, err
 	}
-	return res.RowsAffected == 1, nil
+	return matched, nil
 }
 
 // CountDynamicSecretConfigsByClassification returns config counts keyed by

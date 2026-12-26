@@ -308,6 +308,8 @@ func TestAuditService_GetRBACAuditLogs_ReturnsRoleChanges(t *testing.T) {
 	require.NoError(t, db.Create(&models.Role{ID: 2, Name: "editor", AssignableScope: models.RoleAssignableAny}).Error)
 	// The grant target must exist: AssignUserRole refuses an absent user (ERRMAP-TAILS-NOV-4).
 	require.NoError(t, db.Create(&models.User{ID: 10, Username: "audit-target", UsernameFolded: "audit-target", Email: "audit-target@example.test", EmailFolded: "audit-target@example.test", AccountState: "active"}).Error)
+	// a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
+	require.NoError(t, db.Create(&models.Project{ID: 3, Name: "audit-project"}).Error)
 	c := core.NewKeyorixCore(store.NewLocalStorage(db))
 	require.NoError(t, c.AssignUserRole(context.Background(), 5, 10, 2, core.Scope{ProjectID: 3}, false))
 

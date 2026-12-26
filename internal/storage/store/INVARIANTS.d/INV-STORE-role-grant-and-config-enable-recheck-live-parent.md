@@ -1,0 +1,22 @@
+- **INV-STORE-role-grant-and-config-enable-recheck-live-parent** A role grant
+  (`AssignRole`, `AssignRoleWithExpiry`, both through `assignUserRole`) never commits at a
+  project or environment that does not exist or is soft-deleted, and
+  `TransitionDynamicSecretConfigDisabled` never commits an ENABLE of a config whose project
+  is soft-deleted. Both apply INV-STORE-21 inside their own transaction: write, then
+  `lockLiveParent` on the scope's project (and environment, when set), then roll back with
+  `storage.ErrParentDeleted` when it is gone. A DISABLE is never gated (the kill switch). A
+  global grant (project 0) has no parent to check. Why: FABLE-INFOSEC-RACE-1 C13 and C1
+  (decision D-3 (a)): the callers' liveness reads ran before the write transaction, so a
+  `DeleteProject` that committed in between left a role grant, or an enabled config, that
+  `RestoreProject` made live again with nobody deciding it after the restore. Guard:
+  `child_parent_liveness_registry_test.go`
+  (`TestChildParentLiveness_EveryChildInsertLocksItsParent`, which covers `assignUserRole`
+  now that its ledger rows are gone); `liveness_recheck_test.go`
+  (`TestAssignRole_RefusesDeletedOrMissingScopeParent`,
+  `TestAssignRole_RefusesSoftDeletedEnvironmentUnderLiveProject`,
+  `TestTransitionDynamicSecretConfigDisabled_EnableRechecksProject`, SQLite and PostgreSQL
+  when `KEYORIX_TEST_PG_DSN` is set); `internal/core`
+  `TestLivenessRecheck_C13_ApproveAccessRequest_vs_DeleteProject`,
+  `TestLivenessRecheck_C1_EnableConfig_vs_DeleteProject`. **Not covered**: the registry does
+  not recognise the enable's `Select(...).Updates(c)` shape, so a second config-enable site
+  without the re-check would not be flagged by it; only the per-site tests above guard it.

@@ -67,6 +67,7 @@ func setupBreakGlassAtomicityFixture(t *testing.T, c *KeyorixCore) *models.Break
 	role, _, err := c.CreateRole(ctx, 0, "pg-atomic-emergency-role", "contained, no roles.assign", nil)
 	require.NoError(t, err)
 
+	seedLiveProjects(t, c.StorageForTesting().(*localstore.LocalStorage).DB(), 55) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	scope := storage.Scope{ProjectID: 55}
 	require.NoError(t, c.StorageForTesting().AssignRole(ctx, user.ID, role.ID, scope))
 

@@ -459,8 +459,11 @@ func (c *KeyorixCore) SetDynamicSecretConfigEnabled(ctx context.Context, actorID
 	// RACE against a concurrent cascade, where checking first leaves a window
 	// for the cascade to run entirely between check and write. This one
 	// guards a SERIAL path — one API call, no concurrency — so a pre-check is
-	// sufficient and is the readable place for it. The racing case for this
-	// same column is #2651's, and it is fixed separately in #2675.
+	// sufficient and is the readable place for it. The racing case (a
+	// DeleteProject committing between this check and the write) is closed in
+	// the store: TransitionDynamicSecretConfigDisabled re-checks the project
+	// with lockLiveParent in the enable's own transaction and refuses with
+	// storage.ErrParentDeleted (INFOSEC-LIVENESS-RECHECK-1, C1).
 	//
 	// DISABLING is deliberately NOT gated: it is the safe direction, and
 	// refusing it would make a deleted project's configs un-disableable,

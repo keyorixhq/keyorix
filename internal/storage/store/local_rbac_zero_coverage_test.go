@@ -141,6 +141,7 @@ func TestListAllGroupRoleGrants(t *testing.T) {
 
 func TestListAllUserRoleGrants(t *testing.T) {
 	ls := newRBACStore(t)
+	seedLiveProjects(t, ls, 1) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	ctx := context.Background()
 
 	grants, err := ls.ListAllUserRoleGrants(ctx)

@@ -51,6 +51,7 @@ func TestDeleteGroup_AllowsWhenAnotherProjectAdminExists(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -92,6 +93,7 @@ func TestDeleteGroup_RefusesWhenGroupAdminsMultipleProjects(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const projA, projB = uint(7), uint(8)
+	seedLiveProjects(t, st.DB(), projA, projB) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
