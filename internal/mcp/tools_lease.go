@@ -121,8 +121,8 @@ func (s *Server) toolIssueLease(ctx context.Context, args json.RawMessage) map[s
 	}
 	var enc bytes.Buffer
 	e := json.NewEncoder(&enc)
-	e.SetEscapeHTML(false) // a credential is shown as it is; JSON quoting contains any newline
-	if e.Encode(out) != nil {
+	e.SetEscapeHTML(false)    // a credential is shown as it is; JSON quoting contains any newline
+	if e.Encode(out) != nil { // #nosec G117 -- intentional: the lease credential is the released object of this tool (ADR-061 A1 §4); nothing else serializes it
 		return errorResult(genericLeaseError)
 	}
 	text := fmt.Sprintf(leaseMarker, ref) + "\n" + strings.TrimRight(enc.String(), "\n")
