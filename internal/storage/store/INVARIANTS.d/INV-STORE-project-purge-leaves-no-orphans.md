@@ -32,5 +32,8 @@
   restore of that case); `internal/storage/store`
   `TestPurgeDeletedProjectsBefore_ProjectReferences` and
   `TestPurgeDeletedProjectsBefore_DropsPurgedProjectFromPendingGlobalInvitations`
+  and `TestPurgeDeletedProjectsBefore_LegacyEnvOnlyGrants` (a legacy
+  `{project_id: 0, environment_id: X}` grant of a purged project's environment goes
+  with the project; ROLE-SHAPE-1 rows are otherwise never migrated)
   (SQLite, and PostgreSQL when `KEYORIX_TEST_PG_DSN` is set). A restore never
   issues a purged project id again: INV-ADMIN-restore-never-reissues-purged-id.

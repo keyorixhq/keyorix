@@ -149,7 +149,9 @@ func (ls *LocalStorage) PurgeDeletedUsersBefore(ctx context.Context, before time
 // row left these grants behind, permanently orphaned (referencing a project ID that
 // no longer exists anywhere, since IDs are never reused): dead weight in every "who
 // has access" report and role/access-review listing forever after. Global-scope
-// grants (ProjectID 0) are untouched — they aren't project-scoped.
+// grants (ProjectID 0) are untouched — they aren't project-scoped — except a legacy
+// {project_id: 0, environment_id: X} grant (ROLE-SHAPE-1) whose environment X belongs
+// to a purged project: that one can only apply inside X and goes with it.
 //
 // #276-sibling: like PurgeDeletedSecretsBefore, the eligible-ID list is gathered by a
 // SELECT (Pluck) and the deletes run moments later — a window in which a concurrent
@@ -207,6 +209,18 @@ func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before t
 		// deleted_at as live, so the machine kept a role at a project that no longer exists.
 		if e := tx.Where("project_id IN (?)", stillEligible()).Delete(&models.MachineIdentityRole{}).Error; e != nil {
 			return e
+		}
+		// Legacy grants scoped {project_id: 0, environment_id: X} (ROLE-SHAPE-1, never
+		// migrated) carry no project id, so the deletes above miss them. When X belongs
+		// to a purged project the grant can only ever apply inside that environment,
+		// which the same retention run purges next: it authorizes nothing, and left
+		// behind it names a missing environment, which makes restore refuse the archive.
+		for _, m := range []any{&models.UserRole{}, &models.GroupRole{}, &models.MachineIdentityRole{}} {
+			envs := tx.Unscoped().Model(&models.Environment{}).Select("id").
+				Where("project_id IN (?)", stillEligible())
+			if e := tx.Where("project_id = 0 AND environment_id IN (?)", envs).Delete(m).Error; e != nil {
+				return e
+			}
 		}
 		if e := purgeProjectChildren(tx, stillEligible); e != nil {
 			return e

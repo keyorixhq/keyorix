@@ -72,6 +72,7 @@ func TestProjectPurge_LeavesNoDanglingReference(t *testing.T) {
 	// written by the product does; a row without one (access_review_items) is
 	// reached by nothing but the environment.
 	require.Contains(t, seeded, "environments")
+	legacySeeded := map[string]bool{}
 	for _, e := range edges {
 		if e.ParentTable != "environments" || e.ChildTable == "environments" {
 			continue
@@ -83,8 +84,17 @@ func TestProjectPurge_LeavesNoDanglingReference(t *testing.T) {
 		if cs.LookUpField("project_id") != nil {
 			require.NoError(t, db.Table(e.ChildTable).Where(e.ChildColumn+" = ?", seeded["environments"]).
 				Update("project_id", gone.ID).Error)
+			// ...and the legacy shape {project_id: 0, environment_id: X} (ROLE-SHAPE-1,
+			// never migrated): the row names the environment alone, so the
+			// project-id deletes cannot reach it.
+			if envOnlyGrantTables[e.ChildTable] {
+				_, err := tryInsertRowReferencing(t, db, byTable[e.ChildTable], e.ChildColumn, seeded["environments"])
+				require.NoError(t, err, "legacy project_id=0 row of %s.%s", e.ChildTable, e.ChildColumn)
+				legacySeeded[e.ChildTable] = true
+			}
 		}
 	}
+	require.Len(t, legacySeeded, len(envOnlyGrantTables), "every envOnlyGrantTables table must be seeded without a project")
 	// A review campaign of the project snapshots an environment-scoped grant: its
 	// item names the campaign (kept as history) and an environment of the project
 	// (purged in the same run). The table has no project_id, so the project purge

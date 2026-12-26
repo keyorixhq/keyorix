@@ -52,6 +52,26 @@ var projectSweptByOwnStep = map[tableColumn]bool{
 	{"secret_nodes", "project_id"}: true,
 }
 
+// envOnlyGrantTables are the tables whose rows may legally name an environment
+// WITHOUT its project: legacy grants scoped {project_id: 0, environment_id: X}
+// (ROLE-SHAPE-1, never migrated). The project purge deletes them through the
+// environment, not through project_id, and
+// TestProjectPurge_LeavesNoDanglingReference seeds that shape for each of them.
+var envOnlyGrantTables = map[string]bool{
+	"user_roles":             true,
+	"group_roles":            true,
+	"machine_identity_roles": true,
+}
+
+// projectAlwaysSetTables name an environment only together with their project: the
+// product writes the project id on every row, so deleting by project_id reaches
+// the row whenever its environment is purged.
+var projectAlwaysSetTables = map[string]bool{
+	"dynamic_secret_configs": true,
+	"dynamic_secret_leases":  true,
+	"rotation_policies":      true,
+}
+
 func discoverProjectRefColumns(t *testing.T) map[tableColumn]bool {
 	t.Helper()
 	found := map[tableColumn]bool{}
@@ -220,6 +240,13 @@ func requireSweptChildrenClassified(t *testing.T, edges []referenceEdge, deleted
 		}
 		k := tableColumn{e.ChildTable, e.ChildColumn}
 		switch {
+		case e.ParentTable == "environments" && deletedFrom[e.ChildTable] &&
+			!envOnlyGrantTables[e.ChildTable] && !projectAlwaysSetTables[e.ChildTable] &&
+			!isHistoricalReference(e.ChildTable, e.ChildColumn):
+			// Deleting by project_id reaches the row only if it carries the project.
+			// Classify the table: envOnlyGrantTables (seeded without a project by
+			// TestProjectPurge_LeavesNoDanglingReference) or projectAlwaysSetTables.
+			open = append(open, e.ChildTable+"."+e.ChildColumn+" -> "+e.ParentTable+" (project-id premise unclassified)")
 		case deletedFrom[e.ChildTable], swept[e.ChildTable], isHistoricalReference(e.ChildTable, e.ChildColumn):
 		case e.ParentTable == "secret_nodes" && (secretCascade[k] || purgedDirectly[[2]string{k.Table, k.Column}]):
 		default:

@@ -31,7 +31,7 @@ func projectPurgeChildModels() []any {
 
 // projectPurgeModels are the tables PurgeDeletedProjectsBefore reads or deletes from.
 func projectPurgeModels() []any {
-	return append([]any{&models.Project{}, &models.UserRole{}, &models.GroupRole{}, &models.MachineIdentityRole{}},
+	return append([]any{&models.Project{}, &models.Environment{}, &models.UserRole{}, &models.GroupRole{}, &models.MachineIdentityRole{}},
 		projectPurgeChildModels()...)
 }
 
