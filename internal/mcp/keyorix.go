@@ -1,8 +1,10 @@
-// Package mcp implements a Model Context Protocol (MCP) server that exposes read-only
-// Keyorix secret access to an AI agent over stdio (ADR-061). It is a thin, audited proxy
+// Package mcp implements a Model Context Protocol (MCP) server that exposes Keyorix secret
+// access to an AI agent over stdio (ADR-061): static secrets read-only, dynamic secrets as
+// short-lived leases the identity can issue and revoke itself. It is a thin, audited proxy
 // in front of the Keyorix API: every call carries a least-privilege machine-identity
 // token and is subject to Keyorix's scoped permission, max_reads, suspension, and audit.
-// Secret values are never logged.
+// Secret values and lease credentials are never logged; a lease credential is returned
+// only by keyorix_issue_lease (ADR-061 Amendment 1 §4).
 package mcp
 
 import (
