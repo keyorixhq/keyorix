@@ -15,13 +15,23 @@ import (
 // (the leases and configs are also read by projectHasNoLiveLease). A fixture that
 // purges projects must migrate them, as production does.
 func projectPurgeChildModels() []any {
-	return []any{&models.DynamicSecretConfig{}, &models.DynamicSecretLease{}, &models.ProjectInvitation{},
+	out := []any{&models.DynamicSecretConfig{}, &models.DynamicSecretLease{}, &models.ProjectInvitation{},
 		&models.SetupToken{}, &models.ProjectMembership{}}
+	for _, c := range ProjectPurgeIndirectCascades() {
+		out = append(out, c.Model)
+	}
+	for _, c := range ProjectPurgeCascades() {
+		out = append(out, c.Model)
+	}
+	for _, n := range ProjectPurgeNullifies() {
+		out = append(out, n.Model)
+	}
+	return out
 }
 
 // projectPurgeModels are the tables PurgeDeletedProjectsBefore reads or deletes from.
 func projectPurgeModels() []any {
-	return append([]any{&models.Project{}, &models.UserRole{}, &models.GroupRole{}, &models.MachineIdentityRole{}},
+	return append([]any{&models.Project{}, &models.Environment{}, &models.UserRole{}, &models.GroupRole{}, &models.MachineIdentityRole{}},
 		projectPurgeChildModels()...)
 }
 
