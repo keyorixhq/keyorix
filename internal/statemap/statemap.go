@@ -628,9 +628,11 @@ func dedupSortEntries(in []Entry) []Entry {
 }
 
 // ---------------------------------------------------------------------
-// MCP tools -- internal/mcp/tools.go's callTool dispatch switch. Read-only
-// by design (ADR-061: "no write/rotate/delete tools"), so every row here
-// classifies as "none" with that reason rather than needing a per-tool scan.
+// MCP tools -- internal/mcp/tools.go's callTool dispatch switch. Each tool
+// is a client proxy making one HTTP call to the Keyorix API, so every row
+// here classifies as "none": a write, and its atomicity, is classified on
+// the REST row the tool calls (ADR-061 A1 §4: only keyorix_issue_lease and
+// keyorix_revoke_lease mutate, and only the caller's own lease).
 // ---------------------------------------------------------------------
 
 var mcpToolCaseRe = regexp.MustCompile(`^\s*case\s+"([^"]+)":`)
@@ -654,7 +656,7 @@ func MCPTools(repoRoot string) ([]Entry, error) {
 				File:   relPath,
 				Line:   i + 1,
 				Class:  "none",
-				Reason: "read-only by design (ADR-061: internal/mcp has no write/rotate/delete tool) -- toolDefinitions()'s own doc comment states this explicitly",
+				Reason: "client proxy: one HTTP call per tool to the Keyorix API; a write, and its atomicity, is classified on the rest row the tool calls (ADR-061 A1 §4: only keyorix_issue_lease and keyorix_revoke_lease mutate, and only the caller's own lease)",
 			})
 		}
 	}

@@ -17,6 +17,7 @@ package healthscan
 
 import (
 	"context"
+	"fmt"
 	"sort"
 )
 
@@ -163,6 +164,22 @@ func mountsOfType(ctx context.Context, c *Client, methodType string) ([]string, 
 	return out, status, nil
 }
 
+// listStatusError judges the status of a LIST of path (what names the thing listed, for the
+// message). 200 is the entries; 404 is Vault's answer for "nothing under here", the one legitimately
+// empty result. Anything else means the entries were NOT read, and carrying on would present the
+// gap as an empty plan, so it is an error: for a 403 it names the capability the token needs.
+func listStatusError(what, path string, status int) error {
+	switch status {
+	case StatusOK, StatusNotFound:
+		return nil
+	case StatusForbidden:
+		return fmt.Errorf("cannot list %s at %s: permission denied (HTTP 403); grant this token the \"list\" capability on \"%s/\" (see healthscan-policy.hcl), without it the %s are not read and the result would look empty",
+			what, path, path, what)
+	default:
+		return fmt.Errorf("cannot list %s at %s: Vault answered HTTP %d", what, path, status)
+	}
+}
+
 func trimSuffixSlash(s string) string {
 	if len(s) > 0 && s[len(s)-1] == '/' {
 		return s[:len(s)-1]
@@ -203,6 +220,9 @@ func ListAppRoleRoleConfigs(ctx context.Context, c *Client) (configs []AppRoleRo
 		rStatus, err := listJSON(ctx, c, mount+"/role", &roles)
 		if err != nil {
 			return nil, nil, false, status, err
+		}
+		if err := listStatusError("AppRole roles", mount+"/role", rStatus); err != nil {
+			return nil, nil, false, rStatus, err
 		}
 		if rStatus != StatusOK {
 			continue
@@ -279,6 +299,9 @@ func ListKubernetesAuthRoleConfigs(ctx context.Context, c *Client) (configs []Ku
 		if err != nil {
 			return nil, nil, false, status, err
 		}
+		if err := listStatusError("Kubernetes auth roles", mount+"/role", rStatus); err != nil {
+			return nil, nil, false, rStatus, err
+		}
 		if rStatus != StatusOK {
 			continue
 		}
@@ -350,6 +373,9 @@ func ListUserpassUsers(ctx context.Context, c *Client) (configs []UserpassUserCo
 		rStatus, err := listJSON(ctx, c, mount+"/users", &users)
 		if err != nil {
 			return nil, nil, false, status, err
+		}
+		if err := listStatusError("userpass users", mount+"/users", rStatus); err != nil {
+			return nil, nil, false, rStatus, err
 		}
 		if rStatus != StatusOK {
 			continue

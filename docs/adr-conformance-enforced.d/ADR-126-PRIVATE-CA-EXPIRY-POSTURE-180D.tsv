@@ -1,0 +1,1 @@
+ADR-126-PRIVATE-CA-EXPIRY-POSTURE-180D	./server/admin	TestPrivateCAExpiryPosture	default-ci	pending	-	ADR-126 2.12: admin validate --posture reports a tls-certificate deviation naming the date from 180 days before the private CA end and after it; earlier the end is informational (INV-PRIVATECA-expiry-notice-180d)
