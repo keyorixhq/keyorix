@@ -2,6 +2,12 @@ package privateca
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +72,36 @@ func TestCAEnd_IsTheEarlierOfRootAndIssuer(t *testing.T) {
 	if _, err := CAEnd(r.RootCertDER, []byte("x")); err == nil {
 		t.Fatal("damaged issuer accepted")
 	}
+}
+
+// TestCAEnd_DifferentEnds: a fresh CA's root and issuer end in the same second,
+// so certificates with different ends show that the earlier one wins, in
+// either order.
+func TestCAEnd_DifferentEnds(t *testing.T) {
+	base := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	early, late := certEnding(t, base.Add(5*24*time.Hour)), certEnding(t, base.Add(10*24*time.Hour))
+	if end, err := CAEnd(late, early); err != nil || !end.Equal(base.Add(5*24*time.Hour)) {
+		t.Fatalf("issuer ends first: CAEnd %s, %v; want the issuer's end", end, err)
+	}
+	if end, err := CAEnd(early, late); err != nil || !end.Equal(base.Add(5*24*time.Hour)) {
+		t.Fatalf("root ends first: CAEnd %s, %v; want the root's end", end, err)
+	}
+}
+
+// certEnding is a throwaway self-signed certificate ending at notAfter.
+func certEnding(t *testing.T, notAfter time.Time) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "t"},
+		NotBefore: notAfter.Add(-365 * 24 * time.Hour), NotAfter: notAfter}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
 }
 
 func minTime(a, b time.Time) time.Time {
