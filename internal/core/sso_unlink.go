@@ -27,6 +27,9 @@ var errSSOUnlinkRaced = errors.New("the account's SSO identity changed while it 
 // bare SCIM externalId stays, so SCIM keeps managing the account. Afterwards the
 // account has no SSO owner, and the next SSO login whose verified e-mail matches
 // it binds it again (resolveSSOUser), under the same administrator-tier rule.
+// An sso: external_id becomes the unlinked marker (ssoUnlinkedExternalID), not
+// empty: the account stays off local login and off reissue-one-time-password
+// until it is bound again. Turning an account local is a different, explicit act.
 // This is the step an IdP migration that changes subjects needs: until it is
 // done, the new subject is refused (auth.sso_bound_elsewhere_refused).
 //
@@ -51,13 +54,17 @@ func (c *KeyorixCore) UnlinkUserSSO(ctx context.Context, adminID, userID uint) e
 		return fmt.Errorf("user not found: %w", err)
 	}
 	legacy := strings.HasPrefix(u.ExternalID, ssoExternalIDScheme)
-	if u.SSOProvider == "" && !legacy {
+	if u.SSOProvider == "" && (!legacy || isSSOUnlinkedExternalID(u.ExternalID)) {
 		return fmt.Errorf("%w: %w", ErrValidation, ErrNoSSOIdentity)
 	}
 	from := storage.SSOOwnerBinding{Provider: u.SSOProvider, Subject: u.SSOSubject, ExternalID: u.ExternalID}
 	to := storage.SSOOwnerBinding{ExternalID: u.ExternalID}
 	if legacy {
-		to.ExternalID = ""
+		// Never "": an empty external_id is a local account to the local-login and
+		// reissue-one-time-password refusals, so an unlink would hand the account
+		// back to its pre-bind password or to an administrator's reissue. The
+		// marker keeps it SSO-managed until an SSO login binds it again.
+		to.ExternalID = ssoUnlinkedExternalID(userID)
 	}
 	provider := u.SSOProvider
 	if provider == "" {

@@ -213,7 +213,8 @@ func TestSSOBinding_UnlinkThenRebind(t *testing.T) {
 }
 
 // Unlink of an account bound before the owner columns existed (owner only in
-// the legacy sso: external_id) clears that external_id too.
+// the legacy sso: external_id) replaces that external_id with the unlinked
+// marker: the account stays SSO-managed, it does not turn local.
 func TestSSOBinding_UnlinkLegacyBinding(t *testing.T) {
 	w := newSSORowsWorld(t, sqlitetest.OpenWithConfig(t, "bindlegacy_", &gorm.Config{}), false)
 	w.adminRoles()
@@ -225,9 +226,10 @@ func TestSSOBinding_UnlinkLegacyBinding(t *testing.T) {
 
 	require.NoError(t, w.c.UnlinkUserSSO(context.Background(), admin.ID, u.ID))
 	after := w.reload(u.ID)
-	require.Empty(t, after.ExternalID)
+	require.Equal(t, ssoUnlinkedExternalID(u.ID), after.ExternalID)
 	require.Empty(t, after.SSOProvider)
 	require.Len(t, w.events(bindUnlinkedEventType), 1)
+	require.ErrorIs(t, w.c.UnlinkUserSSO(context.Background(), admin.ID, u.ID), ErrNoSSOIdentity)
 }
 
 // An administrator below the target's rank cannot unlink it.

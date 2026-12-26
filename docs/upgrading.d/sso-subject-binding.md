@@ -38,9 +38,11 @@ It needs `users.write` and the admin-rank ceiling (an administrator cannot unlin
 that holds a role above their own), writes an `auth.sso_unlinked` row with the administrator
 as actor, and answers `409` when the account has no SSO owner. The next SSO login with the
 account's verified email binds it again. Unlink does not end the account's sessions; suspend
-the account as well if the old identity must lose access now. For an account bound before
-this release, unlink also clears its `sso:` `external_id`; a local account claimed that way
-regains local-password sign-in, as before it was first claimed.
+the account as well if the old identity must lose access now. An account whose `external_id`
+is in the `sso:` scheme (every account bound by SSO and every JIT-created account) keeps a
+placeholder `sso::unlinked:<id>` there: it stays SSO-managed, with no local-password sign-in
+and no administrator password reissue, until an SSO login binds it again. Unlink never turns
+an account into a local one.
 
 **An IdP migration that changes subjects needs an unlink.** When you move to a new IdP, or
 the IdP reissues subjects (a new tenant, a NameID format change), every bound account is

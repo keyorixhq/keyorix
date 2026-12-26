@@ -599,6 +599,23 @@ func ssoExternalID(provider, subject string) string {
 	return ssoExternalIDScheme + provider + ":" + subject
 }
 
+// ssoUnlinkedExternalIDPrefix starts the external_id UnlinkUserSSO leaves on an
+// account that was bound in the sso: scheme. It is in that scheme, so the account
+// stays SSO-managed (no local login, no reissue-one-time-password), and it names
+// the empty provider, which no configured provider can be, so it never matches an
+// asserted identity. ssoOwnerOf reads it as no owner.
+const ssoUnlinkedExternalIDPrefix = ssoExternalIDScheme + ":unlinked:"
+
+// ssoUnlinkedExternalID is the marker for account userID; unique per row, so the
+// external_id unique index holds.
+func ssoUnlinkedExternalID(userID uint) string {
+	return fmt.Sprintf("%s%d", ssoUnlinkedExternalIDPrefix, userID)
+}
+
+func isSSOUnlinkedExternalID(externalID string) bool {
+	return strings.HasPrefix(externalID, ssoUnlinkedExternalIDPrefix)
+}
+
 // ssoOwnerRelation is how the SSO owner of an account relates to an asserted
 // identity (provider, subject).
 type ssoOwnerRelation int
@@ -627,7 +644,7 @@ const (
 func ssoOwnerOf(u *models.User, provider, subject string) ssoOwnerRelation {
 	ownerProvider, ownerSubject := u.SSOProvider, u.SSOSubject
 	if ownerProvider == "" {
-		if !strings.HasPrefix(u.ExternalID, ssoExternalIDScheme) {
+		if !strings.HasPrefix(u.ExternalID, ssoExternalIDScheme) || isSSOUnlinkedExternalID(u.ExternalID) {
 			return ssoOwnerNone
 		}
 		prefix := ssoExternalID(provider, "")
@@ -744,7 +761,7 @@ func (c *KeyorixCore) bindSSOOwner(ctx context.Context, u *models.User, provider
 		to.ExternalID = ssoExternalID(provider, sub)
 	}
 	how := "by its verified email (first federation)"
-	if u.SSOProvider != "" || strings.HasPrefix(u.ExternalID, ssoExternalIDScheme) {
+	if u.SSOProvider != "" || (strings.HasPrefix(u.ExternalID, ssoExternalIDScheme) && !isSSOUnlinkedExternalID(u.ExternalID)) {
 		how = "by the first subject its subject-less binding saw"
 	}
 	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {

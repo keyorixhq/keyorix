@@ -11,7 +11,11 @@
   failed `auth.sso_bound_elsewhere_refused` row naming the account id, the provider and
   the reason, never the email or a subject. Only an administrator's `UnlinkUserSSO`
   (users.write plus the admin-rank ceiling, one `auth.sso_unlinked` row in the same
-  transaction) removes an owner. A JIT account from an unverified email gets no email of
+  transaction) removes an owner, and it leaves an `sso:` `external_id` as the
+  `sso::unlinked:<id>` marker (`ssoUnlinkedExternalID`; `ssoOwnerOf` reads it as no
+  owner, no configured provider has the empty name it names), never empty: the account
+  stays off local login and off reissue-one-time-password until it is bound again
+  (`TestUnlinkUserSSO_AccountStaysOffLocalPaths`). A JIT account from an unverified email gets no email of
   record unless the provider sets `insecure_idp_administers_email` (D7).
   Why: F1, F2 and F6 of FABLE-INFOSEC-SSO-1 (decisions D1, D7): a SCIM account was
   entered by every trusted provider asserting its address, a bound account by any other
