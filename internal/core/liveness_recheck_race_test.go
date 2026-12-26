@@ -73,6 +73,27 @@ func TestLivenessRecheck_C13_ApproveAccessRequest_vs_DeleteProject(t *testing.T)
 	require.False(t, allowed)
 }
 
+// Negative: with no delete in between the approval grants the role as before.
+func TestLivenessRecheck_C13_ApproveAccessRequest_LiveProjectStillGrants(t *testing.T) {
+	c, st := newBootstrappedCore(t)
+	ctx := context.Background()
+
+	proj, err := st.CreateProject(ctx, &models.Project{Name: "race1-c13-live", Description: "d"})
+	require.NoError(t, err)
+	requester, err := st.CreateUser(ctx, foldedTestUser(t, "requester", "requester@example.com"))
+	require.NoError(t, err)
+	req, err := st.CreateAccessRequest(ctx, &models.AccessRequest{
+		ProjectID: proj.ID, UserID: requester.ID, SuggestedRole: "project_viewer", State: AccessRequestPending,
+	})
+	require.NoError(t, err)
+
+	_, err = c.ApproveAccessRequestWithExpiry(ctx, proj.ID, req.ID, 1, 0, "project_viewer", time.Hour*24*365)
+	require.NoError(t, err)
+	roles, err := st.GetUserRoleIDsExact(ctx, requester.ID, storage.Scope{ProjectID: proj.ID})
+	require.NoError(t, err)
+	require.Len(t, roles, 1)
+}
+
 func TestLivenessRecheck_C11_BreakGlass_vs_RemoveProjectMember(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
@@ -117,6 +138,26 @@ func TestLivenessRecheck_C11_BreakGlass_vs_RemoveProjectMember(t *testing.T) {
 	acts, err := st.ListBreakGlassActivations(ctx, proj.ID)
 	require.NoError(t, err)
 	require.Empty(t, acts, "the refused activation leaves no activation row")
+}
+
+// Negative: a member who stays a member still activates.
+func TestLivenessRecheck_C11_BreakGlass_MemberStillActivates(t *testing.T) {
+	c, st := newBootstrappedCore(t)
+	ctx := context.Background()
+
+	proj, err := st.CreateProject(ctx, &models.Project{Name: "bg-proj-live", Description: "d"})
+	require.NoError(t, err)
+	u, err := st.CreateUser(ctx, foldedTestUser(t, "responder", "responder@example.com"))
+	require.NoError(t, err)
+	require.NoError(t, c.AddProjectMember(ctx, 1, proj.ID, u.ID, "project_viewer", false))
+	c.SetBreakGlassPolicy(BreakGlassPolicy{Enabled: true, EmergencyRole: "project_developer", DefaultTTL: time.Hour, MaxTTL: 4 * time.Hour})
+
+	act, err := c.ActivateBreakGlass(ctx, proj.ID, u.ID, "prod incident, needs immediate access", "")
+	require.NoError(t, err)
+	require.NotNil(t, act)
+	roleIDs, err := st.GetUserRoleIDsExact(ctx, u.ID, storage.Scope{ProjectID: proj.ID})
+	require.NoError(t, err)
+	require.Len(t, roleIDs, 2, "the viewer membership plus the emergency role")
 }
 
 // Behaviour change: a project-scoped grant at a project that does not exist is

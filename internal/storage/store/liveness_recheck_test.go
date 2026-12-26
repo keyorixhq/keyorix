@@ -118,6 +118,17 @@ func TestAssignRole_RefusesSoftDeletedEnvironmentUnderLiveProject(t *testing.T) 
 	})
 }
 
+// Negative: global, live-project and live-environment grants are unchanged.
+func TestAssignRole_LiveScopesStillGrant(t *testing.T) {
+	forEachLivenessRecheckDialect(t, func(t *testing.T, ls *LocalStorage) {
+		ctx := context.Background()
+		require.NoError(t, ls.AssignRole(ctx, 1, 1, storage.Scope{}))
+		require.NoError(t, ls.AssignRole(ctx, 1, 1, storage.Scope{ProjectID: 1}))
+		require.NoError(t, ls.AssignRoleWithExpiry(ctx, 1, 1, storage.Scope{ProjectID: 1, EnvironmentID: 1}, time.Now().Add(time.Hour)))
+		require.Equal(t, int64(3), countUserRoles(t, ls))
+	})
+}
+
 func TestTransitionDynamicSecretConfigDisabled_EnableRechecksProject(t *testing.T) {
 	forEachLivenessRecheckDialect(t, func(t *testing.T, ls *LocalStorage) {
 		ctx := context.Background()
@@ -144,5 +155,24 @@ func TestTransitionDynamicSecretConfigDisabled_EnableRechecksProject(t *testing.
 		require.True(t, ok)
 		require.NoError(t, ls.db.First(&row, cfg.ID).Error)
 		require.True(t, row.Disabled)
+	})
+}
+
+// Negative: enable under a live project, and a lost compare-and-set, are unchanged.
+func TestTransitionDynamicSecretConfigDisabled_LiveProjectUnchanged(t *testing.T) {
+	forEachLivenessRecheckDialect(t, func(t *testing.T, ls *LocalStorage) {
+		ctx := context.Background()
+		cfg, err := ls.CreateDynamicSecretConfig(ctx, &models.DynamicSecretConfig{
+			Name: "app-db", ProjectID: 1, EnvironmentID: 1, BackendType: "postgres", Disabled: true,
+		})
+		require.NoError(t, err)
+		cfg.Disabled = false
+		ok, err := ls.TransitionDynamicSecretConfigDisabled(ctx, cfg, true)
+		require.NoError(t, err)
+		require.True(t, ok)
+		// The row is enabled now: a second enable from "disabled" matches nothing.
+		ok, err = ls.TransitionDynamicSecretConfigDisabled(ctx, cfg, true)
+		require.NoError(t, err)
+		require.False(t, ok)
 	})
 }

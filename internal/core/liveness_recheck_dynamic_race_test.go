@@ -107,3 +107,25 @@ func TestLivenessRecheck_C1_EnableConfig_vs_DeleteProject(t *testing.T) {
 	require.Error(t, err, "a restored project's config stays disabled until an enable after the restore")
 	require.Nil(t, lease)
 }
+
+// Negatives: enabling under a live project works; disabling under a deleted
+// project is never gated (the kill switch).
+func TestLivenessRecheck_C1_LegitimateEnableAndDisableUnchanged(t *testing.T) {
+	db, cB, cfg, _ := newLivenessRecheckDynamicFixture(t)
+	ctx := context.Background()
+
+	got, err := cB.SetDynamicSecretConfigEnabled(ctx, livenessRecheckActor, cfg.ID, true)
+	require.NoError(t, err)
+	require.False(t, got.Disabled)
+	lease, err := cB.IssueLease(ctx, cfg.ID, 0, livenessRecheckActor)
+	require.NoError(t, err)
+	require.NotNil(t, lease)
+
+	// Re-enable after DeleteProject's cascade disabled it is refused by the
+	// pre-check; the disable path below must still pass with the project gone.
+	require.NoError(t, db.Model(&models.DynamicSecretConfig{}).Where("id = ?", cfg.ID).Update("disabled", false).Error)
+	require.NoError(t, db.Delete(&models.Project{}, 1).Error)
+	got, err = cB.SetDynamicSecretConfigEnabled(ctx, livenessRecheckActor, cfg.ID, false)
+	require.NoError(t, err, "disabling is never gated on the project")
+	require.True(t, got.Disabled)
+}
