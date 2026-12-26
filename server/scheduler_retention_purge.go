@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log"
-	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -32,7 +31,14 @@ func startRetentionPurgeScheduler(ctx context.Context, cfg *config.Config, coreS
 				// UTC so the cutoff is exactly the inverse of models.PurgeAtFor
 				// (deleted_at + N days in UTC): a local zone with DST would let a
 				// legacy (un-stamped) secret go an hour before its displayed purge date.
-				cutoff := time.Now().UTC().AddDate(0, 0, -retentionDays)
+				// The database's clock on PostgreSQL (core.RetentionNow), so the
+				// replica that wins the tick cannot move the cutoff with its own clock.
+				now, err := coreService.RetentionNow(ctx)
+				if err != nil {
+					log.Printf("Retention purge error: %v", err)
+					return err
+				}
+				cutoff := now.UTC().AddDate(0, 0, -retentionDays)
 				res, err := coreService.PurgeExpiredSoftDeletes(ctx, cutoff)
 				if err != nil {
 					log.Printf("Retention purge error: %v", err)

@@ -129,6 +129,13 @@ database is not reachable, `rotate-kek` fails with
 Bring the database up first; `--force` is not a fix for this (see the runbook).
 `admin encryption migrate-provider` opens it the same way.
 
+With replicas on PostgreSQL, run it offline: stop every replica (on every host), run
+`rotate-kek` (or `migrate-provider`) without `--force`, then start the replicas with the new key
+files. On PostgreSQL both commands refuse `--force` while the database's lock is held
+(`--force cannot override it for a KEK change on PostgreSQL`): a replica left on the old key
+files would keep signing audit checkpoints under the old key and audit verification would read
+BROKEN on every replica.
+
 ```bash
 keyorix-server admin encryption rotate-kek --config ./keyorix.yaml --confirm --new-passphrase-file ./new_master_password
 # or --new-passphrase-stdin / --new-passphrase-fd. A file is refused when it is group- or
