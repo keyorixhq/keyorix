@@ -1,17 +1,21 @@
-## Licence: a clock set back behind the recorded time degrades the licence
+## Licence: a clock set back behind the recorded time cannot revive an expired licence
 
 - The server now records the latest time it has seen in `system_metadata`
   (`license_clock_high_water`), at start, 10 seconds later, every minute and on a graceful stop, on every replica (the
   `license_clock` background job). The recorded time also advances by the time the server
   has actually run, so holding a set-back clock does not stop it. No new table and no
   configuration key.
-- A host clock more than 24 hours behind that recorded time makes the licence `invalid`:
-  commercial features are off until the clock is corrected. The server still starts, and
-  secrets access and features that need no licence are not affected. The startup line
-  `License: ...` gives the reason with both times.
-- The first start after the upgrade records the current clock. Nothing changes for a
-  deployment whose clock is right. Replicas within 24 hours of each other do not affect
-  each other.
+- A host clock more than 24 hours behind that recorded time judges the licence at the
+  recorded time less 24 hours instead of at the host clock. A licence that is expired at
+  that time stays expired, however far the clock was set back. A licence still in date at
+  that time keeps granting, and the server logs `WARNING: License clock mark: this host's
+  clock (...) is ... behind the latest time this deployment has recorded (...)`; the same
+  warning is in the licence status reason. Correct the clock to clear it. The server always
+  starts, and secrets access and features that need no licence are never affected.
+- The first time is recorded after the server has run for an hour, on the first start after
+  the upgrade as on a new install, so a wrong clock at first boot that is corrected within
+  that hour leaves no trace. Nothing changes for a deployment whose clock is right. Replicas
+  within 24 hours of each other do not affect each other.
 - A forward clock step of more than an hour is recorded only after it held: for an hour
   when seen at start (a fast boot clock, or a downtime longer than an hour), for 24 hours
   when the clock jumped while the server was running. If a wrong future time was recorded anyway,
