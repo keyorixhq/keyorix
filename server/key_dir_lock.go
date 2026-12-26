@@ -168,6 +168,13 @@ func refuseKeyGenerationOverEncryptedData(cfg *config.Config) error {
 	return refuseKeyGenerationOverEncryptedDataIn(db, cfg.Storage.Encryption.DEKPath)
 }
 
+// keyGenerationRefusedFix is the "what to do" half of both refusals below. It
+// names no key_dir_lock mode: the refusal fires in the default (flock) mode too
+// (KEYS-ROTATE-FIX-1 item 3), so it must not read as a database-mode precondition.
+const keyGenerationRefusedFix = "This server is reading the wrong key directory, or its key files are missing (a per-pod volume, a Secret that failed to mount, a restored database without its key files). " +
+	"Point it at the key set this database was encrypted under (the same key files every replica reads: one shared volume, or the same mounted Secret), " +
+	"copying it from a running replica or restoring it from backup (docs/multi-replica-keys.md)"
+
 // refuseKeyGenerationOverEncryptedDataIn is refuseKeyGenerationOverEncryptedData
 // on an open database. A database it cannot read refuses too (#5095).
 func refuseKeyGenerationOverEncryptedDataIn(db *gorm.DB, dekPath string) error {
@@ -185,9 +192,8 @@ func refuseKeyGenerationOverEncryptedDataIn(db *gorm.DB, dekPath string) error {
 			return fmt.Errorf("failed to check for an existing DEK epoch: %w", err)
 		}
 		if epoch {
-			return fmt.Errorf("no wrapped DEK at %q, but the database already records a DEK epoch (another replica generated the deployment's DEK): refusing to generate a new DEK. "+
-				"With storage.encryption.key_dir_lock: database every replica must read the same key files (one shared volume, or the same mounted Secret); "+
-				"copy the key set from a running replica or restore it from backup (docs/multi-replica-keys.md)", dekPath)
+			return fmt.Errorf("no wrapped DEK at %q, but the database already records a DEK epoch (an earlier start or another replica generated the deployment's DEK): refusing to generate a new DEK. "+
+				"%s", dekPath, keyGenerationRefusedFix)
 		}
 	}
 	hasVersions, err := tableprobe.Exists(db, &models.SecretVersion{})
@@ -205,8 +211,7 @@ func refuseKeyGenerationOverEncryptedDataIn(db *gorm.DB, dekPath string) error {
 	}
 	if exists {
 		return fmt.Errorf("no wrapped DEK at %q, but the database already holds encrypted secret versions: refusing to generate a new DEK. "+
-			"With storage.encryption.key_dir_lock: database every replica must read the same key files (one shared volume, or the same mounted Secret); "+
-			"copy the key set from a running replica or restore it from backup (docs/multi-replica-keys.md)", dekPath)
+			"%s", dekPath, keyGenerationRefusedFix)
 	}
 	return nil
 }

@@ -171,7 +171,9 @@ func ReconcileKeySet(enc *config.EncryptionConfig, baseDir string, fs ManifestFS
 		case l == dekPending:
 			res.Warnings = append(res.Warnings, fmt.Sprintf(
 				"%s is left over from an interrupted DEK operation; the active key set is coherent without it, and the "+
-					"DEK-rotation crash recovery that runs next promotes or discards it", l))
+					"DEK-rotation crash recovery that runs next promotes it (a rotation that committed), refuses to start (no DEK "+
+					"epoch and no encrypted data, which may mean a wrong database) or moves it aside to a *.unbound-pending-* file; "+
+					"it is never deleted", l))
 		default:
 			res.Warnings = append(res.Warnings, fmt.Sprintf(
 				"%s is a staging file left over from a key operation that was interrupted before it changed the active "+
