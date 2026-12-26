@@ -5,6 +5,7 @@
   the audit hash-chain link CodeQL flags as `go/weak-sensitive-data-hashing`.
   The function already carries an in-code suppression and a documented
   rationale for SHA-256 being correct there; the harness instead checks
-  encoding injectivity of (prevHash, tail) with head held fixed at the real
-  v3 constant, since that is the shape the only production caller ever
-  passes.
+  encoding injectivity of (prevHash, tail) with head held at the fixed
+  values writers pass (nil for v2 rows, the v3 and v4 tag constants), by
+  re-splitting the same bytes at a fuzzed boundary; it keeps no state
+  between runs, so any failure replays from its saved corpus file.

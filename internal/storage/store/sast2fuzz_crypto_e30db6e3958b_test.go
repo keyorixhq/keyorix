@@ -20,13 +20,21 @@
 // identically to 18 zero bytes of head + 0 bytes of tail -- a true but
 // NOT exploitable property, since it requires an attacker-chosen head).
 //
-// The only real writer, auditEntryHashV3Parts, never gives an attacker
-// that freedom: head is always the fixed 24-byte sequence
-// len("keyorix-audit-v3")(8 bytes) + "keyorix-audit-v3" -- a constant, not
-// derived from event data. So the oracle that actually matches the sink's
-// real call shape fixes head to that constant and fuzzes only prevHash and
-// tail, which is what every field inside tail (via auditEntryHashTail) is
-// already individually length-prefixed to make safe.
+// No writer gives an attacker that freedom: head is never derived from
+// event data. It is one of three fixed values -- nil for NULL-version (v2)
+// rows (auditEntryHashParts), the 24-byte len("keyorix-audit-v3")(8 bytes)
+// + "keyorix-audit-v3" for v3 rows (auditEntryHashV3Parts), and the same
+// shape over "keyorix-audit-v4" for a segment's genesis row
+// (computeAuditGenesisEntryHash). So the oracle picks head from those three
+// values and fuzzes only prevHash and tail, which is what every field
+// inside tail (via auditEntryHashTail) is already individually
+// length-prefixed to make safe. It checks injectivity per head value; it
+// does not check separation between versions.
+//
+// The oracle is stateless so every failure replays from its saved corpus
+// file: it re-splits the same prevHash||tail bytes at a fuzzed boundary and
+// asserts the hash changes. Dropping prevHash's length prefix makes any
+// input whose split lands elsewhere collide.
 //
 // Reach:
 //
@@ -38,62 +46,52 @@ package store
 
 import (
 	"encoding/binary"
-	"fmt"
-	"sync"
 	"testing"
 )
 
-var sastCryptoE30db6e3958bMu sync.Mutex
-
-// sastCryptoE30db6e3958bSeen maps a produced hash to the first (prevHash,
-// tail) pair (as a stable string key) that produced it, with head held
-// fixed at the real v3 constant.
-var sastCryptoE30db6e3958bSeen = map[string]string{}
-
-// realV3Head reproduces the one head value any writer ever passes to
-// auditEntryHashOver today (see auditEntryHashV3Parts): a fixed 8-byte
-// big-endian length prefix for auditHashV3Tag, then the tag itself. It
-// references the package's own constant so this harness stays correct if
-// the tag ever changes, rather than hardcoding a copy of it.
-func realV3Head() []byte {
-	head := binary.BigEndian.AppendUint64(nil, uint64(len(auditHashV3Tag)))
-	return append(head, auditHashV3Tag...)
+// sastCryptoE30db6e3958bHeads are the head values writers pass to
+// auditEntryHashOver (see the file comment). They reference the package's
+// own tag constants so the harness stays correct if a tag ever changes.
+func sastCryptoE30db6e3958bHeads() [][]byte {
+	heads := [][]byte{nil}
+	for _, tag := range []string{auditHashV3Tag, auditHashV4Tag} {
+		head := binary.BigEndian.AppendUint64(nil, uint64(len(tag)))
+		heads = append(heads, append(head, tag...))
+	}
+	return heads
 }
 
 func FuzzSASTCrypto_e30db6e3958b(f *testing.F) {
 	// Seeds: generic hostile shapes, not taken from any alert.
-	f.Add("", []byte(nil))
-	f.Add("", []byte{0})
-	f.Add("x", []byte("y"))
-	f.Add("abc", []byte(nil))
-	f.Add("", []byte("abc"))
+	f.Add("", []byte(nil), uint16(0), uint8(1))
+	f.Add("", []byte{0}, uint16(1), uint8(1))
+	f.Add("x", []byte("y"), uint16(0), uint8(0))
+	f.Add("abc", []byte(nil), uint16(0), uint8(1))
+	f.Add("", []byte("abc"), uint16(3), uint8(2))
 	// A realistic prevHash shape: 64 lowercase hex chars, as a real SHA-256
 	// entry_hash column value would be.
-	f.Add("0000000000000000000000000000000000000000000000000000000000000000", []byte("some-trailing-bytes"))
+	f.Add("0000000000000000000000000000000000000000000000000000000000000000", []byte("some-trailing-bytes"), uint16(70), uint8(1))
 	// A boundary-shift pair: identical once concatenated WITHOUT a length
 	// prefix on prevHash ("YZ"+"W" == "Y"+"ZW" == "YZW"), but distinguished
 	// by the real length-prefixed encoding (len("YZ")=2 vs len("Y")=1 land
 	// in different 8-byte fields). Exists so a future regression that drops
 	// the length prefix is caught by replay alone, not only by luck of
-	// random mutation; see the harness's own red-proof.
-	f.Add("YZ", []byte("W"))
-	f.Add("Y", []byte("ZW"))
+	// random mutation.
+	f.Add("YZ", []byte("W"), uint16(1), uint8(1))
+	f.Add("Y", []byte("ZW"), uint16(2), uint8(2))
 
-	head := realV3Head()
+	heads := sastCryptoE30db6e3958bHeads()
 
-	f.Fuzz(func(t *testing.T, prevHash string, tail []byte) {
+	f.Fuzz(func(t *testing.T, prevHash string, tail []byte, split uint16, headSel uint8) {
+		head := heads[int(headSel)%len(heads)]
 		got := auditEntryHashOver(head, prevHash, tail)
-		key := fmt.Sprintf("%x|%x", []byte(prevHash), tail)
-
-		sastCryptoE30db6e3958bMu.Lock()
-		prior, exists := sastCryptoE30db6e3958bSeen[got]
-		if !exists {
-			sastCryptoE30db6e3958bSeen[got] = key
+		joined := append([]byte(prevHash), tail...)
+		i := int(split) % (len(joined) + 1)
+		if i == len(prevHash) {
+			return
 		}
-		sastCryptoE30db6e3958bMu.Unlock()
-
-		if exists && prior != key {
-			t.Fatalf("sast2fuzz-oracle alert=e30db6e3958b: with the real v3 head held fixed, distinct (prevHash,tail) pairs hash identically -- %q and %q both -> %s", prior, key, got)
+		if other := auditEntryHashOver(head, string(joined[:i]), joined[i:]); other == got {
+			t.Fatalf("sast2fuzz-oracle alert=e30db6e3958b: head %x, boundary shift %d->%d of the same bytes %x hashes identically: %s", head, len(prevHash), i, joined, got)
 		}
 	})
 }
