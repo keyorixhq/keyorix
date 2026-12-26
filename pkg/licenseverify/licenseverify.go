@@ -8,8 +8,10 @@
 // pkg/bundleverify exist. internal/license re-exports this package's API as aliases so the
 // server (Gate) and the old CLI keep working unchanged.
 //
-// A license is a compact, signed token — base64url(payload).base64url(sig) — that a
-// deployment validates locally. There is no phone-home.
+// A license is a compact, signed token — base64url(payload).base64url(signature set) — that
+// a deployment validates locally. There is no phone-home. The payload is strict JSON with a
+// format number (LicenseFormat); the signature set (pkg/trust) names the key-id and algorithm
+// of every signature over the exact payload bytes.
 //
 // The enforcement posture is deliberately the INVERSE of update bundles. Bundles are
 // fail-CLOSED: an unverifiable bundle must never be trusted. A license is fail-SAFE: a
@@ -25,6 +27,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -76,8 +79,14 @@ const (
 	FeatureBilling = "billing"
 )
 
+// LicenseFormat is the one licence payload format this binary reads and writes. A payload
+// with any other format, no format, an unknown field or a repeated field is invalid.
+const LicenseFormat = 1
+
 // License is the signed payload. Features are commercial-feature keys this license grants.
+// KeyID is not part of the payload: Issue signs with it and the signature set carries it.
 type License struct {
+	Format       int       `json:"format"`
 	Licensee     string    `json:"licensee"`
 	Plan         string    `json:"plan"`
 	Features     []string  `json:"features"`
@@ -85,7 +94,7 @@ type License struct {
 	NotAfter     time.Time `json:"not_after"`
 	DeploymentID string    `json:"deployment_id,omitempty"`
 	MaxSeats     int       `json:"max_seats,omitempty"`
-	KeyID        string    `json:"key_id"`
+	KeyID        string    `json:"-"`
 }
 
 // State is the evaluated license state. Only Active and ExpiringSoon grant features.
@@ -146,8 +155,11 @@ func (s Status) FeatureRefusal(f string) string {
 	return fmt.Sprintf("the license in use (state: %s) does not grant the %q feature; it grants %s", s.State, f, granted)
 }
 
-// Issue marshals and signs a license into a compact token. Maintainer-only (`keyorix
-// license issue` -- the private key is the offline license-signing secret; it never ships).
+// Issue marshals and signs a license into a compact token: the payload in the current
+// LicenseFormat and a signature set with one Ed25519 signature by lic.KeyID. It refuses what
+// Evaluate would refuse as malformed (no key-id, licensee, issued_at or not_after).
+// Maintainer-only (`keyorix license issue` -- the private key is the offline license-signing
+// secret; it never ships).
 func Issue(lic License, priv ed25519.PrivateKey) (string, error) {
 	if strings.TrimSpace(lic.KeyID) == "" {
 		return "", fmt.Errorf("license: key-id is required")
@@ -158,12 +170,19 @@ func Issue(lic License, priv ed25519.PrivateKey) (string, error) {
 	if lic.NotAfter.IsZero() {
 		return "", fmt.Errorf("license: not_after is required")
 	}
+	if lic.IssuedAt.IsZero() {
+		return "", fmt.Errorf("license: issued_at is required")
+	}
+	lic.Format = LicenseFormat
 	payload, err := json.Marshal(&lic)
 	if err != nil {
 		return "", err
 	}
-	sig := ed25519.Sign(priv, payload)
-	return enc(payload) + "." + enc(sig), nil
+	set, err := trust.MarshalSignatureSet(trust.NewEd25519Signature(strings.TrimSpace(lic.KeyID), ed25519.Sign(priv, payload)))
+	if err != nil {
+		return "", err
+	}
+	return enc(payload) + "." + enc(set), nil
 }
 
 // ErrUnboundFeatures is the CheckIssuePolicy refusal for a feature-granting licence with no
@@ -199,27 +218,59 @@ func IssueChecked(lic License, priv ed25519.PrivateKey) (string, error) {
 	return Issue(lic, priv)
 }
 
-// parseToken splits and decodes a token into its raw payload bytes, signature, and the
-// parsed License. It does not verify the signature.
-func parseToken(token string) (payload, sig []byte, lic *License, err error) {
+// parseToken splits and decodes a token into its raw payload bytes and its parsed signature
+// set. It does not verify the signatures and does not parse the payload (parsePayload).
+func parseToken(token string) (payload []byte, set *trust.SignatureSet, err error) {
 	token = strings.TrimSpace(token)
 	parts := strings.Split(token, ".")
 	if len(parts) != 2 {
-		return nil, nil, nil, fmt.Errorf("license: malformed token (want payload.sig)")
+		return nil, nil, fmt.Errorf("license: malformed token (want payload.signatures)")
 	}
 	payload, err = dec(parts[0])
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("license: decode payload: %w", err)
+		return nil, nil, fmt.Errorf("license: decode payload: %w", err)
 	}
-	sig, err = dec(parts[1])
+	sigs, err := dec(parts[1])
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("license: decode signature: %w", err)
+		return nil, nil, fmt.Errorf("license: decode signature: %w", err)
+	}
+	set, err = trust.ParseSignatureSet(sigs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("license: signature: %w", err)
+	}
+	return payload, set, nil
+}
+
+// parsePayload decodes signed payload bytes strictly: the format is read first, so a newer
+// licence is named as such; then the whole document is decoded refusing unknown fields,
+// repeated fields (encoding/json/v2 default), case-folded names and trailing data; then
+// licensee, issued_at and not_after must be set.
+func parsePayload(b []byte) (*License, error) {
+	var head struct {
+		Format *int `json:"format"`
+	}
+	if err := jsonv2.Unmarshal(b, &head); err != nil {
+		return nil, fmt.Errorf("license: parse payload: %w", err)
+	}
+	if head.Format == nil {
+		return nil, fmt.Errorf("license: payload has no format field")
+	}
+	if *head.Format != LicenseFormat {
+		return nil, fmt.Errorf("license: payload format %d is not supported by this binary (it reads format %d)", *head.Format, LicenseFormat)
 	}
 	var l License
-	if err := json.Unmarshal(payload, &l); err != nil {
-		return nil, nil, nil, fmt.Errorf("license: parse payload: %w", err)
+	if err := jsonv2.Unmarshal(b, &l, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return nil, fmt.Errorf("license: parse payload: %w", err)
 	}
-	return payload, sig, &l, nil
+	switch {
+	case strings.TrimSpace(l.Licensee) == "":
+		return nil, fmt.Errorf("license: payload has no licensee")
+	case l.IssuedAt.IsZero():
+		return nil, fmt.Errorf("license: payload has no issued_at")
+	case l.NotAfter.IsZero():
+		return nil, fmt.Errorf("license: payload has no not_after")
+	}
+	return &l, nil
 }
 
 // Evaluate validates a token offline and returns the effective Status. It NEVER returns an
@@ -247,15 +298,16 @@ func EvaluateWithClockMark(token string, reg *trust.KeyRegistry, deploymentID st
 	if strings.TrimSpace(token) == "" {
 		return Status{State: StateNone, Reason: "no license installed — running the community baseline"}
 	}
-	payload, sig, lic, err := parseToken(token)
+	payload, set, err := parseToken(token)
 	if err != nil {
 		return Status{State: StateInvalid, Reason: err.Error()}
 	}
-	if strings.TrimSpace(lic.KeyID) == "" {
-		return Status{State: StateInvalid, Reason: "license has no key-id"}
-	}
-	if err := reg.Verify(trust.PurposeLicense, lic.KeyID, payload, sig); err != nil {
+	if _, err := reg.VerifySet(trust.PurposeLicense, payload, set); err != nil {
 		return Status{State: StateInvalid, Reason: "signature: " + err.Error()}
+	}
+	lic, err := parsePayload(payload)
+	if err != nil {
+		return Status{State: StateInvalid, Reason: err.Error()}
 	}
 
 	base := Status{

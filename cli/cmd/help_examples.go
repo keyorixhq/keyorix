@@ -68,7 +68,7 @@ keyorix billing report --from 2026-09-01T00:00:00Z --to 2026-10-01T00:00:00Z --p
 	"break-glass list":     `keyorix break-glass list --project-id 3`,
 	"break-glass revoke":   `keyorix break-glass revoke --project-id 3 --activation-id 9`,
 
-	"bundle import": `keyorix bundle import update-1.4.0.bundle --dest /var/lib/keyorix/updates --installed-version 1.3.2 --license /etc/keyorix/license.token`,
+	"bundle import": `keyorix bundle import update-1.4.0.bundle --dest /var/lib/keyorix/updates --server-variant standard --installed-version 1.3.2 --license /etc/keyorix/license.token`,
 	"bundle verify": `keyorix bundle verify update-1.4.0.bundle --installed-version 1.3.2`,
 
 	"change-password": `# Prompts for the current and the new password

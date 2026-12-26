@@ -679,7 +679,7 @@ Usage: \fBkeyorix bundle import <bundle> [flags]\fR
 Examples:
 .PP
 .nf
-keyorix bundle import update\-1.4.0.bundle \-\-dest /var/lib/keyorix/updates \-\-installed\-version 1.3.2 \-\-license /etc/keyorix/license.token
+keyorix bundle import update\-1.4.0.bundle \-\-dest /var/lib/keyorix/updates \-\-server\-variant standard \-\-installed\-version 1.3.2 \-\-license /etc/keyorix/license.token
 .fi
 .PP
 Flags:
@@ -704,6 +704,9 @@ path to the installed license token (bundle import is a commercial feature)
 .TP
 \fB\-\-reset\-install\-state\fR
 acknowledge that \-\-dest's install state was intentionally reset (e.g. \-\-dest was deliberately cleared or recreated): required when the external install\-state record disagrees with \-\-dest itself, otherwise refused as a possible downgrade\-reset attempt
+.TP
+\fB\-\-server\-variant\fR \fIstring\fR
+the server build \-\-dest is for: standard or airgap (required); a bundle signed for the other variant is refused
 .SS keyorix bundle verify
 Verify a bundle offline against the embedded pinned key and component digests
 .PP

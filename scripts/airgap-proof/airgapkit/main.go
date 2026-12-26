@@ -53,12 +53,16 @@ func bundleBuild(args []string) error {
 	fs := flag.NewFlagSet("bundle-build", flag.ContinueOnError)
 	src := fs.String("src", "", "directory whose files become the bundle components (required)")
 	version := fs.String("version", "", "bundle version, vX.Y.Z (required)")
-	keyID := fs.String("key-id", "", "key id the manifest names; must match an embedded update key (required)")
+	keyID := fs.String("key-id", "", "key id the signature names; must match an embedded update key (required)")
 	signKey := fs.String("sign-key", "", "PKCS#8 PEM private key from `keyorix trust keygen --purpose update` (required)")
 	minFrom := fs.String("min-upgrade-from", "", "oldest installed version that may import this bundle")
 	out := fs.String("out", "", "bundle file to write; must not exist (required)")
+	variant := fs.String("server-variant", bundleverify.VariantStandard, "server build the bundle carries: standard or airgap")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *variant != bundleverify.VariantStandard && *variant != bundleverify.VariantAirgap {
+		return fmt.Errorf("--server-variant must be %s or %s", bundleverify.VariantStandard, bundleverify.VariantAirgap)
 	}
 	if *src == "" || *version == "" || *keyID == "" || *signKey == "" || *out == "" {
 		return fmt.Errorf("--src, --version, --key-id, --sign-key and --out are required")
@@ -75,6 +79,7 @@ func bundleBuild(args []string) error {
 	if err != nil {
 		return err
 	}
+	m.ServerVariant = *variant
 	sig, err := bundleverify.Sign(m, priv)
 	if err != nil {
 		return err
@@ -91,7 +96,7 @@ func bundleBuild(args []string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "airgapkit: wrote %s: version %s, key %s, %d components\n", *out, m.Version, m.KeyID, len(m.Components))
+	fmt.Fprintf(os.Stderr, "airgapkit: wrote %s: version %s, %s server, key %s, %d components\n", *out, m.Version, m.ServerVariant, m.KeyID, len(m.Components))
 	return nil
 }
 

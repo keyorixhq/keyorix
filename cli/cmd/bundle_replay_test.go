@@ -66,6 +66,7 @@ func newBundleCLIFixture(t *testing.T, cliVersion string) *bundleCLIFixture {
 	setBundleVar(t, &bundleImportDeployment, "")
 	setBundleVar(t, &bundleImportResetState, false)
 	setBundleVar(t, &bundleImportAllowOlder, false)
+	setBundleVar(t, &bundleImportVariant, bundleverify.VariantStandard)
 	return &bundleCLIFixture{t: t, priv: priv}
 }
 

@@ -50,7 +50,7 @@ keyorix license install ./license.token --dest /etc/keyorix/license.token
 **3. Stage the bundle** into an empty directory:
 
 ```bash
-keyorix bundle import ./update-1.4.0.bundle --dest /var/lib/keyorix/updates \
+keyorix bundle import ./update-1.4.0.bundle --dest /var/lib/keyorix/updates --server-variant standard \
   --installed-version 1.3.2 --license /etc/keyorix/license.token
 ```
 

@@ -124,11 +124,15 @@ func verifyBundleWithoutDigests(r io.Reader, reg *trust.KeyRegistry) (*bundlever
 	if err != nil {
 		return nil, err
 	}
-	var m bundleverify.Manifest
-	if err := json.Unmarshal(mb, &m); err != nil {
+	set, err := trust.ParseSignatureSet(sig)
+	if err != nil {
 		return nil, err
 	}
-	if err := reg.Verify(trust.PurposeUpdate, m.KeyID, mb, sig); err != nil {
+	if _, err := reg.VerifySet(trust.PurposeUpdate, mb, set); err != nil {
+		return nil, err
+	}
+	var m bundleverify.Manifest
+	if err := json.Unmarshal(mb, &m); err != nil {
 		return nil, err
 	}
 	sizes := make(map[string]int64, len(m.Components))

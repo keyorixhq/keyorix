@@ -43,6 +43,9 @@ type ImportOptions struct {
 	// AllowBelowReplayFloor imports a bundle older than ReplayFloor anyway. It is the only
 	// way past the floor; ImportResult.ReplayFloorOverridden reports that it was used.
 	AllowBelowReplayFloor bool
+	// ServerVariant is the server the import is for (VariantStandard or VariantAirgap). It
+	// is required; a bundle for the other variant is refused (ErrWrongServerVariant).
+	ServerVariant string
 }
 
 // ImportResult reports what Import did besides staging the manifest's components.
@@ -74,8 +77,14 @@ type ImportResult struct {
 // manifest no longer lists, and refuses when that import's signed manifest record cannot be
 // verified.
 func Import(r io.Reader, reg *trust.KeyRegistry, destDir string, o ImportOptions) (*ImportResult, error) {
+	variant := strings.TrimSpace(o.ServerVariant)
+	if variant != VariantStandard && variant != VariantAirgap {
+		return nil, fmt.Errorf("%w: the import must name the server variant it is for (%q or %q), got %q",
+			ErrWrongServerVariant, VariantStandard, VariantAirgap, o.ServerVariant)
+	}
 	res := &ImportResult{}
 	m, err := process(r, reg, &extractOpts{
+		serverVariant:     variant,
 		destDir:           destDir,
 		installedVersion:  o.InstalledVersion,
 		resetAcknowledged: o.AcknowledgeReset,
@@ -221,12 +230,24 @@ func loadPreviousManifest(opts *extractOpts, reg *trust.KeyRegistry, incoming []
 	if err != nil {
 		return nil, fmt.Errorf("%w: decode signature: %w", ErrPreviousManifest, err)
 	}
-	var prev Manifest
-	if err := json.Unmarshal(manifestBytes, &prev); err != nil {
-		return nil, fmt.Errorf("%w: parse manifest: %w", ErrPreviousManifest, err)
+	pm, err := parseManifest(manifestBytes)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrPreviousManifest, err)
 	}
-	if verr := reg.Verify(trust.PurposeUpdate, prev.KeyID, manifestBytes, sig); verr != nil {
-		retired, err := previousFromInstallState(opts.destDir, b, &prev, verr)
+	prev := *pm
+	keyID, verr := verifyManifestSignature(reg, manifestBytes, sig)
+	prev.KeyID = keyID
+	if verr != nil {
+		// The key-ids the record names (unverified): the external install-state record pinned
+		// one of them at that import; the refusal text names the first.
+		var signers []string
+		if set, perr := trust.ParseSignatureSet(sig); perr == nil {
+			for _, s := range set.Signatures {
+				signers = append(signers, s.KeyID)
+			}
+			prev.KeyID = signers[0]
+		}
+		retired, err := previousFromInstallState(opts.destDir, b, &prev, signers, verr)
 		if err != nil {
 			return nil, err
 		}
@@ -264,7 +285,7 @@ func loadPreviousManifest(opts *extractOpts, reg *trust.KeyRegistry, incoming []
 // CLI, KEYORIX_BUNDLE_STATE_DIR=-) or with a different one (edited, replaced, or signed by a key
 // that was never trusted, so no import ever pinned it) is ErrPreviousKeyNotTrusted. The new
 // bundle itself was verified by process with the current registry, unchanged.
-func previousFromInstallState(destDir string, recordBytes []byte, prev *Manifest, verr error) (string, error) {
+func previousFromInstallState(destDir string, recordBytes []byte, prev *Manifest, signers []string, verr error) (string, error) {
 	if !errors.Is(verr, trust.ErrUnknownKey) && !errors.Is(verr, trust.ErrKeyExpired) {
 		return "", fmt.Errorf("%w: signature: %w", ErrPreviousManifest, verr)
 	}
@@ -281,12 +302,12 @@ func previousFromInstallState(destDir string, recordBytes []byte, prev *Manifest
 		why = fmt.Sprintf("there is no install-state record for this destination (%s)", extPath)
 	case ext.RecordSHA256 == "":
 		why = fmt.Sprintf("the install-state record %s was written by an older CLI and does not pin the manifest record", extPath)
-	case ext.RecordSHA256 != recordSHA256(recordBytes) || ext.KeyID != prev.KeyID || ext.Version != version:
+	case ext.RecordSHA256 != recordSHA256(recordBytes) || !slices.Contains(signers, ext.KeyID) || ext.Version != version:
 		why = fmt.Sprintf("the manifest record is not the one the install-state record %s pinned at the import of %s on %s "+
 			"(edited, replaced, or never imported)", extPath, ext.Version, ext.ImportedAt)
 	default:
 		return fmt.Sprintf("signed by key-id %s, which this binary no longer trusts (%v); accepted because the "+
-			"install-state record pinned it when %s was imported on %s", prev.KeyID, verr, version, ext.ImportedAt), nil
+			"install-state record pinned it when %s was imported on %s", ext.KeyID, verr, version, ext.ImportedAt), nil
 	}
 	released := "unknown"
 	if !prev.ReleasedAt.IsZero() {
