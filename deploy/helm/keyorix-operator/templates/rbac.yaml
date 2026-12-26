@@ -1,3 +1,4 @@
+{{- include "kxop.serverNamespaceGuard" . }}
 {{/*
 The operator needs read on KeyorixSecrets and read/write on the Secrets it materialises,
 plus a namespaced lease for leader election. The Secret verbs match the controller's

@@ -507,7 +507,7 @@ export interface paths {
         put?: never;
         /**
          * Re-verify TOTP/recovery code to open a restricted-secret read window
-         * @description Re-verify the caller's TOTP (or a recovery code) without a full re-login. On success, opens a 15-minute server-side window permitting reads of "restricted" classified secrets. A logout or own session revoke ends the window early. Blocked under impersonation.
+         * @description Re-verify the caller's TOTP (or a recovery code) without a full re-login. On success, opens a 15-minute server-side window permitting reads of "restricted" classified secrets. A logout or own session revoke ends the window early. Blocked under impersonation. A TOTP code sent with a session also marks that session, and only that one, as signed in with a second factor, so projects that require MFA admit it (ADR-135 D2); a recovery code does not. data.session_second_factor says whether the session was marked. 403 SecondFactorNotEnrolled: no authenticator app is enrolled, enrol first. 403 SessionCannotConfirmSecondFactor: an impersonation or setup-only session.
          */
         post: operations["mfaStepUp"];
         delete?: never;
@@ -7275,6 +7275,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            503: components["responses"]["AuditUnavailable"];
         };
     };
     listSessions: {

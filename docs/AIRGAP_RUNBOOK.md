@@ -301,7 +301,10 @@ KEYORIX_AIRGAP_E2E_IMAGE=keyorix-airgap ./scripts/airgap-e2e.sh
 ```
 
 The image embeds the web dashboard, so one container serves both the API and
-the UI. (Not run for this revision: container checks are pending the e2e VM.)
+the UI. (Not run for this revision: container checks are pending the e2e VM. The native steps of
+this page, from SQLite `admin backup` through `admin restore` into a fresh directory and the
+anchored `admin verify-audit`, the `bundle import` state record, and both air-gapped build
+refusals, were run on a built binary and matched the text.)
 
 The drill runs every container as **your own uid:gid** (`--user "$(id -u):$(id -g)"`, plus
 `--userns=keep-id` under rootless Podman), not as the image's uid 1001, so it works for any

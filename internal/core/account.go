@@ -136,7 +136,10 @@ func (c *KeyorixCore) verifyCurrentPassword(ctx context.Context, user *models.Us
 // by keepSessionToken) so a credential change invalidates other devices; if that
 // purge fails the change is refused and the old password stays valid. If the
 // current session cannot be resolved from keepSessionToken (e.g. a PAT-authenticated
-// request), all of the user's sessions are dropped.
+// request), all of the user's sessions are dropped. The auth.password_changed row
+// is the last statement of that transaction (withAuditedMutation): an audit log
+// that refuses it returns ErrMutationAuditUnavailable, the password stays
+// unchanged and no session is ended (INV-CORE-security-mutation-audit-same-tx).
 func (c *KeyorixCore) ChangePassword(ctx context.Context, userID uint, current, newPassword, keepSessionToken string) error {
 	if userID == 0 {
 		return validationErrorf("%s: %s", i18n.T("ErrorValidation", nil), "user ID is required")
@@ -183,8 +186,6 @@ func (c *KeyorixCore) ChangePassword(ctx context.Context, userID uint, current, 
 		besteffort.Run(ctx, "account.ChangePassword.clearLoginFailures", func() error { c.clearLoginFailures(ctx, user); return nil })
 	}
 
-	c.writeAuditEvent(ctx, "auth.password_changed", actorPtr(userID), nil,
-		fmt.Sprintf("user %d changed their own password", userID))
 	return nil
 }
 
@@ -522,7 +523,7 @@ func (c *KeyorixCore) applyNewPassword(ctx context.Context, user *models.User, n
 	stateChanged := newState != NormalizeAccountState(user.AccountState)
 
 	var ev sessionEvictions
-	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	err = c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := tx.SetPasswordHash(ctx, user.ID, string(hash), now); err != nil {
 			return err
 		}
@@ -534,7 +535,14 @@ func (c *KeyorixCore) applyNewPassword(ctx context.Context, user *models.User, n
 		// Listed in a savepoint before the delete (a failed listing is carried out
 		// in ev and handled after the commit, never fails the change).
 		ev = listSessionHashesInTx(ctx, tx, user.ID)
-		return tx.DeleteSessionsForUserExcept(ctx, user.ID, keepID)
+		if err := tx.DeleteSessionsForUserExcept(ctx, user.ID, keepID); err != nil {
+			return err
+		}
+		// Last statement of the transaction (mutation_audit_tx.go): a refused
+		// row rolls back the password, the state change and the session purge.
+		c.writeAuditEventFullOn(ctx, tgt, "auth.password_changed", actorPtr(user.ID), nil, nil, "",
+			fmt.Sprintf("user %d changed their own password", user.ID))
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
