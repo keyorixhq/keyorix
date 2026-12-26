@@ -453,25 +453,35 @@ func runMigrateBin(t *testing.T, bin string, env []string, args ...string) strin
 	return string(out)
 }
 
-// applyFailedLineRE is the last line of an --apply run that left items unwritten.
+// applyFailedLineRE is the last stdout line of an --apply run that left items unwritten.
 var applyFailedLineRE = regexp.MustCompile(`^[0-9]+ items? failed, [0-9]+ written$`)
 
 // runMigrateBinExpectItemFailures runs an --apply that is expected to leave some items unwritten:
-// it must exit non-zero (not fail to start), list failedPath under "Failed items:" and end on the
-// "N item(s) failed, M written" line. It returns the combined output.
+// it must exit non-zero (not fail to start), list failedPath under "Failed items:" on stdout, end
+// stdout on the "N item(s) failed, M written" line and repeat that line on stderr as
+// "Error: <line>" (migrate/main.go). The streams are read separately: in a merged stream the
+// stderr line comes last. It returns stdout followed by stderr, so leak checks see both.
 func runMigrateBinExpectItemFailures(t *testing.T, bin, failedPath string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(bin, args...) // #nosec G204 -- bin is this test's own built binary, args are the test's own fixed arguments nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- runs the keyorix binary this e2e harness itself built, with the harness's own fixed arguments; no external input reaches it
-	out, err := cmd.CombinedOutput()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	out := stdout.String() + stderr.String()
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
 		t.Fatalf("keyorix-migrate %v: want a non-zero exit for unwritten items, got %v\n%s", redactSensitiveArgs(args), err, out)
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if last := lines[len(lines)-1]; !applyFailedLineRE.MatchString(last) {
-		t.Fatalf("keyorix-migrate %v: last line %q is not the failed-items summary\n%s", redactSensitiveArgs(args), last, out)
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	last := lines[len(lines)-1]
+	if !applyFailedLineRE.MatchString(last) {
+		t.Fatalf("keyorix-migrate %v: last stdout line %q is not the failed-items summary\n%s", redactSensitiveArgs(args), last, out)
 	}
-	failedList := string(out)
+	if !strings.Contains(stderr.String(), "Error: "+last) {
+		t.Fatalf("keyorix-migrate %v: stderr lacks %q\n%s", redactSensitiveArgs(args), "Error: "+last, out)
+	}
+	failedList := stdout.String()
 	if i := strings.Index(failedList, "Failed items:"); i >= 0 {
 		failedList = failedList[i:]
 	} else {
@@ -480,7 +490,7 @@ func runMigrateBinExpectItemFailures(t *testing.T, bin, failedPath string, args 
 	if !strings.Contains(failedList, failedPath) {
 		t.Fatalf("keyorix-migrate %v: %q not listed under \"Failed items:\"\n%s", redactSensitiveArgs(args), failedPath, out)
 	}
-	return string(out)
+	return out
 }
 
 func redactSensitiveArgs(args []string) []string {
