@@ -6913,7 +6913,10 @@ export interface components {
     };
     parameters: never;
     requestBodies: never;
-    headers: never;
+    headers: {
+        /** @description The server's REST API epoch, sent on every response (see "API version header" above). */
+        KeyorixApiVersion: number;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -7219,6 +7222,7 @@ export interface operations {
             /** @description Version-skew info */
             200: {
                 headers: {
+                    "Keyorix-Api-Version": components["headers"]["KeyorixApiVersion"];
                     [name: string]: unknown;
                 };
                 content: {

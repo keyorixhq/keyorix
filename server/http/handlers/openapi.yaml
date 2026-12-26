@@ -20,6 +20,14 @@ info:
     `{ "success": true, "data": <…>, "message": "<…>" }`.
     Errors use `{ "error": { "code": <int>, "message": <string>, "type": <string> } }`.
 
+    ## API version header
+    Every response, errors included (401, 403, 404, 429, 5xx), carries
+    `Keyorix-Api-Version: <integer>`, the server's REST API epoch (the same number
+    as `api_version` on `GET /api/v1/version`). It is information for clients:
+    the thin CLI uses it to tell the user which side to update and never refuses
+    because of it, and the server never allows or refuses a request because of a
+    client's version (ADR-108 Amendment 2). It never carries the build version.
+
     ## Authorization
     Operations are gated by scoped RBAC permissions (e.g. `secrets.read`,
     `roles.assign`) at a project/environment scope. A 403 indicates the caller's
@@ -304,6 +312,8 @@ paths:
       responses:
         '200':
           description: Version-skew info
+          headers:
+            Keyorix-Api-Version: {$ref: '#/components/headers/KeyorixApiVersion'}
           content:
             application/json:
               schema:
@@ -8661,6 +8671,10 @@ paths:
             secretName is empty for events with no subject secret. timestamp is UTC RFC 3339.
         '401': {$ref: '#/components/responses/Error'}
 components:
+  headers:
+    KeyorixApiVersion:
+      description: The server's REST API epoch, sent on every response (see "API version header" above).
+      schema: {type: integer, example: 1}
   securitySchemes:
     bearerAuth:
       type: http

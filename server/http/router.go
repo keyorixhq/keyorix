@@ -80,7 +80,10 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 	// into a clean 500 rather than propagating out to net/http's own bare panic
 	// recovery (which just logs and drops the connection, with none of Recovery's
 	// structured JSON response or panic-context logging). Recovery itself only reads
-	// the raw request (best-effort, nil-safe), so it needs nothing after it; only LogContext (request id) goes before it.
+	// the raw request (best-effort, nil-safe), so it needs nothing after it; only APIVersion and LogContext (request id) go before it.
+	// APIVersion goes before everything (ADR-108 Amendment 2): the API epoch header must be
+	// on every answer, including Recovery's 500; setting a header cannot panic.
+	r.Use(customMiddleware.APIVersion)
 	r.Use(customMiddleware.LogContext)
 	r.Use(customMiddleware.Recovery())
 	r.Use(middleware.RequestID)
