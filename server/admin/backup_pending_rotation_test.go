@@ -134,6 +134,25 @@ func TestReadKeyFilesForBackup_RefusesAPendingRotation(t *testing.T) {
 	require.ErrorContains(t, err, "a key rotation is running or was interrupted")
 }
 
+// seedDEKEpochLikeBoot records the DEK epoch the way the first server start on
+// this database does (server/key_dir_lock.go). A rotation only ever runs against
+// a database a server has served, so a planted dek.key.pending is meaningful to
+// boot recovery only beside that epoch: on a database that records no DEK, no
+// rotation and no encrypted row, boot refuses it as another database's staged
+// key (ErrPendingDEKWithoutDEKEpoch, #6101) instead of clearing it.
+func seedDEKEpochLikeBoot(t *testing.T) {
+	t.Helper()
+	cfg, err := loadConfig()
+	require.NoError(t, err)
+	svc := encryption.NewService(&cfg.Storage.Encryption, ".")
+	require.NoError(t, svc.Initialize("test-passphrase-1234"))
+	defer svc.Shutdown()
+	gdb, err := storage.OpenGormDB(cfg)
+	require.NoError(t, err)
+	defer closeGormDB(gdb)
+	require.NoError(t, svc.StartDEKEpochGuard(gdb, nil))
+}
+
 // recoverLikeBoot runs the two key-recovery steps server start runs, in order
 // (server/boot_encryption.go).
 func recoverLikeBoot(t *testing.T) {
@@ -185,6 +204,7 @@ func TestAdminBackup_RefusalThenRecovery_RestoresOnSameAndCleanHost(t *testing.T
 			require.NoError(t, err)
 			srcCfg, err := loadConfig()
 			require.NoError(t, err)
+			seedDEKEpochLikeBoot(t)
 			serveFirstAuditTick(t, srcCfg)
 
 			before := filepath.Join(t.TempDir(), "before.tar.gz")
