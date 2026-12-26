@@ -996,6 +996,10 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 			// as creating a user with a one-time password (users.write); core adds the
 			// admin-rank ceiling and the own-account / SSO-only refusals.
 			r.With(customMiddleware.RequirePermission(permUsersWrite)).Post("/{id}/reissue-one-time-password", handlers.ReissueOneTimePassword)
+			// Remove the SSO identity that owns an account (INFOSEC-SSO-BINDING-1): the
+			// same gate as the other identity edits (users.write); core adds the
+			// admin-rank ceiling.
+			r.With(customMiddleware.RequirePermission(permUsersWrite)).Post("/{id}/unlink-sso", handlers.UnlinkUserSSO)
 			// roles.read, not the group-wide users.read (#141) — matches the gRPC
 			// RoleService.GetUserRoles gate for the same data. users.read is held by
 			// nearly every seeded role (project_viewer, editor, …), so gating a user's

@@ -76,6 +76,27 @@ func (m *MockStorage) ClaimUserExternalIDIfUnset(ctx context.Context, id uint, e
 	return args.Bool(0), args.Error(1)
 }
 
+// GetUserBySSOOwner answers "no account records this owner" unless the test set an
+// expectation: most SSO tests model rows bound before the owner columns existed
+// (only a legacy sso: external_id), which is what that answer means.
+func (m *MockStorage) GetUserBySSOOwner(ctx context.Context, provider, subject string) (*models.User, error) {
+	for _, c := range m.ExpectedCalls {
+		if c.Method == "GetUserBySSOOwner" {
+			args := m.Called(ctx, provider, subject)
+			if args.Get(0) == nil {
+				return nil, args.Error(1)
+			}
+			return args.Get(0).(*models.User), args.Error(1)
+		}
+	}
+	return nil, storage.ErrUserNotFound
+}
+
+func (m *MockStorage) SetUserSSOOwnerIfMatches(ctx context.Context, id uint, from, to storage.SSOOwnerBinding, updatedAt time.Time) (bool, error) {
+	args := m.Called(ctx, id, from, to, updatedAt)
+	return args.Bool(0), args.Error(1)
+}
+
 func (m *MockStorage) SetPasswordHash(ctx context.Context, id uint, hash string, changedAt time.Time) error {
 	args := m.Called(ctx, id, hash, changedAt)
 	return args.Error(0)

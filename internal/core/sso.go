@@ -47,7 +47,8 @@ const (
 	EventSSOGroupsSynced = "auth.sso_groups_synced"
 	EventSSORolesSynced  = "auth.sso_roles_synced"
 	// EventSSOLinked is written when an SSO login binds its IdP identity to an
-	// existing, never-federated local account by verified email (resolveSSOUser),
+	// existing account with no SSO owner (local or SCIM-provisioned) by verified
+	// email (bindSSOOwner), or records the first subject of a subject-less binding,
 	// in the same transaction as the binding (FIX-AUDIT-OUTAGE-SSO-GRANTS-1, G4).
 	EventSSOLinked = "auth.sso_linked"
 	// EventSSOReconcileRefused is written whenever a group/role reconcile did not
@@ -127,6 +128,14 @@ type SSOProvider struct {
 	// EXISTING one — closing a SAML-specific account-takeover path (#89) that
 	// OIDC's real email_verified claim already closes. Ignored for OIDC providers.
 	TrustAssertedEmail bool
+
+	// IdPAdministersEmail says this IdP administers its users' e-mail addresses
+	// (config insecure_idp_administers_email, D7 of FABLE-INFOSEC-SSO-1). Off by default:
+	// a JIT account created from an assertion whose address is not verified (OIDC
+	// without email_verified=true, SAML without TrustAssertedEmail) gets no e-mail
+	// of record. On: the asserted address is stored. It never makes an address
+	// count as verified for binding an existing account.
+	IdPAdministersEmail bool
 
 	GroupSync   bool   // reconcile native group memberships from the IdP groups claim on login
 	GroupsClaim string // id_token claim carrying group names ("" → "groups")
@@ -576,11 +585,12 @@ func (c *KeyorixCore) auditSSOLoginSessionFailed(ctx context.Context, kind, prov
 }
 
 // ssoExternalIDScheme namespaces an SSO-provider-managed identity inside the shared
-// external_id column. A scoped value "sso:<provider>:<subject>" binds the account to
-// exactly ONE SSO provider, so a second IdP that asserts the same subject — or the same
-// email — cannot claim it (see resolveSSOUser). Bare external_ids (SCIM externalId,
-// RFC 7644) and empty values (local accounts) are deliberately left unscoped so they
-// stay interoperable; only JIT-provisioned SSO accounts carry the scheme.
+// external_id column. The SSO owner of an account lives in users.sso_provider and
+// users.sso_subject (INFOSEC-SSO-BINDING-1); a scoped value "sso:<provider>:<subject>"
+// is still written next to them for a JIT account and for a local account bound by
+// email, and is read as the owner of an account bound before those columns existed
+// (ssoOwnerOf). Bare external_ids (SCIM externalId, RFC 7644) are never rewritten: a
+// SCIM account's owner lives only in the columns.
 const ssoExternalIDScheme = "sso:"
 
 // ssoExternalID builds the provider-scoped external_id for an SSO identity. Provider
@@ -589,38 +599,93 @@ func ssoExternalID(provider, subject string) string {
 	return ssoExternalIDScheme + provider + ":" + subject
 }
 
-// ssoBoundToOtherProvider reports whether externalID is an SSO-scoped identity owned by
-// a provider OTHER than `provider`. An account in that state must never be linked to
-// `provider`'s assertion — doing so is exactly the cross-provider account takeover this
-// guards against. Bare/empty external_ids are not provider-bound and return false.
-func ssoBoundToOtherProvider(externalID, provider string) bool {
-	return strings.HasPrefix(externalID, ssoExternalIDScheme) &&
-		!strings.HasPrefix(externalID, ssoExternalID(provider, ""))
+// ssoOwnerRelation is how the SSO owner of an account relates to an asserted
+// identity (provider, subject).
+type ssoOwnerRelation int
+
+const (
+	// ssoOwnerNone: the account has no SSO owner (a local or SCIM account never
+	// bound). The verified e-mail may bind it once.
+	ssoOwnerNone ssoOwnerRelation = iota
+	// ssoOwnerSame: the account is owned by exactly this provider and subject
+	// (both subjects empty included: a subject-less SAML binding).
+	ssoOwnerSame
+	// ssoOwnerSameProviderNoSubject: this provider owns the account through a
+	// subject-less binding and the assertion now carries a subject.
+	ssoOwnerSameProviderNoSubject
+	// ssoOwnerOtherProvider: another provider owns the account.
+	ssoOwnerOtherProvider
+	// ssoOwnerOtherSubject: this provider owns the account under another subject.
+	ssoOwnerOtherSubject
+)
+
+// ssoOwnerOf relates the SSO owner of u to (provider, subject)
+// (INFOSEC-SSO-BINDING-1). The owner is the recorded sso_provider/sso_subject
+// columns; on a row without them (bound before schema epoch 18, or restored from
+// an older archive) it is the legacy external_id sso:<provider>:<subject>. A bare
+// SCIM externalId names no SSO owner.
+func ssoOwnerOf(u *models.User, provider, subject string) ssoOwnerRelation {
+	ownerProvider, ownerSubject := u.SSOProvider, u.SSOSubject
+	if ownerProvider == "" {
+		if !strings.HasPrefix(u.ExternalID, ssoExternalIDScheme) {
+			return ssoOwnerNone
+		}
+		prefix := ssoExternalID(provider, "")
+		if !strings.HasPrefix(u.ExternalID, prefix) {
+			return ssoOwnerOtherProvider
+		}
+		ownerProvider, ownerSubject = provider, strings.TrimPrefix(u.ExternalID, prefix)
+	}
+	switch {
+	case ownerProvider != provider:
+		return ssoOwnerOtherProvider
+	case ownerSubject == subject:
+		return ssoOwnerSame
+	case ownerSubject == "":
+		return ssoOwnerSameProviderNoSubject
+	default:
+		return ssoOwnerOtherSubject
+	}
 }
 
-// resolveSSOUser maps a verified IdP identity from `provider` to a Keyorix user: this
-// provider's own scoped external_id first, then email. Returns (nil, nil) when neither
-// matches — the caller decides whether to refuse the login or JIT-provision the account.
+// resolveSSOUser maps a verified IdP identity from `provider` to a Keyorix user.
+// Returns (nil, nil) when nothing matches; the caller decides whether to refuse
+// the login or JIT-provision the account.
 //
-// The email fallback carries two guards that close a cross-provider account-takeover
-// vector when more than one SSO provider is trusted (e.g. a corporate IdP plus a
-// weaker/partner IdP). (1) The email must be EXPLICITLY verified: an IdP that lets a
-// user self-assert an address — or merely omits email_verified — cannot use it to
-// claim an EXISTING account (a brand-new JIT account is still provisionable, since
-// there is nothing to take over). (2) The matched account must not already be bound to
-// a scoped identity owned by a DIFFERENT provider (see ssoBoundToOtherProvider);
-// otherwise a second IdP asserting the same email could take over an account owned by
-// the first. A never-federated (native or SCIM-by-email) account is claimed for THIS
-// provider on first link (scoped even when the assertion carries no subject — e.g. a
-// SAML IdP that omits the Subject and relies solely on TrustAssertedEmail; see
-// CompleteSAML), so a later provider can't re-link it by asserting the same address.
-// The subject-less claim only marks provider ownership; it doesn't enable the
-// fast-path externalID lookup above, so a later assertion from the SAME provider that
-// does carry a subject still falls through to this email path and re-resolves here —
-// that's fine, since ssoBoundToOtherProvider still passes for the owning provider.
+// The SSO subject is the identity (INFOSEC-SSO-BINDING-1, decision D1 of
+// FABLE-INFOSEC-SSO-1):
+//
+//   - The account owned by (provider, subject) is found first: the recorded
+//     owner columns, then a legacy sso:<provider>:<subject> external_id.
+//   - Otherwise an EXPLICITLY verified e-mail (OIDC email_verified true, SAML
+//     TrustAssertedEmail) may bind an account that has no SSO owner yet, local or
+//     SCIM-provisioned, once: the owner is written in the same transaction as its
+//     auth.sso_linked row. An administrator-tier account is never bound by e-mail
+//     (refuseSSOEmailLinkOfAdmin).
+//   - An account that already has an owner is entered only by that owner. A
+//     different provider, or the same provider with a different subject, is
+//     refused with SSOMsgNoAccountMatches (the browser learns nothing about the
+//     account) and an auth.sso_bound_elsewhere_refused row
+//     (refuseSSOAccountBoundElsewhere). Only an administrator's unlink
+//     (UnlinkUserSSO) lets another identity bind it.
+//   - A subject-less SAML binding (the IdP sent no Subject) is entered by the
+//     same provider's subject-less assertions; the first assertion of that
+//     provider that carries a subject binds the subject, once.
 func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email string, emailVerified bool, ip string) (*models.User, error) {
 	if sub != "" {
+		if u, err := c.storage.GetUserBySSOOwner(ctx, provider, sub); err == nil {
+			return u, nil
+		} else if !storage.IsUserNotFound(err) {
+			return nil, err
+		}
 		if u, err := c.storage.GetUserByExternalID(ctx, ssoExternalID(provider, sub)); err == nil {
+			// The external_id names this identity. A row with no recorded owner is a
+			// legacy binding to it; a recorded owner that is another identity wins.
+			if u.SSOProvider != "" {
+				if rel := ssoOwnerOf(u, provider, sub); rel != ssoOwnerSame {
+					return nil, c.refuseSSOAccountBoundElsewhere(ctx, provider, u.ID, rel, ip)
+				}
+			}
 			return u, nil
 		} else if !storage.IsUserNotFound(err) {
 			return nil, err
@@ -636,89 +701,123 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 		}
 		return nil, err
 	}
-	if ssoBoundToOtherProvider(u.ExternalID, provider) {
-		return nil, fmt.Errorf("the email %q is already linked to a different SSO provider", email)
+	switch rel := ssoOwnerOf(u, provider, sub); rel {
+	case ssoOwnerSame:
+		return u, nil
+	case ssoOwnerSameProviderNoSubject:
+		return c.bindSSOOwner(ctx, u, provider, sub, ip)
+	case ssoOwnerOtherProvider, ssoOwnerOtherSubject:
+		return nil, c.refuseSSOAccountBoundElsewhere(ctx, provider, u.ID, rel, ip)
 	}
-	if u.ExternalID == "" {
-		// INFOSEC-SSO-ADMIN-LINK-1 (decision D-1): an administrator-tier account
-		// is never claimed by email. See refuseSSOEmailLinkOfAdmin.
-		if err := c.refuseSSOEmailLinkOfAdmin(ctx, provider, u.ID, ip); err != nil {
-			return nil, err
-		}
-		// Claim this never-federated account for the verifying provider (scoped by
-		// subject when the assertion carries one; ssoExternalID(provider, "") when it
-		// doesn't — e.g. a SAML assertion with no Subject) so a later provider can't
-		// re-link it by asserting the same email. A subject-less claim still fully
-		// closes the cross-provider vector: ssoBoundToOtherProvider only cares which
-		// provider owns the scoped id, not whether a subject is present.
-		//
-		// #2699: a column-scoped write of external_id alone, onto a row that is
-		// still live and still unfederated. It used to be the generic full-row
-		// UpdateUser, whose GORM Save upsert-fallback RESURRECTED an account an
-		// admin had deleted after the GetUserByEmail above — writing back
-		// deleted_at=NULL, is_active=true, account_state=active — and the same
-		// window also reverted a concurrent suspension, password change, MFA
-		// enable or lockout. The user controls the timing: they fire the first
-		// SSO login, and can fire several in parallel.
-		// What the caller acts on is the re-read below, not the claim's own
-		// verdict. A no-match means another replica federated the account first
-		// or the row is gone; the re-read distinguishes those and handles both.
-		//
-		// FIX-AUDIT-OUTAGE-SSO-GRANTS-1 (G4): binding an IdP identity to a local
-		// account is a new way to authenticate as it, so the claim commits with
-		// its auth.sso_linked row or not at all (ADR-112 Amendment 9 rule 1). A
-		// refused row rolls the claim back and refuses the login with
-		// ErrMutationAuditUnavailable; external_id stays empty. A no-match
-		// writes no row: nothing was linked, and withAuditedMutation's "no row"
-		// check is not reached because the closure returns errSSOLinkNotClaimed.
-		err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-			claimed, cerr := tx.ClaimUserExternalIDIfUnset(ctx, u.ID, ssoExternalID(provider, sub), c.now())
-			if cerr != nil {
-				return cerr
-			}
-			if !claimed {
-				return errSSOLinkNotClaimed
-			}
-			// The row names the account and the provider only: never the email
-			// it was matched on, nor the subject (a SAML NameID is often the
-			// email address).
-			c.writeAuditEventFullOn(ctx, tgt, EventSSOLinked, actorPtr(u.ID), nil, nil, ip,
-				fmt.Sprintf("SSO identity of provider %s linked to existing user %d by its verified email (first federation)", provider, u.ID))
-			return nil
-		})
-		if err != nil && !errors.Is(err, errSSOLinkNotClaimed) {
-			return nil, err
-		}
-		// Re-read regardless of whether the claim landed, and return the COMMITTED
-		// row rather than the snapshot read before it. Fixing only the write would
-		// leave the other half of #2699 open: CompleteSSO's login gate
-		// (!user.IsActive || AccountLoginBlocked) evaluates whatever this function
-		// returns, so handing back the stale struct — which still says active —
-		// mints a session for a deleted or suspended account even once the row
-		// itself is correctly left alone. A failed re-read means the account is
-		// gone or unreadable: fail closed, and in particular do NOT fall through
-		// to the caller's auto-provision branch, which would mint a brand-new
-		// account for the deleted one's email.
-		fresh, gerr := c.storage.GetUser(ctx, u.ID)
-		if gerr != nil {
-			return nil, fmt.Errorf("the account for this SSO identity is no longer available")
-		}
-		// The claim is conditional on external_id still being unset. If another
-		// provider claimed this account between our read and our write, the
-		// re-read shows ITS id: refuse instead of logging this provider's user in
-		// to an account bound elsewhere (the cross-provider vector the claim exists
-		// to close).
-		if fresh.ExternalID != ssoExternalID(provider, sub) {
-			return nil, fmt.Errorf("this account is already linked to a different sign-in provider")
-		}
-		u = fresh
+	// INFOSEC-SSO-ADMIN-LINK-1 (decision D-1): an administrator-tier account is
+	// never bound by e-mail, local or SCIM-provisioned. See
+	// refuseSSOEmailLinkOfAdmin.
+	if err := c.refuseSSOEmailLinkOfAdmin(ctx, provider, u.ID, ip); err != nil {
+		return nil, err
 	}
-	return u, nil
+	return c.bindSSOOwner(ctx, u, provider, sub, ip)
 }
 
-// errSSOLinkNotClaimed ends resolveSSOUser's link transaction without a row when
-// the conditional claim matched nothing; the re-read decides what that means.
-var errSSOLinkNotClaimed = errors.New("sso link: external_id already set or account gone")
+// bindSSOOwner records (provider, sub) as the SSO owner of u, which resolveSSOUser
+// read with no owner (or with this provider's subject-less owner), and returns
+// the committed row.
+//
+// The owner columns are written; external_id becomes sso:<provider>:<sub> when it
+// was empty or a legacy sso: value, and a SCIM account keeps its bare externalId
+// (SCIM goes on managing it).
+//
+// #2699: a column-scoped compare-and-set onto a row that is still live and still
+// holds what was read, never a full-row save: the old full-row UpdateUser
+// RESURRECTED an account an admin had deleted after the read, and reverted a
+// concurrent suspension, password change, MFA enable or lockout. The user
+// controls the timing (they fire the first SSO login, several in parallel).
+//
+// FIX-AUDIT-OUTAGE-SSO-GRANTS-1 (G4): binding an IdP identity to an account is a
+// new way to authenticate as it, so the write commits with its auth.sso_linked
+// row or not at all (ADR-112 Amendment 9 rule 1). A refused row rolls the bind
+// back and refuses the login with ErrMutationAuditUnavailable. A no-match writes
+// no row: the closure returns errSSOLinkNotClaimed.
+func (c *KeyorixCore) bindSSOOwner(ctx context.Context, u *models.User, provider, sub, ip string) (*models.User, error) {
+	from := storage.SSOOwnerBinding{Provider: u.SSOProvider, Subject: u.SSOSubject, ExternalID: u.ExternalID}
+	to := storage.SSOOwnerBinding{Provider: provider, Subject: sub, ExternalID: u.ExternalID}
+	if u.ExternalID == "" || strings.HasPrefix(u.ExternalID, ssoExternalIDScheme) {
+		to.ExternalID = ssoExternalID(provider, sub)
+	}
+	how := "by its verified email (first federation)"
+	if u.SSOProvider != "" || strings.HasPrefix(u.ExternalID, ssoExternalIDScheme) {
+		how = "by the first subject its subject-less binding saw"
+	}
+	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		matched, cerr := tx.SetUserSSOOwnerIfMatches(ctx, u.ID, from, to, c.now())
+		if cerr != nil {
+			return cerr
+		}
+		if !matched {
+			return errSSOLinkNotClaimed
+		}
+		// The row names the account and the provider only: never the email it
+		// was matched on, nor the subject (a SAML NameID is often the email
+		// address).
+		c.writeAuditEventFullOn(ctx, tgt, EventSSOLinked, actorPtr(u.ID), nil, nil, ip,
+			fmt.Sprintf("SSO identity of provider %s linked to existing user %d %s", provider, u.ID, how))
+		return nil
+	})
+	if err != nil && !errors.Is(err, errSSOLinkNotClaimed) {
+		return nil, err
+	}
+	// Re-read regardless of whether the bind landed, and return the COMMITTED row
+	// rather than the snapshot read before it: the caller's login gate
+	// (!user.IsActive || AccountLoginBlocked) evaluates what this returns, so the
+	// stale struct would mint a session for a deleted or suspended account (the
+	// other half of #2699). A failed re-read means the account is gone or
+	// unreadable: fail closed, and do NOT fall through to the caller's
+	// auto-provision branch, which would mint a new account for its email.
+	fresh, gerr := c.storage.GetUser(ctx, u.ID)
+	if gerr != nil {
+		return nil, fmt.Errorf("the account for this SSO identity is no longer available")
+	}
+	// The bind is conditional on the row still holding what was read. If another
+	// login bound it first, the re-read shows that owner: refuse rather than sign
+	// this identity in to an account owned by another.
+	if ssoOwnerOf(fresh, provider, sub) != ssoOwnerSame {
+		return nil, &ssoLoginRefusedError{msg: SSOMsgNoAccountMatches, cause: ErrSSOAccountBoundElsewhere}
+	}
+	return fresh, nil
+}
+
+// ErrSSOAccountBoundElsewhere is the cause (errors.Is) of a login refused because
+// the account its identity resolved to is owned by another SSO identity (another
+// provider, or the same provider's other subject). Error() of the returned error
+// is SSOMsgNoAccountMatches only.
+var ErrSSOAccountBoundElsewhere = errors.New("SSO login refused: the matched account is bound to another SSO identity")
+
+// EventSSOBoundElsewhereRefused is written (Success=false) when an SSO login's
+// identity resolved to an account owned by another SSO identity and the login
+// was refused.
+const EventSSOBoundElsewhereRefused = "auth.sso_bound_elsewhere_refused"
+
+// refuseSSOAccountBoundElsewhere refuses a login whose identity resolved to user
+// userID, which another SSO identity owns (INFOSEC-SSO-BINDING-1, F1/F2 of
+// FABLE-INFOSEC-SSO-1). The browser gets SSOMsgNoAccountMatches, the text of an
+// unknown identity, so the refusal does not say an account holds the address.
+// The audit row and the SECURITY log line name the account id, the provider and
+// the reason (another provider, or another subject of this provider), never the
+// email or a subject, like auth.sso_linked.
+func (c *KeyorixCore) refuseSSOAccountBoundElsewhere(ctx context.Context, provider string, userID uint, rel ssoOwnerRelation, ip string) error {
+	reason := "the account is bound to another SSO provider"
+	if rel == ssoOwnerOtherSubject {
+		reason = "the account is bound to another subject of this provider"
+	}
+	msg := fmt.Sprintf("SSO login via provider %s refused for existing user %d: %s; an administrator unlink "+
+		"(POST /api/v1/users/%d/unlink-sso) is required before another identity can bind it", provider, userID, reason, userID)
+	log.Printf("SECURITY: %s", msg)
+	c.writeAuditEventFailed(ctx, EventSSOBoundElsewhereRefused, actorPtr(userID), nil, ip, msg)
+	return &ssoLoginRefusedError{msg: SSOMsgNoAccountMatches, cause: ErrSSOAccountBoundElsewhere}
+}
+
+// errSSOLinkNotClaimed ends bindSSOOwner's transaction without a row when the
+// conditional bind matched nothing; the re-read decides what that means.
+var errSSOLinkNotClaimed = errors.New("sso link: account already bound or gone")
 
 // SSOMsgNoAccountMatches is the refusal an SSO login gets when no account may
 // be used for its identity. server/http/handlers lists it in safeSSOErrors.
@@ -730,12 +829,13 @@ const SSOMsgNoAccountMatches = "no Keyorix account matches this SSO identity"
 var ErrSSOEmailLinkAdminRefused = errors.New("SSO email link refused: the matched local account holds an administrator-tier role")
 
 // EventSSOLinkAdminRefused is written (Success=false) when an SSO login's
-// verified email matched a never-federated local account that holds an
-// administrator-tier role, and the link was refused.
+// verified email matched an account with no SSO owner (local or
+// SCIM-provisioned) that holds an administrator-tier role, and the link was
+// refused.
 const EventSSOLinkAdminRefused = "auth.sso_link_admin_refused"
 
-// refuseSSOEmailLinkOfAdmin refuses the first-federation email claim of a local
-// account that holds an administrator-tier role at the global scope, directly or
+// refuseSSOEmailLinkOfAdmin refuses the email binding of an account with no SSO
+// owner (local or SCIM-provisioned) that holds an administrator-tier role at the global scope, directly or
 // through a group (INFOSEC-SSO-ADMIN-LINK-1, decision D-1, chain C-1 of
 // FABLE-INFOSEC-REDTEAM-1). Without it, anyone who can create or edit a user at a
 // trusted IdP (OIDC email_verified, SAML TrustAssertedEmail) could set a local
@@ -750,8 +850,8 @@ const EventSSOLinkAdminRefused = "auth.sso_link_admin_refused"
 //
 // There is no flow that links an SSO identity from a signed-in local session, so
 // such an account is not linked by SSO at all. An account an earlier login
-// already linked keeps signing in through its external_id (this check runs only
-// for a never-federated account).
+// already bound keeps signing in through its SSO owner (this check runs only for
+// an account with no owner).
 //
 // The person at the login page gets SSOMsgNoAccountMatches, the same text as an
 // unknown identity on a provider without auto-provisioning, so the refusal does
@@ -818,7 +918,7 @@ func (c *KeyorixCore) ensureSSOUser(ctx context.Context, p *SSOProvider, existin
 // externalId (scimOwned: provisioned with a random, discarded password) or the
 // "sso:" scheme (a JIT account, likewise with a discarded password, or a local
 // account an SSO login claimed by email, which INV-CORE-sso-account-no-local-login
-// takes off every local login path). The email claim never takes an account that
+// takes off every local login path). The email binding never takes an account that
 // holds an administrator-tier role (refuseSSOEmailLinkOfAdmin); an "sso:" account
 // that is a global administrator got the role after it was linked or created, and
 // keeps local sign-in as the break-glass. The row cannot tell a JIT account from a
@@ -850,8 +950,9 @@ func (c *KeyorixCore) enforceIdPLoginPasswordExpiryGate(ctx context.Context, use
 // The IdP is the account's credential, and it just authenticated the user.
 //
 // Scoped to scimOwned accounts. A local-password account keeps the restriction even
-// after an SSO login claimed it by email, because the claim stamps the "sso:" scheme,
-// which scimOwned refuses; no SSO flow can therefore skip a local first login.
+// after an SSO login bound it by email, because that binding writes the "sso:" scheme
+// into external_id, which scimOwned refuses; no SSO flow can therefore skip a local
+// first login.
 //
 // Callers run it after every login gate (suspended/deprovisioned, lockout, group and
 // role reconcile, the IdP-login password-expiry gate) and before mintSession. The write is conditional on
@@ -953,6 +1054,20 @@ func (c *KeyorixCore) provisionSSOUser(ctx context.Context, p *SSOProvider, sub,
 	if ferr != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorValidation", nil), ferr)
 	}
+	// D7 of FABLE-INFOSEC-SSO-1 (F6): an address the IdP did not verify (OIDC
+	// email_verified absent, SAML without insecure_trust_saml_asserted_email) is
+	// not stored as the account's e-mail unless the operator says this IdP
+	// administers its addresses (insecure_idp_administers_email). Stored, it would squat the
+	// address: the real owner's verified login could neither JIT an account nor
+	// bind one, and the address would reach invitations and notifications. The
+	// asserted address still drove the domain allowlist and the username above.
+	storedEmail, storedEmailFolded := email, foldedEmail.Folded()
+	if !emailVerified && !p.IdPAdministersEmail {
+		storedEmail, storedEmailFolded = "", ""
+		if displayName == email {
+			displayName = username
+		}
+	}
 	roleName := strings.TrimSpace(p.DefaultRole)
 	if roleName == "" {
 		roleName = ssoDefaultRole
@@ -987,8 +1102,9 @@ func (c *KeyorixCore) provisionSSOUser(ctx context.Context, p *SSOProvider, sub,
 		var cerr error
 		created, cerr = tx.CreateUser(ctx, &models.User{
 			Username: username, UsernameFolded: foldedUsername.Folded(),
-			Email: email, EmailFolded: foldedEmail.Folded(), DisplayName: displayName,
+			Email: storedEmail, EmailFolded: storedEmailFolded, DisplayName: displayName,
 			PasswordHash: hash, IsActive: true, AccountState: AccountActive, ExternalID: ssoExternalID(p.Name, sub),
+			SSOProvider: p.Name, SSOSubject: sub,
 			PasswordChangedAt: &now, CreatedAt: now, UpdatedAt: now,
 		})
 		if cerr != nil {

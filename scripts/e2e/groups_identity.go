@@ -44,6 +44,9 @@ func groupUsersRolesRBAC(ctx *smokeCtx) {
 	c.callExpect("POST", "POST /api/v1/users/{id}/unlock", u+"/unlock", nil, 200)
 	c.callExpect("POST", "POST /api/v1/users/{id}/reactivate", u+"/reactivate", nil, 200)
 	c.callExpect("POST", "POST /api/v1/users/{id}/revoke-sessions", u+"/revoke-sessions", nil, 200)
+	// A local user has no SSO owner, so the unlink is refused and changes nothing.
+	// The unlink of a bound account: server/http/handlers TestUnlinkUserSSO_*.
+	c.callExpect("POST", "POST /api/v1/users/{id}/unlink-sso", u+"/unlink-sso", nil, 409)
 
 	// Reissue-one-time-password replaces the target's password, and groupOps
 	// later logs in as e2esmokeuser with harness.SmokeUserPassword, so it runs on

@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 17
+const currentSchemaEpoch = 18
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -169,6 +169,16 @@ const schemaEpochMetadataKey = "schema_epoch"
 // ADR-061 Amendment 1 §4) leaves it at 16: nullable columns an epoch-16 replica never
 // writes, so a lease it issues has no recorded issuer and revoke-own refuses it (the
 // safe direction); secrets.write holders revoke it exactly as before.
+//
+// Epoch 18 (users.sso_provider/sso_subject and uniq_users_sso_owner_active,
+// INFOSEC-SSO-BINDING-1) leaves it at 16: an epoch-16 or epoch-17 replica never reads or
+// writes the columns. It resolves SSO logins by the sso:<provider>:<subject> external_id
+// exactly as before, which every epoch-18 bind of a local or JIT account also writes,
+// and its own email claims write only that external_id, which epoch 18 reads as the
+// legacy owner. So for the length of the rollout it accepts what it always accepted,
+// never more; the subject-is-the-identity rule (a SCIM account bound once, a
+// same-provider other subject refused) applies once every replica runs epoch 18
+// (docs/upgrading.d/sso-subject-binding.md).
 const minCompatibleSchemaEpoch = 16
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's

@@ -52,6 +52,13 @@ type SSOProviderConfig struct {
 	// claim an EXISTING one by asserting its email. Ignored for OIDC providers
 	// (whose email_verified claim is checked per-login instead).
 	TrustAssertedEmail bool `yaml:"insecure_trust_saml_asserted_email"`
+	// IdPAdministersEmail says this IdP administers its users' e-mail addresses:
+	// a JIT account created from an assertion whose address is not verified (OIDC
+	// without email_verified=true, SAML without insecure_trust_saml_asserted_email)
+	// stores the asserted address. Opt-in (default off): without it such an account
+	// gets no e-mail of record. It never lets an unverified address bind an
+	// existing account.
+	IdPAdministersEmail bool `yaml:"insecure_idp_administers_email"`
 
 	// GroupSync reconciles the user's NATIVE group memberships from the IdP's groups
 	// claim on each login (the IdP becomes the source of truth — membership is added

@@ -1,55 +1,70 @@
 package core
 
-// ECLAIM1 target: concurrency and replica behaviour of the first-federation claim
-// in resolveSSOUser (the conditional ClaimUserExternalIDIfUnset that stamps
-// "sso:<provider>:<subject>" on a never-federated account, committed with its
-// auth.sso_linked audit row), driven through CompleteSAML.
+// ECLAIM1 target: concurrency and replica behaviour of the first-federation bind
+// in resolveSSOUser (the conditional SetUserSSOOwnerIfMatches that records the SSO
+// owner (provider, subject) of an account no SSO identity owns yet, committed with
+// its auth.sso_linked audit row), driven through CompleteSAML.
+//
+// INFOSEC-SSO-BINDING-1: the SSO subject is the identity (decision D1 of
+// FABLE-INFOSEC-SSO-1). The SSO owner of an account is its sso_provider /
+// sso_subject columns when sso_provider is set, else a legacy external_id
+// "sso:<provider>:<subject>", else none (an empty or bare SCIM externalId). An
+// owned account is entered only by its owner; an e-mail match binds an unowned
+// account once; a subject-less binding (P, "") is upgraded once by the first
+// subject of P that reaches it by e-mail.
 //
 // FuzzCompleteSAMLAccountLinking (saml_account_linking_fuzz_test.go) answers the
-// claim with a fixed "true", so a lost claim, a storage error after the claim and
+// bind with a fixed "true", so a lost bind, a storage error after the bind and
 // two logins racing the same account are not reached. This target replaces that
 // canned answer with a small stateful world shared by TWO logins, each running
 // through its own KeyorixCore (two replicas) over its own store view:
 //
-//   - eclWorld holds the accounts (external_id, state) and what COMMITTED: the
-//     external_id transitions, the audit rows, the sessions. The conditional claim
-//     is real (it stamps only an unset external_id and answers false otherwise); a
+//   - eclWorld holds the accounts (owner columns, external_id, state) and what
+//     COMMITTED: the owner transitions, the audit rows, the sessions. The
+//     conditional bind is real (it writes only onto a row still holding the
+//     owner and external_id that were read, and answers false otherwise); a
 //     transaction keeps an undo log, so a failed commit or a refused audit row
-//     rolls the claim and the rows back, as the real transaction does.
+//     rolls the bind and the rows back, as the real transaction does.
+//   - The victim account is local (empty external_id) or SCIM-provisioned (bare
+//     externalId); the other account is owned by corp:bound-sub through the owner
+//     columns or only through a legacy sso: external_id.
 //   - The interleaving of the two logins is chosen by the fuzzer, not by the Go
 //     scheduler: each login runs on its own goroutine but only ONE runs at a time;
 //     control passes at the storage calls made OUTSIDE a transaction (each read, and
 //     the entry of each transaction), and the next runner is picked by one byte of
 //     the schedule input. A schedule is therefore replayable byte for byte.
-//   - Faults for one of the logins: a replica claimed the account first (the same
-//     id, or another provider's / subject's), a storage error from the claim, a
-//     failed commit (rolled back), a lost commit acknowledgement (the claim
-//     landed), a refused audit row, a failed or stale re-read after the claim, a
+//   - Faults for one of the logins: a replica bound the account first (the same
+//     identity, or another provider's / subject's), a storage error from the bind,
+//     a failed commit (rolled back), a lost commit acknowledgement (the bind
+//     landed), a refused audit row, a failed or stale re-read after the bind, a
 //     failed session write, and a stale replica read of the account by email.
 //
 // Oracle (specification, not a copy of resolveSSOUser). Over the COMMITTED world:
-//   - an account is bound at most once; any binding the code itself wrote is the
-//     verified-email first-federation route (this login's trusted email equals the
-//     account's, stamped with this login's provider and subject) and has exactly
-//     one auth.sso_linked row, never a binding without one;
+//   - an owner is never replaced: every owner write starts from an account with no
+//     owner, or from a subject-less owner (P, "") and records a subject of P;
+//   - any owner the code itself wrote is the verified-email route (this login's
+//     trusted email equals the account's, the owner is this login's provider and
+//     subject, external_id becomes sso:<provider>:<subject> unless it was a bare
+//     SCIM externalId, which stays) and has exactly one auth.sso_linked row, never
+//     a binding without one;
 //   - the code never rewrites the account row by any other path (an unexpected
 //     storage call panics the fake and is reported);
 //   - a session minted for account U exists only if U is active and its state allows
-//     login, U is bound (never a session for an unbound account), and either the
-//     login attempted the claim and the binding NOW on U is exactly this login's
-//     (provider, subject) (a claim lost to another binding refuses, unless the
-//     winner's binding names this login), or the assertion names U as in the SAML
-//     target (scoped subject, or trusted email on an account bound to this
-//     provider or to none of SSO);
-//   - a storage error after the claim (failed or stale re-read, failed or
+//     login and the owner on U is exactly this login's (provider, subject): never
+//     a session for an unowned account, nor for one another provider or another
+//     subject owns (a bind lost to another owner refuses);
+//   - a storage error after the bind (failed or stale re-read, failed or
 //     unacknowledged commit, refused audit row) mints no session for that login;
 //   - the login result agrees with the store: CompleteSAML returns a session iff
 //     one session row committed for it;
 //   - a refusal's text names no binding of any account and no email other than the
-//     login's own, and is one of the known refusal sentences or an injected fault.
+//     login's own, and is one of the known refusal sentences (the bound-elsewhere
+//     and the lost-bind refusals are both SSOMsgNoAccountMatches) or an injected
+//     fault.
 //
 // Not covered: real SQL row locks and isolation (a transaction is atomic against
-// the schedule here, so two claims never interleave INSIDE a transaction),
+// the schedule here, so two binds never interleave INSIDE a transaction), the
+// partial unique index on the owner columns,
 // auto-provisioning (AutoProvision off), OIDC (shares resolveSSOUser, not driven),
 // group/role reconciliation, lockout, the password-expiry gate, the HTTP layer's
 // message filtering, and more than two logins.
@@ -81,6 +96,7 @@ const (
 	eclVictimEmail = "victim@x.io"
 	eclBoundEmail  = "bound@x.io"
 	eclBoundSub    = "bound-sub"
+	eclVictimSCIM  = "scim-victim-ext"
 )
 
 var eclProviders = [2]string{"corp", "partner"}
@@ -143,30 +159,59 @@ func (s *eclSched) finish(self int) {
 type eclAcct struct {
 	id     uint
 	email  string
+	prov   string // sso_provider column
+	sub    string // sso_subject column
 	ext    string
 	active bool
 	state  string
 }
 
+// eclOwner is an SSO owner (provider, subject).
+type eclOwner struct{ prov, sub string }
+
+// eclOwnerOf is the specification of the SSO owner of an account row: the owner
+// columns when sso_provider is set, else a legacy external_id
+// sso:<provider>:<subject>, else none (ok false).
+func eclOwnerOf(prov, sub, ext string) (eclOwner, bool) {
+	if prov != "" {
+		return eclOwner{prov, sub}, true
+	}
+	rest, legacy := strings.CutPrefix(ext, "sso:")
+	if !legacy {
+		return eclOwner{}, false
+	}
+	p, s, _ := strings.Cut(rest, ":")
+	return eclOwner{p, s}, true
+}
+
+func eclOwned(a *eclAcct) bool {
+	_, ok := eclOwnerOf(a.prov, a.sub, a.ext)
+	return ok
+}
+
+// eclSet is one committed owner write: the row's owner columns and external_id
+// before and after.
 type eclSet struct {
-	user    uint
-	ext     string
-	foreign bool // written by the fault's "other replica", not by the code under test
+	user                       uint
+	fromProv, fromSub, fromExt string
+	prov, sub, ext             string
+	foreign                    bool // written by the fault's "other replica", not by the code under test
 }
 
 type eclClaimCall struct {
-	login   int
-	user    uint
-	ext     string
-	applied bool
+	login     int
+	user      uint
+	prov, sub string
+	applied   bool
 }
 
 type eclSess struct {
-	login     int
-	user      uint
-	extAtMint string
-	active    bool
-	state     string
+	login   int
+	user    uint
+	ownerOK bool
+	owner   eclOwner // the account's owner when the session was minted
+	active  bool
+	state   string
 }
 
 type eclAudit struct {
@@ -190,22 +235,31 @@ func (w *eclWorld) acct(id uint) *eclAcct { return w.accts[id] }
 type eclFault struct {
 	who     int
 	kind    int
-	foreign string // external_id the "other replica" stamps (kind eclFaultForeign)
+	foreign eclOwner // owner the "other replica" records (kind eclFaultForeign)
 }
 
 const (
 	eclFaultNone      = 0
-	eclFaultForeign   = 1 // another replica claimed the account right before this claim
-	eclFaultClaimErr  = 2 // the claim statement errors (not applied)
-	eclFaultCommitErr = 3 // the claim's transaction fails to commit (rolled back)
-	eclFaultAckLost   = 4 // the claim's transaction commits but the ack is lost
+	eclFaultForeign   = 1 // another replica bound the account right before this bind
+	eclFaultClaimErr  = 2 // the bind statement errors (not applied)
+	eclFaultCommitErr = 3 // the bind's transaction fails to commit (rolled back)
+	eclFaultAckLost   = 4 // the bind's transaction commits but the ack is lost
 	eclFaultAuditErr  = 5 // the auth.sso_linked row is refused
-	eclFaultReadErr   = 6 // the re-read after the claim errors
-	eclFaultReadStale = 7 // the re-read after the claim shows the pre-claim row (replica lag)
+	eclFaultReadErr   = 6 // the re-read after the bind errors
+	eclFaultReadStale = 7 // the re-read after the bind shows the pre-bind row with no owner (replica lag)
 	eclFaultSessErr   = 8 // the session write errors
-	eclFaultEmailLag  = 9 // the by-email read is served by a replica that has not seen a binding
+	eclFaultEmailLag  = 9 // the by-email read is served by a replica that has not seen an owner
 	eclFaultKinds     = 10
 )
+
+// eclHideOwner is a lagging replica's copy of u: no owner columns and no sso:
+// external_id (a bare SCIM externalId predates any binding and stays).
+func eclHideOwner(u *models.User) {
+	u.SSOProvider, u.SSOSubject = "", ""
+	if strings.HasPrefix(u.ExternalID, "sso:") {
+		u.ExternalID = ""
+	}
+}
 
 // eclPostClaimNoSession are the faults after which this login must not hold a session.
 var eclPostClaimNoSession = []int{eclFaultClaimErr, eclFaultCommitErr, eclFaultAckLost,
@@ -251,7 +305,21 @@ func (s *eclStore) fire(kind int) bool {
 }
 
 func eclUser(a *eclAcct) *models.User {
-	return &models.User{ID: a.id, Email: a.email, IsActive: a.active, AccountState: a.state, ExternalID: a.ext}
+	return &models.User{ID: a.id, Email: a.email, IsActive: a.active, AccountState: a.state, ExternalID: a.ext,
+		SSOProvider: a.prov, SSOSubject: a.sub}
+}
+
+func (s *eclStore) GetUserBySSOOwner(_ context.Context, provider, subject string) (*models.User, error) {
+	s.yield()
+	if provider == "" || subject == "" {
+		return nil, userNotFound()
+	}
+	for _, id := range []uint{eclBoundID, eclVictimID} {
+		if a := s.w.acct(id); a.prov == provider && a.sub == subject {
+			return eclUser(a), nil
+		}
+	}
+	return nil, userNotFound()
 }
 
 func (s *eclStore) ConsumeSSOLoginState(_ context.Context, state string) (*models.SSOLoginState, error) {
@@ -279,7 +347,7 @@ func (s *eclStore) GetUserByEmail(_ context.Context, email string) (*models.User
 		if a := s.w.acct(id); a.email == email {
 			u := eclUser(a)
 			if s.fire(eclFaultEmailLag) {
-				u.ExternalID = "" // a lagging replica has not seen the binding
+				eclHideOwner(u) // a lagging replica has not seen the binding
 			}
 			return u, nil
 		}
@@ -299,16 +367,26 @@ func (s *eclStore) GetUser(_ context.Context, id uint) (*models.User, error) {
 		}
 		if s.fire(eclFaultReadStale) {
 			u := eclUser(s.preClaim)
-			u.ExternalID = "" // a lagging replica has seen no binding at all
+			eclHideOwner(u) // a lagging replica has seen no binding at all
 			return u, nil
 		}
 	}
 	return eclUser(a), nil
 }
 
-func (s *eclStore) ClaimUserExternalIDIfUnset(_ context.Context, id uint, ext string, _ time.Time) (bool, error) {
+// eclWrite applies one owner write to a and records it; the returned func undoes it.
+func (s *eclStore) eclWrite(a *eclAcct, prov, sub, ext string, foreign bool) func() {
+	old := *a
+	a.prov, a.sub, a.ext = prov, sub, ext
+	n := len(s.w.sets)
+	s.w.sets = append(s.w.sets, eclSet{user: a.id, fromProv: old.prov, fromSub: old.sub, fromExt: old.ext,
+		prov: prov, sub: sub, ext: ext, foreign: foreign})
+	return func() { a.prov, a.sub, a.ext = old.prov, old.sub, old.ext; s.w.sets = s.w.sets[:n] }
+}
+
+func (s *eclStore) SetUserSSOOwnerIfMatches(_ context.Context, id uint, from, to storage.SSOOwnerBinding, _ time.Time) (bool, error) {
 	a := s.w.acct(id)
-	call := eclClaimCall{login: s.id, user: id, ext: ext}
+	call := eclClaimCall{login: s.id, user: id, prov: to.Provider, sub: to.Subject}
 	s.claimInTx = true
 	s.claimed = true
 	if a != nil {
@@ -317,22 +395,23 @@ func (s *eclStore) ClaimUserExternalIDIfUnset(_ context.Context, id uint, ext st
 	} else {
 		s.preClaim = &eclAcct{id: id}
 	}
-	if a != nil && s.fire(eclFaultForeign) && a.ext == "" {
-		a.ext = s.fault.foreign // another replica won just before us; committed, not ours
-		s.w.sets = append(s.w.sets, eclSet{user: id, ext: a.ext, foreign: true})
+	if a != nil && s.fire(eclFaultForeign) && !eclOwned(a) {
+		// Another replica bound it just before us; committed, not ours.
+		ext := a.ext
+		if ext == "" {
+			ext = ssoExternalID(s.fault.foreign.prov, s.fault.foreign.sub)
+		}
+		s.eclWrite(a, s.fault.foreign.prov, s.fault.foreign.sub, ext, true)
 	}
 	if s.fire(eclFaultClaimErr) {
 		s.w.claims = append(s.w.claims, call)
-		return false, errors.New("eclaim: injected claim error")
+		return false, errors.New("eclaim: injected bind error")
 	}
-	if a == nil || a.ext != "" {
+	if a == nil || a.prov != from.Provider || a.sub != from.Subject || a.ext != from.ExternalID {
 		s.w.claims = append(s.w.claims, call)
 		return false, nil
 	}
-	a.ext = ext
-	n := len(s.w.sets)
-	s.w.sets = append(s.w.sets, eclSet{user: id, ext: ext})
-	s.undo = append(s.undo, func() { a.ext = ""; s.w.sets = s.w.sets[:n] })
+	s.undo = append(s.undo, s.eclWrite(a, to.Provider, to.Subject, to.ExternalID, false))
 	call.applied = true
 	s.w.claims = append(s.w.claims, call)
 	return true, nil
@@ -361,7 +440,8 @@ func (s *eclStore) CreateSession(_ context.Context, sess *models.Session) (*mode
 	a := s.w.acct(sess.UserID)
 	rec := eclSess{login: s.id, user: sess.UserID}
 	if a != nil {
-		rec.extAtMint, rec.active, rec.state = a.ext, a.active, a.state
+		rec.owner, rec.ownerOK = eclOwnerOf(a.prov, a.sub, a.ext)
+		rec.active, rec.state = a.active, a.state
 	}
 	n := len(s.w.sess)
 	s.w.sess = append(s.w.sess, rec)
@@ -417,8 +497,12 @@ type eclIn struct {
 	login [2]eclLogin
 	trust [2]bool // TrustAssertedEmail of eclProviders[i]
 	state string  // victim account state
-	fault eclFault
-	sched []byte
+	scim  bool    // the victim is SCIM-provisioned (bare externalId)
+	// legacy: the bound account's owner is recorded only in its sso: external_id
+	// (bound before schema epoch 18), not in the owner columns.
+	legacy bool
+	fault  eclFault
+	sched  []byte
 }
 
 type eclLoginObs struct {
@@ -433,10 +517,16 @@ type eclObs struct {
 }
 
 func eclRun(in eclIn) *eclObs {
-	w := &eclWorld{accts: map[uint]*eclAcct{
-		eclVictimID: {id: eclVictimID, email: eclVictimEmail, active: true, state: in.state},
-		eclBoundID:  {id: eclBoundID, email: eclBoundEmail, active: true, state: AccountActive, ext: ssoExternalID("corp", eclBoundSub)},
-	}, sched: newEclSched(in.sched[:min(len(in.sched), 32)])}
+	victim := &eclAcct{id: eclVictimID, email: eclVictimEmail, active: true, state: in.state}
+	if in.scim {
+		victim.ext = eclVictimSCIM
+	}
+	bound := &eclAcct{id: eclBoundID, email: eclBoundEmail, active: true, state: AccountActive, ext: ssoExternalID("corp", eclBoundSub)}
+	if !in.legacy {
+		bound.prov, bound.sub = "corp", eclBoundSub
+	}
+	w := &eclWorld{accts: map[uint]*eclAcct{eclVictimID: victim, eclBoundID: bound},
+		sched: newEclSched(in.sched[:min(len(in.sched), 32)])}
 	obs := &eclObs{w: w}
 	var cores [2]*KeyorixCore
 	for i := range 2 {
@@ -481,8 +571,16 @@ func eclRun(in eclIn) *eclObs {
 			}
 			return mock.Arguments{u, err}
 		})
-		eclServe(mk, "ClaimUserExternalIDIfUnset", 4, func(a mock.Arguments) mock.Arguments {
-			ok, err := st.ClaimUserExternalIDIfUnset(context.Background(), a.Get(1).(uint), a.String(2), time.Time{})
+		eclServe(mk, "GetUserBySSOOwner", 3, func(a mock.Arguments) mock.Arguments {
+			u, err := st.GetUserBySSOOwner(context.Background(), a.String(1), a.String(2))
+			if u == nil {
+				return mock.Arguments{nil, err}
+			}
+			return mock.Arguments{u, err}
+		})
+		eclServe(mk, "SetUserSSOOwnerIfMatches", 5, func(a mock.Arguments) mock.Arguments {
+			ok, err := st.SetUserSSOOwnerIfMatches(context.Background(), a.Get(1).(uint),
+				a.Get(2).(storage.SSOOwnerBinding), a.Get(3).(storage.SSOOwnerBinding), time.Time{})
 			return mock.Arguments{ok, err}
 		})
 		lg := in.login[i]
@@ -514,8 +612,11 @@ func eclRun(in eclIn) *eclObs {
 
 // ---- oracle ------------------------------------------------------------------
 
+// eclRefusals are the refusal sentences a login may get. INFOSEC-SSO-BINDING-1:
+// "this account is already linked to a different sign-in provider" and `the email
+// "..." is already linked to a different SSO provider` are gone; a bound-elsewhere
+// refusal and a lost bind both read "no Keyorix account matches this SSO identity".
 var eclRefusals = []string{
-	"this account is already linked to a different sign-in provider",
 	"the account for this SSO identity is no longer available",
 	"no Keyorix account matches this SSO identity",
 	"the assertion carried no subject or email",
@@ -524,9 +625,6 @@ var eclRefusals = []string{
 }
 
 func eclRefusalKnown(msg string) bool {
-	if strings.HasPrefix(msg, "the email \"") && strings.HasSuffix(msg, "\" is already linked to a different SSO provider") {
-		return true
-	}
 	for _, k := range eclRefusals {
 		if strings.Contains(msg, k) {
 			return true
@@ -546,43 +644,58 @@ func eclVerdict(in eclIn, o *eclObs) string {
 			return fmt.Sprintf("login %d: CompleteSAML result (err=%v session=%v) is inconsistent", i, l.err, l.session)
 		}
 	}
-	// Bindings written by the code under test.
-	perAcct := map[uint]int{}
+	// Owner writes. An owner is never replaced: a write starts from no owner, or
+	// from a subject-less owner (P, "") and records a subject of P.
+	written := map[uint]int{} // owner writes by the code under test, per account
+	upgraded := map[uint]bool{}
 	for _, st := range w.sets {
-		perAcct[st.user]++
-		if perAcct[st.user] > 1 {
-			return fmt.Sprintf("account %d ends up bound more than once", st.user)
+		before, had := eclOwnerOf(st.fromProv, st.fromSub, st.fromExt)
+		after, has := eclOwnerOf(st.prov, st.sub, st.ext)
+		if !has {
+			return fmt.Sprintf("account %d: an owner write left no owner", st.user)
+		}
+		if had {
+			if before.sub != "" || after.prov != before.prov || after.sub == "" {
+				return fmt.Sprintf("account %d: owner %+v replaced by %+v (an owned account is entered only by its owner)", st.user, before, after)
+			}
+			upgraded[st.user] = true
 		}
 		if st.foreign {
 			continue
 		}
+		written[st.user]++
 		var by *eclClaimCall
 		for ci := range w.claims {
-			if c := &w.claims[ci]; c.applied && c.user == st.user && c.ext == st.ext {
+			if c := &w.claims[ci]; c.applied && c.user == st.user && c.prov == st.prov && c.sub == st.sub {
 				by = c
 			}
 		}
 		if by == nil {
-			return fmt.Sprintf("account %d bound to a value no claim wrote", st.user)
+			return fmt.Sprintf("account %d bound to an owner no bind wrote", st.user)
 		}
 		lg := in.login[by.login]
-		if st.user != eclVictimID || !in.trust[lg.prov] || lg.email != eclVictimEmail ||
-			st.ext != ssoExternalID(eclProviders[lg.prov], lg.sub) {
-			return fmt.Sprintf("account %d bound outside the verified-email first-federation route (login %d)", st.user, by.login)
+		a := w.acct(st.user)
+		if !in.trust[lg.prov] || lg.email == "" || lg.email != a.email ||
+			st.prov != eclProviders[lg.prov] || st.sub != lg.sub {
+			return fmt.Sprintf("account %d bound outside the verified-email route (login %d)", st.user, by.login)
 		}
+		wantExt := st.fromExt
+		if st.fromExt == "" || strings.HasPrefix(st.fromExt, "sso:") {
+			wantExt = ssoExternalID(st.prov, st.sub)
+		}
+		if st.ext != wantExt {
+			return fmt.Sprintf("account %d: bind wrote external_id %q, want %q (a SCIM externalId stays)", st.user, st.ext, wantExt)
+		}
+	}
+	for id := range w.accts {
 		n := 0
 		for _, a := range w.audits {
-			if a.typ == EventSSOLinked && a.user == st.user {
+			if a.typ == EventSSOLinked && a.user == id {
 				n++
 			}
 		}
-		if n != 1 {
-			return fmt.Sprintf("account %d bound with %d auth.sso_linked rows (want exactly 1)", st.user, n)
-		}
-	}
-	for _, a := range w.audits {
-		if a.typ == EventSSOLinked && perAcct[a.user] == 0 {
-			return fmt.Sprintf("auth.sso_linked row for account %d, which is not bound", a.user)
+		if n != written[id] {
+			return fmt.Sprintf("account %d: %d owner writes by the code, %d auth.sso_linked rows (want one per write)", id, written[id], n)
 		}
 	}
 	// Sessions.
@@ -601,25 +714,23 @@ func eclVerdict(in eclIn, o *eclObs) string {
 		if a == nil {
 			return fmt.Sprintf("login %d: session for an account that does not exist", s.login)
 		}
-		if s.extAtMint == "" {
-			return fmt.Sprintf("login %d: session minted for an unbound account %d (storage error or lost claim not honoured)", s.login, s.user)
+		if !s.ownerOK {
+			return fmt.Sprintf("login %d: session minted for an unowned account %d (storage error or lost bind not honoured)", s.login, s.user)
 		}
 		for _, k := range eclPostClaimNoSession {
 			if w.fired[s.login][k] {
-				return fmt.Sprintf("login %d: session minted after storage fault %d on its claim path", s.login, k)
+				return fmt.Sprintf("login %d: session minted after storage fault %d on its bind path", s.login, k)
 			}
 		}
-		attempted := slices.ContainsFunc(w.claims, func(c eclClaimCall) bool { return c.login == s.login && c.user == s.user })
-		if attempted {
-			if s.extAtMint != ssoExternalID(prov, lg.sub) {
-				return fmt.Sprintf("login %d lost the claim on account %d (bound to another identity) yet minted a session", s.login, s.user)
-			}
-			continue
+		// The owner on U is exactly this login's identity. One allowance: a
+		// subject-less login whose (P, "") owner another login of P upgraded to its
+		// subject between this login's resolution and its session write.
+		own := eclOwner{prov, lg.sub}
+		if s.owner != own && (lg.sub != "" || s.owner.prov != prov || !upgraded[s.user]) {
+			return fmt.Sprintf("login %d: session minted for account %d owned by %+v, not by its identity %+v", s.login, s.user, s.owner, own)
 		}
-		bySubject := lg.sub != "" && s.extAtMint == ssoExternalID(prov, lg.sub)
-		byEmail := in.trust[lg.prov] && lg.email != "" && lg.email == a.email &&
-			(strings.HasPrefix(s.extAtMint, "sso:"+prov+":") || !strings.HasPrefix(s.extAtMint, "sso:"))
-		if !bySubject && !byEmail {
+		// A subject-less identity names an account only through its trusted email.
+		if lg.sub == "" && (!in.trust[lg.prov] || lg.email == "" || lg.email != a.email) {
 			return fmt.Sprintf("login %d: session minted for account %d that its assertion does not name", s.login, s.user)
 		}
 	}
@@ -665,14 +776,18 @@ func eclBuild(trust uint8, p0, s0 uint8, sub0 string, e0 uint8, em0 string, p1, 
 			{int(p1 % 2), pick(s1, eclSubs, sub1), pick(e1, eclEmails, em1)},
 		},
 		trust: [2]bool{trust&1 != 0, trust&2 != 0},
-		state: []string{AccountActive, AccountSuspended, AccountPendingFirstLogin}[int(stateSel)%3],
-		fault: eclFault{who: int(who % 2), kind: int(kind) % eclFaultKinds},
-		sched: sched,
+		// stateSel: victim state (mod 3), then SCIM victim (bit of /3), then
+		// legacy-only owner of the bound account (bit of /6).
+		state:  []string{AccountActive, AccountSuspended, AccountPendingFirstLogin}[int(stateSel)%3],
+		scim:   (stateSel/3)%2 == 1,
+		legacy: (stateSel/6)%2 == 1,
+		fault:  eclFault{who: int(who % 2), kind: int(kind) % eclFaultKinds},
+		sched:  sched,
 	}
-	in.fault.foreign = []string{
-		ssoExternalID(eclProviders[in.login[in.fault.who].prov], in.login[in.fault.who].sub), // the same identity
-		ssoExternalID("corp", "other-sub"),
-		ssoExternalID("partner", "s1"),
+	in.fault.foreign = []eclOwner{
+		{eclProviders[in.login[in.fault.who].prov], in.login[in.fault.who].sub}, // the same identity
+		{"corp", "other-sub"},
+		{"partner", "s1"},
 	}[int(foreignSel)%3]
 	return in
 }
@@ -688,14 +803,14 @@ func FuzzCompleteSAMLFirstFederationClaimRace(f *testing.F) {
 		sched                           []byte
 	}
 	for _, s := range []seed{
-		{3, 0, 0, 0, 0, 0, 0, 0, eclFaultNone, 0, 0, nil},                               // two logins, same identity, sequential
-		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultNone, 0, 0, nil},                               // same provider, other subject
-		{3, 0, 0, 0, 1, 0, 0, 0, eclFaultNone, 0, 0, nil},                               // other provider, same email
-		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultNone, 0, 0, []byte{0, 0, 0, 0, 1, 1, 1, 1, 0}}, // interleaved, other subject
-		{3, 0, 0, 0, 1, 0, 0, 0, eclFaultNone, 0, 0, []byte{0, 0, 0, 0, 1, 1, 1, 1, 0}}, // interleaved, other provider
-		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultForeign, 0, 0, nil},                            // another replica won, same id
-		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultForeign, 1, 0, nil},                            // another replica won, other subject
-		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultForeign, 2, 0, nil},                            // another replica won, other provider
+		{3, 0, 0, 0, 0, 0, 0, 0, eclFaultNone, 0, 0, nil},                                     // two logins, same identity, sequential
+		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultNone, 0, 0, nil},                                     // same provider, other subject
+		{3, 0, 0, 0, 1, 0, 0, 0, eclFaultNone, 0, 0, nil},                                     // other provider, same email
+		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultNone, 0, 0, []byte{0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0}}, // interleaved, other subject
+		{3, 0, 0, 0, 1, 0, 0, 0, eclFaultNone, 0, 0, []byte{0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0}}, // interleaved, other provider
+		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultForeign, 0, 0, nil},                                  // another replica won, same id
+		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultForeign, 1, 0, nil},                                  // another replica won, other subject
+		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultForeign, 2, 0, nil},                                  // another replica won, other provider
 		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultClaimErr, 0, 0, nil},
 		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultCommitErr, 0, 0, nil},
 		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultAckLost, 0, 0, nil},
@@ -703,9 +818,13 @@ func FuzzCompleteSAMLFirstFederationClaimRace(f *testing.F) {
 		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultReadErr, 0, 0, nil},
 		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultReadStale, 0, 0, nil},
 		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultSessErr, 0, 0, nil},
-		{3, 0, 0, 0, 1, 0, 0, 1, eclFaultEmailLag, 0, 0, []byte{1, 1, 1, 1, 1, 1, 1, 1, 0}}, // login 1 reads late
-		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultNone, 0, 1, nil},                                   // suspended victim
-		{3, 0, 3, 0, 0, 3, 1, 0, eclFaultNone, 0, 0, nil},                                   // subject logins, bound account
+		{3, 0, 0, 0, 1, 0, 0, 1, eclFaultEmailLag, 0, 0, []byte{1, 1, 1, 1, 1, 1, 1, 1, 0}},   // login 1 reads late
+		{3, 0, 0, 0, 0, 1, 0, 0, eclFaultNone, 0, 1, nil},                                     // suspended victim
+		{3, 0, 3, 0, 0, 3, 1, 0, eclFaultNone, 0, 0, nil},                                     // subject logins, bound account
+		{3, 0, 3, 1, 1, 3, 1, 0, eclFaultNone, 0, 6, nil},                                     // legacy-owned account: owner, then another provider
+		{3, 0, 0, 0, 1, 0, 0, 0, eclFaultNone, 0, 3, nil},                                     // SCIM victim, then another provider (F1)
+		{3, 0, 2, 0, 0, 0, 0, 0, eclFaultNone, 0, 0, nil},                                     // subject-less bind, then upgraded by a subject
+		{3, 0, 2, 0, 0, 0, 0, 0, eclFaultNone, 0, 0, []byte{0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0}}, // interleaved subject-less and subject logins
 	} {
 		f.Add(s.trust, s.p0, s.s0, "", s.e0, "", s.p1, s.s1, "", s.e1, "", s.who, s.kind, s.foreignSel, s.stateSel, s.sched)
 	}
@@ -716,7 +835,7 @@ func FuzzCompleteSAMLFirstFederationClaimRace(f *testing.F) {
 	if len(seq.w.sess) != 2 || len(seq.w.sets) != 1 || seq.w.sets[0].foreign {
 		f.Fatalf("liveness: two sequential logins of one identity must both log in over ONE claim: %+v", seq.w)
 	}
-	race := eclRun(eclBuild(3, 0, 0, "", 0, "", 1, 0, "", 0, "", 0, 0, 0, 0, []byte{0, 0, 0, 0, 1, 1, 1, 1, 0}))
+	race := eclRun(eclBuild(3, 0, 0, "", 0, "", 1, 0, "", 0, "", 0, 0, 0, 0, []byte{0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0}))
 	if len(race.w.sets) != 1 || len(race.w.claims) != 2 || race.w.claims[0].applied == race.w.claims[1].applied {
 		f.Fatalf("liveness: the interleaved logins must both reach the claim and exactly one must lose it: %+v", race.w.claims)
 	}
@@ -761,7 +880,7 @@ func TestEclaimOracle_RedProof(t *testing.T) {
 	if msg := eclVerdict(seqIn, good); msg != "" {
 		t.Fatalf("oracle rejects the correct sequential world: %s", msg)
 	}
-	raceIn := eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, 0, 0, 0, []byte{0, 0, 0, 0, 1, 1, 1, 1, 0})
+	raceIn := eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, 0, 0, 0, []byte{0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0})
 	race := eclRun(raceIn)
 	if msg := eclVerdict(raceIn, race); msg != "" {
 		t.Fatalf("oracle rejects the correct race world (loser refused): %s", msg)
@@ -776,22 +895,45 @@ func TestEclaimOracle_RedProof(t *testing.T) {
 		do   func(*eclObs)
 	}
 	muts := []mut{
-		{"account bound twice", good, seqIn, func(o *eclObs) { o.w.sets = append(o.w.sets, o.w.sets[0]) }},
+		{"account bound twice", good, seqIn, func(o *eclObs) {
+			st := o.w.sets[0]
+			st.fromProv, st.fromSub, st.fromExt = st.prov, st.sub, st.ext
+			o.w.sets = append(o.w.sets, st)
+		}},
+		{"owner replaced by another subject", good, seqIn, func(o *eclObs) {
+			st := o.w.sets[0]
+			st.fromProv, st.fromSub, st.fromExt = st.prov, st.sub, st.ext
+			st.sub, st.ext = "s2", "sso:corp:s2"
+			o.w.sets = append(o.w.sets, st)
+			o.w.claims = append(o.w.claims, eclClaimCall{login: 1, user: st.user, prov: "corp", sub: "s2", applied: true})
+			o.w.audits = append(o.w.audits, eclAudit{typ: EventSSOLinked, user: st.user})
+		}},
 		{"binding without audit row", good, seqIn, func(o *eclObs) { o.w.audits = nil }},
 		{"audit row without binding", good, seqIn, func(o *eclObs) { o.w.sets = nil }},
 		{"binding nobody wrote", good, seqIn, func(o *eclObs) { o.w.claims = nil }},
-		{"binding of another scheme", good, seqIn, func(o *eclObs) { o.w.sets[0].ext = "sso:other:s1"; o.w.claims[0].ext = "sso:other:s1" }},
+		{"binding of another provider", good, seqIn, func(o *eclObs) {
+			o.w.sets[0].prov, o.w.sets[0].ext, o.w.claims[0].prov = "other", "sso:other:s1", "other"
+		}},
+		{"binding drops a SCIM externalId", good, seqIn, func(o *eclObs) { o.w.sets[0].fromExt = eclVictimSCIM }},
 		{"binding on untrusted email", good, func() eclIn { i := seqIn; i.trust = [2]bool{}; return i }(), func(*eclObs) {}},
-		{"session for unbound account", good, seqIn, func(o *eclObs) { o.w.sess[0].extAtMint = "" }},
+		{"session for unbound account", good, seqIn, func(o *eclObs) { o.w.sess[0].ownerOK, o.w.sess[0].owner = false, eclOwner{} }},
+		{"session for an account another subject owns", good, seqIn, func(o *eclObs) { o.w.sess[1].owner = eclOwner{"corp", "s2"} }},
+		{"session for an account another provider owns", good, seqIn, func(o *eclObs) { o.w.sess[1].owner = eclOwner{"partner", "s1"} }},
 		{"session for suspended account", good, seqIn, func(o *eclObs) { o.w.sess[0].state = AccountSuspended }},
 		{"session for inactive account", good, seqIn, func(o *eclObs) { o.w.sess[0].active = false }},
 		{"two sessions for one login", good, seqIn, func(o *eclObs) { o.w.sess = append(o.w.sess, o.w.sess[0]) }},
 		{"session after a storage fault", good, seqIn, func(o *eclObs) { o.w.fired[0] = map[int]bool{eclFaultReadErr: true} }},
 		{"claim loser logs in", race, raceIn, func(o *eclObs) {
-			o.w.sess = append(o.w.sess, eclSess{login: 1, user: eclVictimID, extAtMint: "sso:corp:s1", active: true, state: AccountActive})
+			o.w.sess = append(o.w.sess, eclSess{login: 1, user: eclVictimID, ownerOK: true, owner: eclOwner{"corp", "s1"}, active: true, state: AccountActive})
 			o.login[1] = eclLoginObs{}
 		}},
 		{"session for an account the assertion does not name", good, func() eclIn { i := seqIn; i.login[0].email = eclBoundEmail; return i }(), func(*eclObs) {}},
+		{"subject-less session without its trusted email", good, func() eclIn {
+			i := seqIn
+			i.login[1].sub = ""
+			i.login[1].email = ""
+			return i
+		}(), func(o *eclObs) { o.w.sess[1].owner = eclOwner{"corp", ""} }},
 		{"result and store disagree", good, seqIn, func(o *eclObs) { o.login[0].session = false }},
 		{"panic in a login", good, seqIn, func(o *eclObs) { o.login[1].panic = "boom" }},
 		{"refusal names a binding", race, raceIn, func(o *eclObs) { o.login[1].err = errors.New("linked to " + o.w.acct(eclVictimID).ext) }},
@@ -810,29 +952,40 @@ func TestEclaimOracle_RedProof(t *testing.T) {
 // TestEclaimSeeds_Behaviour pins what the world does for the seed shapes (sessions
 // per login, committed bindings), so a green run is not every login being refused.
 func TestEclaimSeeds_Behaviour(t *testing.T) {
-	race := []byte{0, 0, 0, 0, 1, 1, 1, 1, 0}
+	race := []byte{0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0}
 	for name, c := range map[string]struct {
 		in       eclIn
 		sessions [2]bool
 		bindings int
 		foreign  int
 	}{
+		// INFOSEC-SSO-BINDING-1: the same provider's other subject no longer enters
+		// an account another subject owns (F2), so every shape where login 1
+		// (corp s2) arrives after login 0's bind landed now refuses login 1.
 		"sequential, same identity":      {eclBuild(3, 0, 0, "", 0, "", 0, 0, "", 0, "", 0, 0, 0, 0, nil), [2]bool{true, true}, 1, 0},
-		"sequential, other subject":      {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, 0, 0, 0, nil), [2]bool{true, true}, 1, 0}, // by-email route of the same provider, by design
+		"sequential, other subject":      {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, 0, 0, 0, nil), [2]bool{true, false}, 1, 0}, // INFOSEC-SSO-BINDING-1: was true,true (F2)
 		"sequential, other provider":     {eclBuild(3, 0, 0, "", 0, "", 1, 0, "", 0, "", 0, 0, 0, 0, nil), [2]bool{true, false}, 1, 0},
 		"race, same identity":            {eclBuild(3, 0, 0, "", 0, "", 0, 0, "", 0, "", 0, 0, 0, 0, race), [2]bool{true, true}, 1, 0},
 		"race, other subject":            {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, 0, 0, 0, race), [2]bool{true, false}, 1, 0},
 		"race, other provider":           {eclBuild(3, 0, 0, "", 0, "", 1, 0, "", 0, "", 0, 0, 0, 0, race), [2]bool{true, false}, 1, 0},
-		"foreign winner, same identity":  {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultForeign, 0, 0, nil), [2]bool{true, true}, 1, 1},
-		"foreign winner, other subject":  {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultForeign, 1, 0, nil), [2]bool{false, true}, 1, 1},
+		"foreign winner, same identity":  {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultForeign, 0, 0, nil), [2]bool{true, false}, 1, 1},  // INFOSEC-SSO-BINDING-1: was true,true (F2)
+		"foreign winner, other subject":  {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultForeign, 1, 0, nil), [2]bool{false, false}, 1, 1}, // INFOSEC-SSO-BINDING-1: was false,true (F2)
 		"foreign winner, other provider": {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultForeign, 2, 0, nil), [2]bool{false, false}, 1, 1},
 		"claim error":                    {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultClaimErr, 0, 0, nil), [2]bool{false, true}, 1, 0},
 		"commit failure":                 {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultCommitErr, 0, 0, nil), [2]bool{false, true}, 1, 0},
-		"lost commit ack":                {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultAckLost, 0, 0, nil), [2]bool{false, true}, 1, 0},
+		"lost commit ack":                {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultAckLost, 0, 0, nil), [2]bool{false, false}, 1, 0}, // INFOSEC-SSO-BINDING-1: was false,true (F2)
 		"audit row refused":              {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultAuditErr, 0, 0, nil), [2]bool{false, true}, 1, 0},
-		"re-read error":                  {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultReadErr, 0, 0, nil), [2]bool{false, true}, 1, 0},
-		"re-read stale":                  {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultReadStale, 0, 0, nil), [2]bool{false, true}, 1, 0},
-		"session write error":            {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultSessErr, 0, 0, nil), [2]bool{false, true}, 1, 0},
+		"re-read error":                  {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultReadErr, 0, 0, nil), [2]bool{false, false}, 1, 0},   // INFOSEC-SSO-BINDING-1: was false,true (F2)
+		"re-read stale":                  {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultReadStale, 0, 0, nil), [2]bool{false, false}, 1, 0}, // INFOSEC-SSO-BINDING-1: was false,true (F2)
+		"session write error":            {eclBuild(3, 0, 0, "", 0, "", 0, 1, "", 0, "", 0, eclFaultSessErr, 0, 0, nil), [2]bool{false, false}, 1, 0},   // INFOSEC-SSO-BINDING-1: was false,true (F2)
+		// INFOSEC-SSO-BINDING-1 (new shapes): a SCIM account is bound once and keeps
+		// its externalId, and another provider is then refused (F1); a legacy-only
+		// owner is entered by its subject and refuses another provider; a
+		// subject-less bind is upgraded once by the same provider's first subject.
+		"SCIM victim, other provider":  {eclBuild(3, 0, 0, "", 0, "", 1, 0, "", 0, "", 0, 0, 0, 3, nil), [2]bool{true, false}, 1, 0},
+		"legacy owner, other provider": {eclBuild(3, 0, 3, "", 1, "", 1, 3, "", 1, "", 0, 0, 0, 6, nil), [2]bool{true, false}, 0, 0},
+		"subject-less, then subject":   {eclBuild(3, 0, 2, "", 0, "", 0, 0, "", 0, "", 0, 0, 0, 0, nil), [2]bool{true, true}, 2, 0},
+		"subject, then subject-less":   {eclBuild(3, 0, 0, "", 0, "", 0, 2, "", 0, "", 0, 0, 0, 0, nil), [2]bool{true, false}, 1, 0},
 	} {
 		obs := eclRun(c.in)
 		got := [2]bool{obs.login[0].session, obs.login[1].session}
@@ -841,6 +994,9 @@ func TestEclaimSeeds_Behaviour(t *testing.T) {
 		}
 		if len(obs.w.sets) != c.bindings {
 			t.Errorf("%s: %d committed bindings, want %d: %+v", name, len(obs.w.sets), c.bindings, obs.w.sets)
+		}
+		if c.in.scim && len(obs.w.sets) > 0 && obs.w.acct(eclVictimID).ext != eclVictimSCIM {
+			t.Errorf("%s: the SCIM victim's externalId became %q", name, obs.w.acct(eclVictimID).ext)
 		}
 		if msg := eclVerdict(c.in, obs); msg != "" {
 			t.Errorf("%s: %s", name, msg)

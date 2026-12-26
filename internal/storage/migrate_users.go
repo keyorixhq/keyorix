@@ -50,6 +50,22 @@ func alterUsers(db *gorm.DB, exec func(string) error) error {
 		}
 	}
 
+	// SSO owner of the account (INFOSEC-SSO-BINDING-1, schema epoch 18). Additive;
+	// empty on every existing row, which core reads as "owner taken from a legacy
+	// sso: external_id, or none".
+	// Added through the GORM migrator, not a raw ALTER, so the upgraded column
+	// carries exactly the definition a fresh install gets (schema parity).
+	if tableExists(db, "users") && !columnExists(db, "users", "sso_provider") {
+		if err := db.Migrator().AddColumn(&models.User{}, "SSOProvider"); err != nil {
+			return fmt.Errorf("failed to add users.sso_provider: %w", err)
+		}
+	}
+	if tableExists(db, "users") && !columnExists(db, "users", "sso_subject") {
+		if err := db.Migrator().AddColumn(&models.User{}, "SSOSubject"); err != nil {
+			return fmt.Errorf("failed to add users.sso_subject: %w", err)
+		}
+	}
+
 	// Per-account login lockout (brute-force protection). Additive; safe on existing DBs.
 	if tableExists(db, "users") {
 		if !columnExists(db, "users", "failed_login_attempts") {
@@ -184,6 +200,9 @@ func alterUserIdentityIndexes(db *gorm.DB, exec func(string) error) error {
 		// resolution) must not tolerate. Additive + idempotent; the full AutoMigrate
 		// below covers fresh DBs.
 		if err := ensureUserExternalIDIndex(db); err != nil {
+			return err
+		}
+		if err := ensureUserSSOOwnerIndex(db); err != nil {
 			return err
 		}
 	}

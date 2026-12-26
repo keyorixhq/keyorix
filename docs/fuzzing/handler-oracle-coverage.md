@@ -550,6 +550,7 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST POST /api/v1/users/{id}/restore` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/users/{id}/revoke-sessions` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/users/{id}/suspend` | true | false | authzdiff, openapi-stateful |
+| `REST POST /api/v1/users/{id}/unlink-sso` | true | false | openapi-stateful |
 | `REST POST /api/v1/users/{id}/unlock` | true | false | authzdiff, openapi-stateful |
 | `REST POST /auth/login` | true | false | openapi-stateful |
 | `REST POST /auth/logout` | true | false | openapi-stateful |

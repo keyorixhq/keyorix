@@ -1192,6 +1192,9 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 		if err := ensureUserExternalIDIndex(tx); err != nil {
 			return err
 		}
+		if err := ensureUserSSOOwnerIndex(tx); err != nil {
+			return err
+		}
 		// ADR-025 account-state root-cause fix: backfill any blank/unset
 		// account_state to an explicit "active" before adding the constraint
 		// that refuses to let a NEW blank land -- see backfillBlankAccountState's
@@ -1714,6 +1717,20 @@ func ensureUserExternalIDIndex(db *gorm.DB) error {
 	}
 	if err := db.Exec(sqlCreateUniqueIdx + idxName + " ON users (external_id) WHERE deleted_at IS NULL AND external_id != ''").Error; err != nil {
 		return fmt.Errorf("failed to create partial users external_id index: %w", err)
+	}
+	return nil
+}
+
+// ensureUserSSOOwnerIndex creates the partial unique index on users (sso_provider,
+// sso_subject) among live rows with both set (INFOSEC-SSO-BINDING-1): one SSO
+// identity owns at most one live account, so GetUserBySSOOwner is never ambiguous.
+// A subject-less SAML binding (sso_subject empty) is outside the index. The
+// columns arrive empty on an upgrade, so there are no duplicates to warn about.
+// Idempotent; SQLite and Postgres.
+func ensureUserSSOOwnerIndex(db *gorm.DB) error {
+	const idxName = "uniq_users_sso_owner_active"
+	if err := db.Exec(sqlCreateUniqueIdx + idxName + " ON users (sso_provider, sso_subject) WHERE deleted_at IS NULL AND sso_provider <> '' AND sso_subject <> ''").Error; err != nil {
+		return fmt.Errorf("failed to create partial users sso owner index: %w", err)
 	}
 	return nil
 }

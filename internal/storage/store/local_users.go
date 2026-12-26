@@ -337,6 +337,42 @@ func (ls *LocalStorage) ClaimUserExternalIDIfUnset(ctx context.Context, id uint,
 	return res.RowsAffected == 1, nil
 }
 
+// GetUserBySSOOwner looks a live user up by its recorded SSO owner — see the
+// storage.Storage interface doc. GORM adds deleted_at IS NULL.
+func (ls *LocalStorage) GetUserBySSOOwner(ctx context.Context, provider, subject string) (*models.User, error) {
+	if provider == "" || subject == "" {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
+	}
+	var user models.User
+	if err := ls.db.WithContext(ctx).Where("sso_provider = ? AND sso_subject = ?", provider, subject).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
+		}
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	return &user, nil
+}
+
+// SetUserSSOOwnerIfMatches writes ONLY the SSO owner columns and external_id
+// (plus updated_at), conditional on all three still holding `from` — see the
+// storage.Storage interface doc. GORM adds deleted_at IS NULL, so a deleted
+// account is never bound or resurrected; COALESCE matches a NULL column by "".
+func (ls *LocalStorage) SetUserSSOOwnerIfMatches(ctx context.Context, id uint, from, to storage.SSOOwnerBinding, updatedAt time.Time) (bool, error) {
+	res := ls.db.WithContext(ctx).Model(&models.User{}).
+		Where("id = ? AND COALESCE(sso_provider, '') = ? AND COALESCE(sso_subject, '') = ? AND COALESCE(external_id, '') = ?",
+			id, from.Provider, from.Subject, from.ExternalID).
+		Updates(map[string]any{
+			"sso_provider": to.Provider,
+			"sso_subject":  to.Subject,
+			"external_id":  to.ExternalID,
+			"updated_at":   updatedAt.UTC(), // a map update runs no hook or NowFunc
+		})
+	if res.Error != nil {
+		return false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
+	}
+	return res.RowsAffected == 1, nil
+}
+
 // SetPasswordHash persists ONLY password_hash and password_changed_at (plus
 // updated_at, and clears one_time_password_expires_at: a new password supersedes
 // any one-time password) via a direct column update — see the storage.Storage
