@@ -41,6 +41,7 @@ func groupMachineIdentities(ctx *smokeCtx) {
 	var tok idOnly
 	c.unmarshalData(tokenCreated, &tok, "issue machine token")
 	c.callExpect("GET", "GET /api/v1/projects/{id}/machine-identities/{machineId}/tokens", m+"/tokens", nil, 200)
+	c.callExpect("GET", "GET /api/v1/projects/{id}/machine-identities/{machineId}/issued-credentials", m+"/issued-credentials", nil, 200)
 	if tok.ID != 0 {
 		c.callExpect("PATCH", "PATCH /api/v1/projects/{id}/machine-identities/{machineId}/tokens/{tokenId}/classification",
 			fmt.Sprintf("%s/tokens/%d/classification", m, tok.ID), map[string]string{"classification": "internal"}, 200)

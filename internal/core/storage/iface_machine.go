@@ -94,6 +94,11 @@ type MachineStore interface {
 	// credential across all identities — the deployment-wide view for token-hygiene
 	// auditing (stale / expired-but-active).
 	ListActiveMachineIdentityCredentials(ctx context.Context) ([]*models.MachineIdentityCredential, error)
+	// ListLiveMachineCredentialsIssuedByUser returns the machine credentials userID
+	// issued (REDTEAM D-4) that are neither revoked nor expired at now. projectID
+	// != 0 narrows to credentials of machine identities in that project. Newest
+	// first, capped. The offboarding view (INFOSEC-LEASE-HOLDER-1).
+	ListLiveMachineCredentialsIssuedByUser(ctx context.Context, userID, projectID uint, now time.Time) ([]*models.MachineIdentityCredential, error)
 	// SetMachineIdentityCredentialClassification persists ONLY the
 	// classification column of credentialID, and only if the row's CURRENT
 	// classification is still fromClassification (the value the caller read

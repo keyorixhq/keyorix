@@ -244,6 +244,10 @@ var exercisingTests = map[string][]string{
 	"exportSecretAccessLog":         {"TestExportAccessLog_JSONFormat", "TestExportAccessLog_CSVFormat"},
 	"exportAuditLogsCSV":            {"TestExportAuditLogsCSV"},
 	"exportAccessReviewCampaignCSV": {"TestExportAccessReviewCampaignCSV"},
+	// INFOSEC-LEASE-HOLDER-1 -- openapi_contract_issued_credentials_test.go.
+	"listUserIssuedCredentials":          {"TestContractIssuedCredentials_ListUser"},
+	"listProjectMemberIssuedCredentials": {"TestContractIssuedCredentials_ListProjectMember"},
+	"listMachineIssuedCredentials":       {"TestContractIssuedCredentials_ListMachine"},
 	// docs/cli-split-inventory.md §7 PR 2 (pat, auth mfa/logout, machine) --
 	// openapi_contract_pr2_test.go.
 	"createMachineIdentity": {"TestContractPR2_CreateMachineIdentity"},
