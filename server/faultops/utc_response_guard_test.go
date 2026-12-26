@@ -143,6 +143,10 @@ func TestUTCResponseGuard(t *testing.T) {
 	}
 	ctx := context.Background()
 	seedUTCGuardWorld(ctx, t, w)
+	// The seed ops include refused and wrong-token calls, which spend the
+	// per-address failed-token budget; the sweeps below send the valid session
+	// token and must not be refused by it (AUTH-BUDGET-EXACT-1).
+	resetTokenAuthFailureBudgets()
 
 	routes := utcGuardGETRoutes(t, w)
 	var findings []utcGuardFinding
