@@ -45,7 +45,7 @@ After a restart that stopped part way, `keyorix-server admin verify-audit` reads
 does not name the `--resume-seal <digest>` to use. The failed `restart-chain --confirm` command's error
 and the online status (`GET /api/v1/audit/verify`) do. The drill's step 5 expected the offline text to
 name it and failed on both backends; it now takes the digest from the failed command and requires the
-online status to name the same one. BROKEN is the safe verdict, so this is a wording gap, not a
-verifier bug. `docs/operator/audit-chain-break-runbook.md` (around line 967) says "`admin verify-audit`
-names the digest too", which is wrong; it is outside the files this session may touch and is listed as
-a leftover.
+online status to name the same one, and it still requires `Verdict: BROKEN` on the offline log. BROKEN
+fails closed, but the offline verifier misses the ADR-134 §4.4 diagnosis: tracked as #6169, which the
+drill names at the relaxed check. `docs/operator/audit-chain-break-runbook.md` (section 7) now sends the
+operator to the failed command's error or the online status for the digest.

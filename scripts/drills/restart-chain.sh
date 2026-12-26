@@ -281,14 +281,15 @@ drop_crash
 if ! [[ "$(cat "$DRILL_DIR/rc2-crash.log")" =~ $CRASH_RE ]]; then
     cat "$DRILL_DIR/rc2-crash.log" >&2; fail "the failed restart does not name --resume-seal"
 fi
+RSEAL="${BASH_REMATCH[1]}"
 ok "stopped part way: exit non-zero, the error names --resume-seal"
-# The offline verifier reads BROKEN here but does not name the digest (first real run, 2026-12-26: it
-# reports the high-water mark written under fewer accepted losses than the seal record holds); the
-# digest comes from the failed command's error above, and the online status must name the same one.
+# Known gap #6169: ADR-134 §4.4 says the offline verifier names `--resume-seal <digest>` here, but
+# internal/auditverify has no unfinished-restart diagnosis (it reads BROKEN with the high-water-mark
+# reason). Until it is fixed the drill checks only the BROKEN verdict and takes the digest from the
+# failed command's error above; the online status must name the same one. When #6169 is fixed, remove
+# this relaxation and assert that the offline log names --resume-seal $RSEAL again.
 offline 1 "$DRILL_DIR/offline-unfinished.log"
-if [[ "$(cat "$DRILL_DIR/rc2-crash.log")" =~ $CRASH_RE ]]; then
-    RSEAL="${BASH_REMATCH[1]}"
-fi
+grep -q '^Verdict: BROKEN' "$DRILL_DIR/offline-unfinished.log" || { cat "$DRILL_DIR/offline-unfinished.log" >&2; fail "verify-audit after the stopped restart does not read Verdict: BROKEN"; }
 ok "verify-audit BROKEN after the stopped restart; digest from the failed command ${RSEAL:0:16}..."
 srv_start "$I" "$P"
 login_admin "$I" "$P"

@@ -270,8 +270,8 @@ modules too: `go version -m` reads any Go binary). `scripts/release/binary-readb
 --self-test` calibrates both comparisons against a native build.
 
 **Verify the artifacts the way a customer does, offline, and check the trust-key fingerprints.**
-`keyorix verify-release dist` hashes every file against `checksums.txt` and must end
-`CHECKSUMS OK: 29 files`; it also fails on any extra file in `dist/` (a stray directory made by
+`keyorix verify-release dist` hashes every file against `checksums.txt` and must print
+`CHECKSUMS OK: N files match checksums.txt.`, with N the line count of `checksums.txt`; it also fails on any extra file in `dist/` (a stray directory made by
 a tool counts), and without `--trusted-root` it prints `SIGNATURE NOT VERIFIED`, which is expected
 for a rehearsal (no Sigstore signature exists before the tag). The embedded keys must equal the
 fingerprints the custodian recorded at the key ceremony (TRUST-FP-CHECK-1, #6069): `make release`
