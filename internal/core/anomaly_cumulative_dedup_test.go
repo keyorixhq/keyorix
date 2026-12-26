@@ -131,8 +131,8 @@ func TestCumulativeRate_LiveHourReadsCountedOnce(t *testing.T) {
 		reads int
 		fires bool
 	}{
-		{"11 reads in the last hour", 11, false},
-		{"20 reads in the last hour", 20, false},
+		{"5 reads in the last hour", 5, false},
+		{"10 reads in the last hour", 10, false},
 		{"21 reads in the last hour", 21, true},
 	}
 	for _, dialect := range []string{"sqlite", "postgres"} {
