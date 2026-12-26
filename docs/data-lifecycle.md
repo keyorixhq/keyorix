@@ -58,3 +58,29 @@ Decided (Andrei, 2026-12-25, audit FABLE-INFOSEC-DATA-1 finding F14): keep all v
 described. Still to be decided: an optional limit on old versions, by count (keep-N) or by age
 (keep-days), together with its default and the floor below which it cannot be set. No default is
 set until then.
+
+## Personal data in audit rows after a user is purged
+
+When a user is purged (ADR-032 purge job), the account and everything that grants access or holds
+second-factor material are deleted (`PurgeDeletedUsersBefore` and `purgeUserReferences`,
+`internal/storage/store/local_purge.go`, `local_purge_user_refs.go`). The records of what the user
+did are kept and keep naming them:
+
+- `audit_events`: the user id (`user_id`, and `impersonated_by` / `acting_as` for impersonated
+  actions), the IP address and the description. Descriptions can carry the username; the deletion
+  event itself writes `deleted user <id> (<username>)` (`internal/core/users.go`, `DeleteUser`).
+- `secret_access_logs`: who read which secret (`accessed_by`, the username), the IP address and the
+  user agent.
+- `api_call_logs`: the user id, the IP address and the user agent of each request.
+
+On what ground: the audit trail is append-only and hash-chained (ADR-029). Deleting or rewriting a
+row breaks the chain's verification and the record of who did what; the purge therefore never
+touches these rows (`backupfmt.HistoricalReferences`, `internal/backupfmt/historical_refs.go`,
+gives the reason per column). The legal ground for keeping this personal data after an erasure
+request is **to be confirmed by counsel**; this page does not state one.
+
+How it is removed: audit retention is the only removal. `audit_events` rows go only through the
+explicit, audited purge `POST /api/v1/admin/jobs/purge-audit-logs` (`system.write`, at least 7 days
+kept, [AUDIT-LOG-PROVISIONS.md](compliance/AUDIT-LOG-PROVISIONS.md) section 5); if nobody runs it,
+they are kept for ever. `secret_access_logs` and `api_call_logs` have no removal path today: no
+code deletes their rows. All three are in every backup taken while the rows existed.
