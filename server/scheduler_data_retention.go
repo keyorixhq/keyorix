@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log"
-	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -41,7 +40,14 @@ func startDataRetentionScheduler(ctx context.Context, cfg *config.Config, coreSe
 					return middleware.SchedulerSkipped
 				}
 				return lockedRun(ctx, coreService.Storage(), schedLockRetention, "Data-retention", func(ctx context.Context) error {
-					res, err := coreService.PurgeExpiredComplianceRecords(ctx, time.Now(), policy)
+					// The database's clock on PostgreSQL (core.RetentionNow), as the
+					// retention purge: one clock for every replica.
+					now, err := coreService.RetentionNow(ctx)
+					if err != nil {
+						log.Printf("Data-retention purge error: %v", err)
+						return err
+					}
+					res, err := coreService.PurgeExpiredComplianceRecords(ctx, now, policy)
 					if err != nil {
 						log.Printf("Data-retention purge error: %v", err)
 						return err

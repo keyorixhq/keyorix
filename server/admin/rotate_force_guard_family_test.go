@@ -27,7 +27,30 @@ func TestEveryDEKRotatingAdminCommandRefusesForce(t *testing.T) {
 	reach := namesReaching(t, "RotateDEKWithSweep",
 		filepath.Join("..", "..", "internal", "encryption"),
 		filepath.Join("..", "..", "internal", "encryptionops"))
+	requireRefusalBeforeReach(t, reach, "refuseForcedDEKRotation", "RotateDEKWithSweep",
+		"refuseForcedDEKRotation(cfg, dryRun)", "rotate the DEK", []string{"runAuthRotate", "runEncRotate"})
+}
 
+// TestEveryKEKChangingAdminCommandRefusesForce: the same family guard for a
+// KEK change (FABLE-INFOSEC-HA-1 F1, decision D1). Every function in this
+// package's non-test files that reaches encryption.PrepareKEKEpochChange (the
+// first database step of rotate-kek and migrate-provider) must call
+// refuseForcedKEKChange before that call. Same reachability and limits as
+// TestEveryDEKRotatingAdminCommandRefusesForce.
+func TestEveryKEKChangingAdminCommandRefusesForce(t *testing.T) {
+	reach := namesReaching(t, "PrepareKEKEpochChange",
+		filepath.Join("..", "..", "internal", "encryption"),
+		filepath.Join("..", "..", "internal", "encryptionops"))
+	requireRefusalBeforeReach(t, reach, "refuseForcedKEKChange", "PrepareKEKEpochChange",
+		"refuseForcedKEKChange(cfg, command)", "change the KEK", []string{"runEncMigrateProvider", "runEncRotateKEK"})
+}
+
+// requireRefusalBeforeReach fails for every function in this package's
+// non-test files that calls a name in reach (through a selector, i.e. into
+// another package) without calling refuse before it, and fails if any of want
+// (sorted) is not among the functions found, so the scan cannot go vacuous.
+func requireRefusalBeforeReach(t *testing.T, reach map[string]bool, refuse, target, refuseCall, action string, want []string) {
+	t.Helper()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -44,17 +67,17 @@ func TestEveryDEKRotatingAdminCommandRefusesForce(t *testing.T) {
 		}
 		for _, d := range f.Decls {
 			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || fn.Name.Name == "refuseForcedDEKRotation" {
+			if !ok || fn.Body == nil || fn.Name.Name == refuse {
 				continue
 			}
-			var firstRotate, firstRefuse token.Pos
+			var firstReach, firstRefuse token.Pos
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
 				switch name := calleeName(call); {
-				case name == "refuseForcedDEKRotation":
+				case name == refuse:
 					if !firstRefuse.IsValid() || call.Pos() < firstRefuse {
 						firstRefuse = call.Pos()
 					}
@@ -62,29 +85,27 @@ func TestEveryDEKRotatingAdminCommandRefusesForce(t *testing.T) {
 					if _, isSel := call.Fun.(*ast.SelectorExpr); !isSel {
 						return true // a same-package helper of that name is not one of theirs
 					}
-					if !firstRotate.IsValid() || call.Pos() < firstRotate {
-						firstRotate = call.Pos()
+					if !firstReach.IsValid() || call.Pos() < firstReach {
+						firstReach = call.Pos()
 					}
 				}
 				return true
 			})
-			if !firstRotate.IsValid() {
+			if !firstReach.IsValid() {
 				continue
 			}
 			sites = append(sites, fn.Name.Name)
-			if !firstRefuse.IsValid() || firstRefuse > firstRotate {
-				t.Errorf("%s: %s reaches RotateDEKWithSweep at %s without calling refuseForcedDEKRotation(cfg, dryRun) before it: --force would rotate the DEK next to live replicas on PostgreSQL",
-					fset.Position(fn.Pos()), fn.Name.Name, fset.Position(firstRotate))
+			if !firstRefuse.IsValid() || firstRefuse > firstReach {
+				t.Errorf("%s: %s reaches %s at %s without calling %s before it: --force would %s next to live replicas on PostgreSQL",
+					fset.Position(fn.Pos()), fn.Name.Name, target, fset.Position(firstReach), refuseCall, action)
 			}
 		}
 	}
 	sort.Strings(sites)
-	t.Logf("DEK-rotating admin functions: %v", sites)
-	// Keep the guard from going vacuous: both known DEK-rotating commands must
-	// be found by the scan above.
-	for _, want := range []string{"runAuthRotate", "runEncRotate"} {
-		if i := sort.SearchStrings(sites, want); i == len(sites) || sites[i] != want {
-			t.Errorf("the scan did not find %s among the DEK-rotating functions (%v): the reachability analysis is broken", want, sites)
+	t.Logf("admin functions reaching %s: %v", target, sites)
+	for _, w := range want {
+		if i := sort.SearchStrings(sites, w); i == len(sites) || sites[i] != w {
+			t.Errorf("the scan did not find %s among the functions reaching %s (%v): the reachability analysis is broken", w, target, sites)
 		}
 	}
 }
