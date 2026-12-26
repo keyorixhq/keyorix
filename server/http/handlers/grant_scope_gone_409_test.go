@@ -29,10 +29,14 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
+// grantScopeGoneText is the client text of the refusal, pinned here as a literal so a
+// reworded errGrantScopeGone is a deliberate change.
+const grantScopeGoneText = "cannot grant the role: the project or environment does not exist or is deleted"
+
 func requireGrantScopeGone409(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
 	require.Equal(t, http.StatusConflict, w.Code, "body: %s", w.Body.String())
-	assert.Contains(t, w.Body.String(), errGrantScopeGone)
+	assert.Contains(t, w.Body.String(), grantScopeGoneText)
 	assert.NotContains(t, w.Body.String(), "internal error")
 }
 
