@@ -149,8 +149,13 @@ func TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline(t *testing.T) {
 	require.Equal(t, 1, logs.count("ERROR: storage: audit_sync_interval"))
 
 	release()
-	require.Eventually(t, func() bool { return auditsync.Current().SyncsTotal == 1 }, 5*time.Second, time.Millisecond,
-		"the late success is counted")
+	// Wait for the stalled goroutine to finish, not only to count: it counts
+	// the success and logs before it clears stalled_since, so a status read
+	// between the two shows both (seen in about 1 run in 5 under -race).
+	require.Eventually(t, func() bool {
+		st := auditsync.Current()
+		return st.SyncsTotal == 1 && st.StalledSince == nil
+	}, 5*time.Second, time.Millisecond, "the late success is counted and the stall cleared")
 	st = statusWithin(t, 300*time.Millisecond)
 	require.NotContains(t, statusJSON(t, st), "stalled_since")
 	require.Zero(t, st.ConsecutiveFailures)
