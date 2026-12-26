@@ -1717,6 +1717,24 @@ func (w *FaultyStorage) CreateWebAuthnSession(ctx context.Context, s *models.Web
 	return w.real.CreateWebAuthnSession(ctx, s)
 }
 
+func (w *FaultyStorage) DatabaseNow(ctx context.Context) (time.Time, bool, error) {
+	fire, kind, injected := w.check("DatabaseNow")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 time.Time
+			var zero2 bool
+			return zero1, zero2, injected
+		case KindEffectThenError:
+			rv1, rv2, _ := w.real.DatabaseNow(ctx)
+			return rv1, rv2, injected
+		}
+	}
+	return w.real.DatabaseNow(ctx)
+}
+
 func (w *FaultyStorage) DecideMFAResetRequestIfPending(ctx context.Context, id uint, status string, decidedBy uint, now time.Time) (bool, error) {
 	fire, kind, injected := w.check("DecideMFAResetRequestIfPending")
 	if fire {

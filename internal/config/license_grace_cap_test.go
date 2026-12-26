@@ -1,14 +1,20 @@
 package config
 
 import (
+	"bytes"
+	"fmt"
+	"log"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-// TestValidate_LicenseGraceHoursCap: license.grace_hours above 2160 (90 days) refuses to
-// start, and the message names the cap; the cap itself and the default are accepted.
+// TestValidate_LicenseGraceHoursCap: license.grace_hours above 2160 (90 days) no longer
+// refuses the start (LICENSE-CLOCK-FIX-1, N3 (b)): Validate succeeds, clamps the value to
+// 2160 and logs a WARNING naming the value and the cap. The cap itself and the default are
+// accepted unchanged and without a WARNING.
 func TestValidate_LicenseGraceHoursCap(t *testing.T) {
 	sq := func(grace int) *Config {
 		c := &Config{}
@@ -17,12 +23,28 @@ func TestValidate_LicenseGraceHoursCap(t *testing.T) {
 		c.License.GraceHours = grace
 		return c
 	}
-	for _, ok := range []int{0, 336, 2160} {
-		require.NoError(t, sq(ok).Validate(), "grace_hours %d", ok)
+	validate := func(c *Config) (string, error) {
+		var buf bytes.Buffer
+		log.SetOutput(&buf)
+		defer log.SetOutput(os.Stderr)
+		err := c.Validate()
+		return buf.String(), err
 	}
-	for _, bad := range []int{2161, 876000} {
-		require.ErrorContains(t, sq(bad).Validate(), "license.grace_hours", "grace_hours %d", bad)
-		require.ErrorContains(t, sq(bad).Validate(), "2160 (90 days)", "grace_hours %d", bad)
+	for _, ok := range []int{0, 336, 2160} {
+		c := sq(ok)
+		out, err := validate(c)
+		require.NoError(t, err, "grace_hours %d", ok)
+		require.Equal(t, ok, c.License.GraceHours, "grace_hours %d must be kept", ok)
+		require.NotContains(t, out, "license.grace_hours", "grace_hours %d", ok)
+	}
+	for _, big := range []int{2161, 876000} {
+		c := sq(big)
+		out, err := validate(c)
+		require.NoError(t, err, "grace_hours %d must not refuse the start", big)
+		require.Equal(t, 2160, c.License.GraceHours, "grace_hours %d is clamped", big)
+		require.Equal(t, 90*24*time.Hour, c.LicenseGrace())
+		require.Contains(t, out, fmt.Sprintf("WARNING: license.grace_hours is %d", big))
+		require.Contains(t, out, "2160 (90 days): using 2160")
 	}
 }
 

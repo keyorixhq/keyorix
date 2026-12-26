@@ -1176,6 +1176,27 @@ directory. **In place:** yes: nothing was written.
 
 ## Upgrade, schema epoch and rollback
 
+### What `admin validate` says about the schema (before you start the server)
+
+`keyorix-server admin validate` runs the schema epoch and compatibility-floor check the
+server runs at start (ADR-097, ADR-101), read-only: it opens the database, reads
+`system_metadata`, and migrates and writes nothing. It prints one of three lines after the
+startup validation result:
+
+| Line | Meaning | Exit code |
+|------|---------|-----------|
+| `Schema epoch and compatibility floor: OK (the check the server runs at start; nothing was migrated or written)` | the server's check passed on this database | 0 |
+| `Schema epoch and compatibility floor: FAILED, the server would refuse to start on this database` | followed by the error below, the same text the server prints at start | 1 |
+| `Schema epoch and compatibility floor: NOT CHECKED (<reason>)` | the database could not be reached: the SQLite file does not exist (the server creates it on first start), storage is in-memory or remote, or the PostgreSQL server did not answer | 0 |
+
+`NOT CHECKED` is not a pass: the run says nothing about the schema, and its exit code stays 0
+only because a first install has no database yet. After an upgrade, a `NOT CHECKED` line
+means the database was not looked at; start the server in a place where a refusal is
+harmless, or fix the reason printed and run the check again. The refusal texts are the ones
+listed below (`database schema epoch ... is newer than this binary's`, `database declares a
+minimum compatible schema epoch of`, `stored schema epoch ... is not a valid integer`).
+`admin validate` fails with them before the server does, and leaves the database untouched.
+
 ### Database newer than this binary (no compatibility floor)
 
 Real output, re-captured on 2026-10-30 at schema epoch 9 (`currentSchemaEpoch` in

@@ -2,7 +2,12 @@
 
 **Status:** Accepted (Andrei, 2026-12-22). Andrei decided on 2026-12-10 to build this ("do
 it", #4824) and on 2026-12-22 accepted decisions D1 to D7 (§13) together with the
-FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. Nothing is built.
+FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. **As built (2026-12-24, `main`, in no release
+yet):** the #5926 fix, hash v3 and the version registry, the restart record format and the
+`RESTARTED` verdict, the notice (D7), and `admin audit restart-chain` with `--confirm --plan` and
+`--resume-seal` (#6024), the refusals while a restart is unfinished (section 11), the server
+minting the deployment id on its first start (#6065), and the drill (it no longer exits 77; no
+passing run is recorded here). Not built: exit 7 in `keyorix audit verify` (it exits 1).
 **Date:** 2026-12-18, revised 2026-12-22
 **Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
 version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),
@@ -75,7 +80,7 @@ Nothing is rewritten or deleted.
   every break is new code in both.
 - The row hash is unkeyed (`internal/auditverify/hash.go`). The verifier tries the v2 TLV and
   the pre-#1452 encodings on every row; nothing in the row says which one it is. The hash-v3
-  amendment of ADR-029 (accepted 2026-12-22, not built) adds `audit_events.hash_version` and
+  amendment of ADR-029 (accepted 2026-12-22, built: `audit_events.hash_version`, `models.go`) adds `audit_events.hash_version` and
   the **version registry**: NULL = legacy trial; a registered value is verified with its
   encoder only; any other value is BROKEN; a NULL row after any non-NULL row is BROKEN; a value
   is never reused. Value 4 is reserved there for this ADR's genesis row.
@@ -942,6 +947,16 @@ New invariants with the implementation (as `INVARIANTS.d/` fragments):
    the metric label (`kind="restart"`, the observability owner), an `upgrading.d` note.
    Container and Kubernetes checks wait for the e2e VM.
 
+**As built (2026-12-26).** Sessions 2 to 5 are on `main`: the command
+(`server/admin/audit_restart_chain.go`, #6024): plan, `--confirm --plan <digest>`, `--resume-seal`
+and the `RESTARTED` verdict with exit 7 in `admin verify-audit`. `keyorix audit verify` prints
+`RESTARTED` but exits 1 (`cli/cmd/audit.go:223-226`: the CLI's codes stop at 6), so D3's "exit 7
+in both tools" is not yet true. The drill `scripts/drills/restart-chain.sh` exists. It used to
+exit 77 (`BLOCKED`) because the plan step refused a server-written trail as "not bound to a
+deployment id"; since #6065 the server mints the id on its first start and the drill treats that
+refusal as a failure. No passing run of the drill is recorded in this document. The `kind="restart"` metric label exists
+(`internal/core/audit_verify_metrics.go:186`).
+
 **As built: the refusals of session 4 (RESTART-UNFINISHED-GUARD-1, 2026-12-25).** While a restart
 is unfinished, the audit purge, `rotate-kek` and `migrate-provider` refuse before they write
 anything, naming `admin audit restart-chain --resume-seal <digest>` (§10.1 rule 6, §10.2 rows 19
@@ -975,7 +990,8 @@ holds (`TestRestart_ChainReencodeWhileUnfinished_RefusedByPreflight`).
 - An `upgrading.d` note: exit 7, the new verdict and status, and upgrade every replica before
   the first start after a segment restart.
 
-Until then these documents point at this ADR as the accepted design, not yet built.
+As built, these documents describe the command, the verdict and the notice as on `main` and in no
+release yet; they say what is not built (exit 7 in `keyorix audit verify`) and what the drill still waits for.
 
 ## 13. Decisions (Andrei, 2026-12-22)
 
