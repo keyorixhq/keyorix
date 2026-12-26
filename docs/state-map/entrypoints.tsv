@@ -602,10 +602,12 @@ rest	GET /api/v1/projects/{id}/hygiene	server/http/router.go	secretHandler.Proje
 rest	GET /api/v1/projects/{id}/invitations	server/http/router.go	catalogHandler.ListInvitations	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/projects/{id}/machine-identities	server/http/router.go	catalogHandler.ListMachineIdentities	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/projects/{id}/machine-identities/stale	server/http/router.go	catalogHandler.ListStaleMachineIdentities	none	single/no write-shaped call found by a 1-hop scan of the handler body
+rest	GET /api/v1/projects/{id}/machine-identities/{machineId}/issued-credentials	server/http/router.go	catalogHandler.ListMachineIssuedCredentials	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/projects/{id}/machine-identities/{machineId}/oidc-bindings	server/http/router.go	catalogHandler.ListOIDCBindings	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/projects/{id}/machine-identities/{machineId}/roles	server/http/router.go	catalogHandler.ListMachineRoles	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/projects/{id}/machine-identities/{machineId}/tokens	server/http/router.go	catalogHandler.ListMachineTokens	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/projects/{id}/members	server/http/router.go	catalogHandler.ListProjectMembers	none	single/no write-shaped call found by a 1-hop scan of the handler body
+rest	GET /api/v1/projects/{id}/members/{userId}/issued-credentials	server/http/router.go	catalogHandler.ListProjectMemberIssuedCredentials	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/projects/{id}/memberships	server/http/router.go	catalogHandler.ListProjectMemberships	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/projects/{id}/rotation-order	server/http/router.go	secretHandler.GetProjectRotationOrder	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/projects/{id}/rotation-plan	server/http/router.go	secretHandler.GetProjectRotationPlan	none	single/no write-shaped call found by a 1-hop scan of the handler body
@@ -681,6 +683,7 @@ rest	GET /api/v1/users/by-username	server/http/router.go	handlers.GetUserByUsern
 rest	GET /api/v1/users/search	server/http/router.go	handlers.SearchUsers	D	UserHandler.SearchUsers (server/http/handlers/users_list.go:104) calls coreService.ListUsers (read) with a search filter then sendSuccess; no writes.
 rest	GET /api/v1/users/stale	server/http/router.go	handlers.StaleAccounts	D	UserHandler.StaleAccounts (server/http/handlers/users_list.go:166) calls coreService.StaleAccounts (read) once then sendSuccess; no writes.
 rest	GET /api/v1/users/{id}	server/http/router.go	handlers.GetUser	D	UserHandler.GetUser (server/http/handlers/users_crud.go:218) calls coreService.GetUser (read) + attachProjectCounts (read-only); no writes.
+rest	GET /api/v1/users/{id}/issued-credentials	server/http/router.go	catalogHandler.ListUserIssuedCredentials	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/users/{id}/memberships	server/http/router.go	usersRolesHandler.GetUserMembershipsForUser	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/users/{id}/permissions	server/http/router.go	usersRolesHandler.GetUserPermissionsForUser	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/users/{id}/roles	server/http/router.go	usersRolesHandler.GetUserRolesForUser	none	single/no write-shaped call found by a 1-hop scan of the handler body

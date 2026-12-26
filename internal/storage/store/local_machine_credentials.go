@@ -121,6 +121,26 @@ func (ls *LocalStorage) ListActiveMachineIdentityCredentials(ctx context.Context
 	return rows, nil
 }
 
+// ListLiveMachineCredentialsIssuedByUser: see the storage.Storage interface doc.
+// now is normalised to UTC like every stored expires_at (G81).
+func (ls *LocalStorage) ListLiveMachineCredentialsIssuedByUser(ctx context.Context, userID, projectID uint, now time.Time) ([]*models.MachineIdentityCredential, error) {
+	if userID == 0 {
+		return nil, fmt.Errorf("ListLiveMachineCredentialsIssuedByUser: userID is required")
+	}
+	q := ls.db.WithContext(ctx).
+		Where("machine_identity_credentials.issued_by_user_id = ? AND machine_identity_credentials.revoked = ?", userID, false).
+		Where("(machine_identity_credentials.expires_at IS NULL OR machine_identity_credentials.expires_at > ?)", now.UTC())
+	if projectID != 0 {
+		q = q.Joins("JOIN machine_identities ON machine_identities.id = machine_identity_credentials.machine_identity_id").
+			Where("machine_identities.project_id = ?", projectID)
+	}
+	var rows []*models.MachineIdentityCredential
+	if err := q.Order("machine_identity_credentials.created_at DESC").Limit(maxUnboundedListRows).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	return rows, nil
+}
+
 // SetMachineIdentityCredentialClassification persists ONLY the classification
 // column, conditional on the row's current classification still being
 // fromClassification — see the storage.Storage interface doc for why the

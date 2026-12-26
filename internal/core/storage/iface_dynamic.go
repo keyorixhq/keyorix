@@ -95,4 +95,10 @@ type DynamicStore interface {
 	// credential_meta (F6): a revoked lease keeps no issued credential.
 	RecordDynamicSecretLeaseRevocation(ctx context.Context, leaseID, status, revokeReason, revokeError string, revokedAt *time.Time) (matched bool, err error)
 	ListExpiredActiveLeases(ctx context.Context, before time.Time) ([]*models.DynamicSecretLease, error)
+	// ListLiveLeasesIssuedBy returns the leases whose credential may still be live
+	// on the target (status active or revoke_failed, as CountActiveLeases counts)
+	// that were issued by userID, or by machineIdentityID when userID is 0 (exactly
+	// one must be non-zero). projectID != 0 narrows to that project. Newest first,
+	// capped. The offboarding view (INFOSEC-LEASE-HOLDER-1).
+	ListLiveLeasesIssuedBy(ctx context.Context, userID, machineIdentityID, projectID uint) ([]*models.DynamicSecretLease, error)
 }

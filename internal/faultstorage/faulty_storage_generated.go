@@ -4927,6 +4927,40 @@ func (w *FaultyStorage) ListInactiveUsers(ctx context.Context, threshold time.Ti
 	return w.real.ListInactiveUsers(ctx, threshold)
 }
 
+func (w *FaultyStorage) ListLiveLeasesIssuedBy(ctx context.Context, userID uint, machineIdentityID uint, projectID uint) ([]*models.DynamicSecretLease, error) {
+	fire, kind, injected := w.check("ListLiveLeasesIssuedBy")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 []*models.DynamicSecretLease
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.ListLiveLeasesIssuedBy(ctx, userID, machineIdentityID, projectID)
+			return rv1, injected
+		}
+	}
+	return w.real.ListLiveLeasesIssuedBy(ctx, userID, machineIdentityID, projectID)
+}
+
+func (w *FaultyStorage) ListLiveMachineCredentialsIssuedByUser(ctx context.Context, userID uint, projectID uint, now time.Time) ([]*models.MachineIdentityCredential, error) {
+	fire, kind, injected := w.check("ListLiveMachineCredentialsIssuedByUser")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 []*models.MachineIdentityCredential
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.ListLiveMachineCredentialsIssuedByUser(ctx, userID, projectID, now)
+			return rv1, injected
+		}
+	}
+	return w.real.ListLiveMachineCredentialsIssuedByUser(ctx, userID, projectID, now)
+}
+
 func (w *FaultyStorage) ListLiveSecretNamesByProject(ctx context.Context, projectIDs []uint, limit int) ([]storage.SecretNameRow, bool, error) {
 	fire, kind, injected := w.check("ListLiveSecretNamesByProject")
 	if fire {

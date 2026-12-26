@@ -433,6 +433,12 @@ func resolveUTCGuardPath(t *testing.T, db *gorm.DB, route string) (string, bool)
 			return "", false
 		}
 		params["id"], params["campaignId"] = fmt.Sprint(c.ProjectID), fmt.Sprint(c.ID)
+	case strings.HasPrefix(route, "/api/v1/projects/{id}/members/{userId}"):
+		var ur models.UserRole
+		if err := db.Where("project_id <> 0").Order("user_id DESC").First(&ur).Error; err != nil {
+			return "", false
+		}
+		params["id"], params["userId"] = fmt.Sprint(ur.ProjectID), fmt.Sprint(ur.UserID)
 	case strings.HasPrefix(route, "/api/v1/projects/{id}"):
 		if !set("id", func() (uint, bool) { return latestProjectWithData(db) }) {
 			return "", false

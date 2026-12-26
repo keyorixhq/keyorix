@@ -1160,6 +1160,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/members/{userId}/issued-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the live leases and machine tokens a project member issued in this project
+         * @description Offboarding view for project-member removal: as GET /users/{id}/issued-credentials, narrowed to this project. Each item is listed only if the caller holds secrets.read at the lease's scope or users.read at the project. Read-only.
+         */
+        get: operations["listProjectMemberIssuedCredentials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/members/{userId}": {
         parameters: {
             query?: never;
@@ -1689,6 +1709,26 @@ export interface paths {
          * @description Change a machine identity's lifecycle state by applying an activate, suspend, or revoke action.
          */
         put: operations["transitionMachineIdentity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/machine-identities/{machineId}/issued-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the live leases a machine identity issued
+         * @description Offboarding view: the machine identity's dynamic-secret leases that may still be live (active or revoke_failed), each listed only if the caller holds secrets.read at its scope. `machine_tokens` is always empty (tokens a machine issues for peers are revoked with it). Read-only.
+         */
+        get: operations["listMachineIssuedCredentials"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3705,6 +3745,28 @@ export interface paths {
          * @description Suspend a user account, immediately preventing authentication without deleting the account.
          */
         post: operations["suspendUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/issued-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * List the live leases and machine tokens a user issued
+         * @description Offboarding view: the user's dynamic-secret leases that may still be live (active or revoke_failed) and the unrevoked, unexpired machine tokens the user issued, for review after suspend or delete. Each item is listed only if the caller holds secrets.read at the lease's scope or users.read at the token's project. Read-only; nothing is revoked automatically.
+         */
+        get: operations["listUserIssuedCredentials"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6031,6 +6093,37 @@ export interface components {
             /** Format: date-time */
             expires_at?: string | null;
             revoked?: boolean;
+        };
+        /** @description The offboarding view of one principal (live items it issued; never a credential or token value). */
+        IssuedCredentials: {
+            leases?: {
+                lease_id?: string;
+                config_id?: number;
+                project_id?: number;
+                environment_id?: number;
+                role_name?: string;
+                /** @enum {string} */
+                status?: "active" | "revoke_failed";
+                /** Format: date-time */
+                issued_at?: string;
+                /** Format: date-time */
+                expires_at?: string;
+                /** @description POST here to revoke (secrets.write at the lease scope) */
+                revoke_path?: string;
+            }[];
+            machine_tokens?: {
+                id?: number;
+                machine_identity_id?: number;
+                project_id?: number;
+                name?: string;
+                prefix?: string;
+                /** Format: date-time */
+                created_at?: string;
+                /** Format: date-time */
+                expires_at?: string | null;
+                /** @description DELETE here to revoke (roles.assign at the project) */
+                revoke_path?: string;
+            }[];
         };
         /** @description A deployment-wide machine-token hygiene entry (GET /machine-token-hygiene) -- never includes the token secret. */
         MachineTokenHygieneRow: {
@@ -8768,6 +8861,34 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
+    listProjectMemberIssuedCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                userId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope with `data.leases` and `data.machine_tokens`: the live items this principal issued that the caller may read. Each item carries `revoke_path`, the existing route that revokes it. No credential or token value. Items issued before the issuer was recorded are not listed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: components["schemas"]["IssuedCredentials"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
     updateProjectMember: {
         parameters: {
             query?: never;
@@ -9772,6 +9893,35 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    listMachineIssuedCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                machineId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope with `data.leases` and `data.machine_tokens`: the live items this principal issued that the caller may read. Each item carries `revoke_path`, the existing route that revokes it. No credential or token value. Items issued before the issuer was recorded are not listed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: components["schemas"]["IssuedCredentials"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     listMachineTokens: {
@@ -13586,6 +13736,36 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    listUserIssuedCredentials: {
+        parameters: {
+            query?: {
+                /** @description Only items in this project */
+                project_id?: number;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope with `data.leases` and `data.machine_tokens`: the live items this principal issued that the caller may read. Each item carries `revoke_path`, the existing route that revokes it. No credential or token value. Items issued before the issuer was recorded are not listed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: components["schemas"]["IssuedCredentials"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     reactivateUser: {
