@@ -186,7 +186,8 @@ functions; NIS2 supply-chain security (Art. 21(2)(d)); ISO 27001 Annex A 5.19–
   ([`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md) §5).
 - **Soft delete + restore** — users (and projects/environments) are soft-deleted
   and restorable, preserving audit and ownership history rather than hard-erasing
-  it.
+  it. A purge removes records from the live database only; copies in earlier
+  backups and in audit rows remain ([data lifecycle](../data-lifecycle.md)).
 
 **Status:** Shipped. (The retention purge scheduler for soft-deleted records is
 wired and opt-in: `purge.enabled`, default off; it skips while a legal hold applies.)
