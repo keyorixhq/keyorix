@@ -1,0 +1,310 @@
+package core
+
+// Minting the deployment id (DEPLOYBIND-3, #5291, ADR-127): the step that
+// moves an install from the v1/v2 artifact forms to v3.
+//
+// When: on the first server start after the upgrade (BindAuditDeployment,
+// called by the server's core wiring), never by an admin step. Every later
+// start, every replica and every offline admin command only adopts the stored
+// id (loadAuditSeals, adoptAuditDeploymentID).
+//
+// What, in ONE transaction:
+//
+//  1. the audit_deployment_id row, insert-if-absent (INSERT ... ON CONFLICT
+//     DO NOTHING; a second replica's insert affects no row and the whole
+//     transaction is rolled back, never caught as a unique violation);
+//  2. the in-chain marker system.audit_deployment_bound naming the id;
+//  3. with a checkpoint key: a fresh checkpoint and high-water mark signed
+//     under the id (the same checks as every checkpoint write), the
+//     authenticated retention anchor re-signed under the id, and the stored
+//     verification state re-saved under the id and the new checkpoint.
+//
+// After step 2 the offline verifier holds every newest artifact to its v3 form
+// and reads a v2 one as a downgrade, so all of them change in the same commit:
+// a failure at any step leaves the install fully unbound (v2), as before the
+// upgrade, and the next start mints again.
+//
+// Replicas: the mint runs under WithAuditCheckpointLock (an advisory lock
+// across replicas on PostgreSQL) and the row insert is conditional, so two
+// replicas starting together mint one id: the loser's transaction writes
+// nothing and it reads the winner's id back.
+//
+// Minting re-signs artifacts, so it refuses (logs, stays v2, retries on the
+// next start) whenever one of them does not authenticate now: a chain that
+// does not verify, a tampered high-water mark, an untrusted seal record or a
+// rejected verification state. Re-signing those would launder the tamper into
+// a valid v3 artifact.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+
+	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
+)
+
+// errAuditDeploymentMintLost: another replica stored an id first; this
+// transaction wrote nothing.
+var errAuditDeploymentMintLost = errors.New("another replica minted the audit deployment id first")
+
+// AuditDeploymentBinding reports what BindAuditDeployment found or did.
+type AuditDeploymentBinding struct {
+	// Fingerprint names the bound id (auditDeploymentFingerprint), "" when the
+	// install stays unbound.
+	Fingerprint string
+	// Minted: this call wrote the id, the marker and the re-signed artifacts.
+	Minted bool
+	// Refused is why the install stays unbound ("" when bound).
+	Refused string
+}
+
+// newAuditDeploymentID returns a fresh id: 32 hex digits of crypto/rand.
+func newAuditDeploymentID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// adoptAuditDeploymentID reads the audit_deployment_id row and binds this
+// process to it. It returns a problem (the seal binding is then untrusted)
+// for a malformed row or one naming another id than the process is bound to.
+// A missing row never unbinds a bound process: the offline verifier reports
+// the missing row of a bound trail.
+func (c *KeyorixCore) adoptAuditDeploymentID(ctx context.Context) (string, error) {
+	row, found, err := c.storage.GetSystemMetadata(ctx, auditDeploymentIDKey)
+	if err != nil || !found {
+		return "", err
+	}
+	if !validAuditDeploymentID(row) {
+		return "the audit_deployment_id row is malformed", nil
+	}
+	c.auditSealMu.Lock()
+	defer c.auditSealMu.Unlock()
+	switch c.auditDeploymentID {
+	case "":
+		c.auditDeploymentID = row
+	case row:
+	default:
+		return fmt.Sprintf("the audit_deployment_id row names deployment %s, but this server is bound to %s (the row was replaced)",
+			auditDeploymentFingerprint(row), auditDeploymentFingerprint(c.auditDeploymentID)), nil
+	}
+	return "", nil
+}
+
+// adoptAuditDeploymentIDInto adopts the stored id, recording its problem as
+// the seal set's (when it has none yet).
+func (c *KeyorixCore) adoptAuditDeploymentIDInto(ctx context.Context, set *auditSealSet) error {
+	problem, err := c.adoptAuditDeploymentID(ctx)
+	if err == nil && problem != "" && set.problem == "" {
+		set.problem = problem
+	}
+	return err
+}
+
+// setAuditDeploymentID sets the process's id; mint only.
+func (c *KeyorixCore) setAuditDeploymentID(id string) {
+	c.auditSealMu.Lock()
+	c.auditDeploymentID = id
+	c.auditSealMu.Unlock()
+}
+
+// AuditDeploymentFingerprint names the id this process is bound to
+// (auditDeploymentFingerprint), "" when unbound.
+func (c *KeyorixCore) AuditDeploymentFingerprint() string {
+	c.auditSealMu.Lock()
+	defer c.auditSealMu.Unlock()
+	if c.auditDeploymentID == "" {
+		return ""
+	}
+	return auditDeploymentFingerprint(c.auditDeploymentID)
+}
+
+func (c *KeyorixCore) deploymentMintHook(step string) error {
+	if c.auditDeploymentMintHook == nil {
+		return nil
+	}
+	return c.auditDeploymentMintHook(step)
+}
+
+// BindAuditDeployment binds this process to the install's deployment id,
+// minting it (see the file comment) when the install has none. Call it once at
+// start-up, after the checkpoint key is set and before the server serves. Only
+// a storage failure is an error; a refused mint is reported in Refused and
+// leaves the install unbound.
+func (c *KeyorixCore) BindAuditDeployment(ctx context.Context) (*AuditDeploymentBinding, error) {
+	res := &AuditDeploymentBinding{}
+	err := c.storage.WithAuditCheckpointLock(ctx, func(ctx context.Context) error {
+		set, err := c.loadAuditSeals(ctx)
+		if err != nil {
+			return err
+		}
+		if err := c.adoptAuditDeploymentIDInto(ctx, set); err != nil {
+			return err
+		}
+		if fp := c.AuditDeploymentFingerprint(); fp != "" {
+			res.Fingerprint = fp
+			return nil
+		}
+		if set.problem != "" {
+			res.Refused = "the audit seal record cannot be trusted: " + set.problem
+			return nil
+		}
+		refused, err := c.mintAuditDeploymentLocked(ctx, res)
+		if res.Fingerprint == "" {
+			// Another replica may have stored an id meanwhile (on SQLite the
+			// lock is per process): adopt it rather than fail.
+			if fp, aerr := c.adoptAfterLostMint(ctx); aerr == nil && fp != "" {
+				res.Fingerprint = fp
+				return nil
+			}
+		}
+		res.Refused = refused
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if res.Refused != "" {
+		log.Printf("SECURITY: the audit trail was not bound to a deployment id; it keeps the pre-binding artifact forms and binding is retried on the next start: %s", res.Refused)
+	}
+	return res, nil
+}
+
+// adoptAfterLostMint reloads the seal record, adopting the stored id, after a
+// mint that did not bind this process; "" when the row holds no usable id.
+func (c *KeyorixCore) adoptAfterLostMint(ctx context.Context) (string, error) {
+	c.setAuditDeploymentID("")
+	set, err := c.loadAuditSeals(ctx)
+	if err == nil {
+		err = c.adoptAuditDeploymentIDInto(ctx, set)
+	}
+	if err != nil || set.problem != "" {
+		return "", err
+	}
+	return c.AuditDeploymentFingerprint(), nil
+}
+
+// mintAuditDeploymentLocked is BindAuditDeployment's write under the lock.
+func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditDeploymentBinding) (refused string, err error) {
+	keyed := c.AuditCheckpointsAvailable()
+	var cp *models.AuditCheckpoint
+	var anchor *storage.AuditChainAnchor
+	var st *auditVerifyState
+	if keyed {
+		// Everything is authenticated under the unbound (v2) binding first.
+		if cp, anchor, err = c.auditCheckpointCandidate(ctx); err != nil {
+			if errors.Is(err, ErrAuditCheckpointRefused) {
+				return err.Error(), nil
+			}
+			return "", err
+		}
+		var rejected *auditVerifyRejection
+		if st, rejected, err = c.loadAuditVerifyStateForWrite(ctx); err != nil {
+			return "", err
+		}
+		if rejected != nil {
+			return "the audit verification state cannot be trusted: " + rejected.Reason, nil
+		}
+		if st.detected != nil {
+			// A gap not yet recorded: the verification tick records it first.
+			return "the audit verification state cannot be continued: " + st.detected.Reason, nil
+		}
+		if !st.stored.found {
+			st = nil // nothing saved before binding, nothing to re-save
+		}
+	}
+
+	id, err := newAuditDeploymentID()
+	if err != nil {
+		return "", err
+	}
+	// From here every signature is v3 under id; on a failure the process goes
+	// back to unbound, unless the commit happened (a lost acknowledgement).
+	c.setAuditDeploymentID(id)
+	bound := false
+	defer func() {
+		if !bound {
+			c.setAuditDeploymentID("")
+		}
+	}()
+	if st != nil {
+		if err := c.prepareAuditVerifyStateSave(ctx, st); err != nil {
+			return "", err
+		}
+	}
+	marker := buildAuditEvent(ctx, auditDeploymentBoundEvent, nil, nil, nil, "", auditDeploymentBoundText(id), "")
+	marker.EventTime = c.now()
+	write := func(tx storage.Storage) error {
+		swapped, err := tx.CompareAndSetSystemMetadata(ctx, auditDeploymentIDKey, "", false, id)
+		if err != nil {
+			return fmt.Errorf("store the audit deployment id: %w", err)
+		}
+		if !swapped {
+			return errAuditDeploymentMintLost
+		}
+		if err := c.deploymentMintHook("row"); err != nil {
+			return err
+		}
+		// audit-direct-ok: the server's start-up writes this system marker before any request
+		// exists, so no machine identity can be the actor.
+		if err := tx.LogAuditEvent(ctx, marker); err != nil {
+			return fmt.Errorf("append the deployment binding marker: %w", err)
+		}
+		if err := c.deploymentMintHook("marker"); err != nil {
+			return err
+		}
+		if anchor != nil {
+			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak); err != nil {
+				return fmt.Errorf("re-sign the retention anchor: %w", err)
+			}
+			if err := c.deploymentMintHook("anchor"); err != nil {
+				return err
+			}
+		}
+		if st != nil {
+			// The checkpoint row's id exists only now, inside the transaction.
+			st.Bind = auditVerifyBinding{CheckpointID: cp.ID, HighWater: cp.ChainedEvents}
+			if err := c.storeAuditVerifyStateOn(ctx, tx, st); err != nil {
+				return fmt.Errorf("re-save the verification state: %w", err)
+			}
+			if err := c.deploymentMintHook("state"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if keyed {
+		if cp.Signature, err = c.signCheckpoint(cp); err != nil {
+			return "", err
+		}
+		err = c.commitAuditCheckpointWith(ctx, cp, write)
+	} else {
+		err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return write(tx) })
+	}
+	if err != nil {
+		// A lost acknowledgement may hide a commit: the row decides.
+		row, found, rerr := c.storage.GetSystemMetadata(ctx, auditDeploymentIDKey)
+		if rerr != nil {
+			return "", errors.Join(err, rerr)
+		}
+		if !found || row != id {
+			return "", fmt.Errorf("bind the audit trail to a deployment id: %w", err)
+		}
+		log.Printf("audit trail bound to deployment %s (the commit's acknowledgement was lost: %v)", auditDeploymentFingerprint(id), err)
+	}
+	bound = true
+	if st != nil {
+		c.bumpAuditVerifyGen(st.Gen)
+		c.observeAuditVerifyState(st)
+		c.reportAuditVerifyStateEvents(ctx, st, nil, nil)
+	}
+	res.Fingerprint, res.Minted = auditDeploymentFingerprint(id), true
+	log.Printf("audit trail bound to deployment %s (marker audit event #%d)", res.Fingerprint, marker.ID)
+	return "", nil
+}

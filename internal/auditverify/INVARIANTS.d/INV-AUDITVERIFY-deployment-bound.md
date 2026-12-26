@@ -17,6 +17,6 @@
   APIs only, VALID on the verifier before #5291), `TestDeploymentV3_*` (exact bytes),
   `TestAuditDeploymentBinding_*`, `TestCheckpointCanonicalV3_ExactByteFormat`,
   `TestAuditRetentionAnchorCanonicalV3_ExactByteFormat`,
-  `TestAuditHighWaterV3_ExactByteFormatAndRoundTrip` (`internal/core`). **Not
-  covered**: nothing mints an id yet (DEPLOYBIND-2), and restore does not yet compare a
-  bundle's id with the target's.
+  `TestAuditHighWaterV3_ExactByteFormatAndRoundTrip` (`internal/core`). The server's
+  first start after the upgrade mints the id (INV-CORE-audit-deployment-minted-atomically).
+  **Not covered**: restore does not yet compare a bundle's id with the target's.
