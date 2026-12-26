@@ -1,0 +1,1 @@
+deploy/nginx_access_log_mask_test.go	web/nginx.conf,deploy/helm/keyorix/**	the access-log masking rules in web/nginx.conf and in the web ConfigMap and Ingress rendered from the Helm chart (helm template; skipped when helm is absent)
