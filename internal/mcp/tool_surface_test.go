@@ -18,8 +18,11 @@ import (
 // lease tool) or a parameter must update rows MCP-5 and MCP-6 in
 // docs/security/threat-models/mcp-server.md in the same PR.
 var wantToolSurface = map[string][]string{
-	"keyorix_get_secret":   {"ref"},
-	"keyorix_list_secrets": {"environment", "project"},
+	"keyorix_get_secret":        {"ref"},
+	"keyorix_list_secrets":      {"environment", "project"},
+	"keyorix_issue_lease":       {"ref", "ttl_seconds"},
+	"keyorix_revoke_lease":      {"lease_id"},
+	"keyorix_what_can_i_access": {},
 }
 
 // credentialParamWords are substrings that must not appear in any tool parameter
