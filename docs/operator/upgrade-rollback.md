@@ -104,7 +104,7 @@ the open `release-blocker` issues (separate steps above and in [RELEASING.md](..
 |---|---|---|---|
 | v0.96.0, v0.96.1, v0.96.3 | 2 | 2 | any v0.96.x |
 | v0.97.0 | 10 | 3 | v0.96.x or newer; once it has started, **no** v0.96.x binary starts on that database again |
-| `main` | 18 | 16 | v0.96.x or newer; same one-way rule. Once a database has been migrated to epoch 18 (or 17, or 16), a v0.96.x or v0.97.0 binary, or a `main` build at epoch 15, no longer starts on it (their epoch is below the floor 16), so there is no rolling back to them without restoring a pre-upgrade backup ([audit-restart-rolling-update.md](../upgrading.d/audit-restart-rolling-update.md)). The number is `currentSchemaEpoch` in `internal/storage/factory_schema_epoch.go`; `scripts/release/check-release-numbers.sh` fails when this row differs from it |
+| `main` | 18 | 16 | v0.96.x or newer; same one-way rule. Once a database has been migrated to epoch 18 (or 17, or 16), a v0.96.x or v0.97.0 binary, or a `main` build at epoch 15, no longer starts on it (their epoch is below the floor 16), so there is no rolling back to them without restoring a pre-upgrade backup ([UPGRADING.md §6zzp](../UPGRADING.md#6zzp-audit-segment-restart-schema-epoch-16-stop-every-older-replica-first), [§7](../UPGRADING.md#7-rollback)). The number is `currentSchemaEpoch` in `internal/storage/factory_schema_epoch.go`; `scripts/release/check-release-numbers.sh` fails when this row differs from it |
 
 The schema epoch and the floor are stored in `system_metadata`. A server
 refuses to start when the floor recorded there is above its own epoch. Between v0.96.1
@@ -117,7 +117,10 @@ TOTP format change. This was checked as follows:
 
 So within v0.96.x you can swap the binary or image in either direction (§4A). Going
 from v0.96.x to v0.97.0 is one-way for the binary: going back means restoring a
-backup (§4B and [UPGRADING.md §6q](../UPGRADING.md)). The v0.96.x binary refuses with
+backup (§4B and [UPGRADING.md §6q](../UPGRADING.md)). Going from v0.97.0 to `main` is
+one-way in the same way: the v0.97.0 binary does not start on a database `main` has started
+against (floor 16), and the only way back is a restore of the pre-upgrade backup (§4B,
+[UPGRADING.md §7](../UPGRADING.md)). The v0.96.x binary refuses with
 `database declares a minimum compatible schema epoch of 3 (database schema epoch 10), above this binary's schema epoch 2`
 and exits 1 (run against a database the current binary had migrated, with the v0.96.3 release binary).
 
@@ -232,8 +235,8 @@ docker compose pull
 docker compose up -d
 ```
 
-This path does not exist across a schema-floor change: v0.97 → v0.96.x is refused at
-start (§1). Use 4B there.
+This path does not exist across a schema-floor change: v0.97 → v0.96.x and main → v0.97.0
+are refused at start (§1). Use 4B there.
 
 With incremental audit verification on, rolling the binary back to a release older than
 the audit verification state discontinuity (see the changelog) and upgrading again leaves
@@ -251,16 +254,33 @@ for what happened in between.
 
 **Rolling back to the v0.97.0 binary (not covered by the runs above).** The commands in
 this section were verified on v0.96.1 → v0.96.3. For a v0.97.0 binary and a database a
-later build (main) has started against, the in-place forms below do not work: the
-v0.97.0 binary refuses the target with `this binary's DEK rotation is older than the one
-this database's servers use: this database records DEK rotation protocol 3 ..., this
-binary implements 2`, even with `--overwrite-existing --replace-existing-data
---allow-rollback`. Restore into a fresh, empty data directory (SQLite) or a new, empty
-database (PostgreSQL) with the v0.97.0 binary, then run `admin verify-audit`. That was
-run on the v0.97.0 release assets on both backends; PostgreSQL has no audit high-water
-witness, so `--allow-rollback` is not asked for there. The evidence is in
-[upgrade-drill-v0.97.0-to-main.md](../operations/upgrade-drill-v0.97.0-to-main.md)
-(sections 3.2, 4.2 and 4.4); [UPGRADING.md](../UPGRADING.md) §7 has the rule.
+later build (main) has started against, the in-place forms below do not work. The v0.97.0
+binary does not start on that database (floor 16), and its restore refuses the target with
+`this binary's DEK rotation is older than the one this database's servers use: this
+database records DEK rotation protocol 4 ..., this binary implements 2`, even with
+`--overwrite-existing --replace-existing-data --allow-rollback`. Restore into a fresh,
+empty data directory (SQLite) or a new, empty database (PostgreSQL) with the v0.97.0
+binary, then run `admin verify-audit` with it. On PostgreSQL `--allow-rollback` is asked
+for only if the restore finds a reference that is ahead of the archive: events in the
+target, the `.audit-highwater-witness` file an earlier restore left beside the first key
+file, or the newest anchor in `audit.anchor_publication.dir` / `--anchor-dir`. Into an
+empty database on a host with none of them it is not asked for; do not add it in advance.
+The record of the drill of 2026-12-05 is
+[upgrade-drill-v0.97.0-to-main.md](../operations/upgrade-drill-v0.97.0-to-main.md); it is
+superseded for the binary swap. [UPGRADING.md](../UPGRADING.md) §7 has the rule.
+
+**Before you roll back, and what never to run.** [UPGRADING.md](../UPGRADING.md) §7 has the
+full checklist. The two points that cost operators most:
+
+- Stop every server and replica of the new release first, and keep the upgraded database and
+  key files aside.
+- **Run no old-binary command against the upgraded database.** The old `admin backup` exits 0
+  and writes an incomplete archive, the old `admin verify-audit` reports BROKEN on a healthy
+  database, and `admin validate` exits 0 where the server refuses to start. Take no "one more
+  backup" with the old binary; the pre-upgrade archive is the one that counts. After the
+  restore, a configuration without a `ratelimit` block or `session.absolute_ttl` runs on
+  v0.97.0 without the rate limiter and without the 12 hour session ceiling: add both to the
+  file.
 
 **Into fresh volumes (a replacement host, or after `docker compose down -v`).** Use the
 old release's pins and follow SELF_HOSTING.md §5, "Restore" (`docker compose run ...
@@ -293,9 +313,11 @@ docker compose up -d
 - **`--allow-rollback`** was passed in this run because this host's audit trail is ahead
   of the archive; without it a restore that sees the trail ahead refuses: `refusing to
   restore: this backup's audit trail (N event(s)) is M event(s) BEHIND this host's own
-  last known state`. PostgreSQL has no audit high-water witness
-  ([known-limitations.md](known-limitations.md), #5016), so on the v0.97.0 binary, into
-  an emptied database, it is not asked for.
+  last known state`. The server keeps no audit high-water witness on PostgreSQL
+  ([known-limitations.md](known-limitations.md), #5016), but the restore also compares
+  the archive with the events in the target, a witness file an earlier restore left
+  beside the first key file, and the anchor directory, so into an emptied database on a
+  host with none of them the flag is not asked for. Add it only when the refusal appears.
 - **Dropping the schema** works on the bundled `postgres` service, where `keyorix` owns
   the database. On a managed PostgreSQL where the role does not own `public`, drop and
   recreate the database instead.
