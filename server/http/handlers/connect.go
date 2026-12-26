@@ -1,7 +1,9 @@
 // connect.go — HTTP handlers for Keyorix Connect (ADR-043): list configured
 // external-store connectors and proxy an authorized, audited read-through of a
-// secret. Both are gated by connect.read in the router (ADR-044); values are never
-// persisted.
+// secret. Both are gated by connect.read (ADR-044): the router refuses a caller
+// that holds it nowhere, and the handlers apply the per-connector gate
+// (core.AuthorizeConnectRead / ConnectReadAuthorityFor: global, or the connector's
+// owning project). Values are never persisted.
 package handlers
 
 import (
@@ -40,6 +42,21 @@ func isSafeConnectError(err error) bool {
 		errors.Is(err, core.ErrConnectRefNotPermitted)
 }
 
+// connectReadForbidden writes the connect.read gate's 403 with the same body as
+// the route gate (server/middleware forbiddenResponse) and its fixed text
+// (core.ConnectReadDeniedMessage), so the answer is the same for another
+// project's connector, a name that does not exist and a caller without
+// connect.read anywhere.
+func connectReadForbidden(w http.ResponseWriter) func() {
+	return func() {
+		w.Header().Set(hdrContentType, mimeApplicationJSON)
+		w.WriteHeader(http.StatusForbidden)
+		_ = encodeJSONResponse(w, map[string]any{
+			"error": "Forbidden", "message": core.ConnectReadDeniedMessage, "code": http.StatusForbidden,
+		})
+	}
+}
+
 // ConnectHandler serves the /connect federation endpoints.
 type ConnectHandler struct {
 	coreService *core.KeyorixCore
@@ -59,7 +76,16 @@ func (h *ConnectHandler) ListConnectors(w http.ResponseWriter, r *http.Request) 
 		sendError(w, "Unauthorized", errUserContext, http.StatusUnauthorized, nil)
 		return
 	}
-	names, err := h.coreService.ConnectReadableConnectorNames(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID())
+	authority, err := h.coreService.ConnectReadAuthorityFor(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID())
+	if refuseUnlessAuthorized(w, r, authority.Allowed(), err, connectReadForbidden(w)) {
+		return
+	}
+	// The project path answers for each project it covers, so each one's MFA
+	// policy applies (ADR-037), as on a project route; the global path has none.
+	if !authority.Global && middleware.RefuseProjectsMFA(w, r, h.coreService, authority.Projects) {
+		return
+	}
+	names, err := h.coreService.ConnectListableConnectorNames(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), authority)
 	if err != nil {
 		log.Printf("Error listing readable connectors: %v", err)
 		sendError(w, "ConnectError", clientSafe(err), http.StatusInternalServerError, nil)
@@ -93,6 +119,13 @@ func (h *ConnectHandler) ReadSecret(w http.ResponseWriter, r *http.Request) {
 	ref := body.Ref
 	if ref == "" {
 		sendError(w, "InvalidParameter", "ref is required in the request body", http.StatusBadRequest, nil)
+		return
+	}
+	allowed, mfaProjectID, err := h.coreService.AuthorizeConnectRead(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), name)
+	if refuseUnlessAuthorized(w, r, allowed, err, connectReadForbidden(w)) {
+		return
+	}
+	if middleware.RefuseProjectMFA(w, r, h.coreService, mfaProjectID) {
 		return
 	}
 	value, err := h.coreService.ReadFederatedSecret(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), name, ref)

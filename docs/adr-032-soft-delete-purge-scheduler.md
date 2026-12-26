@@ -50,6 +50,8 @@ idempotent.
 
 - Operators get a real retention lifecycle: a configurable grace period, then
   permanent removal — the GDPR/NIS2 "erasure after grace" story, opt-in.
+  **"Permanent removal" means removal from the live database only: see "Decision note
+  2026-12-25" at the end of this ADR.**
 - Default-off means no behaviour change for anyone who doesn't enable it, and no
   surprise data loss.
 - The purge is irreversible by design; the retention window is the only safety
@@ -87,3 +89,37 @@ a rolling upgrade must not leave epoch-1 replicas running after the first epoch-
 migrates (they exit at their next start, and a one-release rollback is no longer possible
 without restoring the database). Secrets deleted before the upgrade have no `purge_at`
 and follow the live window, so the UI states that date can still move.
+
+## Decision note 2026-12-25 (Andrei; INFOSEC-DOCS-DATA-1): what a purge removes, and what it does not
+
+The body and the Consequences above say "actually removed" and "permanent removal". Both are
+true of the live database only. This is the sentence we tell a customer about deletion, decided
+by Andrei on 2026-12-25 (audit FABLE-INFOSEC-DATA-1, findings F2 and F3); nothing stronger is
+supported by the code today:
+
+> A deleted secret can be restored for the retention period (30 days by default). After that, if
+> the purge job is enabled (it is off by default), the secret and all its versions are removed from
+> the live database. Copies remain in every backup taken before the purge, for as long as you keep
+> those backups, and in any system the value was exported or synced to. The audit trail keeps the
+> record that the secret existed and who used it.
+
+What each part rests on (checked on `origin/main` `f83c692a2`):
+
+- 30 days by default: `SoftDeleteConfig.GetRetentionDays` (`internal/config/config_retention.go`);
+  the purge job is opt-in, `PurgeConfig.Enabled` defaults to false (decision above).
+- The secret and all its versions: `PurgeDeletedSecretsBefore`
+  (`internal/storage/store/local_purge.go`) deletes the `secret_versions` rows, dependency
+  edges and ACL grants in the same transaction as the secret node (correction 2026-12-24 above).
+- Copies in backups: a backup archive holds the database and the wrapped DEK, and opens with the
+  master passphrase (or KMS key) that was current when it was taken. No later purge, DEK rotation
+  or passphrase change reaches an archive (`docs/operator/known-limitations.md`, "A backup archive
+  is bound to the master passphrase it was taken under"). Keyorix has no archive retention of its
+  own: how long archives are kept is the operator's setting.
+- The audit trail: `audit_events` and `secret_access_logs` keep naming a purged secret
+  (`backupfmt.HistoricalReferences`, `internal/backupfmt/historical_refs.go`); the purge does not
+  touch audit rows.
+
+Consequences of this note: a value is destroyed only when the last archive taken before the purge
+is destroyed; a value that leaked is rotated at its source, not deleted. The customer-facing text
+and the remaining detail (database free pages, WAL, old versions, personal data in audit rows)
+are in [data-lifecycle.md](data-lifecycle.md).

@@ -111,6 +111,28 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Tracked: [pilot-runbook-gaps.md](pilot-runbook-gaps.md) row 4c. Fix trigger: none set.
   - Proof: `scripts/drills/kek-archive.sh`, run 2026-12-04 at `dc3955cea` on SQLite and on
     PostgreSQL: `KEK ARCHIVE DRILL PASSED` (steps A to D).
+  - After a leaked passphrase: the four steps in order are in
+    [key-rotation-runbook.md](key-rotation-runbook.md#leaked-master-passphrase-the-response-in-order),
+    section 1. Every archive taken before the DEK rotation stays readable with the leaked
+    passphrase.
+- **After a restore, dynamic credentials issued since the archive are not tracked.** A restore
+  puts back the lease table as the archive holds it. A database user issued after the archive
+  still exists on its target, but no lease row names it, and the expiry sweep, the lease lists
+  and revocation all start from the lease table (`ListExpiredActiveLeases`,
+  `internal/storage/store/local_dynamic.go`), so nothing in Keyorix will ever revoke it. A lease
+  revoked after the archive reads `active` again although its user is already gone from the
+  target; its later revocation finds nothing to drop.
+  - You see: nothing. The restore reports success and the lease views show the archive's state.
+  - Data or access: a PostgreSQL role is created with `VALID UNTIL` (the lease's expiry), so it
+    stops logging in at that time, but the role stays. MySQL, MongoDB and Redis users have no
+    expiry on the target: an untracked one keeps working until someone drops it. AWS STS, Azure
+    and GCP credentials and Kubernetes tokens expire on their own lifetime; a revocable Kubernetes
+    lease also leaves its bound Secret in the namespace.
+  - Workaround: after a restore, on each target list the users whose names start with `kx_dyn_`
+    (PostgreSQL, MySQL, MongoDB, Redis) and drop those that no `active` lease in the restored
+    database names as its role name; in Kubernetes, delete the `keyorix-dyn-*` Secrets that no
+    `active` lease names.
+  - Tracked: no issue; audit FABLE-INFOSEC-DATA-1, finding F5. Fix trigger: none set.
 - **No warning when replicas use the password KEK provider without a shared `kek.salt`.** Every
   replica must have the same master passphrase **and** the same `kek.salt` and DEK file
   (ADR-039). Nothing checks this when the configuration is loaded: a replica that is missing

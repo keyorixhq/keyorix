@@ -123,6 +123,13 @@ var historicalReferences = []HistoricalReference{
 			"would let the connector silently re-resolve its configured project name at the next boot, onto a " +
 			"project recreated under that name",
 	},
+	{
+		Table: "dynamic_secret_leases", Column: "issued_by_user_id", Parent: "users",
+		Why: "the issuer of a lease is attribution for the agent access view (ADR-061 A1 §4), kept with the lease " +
+			"record. It is not an authority grant: revoke-own also needs the random lease id (returned only to its " +
+			"issuer) and only removes access, so a reused user id gains nothing; nullifying it would erase who issued " +
+			"the credential",
+	},
 }
 
 // HistoricalReferences returns the columns CheckDanglingReferences skips.

@@ -79,8 +79,20 @@ mkdir -p "$MUTATION_STATE_DIR"
 # substitutions -- under set -e the assignment then exited 127 before any
 # package was measured (FENCE-VERIFY-1; run_mutation_packages_test.py).
 PACKAGES=$(cat <<'EOF'
-# internal/core: timeout coefficient 6, from the 2026-11 mutation-run speed study (2-worker configuration)
-internal/core|core|6
+# internal/core: too large for one gremlins pass to finish inside the weekly window on this box --
+# the Nov-10 run OOM-killed at 24 min, the Nov-17 run ran 1d13h CPU time before being killed and
+# never produced a result, and both the timer and service were masked on 2026-11-18 as a stopgap
+# that was never followed up (found 2026-12-26). Split into 4 passes over disjoint file subsets
+# (group_spec field below, "idx/count") instead of raising resources further -- a mutation run's
+# total work is proportional to mutant count, which is proportional to source lines, so quartering
+# the lines quarters the work. Group membership is computed at run time from the live file list
+# (see the group_spec handling below), not a hand-maintained list, so it never drifts as files are
+# added or removed. Timeout coefficient 6 carried over from the 2026-11 mutation-run speed study
+# (2-worker configuration); no efficacy floor yet -- first baseline for all 4 groups.
+internal/core|core-a|6|||0/4
+internal/core|core-b|6|||1/4
+internal/core|core-c|6|||2/4
+internal/core|core-d|6|||3/4
 internal/storage/store|storage-store
 # internal/keyfiles: efficacy 100% (185 killed, no survivors) after RELEASE-MUTATION-CHECKS-DEC-1 (was 93.55)
 internal/keyfiles|keyfiles||100
@@ -122,7 +134,7 @@ git reset --hard origin/main --quiet
 
 below_floor=0
 
-while IFS='|' read -r pkg label timeout_coef min_efficacy min_efficacy_pg; do
+while IFS='|' read -r pkg label timeout_coef min_efficacy min_efficacy_pg group_spec; do
   [[ -z "$pkg" ]] && continue
   case "$pkg" in \#*) continue ;; *) ;; esac
   if [[ -n "${KEYORIX_TEST_PG_DSN:-}" && -n "${min_efficacy_pg:-}" ]]; then
@@ -131,6 +143,30 @@ while IFS='|' read -r pkg label timeout_coef min_efficacy min_efficacy_pg; do
   timeout_args=()
   if [[ -n "${timeout_coef:-}" ]]; then
     timeout_args=(--timeout-coefficient "$timeout_coef")
+  fi
+
+  # A package too large for one gremlins pass to finish in the weekly window is split into
+  # several disjoint-file passes (group_spec = "idx/count", e.g. "0/4"). Membership is computed
+  # here from the live, sorted file list -- round-robin by alphabetical index -- not from a
+  # hand-maintained manifest, so a file added or removed from the package needs no companion edit
+  # here: it is picked up by whichever pass's turn it is next run. Each pass excludes every file
+  # that round-robin assigns to a different group, via gremlins' own --exclude-files regexp.
+  exclude_args=()
+  if [[ -n "${group_spec:-}" ]]; then
+    group_idx="${group_spec%%/*}"
+    group_count="${group_spec##*/}"
+    mapfile -t pkg_files < <(cd "$KEYORIX_REPO" && git ls-files "$pkg"/*.go | grep -v '_test\.go$' | LC_ALL=C sort)
+    exclude_basenames=()
+    for i in "${!pkg_files[@]}"; do
+      if (( i % group_count != group_idx )); then
+        exclude_basenames+=("$(basename "${pkg_files[$i]}")")
+      fi
+    done
+    if (( ${#exclude_basenames[@]} > 0 )); then
+      exclude_regex=$(printf '%s\n' "${exclude_basenames[@]}" | sed 's/[.[\*^$()+?{}|\\]/\\&/g' | paste -sd'|' -)
+      exclude_args=(--exclude-files "(^|/)(${exclude_regex})\$")
+    fi
+    echo "=== $(date -u +%FT%TZ) $label: group $group_spec of ./$pkg -- $(( ${#pkg_files[@]} - ${#exclude_basenames[@]} )) of ${#pkg_files[@]} files kept ==="
   fi
 
   echo "=== $(date -u +%FT%TZ) mutation-testing ./$pkg ($label) ==="
@@ -149,7 +185,7 @@ while IFS='|' read -r pkg label timeout_coef min_efficacy min_efficacy_pg; do
   fi
 
   set +e
-  gremlins unleash --workers "$MUTATION_WORKERS" ${timeout_args[@]+"${timeout_args[@]}"} -o "$result_json_tmp" "./$pkg" \
+  gremlins unleash --workers "$MUTATION_WORKERS" ${timeout_args[@]+"${timeout_args[@]}"} ${exclude_args[@]+"${exclude_args[@]}"} -o "$result_json_tmp" "./$pkg" \
     >"$MUTATION_STATE_DIR/last-$label.log" 2>&1
   status=$?
   set -e

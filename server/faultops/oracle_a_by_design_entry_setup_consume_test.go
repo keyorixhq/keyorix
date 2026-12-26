@@ -46,7 +46,7 @@ var setupConsumeDecidedTuples = map[string][]struct {
 		{"GetUser", allThreeKinds}, {"RecentPasswordHashes", panicOnly},
 		{"GetUserRoles", allThreeKinds}, {"GetUserPermissions", allThreeKinds},
 		{"WithTransaction", errorAndPanic}, {"MarkSetupTokenConsumed", allThreeKinds},
-		{"SetPasswordHash", allThreeKinds}, {"SetAccountState", allThreeKinds},
+		{"SetPasswordHash", allThreeKinds}, {"SetAccountStateIfMatches", allThreeKinds},
 		{"RevokeAllPersonalAccessTokensForUser", allThreeKinds}, {"CreateSession", allThreeKinds},
 	},
 }

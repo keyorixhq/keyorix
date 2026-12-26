@@ -60,7 +60,10 @@ ran `keyorix-server admin encryption rotate` (full DEK re-encryption sweep)
 (On PostgreSQL the line `DEK rotation: encrypted writes are now refused on every replica; waiting 10s for
 replicas to observe it` comes right after the `🔄 Rotating DEK ...` line and the sweep starts 10 seconds
 later; the rest is the same. The last summary line is the dry run's. Exit status 0. "all 2
-re-encrypted values" counts the secret version and the MFA secret.)
+re-encrypted values" counts the secret version and the MFA secret. The `api_tokens` and `api_clients`
+counters are 0 on a current install: they count only legacy rows from before the service-account
+API was removed. `password_resets` is 0 too: no current code path creates a password-reset row, so it
+counts only rows left over from older versions.)
 
 A kill at any point during this is safe — the design guarantees exactly one of the old or
 new DEK stays consistently active and every row stays decryptable under it, never a
@@ -125,6 +128,13 @@ database is not reachable, `rotate-kek` fails with
 `cannot connect to the database to check for a running server`, although only key files change.
 Bring the database up first; `--force` is not a fix for this (see the runbook).
 `admin encryption migrate-provider` opens it the same way.
+
+With replicas on PostgreSQL, run it offline: stop every replica (on every host), run
+`rotate-kek` (or `migrate-provider`) without `--force`, then start the replicas with the new key
+files. On PostgreSQL both commands refuse `--force` while the database's lock is held
+(`--force cannot override it for a KEK change on PostgreSQL`): a replica left on the old key
+files would keep signing audit checkpoints under the old key and audit verification would read
+BROKEN on every replica.
 
 ```bash
 keyorix-server admin encryption rotate-kek --config ./keyorix.yaml --confirm --new-passphrase-file ./new_master_password

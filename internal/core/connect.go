@@ -24,13 +24,16 @@ import (
 const EventConnectSecretRead = "connect.secret_read"
 
 // ConnectReadDeniedMessage is the refusal text of the connect.read gate on the
-// Connect read routes, REST (router.go) and gRPC (ConnectService). connect.read is
-// checked at global scope and a machine identity can only hold roles in its own
-// project (AssignMachineRole), so Connect is closed to machine identities
-// (F-082-1). The text says so instead of a bare "insufficient permissions". It is
-// one fixed text for every refusal and names no connector or project.
-const ConnectReadDeniedMessage = "Insufficient permissions: Keyorix Connect needs the connect.read permission at global scope. " +
-	"Machine identities hold roles only in their own project, so they cannot use Connect; use a user account or an unrestricted personal access token."
+// Connect read routes, REST (router.go and the Connect handlers) and gRPC
+// (ConnectService). The gate (AuthorizeConnectRead, connect_read_gate.go) passes a
+// caller that holds connect.read at global scope or in the project that owns the
+// connector, through a role that lists the permission. The text says so instead of
+// a bare "insufficient permissions" (F-082-1). It is one fixed text for every
+// refusal and names no connector or project, so it is the same for another
+// project's connector and for a name that does not exist.
+const ConnectReadDeniedMessage = "Insufficient permissions: Keyorix Connect needs the connect.read permission, " +
+	"held at global scope or in the project that owns the connector, through a role that lists connect.read. " +
+	"No built-in project role includes it; ask an administrator to grant it."
 
 // connectEffectiveNow returns a wall-clock reading that never regresses
 // relative to what this KeyorixCore has already observed for Connect
@@ -309,8 +312,9 @@ func (c *KeyorixCore) connectOwnershipSatisfied(ctx context.Context, actorType s
 }
 
 // ReadFederatedSecret proxies a read of ref from the named external-store connector
-// and audits it. The caller (transport layer) must have already enforced the global
-// connect.read permission; actorType ("user" / "machine_identity") and principalID
+// and audits it. The caller (transport layer) must have already passed the
+// connect.read gate for this connector (AuthorizeConnectRead: global, or the
+// connector's owning project); actorType ("user" / "machine_identity") and principalID
 // identify the caller for per-reference RBAC (ADR-045). The audit events this writes
 // are stamped with actorType directly (via WithActorType) rather than trusting that
 // the caller's ctx already carries the matching tag — a machine-identity read must be
@@ -363,8 +367,8 @@ func (c *KeyorixCore) ReadFederatedSecret(ctx context.Context, actorType string,
 	owner := c.connectOwnership[connectorName]
 	projectID := connectAuditProjectID(owner)
 
-	// ADR-082 §E authorization order: connect.read (enforced by the transport layer
-	// before this function is ever called) → ownership → ConnectRefGrant delegation
+	// ADR-082 §E authorization order: connect.read (AuthorizeConnectRead, enforced
+	// by the transport layer before this function is ever called) → ownership → ConnectRefGrant delegation
 	// → deny. Every branch below is now audited (ADR-082 branch 3) — the deny
 	// branches were deliberately unaudited through branch 2; that gap is what this
 	// branch closes.
