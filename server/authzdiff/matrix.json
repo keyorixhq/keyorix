@@ -5403,7 +5403,7 @@
     {
       "key": "REST GET /api/v1/version",
       "layer": "rest",
-      "handler": "handlers.MakeVersionHandler(cfg)",
+      "handler": "handlers.MakeVersionHandler()",
       "gated": false,
       "mutating": false,
       "secret_reading": false,

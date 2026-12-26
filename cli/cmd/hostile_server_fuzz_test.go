@@ -85,7 +85,7 @@ const hostileCtxDeadline = 400 * time.Millisecond
 
 func FuzzCLIHostileServer(f *testing.F) {
 	// Seeds: a valid version reply, and the hostile shapes this target exists for.
-	f.Add(200, uint8(0x00), []byte(`{"api_version":3,"minimum_cli_version":"1.0.0"}`))
+	f.Add(200, uint8(0x00), []byte(`{"api_version":3}`))
 	f.Add(404, uint8(0x00), []byte(``))                                                      // old-server warning path
 	f.Add(500, uint8(0x40), []byte("{\"error\":\"boom\",\"message\":\"\x1b[31minjected\"}")) // escape in message
 	f.Add(403, uint8(0x00), []byte(`{"error":"Forbidden","message":"no"}`))                  // exit-code 4
@@ -268,8 +268,7 @@ func (s hostileSpec) isCleanParseable() bool {
 	// Must decode as the version struct (json.Unmarshal into a struct of pointers
 	// tolerates missing fields but not malformed JSON).
 	var dest struct {
-		ApiVersion        *int    `json:"api_version,omitempty"`
-		MinimumCliVersion *string `json:"minimum_cli_version,omitempty"`
+		ApiVersion *int `json:"api_version,omitempty"`
 	}
 	return jsonValid(s.effectiveBody(), &dest)
 }

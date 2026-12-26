@@ -71,11 +71,14 @@ Format: `INV-CLI-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
 
 ## Version skew (ADR-108 Decision 3)
 
-- **INV-CLI-09** `minimum_cli_version` is a hard policy floor (different major, or below floor
-  → `Refuse: true`); `api_version` is a soft epoch-drift signal (server ahead → "upgrade
-  available" warning; CLI ahead → "server too old" warning). Checked on EVERY command via
-  `apiClientWithSkewCheck`, not just `login`/`status`. Guard: `cli/internal/skew/skew_test.go`
-  (26 cases per ADR-108's own conformance table), `skew_fuzz_test.go`.
+- **INV-CLI-09** No version ever refuses a command (ADR-108 Amendment 2, CLI-VERSION-SIGNAL-1;
+  this replaces the old `minimum_cli_version` floor, which is removed from the server, its
+  config and `GET /api/v1/version`, and the `cli/internal/skew` package that enforced it). The
+  server's API epoch, read from the `Keyorix-Api-Version` header on every response, gives at
+  most one stderr line per run naming the side to update; the answer, stdout and exit code are
+  unchanged. Guard: `cli/internal/apiclient/version_signal_test.go:TestVersionSignal_NeverRefuses`,
+  `cli/cmd/doctor_test.go:TestDoctor_VersionCompatibility` (an older server's floor is ignored);
+  see INV-CLI-version-signal-informs-only.
 - **INV-CLI-10** The old-CLI config migration (`cli/internal/migrate`) copies only a server URL
   from either legacy config file, never the old API key — a different credential kind;
   the operator re-authenticates either way, never silently inheriting a stale credential. Guard:

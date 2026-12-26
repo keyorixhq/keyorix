@@ -36,7 +36,6 @@ type baselineProjection struct {
 	StorageType       string `json:"storage_type"`
 	NativeReadPoolMax int    `json:"native_read_pool_max"`
 	RequireMFA        bool   `json:"require_mfa"`
-	MinimumCLIVersion string `json:"minimum_cli_version"`
 }
 
 func project(c *Config) baselineProjection {
@@ -45,7 +44,6 @@ func project(c *Config) baselineProjection {
 		StorageType:       c.Storage.Type,
 		NativeReadPoolMax: c.Storage.Database.NativeReadPoolMax,
 		RequireMFA:        c.Security.RequireMFA,
-		MinimumCLIVersion: c.MinimumCLIVersion,
 	}
 }
 
@@ -85,7 +83,7 @@ type baselineCase struct {
 var typedDecodeCases = []baselineCase{
 	{"empty_file_is_all_defaults", ""},
 	{"comments_only_is_all_defaults", "# nothing here\n"},
-	{"minimal_scalars", "environment: staging\nminimum_cli_version: \"1.2.0\"\n"},
+	{"minimal_scalars", "environment: staging\nstorage:\n  type: sqlite\n"},
 	{"nested_typed_int", "storage:\n  type: postgres\n  database:\n    native_read_pool_max: 12\n"},
 	{"explicit_bool_false", "security:\n  require_mfa: false\n"},
 	{"explicit_bool_true", "security:\n  require_mfa: true\n"},
@@ -95,7 +93,7 @@ var typedDecodeCases = []baselineCase{
 	{"mapping_where_scalar_expected", "environment:\n  nested: x\n"},
 	{"sequence_where_mapping_expected", "storage:\n  - type\n"},
 	{"null_value_keeps_zero", "environment: ~\nstorage:\n  type: null\n"},
-	{"anchor_and_alias_scalar", "environment: &e production\nminimum_cli_version: *e\n"},
+	{"anchor_and_alias_scalar", "environment: &e production\nstorage:\n  type: *e\n"},
 	{"duplicate_known_key", "environment: a\nenvironment: b\n"},
 	{"unknown_key_is_rejected", "environment: a\nenvironmnt: typo\n"},
 	{"known_key_under_wrong_parent_is_rejected", "encryption:\n  enabled: true\n"},
@@ -160,7 +158,7 @@ var multiDocCases = []baselineCase{
 	{"comment_only_second_document", "environment: a\n---\n# nothing\n"},
 	{"second_document_wrong_type", "environment: a\n---\nstorage:\n  database:\n    native_read_pool_max: many\n"},
 	{"second_document_syntax_error", "environment: a\n---\nstorage: {type: postgres\n"},
-	{"anchor_does_not_cross_documents", "environment: &e a\n---\nminimum_cli_version: *e\n"},
+	{"anchor_does_not_cross_documents", "environment: &e a\n---\nstorage:\n  type: *e\n"},
 	{"three_documents_last_differs", "environment: a\n---\nenvironment: b\n---\nsecurity:\n  require_mfa: true\n"},
 	{"empty_input", ""},
 }

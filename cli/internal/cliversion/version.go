@@ -57,6 +57,7 @@ func commitFromSettings(settings []debug.BuildSetting) string {
 
 // TargetAPIVersion is the server REST API version (the server's internal/version.APIVersion)
 // this CLI build was written against. Bumped by hand whenever the CLI is updated to handle a
-// breaking change introduced on a new server api_version -- see internal/skew.Check's doc
-// comment for how this and Version are used together to classify version skew.
+// breaking change introduced on a new server api_version. Compared with the server's
+// Keyorix-Api-Version header by apiclient's version signal, which only reports a difference
+// (ADR-108 Amendment 2); nothing is refused because of it.
 const TargetAPIVersion = 1

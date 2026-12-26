@@ -151,7 +151,7 @@ func (f *hostileFake) snapshot() []hostileReq {
 	return append([]hostileReq(nil), f.reqs...)
 }
 
-const hostileGoodBody = `{"api_version":3,"minimum_cli_version":"1.0.0","data":[]}`
+const hostileGoodBody = `{"api_version":3,"data":[]}`
 
 func (f *hostileFake) emit(w io.Writer, p []byte) error {
 	n, err := w.Write(p)
@@ -234,7 +234,7 @@ func (f *hostileFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = f.emit(w, []byte(`{}`))
 	case devWrongTypes:
 		w.Header().Set("Content-Type", "application/json")
-		_ = f.emit(w, []byte(`{"api_version":"three","minimum_cli_version":7,"data":{"x":[1]}}`))
+		_ = f.emit(w, []byte(`{"api_version":"three","data":{"x":[1]}}`))
 	case devEmptyBody:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(200)

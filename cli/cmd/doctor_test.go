@@ -36,7 +36,7 @@ type doctorServer struct {
 func healthyDoctorServer() *doctorServer {
 	return &doctorServer{
 		healthStatus:   200,
-		versionBody:    `{"api_version":1,"minimum_cli_version":"1.0.0"}`,
+		versionBody:    `{"api_version":1}`,
 		profileStatus:  200,
 		profileBody:    `{"data":{"username":"alice","roles":["admin"]}}`,
 		auditStatus:    200,

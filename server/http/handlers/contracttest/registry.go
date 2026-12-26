@@ -238,7 +238,7 @@ var exercisingTests = map[string][]string{
 	"authRefresh":                   {"TestRefreshToken_ValidToken_S7"},
 	"healthCheck":                   {"TestHealthCheck"},
 	"getCompliancePosture":          {"TestContractPosture_GetCompliancePosture"},
-	"getVersion":                    {"TestVersionHandler_ExposesOnlySkewFields"},
+	"getVersion":                    {"TestVersionHandler_ExposesOnlyTheAPIEpoch"},
 	"listSecretACLs":                {"TestListSecretACLs_Empty", "TestGrantSecretACL_HappyPath"},
 	"systemInit":                    {"TestAuthHandler_InitSystem_Success"},
 	"exportSecretAccessLog":         {"TestExportAccessLog_JSONFormat", "TestExportAccessLog_CSVFormat"},
