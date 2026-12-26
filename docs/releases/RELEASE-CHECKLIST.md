@@ -282,10 +282,12 @@ prints `UNVERIFIED` and goes on. For the real release set the reference and make
 TRUST_FINGERPRINTS_REF=/path/to/fingerprints.ref TRUST_FINGERPRINTS_REQUIRED=1 \
   PATH="$PWD/node_modules/.bin:$HOME/go/bin:$PATH" make release VERSION=vX.Y.Z
 keyorix verify-release dist
+sh scripts/release/trust-fingerprints.sh check-binary dist/keyorix-server_$(go env GOOS)_$(go env GOARCH) /path/to/fingerprints.ref
 ```
 
 Rehearsed 2026-12-26 with a throwaway pair: a matching reference passed, a wrong digest failed
-with `refusing the release build`, no reference printed `UNVERIFIED`.
+with `refusing the release build` (`check-binary`: `refusing the build`), no reference printed
+`UNVERIFIED`.
 
 The server takes `--version` (there is no `version` subcommand). The CLI prints the
 version only: commit and date are not stamped into it (by design, see the Makefile
