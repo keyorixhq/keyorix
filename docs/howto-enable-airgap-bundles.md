@@ -54,7 +54,8 @@ keyorix bundle import ./update-1.4.0.bundle --dest /var/lib/keyorix/updates \
   --installed-version 1.3.2 --license /etc/keyorix/license.token
 ```
 
-If the licence is bound to one deployment, add `--deployment-id <id>`. A bundle older than the
+If the licence is bound to one deployment, add `--deployment-id <id>` (a label for audit and
+support that you type, not a copy control; ADR-065, amendment of 2026-12-25). A bundle older than the
 CLI is refused as a possible replay; `--allow-older-bundle` overrides that and says so in its
 output. A bundle with any entry that is not a listed regular file is refused whole.
 
