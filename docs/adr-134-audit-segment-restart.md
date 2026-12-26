@@ -914,7 +914,8 @@ New invariants with the implementation (as `INVARIANTS.d/` fragments):
    it.
 2. **#5926 fix** (Opus): a purge on a BROKEN chain must not bring the verdict back to VALID.
    It is independent of this ADR and can run in parallel with session 1. It must land before
-   session 4, because rule 7 of §10.1 uses its result.
+   session 4, because rule 7 of §10.1 uses its result. (Done: #5926 is closed, the v4
+   retention anchor with `purged_break` is on main.)
 3. **AUDIT-RESTART-FORMAT-1** (Opus):
    - registry entry 4, the genesis derivation, canonical row bytes v1;
    - seal `v: 3` kind `restart` in `internal/core` and `internal/auditverify`;
@@ -1002,7 +1003,7 @@ from the review), listed so that they can be reviewed:
 - in the unfinished state, a segment restart is allowed when the new segment is broken
   (§10.2 row 15);
 - purge, `rotate-kek` and `migrate-provider` refuse while a segment restart is unfinished;
-- the #5926 fix is its own session and lands before the command;
+- the #5926 fix is its own session and lands before the command (it has landed: v4 anchor);
 - the D7 notice covers the API list, the web banner, `keyorix audit logs`, exports and the
   evidence pack, not SIEM delivery.
 
