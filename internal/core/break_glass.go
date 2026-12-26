@@ -658,7 +658,9 @@ func (c *KeyorixCore) activateBreakGlassDegraded(
 		return nil
 	})
 	if err != nil {
-		if !errors.Is(err, storage.ErrBreakGlassAlreadyActive) {
+		// A refusal of the activation itself (already active, or the member was
+		// removed under the lock, C11) is not a database failure: pass it through.
+		if !errors.Is(err, storage.ErrBreakGlassAlreadyActive) && !errors.Is(err, ErrBreakGlassNotProjectMember) {
 			logging.Event(ctx, logging.LevelError, fmt.Sprintf("SECURITY: break-glass activation REFUSED for user %d on project %d: the audit log refused it (%v) and the degraded commit with an owed-audit record failed too (%v); %s",
 				userID, projectID, auditErr, err, BreakGlassRecoverAdminHint), "event_type", EventBreakGlassActivated)
 			return nil, refuseBreakGlass(fmt.Sprintf("%s: emergency access was NOT granted: the audit log refused the activation and it could not be recorded as owed either; %s",

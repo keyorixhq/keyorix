@@ -2,9 +2,11 @@
   (`AssignRole`, `AssignRoleWithExpiry`, both through `assignUserRole`) never commits at a
   project or environment that does not exist or is soft-deleted, and
   `TransitionDynamicSecretConfigDisabled` never commits an ENABLE of a config whose project
-  is soft-deleted. Both apply INV-STORE-21 inside their own transaction: write, then
-  `lockLiveParent` on the scope's project (and environment, when set), then roll back with
-  `storage.ErrParentDeleted` when it is gone. A DISABLE is never gated (the kill switch). A
+  is soft-deleted. Both apply INV-STORE-21 inside their own transaction: the grant writes,
+  then takes `lockLiveParent` on the scope's project (and environment, when set) and rolls
+  back with `storage.ErrParentDeleted` when it is gone; the enable takes `lockLiveParent` on
+  the project before its UPDATE (the cascade's lock order, so the two cannot deadlock on
+  PostgreSQL) and refuses with the same sentinel. A DISABLE is never gated (the kill switch). A
   global grant (project 0) has no parent to check. Why: FABLE-INFOSEC-RACE-1 C13 and C1
   (decision D-3 (a)): the callers' liveness reads ran before the write transaction, so a
   `DeleteProject` that committed in between left a role grant, or an enabled config, that

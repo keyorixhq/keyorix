@@ -205,6 +205,10 @@ func (h *CatalogHandler) AddProjectMember(w http.ResponseWriter, r *http.Request
 			status = http.StatusConflict
 		case strings.Contains(msg, "unknown role"):
 			status = http.StatusBadRequest
+		case errors.Is(err, storage.ErrParentDeleted):
+			// The store refuses a grant at a missing or soft-deleted project inside
+			// the grant's own transaction (INFOSEC-LIVENESS-RECHECK-1, C13).
+			status, msg = http.StatusConflict, errGrantScopeGone
 		default:
 			log.Printf("Error adding member to project %d: %v", id, err)
 			msg = clientSafe(err)
@@ -271,6 +275,8 @@ func (h *CatalogHandler) UpdateProjectMember(w http.ResponseWriter, r *http.Requ
 			status = http.StatusBadRequest
 		case strings.Contains(msg, "last administrator"):
 			status = http.StatusConflict
+		case errors.Is(err, storage.ErrParentDeleted):
+			status, msg = http.StatusConflict, errGrantScopeGone // as AddProjectMember above (C13)
 		default:
 			log.Printf("Error updating role for member %d on project %d: %v", userID, id, err)
 			msg = clientSafe(err)
