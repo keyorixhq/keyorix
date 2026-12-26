@@ -167,6 +167,7 @@ some failure modes — errors from both clients are sanitized to strip anything
 that looks like it echoes request/response body content before it reaches the
 report). The canary-value test (Step 2) plants a known marker value and greps
 every byte this tool writes to stdout, stderr, and the JSON report for it.
+*Status 2026-12-26 (FABLE-INFOSEC-LEAK-1 A-3):* `TestEndToEnd_CanaryValueNeverLogged` (`migrate/internal/e2e`) checks the JSON and the human-readable report only, not stdout and stderr, and it skips without `VAULT_ADDR`; the test change belongs to MIGRATE-VAULT-FIXES-1.
 
 ## Audit-trail origin (#2545)
 
