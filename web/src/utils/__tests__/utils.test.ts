@@ -184,7 +184,9 @@ describe('triggerBlobDownload', () => {
 describe('copyToClipboard', () => {
     beforeEach(() => {
         vi.useFakeTimers();
-        vi.mocked(navigator.clipboard.writeText).mockClear();
+        // mockReset, not mockClear: an unconsumed mock*Once must not leak into the next test.
+        vi.mocked(navigator.clipboard.writeText).mockReset();
+        vi.mocked(navigator.clipboard.readText).mockReset();
         document.querySelectorAll('[data-testid="clipboard-notice"]').forEach((el) => el.remove());
     });
     afterEach(() => {
@@ -230,9 +232,22 @@ describe('copyToClipboard', () => {
         expect(document.querySelector('[data-testid="clipboard-notice"]')).toBeNull();
     });
 
-    it('shows a visible notice when the clear is refused because the tab is not focused (F7)', async () => {
+    it('still clears when the clipboard cannot be read (permission denied) (F7)', async () => {
+        const writeTextSpy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+        vi.spyOn(navigator.clipboard, 'readText').mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
+
+        await copyToClipboard('super-secret', 1000);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(writeTextSpy).toHaveBeenNthCalledWith(2, '');
+        expect(document.querySelector('[data-testid="clipboard-notice"]')).toBeNull();
+    });
+
+    it('shows a visible notice when the clear itself is refused (F7)', async () => {
         vi.spyOn(console, 'warn').mockImplementation(() => {});
-        vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+        vi.spyOn(navigator.clipboard, 'writeText')
+            .mockResolvedValueOnce(undefined) // initial copy succeeds
+            .mockRejectedValueOnce(new DOMException('Document is not focused', 'NotAllowedError')); // clear refused
         vi.spyOn(navigator.clipboard, 'readText').mockRejectedValue(new DOMException('Document is not focused'));
 
         await copyToClipboard('super-secret', 1000);

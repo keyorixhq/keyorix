@@ -75,7 +75,7 @@ export function maskSensitiveData(value: string, visibleChars = 4): string {
 }
 
 export const CLIPBOARD_NOT_CLEARED_NOTICE =
-    'Keyorix could not clear the clipboard automatically (the tab was not in focus). ' +
+    'Keyorix could not clear the clipboard automatically. ' +
     'The copied value may still be on your clipboard: copy something else to replace it.';
 
 const NOTICE_VISIBLE_MS = 15000;
@@ -95,10 +95,11 @@ function showClipboardNotice(message: string): void {
 }
 
 /**
- * Copies text to clipboard and, after a timeout, clears it only if it still holds
- * the copied value (a later copy of something else is left alone). When the clear
- * is refused or cannot be verified (the tab is not focused), a visible notice says
- * the value may still be on the clipboard.
+ * Copies text to clipboard and, after a timeout, clears it unless a successful read
+ * shows the user has since copied something else. A read that fails (no
+ * clipboard-read permission, no user gesture) cannot verify, so the clear still
+ * runs: failing open would leave the secret on the clipboard. When the clear
+ * itself is refused, a visible notice says the value may still be on the clipboard.
  */
 export async function copyToClipboard(
     text: string,
@@ -108,8 +109,14 @@ export async function copyToClipboard(
         await navigator.clipboard.writeText(text);
 
         setTimeout(async () => {
+            let current: string | null = null;
             try {
-                if ((await navigator.clipboard.readText()) !== text) return;
+                current = await navigator.clipboard.readText();
+            } catch {
+                // Cannot verify: clear anyway.
+            }
+            if (current !== null && current !== text) return; // the user copied something else since
+            try {
                 await navigator.clipboard.writeText('');
             } catch (error) {
                 console.warn('Failed to clear clipboard:', error);
