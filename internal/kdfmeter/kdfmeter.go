@@ -54,7 +54,7 @@ import (
 // come from this code; verifying it would spend 2^cost rounds (cost 31 is
 // minutes of CPU per attempt) on a single login. The ceiling leaves headroom for
 // hashes imported from other systems at a higher-than-default cost.
-const MaxCompareCost = 16
+const MaxCompareCost = 30
 
 // ErrHashCostTooHigh is returned by CompareHashAndPassword, without running the
 // KDF, when the stored hash declares a cost above MaxCompareCost.
