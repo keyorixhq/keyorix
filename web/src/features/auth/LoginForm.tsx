@@ -89,7 +89,8 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSubmit, isLoading = fals
 
             <p className="text-sm text-base-muted" data-testid="lost-password-hint">
                 Forgot your password? Ask a Keyorix administrator to reset it. If the only administrator is locked out,
-                follow the lost-admin runbook (docs/operator/j5-lost-admin.md).
+                the operator can restore it on the server with keyorix-server admin recover-admin (see the operator
+                guide).
             </p>
 
             {error && <Alert type="error" message={error} />}

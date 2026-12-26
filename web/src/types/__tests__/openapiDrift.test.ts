@@ -151,8 +151,6 @@ const NOT_COMPARED: Record<string, string> = {
     // and holds it until verifyMfa()/clearMfaChallenge() resolves it.
     MfaChallengeState: 'UI store state derived by authStore from LoginResponse',
     MfaGrace: 'UI model translated by authStore (mfaGraceFromWire) from MfaGraceWire',
-    PasswordResetRequest: 'UI form state',
-    PasswordResetConfirm: 'UI form state',
     EnvironmentConfig: 'client build/runtime config',
     GroupSharedSecret: 'UI model normalised from the server SecretNode',
     GroupSharedSecrets:

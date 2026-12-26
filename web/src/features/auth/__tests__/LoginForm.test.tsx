@@ -52,7 +52,8 @@ describe('LoginForm', () => {
         render(<LoginForm onSubmit={vi.fn()} />);
 
         expect(screen.getByTestId('lost-password-hint')).toHaveTextContent(/Ask a Keyorix administrator/);
-        expect(screen.getByTestId('lost-password-hint')).toHaveTextContent('docs/operator/j5-lost-admin.md');
+        expect(screen.getByTestId('lost-password-hint')).toHaveTextContent('keyorix-server admin recover-admin');
+        expect(screen.getByTestId('lost-password-hint')).not.toHaveTextContent('docs/');
         expect(screen.queryByText('Forgot password?')).not.toBeInTheDocument();
     });
 });
