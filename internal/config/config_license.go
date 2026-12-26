@@ -1,7 +1,7 @@
 package config
 
 import (
-	"fmt"
+	"log"
 	"time"
 
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
@@ -17,12 +17,13 @@ type LicenseConfig struct {
 	DeploymentID string `yaml:"deployment_id"`
 	// GraceHours is the post-expiry tolerance window during which features are retained
 	// (with a loud warning) so a lapse doesn't instantly drop entitlement. Default 336 (14d);
-	// at most licenseverify.MaxGraceHours (2160, 90 days): a larger value refuses to start.
+	// at most licenseverify.MaxGraceHours (2160, 90 days): a larger value is clamped to it
+	// with a WARNING (LICENSE-CLOCK-FIX-1, N3 (b)); it never refuses the start.
 	GraceHours int `yaml:"grace_hours"`
 }
 
 // LicenseGrace returns the configured post-expiry grace window, defaulting to 14 days and
-// never above licenseverify.MaxGrace (Validate refuses a larger value; this clamp covers a
+// never above licenseverify.MaxGrace (Validate clamps a larger value; this clamp covers a
 // caller that skipped Validate).
 func (c *Config) LicenseGrace() time.Duration {
 	if c.License.GraceHours <= 0 {
@@ -31,12 +32,15 @@ func (c *Config) LicenseGrace() time.Duration {
 	return min(time.Duration(c.License.GraceHours)*time.Hour, licenseverify.MaxGrace)
 }
 
-// validateLicenseSection refuses a license.grace_hours above the cap, naming the cap: a
-// grace window of years would keep an expired licence granting (LICENSE-CLOCK-1, T-12).
+// validateLicenseSection clamps a license.grace_hours above the cap to the cap and logs a
+// WARNING naming both: a grace window of years would keep an expired licence granting
+// (LICENSE-CLOCK-1, T-12), but a typo in it must not keep the server down (the licence
+// never blocks start-up, ADR-065; LICENSE-CLOCK-FIX-1, N3 (b)). It never returns an error.
 func validateLicenseSection(c *Config) error {
 	if c.License.GraceHours > licenseverify.MaxGraceHours {
-		return fmt.Errorf("license.grace_hours is %d; the maximum is %d (90 days): lower it or remove it to use the default 336 (14 days)",
-			c.License.GraceHours, licenseverify.MaxGraceHours)
+		log.Printf("WARNING: license.grace_hours is %d; the maximum is %d (90 days): using %d. Lower it or remove it to use the default 336 (14 days).",
+			c.License.GraceHours, licenseverify.MaxGraceHours, licenseverify.MaxGraceHours)
+		c.License.GraceHours = licenseverify.MaxGraceHours
 	}
 	return nil
 }
