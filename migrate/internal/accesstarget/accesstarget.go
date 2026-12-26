@@ -288,11 +288,18 @@ func (c *Client) CreateMachineIdentity(ctx context.Context, projectID int, name,
 	return *resp.JSON201.Data.MachineIdentity.Id, nil
 }
 
+// migratedCredentialLifetimeDays is the lifetime IssueMachineCredential asks for, stated
+// explicitly rather than left to the server default (ADR-030 amendment 2026-12-24: 90 days).
+// A migrated workload never gets a never-expiring credential from this tool.
+const migratedCredentialLifetimeDays = 90
+
 // IssueMachineCredential implements accessplan.KeyorixWriter. Returns the raw bearer token —
 // shown exactly once by the real API, and never logged, printed, or included in any report by
-// this tool (the caller writes it straight to a 0600 credentials file).
+// this tool (the caller writes it straight to a 0600 credentials file). The token expires
+// after migratedCredentialLifetimeDays.
 func (c *Client) IssueMachineCredential(ctx context.Context, projectID, machineID int, name string) (string, error) {
-	resp, err := c.api.IssueMachineTokenWithResponse(ctx, projectID, machineID, apiclient.IssueMachineTokenJSONRequestBody{Name: name}, originEditor(ctx))
+	days := migratedCredentialLifetimeDays
+	resp, err := c.api.IssueMachineTokenWithResponse(ctx, projectID, machineID, apiclient.IssueMachineTokenJSONRequestBody{Name: name, ExpiresInDays: &days}, originEditor(ctx))
 	if err != nil {
 		return "", fmt.Errorf("issue credential for machine identity %d: %w", machineID, err)
 	}

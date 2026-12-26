@@ -16,6 +16,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/encryption"
+	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
@@ -54,10 +55,13 @@ func newMFATestCoreFileSQLite(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time) 
 
 // newMFATestCorePostgres is newMFATestCore over a fresh schema of the real Postgres server
 // (KEYORIX_TEST_PG_DSN; skips without it). A row written outside the open transaction
-// commits on its own connection and is visible, as in production.
+// commits on its own connection and is visible, as in production. The schema is the
+// whole production one: newMFATestCoreOn's minimum set lacks pending_audit_events, which
+// the audit-refusal tests' owed-row fallback writes.
 func newMFATestCorePostgres(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time) {
 	t.Helper()
 	db := pgOpen(t, pgIsolatedSchemaDSN(t, pgTestDSN(t)))
+	require.NoError(t, db.AutoMigrate(kxstorage.AllModels()...))
 	return newMFATestCoreOn(t, db)
 }
 

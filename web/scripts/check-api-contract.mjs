@@ -93,6 +93,9 @@ const KNOWN_VIOLATIONS = {
         reason: SPEC_GAP_REASON,
     },
     'secrets.ts POST /api/v1/secrets/{dyn}/transfer-ownership': { issue: 'ADR-074', reason: SPEC_GAP_REASON },
+    'mfa.ts GET /api/v1/auth/webauthn/credentials': { issue: 'ADR-074', reason: SPEC_GAP_REASON },
+    'mfa.ts POST /api/v1/auth/webauthn/reauth/begin': { issue: 'ADR-074', reason: SPEC_GAP_REASON },
+    'mfa.ts POST /api/v1/auth/webauthn/reauth/finish': { issue: 'ADR-074', reason: SPEC_GAP_REASON },
 };
 
 // ---------------------------------------------------------------------------

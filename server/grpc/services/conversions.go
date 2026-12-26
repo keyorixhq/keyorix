@@ -237,7 +237,7 @@ func enforceProjectMFA(ctx context.Context, cs *core.KeyorixCore, actor *interce
 	}
 	if required {
 		return status.Error(codes.PermissionDenied,
-			"this project requires multi-factor authentication; sign in with a second factor (enrol one first if you have none) to access it")
+			core.ProjectMFARequiredMessage)
 	}
 	return nil
 }

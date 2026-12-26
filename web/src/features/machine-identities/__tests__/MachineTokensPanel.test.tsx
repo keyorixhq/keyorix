@@ -119,6 +119,46 @@ describe('MachineTokensPanel', () => {
         expect(screen.queryByText('Machine token issued')).not.toBeInTheDocument();
     });
 
+    // MACHTOKEN-DEFAULT-1 (ADR-030, amendment 2026-12-24): the default sends no lifetime
+    // (the server's 90 days), never-expiring is an explicit choice, and the modal shows
+    // the resulting expiry.
+    it('issues with the 90-day default unless another lifetime is chosen', () => {
+        render(<MachineTokensPanel projectId={3} machineId={7} canManage />);
+        const lifetime = screen.getByLabelText('Token lifetime') as HTMLSelectElement;
+        expect(lifetime.selectedOptions[0].textContent).toBe('90 days (default)');
+
+        fireEvent.change(screen.getByPlaceholderText('Token name…'), { target: { value: 'default' } });
+        fireEvent.click(screen.getByRole('button', { name: /issue token/i }));
+        expect(issueMutate.mock.calls[0][0]).toEqual({ name: 'default' });
+
+        fireEvent.change(lifetime, { target: { value: 'never' } });
+        fireEvent.click(screen.getByRole('button', { name: /issue token/i }));
+        expect(issueMutate.mock.calls[1][0]).toEqual({ name: 'default', neverExpires: true });
+
+        fireEvent.change(lifetime, { target: { value: '365' } });
+        fireEvent.click(screen.getByRole('button', { name: /issue token/i }));
+        expect(issueMutate.mock.calls[2][0]).toEqual({ name: 'default', expiresInDays: 365 });
+    });
+
+    it('shows the resulting expiry in the issued-token modal', () => {
+        issueMutate.mockImplementationOnce((_vars, opts) => {
+            opts.onSuccess({ token: 'kx_machine_dated', id: 1, prefix: 'p', expiresAt: '2027-03-24T10:30:00Z' });
+        });
+        const { unmount } = render(<MachineTokensPanel projectId={3} machineId={7} canManage />);
+        fireEvent.change(screen.getByPlaceholderText('Token name…'), { target: { value: 'dated' } });
+        fireEvent.click(screen.getByRole('button', { name: /issue token/i }));
+        expect(screen.getByTestId('mt-issued-expiry').textContent).toMatch(/^Expires: Mar 2[34], 2027/);
+        unmount();
+
+        issueMutate.mockImplementationOnce((_vars, opts) => {
+            opts.onSuccess({ token: 'kx_machine_never', id: 2, prefix: 'p' });
+        });
+        render(<MachineTokensPanel projectId={3} machineId={7} canManage />);
+        fireEvent.change(screen.getByPlaceholderText('Token name…'), { target: { value: 'never' } });
+        fireEvent.click(screen.getByRole('button', { name: /issue token/i }));
+        expect(screen.getByTestId('mt-issued-expiry').textContent).toBe('Never expires');
+    });
+
     it('clears the issued token modal when closed via the Modal close button', () => {
         issueMutate.mockImplementation((_vars, opts) => {
             opts.onSuccess({ token: 'kx_machine_x_close', id: 103, prefix: 'kx_machine_xc', classification: '' });

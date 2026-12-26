@@ -24,8 +24,8 @@ const fmtEncryptedJSON = "encrypted-json"
 var (
 	exportFormat     string
 	exportOutput     string
-	exportProject    int
-	exportEnv        int
+	exportProject    string
+	exportEnv        string
 	exportEncryptFor string
 )
 
@@ -35,6 +35,7 @@ var secretExportCmd = &cobra.Command{
 	Long: `Export secrets from Keyorix to dotenv, JSON, Vault YAML, or encrypted-json format.
 
 Examples:
+  keyorix secret export --project payments --env production --format dotenv
   keyorix secret export --project 7 --env 3 --format dotenv
   keyorix secret export --project 7 --env 3 --format json --output secrets.json
   keyorix secret export --project 7 --env 3 --format vault --output vault-export.yaml
@@ -45,6 +46,10 @@ Supported formats:
   json           Flat key-value JSON object
   vault          Medusa/Vault YAML (importable back via 'keyorix secret import --format vault')
   encrypted-json RSA-OAEP-SHA256 + AES-256-GCM encrypted envelope (safe for airgap transfer)
+
+--project and --env each take a name or a numeric ID. A value made only of digits is
+taken as an ID (a project or environment whose name is all digits is reached by its ID).
+To see names and IDs: 'keyorix project list' and 'keyorix project environments <id>'.
 
 Output goes to stdout unless --output is specified.
 Warnings and summary are always printed to stderr.`,
@@ -60,7 +65,7 @@ type exportedSecret struct {
 }
 
 func runSecretExport(_ *cobra.Command, _ []string) (retErr error) {
-	if exportProject == 0 || exportEnv == 0 {
+	if strings.TrimSpace(exportProject) == "" || strings.TrimSpace(exportEnv) == "" {
 		return usageErrorf("--project and --env are both required")
 	}
 	client, err := secretAPIClient()
@@ -69,7 +74,16 @@ func runSecretExport(_ *cobra.Command, _ []string) (retErr error) {
 	}
 	ctx := context.Background()
 
-	list, err := listSecretsForExport(ctx, client, exportProject, exportEnv)
+	projectID, err := resolveProjectIDRef(ctx, client, exportProject)
+	if err != nil {
+		return err
+	}
+	envID, err := resolveEnvIDRef(ctx, client, projectID, exportProject, exportEnv)
+	if err != nil {
+		return err
+	}
+
+	list, err := listSecretsForExport(ctx, client, projectID, envID)
 	if err != nil {
 		return err
 	}
@@ -103,7 +117,7 @@ func runSecretExport(_ *cobra.Command, _ []string) (retErr error) {
 		fmt.Fprintln(os.Stderr, "WARNING: exported secrets are in plaintext. Handle with care.")
 	}
 
-	if err := writeExportedSecrets(out, format, fetched, exportEncryptFor); err != nil {
+	if err := writeExportedSecrets(out, format, fetched, exportEncryptFor, envID); err != nil {
 		return fmt.Errorf("failed to write output: %w", err)
 	}
 
@@ -121,14 +135,14 @@ func applyEncryptForDefault(format, encryptFor string) string {
 	return format
 }
 
-func writeExportedSecrets(out io.Writer, format string, fetched []exportedSecret, encryptFor string) error {
+func writeExportedSecrets(out io.Writer, format string, fetched []exportedSecret, encryptFor string, envID int) error {
 	switch strings.ToLower(format) {
 	case "dotenv", "env":
 		return writeDotenv(out, fetched)
 	case "json":
 		return writeExportJSON(out, fetched)
 	case "vault":
-		return writeVault(out, fetched, exportEnv)
+		return writeVault(out, fetched, envID)
 	case fmtEncryptedJSON:
 		if encryptFor == "" {
 			return usageErrorf("--encrypt-for <pubkey.pem> is required for the encrypted-json format")
@@ -360,8 +374,8 @@ func writeVault(w io.Writer, secrets []exportedSecret, envID int) error {
 func init() {
 	secretExportCmd.Flags().StringVar(&exportFormat, "format", "dotenv", "Output format: dotenv, json, vault, encrypted-json")
 	secretExportCmd.Flags().StringVar(&exportOutput, "output", "", "Output file path (default: stdout)")
-	secretExportCmd.Flags().IntVar(&exportProject, "project", 0, "Project ID (required)")
-	secretExportCmd.Flags().IntVar(&exportEnv, "env", 0, "Environment ID (required)")
+	secretExportCmd.Flags().StringVar(&exportProject, "project", "", "Project "+scopeRefHelp+" (required)")
+	secretExportCmd.Flags().StringVar(&exportEnv, "env", "", "Environment "+scopeRefHelp+" (required)")
 	secretExportCmd.Flags().StringVar(&exportEncryptFor, "encrypt-for", "", "Path to RSA public key PEM (switches format to encrypted-json)")
 	SecretCmd.AddCommand(secretExportCmd)
 }

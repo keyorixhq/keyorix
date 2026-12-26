@@ -459,7 +459,7 @@ func (c *KeyorixCore) CompleteSAML(ctx context.Context, name string, r *http.Req
 	}
 	if user == nil {
 		if !p.AutoProvision {
-			return nil, nil, "", fmt.Errorf("no Keyorix account matches this SSO identity")
+			return nil, nil, "", errors.New(SSOMsgNoAccountMatches)
 		}
 		// p.TrustAssertedEmail, not a hardcoded true — provisionSSOUser's own
 		// race-guard re-runs resolveSSOUser with this exact value to decide
@@ -640,6 +640,11 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 		return nil, fmt.Errorf("the email %q is already linked to a different SSO provider", email)
 	}
 	if u.ExternalID == "" {
+		// INFOSEC-SSO-ADMIN-LINK-1 (decision D-1): an administrator-tier account
+		// is never claimed by email. See refuseSSOEmailLinkOfAdmin.
+		if err := c.refuseSSOEmailLinkOfAdmin(ctx, provider, u.ID, ip); err != nil {
+			return nil, err
+		}
 		// Claim this never-federated account for the verifying provider (scoped by
 		// subject when the assertion carries one; ssoExternalID(provider, "") when it
 		// doesn't — e.g. a SAML assertion with no Subject) so a later provider can't
@@ -715,6 +720,86 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 // the conditional claim matched nothing; the re-read decides what that means.
 var errSSOLinkNotClaimed = errors.New("sso link: external_id already set or account gone")
 
+// SSOMsgNoAccountMatches is the refusal an SSO login gets when no account may
+// be used for its identity. server/http/handlers lists it in safeSSOErrors.
+const SSOMsgNoAccountMatches = "no Keyorix account matches this SSO identity"
+
+// ErrSSOEmailLinkAdminRefused is the cause (errors.Is) of a login refused by
+// refuseSSOEmailLinkOfAdmin. Error() of the returned error is
+// SSOMsgNoAccountMatches only.
+var ErrSSOEmailLinkAdminRefused = errors.New("SSO email link refused: the matched local account holds an administrator-tier role")
+
+// EventSSOLinkAdminRefused is written (Success=false) when an SSO login's
+// verified email matched a never-federated local account that holds an
+// administrator-tier role, and the link was refused.
+const EventSSOLinkAdminRefused = "auth.sso_link_admin_refused"
+
+// refuseSSOEmailLinkOfAdmin refuses the first-federation email claim of a local
+// account that holds an administrator-tier role at the global scope, directly or
+// through a group (INFOSEC-SSO-ADMIN-LINK-1, decision D-1, chain C-1 of
+// FABLE-INFOSEC-REDTEAM-1). Without it, anyone who can create or edit a user at a
+// trusted IdP (OIDC email_verified, SAML TrustAssertedEmail) could set a local
+// administrator's address and sign in as that administrator, with no IdP signing
+// key and without the account's local MFA (SSO logins skip it).
+//
+// "Administrator-tier" is the predicate the IdP-driven grant refusals already
+// share, idpAutoGrantEscalationVerdict (SSO GroupRoleMap reconcile, SSO group
+// membership and SCIM group membership): an admin-bypass role, a canonical admin
+// role name, or a role carrying roles.assign. An IdP may not grant such a role,
+// so it may not take over an account that already holds one either.
+//
+// There is no flow that links an SSO identity from a signed-in local session, so
+// such an account is not linked by SSO at all. An account an earlier login
+// already linked keeps signing in through its external_id (this check runs only
+// for a never-federated account).
+//
+// The person at the login page gets SSOMsgNoAccountMatches, the same text as an
+// unknown identity on a provider without auto-provisioning, so the refusal does
+// not say that an administrator holds the address. The audit row and the server
+// log name the account id and the provider only, like auth.sso_linked: never the
+// email or the IdP subject. A lookup failure refuses the login too (fail closed),
+// with a retrieval error, and never falls through to auto-provisioning.
+func (c *KeyorixCore) refuseSSOEmailLinkOfAdmin(ctx context.Context, provider string, userID uint, ip string) error {
+	admin, err := c.holdsIdPEscalationRole(ctx, userID)
+	if err != nil {
+		log.Printf("SSO login via provider %s: could not check whether user %d holds an administrator-tier role; refusing the email link: %v", provider, userID, err)
+		return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+	}
+	if !admin {
+		return nil
+	}
+	msg := fmt.Sprintf("SSO identity of provider %s was not linked to existing user %d by its verified email: "+
+		"the account holds an administrator-tier role, and an identity provider may not claim such an account", provider, userID)
+	log.Printf("SECURITY: %s", msg)
+	c.writeAuditEventFailed(ctx, EventSSOLinkAdminRefused, actorPtr(userID), nil, ip, msg)
+	return &ssoLoginRefusedError{msg: SSOMsgNoAccountMatches, cause: ErrSSOEmailLinkAdminRefused}
+}
+
+// holdsIdPEscalationRole reports whether any role userID holds at the global
+// scope (direct or group-inherited, as targetHasGlobalAdminRole resolves it) is
+// one idpAutoGrantEscalationVerdict calls an escalation. err != nil: nothing
+// decided.
+func (c *KeyorixCore) holdsIdPEscalationRole(ctx context.Context, userID uint) (bool, error) {
+	roleIDs, err := c.scopedRoleIDs(ctx, userID, Scope{})
+	if err != nil {
+		return false, err
+	}
+	for _, id := range roleIDs {
+		r, err := c.storage.GetRole(ctx, id)
+		if err != nil {
+			return false, fmt.Errorf("resolving role %d: %w", id, err)
+		}
+		escalation, err := c.idpAutoGrantEscalationVerdict(ctx, r.ID, r.Name)
+		if err != nil {
+			return false, err
+		}
+		if escalation {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // ensureSSOUser returns the resolved user if one exists; otherwise JIT-provisions one
 // via provisionSSOUser when p.AutoProvision is enabled. Extracted from CompleteSSO to
 // reduce its cognitive complexity.
@@ -723,7 +808,7 @@ func (c *KeyorixCore) ensureSSOUser(ctx context.Context, p *SSOProvider, existin
 		return existing, nil
 	}
 	if !p.AutoProvision {
-		return nil, fmt.Errorf("no Keyorix account matches this SSO identity")
+		return nil, errors.New(SSOMsgNoAccountMatches)
 	}
 	return c.provisionSSOUser(ctx, p, sub, email, emailVerified, name, ip)
 }
@@ -733,8 +818,11 @@ func (c *KeyorixCore) ensureSSOUser(ctx context.Context, p *SSOProvider, existin
 // externalId (scimOwned: provisioned with a random, discarded password) or the
 // "sso:" scheme (a JIT account, likewise with a discarded password, or a local
 // account an SSO login claimed by email, which INV-CORE-sso-account-no-local-login
-// takes off every local login path unless it is a global administrator). The row
-// cannot tell a JIT account from a claimed one, so both count.
+// takes off every local login path). The email claim never takes an account that
+// holds an administrator-tier role (refuseSSOEmailLinkOfAdmin); an "sso:" account
+// that is a global administrator got the role after it was linked or created, and
+// keeps local sign-in as the break-glass. The row cannot tell a JIT account from a
+// claimed one, so both count.
 func idpCredentialed(user *models.User) bool {
 	return user.ExternalID != ""
 }

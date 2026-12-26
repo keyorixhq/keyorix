@@ -34,7 +34,7 @@ keyed per contended principal, a `SELECT ... FOR UPDATE` inside a real transacti
 DB-level conditional `UPDATE ... WHERE state = X`/unique constraint. Two gaps were found that
 hadn't been: one fixed in this same PR series (machine-identity SoD grant, no lock of any
 kind), one already self-documented in-code as a deliberately deferred follow-up (SCIM
-last-admin deactivation, in-process mutex only) — see Items 2 and 3 below for both.
+last-admin deactivation, in-process mutex only), since closed — see Items A and B below for both.
 
 ## Table
 
@@ -48,7 +48,7 @@ regardless of locking.
 | # | Decision | File:line (check / write) | Serialization | Correct lock key (if gap) | pg-gated test |
 |---|---|---|---|---|---|
 | 1 | Last-admin deactivation — direct API (`SuspendUser`/`UpdateUser`/`DeleteUser`) | account_state.go:209, users.go:584,802 | NAMED-LOCK (`lastAdminGuardLockKey`) | n/a — closed | y (`concurrency_2352_lastadmin_guard_sweep_postgres_test.go`, `concurrency_remove_user_role_project_postgres_test.go`) |
-| 2 | Last-admin deactivation — SCIM (`UpdateSCIMUser`, `DeprovisionSCIMUser`) | scim.go:255-269, scim.go:505-515 | **IN-PROCESS only** (`accountStateMu`) — self-documented gap, scim.go:422-435 | `lastAdminGuardLockKey` (same key as #1, not a new one) | **n — being added this PR series** |
+| 2 | Last-admin deactivation — SCIM (`UpdateSCIMUser` active=false, `DeprovisionSCIMUser`) | scim.go:440 / scim.go:635 (via `scimUpdateUserTx`), scim.go:831 / scim.go:913,950 | NAMED-LOCK (`lastAdminGuardLockKey`, scim.go:421, scim.go:827; `accountStateMu` nested inside) + ROW-LOCK re-check inside the write transaction (`fenceLastAdminDeactivationOn`, scim.go:461, scim.go:859) | n/a — closed (SCIM-LASTADMIN-TAILS-1 re-verified on main 229e153b5) | y (`concurrency_scim_lastadmin_postgres_test.go`, `concurrency_scim_deprovision_lastadmin_postgres_test.go`; fence alone: `named_lock_overlap_last_admin_test.go`) |
 | 3 | SoD preventive check — user role grant (`AssignUserRole`) | rbac_management.go:536-556 | NAMED-LOCK (`sodGrantLockKey("user", userID)`) | n/a — closed | y (`concurrency_sod_grant_postgres_test.go`) |
 | 4 | SoD preventive check — group role grant (`AssignRoleToGroup`) + member-side cross-check | rbac_management.go:218-221, 460-520 | NAMED-LOCK (`sodGrantLockKey("group", groupID)` + ordered per-member `sodGrantLockKey("user", id)`) | n/a — closed | y (`concurrency_sod_group_grant_postgres_test.go`) |
 | 5 | SoD preventive check — machine identity role grant (`AssignMachineRole`) | machine_token.go:429-448, sod.go:752-792 | **was NONE at all** — fixed this PR series | `sodGrantLockKey("machine", machineID)` (mirrors #3/#4) | **y — added this PR series** (`concurrency_sod_machine_grant_postgres_test.go`) |
@@ -112,7 +112,7 @@ test: `TestConcurrency_AssignMachineRole_CrossReplicaPostgres_SoDBypass`
 proof: 10/10 runs against real Postgres reproduce the bypass with the lock removed; 10/10 pass
 with it in place. See the fix PR body for both outputs.
 
-### Item B — SCIM last-admin-deactivation races are cross-replica-unsafe (open, next PR)
+### Item B — SCIM last-admin-deactivation races were cross-replica-unsafe (closed)
 
 `scim.go:262` (`UpdateSCIMUser`) and `scim.go:510` (`DeprovisionSCIMUser`) both call
 `guardLastAdminDeactivation` then their deactivating write, serialized only by
@@ -133,6 +133,19 @@ the guard+write in both functions, keeping `accountStateMu` nested inside (uncha
 in-process fast path / #344 clobber protection), matching `SuspendUser`'s existing
 lock-nesting order exactly (already proven safe in production: `setAccountState` takes
 `accountStateMu` from inside `WithNamedLock`'s closure today).
+
+**Re-verified (SCIM-LASTADMIN-TAILS-1, main 229e153b5)**: both functions take
+`WithNamedLock(lastAdminGuardLockKey)` around the guard and the write (scim.go:421,
+scim.go:827) and re-run the guard on the admin grant row locks as the first step of the write
+transaction (`fenceLastAdminDeactivationOn`, scim.go:461, scim.go:859, NAMEDLOCK-OVERLAP-1).
+The line numbers in the paragraphs above are from the original sweep. Regression tests, two
+independent PostgreSQL connections with the bypass interleaving forced by GORM callbacks:
+`TestConcurrency_UpdateSCIMUser_CrossReplicaPostgres_LastAdminGuard` and
+`TestConcurrency_DeprovisionSCIMUser_CrossReplicaPostgres_LastAdminGuard`; both go red (zero
+admins left) with the named lock and the fence removed, and stay green with either one alone.
+The fence alone, with the named lock overlapping: `TestNamedLockOverlap_UserDeactivation_LastAdminSurvives`
+(red with the fence removed). The UpdateSCIMUser test passed vacuously before this pass (its
+schema lacked tables the deactivation writes, so both calls failed with a storage error).
 
 ## Not independently re-verified this pass
 

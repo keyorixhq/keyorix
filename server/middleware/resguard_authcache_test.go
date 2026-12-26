@@ -43,7 +43,25 @@ func authcacheBenignPrograms() [][]byte {
 		{0, 11, 10},
 		{2, 12, 5, 12},
 		{2, 12, 7, 12, 7, 12},
+		authcacheHeavyProgram(),
 	}
+}
+
+// authcacheHeavyProgram is a maximum-length (48-op) program built only from the
+// expensive op kinds: machine-token issue, fleet-wide flush, per-user eviction,
+// generation roll, folded read and differential requests. Those cost 3-4x more
+// allocation per op than the login/revoke seeds above, so a budget calibrated
+// without this shape rejects a legitimate long program that is mostly flushes and
+// evictions (alloc grows linearly with ops, ~300 KB per heavy op). It keeps the
+// per-input-byte slope honest: the floor must cover the costliest legitimate
+// program the harness can run (maxOps), while a storm (1000x) still trips it.
+func authcacheHeavyProgram() []byte {
+	p := []byte{0, 1, 2}
+	cycle := []byte{0xF2, 0xF3, 10, 12, 0xF1, 0xF0, 2}
+	for len(p) < 48 {
+		p = append(p, cycle[(len(p)-3)%len(cycle)])
+	}
+	return p
 }
 
 func calibrateAuthcache(t *testing.T) resguard.Budget {

@@ -115,6 +115,15 @@
   transaction: a refused row leaves no admin, no default project and no `system_initialized`
   marker, the bootstrap token stays armed, and the REST `InitSystem` handler answers 503 `audit_unavailable`
   (`TestBootstrapSystem_AuditOutage_InitializesNothing`, SQLite and the Postgres twin).
+  Since AUDIT-PWCHANGE-1 the self-service password change (`ChangePassword`) writes
+  `auth.password_changed` as the last statement of the transaction that sets the new hash,
+  clears a restriction and ends the caller's other sessions: a refused row is
+  `ErrMutationAuditUnavailable`, the old password stays valid and no session is ended, and
+  REST POST /auth/change-password answers 503 `audit_unavailable`
+  (`TestChangePassword_AuditRefused_PasswordUnchanged`, SQLite and PostgreSQL pg-gated;
+  `server/http/handlers` `TestChangePassword_AuditOutage_503NothingChanged`). Its denial row
+  (`auth.password_reuse_refused`) and the post-commit history, eviction and PAT tail stay
+  best-effort.
   **Not covered**: the rows the inventory's "Remaining" section lists with a
   reason (the narrowing branch of the per-call updates, `SetUserRoles` as a
   whole, MFA/WebAuthn credential lifecycle and step-up); a new grant path that does not use

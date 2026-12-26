@@ -27,12 +27,21 @@ const legMemChildEnv = "AUTHZDIFF_LEGMEM_CHILD"
 // The sweep runs ~76k cases in one process against a 6 GB cap, so what a case
 // leaves reachable after its legs close multiplies by the case count.
 //
-// Two things used to be left behind, both measured on main:
+// Four things used to be left behind, each measured:
 //   - core's last-used flush timer was never stopped, so after the first
 //     authenticated request it kept the whole leg (core, storage, DB and its
 //     parsed gorm schemas) reachable for good: ~140 KB per case;
-//   - each gRPC connection's two in-memory pipes (1 MiB each) stay reachable
-//     until their deadline timers fire: ~2.1 MB per case while the sweep runs.
+//   - each gRPC connection's two in-memory pipes (1 MiB each at first, now
+//     legConnBuf) stay reachable until their deadline timers fire: ~2.1 MB per
+//     case at 1 MiB, ~33 KB at 16 KiB. The leg now stops those timers on close
+//     (connTracker), so the figure no longer depends on when they would fire;
+//   - the storage's secret-metadata cache arms a one-minute sweep timer that
+//     re-arms while entries remain (TTL 5 minutes) and holds the cache, so every
+//     leg that read a secret stayed reachable for minutes: ~50-100 KB per case.
+//     The leg disables that timer (disableSecretMetaSweep);
+//   - with the pipes and the cache timer fixed what is left is ~50 BYTES per
+//     case (measured under GOMAXPROCS=1 and six CPU burners), so the budget is a
+//     bound with room for noise, not a tolerance for known leaks.
 //
 // The figure is process-wide HeapAlloc after a forced GC, so it depends on what
 // the process ran before: in a 54-test -race -cover shard (17-28 MB of live heap
@@ -64,11 +73,12 @@ func measureLegsReleaseMemory(t *testing.T) {
 	const (
 		warm  = 8
 		cases = 40
-		// Live-heap growth allowed per case after a forced GC. Measured: ~2.3 MB
-		// per case on main, ~44-59 KB after the fix (the two legConnBuf pipes that
-		// the deadline timers still hold). 128 KiB is ~2-3x above the fixed figure
-		// and ~17x below main; a 4x larger legConnBuf pipe size already fails it.
-		perCaseBudget = 128 << 10
+		// Live-heap growth allowed per case after a forced GC. Measured ~50 bytes
+		// per case with every release in place; each regression above pins at
+		// least 33 KB (the 16 KiB pipes alone) and up to ~140 KB, and a 4x larger
+		// legConnBuf pins ~130 KB. 16 KiB is ~300x the clean figure and below
+		// the smallest of those.
+		perCaseBudget = 16 << 10
 	)
 	specs := withDerived(t, ops())
 	i := slices.IndexFunc(specs, func(s opSpec) bool { return s.name == "secret.update" })

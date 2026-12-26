@@ -11,7 +11,9 @@
 // anchor), checks that a restarted N-1 binary is refused by the schema-epoch
 // floor, checks that N-1's audit appends are refused rather than stored
 // (#6027) and that N's verifier reports the chain VALID, and runs a DEK rotation
-// (refused while any replica runs) that N then reads back.
+// (refused while any replica runs) that N then reads back. A second test runs
+// the same middle state with v0.97.0 as N-1, whose audited changes are refused
+// and rolled back instead (TestMixedVersion_V097RefusesAuditedChanges_Postgres).
 //
 // Needs KEYORIX_TEST_PG_DSN (keyword/value form). The N-1 binary is
 // KEYORIX_E2E_MIXED_OLD_BIN when set (e.g. built from the tag:
@@ -23,8 +25,10 @@ package e2e
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,9 +45,10 @@ import (
 // floor HEAD enforces (3 from v0.97.0, 15 since #5962). It is deliberately not
 // "the latest tag": the test asserts that N-1 still shows the #3362 and #3359
 // defects, both fixed in v0.97.0, and that its value reads fail closed and its
-// post-commit change audits are lost under #6027 (v0.97.0 fails those changes
-// with 503 instead). v0.97.0 is also below floor 15 now; moving to it means
-// replacing those v0.96-specific assertions.
+// post-commit change audits are lost under #6027 (v0.97.0 refuses and rolls
+// back those changes instead: defaultMixedRefuseOldTag's test). v0.97.0 is also
+// below floor 15 now; moving this test to it means replacing those
+// v0.96-specific assertions.
 const defaultMixedVersionOldTag = "v0.96.3"
 
 const mixedAdminPassword = "Lantern-Quartz-58-Harbor!"
@@ -55,92 +60,27 @@ type mixedReplica struct {
 }
 
 func TestMixedVersion_RollingUpgrade_Postgres(t *testing.T) {
-	dsn := os.Getenv("KEYORIX_TEST_PG_DSN")
-	if dsn == "" {
-		t.Skip("KEYORIX_TEST_PG_DSN not set -- the mixed-version test needs one PostgreSQL database shared by two binaries")
-	}
-	oldBin := os.Getenv("KEYORIX_E2E_MIXED_OLD_BIN")
-	if oldBin == "" {
-		tag := os.Getenv("KEYORIX_E2E_MIXED_FROM_TAG")
-		if tag == "" {
-			tag = defaultMixedVersionOldTag
-		}
-		oldBin = downloadReleaseBinary(t, tag)
-	}
-	newBin, _ := harness.BuildBinaries(t)
-	dsn = mixedIsolatedDatabase(t, dsn)
-
-	dbPassword := parseLibpqDSN(dsn)["password"]
-	storageBlock := fmt.Sprintf("storage:\n  type: postgres\n  database:\n%s\n  encryption:\n    enabled: true\n    dek_path: keys/dek.key\n    salt_path: keys/kek.salt\n", pgDatabaseYAML(dsn))
-
-	dirOld, dirNew := t.TempDir(), t.TempDir()
-	env := func(dir string) []string {
-		return append(harness.BaseServerEnv(dir),
-			"KEYORIX_MASTER_PASSWORD=e2e-mixed-version-master-password",
-			"KEYORIX_DB_PASSWORD="+dbPassword)
-	}
-	admin := func(bin, dir string, args ...string) string {
-		t.Helper()
-		out, err := harness.RunAdminCmd(bin, dir, env(dir), args...)
-		if err != nil {
-			t.Fatalf("%s admin %v: %v\n%s", filepath.Base(bin), args, err, out)
-		}
-		return out
-	}
-
-	// 1. The N-1 release provisions the install, exactly as a deployment that
-	// existed before the upgrade.
-	admin(oldBin, dirOld, "init", "--dev", "--config", "./keyorix.yaml")
-	rewriteMixedConfig(t, dirOld, storageBlock)
-	admin(oldBin, dirOld, "encryption", "init", "--config", "./keyorix.yaml")
-	admin(oldBin, dirOld, "migrate", "--config", "./keyorix.yaml")
-	portOld := harness.FreeTCPPort(t)
-	harness.RewritePort(t, dirOld, portOld)
-	const bootstrapToken = "e2e-mixed-version-bootstrap-token-0123456789"
-	oldSrv := harness.BootAndBootstrap(t, oldBin, dirOld, env(dirOld), "./keyorix.yaml", portOld, bootstrapToken,
-		"mixedadmin", "mixedadmin@example.invalid", mixedAdminPassword)
-	t.Cleanup(oldSrv.Close)
-	dumpLogOnFailure(t, oldSrv)
-	old := &mixedReplica{name: "N-1", srv: oldSrv, c: newClient(t, oldSrv.BaseURL)}
-	old.c.login("mixedadmin", mixedAdminPassword)
-
-	proj := createID(t, old.c, "POST /api/v1/projects", "/api/v1/projects", map[string]string{"name": "mixed-version"})
-	envID := createID(t, old.c, "POST /api/v1/projects/{id}/environments", fmt.Sprintf("/api/v1/projects/%d/environments", proj), map[string]string{"name": "mixed-main"})
-	secretOf := func(r *mixedReplica, name, value string) uint {
-		return createID(t, r.c, "POST /api/v1/secrets", "/api/v1/secrets", map[string]any{
-			"name": name, "value": value, "project_id": proj, "environment_id": envID, "type": "generic",
-		})
-	}
-	s1 := secretOf(old, "written-by-old-before-upgrade", "v1-old")
-
-	// 2. The N replica starts on the same database (it migrates on open) with
-	// its own copy of the key set, while N-1 keeps running.
-	copyMixedDir(t, dirOld, dirNew)
-	dropMixedKeys(t, dirNew, mixedRemovedKeys...)
-	portNew := harness.FreeTCPPort(t)
-	harness.RewritePort(t, dirNew, portNew)
-	newSrv := startMixedServer(t, newBin, dirNew, env(dirNew), portNew, "new")
-	nw := &mixedReplica{name: "N", srv: newSrv, c: newClient(t, newSrv.BaseURL)}
-	nw.c.login("mixedadmin", mixedAdminPassword)
-	pg, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pg.Close() //nolint:errcheck
+	p := startMixedPair(t, "KEYORIX_E2E_MIXED_OLD_BIN", "KEYORIX_E2E_MIXED_FROM_TAG", defaultMixedVersionOldTag)
+	oldBin, newBin, dsn := p.oldBin, p.newBin, p.dsn
+	dirOld, dirNew, portNew, env, admin := p.dirOld, p.dirNew, p.portNew, p.env, p.admin
+	oldSrv, newSrv, old, nw, pg := p.oldSrv, p.newSrv, p.old, p.nw, p.pg
+	proj, envID, s1 := p.proj, p.envID, p.s1
+	secretOf := p.secretOf
 
 	// From here on N-1 writes audit rows without hash_version after N's
 	// version 3 rows, and the database refuses each one (#6027): N-1 fails
-	// closed where it waits for the row (a value read: 500 in v0.96.x, 503
-	// audit_unavailable from v0.97.0) and, in v0.96.x, loses the event of a
-	// change it audits after committing (its log: "SECURITY: failed to
-	// persist audit event"). No such row is ever stored; checked at each step.
+	// closed where it waits for the row (a value read: 500 in v0.96.x) and, in
+	// v0.96.x, loses the event of a change it audits after committing (its
+	// log: "SECURITY: failed to persist audit event"). No such row is ever
+	// stored; checked at each step. TestMixedVersion_V097RefusesAuditedChanges_Postgres
+	// covers v0.97.0, which audits in the change's transaction instead.
 
 	// 2b. N added columns to existing tables (secret_nodes.suspend_clear_synced_copies
 	// since v0.96.1). The N-1 replica's pooled connections hold pgx-cached prepared
 	// statements for GORM's SELECT * over those tables, and PostgreSQL refuses each
 	// one once ("cached plan must not change result type", SQLSTATE 0A000); pgx then
 	// drops it from that connection's cache. Measure that window: it must close.
-	probeSchemaChangeWindow(t, old, s1, proj, envID)
+	probeSchemaChangeWindow(t, old, s1, proj, envID, true)
 	expectNoUnversionedAuditRow(t, pg)
 
 	// 3. Reads and writes across versions.
@@ -316,6 +256,273 @@ WHERE id IN (SELECT id FROM audit_events WHERE event_time > now() - interval '1 
 	expectAPIAuditFixtureBreakOnly(t, nw)
 }
 
+// defaultMixedRefuseOldTag is the N-1 release of the refusal leg: the first
+// release that writes a secret change's and a grant's audit row inside the
+// change's own transaction (AUDIT-MUTATION-TX-1, AUDIT-TX-2), so a refused
+// row rolls the change back instead of losing its event (#6027).
+const defaultMixedRefuseOldTag = "v0.97.0"
+
+// TestMixedVersion_V097RefusesAuditedChanges_Postgres (AUDIT-TEST-TAILS-1 item
+// 4): the rolling upgrade's middle state with v0.97.0 as N-1. Once N has
+// migrated, the database refuses every audit row N-1 writes (no hash_version
+// after N's version 3 rows, #6027), and v0.97.0 fails each audited change
+// closed with nothing stored: a grant-shaped change (project and environment
+// create) with 503 audit_unavailable and a Retry-After, a secret create,
+// update or delete with a 5xx (v0.97.0 answers 500 there; its rollback is
+// what is asserted), a value read with a 5xx without the value (500). N, its
+// secret rows refused the same way for a moment (refuseSecretAuditRows),
+// answers each of those secret changes with exactly 503 audit_unavailable and
+// a Retry-After, nothing stored. N keeps working, no unversioned row is ever
+// stored, and N's verifier (offline and the server's full verification)
+// reports the chain VALID. The N-1 binary is
+// KEYORIX_E2E_MIXED_REFUSE_OLD_BIN when set, otherwise the release asset for
+// KEYORIX_E2E_MIXED_REFUSE_FROM_TAG (default defaultMixedRefuseOldTag).
+func TestMixedVersion_V097RefusesAuditedChanges_Postgres(t *testing.T) {
+	p := startMixedPair(t, "KEYORIX_E2E_MIXED_REFUSE_OLD_BIN", "KEYORIX_E2E_MIXED_REFUSE_FROM_TAG", defaultMixedRefuseOldTag)
+	old, nw, pg := p.old, p.nw, p.pg
+
+	// Reads and lists only: every audited create from N-1 is refused now, so
+	// a create could never join the 40 successes in a row.
+	probeSchemaChangeWindow(t, old, p.s1, p.proj, p.envID, false)
+	expectNoUnversionedAuditRow(t, pg)
+
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := pg.QueryRow(query, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Grant-shaped changes: 503 audit_unavailable with a Retry-After, and the
+	// transaction rolled back.
+	status, hdr, body := mixedRequest(t, old, "POST", "POST /api/v1/projects", "/api/v1/projects", map[string]string{"name": "refused-project"})
+	expectAuditUnavailable(t, old, "project create", status, hdr, body)
+	if n := count("SELECT count(*) FROM projects WHERE name = $1", "refused-project"); n != 0 {
+		t.Fatalf("the refused project create was stored (%d rows)", n)
+	}
+	status, hdr, body = mixedRequest(t, old, "POST", "POST /api/v1/projects/{id}/environments",
+		fmt.Sprintf("/api/v1/projects/%d/environments", p.proj), map[string]string{"name": "refused-env"})
+	expectAuditUnavailable(t, old, "environment create", status, hdr, body)
+	if n := count("SELECT count(*) FROM environments WHERE name = $1", "refused-env"); n != 0 {
+		t.Fatalf("the refused environment create was stored (%d rows)", n)
+	}
+
+	// Secret changes: refused, nothing changed.
+	status, _, body = mixedRequest(t, old, "POST", "POST /api/v1/secrets", "/api/v1/secrets", map[string]any{
+		"name": "refused-create", "value": "never", "project_id": p.proj, "environment_id": p.envID, "type": "generic",
+	})
+	expectChangeRefused(t, old, "secret create", status, body)
+	if n := count("SELECT count(*) FROM secret_nodes WHERE name = $1", "refused-create"); n != 0 {
+		t.Fatalf("the refused secret create was stored (%d rows)", n)
+	}
+	sp := fmt.Sprintf("/api/v1/secrets/%d", p.s1)
+	status, _, body = mixedRequest(t, old, "PUT", "PUT /api/v1/secrets/{id}", sp, map[string]string{"value": "v2-refused"})
+	expectChangeRefused(t, old, "secret update", status, body)
+	expectValue(t, nw, p.s1, "v1-old")
+	status, _, body = mixedRequest(t, old, "DELETE", "DELETE /api/v1/secrets/{id}", sp, nil)
+	expectChangeRefused(t, old, "secret delete", status, body)
+	expectValue(t, nw, p.s1, "v1-old")
+	expectValueReadRefused(t, old, p.s1, "v1-old")
+	expectNoUnversionedAuditRow(t, pg)
+
+	// N answers the same refusal of a secret change's row exactly: 503
+	// audit_unavailable with a Retry-After (ErrSecretMutationAuditUnavailable
+	// wraps ErrMutationAuditUnavailable), nothing changed. Only N-1 (v0.97.0)
+	// answers a bare 5xx above.
+	restore := refuseSecretAuditRows(t, pg)
+	status, hdr, body = mixedRequest(t, nw, "POST", "POST /api/v1/secrets", "/api/v1/secrets", map[string]any{
+		"name": "refused-create-new", "value": "never", "project_id": p.proj, "environment_id": p.envID, "type": "generic",
+	})
+	expectAuditUnavailable(t, nw, "secret create", status, hdr, body)
+	if n := count("SELECT count(*) FROM secret_nodes WHERE name = $1", "refused-create-new"); n != 0 {
+		t.Fatalf("N's refused secret create was stored (%d rows)", n)
+	}
+	status, hdr, body = mixedRequest(t, nw, "PUT", "PUT /api/v1/secrets/{id}", sp, map[string]string{"value": "v2-refused-new"})
+	expectAuditUnavailable(t, nw, "secret update", status, hdr, body)
+	status, hdr, body = mixedRequest(t, nw, "DELETE", "DELETE /api/v1/secrets/{id}", sp, nil)
+	expectAuditUnavailable(t, nw, "secret delete", status, hdr, body)
+	restore()
+	expectValue(t, nw, p.s1, "v1-old")
+	expectNoUnversionedAuditRow(t, pg)
+
+	// N is unaffected: its changes commit with their rows, and the chain both
+	// versions wrote verifies.
+	s2 := p.secretOf(nw, "written-by-new-after-refusals", "v1-new")
+	expectValue(t, nw, s2, "v1-new")
+	nw.c.callExpect("PUT", "PUT /api/v1/secrets/{id}", sp, map[string]string{"value": "v2-new"}, 200)
+	expectValue(t, nw, p.s1, "v2-new")
+	expectNoUnversionedAuditRow(t, pg)
+	verifyMixedAudit(t, p.newBin, p.dirNew, p.env(p.dirNew), p.dsn)
+	expectAPIAudit(t, nw, func(status, _ string) bool { return status == "valid" })
+}
+
+// mixedPair is the rolling upgrade's middle state: N-1 provisioned the install
+// on its own PostgreSQL database, created a project, an environment and secret
+// s1 ("v1-old"), and is still running; N runs beside it on the same database
+// (it migrated on open) with its own copy of the key set. Both are logged in
+// as the bootstrap admin.
+type mixedPair struct {
+	oldBin, newBin, dsn     string
+	dirOld, dirNew, portNew string
+	env                     func(dir string) []string
+	admin                   func(bin, dir string, args ...string) string
+	oldSrv, newSrv          *harness.Server
+	old, nw                 *mixedReplica
+	pg                      *sql.DB
+	proj, envID, s1         uint
+	secretOf                func(r *mixedReplica, name, value string) uint
+}
+
+// startMixedPair builds the mixedPair. The N-1 binary is the file binEnv names
+// when set, otherwise the release asset for the tag tagEnv names (default
+// defaultTag). Skips without KEYORIX_TEST_PG_DSN (keyword/value form).
+func startMixedPair(t *testing.T, binEnv, tagEnv, defaultTag string) *mixedPair {
+	t.Helper()
+	dsn := os.Getenv("KEYORIX_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("KEYORIX_TEST_PG_DSN not set -- the mixed-version test needs one PostgreSQL database shared by two binaries")
+	}
+	oldBin := os.Getenv(binEnv)
+	if oldBin == "" {
+		tag := os.Getenv(tagEnv)
+		if tag == "" {
+			tag = defaultTag
+		}
+		oldBin = downloadReleaseBinary(t, tag)
+	}
+	newBin, _ := harness.BuildBinaries(t)
+	dsn = mixedIsolatedDatabase(t, dsn)
+
+	dbPassword := parseLibpqDSN(dsn)["password"]
+	storageBlock := fmt.Sprintf("storage:\n  type: postgres\n  database:\n%s\n  encryption:\n    enabled: true\n    dek_path: keys/dek.key\n    salt_path: keys/kek.salt\n", pgDatabaseYAML(dsn))
+
+	p := &mixedPair{oldBin: oldBin, newBin: newBin, dsn: dsn, dirOld: t.TempDir(), dirNew: t.TempDir()}
+	p.env = func(dir string) []string {
+		return append(harness.BaseServerEnv(dir),
+			"KEYORIX_MASTER_PASSWORD=e2e-mixed-version-master-password",
+			"KEYORIX_DB_PASSWORD="+dbPassword)
+	}
+	p.admin = func(bin, dir string, args ...string) string {
+		t.Helper()
+		out, err := harness.RunAdminCmd(bin, dir, p.env(dir), args...)
+		if err != nil {
+			t.Fatalf("%s admin %v: %v\n%s", filepath.Base(bin), args, err, out)
+		}
+		return out
+	}
+
+	// 1. The N-1 release provisions the install, exactly as a deployment that
+	// existed before the upgrade.
+	p.admin(oldBin, p.dirOld, "init", "--dev", "--config", "./keyorix.yaml")
+	rewriteMixedConfig(t, p.dirOld, storageBlock)
+	p.admin(oldBin, p.dirOld, "encryption", "init", "--config", "./keyorix.yaml")
+	p.admin(oldBin, p.dirOld, "migrate", "--config", "./keyorix.yaml")
+	portOld := harness.FreeTCPPort(t)
+	harness.RewritePort(t, p.dirOld, portOld)
+	const bootstrapToken = "e2e-mixed-version-bootstrap-token-0123456789"
+	p.oldSrv = harness.BootAndBootstrap(t, oldBin, p.dirOld, p.env(p.dirOld), "./keyorix.yaml", portOld, bootstrapToken,
+		"mixedadmin", "mixedadmin@example.invalid", mixedAdminPassword)
+	t.Cleanup(p.oldSrv.Close)
+	dumpLogOnFailure(t, p.oldSrv)
+	p.old = &mixedReplica{name: "N-1", srv: p.oldSrv, c: newClient(t, p.oldSrv.BaseURL)}
+	p.old.c.login("mixedadmin", mixedAdminPassword)
+
+	p.proj = createID(t, p.old.c, "POST /api/v1/projects", "/api/v1/projects", map[string]string{"name": "mixed-version"})
+	p.envID = createID(t, p.old.c, "POST /api/v1/projects/{id}/environments", fmt.Sprintf("/api/v1/projects/%d/environments", p.proj), map[string]string{"name": "mixed-main"})
+	p.secretOf = func(r *mixedReplica, name, value string) uint {
+		return createID(t, r.c, "POST /api/v1/secrets", "/api/v1/secrets", map[string]any{
+			"name": name, "value": value, "project_id": p.proj, "environment_id": p.envID, "type": "generic",
+		})
+	}
+	p.s1 = p.secretOf(p.old, "written-by-old-before-upgrade", "v1-old")
+
+	// 2. The N replica starts on the same database (it migrates on open) with
+	// its own copy of the key set, while N-1 keeps running.
+	copyMixedDir(t, p.dirOld, p.dirNew)
+	dropMixedKeys(t, p.dirNew, mixedRemovedKeys...)
+	p.portNew = harness.FreeTCPPort(t)
+	harness.RewritePort(t, p.dirNew, p.portNew)
+	p.newSrv = startMixedServer(t, newBin, p.dirNew, p.env(p.dirNew), p.portNew, "new")
+	p.nw = &mixedReplica{name: "N", srv: p.newSrv, c: newClient(t, p.newSrv.BaseURL)}
+	p.nw.c.login("mixedadmin", mixedAdminPassword)
+	pg, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pg.Close() })
+	p.pg = pg
+	return p
+}
+
+// mixedRequest sends body (JSON, or none when nil) as r and returns the status,
+// headers and response body.
+func mixedRequest(t *testing.T, r *mixedReplica, method, routeKey, path string, body any) (int, http.Header, string) {
+	t.Helper()
+	var raw []byte
+	if body != nil {
+		var err error
+		if raw, err = json.Marshal(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp := r.c.doRaw(method, routeKey, path, raw, r.c.token)
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode, resp.Header, string(b)
+}
+
+// expectAuditUnavailable: what r answered to a grant-shaped change whose audit
+// row the database refused must be 503 with code audit_unavailable and a
+// Retry-After (the change rolled back; a retry once the audit log takes rows
+// again is the client's answer).
+func expectAuditUnavailable(t *testing.T, r *mixedReplica, what string, status int, hdr http.Header, body string) {
+	t.Helper()
+	if status != http.StatusServiceUnavailable || !strings.Contains(body, `"audit_unavailable"`) || hdr.Get("Retry-After") == "" {
+		r.srv.DumpLogAndFatal("%s replica %s after N migrated: %d Retry-After=%q %s; want 503 audit_unavailable with a Retry-After (#6027: its audit row is refused)",
+			r.name, what, status, hdr.Get("Retry-After"), body)
+	}
+	t.Logf("%s replica %s after N migrated: %d %s", r.name, what, status, strings.TrimSpace(body))
+}
+
+// expectChangeRefused: r's secret change after N migrated must fail with a 5xx;
+// the caller checks that nothing changed. Lenient for the N-1 release only
+// (v0.97.0 answers 500 there); N's answer is pinned to 503 by
+// expectAuditUnavailable.
+func expectChangeRefused(t *testing.T, r *mixedReplica, what string, status int, body string) {
+	t.Helper()
+	if status < 500 {
+		r.srv.DumpLogAndFatal("%s replica %s after N migrated: %d %s; want a 5xx (#6027: its audit row is refused)", r.name, what, status, body)
+	}
+	t.Logf("%s replica %s after N migrated: %d %s", r.name, what, status, strings.TrimSpace(body))
+}
+
+// refuseSecretAuditRows makes the database refuse every secret.* audit row, from
+// either replica, the way it refuses N-1's unversioned rows (a BEFORE INSERT
+// trigger, #6027), and returns the function that lifts the refusal (also run at
+// cleanup). Other rows (logins, checkpoints) still commit.
+func refuseSecretAuditRows(t *testing.T, pg *sql.DB) (restore func()) {
+	t.Helper()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := pg.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`CREATE FUNCTION e2e_refuse_secret_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'e2e: secret audit row refused'; END $$`)
+	exec(`CREATE TRIGGER e2e_refuse_secret_audit BEFORE INSERT ON audit_events FOR EACH ROW WHEN (NEW.event_type LIKE 'secret.%') EXECUTE FUNCTION e2e_refuse_secret_audit()`)
+	var once sync.Once
+	restore = func() {
+		once.Do(func() {
+			exec(`DROP TRIGGER e2e_refuse_secret_audit ON audit_events`)
+			exec(`DROP FUNCTION e2e_refuse_secret_audit()`)
+		})
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
 // mixedFixturePurgeBreak is what verification reports once a purge removed the
 // rows 5b backdated in SQL: event_time is hashed, so the backdate is a break,
 // and since the v4 retention anchor (ADR-134) a purge keeps a break it
@@ -472,8 +679,8 @@ func verifyMixedAudit(t *testing.T, bin, dir string, env []string, dsn string) {
 
 // expectValueReadRefused: r is the N-1 replica after N migrated, so its value
 // read's audit row lacks hash_version and the database refuses it (#6027). The
-// read fails closed, a 5xx without the value (500 in v0.96.x, 503
-// audit_unavailable from v0.97.0).
+// read fails closed, a 5xx without the value (v0.96.3 and v0.97.0 both answer
+// 500 "Failed to record audit trail").
 func expectValueReadRefused(t *testing.T, r *mixedReplica, id uint, value string) {
 	t.Helper()
 	resp := r.c.doRaw("GET", "GET /api/v1/secrets/{id}", fmt.Sprintf("/api/v1/secrets/%d?include_value=true", id), nil, r.c.token)
@@ -482,6 +689,7 @@ func expectValueReadRefused(t *testing.T, r *mixedReplica, id uint, value string
 	if resp.StatusCode < 500 || strings.Contains(string(body), value) {
 		t.Fatalf("%s replica read secret %d after N migrated: %d %s; want a 5xx without the value (#6027: its audit row is refused)", r.name, id, resp.StatusCode, body)
 	}
+	t.Logf("%s replica value read after N migrated: %d %s", r.name, resp.StatusCode, strings.TrimSpace(string(body)))
 }
 
 // expectNoUnversionedAuditRow fails when audit_events holds a row without
@@ -627,16 +835,20 @@ func mixedIsolatedDatabase(t *testing.T, base string) string {
 	return base + " dbname=" + name
 }
 
-// probeSchemaChangeWindow sends reads, lists and creates through r until 40 in a
-// row succeed, logging how many returned 5xx before that. It fails the test if
-// the replica has not recovered after 600 requests.
-func probeSchemaChangeWindow(t *testing.T, r *mixedReplica, secretID, proj, envID uint) {
+// probeSchemaChangeWindow sends reads, lists and (with creates) creates through
+// r until 40 in a row succeed, logging how many returned 5xx before that. It
+// fails the test if the replica has not recovered after 600 requests.
+func probeSchemaChangeWindow(t *testing.T, r *mixedReplica, secretID, proj, envID uint, creates bool) {
 	t.Helper()
+	kinds := 2
+	if creates {
+		kinds = 3
+	}
 	failures, streak := 0, 0
 	for i := range 600 {
 		var method, routeKey, path string
 		var body []byte
-		switch i % 3 {
+		switch i % kinds {
 		case 0:
 			// Metadata only: a value read waits on its audit row, which
 			// the database refuses from N-1 (#6027), not a plan-cache error.

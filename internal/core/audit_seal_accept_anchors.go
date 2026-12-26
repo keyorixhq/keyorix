@@ -82,12 +82,12 @@ func (c *KeyorixCore) auditLossDirAnchors(f *auditLossFindings, dirs []AuditAnch
 			cp := &models.AuditCheckpoint{ChainedEvents: a.ChainedEvents, HeadID: a.HeadID, HeadHash: a.HeadHash, KeyVersion: a.KeyVersion}
 			k := -1
 			for i := n; i >= 0 && k < 0; i-- {
-				if c.checkpointSigMatchesUnder(cp, sealBindingOf(f.seals.recs[:i]), a.Signature) {
+				if b, ours := c.anchorSealBindingOf(f.seals.recs[:i], a.DeploymentID); ours && c.checkpointSigMatchesUnder(cp, b, a.Signature) {
 					k = i
 				}
 			}
 			if k < 0 {
-				cur := sealBindingOf(f.seals.recs)
+				cur := c.boundSealBindingOf(f.seals.recs)
 				return nil, nil, auditLossRefused("anchor file %s (%d events through #%d) claims the current key version %q but authenticates under none of the seal lists this database holds (%d seal(s), digest %s): the database, seal record included, was rolled back past an accepted loss the anchor was exported under, or the file was altered; investigate (compare the trail with the copies kept off the host) before accepting a loss",
 					file.Path, a.ChainedEvents, a.HeadID, a.KeyVersion, cur.N, shortHash(cur.Digest))
 			}

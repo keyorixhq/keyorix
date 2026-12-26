@@ -1,0 +1,2 @@
+### Fixed
+- **Secret create, update and delete answer a refused audit row with a retryable 503 `audit_unavailable`.** In v0.97.0 these calls answered REST `500` (gRPC `Internal`) when their audit row could not be written. The change was rolled back, but the client got no retry signal. They now answer like a refused value read: REST `503` with `Retry-After` and code `audit_unavailable`, gRPC `Unavailable` with reason `audit_unavailable`, nothing stored. A core test fails CI if a new `Err…AuditUnavailable` error is not linked to the shared sentinel that both transports map.

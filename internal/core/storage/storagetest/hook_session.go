@@ -28,6 +28,13 @@ func (hs *HookStore) DeleteSessionsForUserExcept(ctx context.Context, userID uin
 	return hs.Storage.DeleteSessionsForUserExcept(ctx, userID, exceptID)
 }
 
+func (hs *HookStore) MarkSessionSecondFactor(ctx context.Context, sessionID uint, userID uint) (bool, error) {
+	if hk := hs.h.MarkSessionSecondFactor; hk != nil {
+		return hk(hs.Storage, ctx, sessionID, userID)
+	}
+	return hs.Storage.MarkSessionSecondFactor(ctx, sessionID, userID)
+}
+
 func (hs *HookStore) EnforceSessionLimit(ctx context.Context, userID uint, keep int) error {
 	if hk := hs.h.EnforceSessionLimit; hk != nil {
 		return hk(hs.Storage, ctx, userID, keep)

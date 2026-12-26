@@ -1,10 +1,11 @@
 diff --git a/internal/storage/store/local_secrets.go b/internal/storage/store/local_secrets.go
+index cefbc22d8..b8e9e1dbc 100644
 --- a/internal/storage/store/local_secrets.go
 +++ b/internal/storage/store/local_secrets.go
-@@ -667,6 +667,9 @@ func (ls *LocalStorage) DeleteEnvironment(ctx context.Context, id uint) error {
- 					fmt.Sprintf("environment has %d active secret(s); move or delete them before removing this environment", secretCount), nil)
+@@ -697,6 +697,9 @@ func (ls *LocalStorage) DeleteEnvironment(ctx context.Context, id uint) error {
+ 				Where("environment_id = ?", id).Pluck("id", &remaining).Error; err != nil {
+ 				return fmt.Errorf("failed to list environment secrets: %w", err)
  			}
-
 +			if id != 0 {
 +				return nil
 +			}

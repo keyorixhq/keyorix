@@ -1,0 +1,1 @@
+TestPlainSetAccountState_EveryCallerIsClassified	internal/core/guards	#6129	new plain-SetAccountState caller registry (INFOSEC-ACCOUNT-STATE-RACE-1 item 3, D-1): report-only until the first green nightly on main.

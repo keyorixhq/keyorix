@@ -55,6 +55,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
+	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/stretchr/testify/assert"
@@ -95,11 +96,9 @@ func (d *pgDelayedRestoreGroupStorage) store() storage.Storage { return d.wrap(d
 // WithTransaction rewraps the tx handle, so the delay still fires now that
 // core.RestoreGroup performs its restore write through that handle (#2428)
 // rather than the outer storage.
-var restoreGroupTOCTOUPGModels = []any{
-	&models.User{}, &models.Role{}, &models.Permission{}, &models.RolePermission{},
-	&models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-	&models.Project{}, &models.Environment{}, &models.AuditEvent{}, &models.PendingAuditEvent{}, &models.SoDPolicy{},
-}
+// restoreGroupTOCTOUPGModels is the whole production schema: a hand-picked list
+// missed system_metadata and password_histories.
+var restoreGroupTOCTOUPGModels = kxstorage.AllModels()
 
 func TestConcurrency_RestoreGroup_AdminGrantRace_CrossReplicaPostgres(t *testing.T) {
 	t.Parallel()

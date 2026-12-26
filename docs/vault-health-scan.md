@@ -84,12 +84,32 @@ full check list needs — one stanza per check, commented with which check it en
 have to grant all of it: attach whatever subset you're comfortable with, and read the "Not
 checked" section of the report for what a broader policy would additionally unlock.
 
+Two stanzas carry `sudo` because the server answers 403 to a plain `read` / `list` on those
+paths: `sys/audit` (`audit-devices`) and `auth/token/accessors` (`token-accessor-count`). `sudo`
+widens the token only on those two paths and the scan still sends GET and LIST only. Leave
+either stanza out and that check reports "not checked", naming the capability it lacks. A LIST
+stanza through `+` ends in a slash (`auth/+/role/`, `auth/+/users/`): Vault matches a LIST with its
+trailing slash, so `auth/+/role` never applies.
+
 ```
 vault policy write healthscan-readonly migrate/healthscan-policy.hcl
 vault token create -policy=healthscan-readonly -ttl=1h
 ```
 
 (Or mint an AppRole with this policy for a repeatable, non-interactive scan.)
+
+**Checked against a real server, 2026-12-25 (OpenBao v2.7.4, `server -dev`):** with this file as
+shipped, three checks still end up under "Not checked" with "permission denied", and the
+"enable with" hint repeats a stanza the file already has
+([#6105](https://github.com/keyorixhq/keyorix/issues/6105)):
+
+- `audit-devices` (`sys/audit`) and `token-accessor-count` (`auth/token/accessors`) need the
+  `sudo` capability on that server, which this file does not grant.
+- `approle-secret-id-hygiene` needs the trailing slash on the list path:
+  `path "auth/+/role/" { capabilities = ["list"] }` (`LIST sys/policies/acl` worked as shipped;
+  `auth/+/users` was not tested on its own). Without it `vault plan-access` sees no AppRole roles and writes an empty
+  plan, exit 0, without saying why ([#6104](https://github.com/keyorixhq/keyorix/issues/6104)).
+  Check that the plan lists your AppRole roles before you trust it.
 
 ### The same policy for `vault plan-access`, `apply-access` and `audit-access`
 
@@ -102,7 +122,7 @@ more than they call. What they need beyond the scan's core stanzas:
 |---|---|---|
 | KV v2 tree (`<mount>/metadata/`) | `list` | `+/metadata/*` |
 | **KV v1 tree** (`<mount>/`, `<mount>/<project>/`) | `list` only: a v1 mount has no `metadata/` and no config to read, and no value is ever read | one stanza per v1 mount, **`kv1/*` in the file: replace `kv1` with your mount's path** |
-| userpass users (names and token policies) | `list`, `read` | `auth/+/users`, `auth/+/users/+` |
+| userpass users (names and token policies) | `list`, `read` | `auth/+/users/`, `auth/+/users/+` |
 
 `+/metadata/*` never matches a KV v1 mount. Without a stanza for it, `plan-access` cannot list
 that mount: it warns `could not list KV mount <mount>` and reports every default-convention

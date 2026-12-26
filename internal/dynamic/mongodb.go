@@ -260,7 +260,9 @@ func connectMongoTracked(ctx context.Context, adminDSN string, allowPrivateNetwo
 	}
 	u, err := url.Parse(adminDSN)
 	if err != nil {
-		return nil, fmt.Errorf("invalid mongodb admin URI: %w", err)
+		// net/url quotes the whole URI and repeats the text before a raw '/' in the
+		// password as the port (see MongoDSNParseError).
+		return nil, fmt.Errorf("invalid mongodb admin URI: %w", MongoDSNParseError(err))
 	}
 
 	guard := netutil.Guard{AllowInsecureTransport: allowInsecureTransport, InsecureTransportKey: "dynamic_secrets.insecure_allow_plaintext_dynamic_secret_transport"}
@@ -284,7 +286,7 @@ func connectMongoTracked(ctx context.Context, adminDSN string, allowPrivateNetwo
 
 	opts := options.Client().ApplyURI(adminDSN)
 	if err := opts.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid mongodb admin URI: %w", err)
+		return nil, fmt.Errorf("invalid mongodb admin URI: %w", MongoDSNParseError(err))
 	}
 	// The text check above reads option names as written; the driver lower-cases
 	// them (TLS=false on a mongodb+srv URI turns the implicit TLS off). What the

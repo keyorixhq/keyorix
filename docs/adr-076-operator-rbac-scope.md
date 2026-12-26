@@ -2,8 +2,9 @@
 
 ## Status
 
-Accepted. Implementation follows in subsequent commits on this same branch
-(`fix/adr-070-operator-rbac-scope`).
+Accepted and implemented on `main` (chart `kxop.scope` helper, `operator/cmd/main.go`
+`resolveScope`). It supersedes in part [ADR-060](adr-060-kubernetes-operator.md), whose RBAC
+text (packaging) predates it.
 
 ## Context
 

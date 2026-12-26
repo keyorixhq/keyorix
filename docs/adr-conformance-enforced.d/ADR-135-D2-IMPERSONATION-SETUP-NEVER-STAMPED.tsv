@@ -1,0 +1,1 @@
+ADR-135-D2-IMPERSONATION-SETUP-NEVER-STAMPED	./internal/core	TestConfirmSecondFactor_UnstampableSessionRefusedInCoreBeforeTheCode	default-ci	pending	-	core refuses a second-factor confirm from an impersonation session, a setup-only session or another user's session before the code is evaluated (uncounted, code not consumed), whatever the route gates say (ADR-135 D2)

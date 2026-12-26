@@ -30,7 +30,7 @@ package cmd
 //   goroutines  the goroutine count returns to baseline+8 within 3s of teardown.
 //
 // NOT verified here: anything printed straight to os.Stderr/os.Stdout by a command (the
-// calls are made through checkVersionSkew and the generated client, not through cobra);
+// calls are made through serverAPIVersion and the generated client, not through cobra);
 // the 60s production http.Client timeout under a real slow link (the test deadline is a
 // context deadline; the client's own Timeout field is only asserted to be set); memory
 // of the process heap peak (TotalAlloc is cumulative, the read-limit is the sharper
@@ -151,7 +151,7 @@ func (f *hostileFake) snapshot() []hostileReq {
 	return append([]hostileReq(nil), f.reqs...)
 }
 
-const hostileGoodBody = `{"api_version":3,"minimum_cli_version":"1.0.0","data":[]}`
+const hostileGoodBody = `{"api_version":3,"data":[]}`
 
 func (f *hostileFake) emit(w io.Writer, p []byte) error {
 	n, err := w.Write(p)
@@ -234,7 +234,7 @@ func (f *hostileFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = f.emit(w, []byte(`{}`))
 	case devWrongTypes:
 		w.Header().Set("Content-Type", "application/json")
-		_ = f.emit(w, []byte(`{"api_version":"three","minimum_cli_version":7,"data":{"x":[1]}}`))
+		_ = f.emit(w, []byte(`{"api_version":"three","data":{"x":[1]}}`))
 	case devEmptyBody:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(200)
@@ -457,7 +457,7 @@ func runHostileCase(t *testing.T, c hostileCase) hostileVerdict {
 				v.fail("panic: %v", r)
 			}
 		}()
-		_, skewErr = checkVersionSkew(ctx, client)
+		_, _, skewErr = serverAPIVersion(ctx, client)
 		resp, err := client.ListPATsWithResponse(ctx)
 		listErr = err
 		if err == nil {

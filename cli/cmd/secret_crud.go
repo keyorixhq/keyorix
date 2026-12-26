@@ -276,8 +276,8 @@ var (
 	secretGetName      string
 	secretGetRef       string
 	secretGetShowValue bool
-	secretGetProject   int
-	secretGetEnv       int
+	secretGetProject   string
+	secretGetEnv       string
 )
 
 var secretGetCmd = &cobra.Command{
@@ -295,8 +295,8 @@ func init() {
 	secretGetCmd.Flags().IntVar(&secretGetID, "id", 0, "Secret ID")
 	secretGetCmd.Flags().StringVar(&secretGetName, "name", "", "Secret name")
 	secretGetCmd.Flags().StringVar(&secretGetRef, "ref", "", "Reference: project/environment/name (reads the value)")
-	secretGetCmd.Flags().IntVar(&secretGetProject, "project", 1, "Project ID (required with --name)")
-	secretGetCmd.Flags().IntVar(&secretGetEnv, "environment", 1, "Environment ID (required with --name)")
+	secretGetCmd.Flags().StringVar(&secretGetProject, "project", "1", "Project "+scopeRefHelp+" (used with --name)")
+	secretGetCmd.Flags().StringVar(&secretGetEnv, "environment", "1", "Environment "+scopeRefHelp+" (used with --name)")
 	secretGetCmd.Flags().BoolVar(&secretGetShowValue, "show-value", false, "Show the decrypted secret value")
 	SecretCmd.AddCommand(secretGetCmd)
 }
@@ -366,7 +366,15 @@ func runSecretGetByID(ctx context.Context, client *apiclient.ClientWithResponses
 
 func runSecretGetByName(ctx context.Context, client *apiclient.ClientWithResponses, showValue bool) error {
 	// Resolve name -> secret via the filtered list, then optionally fetch the value.
-	params := &apiclient.ListSecretsParams{ProjectId: &secretGetProject, EnvironmentId: &secretGetEnv, PageSize: intPtr(1000)}
+	projectID, err := resolveProjectIDRef(ctx, client, secretGetProject)
+	if err != nil {
+		return err
+	}
+	envID, err := resolveEnvIDRef(ctx, client, projectID, secretGetProject, secretGetEnv)
+	if err != nil {
+		return err
+	}
+	params := &apiclient.ListSecretsParams{ProjectId: &projectID, EnvironmentId: &envID, PageSize: intPtr(1000)}
 	resp, err := client.ListSecretsWithResponse(ctx, params)
 	if err != nil {
 		return fmt.Errorf("list secrets: %w", err)
@@ -607,8 +615,8 @@ func runSecretUpdate(cmd *cobra.Command, args []string) error {
 var (
 	secretDeleteID      int
 	secretDeleteName    string
-	secretDeleteProject int
-	secretDeleteEnv     int
+	secretDeleteProject string
+	secretDeleteEnv     string
 	secretDeleteForce   bool
 	secretDeleteFormat  string
 )
@@ -622,8 +630,8 @@ var secretDeleteCmd = &cobra.Command{
 func init() {
 	secretDeleteCmd.Flags().IntVar(&secretDeleteID, "id", 0, "Secret ID")
 	secretDeleteCmd.Flags().StringVar(&secretDeleteName, "name", "", "Secret name")
-	secretDeleteCmd.Flags().IntVar(&secretDeleteProject, "project", 1, "Project ID (required with --name)")
-	secretDeleteCmd.Flags().IntVar(&secretDeleteEnv, "environment", 1, "Environment ID (required with --name)")
+	secretDeleteCmd.Flags().StringVar(&secretDeleteProject, "project", "1", "Project "+scopeRefHelp+" (used with --name)")
+	secretDeleteCmd.Flags().StringVar(&secretDeleteEnv, "environment", "1", "Environment "+scopeRefHelp+" (used with --name)")
 	secretDeleteCmd.Flags().BoolVar(&secretDeleteForce, "force", false, "Skip confirmation prompt, and delete even if other secrets depend on this one")
 	secretDeleteCmd.Flags().StringVar(&secretDeleteFormat, "format", "text", "Output format: text or json (json is non-interactive and requires --force)")
 	SecretCmd.AddCommand(secretDeleteCmd)
@@ -654,7 +662,15 @@ func runSecretDelete(cmd *cobra.Command, args []string) error {
 		secretID = secretDeleteID
 		secretName = derefStr(resp.JSON200.Data.Name)
 	} else {
-		id, name, ferr := findRemoteSecretByName(ctx, client, secretDeleteName, secretDeleteProject, secretDeleteEnv)
+		projectID, perr := resolveProjectIDRef(ctx, client, secretDeleteProject)
+		if perr != nil {
+			return perr
+		}
+		envID, eerr := resolveEnvIDRef(ctx, client, projectID, secretDeleteProject, secretDeleteEnv)
+		if eerr != nil {
+			return eerr
+		}
+		id, name, ferr := findRemoteSecretByName(ctx, client, secretDeleteName, projectID, envID)
 		if ferr != nil {
 			return ferr
 		}

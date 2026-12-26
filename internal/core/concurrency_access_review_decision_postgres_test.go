@@ -7,22 +7,16 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
-	"github.com/keyorixhq/keyorix/internal/storage/models"
+	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // accessReviewCampaignModels is the AutoMigrate set for the access-review
-// reproduction: bootstrap's RBAC seed plus the campaign tables
-// access_review_campaign_external_test.go's migrateCampaignTables adds.
-var accessReviewCampaignModels = []any{
-	&models.User{}, &models.Role{}, &models.Permission{}, &models.RolePermission{},
-	&models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-	&models.Project{}, &models.Environment{}, &models.SystemMetadata{},
-	&models.AccessReviewCampaign{}, &models.AccessReviewItem{}, &models.AuditEvent{},
-	&models.MachineIdentity{}, &models.MachineIdentityRole{}, &models.ShareRecord{}, &models.AccessRequest{}, &models.SecretACL{}, &models.SecretNode{},
-}
+// reproduction: the whole production schema. A hand-picked list missed sessions,
+// pending_audit_events and password_histories, which the revoke path writes.
+var accessReviewCampaignModels = kxstorage.AllModels()
 
 // TestConcurrency_DecideAccessReviewItem_CrossReplicaPostgres_NoFalseCertification
 // is #1646's access-review residual, reproduced (not just inspected) before deciding

@@ -193,7 +193,7 @@ func acceptLossRequest() (core.AuditLossRequest, error) {
 		}
 		sum := sha256.Sum256(data)
 		req.Anchor = &core.AuditLossAnchor{Digest: hex.EncodeToString(sum[:]), ChainedEvents: b.ChainedEvents, HeadID: uint(b.HeadID),
-			HeadHash: b.HeadHash, KeyVersion: b.KeyVersion, Signature: b.Signature}
+			HeadHash: b.HeadHash, KeyVersion: b.KeyVersion, Signature: b.Signature, DeploymentID: b.DeploymentID}
 	}
 	srcs, err := anchorDirSources("", acceptLossAnchorDirs)
 	if err != nil {
@@ -264,7 +264,7 @@ func readAcceptLossAnchorDirs(srcs []anchorDirSource) ([]core.AuditAnchorDir, er
 			af := core.AuditAnchorFile{Path: f.Path, Problem: f.Problem}
 			if b := f.Bundle; b != nil {
 				af.Anchor = &core.AuditLossAnchor{Digest: f.SHA256, ChainedEvents: b.ChainedEvents, HeadID: uint(b.HeadID),
-					HeadHash: b.HeadHash, KeyVersion: b.KeyVersion, Signature: b.Signature}
+					HeadHash: b.HeadHash, KeyVersion: b.KeyVersion, Signature: b.Signature, DeploymentID: b.DeploymentID}
 			}
 			cd.Files = append(cd.Files, af)
 		}

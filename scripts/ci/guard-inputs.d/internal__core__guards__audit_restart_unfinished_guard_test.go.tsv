@@ -1,0 +1,1 @@
+internal/core/guards/audit_restart_unfinished_guard_test.go	!operator/**	walks server/, cli/, cmd/ and internal/ (and internal/core/storage for the sink names) only, never operator/

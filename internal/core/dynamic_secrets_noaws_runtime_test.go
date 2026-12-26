@@ -31,8 +31,12 @@ func TestIssueLease_NoAWSBuild_StoredAWSSTSConfig_FailsClosedNoLeak(t *testing.T
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&models.DynamicSecretConfig{}, &models.DynamicSecretLease{}, &models.AuditEvent{},
-		&models.Role{}, &models.UserRole{}, &models.Project{}, &models.Environment{},
+		&models.Role{}, &models.UserRole{}, &models.Project{}, &models.Environment{}, &models.User{},
 	))
+	// IssueLease refuses an actor whose account is missing or not active (#4159),
+	// so the issuing admin must be a real active account.
+	require.NoError(t, db.Create(&models.User{ID: testAdminActorID, Username: "noaws-lease-actor", UsernameFolded: "noaws-lease-actor",
+		Email: "noaws-lease-actor@example.test", EmailFolded: "noaws-lease-actor@example.test", IsActive: true, AccountState: AccountActive}).Error)
 	require.NoError(t, db.Create(&models.Role{ID: 1, Name: "admin", BypassesPermissionChecks: true}).Error)
 	require.NoError(t, db.Create(&models.UserRole{UserID: testAdminActorID, RoleID: 1}).Error)
 	require.NoError(t, db.Create(&models.Project{ID: 1, Name: "noaws-runtime-project"}).Error)

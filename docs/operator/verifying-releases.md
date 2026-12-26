@@ -217,12 +217,14 @@ Checking ./release against checksums.txt ...
   ok        keyorix_darwin_arm64
   ok        keyorix_darwin_arm64.sbom.cdx.json
 CHECKSUMS OK: 3 files match checksums.txt.
-SIGNATURE NOT VERIFIED: the signature of checksums.txt (no --trusted-root given). The files are the ones checksums.txt lists; that proves nothing about who made checksums.txt.
+SIGNATURE NOT VERIFIED: the signature of checksums.txt (no --trusted-root given). Only checksums were verified: the files are the ones checksums.txt lists; that proves nothing about who made checksums.txt. Add --require-signature to make this a failure.
 ```
 
-(Real output, shortened to three files: a real release lists 29.) Exit code 0 means every
-file matched; add `--trusted-root` and `--tag` to check the signature too (see
-[Signature, offline](#signature-offline)). On a directory where a file was changed, one was removed and one was added:
+(Real output, shortened to three files: a real release lists 29.) Exit code 0 here means
+every file matched **and nothing more**: the signature was not checked, and the last line
+says so. Add `--trusted-root` and `--tag` to check the signature too (see
+[Signature, offline](#signature-offline)), and `--require-signature` when a script must
+not accept an unsigned release (see [Requiring the signature](#requiring-the-signature)). On a directory where a file was changed, one was removed and one was added:
 
 ```text
 Checking ./release-tampered against checksums.txt ...
@@ -254,7 +256,8 @@ verdict on your terminal.
 **What it does not prove.**
 
 - **Who made `checksums.txt`**, unless you give `--trusted-root` (next section). Without
-  it the command says `SIGNATURE NOT VERIFIED` on every successful run: an attacker who
+  it the command says `SIGNATURE NOT VERIFIED` on every successful run (and exits 0
+  unless you pass `--require-signature`): an attacker who
   can replace the files can replace `checksums.txt` with them, so checksums alone only
   catch corruption and tampering after `checksums.txt` was obtained from a place you
   trust.
@@ -275,11 +278,15 @@ with no network access, using a verifier built into `keyorix` (Go standard libra
 It needs three things in addition to the files:
 
 - **A Sigstore bundle over `checksums.txt`**: `checksums.txt.sigstore.json` (or
-  `checksums.txt.bundle`) in the directory, or any path given with `--bundle`. Releases
-  publish this file only once the release workflow signs with `cosign sign-blob --bundle`;
-  a release that ships only `checksums.txt.sig` and `.pem` cannot be verified offline, and
-  the command says so (`bundle-missing`) instead of skipping the check. Verify such a
-  release with cosign on a connected host as described above.
+  `checksums.txt.bundle`) in the directory, or any path given with `--bundle`. The release
+  workflow writes `checksums.txt.sigstore.json` with `cosign sign-blob --new-bundle-format
+  --bundle`, stops if the file is empty, and uploads it with the other `dist/*` files
+  (`.github/workflows/release.yml:187-197`, held by
+  `TestReleaseSignsChecksumsWithOfflineBundle` in `scripts/release/release_workflows_test.go`).
+  This step was added on 2026-12-21, after v0.97.0: v0.97.0 and earlier releases ship only
+  `checksums.txt.sig` and `.pem`, cannot be verified offline, and the command says so
+  (`bundle-missing`) instead of skipping the check. Verify such a release with cosign on a
+  connected host as described above.
 - **A Sigstore trusted root** (see below).
 - **The tag you downloaded**, `--tag vX.Y.Z`. The signer must then be exactly
   `https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/vX.Y.Z`
@@ -324,6 +331,28 @@ reason in parentheses:
 `checksums.txt` is read once: the signature is verified over those bytes, and the files
 are then checked against the list in the same bytes, so a `checksums.txt` that changes on
 disk during the run is never used. `SIGNATURE VERIFIED` is printed only when both passed.
+
+### Requiring the signature
+
+A checksums-only run exits 0, so a script that looks only at the exit code cannot tell it
+from a signed one. `--require-signature` closes that: the command exits non-zero unless
+the signature of `checksums.txt` was verified.
+
+```sh
+keyorix verify-release ./release --require-signature --trusted-root trusted_root.json --tag v1.2.3
+```
+
+| Situation | Exit code | Output |
+|-----------|-----------|--------|
+| Signature good, every file matches | 0 | `SIGNATURE VERIFIED` |
+| Signature bad (wrong tag or issuer, `checksums.txt` changed after signing, stale trusted root) | 1 | `NOT VERIFIED: signature (<reason>)`, no pass line |
+| No signature bundle in the directory and none given with `--bundle` | 1 | `NOT VERIFIED: signature (bundle-missing)` |
+| `--trusted-root` file missing or unreadable | 1 | `NOT VERIFIED: signature (trusted-root-invalid)` |
+| `--trusted-root` not given | 2 | `--require-signature needs --trusted-root ... nothing was checked`; no file is hashed |
+
+Without `--require-signature` the behaviour is unchanged: an unsigned run exits 0 and its
+last line says `SIGNATURE NOT VERIFIED` and that only checksums were verified. The flag
+adds no check of its own; it only turns "no signature was checked" into a failure.
 
 **Not supported (refused, never skipped):** bundles whose transparency-log entry has no
 signed entry timestamp (Rekor v2 entries) and keys other than ECDSA P-256. Should the
@@ -383,9 +412,10 @@ and does not help either. Tested on v0.96.3 with cosign 2.5.2 and 3.0.6 in an em
 network namespace: every variant fails.
 
 **Fully offline verification of `checksums.txt` needs a Sigstore bundle**
-(`checksums.txt.bundle`: signature, certificate and the Rekor entry in one file). The
-release pipeline does not publish one yet (tracked as RC-ARTIFACTS-1 gap 1). Until it
-does, the strongest offline statement is: *I verified the full cosign signature on a
+(`checksums.txt.sigstore.json`: signature, certificate and the Rekor entry in one file). The
+release pipeline publishes it for every release tagged after 2026-12-21 (see "Signature,
+offline" above); v0.97.0 and earlier do not have it. For those releases the strongest
+offline statement is: *I verified the full cosign signature on a
 connected host, and the files here match the `checksums.txt` that run verified*. The two
 partial checks add nothing to that on their own. Do the connected-host run (below), keep its output, and compare the
 digests it prints with the ones the isolated run prints.

@@ -107,3 +107,18 @@ func TestPostgres_RotateErrors(t *testing.T) {
 		assert.Contains(t, err.Error(), `'***'`, "the redacted literal is replaced with a placeholder, not silently dropped")
 	})
 }
+
+// The REAL pgx.ParseConfig path (no newConn override) with a malformed admin DSN whose
+// password contains "/", "@" or ":": pgx quotes the DSN in its error, so only the
+// reason class may leave Rotate.
+func TestPostgres_ConnErrorRedactsDSNPasswordWithSpecialChars(t *testing.T) {
+	for _, pw := range dsnLeakPasswords {
+		t.Run(pw, func(t *testing.T) {
+			e := NewPostgresExecutor("pg", "postgres://admin:"+pw+"@127.0.0.1:notaport/db", []string{"svc-"})
+			err := e.Rotate(context.Background(), "svc-app", "newpw")
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), pw)
+			assert.NotContains(t, err.Error(), "Live", "no fragment of the password may remain")
+		})
+	}
+}

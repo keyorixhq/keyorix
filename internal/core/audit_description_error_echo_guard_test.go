@@ -69,7 +69,7 @@ var auditEchoAllowed = map[string]struct {
 	"compliance_posture.go:(*CompliancePosture).degrade:err": {1,
 		"DegradedReasons entries are \"<area>: <err>\"; the one description path to them is degradedAreas (the evidence export's DEGRADED note), which keeps only the text before the first \": \", the area: constants and ids written by every degrade caller, none containing \": \". Caveat: the key is the source, so a second description path to DegradedReasons would be hidden by this entry"},
 	// Text fields of an error value that core never assigns (filled outside the package):
-	"dynamic_secrets.go:(*KeyorixCore).RevokeLease:fe.Option": {2,
+	"dynamic_secrets.go:(*KeyorixCore).revokeLoadedLease:fe.Option": {2,
 		"two uses, the lease's RevokeError column and the audit row's refused option. dsn.ForbiddenOptionError.Option is an option NAME: a fixed name (tlsInsecure, skip_verify, allowallfiles), a key matched against a fixed list, or the key a regex extracts from the admin DSN (internal/core/dsn, internal/dynamic); never the option's value (a password, host) or any other part of the DSN"},
 	// Persisted error column (RotationPolicy.LastRotationError, via stampRotationState):
 	"rotation_executor.go:(*KeyorixCore).rotateOneSecret:ErrSecretMutationAuditUnavailable": {1,

@@ -93,7 +93,7 @@ export function useMachineTokens(projectId: number, machineId: number, enabled =
 export function useIssueMachineToken(projectId: number, machineId: number) {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: (opts: { name: string; expiresInDays?: number; classification?: string }) =>
+        mutationFn: (opts: { name: string; expiresInDays?: number; neverExpires?: boolean; classification?: string }) =>
             machineIdentitiesApi.issueToken(projectId, machineId, opts),
         onSuccess: () =>
             queryClient.invalidateQueries({ queryKey: MACHINE_IDENTITY_KEYS.tokens(projectId, machineId) }),

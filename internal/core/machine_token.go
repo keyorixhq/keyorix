@@ -132,8 +132,8 @@ func WithMachineCallerCredential(ctx context.Context, presented string) context.
 // requireMachineCallerMayIssue runs, for a machine caller acting as itself,
 // the checks IssueMachineToken needs on top of the privilege ceiling. It is
 // the machine-token counterpart of ErrRestrictedPATCannotMintPAT (PAT-GUARD-1):
-// a minted token is unrestricted and non-expiring unless the request asks
-// otherwise, so a confined caller must not be able to mint one.
+// a minted token is unrestricted and lives 90 days unless the request asks
+// otherwise (never_expires included), so a confined caller must not be able to mint one.
 //
 //   - A machine may not issue a token for itself: that would turn any
 //     credential, however short-lived or confined, into a fresh durable one.
@@ -207,8 +207,8 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 		ceilingType, ceilingID = ActorTypeMachine, callerID
 	}
 	// A user caller authenticated by a restricted PAT (ADR-042) must not mint a
-	// token: the minted kx_machine_ token is unrestricted and non-expiring unless
-	// the request asks otherwise, so this would be a one-call escape from every
+	// token: the minted kx_machine_ token is unrestricted (and lives 90 days, or
+	// forever on request), so this would be a one-call escape from every
 	// dimension of the restriction (project, environment, permissions, CIDR
 	// allowlist). The counterpart of PAT-GUARD-1 (ErrRestrictedPATCannotMintPAT)
 	// and of requireMachineCallerMayIssue for machine callers.
@@ -282,7 +282,7 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 			if ierr := c.requireLiveMachineIssuerInTx(ctx, tx, created); ierr != nil {
 				return ierr
 			}
-			c.logMachineEventOn(ctx, tgt, "machine_identity.token_issued", m, actorID)
+			c.logMachineTokenEventOn(ctx, tgt, "machine_identity.token_issued", m, actorID, created.ExpiresAt)
 			return nil
 		}); err != nil {
 			return nil, err
@@ -337,7 +337,7 @@ func (c *KeyorixCore) rotateMachineToken(ctx context.Context, projectID uint, m 
 		if ierr := c.requireLiveMachineIssuerInTx(ctx, tx, created); ierr != nil {
 			return ierr
 		}
-		c.logMachineEventOn(ctx, tgt, "machine_identity.token_rotated", m, actorID)
+		c.logMachineTokenEventOn(ctx, tgt, "machine_identity.token_rotated", m, actorID, created.ExpiresAt)
 		return nil
 	}); err != nil {
 		return nil, err

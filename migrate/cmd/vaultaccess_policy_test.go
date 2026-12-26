@@ -261,12 +261,28 @@ func TestDocumentedPolicy_GrantsNoMoreThanTheKVTreeReadNeeds(t *testing.T) {
 			t.Errorf("the documented policy grants read on the secret value path %q", p)
 		}
 	}
-	// The file's header promise: only read and list, anywhere.
+	// The file's header promise: only read and list, anywhere, except "sudo" on the two paths the
+	// server refuses without it (#6105). sudo is allowed on exactly those paths and nowhere else,
+	// and never alone: it must come with the read or list the check needs.
+	sudoPaths := map[string]bool{"sys/audit": true, "auth/token/accessors": true}
 	for _, b := range blocks {
 		for _, c := range b.Capabilities {
-			if c != "read" && c != "list" {
-				t.Errorf("stanza %q grants %q: the documented policy must be read/list only", b.Path, c)
+			switch {
+			case c == "read" || c == "list":
+			case c == "sudo" && sudoPaths[b.Path]:
+				if !slices.Contains(b.Capabilities, "read") && !slices.Contains(b.Capabilities, "list") {
+					t.Errorf("stanza %q grants sudo without the read/list it lifts the root check for", b.Path)
+				}
+			default:
+				t.Errorf("stanza %q grants %q: the documented policy must be read/list only (sudo only on %v)", b.Path, c, sudoPaths)
 			}
+		}
+	}
+	for p := range sudoPaths {
+		if !slices.ContainsFunc(blocks, func(b healthscan.PolicyPathBlock) bool {
+			return b.Path == p && slices.Contains(b.Capabilities, "sudo")
+		}) {
+			t.Errorf("the documented policy has no sudo stanza on %q, which the server requires", p)
 		}
 	}
 }

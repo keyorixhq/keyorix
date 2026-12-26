@@ -38,15 +38,15 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
+	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/stretchr/testify/require"
 )
 
-var breakGlassAtomicityPgModels = []any{
-	&models.User{}, &models.Role{}, &models.Permission{}, &models.RolePermission{},
-	&models.UserRole{}, &models.BreakGlassActivation{}, &models.AuditEvent{}, &models.PendingAuditEvent{},
-}
+// breakGlassAtomicityPgModels is the whole production schema: the revoke path
+// also touches sessions, system_metadata and password_histories.
+var breakGlassAtomicityPgModels = kxstorage.AllModels()
 
 // setupBreakGlassAtomicityFixture creates a user, a permission-less role (so
 // guardLastProjectAdmin's hadAssign check is trivially false and never

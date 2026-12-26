@@ -169,15 +169,25 @@ func startLogged(t *testing.T, bin, dir string, env []string, logPath string) fu
 // clientFor trusts only dir/ca.pem and checks the server name serverName.
 func clientFor(t *testing.T, dir, serverName string) *http.Client {
 	t.Helper()
-	caPEM, err := os.ReadFile(filepath.Join(dir, "ca.pem")) //nolint:gosec // test-generated path
+	c, err := tryClientFor(dir, serverName)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return c
+}
+
+// tryClientFor is clientFor without the Fatal: the server rewrites ca.pem on
+// every start (O_TRUNC, then write), so a poll can see it empty or partial.
+func tryClientFor(dir, serverName string) (*http.Client, error) {
+	caPEM, err := os.ReadFile(filepath.Join(dir, "ca.pem")) //nolint:gosec // test-generated path
+	if err != nil {
+		return nil, err
+	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(caPEM) {
-		t.Fatal("ca.pem holds no certificate")
+		return nil, errors.New("ca.pem holds no certificate")
 	}
-	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: serverName, MinVersion: tls.VersionTLS12}}}
+	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: serverName, MinVersion: tls.VersionTLS12}}}, nil
 }
 
 func awaitHTTPS(t *testing.T, dir, serverName, base, logPath string) *http.Client {
@@ -188,7 +198,11 @@ func awaitHTTPS(t *testing.T, dir, serverName, base, logPath string) *http.Clien
 			lastErr = err
 			continue
 		}
-		c := clientFor(t, dir, serverName)
+		c, err := tryClientFor(dir, serverName)
+		if err != nil {
+			lastErr = err
+			continue
+		}
 		resp, err := c.Get(base + "/health") //nolint:noctx // test-local liveness poll
 		if err == nil {
 			_ = resp.Body.Close()

@@ -55,39 +55,6 @@ func TestUpsertMFAStepupToken_UpdatesExistingRow(t *testing.T) {
 	assert.WithinDuration(t, second, tok.ExpiresAt, time.Second)
 }
 
-func TestHasActiveMFAStepup_TrueWhenNotExpired(t *testing.T) {
-	s := newStepupStore(t)
-	ctx := context.Background()
-	exp := time.Now().Add(5 * time.Minute)
-
-	require.NoError(t, s.UpsertMFAStepupToken(ctx, 3, exp))
-
-	ok, err := s.HasActiveMFAStepup(ctx, 3)
-	require.NoError(t, err)
-	assert.True(t, ok)
-}
-
-func TestHasActiveMFAStepup_FalseWhenExpired(t *testing.T) {
-	s := newStepupStore(t)
-	ctx := context.Background()
-	exp := time.Now().Add(-1 * time.Minute)
-
-	require.NoError(t, s.UpsertMFAStepupToken(ctx, 4, exp))
-
-	ok, err := s.HasActiveMFAStepup(ctx, 4)
-	require.NoError(t, err)
-	assert.False(t, ok)
-}
-
-func TestHasActiveMFAStepup_FalseWhenNoRecord(t *testing.T) {
-	s := newStepupStore(t)
-	ctx := context.Background()
-
-	ok, err := s.HasActiveMFAStepup(ctx, 99)
-	require.NoError(t, err)
-	assert.False(t, ok)
-}
-
 // TestUpsertMFAStepupToken_NonUTCExpiryStoredAsUTC pins G81: MFAStepupToken
 // previously had no UTC-normalizing BeforeSave hook (unlike its sibling
 // MFAStepUpGrant), and its upsert's ON CONFLICT DoUpdates path bypasses model
@@ -118,24 +85,4 @@ func TestUpsertMFAStepupToken_NonUTCExpiryStoredAsUTC(t *testing.T) {
 	require.NoError(t, s.db.Where("user_id = ?", 5).First(&tok).Error)
 	assert.Equal(t, time.UTC, tok.ExpiresAt.Location(), "expires_at must be stored in UTC after the ON CONFLICT UPDATE branch")
 	assert.True(t, tok.ExpiresAt.Equal(exp2))
-}
-
-// TestHasActiveMFAStepup_RecognizesNonUTCExpiryAsExpired is the detection_idea
-// for G81's MFAStepupToken member directly: set an expiry in a non-UTC local
-// time that has genuinely already passed, persist it, and confirm the read
-// path still recognises it as expired — the exact scenario a mixed UTC/local
-// ExpiresAt could silently break (SQLite's string comparison misjudging an
-// expired local-time value as still-active, or vice versa, depending on the
-// sign of the zone offset).
-func TestHasActiveMFAStepup_RecognizesNonUTCExpiryAsExpired(t *testing.T) {
-	s := newStepupStore(t)
-	ctx := context.Background()
-	nonUTC := time.FixedZone("UTC+9", 9*60*60)
-	pastExpiry := time.Now().In(nonUTC).Add(-1 * time.Minute)
-
-	require.NoError(t, s.UpsertMFAStepupToken(ctx, 6, pastExpiry))
-
-	ok, err := s.HasActiveMFAStepup(ctx, 6)
-	require.NoError(t, err)
-	assert.False(t, ok, "a non-UTC expiry that has genuinely passed must still be recognized as expired")
 }

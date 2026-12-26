@@ -1,0 +1,2 @@
+### Security
+- **`admin audit accept-loss` and `admin audit repair-row` refuse a chain that moved after the plan.** Audit rows removed between the plan and the seal used to be sealed over as part of the accepted loss or repair. The command now checks under the lock that the chain still ends on the head it planned, with the same hash, and that the re-seal counts at least what the plan walked; otherwise it fails, the seal stays incomplete and the trail reads broken until the cause is investigated.

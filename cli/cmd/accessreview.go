@@ -78,7 +78,7 @@ func runAccessReview(_ *cobra.Command, _ []string) error {
 		return usageErrorf("--project-id is required")
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -235,7 +235,7 @@ roles.assign at the project scope.`,
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -252,7 +252,7 @@ access. Requires roles.read at the project scope.`,
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -345,7 +345,7 @@ var accessReviewCampaignOpenCmd = &cobra.Command{
 			return usageErrorf("--project-id is required")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -383,7 +383,7 @@ var accessReviewCampaignListCmd = &cobra.Command{
 			return usageErrorf("--project-id is required")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -437,7 +437,7 @@ var accessReviewCampaignShowCmd = &cobra.Command{
 			return usageErrorf("--project-id and --campaign-id are required")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -490,7 +490,7 @@ var accessReviewCampaignDecideCmd = &cobra.Command{
 			return fmt.Errorf("--action must be attest or revoke")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -506,9 +506,20 @@ var accessReviewCampaignDecideCmd = &cobra.Command{
 		if resp.StatusCode() != 200 {
 			return apiError("decide access-review campaign item", resp.StatusCode(), resp.Body)
 		}
-		fmt.Printf("Item %d %sed in campaign %d.\n", campaignItem, campaignAction, campaignID)
+		fmt.Printf("Item %d %s in campaign %d.\n", campaignItem, campaignDecisionPastTense(campaignAction), campaignID)
 		return nil
 	},
+}
+
+// campaignDecisionPastTense maps an accepted --action to its past tense.
+func campaignDecisionPastTense(action string) string {
+	switch action {
+	case "attest":
+		return "attested"
+	case "revoke":
+		return "revoked"
+	}
+	return action
 }
 
 var accessReviewCampaignCloseCmd = &cobra.Command{
@@ -520,7 +531,7 @@ var accessReviewCampaignCloseCmd = &cobra.Command{
 			return usageErrorf("--project-id and --campaign-id are required")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}

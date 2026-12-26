@@ -216,6 +216,9 @@ func writeBackupModels(db *gorm.DB, models []any, schemaEpoch int, auditHighWate
 			HeadHash:      cp.HeadHash,
 			KeyVersion:    cp.KeyVersion,
 			Signature:     sig,
+			// The signature of a deployment-bound (v3) mark covers the id: without it
+			// restore cannot re-encode the mark into a witness that still verifies.
+			DeploymentID: cp.DeploymentID,
 		}
 	}
 

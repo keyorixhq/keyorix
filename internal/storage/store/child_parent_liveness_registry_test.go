@@ -106,8 +106,10 @@ var childFKTargets = map[string]string{
 	"SecretDependency.DependentSecretID": "SecretNode",
 	"SecretDependency.DependsOnSecretID": "SecretNode",
 	"DynamicSecretLease.ConfigID":        "DynamicSecretConfig",
-	"ShareRecord.RecipientID":            "User", // or Group when IsGroup; both are liveness parents
-	"ShareSummary.RecipientID":           "-",    // response DTO, not a table
+	"DynamicSecretLease.IssuedByUserID":  "-", // issuer attribution recorded for the agent access view (ADR-061 A1); the lease keeps its history if the issuer is later removed, so not a liveness parent
+	"DynamicSecretLease.IssuedByMachineIdentityID": "-",    // as above, machine-identity issuer
+	"ShareRecord.RecipientID":                      "User", // or Group when IsGroup; both are liveness parents
+	"ShareSummary.RecipientID":                     "-",    // response DTO, not a table
 	// #3433 cascade marker: names the project whose soft-delete suspended the identity,
 	// i.e. a parent that is deleted by definition while the marker is set; not a live parent.
 	"MachineIdentity.CascadeSuspendedProjectID": "-",

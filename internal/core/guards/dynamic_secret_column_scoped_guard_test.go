@@ -29,7 +29,7 @@ func TestDynamicSecretWrites_AreColumnScoped(t *testing.T) {
 		"SetDynamicSecretConfigClassification", "Save", "UpdateDynamicSecretConfig")
 	assertCoreWritesOnlyVia(t, "../dynamic_secrets.go", "RenewLease", "tx",
 		"ExtendDynamicSecretLeaseExpiry", "Save", "UpdateDynamicSecretLease")
-	assertCoreWritesOnlyVia(t, "../dynamic_secrets.go", "RevokeLease", "storage",
+	assertCoreWritesOnlyVia(t, "../dynamic_secrets.go", "revokeLoadedLease", "storage",
 		"RecordDynamicSecretLeaseRevocation", "Save", "UpdateDynamicSecretLease")
 }
 

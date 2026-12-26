@@ -304,9 +304,9 @@ describe('machineIdentitiesApi.issueToken', () => {
 
         const issued = await machineIdentitiesApi.issueToken(2, 9, { name: 'ci token' });
 
+        // No lifetime: neither field is sent, so the server applies its 90-day default.
         expect(mocked.post).toHaveBeenCalledWith('/api/v1/projects/2/machine-identities/9/tokens', {
             name: 'ci token',
-            expires_in_days: 0,
             classification: '',
         });
         expect(issued).toEqual({
@@ -327,6 +327,18 @@ describe('machineIdentitiesApi.issueToken', () => {
             name: 'n',
             expires_in_days: 30,
             classification: 'restricted',
+        });
+    });
+
+    it('sends never_expires only when a never-expiring token is asked for', async () => {
+        mocked.post.mockResolvedValue({ data: { data: { token: 't', id: 1, prefix: 'p', expires_at: null } } });
+
+        await machineIdentitiesApi.issueToken(2, 9, { name: 'n', neverExpires: true });
+
+        expect(mocked.post).toHaveBeenCalledWith('/api/v1/projects/2/machine-identities/9/tokens', {
+            name: 'n',
+            never_expires: true,
+            classification: '',
         });
     });
 

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -26,8 +27,8 @@ import (
 var (
 	importFile         string
 	importFormat       string
-	importProject      int
-	importEnv          int
+	importProject      string
+	importEnv          string
 	importDryRun       bool
 	importSkipExisting bool
 	importDecryptWith  string
@@ -38,6 +39,7 @@ var secretImportCmd = &cobra.Command{
 	Short: "Import secrets from a file",
 	Long: `Import secrets from a local file.
 
+  keyorix secret import --file .env --format dotenv --project payments --env production
   keyorix secret import --file .env --format dotenv --project 7 --env 3
   keyorix secret import --file vault-export.yaml --format vault --project 7 --env 3
   keyorix secret import --file secrets.json --format json --project 7 --env 3
@@ -73,7 +75,7 @@ func runSecretImport(cmd *cobra.Command, _ []string) error {
 	if importFile == "" {
 		return usageErrorf("--file is required (this command only supports file-mode import — see --help)")
 	}
-	if importProject == 0 || importEnv == 0 {
+	if strings.TrimSpace(importProject) == "" || strings.TrimSpace(importEnv) == "" {
 		return usageErrorf("--project and --env are both required")
 	}
 
@@ -101,7 +103,16 @@ func runSecretImport(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return doSecretImport(context.Background(), client, entries)
+	ctx := context.Background()
+	projectID, err := resolveProjectIDRef(ctx, client, importProject)
+	if err != nil {
+		return err
+	}
+	envID, err := resolveEnvIDRef(ctx, client, projectID, importProject, importEnv)
+	if err != nil {
+		return err
+	}
+	return doSecretImport(ctx, client, entries, projectID, envID)
 }
 
 // isEncryptedExportEnvelope reports whether data is a keyorix-encrypted-export envelope:
@@ -152,7 +163,7 @@ func collectImportEntries() ([]secretEntry, error) {
 	return entries, nil
 }
 
-func doSecretImport(ctx context.Context, client *apiclient.ClientWithResponses, entries []secretEntry) error {
+func doSecretImport(ctx context.Context, client *apiclient.ClientWithResponses, entries []secretEntry, projectID, envID int) error {
 	imported, skipped, failed := 0, 0, 0
 
 	for _, e := range entries {
@@ -161,8 +172,8 @@ func doSecretImport(ctx context.Context, client *apiclient.ClientWithResponses, 
 			Name:          e.Name,
 			Value:         e.Value,
 			Type:          "generic",
-			ProjectId:     &importProject,
-			EnvironmentId: importEnv,
+			ProjectId:     &projectID,
+			EnvironmentId: envID,
 		}
 		resp, err := client.CreateSecretWithResponse(ctx, body)
 		if err != nil {
@@ -209,8 +220,8 @@ func doSecretImport(ctx context.Context, client *apiclient.ClientWithResponses, 
 func init() {
 	secretImportCmd.Flags().StringVar(&importFile, "file", "", "Path to the file to import (required)")
 	secretImportCmd.Flags().StringVar(&importFormat, "format", "dotenv", "File format: dotenv, vault, json")
-	secretImportCmd.Flags().IntVar(&importProject, "project", 0, "Project ID (required)")
-	secretImportCmd.Flags().IntVar(&importEnv, "env", 0, "Environment ID (required)")
+	secretImportCmd.Flags().StringVar(&importProject, "project", "", "Project "+scopeRefHelp+" (required)")
+	secretImportCmd.Flags().StringVar(&importEnv, "env", "", "Environment "+scopeRefHelp+" (required)")
 	secretImportCmd.Flags().BoolVar(&importDryRun, "dry-run", false, "Show what would be imported without creating anything")
 	secretImportCmd.Flags().BoolVar(&importSkipExisting, "skip-existing", true, "Skip secrets that already exist instead of failing")
 	secretImportCmd.Flags().StringVar(&importDecryptWith, "decrypt-with", "", "Path to RSA private key PEM to decrypt an encrypted-json export")

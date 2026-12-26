@@ -288,8 +288,15 @@ validate_secret_name() {
 # write_output_file's comment for the concrete failure mode this closes.
 fetch_export_json() {
   local json
-  json="$("$KEYORIX_BIN" secret export --project "$PROJECT" --env "$ENVIRONMENT" --format json)"
-  if ! printf '%s' "$json" | jq empty 2>/dev/null; then
+  # `set -e` does not apply inside this function when it runs under $(...) (the
+  # caller's command substitution), so a failing export must be checked explicitly:
+  # otherwise json is empty, `jq empty` accepts empty input, and the action would
+  # succeed with no secrets.
+  if ! json="$("$KEYORIX_BIN" secret export --project "$PROJECT" --env "$ENVIRONMENT" --format json)"; then
+    echo "error: 'keyorix secret export' failed for project '${PROJECT}', environment '${ENVIRONMENT}'" >&2
+    exit 1
+  fi
+  if [[ -z "$json" ]] || ! printf '%s' "$json" | jq empty 2>/dev/null; then
     echo "error: 'keyorix secret export' did not return valid JSON" >&2
     exit 1
   fi

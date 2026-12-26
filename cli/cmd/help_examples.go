@@ -153,7 +153,10 @@ keyorix machine binding add ci-deployer --project payments --issuer https://toke
 keyorix machine token issue ci-deployer --project payments --name github-actions --expires-in-days 90
 
 # Or write it to a new 0600 file, so it never appears in your terminal or shell history
-keyorix machine token issue ci-deployer --project payments --name github-actions --output-file ./ci.token`,
+keyorix machine token issue ci-deployer --project payments --name github-actions --output-file ./ci.token
+
+# Without --expires-in-days the token expires after 90 days; a token that never expires must be asked for
+keyorix machine token issue ci-deployer --project payments --name legacy-cron --never-expires`,
 	"machine token list":    `keyorix machine token list ci-deployer --project payments`,
 	"machine token revoke":  `keyorix machine token revoke ci-deployer 4 --project payments`,
 	"machine token-hygiene": `keyorix machine token-hygiene --days 60`,

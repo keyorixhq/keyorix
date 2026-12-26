@@ -134,7 +134,16 @@ func purgeUserReferences(tx *gorm.DB, eligible func() *gorm.DB) error {
 		}
 	}
 	for _, n := range UserPurgeNullifies() {
-		if e := tx.Unscoped().Model(n.Model).Where(n.Column+" IN (?)", eligible()).Update(n.Column, 0).Error; e != nil {
+		// The model is named in the chain (not read from the registry) so the
+		// full-row-writer guard can tell which table this write updates.
+		var q *gorm.DB
+		switch n.Model.(type) {
+		case *models.SecretNode:
+			q = tx.Unscoped().Model(&models.SecretNode{})
+		default:
+			return fmt.Errorf("user purge: no update path for nullified %T.%s", n.Model, n.Column)
+		}
+		if e := q.Where(n.Column+" IN (?)", eligible()).Update(n.Column, 0).Error; e != nil {
 			return fmt.Errorf("user purge: clear %T.%s: %w", n.Model, n.Column, e)
 		}
 	}

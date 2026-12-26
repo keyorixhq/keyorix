@@ -139,6 +139,27 @@ what a kit that starts the server itself can pass as its seed script.
 - Writes `STATE_DIR/state.env` (0600): the seeded accounts' logins and TOTP keys and the CI
   machine token, which the scenario scripts read.
 
+### How long a demo login and a demo token last
+
+- **Sessions: 12 hours from login.** The demo config keeps the default `session.absolute_ttl: "12h"`, so a
+  session (browser or CLI) ends 12 hours after the login that started it;
+  staying active does not extend it. On a demo box that stays up for days, the first click after
+  that shows "Your session has expired. Please log in again." Nothing else is lost: the data and the
+  seeded accounts are untouched (a machine token has its own expiry, below). To log in again:
+  - **Browser:** sign in as `admin` with the demo password and the 6-digit code from the
+    authenticator entry added from `STATE_DIR/admin-mfa` (`.demo-native/admin-mfa` on a native demo).
+  - **CLI:** `keyorix login --server <url> --username admin`; the password and code are read from
+    `KEYORIX_PASSWORD` and `KEYORIX_MFA_CODE` (or `KEYORIX_PASSWORD_FILE` and
+    `KEYORIX_MFA_CODE_FILE`), never from the command line.
+  - **Demo scripts:** nothing to do. They keep a session in the CLI home and log in again by
+    themselves when it is gone or expired.
+- **Machine tokens: 90 days.** The CI token the seed issues (`ci-app`, `ci-pipeline-token`) and the
+  tokens the scenarios and `trigger-anomaly.sh` mint all carry an explicit 90-day lifetime
+  (`--expires-in-days 90`), so the demo does not depend on the server's default for a token issued
+  without one. `keyorix machine token list ci-app --project default` shows the expiry date. A demo
+  box older than 90 days has a CI token that no longer works: wipe and re-seed it
+  (`native-down.sh --wipe`, then `native-up.sh`).
+
 ## 2. The calm baseline
 
 A fresh demo shows no unexplained red: the dashboard Alerts tile, Compliance and Anomalies are

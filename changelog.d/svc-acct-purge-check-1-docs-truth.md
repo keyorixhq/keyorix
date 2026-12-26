@@ -1,0 +1,2 @@
+### Documentation
+- **Legacy service-account rows are described as legacy-only (#2541, ADR-113).** The key-rotation runbook and the API-client AAD upgrade note no longer present API tokens and clients as ordinary DEK-encrypted rows: they exist only on databases from before the service-account API was removed, and none remain once the `service_accounts_purge_v1` marker reads `empty`. A new upgrade note documents the start-up warning and the marker.

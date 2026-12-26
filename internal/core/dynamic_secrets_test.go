@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -51,8 +52,15 @@ func newDynamicTestCore(t *testing.T) (*KeyorixCore, *gorm.DB, *dynamictest.Fake
 		// A lease revoke owes its row through pending_audit_events (FIX-AUDIT-OUTAGE-NARROWING-1).
 		&models.PendingAuditEvent{},
 		&models.Role{}, &models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-		&models.Project{}, &models.Environment{},
+		&models.Project{}, &models.Environment{}, &models.User{},
 	))
+	// IssueLease refuses an actor whose account is missing or not active (#4159):
+	// these tests issue as user 7 or as testAdminActorID, so both are active accounts.
+	for _, id := range []uint{testAdminActorID, 7} {
+		name := fmt.Sprintf("lease-actor-%d", id)
+		require.NoError(t, db.Create(&models.User{ID: id, Username: name, UsernameFolded: name,
+			Email: name + "@example.test", EmailFolded: name + "@example.test", IsActive: true, AccountState: AccountActive}).Error)
+	}
 	// Mirror factory.go's ensureDynamicSecretConfigNameIndex exactly (#462), so tests in
 	// this file exercise the same DB-level "one per (project, env, name)" guard
 	// production installs get.

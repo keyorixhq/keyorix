@@ -145,10 +145,11 @@ documents drifting out of sync on the same list.
 
 **In place.** Per-PR/weekly bounded fuzzing plus a continuous-discovery rig
 on dedicated infrastructure; harness quality gates (reach/coverage-delta,
-rediscovery); 462 target files in `scripts/fuzzing/targets.d/` and 471
-`func Fuzz` declarations on 2026-12-11 (the count grows; `testing.md` §2 and
-the staleness check own the list), bidirectionally checked against
-`scripts/fuzzing/targets.d/` by CI. Full
+rediscovery); the `func Fuzz` declarations are bidirectionally checked
+against `scripts/fuzzing/targets.d/` by CI. No count is published (it grows
+and went stale twice); `testing.md` §2 gives the commands that derive the
+number of declarations and of declared target files, and the staleness check
+owns the list. Full
 detail: [`testing.md`](testing.md) §2.
 
 **Embargo handling (in place).** Findings in third-party libraries are

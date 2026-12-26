@@ -117,6 +117,74 @@ func TestAuditIntegrityNotice_RecloseOverridesAndCleanSegmentIsOmitted(t *testin
 	assert.Equal(t, uint64(1500), n.Segments[0].FirstBrokenID)
 }
 
+// ADR-134 §7 (retention of restarted deployments): a closed segment is purged
+// whole or not at all, and "the segment goes once its tail row falls under the
+// cutoff". The retention anchor's RowID is the first id no purge removed, so the
+// tail row (ThroughID) is gone exactly when RowID > ThroughID. At RowID ==
+// ThroughID the tail row is the first survivor: the segment is still there and is
+// named; the notice drops it only from the next id on.
+func TestAuditIntegrityNotice_PurgedWholeSegmentIsNotNamed(t *testing.T) {
+	t.Parallel()
+	const through = 1041
+	cases := []struct {
+		name      string
+		anchorRow uint
+		named     bool
+	}{
+		{"no anchor", 0, true},
+		{"anchor past the tail: purged whole", through + 1, false},
+		{"anchor far past the tail", through + 500, false},
+		{"anchor at the tail: the tail row survives", through, true},
+		{"anchor just before the tail: two rows survive", through - 1, true},
+		{"anchor at the segment start", 1, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			c, _ := newCheckpointCore(t)
+			seedRestartRecords(t, c, false, restartRec(1, 2, 1, through, 18))
+			if tc.anchorRow != 0 {
+				require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, tc.anchorRow, "prev", "entry", int64(tc.anchorRow-1), nil))
+				a, err := c.loadAuditRetentionAnchor(ctx)
+				require.NoError(t, err)
+				require.NotNil(t, a, "the seeded anchor must authenticate, or the test would not exercise the skip")
+				require.Equal(t, tc.anchorRow, a.RowID)
+			}
+
+			n, err := c.AuditIntegrityNotice(ctx)
+			require.NoError(t, err)
+			if !tc.named {
+				assert.Nil(t, n, "a segment retention purged whole is not named, and with no other segment there is no notice")
+				return
+			}
+			require.NotNil(t, n)
+			assert.False(t, n.Unauthenticated)
+			require.Len(t, n.Segments, 1)
+			assert.Equal(t, uint64(through), n.Segments[0].ThroughID)
+			assert.Contains(t, n.Message, "Events #1–#1041 belong to closed segment 1")
+		})
+	}
+}
+
+// With two closed segments, an anchor past the first one's tail drops only that
+// segment: the later one is still named.
+func TestAuditIntegrityNotice_PurgedWholeSegmentLeavesTheLaterOneNamed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	c, _ := newCheckpointCore(t)
+	seedRestartRecords(t, c, false, restartRec(1, 2, 1, 1041, 18), restartRec(2, 3, 1042, 2000, 1500))
+	require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 1042, "prev", "entry", 1041, nil))
+
+	n, err := c.AuditIntegrityNotice(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, n)
+	require.Len(t, n.Segments, 1)
+	assert.Equal(t, 2, n.Segments[0].Segment)
+	assert.NotContains(t, n.Message, "#1041")
+	assert.Contains(t, n.Message, "Events #1042–#2000 belong to closed segment 2, BROKEN at #1500")
+}
+
 // evidenceNoticeCore is an evidence-pack core (projects migrated, the rest degrades
 // as in the other evidence tests) that also holds a checkpoint key and the seal row.
 func evidenceNoticeCore(t *testing.T) *KeyorixCore {

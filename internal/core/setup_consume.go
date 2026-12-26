@@ -265,8 +265,7 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		return nil, refuseSetup(errSetupRefusedInternal, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err))
 	}
 	now := c.now()
-	newState := clearRestrictionOnPasswordChange(user.AccountState)
-	stateChanged := newState != NormalizeAccountState(user.AccountState)
+	var newState string // settled inside commit 2 (settlePasswordWriteState)
 	var session *models.Session
 	var challenge string
 	var challengeRow *models.MFAChallenge
@@ -358,11 +357,14 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		if err := tx.SetPasswordHash(ctx, user.ID, string(hash), now); err != nil {
 			return err
 		}
-		if stateChanged {
-			if err := tx.SetAccountState(ctx, user.ID, newState, now); err != nil {
-				return err
-			}
+		// Conditional on the state read before both commits: an account suspended
+		// since refuses the consume (nothing of commit 2 lands, no session) instead
+		// of being reactivated by it (C12).
+		settled, err := settlePasswordWriteState(ctx, tx, user.ID, user.AccountState, now)
+		if err != nil {
+			return err
 		}
+		newState = settled
 		// The re-sweep: whatever was created with the old password since commit 1
 		// ends with the password it was created under.
 		pats, sessions, err := revokeCredentials(tx)
@@ -390,6 +392,11 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 	})
 	if errors.Is(err, errSetupTokenAlreadyUsed) {
 		return nil, refuseSetup(errSetupRefusedUsedLink, fmt.Errorf("%s: setup token already used", i18n.T("ErrorNotFound", nil)))
+	}
+	if errors.Is(err, ErrUserAccountStateConflict) {
+		// Suspended or deprovisioned after the read above: refused exactly like an
+		// account that was blocked at the read. Commit 1 (narrowing only) stands.
+		return nil, refuseSetup(errSetupRefusedAccount, fmt.Errorf("account suspended: %w", err))
 	}
 	if err != nil {
 		// A transaction that reports an error may still have committed (a lost

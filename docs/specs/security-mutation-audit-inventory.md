@@ -239,22 +239,22 @@ its `user.updated` row to the owed record and adds
 
 ## Remaining, with the reason each is not in a fail-closed or owed transaction
 
-- **Setup-token issuance (`setup_token.issued`)**: its row stays after the commit
-  (not in #4718's login rows; invitation accept moved with AUDIT-FAILCLOSED-LOGIN-1,
-  below).
 - **Invitation accept's automatic sign-in**: `mintLoginSession` writes no core row;
   the transport writes `auth.login` after delivery.
-- **`ChangePassword`, MFA and WebAuthn credential enrolment and removal, step-up
-  grants, re-auth**: MFA/WebAuthn credential lifecycle and step-up are
-  AUDIT-FAILCLOSED-MFA-1's. The login completions, sessions, impersonation and SSO
-  moved with AUDIT-FAILCLOSED-LOGIN-1 (below); the password-only login's `auth.login`
-  moved with AUDIT-OUTAGE-FOLLOWUP-1 item 3 (it commits with its session).
+- **MFA and WebAuthn credential enrolment and removal, step-up grants, re-auth**:
+  MFA/WebAuthn credential lifecycle and step-up are AUDIT-FAILCLOSED-MFA-1's. The login
+  completions, sessions, impersonation and SSO moved with AUDIT-FAILCLOSED-LOGIN-1
+  (below); the password-only login's `auth.login` moved with AUDIT-OUTAGE-FOLLOWUP-1
+  item 3 (it commits with its session); `ChangePassword` and the setup-link issue
+  (`setup_token.issued`) are fail-closed rows of the login table below since
+  AUDIT-PWCHANGE-1.
 - **Bulk access request approve/reject summaries**
   (`access_request.bulk_approve_attempted` / `bulk_reject_attempted`): a summary
   record of per-request operations that are each audited in their own transaction
   above; the summary itself changes nothing.
-- **Access-review revoke proxy (`AuditCampaignCreated`)**: the `/system` proxy path
-  scheduled for deletion under ADR-108; the human path above is covered.
+- **Access-review campaign proxy path**: the `/system` proxy path was deleted under
+  ADR-108 (Phase 6), together with its `AuditCampaignCreated` helper; the human path
+  above is covered and is the only campaign-open path.
 - **Operator-configured startup settings** (`SetPasswordPolicy`, `SetSessionTTLs`, …):
   process configuration read at start, not runtime mutations;
   `security.posture_setting_changed` records a change between starts, and since #4718
@@ -310,6 +310,8 @@ wrong factor (401, same body; `ErrLoginPostVerdict`), and a TOTP step goes back.
 | Setup-link expiry / spend | `expireSetupToken`, `consumeInspectedToken` | `setup_token.expired` / `.consumed` | owed / fail closed |
 | Invitation accept | `completeInvitationAccept` | `user.created`, `setup_token.consumed`, `invitation.accepted` | fail closed per step; a refused step is undone like a failed one |
 | Setup-link password consume (AUDIT-FAILCLOSED-ACCOUNTS-1, ask `4718-setup-consume-split` (a)) | `completePasswordSetup` | `user.credentials_revoked`, then `setup_token.consumed` + `account.setup_completed` | split (INV-CORE-mixed-request-split): every PAT and session ended, owed; then the link spend, password, PAT/session re-sweep and session or MFA challenge, fail closed. A failed second commit leaves only the revocation and is answered like a dead link |
+| Setup-link issue (AUDIT-DISCLOSURE-NOV-1; no longer "Remaining" since AUDIT-PWCHANGE-1 re-checked it) | `IssueSetupToken`, `createInvitationWithSetupTokenAtomically` | `setup_token.issued` (with `invitation.created` on the invitation path) | fail closed with the minted token (`auditSetupTokenIssuedOn`): no link is delivered for an unrecorded issue |
+| Self-service password change (AUDIT-PWCHANGE-1) | `ChangePassword` (`applyNewPassword`) | `auth.password_changed` | fail closed with the new hash, the restriction clear and the end of the caller's other sessions: a refused row leaves the old password valid and every session alive (REST `503 audit_unavailable`). The reuse denial `auth.password_reuse_refused` and the post-commit history, eviction and PAT tail stay best-effort |
 
 ## Secret value reads: the answer of a refused row (FIX-AUDIT-OUTAGE-CONNECT-READ-1)
 

@@ -153,7 +153,7 @@ func (s *MachineIdentityGRPCService) IssueMachineToken(ctx context.Context, req 
 	if err := authorizeScoped(ctx, s.core, user, permRolesAssign, core.Scope{ProjectID: uint(req.GetProjectId())}); err != nil {
 		return nil, err
 	}
-	expiresAt, err := core.MachineTokenExpiresAt(int64(req.GetExpiresInDays()), time.Now())
+	expiresAt, err := core.MachineTokenExpiresAt(int64(req.GetExpiresInDays()), req.GetNeverExpires(), time.Now())
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error()) // nosemgrep: keyorix-raw-error-to-client -- MachineTokenExpiresAt returns only a fixed ErrInvalidInput message built from the MaxMachineTokenLifetimeDays constant, never backend/driver text
 	}

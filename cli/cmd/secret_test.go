@@ -332,13 +332,13 @@ func TestSecretImport_NeverLeaksTheCanaryValue(t *testing.T) {
 
 	importFile = envFile
 	importFormat = "dotenv"
-	importProject = 1
-	importEnv = 1
+	importProject = "1"
+	importEnv = "1"
 	importDryRun = false
 	importSkipExisting = true
 	defer func() {
 		importFile, importFormat = "", "dotenv"
-		importProject, importEnv = 0, 0
+		importProject, importEnv = "", ""
 	}()
 
 	cmd := &cobra.Command{}
@@ -370,12 +370,12 @@ func TestSecretImport_DryRunNeverLeaksTheCanaryValue(t *testing.T) {
 
 	importFile = envFile
 	importFormat = "dotenv"
-	importProject = 1
-	importEnv = 1
+	importProject = "1"
+	importEnv = "1"
 	importDryRun = true
 	defer func() {
 		importFile, importFormat = "", "dotenv"
-		importProject, importEnv = 0, 0
+		importProject, importEnv = "", ""
 		importDryRun = false
 	}()
 

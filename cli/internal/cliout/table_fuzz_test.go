@@ -37,6 +37,8 @@ func FuzzSanitizeForTerminal(f *testing.F) {
 		"emoji 🔐 and 日本語",          // wide runes survive
 		"\xff\xfe not valid utf8",  // invalid UTF-8 bytes
 		string([]byte{0x1b, 0x5b}), // truncated CSI lead-in
+		"\u061c",                   // ALM: Cf, dropped as a bidi formatting rune
+		"a\u202eb\u2066c\u200fd",   // RLO, LRI, RLM between ordinary text
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -64,14 +66,14 @@ func FuzzSanitizeForTerminal(f *testing.F) {
 		}
 
 		// Independent reference: a tab becomes one space, every other control rune (Cc:
-		// C0, DEL, C1) is dropped, everything else survives byte-for-byte (an invalid
+		// C0, DEL, C1) and every bidi formatting rune (Cf) is dropped, everything else survives byte-for-byte (an invalid
 		// byte reads as U+FFFD, as the range loop and strings.Map both do).
 		var want strings.Builder
 		for _, r := range s {
 			switch {
 			case r == '\t':
 				want.WriteRune(' ')
-			case unicode.Is(unicode.Cc, r):
+			case unicode.Is(unicode.Cc, r), isBidiFormatting(r):
 			default:
 				want.WriteRune(r)
 			}
@@ -85,4 +87,17 @@ func FuzzSanitizeForTerminal(f *testing.F) {
 			t.Fatalf("SanitizeForTerminal is not idempotent: SanitizeForTerminal(%q) = %q, but SanitizeForTerminal(that) = %q", s, out, again)
 		}
 	})
+}
+
+// isBidiFormatting is the reference's own list of the bidirectional formatting runes
+// SanitizeForTerminal drops (category Cf, so unicode.IsControl and the Cc check miss
+// them): LRE, RLE, PDF, LRO, RLO, LRI, RLI, FSI, PDI, LRM, RLM and ALM. Written as
+// literals, not taken from pkg/textsafety, so the reference stays independent of the
+// code it checks.
+func isBidiFormatting(r rune) bool {
+	switch r {
+	case 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069, 0x200E, 0x200F, 0x061C:
+		return true
+	}
+	return false
 }

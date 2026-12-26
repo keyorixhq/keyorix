@@ -115,3 +115,17 @@ func TestMySQL_RotateErrors(t *testing.T) {
 		assert.Contains(t, err.Error(), "app_svc")
 	})
 }
+
+// The REAL mysql.ParseDSN path (no newConn override) with a malformed admin DSN whose
+// password contains "/", "@" or ":": only the reason class may leave Rotate.
+func TestMySQL_ConnErrorRedactsDSNPasswordWithSpecialChars(t *testing.T) {
+	for _, pw := range dsnLeakPasswords {
+		t.Run(pw, func(t *testing.T) {
+			e := NewMySQLExecutor("mysql", "admin:"+pw+"@tcp(127.0.0.1:3306", []string{"svc-"})
+			err := e.Rotate(context.Background(), "svc-app", "newpw")
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), pw)
+			assert.NotContains(t, err.Error(), "Live", "no fragment of the password may remain")
+		})
+	}
+}

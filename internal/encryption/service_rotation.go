@@ -130,6 +130,17 @@ func (s *Service) RotateDEKWithSweep(passphrase string, db *gorm.DB) (*SweepResu
 		return nil, fmt.Errorf("clear the redo marker of an earlier DEK rotation: %w", err)
 	}
 
+	// Leave a key-material row (the rotation protocol, keyMaterialMetadataKeys)
+	// in this database before dek.key.pending is staged. A database no server
+	// has started yet (rotate right after init) holds none, and a crash between
+	// the staging and the sweep commit then left a pending DEK that boot refused
+	// as another database's (ErrPendingDEKWithoutDEKEpoch) instead of moving it
+	// aside as an uncommitted rotation's. Committed on its own: the sweep
+	// transaction records it again.
+	if err := recordDEKRotationProtocol(db); err != nil {
+		return nil, fmt.Errorf("refusing to rotate: %w", err)
+	}
+
 	// Write gate (#4654, INV-ENCRYPTION-dek-sweep-holds-service-write-lock): hold
 	// s.mu for writing from before the sweep until the Service has swapped to the
 	// new DEK. Encrypt* read the pair (s.encryptionService, key version) under
@@ -691,8 +702,20 @@ func (s *Service) RecoverInterruptedRotation(db *gorm.DB) error {
 	return nil
 }
 
+// keyMaterialMetadataKeys are the system_metadata keys only a key set writes:
+// the DEK and KEK epochs, the DEK's creation time, the rotation protocol and
+// the rotation redo marker. Every other row (schema_epoch and the other
+// migration markers CreateStorage writes, the key_dir_lock mode) is written
+// before the keys are touched, so a freshly migrated database holds them too
+// and they say nothing about which key set the database belongs to (#6101).
+var keyMaterialMetadataKeys = []string{
+	dekEpochKey, dekCreatedAtKey, dekRotationProtocolKey, dekRotationPromotePendingKey,
+	kekEpochKey, kekEpochNextKey,
+}
+
 // ErrPendingDEKWithoutDEKEpoch refuses a start whose database records no DEK
-// epoch nor any other system_metadata row and holds no row in any swept table
+// epoch nor any other key-material system_metadata row
+// (keyMaterialMetadataKeys) and holds no row in any swept table
 // while the key directory holds
 // dek.key.pending and no redo marker claims it: such a database (empty, or no
 // schema yet) cannot be the one a rotation ran against, and that file may be
@@ -703,7 +726,8 @@ var ErrPendingDEKWithoutDEKEpoch = errors.New("the key directory holds dek.key.p
 // claims, without ever deleting it (FABLE-INFOSEC-KEYS-1 F1): it may be the
 // staged DEK of a rotation that committed in another database, and then it is
 // the only copy of the DEK that database's rows are under. When db is not nil,
-// holds no system_metadata row (so no DEK epoch; hasSchema false: no
+// holds no key-material system_metadata row (keyMaterialMetadataKeys, so no DEK
+// epoch; migration markers do not count; hasSchema false: no
 // system_metadata table) and no row in any swept table, the start is refused with
 // ErrPendingDEKWithoutDEKEpoch and the file is kept in place; otherwise it is
 // moved aside (movePendingDEKAside), where the DEK epoch refusal names it
@@ -720,7 +744,7 @@ func (s *Service) settleUnmarkedPendingDEK(db *gorm.DB, hasSchema bool) error {
 		used := false
 		if hasSchema {
 			var one []int
-			if err := db.Model(&models.SystemMetadata{}).Select("1").Limit(1).Scan(&one).Error; err != nil {
+			if err := db.Model(&models.SystemMetadata{}).Select("1").Where("key IN ?", keyMaterialMetadataKeys).Limit(1).Scan(&one).Error; err != nil {
 				return fmt.Errorf("decide what %s is: %w", pendingPath, err)
 			}
 			used = len(one) > 0

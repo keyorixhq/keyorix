@@ -72,9 +72,6 @@ type MFAStore interface {
 	// as an intentional no-op stub — the step-up token was always created and
 	// checked server-side.)
 	UpsertMFAStepupToken(ctx context.Context, userID uint, expiresAt time.Time) error
-	// HasActiveMFAStepup reports whether userID has a non-expired MFA step-up
-	// record, confirming a recent second-factor verification.
-	HasActiveMFAStepup(ctx context.Context, userID uint) (bool, error)
 
 	// CreateMFAStepUpGrant persists a new MFA step-up grant for userID. The
 	// grant's Purpose field must be set by the caller (core) — it is what

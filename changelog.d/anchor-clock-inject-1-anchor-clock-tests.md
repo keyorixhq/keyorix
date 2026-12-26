@@ -1,0 +1,2 @@
+### Testing
+- **Anchor read bound tests no longer depend on wall-clock timing (#6030).** The stall and ceiling tests of the anchor-directory read now run the bound on a fake clock, so a loaded CI runner can no longer end the ceiling test on the stall bound. A new test covers a read that hangs before its first progress report. The mixed-version e2e now requires N (main) to answer a refused secret create, update or delete with exactly 503 `audit_unavailable` and a Retry-After; only the v0.97.0 leg keeps the looser 5xx check.

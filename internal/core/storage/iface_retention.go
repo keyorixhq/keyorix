@@ -9,6 +9,12 @@ import (
 // Storage (interface.go) embeds it; the method set of Storage is the union of
 // the per-domain interfaces, so callers and implementers are unaffected.
 type RetentionStore interface {
+	// DatabaseNow returns the database server's clock with ok=true on
+	// PostgreSQL, so that every replica measures a retention cutoff against one
+	// clock and a replica whose own clock runs ahead cannot delete rows still
+	// inside the retention window (FABLE-INFOSEC-HA-1 F2). On SQLite it returns
+	// ok=false: the database lives on this host and the caller keeps its own clock.
+	DatabaseNow(ctx context.Context) (now time.Time, ok bool, err error)
 	// PurgeDeleted*Before hard-delete soft-deleted rows whose deleted_at is
 	// older than `before`, returning the number purged (ADR-032). Irreversible.
 	PurgeDeletedUsersBefore(ctx context.Context, before time.Time) (int64, error)

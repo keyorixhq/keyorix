@@ -107,7 +107,6 @@ type ifaceStore interface {
 	ConsumeMFARecoveryCode(ctx context.Context, userID uint, codeHash string, now time.Time) (bool, error)
 	CountUnusedMFARecoveryCodes(ctx context.Context, userID uint) (int, error)
 	UpsertMFAStepupToken(ctx context.Context, userID uint, expiresAt time.Time) error
-	HasActiveMFAStepup(ctx context.Context, userID uint) (bool, error)
 	CreateMFAChallenge(ctx context.Context, c *models.MFAChallenge) error
 	ConsumeMFAChallenge(ctx context.Context, tokenHash string, now time.Time) (*models.MFAChallenge, error)
 	CreateMFAStepUpGrant(ctx context.Context, grant *models.MFAStepUpGrant) error

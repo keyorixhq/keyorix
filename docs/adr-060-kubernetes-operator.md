@@ -35,6 +35,11 @@ resource (`secrets.keyorix.io/v1alpha1`) into a native Kubernetes Secret.
   target Secret with an **owner reference** to the `KeyorixSecret`. A fetch failure fails
   the whole reconcile (never a partial Secret) and records `Ready=False`/`SyncError` with
   backoff; success records `Ready=True` and requeues after `refreshInterval`.
+  *(As built, a reference that is suspended or expired is held or cleared per key and the
+  other keys sync, so a partially refreshed Secret is possible; see
+  [k8s-operator.md](k8s-operator.md#suspended-and-expired-secrets). Every other fetch
+  failure still fails the whole reconcile. This is not part of ADR-076, which covers the
+  scope only.)*
 - **Owner-reference GC.** Because the target Secret is owned by the CR, deleting the CR
   garbage-collects the Secret — orphan cleanup is native, with no agent-side reaping
   logic (contrast ADR-057's label-based cleanup, which the agent needs because its
@@ -43,7 +48,10 @@ resource (`secrets.keyorix.io/v1alpha1`) into a native Kubernetes Secret.
 - **Packaging.** A Helm chart (`deploy/helm/keyorix-operator`) ships the CRD, the
   controller Deployment, its ServiceAccount, and RBAC (cluster read on KeyorixSecrets +
   read/write on Secrets, namespaced lease/event access for optional leader election). The
-  image is a distroless non-root static binary.
+  image is a distroless non-root static binary. *(Superseded in part by
+  [ADR-076](adr-076-operator-rbac-scope.md): the Secrets grant is bound by a `RoleBinding`
+  in the release namespace by default, and by a `ClusterRoleBinding` only with
+  `rbac.clusterScoped=true`.)*
 
 ## Alternatives considered
 

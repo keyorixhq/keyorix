@@ -662,6 +662,14 @@ func (c *KeyorixCore) RepairAuditRows(ctx context.Context, plan *AuditRowRepairP
 		if err := c.sealHook("row"); err != nil {
 			return err
 		}
+		// The head the record named must still be there with its hash: a row
+		// removed since would be sealed over unrecorded.
+		pin := AuditSealCount{HeadID: last.After.HeadID, HeadHash: last.After.HeadHash}
+		if why, err := c.auditSealPinProblem(ctx, pin); err != nil {
+			return err
+		} else if why != "" {
+			return fmt.Errorf("repair-row: the audit chain changed since the repair record was written: %s; the repair stays incomplete and reads broken: investigate", why)
+		}
 		if set.pending {
 			if !c.writeAuditEventFull(ctx, auditRepairEvent, nil, nil, nil, "", auditSealEventText(last)) {
 				return fmt.Errorf("repair-row: the in-chain %s event could not be appended (the repair stays incomplete and reads broken; re-run)", auditRepairEvent)
@@ -676,7 +684,7 @@ func (c *KeyorixCore) RepairAuditRows(ctx context.Context, plan *AuditRowRepairP
 		if set.problem != "" {
 			return fmt.Errorf("repair-row: the seal record does not verify after completing it: %s", set.problem)
 		}
-		cp, hw, err := c.resealAuditCheckpoint(ctx, true)
+		cp, hw, err := c.resealAuditCheckpoint(ctx, true, pin)
 		if err != nil {
 			return err
 		}

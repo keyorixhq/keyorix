@@ -28,17 +28,21 @@ var machineTokenCmd = &cobra.Command{
 }
 
 var (
-	machineTokenProjectName     string
-	machineTokenIssueName       string
-	machineTokenIssueExpiryDays int
-	machineTokenIssueClass      string
-	machineTokenIssueOutputFile string
-	machineTokenRevokeForce     bool
+	machineTokenProjectName      string
+	machineTokenIssueName        string
+	machineTokenIssueExpiryDays  int
+	machineTokenIssueNeverExpiry bool
+	machineTokenIssueClass       string
+	machineTokenIssueOutputFile  string
+	machineTokenRevokeForce      bool
 )
 
 var machineTokenIssueCmd = &cobra.Command{
-	Use:          "issue <name|id>",
-	Short:        "Issue a new bearer token for a machine identity",
+	Use:   "issue <name|id>",
+	Short: "Issue a new bearer token for a machine identity",
+	Long: "Issue a new bearer token for a machine identity. The token expires after 90 days unless " +
+		"--expires-in-days sets another lifetime; --never-expires issues a token that never expires. " +
+		"The expiry date is printed with the token.",
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runMachineTokenIssue,
@@ -73,7 +77,8 @@ func machineTokenRevokeArgs(_ *cobra.Command, args []string) error {
 func init() {
 	machineTokenIssueCmd.Flags().StringVar(&machineTokenProjectName, "project", "", "Project name or numeric ID")
 	machineTokenIssueCmd.Flags().StringVar(&machineTokenIssueName, "name", "", "Token label (required)")
-	machineTokenIssueCmd.Flags().IntVar(&machineTokenIssueExpiryDays, "expires-in-days", 0, "Token lifetime in days (0 = never expires)")
+	machineTokenIssueCmd.Flags().IntVar(&machineTokenIssueExpiryDays, "expires-in-days", 0, "Token lifetime in days, 1-36500 (default: 90 days)")
+	machineTokenIssueCmd.Flags().BoolVar(&machineTokenIssueNeverExpiry, "never-expires", false, "Issue a token that never expires (cannot be combined with --expires-in-days)")
 	machineTokenIssueCmd.Flags().StringVar(&machineTokenIssueClass, "classification", "", "Data classification: public | internal | confidential | restricted")
 
 	machineTokenIssueCmd.Flags().StringVar(&machineTokenIssueOutputFile, "output-file", "",
@@ -92,6 +97,14 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 	if machineTokenIssueName == "" {
 		return usageErrorf("--name is required")
 	}
+	// Refused before anything is asked of the server: the server refuses both too, but
+	// a negative value is never sent (only > 0 is), so it would silently become 90 days.
+	if machineTokenIssueExpiryDays < 0 {
+		return usageErrorf("--expires-in-days must be between 1 and 36500 (omit it for the 90-day default, or use --never-expires)")
+	}
+	if machineTokenIssueNeverExpiry && machineTokenIssueExpiryDays > 0 {
+		return usageErrorf("--never-expires cannot be combined with --expires-in-days: choose one lifetime")
+	}
 	client, err := machineAPIClient()
 	if err != nil {
 		return err
@@ -108,6 +121,9 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 	body := apiclient.IssueMachineTokenJSONRequestBody{Name: machineTokenIssueName}
 	if machineTokenIssueExpiryDays > 0 {
 		body.ExpiresInDays = &machineTokenIssueExpiryDays
+	}
+	if machineTokenIssueNeverExpiry {
+		body.NeverExpires = &machineTokenIssueNeverExpiry
 	}
 	if machineTokenIssueClass != "" {
 		body.Classification = &machineTokenIssueClass

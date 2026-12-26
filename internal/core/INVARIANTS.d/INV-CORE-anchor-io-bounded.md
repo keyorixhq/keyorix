@@ -16,6 +16,7 @@
   `TestAnchorRead_HungDirectory_FullVerificationNotProven`,
   `TestAnchorRead_LargeDirectoryPastBound_FullVerificationReadsIt`,
   `TestAnchorRead_StallsMidRead_FullVerificationNotProven`,
+  `TestAnchorRead_StallsBeforeFirstProgress_FullVerificationNotProven`,
   `TestAnchorRead_PastCeiling_FullVerificationNotProven` (SQLite and PostgreSQL);
   internal/auditanchor `TestAnchorDirReads_EndedContext_ErrorNotEmptyList`,
   `TestCheckAtStart_*`; internal/core `TestBoundedAnchorCall_CallerCancelNotCountedAsBlocked`.

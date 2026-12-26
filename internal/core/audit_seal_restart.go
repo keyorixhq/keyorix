@@ -19,6 +19,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 )
 
+// auditSealKindRestart is declared in audit_integrity_notice.go.
 const (
 	// auditCanonVersion is the canonical row bytes version this server reads.
 	auditCanonVersion = 1

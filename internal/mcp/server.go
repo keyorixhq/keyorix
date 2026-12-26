@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sync/atomic"
+	"time"
 )
 
 // protocolVersion is the MCP revision the server speaks if a client does not request a
@@ -60,14 +61,23 @@ type Server struct {
 	// tests may override this field directly to exercise the cap without transferring
 	// megabytes of data.
 	maxMessageBytes int64
+	// leases backs the three lease tools; nil when the reader has no lease routes.
+	leases LeaseAPI
+	// now is the clock the lease tool reports the granted lifetime against; nil = time.Now.
+	now func() time.Time
 }
 
 // NewServer builds a server over the given reader; version is reported in serverInfo.
+// A reader that also implements LeaseAPI (*KeyorixClient does) serves the lease tools.
 func NewServer(reader SecretReader, version string) *Server {
 	if version == "" {
 		version = "dev"
 	}
-	return &Server{reader: reader, version: version}
+	s := &Server{reader: reader, version: version}
+	if l, ok := reader.(LeaseAPI); ok {
+		s.leases = l
+	}
+	return s
 }
 
 // SetAllowedRefs restricts keyorix_get_secret/keyorix_list_secrets to refs matching at

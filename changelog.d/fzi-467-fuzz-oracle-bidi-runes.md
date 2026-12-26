@@ -1,0 +1,2 @@
+### Testing
+- **The CLI fuzz oracles for `apiError` and `SanitizeForTerminal` now expect bidirectional formatting characters to be dropped.** Both oracles modelled the sanitiser as "tab becomes a space, drop control runes (Cc)", but the sanitiser also removes the bidi formatting runes (category Cf, such as U+061C and U+202E), so any input holding one failed `FuzzApiError` and `FuzzSanitizeForTerminal` although the product behaved as documented. No product code changed.

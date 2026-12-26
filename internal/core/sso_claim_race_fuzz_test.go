@@ -443,6 +443,10 @@ func eclRun(in eclIn) *eclObs {
 		mk := new(MockStorage)
 		mk.On("SetAccountStateIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(true, nil).Maybe()
 		mk.On("UpdateLastLogin", mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
+		// Neither account holds a role, so the administrator-tier refusal of the email
+		// claim (refuseSSOEmailLinkOfAdmin) lets the claim proceed.
+		mk.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+		mk.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 		st := &eclStore{w: w, id: i, fault: in.fault, relay: fmt.Sprintf("relay-%d", i),
 			row: &models.SSOLoginState{Provider: eclProviders[in.login[i].prov], Nonce: fmt.Sprintf("req-%d", i),
 				ReturnTo: "/dash", ExpiresAt: samlLinkNow.Add(300e9)}}

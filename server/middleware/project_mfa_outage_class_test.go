@@ -22,7 +22,7 @@ import (
 // answer must never repeat: a host, a DSN and SQL.
 var errProjectReadOutage = errors.New(`failed to get project: dial tcp 10.9.8.7:5432: connection reset by peer (postgres://kx:s3cret@db/kx) SELECT * FROM "projects" WHERE id = 1`)
 
-const projectMFARequiredText = "This project requires multi-factor authentication. Sign in with a second factor (enrol one first if you have none) to access it."
+const projectMFARequiredText = core.ProjectMFARequiredMessage
 
 func serveProjectMFAOutage(cs *core.KeyorixCore, projectID uint, allowed bool) (*httptest.ResponseRecorder, bool) {
 	sessionNoMFA := &UserContext{UserID: 1, ActorType: core.ActorTypeUser, SessionAuth: true, MFAEnabled: false}

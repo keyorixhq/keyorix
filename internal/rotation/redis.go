@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/netutil"
 	"github.com/redis/go-redis/v9"
 )
@@ -50,7 +51,10 @@ func (e *RedisExecutor) conn(ctx context.Context) (redisConn, error) {
 	}
 	opt, err := redis.ParseURL(e.dsn)
 	if err != nil {
-		return nil, fmt.Errorf("redis: parse url: %w", err)
+		// A reason class, never the parser's text: net/url quotes the raw DSN and,
+		// for a password with a raw '/', repeats the part before it as the "port"
+		// outside the quoted URL, where no userinfo regex can find it.
+		return nil, fmt.Errorf("redis: parse url: %w", dynamic.RedisDSNParseError(err))
 	}
 	// Bound what a hostile or intercepted server can make this client allocate:
 	// go-redis sizes buffers from announced RESP lengths and has no cap of its own.
@@ -86,9 +90,9 @@ func (e *RedisExecutor) Rotate(ctx context.Context, ref, newValue string) error 
 	}
 	c, err := e.conn(ctx)
 	if err != nil {
-		// conn() can fail with a redis.ParseURL error that echoes the admin DSN —
-		// credentials and all — verbatim (net/url does not redact on a parse
-		// failure). Redact before wrapping so the live admin password never
+		// conn() reports a redis.ParseURL failure as a reason class
+		// (dynamic.RedisDSNParseError). Redact anyway before wrapping so an error
+		// from an injected or future connector that echoes the admin DSN never
 		// egresses via the rotation-failure SIEM audit / notification broadcast
 		// (#132, extended to this backend's DSN-echo leak shape).
 		return redactConnError("redis", ref, err)

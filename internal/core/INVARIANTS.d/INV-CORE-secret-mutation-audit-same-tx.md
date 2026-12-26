@@ -12,7 +12,12 @@
   changes: no secret row, no version, no audit row, no access log. That sentinel
   wraps `ErrMutationAuditUnavailable`, so every transport answers it as the shared
   audit outage (REST 503 `audit_unavailable`, gRPC `Unavailable`; guard:
-  `server/http/handlers` `TestSecretMutationAuditOutage_Is503AuditUnavailable` and the
+  `server/http/handlers` `TestSecretMutationAuditOutage_Is503AuditUnavailable` and
+  `TestSecretCRUD_AuditRowRefused_Is503AuditUnavailable` (create, update, delete, value
+  read: status, code, nothing stored), its gRPC twin `server/grpc/services`
+  `TestSecretService_CRUD_AuditRowRefusedIsUnavailable`, `internal/core`
+  `TestAuditUnavailableSentinelsUnwrapToTheSharedOne` (every `Err…AuditUnavailable`
+  sentinel declared in core unwraps to it or is listed with its reason), and the
   derived `TestEveryAuditUnavailableReachingHandlerMapsTheOutage` /
   `TestEveryAuditUnavailableReachingRPCMapsTheOutage`, whose reaching set includes the
   methods that reach `writeMutationAuditTx`). Off-box side

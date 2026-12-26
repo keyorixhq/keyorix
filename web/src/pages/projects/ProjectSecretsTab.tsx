@@ -28,7 +28,8 @@ import { generateSecret } from '../../utils';
 import { SECRET_TYPES } from '../../features/secrets/listConstants';
 import { SecretsDriftPanel } from './SecretsDriftPanel';
 import { SecretsRotationPlanPanel } from './SecretsRotationPlanPanel';
-import { apiErrorMessage } from '../../services/client';
+import { apiErrorMessage, isProjectMFARequired } from '../../services/client';
+import { ProjectMfaConfirm } from './ProjectMfaConfirm';
 
 const PAGE_SIZE_OPTIONS = [
     { value: '10', label: '10 / page' },
@@ -676,6 +677,9 @@ export const ProjectSecretsTab: React.FC<ProjectSecretsTabProps> = ({ projectId 
     const clearSelected = () => setSelectedItems(new Set());
 
     if (list.error) {
+        if (isProjectMFARequired(list.error)) {
+            return <ProjectMfaConfirm onConfirmed={() => list.refetch()} />;
+        }
         return (
             <Alert
                 type="error"

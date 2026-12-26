@@ -15,8 +15,9 @@ import (
 
 // ConnectGRPCService implements pb.ConnectServiceServer — the read-through
 // federation surface over gRPC (ADR-043), mirroring the HTTP /connect routes. Both
-// RPCs require an authenticated user with global connect.read (ADR-044). Values are
-// proxied on demand and never persisted.
+// read RPCs require connect.read (ADR-044) at global scope or in the project that
+// owns the connector (core.AuthorizeConnectRead, ADR-082 D-A). Values are proxied
+// on demand and never persisted.
 type ConnectGRPCService struct {
 	pb.UnimplementedConnectServiceServer
 	core *core.KeyorixCore
@@ -29,15 +30,22 @@ func NewConnectService(coreService *core.KeyorixCore) *ConnectGRPCService {
 	return &ConnectGRPCService{core: coreService}
 }
 
-// authorizeConnectRead is authorizeGlobal for connect.read with the REST route's
-// refusal text (core.ConnectReadDeniedMessage): it says that Connect needs the
-// permission at global scope, which a machine identity cannot hold (F-082-1). The
-// decision and the Unavailable answer for a lookup fault are authorizeScoped's.
-func authorizeConnectRead(ctx context.Context, cs *core.KeyorixCore, actor *interceptors.UserContext) error {
-	if allowed, err := cs.AuthorizePrincipal(ctx, actor.ActorKind(), actor.PrincipalID(), "connect.read", core.Scope{}); err != nil || !allowed {
-		return authorizeRefusal(ctx, err, core.ConnectReadDeniedMessage)
+// connectReadRefusal maps a refused connect.read gate to the REST route's refusal
+// text (core.ConnectReadDeniedMessage); a lookup fault keeps authorizeRefusal's
+// Unavailable answer.
+func connectReadRefusal(ctx context.Context, err error) error {
+	return authorizeRefusal(ctx, err, core.ConnectReadDeniedMessage)
+}
+
+// authorizeConnectRead is the gate for one connector (ReadSecret): connect.read
+// at global scope, or in the project that owns connector, whose MFA policy then
+// applies (core.AuthorizeConnectRead). The same decision as the REST handler.
+func authorizeConnectRead(ctx context.Context, cs *core.KeyorixCore, actor *interceptors.UserContext, connector string) error {
+	allowed, mfaProjectID, err := cs.AuthorizeConnectRead(ctx, actor.ActorKind(), actor.PrincipalID(), connector)
+	if err != nil || !allowed {
+		return connectReadRefusal(ctx, err)
 	}
-	return enforceProjectMFA(ctx, cs, actor, 0)
+	return enforceProjectMFA(ctx, cs, actor, mfaProjectID)
 }
 
 // ListConnectors returns the connector names the caller can reach (ADR-082 §E) —
@@ -48,10 +56,16 @@ func (s *ConnectGRPCService) ListConnectors(ctx context.Context, _ *emptypb.Empt
 	if err != nil {
 		return nil, err
 	}
-	if err := authorizeConnectRead(ctx, s.core, actor); err != nil {
-		return nil, err
+	authority, err := s.core.ConnectReadAuthorityFor(ctx, actor.ActorKind(), actor.PrincipalID())
+	if err != nil || !authority.Allowed() {
+		return nil, connectReadRefusal(ctx, err)
 	}
-	names, err := s.core.ConnectReadableConnectorNames(ctx, actor.ActorKind(), actor.PrincipalID())
+	if !authority.Global {
+		if err := enforceProjectMFAForProjects(ctx, s.core, actor, authority.Projects); err != nil {
+			return nil, err
+		}
+	}
+	names, err := s.core.ConnectListableConnectorNames(ctx, actor.ActorKind(), actor.PrincipalID(), authority)
 	if err != nil {
 		log.Printf("Error listing readable connectors: %v", err)
 		return nil, status.Error(codes.Internal, clientSafe(err))
@@ -65,7 +79,7 @@ func (s *ConnectGRPCService) ReadSecret(ctx context.Context, req *pb.ReadFederat
 	if err != nil {
 		return nil, err
 	}
-	if err := authorizeConnectRead(ctx, s.core, actor); err != nil {
+	if err := authorizeConnectRead(ctx, s.core, actor, req.GetConnector()); err != nil {
 		return nil, err
 	}
 	if req.GetRef() == "" {

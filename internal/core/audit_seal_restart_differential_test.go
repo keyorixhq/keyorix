@@ -54,6 +54,9 @@ type restartDiff struct {
 	c       *KeyorixCore
 	lines   []string
 	digests []string
+	// pgDSN, when set, is the PostgreSQL database the offline verifier reads
+	// instead of the SQLite file at path.
+	pgDSN string
 }
 
 // newRestartDiff binds a trail to restartDiffDep: ids 1..3 events, #4 the
@@ -100,7 +103,11 @@ func (f *restartDiff) exec(sql string, args ...any) {
 
 func (f *restartDiff) offlineDB() *auditverify.DB {
 	f.t.Helper()
-	db, err := auditverify.OpenSQLiteReadOnly(f.path)
+	open := func() (*auditverify.DB, error) { return auditverify.OpenSQLiteReadOnly(f.path) }
+	if f.pgDSN != "" {
+		open = func() (*auditverify.DB, error) { return auditverify.OpenPostgres(f.pgDSN) }
+	}
+	db, err := open()
 	require.NoError(f.t, err)
 	f.t.Cleanup(func() { _ = db.Close() })
 	return db
@@ -183,7 +190,8 @@ func (f *restartDiff) restart(from, tail uint64, fromHash string, breaks []audit
 const auditGenesisEventTypeForTest = "system.audit_chain_restarted"
 
 // certify signs a checkpoint and high-water mark of the head now, bound to the
-// seal row as it stands and to the deployment.
+// seal row as it stands and to the deployment, and saves the verification
+// state under the seal row.
 func (f *restartDiff) certify(chained int64) {
 	f.t.Helper()
 	head := f.head()
@@ -194,9 +202,16 @@ func (f *restartDiff) certify(chained int64) {
 		cp.Seals, cp.SealDigest = n, f.digests[n-1]
 	}
 	cp.Signature = auditverify.SignCheckpoint(cp, restartDiffKey)
-	require.NoError(f.t, f.db.Create(&models.AuditCheckpoint{ChainedEvents: cp.ChainedEvents, HeadID: uint(head), HeadHash: hash,
-		KeyVersion: "v1", Signature: cp.Signature}).Error)
+	row := &models.AuditCheckpoint{ChainedEvents: cp.ChainedEvents, HeadID: uint(head), HeadHash: hash, KeyVersion: "v1", Signature: cp.Signature}
+	require.NoError(f.t, f.db.Create(row).Error)
 	f.setMeta(auditHighWaterKey, auditverify.EncodeHighWater(cp, cp.Signature))
+	// The verification state under every seal, as a restart's step 4 saves
+	// it: without it the newest restart reads unfinished (ADR-134 §4.4 S2).
+	var accepted []AuditSealAccepted
+	for _, d := range f.digests {
+		accepted = append(accepted, AuditSealAccepted{What: "walk", Kind: auditSealKindRestart, Reason: "closed by a restart (record " + d + ")"})
+	}
+	require.NoError(f.t, f.c.saveSealedAuditVerifyState(f.ctx, len(f.lines), accepted, row))
 }
 
 // agree runs both verifiers and asserts they reach want.

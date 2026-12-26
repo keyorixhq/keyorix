@@ -776,8 +776,10 @@ func opMFA(e *ifaceExec, p opParams) {
 			return fmt.Sprintf("%s %v %s %v %s %d", ifaceClass(err), ok, ifaceClass(aerr), again, ifaceClass(cerr), n)
 		case 6: // upsert with a caller-supplied expiry, in any zone
 			err := s.ls.UpsertMFAStepupToken(e.ctx, uid, p.at())
-			h, herr := s.ls.HasActiveMFAStepup(e.ctx, uid)
-			return fmt.Sprintf("%s %s %v", ifaceClass(err), ifaceClass(herr), h)
+			var live int64
+			herr := s.db.WithContext(e.ctx).Model(&models.MFAStepupToken{}).
+				Where("user_id = ? AND expires_at > ?", uid, time.Now().UTC()).Count(&live).Error
+			return fmt.Sprintf("%s %s %v", ifaceClass(err), ifaceClass(herr), live > 0)
 		case 7:
 			err := s.ls.CreateMFAChallenge(e.ctx, &models.MFAChallenge{UserID: uid, TokenHash: "ch-" + p.name, ExpiresAt: p.at()})
 			c, cerr := s.ls.ConsumeMFAChallenge(e.ctx, "ch-"+p.name, p.at())

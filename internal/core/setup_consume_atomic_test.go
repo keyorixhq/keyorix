@@ -112,7 +112,7 @@ func setupConsumeFaults(mfa bool) []setupConsumeFault {
 		{"WithTransaction", 1, false}, {"GetSetupTokenByID", 1, false},
 		{"RevokeAllPersonalAccessTokensForUser", 1, false}, {"DeleteSessionsForUserExcept", 1, false},
 		{"WithTransaction", 4, true}, {"MarkSetupTokenConsumed", 1, true}, {"SetPasswordHash", 1, true},
-		{"SetAccountState", 1, true}, {"RevokeAllPersonalAccessTokensForUser", 2, true},
+		{"SetAccountStateIfMatches", 1, true}, {"RevokeAllPersonalAccessTokensForUser", 2, true},
 		{"DeleteSessionsForUserExcept", 2, true}, {"LogAuditEvent", 2, true}, {"LogAuditEvent", 3, true},
 	}
 	if mfa {

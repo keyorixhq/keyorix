@@ -1,0 +1,1 @@
+TestPlainSetAccountState_EveryCallerIsClassified	internal/core/guards	TestPlainSetAccountState_Calibration	guardrules	unclassified plain caller (the C12 shape), locked: row without a lock, fixed: row with a read state, stale row and empty reason each fail; TestPlainSetAccountState_ScanFixture pins the scan

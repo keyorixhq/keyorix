@@ -26,6 +26,7 @@ func TestSafeSSOErrors_AreWholeCoreMessages(t *testing.T) {
 	}
 	refusals := map[string]bool{
 		core.SSOMsgGroupReconcileRefused: true, core.SSOMsgRoleReconcileRefused: true, core.SSOMsgLastAdminRemovalRefused: true,
+		core.SSOMsgNoAccountMatches: true,
 	}
 	for msg := range safeSSOErrors {
 		if refusals[msg] {

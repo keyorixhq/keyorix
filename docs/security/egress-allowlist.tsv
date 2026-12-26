@@ -34,6 +34,7 @@ internal/dynamic/azure.go	E13	Azure dynamic-secret backend (build tag !noazure)
 internal/dynamic/gcp.go	E13	GCP IAM credentials dynamic-secret backend (build tag !nogcp)
 internal/dynamic/kubernetes.go	E13	Kubernetes API dynamic-secret backend (build tag !nok8s); explicit api_server dialled through the netutil private-tier guard
 internal/dynamic/mongodb.go	E13	MongoDB dynamic-secret backend
+internal/dynamic/dsn_parse_error.go	E13	parses a Redis/MongoDB connection string with the driver's connstring package (imports the driver's conn package); opens no connection
 internal/dynamic/mysql.go	E13	MySQL dynamic-secret backend
 internal/dynamic/nosql_transport.go	E13	Transport policy for the redis and mongodb dynamic-secret engines: parses the admin_dsn (redis.ParseURL for redis, net/url for mongodb, no I/O) to report an option that turns certificate verification off; the engines (redis.go, mongodb.go) open the connection
 internal/dynamic/postgres.go	E13	PostgreSQL dynamic-secret backend

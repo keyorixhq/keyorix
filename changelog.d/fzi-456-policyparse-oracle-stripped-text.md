@@ -1,0 +1,2 @@
+### Testing
+- **The vault policy scanner's fuzz contract oracle now compares against the comment-stripped text the scanner reads.** `FuzzParsePolicyHCL` required every extracted path and capability to be a substring of the raw input, but the scanner runs on the input with `#`, `//` and `/* */` comments removed, so a malformed policy whose quotes straddle a deleted comment tripped a false "invented a capability" failure. The oracle still fails on a token absent from the stripped text or on a stripper that grows its input. Test-only; no behaviour change.

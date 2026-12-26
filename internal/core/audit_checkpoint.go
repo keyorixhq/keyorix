@@ -279,8 +279,27 @@ func (c *KeyorixCore) auditVerifyStateTruncation(ctx context.Context, total int6
 // sequence. The caller MUST hold storage.WithAuditCheckpointLock for the
 // duration of this call (see WriteAuditCheckpoint).
 func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.AuditCheckpoint, error) {
-	if err := c.auditAnchorCheckpointRefusal(); err != nil {
+	newCP, _, err := c.auditCheckpointCandidate(ctx)
+	if err != nil {
 		return nil, err
+	}
+	if newCP.Signature, err = c.signCheckpoint(newCP); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrAuditCheckpointRefused, err)
+	}
+	// The row and the high-water mark at this certified length commit together.
+	if err := c.commitAuditCheckpoint(ctx, newCP); err != nil {
+		return nil, err
+	}
+	return newCP, nil
+}
+
+// auditCheckpointCandidate runs every check a checkpoint write makes and
+// returns the unsigned checkpoint of the verified chain, with the
+// authenticated retention anchor it was walked from (nil when none). A refusal
+// wraps ErrAuditCheckpointRefused. Call it under WithAuditCheckpointLock.
+func (c *KeyorixCore) auditCheckpointCandidate(ctx context.Context) (*models.AuditCheckpoint, *storage.AuditChainAnchor, error) {
+	if err := c.auditAnchorCheckpointRefusal(); err != nil {
+		return nil, nil, err
 	}
 	// Verify the raw chain (walk only, no checkpoint enforcement) so we never sign
 	// a head over a broken chain. Seeded from the current retention anchor (if
@@ -288,22 +307,22 @@ func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.A
 	// refuse checkpointing — see audit_retention_anchor.go.
 	anchor, err := c.loadAuditRetentionAnchor(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load audit chain re-anchor: %w", err)
+		return nil, nil, fmt.Errorf("failed to load audit chain re-anchor: %w", err)
 	}
 	// A retention purge does not take this lock: one that overtakes the walk
 	// re-walks from the moved anchor, whose purged count is then the one below.
 	raw, err := c.walkAuditChainRacingPurge(ctx, storage.AuditChainSegment{Anchor: anchor})
 	if err != nil {
-		return nil, fmt.Errorf("failed to verify audit chain: %w", err)
+		return nil, nil, fmt.Errorf("failed to verify audit chain: %w", err)
 	}
 	if raw.Reanchored != nil {
 		anchor = raw.Reanchored
 	}
 	if err := c.checkRestartAnchorBoundary(ctx, raw, anchor); err != nil {
-		return nil, fmt.Errorf("failed to verify audit chain: %w", err)
+		return nil, nil, fmt.Errorf("failed to verify audit chain: %w", err)
 	}
 	if !raw.Valid {
-		return nil, fmt.Errorf("%w a chain that does not verify: %s", ErrAuditCheckpointRefused, raw.Reason)
+		return nil, nil, fmt.Errorf("%w a chain that does not verify: %s", ErrAuditCheckpointRefused, raw.Reason)
 	}
 	// #3257: chained rows removed by sanctioned purges, from the anchor the walk
 	// was just seeded from (authenticated, or nil → 0).
@@ -316,14 +335,14 @@ func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.A
 	// is how the system recovers from a key rotation.
 	cp, err := c.storage.LatestAuditCheckpoint(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if cp != nil {
 		if c.checkpointSignatureValid(cp) {
 			if reason, tampered, err := c.checkpointTruncationPurged(ctx, raw.ChainedEvents, anchor, cp); err != nil {
-				return nil, err
+				return nil, nil, err
 			} else if tampered {
-				return nil, fmt.Errorf("%w: %s", ErrAuditCheckpointRefused, reason)
+				return nil, nil, fmt.Errorf("%w: %s", ErrAuditCheckpointRefused, reason)
 			}
 		} else if cp.KeyVersion == c.auditCkptKeyVersion {
 			// The prior checkpoint claims the CURRENT signing-key version yet fails its
@@ -335,7 +354,7 @@ func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.A
 			// closed and leave the tamper signal standing for an operator to investigate.
 			// The row's key_version is not quoted: it equals the configured version here,
 			// and the row is the tampered one (INV-CORE-audit-description-no-external-error-text).
-			return nil, fmt.Errorf("%w: latest checkpoint #%d fails its signature under the current key version — the checkpoint row was tampered with, not rotated", ErrAuditCheckpointRefused, cp.ID)
+			return nil, nil, fmt.Errorf("%w: latest checkpoint #%d fails its signature under the current key version — the checkpoint row was tampered with, not rotated", ErrAuditCheckpointRefused, cp.ID)
 		}
 		// else: signature fails AND key_version is superseded → consistent with a
 		// signing-key rotation (a KEK-provider migration, since #502 — a routine DEK
@@ -348,38 +367,30 @@ func (c *KeyorixCore) writeAuditCheckpointLocked(ctx context.Context) (*models.A
 	// checkpoint (and a fresh high-water), erasing the rollback evidence.
 	floor, _, hwTampered, hwReason, err := c.auditHighWaterFloor(ctx, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if hwTampered {
-		return nil, fmt.Errorf("%w: %s", ErrAuditCheckpointRefused, hwReason)
+		return nil, nil, fmt.Errorf("%w: %s", ErrAuditCheckpointRefused, hwReason)
 	}
 	if raw.ChainedEvents+purged < floor {
-		return nil, fmt.Errorf("%w: the audit trail (%s) is below the certified high-water mark (%d) — a truncation must be investigated, not re-baselined", ErrAuditCheckpointRefused, describeAuditCount(raw.ChainedEvents, purged, "events"), floor)
+		return nil, nil, fmt.Errorf("%w: the audit trail (%s) is below the certified high-water mark (%d) — a truncation must be investigated, not re-baselined", ErrAuditCheckpointRefused, describeAuditCount(raw.ChainedEvents, purged, "events"), floor)
 	}
 	// The checks above excuse a checkpoint or mark that fails its signature
 	// under a different key_version, and that field is not authenticated once
 	// the signature fails. Never re-baseline a chain the signed verification
 	// state, still authentic under the current key, proves was truncated.
 	if reason, tampered, err := c.auditVerifyStateTruncation(ctx, raw.ChainedEvents+purged); err != nil {
-		return nil, err
+		return nil, nil, err
 	} else if tampered {
-		return nil, c.refuseAuditStateTruncation(reason)
+		return nil, nil, c.refuseAuditStateTruncation(reason)
 	}
-	newCP := &models.AuditCheckpoint{
+	return &models.AuditCheckpoint{
 		// Certifies chained + purged (#3257), the unit every count check compares.
 		ChainedEvents: raw.ChainedEvents + purged,
 		HeadID:        raw.HeadID,
 		HeadHash:      raw.HeadHash,
 		KeyVersion:    c.auditCkptKeyVersion,
-	}
-	if newCP.Signature, err = c.signCheckpoint(newCP); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrAuditCheckpointRefused, err)
-	}
-	// The row and the high-water mark at this certified length commit together.
-	if err := c.commitAuditCheckpoint(ctx, newCP); err != nil {
-		return nil, err
-	}
-	return newCP, nil
+	}, anchor, nil
 }
 
 // enforceAuditCheckpoint augments a chain-walk verdict with on-box checkpoint
@@ -852,6 +863,15 @@ func describeAuditCount(chained, purged int64, suffix string) string {
 // the external anchor and the anchor publication follow only after the commit,
 // still inside the caller's WithAuditCheckpointLock.
 func (c *KeyorixCore) commitAuditCheckpoint(ctx context.Context, cp *models.AuditCheckpoint) error {
+	return c.commitAuditCheckpointWith(ctx, cp, nil)
+}
+
+// commitAuditCheckpointWith is commitAuditCheckpoint with extra run in the
+// same transaction after the mark (nil: nothing). extra must use tx only;
+// its error rolls the checkpoint and the mark back with it. The deployment
+// mint (audit_deployment_mint.go) writes its row, marker and re-signed
+// artifacts through it.
+func (c *KeyorixCore) commitAuditCheckpointWith(ctx context.Context, cp *models.AuditCheckpoint, extra func(tx storage.Storage) error) error {
 	bind := c.sealBinding()
 	sig, err := c.signCheckpointUnder(cp, bind)
 	if err != nil {
@@ -865,6 +885,9 @@ func (c *KeyorixCore) commitAuditCheckpoint(ctx context.Context, cp *models.Audi
 		bumpTo, wrote, err = c.casAuditHighWaterOn(ctx, tx, cp, val)
 		if err != nil {
 			return fmt.Errorf("failed to write audit checkpoint: high-water mark: %w", err)
+		}
+		if extra != nil {
+			return extra(tx)
 		}
 		return nil
 	}); err != nil {

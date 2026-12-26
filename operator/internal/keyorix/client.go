@@ -19,10 +19,10 @@ import (
 // maxResponseBodyBytes caps how much of FetchValue's HTTP response body is ever
 // decoded (#428 follow-up). Without a cap, json.NewDecoder(resp.Body) buffers an
 // arbitrarily large (or gzip-bomb-expanded, since Go's transport auto-decompresses)
-// response fully into memory — and this operator runs as a single cluster-wide
-// singleton reconciler (see maxConcurrentReconciles in the controller package), so an
+// response fully into memory — and this operator runs as a single
+// singleton reconciler per release (see maxConcurrentReconciles in the controller package), so an
 // OOM here doesn't just fail one reconcile, it halts secret sync for every
-// KeyorixSecret in the cluster. Mirrors the same constant/idiom already used by
+// KeyorixSecret that instance watches. Mirrors the same constant/idiom already used by
 // internal/mcp/keyorix.go's getJSON for the identical by-reference value endpoint.
 const maxResponseBodyBytes = 10 << 20 // 10 MiB
 
@@ -200,8 +200,8 @@ func refuseRedirect(req *http.Request, _ []*http.Request) error {
 // underlying connection can be returned to net/http's keep-alive pool instead
 // of being torn down. FetchValue used to defer a bare resp.Body.Close() and
 // return without reading the body on every one of its five error branches
-// (404/403/401/400/>=400) — this operator is a single cluster-wide singleton
-// reconciler (see the maxResponseBodyBytes doc comment above), so an
+// (404/403/401/400/>=400) — this operator is a single singleton
+// reconciler per release (see the maxResponseBodyBytes doc comment above), so an
 // unnecessarily torn-down connection on every error response is not free.
 func drainAndClose(resp *http.Response) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBodyBytes))

@@ -515,10 +515,6 @@
   "type": "string"
  },
  {
-  "path": "minimum_cli_version",
-  "type": "string"
- },
- {
   "path": "notifications.email.broadcast_to",
   "type": "string"
  },
@@ -1328,6 +1324,10 @@
  {
   "path": "storage.database.require_existing_path",
   "type": "bool"
+ },
+ {
+  "path": "storage.database.schema_floor_check_interval",
+  "type": "string"
  },
  {
   "path": "storage.database.single_writer",

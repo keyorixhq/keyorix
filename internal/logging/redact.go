@@ -6,8 +6,12 @@ import (
 )
 
 // Redaction is defence in depth, not the primary control. The primary control is
-// that call sites never pass a secret to a log function (TestNoSecretValuesInServerLogs
-// drives a real server with canary secrets and fails if any appears). This scrubber
+// that call sites never pass a secret to a log function
+// (TestJSONLogs_ShapeCorrelationAndNoSecrets in server/log_json_integration_test.go
+// pushes canary credentials, a canary secret value and a canary master passphrase
+// through a real server and fails if any reaches the log; the passphrase failure
+// paths are also pinned by the *_secret_guard_test.go files in internal/crypto,
+// internal/encryptionops, server and server/admin). This scrubber
 // catches the shapes that are recognisable by their form if one slips through
 // anyway: Keyorix credentials, bearer tokens, key=value pairs for credential-like
 // names, PEM private keys, JWTs and URL passwords. It cannot catch an arbitrary

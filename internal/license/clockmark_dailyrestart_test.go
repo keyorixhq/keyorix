@@ -49,8 +49,8 @@ func TestClockMark_DailyRestartsDoNotBuildLag(t *testing.T) {
 			h.advance(ClockMarkInterval)
 			observe(t, k)
 		}
-		if got := status(h, k); got != licenseverify.StateInvalid {
-			t.Fatalf("clock set back 4 days after %d daily restarts: state %s, want invalid (mark %s, clock %s)", days, got, k.Mark(), h.wall)
+		if got := rollback(t, h, k); got != licenseverify.StateExpired {
+			t.Fatalf("clock set back 4 days after %d daily restarts: a licence expiring at the held clock is %s, want expired (mark %s, clock %s)", days, got, k.Mark(), h.wall)
 		}
 	})
 	// The limit ClockMarkStartConfirm leaves open: a server that never runs as long as
@@ -75,8 +75,8 @@ func TestClockMark_DailyRestartsDoNotBuildLag(t *testing.T) {
 		h := &fakeHost{wall: real.Add(-2 * 24 * time.Hour)}
 		k := h.keeper(store)
 		observe(t, k)
-		if got := status(h, k); got != licenseverify.StateInvalid {
-			t.Fatalf("clock set back 2 days after the lag cleared: state %s, want invalid (mark %s)", got, k.Mark())
+		if got := rollback(t, h, k); got != licenseverify.StateExpired {
+			t.Fatalf("clock set back 2 days after the lag cleared: a licence expiring at the held clock is %s, want expired (mark %s)", got, k.Mark())
 		}
 	})
 }

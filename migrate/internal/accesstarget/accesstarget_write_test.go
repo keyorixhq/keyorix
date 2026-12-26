@@ -2,6 +2,7 @@ package accesstarget
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -56,8 +57,10 @@ func TestCreateMachineIdentity(t *testing.T) {
 }
 
 func TestIssueMachineCredential(t *testing.T) {
+	var gotBody map[string]any
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/projects/1/machine-identities/42/tokens", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
 		writeJSONStatus(w, http.StatusCreated, `{"data":{"token":"kx_machine_abc123","id":9,"prefix":"kx_machine_ab"}}`)
 	})
 	c := fakeKeyorix(t, mux)
@@ -67,6 +70,14 @@ func TestIssueMachineCredential(t *testing.T) {
 	}
 	if token != "kx_machine_abc123" {
 		t.Fatalf("token = %q", token)
+	}
+	// MACHTOKEN-DEFAULT-1: the lifetime is explicit (90 days), never left to the server
+	// default and never never_expires.
+	if gotBody["expires_in_days"] != float64(90) {
+		t.Fatalf("expires_in_days = %v, want 90 (body %v)", gotBody["expires_in_days"], gotBody)
+	}
+	if _, ok := gotBody["never_expires"]; ok {
+		t.Fatalf("a migrated credential must not ask for never_expires (body %v)", gotBody)
 	}
 }
 

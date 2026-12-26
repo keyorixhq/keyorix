@@ -554,7 +554,11 @@ jobs:
           # Queue parity: the harness of each FULL-only job (see the outputs).
           relevant harness_docker_boot '^(scripts/selfhost/|docker-compose|keyorix\.docker\.yaml$|server/Dockerfile$|web/Dockerfile$|\.dockerignore$)'
           relevant harness_helm_boot '^(deploy/helm/|\.github/testdata/helm|server/Dockerfile$|web/Dockerfile$|\.dockerignore$)'
-          relevant harness_demo '^(scripts/demo/|scripts/airgap-e2e\.sh$|scripts/totpgen/|server/Dockerfile$|\.dockerignore$)'
+          # CI-DEMO-PR-1: scripts/airgap-e2e.sh runs `admin backup`, `admin restore` and `admin verify-audit` against the restored database.
+          # A PR that changes that code (internal/auditverify/, internal/backupfmt/, server/admin/) is not a harness change, but without
+          # this the job is skipped on its pull_request run (FAST profile, no ci:full label) and the regression first fails in merge_group,
+          # where it also takes down the groups queued behind it (#6065, 2026-12-26).
+          relevant harness_demo '^(scripts/demo/|scripts/airgap-e2e\.sh$|scripts/totpgen/|server/Dockerfile$|\.dockerignore$|internal/auditverify/|internal/backupfmt/|server/admin/)'
           relevant harness_e2e '^(scripts/e2e/|Makefile$)'
           relevant harness_fuzz '^scripts/fuzzing/'
           # fuzz-targets compares `go test -list '^Fuzz'` with targets.d, so it

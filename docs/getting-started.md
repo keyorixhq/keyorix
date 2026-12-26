@@ -56,7 +56,9 @@ offline: losing it makes every stored secret unreadable.** `rotate` shows the ad
 key once, on the terminal: have somewhere offline to save it before you run it. Newer builds
 than v0.97.0 then clear the screen and ask you to type one group of the key back from your
 saved copy, and refuse to print it without a terminal (add `--recovery-key-file <path>` or
-`--recipient <age1pq1...>` for a script). `admin init` writes `keyorix.yaml`, a self-signed
+`--recipient <age1pq1...>` for a script; the file must be outside this directory, for example
+on a USB stick, or the command refuses with "is inside the server's data directory").
+`admin init` writes `keyorix.yaml`, a self-signed
 TLS certificate in `certs/` and an empty SQLite database `keyorix.db`.
 
 ## 3. Start the server
@@ -88,7 +90,9 @@ export KEYORIX_PASSWORD_FILE=$PWD/secrets/admin_password
 `KEYORIX_PASSWORD_FILE` makes `login` and `mfa activate` read the admin password from the
 file, so you do not copy it. `mfa enroll` prints an `otpauth://` link and the secret, not a
 QR code: enter the secret by hand in the app (time-based, 6 digits). A code works once: if you
-log in again right after `mfa activate`, wait for the app's next code.
+log in again right after `mfa activate`, wait for the app's next code. A session ends 12 hours
+after login (`session.absolute_ttl` in the generated `keyorix.yaml`); run
+`./keyorix login` again after that.
 
 ## 5. Store a secret and read it back
 
@@ -107,14 +111,21 @@ The last command prints `my first secret`. That is the first run. To check the i
 
 ## If something stops you
 
-- `invalid bootstrap token (HTTP 403)` from `system init`: the terminal you ran it in is
-  missing `KEYORIX_BOOTSTRAP_TOKEN_FILE` (step 2).
+- `invalid bootstrap token (HTTP 403)` from `system init`: `KEYORIX_BOOTSTRAP_TOKEN_FILE`
+  must point at the same token file in both terminals. Check the server's terminal (step 3:
+  it was started without the variable, so restart it) and the one you ran `system init` in.
 - `cannot trust the TLS certificate of the Keyorix server` (exit code 6): `KEYORIX_CA_FILE`
   is not set in this terminal (step 4). `login` remembers it afterwards.
 - The server refuses to start: stop it and run `./keyorix-server admin diagnose` in the
   server's terminal, with the two `export` lines.
-- Everything the install keeps is in this directory. Back up `keys/` and `keyorix.db`
-  together before you rely on anything stored.
+- Everything the install keeps is in this directory. Before you rely on anything stored,
+  stop the server (SQLite refuses a backup beside a running server) and take a backup of the
+  database and the keys together, from this directory with `KEYORIX_MASTER_PASSWORD_FILE`
+  exported (step 3):
+  `./keyorix-server admin backup --output ../keyorix-backup.tar.gz`. Keep the archive off this
+  host. To restore into an empty directory with the same config:
+  `./keyorix-server admin restore --input ../keyorix-backup.tar.gz`
+  (see [SELF_HOSTING.md](SELF_HOSTING.md) for the details).
 
 ## Next steps
 

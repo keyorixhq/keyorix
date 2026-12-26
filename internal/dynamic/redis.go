@@ -185,7 +185,8 @@ func connectRedis(ctx context.Context, adminDSN string, allowPrivateNetwork, all
 func connectRedisTracked(ctx context.Context, adminDSN string, allowPrivateNetwork, allowInsecureTransport bool, tracker *ConnTracker) (*redis.Client, error) {
 	opts, err := redis.ParseURL(adminDSN)
 	if err != nil {
-		return nil, fmt.Errorf("invalid redis admin URI: %w", err)
+		// A reason class, never the parser's text (see RedisDSNParseError).
+		return nil, fmt.Errorf("invalid redis admin URI: %w", RedisDSNParseError(err))
 	}
 	if err := netutil.RefuseScheme(opts.Network, "unix", "redis admin_dsn"); err != nil {
 		return nil, err

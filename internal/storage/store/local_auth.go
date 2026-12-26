@@ -147,6 +147,19 @@ func (ls *LocalStorage) RotateSession(ctx context.Context, oldID uint, newSessio
 	return created, won, nil
 }
 
+// MarkSessionSecondFactor stamps SecondFactor on one live session of userID
+// (ADR-135 D2). The WHERE clause is the whole rule: never another user's session,
+// an impersonation or setup-only one, or one RefreshSession has rotated away.
+func (ls *LocalStorage) MarkSessionSecondFactor(ctx context.Context, sessionID, userID uint) (bool, error) {
+	res := ls.db.WithContext(ctx).Model(&models.Session{}).
+		Where("id = ? AND user_id = ? AND impersonated_by IS NULL AND setup_only = ? AND rotated_at IS NULL", sessionID, userID, false).
+		Update("second_factor", true)
+	if res.Error != nil {
+		return false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // ListSessionTokenHashesByFamily returns the stored session_token hashes for every
 // (live or rotated) session sharing familyID, so the reuse-detection path can evict
 // each from the auth cache before deleting them (#211).

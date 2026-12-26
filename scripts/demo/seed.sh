@@ -111,7 +111,7 @@ demo_seed_org() {
   "$CLI_BIN" machine create --name ci-app --project default --type ci --classification internal >/dev/null
   "$CLI_BIN" machine grant-role ci-app --project default --role project_viewer >/dev/null
   local out
-  out="$("$CLI_BIN" machine token issue ci-app --name "ci-pipeline-token" --project default --classification internal)"
+  out="$("$CLI_BIN" machine token issue ci-app --name "ci-pipeline-token" --project default --classification internal --expires-in-days 90)"
   MACHINE_TOKEN="$(echo "$out" | grep -oE 'kx_machine_[A-Za-z0-9_-]+' | head -1)"
   ok "ci-app machine identity, project_viewer on default"
 

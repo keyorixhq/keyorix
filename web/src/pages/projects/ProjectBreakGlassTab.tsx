@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
 import { ExclamationTriangleIcon, LockClosedIcon } from '@heroicons/react/24/outline';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -19,7 +18,8 @@ import {
     BreakGlassSettings,
     classifyBreakGlassError,
 } from '../../services/breakGlass';
-import { apiErrorMessage, MFA_ENROLMENT_URL } from '../../services/client';
+import { apiErrorMessage } from '../../services/client';
+import { ProjectMfaConfirm } from './ProjectMfaConfirm';
 import { Dialog } from '../../components/ui/Dialog';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
@@ -130,6 +130,7 @@ const Notice: React.FC<{ tone: 'error' | 'warning' | 'info'; title: string; chil
 };
 
 const RefusalNotice: React.FC<{ refusal: BreakGlassRefusal; fallback?: string }> = ({ refusal, fallback }) => {
+    const queryClient = useQueryClient();
     if (refusal === 'disabled') {
         return (
             <Notice tone="info" title="Break-glass is not enabled on this server">
@@ -139,13 +140,9 @@ const RefusalNotice: React.FC<{ refusal: BreakGlassRefusal; fallback?: string }>
         );
     }
     if (refusal === 'mfa') {
+        // After a confirm the list reloads; a refused request is sent again by the user.
         return (
-            <Notice tone="warning" title="This project requires multi-factor authentication">
-                Enrol a second factor to use break-glass here.{' '}
-                <Link to={MFA_ENROLMENT_URL} className="underline">
-                    Set up MFA
-                </Link>
-            </Notice>
+            <ProjectMfaConfirm onConfirmed={() => queryClient.invalidateQueries({ queryKey: BREAK_GLASS_KEYS.all })} />
         );
     }
     if (refusal === 'forbidden') {

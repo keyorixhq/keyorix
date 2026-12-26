@@ -7,21 +7,16 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/identity"
+	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-var sodGrantModels = []any{
-	&models.User{}, &models.Role{}, &models.Permission{}, &models.RolePermission{},
-	&models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-	&models.Project{}, &models.Environment{}, &models.SystemMetadata{},
-	&models.SoDPolicy{}, &models.AuditEvent{},
-	// AssignPermissionToRole of an admin-tier permission reads the machine
-	// identities holding the role (#5811).
-	&models.MachineIdentity{}, &models.MachineIdentityRole{},
-}
+// sodGrantModels is the whole production schema: a hand-picked list missed
+// password_histories, and the grant path then failed on it (42P01) in both racers.
+var sodGrantModels = kxstorage.AllModels()
 
 // TestConcurrency_AssignUserRole_CrossReplicaPostgres_SoDBypass is #1646's SoD
 // residual, already established as a real, live-reproducible privilege escalation

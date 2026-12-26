@@ -1,9 +1,8 @@
 // secret_bulk.go — keyorix secret bulk-rotate/bulk-rename/bulk-delete.
 //
-// All three take numeric --project (and, where relevant, --env) IDs rather than
-// names with an "active project" fallback — that concept doesn't exist in this
-// thin CLI (no local/embedded mode, no project-name resolution infrastructure
-// yet), matching the convention every other secret command in this module uses.
+// All three take --project (and, where relevant, --env) as a name or a numeric ID,
+// resolved by scope_resolve.go (a value made only of digits is an ID). There is no
+// "active project" fallback here.
 package cmd
 
 import (
@@ -21,8 +20,8 @@ import (
 // ── bulk-rotate ──────────────────────────────────────────────────────────────
 
 var (
-	bulkRotateProject        int
-	bulkRotateEnv            int
+	bulkRotateProject        string
+	bulkRotateEnv            string
 	bulkRotateClassification string
 	bulkRotateNames          string
 	bulkRotateConfirm        bool
@@ -50,7 +49,7 @@ environment, not across the whole project.`,
 }
 
 func runSecretBulkRotate(_ *cobra.Command, _ []string) error {
-	if bulkRotateProject == 0 {
+	if strings.TrimSpace(bulkRotateProject) == "" {
 		return usageErrorf("--project is required")
 	}
 	if !bulkRotateConfirm {
@@ -63,12 +62,23 @@ func runSecretBulkRotate(_ *cobra.Command, _ []string) error {
 	}
 	ctx := context.Background()
 
+	projectID, err := resolveProjectIDRef(ctx, client, bulkRotateProject)
+	if err != nil {
+		return err
+	}
+	envID := 0
+	if strings.TrimSpace(bulkRotateEnv) != "" {
+		if envID, err = resolveEnvIDRef(ctx, client, projectID, bulkRotateProject, bulkRotateEnv); err != nil {
+			return err
+		}
+	}
+
 	var secretIDs *[]int
 	if bulkRotateNames != "" {
-		if bulkRotateEnv == 0 {
+		if envID == 0 {
 			return usageErrorf("--env is required when using --names (a secret name is only unique within one project's environment, not across the whole project)")
 		}
-		ids, err := resolveSecretNamesToIDs(ctx, client, bulkRotateProject, bulkRotateEnv, splitSecretNames(bulkRotateNames))
+		ids, err := resolveSecretNamesToIDs(ctx, client, projectID, envID, splitSecretNames(bulkRotateNames))
 		if err != nil {
 			return fmt.Errorf("resolve secret names: %w", err)
 		}
@@ -76,14 +86,14 @@ func runSecretBulkRotate(_ *cobra.Command, _ []string) error {
 	}
 
 	body := apiclient.BulkRotateSecretsJSONRequestBody{SecretIds: secretIDs}
-	if bulkRotateEnv != 0 {
-		body.EnvironmentId = &bulkRotateEnv
+	if envID != 0 {
+		body.EnvironmentId = &envID
 	}
 	if bulkRotateClassification != "" {
 		body.Classification = &bulkRotateClassification
 	}
 
-	resp, err := client.BulkRotateSecretsWithResponse(ctx, bulkRotateProject, body)
+	resp, err := client.BulkRotateSecretsWithResponse(ctx, projectID, body)
 	if err != nil {
 		return err
 	}
@@ -191,8 +201,8 @@ func listSecretNameIndex(ctx context.Context, client *apiclient.ClientWithRespon
 // intPtr is defined in secret_crud.go (PR 4).
 
 func init() {
-	secretBulkRotateCmd.Flags().IntVar(&bulkRotateProject, "project", 0, "Project ID (required)")
-	secretBulkRotateCmd.Flags().IntVar(&bulkRotateEnv, "env", 0, "Environment ID (optional filter)")
+	secretBulkRotateCmd.Flags().StringVar(&bulkRotateProject, "project", "", "Project "+scopeRefHelp+" (required)")
+	secretBulkRotateCmd.Flags().StringVar(&bulkRotateEnv, "env", "", "Environment "+scopeRefHelp+" (optional filter)")
 	secretBulkRotateCmd.Flags().StringVar(&bulkRotateClassification, "classification", "", "Classification label filter (e.g. confidential)")
 	secretBulkRotateCmd.Flags().StringVar(&bulkRotateNames, "names", "", "Comma-separated secret names to rotate (omit to rotate all matching)")
 	secretBulkRotateCmd.Flags().BoolVar(&bulkRotateConfirm, "confirm", false, "Required: confirm you want to trigger bulk rotation")
@@ -202,7 +212,7 @@ func init() {
 // ── bulk-rename ──────────────────────────────────────────────────────────────
 
 var (
-	bulkRenameProject int
+	bulkRenameProject string
 	bulkRenameApply   bool
 	bulkRenamePairs   []string
 )
@@ -225,7 +235,7 @@ secrets.write at the project scope.`,
 }
 
 func runSecretBulkRename(_ *cobra.Command, _ []string) error {
-	if bulkRenameProject == 0 {
+	if strings.TrimSpace(bulkRenameProject) == "" {
 		return usageErrorf("--project is required")
 	}
 	if len(bulkRenamePairs) == 0 {
@@ -240,8 +250,12 @@ func runSecretBulkRename(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	projectID, err := resolveProjectIDRef(context.Background(), client, bulkRenameProject)
+	if err != nil {
+		return err
+	}
 	dryRun := !bulkRenameApply
-	resp, err := client.BulkRenameSecretsWithResponse(context.Background(), bulkRenameProject, apiclient.BulkRenameSecretsJSONRequestBody{
+	resp, err := client.BulkRenameSecretsWithResponse(context.Background(), projectID, apiclient.BulkRenameSecretsJSONRequestBody{
 		Renames: entries,
 		DryRun:  &dryRun,
 	})
@@ -302,7 +316,7 @@ func parseSecretRenamePairs(pairs []string) ([]struct {
 }
 
 func init() {
-	secretBulkRenameCmd.Flags().IntVar(&bulkRenameProject, "project", 0, "Project ID (required)")
+	secretBulkRenameCmd.Flags().StringVar(&bulkRenameProject, "project", "", "Project "+scopeRefHelp+" (required)")
 	secretBulkRenameCmd.Flags().StringArrayVar(&bulkRenamePairs, "rename", nil, "Rename as <id>=<new-name> (repeatable)")
 	secretBulkRenameCmd.Flags().BoolVar(&bulkRenameApply, "apply", false, "Actually rename (default is a dry run)")
 	SecretCmd.AddCommand(secretBulkRenameCmd)
@@ -311,8 +325,8 @@ func init() {
 // ── bulk-delete ──────────────────────────────────────────────────────────────
 
 var (
-	bulkDeleteProject int
-	bulkDeleteEnv     int
+	bulkDeleteProject string
+	bulkDeleteEnv     string
 	bulkDeleteIDs     []int
 	bulkDeleteNames   []string
 	bulkDeleteConfirm bool
@@ -336,10 +350,10 @@ func runSecretBulkDelete(_ *cobra.Command, _ []string) error {
 	if len(bulkDeleteIDs) == 0 && len(bulkDeleteNames) == 0 {
 		return usageErrorf("at least one of --ids or --names is required")
 	}
-	if bulkDeleteProject == 0 && len(bulkDeleteNames) > 0 {
+	if strings.TrimSpace(bulkDeleteProject) == "" && len(bulkDeleteNames) > 0 {
 		return usageErrorf("--project is required when using --names")
 	}
-	if bulkDeleteEnv == 0 && len(bulkDeleteNames) > 0 {
+	if strings.TrimSpace(bulkDeleteEnv) == "" && len(bulkDeleteNames) > 0 {
 		return usageErrorf("--env is required when using --names (a secret name is only unique within one project's environment, not across the whole project)")
 	}
 
@@ -357,10 +371,25 @@ func runSecretBulkDelete(_ *cobra.Command, _ []string) error {
 	}
 	ctx := context.Background()
 
+	// Project 0 is the "no project given" case the server's cross-project guard handles
+	// (--ids only); a project given as a name needs the client, built above for --confirm.
+	projectID, envID := 0, 0
+	if strings.TrimSpace(bulkDeleteProject) != "" && client != nil {
+		var err error
+		if projectID, err = resolveProjectIDRef(ctx, client, bulkDeleteProject); err != nil {
+			return err
+		}
+		if len(bulkDeleteNames) > 0 {
+			if envID, err = resolveEnvIDRef(ctx, client, projectID, bulkDeleteProject, bulkDeleteEnv); err != nil {
+				return err
+			}
+		}
+	}
+
 	ids := make([]int, 0, len(bulkDeleteIDs)+len(bulkDeleteNames))
 	ids = append(ids, bulkDeleteIDs...)
 	if len(bulkDeleteNames) > 0 {
-		resolved, err := resolveSecretNamesToIDsStrict(ctx, client, bulkDeleteProject, bulkDeleteEnv, bulkDeleteNames)
+		resolved, err := resolveSecretNamesToIDsStrict(ctx, client, projectID, envID, bulkDeleteNames)
 		if err != nil {
 			return err
 		}
@@ -373,7 +402,7 @@ func runSecretBulkDelete(_ *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	resp, err := client.BulkDeleteSecretsWithResponse(ctx, bulkDeleteProject, apiclient.BulkDeleteSecretsJSONRequestBody{SecretIds: ids})
+	resp, err := client.BulkDeleteSecretsWithResponse(ctx, projectID, apiclient.BulkDeleteSecretsJSONRequestBody{SecretIds: ids})
 	if err != nil {
 		return err
 	}
@@ -438,8 +467,8 @@ func joinInts(ids []int) string {
 }
 
 func init() {
-	secretBulkDeleteCmd.Flags().IntVar(&bulkDeleteProject, "project", 0, "Project ID (required for --names and for cross-project guard)")
-	secretBulkDeleteCmd.Flags().IntVar(&bulkDeleteEnv, "env", 0, "Environment ID (required for --names)")
+	secretBulkDeleteCmd.Flags().StringVar(&bulkDeleteProject, "project", "", "Project "+scopeRefHelp+" (required for --names and for cross-project guard)")
+	secretBulkDeleteCmd.Flags().StringVar(&bulkDeleteEnv, "env", "", "Environment "+scopeRefHelp+" (required for --names)")
 	secretBulkDeleteCmd.Flags().IntSliceVar(&bulkDeleteIDs, "ids", nil, "Comma-separated secret IDs to delete")
 	secretBulkDeleteCmd.Flags().StringSliceVar(&bulkDeleteNames, "names", nil, "Comma-separated secret names to delete (requires --project and --env)")
 	secretBulkDeleteCmd.Flags().BoolVar(&bulkDeleteConfirm, "confirm", false, "Required to actually delete (omit to preview)")

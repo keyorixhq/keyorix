@@ -193,6 +193,10 @@ func TestRBACAuditTrail_PermissionToRole(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(
 		&models.AuditEvent{}, &models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.SystemMetadata{}, &models.UserRole{},
 		&models.Group{}, &models.UserGroup{}, &models.GroupRole{}, &models.Project{}, &models.Environment{}, &models.User{},
+		// Adding secrets.write to a role first checks that no agent identity
+		// holds the role (requireNoAgentHoldsAdminWidening, ADR-061 A1); that
+		// read fails closed without these tables.
+		&models.MachineIdentity{}, &models.MachineIdentityRole{},
 	))
 	require.NoError(t, db.Create(&models.Role{ID: 2, Name: "editor", AssignableScope: models.RoleAssignableAny}).Error)
 	require.NoError(t, db.Create(&models.Permission{ID: 8, Name: "secrets.write", Resource: "secrets", Action: "write"}).Error)

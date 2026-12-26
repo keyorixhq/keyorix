@@ -136,7 +136,10 @@ func (c *KeyorixCore) verifyCurrentPassword(ctx context.Context, user *models.Us
 // by keepSessionToken) so a credential change invalidates other devices; if that
 // purge fails the change is refused and the old password stays valid. If the
 // current session cannot be resolved from keepSessionToken (e.g. a PAT-authenticated
-// request), all of the user's sessions are dropped.
+// request), all of the user's sessions are dropped. The auth.password_changed row
+// is the last statement of that transaction (withAuditedMutation): an audit log
+// that refuses it returns ErrMutationAuditUnavailable, the password stays
+// unchanged and no session is ended (INV-CORE-security-mutation-audit-same-tx).
 func (c *KeyorixCore) ChangePassword(ctx context.Context, userID uint, current, newPassword, keepSessionToken string) error {
 	if userID == 0 {
 		return validationErrorf("%s: %s", i18n.T("ErrorValidation", nil), "user ID is required")
@@ -183,8 +186,6 @@ func (c *KeyorixCore) ChangePassword(ctx context.Context, userID uint, current, 
 		besteffort.Run(ctx, "account.ChangePassword.clearLoginFailures", func() error { c.clearLoginFailures(ctx, user); return nil })
 	}
 
-	c.writeAuditEvent(ctx, "auth.password_changed", actorPtr(userID), nil,
-		fmt.Sprintf("user %d changed their own password", userID))
 	return nil
 }
 
@@ -491,15 +492,62 @@ func (e policyRefusal) Is(target error) bool {
 	return target == ErrPasswordPolicy || target == ErrValidation
 }
 
+// settlePasswordWriteState is the account_state half of a password write
+// (applyNewPassword and the setup-link consume), run inside that write's
+// transaction. readState is the state the caller read before the transaction;
+// the write moves it to clearRestrictionOnPasswordChange(readState) through the
+// conditional SetAccountStateIfMatches. The conditional write is issued even when
+// the state does not change (from = to, the raw value kept, so a legacy "" is not
+// rewritten): it is what notices a state that moved after the read.
+//
+// On a mismatch (a SuspendUser or any other writer committed after the read) the
+// row is re-read under the row lock and the decision is taken again from what is
+// there: a login-blocked state refuses the whole password write with
+// ErrUserAccountStateConflict, so the transaction rolls back; any other state is
+// moved by the same rule. A committed restricting decision is never undone by a
+// password write that started before it (D-1, C12). Returns the normalized state
+// the account is in when the transaction commits.
+func settlePasswordWriteState(ctx context.Context, tx storage.Storage, userID uint, readState string, now time.Time) (string, error) {
+	from := readState
+	for attempt := 0; ; attempt++ {
+		to := clearRestrictionOnPasswordChange(from)
+		if to == NormalizeAccountState(from) {
+			to = from
+		}
+		ok, err := tx.SetAccountStateIfMatches(ctx, userID, from, to, now)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return NormalizeAccountState(to), nil
+		}
+		if attempt > 0 {
+			// Moved again although the row lock was held: refuse, never guess.
+			return "", fmt.Errorf("user %d: %w", userID, ErrUserAccountStateConflict)
+		}
+		locked, err := tx.LockUserForUpdate(ctx, userID)
+		if err != nil {
+			return "", err
+		}
+		if AccountLoginBlocked(userID, locked.AccountState) {
+			return "", fmt.Errorf("user %d: account became %s during the password write: %w",
+				userID, NormalizeAccountState(locked.AccountState), ErrUserAccountStateConflict)
+		}
+		from = locked.AccountState
+	}
+}
+
 // applyNewPassword hashes newPassword, stamps it on the user (clearing a restricted
 // account state back to active per ADR-025), persists the user, and records the hash
 // in history. It assumes the password has already passed validateNewPassword. Shared
 // by ChangePassword and the setup-token consume flow so password handling is uniform.
 //
-// #484: persists via the narrow SetPasswordHash (and, only when the account state
-// actually needs to clear a restriction, SetAccountState) rather than the generic
+// #484: persists via the narrow SetPasswordHash and the conditional
+// SetAccountStateIfMatches (settlePasswordWriteState) rather than the generic
 // UpdateUser. Both writes run inside one transaction so a partial application (hash
-// persisted but the state clear lost, or vice versa) can't happen.
+// persisted but the state clear lost, or vice versa) can't happen. An account
+// suspended or deprovisioned after user was read refuses the change
+// (ErrUserAccountStateConflict): nothing is written, the suspension stands.
 //
 // R1.16 (AUDIT-DISCLOSURE-NOV-1): the user's other sessions (all but keepID) are
 // deleted in that same transaction. The purge used to run after the commit and only
@@ -513,29 +561,33 @@ func (c *KeyorixCore) applyNewPassword(ctx context.Context, user *models.User, n
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	now := c.now()
-	newState := clearRestrictionOnPasswordChange(user.AccountState)
-	// Compare against the NORMALIZED current state, not the raw field: an unset legacy
-	// AccountState ("") normalizes to AccountActive, exactly like newState does for a
-	// non-restricted user, so a naive raw comparison would spuriously call
-	// SetAccountState for every legacy-row password change even though nothing is
-	// actually changing.
-	stateChanged := newState != NormalizeAccountState(user.AccountState)
-
+	var newState string
 	var ev sessionEvictions
-	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	err = c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := tx.SetPasswordHash(ctx, user.ID, string(hash), now); err != nil {
 			return err
 		}
-		if stateChanged {
-			if err := tx.SetAccountState(ctx, user.ID, newState, now); err != nil {
-				return err
-			}
+		// Conditional on the state read before the transaction: a suspension that
+		// committed since refuses the change instead of being overwritten (C12).
+		var serr error
+		if newState, serr = settlePasswordWriteState(ctx, tx, user.ID, user.AccountState, now); serr != nil {
+			return serr
 		}
 		// Listed in a savepoint before the delete (a failed listing is carried out
 		// in ev and handled after the commit, never fails the change).
 		ev = listSessionHashesInTx(ctx, tx, user.ID)
-		return tx.DeleteSessionsForUserExcept(ctx, user.ID, keepID)
+		if err := tx.DeleteSessionsForUserExcept(ctx, user.ID, keepID); err != nil {
+			return err
+		}
+		// Last statement of the transaction (mutation_audit_tx.go): a refused
+		// row rolls back the password, the state change and the session purge.
+		c.writeAuditEventFullOn(ctx, tgt, "auth.password_changed", actorPtr(user.ID), nil, nil, "",
+			fmt.Sprintf("user %d changed their own password", user.ID))
+		return nil
 	})
+	if errors.Is(err, ErrUserAccountStateConflict) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
@@ -670,15 +722,41 @@ func (c *KeyorixCore) enforcePasswordExpiryGate(ctx context.Context, user *model
 		return nil
 	}
 	now := c.now()
-	if err := c.setPasswordResetRequiredAfterMatch(ctx, user.ID, now); err != nil {
+	current, moved, err := c.setPasswordResetRequiredAfterMatch(ctx, user.ID, user.AccountState, now)
+	if err != nil {
 		return fmt.Errorf("failed to enforce password expiry: %w", err)
+	}
+	if moved {
+		// The state moved after the login's snapshot (C12): nothing was written.
+		// A login-blocked state denies this login through the caller's error
+		// branch; any other state is not the gate's to change (it only acts on
+		// active), and the snapshot is refreshed so the caller decides on it.
+		user.AccountState = current
+		if AccountLoginBlocked(user.ID, current) {
+			return fmt.Errorf("failed to enforce password expiry: user %d: account became %s after the credential check: %w",
+				user.ID, NormalizeAccountState(current), ErrUserAccountStateConflict)
+		}
+		return nil
 	}
 	user.AccountState = AccountPasswordResetRequired
 	user.UpdatedAt = now
 	return nil
 }
 
-// setPasswordResetRequiredAfterMatch is the gate's SetAccountState write. Every
+// errExpiryGateStateMoved carries, out of the gate's transaction, the state a
+// concurrent writer left: the conditional write matched nothing, so the
+// transaction (and its owed audit row) must not commit.
+type errExpiryGateStateMoved struct{ state string }
+
+func (e errExpiryGateStateMoved) Error() string {
+	return "account state moved since the login read it: " + e.state
+}
+
+// setPasswordResetRequiredAfterMatch is the gate's state write: the conditional
+// SetAccountStateIfMatches from readState, the state of the login's snapshot. If
+// the row no longer holds readState (a SuspendUser committed after the snapshot,
+// C12) nothing is written and no audit row is owed; the state found is returned
+// as current, with moved set, for the gate to decide on. Every
 // caller runs the gate after the credential matched, so a PANIC in the write
 // comes back as an error wrapping ErrLoginWritePanicked (#3557), and each login
 // path denies it through the gate's existing post-verdict error branch: the
@@ -695,7 +773,7 @@ func (c *KeyorixCore) enforcePasswordExpiryGate(ctx context.Context, user *model
 // account.password_reset_required row (system actor) is owed from the same
 // transaction (commitOwingAudit). It used to be written with no row at all
 // (FIX-AUDIT-OUTAGE-NARROWING-1 G19).
-func (c *KeyorixCore) setPasswordResetRequiredAfterMatch(ctx context.Context, userID uint, now time.Time) (err error) {
+func (c *KeyorixCore) setPasswordResetRequiredAfterMatch(ctx context.Context, userID uint, readState string, now time.Time) (current string, moved bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: password-expiry gate write for user %d panicked after the credential matched; "+
@@ -707,9 +785,21 @@ func (c *KeyorixCore) setPasswordResetRequiredAfterMatch(ctx context.Context, us
 	event := buildAuditEvent(sysCtx, "account.password_reset_required", &userID, nil, nil, "",
 		fmt.Sprintf("%s account state set to %s (password expired: password policy max_age_days)",
 			c.auditRef(ctx, c.storage, auditKindUser, userID), AccountPasswordResetRequired), "")
-	return c.commitOwingAudit(sysCtx, func(st storage.Storage) error {
-		return st.SetAccountState(ctx, userID, AccountPasswordResetRequired, now)
+	err = c.commitOwingAudit(sysCtx, func(st storage.Storage) error {
+		ok, werr := st.SetAccountStateIfMatches(ctx, userID, readState, AccountPasswordResetRequired, now)
+		if werr != nil || ok {
+			return werr
+		}
+		u, gerr := st.GetUser(ctx, userID)
+		if gerr != nil {
+			return gerr
+		}
+		return errExpiryGateStateMoved{state: u.AccountState}
 	}, event)
+	if m, ok := errors.AsType[errExpiryGateStateMoved](err); ok {
+		return m.state, true, nil
+	}
+	return "", false, err
 }
 
 // CurrentSessionID returns the session ID backing a session token, or 0 if the
@@ -757,12 +847,14 @@ func (c *KeyorixCore) RevokeOwnSession(ctx context.Context, userID, sessionID ui
 	}
 	// AUDIT-TX-3: a revocation: its row is owed from the delete's transaction and
 	// appended after the eviction below, so the audit log never delays the logout.
+	// ADR-135 D3: the user's MFA step-up grants end with the session, in the same
+	// transaction.
 	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		if err := tx.DeleteSession(ctx, sessionID); err != nil {
+		if err := endSessionAndStepUpGrantsInTx(ctx, tx, userID, sessionID); err != nil {
 			return err
 		}
 		c.writeAuditEventFullOn(ctx, tgt, EventSessionRevoked, actorPtr(userID), nil, nil, "",
-			fmt.Sprintf("user %d revoked their own session %d", userID, sessionID))
+			fmt.Sprintf("user %d revoked their own session %d and their MFA step-up grants were ended", userID, sessionID))
 		return nil
 	})
 	if err != nil {

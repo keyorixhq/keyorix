@@ -671,7 +671,8 @@ func TestSeedAuditWatermark_WithKey_NoMark(t *testing.T) {
 	ms.On("GetSystemMetadata", mock.Anything, auditHighWaterKey).Return("", false, nil)
 	c := NewKeyorixCore(ms)
 	c.SetAuditCheckpointKey([]byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"), "v1")
-	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe() // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe()        // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditDeploymentIDKey).Return("", false, nil).Maybe() // unbound (audit_deployment_mint.go)
 	c.SeedAuditWatermark(context.Background())
 	assert.Equal(t, int64(0), c.watermark())
 }
@@ -685,7 +686,8 @@ func TestAdvanceAuditHighWater_WritesMetadata(t *testing.T) {
 	ms.On("CompareAndSetSystemMetadata", mock.Anything, auditHighWaterKey, "", false, mock.AnythingOfType("string")).Return(true, nil)
 	c := NewKeyorixCore(ms)
 	c.SetAuditCheckpointKey([]byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"), "v1")
-	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe() // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe()        // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditDeploymentIDKey).Return("", false, nil).Maybe() // unbound (audit_deployment_mint.go)
 	cp := &models.AuditCheckpoint{ChainedEvents: 5, HeadID: 1, HeadHash: "abc", KeyVersion: "v1"}
 	c.advanceAuditHighWater(context.Background(), cp)
 	assert.Equal(t, int64(5), c.watermark())
@@ -697,7 +699,8 @@ func TestAdvanceAuditHighWater_DoesNotLowerMark(t *testing.T) {
 	// Existing persisted mark at 100 events.
 	c := NewKeyorixCore(ms)
 	c.SetAuditCheckpointKey([]byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"), "v1")
-	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe() // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe()        // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditDeploymentIDKey).Return("", false, nil).Maybe() // unbound (audit_deployment_mint.go)
 	c.bumpWatermark(100)
 	// Build a valid high-water value for 100 events so GetSystemMetadata returns it.
 	bigCP := &models.AuditCheckpoint{ChainedEvents: 100, HeadID: 0, HeadHash: "", KeyVersion: "v1"}
@@ -721,7 +724,8 @@ func TestAdvanceAuditHighWater_WritesWitnessFile(t *testing.T) {
 	ms.On("CompareAndSetSystemMetadata", mock.Anything, auditHighWaterKey, "", false, mock.AnythingOfType("string")).Return(true, nil)
 	c := NewKeyorixCore(ms)
 	c.SetAuditCheckpointKey([]byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"), "v1")
-	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe() // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe()        // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditDeploymentIDKey).Return("", false, nil).Maybe() // unbound (audit_deployment_mint.go)
 
 	witnessPath := filepath.Join(t.TempDir(), auditverify.AuditHighWaterWitnessFileName)
 	c.SetAuditHighWaterWitnessPath(witnessPath)
@@ -746,7 +750,8 @@ func TestAdvanceAuditHighWater_NoWitnessPathIsANoop(t *testing.T) {
 	ms.On("CompareAndSetSystemMetadata", mock.Anything, auditHighWaterKey, "", false, mock.AnythingOfType("string")).Return(true, nil)
 	c := NewKeyorixCore(ms)
 	c.SetAuditCheckpointKey([]byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"), "v1")
-	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe() // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe()        // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditDeploymentIDKey).Return("", false, nil).Maybe() // unbound (audit_deployment_mint.go)
 
 	cp := &models.AuditCheckpoint{ChainedEvents: 7, HeadID: 1, HeadHash: "abc", KeyVersion: "v1"}
 	require.NotPanics(t, func() { c.advanceAuditHighWater(context.Background(), cp) })
@@ -974,7 +979,8 @@ func TestCheckpointSignatureValid_Roundtrip(t *testing.T) {
 	ms := new(MockStorage)
 	c := NewKeyorixCore(ms)
 	c.SetAuditCheckpointKey([]byte("testkeywithenoughbytes1234567890"), "v1")
-	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe() // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe()        // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditDeploymentIDKey).Return("", false, nil).Maybe() // unbound (audit_deployment_mint.go)
 	cp := &models.AuditCheckpoint{ChainedEvents: 5, HeadID: 1, HeadHash: "hash1", KeyVersion: "v1"}
 	cp.Signature = mustSignCheckpoint(t, c, cp)
 	assert.True(t, c.checkpointSignatureValid(cp))
@@ -985,7 +991,8 @@ func TestCheckpointSignatureValid_TamperedData(t *testing.T) {
 	ms := new(MockStorage)
 	c := NewKeyorixCore(ms)
 	c.SetAuditCheckpointKey([]byte("testkeywithenoughbytes1234567890"), "v1")
-	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe() // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditSealsKey).Return("", false, nil).Maybe()        // no accepted loss (audit_seal.go)
+	ms.On("GetSystemMetadata", mock.Anything, auditDeploymentIDKey).Return("", false, nil).Maybe() // unbound (audit_deployment_mint.go)
 	cp := &models.AuditCheckpoint{ChainedEvents: 5, HeadID: 1, HeadHash: "hash1", KeyVersion: "v1"}
 	cp.Signature = mustSignCheckpoint(t, c, cp)
 	// Tamper with data after signing.

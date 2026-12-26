@@ -38,6 +38,7 @@ import (
 	"context"
 	"os"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
@@ -51,12 +52,46 @@ func checkNoUndeliveredSession(t fuzzVerdict, label string, in oracleInput) {
 	if in.result.Success {
 		return
 	}
-	if n := addedRows(in.before, in.after, "Session"); n > 0 {
+	if n := addedSessions(in.before, in.after); n > 0 {
 		t.Errorf("%s: ORACLE (f) VIOLATION (#2844) — the operation reported FAILURE (%s) but left %d new Session row(s) "+
 			"behind: a live session the client never received. A session-creating write that errored may have "+
 			"committed (deliver it or delete it, internal/core/session_undelivered.go), and nothing fallible may run "+
 			"after the insert unless it is panic-safe best-effort", label, in.result.Detail, n)
 	}
+}
+
+// addedSessions is addedRows for Session, minus the rows that are an existing
+// session whose second-factor stamp went from false to true (ADR-135 D2: a
+// confirm stamps the caller's own session, the one it is already holding).
+// That row is not a session the client never received, so a confirm whose
+// stamp and audit row committed but which reported failure is not this
+// oracle's shape. Only that one flip is paired: any other difference, or a
+// stamped row with no unstamped twin that vanished, still counts as new.
+func addedSessions(before, after dbSnapshot) int {
+	gone := map[string]int{}
+	for _, r := range after.Tables["Session"].Rows {
+		gone[r]--
+	}
+	for _, r := range before.Tables["Session"].Rows {
+		gone[r]++
+	}
+	n := addedRows(before, after, "Session")
+	seen := map[string]int{}
+	for _, r := range before.Tables["Session"].Rows {
+		seen[r]++
+	}
+	for _, r := range after.Tables["Session"].Rows {
+		if seen[r] > 0 {
+			seen[r]--
+			continue
+		}
+		unstamped := strings.Replace(r, `"SecondFactor":true`, `"SecondFactor":false`, 1)
+		if unstamped != r && gone[unstamped] > 0 {
+			gone[unstamped]--
+			n--
+		}
+	}
+	return n
 }
 
 // addedRows counts rows of table present in after but not in before, as a
@@ -136,6 +171,7 @@ func TestUndeliveredSession_PinnedTuplesLeaveNoSession(t *testing.T) {
 // it: a successful issuance, and a failed op that removed a session.
 func TestUndeliveredSession_OracleCalibration(t *testing.T) {
 	row := `{"UserID":1}`
+	unstamped, stamped := `{"SecondFactor":false,"UserID":1}`, `{"SecondFactor":true,"UserID":1}`
 	snap := func(rows ...string) dbSnapshot {
 		return dbSnapshot{Tables: map[string]tableSnapshot{"Session": {Table: "Session", Rows: rows}}}
 	}
@@ -150,6 +186,9 @@ func TestUndeliveredSession_OracleCalibration(t *testing.T) {
 		{"success that added a session", true, snap(row), snap(row, row), false},
 		{"failure that deleted a session", false, snap(row, row), snap(row), false},
 		{"failure that changed nothing", false, snap(row), snap(row), false},
+		{"failure that stamped the existing session", false, snap(unstamped), snap(stamped), false},
+		{"failure that added a stamped session", false, snap(unstamped), snap(unstamped, stamped), true},
+		{"failure that stamped and changed the session", false, snap(unstamped), snap(`{"SecondFactor":true,"UserID":2}`), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

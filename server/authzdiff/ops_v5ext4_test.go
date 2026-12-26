@@ -38,13 +38,13 @@ import (
 //   - Rotation-backend external calls (backend="" in the fixture → in-process only).
 //   - Partial failures or audit-trail correctness.
 //
-// # mfa.stepup (VerifyMFAStepUp)
+// # mfa.stepup (VerifyMFAStepUpForSession)
 //
 // POST /api/v1/auth/mfa/stepup:
 //
 //	Route:    r.With(customMiddleware.BlockWhenImpersonating).Post("/auth/mfa/stepup", ...)
 //	No RBAC gate: any authenticated user may call it.
-//	Core:     VerifyMFAStepUp checks user.MFAEnabled — "not enabled" for un-enrolled users.
+//	Core:     VerifyMFAStepUpForSession checks user.MFAEnabled — ErrNoSecondFactorEnrolled (REST 403).
 //	Model:    mfaRequired: true — only principals with mfa_enabled=true in the DB pass.
 //	core_refusal: "none" (matrix.json) → coreEnforced=false → core leg excluded from Oracle 1.
 //	REST:     blockWhenImpersonating + handler → VerifyMFAStepUp.
@@ -135,7 +135,7 @@ func mfaStepUpOps() []opSpec {
 	return []opSpec{
 		{
 			name:    "mfa.stepup",
-			row:     "VerifyMFAStepUp",
+			row:     "VerifyMFAStepUpForSession",
 			targets: []tgt{tA}, // self-service, no project target; tA is the canonical single-target
 			// controlAs: admin does not have MFA enrolled in the fixture; pkMFAUser does.
 			controlAs: []principalKind{pkMFAUser},

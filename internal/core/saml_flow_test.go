@@ -340,6 +340,10 @@ func TestCompleteSAML_TrustAssertedEmailOptInLinksExistingAccount(t *testing.T) 
 	// #2699: the first-federation claim is a column-scoped conditional write of
 	// external_id, followed by a re-read so the login gate below acts on the
 	// committed row rather than the snapshot GetUserByEmail returned.
+	// The account holds no role, so the administrator-tier refusal of the email
+	// claim (refuseSSOEmailLinkOfAdmin) lets the claim proceed.
+	store.On("GetUserRoleIDsAt", mock.Anything, uint(9), mock.Anything).Return([]uint{}, nil).Once()
+	store.On("GetUserGroupRoleIDsAt", mock.Anything, uint(9), mock.Anything).Return([]uint{}, nil).Once()
 	store.On("ClaimUserExternalIDIfUnset", mock.Anything, uint(9), "sso:corp:corp|123", mock.Anything).Return(true, nil)
 	store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, IsActive: true, AccountState: AccountActive, ExternalID: "sso:corp:corp|123"}, nil)
 	store.On("CreateSession", mock.Anything, mock.Anything).Return(&models.Session{ID: 1, UserID: 9, SessionToken: "tok"}, nil)

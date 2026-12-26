@@ -187,6 +187,7 @@ scripts/migrate/rssrun/main.go (os.WriteFile)	file_write	scripts/migrate/rssrun	
 scripts/mutation-testing/survivor-fuzz/mutate/main.go (os.WriteFile)	file_write	scripts/mutation-testing/survivor-fuzz/mutate	2
 scripts/powercut-pg/main.go (os.OpenFile)	file_write	scripts/powercut-pg	1
 scripts/powercut/main.go (os.OpenFile)	file_write	scripts/powercut	1
+scripts/powercut/main.go (os.WriteFile)	file_write	scripts/powercut	1
 scripts/refactor/coretestclass/main.go (os.WriteFile)	file_write	scripts/refactor/coretestclass	1
 scripts/release/readbackkeys/probe.go (os.WriteFile)	file_write	scripts/release/readbackkeys	3
 scripts/tls-matrix/chains.go (os.Create)	file_write	scripts/tls-matrix	1

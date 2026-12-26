@@ -41,6 +41,6 @@ func TestEnforceProjectMFA_StorageFaultIsUnavailable(t *testing.T) {
 
 	err = enforceProjectMFA(context.Background(), core.NewKeyorixCore(store.NewLocalStorage(r.db)), actor, 1)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err), "control: a project that really requires MFA")
-	assert.Equal(t, "this project requires multi-factor authentication; sign in with a second factor (enrol one first if you have none) to access it",
+	assert.Equal(t, core.ProjectMFARequiredMessage,
 		status.Convert(err).Message())
 }

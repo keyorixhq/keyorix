@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -1099,8 +1101,51 @@ const (
 // every connection). At 1 MiB that pinned ~2.1 MB per case, so a sweep's peak
 // followed its case rate. The harness's RPCs are small and a full ring only
 // blocks the writer until the peer's reader goroutine drains it, so 16 KiB
-// costs nothing and pins ~33 KB. TestLegsReleaseMemoryPerCase pins the bound.
+// costs nothing and pins ~33 KB until the timers fire; connTracker stops them
+// when the leg closes, so a leg pins nothing. TestLegsReleaseMemoryPerCase pins
+// the bound.
 const legConnBuf = 16 << 10
+
+// connTracker remembers both ends of a gRPC leg's bufconn connections so close
+// can cancel the deadline timers gRPC armed on them. bufconn keeps each timer's
+// closure (and so the pipe, legConnBuf bytes each) reachable until it fires, so
+// without this the heap a case leaves behind depends on how fast the runtime
+// fires timers on a loaded machine. SetDeadline(zero) stops the timers now.
+type connTracker struct {
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+// track records c (when the dial or accept succeeded) and passes the result on.
+func (t *connTracker) track(c net.Conn, err error) (net.Conn, error) {
+	if err == nil {
+		t.mu.Lock()
+		t.conns = append(t.conns, c)
+		t.mu.Unlock()
+	}
+	return c, err
+}
+
+// clearDeadlines stops every deadline timer on every tracked connection and
+// drops the references. Call it after the connections and the server are closed
+// (srv.Stop waits for the serving goroutines, so none re-arms a timer after).
+func (t *connTracker) clearDeadlines() {
+	t.mu.Lock()
+	conns := t.conns
+	t.conns = nil
+	t.mu.Unlock()
+	for _, c := range conns {
+		_ = c.SetDeadline(time.Time{})
+	}
+}
+
+// trackingListener hands the server's end of each accepted connection to tr.
+type trackingListener struct {
+	*bufconn.Listener
+	tr *connTracker
+}
+
+func (l trackingListener) Accept() (net.Conn, error) { return l.tr.track(l.Listener.Accept()) }
 
 // legsCreated counts newLeg calls in this test binary; the sweep logs it next
 // to the template size so the bytes cloned per sweep can be computed
@@ -1119,6 +1164,7 @@ func newLeg(tb testing.TB, l layer) *leg {
 	// thousands of database copies accumulate at once.
 	db := fuzzworld.OpenSQLiteFromImage(tb, b)
 	ls := store.NewLocalStorage(db)
+	disableSecretMetaSweep(tb, ls)
 	c := newCore(ls, fx.enc)
 	lg := &leg{db: db, ls: ls, c: c, fx: fx}
 	lg.closers = append(lg.closers, func() {
@@ -1154,16 +1200,17 @@ func newLeg(tb testing.TB, l layer) *leg {
 			tb.Fatalf("grpc server: %v", err)
 		}
 		lis := bufconn.Listen(legConnBuf)
-		go func() { _ = srv.Serve(lis) }()
+		tr := &connTracker{}
+		go func() { _ = srv.Serve(trackingListener{Listener: lis, tr: tr}) }()
 		conn, err := grpc.NewClient("passthrough:///bufnet",
-			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
+			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return tr.track(lis.Dial()) }),
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 			grpc.WithUnaryInterceptor(recordRPC))
 		if err != nil {
 			tb.Fatalf("grpc dial: %v", err)
 		}
 		// stop the server before the DB closes (closers run in reverse order)
-		lg.closers = append(lg.closers, func() { _ = conn.Close(); srv.Stop() })
+		lg.closers = append(lg.closers, func() { _ = conn.Close(); srv.Stop(); tr.clearDeadlines() })
 		lg.conn = conn
 	}
 	return lg
@@ -1323,3 +1370,26 @@ func recordRPC(ctx context.Context, method string, req, reply any, cc *grpc.Clie
 // builds one router, so it is harmless there; with one router per leg, a /users
 // request could otherwise be served by whichever leg's core was wired last.
 var routerMu sync.Mutex
+
+// disableSecretMetaSweep stops the storage's secret-metadata cache from arming
+// its expired-entry sweep timer. The cache arms a one-minute time.AfterFunc on
+// its first store and re-arms it for as long as entries remain (TTL 5 minutes);
+// the timer's closure holds the cache, which holds the leg's cached secret rows
+// and ciphertext, so a closed leg stayed reachable for minutes: ~50-100 KB per
+// case, and a figure that depended on how long the measured window lasted. The
+// cache documents a nil afterFunc as "no timer" (reads and the entry cap still
+// drop entries), and the store has no exported switch, so the field is cleared
+// here. It fails loudly if the field is renamed rather than silently
+// re-pinning every leg.
+func disableSecretMetaSweep(tb testing.TB, ls *store.LocalStorage) {
+	tb.Helper()
+	cache := reflect.ValueOf(ls).Elem().FieldByName("secretMetaCache")
+	if !cache.IsValid() || cache.IsNil() {
+		tb.Fatal("store.LocalStorage.secretMetaCache not found: update disableSecretMetaSweep")
+	}
+	f := cache.Elem().FieldByName("afterFunc")
+	if !f.IsValid() || f.Kind() != reflect.Func {
+		tb.Fatal("secretMetadataCache.afterFunc not found: update disableSecretMetaSweep")
+	}
+	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Set(reflect.Zero(f.Type())) // #nosec G103 -- test-only: clears a timer seam the cache documents as optional
+}

@@ -25,6 +25,38 @@ import (
 // validateTOTPStep + MarkTOTPStepUsed for anti-replay, recovery-code fallback,
 // and the same per-account lockout the login second factor feeds.
 func (c *KeyorixCore) VerifyMFAStepUp(ctx context.Context, userID uint, code string) error {
+	_, err := c.VerifyMFAStepUpForSession(ctx, userID, nil, code)
+	return err
+}
+
+// VerifyMFAStepUpForSession is VerifyMFAStepUp for a caller authenticated by the
+// session sessionID (nil for a PAT or machine principal). A verified TOTP code
+// also stamps that one session SecondFactor=true (ADR-135 D2), in the grant's
+// audited transaction; stamped reports it. A recovery code keeps its grant and
+// stamps nothing. An impersonation or setup-only session is refused before any
+// code is evaluated (ErrSessionCannotConfirmSecondFactor).
+func (c *KeyorixCore) VerifyMFAStepUpForSession(ctx context.Context, userID uint, sessionID *uint, code string) (stamped bool, err error) {
+	tokenHash, err := c.checkSessionMayConfirm(ctx, userID, sessionID)
+	if err != nil {
+		return false, err
+	}
+	var stampSession *uint
+	if sessionID != nil && isTOTPShaped(code) {
+		stampSession = sessionID
+	}
+	if err := c.verifyMFAStepUp(ctx, userID, stampSession, code); err != nil {
+		return false, err
+	}
+	if stampSession == nil {
+		return false, nil
+	}
+	c.evictStampedSession(tokenHash)
+	return true, nil
+}
+
+// verifyMFAStepUp is the step-up itself; stampSession, when set, is stamped in
+// the grant's transaction (createStepUpGrant).
+func (c *KeyorixCore) verifyMFAStepUp(ctx context.Context, userID uint, stampSession *uint, code string) error {
 	user, err := c.storage.GetUser(ctx, userID)
 	if err != nil {
 		// Pre-verdict: no code has been evaluated, and the account is the caller's
@@ -39,7 +71,7 @@ func (c *KeyorixCore) VerifyMFAStepUp(ctx context.Context, userID uint, code str
 		return &reauthRejectedError{msg: "account temporarily locked due to repeated failed logins; try again later"}
 	}
 	if !user.MFAEnabled {
-		return fmt.Errorf("MFA is not enabled on this account; enrol with 'keyorix mfa enroll' first")
+		return ErrNoSecondFactorEnrolled
 	}
 
 	// storageErr distinguishes a genuine storage-read/write failure from a
@@ -116,7 +148,7 @@ func (c *KeyorixCore) VerifyMFAStepUp(ctx context.Context, userID uint, code str
 		Purpose:   models.MFAStepUpPurposeRestrictedSecretRead,
 		ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 	}
-	if err := c.createStepUpGrant(ctx, grant); err != nil {
+	if err := c.createStepUpGrant(ctx, grant, stampSession); err != nil {
 		log.Printf("SECURITY: MFA step-up for user %d: code verified but the grant could not be recorded (reported to the caller as an invalid code): %v", userID, err)
 		// #2894: the code already verified, so count this post-verdict storage
 		// fault exactly as a wrong code would be counted (recordFailedLogin above).
@@ -149,8 +181,11 @@ const EventUndeliveredStepUpGrantUnresolved = "mfa.undelivered_stepup_grant_unre
 //     which a wrong code can never get;
 //   - on an error OR a panic the grant may still have landed (a lost
 //     acknowledgement, a panic after the commit). A denied step-up must leave
-//     no elevation behind, so revokeUndeliveredStepUpGrant consumes it.
-func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFAStepUpGrant) (err error) {
+//     no elevation behind, so revokeUndeliveredStepUpGrant consumes it;
+//   - stampSession, when set, is stamped SecondFactor in the same transaction
+//     with its auth.session_second_factor_confirmed row (ADR-135 D2), so a
+//     refused row or a failed stamp issues neither the grant nor the stamp.
+func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFAStepUpGrant, stampSession *uint) (err error) {
 	// gorm stamps CreatedAt app-side; the margin covers the store truncating it.
 	started := time.Now().Add(-time.Second)
 	defer func() {
@@ -170,6 +205,9 @@ func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFASt
 		}
 		c.writeAuditEventFullOn(ctx, tgt, "mfa.stepup_verified", &uid, nil, nil, "",
 			fmt.Sprintf("user %d completed MFA step-up for restricted secret access", uid))
+		if stampSession != nil {
+			return c.stampSessionOn(ctx, tx, tgt, uid, *stampSession, sessionFactorTOTP)
+		}
 		return nil
 	})
 }

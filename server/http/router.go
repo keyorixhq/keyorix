@@ -80,7 +80,10 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 	// into a clean 500 rather than propagating out to net/http's own bare panic
 	// recovery (which just logs and drops the connection, with none of Recovery's
 	// structured JSON response or panic-context logging). Recovery itself only reads
-	// the raw request (best-effort, nil-safe), so it needs nothing after it; only LogContext (request id) goes before it.
+	// the raw request (best-effort, nil-safe), so it needs nothing after it; only APIVersion and LogContext (request id) go before it.
+	// APIVersion goes before everything (ADR-108 Amendment 2): the API epoch header must be
+	// on every answer, including Recovery's 500; setting a header cannot panic.
+	r.Use(customMiddleware.APIVersion)
 	r.Use(customMiddleware.LogContext)
 	r.Use(customMiddleware.Recovery())
 	r.Use(middleware.RequestID)
@@ -168,6 +171,7 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 	licenseHandler := handlers.NewLicenseHandler(coreService)
 	rotationPolicyHandler := handlers.NewRotationPolicyHandler(coreService)
 	dynamicSecretHandler := handlers.NewDynamicSecretHandler(coreService)
+	agentAccessHandler := handlers.NewAgentAccessHandler(coreService)
 	rbacHandler := handlers.NewRBACHandler(coreService)
 	usersRolesHandler := handlers.NewUsersRolesHandler(coreService)
 	notificationHandler := handlers.NewNotificationHandler(coreService)
@@ -236,7 +240,7 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 	// like /health, so a thin CLI can check compatibility before it has credentials. Kept
 	// separate from /system/info (system.read-gated) rather than adding fields there —
 	// see server/http/handlers/version.go's VersionInfo doc comment for why.
-	r.Get("/api/v1/version", handlers.MakeVersionHandler(cfg))
+	r.Get("/api/v1/version", handlers.MakeVersionHandler())
 
 	// Readiness probe — verifies the database is reachable before routing traffic to
 	// this replica. Unauthenticated, like /health (k8s probes are unauthenticated).
@@ -469,11 +473,11 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// specific project/environment is scoped to that project. Creating a
 		// project has no parent scope, so it requires global write.
 		projectScope := customMiddleware.ScopeFromProjectParam("id")
-		// Keyorix Connect (ADR-043): read-through federation to external secret stores.
-		// Gated by the dedicated connect.read permission (ADR-044) — distinct from
-		// native secrets.read, so external-store access is granted explicitly.
-		r.With(customMiddleware.RequireScopedPermission("connect.read", customMiddleware.ScopeGlobal, customMiddleware.DenyMessage(core.ConnectReadDeniedMessage))).Get("/connect/connectors", connectHandler.ListConnectors)
-		r.With(customMiddleware.RequireScopedPermission("connect.read", customMiddleware.ScopeGlobal, customMiddleware.DenyMessage(core.ConnectReadDeniedMessage))).Post("/connect/{name}/secret:read", connectHandler.ReadSecret)
+		// Keyorix Connect (ADR-043): gated by connect.read (ADR-044). This gate refuses a
+		// caller holding it nowhere; the handlers then apply core.AuthorizeConnectRead
+		// (global, or in the connector's owning project, ADR-082 D-A).
+		r.With(customMiddleware.RequirePermissionInAnyScope("connect.read", customMiddleware.DenyMessage(core.ConnectReadDeniedMessage))).Get("/connect/connectors", connectHandler.ListConnectors)
+		r.With(customMiddleware.RequirePermissionInAnyScope("connect.read", customMiddleware.DenyMessage(core.ConnectReadDeniedMessage))).Post("/connect/{name}/secret:read", connectHandler.ReadSecret)
 		// Per-reference grant management (ADR-045) — scopes which refs which roles may
 		// read. Privileged role-authorization config, so gated by roles.read/roles.write
 		// rather than connect.read.
@@ -928,7 +932,21 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 			r.With(customMiddleware.RequireScopedPermission(permSecretsWrite, configScope)).Post("/configs/{id}/revoke-all", dynamicSecretHandler.RevokeAllLeases)
 			r.With(customMiddleware.RequireScopedPermission(permSecretsWrite, leaseScope)).Post("/leases/{leaseID}/renew", dynamicSecretHandler.RenewLease)
 			r.With(customMiddleware.RequireScopedPermission(permSecretsWrite, leaseScope)).Post("/leases/{leaseID}/revoke", dynamicSecretHandler.RevokeLease)
+
+			// Agent leases (ADR-061 Amendment 1 §4). Authorization is in core: the
+			// by-reference issue derives its scope from ?ref= and checks the
+			// caller's dynamic_secrets.lease (or secrets.write; an agent needs
+			// the lease permission itself) before the config name is looked up;
+			// revoke-own checks that the caller issued the lease.
+			r.Post("/issue", dynamicSecretHandler.IssueLeaseByRef)
+			r.Post("/leases/{leaseID}/revoke-own", dynamicSecretHandler.RevokeOwnLease)
 		})
+
+		// Agent access view (ADR-061 Amendment 1 §4): what the calling agent
+		// identity may read and lease. Refs and lease types only, never a value
+		// or a credential. Authorization is in core (agent identities only,
+		// literal permission checks on the agent's own grants). REST only.
+		r.Get("/agent/access", agentAccessHandler.GetAccess)
 
 		// Users endpoints (RBAC)
 		r.Route("/users", func(r chi.Router) {

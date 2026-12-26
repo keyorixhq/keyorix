@@ -127,7 +127,7 @@ func TestRestartChain_WitnessPresent_RollbackCheckWitness(t *testing.T) {
 
 	out, err := e.run(t)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "ADR-134 FORMAT-2", "planned, then refused to write")
+	assert.Contains(t, err.Error(), "re-run with --confirm --plan", "planned, nothing written without --confirm")
 	assert.Contains(t, out, "rollback check: witness")
 	e.unchanged(t)
 }

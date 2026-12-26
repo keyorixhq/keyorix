@@ -81,7 +81,7 @@ func setImportFlags(t *testing.T, file, format, decryptWith string) {
 	setStr(t, &importFormat, format)
 	setStr(t, &importDecryptWith, decryptWith)
 	oldP, oldE, oldD := importProject, importEnv, importDryRun
-	importProject, importEnv, importDryRun = 1, 1, false
+	importProject, importEnv, importDryRun = "1", "1", false
 	t.Cleanup(func() { importProject, importEnv, importDryRun = oldP, oldE, oldD })
 }
 

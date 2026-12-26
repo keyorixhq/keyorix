@@ -1,5 +1,17 @@
 # Upgrade and rollback drill: v0.97.0 to main
 
+> **SUPERSEDED (2026-12-26, UPGRADE-ROLLBACK-DOCS-1): rollback way (a) below no longer works.**
+> This record is dated 2026-12-05 and describes the `main` of that day (schema epoch 11, floor 3; v0.97.0 is epoch 10, floor 3).
+> `main` has since raised the compatibility floor: to 15 (audit hash version 3) and to 16 (audit
+> segment restart), and records DEK rotation protocol 4. A v0.97.0 binary put back on data that
+> `main` has served is **refused** (`database declares a minimum compatible schema epoch of 16`),
+> so the verdict line "ROLLBACK: PASS ... (a) Put the v0.97.0 binary back" and the sentence "both
+> versions are at compatibility floor 3" are no longer true. Way (b), restoring the pre-upgrade
+> backup with the v0.97.0 binary into a fresh target, is the only rollback and still passes.
+> The current rules are [UPGRADING.md](../UPGRADING.md) §7 and
+> [operator/upgrade-rollback.md](../operator/upgrade-rollback.md); the drill that keeps them true is
+> `scripts/drills/upgrade.sh`. The text below is kept unchanged as the record of that day.
+
 Session PILOT-UPGRADE-DRILL-V097-1 (backlog R1.9), run 2026-12-05 on a Mac (arm64) with native binaries.
 The old side is the published v0.97.0 release (`keyorix-server_darwin_arm64`, `keyorix_darwin_arm64`);
 the new side is `main` at `63282b24b`, built with `go build`. PostgreSQL ran on loopback with a plain

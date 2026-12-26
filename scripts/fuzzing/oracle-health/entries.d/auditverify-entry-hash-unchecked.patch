@@ -1,7 +1,8 @@
 diff --git a/internal/auditverify/verify.go b/internal/auditverify/verify.go
+index f1ac76228..c96e9c633 100644
 --- a/internal/auditverify/verify.go
 +++ b/internal/auditverify/verify.go
-@@ -521,7 +521,7 @@
+@@ -707,10 +707,10 @@ func walkChain(ctx context.Context, db *DB, batchSize int, result *Result, ancho
  				result.ChainedEvents, result.UnchainedLegacyEvents = chainedEvents, unchained
  				return nil
  			}
@@ -9,4 +10,8 @@ diff --git a/internal/auditverify/verify.go b/internal/auditverify/verify.go
 +			if ComputeEntryHash(e, e.PrevHash) != e.EntryHash && false {
  				id := e.ID
  				result.FirstBrokenID = &id
- 				if ComputeEntryHashPre1452(e, e.PrevHash) == e.EntryHash {
+-				if e.HashVersion == nil && ComputeEntryHashPre1452(e, e.PrevHash) == e.EntryHash {
++				if e.HashVersion == nil &&ComputeEntryHashPre1452(e, e.PrevHash) == e.EntryHash {
+ 					result.escalateCode(VerdictBroken, ReasonCodeLegacyHashEncoding, fmt.Sprintf(
+ 						"event #%d was hashed with the old audit-hash format (used before 2026-08-16) and has not been "+
+ 							"converted to the current one. This is an upgrade step that was not run, not evidence of "+

@@ -452,9 +452,11 @@ func TestDynamic_RevokeAllLeases_AdminAuth_S23(t *testing.T) {
 // ── connect.go: ListConnectors happy path ─────────────────────────────────────
 
 // TestConnect_ListConnectors_HappyPath_S23 verifies the 200 branch for
-// ListConnectors when a user context is present (no connectors configured).
+// ListConnectors when a user context is present (no connectors configured). The
+// handler applies the connect.read gate itself (core.ConnectReadAuthorityFor), so
+// the user is the seeded admin, who holds connect.read globally.
 func TestConnect_ListConnectors_HappyPath_S23(t *testing.T) {
-	cs := freshCoreS12(t)
+	cs, _ := freshCoreS12WithAdmin(t)
 	h := NewConnectHandler(cs)
 
 	req := withUserCtx(httptest.NewRequest(http.MethodGet, "/api/v1/connect/connectors", nil))

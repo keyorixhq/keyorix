@@ -92,8 +92,44 @@ func awsHostileClient(h *hostile.Harness) smAPI {
 	})
 }
 
+// awsHostileAllocPerRequest widens O4's allocation limit for every backend request. O4 reads
+// the process-wide runtime.MemStats.TotalAlloc, so it also counts the in-process hostile
+// server: for each response it builds a fresh gzip.Writer (hostile gz(), ~1.2 MB of encoder
+// state, measured), which is the same mechanism healthscan's allowance covers (KFZ-2026-205).
+// List legitimately issues one GetSecretValue per listed secret, so with gzip on every
+// response the server-side cost grows with the request count while the flat 256 MiB limit
+// does not: a fast machine that gets through ~480 requests in the call timeout then fails O4
+// with the connector allocating almost nothing. 4 MiB is about 3x the measured per-response
+// cost (TestAWSHostileAllocAllowanceCoversGzipFanOut pins it); the allowance stays linear in
+// the request count, so a connector that reads a response without a cap still exceeds it.
+// Not shown: that 4 MiB covers the worst program the fuzzer can generate; that needs a fuzz run.
+const awsHostileAllocPerRequest = 4 << 20
+
+// awsHostileConfig is the harness configuration for one decoded program.
+func awsHostileConfig(p hostile.Program) hostile.Config {
+	return hostile.Config{
+		Routes: awsHostileRoutes(), Program: p,
+		// Credentials intentionally NOT handed to the harness: the generic O7 check (which
+		// also covers hostile.Canary field-echo) is suppressed for this target via
+		// KX_HOSTILE_ALLOW=O7; the real credential/value leak signals are the explicit,
+		// distinctly-tagged checks in the fuzz body.
+		// SDK retries are off (RetryMaxAttempts=1) and the pristine ListSecrets carries no
+		// NextToken, so the only source of many requests is the one-GetSecretValue-per-listed-
+		// secret pattern: 1 ListSecrets + N GetSecretValue, N = secrets in the list response.
+		// The oversized-list mutation yields up to listSizes[2]=60,000 of them, so the ceiling
+		// is the same 65,000 azuresource uses: a runaway backstop, not a work limit. O2 (hang)
+		// bounds the wall clock for large N.
+		RequestCeiling:  65000,
+		Retries:         true,
+		AllocPerRequest: awsHostileAllocPerRequest,
+	}
+}
+
 func FuzzAWSSourceHostileEndpoint(f *testing.F) {
 	f.Add([]byte{})
+	// gzip on every response of a pristine exchange: the shape whose per-request server-side
+	// cost the O4 allowance has to cover (see awsHostileAllocPerRequest).
+	f.Add(hostile.Encode(hostile.Program{Occ: 1, Enc: 1}))
 	// An empty SecretString (odd-string op 6, string 0) on the GetSecretValue response, swept
 	// over the first nodes: the importer must not report it as a value.
 	for node := range 8 {
@@ -118,21 +154,7 @@ func FuzzAWSSourceHostileEndpoint(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, prog []byte) {
 		p := hostile.Decode(prog)
-		h := hostile.New(hostile.Config{
-			Routes: awsHostileRoutes(), Program: p,
-			// Credentials intentionally NOT handed to the harness: the generic O7 check (which
-			// also covers hostile.Canary field-echo) is suppressed for this target via
-			// KX_HOSTILE_ALLOW=O7; the real credential/value leak signals are the explicit,
-			// distinctly-tagged checks below.
-			// SDK retries are off (RetryMaxAttempts=1) and the pristine ListSecrets carries no
-			// NextToken, so the only source of many requests is the one-GetSecretValue-per-listed-
-			// secret pattern: 1 ListSecrets + N GetSecretValue, N = secrets in the list response.
-			// The oversized-list mutation yields up to listSizes[2]=60,000 of them, so the ceiling
-			// is the same 65,000 azuresource uses: a runaway backstop, not a work limit. O2 (hang)
-			// bounds the wall clock for large N.
-			RequestCeiling: 65000,
-			Retries:        true,
-		})
+		h := hostile.New(awsHostileConfig(p))
 		defer h.Close()
 
 		c := New(Config{Region: "us-east-1"})

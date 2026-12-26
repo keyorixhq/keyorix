@@ -1717,6 +1717,24 @@ func (w *FaultyStorage) CreateWebAuthnSession(ctx context.Context, s *models.Web
 	return w.real.CreateWebAuthnSession(ctx, s)
 }
 
+func (w *FaultyStorage) DatabaseNow(ctx context.Context) (time.Time, bool, error) {
+	fire, kind, injected := w.check("DatabaseNow")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 time.Time
+			var zero2 bool
+			return zero1, zero2, injected
+		case KindEffectThenError:
+			rv1, rv2, _ := w.real.DatabaseNow(ctx)
+			return rv1, rv2, injected
+		}
+	}
+	return w.real.DatabaseNow(ctx)
+}
+
 func (w *FaultyStorage) DecideMFAResetRequestIfPending(ctx context.Context, id uint, status string, decidedBy uint, now time.Time) (bool, error) {
 	fire, kind, injected := w.check("DecideMFAResetRequestIfPending")
 	if fire {
@@ -4078,23 +4096,6 @@ func (w *FaultyStorage) GetWebAuthnCredentialByCredID(ctx context.Context, crede
 	return w.real.GetWebAuthnCredentialByCredID(ctx, credentialID, userID)
 }
 
-func (w *FaultyStorage) HasActiveMFAStepup(ctx context.Context, userID uint) (bool, error) {
-	fire, kind, injected := w.check("HasActiveMFAStepup")
-	if fire {
-		switch kind {
-		case KindPanic:
-			panic(injected)
-		case KindError:
-			var zero1 bool
-			return zero1, injected
-		case KindEffectThenError:
-			rv1, _ := w.real.HasActiveMFAStepup(ctx, userID)
-			return rv1, injected
-		}
-	}
-	return w.real.HasActiveMFAStepup(ctx, userID)
-}
-
 func (w *FaultyStorage) HasUnreadNotification(ctx context.Context, userID uint, nType string, projectID uint) (bool, error) {
 	fire, kind, injected := w.check("HasUnreadNotification")
 	if fire {
@@ -6219,6 +6220,23 @@ func (w *FaultyStorage) MarkScopedNotificationRead(ctx context.Context, id uint,
 		}
 	}
 	return w.real.MarkScopedNotificationRead(ctx, id, userID, scope)
+}
+
+func (w *FaultyStorage) MarkSessionSecondFactor(ctx context.Context, sessionID uint, userID uint) (bool, error) {
+	fire, kind, injected := w.check("MarkSessionSecondFactor")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 bool
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.MarkSessionSecondFactor(ctx, sessionID, userID)
+			return rv1, injected
+		}
+	}
+	return w.real.MarkSessionSecondFactor(ctx, sessionID, userID)
 }
 
 func (w *FaultyStorage) MarkSetupTokenConsumed(ctx context.Context, id uint, consumedAt time.Time) (bool, error) {

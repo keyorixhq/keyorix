@@ -1,0 +1,2 @@
+### Testing
+- **Auth-cache differential fuzz alloc budget now covers heavy op mixes.** The `FuzzAuthCacheDifferential` allocation budget was calibrated only on cheap login/revoke seeds, so a long program of machine flush, per-user evict and folded-read ops (about 300 KB of allocation per op, linear in the op count) tripped it without any amplification. Calibration now includes a worst-case 48-op heavy program; `TestResguardAuthcacheBudgetCoversHeavyPrograms` pins the shape.

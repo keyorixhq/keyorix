@@ -13,9 +13,11 @@ import (
 // change" (fail closed) and its source says "unspecified", so the diff shows
 // which behaviour was never written down.
 //
-// There is no ADR for impersonation and no docs/ file for ADR-025 (account
-// lifecycle) or ADR-021 (sessions), although code cites both; those rules
-// quote the threat model or the code comment that stands in for them.
+// Impersonation rules quote ADR-135 (session and impersonation lifecycle) part
+// A2 where it says something, and the code where it does not. There is no
+// docs/ file for ADR-025 (account lifecycle) or ADR-021 (sessions), although
+// code cites both; those rules quote the threat model or the code comment that
+// stands in for them.
 const (
 	srcLoginNoSession = `ADR-034: "When an MFA-enabled user passes the password step, /auth/login returns no session — {mfa_required: true, mfa_challenge}"`
 	srcVerifyMints    = `ADR-034: "POST /auth/mfa/verify consumes the single-use, 5-minute, hashed challenge, verifies the TOTP (or a recovery) code, and only then mints the session"`
@@ -25,8 +27,8 @@ const (
 	srcRefresh        = `AUTH-1: "Short-TTL access token ... individually listable/revocable"; refresh rotates a live session, nothing to rotate without one`
 	srcLogout         = `AUTH-1: sessions "individually listable/revocable"; logout revokes the presented session`
 	srcImpersonate    = `AUTH-10: "A separate short-lived session is issued (the admin's own session is untouched)"`
-	srcImpNested      = `admin_impersonation.go (no ADR): starting while already impersonating is refused`
-	srcRestore        = `admin_impersonation.go (no ADR): ending restores the stashed admin session and always clears the stash`
+	srcImpNested      = `ADR-135 A2: "No nesting: starting from an impersonation session is refused (403)"`
+	srcRestore        = `ADR-135 A2: "The HTTP end also restores the admin's stashed session cookie"; admin_impersonation.go: ending always clears the stash`
 	srcNotImp         = `admin_impersonation.go (no ADR): ending when not impersonating is refused`
 	srcForcedReset    = `account_state.go (ADR-025): "password_reset_required — admin forced a reset; restricted until changed"`
 	srcResetEndsImp   = `impersonation.go ReauthorizeImpersonation: "A restricted admin (pending_first_login, password_reset_required) may use only the account-setup endpoints itself, so it may not act as anyone else either" (the impersonation session answers 401; the client keeps the stashed cookie)`
@@ -36,7 +38,7 @@ const (
 	srcSetupOnly      = `account_setup.go (#3024): "A login that needs both steps gets a setup-only session" (only a setup-only session ends with setup; owing the reset alone keeps it)`
 	srcChangeImp      = `router.go: /auth/change-password re-checks the CURRENT user's password (bob's while impersonating): the admin's password is wrong for bob`
 	srcPATCreate      = `ADR-027: "a developer should be able to mint a long-lived token from the UI and use it as a bearer credential"`
-	srcPATImp         = `router.go (no ADR): POST /auth/tokens is behind BlockWhenImpersonating`
+	srcPATImp         = `ADR-135 A2: "An impersonation session cannot change factors, step up or create tokens" (router.go: POST /auth/tokens is behind BlockWhenImpersonating)`
 	srcPATRevoke      = `ADR-027: "a revoked PAT is denied on the very next request"`
 	srcPATOwn         = `ADR-027: "then revoke it themselves" (own tokens only; bob cannot revoke the admin's)`
 	srcNeedsSession   = `router.go: an /api/v1 route needs an authenticated session`

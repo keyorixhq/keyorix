@@ -217,11 +217,19 @@ func (h *AuthHandler) FinishWebAuthnReauth(w http.ResponseWriter, r *http.Reques
 		sendError(w, "BadRequest", "Invalid assertion", http.StatusBadRequest, nil)
 		return
 	}
-	if err := h.coreService.FinishWebAuthnReauth(r.Context(), userCtx.UserID, body.WebAuthnSession, parsed); err != nil {
+	stamped, err := h.coreService.FinishWebAuthnReauthForSession(r.Context(), userCtx.UserID, confirmingSessionID(userCtx), body.WebAuthnSession, parsed)
+	if err != nil {
+		if writeSessionConfirmRefusal(w, err) {
+			return
+		}
 		h.writeWebAuthnErr(w, err)
 		return
 	}
-	sendSuccess(w, nil, "Re-authentication verified.")
+	msg := "Re-authentication verified."
+	if stamped {
+		msg += " This session now counts as signed in with a second factor."
+	}
+	sendSuccess(w, map[string]bool{"session_second_factor": stamped}, msg)
 }
 
 // BeginWebAuthnLogin starts the assertion ceremony for the second login step.

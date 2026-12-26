@@ -238,7 +238,7 @@ var exercisingTests = map[string][]string{
 	"authRefresh":                   {"TestRefreshToken_ValidToken_S7"},
 	"healthCheck":                   {"TestHealthCheck"},
 	"getCompliancePosture":          {"TestContractPosture_GetCompliancePosture"},
-	"getVersion":                    {"TestVersionHandler_ExposesOnlySkewFields"},
+	"getVersion":                    {"TestVersionHandler_ExposesOnlyTheAPIEpoch"},
 	"listSecretACLs":                {"TestListSecretACLs_Empty", "TestGrantSecretACL_HappyPath"},
 	"systemInit":                    {"TestAuthHandler_InitSystem_Success"},
 	"exportSecretAccessLog":         {"TestExportAccessLog_JSONFormat", "TestExportAccessLog_CSVFormat"},
@@ -406,4 +406,9 @@ var exercisingTests = map[string][]string{
 	// AUDIT-503-TAILS-NOV-1: documented together with its 503 audit_unavailable answer --
 	// secrets_retention_override_test.go.
 	"setSecretRetentionOverride": {"TestContractSetRetentionOverride_200"},
+	// ADR-061 A1 §4 (PR 5) agent leases and access view --
+	// openapi_contract_agent_lease_test.go.
+	"issueDynamicSecretLeaseByRef": {"TestContractAgentLease_IssueDynamicSecretLeaseByRef"},
+	"revokeOwnDynamicSecretLease":  {"TestContractAgentLease_RevokeOwnDynamicSecretLease"},
+	"getAgentAccess":               {"TestContractAgentLease_GetAgentAccess"},
 }

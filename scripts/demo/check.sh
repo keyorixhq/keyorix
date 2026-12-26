@@ -381,7 +381,7 @@ seed_demo_org() {
   req POST /api/v1/projects/1/machine-identities "$ADMIN_TOKEN" '{"name":"ci-app","identity_type":"ci"}'
   local machine_id; machine_id="$(jget 'd["data"]["machine_identity"]["id"]')"
   req POST "/api/v1/projects/1/machine-identities/$machine_id/roles" "$ADMIN_TOKEN" "{\"role_id\":$viewer_role_id}"
-  req POST "/api/v1/projects/1/machine-identities/$machine_id/tokens" "$ADMIN_TOKEN" '{"name":"ci-pipeline-token"}'
+  req POST "/api/v1/projects/1/machine-identities/$machine_id/tokens" "$ADMIN_TOKEN" '{"name":"ci-pipeline-token","expires_in_days":90}'
   MACHINE_TOKEN="$(jget 'd["data"]["token"]')"
   [ -n "$MACHINE_TOKEN" ] || { echo "machine token issue returned no token: $RESP_BODY"; return 1; }
 

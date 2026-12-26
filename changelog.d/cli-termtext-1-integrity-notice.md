@@ -1,0 +1,2 @@
+### Fixed
+- **The `audit integrity notice:` line printed by `keyorix audit logs` and `audit search` now passes through `cliout.SanitizeForTerminal` at the print site.** Its text already had control characters removed before this change; the explicit call makes the print site satisfy the terminal-text guard (`TestTerminalText_ForeignFieldsAreEncoded`), which the nightly rollout check had reported as failing. A regression test pins that escape sequences, bells and carriage returns in the notice never reach the terminal.

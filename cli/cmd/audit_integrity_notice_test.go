@@ -108,3 +108,52 @@ func TestAuditLogs_NoticeNeverPrintsTheConfiguredToken(t *testing.T) {
 		t.Fatalf("stderr = %q, want the configured token redacted", stderr)
 	}
 }
+
+// `keyorix audit search` returns audit events too: it prints the same notice once
+// on stderr, and its table on stdout is the same with or without a notice.
+func TestAuditSearch_ClosedSegmentNoticeOnStderr(t *testing.T) {
+	run := func(withNotice bool) (stdout, stderr string) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/audit/search" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			notice := ""
+			if withNotice {
+				notice = fmt.Sprintf(`,"integrity_notice":{"message":%q,"segments":[{"segment":1}]}`, cliClosedSegmentNotice)
+			}
+			_, _ = fmt.Fprintf(w, `{"data":{"events":[{"id":1,"event_type":"secret.read","actor":"alice","actor_type":"user","description":"read db-pass","timestamp":"2026-01-01T00:00:00Z"}],"total":1%s}}`, notice)
+		}))
+		defer srv.Close()
+		setAuditCreds(t, srv)
+		auditSearchLimit = 100
+		var errBuf bytes.Buffer
+		auditSearchCmd.SetErr(&errBuf)
+		defer auditSearchCmd.SetErr(nil)
+		stdout = captureStdout(t, func() {
+			if err := runAuditSearch(auditSearchCmd, nil); err != nil {
+				t.Fatalf("runAuditSearch: %v", err)
+			}
+		})
+		return stdout, errBuf.String()
+	}
+
+	plainOut, plainErr := run(false)
+	if plainErr != "" {
+		t.Fatalf("stderr = %q, want nothing when the chain never restarted", plainErr)
+	}
+	stdout, stderr := run(true)
+	if !strings.Contains(stderr, "audit integrity notice: ") || !strings.Contains(stderr, "Events #1–#1041 belong to closed segment 1, BROKEN at #18") {
+		t.Fatalf("stderr = %q, want the integrity notice", stderr)
+	}
+	if strings.Count(stderr, "audit integrity notice:") != 1 {
+		t.Fatalf("the notice must print once, got %q", stderr)
+	}
+	if strings.Contains(stdout, "integrity notice") || !strings.Contains(stdout, "secret.read") {
+		t.Fatalf("stdout must hold the table only: %q", stdout)
+	}
+	if stdout != plainOut {
+		t.Fatalf("stdout changed with a notice:\nwith:    %q\nwithout: %q", stdout, plainOut)
+	}
+}

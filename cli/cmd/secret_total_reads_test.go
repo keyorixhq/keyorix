@@ -101,8 +101,8 @@ func TestSecretGet_PrintsTotalReads(t *testing.T) {
 			"/api/v1/secrets":   `{"data":{"secrets":[{"id":1,"name":"db","type":"generic"}]}}`,
 			"/api/v1/secrets/1": `{"data":{"id":1,"name":"db","type":"generic","status":"active","total_reads":5}}`,
 		})
-		secretGetName, secretGetProject, secretGetEnv = "db", 1, 1
-		defer func() { secretGetName, secretGetProject, secretGetEnv = "", 0, 0 }()
+		secretGetName, secretGetProject, secretGetEnv = "db", "1", "1"
+		defer func() { secretGetName, secretGetProject, secretGetEnv = "", "1", "1" }()
 		out := captureStdout(t, func() {
 			if err := runSecretGet(secretGetCmd, nil); err != nil {
 				t.Fatalf("runSecretGet: %v", err)

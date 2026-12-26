@@ -511,6 +511,14 @@ func (c *KeyorixCore) logMachineEventOn(ctx context.Context, tgt auditTarget, ev
 		machineEventDescription(eventType, m))
 }
 
+// logMachineTokenEventOn is logMachineEventOn for a token_issued or token_rotated
+// row: the description also names the lifetime the token was stored with.
+func (c *KeyorixCore) logMachineTokenEventOn(ctx context.Context, tgt auditTarget, eventType string, m *models.MachineIdentity, actorID uint, expiresAt *time.Time) {
+	aid, pid := actorID, m.ProjectID
+	c.writeAuditEventFullOn(ctx, tgt, eventType, &aid, nil, &pid, "",
+		machineEventDescription(eventType, m)+"; token "+machineTokenLifetimeNote(expiresAt))
+}
+
 // machineEventDescription words the audit description for what happened
 // (the event), then appends the identity's name, type, project and current
 // state so no field of the earlier "machine identity … → state" text is lost.

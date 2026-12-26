@@ -592,6 +592,31 @@ func (c *KeyorixCore) BeginWebAuthnReauth(ctx context.Context, userID uint) (jso
 // mirroring how VerifyMFAStepUp+checkRestrictedMFAGate are two separate calls
 // for the restricted-secret-read flow.
 func (c *KeyorixCore) FinishWebAuthnReauth(ctx context.Context, userID uint, sessionToken string, parsed ports.WebAuthnParsed) error {
+	_, err := c.FinishWebAuthnReauthForSession(ctx, userID, nil, sessionToken, parsed)
+	return err
+}
+
+// FinishWebAuthnReauthForSession is FinishWebAuthnReauth for a caller
+// authenticated by the session sessionID (nil for a PAT or machine principal):
+// a verified passkey also stamps that one session SecondFactor=true (ADR-135 D2)
+// in the grant's audited transaction. An impersonation or setup-only session is
+// refused before the ceremony is consumed (ErrSessionCannotConfirmSecondFactor).
+func (c *KeyorixCore) FinishWebAuthnReauthForSession(ctx context.Context, userID uint, sessionID *uint, sessionToken string, parsed ports.WebAuthnParsed) (stamped bool, err error) {
+	tokenHash, err := c.checkSessionMayConfirm(ctx, userID, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if err := c.finishWebAuthnReauth(ctx, userID, sessionID, sessionToken, parsed); err != nil {
+		return false, err
+	}
+	if sessionID == nil {
+		return false, nil
+	}
+	c.evictStampedSession(tokenHash)
+	return true, nil
+}
+
+func (c *KeyorixCore) finishWebAuthnReauth(ctx context.Context, userID uint, sessionID *uint, sessionToken string, parsed ports.WebAuthnParsed) error {
 	if c.webauthnRP == nil {
 		return ErrWebAuthnDisabled
 	}
@@ -651,6 +676,9 @@ func (c *KeyorixCore) FinishWebAuthnReauth(ctx context.Context, userID uint, ses
 		}
 		c.writeAuditEventFullOn(ctx, tgt, "mfa.reauth_verified", &uid, nil, nil, "",
 			fmt.Sprintf("user %s completed WebAuthn re-authentication", user.Username))
+		if sessionID != nil {
+			return c.stampSessionOn(ctx, tx, tgt, uid, *sessionID, sessionFactorPasskey)
+		}
 		return nil
 	}); err != nil {
 		// #2894: the assertion already verified, so this is a post-verdict storage

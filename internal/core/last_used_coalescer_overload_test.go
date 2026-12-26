@@ -20,10 +20,34 @@ import (
 )
 
 // stopLastUsedTimer keeps a test's armed 30 s timer from firing after the test
-// (and its database) is gone.
+// (and its database) is gone, and waits for a background flush still in flight
+// to end. That flush logs when its write fails ("last-used flush: ... not
+// written"), and the standard logger is process-wide: a line written after the
+// test returned lands in whatever test captures the log next (captureLog), e.g.
+// TestAssignPermissionToRole_NonBuiltinRole_NoSignal asserting an empty log.
 func stopLastUsedTimer(t *testing.T, a *lastUsedCoalescer) {
 	t.Helper()
-	t.Cleanup(func() { stopLastUsedTimerNow(a) })
+	t.Cleanup(func() {
+		stopLastUsedTimerNow(a)
+		if !waitLastUsedFlushIdle(a, 10*time.Second) {
+			t.Errorf("a background last-used flush was still running 10s after the test ended")
+		}
+		// The flush that just ended may have re-armed the timer.
+		stopLastUsedTimerNow(a)
+	})
+}
+
+// waitLastUsedFlushIdle reports whether no background flush is running, waiting
+// up to d for one to end. The flag is cleared after the flush's last log line.
+func waitLastUsedFlushIdle(a *lastUsedCoalescer, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for a.flushing.Load() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return true
 }
 
 func stopLastUsedTimerNow(a *lastUsedCoalescer) {
@@ -181,6 +205,40 @@ func TestLastUsed_Overload_BackoffDelaysEarlyFlush(t *testing.T) {
 	fill()
 	require.Eventually(t, func() bool { return calls.Load() > afterFirst }, 5*time.Second, 5*time.Millisecond,
 		"the early flush must resume once the backoff has passed")
+}
+
+// TestLastUsed_Overload_FlushLogEndsBeforeTestReturns is the deterministic form
+// of the flake in TestAssignPermissionToRole_NonBuiltinRole_NoSignal: a test whose
+// background flush is still blocked in its write when the body ends. The write
+// fails only after the body is over, so its log line belongs to whatever captures
+// the log next. stopLastUsedTimer must hold the subtest open until that line is
+// written, which puts it inside this capture; without the wait the subtest
+// returns first and the capture below comes back empty.
+func TestLastUsed_Overload_FlushLogEndsBeforeTestReturns(t *testing.T) {
+	logged := captureLog(t, func() {
+		t.Run("flush still blocked when the body ends", func(t *testing.T) {
+			a := newLastUsedCoalescer(time.Hour, 1)
+			stopLastUsedTimer(t, a)
+			entered, gate := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			a.write = func(context.Context, lastUsedKey, time.Time) error {
+				once.Do(func() { close(entered) })
+				<-gate
+				return errors.New("db down")
+			}
+			a.record(lastUsedKey{lastUsedSession, 1}, time.Now()) // at the cap: the early flush starts
+			<-entered
+			// Runs before stopLastUsedTimer's cleanup: lets the write fail, but
+			// only once the body is over.
+			t.Cleanup(func() {
+				go func() {
+					time.Sleep(50 * time.Millisecond)
+					close(gate)
+				}()
+			})
+		})
+	})
+	assert.Contains(t, logged, "last-used flush:", "the failed flush's log line must be written before the test that started it returns")
 }
 
 func TestLastUsed_Overload_BackoffDelayDoublesWithJitterAndCeiling(t *testing.T) {

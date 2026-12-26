@@ -17,7 +17,7 @@ involved. What it needs:
 |---|---|
 | The `keyorix` CLI | On the host where you check bundles. |
 | A signed bundle | Produced by the release pipeline and copied in. |
-| Pinned keys inside the CLI | `bundle verify` and `bundle import` check the signature against keys embedded in the program. A build with no embedded update key refuses every bundle with `no trusted keys configured for purpose`. Per the project's own air-gap proof ([operations/airgap-proof.md](operations/airgap-proof.md)) the release binaries of v0.97.0 embed no key, so they cannot verify a bundle. Whether the binary you downloaded embeds one: not verified here, run `bundle verify` on a real bundle to find out. |
+| Pinned keys inside the CLI | `bundle verify` and `bundle import` check the signature against keys embedded in the program. A build with no embedded update key refuses every bundle with `no trusted keys configured for purpose`. Per the project's own air-gap proof ([operations/airgap-proof.md](operations/airgap-proof.md)) the release binaries of v0.97.0 embed no key, so they cannot verify a bundle. To see whether your binary embeds one, run `keyorix trust list`: a build without a key prints `none embedded: this binary refuses every update bundle` on the `update` line, and a build with one prints its key id, validity end and fingerprint. |
 | A licence token, for `bundle import` only | See below. |
 | Air-gapped server build (for the server itself, not for the bundle commands) | The release's `keyorix-server-airgap_linux_amd64` or the image tag `<version>-airgap`. It refuses at startup any option that needs the internet, such as cloud key services or automatic certificates. See the runbook. |
 
@@ -54,7 +54,8 @@ keyorix bundle import ./update-1.4.0.bundle --dest /var/lib/keyorix/updates \
   --installed-version 1.3.2 --license /etc/keyorix/license.token
 ```
 
-If the licence is bound to one deployment, add `--deployment-id <id>`. A bundle older than the
+If the licence is bound to one deployment, add `--deployment-id <id>` (a label for audit and
+support that you type, not a copy control; ADR-065, amendment of 2026-12-25). A bundle older than the
 CLI is refused as a possible replay; `--allow-older-bundle` overrides that and says so in its
 output. A bundle with any entry that is not a listed regular file is refused whole.
 
@@ -62,8 +63,11 @@ output. A bundle with any entry that is not a listed regular file is refused who
 ([operator/drill-upgrade.md](operator/drill-upgrade.md)); importing only stages files.
 
 Only if you run your own update signing (a site that builds its own bundles): `keyorix trust
-keygen --purpose update --key-id <id> --dir <offline-dir>` makes the keypair. Keep the private
-half offline; custody rules are in [operations/trust-key-custody.md](operations/trust-key-custody.md).
+keygen --purpose update --key-id <id> --valid-until <YYYY-MM-DD> --dir <offline-dir>` makes the
+keypair (`--valid-until` is required, and the directory must already exist). It prints the
+`-ldflags` that embed the public key into a build of the CLI; a binary only trusts keys compiled
+into it. Keep the private half offline; custody rules are in
+[operations/trust-key-custody.md](operations/trust-key-custody.md).
 
 ## Check that it works
 
@@ -74,15 +78,19 @@ half offline; custody rules are in [operations/trust-key-custody.md](operations/
   is the expected result of step 3 on a host without it, and it leaves `--dest` empty.
 * After a successful import, `--dest` holds the bundle's files.
 
-**What was run for this page:** the `--help` output of the commands above and the code of the
-licence check (`cli/cmd/bundle.go`, `requireAirgapUpdates`). **Not run: a successful `bundle
-verify` or `bundle import`**: no signed bundle and no embedded key were available to the
-session that wrote this page, so the success output above is described from the runbook and
-the operator page, not observed.
+**What was run for this page:** every step above, natively, with a CLI built from source with
+throwaway update and licence keys compiled in (`trust keygen` for each purpose, then the
+`-ldflags` it prints) and a throwaway signed bundle: `trust list`, `bundle verify` (success,
+`--installed-version` below the bundle's `min from`, not an upgrade, over 180 days old),
+`license install`, `bundle import` (success; refused with a licence that lacks the feature;
+refused for a symlink entry; refused with the reset error after deleting `--dest`; refused as a
+replay with a CLI newer than the bundle, and accepted with `--allow-older-bundle`). **Not run:**
+the release binaries (they embed no update key), a bundle signed by the real signing ceremony,
+and the deployment from the staged directory.
 
 ## If you are not an administrator
 
 Ask your Keyorix administrator, and tell them: "Please check update bundle `<file>` with
-`keyorix bundle verify --installed-version <our version>`, and tell me whether our `keyorix`
-binary embeds the update key. If we want to stage bundles with `bundle import`, our licence
+`keyorix bundle verify --installed-version <our version>`, and run `keyorix trust list` to tell
+me whether our `keyorix` binary embeds the update key. If we want to stage bundles with `bundle import`, our licence
 token must include the `airgap_updates` feature. See docs/howto-enable-airgap-bundles.md."
