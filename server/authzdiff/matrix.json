@@ -562,13 +562,13 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "ChangePassword",
         "EndSetupSessionIfComplete",
         "IsLoginRateLimited",
         "LogCurrentPasswordError",
         "LogCurrentPasswordFailure",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ]
     },
     {
@@ -596,12 +596,12 @@
       "secret_reading": false,
       "core_entries": [
         "ActivateMFA",
+        "AdmitLoginAttempt",
         "EndSetupSessionIfComplete",
         "IsLoginRateLimited",
         "LogCurrentPasswordError",
         "LogCurrentPasswordFailure",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ],
       "decrypts_internally": true
     },
@@ -613,12 +613,12 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "DisableMFA",
         "IsLoginRateLimited",
         "LogCurrentPasswordError",
         "LogCurrentPasswordFailure",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ],
       "decrypts_internally": true
     },
@@ -652,12 +652,12 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "IsLoginRateLimited",
         "LogCurrentPasswordError",
         "LogCurrentPasswordFailure",
         "RegenerateMFARecoveryCodes",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ],
       "decrypts_internally": true
     },
@@ -669,11 +669,11 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "IsLoginRateLimited",
         "LogCurrentPasswordError",
         "LogCurrentPasswordFailure",
         "ReleaseLoginAttempt",
-        "ReserveLoginAttempt",
         "VerifyMFAStepUpForSession"
       ],
       "decrypts_internally": true
@@ -700,12 +700,12 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "GetUserIdentity",
         "IsLoginRateLimited",
         "LogCurrentPasswordError",
         "LogCurrentPasswordFailure",
         "ReleaseLoginAttempt",
-        "ReserveLoginAttempt",
         "UpdateOwnProfile"
       ],
       "guard_reach": [
@@ -810,12 +810,12 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "DeleteWebAuthnCredential",
         "IsLoginRateLimited",
         "LogCurrentPasswordError",
         "LogCurrentPasswordFailure",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ],
       "decrypts_internally": true
     },
@@ -860,13 +860,13 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "EndSetupSessionIfComplete",
         "FinishWebAuthnRegistration",
         "IsLoginRateLimited",
         "LogCurrentPasswordError",
         "LogCurrentPasswordFailure",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ],
       "decrypts_internally": true
     },
@@ -5417,6 +5417,7 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "CreateMFAChallengeHoldingLoginSlot",
         "IsLoginRateLimited",
         "LogAuthError",
@@ -5428,8 +5429,7 @@
         "PendingSetupStepsFor",
         "RecordLogin",
         "RecordPostVerdictLoginFailure",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ]
     },
     {
@@ -5453,6 +5453,7 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "IsLoginRateLimited",
         "LogAuthError",
         "LogAuthLogin",
@@ -5462,7 +5463,6 @@
         "PendingSetupStepsFor",
         "RecordLogin",
         "ReleaseLoginAttempt",
-        "ReserveLoginAttempt",
         "VerifyMFALoginPending"
       ],
       "decrypts_internally": true
@@ -5475,8 +5475,8 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitPasswordResetAttempt",
         "IsPasswordResetRateLimited",
-        "RecordPasswordResetAttempt",
         "RequestPasswordReset"
       ]
     },
@@ -5488,10 +5488,10 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "IsLoginRateLimited",
         "RefreshSession",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ]
     },
     {
@@ -5517,9 +5517,9 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitSSOBeginAttempt",
         "BeginSAML",
-        "IsSSOBeginRateLimited",
-        "RecordSSOBeginAttempt"
+        "IsSSOBeginRateLimited"
       ]
     },
     {
@@ -5541,6 +5541,7 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "CompleteSetupHoldingLoginSlot",
         "IsLoginRateLimited",
         "LogAuthLogin",
@@ -5551,8 +5552,7 @@
         "PasswordExpired",
         "PendingSetupStepsFor",
         "RecordLogin",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ],
       "guard_reach": [
         "Authorize",
@@ -5605,9 +5605,9 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitSSOBeginAttempt",
         "BeginSSO",
-        "IsSSOBeginRateLimited",
-        "RecordSSOBeginAttempt"
+        "IsSSOBeginRateLimited"
       ]
     },
     {
@@ -5618,9 +5618,9 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "BeginWebAuthnLoginHoldingLoginSlot",
-        "IsLoginRateLimited",
-        "ReserveLoginAttempt"
+        "IsLoginRateLimited"
       ]
     },
     {
@@ -5631,6 +5631,7 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "FinishWebAuthnLoginPending",
         "IsLoginRateLimited",
         "LogAuthError",
@@ -5639,8 +5640,7 @@
         "PasswordExpired",
         "PendingSetupStepsFor",
         "RecordLogin",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ]
     },
     {
@@ -5651,9 +5651,9 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "BeginWebAuthnPasswordlessLoginHoldingLoginSlot",
-        "IsLoginRateLimited",
-        "ReserveLoginAttempt"
+        "IsLoginRateLimited"
       ]
     },
     {
@@ -5664,6 +5664,7 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
+        "AdmitLoginAttempt",
         "FinishWebAuthnPasswordlessLoginPending",
         "IsLoginRateLimited",
         "LogAuthError",
@@ -5673,8 +5674,7 @@
         "PasswordExpired",
         "PendingSetupStepsFor",
         "RecordLogin",
-        "ReleaseLoginAttempt",
-        "ReserveLoginAttempt"
+        "ReleaseLoginAttempt"
       ]
     },
     {
@@ -7560,6 +7560,61 @@
         "Authorize"
       ],
       "core_refusal": "typed"
+    },
+    {
+      "core": "AdmitLoginAttempt",
+      "rest": [
+        "DELETE /api/v1/auth/webauthn/credentials/{id}",
+        "POST /api/v1/auth/change-password",
+        "POST /api/v1/auth/mfa/activate",
+        "POST /api/v1/auth/mfa/disable",
+        "POST /api/v1/auth/mfa/recovery-codes/regenerate",
+        "POST /api/v1/auth/mfa/stepup",
+        "POST /api/v1/auth/webauthn/register/finish",
+        "POST /auth/login",
+        "POST /auth/mfa/verify",
+        "POST /auth/refresh",
+        "POST /auth/setup/consume",
+        "POST /auth/webauthn/login/begin",
+        "POST /auth/webauthn/login/finish",
+        "POST /auth/webauthn/passwordless/begin",
+        "POST /auth/webauthn/passwordless/finish",
+        "PUT /api/v1/auth/profile"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 16,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
+    },
+    {
+      "core": "AdmitPasswordResetAttempt",
+      "rest": [
+        "POST /auth/password-reset"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
+    },
+    {
+      "core": "AdmitSSOBeginAttempt",
+      "rest": [
+        "GET /auth/saml/{provider}/login",
+        "GET /auth/sso/{provider}/login"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 2,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
     },
     {
       "core": "AlertNewAnomalies",
@@ -10230,19 +10285,6 @@
       "core_refusal": "none"
     },
     {
-      "core": "RecordPasswordResetAttempt",
-      "rest": [
-        "POST /auth/password-reset"
-      ],
-      "grpc": null,
-      "mutating": true,
-      "secret_reading": false,
-      "reached_by_all_ops": 1,
-      "infra": false,
-      "guards": null,
-      "core_refusal": "none"
-    },
-    {
       "core": "RecordPostVerdictLoginFailure",
       "rest": [
         "POST /auth/login"
@@ -10251,20 +10293,6 @@
       "mutating": true,
       "secret_reading": false,
       "reached_by_all_ops": 1,
-      "infra": false,
-      "guards": null,
-      "core_refusal": "none"
-    },
-    {
-      "core": "RecordSSOBeginAttempt",
-      "rest": [
-        "GET /auth/saml/{provider}/login",
-        "GET /auth/sso/{provider}/login"
-      ],
-      "grpc": null,
-      "mutating": true,
-      "secret_reading": false,
-      "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
       "core_refusal": "none"
@@ -10619,34 +10647,6 @@
       "mutating": true,
       "secret_reading": false,
       "reached_by_all_ops": 1,
-      "infra": false,
-      "guards": null,
-      "core_refusal": "none"
-    },
-    {
-      "core": "ReserveLoginAttempt",
-      "rest": [
-        "DELETE /api/v1/auth/webauthn/credentials/{id}",
-        "POST /api/v1/auth/change-password",
-        "POST /api/v1/auth/mfa/activate",
-        "POST /api/v1/auth/mfa/disable",
-        "POST /api/v1/auth/mfa/recovery-codes/regenerate",
-        "POST /api/v1/auth/mfa/stepup",
-        "POST /api/v1/auth/webauthn/register/finish",
-        "POST /auth/login",
-        "POST /auth/mfa/verify",
-        "POST /auth/refresh",
-        "POST /auth/setup/consume",
-        "POST /auth/webauthn/login/begin",
-        "POST /auth/webauthn/login/finish",
-        "POST /auth/webauthn/passwordless/begin",
-        "POST /auth/webauthn/passwordless/finish",
-        "PUT /api/v1/auth/profile"
-      ],
-      "grpc": null,
-      "mutating": true,
-      "secret_reading": false,
-      "reached_by_all_ops": 16,
       "infra": false,
       "guards": null,
       "core_refusal": "none"
