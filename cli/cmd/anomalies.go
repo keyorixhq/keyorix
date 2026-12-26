@@ -77,7 +77,7 @@ func runAnomalyList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func runAnomalyAcknowledge(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid alert ID: %s", args[0])
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -177,7 +177,7 @@ var anomalyConfigGetCmd = &cobra.Command{
 
 func runAnomalyConfigGet(_ *cobra.Command, _ []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -235,7 +235,7 @@ func init() {
 
 func runAnomalyConfigSet(cmd *cobra.Command, _ []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -358,7 +358,7 @@ func runEscalationList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -417,7 +417,7 @@ func runEscalationCreate(_ *cobra.Command, _ []string) error {
 		return usageErrorf("--name is required")
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -457,7 +457,7 @@ func runEscalationDelete(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid policy ID: %s", args[0])
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -486,7 +486,7 @@ type escalationRunResult struct {
 
 func runEscalationRun(_ *cobra.Command, _ []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}

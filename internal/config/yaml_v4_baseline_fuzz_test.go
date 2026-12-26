@@ -20,7 +20,7 @@ func baselineSeeds(f *testing.F) {
 		"", "environment: a\n", "storage:\n  type: postgres\n  database:\n    native_read_pool_max: 12\n",
 		"security:\n  require_mfa: true\n", "environment: 7\n", "storage:\n  - type\n",
 		"environment: a\n---\nenvironment: b\n", "environment: a\n---\nbogus: 1\n",
-		"environment: &e a\nminimum_cli_version: *e\n", "environment: a\nenvironment: b\n",
+		"environment: &e a\nstorage:\n  type: *e\n", "environment: a\nenvironment: b\n",
 		"bogus: ~\n", "storage: {type: postgres, bogus: 1}\n", "- 1\n- 2\n", "[unterminated",
 	} {
 		f.Add([]byte(s))

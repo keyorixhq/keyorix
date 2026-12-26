@@ -17,7 +17,6 @@ import (
 	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/cliversion"
-	"github.com/keyorixhq/keyorix/cli/internal/skew"
 )
 
 // Statuses of one doctor check.
@@ -166,6 +165,9 @@ func collectDoctorReport(ctx context.Context) *doctorReport {
 		return rep
 	}
 
+	// doctor reports the API version as its own check, so the transport's one-line notice
+	// is not printed as well.
+	apiclient.SuppressVersionNotice()
 	reachable := doctorReachable(ctx, rep, client, serverURL)
 	doctorTLS(ctx, rep, serverURL, caFile, caPin, reachable)
 	versionOK := doctorVersionAndClock(ctx, rep, client, token, reachable)
@@ -419,33 +421,23 @@ func doctorVersionAndClock(ctx context.Context, rep *doctorReport, client *apicl
 	switch {
 	case resp.StatusCode() == http.StatusNotFound:
 		rep.add("version", doctorWarn, "the server predates the version endpoint (GET /api/v1/version): it is a much older release and some commands may not work",
-			"upgrade the server, or use a matching older CLI")
+			"update the server")
 	case resp.JSON200 == nil:
 		rep.add("version", doctorFail, fmt.Sprintf("GET /api/v1/version answered HTTP %d", resp.StatusCode()),
 			"check that the URL points at the Keyorix server")
 	default:
-		apiVersion, minCLI := 0, ""
+		apiVersion := 0
 		if resp.JSON200.ApiVersion != nil {
 			apiVersion = *resp.JSON200.ApiVersion
 		}
-		if resp.JSON200.MinimumCliVersion != nil {
-			minCLI = *resp.JSON200.MinimumCliVersion
-		}
-		detail := fmt.Sprintf("server API v%d; this CLI %s targets v%d", apiVersion, cliversion.Version, cliversion.TargetAPIVersion)
-		if minCLI != "" {
-			detail += fmt.Sprintf("; server requires CLI >= %s", minCLI)
-		}
+		detail := apiVersionDetail(apiVersion)
 		if sv := doctorServerBuild(ctx, client, token); sv != "" {
 			detail += "; server build " + sv
 		}
-		res := skew.Check(cliversion.Version, cliversion.TargetAPIVersion, apiVersion, minCLI)
-		switch {
-		case res.Refuse:
-			rep.add("version", doctorFail, detail+": "+res.Reason, "install a CLI release that this server accepts")
-		case res.Warning != "":
-			rep.add("version", doctorWarn, detail+": "+res.Warning, "upgrade whichever side is older")
-		default:
-			rep.add("version", doctorPass, detail+": compatible", "")
+		if verdict, ok := apiVersionVerdict(apiVersion); ok {
+			rep.add("version", doctorPass, detail+": "+verdict, "")
+		} else {
+			rep.add("version", doctorWarn, detail+": "+verdict, verdict)
 		}
 	}
 

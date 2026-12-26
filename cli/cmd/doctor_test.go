@@ -14,8 +14,6 @@ import (
 	"time"
 
 	yaml "go.yaml.in/yaml/v4"
-
-	"github.com/keyorixhq/keyorix/cli/internal/cliversion"
 )
 
 // doctorServer is a fake Keyorix server for doctor: every request method is recorded so
@@ -38,7 +36,7 @@ type doctorServer struct {
 func healthyDoctorServer() *doctorServer {
 	return &doctorServer{
 		healthStatus:   200,
-		versionBody:    `{"api_version":1,"minimum_cli_version":"1.0.0"}`,
+		versionBody:    `{"api_version":1}`,
 		profileStatus:  200,
 		profileBody:    `{"data":{"username":"alice","roles":["admin"]}}`,
 		auditStatus:    200,
@@ -253,20 +251,23 @@ func TestDoctor_ClockSkew(t *testing.T) {
 	}
 }
 
+// TestDoctor_VersionCompatibility: doctor reports the server's API epoch against the one
+// this CLI targets and names the side to update; it never fails the check because of a
+// version, and a minimum_cli_version an older server still sends is ignored (ADR-108
+// Amendment 2).
 func TestDoctor_VersionCompatibility(t *testing.T) {
 	cases := []struct {
 		name string
 		body string
 		want string
+		next string
 	}{
-		{"compatible", `{"api_version":1,"minimum_cli_version":"1.0.0"}`, doctorPass},
-		{"cli below the server's floor", `{"api_version":1,"minimum_cli_version":"99.0.0"}`, doctorFail},
-		{"old server without the endpoint", ``, doctorWarn},
+		{"compatible", `{"api_version":1}`, doctorPass, ""},
+		{"server newer", `{"api_version":2}`, doctorWarn, "update the CLI"},
+		{"server older", `{"api_version":0}`, doctorWarn, "update the server"},
+		{"an older server's floor is ignored", `{"api_version":1,"minimum_cli_version":"99.0.0"}`, doctorPass, ""},
+		{"old server without the endpoint", ``, doctorWarn, "update the server"},
 	}
-	// A "dev" build is not a semver, so skew.Check cannot compare it with a floor.
-	realVersion := cliversion.Version
-	cliversion.Version = "1.2.3"
-	defer func() { cliversion.Version = realVersion }()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := healthyDoctorServer()
@@ -278,8 +279,8 @@ func TestDoctor_VersionCompatibility(t *testing.T) {
 			if c.Status != tc.want {
 				t.Fatalf("status %s, want %s: %s", c.Status, tc.want, c.Detail)
 			}
-			if tc.want != doctorPass && c.NextStep == "" {
-				t.Errorf("a problem needs a next step: %+v", c)
+			if !strings.Contains(c.NextStep, tc.next) || (tc.want != doctorPass && c.NextStep == "") {
+				t.Errorf("next step %q, want it to name %q: %+v", c.NextStep, tc.next, c)
 			}
 		})
 	}

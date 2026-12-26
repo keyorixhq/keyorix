@@ -15,7 +15,6 @@ import (
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/cliversion"
 	"github.com/keyorixhq/keyorix/cli/internal/credstore"
-	"github.com/keyorixhq/keyorix/cli/internal/skew"
 )
 
 // resolveCredStore returns the one credential store this CLI uses (ADR-108 PR 0 decision --
@@ -185,42 +184,12 @@ func newAPIClient(serverURL, token string) (*apiclient.ClientWithResponses, erro
 	return apiclient.NewClientWithResponses(serverURL, opts...)
 }
 
-// checkVersionSkew calls GET /api/v1/version and classifies the result via internal/skew.
-// A 404 means the server predates this endpoint entirely (an "old server," not merely an
-// old api_version) -- distinguished here rather than inside internal/skew, which only ever
-// sees a successfully-parsed response.
-func checkVersionSkew(ctx context.Context, client *apiclient.ClientWithResponses) (skew.Result, error) {
-	resp, err := client.GetVersionWithResponse(ctx)
-	if err != nil {
-		return skew.Result{}, fmt.Errorf("contact server: %w", err)
-	}
-	if resp.StatusCode() == http.StatusNotFound {
-		return skew.Result{
-			Warning: "server predates the version-skew endpoint (GET /api/v1/version) -- it is likely a much older release; some commands may not be supported",
-		}, nil
-	}
-	if resp.JSON200 == nil {
-		return skew.Result{}, fmt.Errorf("unexpected response from GET /api/v1/version: HTTP %d", resp.StatusCode())
-	}
-
-	apiVersion := 0
-	if resp.JSON200.ApiVersion != nil {
-		apiVersion = *resp.JSON200.ApiVersion
-	}
-	minCLI := ""
-	if resp.JSON200.MinimumCliVersion != nil {
-		minCLI = *resp.JSON200.MinimumCliVersion
-	}
-	return skew.Check(cliversion.Version, cliversion.TargetAPIVersion, apiVersion, minCLI), nil
-}
-
-// apiClientWithSkewCheck resolves credentials, builds a client, and checks version skew
-// against the server (docs/cli-split-inventory.md §7, PR 6's "skew check on every request"
-// method, carried forward into PR 7/8/10) before returning -- unlike PR 1/2's per-command
-// clients, which only checked skew from `login`/`status`. A Refuse result blocks the
-// command outright; a Warning is printed to stderr (so it never pollutes stdout output a
-// script might parse) and the command proceeds.
-func apiClientWithSkewCheck(ctx context.Context) (*apiclient.ClientWithResponses, error) {
+// resolvedAPIClient resolves credentials and builds a client for a command. It sends
+// nothing by itself: the server's API version arrives in a header on the command's own
+// requests, and the transport (apiclient/version_signal.go) prints at most one line to
+// stderr when it differs from this CLI's. Nothing is refused because of a version
+// (ADR-108 Amendment 2).
+func resolvedAPIClient(_ context.Context) (*apiclient.ClientWithResponses, error) {
 	store, err := resolveCredStore()
 	if err != nil {
 		return nil, fmt.Errorf("resolve credential store: %w", err)
@@ -229,21 +198,47 @@ func apiClientWithSkewCheck(ctx context.Context) (*apiclient.ClientWithResponses
 	if err != nil {
 		return nil, err
 	}
-	client, err := newAPIClient(serverURL, token)
+	return newAPIClient(serverURL, token)
+}
+
+// serverAPIVersion reads the server's API epoch from GET /api/v1/version for `status`.
+// predates is true when the server answers 404 (it is older than that endpoint); any other
+// answer without a decodable body is an error, never a version.
+func serverAPIVersion(ctx context.Context, client *apiclient.ClientWithResponses) (apiVersion int, predates bool, err error) {
+	resp, err := client.GetVersionWithResponse(ctx)
 	if err != nil {
-		return nil, err
+		return 0, false, fmt.Errorf("contact server: %w", err)
 	}
-	skewResult, err := checkVersionSkew(ctx, client)
-	if err != nil {
-		return nil, fmt.Errorf("version-skew check: %w", err)
+	if resp.StatusCode() == http.StatusNotFound {
+		return 0, true, nil
 	}
-	if skewResult.Refuse {
-		return nil, fmt.Errorf("incompatible with this server: %s", skewResult.Reason)
+	if resp.JSON200 == nil {
+		return 0, false, fmt.Errorf("unexpected response from GET /api/v1/version: HTTP %d", resp.StatusCode())
 	}
-	if skewResult.Warning != "" {
-		fmt.Fprintln(os.Stderr, "Warning:", cliout.SanitizeForTerminal(skewResult.Warning))
+	if resp.JSON200.ApiVersion != nil {
+		apiVersion = *resp.JSON200.ApiVersion
 	}
-	return client, nil
+	return apiVersion, false, nil
+}
+
+// apiVersionVerdict is what `status` and `doctor` say about the server's API epoch from
+// GET /api/v1/version against the one this CLI was built for: "compatible", or the side to
+// update. ok is false when the epochs differ. It never refuses (ADR-108 Amendment 2).
+func apiVersionVerdict(serverAPI int) (verdict string, ok bool) {
+	target := cliversion.TargetAPIVersion
+	switch {
+	case serverAPI == target:
+		return "compatible", true
+	case serverAPI > target:
+		return "update the CLI", false
+	default:
+		return fmt.Sprintf("update the server, or use a CLI built for API v%d", serverAPI), false
+	}
+}
+
+// apiVersionDetail is the common start of that report.
+func apiVersionDetail(serverAPI int) string {
+	return fmt.Sprintf("server API v%d; this CLI %s targets v%d", serverAPI, cliversion.Version, cliversion.TargetAPIVersion)
 }
 
 // apiEnvelope decodes the `{"success", "data", "message"}` envelope every handler
@@ -289,6 +284,9 @@ type apiErrorBody struct {
 // printed by this CLI goes through, so a crafted message can't inject a terminal escape
 // sequence (found by FuzzApiError, CLI-FUZZ target 2).
 func apiError(action string, statusCode int, body []byte) error {
+	if err := routeMissingError(action+" failed", statusCode, body); err != nil {
+		return err
+	}
 	var eb apiErrorBody
 	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
 		return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s failed: %s (HTTP %d)%s",
@@ -427,12 +425,30 @@ func nextStepHint(eb apiErrorBody) string {
 	return ""
 }
 
+// routeMissingError is the error for an answer that says the server has no route for the
+// request (apiclient.RouteMissing): the server does not know this command, and which side
+// to update. The exit code is the one the status always had (5 for 404, 1 for 405), so
+// scripts see no change; only the text stops reading as "not found". nil for any other
+// answer.
+func routeMissingError(what string, statusCode int, body []byte) error {
+	if !apiclient.RouteMissing(statusCode, body) {
+		return nil
+	}
+	return withExitCode(statusExitCode(statusCode), fmt.Errorf(
+		"%s: the server does not know this command (it has no route for the request, HTTP %d). "+
+			"Next step: %s (`keyorix status` shows both versions)",
+		what, statusCode, apiclient.RouteMissingAdvice()))
+}
+
 // httpStatusError is the failure path for a non-2xx response where the caller
 // has its own wording: "<what>: <server message> (HTTP <code>)", falling back to
 // "<what>: HTTP <code>" when the body carries no message. Every CLI command uses
 // this (or apiError) so a 403/409 always says why (#2937, #2938). what is a
 // phrase such as "failed to create secret".
 func httpStatusError(what string, statusCode int, body []byte) error {
+	if err := routeMissingError(what, statusCode, body); err != nil {
+		return err
+	}
 	var eb apiErrorBody
 	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
 		return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s: %s (HTTP %d)%s",

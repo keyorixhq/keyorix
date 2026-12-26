@@ -829,6 +829,14 @@ verification, not just unit tests. Follow-up needed outside this PR: add `cli` t
 repository's required-status-checks branch-protection list (a repo setting, not a file this PR
 can change).
 
+**Superseded by CLI-VERSION-SIGNAL-1 (2026-12-25, ADR-108 Amendment 2).** Security never
+depends on the CLI version, so the tiered refuse/warn rule above is gone: `minimum_cli_version`
+is removed from `Config`, `GET /api/v1/version` (which now returns only `api_version`) and
+`cli/internal/skew`; a config that still sets it fails to load by name. Every server response
+carries the API epoch in the `Keyorix-Api-Version` header, the CLI's one transport prints at
+most one stderr line naming the side to update and never refuses, and the "per-request 404"
+case described above (never implemented then) is now `cli/internal/apiclient/route_missing.go`.
+
 **PR 1 — `dynamic-secret`, `rotation`, `breakglass` (9+7+3 = 19 commands).** Zero GAPs, zero
 security findings, already 100% REST with no fallback anywhere — the lowest-risk group, proves the
 new module's plumbing end-to-end before anything harder. Size: small. Tests: golden-output

@@ -227,7 +227,7 @@ func runRequestAccess(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -298,7 +298,7 @@ func runRequestList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -364,7 +364,7 @@ func runRequestWithdraw(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("%w (POST .../projects/{id}/access-requests/{requestId}/withdraw is project-scoped in its URL)", err)
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -434,7 +434,7 @@ func runRequestReview(_ *cobra.Command, _ []string) error { // NOSONAR -- cognit
 		return fmt.Errorf("%w (PUT .../projects/{id}/access-requests/{requestId} is project-scoped in its URL)", err)
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -635,7 +635,7 @@ func runRequestSecretAccess(_ *cobra.Command, _ []string) error {
 		return usageErrorf("--reason is required")
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -709,7 +709,7 @@ func runRequestBulkApprove(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("--ids: %w", err)
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -769,7 +769,7 @@ func runRequestBulkReject(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("--ids: %w", err)
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -827,7 +827,7 @@ func runRejectionTemplatesList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -876,7 +876,7 @@ func init() {
 
 func runRejectionTemplatesAdd(_ *cobra.Command, _ []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -913,7 +913,7 @@ func runRejectionTemplatesDelete(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid template ID %q: %w", args[0], err)
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}

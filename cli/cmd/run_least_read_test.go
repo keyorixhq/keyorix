@@ -49,9 +49,9 @@ func runReadServer(t *testing.T) (*httptest.Server, func() []string) {
 // principal_breadth rule) like it had read the whole project.
 func TestFetchRunSecrets_VarReadsOnlyTheNamedSecrets(t *testing.T) {
 	_, reads := runReadServer(t)
-	client, err := apiClientWithSkewCheck(context.Background())
+	client, err := resolvedAPIClient(context.Background())
 	if err != nil {
-		t.Fatalf("apiClientWithSkewCheck: %v", err)
+		t.Fatalf("resolvedAPIClient: %v", err)
 	}
 	got, err := fetchRunSecrets(context.Background(), client, 1, "p", "development", wantedRunSecrets([]string{"X=b"}, false))
 	if err != nil {
@@ -69,9 +69,9 @@ func TestFetchRunSecrets_VarReadsOnlyTheNamedSecrets(t *testing.T) {
 // injects the whole environment by design; the fix must not narrow it.
 func TestFetchRunSecrets_DeriveNamesStillReadsEverything(t *testing.T) {
 	_, reads := runReadServer(t)
-	client, err := apiClientWithSkewCheck(context.Background())
+	client, err := resolvedAPIClient(context.Background())
 	if err != nil {
-		t.Fatalf("apiClientWithSkewCheck: %v", err)
+		t.Fatalf("resolvedAPIClient: %v", err)
 	}
 	got, err := fetchRunSecrets(context.Background(), client, 1, "p", "development", wantedRunSecrets(nil, true))
 	if err != nil {

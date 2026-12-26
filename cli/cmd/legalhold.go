@@ -40,7 +40,7 @@ var legalHoldStatusCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -79,7 +79,7 @@ var legalHoldPlaceCmd = &cobra.Command{
 			return usageErrorf("--reason is required")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -122,7 +122,7 @@ var legalHoldLiftCmd = &cobra.Command{
 			}
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}

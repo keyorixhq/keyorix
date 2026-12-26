@@ -94,7 +94,7 @@ recorded in the audit log.`,
 			return fmt.Errorf("--output is only valid with --format json or --format cbom")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}

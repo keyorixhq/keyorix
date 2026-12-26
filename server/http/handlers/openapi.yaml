@@ -20,6 +20,14 @@ info:
     `{ "success": true, "data": <…>, "message": "<…>" }`.
     Errors use `{ "error": { "code": <int>, "message": <string>, "type": <string> } }`.
 
+    ## API version header
+    Every response, errors included (401, 403, 404, 429, 5xx), carries
+    `Keyorix-Api-Version: <integer>`, the server's REST API epoch (the same number
+    as `api_version` on `GET /api/v1/version`). It is information for clients:
+    the thin CLI uses it to tell the user which side to update and never refuses
+    because of it, and the server never allows or refuses a request because of a
+    client's version (ADR-108 Amendment 2). It never carries the build version.
+
     ## Authorization
     Operations are gated by scoped RBAC permissions (e.g. `secrets.read`,
     `roles.assign`) at a project/environment scope. A 403 indicates the caller's
@@ -296,21 +304,24 @@ paths:
       tags: [System]
       summary: Version-skew check (unauthenticated)
       description: >-
-        Return the server's REST API version and the minimum CLI version it accepts (ADR-108
-        PR 0). Unauthenticated, unlike /api/v1/system/info -- a thin CLI must be able to check
-        compatibility before it has credentials. Deliberately narrow: never returns the build
-        version or commit (see /health's own description for the same disclosure rationale).
+        Return the server's REST API epoch (ADR-108 PR 0), the same number every response
+        carries in the Keyorix-Api-Version header. The CLI only reports it; nothing is refused
+        because of a version (ADR-108 Amendment 2). Unauthenticated, unlike /api/v1/system/info,
+        so `keyorix status` and `doctor` can show it before login. Deliberately narrow: never
+        returns the build version or commit (see /health's own description for the same
+        disclosure rationale).
       operationId: getVersion
       responses:
         '200':
           description: Version-skew info
+          headers:
+            Keyorix-Api-Version: {$ref: '#/components/headers/KeyorixApiVersion'}
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   api_version: {type: integer, example: 1}
-                  minimum_cli_version: {type: string, example: '1.0.0'}
   /metrics:
     get:
       tags: [System]
@@ -8661,6 +8672,10 @@ paths:
             secretName is empty for events with no subject secret. timestamp is UTC RFC 3339.
         '401': {$ref: '#/components/responses/Error'}
 components:
+  headers:
+    KeyorixApiVersion:
+      description: The server's REST API epoch, sent on every response (see "API version header" above).
+      schema: {type: integer, example: 1}
   securitySchemes:
     bearerAuth:
       type: http
