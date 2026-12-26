@@ -28,9 +28,12 @@ import (
 // without core.DeleteProject's post-commit revokeProjectDynamicSecretLeases, which is
 // the step a #2652 lease escapes. The fixture database carries the dynamic-secret,
 // project and environment tables but not secret_nodes or shares, so the full storage
-// cascade cannot run here. The "purged" case hard-deletes the project and environment,
-// the state PurgeDeletedProjectsBefore leaves once the retention window has passed
-// (it does not touch dynamic_secret_configs, which have no deleted_at).
+// cascade cannot run here. The "purged" case hard-deletes only the project and
+// environment rows and leaves the config and lease. PurgeDeletedProjectsBefore does
+// not leave that state: it deletes the project's configs and leases too, and holds the
+// project back while a lease in status active or revoke_failed names it
+// (projectHasNoLiveLease). The case is a synthetic bound on RevokeLease, which must
+// not need the project row, not a picture of purge output.
 func TestDynamicSecrets_SweepRevokesLeaseUnderDeletedProject(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
