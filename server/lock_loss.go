@@ -18,13 +18,15 @@ const (
 	lostLockShutdownMsg = "ERROR: %s was lost (its database connection died, or its SQLite lock file was deleted or replaced and taken by another process); shutting down so %s cannot run beside this server"
 )
 
-// awaitShutdown blocks until a shutdown signal arrives or one of the
-// process-wide locks is found lost, and returns which lock was lost ("" for a
-// signal). A nil channel never fires (no such lock: remote storage,
-// single_writer off). The caller then shuts down gracefully, and exits 1 when a lock was
-// lost so the supervisor restarts the process, which takes the lock again or
-// refuses to start while its holder runs.
-func awaitShutdown(sig <-chan os.Signal, presenceLost, soleWriterLost <-chan struct{}) (lost string) {
+// awaitShutdown blocks until a shutdown signal arrives, one of the
+// process-wide locks is found lost, or the schema compatibility floor is found
+// above this binary's epoch (schema_floor_watch.go), and returns which ("" for
+// a signal). A nil channel never fires (no such lock: remote storage,
+// single_writer off). The caller then shuts down gracefully, and exits 1 when a
+// lock was lost or the floor rose, so the supervisor restarts the process,
+// which takes the lock again or refuses to start while its holder runs (or,
+// for the floor, refuses to start until the binary is replaced).
+func awaitShutdown(sig <-chan os.Signal, presenceLost, soleWriterLost, floorRaised <-chan struct{}) (lost string) {
 	select {
 	case <-sig:
 		log.Println("Shutdown signal received, gracefully shutting down...")
@@ -35,5 +37,8 @@ func awaitShutdown(sig <-chan os.Signal, presenceLost, soleWriterLost <-chan str
 	case <-soleWriterLost:
 		log.Printf(lostLockShutdownMsg, lostSoleWriterLock, "a second single-writer server")
 		return lostSoleWriterLock
+	case <-floorRaised:
+		// schemaFloorWatch already logged the floor, the epoch and what to do.
+		return lostSchemaFloor
 	}
 }
