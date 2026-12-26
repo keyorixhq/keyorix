@@ -22,6 +22,7 @@
 | Licence degraded after a clock change: the recorded clock mark, recovery | [operator/licence-clock.md](./operator/licence-clock.md) |
 | Which runbook gaps are fixed, which remain (status table) | [operator/pilot-runbook-gaps.md](./operator/pilot-runbook-gaps.md) |
 | Known limitations: what a pilot operator can meet, workaround, where it is tracked | [operator/known-limitations.md](./operator/known-limitations.md) |
+| Keyorix Connect: who can list and read a connector, project scope, machine identities | [operator/connect-access.md](./operator/connect-access.md) |
 | Audit chain reports BROKEN or INDETERMINATE: triage, evidence | [operator/audit-chain-break-runbook.md](./operator/audit-chain-break-runbook.md) |
 | Troubleshooting | [operator/j7-troubleshooting.md](./operator/j7-troubleshooting.md) |
 | PostgreSQL tuning, audit durability | [PERFORMANCE.md](./PERFORMANCE.md) |
