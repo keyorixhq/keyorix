@@ -143,12 +143,24 @@ func parseEpoch(values []string) (int, bool) {
 	return n, err == nil
 }
 
-// versionSignalTransport hands every response to signal and returns it unchanged.
+// UserAgent is the User-Agent every request of this CLI carries, so an administrator can
+// see which CLI build called (sessions list, the login audit event, secret access history).
+// The version is information only, like the server's epoch: nothing is allowed or refused
+// because of it.
+func UserAgent() string {
+	return "keyorix-cli/" + cliversion.Version
+}
+
+// versionSignalTransport sets the CLI's User-Agent on every request and hands every
+// response to signal, returning it unchanged.
 type versionSignalTransport struct {
 	base http.RoundTripper
 }
 
 func (t *versionSignalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A RoundTripper must not modify the caller's request: set the header on a clone.
+	req = req.Clone(req.Context())
+	req.Header.Set("User-Agent", UserAgent())
 	resp, err := t.base.RoundTrip(req)
 	if err == nil {
 		signal.observe(resp)

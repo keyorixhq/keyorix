@@ -229,3 +229,27 @@ func FuzzVersionNotice(f *testing.F) {
 		}
 	})
 }
+
+// TestUserAgent_OnEveryRequest: every request names this CLI build, without changing the
+// caller's request.
+func TestUserAgent_OnEveryRequest(t *testing.T) {
+	defer SetVersionNoticeOutput(io.Discard)()
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("User-Agent"))
+	}))
+	defer srv.Close()
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/api/v1/secrets", nil)
+	req.Header.Set("User-Agent", "something-else")
+	resp, err := NewHardenedHTTPClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if len(got) != 1 || got[0] != UserAgent() || !strings.HasPrefix(got[0], "keyorix-cli/") {
+		t.Fatalf("User-Agent = %q, want %q", got, UserAgent())
+	}
+	if req.Header.Get("User-Agent") != "something-else" {
+		t.Fatalf("the transport modified the caller's request")
+	}
+}

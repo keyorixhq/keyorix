@@ -15,8 +15,14 @@ import (
 )
 
 // versionHeaderHandler answers every request with server API epoch 2 (this CLI targets 1).
+// A request without the CLI's User-Agent gets a 400, so a trust mode that bypassed the
+// transport also fails loudly.
 func versionHeaderHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("User-Agent") != apiclient.UserAgent() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.Header().Set(apiclient.APIVersionHeader, "2")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"api_version":2}`))
