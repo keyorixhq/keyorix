@@ -44,7 +44,7 @@ calls; identical images are reopened once. Measured on this tree:
 | audit append (3 events) | 6 | 4 |
 | secret version create (create + 2 updates) | 15 | 4 |
 | owed-job claim (3 jobs) | 9 | 4 |
-| DEK rotation with sweep | 11 | 4 (one holds the pending key file) |
+| DEK rotation with sweep | 13 | 6 (the rotation protocol row is committed before the pending key file is staged) |
 
 ## Operations and their recovery invariants
 
