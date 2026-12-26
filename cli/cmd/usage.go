@@ -56,7 +56,7 @@ func runUsageShow(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}

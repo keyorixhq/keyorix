@@ -6,6 +6,11 @@ independent prospects) is not met. No code follows from this ADR.
 **Pending input:** three choices below are to be re-checked after a prospect call and may change:
 no key escrow (decision 1), no lease override (decision 6), and no human users on a site
 (decision 3). Each is marked *(pending input)* where it appears.
+**Decisions of 2026-12-10:** Andrei accepted the recommended option of each question the
+2026-12-05 design work put to him (the choices recorded under "Decisions" below), and asked for
+the design to cover sites on PostgreSQL as well as SQLite; that is Amendment A. The reopening
+trigger is unchanged, so code still waits for it, and the *(pending input)* items stay open to a
+prospect call. The questions of Amendment A (A11) have no recorded answer yet.
 **Date:** 2026-11-25
 **Origin:** Follow-up interview with the author of the 2026-11-21 devops.org.ru review (an
 infrastructure lead who runs Vault). Notes: a private Keyorix planning note dated 2026-11-25
@@ -525,6 +530,8 @@ sessions are the cost.
    only, which needs an ADR-117 amendment to D16 and D19.3 for tier P. (b) Keep D16 and D19.3:
    every node of a site cluster needs a TPM. **Recommendation: (a)**, for tier P only: a site
    with its own data centre is likely to run an HSM already; tier S stays TPM only.
+   Until Andrei picks (a) and ADR-117 is amended, ADR-117 D19.3 (closed 2026-12-05) applies to
+   every tier: a site with no TPM is refused.
 4. **Audit durability on tier P.** (a) `strict` on every site, as "Site mode" says. (b) Allow
    `standard` on tier P. **Recommendation: (a).** Site reads cluster at start, where the
    difference matters least, and site mode should have one audit rule.

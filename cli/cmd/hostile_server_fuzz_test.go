@@ -10,7 +10,7 @@ package cmd
 //       -> ClientWithResponses            -- the generated oapi-codegen client
 //         -> cappingTransport (10 MiB cap), refuseRedirect, request timeout
 //           -> ParseGetVersionResponse    -- io.ReadAll + json.Unmarshal of the body
-//     checkVersionSkew / apiError / httpStatusError / statusExitCode / classifyError
+//     serverAPIVersion / apiError / httpStatusError / statusExitCode / classifyError
 //
 // This is complementary to, NOT a duplicate of, FuzzApiError (CLI-FUZZ target 2),
 // which fuzzes apiError(status, body) in isolation. FuzzApiError never exercises the
@@ -33,7 +33,7 @@ package cmd
 //   O4 no-redirect-forward -- the evil loopback redirect target records ZERO requests
 //                             and ZERO Authorization headers (refuseRedirect fires).
 //   O5 fail-closed         -- an unparsable/non-200/oversized/truncated reply is never
-//                             returned as a populated success (skew.Result with data).
+//                             returned as a populated success (a version with no error).
 //   O6 size-cap            -- a reply larger than the 10 MiB cap errors (ErrResponseTooLarge).
 //   O7 no-terminal-inject  -- nothing the CLI would print carries a raw control rune.
 //   O8 no-secret-echo      -- the bearer token never appears in any printed/error text.
@@ -85,7 +85,7 @@ const hostileCtxDeadline = 400 * time.Millisecond
 
 func FuzzCLIHostileServer(f *testing.F) {
 	// Seeds: a valid version reply, and the hostile shapes this target exists for.
-	f.Add(200, uint8(0x00), []byte(`{"api_version":3,"minimum_cli_version":"1.0.0"}`))
+	f.Add(200, uint8(0x00), []byte(`{"api_version":3}`))
 	f.Add(404, uint8(0x00), []byte(``))                                                      // old-server warning path
 	f.Add(500, uint8(0x40), []byte("{\"error\":\"boom\",\"message\":\"\x1b[31minjected\"}")) // escape in message
 	f.Add(403, uint8(0x00), []byte(`{"error":"Forbidden","message":"no"}`))                  // exit-code 4
@@ -139,7 +139,6 @@ func FuzzCLIHostileServer(f *testing.F) {
 			return
 		}
 
-		var skewRes any
 		var skewErr error
 		var verResp *struct {
 			status  int
@@ -164,9 +163,7 @@ func FuzzCLIHostileServer(f *testing.F) {
 					nilJSON bool
 				}{status: r.StatusCode(), body: r.Body, nilJSON: r.JSON200 == nil}
 
-				res, se := checkVersionSkew(ctx, client)
-				skewRes, skewErr = res, se
-				_ = skewRes
+				_, _, skewErr = serverAPIVersion(ctx, client)
 			})
 		})
 		resguard.FeedCoverage(cost)
@@ -260,7 +257,7 @@ func (s hostileSpec) isOversize() bool {
 }
 
 // isCleanParseable reports whether this reply is a well-formed 200 that
-// checkVersionSkew is allowed to accept as a successful version read.
+// serverAPIVersion is allowed to accept as a successful version read.
 func (s hostileSpec) isCleanParseable() bool {
 	if s.isRedirect() || s.ctrl&hcTruncate != 0 || s.isOversize() || s.ctrl&hcWrongCT != 0 {
 		return false
@@ -271,8 +268,7 @@ func (s hostileSpec) isCleanParseable() bool {
 	// Must decode as the version struct (json.Unmarshal into a struct of pointers
 	// tolerates missing fields but not malformed JSON).
 	var dest struct {
-		ApiVersion        *int    `json:"api_version,omitempty"`
-		MinimumCliVersion *string `json:"minimum_cli_version,omitempty"`
+		ApiVersion *int `json:"api_version,omitempty"`
 	}
 	return jsonValid(s.effectiveBody(), &dest)
 }

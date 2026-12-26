@@ -35,6 +35,8 @@ func TestLoad_RemovedKeysAreRefusedByName(t *testing.T) {
 		{"max_secrets_per_user", "secrets:\n  limits:\n    max_secrets_per_user: 1000\n", "secrets.limits.max_secrets_per_user", "secrets.limits.max_secret_size"},
 		{"max_secrets_per_user next to max_secret_size", "secrets:\n  limits:\n    max_secret_size: 65536\n    max_secrets_per_user: 0\n", "secrets.limits.max_secrets_per_user", "max_secrets_per_user:"},
 		{"http keepalive", "server:\n  http:\n    keepalive:\n      time: 1m\n", "server.http.keepalive", "server.grpc.keepalive"},
+		{"minimum_cli_version", "minimum_cli_version: \"1.2.0\"\n", "minimum_cli_version", "revoking its tokens"},
+		{"minimum_cli_version empty", "minimum_cli_version: \"\"\n", "minimum_cli_version", `"minimum_cli_version:" line`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := Load(writeRemovedSettingsConfig(t, tc.yaml))

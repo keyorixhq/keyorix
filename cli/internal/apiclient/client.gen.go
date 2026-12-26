@@ -24060,8 +24060,7 @@ type GetVersionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *struct {
-		ApiVersion        *int    `json:"api_version,omitempty"`
-		MinimumCliVersion *string `json:"minimum_cli_version,omitempty"`
+		ApiVersion *int `json:"api_version,omitempty"`
 	}
 }
 
@@ -39207,8 +39206,7 @@ func ParseGetVersionResponse(rsp *http.Response) (*GetVersionResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
-			ApiVersion        *int    `json:"api_version,omitempty"`
-			MinimumCliVersion *string `json:"minimum_cli_version,omitempty"`
+			ApiVersion *int `json:"api_version,omitempty"`
 		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err

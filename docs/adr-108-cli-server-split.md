@@ -21,7 +21,7 @@ history for anything claimed "decided" or "tracked."
 | B4. Offline audit-chain verification, no running server or trust in it | `server/admin/audit_verify.go` (`admin verify-audit`), `internal/auditverify` package (independent hash-chain re-derivation, direct DB access) | `internal/auditverify`: `differential_test.go`, `tamper_exhaustive_test.go`, `rowdecode_fuzz_test.go`, `postgres_test.go`, `anchor_bundle_test.go`/`_fuzz_test.go`, `dependency_guard_test.go` (proves independence from `internal/storage/store`) | **Implemented** |
 | C. Remove the `/system` storage-proxy tier and `RemoteStorage` | `internal/storage/store/remote_*.go` fully deleted; zero `/system` proxy handlers remain in `server/http/handlers` | `TestNoNewRemoteStorageImportersOutsideAllowlist` (`internal/storage/store`, empty allowlist) | **Implemented** — see SESSION-D item D2 for the accompanying stale-comment sweep |
 | Decision 1. REST only for the CLI transport | Same as A2 | Same as A2 | **Implemented** |
-| Decision 3. Tiered CLI/server version skew (same major: warn; newer CLI/missing route: clear error; different major or below floor: refuse) | `cli/internal/skew/skew.go` | `cli/internal/skew`'s test suite (26 cases) | **Implemented** |
+| Decision 3. Tiered CLI/server version skew (same major: warn; newer CLI/missing route: clear error; different major or below floor: refuse) | removed | removed | **Replaced by Amendment 2 (2026-12-25)**: the server sends its API epoch on every response, the CLI only informs, `minimum_cli_version` is gone |
 
 ## Context (measured 2026-09-23 on main)
 
@@ -88,7 +88,7 @@ These are subcommands of the server binary rather than a third binary, because t
    - Every use writes to the audit chain and notifies all admins.
    - A keyless host-only mode exists only when explicitly configured, for labs and demos.
    - Rationale: separation of duties. Host root should not automatically become Keyorix admin (an insider-threat control for NIS2/DORA). This matters most when the KEK is in a KMS or HSM; if the KEK file sits on the host, root already has everything, and the docs say so plainly.
-3. **CLI/server version skew is tiered.** The server advertises its API version and a minimum supported CLI version.
+3. **CLI/server version skew is tiered.** *(Replaced by Amendment 2, 2026-12-25: the CLI never refuses because of a version.)* The server advertises its API version and a minimum supported CLI version.
    - Same major version: allowed. An older CLI warns ("upgrade available"). A newer CLI calling an endpoint the server doesn't have gets a clear "server too old for this command" error, not a 404.
    - Different major version, or a CLI below the server's minimum: refused. The minimum lets us force upgrades after a CLI-side security fix.
 
@@ -243,3 +243,42 @@ Stored by: ________________________  Date: ____________  Signature: ____________
 | The "never writes the plaintext key to a file" rule is replaced on purpose, not dropped by accident, and `--recovery-key-file` cannot be combined with the encrypted flags | The implementation PR rewrites `TestAdminRecoveryKey_OutputWithoutRecipient_Refused` and the help text of `rotateRecoveryKeyCmd` and the error in `runRotateRecoveryKey` (`server/admin/recovery_key.go`) (the plaintext-file refusal is gone for `--recovery-key-file`; `--output` without `--recipient` is still refused), and adds a test that `--recovery-key-file` together with `--recipient` (and with `--output`) is refused before any key is generated. |
 | No new module for the QR code | `go.mod` diff and a `go version -m` check in the PR body. |
 | In a container or pod the key is not shown | Pin `runningInContainer` to true; assert the screen has no key. |
+
+## Amendment 2 (2026-12-25, ACCEPTED — Andrei, 2026-12-25): the server decides security, the CLI version only informs
+
+**Status:** Accepted (Andrei, 2026-12-25). It replaces Decision 3 above ("CLI/server version skew is tiered") and decision D1 of the 2026-12 infosec upgrade review, which had proposed running the existing check on every command. There are no customers yet, so the breaking change (a removed setting, a removed response field) is accepted.
+
+### What changes
+
+1. **Security never depends on the CLI version.** A CLI release with a defect is answered on the server, by revoking the tokens that release could have leaked or misused (`keyorix pat revoke`, session revocation, `machine token revoke`), not by refusing old clients. The version a client reports is information for people, never a reason to allow or refuse a request.
+2. **The server sends its REST API epoch on every response.** The `Keyorix-Api-Version` header carries `internal/version.APIVersion` on every HTTP answer, including 401, 403, 404, 429 and 5xx, set by one middleware (`server/middleware/api_version.go`) at the head of the chain. The number was already public on the unauthenticated `GET /api/v1/version`; no build version or commit is sent.
+3. **The CLI reads the header in one place and never blocks.** The HTTP transport every API client is built on (`cli/internal/apiclient`, behind all three trust modes of `newAPIClient`: system roots, a CA file, a pinned CA) compares the header with the epoch the CLI was built for. On a difference it prints one line to stderr, at most once per run, naming the side to update, and the command goes on. stdout stays clean for `--json`, `--quiet` and pipes. A server that sends no header is treated as an older server and said so once. The extra `GET /api/v1/version` before each command (`apiClientWithSkewCheck`) is removed; `status` and `doctor` still report both versions.
+4. **A route the server does not have gets its own error.** When the server answers with its router's own "no such route" (404 `{"error":"NotFound","message":"not found"}`, an older release's plain-text `404 page not found`, or a 405 for a method the route lacks), the CLI says that the server does not know this command and which side to update. A handler's "secret not found" and the deliberate 403 for both "missing" and "not allowed" (ADR-096) are left alone, because the decision is made from the exact body the router sends.
+5. **`minimum_cli_version` is removed** from the config, from `GET /api/v1/version`, from `openapi.yaml` and the generated clients, from `doctor` and from the docs. A config file that still sets it is refused at start-up with a message naming the key and what to do (the removed-settings list in `internal/config/insecure_settings_aliases.go`).
+
+### Why
+
+- The old check ran inside the client it was meant to constrain. A client that is defective or hostile does not run it, so it protected nothing that the server did not already protect.
+- It was also not run where it mattered: 17 command files built their client through `newAPIClient` directly and never reached `apiClientWithSkewCheck` (every `secret` subcommand, `pat`, `rbac`, `machine`, `share`, `mfa`, `rotation`, `dynamic-secret`, `breakglass`, `change-password`, `logout`, among others), so the floor covered a minority of commands.
+- A floor value that was not exactly `MAJOR.MINOR.PATCH` (for example `"1.2"`) failed to parse and silently switched the whole floor off, with no warning on either side.
+- Every command paid for an extra request to learn something the server can say in a header of the answer it sends anyway.
+
+### Alternatives rejected
+
+- **Run the existing check on every command** (the infosec review's D1). It closes the coverage gap, but the check still runs in the client, so it still protects nothing against the client it judges, and it adds a request to every command.
+- **Refusal by the server** (the server rejects requests whose `User-Agent` or a version header is below a floor). Any client can send any version string, so the refusal is not a security boundary; it only breaks honest old clients and scripts. Token revocation is the control that actually removes access.
+
+### When to reopen
+
+Only when a customer asks for a server-side refusal of old clients (for example for a compliance rule that names client versions). Reopening means a new ADR amendment; it does not bring back the client-side floor.
+
+### Conformance
+
+| Rule | Code | Test |
+|---|---|---|
+| The header is on every response, errors included | `server/middleware/api_version.go`, registered first in `server/http/router.go` | `TestAPIVersionHeader_OnEveryResponse` (`server/middleware`), `TestRouter_APIVersionHeaderOnErrorAnswers` (`server/http`) |
+| The CLI reads it in one transport, for all three trust modes, prints at most one stderr line and never refuses | `cli/internal/apiclient/version_signal.go` | `TestVersionSignal_*` (`cli/internal/apiclient`), `TestNewAPIClient_AllTrustModesCarryVersionSignal` (`cli/cmd`), `TestEveryHTTPClientUsesHardenedTransport` (`cli/internal/apiclient`) |
+| Equal, higher, lower and absent epochs leave exit code and stdout unchanged | — | `TestJourney_CLIVersionSignal` (`scripts/e2e/journeys`, real CLI binary against a real server) |
+| A missing route is told apart from a missing object | `cli/internal/apiclient/route_missing.go` | `TestRouteMissing_*` (`cli/internal/apiclient`) |
+
+Ledger row: `ADR-108-D3-VERSION-SIGNAL-INFORMS-ONLY` (replaces `ADR-108-D3-CLI-SERVER-VERSION-SKEW-TIERED`).
