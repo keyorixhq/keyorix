@@ -92,27 +92,21 @@ func TestParseToken_BadPayloadJSON(t *testing.T) {
 	assert.False(t, st.Grants())
 }
 
-// TestEvaluate_EmptyKeyID verifies that a token with an empty key_id field degrades
-// to StateInvalid (the "license has no key-id" check after parseToken succeeds).
-func TestEvaluate_EmptyKeyID(t *testing.T) {
-	// Build a token manually whose key_id is blank, bypassing Issue's own validation.
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+// TestEvaluate_RawSignatureTokenRefused verifies that a token in the pre-format shape
+// (key_id in the payload, a bare Ed25519 signature as the second part) is invalid even
+// when the signature verifies under a trusted key: the second part must be a signature set.
+func TestEvaluate_RawSignatureTokenRefused(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
+	reg := trust.NewRegistry()
+	require.NoError(t, reg.Add(trust.PurposeLicense, "k", pub))
 
-	lic := License{
-		Licensee: "ACME",
-		NotAfter: time.Now().Add(time.Hour),
-		KeyID:    "", // deliberately empty — Issue would reject this, so bypass it
-	}
-	payload, err := json.Marshal(&lic)
-	require.NoError(t, err)
+	payload := []byte(`{"licensee":"ACME","issued_at":"2000-01-01T00:00:00Z","not_after":"2999-01-01T00:00:00Z","key_id":"k"}`)
+	token := enc(payload) + "." + enc(ed25519.Sign(priv, payload))
 
-	sig := ed25519.Sign(priv, payload)
-	token := enc(payload) + "." + enc(sig)
-
-	st := Evaluate(token, trust.NewRegistry(), "", time.Now(), time.Hour)
-	assert.Equal(t, StateInvalid, st.State, "empty key-id must degrade to invalid")
-	assert.Contains(t, st.Reason, "no key-id")
+	st := Evaluate(token, reg, "", time.Now(), time.Hour)
+	assert.Equal(t, StateInvalid, st.State, "a bare-signature token must degrade to invalid")
+	assert.Contains(t, st.Reason, "signature")
 	assert.False(t, st.Grants())
 }
 

@@ -19,7 +19,7 @@ import (
 // import of that version would have.
 func writeTestManifestRecord(t *testing.T, dest string, priv ed25519.PrivateKey, version, keyID string) {
 	t.Helper()
-	m := &Manifest{Version: version, KeyID: keyID, ReleasedAt: time.Unix(1_700_000_000, 0)}
+	m := &Manifest{Format: ManifestFormat, Product: Product, ServerVariant: VariantStandard, Version: version, KeyID: keyID, ReleasedAt: time.Unix(1_700_000_000, 0)}
 	b, err := m.MarshalCanonical()
 	require.NoError(t, err)
 	sig, err := Sign(m, priv)
@@ -94,14 +94,14 @@ func TestImport_ReportsStaleRemoval(t *testing.T) {
 	priv := fixedTestKey()
 	dest := t.TempDir()
 	v1, reg := signedBundleWithKey(t, priv, map[string]string{"charts/keyorix-1.tgz": "1", "gone/x": "1", "dir/y": "1", "a": "1"}, "v1.0.0", "k", "")
-	_, err := Import(bytes.NewReader(v1), reg, dest, ImportOptions{})
+	_, err := Import(bytes.NewReader(v1), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(filepath.Join(dest, "gone", "x")))
 	require.NoError(t, os.Remove(filepath.Join(dest, "dir", "y")))
 	require.NoError(t, os.Mkdir(filepath.Join(dest, "dir", "y"), 0o750))
 
 	v2, reg := signedBundleWithKey(t, priv, map[string]string{"charts/keyorix-2.tgz": "2", "a": "2"}, "v2.0.0", "k", "")
-	res, err := Import(bytes.NewReader(v2), reg, dest, ImportOptions{})
+	res, err := Import(bytes.NewReader(v2), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"charts/keyorix-1.tgz"}, res.StaleRemoved)
 	require.Len(t, res.StaleKept, 1)

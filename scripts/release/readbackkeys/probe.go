@@ -9,9 +9,10 @@ package main
 // UPDATE_SPEC and LICENSE_SPEC are the committed lists as trust-keys.sh spec prints them
 // ("id=base64[@YYYY-MM-DD],..."; empty for none). Only the key ids are used.
 //
-// purpose  For every committed key id, a decoy bundle and a decoy license token that name that id
-//          and carry a random 64-byte signature are verified with the CLI (`bundle verify --force`,
-//          `license status --license`). pkg/trust's KeyRegistry.Verify looks the id up under the
+// purpose  For every committed key id, a decoy bundle and a decoy license token (format 1) whose
+//          signature set (pkg/trust) names that id with a random 64-byte Ed25519 signature are
+//          verified with the CLI (`bundle verify --force`, `license status --license`).
+//          pkg/trust's KeyRegistry.VerifySet looks the id up under the
 //          purpose before it checks the signature, so the CLI's answer classifies the id: "signature
 //          verification failed" = trusted for that purpose, "no trusted key(s)" = not trusted for it,
 //          "past its validity end" = trusted but expired. An update id must be trusted for update
@@ -24,7 +25,7 @@ package main
 //          key's private half: "<id>.bundle" for an update key, "<id>.token" for a license key,
 //          regular files only. Each is verified with the CLI and must pass, naming its own id: a
 //          bundle must be "Bundle verified ... signed by:  key-id <id>", a token must be state
-//          active or expiring_soon with key_id <id>. A missing probe, a probe for an id that is not
+//          active or expiring_soon whose signature set names exactly the key-id <id>. A missing probe, a probe for an id that is not
 //          committed, a probe filed under the other purpose, a stray entry, a bad signature (the
 //          committed public key is not the half of the key that signed) and an expired key or probe
 //          all fail. A line "probe<TAB>purpose<TAB>id<TAB>sha256<TAB>file" is printed per verified
@@ -54,6 +55,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/pkg/bundleverify"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
+	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
 const cliTimeout = 60 * time.Second
@@ -141,6 +143,16 @@ func randomSig() ([]byte, error) {
 	return sig, err
 }
 
+// decoySignatureSet returns a format-1 signature set with one Ed25519 entry that names id and
+// carries a random signature.
+func decoySignatureSet(id string) ([]byte, error) {
+	sig, err := randomSig()
+	if err != nil {
+		return nil, err
+	}
+	return trust.MarshalSignatureSet(trust.NewEd25519Signature(id, sig))
+}
+
 // decoyBundle writes a bundle that names id and carries a random signature.
 func decoyBundle(work, id string) (string, error) {
 	src := filepath.Join(work, "decoy-src")
@@ -154,12 +166,12 @@ func decoyBundle(work, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sig, err := randomSig()
+	set, err := decoySignatureSet(id)
 	if err != nil {
 		return "", err
 	}
 	var buf bytes.Buffer
-	if err := bundleverify.WriteBundle(&buf, src, m, sig); err != nil {
+	if err := bundleverify.WriteBundle(&buf, src, m, set); err != nil {
 		return "", err
 	}
 	p := filepath.Join(work, "decoy.bundle")
@@ -169,15 +181,15 @@ func decoyBundle(work, id string) (string, error) {
 // decoyToken writes a license token that names id and carries a random signature.
 func decoyToken(work, id string) (string, error) {
 	now := time.Now().UTC()
-	payload, err := json.Marshal(&licenseverify.License{Licensee: "readbackkeys purpose decoy", IssuedAt: now, NotAfter: now.Add(24 * time.Hour), KeyID: id})
+	payload, err := json.Marshal(&licenseverify.License{Format: licenseverify.LicenseFormat, Licensee: "readbackkeys purpose decoy", IssuedAt: now, NotAfter: now.Add(24 * time.Hour)})
 	if err != nil {
 		return "", err
 	}
-	sig, err := randomSig()
+	set, err := decoySignatureSet(id)
 	if err != nil {
 		return "", err
 	}
-	tok := base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(sig)
+	tok := base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(set)
 	p := filepath.Join(work, "decoy.token")
 	return p, os.WriteFile(p, []byte(tok+"\n"), 0o600)
 }
@@ -290,25 +302,26 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(s[:]), nil
 }
 
-// tokenKeyID returns the key_id a license token names (unverified; the CLI verifies it).
+// tokenKeyID returns the key-id a license token's signature set names (unverified; the CLI
+// verifies it). It returns "" unless the set parses and names exactly one key-id.
 func tokenKeyID(path string) string {
 	b, err := os.ReadFile(path) // #nosec G304 G703 -- a probe file the caller named
 	if err != nil {
 		return ""
 	}
-	payload, _, ok := strings.Cut(strings.TrimSpace(string(b)), ".")
+	_, sigPart, ok := strings.Cut(strings.TrimSpace(string(b)), ".")
 	if !ok {
 		return ""
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	raw, err := base64.RawURLEncoding.DecodeString(sigPart)
 	if err != nil {
 		return ""
 	}
-	var lic licenseverify.License
-	if json.Unmarshal(raw, &lic) != nil {
+	set, err := trust.ParseSignatureSet(raw)
+	if err != nil || len(set.Signatures) != 1 {
 		return ""
 	}
-	return lic.KeyID
+	return set.Signatures[0].KeyID
 }
 
 // verifyProbe returns "" when the CLI verifies the probe at path as signed by id, else the reason.

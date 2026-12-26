@@ -1216,6 +1216,7 @@ func TestGetUserRoles_Empty(t *testing.T) {
 // assignUserRole — already-assigned live grant → error.
 func TestAssignRole_AlreadyAssigned(t *testing.T) {
 	ls := newRBACStoreMax(t)
+	seedLiveProjects(t, ls, 1) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	ctx := context.Background()
 	dupRoleName, err := identity.NewFoldedName("dup-role")
 	require.NoError(t, err)
@@ -1230,6 +1231,7 @@ func TestAssignRole_AlreadyAssigned(t *testing.T) {
 // assignUserRole — expired grant is replaced.
 func TestAssignRole_ExpiredGrantIsReplaced(t *testing.T) {
 	ls := newRBACStoreMax(t)
+	seedLiveProjects(t, ls, 5) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	ctx := context.Background()
 	expRoleName, err := identity.NewFoldedName("exp-role")
 	require.NoError(t, err)

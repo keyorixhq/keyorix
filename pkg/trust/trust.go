@@ -84,6 +84,9 @@ func keyIDSkeleton(id string) string {
 type trustedKey struct {
 	pub     ed25519.PublicKey
 	expires time.Time
+	// alg is the signature algorithm of pub (AlgEd25519 for every key today). Verification
+	// dispatches on it, never on an algorithm named in a signed file (VerifySet).
+	alg string
 }
 
 // KeyRegistry holds trusted public keys keyed by purpose and key-id.
@@ -176,7 +179,7 @@ func (r *KeyRegistry) add(purpose Purpose, keyID string, pub ed25519.PublicKey, 
 	if r.keys[purpose] == nil {
 		r.keys[purpose] = make(map[string]trustedKey)
 	}
-	r.keys[purpose][keyID] = trustedKey{pub: pub, expires: expires}
+	r.keys[purpose][keyID] = trustedKey{pub: pub, expires: expires, alg: AlgEd25519}
 	return nil
 }
 
@@ -236,6 +239,12 @@ func checkPublicKey(pub []byte) string {
 // past its validity end (by the verifier's clock, UTC), or a bad signature all return an
 // error.
 func (r *KeyRegistry) Verify(purpose Purpose, keyID string, message, sig []byte) error {
+	return r.verifyAlg(purpose, keyID, AlgEd25519, message, sig)
+}
+
+// verifyAlg is Verify for a signature that names alg. alg must be the algorithm of the
+// trusted key (ErrAlgorithmMismatch otherwise); the check that runs is chosen by the key.
+func (r *KeyRegistry) verifyAlg(purpose Purpose, keyID, alg string, message, sig []byte) error {
 	r.mu.RLock()
 	key, ok := r.keys[purpose][keyID]
 	noKeysForPurpose := len(r.keys[purpose]) == 0
@@ -250,10 +259,18 @@ func (r *KeyRegistry) Verify(purpose Purpose, keyID string, message, sig []byte)
 		return fmt.Errorf("%w: key-id %q (%s) was trusted until the end of %s UTC",
 			ErrKeyExpired, keyID, purpose, key.expires.AddDate(0, 0, -1).Format(validUntilLayout))
 	}
-	if !ed25519.Verify(key.pub, message, sig) {
-		return ErrBadSignature
+	if alg != key.alg {
+		return fmt.Errorf("%w: the signature names %q, key-id %q (%s) is an %s key", ErrAlgorithmMismatch, alg, keyID, purpose, key.alg)
 	}
-	return nil
+	switch key.alg {
+	case AlgEd25519:
+		if !ed25519.Verify(key.pub, message, sig) {
+			return ErrBadSignature
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: key-id %q (%s) has algorithm %q", ErrUnknownAlgorithm, keyID, purpose, key.alg)
+	}
 }
 
 // KeyIDs lists the trusted key-ids for a purpose, sorted (for logging/diagnostics).
@@ -329,7 +346,7 @@ func parseKeySpec(spec string) (map[string]trustedKey, error) {
 		if base64.StdEncoding.EncodeToString(raw) != b64 {
 			return nil, fmt.Errorf("trust: key %q: not the canonical base64 of a 32-byte key", keyID)
 		}
-		out[keyID] = trustedKey{pub: ed25519.PublicKey(raw), expires: expires}
+		out[keyID] = trustedKey{pub: ed25519.PublicKey(raw), expires: expires, alg: AlgEd25519}
 	}
 	return out, nil
 }

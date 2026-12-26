@@ -761,7 +761,7 @@ recorded server time, so it does not detect a clock that was set back.
 **Examples:**
 
 ```sh
-keyorix bundle import update-1.4.0.bundle --dest /var/lib/keyorix/updates --installed-version 1.3.2 --license /etc/keyorix/license.token
+keyorix bundle import update-1.4.0.bundle --dest /var/lib/keyorix/updates --server-variant standard --installed-version 1.3.2 --license /etc/keyorix/license.token
 ```
 
 **Flags:**
@@ -775,6 +775,7 @@ keyorix bundle import update-1.4.0.bundle --dest /var/lib/keyorix/updates --inst
 | `--installed-version` | `string` | — | currently-installed version, to enforce no-downgrade / min-upgrade-from (required on a first import into --dest, unless --force) |
 | `--license` | `string` | — | path to the installed license token (bundle import is a commercial feature) |
 | `--reset-install-state` | — | — | acknowledge that --dest's install state was intentionally reset (e.g. --dest was deliberately cleared or recreated): required when the external install-state record disagrees with --dest itself, otherwise refused as a possible downgrade-reset attempt |
+| `--server-variant` | `string` | — | the server build --dest is for: standard or airgap (required); a bundle signed for the other variant is refused |
 
 ## `keyorix bundle verify`
 

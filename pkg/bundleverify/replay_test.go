@@ -35,29 +35,29 @@ func TestImport_ReplayBelowFloorRefusedOnEveryStateReset(t *testing.T) {
 		setup func(t *testing.T) (dest string, o ImportOptions)
 	}{
 		{"fresh destination, no install state (--force)", func(t *testing.T) (string, ImportOptions) {
-			return filepath.Join(t.TempDir(), "dest"), ImportOptions{}
+			return filepath.Join(t.TempDir(), "dest"), ImportOptions{ServerVariant: VariantStandard}
 		}},
 		{"external state disabled (KEYORIX_BUNDLE_STATE_DIR=-)", func(t *testing.T) (string, ImportOptions) {
 			t.Setenv(installStateDirEnvOverride, installStateDisabledValue)
-			return filepath.Join(t.TempDir(), "dest"), ImportOptions{}
+			return filepath.Join(t.TempDir(), "dest"), ImportOptions{ServerVariant: VariantStandard}
 		}},
 		{"wiped destination with --reset-install-state", func(t *testing.T) (string, ImportOptions) {
 			dest := filepath.Join(t.TempDir(), "dest")
 			raw, reg := signedBundleWithKey(t, priv, files, "v0.98.0", "update-2026", "")
-			_, err := Import(bytes.NewReader(raw), reg, dest, ImportOptions{ReplayFloor: floor})
+			_, err := Import(bytes.NewReader(raw), reg, dest, ImportOptions{ServerVariant: VariantStandard, ReplayFloor: floor})
 			require.NoError(t, err)
 			require.NoError(t, os.RemoveAll(dest))
-			return dest, ImportOptions{AcknowledgeReset: true}
+			return dest, ImportOptions{ServerVariant: VariantStandard, AcknowledgeReset: true}
 		}},
 		{"operator-supplied --installed-version below the bundle", func(t *testing.T) (string, ImportOptions) {
-			return filepath.Join(t.TempDir(), "dest"), ImportOptions{InstalledVersion: "v0.80.0"}
+			return filepath.Join(t.TempDir(), "dest"), ImportOptions{ServerVariant: VariantStandard, InstalledVersion: "v0.80.0"}
 		}},
 		{"new --dest next to an existing install", func(t *testing.T) (string, ImportOptions) {
 			root := t.TempDir()
 			raw, reg := signedBundleWithKey(t, priv, files, "v0.98.0", "update-2026", "")
-			_, err := Import(bytes.NewReader(raw), reg, filepath.Join(root, "a"), ImportOptions{ReplayFloor: floor})
+			_, err := Import(bytes.NewReader(raw), reg, filepath.Join(root, "a"), ImportOptions{ServerVariant: VariantStandard, ReplayFloor: floor})
 			require.NoError(t, err)
-			return filepath.Join(root, "b"), ImportOptions{}
+			return filepath.Join(root, "b"), ImportOptions{ServerVariant: VariantStandard}
 		}},
 	}
 	for _, tc := range cases {
@@ -114,9 +114,9 @@ func TestImport_ReplayFloorRefusesIdempotentReimport(t *testing.T) {
 	priv := fixedTestKey()
 	dest := t.TempDir()
 	raw, reg := signedBundleWithKey(t, priv, map[string]string{"images/server.tar": "97"}, "v0.97.0", "k", "")
-	_, err := Import(bytes.NewReader(raw), reg, dest, ImportOptions{ReplayFloor: "v0.97.0"})
+	_, err := Import(bytes.NewReader(raw), reg, dest, ImportOptions{ServerVariant: VariantStandard, ReplayFloor: "v0.97.0"})
 	require.NoError(t, err)
-	_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{ReplayFloor: "v0.98.0"})
+	_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{ServerVariant: VariantStandard, ReplayFloor: "v0.98.0"})
 	require.ErrorIs(t, err, ErrBelowReplayFloor)
 }
 
