@@ -5,8 +5,8 @@ it", #4824) and on 2026-12-22 accepted decisions D1 to D7 (§13) together with t
 FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. **As built (2026-12-24, `main`, in no release
 yet):** the #5926 fix, hash v3 and the version registry, the restart record format and the
 `RESTARTED` verdict, the notice (D7), and `admin audit restart-chain` with `--confirm --plan` and
-`--resume-seal` (#6024). Not built: the drill, and exit 7 in `keyorix audit verify` (it exits 1;
-section 11).
+`--resume-seal` (#6024), the refusals while a restart is unfinished (section 11), and the drill
+(blocked until the trail is deployment-bound). Not built: exit 7 in `keyorix audit verify` (it exits 1).
 **Date:** 2026-12-18, revised 2026-12-22
 **Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
 version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),
@@ -711,7 +711,12 @@ Nothing else breaks: chains without a segment restart verify as they do under ha
    record's `segment`. The verdict stays RESTARTED, because records are never purged.
 5. **Counts.** A whole-segment purge raises the anchor's cumulative count by that segment's
    `closed.rows`, and the verifier checks it against `closed.purged_before` (§6.1).
-6. **While a segment restart is unfinished**, the purge refuses.
+6. **While a segment restart is unfinished**, the purge refuses. As built: `PurgeAuditLogs`
+   checks first (`refuseWhileAuditRestartUnfinished`, `ErrAuditRestartUnfinished`; HTTP 409 on
+   `POST /api/v1/admin/jobs/purge-audit-logs`), naming `admin audit restart-chain --resume-seal
+   <digest>`, and deletes nothing. That endpoint is the only caller of `PurgeAuditLogs` today (a
+   scheduled purge is an external job calling it); there is no `admin audit purge` command and no
+   partition drop.
 7. **On a BROKEN chain** (never restarted, current segment broken, or a closed segment
    changed), the purge still runs (retention is a legal duty), but it cannot remove the
    break (#5926, option (a)). Inside its transaction, before the delete, the purge walks
@@ -865,7 +870,7 @@ shows the wrong result there.
 | `TestRestart_PurgeCutIntoClosedSegment_Broken` (anchor written by hand inside the segment) | `internal/auditverify` | F1 | a cut is BROKEN |
 | `TestRestart_PurgeLeavesGenesisFirst_OrdinaryAnchor` | `internal/core`, `internal/storage/store` | F1 | rule 3: no new anchor form |
 | `TestRestart_PurgeEmptiesTable_StaysRestarted` | `internal/core` | F1 | rule 4 |
-| `TestRestart_PurgeWhileUnfinished_Refused` | `internal/core` | | rule 6 |
+| `TestRestart_PurgeWhileUnfinished_Refused`, `TestAuditPurge_WhileRestartUnfinished_Refused` | `internal/core`, `server/admin` | | rule 6 |
 
 **Command (AUDIT-RESTART-CMD-1).**
 
@@ -889,7 +894,7 @@ shows the wrong result there.
 | `TestRestartChain_ExpectFirstBrokenIDMismatch_Refused` | `server/admin` | | stale-report guard |
 | `TestRestartChain_RequiresRecoveryKeyAndTwoNames` | `server/admin` | | §4.1 |
 | `TestRestartChain_NoOnlineRoute` | `server/admin` | | requirement 4 |
-| `TestRotateKEK_WhileRestartUnfinished_Refused`, `TestMigrateProvider_WhileRestartUnfinished_Refused` | `internal/encryptionops` | | §10.1 key changes |
+| `TestRotateKEK_WhileRestartUnfinished_Refused`, `TestMigrateProvider_WhileRestartUnfinished_Refused` (built in `server/admin`, through the real commands), `TestRestart_KeyTransitionWhileUnfinished_Refused` (`internal/core`) | `server/admin`, `internal/core` | | §10.1 key changes |
 | `TestRestartChain_CarriedOverRotateKEK` | `internal/encryptionops` | | key changes |
 | `TestRestore_AcceptsRestartedArchive` | `server/admin` | | backup and restore |
 | `TestAuditVerify_RestartedExit7` | `cli/cmd` | | CLI exit and text |
@@ -940,15 +945,27 @@ New invariants with the implementation (as `INVARIANTS.d/` fragments):
    the metric label (`kind="restart"`, the observability owner), an `upgrading.d` note.
    Container and Kubernetes checks wait for the e2e VM.
 
-**As built (2026-12-24).** Sessions 2, 3 and 5 are on `main`, and session 4 as far as the command
+**As built (2026-12-26).** Sessions 2 to 5 are on `main`: the command
 (`server/admin/audit_restart_chain.go`, #6024): plan, `--confirm --plan <digest>`, `--resume-seal`
 and the `RESTARTED` verdict with exit 7 in `admin verify-audit`. `keyorix audit verify` prints
 `RESTARTED` but exits 1 (`cli/cmd/audit.go:223-226`: the CLI's codes stop at 6), so D3's "exit 7
-in both tools" is not yet true. The drill is not built (`scripts/drills/` has only
-`repair-row.sh`). The `kind="restart"` metric label exists
-(`internal/core/audit_verify_metrics.go:186`). Not built (no reference to an unfinished restart in
-`internal/core/audit_retention.go`, `internal/core/audit_chain_migrate.go` or `internal/encryptionops`):
-the refusal of a purge, `rotate-kek` and `migrate-provider` while a restart is unfinished.
+in both tools" is not yet true. The drill `scripts/drills/restart-chain.sh` exists; it exits 77
+(`BLOCKED`, neither a pass nor a failure) while the plan step refuses a server-written trail as
+"not bound to a deployment id". The `kind="restart"` metric label exists
+(`internal/core/audit_verify_metrics.go:186`).
+
+**As built: the refusals of session 4 (RESTART-UNFINISHED-GUARD-1, 2026-12-25).** While a restart
+is unfinished, the audit purge, `rotate-kek` and `migrate-provider` refuse before they write
+anything, naming `admin audit restart-chain --resume-seal <digest>` (§10.1 rule 6, §10.2 rows 19
+and 20). The key changes refuse in core's `PrepareAuditKeyTransition`, which both commands run
+before any key file is written, so `dek.key`, `kek.salt` and the config stay unchanged and no
+backup is left. Tests: the rule 6 and key-change rows of the tables above, on SQLite and
+PostgreSQL (`server/admin`). The static guard `TestAuditRestartUnfinished_*`
+(`internal/core/guards`) fails when a new core function removes or rewrites audit rows, or builds a
+key transition, without the check; when code outside core removes audit rows; and when a KEK change
+outside `internal/encryption` skips the audit prepare. The chain re-encoding
+(`MigrateAuditChainEncoding`) is exempt: its pre-flight refuses the break every restarted chain
+holds (`TestRestart_ChainReencodeWhileUnfinished_RefusedByPreflight`).
 
 ## 12. Docs that change when it is built
 
@@ -971,7 +988,7 @@ the refusal of a purge, `rotate-kek` and `migrate-provider` while a restart is u
   the first start after a segment restart.
 
 As built, these documents describe the command, the verdict and the notice as on `main` and in no
-release yet; they say what is not built (the drill, exit 7 in `keyorix audit verify`).
+release yet; they say what is not built (exit 7 in `keyorix audit verify`) and what the drill still waits for.
 
 ## 13. Decisions (Andrei, 2026-12-22)
 
