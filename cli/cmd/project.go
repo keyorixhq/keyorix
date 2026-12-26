@@ -86,7 +86,7 @@ func runProjectCreate(_ *cobra.Command, _ []string) error {
 		return usageErrorf("--name is required")
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -160,7 +160,7 @@ func runProjectList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ All project-scoped commands inherit this context; override per-command with --pr
 func runProjectUse(_ *cobra.Command, args []string) error {
 	name := args[0]
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -322,7 +322,7 @@ func runProjectDescribe(_ *cobra.Command, args []string) error {
 		nameArg = args[0]
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -393,7 +393,7 @@ func runProjectStats(_ *cobra.Command, args []string) error {
 	}
 	name := args[0]
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -489,7 +489,7 @@ func runProjectHygiene(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid project ID: %s", args[0])
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -564,7 +564,7 @@ func runProjectHealth(_ *cobra.Command, args []string) error {
 	}
 	name := args[0]
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -652,7 +652,7 @@ func runProjectEnvironments(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid project ID: %s", args[0])
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -714,7 +714,7 @@ func runEnvList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -764,7 +764,7 @@ func init() {
 
 func runEnvCreate(_ *cobra.Command, _ []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -807,7 +807,7 @@ func runEnvDelete(_ *cobra.Command, args []string) error {
 	}
 
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -878,7 +878,7 @@ type envCloneResult struct {
 func runEnvClone(_ *cobra.Command, args []string) error {
 	srcName, dstName := args[0], args[1]
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}

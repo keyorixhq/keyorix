@@ -78,7 +78,7 @@ func runBillingReport(_ *cobra.Command, _ []string) error {
 	}
 
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}

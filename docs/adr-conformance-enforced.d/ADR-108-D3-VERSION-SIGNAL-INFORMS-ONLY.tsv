@@ -1,0 +1,1 @@
+ADR-108-D3-VERSION-SIGNAL-INFORMS-ONLY	./cli/internal/apiclient	TestVersionSignal_NeverRefuses	default-ci	pending	-	ADR-108 Amendment 2: the CLI reads the server API epoch from the Keyorix-Api-Version header in its one transport, prints at most one stderr line on a difference or an absent header, and never refuses a command because of a version

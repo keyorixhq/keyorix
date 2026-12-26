@@ -27,9 +27,9 @@ func TestResolveRunProjectID_UsesProjectIDWithoutListingProjects(t *testing.T) {
 	defer srv.Close()
 	setRequestCreds(t, srv)
 
-	client, err := apiClientWithSkewCheck(context.Background())
+	client, err := resolvedAPIClient(context.Background())
 	if err != nil {
-		t.Fatalf("apiClientWithSkewCheck: %v", err)
+		t.Fatalf("resolvedAPIClient: %v", err)
 	}
 	id, label, err := resolveRunProjectID(context.Background(), client, 42, "")
 	if err != nil {
@@ -55,9 +55,9 @@ func TestResolveRunProjectID_ResolvesByName(t *testing.T) {
 	defer srv.Close()
 	setRequestCreds(t, srv)
 
-	client, err := apiClientWithSkewCheck(context.Background())
+	client, err := resolvedAPIClient(context.Background())
 	if err != nil {
-		t.Fatalf("apiClientWithSkewCheck: %v", err)
+		t.Fatalf("resolvedAPIClient: %v", err)
 	}
 	id, label, err := resolveRunProjectID(context.Background(), client, 0, "payments")
 	if err != nil {
@@ -78,9 +78,9 @@ func TestResolveRunProjectID_NameNotFound(t *testing.T) {
 	defer srv.Close()
 	setRequestCreds(t, srv)
 
-	client, err := apiClientWithSkewCheck(context.Background())
+	client, err := resolvedAPIClient(context.Background())
 	if err != nil {
-		t.Fatalf("apiClientWithSkewCheck: %v", err)
+		t.Fatalf("resolvedAPIClient: %v", err)
 	}
 	_, _, err = resolveRunProjectID(context.Background(), client, 0, "nope")
 	if err == nil || !containsAll(err.Error(), `project "nope" not found`) {

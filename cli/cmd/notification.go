@@ -73,7 +73,7 @@ func runChannelList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func runChannelAdd(cmd *cobra.Command, args []string) error {
 		channelURL = *urlValue
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ var channelGetCmd = &cobra.Command{
 
 func runChannelGet(_ *cobra.Command, args []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func runChannelUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -319,7 +319,7 @@ func runChannelDelete(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("add --confirm to confirm deletion of notification channel %q", args[0])
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}

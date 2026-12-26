@@ -271,7 +271,7 @@ var complianceReportCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -377,7 +377,7 @@ unless --force is passed (a scheduled/CI evidence run reusing a fixed path needs
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -490,7 +490,7 @@ reported as unverifiable (superseded key version), not as tampered.`,
 		filename, signature := parseEvidenceSignatureFile(sigRaw, complianceVerifyFile)
 
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -591,7 +591,7 @@ var complianceControlsCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -657,7 +657,7 @@ immediate broadcast to the configured notification channels with --send.`,
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -758,7 +758,7 @@ Requires audit.read.`,
 		}
 
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -825,7 +825,7 @@ Requires audit.read.`,
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -887,7 +887,7 @@ unless --force is passed (a scheduled/CI evidence run reusing a fixed path needs
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -945,7 +945,7 @@ var complianceCredentialTrendsCmd = &cobra.Command{
 			complianceCredTrendDays = 30
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -1004,7 +1004,7 @@ the whole deployment. Requires audit.read permission.`,
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}

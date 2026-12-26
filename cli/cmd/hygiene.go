@@ -51,7 +51,7 @@ Counts only — never secret names or values.`,
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}

@@ -91,9 +91,9 @@ var ignoredSettingPaths = []string{
 	"audit.checkpoint_notary.type",
 }
 
-// removedSetting is a key that was deprecated-and-ignored, announced as "rejected after the
-// next minor release" in v0.97.0 (UPGRADING §6zg), and deleted in 0.98.0
-// (SUBTRACT-REMOVE-1). Load refuses a file that still sets it, naming the key and what to do,
+// removedSetting is a key deleted in 0.98.0: the deprecated-and-ignored keys announced as
+// "rejected after the next minor release" in v0.97.0 (UPGRADING §6zg, SUBTRACT-REMOVE-1), and
+// minimum_cli_version (CLI-VERSION-SIGNAL-1, ADR-108 Amendment 2). Load refuses a file that still sets it, naming the key and what to do,
 // instead of silently ignoring it or falling through to the generic unknown-key error.
 type removedSetting struct {
 	Path string
@@ -112,6 +112,10 @@ var removedSettings = []removedSetting{
 	// because both listeners share ServerInstanceConfig; Load refuses the HTTP spelling.
 	{"server.http.keepalive", "it was never read (only server.grpc.keepalive is)",
 		`remove the "keepalive:" block under "server: http:"`},
+	// ADR-108 Amendment 2: security never depends on the CLI version. A defective CLI is
+	// answered by revoking tokens on the server; the CLI only reports a version difference.
+	{"minimum_cli_version", "the server no longer sets a CLI version floor; a defective CLI is answered by revoking its tokens",
+		`remove the "minimum_cli_version:" line`},
 }
 
 // rejectRemovedSettings returns an error naming every removedSettings key data still sets.
