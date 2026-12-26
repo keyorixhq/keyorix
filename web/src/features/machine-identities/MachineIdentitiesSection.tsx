@@ -11,6 +11,7 @@ import {
     MachineIdentity,
     MachineIdentityType,
     MACHINE_IDENTITY_TYPES,
+    MACHINE_IDENTITY_TYPE_DESCRIPTIONS,
     isStaleMachineIdentity,
     STALE_MACHINE_IDENTITY_DAYS,
 } from '../../services/machineIdentities';
@@ -32,6 +33,7 @@ const typeLabel: Record<MachineIdentityType, string> = {
     service: 'Service',
     automation: 'Automation',
     other: 'Other',
+    agent: 'Agent',
 };
 
 const stateStyle = (state: string): React.CSSProperties => {
@@ -297,10 +299,10 @@ export const MachineIdentitiesSection: React.FC<{ projectId: number }> = ({ proj
                         value={identityType}
                         onChange={(e) => setIdentityType(e.target.value as MachineIdentityType)}
                         className="rounded-lg px-3 py-1.5 text-sm outline-hidden"
-                        style={selectStyle}
+                        style={{ ...selectStyle, maxWidth: '100%' }}
                     >
                         {MACHINE_IDENTITY_TYPES.map((t) => (
-                            <option key={t} value={t}>
+                            <option key={t} value={t} title={MACHINE_IDENTITY_TYPE_DESCRIPTIONS[t]}>
                                 {typeLabel[t]}
                             </option>
                         ))}
