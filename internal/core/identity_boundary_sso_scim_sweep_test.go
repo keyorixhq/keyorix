@@ -63,8 +63,12 @@ func identityBoundaryStore(t *testing.T) *store.LocalStorage {
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 	// AuditEvent: the email link writes auth.sso_linked in the claim's
-	// transaction and fails closed without the table.
-	require.NoError(t, db.AutoMigrate(&models.User{}, &models.AuditEvent{}))
+	// transaction and fails closed without the table. The role tables: the email
+	// link first checks the account for an administrator-tier role
+	// (refuseSSOEmailLinkOfAdmin) and refuses when it cannot read them.
+	require.NoError(t, db.AutoMigrate(&models.User{}, &models.AuditEvent{},
+		&models.Project{}, &models.Environment{}, &models.Role{}, &models.UserRole{},
+		&models.Group{}, &models.UserGroup{}, &models.GroupRole{}))
 	require.NoError(t, db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS uniq_users_email_folded_active "+
 		"ON users (email_folded) WHERE deleted_at IS NULL AND email <> ''").Error)
 	require.NoError(t, db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS uniq_users_username_folded_active "+
