@@ -151,9 +151,11 @@ update signing). The verifier uses the **embedded license public key**.
 
 ### 4.3 Anti-abuse (proportionate)
 
-- Optional binding to a `deployment_id` minted at init, so a license can't be trivially
-  copied between unrelated deployments. Mismatch → warning + audit, **not** a shutdown
-  (consistent with fail-safe).
+- Optional binding to a `deployment_id`. Mismatch → warning + audit, **not** a shutdown
+  (consistent with fail-safe). *As built:* the id is not minted at init; the operator sets
+  `license.deployment_id` (server) or `--deployment-id` (CLI), so the binding is a label for
+  audit and support, not a copy control (ADR-065, amendment of 2026-12-25). A server-generated
+  id is an input to the open licence-engine decision.
 - Expiry + signature defeat forgery/replay; no phone-home means no exfiltration channel.
 
 ### 4.4 CLI surface
@@ -167,7 +169,7 @@ update signing). The verifier uses the **embedded license public key**.
 |---|---|
 | Tampered bundle / image swap | `ed25519` manifest signature + per-component sha256; verify trusts only the embedded pinned key. |
 | Downgrade / version skip | `no-downgrade` + `min_upgrade_from` enforced on import. |
-| Forged or replayed license | `ed25519` signature + `not_after` + optional `deployment_id` binding. |
+| Forged or replayed license | `ed25519` signature + `not_after`; the optional `deployment_id` binding is a label, not a copy control (4.3). |
 | Signing-key compromise | Private keys never shipped; rotation via embedded `key_id` + transition window; fingerprints published out-of-band. HSM-backed issuance at scale. |
 | License lapse bricks prod | Fail-safe degrade-to-baseline; never destructive. |
 

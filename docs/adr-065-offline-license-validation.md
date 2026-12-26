@@ -53,6 +53,8 @@ baseline.
 **Anti-abuse (proportionate).** An optional `deployment_id` binds a license to one
 deployment; a mismatch degrades to baseline with a warning, it does **not** shut down.
 Expiry + signature defeat forgery and replay. No phone-home means no exfiltration channel.
+*(Amended 2026-12-25, see "deployment_id is a label" below: the binding names a deployment
+for audit and support; it does not stop a copy.)*
 
 **CLI.** `issue` (Keyorix-internal, signs with the offline license key; removed from the public CLI
 since, see the Amendment at the end) prints a token;
@@ -105,5 +107,20 @@ the server running.
   a production signing tool is planned (no date).
 - Maps onto the compliance posture as an entitlement/record control once Phase 2b surfaces
   license state in the dashboard + audit log.
+
+**Amendment (decision, 2026-12-25): `deployment_id` is a label for audit and support, not a
+copy control.** The value a bound licence is compared with is supplied by the operator of the
+host that runs the check: the server reads `license.deployment_id` from its own configuration
+(`internal/config/config_license.go:17`, passed to the gate in `server/wire_license.go:47`),
+and `keyorix bundle import` takes it from `--deployment-id` (`cli/cmd/bundle.go:103`, used at
+`cli/cmd/bundle.go:275`). The token payload is base64 JSON, so the bound id can be read from the
+token itself. Anyone who holds a bound licence can therefore make another install accept it by
+configuring the same id. `Evaluate` compares the two strings
+(`pkg/licenseverify/licenseverify.go:269-277`); that check catches a licence installed on the
+wrong deployment by mistake and names the intended deployment in audit and support, and it is
+not a control against copying. The code is unchanged. The alternative, an id the server
+generates at init and the CLI reads from the server so that it cannot be typed, is recorded as
+an input to the licence-engine decision, which is open. Source: FABLE-INFOSEC-SUPPLY-1 F2,
+decision D2 (a).
 
 **Amendment (docs correction, 2026-12-17):** the code is in `pkg/trust` and `pkg/licenseverify` (`internal/license` only re-exports it); `keyorix license issue` is no longer in the CLI (`install` and `status` remain), signing today is done with `scripts/airgap-proof/airgapkit` (test keys only), and a production signing tool is planned (no date). Found by TRUST-AUDIT-1; status and decision unchanged.
