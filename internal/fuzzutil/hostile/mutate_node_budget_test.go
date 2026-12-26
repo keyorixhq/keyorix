@@ -75,7 +75,7 @@ func TestMutateBodyCrossoverPastNodeCapIsRefused(t *testing.T) {
 func TestMutateBodyPostOpNodeCapBackstop(t *testing.T) {
 	var sb strings.Builder
 	sb.WriteString(`{"d":[`)
-	for i := 0; i < maxMutatedNodes+10; i++ {
+	for i := range maxMutatedNodes + 10 {
 		if i > 0 {
 			sb.WriteByte(',')
 		}
