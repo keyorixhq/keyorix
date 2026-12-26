@@ -170,9 +170,11 @@ const maxMutatedBody = 8 << 20
 // a Node and every op rebuilds the full node list (refs) and may clone a
 // subtree, so a tree under the byte cap can still cost hundreds of MB to work
 // on: 60000 copies of a 5-node object is ~300k nodes, 5 MB on the wire, and a
-// cross-copy doubles it: 335 MB allocated by the fake server. Those allocations are process-wide and were
-// charged to the connector by O4 (machine-token input ef92857c290d16c6, same
-// family as KFZ-2026-226 in the migrate copy). RULES.md amendment 17.
+// cross-copy doubles it: 335 MB allocated by the fake server. Those allocations
+// are process-wide and were charged to the connector by O4 (machine-token input
+// ef92857c290d16c6, same family as KFZ-2026-226 in the migrate copy). Ops that
+// clone a subtree (7, 14, 2) are checked against the cap before they build it;
+// the check after each op is a backstop. RULES.md amendment 17.
 const maxMutatedNodes = 200_000
 
 // MutateBody applies the program's JSON ops and truncation to a valid body.
@@ -205,8 +207,17 @@ func (p Program) MutateBody(valid []byte) []byte {
 	return out
 }
 
+// replacePastNodeCap reports whether replacing old with repl in the tree under
+// root would leave it past maxMutatedNodes. The walks stop at the cap, so this
+// costs O(maxMutatedNodes) however large the trees are; callers use it to refuse
+// a clone-introducing op before building the clone.
+func replacePastNodeCap(root, old, repl *Node) bool {
+	return root.nodeCount(maxMutatedNodes)-old.nodeCount(maxMutatedNodes)+repl.nodeCount(maxMutatedNodes) > maxMutatedNodes
+}
+
 // applyOp applies o to the tree. It returns false, leaving the tree unchanged,
-// only for an op that would allocate past maxMutatedBody while being built.
+// only for an op that would allocate past maxMutatedBody or maxMutatedNodes
+// while being built.
 func applyOp(root **Node, o Op) bool {
 	if *root == nil {
 		return true
@@ -221,6 +232,12 @@ func applyOp(root **Node, o Op) bool {
 	case 1: // delete
 		r.remove(root)
 	case 2: // type swap
+		if b%6 == 2 || b%6 == 3 {
+			// The wrapper holds a clone of n: one node more than the tree has now.
+			if replacePastNodeCap(*root, n, &Node{K: KArr, Kids: []*Node{n}}) {
+				return false
+			}
+		}
 		switch b % 6 {
 		case 0:
 			r.set(root, &Node{K: KStr, S: "0"})
@@ -346,6 +363,9 @@ func applyOp(root **Node, o Op) bool {
 		}
 	case 14: // crossover: copy another subtree here
 		src := all[b%len(all)]
+		if replacePastNodeCap(*root, n, src.n) {
+			return false // refused unapplied, as for op 7
+		}
 		r.set(root, clone(src.n))
 	}
 	return true
