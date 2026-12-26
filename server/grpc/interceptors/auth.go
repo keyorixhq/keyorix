@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/keyorixhq/keyorix/internal/addrbudget"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/ratelimitmetrics"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -310,8 +311,11 @@ func withAgentPolicyContext(ctx context.Context, userCtx *UserContext) context.C
 // Called from both the unary (AuthInterceptor) and stream (StreamAuthInterceptor)
 // paths via this shared function, so G41's failed-auth-hammering gap is closed
 // once for both RPC styles rather than needing a chain reorder on either side.
-func grpcAuthFailure(ctx context.Context) error {
-	if !recordGRPCTokenAuthFailure(PeerIP(ctx)) {
+//
+// AUTH-BUDGET-EXACT-1: t is the ticket authenticateRequest got from the
+// limiter's Admit before the lookup; a ticket that reserved a token has paid.
+func grpcAuthFailure(t addrbudget.Ticket) error {
+	if !globalGRPCTokenAuthFailureLimiter.Fail(t) {
 		ratelimitmetrics.Reject(ratelimitmetrics.GRPCFailedAuthIP)
 		return status.Error(codes.ResourceExhausted, "too many invalid token attempts")
 	}
@@ -355,11 +359,32 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
 		return nil, nil, status.Errorf(codes.Unauthenticated, "Missing token")
 	}
 
+	// AUTH-BUDGET-EXACT-1 (F2): ask the peer's failed-token budget BEFORE the
+	// store lookup. A peer that has spent it is refused here without database
+	// work; until then nothing is reserved (addrbudget.FailureLimiter). A
+	// lookup that does not end in an invalid-token answer hands a reserved
+	// token back, so a valid token costs nothing.
+	ticket, admitted := globalGRPCTokenAuthFailureLimiter.Admit(PeerIP(ctx))
+	if !admitted {
+		ratelimitmetrics.Reject(ratelimitmetrics.GRPCFailedAuthIP)
+		return nil, nil, status.Error(codes.ResourceExhausted, "too many invalid token attempts")
+	}
+	failed := false
+	defer func() {
+		if !failed {
+			globalGRPCTokenAuthFailureLimiter.Refund(ticket)
+		}
+	}()
+	authFailure := func() error {
+		failed = true
+		return grpcAuthFailure(ticket)
+	}
+
 	// A machine-identity token (ADR-030) authenticates as a machine principal — no
 	// owning user, no admin bypass downstream (AuthorizePrincipal resolves machine
 	// roles). Routed by prefix, fails closed.
 	if strings.HasPrefix(token, machineTokenPrefix) {
-		return validateGRPCMachineToken(ctx, coreService, token)
+		return validateGRPCMachineToken(ctx, coreService, token, authFailure)
 	}
 
 	// Validate the token (existence + expiry/revocation) and resolve the user. A
@@ -384,7 +409,7 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
 		if core.IsAuthTransient(err) {
 			return nil, nil, status.Error(codes.Unavailable, "authentication temporarily unavailable, please retry")
 		}
-		return nil, nil, grpcAuthFailure(ctx)
+		return nil, nil, authFailure()
 	}
 
 	// Session tokens: every per-session fact comes from ONE read of the session
@@ -495,7 +520,7 @@ func identityLoadRefusal(err error) error {
 	return status.Error(codes.Internal, "failed to resolve user identity")
 }
 
-func validateGRPCMachineToken(ctx context.Context, coreService *core.KeyorixCore, token string) (*UserContext, *core.PATRestriction, error) {
+func validateGRPCMachineToken(ctx context.Context, coreService *core.KeyorixCore, token string, authFailure func() error) (*UserContext, *core.PATRestriction, error) {
 	machine, roles, restriction, credID, err := coreService.ValidateMachineToken(ctx, token)
 	if err != nil {
 		// #2748: a storage failure resolving the (otherwise valid) machine
@@ -507,7 +532,7 @@ func validateGRPCMachineToken(ctx context.Context, coreService *core.KeyorixCore
 		if core.IsAuthTransient(err) {
 			return nil, nil, status.Error(codes.Unavailable, "authentication temporarily unavailable, please retry")
 		}
-		return nil, nil, grpcAuthFailure(ctx)
+		return nil, nil, authFailure()
 	}
 	uc := &UserContext{
 		Username:            machine.Name,

@@ -55,9 +55,7 @@ func setupAuthHelper(t *testing.T) *testhelper.RBACTestHelper {
 func isolateGRPCAuthFailureLimiter(t *testing.T) {
 	t.Helper()
 	prev := globalGRPCTokenAuthFailureLimiter
-	globalGRPCTokenAuthFailureLimiter = &grpcIPFailureLimiter{
-		limiters: make(map[string]*grpcPrincipalBucket),
-	}
+	globalGRPCTokenAuthFailureLimiter = newGRPCTokenAuthFailureLimiter()
 	t.Cleanup(func() { globalGRPCTokenAuthFailureLimiter = prev })
 }
 
