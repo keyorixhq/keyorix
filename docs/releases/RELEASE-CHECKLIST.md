@@ -197,7 +197,17 @@ scripts/preflight.sh
 ## 2. Rehearse the build on your machine (nothing is published)
 
 Needs Go 1.27.5, Node 22, pnpm 11, `cyclonedx-gomod` v1.10.0 and the lockfile-pinned
-cdxgen (`npm ci --ignore-scripts`). About 15 minutes cold.
+cdxgen (`npm ci --ignore-scripts`). About 15 minutes cold in a clean clone. Measured
+2026-12-26 (RC-098-GATE-RERUN-2, macOS arm64, Node 26 and pnpm 12, which also built the web UI):
+about 80 minutes in a working tree that also held 1.4 GB of untracked files (`dist/`,
+`node_modules/`, drill scratch). The CLI and server SBOMs hash the whole repository directory as a
+local module (see the Makefile comment above them), about 10 minutes each at first, so keep the
+tree clean or use a fresh clone.
+
+**`deploy/trust/` holds no keys yet, so `make release` stops at `trust-keys-check` on a plain
+checkout** (`docs/operations/trust-key-custody.md`), and so does the tag-time `release.yml`
+(it runs `make release` with no key override). Commit the custodian's `update.pub` and
+`license.pub` before the tag, or rehearse with a throwaway pair as in the native rehearsal below.
 
 ```sh
 git switch --detach origin/main            # the commit you are about to tag
@@ -258,6 +268,26 @@ scripts/release/binary-readback.sh sbom dist/keyorix-server_$(go env GOOS)_$(go 
 Run `sbom` once per binary that runs on the build host (cross-compiled binaries report their
 modules too: `go version -m` reads any Go binary). `scripts/release/binary-readback.sh
 --self-test` calibrates both comparisons against a native build.
+
+**Verify the artifacts the way a customer does, offline, and check the trust-key fingerprints.**
+`keyorix verify-release dist` hashes every file against `checksums.txt` and must print
+`CHECKSUMS OK: N files match checksums.txt.`, with N the line count of `checksums.txt`; it also fails on any extra file in `dist/` (a stray directory made by
+a tool counts), and without `--trusted-root` it prints `SIGNATURE NOT VERIFIED`, which is expected
+for a rehearsal (no Sigstore signature exists before the tag). The embedded keys must equal the
+fingerprints the custodian recorded at the key ceremony (TRUST-FP-CHECK-1, #6069): `make release`
+runs `scripts/release/trust-fingerprints.sh check` and, without `TRUST_FINGERPRINTS_REF=<file>`,
+prints `UNVERIFIED` and goes on. For the real release set the reference and make the gap fatal:
+
+```sh
+TRUST_FINGERPRINTS_REF=/path/to/fingerprints.ref TRUST_FINGERPRINTS_REQUIRED=1 \
+  PATH="$PWD/node_modules/.bin:$HOME/go/bin:$PATH" make release VERSION=vX.Y.Z
+keyorix verify-release dist
+sh scripts/release/trust-fingerprints.sh check-binary dist/keyorix-server_$(go env GOOS)_$(go env GOARCH) /path/to/fingerprints.ref
+```
+
+Rehearsed 2026-12-26 with a throwaway pair: a matching reference passed, a wrong digest failed
+with `refusing the release build` (`check-binary`: `refusing the build`), no reference printed
+`UNVERIFIED`.
 
 The server takes `--version` (there is no `version` subcommand). The CLI prints the
 version only: commit and date are not stamped into it (by design, see the Makefile
