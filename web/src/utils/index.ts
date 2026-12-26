@@ -74,8 +74,32 @@ export function maskSensitiveData(value: string, visibleChars = 4): string {
     return value.slice(0, visibleChars) + '*'.repeat(value.length - visibleChars);
 }
 
+export const CLIPBOARD_NOT_CLEARED_NOTICE =
+    'Keyorix could not clear the clipboard automatically. ' +
+    'The copied value may still be on your clipboard: copy something else to replace it.';
+
+const NOTICE_VISIBLE_MS = 15000;
+
+/** Shows a self-removing notice that does not depend on any React tree. */
+function showClipboardNotice(message: string): void {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'alert');
+    el.setAttribute('data-testid', 'clipboard-notice');
+    el.textContent = message;
+    el.style.cssText =
+        'position:fixed;bottom:16px;right:16px;max-width:360px;z-index:2147483647;padding:12px 16px;' +
+        'border-radius:8px;font-size:14px;background:var(--bg-surface,#fff);color:var(--text-primary,#111);' +
+        'border:1px solid var(--border,#ccc);box-shadow:0 4px 12px rgba(0,0,0,.2)';
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), NOTICE_VISIBLE_MS);
+}
+
 /**
- * Copies text to clipboard and clears it after a timeout
+ * Copies text to clipboard and, after a timeout, clears it unless a successful read
+ * shows the user has since copied something else. A read that fails (no
+ * clipboard-read permission, no user gesture) cannot verify, so the clear still
+ * runs: failing open would leave the secret on the clipboard. When the clear
+ * itself is refused, a visible notice says the value may still be on the clipboard.
  */
 export async function copyToClipboard(
     text: string,
@@ -84,12 +108,19 @@ export async function copyToClipboard(
     try {
         await navigator.clipboard.writeText(text);
 
-        // Clear clipboard after timeout
         setTimeout(async () => {
+            let current: string | null = null;
+            try {
+                current = await navigator.clipboard.readText();
+            } catch {
+                // Cannot verify: clear anyway.
+            }
+            if (current !== null && current !== text) return; // the user copied something else since
             try {
                 await navigator.clipboard.writeText('');
             } catch (error) {
                 console.warn('Failed to clear clipboard:', error);
+                showClipboardNotice(CLIPBOARD_NOT_CLEARED_NOTICE);
             }
         }, clearTimeout);
     } catch (error) {

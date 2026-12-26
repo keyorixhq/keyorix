@@ -1,0 +1,5 @@
+### Security
+- **The web UI no longer registers a service worker, and several small client-side leaks are closed.** The unused `sw.js` and its route are removed; the post-login `return_to` check now matches the server's `SanitizeReturnTo`; the login page prints an SSO failure reason only when it is one of the known reasons (otherwise a generic sentence); the copy-secret button now verifies the clipboard was cleared and shows a visible notice when it could not be; zustand devtools run only in dev builds; secret create, edit and rotate mutations are dropped from the React Query cache as soon as they finish.
+
+### Removed
+- **The web login page no longer offers a forgot-password form.** The server has no password-reset endpoint, so the form could not work. `/forgot-password` and `/reset-password` are no longer public routes. The login page now tells the user to ask an administrator, and points to the lost-admin runbook (`docs/operator/j5-lost-admin.md`) if the only administrator is locked out.

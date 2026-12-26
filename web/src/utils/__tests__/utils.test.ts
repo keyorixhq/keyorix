@@ -11,6 +11,7 @@ import {
     generateSecret,
     triggerBlobDownload,
     copyToClipboard,
+    CLIPBOARD_NOT_CLEARED_NOTICE,
     debounce,
     throttle,
     storage,
@@ -181,7 +182,13 @@ describe('triggerBlobDownload', () => {
 });
 
 describe('copyToClipboard', () => {
-    beforeEach(() => vi.useFakeTimers());
+    beforeEach(() => {
+        vi.useFakeTimers();
+        // mockReset, not mockClear: an unconsumed mock*Once must not leak into the next test.
+        vi.mocked(navigator.clipboard.writeText).mockReset();
+        vi.mocked(navigator.clipboard.readText).mockReset();
+        document.querySelectorAll('[data-testid="clipboard-notice"]').forEach((el) => el.remove());
+    });
     afterEach(() => {
         vi.useRealTimers();
         vi.restoreAllMocks();
@@ -192,6 +199,7 @@ describe('copyToClipboard', () => {
             .spyOn(navigator.clipboard, 'writeText')
             .mockResolvedValueOnce(undefined) // initial copy
             .mockResolvedValueOnce(undefined); // scheduled clear
+        vi.spyOn(navigator.clipboard, 'readText').mockResolvedValue('super-secret');
 
         await copyToClipboard('super-secret', 1000);
         expect(writeTextSpy).toHaveBeenNthCalledWith(1, 'super-secret');
@@ -205,11 +213,52 @@ describe('copyToClipboard', () => {
         vi.spyOn(navigator.clipboard, 'writeText')
             .mockResolvedValueOnce(undefined) // initial copy succeeds
             .mockRejectedValueOnce(new Error('clear failed')); // scheduled clear fails
+        vi.spyOn(navigator.clipboard, 'readText').mockResolvedValue('super-secret');
 
         await copyToClipboard('super-secret', 1000);
         await vi.advanceTimersByTimeAsync(1000);
 
         expect(warnSpy).toHaveBeenCalledWith('Failed to clear clipboard:', expect.any(Error));
+    });
+
+    it('does not clear the clipboard when it no longer holds the copied value (F7)', async () => {
+        const writeTextSpy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+        vi.spyOn(navigator.clipboard, 'readText').mockResolvedValue('something the user copied later');
+
+        await copyToClipboard('super-secret', 1000);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(writeTextSpy).toHaveBeenCalledTimes(1); // only the initial copy, no clear
+        expect(document.querySelector('[data-testid="clipboard-notice"]')).toBeNull();
+    });
+
+    it('still clears when the clipboard cannot be read (permission denied) (F7)', async () => {
+        const writeTextSpy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+        vi.spyOn(navigator.clipboard, 'readText').mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
+
+        await copyToClipboard('super-secret', 1000);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(writeTextSpy).toHaveBeenNthCalledWith(2, '');
+        expect(document.querySelector('[data-testid="clipboard-notice"]')).toBeNull();
+    });
+
+    it('shows a visible notice when the clear itself is refused (F7)', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.spyOn(navigator.clipboard, 'writeText')
+            .mockResolvedValueOnce(undefined) // initial copy succeeds
+            .mockRejectedValueOnce(new DOMException('Document is not focused', 'NotAllowedError')); // clear refused
+        vi.spyOn(navigator.clipboard, 'readText').mockRejectedValue(new DOMException('Document is not focused'));
+
+        await copyToClipboard('super-secret', 1000);
+        await vi.advanceTimersByTimeAsync(1000);
+
+        const notice = document.querySelector('[data-testid="clipboard-notice"]');
+        expect(notice?.getAttribute('role')).toBe('alert');
+        expect(notice?.textContent).toBe(CLIPBOARD_NOT_CLEARED_NOTICE);
+
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(document.querySelector('[data-testid="clipboard-notice"]')).toBeNull();
     });
 
     it('throws (wrapping the cause) when the initial copy itself fails', async () => {
