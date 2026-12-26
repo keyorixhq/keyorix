@@ -1,0 +1,1 @@
+TestAuditRestartUnfinished_CoreSinksRefuseFirst	internal/core/guards	#6082	new core-family scan (RESTART-UNFINISHED-GUARD-1): an audit row removal or key transition build without the unfinished-restart check; report-only until the first green nightly on main

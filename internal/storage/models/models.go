@@ -1339,6 +1339,12 @@ type DynamicSecretLease struct {
 	IssuedAt       time.Time
 	ExpiresAt      time.Time `gorm:"index:idx_lease_status_expiry"`
 	RevokedAt      *time.Time
+	// IssuedByUserID / IssuedByMachineIdentityID name who issued the lease (ADR-061
+	// Amendment 1 §4): at most one is set. Revoke-own compares them with the caller.
+	// NULL on a lease issued before the columns existed (or by an epoch-15 replica):
+	// such a lease is nobody's own, so only a secrets.write holder can revoke it.
+	IssuedByUserID            *uint
+	IssuedByMachineIdentityID *uint `gorm:"index"`
 }
 
 // BeforeSave normalises ExpiresAt to UTC so SQLite string comparisons are
