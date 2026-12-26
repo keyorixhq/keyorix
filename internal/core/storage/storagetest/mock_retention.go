@@ -5,6 +5,12 @@ import (
 	"time"
 )
 
+// DatabaseNow reports no database clock (as SQLite does), without an
+// expectation, so a purge under test keeps the core's own clock.
+func (m *MockStorage) DatabaseNow(ctx context.Context) (time.Time, bool, error) {
+	return time.Time{}, false, nil
+}
+
 func (m *MockStorage) PurgeDeletedSecretsBefore(ctx context.Context, before time.Time) (int64, error) {
 	args := m.Called(ctx, before)
 	return args.Get(0).(int64), args.Error(1)

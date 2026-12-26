@@ -10,6 +10,20 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
+// CheckSchemaEpochAtStart runs, read-only, the schema epoch and ADR-101
+// compatibility-floor check the server runs on every start, before it migrates
+// anything, and returns the error the server's start-up reports for a refusal
+// (same text, by construction: it is the wrapper migrateError applies to
+// migrateDatabase's refusal). It reads system_metadata and writes nothing.
+// `keyorix-server admin validate` uses it so it cannot pass a database the
+// server refuses to start on.
+func CheckSchemaEpochAtStart(db *gorm.DB) error {
+	if err := checkSchemaEpoch(db); err != nil {
+		return migrateError(&schemaCheckRefusal{err: err})
+	}
+	return nil
+}
+
 // InspectMigrationState reports, read-only, whether db's schema is up to
 // date with this binary (upToDate) and a human-readable detail. It is the
 // read-only counterpart to migrateDatabase for `keyorix-server admin

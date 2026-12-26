@@ -60,7 +60,7 @@ flowchart LR
   is no sandboxing, separate process, or separate container boundary
   between connector execution and the rest of the server today. Filed
   as [#2734](https://github.com/keyorixhq/keyorix/issues/2734)
-  (`threat-model-gap`) — this is a design-exploration gap, not a known
+  (`threat-model-gap`, closed NOT_PLANNED 2026-11-24) — this is a design-exploration gap, not a known
   exploit; whether the engineering cost of a sandboxed
   connector-execution model is worth it is a product decision for
   Andrei, not something this document prescribes.

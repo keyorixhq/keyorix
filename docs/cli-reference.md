@@ -6558,8 +6558,10 @@ checksums.txt is repeated, absolute or leaves the directory, or a file or checks
 a symlink. checksums.txt.sig, .pem, .sigstore.json and .bundle may sit in the directory
 unlisted.
 
-Without --trusted-root it does NOT check who produced checksums.txt and says
-SIGNATURE NOT VERIFIED.
+Without --trusted-root it does NOT check who produced checksums.txt, says
+SIGNATURE NOT VERIFIED and that only checksums were verified, and exits 0. In a script or
+pipeline that must not accept an unsigned release, add --require-signature: it exits 2
+without --trusted-root (nothing is checked), and with it a missing or bad signature exits 1.
 
 With --trusted-root \<file\> (a Sigstore trusted root copied from a connected host) it first
 verifies the Sigstore bundle over checksums.txt, offline: --bundle, or else
@@ -6590,6 +6592,7 @@ keyorix verify-release ./keyorix-v1.2.3 --trusted-root trusted_root.json --tag v
 | `--bundle` | `string` | — | Sigstore bundle over checksums.txt (default: checksums.txt.sigstore.json, else checksums.txt.bundle, in \<dir\>); needs --trusted-root |
 | `--certificate-identity` | `string` | — | required signing identity (certificate SAN), matched exactly; overrides the one --tag implies; needs --trusted-root |
 | `--certificate-oidc-issuer` | `string` | — | required OIDC issuer of the signing certificate, matched exactly (default https://token.actions.githubusercontent.com); needs --trusted-root |
+| `--require-signature` | — | — | exit non-zero unless the signature of checksums.txt was verified (refuses to run without --trusted-root); without it a checksums-only run exits 0 and says so |
 | `--tag` | `string` | — | release tag the files claim to be (vX.Y.Z); the signer must be the keyorix release workflow for this tag; needs --trusted-root |
 | `--trusted-root` | `string` | — | Sigstore trusted root JSON (copied from a connected host) to verify the checksums.txt signature bundle against, offline |
 

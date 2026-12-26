@@ -110,6 +110,7 @@ func testLicence(t *testing.T) (string, *trust.KeyRegistry) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testKey = priv
 	tok, err := licenseverify.Issue(licenseverify.License{
 		Licensee: "ACME", Features: []string{licenseverify.FeatureBilling}, DeploymentID: "dep-1",
 		IssuedAt: t0.Add(-275 * 24 * time.Hour), NotAfter: t0.Add(90 * 24 * time.Hour), KeyID: "k1",
@@ -130,9 +131,35 @@ func status(h *fakeHost, k *ClockMark) licenseverify.State {
 	return licenseverify.EvaluateWithClockMark(testTok, testReg, "dep-1", h.wall, 14*24*time.Hour, k.Mark()).State
 }
 
+// rollback is the gate's verdict, with keeper k's in-memory mark, on a licence that expires
+// exactly at host h's clock reading (no grace): the licence a clock set back to that reading
+// would revive. Since decision N1 (b) a clock more than a day behind the mark no longer
+// makes every licence invalid; the licence is judged at the mark less a day, so this one is
+// expired exactly when the mark has caught the set-back clock, and granting otherwise.
+func rollback(t *testing.T, h *fakeHost, k *ClockMark) licenseverify.State {
+	t.Helper()
+	tok, err := licenseverify.Issue(licenseverify.License{
+		Licensee: "ACME", Features: []string{licenseverify.FeatureBilling}, DeploymentID: "dep-1",
+		IssuedAt: h.wall.Add(-275 * 24 * time.Hour), NotAfter: h.wall, KeyID: "k1",
+	}, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return licenseverify.EvaluateWithClockMark(tok, testReg, "dep-1", h.wall, 0, k.Mark()).State
+}
+
+// seeded is a store whose first mark (at) is already recorded: an install past its first
+// ClockMarkStartConfirm of running.
+func seeded(at time.Time) *memStore {
+	s := &memStore{}
+	s.set(at)
+	return s
+}
+
 var (
 	testTok string
 	testReg *trust.KeyRegistry
+	testKey ed25519.PrivateKey
 )
 
 func setupLicence(t *testing.T) {
@@ -149,10 +176,11 @@ func observe(t *testing.T, k *ClockMark) {
 
 // TestClockMark_ClockSetBackAfterRecordedMarkDegrades is #5820's acceptance: the server runs
 // past the licence's expiry and grace, recording the mark; the host clock is set back into
-// the validity window and the server restarted. The licence degrades instead of reviving.
+// the validity window and the server restarted. The licence stays expired instead of
+// reviving: it is judged at the mark (N1 (b)), with the database untouched.
 func TestClockMark_ClockSetBackAfterRecordedMarkDegrades(t *testing.T) {
 	setupLicence(t)
-	store := &memStore{}
+	store := seeded(t0)
 	h := &fakeHost{wall: t0}
 	k := h.keeper(store)
 	observe(t, k)
@@ -174,8 +202,11 @@ func TestClockMark_ClockSetBackAfterRecordedMarkDegrades(t *testing.T) {
 	if st := licenseverify.EvaluateWithClockMark(testTok, testReg, "dep-1", h2.wall, 14*24*time.Hour, time.Time{}); !st.Grants() {
 		t.Fatalf("premise: without the mark the set-back clock revives the licence, got %s", st.State)
 	}
-	if got := status(h2, k2); got != licenseverify.StateInvalid {
-		t.Fatalf("clock set back after a recorded mark: state %s, want invalid", got)
+	if got := status(h2, k2); got != licenseverify.StateExpired {
+		t.Fatalf("clock set back after a recorded mark: state %s, want expired (judged at the mark)", got)
+	}
+	if logs := strings.Join(h2.logs, "\n"); !strings.Contains(logs, "WARNING: License clock mark") || !strings.Contains(logs, fmtMark(h2.wall)) {
+		t.Fatalf("a clock behind the mark must be logged as a WARNING naming it, got %q", h2.logs)
 	}
 	if !store.stored(t).Equal(h.wall) {
 		t.Fatalf("a set-back clock must not lower the stored mark: %s", store.stored(t))
@@ -183,7 +214,10 @@ func TestClockMark_ClockSetBackAfterRecordedMarkDegrades(t *testing.T) {
 }
 
 // TestClockMark_SkewWithinADayDoesNotDegrade: a host whose clock is up to a day behind the
-// recorded mark (another replica ahead, a restart after a small correction) keeps granting.
+// recorded mark (another replica ahead, a restart after a small correction) is judged at its
+// own clock with no WARNING; at 25 hours the licence is judged at the mark less a day: an
+// in-date one keeps granting with a WARNING, and one that expires at the host clock is
+// expired.
 func TestClockMark_SkewWithinADayDoesNotDegrade(t *testing.T) {
 	setupLicence(t)
 	store := &memStore{}
@@ -195,17 +229,30 @@ func TestClockMark_SkewWithinADayDoesNotDegrade(t *testing.T) {
 		if got := status(h, k); got != licenseverify.StateActive {
 			t.Fatalf("clock %s behind the mark: state %s, want active", behind, got)
 		}
+		if got := rollback(t, h, k); got != licenseverify.StateExpiringSoon {
+			t.Fatalf("clock %s behind the mark: a licence expiring at the clock is %s, want expiring_soon (judged at the clock)", behind, got)
+		}
+		if strings.Contains(strings.Join(h.logs, "\n"), "WARNING") {
+			t.Fatalf("clock %s behind the mark: no WARNING expected, got %q", behind, h.logs)
+		}
 	}
 	h := &fakeHost{wall: t0.Add(-25 * time.Hour)}
 	k := h.keeper(store)
 	observe(t, k)
-	if got := status(h, k); got != licenseverify.StateInvalid {
-		t.Fatalf("clock 25h behind the mark: state %s, want invalid", got)
+	if got := status(h, k); got != licenseverify.StateActive {
+		t.Fatalf("clock 25h behind the mark, licence in date: state %s, want active", got)
+	}
+	if got := rollback(t, h, k); got != licenseverify.StateExpired {
+		t.Fatalf("clock 25h behind the mark: a licence expiring at the clock is %s, want expired", got)
+	}
+	if !strings.Contains(strings.Join(h.logs, "\n"), "WARNING: License clock mark") {
+		t.Fatalf("clock 25h behind the mark must be logged as a WARNING, got %q", h.logs)
 	}
 }
 
-// TestClockMark_StartRecordsAndAdvancesOnlyForward: the first start records the host clock,
-// each hourly observation moves it forward, and a clock behind the mark never lowers it.
+// TestClockMark_StartRecordsAndAdvancesOnlyForward: the first start records the host clock
+// once it has run ClockMarkStartConfirm (F2), each hourly observation moves it forward, and
+// a clock behind the mark never lowers it.
 func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 	store := &memStore{}
 	h := &fakeHost{wall: t0}
@@ -214,12 +261,18 @@ func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 		t.Fatal("no mark before the first observation")
 	}
 	observe(t, k)
-	if !store.stored(t).Equal(t0) || !k.Mark().Equal(t0) {
-		t.Fatalf("first start: stored %s, memory %s, want %s", store.stored(t), k.Mark(), t0)
+	if store.found || !k.Mark().IsZero() {
+		t.Fatalf("first start: stored %v, memory %s, want nothing before %s", store.found, k.Mark(), ClockMarkStartConfirm)
+	}
+	h.advance(ClockMarkStartConfirm)
+	observe(t, k)
+	start := t0.Add(ClockMarkStartConfirm)
+	if !store.stored(t).Equal(start) || !k.Mark().Equal(start) {
+		t.Fatalf("first record: stored %s, memory %s, want %s", store.stored(t), k.Mark(), start)
 	}
 	h.advance(observeEvery)
 	observe(t, k)
-	if !store.stored(t).Equal(t0.Add(time.Hour)) {
+	if !store.stored(t).Equal(start.Add(time.Hour)) {
 		t.Fatalf("hourly record: stored %s", store.stored(t))
 	}
 	// A small step back (NTP correction of 30 minutes) does not lower it; the mark moves on
@@ -227,8 +280,8 @@ func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 	h.wall = h.wall.Add(-30 * time.Minute)
 	h.mono += observeEvery
 	observe(t, k)
-	if !store.stored(t).Equal(t0.Add(2 * time.Hour)) {
-		t.Fatalf("a clock behind the mark must not lower it: stored %s, want %s", store.stored(t), t0.Add(2*time.Hour))
+	if !store.stored(t).Equal(start.Add(2 * time.Hour)) {
+		t.Fatalf("a clock behind the mark must not lower it: stored %s, want %s", store.stored(t), start.Add(2*time.Hour))
 	}
 }
 
@@ -238,7 +291,7 @@ func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 	setupLicence(t)
 	t.Run("running server, jump corrected within a day", func(t *testing.T) {
-		store := &memStore{}
+		store := seeded(t0)
 		h := &fakeHost{wall: t0}
 		k := h.keeper(store)
 		observe(t, k)
@@ -281,7 +334,7 @@ func TestClockMark_ForwardJumpNeedsADay(t *testing.T) {
 		}
 	})
 	t.Run("jump that holds a day is recorded", func(t *testing.T) {
-		store := &memStore{}
+		store := seeded(t0)
 		h := &fakeHost{wall: t0}
 		k := h.keeper(store)
 		observe(t, k)
@@ -350,8 +403,8 @@ func TestClockMark_RecoveryAfterRecordedFutureMark(t *testing.T) {
 	h := &fakeHost{wall: t0}
 	k := h.keeper(store)
 	observe(t, k)
-	if got := status(h, k); got != licenseverify.StateInvalid {
-		t.Fatalf("premise: a recorded future mark degrades, got %s", got)
+	if got := status(h, k); got != licenseverify.StateExpired {
+		t.Fatalf("premise: a recorded future mark judges the licence there (expired), got %s", got)
 	}
 	store.set(t0) // the reset, replicas stopped
 	h2 := &fakeHost{wall: t0.Add(time.Minute)}
@@ -439,22 +492,24 @@ func TestClockMark_StorageFaults(t *testing.T) {
 
 	store.readErr = nil
 	observe(t, k)
-	if got := status(h, k); got != licenseverify.StateInvalid {
+	if got := rollback(t, h, k); got != licenseverify.StateExpired {
 		t.Fatalf("after the fault clears the stored mark applies: %s", got)
 	}
 	store.readErr = boom
 	_ = k.Observe(context.Background())
-	if !k.Mark().Equal(t0.Add(10*24*time.Hour)) || status(h, k) != licenseverify.StateInvalid {
+	if !k.Mark().Equal(t0.Add(10*24*time.Hour)) || rollback(t, h, k) != licenseverify.StateExpired {
 		t.Fatalf("a later read fault keeps the last known mark: %s", k.Mark())
 	}
 
 	store2 := &memStore{writeErr: boom}
 	h2 := &fakeHost{wall: t0}
 	k2 := h2.keeper(store2)
+	observe(t, k2) // a first start writes nothing before ClockMarkStartConfirm (F2)
+	h2.advance(ClockMarkStartConfirm)
 	if err := k2.Observe(context.Background()); !errors.Is(err, boom) {
 		t.Fatalf("write fault: err %v", err)
 	}
-	if !k2.Mark().Equal(t0) || store2.found {
+	if !k2.Mark().Equal(h2.wall) || store2.found {
 		t.Fatalf("write fault: memory %s stored %v, want the observation in memory only", k2.Mark(), store2.found)
 	}
 }
@@ -462,7 +517,7 @@ func TestClockMark_StorageFaults(t *testing.T) {
 // TestClockMark_RestoredOlderMarkIsRaised: an older backup restored under a running server
 // lowers the stored mark; the next observation writes the higher in-memory one back.
 func TestClockMark_RestoredOlderMarkIsRaised(t *testing.T) {
-	store := &memStore{}
+	store := seeded(t0)
 	h := &fakeHost{wall: t0}
 	k := h.keeper(store)
 	observe(t, k)
@@ -481,13 +536,16 @@ func TestClockMark_RestoredOlderMarkIsRaised(t *testing.T) {
 }
 
 // TestClockMark_UnreadableValueIsReplaced: a stored value that is not a time counts as no
-// mark (logged, never a crash or a degrade) and is replaced by the next record.
+// mark (logged, never a crash or a degrade) and is replaced by the first record, which waits
+// ClockMarkStartConfirm like a first start's (F2).
 func TestClockMark_UnreadableValueIsReplaced(t *testing.T) {
 	store := &memStore{val: "not-a-time", found: true}
 	h := &fakeHost{wall: t0}
 	k := h.keeper(store)
 	observe(t, k)
-	if !store.stored(t).Equal(t0) {
+	h.advance(ClockMarkStartConfirm)
+	observe(t, k)
+	if !store.stored(t).Equal(h.wall) {
 		t.Fatalf("stored %q, want the host clock", store.val)
 	}
 	if !strings.Contains(strings.Join(h.logs, "\n"), "not a time") {
@@ -518,7 +576,7 @@ func TestClockMark_HeldSetBackClockDegrades(t *testing.T) {
 	setupLicence(t)
 	expiry := t0.Add(90 * 24 * time.Hour) // testLicence's not_after
 	t.Run("clock held a day back", func(t *testing.T) {
-		store := &memStore{}
+		store := seeded(t0)
 		h := &fakeHost{wall: t0}
 		k := h.keeper(store)
 		observe(t, k)
@@ -539,8 +597,8 @@ func TestClockMark_HeldSetBackClockDegrades(t *testing.T) {
 			h.wall = held
 			observe(t, k)
 		}
-		if got := status(h, k); got != licenseverify.StateInvalid {
-			t.Fatalf("clock held at %s for two days: state %s, want invalid (mark %s)", held, got, k.Mark())
+		if got := rollback(t, h, k); got != licenseverify.StateExpired {
+			t.Fatalf("clock held at %s for two days: a licence expiring at the held clock is %s, want expired (mark %s)", held, got, k.Mark())
 		}
 		if want := reached.Add(48 * observeEvery); !store.stored(t).Equal(want) {
 			t.Fatalf("stored mark %s, want %s (the elapsed monotonic time)", store.stored(t), want)
@@ -548,8 +606,8 @@ func TestClockMark_HeldSetBackClockDegrades(t *testing.T) {
 		h2 := &fakeHost{wall: held}
 		k2 := h2.keeper(store)
 		observe(t, k2)
-		if got := status(h2, k2); got != licenseverify.StateInvalid {
-			t.Fatalf("restart with the held clock: state %s, want invalid", got)
+		if got := rollback(t, h2, k2); got != licenseverify.StateExpired {
+			t.Fatalf("restart with the held clock: a licence expiring at the held clock is %s, want expired", got)
 		}
 	})
 	t.Run("restart loop after a long shutdown", func(t *testing.T) {

@@ -75,6 +75,10 @@ func TestClockMark_RealStorageTwoReplicas(t *testing.T) {
 			ka := ha.keeper(storelib.NewLocalStorage(dbs[0]))
 			kb := hb.keeper(storelib.NewLocalStorage(dbs[1]))
 			reader := storelib.NewLocalStorage(dbs[1])
+			// The first mark is already recorded (a first start waits ClockMarkStartConfirm, F2).
+			if ok, err := reader.CompareAndSetSystemMetadata(ctx, ClockMarkKey, "", false, ha.wall.Format(time.RFC3339Nano)); err != nil || !ok {
+				t.Fatalf("seed mark: ok=%v err=%v", ok, err)
+			}
 			storedMark := func() time.Time {
 				raw, found, err := reader.GetSystemMetadata(ctx, ClockMarkKey)
 				if err != nil || !found {
@@ -122,8 +126,8 @@ func TestClockMark_RealStorageTwoReplicas(t *testing.T) {
 			hc := &fakeHost{wall: last.Add(-48 * time.Hour)}
 			kc := hc.keeper(storelib.NewLocalStorage(dbs[0]))
 			observe(t, kc)
-			if got := status(hc, kc); got != licenseverify.StateInvalid {
-				t.Fatalf("restart with the clock set back two days: state %s, want invalid", got)
+			if got := rollback(t, hc, kc); got != licenseverify.StateExpired {
+				t.Fatalf("restart with the clock set back two days: a licence expiring at the held clock is %s, want expired", got)
 			}
 			if !storedMark().Equal(last) {
 				t.Fatalf("a set-back restart must not lower the mark: %s", storedMark())
