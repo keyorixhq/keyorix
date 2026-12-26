@@ -12,8 +12,9 @@ import (
 	"github.com/keyorixhq/keyorix/pkg/textsafety"
 )
 
-// toolDefinitions is the static tool catalogue advertised via tools/list. Read-only by
-// design (ADR-061): no write/rotate/delete tools.
+// toolDefinitions is the static tool catalogue advertised via tools/list. No write,
+// rotate or delete tool; the only mutating tools are the lease issue and revoke-own
+// (ADR-061 A1 §4), under their own permission and with no renew.
 func toolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
@@ -52,7 +53,82 @@ func toolDefinitions() []map[string]any {
 				},
 			},
 		},
+		{
+			"name": "keyorix_issue_lease",
+			"description": "Lease a short-lived credential from a dynamic secret (a database role, a " +
+				"cloud credential) by a \"project/environment/config-name\" reference. The result is the " +
+				"lease id, its expiry and the credential as JSON. The credential is plaintext in your " +
+				"context until it expires; the gain is the bounded lifetime. The default lifetime is " +
+				"15 minutes and the server lowers a request above 1 hour. Revoke the lease with " +
+				"keyorix_revoke_lease when you are done. Every lease is audited.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"ref": map[string]any{
+						"type":        "string",
+						"description": "The dynamic secret reference: project/environment/config-name.",
+					},
+					"ttl_seconds": map[string]any{
+						"type":        "integer",
+						"description": "Optional lifetime in seconds; omit for the default.",
+					},
+				},
+				"required": []string{"ref"},
+			},
+		},
+		{
+			"name": "keyorix_revoke_lease",
+			"description": "Revoke a lease you issued with keyorix_issue_lease, by its lease id. " +
+				"Leases issued by anyone else cannot be revoked with it.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"lease_id": map[string]any{
+						"type":        "string",
+						"description": "The lease id returned by keyorix_issue_lease.",
+					},
+				},
+				"required": []string{"lease_id"},
+			},
+		},
+		{
+			"name": "keyorix_what_can_i_access",
+			"description": "Show what this agent identity may use: the secret references it can read " +
+				"(and whether the server releases their value to agents), the dynamic secrets it can " +
+				"lease from, and the lease lifetime limits. References and types only, never a value.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
 	}
+}
+
+// outputClass says what a tool's result can carry to the model.
+type outputClass int
+
+const (
+	outputUnclassified outputClass = iota
+	// outputMetadata: refs, types, ids, times, texts fixed in this package. Never a secret
+	// value or a lease credential.
+	outputMetadata
+	// outputValueOnGrant: a static secret value, and only when the server releases it to
+	// this identity by an explicit grant (ADR-061 A1 §2); the default policy refuses.
+	outputValueOnGrant
+	// outputLeaseCredential: the credential of a lease the caller just issued. ADR-061 A1 §4:
+	// "A lease is still a plaintext credential in the model's context until it expires."
+	outputLeaseCredential
+)
+
+// toolOutputs declares, for every tool in toolDefinitions, what its result can carry.
+// TestToolSurface_OutputClasses fails on a tool without an entry and on any tool other
+// than the two named above that declares a value or a credential.
+var toolOutputs = map[string]outputClass{
+	"keyorix_get_secret":        outputValueOnGrant,
+	"keyorix_list_secrets":      outputMetadata,
+	"keyorix_issue_lease":       outputLeaseCredential,
+	"keyorix_revoke_lease":      outputMetadata,
+	"keyorix_what_can_i_access": outputMetadata,
 }
 
 // callTool dispatches a tools/call request. A bad request shape is a JSON-RPC error; a
@@ -72,6 +148,12 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (map[stri
 		return s.toolGetSecret(ctx, p.Arguments), nil
 	case "keyorix_list_secrets":
 		return s.toolListSecrets(ctx, p.Arguments), nil
+	case "keyorix_issue_lease":
+		return s.toolIssueLease(ctx, p.Arguments), nil
+	case "keyorix_revoke_lease":
+		return s.toolRevokeLease(ctx, p.Arguments), nil
+	case "keyorix_what_can_i_access":
+		return s.toolWhatCanIAccess(ctx), nil
 	default:
 		return nil, &rpcError{Code: codeMethodNotFound, Message: "unknown tool: " + p.Name}
 	}
