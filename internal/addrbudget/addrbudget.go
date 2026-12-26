@@ -51,15 +51,15 @@ func Key(addr string) string {
 //
 // It is asked twice per credential check:
 //
-//   - Admit, BEFORE the store is asked. An address that has not spent its
-//     budget is admitted without a reservation, as before, so a burst of
-//     legitimate cache misses behind one address is never refused for being
-//     concurrent. Once the address has spent its budget, Admit reserves one
-//     token per lookup and refuses when there is none: a spent address costs
-//     no store work (F2), however many requests it sends at once.
-//   - Fail, when the store judged the credential invalid; Refund otherwise (a
-//     valid credential or a transient store error hands a reserved token back,
-//     so it costs nothing).
+//   - Admit, BEFORE the store is asked. Every lookup reserves one token and
+//     is refused when there is none: the reservation is the check, so however
+//     many requests arrive at once, at most the tokens left reach the store
+//     (F2), whether or not the address has failed before. More than burst
+//     simultaneous uncached lookups from one address therefore get refused
+//     until the ones in flight hand their tokens back.
+//   - Fail, when the store judged the credential invalid (the reserved token
+//     stays spent); Refund otherwise (a valid credential or a transient store
+//     error hands the token back, so it costs nothing).
 //
 // Bounded (F3): an entry whose bucket has refilled is the same as no entry and
 // is dropped from the least recently used end as new keys arrive, and beyond
@@ -79,9 +79,6 @@ type failureEntry struct {
 	key    string
 	tokens float64
 	at     time.Time // when tokens was last brought up to date
-	// spent is set when the bucket runs out and cleared when it is full
-	// again: while it is set, every lookup must reserve a token first.
-	spent bool
 }
 
 // Ticket is one admitted credential check, handed back to Fail or Refund.
@@ -109,16 +106,8 @@ func (l *FailureLimiter) Admit(addr string) (Ticket, bool) {
 	key := Key(addr)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	el, ok := l.byKey[key]
-	if !ok {
-		return Ticket{key: key}, true
-	}
-	e := el.Value.(*failureEntry)
+	e := l.touch(key)
 	l.refill(e)
-	if !e.spent {
-		return Ticket{key: key}, true
-	}
-	l.lru.MoveToFront(el)
 	if e.tokens < 1 {
 		return Ticket{}, false
 	}
@@ -138,13 +127,9 @@ func (l *FailureLimiter) Fail(t Ticket) bool {
 	e := l.touch(t.key)
 	l.refill(e)
 	if e.tokens < 1 {
-		e.spent = true
 		return false
 	}
 	e.tokens--
-	if e.tokens < 1 {
-		e.spent = true
-	}
 	return true
 }
 
@@ -200,9 +185,6 @@ func (l *FailureLimiter) refill(e *failureEntry) {
 		e.tokens = min(l.burst, e.tokens+d.Seconds()*l.perSecond)
 	}
 	e.at = now
-	if e.tokens >= l.burst {
-		e.spent = false
-	}
 }
 
 // full reports whether e's bucket has refilled, so dropping it changes

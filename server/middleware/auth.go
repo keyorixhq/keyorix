@@ -439,8 +439,8 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 	}
 
 	// AUTH-BUDGET-EXACT-1 (F2): the per-address failed-token budget is asked
-	// BEFORE the store lookup. Once the address has spent it, the request is
-	// refused here with no database work; until then nothing is reserved (see
+	// BEFORE the store lookup. Every lookup reserves a token, and with none
+	// left the request is refused here with no database work (see
 	// addrbudget.FailureLimiter). A cache hit above never gets here, so a
 	// client whose valid token is cached is served even while another client
 	// behind the same address keeps the budget spent.

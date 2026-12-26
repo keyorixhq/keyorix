@@ -91,9 +91,10 @@ func TestFailureLimiter_RefilledEntriesAreDropped(t *testing.T) {
 	assert.Equal(t, 1, l.Len())
 }
 
-// F2: once an address has spent its budget, Admit lets through at most one
-// lookup per refilled token however many arrive at once, and a lookup that
-// did not fail (valid token, transient error) hands its token back.
+// F2: every Admit reserves a token, so once an address has spent its budget
+// Admit lets through at most one lookup per refilled token however many
+// arrive at once, and a lookup that did not fail (valid token, transient
+// error) hands its token back.
 func TestFailureLimiter_SpentAddressAdmitsOnlyPaidLookups(t *testing.T) {
 	l := NewFailureLimiter(10, 1, 100)
 	now := time.Unix(1_700_000_000, 0)
@@ -101,12 +102,13 @@ func TestFailureLimiter_SpentAddressAdmitsOnlyPaidLookups(t *testing.T) {
 	l.SetClockForTest(func() time.Time { mu.Lock(); defer mu.Unlock(); return now })
 	const addr = "203.0.113.7:5555"
 
-	// Not spent: Admit reserves nothing, so concurrent cache misses are never
-	// refused for being concurrent.
+	// A lookup that hands its token back costs nothing, however many run
+	// one after another.
 	for range 50 {
 		tk, ok := l.Admit(addr)
 		require.True(t, ok)
-		assert.False(t, tk.reserved)
+		assert.True(t, tk.reserved)
+		l.Refund(tk)
 	}
 	for range 10 {
 		tk, _ := l.Admit(addr)
@@ -143,11 +145,14 @@ func TestFailureLimiter_SpentAddressAdmitsOnlyPaidLookups(t *testing.T) {
 	require.True(t, ok, "the refunded token is available again")
 	l.Refund(tk)
 
-	// Fully refilled: no longer spent, back to unreserved admission.
+	// Fully refilled: the whole budget of lookups is available again.
 	mu.Lock()
 	now = now.Add(20 * time.Second)
 	mu.Unlock()
-	tk, ok = l.Admit(addr)
-	require.True(t, ok)
-	assert.False(t, tk.reserved)
+	for i := range 10 {
+		_, ok = l.Admit(addr)
+		require.True(t, ok, "lookup %d", i)
+	}
+	_, ok = l.Admit(addr)
+	assert.False(t, ok)
 }

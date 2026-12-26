@@ -360,8 +360,8 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
 	}
 
 	// AUTH-BUDGET-EXACT-1 (F2): ask the peer's failed-token budget BEFORE the
-	// store lookup. A peer that has spent it is refused here without database
-	// work; until then nothing is reserved (addrbudget.FailureLimiter). A
+	// store lookup. Every lookup reserves a token; a peer with none left is
+	// refused here without database work (addrbudget.FailureLimiter). A
 	// lookup that does not end in an invalid-token answer hands a reserved
 	// token back, so a valid token costs nothing.
 	ticket, admitted := globalGRPCTokenAuthFailureLimiter.Admit(PeerIP(ctx))

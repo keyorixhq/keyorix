@@ -94,9 +94,12 @@ guessing by source address:
   simultaneous requests gets at most the limit through to the credential check. On the
   strict side, a simultaneous burst larger than what is left of the budget can get fewer
   than the limit through; a refused request costs the address nothing.
-- **Failed tokens are refused before the lookup.** Once an address has spent its
-  failed-token budget, a request with a token that is not cached is refused without a
-  database lookup, unless a refilled token (one per second) pays for it. A client behind
+- **Failed tokens are refused before the lookup.** A request with a token that is not
+  cached reserves one unit of the failed-token budget before the database lookup and hands
+  it back when the token is valid; with none left it is refused without a lookup. So more
+  than 10 simultaneous uncached lookups from one address or /64 get 429 until the ones in
+  flight finish, and once the budget is spent a refilled unit (one per second) pays for each
+  further lookup. A client behind
   the same address or /64 as an attacker who keeps the budget spent therefore waits up to
   about a second, or gets 429 and retries, for each token the server has not seen
   recently; a token it already used successfully is cached and served normally.

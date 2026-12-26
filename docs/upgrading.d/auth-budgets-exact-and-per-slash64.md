@@ -19,9 +19,11 @@ Nothing to configure. What changes for operators and clients:
   what is left can get fewer than the limit through. Requests one after another are admitted
   up to the limit, as before. A client that fires parallel logins from one address may see
   429 sooner than before.
-- **Failed-token 429 comes before the lookup.** Once an address has spent its failed-token
-  budget, a request whose token is not cached is answered 429 (gRPC `ResourceExhausted`)
-  without a database lookup, unless a refilled token pays for it. A legitimate client behind
+- **Failed-token 429 comes before the lookup.** Every request whose token is not cached
+  reserves one unit of the failed-token budget before the database lookup and hands it back
+  when the token is valid; with none left it is answered 429 (gRPC `ResourceExhausted`)
+  without a lookup. So more than 10 simultaneous uncached lookups from one address or /64 get
+  429 until the ones in flight finish; cached tokens are unaffected. A legitimate client behind
   the same address or /64 as such a caller may wait up to about a second, or get 429 and
   retry, for each uncached token; a token it already used successfully is served from the
   cache as before.
