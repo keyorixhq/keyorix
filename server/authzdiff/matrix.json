@@ -1097,7 +1097,9 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "ConnectReadableConnectorNames"
+        "ConnectListableConnectorNames",
+        "ConnectReadAuthorityFor",
+        "ProjectRequiresMFA"
       ],
       "guard_reach": [
         "Authorize"
@@ -1153,6 +1155,8 @@
       "mutating": true,
       "secret_reading": true,
       "core_entries": [
+        "AuthorizeConnectRead",
+        "ProjectRequiresMFA",
         "ReadFederatedSecret"
       ],
       "guard_reach": [
@@ -7239,8 +7243,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "AuthorizePrincipal",
-        "ConnectReadableConnectorNames",
+        "ConnectListableConnectorNames",
+        "ConnectReadAuthorityFor",
         "ProjectRequiresMFA"
       ],
       "guard_reach": [
@@ -7271,7 +7275,7 @@
       "mutating": false,
       "secret_reading": true,
       "core_entries": [
-        "AuthorizePrincipal",
+        "AuthorizeConnectRead",
         "ProjectRequiresMFA",
         "ReadFederatedSecret"
       ],
@@ -7778,6 +7782,23 @@
       "core_refusal": "none"
     },
     {
+      "core": "AuthorizeConnectRead",
+      "rest": [
+        "POST /api/v1/connect/{name}/secret:read"
+      ],
+      "grpc": [
+        "keyorix.v1.ConnectService.ReadSecret"
+      ],
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 2,
+      "infra": false,
+      "guards": [
+        "Authorize"
+      ],
+      "core_refusal": "none"
+    },
+    {
       "core": "AuthorizeLeaseRef",
       "rest": [
         "POST /api/v1/dynamic-secrets/issue"
@@ -7810,7 +7831,6 @@
         "keyorix.v1.BreakGlassService.RevokeBreakGlass",
         "keyorix.v1.ConnectService.CreateRefGrant",
         "keyorix.v1.ConnectService.DeleteRefGrant",
-        "keyorix.v1.ConnectService.ReadSecret",
         "keyorix.v1.DynamicSecretService.ClassifyConfig",
         "keyorix.v1.DynamicSecretService.CreateConfig",
         "keyorix.v1.DynamicSecretService.IssueLease",
@@ -7855,7 +7875,7 @@
       ],
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 101,
+      "reached_by_all_ops": 99,
       "infra": true,
       "guards": [
         "Authorize"
@@ -10039,6 +10059,7 @@
     {
       "core": "ProjectRequiresMFA",
       "rest": [
+        "POST /api/v1/connect/{name}/secret:read",
         "POST /api/v1/dynamic-secrets/configs",
         "POST /api/v1/dynamic-secrets/issue",
         "POST /api/v1/folders",
@@ -10095,7 +10116,7 @@
       ],
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 99,
+      "reached_by_all_ops": 101,
       "infra": true,
       "guards": null,
       "core_refusal": "none"

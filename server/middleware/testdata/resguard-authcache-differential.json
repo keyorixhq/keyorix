@@ -2,12 +2,12 @@
   "target": "authcache_differential",
   "platform": "linux",
   "factor": 4,
-  "seeds": 16,
+  "seeds": 18,
   "meters": {
     "alloc_bytes": {
-      "floor": 2315344,
-      "per_byte": 145926.66666666666,
-      "abs_max": 9261376
+      "floor": 10006776,
+      "per_byte": 208474.5,
+      "abs_max": 40027104
     },
     "cpu_ns": {
       "floor": 1278806000,
@@ -15,9 +15,9 @@
       "abs_max": 5115224000
     },
     "mallocs": {
-      "floor": 21783,
-      "per_byte": 1420,
-      "abs_max": 87132
+      "floor": 87758,
+      "per_byte": 1828.2916666666667,
+      "abs_max": 351032
     },
     "wall_ns": {
       "floor": 1717388859,

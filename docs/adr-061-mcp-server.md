@@ -6,9 +6,11 @@ Accepted. Amendment 1 (2026-12-17, accepted 2026-12-18, #5689) replaces the valu
 rule of `keyorix_get_secret`; see the end of this ADR. The release rule is implemented
 (§7 PRs 1 to 4: #5689, #5723 with #5852, #5853, #5854). §7 PR 5 is built: the server routes
 for an agent lease (issue by reference, revoke-own, no renew) and the "what can I access"
-route. §7 PR 8 (the CLI `--environment` flag for `grant-role` and `revoke-role`, the web
-identity type list) is built. The `keyorix-mcp` tools on the lease and access routes (§7 PR 6)
-are not built. §7 PR 7 is the documentation, without the lease part.
+route. §7 PR 6 is built: `keyorix-mcp` has the tools `keyorix_issue_lease`,
+`keyorix_revoke_lease` and `keyorix_what_can_i_access` on them. §7 PR 8 (the CLI
+`--environment` flag for `grant-role` and `revoke-role`, the web identity type list) is
+built. §7 PR 7 is the documentation and the threat model; the demo and walkthrough part is
+not done.
 
 ## Context
 
@@ -91,12 +93,14 @@ the refusal to widen a role an agent holds to an admin tier (#5852), the release
 §7 PR 5 is built (A1-LEASE-1): the lease's issuer columns (schema epoch 17),
 `POST /api/v1/dynamic-secrets/issue?ref=`, revoke-own, the agent TTL (900 s default,
 3600 s ceiling, no renew), an agent revoking only its own leases on every route, and
-`GET /api/v1/agent/access`. §7 PR 8 (`--environment` for `grant-role` and `revoke-role`, the
-web identity type list) is built. Not built: the `keyorix-mcp` tools on the lease and access
-routes (§7 PR 6). The "Decision"
+`GET /api/v1/agent/access`. §7 PR 6 is built (A1-LEASE-2): the three `keyorix-mcp` tools,
+the output-class test of the tool surface and the oracle test over the lease tools. §7 PR 8
+(`--environment` for `grant-role` and `revoke-role`, the web identity type list) is built.
+Not built: the demo.
+The "Decision"
 section above is the original v1 text; where it says a value is returned to any token
 that may read it, the rule in this amendment replaces it. The sections below are
-unchanged and describe the decision; they are not all in force until PR 6 lands.
+unchanged and describe the decision.
 
 ### 1. What ships today
 
