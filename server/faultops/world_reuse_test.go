@@ -159,6 +159,7 @@ func (w *faultWorld) rebuildTransport(tb tbLite) {
 		w.grpcSrv.Stop()
 	}
 
+	resetTokenAuthFailureBudgets()
 	handler, err := httpserver.NewRouter(faultWorldRouterConfig(), w.core)
 	if err != nil {
 		tb.Fatal(err)

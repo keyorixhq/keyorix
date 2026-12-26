@@ -143,6 +143,11 @@ func TestEveryUngatedWriteDeclaresRestrictedPATPolicy(t *testing.T) {
 		}
 		method, route := routeKeyMethodPath(key)
 		path := patGuardParamRe.ReplaceAllString(route, fmt.Sprint(w.canaryPID))
+		// Every route sends the expired and revoked personas from one address,
+		// which spends the failed-token budget; asked before the lookup, a spent
+		// budget would refuse a later route's freshly minted, uncached PAT with
+		// 429. This test is about the restricted-PAT table, not that budget.
+		resetTokenAuthFailureBudgets()
 		switch {
 		case !p.Allowed:
 			t.Run("refused "+key, func(t *testing.T) {

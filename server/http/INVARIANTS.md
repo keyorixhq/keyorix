@@ -136,6 +136,11 @@ Format: `INV-HTTP-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   closed as a follow-up). Guard: `TestLogin_ConcurrentBurst_RateLimitBoundsCredentialChecks`,
   `FuzzLoginThrottleConcurrency` (deterministic controlled-interleaving harness checking
   ground-truth `login_attempts` row counts, never wall-clock timing).
+  Correction, 2026-12-26 (AUTH-BUDGET-EXACT-1, report F1): reserving first did NOT close the
+  race. The check (`checkLoginRateLimit`) and the reservation were still two statements, a
+  simultaneous burst all passed the check, and 30 to 99 credential checks ran per window for a
+  budget of 10; this guard was green because it never asserted the ceiling. The property is
+  now held by the reservation being the check: `INV-HTTP-login-budget-reservation-is-the-check`.
 - **INV-HTTP-20** `FinishWebAuthnLogin` still reserves first (INV-HTTP-19), but releases the
   reservation when core reports `core.ErrWebAuthnLoginNotEvaluated` — a storage error before any
   verdict on the assertion (consuming the challenge or ceremony session, loading the user or

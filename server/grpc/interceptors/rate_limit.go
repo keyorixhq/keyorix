@@ -2,7 +2,6 @@ package interceptors
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"strconv"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/keyorixhq/keyorix/internal/addrbudget"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/ratelimitmetrics"
@@ -117,7 +117,7 @@ func grpcRateLimitKey(ctx context.Context) string {
 		}
 	}
 	if p, ok := peer.FromContext(ctx); ok {
-		return fmt.Sprintf("ip:%s", core.CanonicalIP(p.Addr.String()))
+		return "ip:" + addrbudget.Key(core.CanonicalIP(p.Addr.String()))
 	}
 	return "ip:unknown"
 }
@@ -164,7 +164,7 @@ func (rl *grpcRateLimiter) interceptStream(srv any, stream grpc.ServerStream, _ 
 }
 
 // grpcTokenAuthFailureBurst and globalGRPCTokenAuthFailureLimiter mirror the HTTP
-// stack's ipFailureLimiter (server/middleware/rate_limit.go, PAT-003): a per-IP
+// stack's globalTokenAuthFailureLimiter (server/middleware/rate_limit.go, PAT-003): a per-IP
 // budget on FAILED gRPC token-validation attempts, independent of the
 // per-PRINCIPAL budgets GRPCRateLimitInterceptor and StreamRateLimitInterceptor
 // enforce (G41 member 2).
@@ -184,53 +184,40 @@ func (rl *grpcRateLimiter) interceptStream(srv any, stream grpc.ServerStream, _ 
 // position at all, exactly mirroring how the HTTP stack keeps PrincipalRateLimit
 // (post-auth, per-principal) and the token-failure budget (inline in the auth
 // middleware itself, per-IP) as two separate, independently-scoped controls.
+//
+// AUTH-BUDGET-EXACT-1: the budget is an addrbudget.FailureLimiter, keyed by
+// addrbudget.Key (an IPv6 peer by its /64), capped at grpcTokenAuthFailureMaxKeys
+// addresses with least-recently-used eviction, and asked BEFORE the store lookup
+// (authenticateRequest), so a peer that has spent it gets ResourceExhausted
+// without database work.
 const grpcTokenAuthFailureBurst = 10
 
-type grpcIPFailureLimiter struct {
-	mu       sync.Mutex
-	limiters map[string]*grpcPrincipalBucket
-	requests uint64
-}
+// grpcTokenAuthFailureMaxKeys caps the peers the limiter tracks; eviction only
+// returns a budget early.
+const grpcTokenAuthFailureMaxKeys = 100_000
 
-var globalGRPCTokenAuthFailureLimiter = &grpcIPFailureLimiter{
-	limiters: make(map[string]*grpcPrincipalBucket),
+var globalGRPCTokenAuthFailureLimiter = newGRPCTokenAuthFailureLimiter()
+
+func newGRPCTokenAuthFailureLimiter() *addrbudget.FailureLimiter {
+	return addrbudget.NewFailureLimiter(grpcTokenAuthFailureBurst, 1, grpcTokenAuthFailureMaxKeys)
 }
 
 // recordGRPCTokenAuthFailure records a failed gRPC token-validation attempt for
 // the given source IP, returning false once the IP has exceeded its failure
 // budget (grpcTokenAuthFailureBurst, refilling at 1/s — same shape as HTTP's
-// tokenAuthFailureLimiter).
+// globalTokenAuthFailureLimiter). The auth path itself uses Admit and Fail
+// (grpcAuthFailure); this one-step form is for tests that only spend.
 func recordGRPCTokenAuthFailure(ip string) bool {
-	return globalGRPCTokenAuthFailureLimiter.allow(ip)
+	return globalGRPCTokenAuthFailureLimiter.Record(ip)
 }
 
-// #3429: allow() runs on every failed gRPC token validation and used to call
-// sweepLocked() every time, a full scan of the map under the one mutex, so a
-// flood from many source IPs (the case this limiter exists for) made the limiter
-// itself the bottleneck. Amortized like grpcRateLimiter.allow above and the HTTP
-// twin (ipFailureLimiter.allow, #G19): one sweep every
-// grpcPrincipalLimiterSweepEvery calls.
-func (l *grpcIPFailureLimiter) allow(ip string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.requests++
-	if l.requests%grpcPrincipalLimiterSweepEvery == 0 {
-		l.sweepLocked()
-	}
-	b, ok := l.limiters[ip]
-	if !ok {
-		b = &grpcPrincipalBucket{limiter: rate.NewLimiter(rate.Limit(1), grpcTokenAuthFailureBurst)}
-		l.limiters[ip] = b
-	}
-	b.lastSeen = time.Now()
-	return b.limiter.Allow()
-}
-
-func (l *grpcIPFailureLimiter) sweepLocked() {
-	cutoff := time.Now().Add(-grpcPrincipalLimiterIdleTTL)
-	for k, b := range l.limiters {
-		if b.lastSeen.Before(cutoff) {
-			delete(l.limiters, k)
-		}
-	}
+// ResetGRPCTokenAuthFailureLimiterForTest is the gRPC twin of
+// middleware.ResetTokenAuthFailureLimiterForTest. Test servers in one process
+// share globalGRPCTokenAuthFailureLimiter and all dial over bufconn from the same
+// peer, and since the budget is asked before the lookup (AUTH-BUDGET-EXACT-1) a
+// budget an earlier test spent refuses a later test's valid uncached token. A
+// harness that builds a fresh server calls this to start with a full budget. It
+// only empties the map; production code never calls it.
+func ResetGRPCTokenAuthFailureLimiterForTest() {
+	globalGRPCTokenAuthFailureLimiter.Reset()
 }

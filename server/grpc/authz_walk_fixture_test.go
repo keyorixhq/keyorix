@@ -120,8 +120,9 @@ func (m walkMethod) isWrite() bool { return hasVerb(m.name, walkWriteVerbs) }
 
 // --- fake peer addresses ---------------------------------------------------
 //
-// interceptors.grpcIPFailureLimiter is process-global, keyed by peer IP, and
-// allows only 10 invalid-token attempts per IP. Every bufconn peer is the same
+// interceptors.globalGRPCTokenAuthFailureLimiter is process-global, keyed by
+// peer address (an IPv4 address; an IPv6 /64), and allows only 10 invalid-token
+// attempts per address. Every bufconn peer is the same
 // "bufconn" key, so a walk that sends hundreds of bad credentials would be
 // answered ResourceExhausted instead of Unauthenticated. Each connection the
 // walks open is therefore accepted with its own distinct fake RemoteAddr.

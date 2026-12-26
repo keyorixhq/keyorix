@@ -96,7 +96,7 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
 			// keys on wouldn't exist yet. The actual gap this left — an attacker hammering
 			// bad credentials was never throttled, since a failed Auth call never reaches
 			// this interceptor — is closed separately and independently of chain order: a
-			// per-IP failed-auth budget (recordGRPCTokenAuthFailure /
+			// per-address failed-auth budget (globalGRPCTokenAuthFailureLimiter /
 			// grpcTokenAuthFailureBurst, see interceptors/rate_limit.go) is checked inline
 			// inside authenticateRequest itself, the function both AuthInterceptor and
 			// StreamAuthInterceptor call — mirroring the HTTP stack's own split between

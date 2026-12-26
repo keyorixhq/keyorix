@@ -22,6 +22,9 @@ Population: 389 REST routes (214 in scope), 89 gRPC methods (47 in scope).
 | `AddProjectMember` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize | POST /api/v1/projects/{id}/members | — | no gRPC |
 | `AddSecretDependency` | Y |  | typed | Authorize | POST /api/v1/secrets/{id}/dependencies | — | no gRPC |
 | `AddUserToGroup` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize | POST /api/v1/groups/{id}/members | keyorix.v1.GroupService.AddGroupMember |  |
+| `AdmitLoginAttempt` | Y |  | none |  | DELETE /api/v1/auth/webauthn/credentials/{id}<br>POST /api/v1/auth/change-password<br>POST /api/v1/auth/mfa/activate<br>POST /api/v1/auth/mfa/disable<br>POST /api/v1/auth/mfa/recovery-codes/regenerate<br>POST /api/v1/auth/mfa/stepup<br>POST /api/v1/auth/webauthn/register/finish<br>POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/refresh<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/begin<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/begin<br>POST /auth/webauthn/passwordless/finish<br>PUT /api/v1/auth/profile | — | no gRPC |
+| `AdmitPasswordResetAttempt` | Y |  | none |  | POST /auth/password-reset | — | no gRPC |
+| `AdmitSSOBeginAttempt` | Y |  | none |  | GET /auth/saml/{provider}/login<br>GET /auth/sso/{provider}/login | — | no gRPC |
 | `AlertNewAnomalies` | Y |  | none |  | POST /api/v1/admin/jobs/anomaly-alerts | — | no gRPC |
 | `ApplyTemplate` | Y |  | none |  | POST /api/v1/secret-templates/{id}/apply | — | no gRPC |
 | `ApproveAccessRequestWithExpiry` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize | PUT /api/v1/projects/{id}/access-requests/{requestId} | — | no gRPC |
@@ -197,9 +200,7 @@ Population: 389 REST routes (214 in scope), 89 gRPC methods (47 in scope).
 | `RecordHygieneTrendPoint` | Y |  | none |  | POST /api/v1/admin/jobs/record-hygiene-snapshot | — | no gRPC |
 | `RecordLogin` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `RecordNotedSecretReadDenial` |  |  | none |  | — | keyorix.v1.SecretService.GetSecretValue | no REST |
-| `RecordPasswordResetAttempt` | Y |  | none |  | POST /auth/password-reset | — | no gRPC |
 | `RecordPostVerdictLoginFailure` | Y |  | none |  | POST /auth/login | — | no gRPC |
-| `RecordSSOBeginAttempt` | Y |  | none |  | GET /auth/saml/{provider}/login<br>GET /auth/sso/{provider}/login | — | no gRPC |
 | `RefreshSession` | Y |  | none |  | POST /auth/refresh | — | no gRPC |
 | `RegenerateMFARecoveryCodes` | Y |  | typed |  | POST /api/v1/auth/mfa/recovery-codes/regenerate | — | no gRPC |
 | `ReissueOneTimePassword` | Y |  | none | Authorize | POST /api/v1/users/{id}/reissue-one-time-password | keyorix.v1.UserService.ReissueOneTimePassword |  |
@@ -224,7 +225,6 @@ Population: 389 REST routes (214 in scope), 89 gRPC methods (47 in scope).
 | `RequirePasswordReset` | Y |  | none | Authorize | POST /api/v1/users/{id}/require-password-reset | — | no gRPC |
 | `ResendAccountSetupLink` | Y |  | none | Authorize | POST /api/v1/users/{id}/resend-setup-link | — | no gRPC |
 | `ResendInvitationLink` | Y |  | none |  | POST /api/v1/projects/{id}/invitations/{invitationId}/resend | — | no gRPC |
-| `ReserveLoginAttempt` | Y |  | none |  | DELETE /api/v1/auth/webauthn/credentials/{id}<br>POST /api/v1/auth/change-password<br>POST /api/v1/auth/mfa/activate<br>POST /api/v1/auth/mfa/disable<br>POST /api/v1/auth/mfa/recovery-codes/regenerate<br>POST /api/v1/auth/mfa/stepup<br>POST /api/v1/auth/webauthn/register/finish<br>POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/refresh<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/begin<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/begin<br>POST /auth/webauthn/passwordless/finish<br>PUT /api/v1/auth/profile | — | no gRPC |
 | `RestoreEnvironment` | Y |  | typed |  | POST /api/v1/projects/{projectId}/environments/{id}/restore | — | no gRPC |
 | `RestoreGroup` | Y |  | typed | Authorize | POST /api/v1/groups/{id}/restore | keyorix.v1.GroupService.RestoreGroup |  |
 | `RestoreProject` | Y |  | typed | Authorize | POST /api/v1/projects/{id}/restore | — | no gRPC |

@@ -80,6 +80,7 @@ func buildGuardParityWorld(t *testing.T) *guardParityWorld {
 	t.Helper()
 	require.NoError(t, i18n.InitializeForTesting())
 	t.Cleanup(i18n.ResetForTesting)
+	resetTokenAuthFailureBudgets()
 
 	db := sqlitetest.OpenWithConfig(t, "kxtest_", &gorm.Config{Logger: logger.Discard})
 	if sqlDB, e := db.DB(); e == nil {
