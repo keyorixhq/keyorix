@@ -450,6 +450,14 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 		tooManyRequestsResponse(w, "too many invalid token attempts")
 		return
 	}
+	// A lookup that panics (recovered further out) settles nothing below:
+	// hand the reserved token back, as the gRPC interceptor does.
+	settled := false
+	defer func() {
+		if !settled {
+			globalTokenAuthFailureLimiter.Refund(ticket)
+		}
+	}()
 
 	// Slow path: DB lookup. Capture the start time BEFORE the DB read so a
 	// concurrent revoke landing during validation is recognized as "after" us and
@@ -477,6 +485,7 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 			// many legitimate callers sharing one NAT/egress IP retrying during a
 			// shared blip would otherwise trip tokenAuthFailureBurst and start
 			// getting 429'd once the backend is already healthy again.
+			settled = true
 			globalTokenAuthFailureLimiter.Refund(ticket)
 			serviceUnavailableResponse(w, "authentication temporarily unavailable, please retry")
 			return
@@ -485,6 +494,7 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 		cacheSet(key, tokenCacheEntry{userCtx: nil, expiresAt: time.Now().Add(invalidTokenTTL)})
 		// Rate-limit by source IP: after tokenAuthFailureBurst failures the IP is
 		// throttled at 1 failure/s to mitigate token brute-forcing (PAT-003).
+		settled = true
 		if !globalTokenAuthFailureLimiter.Fail(ticket) {
 			ratelimitmetrics.Reject(ratelimitmetrics.FailedAuthIP)
 			tooManyRequestsResponse(w, "too many invalid token attempts")
@@ -494,6 +504,7 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 		return
 	}
 	// The store judged the token valid: a token Admit reserved goes back.
+	settled = true
 	globalTokenAuthFailureLimiter.Refund(ticket)
 
 	// Session tokens (not PAT / machine / OIDC-JWT — same prefix check as

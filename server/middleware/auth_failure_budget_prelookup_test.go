@@ -45,6 +45,8 @@ func refillBound(elapsed time.Duration) int32 { return int32(elapsed/time.Second
 func TestHandleAuthRequest_SpentFailureBudgetSkipsStoreLookup(t *testing.T) {
 	ResetTokenAuthFailureLimiterForTest()
 	t.Cleanup(ResetTokenAuthFailureLimiterForTest)
+	// A second run (-count>1) must not hit the first run's cache entries.
+	resetTokenCacheForTest(t)
 
 	var lookups atomic.Int32
 	handler := authenticationWithValidator(countingValidator{lookups: &lookups}, nil)(

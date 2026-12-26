@@ -39,6 +39,8 @@ func (v slowCountingValidator) ValidatePATToken(ctx context.Context, token strin
 func TestHandleAuthRequest_FreshAddressConcurrentBurstBoundedLookups(t *testing.T) {
 	ResetTokenAuthFailureLimiterForTest()
 	t.Cleanup(ResetTokenAuthFailureLimiterForTest)
+	// A second run (-count>1) must not hit the first run's cache entries.
+	resetTokenCacheForTest(t)
 
 	var lookups atomic.Int32
 	handler := authenticationWithValidator(slowCountingValidator{countingValidator{lookups: &lookups}}, nil)(
