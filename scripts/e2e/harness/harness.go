@@ -619,11 +619,15 @@ const maxPortRetries = 5
 // WaitHealthy polls s.BaseURL/health until it answers 200 with s's own
 // instance_nonce, fatally killing the process and dumping its log on
 // timeout. Retries on a freshly chosen port (up to maxPortRetries times) if
-// s's own child exits before ever answering healthy -- the expected shape
-// of a lost FreeTCPPort race (#2459). Fatals immediately, without retrying,
-// if a 200 EVER answers with a different nonce: that means a different,
-// already-healthy process is bound to this exact port right now, and
-// silently treating it as "our" server is exactly the bug #2459 reported.
+// s's own child exits before ever answering healthy with a bind failure in
+// its log -- the shape of a lost FreeTCPPort race (#2459). A child that
+// exits for any other reason (a config refusal, a missing key) fails at
+// once with its exit status and the last earlyExitTailLines of its output:
+// retrying it only repeated the refusal and reported it as a port race.
+// Fatals immediately, without retrying, if a 200 EVER answers with a
+// different nonce: that means a different, already-healthy process is bound
+// to this exact port right now, and silently treating it as "our" server is
+// exactly the bug #2459 reported.
 func WaitHealthy(t *testing.T, s *Server) {
 	t.Helper()
 	for attempt := 1; ; attempt++ {
@@ -641,9 +645,14 @@ func WaitHealthy(t *testing.T, s *Server) {
 		}
 
 		if errors.Is(err, errBindLostRace) {
+			logBytes, _ := os.ReadFile(s.LogPath)
+			if !childLostBindRace(logBytes) {
+				t.Fatalf("keyorix-server (%s) exited before answering healthy (%v) and its log shows no bind failure, so this is not a free-port race and is not retried; last %d lines of its output:\n%s",
+					s.Backend.Name, s.exitErr, earlyExitTailLines, logTail(logBytes, earlyExitTailLines))
+			}
 			if attempt >= maxPortRetries {
-				logBytes, _ := os.ReadFile(s.LogPath)
-				t.Fatalf("keyorix-server (%s) lost the free-port race %d times in a row; last log:\n%s", s.Backend.Name, maxPortRetries, logBytes)
+				t.Fatalf("keyorix-server (%s) lost the free-port race %d times in a row; last %d lines of its output:\n%s",
+					s.Backend.Name, maxPortRetries, earlyExitTailLines, logTail(logBytes, earlyExitTailLines))
 			}
 			newPort := FreeTCPPort(t)
 			RewritePort(t, s.Dir, newPort)

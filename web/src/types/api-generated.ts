@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * Invalidate the supplied bearer token
-         * @description Invalidate the current session token, logging the user out immediately.
+         * @description Invalidate the current session token, logging the user out immediately, and end every MFA step-up grant of the user (ADR-135 D3), also when other sessions stay live.
          */
         post: operations["authLogout"];
         delete?: never;
@@ -300,7 +300,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke one of the caller's sessions
-         * @description Revoke a specific active session by ID, immediately invalidating its token.
+         * @description Revoke a specific active session by ID, immediately invalidating its token, and end every MFA step-up grant of the user (ADR-135 D3).
          */
         delete: operations["revokeSession"];
         options?: never;
@@ -507,7 +507,7 @@ export interface paths {
         put?: never;
         /**
          * Re-verify TOTP/recovery code to open a restricted-secret read window
-         * @description Re-verify the caller's TOTP (or a recovery code) without a full re-login. On success, opens a 15-minute server-side window permitting reads of "restricted" classified secrets. Blocked under impersonation.
+         * @description Re-verify the caller's TOTP (or a recovery code) without a full re-login. On success, opens a 15-minute server-side window permitting reads of "restricted" classified secrets. A logout or own session revoke ends the window early. Blocked under impersonation. A TOTP code sent with a session also marks that session, and only that one, as signed in with a second factor, so projects that require MFA admit it (ADR-135 D2); a recovery code does not. data.session_second_factor says whether the session was marked. 403 SecondFactorNotEnrolled: no authenticator app is enrolled, enrol first. 403 SessionCannotConfirmSecondFactor: an impersonation or setup-only session.
          */
         post: operations["mfaStepUp"];
         delete?: never;
@@ -3291,6 +3291,66 @@ export interface paths {
          * @description Added for ADR-108 PR 1 (thin CLI `dynamic-secret revoke`) — see listDynamicSecretConfigs above.
          */
         post: operations["revokeDynamicSecretLease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dynamic-secrets/issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a lease from a config named by reference
+         * @description ADR-061 Amendment 1 §4. Issues a lease from the dynamic-secret config that `ref` (`project/environment/config-name`) names. Requires dynamic_secrets.lease or secrets.write at the ref's (project, environment); an `agent` machine identity needs a role that lists dynamic_secrets.lease (secrets.write, admin roles and the bypass flag do not count for it). The caller's authority is checked before the config is looked up: no such project or environment answers the same 403 as no authority, and no such config at an authorized scope answers 404. For an agent identity the TTL defaults to 900 seconds and a request above 3600 seconds is lowered to 3600; the config and install ceilings still apply. The credential is returned once.
+         */
+        post: operations["issueDynamicSecretLeaseByRef"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dynamic-secrets/leases/{leaseID}/revoke-own": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a lease the caller issued
+         * @description ADR-061 Amendment 1 §4. Revokes the lease only if the caller issued it (the lease records its issuing user or machine identity). Another identity's lease, a lease issued before issuers were recorded, and an unknown lease id all answer the same 403. An `agent` identity can revoke only its own leases on every revoke route, and cannot renew a lease.
+         */
+        post: operations["revokeOwnDynamicSecretLease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the calling agent identity can access
+         * @description ADR-061 Amendment 1 §4. For an `agent` machine identity only (any other principal is 403): the secret references its own grants let it read, each marked `released` when it also holds secrets.release_to_agent there, and the dynamic-secret configs it may lease from. Never a secret value, a version, a lease id or a credential. At most 500 secrets per (project, environment); `truncated` is true when a scope held more.
+         */
+        get: operations["getAgentAccess"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7275,6 +7335,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            503: components["responses"]["AuditUnavailable"];
         };
     };
     listSessions: {
@@ -9757,15 +9818,17 @@ export interface operations {
             content: {
                 "application/json": {
                     name: string;
-                    /** @description Optional; omit or 0 for no expiry */
+                    /** @description Lifetime in days, 1..36500; omit or 0 for the 90-day default */
                     expires_in_days?: number;
+                    /** @description Issue a token that never expires; refused (400) together with expires_in_days > 0 */
+                    never_expires?: boolean;
                     /** @description Data classification: public | internal | confidential | restricted */
                     classification?: string;
                 };
             };
         };
         responses: {
-            /** @description Envelope with `data.token` (raw token, returned ONCE), `data.id`, `data.prefix`, and `data.expires_at`. */
+            /** @description Envelope with `data.token` (raw token, returned ONCE), `data.id`, `data.prefix`, and `data.expires_at` (null only for a never_expires token). */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12750,6 +12813,121 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             502: components["responses"]["Error"];
+        };
+    };
+    issueDynamicSecretLeaseByRef: {
+        parameters: {
+            query: {
+                /** @description The config reference, `project/environment/config-name`. */
+                ref: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    ttl_seconds?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Envelope `{success, data, message}`. `data`: `{lease_id, username?, password?, fields?, expires_at}` — the one-time credential. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                        data?: components["schemas"]["DynamicSecretIssuedLease"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    revokeOwnDynamicSecretLease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                leaseID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope `{success, data, message}`. `data`: `{lease_id, status}`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                        data?: {
+                            lease_id?: string;
+                            status?: string;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getAgentAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope `{success, data, message}`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                        data?: {
+                            machine_identity_id: number;
+                            secrets: {
+                                /** @description project/environment/secret-name */
+                                ref: string;
+                                type: string;
+                                released: boolean;
+                            }[];
+                            dynamic_configs: {
+                                /** @description project/environment/config-name */
+                                ref: string;
+                                backend_type: string;
+                                disabled: boolean;
+                            }[];
+                            lease_default_ttl_seconds: number;
+                            lease_max_ttl_seconds: number;
+                            truncated: boolean;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listShares: {

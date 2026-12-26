@@ -304,7 +304,13 @@ func (c *KeyorixCore) auditKeyTransitionHeadGone(ctx context.Context, t *auditKe
 // broken chain is carried over as broken) and appends the cross-signed record
 // for newKey/newKeyVersion. A pending record from an aborted earlier attempt is
 // replaced. A no-op without a checkpoint key or when the key does not change.
+// It refuses while a segment restart is unfinished (ADR-134 §10.2 row 20):
+// rotate-kek and migrate-provider call it before writing any key file, so the
+// refusal leaves the old key in place for restart-chain --resume-seal.
 func (c *KeyorixCore) PrepareAuditKeyTransition(ctx context.Context, newKey []byte, newKeyVersion string) error {
+	if err := c.refuseWhileAuditRestartUnfinished(ctx, "checkpoint key change"); err != nil {
+		return err
+	}
 	if !c.AuditCheckpointsAvailable() || newKeyVersion == c.auditCkptKeyVersion {
 		return nil
 	}

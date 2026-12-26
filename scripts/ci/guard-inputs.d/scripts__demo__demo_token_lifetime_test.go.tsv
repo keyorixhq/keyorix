@@ -1,0 +1,1 @@
+scripts/demo/demo_token_lifetime_test.go	scripts/demo/*.sh	demo machine tokens state a 90-day lifetime (DEMO-REWALK-5); reads the demo scripts only

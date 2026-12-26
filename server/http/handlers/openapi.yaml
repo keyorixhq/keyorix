@@ -91,7 +91,7 @@ paths:
     post:
       tags: [Auth]
       summary: Invalidate the supplied bearer token
-      description: Invalidate the current session token, logging the user out immediately.
+      description: Invalidate the current session token, logging the user out immediately, and end every MFA step-up grant of the user (ADR-135 D3), also when other sessions stay live.
       operationId: authLogout
       responses:
         '200': {description: Logged out}
@@ -390,6 +390,7 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuditUnavailable'}
   /api/v1/auth/sessions:
     get:
       tags: [Auth]
@@ -405,7 +406,7 @@ paths:
     delete:
       tags: [Auth]
       summary: Revoke one of the caller's sessions
-      description: Revoke a specific active session by ID, immediately invalidating its token.
+      description: Revoke a specific active session by ID, immediately invalidating its token, and end every MFA step-up grant of the user (ADR-135 D3).
       operationId: revokeSession
       security: [{bearerAuth: []}]
       parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
@@ -704,7 +705,13 @@ paths:
       description: >-
         Re-verify the caller's TOTP (or a recovery code) without a full re-login. On
         success, opens a 15-minute server-side window permitting reads of "restricted"
-        classified secrets. Blocked under impersonation.
+        classified secrets. A logout or own session revoke ends the window early.
+        Blocked under impersonation. A TOTP code sent with a
+        session also marks that session, and only that one, as signed in with a second
+        factor, so projects that require MFA admit it (ADR-135 D2); a recovery code does
+        not. data.session_second_factor says whether the session was marked. 403
+        SecondFactorNotEnrolled: no authenticator app is enrolled, enrol first. 403
+        SessionCannotConfirmSecondFactor: an impersonation or setup-only session.
       operationId: mfaStepUp
       security: [{bearerAuth: []}]
       requestBody:
@@ -2630,13 +2637,14 @@ paths:
               required: [name]
               properties:
                 name: {type: string}
-                expires_in_days: {type: integer, description: Optional; omit or 0 for no expiry}
+                expires_in_days: {type: integer, description: 'Lifetime in days, 1..36500; omit or 0 for the 90-day default'}
+                never_expires: {type: boolean, description: 'Issue a token that never expires; refused (400) together with expires_in_days > 0'}
                 classification: {type: string, description: 'Data classification: public | internal | confidential | restricted'}
       responses:
         '201':
           description: >-
             Envelope with `data.token` (raw token, returned ONCE), `data.id`,
-            `data.prefix`, and `data.expires_at`.
+            `data.prefix`, and `data.expires_at` (null only for a never_expires token).
           content:
             application/json:
               schema:
@@ -5407,6 +5415,141 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
         '502': {$ref: '#/components/responses/Error'}
+
+  /api/v1/dynamic-secrets/issue:
+    post:
+      tags: [DynamicSecrets]
+      summary: Issue a lease from a config named by reference
+      description: >-
+        ADR-061 Amendment 1 §4. Issues a lease from the dynamic-secret config that
+        `ref` (`project/environment/config-name`) names. Requires
+        dynamic_secrets.lease or secrets.write at the ref's (project, environment);
+        an `agent` machine identity needs a role that lists dynamic_secrets.lease
+        (secrets.write, admin roles and the bypass flag do not count for it). The
+        caller's authority is checked before the config is looked up: no such project
+        or environment answers the same 403 as no authority, and no such config at an
+        authorized scope answers 404. For an agent identity the TTL defaults to 900
+        seconds and a request above 3600 seconds is lowered to 3600; the config and
+        install ceilings still apply. The credential is returned once.
+      operationId: issueDynamicSecretLeaseByRef
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: ref
+          in: query
+          required: true
+          description: The config reference, `project/environment/config-name`.
+          schema: {type: string}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ttl_seconds: {type: integer}
+      responses:
+        '200':
+          description: >-
+            Envelope `{success, data, message}`. `data`: `{lease_id, username?,
+            password?, fields?, expires_at}` — the one-time credential.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/DynamicSecretIssuedLease'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own:
+    post:
+      tags: [DynamicSecrets]
+      summary: Revoke a lease the caller issued
+      description: >-
+        ADR-061 Amendment 1 §4. Revokes the lease only if the caller issued it (the
+        lease records its issuing user or machine identity). Another identity's
+        lease, a lease issued before issuers were recorded, and an unknown lease id
+        all answer the same 403. An `agent` identity can revoke only its own leases
+        on every revoke route, and cannot renew a lease.
+      operationId: revokeOwnDynamicSecretLease
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: leaseID, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Envelope `{success, data, message}`. `data`: `{lease_id, status}`."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    properties:
+                      lease_id: {type: string}
+                      status: {type: string}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '502': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/agent/access:
+    get:
+      tags: [DynamicSecrets]
+      summary: What the calling agent identity can access
+      description: >-
+        ADR-061 Amendment 1 §4. For an `agent` machine identity only (any other
+        principal is 403): the secret references its own grants let it read, each
+        marked `released` when it also holds secrets.release_to_agent there, and the
+        dynamic-secret configs it may lease from. Never a secret value, a version, a
+        lease id or a credential. At most 500 secrets per (project, environment);
+        `truncated` is true when a scope held more.
+      operationId: getAgentAccess
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: "Envelope `{success, data, message}`."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [machine_identity_id, secrets, dynamic_configs, lease_default_ttl_seconds, lease_max_ttl_seconds, truncated]
+                    properties:
+                      machine_identity_id: {type: integer}
+                      secrets:
+                        type: array
+                        items:
+                          type: object
+                          required: [ref, type, released]
+                          properties:
+                            ref: {type: string, description: "project/environment/secret-name"}
+                            type: {type: string}
+                            released: {type: boolean}
+                      dynamic_configs:
+                        type: array
+                        items:
+                          type: object
+                          required: [ref, backend_type, disabled]
+                          properties:
+                            ref: {type: string, description: "project/environment/config-name"}
+                            backend_type: {type: string}
+                            disabled: {type: boolean}
+                      lease_default_ttl_seconds: {type: integer}
+                      lease_max_ttl_seconds: {type: integer}
+                      truncated: {type: boolean}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
 
   /api/v1/shares:
     get:
