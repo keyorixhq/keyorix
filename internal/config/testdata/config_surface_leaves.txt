@@ -330,6 +330,7 @@ storage.database.path
 storage.database.pooler
 storage.database.port
 storage.database.require_existing_path
+storage.database.schema_floor_check_interval
 storage.database.single_writer
 storage.database.ssl_mode
 storage.database.ssl_root_cert
