@@ -77,6 +77,7 @@ counts (Invariants, Guarded, UNGUARDED) and their total with `scripts/gen-invari
 | `migrate/internal/splitjson` | [migrate/internal/splitjson/INVARIANTS.md](../migrate/internal/splitjson/INVARIANTS.md) |
 | `migrate/internal/vaultsource` | [migrate/internal/vaultsource/INVARIANTS.md](../migrate/internal/vaultsource/INVARIANTS.md) |
 | `operator/internal/controller` | [operator/internal/controller/INVARIANTS.md](../operator/internal/controller/INVARIANTS.md) |
+| `pkg/bundleverify` | [pkg/bundleverify/INVARIANTS.md](../pkg/bundleverify/INVARIANTS.md) |
 | `pkg/licenseverify` | [pkg/licenseverify/INVARIANTS.md](../pkg/licenseverify/INVARIANTS.md) |
 | `scripts/e2e/mp1` | [scripts/e2e/mp1/INVARIANTS.md](../scripts/e2e/mp1/INVARIANTS.md) |
 | `scripts/fuzzing/time-travel` | [scripts/fuzzing/time-travel/INVARIANTS.md](../scripts/fuzzing/time-travel/INVARIANTS.md) |

@@ -27,13 +27,13 @@ func TestImportAfterKeyExpiry(t *testing.T) {
 	require.NoError(t, reg.Add(trust.PurposeUpdate, "update-2027", cur.Public().(ed25519.PublicKey)))
 
 	late, _ := signedBundleWithKey(t, old, map[string]string{"images/server.tar": "x"}, "v1.1.0", "update-2026", "")
-	_, err := Import(bytes.NewReader(late), reg, dest, ImportOptions{})
+	_, err := Import(bytes.NewReader(late), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.ErrorIs(t, err, trust.ErrKeyExpired, "an expired key must still refuse a new bundle")
 	b, err := os.ReadFile(filepath.Join(dest, "images", "server.tar"))
 	require.NoError(t, err)
 	require.Equal(t, "1", string(b))
 
-	res, err := Import(bytes.NewReader(v2Under2027(t)), reg, dest, ImportOptions{})
+	res, err := Import(bytes.NewReader(v2Under2027(t)), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 	assert.Contains(t, res.PreviousKeyRetired, "key-id update-2026")
 	assert.Contains(t, res.PreviousKeyRetired, "trusted until the end of 2020-01-01")
@@ -47,12 +47,12 @@ func TestImportAfterRotation_ResultNamesRetiredKey(t *testing.T) {
 	old, cur := rotationKeys()
 	both := registryOf(t, map[string]ed25519.PrivateKey{"update-2026": old, "update-2027": cur})
 	v15, _ := signedBundleWithKey(t, cur, map[string]string{"images/server.tar": "15"}, "v1.0.5", "update-2027", "")
-	res, err := Import(bytes.NewReader(v15), both, dest, ImportOptions{})
+	res, err := Import(bytes.NewReader(v15), both, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 	assert.Empty(t, res.PreviousKeyRetired, "the previous key is still trusted")
 
 	dest = importV1Under2026(t)
-	res, err = Import(bytes.NewReader(v2Under2027(t)), registryOf(t, map[string]ed25519.PrivateKey{"update-2027": cur}), dest, ImportOptions{})
+	res, err = Import(bytes.NewReader(v2Under2027(t)), registryOf(t, map[string]ed25519.PrivateKey{"update-2027": cur}), dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 	assert.Contains(t, res.PreviousKeyRetired, "key-id update-2026, which this binary no longer trusts")
 }
@@ -65,7 +65,7 @@ func TestImportAfterRotation_RefusalIsKeyNotTrusted(t *testing.T) {
 
 	dest := importV1Under2026(t)
 	require.NoError(t, writeExternalInstallState(dest, "v1.0.0"))
-	_, err := Import(bytes.NewReader(v2Under2027(t)), registryOf(t, map[string]ed25519.PrivateKey{"update-2027": cur}), dest, ImportOptions{})
+	_, err := Import(bytes.NewReader(v2Under2027(t)), registryOf(t, map[string]ed25519.PrivateKey{"update-2027": cur}), dest, ImportOptions{ServerVariant: VariantStandard})
 	require.ErrorIs(t, err, ErrPreviousManifest)
 	require.ErrorIs(t, err, ErrPreviousKeyNotTrusted)
 	require.ErrorIs(t, err, trust.ErrUnknownKey)
@@ -76,7 +76,7 @@ func TestImportAfterRotation_RefusalIsKeyNotTrusted(t *testing.T) {
 	_, never, gerr := ed25519.GenerateKey(nil)
 	require.NoError(t, gerr)
 	writeTestManifestRecord(t, dest, never, "v1.0.0", "update-2026")
-	_, err = Import(bytes.NewReader(v2Under2027(t)), registryOf(t, map[string]ed25519.PrivateKey{"update-2026": old, "update-2027": cur}), dest, ImportOptions{})
+	_, err = Import(bytes.NewReader(v2Under2027(t)), registryOf(t, map[string]ed25519.PrivateKey{"update-2026": old, "update-2027": cur}), dest, ImportOptions{ServerVariant: VariantStandard})
 	require.ErrorIs(t, err, ErrPreviousManifest)
 	require.ErrorIs(t, err, trust.ErrBadSignature)
 	assert.NotErrorIs(t, err, ErrPreviousKeyNotTrusted)

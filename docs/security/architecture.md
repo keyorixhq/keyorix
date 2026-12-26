@@ -270,7 +270,7 @@ where an internet-connected product would normally phone home:
   from a release binary; see [embedded-keys-caveat.md](embedded-keys-caveat.md).
   <!-- EMBEDDED-KEY-CAVEAT -->
 - **Offline license validation** (`internal/license`, ADR-065) — a compact
-  `base64url(payload).base64url(sig)` token evaluated entirely locally against
+  `base64url(payload).base64url(signature set)` token evaluated entirely locally against
   a second, independent embedded `ed25519` public key (a separate keypair from
   update signing, so the two blast radii don't overlap); no phone-home, ever,
   by design — a licensing call-home would itself be an exfiltration channel a

@@ -111,7 +111,7 @@ func TestExtract_S27_MarkerWriteFailsZeroComponents(t *testing.T) {
 	}
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-	m := &Manifest{Version: "v1.0.0", KeyID: "s27-marker", ReleasedAt: time.Unix(1_700_000_000, 0)}
+	m := &Manifest{Format: ManifestFormat, Product: Product, ServerVariant: VariantStandard, Version: "v1.0.0", KeyID: "s27-marker", ReleasedAt: time.Unix(1_700_000_000, 0)}
 	sig, err := Sign(m, priv)
 	require.NoError(t, err)
 
@@ -149,7 +149,7 @@ func TestVerify_S27_TooManyEntries(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	emptySum := sha256.Sum256(nil)
-	m := &Manifest{Version: "v1.0.0", KeyID: "s27-many", ReleasedAt: time.Unix(1_700_000_000, 0)}
+	m := &Manifest{Format: ManifestFormat, Product: Product, ServerVariant: VariantStandard, Version: "v1.0.0", KeyID: "s27-many", ReleasedAt: time.Unix(1_700_000_000, 0)}
 	for i := range maxComponentEntries + 1 {
 		m.Components = append(m.Components, Component{Path: fmt.Sprintf("f-%04d", i), SHA256: hex.EncodeToString(emptySum[:])})
 	}
@@ -245,7 +245,7 @@ func TestHashFile_S27_DirectoryReadError(t *testing.T) {
 func TestVerify_S27_CorruptTarHeaderAfterSig(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-	m := &Manifest{Version: "v1.0.0", KeyID: "s27-corrupt", ReleasedAt: time.Unix(1_700_000_000, 0)}
+	m := &Manifest{Format: ManifestFormat, Product: Product, ServerVariant: VariantStandard, Version: "v1.0.0", KeyID: "s27-corrupt", ReleasedAt: time.Unix(1_700_000_000, 0)}
 	sig, err := Sign(m, priv)
 	require.NoError(t, err)
 	manifestBytes, err := m.MarshalCanonical()
