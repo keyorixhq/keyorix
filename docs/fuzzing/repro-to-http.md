@@ -90,9 +90,9 @@ Regenerate with `go run ./scripts/fuzzing/repro2http/cmd/repro2http inventory .`
 
 | Reproducer (path, sha256 prefix) | Request | In `openapi.yaml` | Status class of the fixed behaviour | Replayed on |
 |---|---|---|---|---|
-| `server/http/testdata/fuzz/FuzzHTTPRequestEchoCanary/escaped-nul-name-secret-create`, `2efa750a8f78` | `POST /api/v1/secrets/` as admin | yes | 4xx | echo fixture (SQLite) |
-| `server/http/testdata/fuzz/FuzzHTTPPGRequestEchoCanary/16f332211a1e525b`, `16f332211a1e` | `POST /api/v1/secrets/` as admin | yes | 4xx | echo fixture (SQLite), see note |
-| `server/http/testdata/fuzz/FuzzHTTPPGRequestEchoCanary/172a2ea2907fe936`, `172a2ea2907f` | `POST /api/v1/folders/` as admin | yes | 4xx | echo fixture (SQLite), see note |
+| `server/http/testdata/fuzz/FuzzHTTPRequestEchoCanary/escaped-nul-name-secret-create`, `593e3014613a` | `POST /api/v1/secrets/` as admin | yes | 4xx | echo fixture (SQLite) |
+| `server/http/testdata/fuzz/FuzzHTTPPGRequestEchoCanary/16f332211a1e525b`, `c03e8713cc83` | `POST /api/v1/secrets/` as admin | yes | 4xx | echo fixture (SQLite), see note |
+| `server/http/testdata/fuzz/FuzzHTTPPGRequestEchoCanary/172a2ea2907fe936`, `1b58e380f249` | `POST /api/v1/folders/` as admin | yes | 4xx | echo fixture (SQLite), see note |
 | `server/middleware/testdata/fuzz/FuzzChiAuthzRouteDifferential/49eedbcabfcc3695`, `49eedbcabfcc` | `POST` on a path that is a routing edge case | no (not an operation, raw or decoded and cleaned) | 4xx | route-table replica with the real PAT-restriction middleware |
 | `server/http/handlers/testdata/fuzz/FuzzFederatedLoginHandlers/7934b0b9bd9235ac`, `7934b0b9bd92` | `GET /auth/saml/{}/login` (first request of the flow) | no: exempt by `server/http/openapi_exempt.d` (browser redirect flow) | 3xx | the handlers' federated fixture |
 

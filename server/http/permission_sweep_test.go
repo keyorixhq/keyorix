@@ -320,7 +320,7 @@ func NewRouter() {
 // Scope: this scanner walks only the NewRouter function's own body (found by
 // name in the parsed AST), not the whole file. registerWebUI (this file's
 // other route-registering function) wires the SPA's static-asset host
-// (/assets/*, /static/*, /sw.js, /manifest.json, /favicon.ico) and the
+// (/assets/*, /static/*, /manifest.json, /favicon.ico) and the
 // client-side-routing NotFound fallback through its own serveStatic closure
 // (`rr := r.With(mws...)`), an indirection this AST sweep does not attempt to
 // resolve. Those routes serve pre-built, non-per-tenant static files (JS/CSS/

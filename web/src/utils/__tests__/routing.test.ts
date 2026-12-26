@@ -76,6 +76,31 @@ describe('isSafeReturnTo', () => {
     it('rejects a path that does not start with a leading slash', () => {
         expect(isSafeReturnTo('evil.example/x')).toBe(false);
     });
+
+    // Browsers strip tab, CR and LF from a URL, so '/\t/host' becomes '//host'.
+    // The server rule (SanitizeReturnTo) refuses these; the client must agree.
+    it.each([
+        ['tab', '/\t/evil.example'],
+        ['line feed', '/\n/evil.example'],
+        ['carriage return', '/\r/evil.example'],
+        ['NUL', '/\u0000/evil.example'],
+        ['DEL', '/\u007f/evil.example'],
+        ['control character deeper in the path', '/ok/\t/evil.example'],
+        ['backslash deeper in the path', '/ok/\\/evil.example'],
+    ])('rejects a path with a %s', (_name, path) => {
+        expect(isSafeReturnTo(path)).toBe(false);
+    });
+
+    it.each(['https://evil.example/x', 'javascript:alert(1)', ''])(
+        'rejects a value that is not an in-app path: %j',
+        (path) => {
+            expect(isSafeReturnTo(path)).toBe(false);
+        }
+    );
+
+    it('keeps accepting a path with a query and a fragment', () => {
+        expect(isSafeReturnTo('/projects/42/secrets?tab=access#row-3')).toBe(true);
+    });
 });
 
 describe('getAndClearIntendedRoute', () => {
@@ -148,9 +173,12 @@ describe('isProtectedRoute', () => {
         expect(isProtectedRoute(ROUTES.LOGIN)).toBe(false);
         expect(isProtectedRoute('/auth')).toBe(false);
         expect(isProtectedRoute('/auth/callback')).toBe(false);
-        expect(isProtectedRoute('/forgot-password')).toBe(false);
-        expect(isProtectedRoute('/reset-password')).toBe(false);
-        expect(isProtectedRoute('/reset-password/some-token')).toBe(false);
+    });
+
+    it('no longer treats the removed /forgot-password and /reset-password routes as public (F12)', () => {
+        expect(isProtectedRoute('/forgot-password')).toBe(true);
+        expect(isProtectedRoute('/reset-password')).toBe(true);
+        expect(isProtectedRoute('/reset-password/some-token')).toBe(true);
     });
 
     it('treats other routes as protected', () => {
