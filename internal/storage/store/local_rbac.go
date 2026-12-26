@@ -436,6 +436,28 @@ func (ls *LocalStorage) assignUserRole(ctx context.Context, userID, roleID uint,
 		if err := tx.Create(&userRole).Error; err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
+		// INFOSEC-LIVENESS-RECHECK-1 (C13): a grant never commits under a project or
+		// environment a concurrent delete soft-deleted (INV-STORE-21, write-then-check).
+		// The callers' own liveness reads run before this transaction, so a delete
+		// that commits in between left a grant that RestoreProject made live again.
+		if scope.ProjectID != 0 {
+			live, err := lockLiveParent(tx, &models.Project{}, sqlWhereID, scope.ProjectID)
+			if err != nil {
+				return err
+			}
+			if !live {
+				return storage.Typed(storage.ErrParentDeleted, "cannot grant the role: the project does not exist or is deleted", nil)
+			}
+		}
+		if scope.EnvironmentID != 0 {
+			live, err := lockLiveParent(tx, &models.Environment{}, sqlWhereID, scope.EnvironmentID)
+			if err != nil {
+				return err
+			}
+			if !live {
+				return storage.Typed(storage.ErrParentDeleted, "cannot grant the role: the environment does not exist or is deleted", nil)
+			}
+		}
 		return nil
 	})
 }

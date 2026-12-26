@@ -19,6 +19,7 @@ import (
 // A permanent (non-expiring) grant still blocks a duplicate AssignRole.
 func TestAssignRole_BlocksDuplicateOfLiveGrant(t *testing.T) {
 	ls := newRBACScopeTestStore(t)
+	seedLiveProjects(t, ls, 5) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	ctx := context.Background()
 
 	require.NoError(t, ls.AssignRole(ctx, 1, 10, sc(5, 0)))
@@ -29,6 +30,7 @@ func TestAssignRole_BlocksDuplicateOfLiveGrant(t *testing.T) {
 // A grant that has not yet expired still blocks a duplicate AssignRoleWithExpiry.
 func TestAssignRoleWithExpiry_BlocksDuplicateOfLiveGrant(t *testing.T) {
 	ls := newRBACScopeTestStore(t)
+	seedLiveProjects(t, ls, 5) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	ctx := context.Background()
 
 	future := time.Now().Add(time.Hour)

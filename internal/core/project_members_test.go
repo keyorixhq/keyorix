@@ -34,6 +34,7 @@ func TestProjectMemberLifecycle(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 
 	u, err := st.CreateUser(ctx, foldedTestUser(t, "alice", "alice@example.com"))
 	require.NoError(t, err)
@@ -141,6 +142,7 @@ func TestSetProjectMemberRole_AllowsRoleChangeForExistingMemberRegardlessOfDomai
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -167,6 +169,7 @@ func TestProjectMemberGrantIsRBACAudited(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(9)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -214,6 +217,8 @@ func TestRemoveProjectMember_RevokesEnvironmentScopedGrantToo(t *testing.T) {
 	ctx := context.Background()
 	const proj = uint(7)
 	const prodEnv = uint(99)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
+	require.NoError(t, st.DB().Create(&models.Environment{ID: prodEnv, ProjectID: proj, Name: "prod"}).Error)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -256,6 +261,7 @@ func TestRemoveProjectMember_RefusesLastAdmin(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -281,6 +287,7 @@ func TestSetProjectMemberRole_RefusesLastAdminDemotion(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -305,6 +312,7 @@ func TestRemoveProjectMember_AllowsNonLastAdmin(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -385,6 +393,7 @@ func TestRemoveProjectMember_NonAdminAlwaysRemovable(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -413,6 +422,7 @@ func TestRemoveProjectMember_RefusesLastAdmin_EmptyAdminGroup(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -443,6 +453,7 @@ func TestRemoveProjectMember_RefusesLastAdmin_AllGroupMembersDeactivated(t *test
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -485,6 +496,7 @@ func TestRemoveProjectMember_RefusesLastAdmin_SoftDeletedAdminGroup(t *testing.T
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -520,6 +532,7 @@ func TestRemoveProjectMember_AllowsRemoval_WhenAdminGroupHasLiveMember(t *testin
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -553,6 +566,7 @@ func TestSetProjectMemberRole_RefusesLastAdminDemotion_EmptyAdminGroup(t *testin
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -588,6 +602,7 @@ func TestSetProjectMemberRole_MachineActorExistingMember_NoOpJudgedByCeiling(t *
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -626,6 +641,7 @@ func TestSetProjectMemberRole_MachineActorNarrowing_JudgedByCeiling(t *testing.T
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 
 	u, err := st.CreateUser(ctx, foldedTestUser(t, "erin", "erin@example.com"))
 	require.NoError(t, err)
