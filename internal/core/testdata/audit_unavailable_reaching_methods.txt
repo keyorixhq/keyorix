@@ -166,6 +166,7 @@ SuspendUser
 TransferSecretOwnership
 TransitionMachineIdentity
 TransitionMembership
+UnlinkUserSSO
 UnlockUser
 UpdateAlertEscalationPolicy
 UpdateAnomalyConfig

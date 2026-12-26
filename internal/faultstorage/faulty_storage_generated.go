@@ -3857,6 +3857,23 @@ func (w *FaultyStorage) GetUserByExternalID(ctx context.Context, externalID stri
 	return w.real.GetUserByExternalID(ctx, externalID)
 }
 
+func (w *FaultyStorage) GetUserBySSOOwner(ctx context.Context, provider string, subject string) (*models.User, error) {
+	fire, kind, injected := w.check("GetUserBySSOOwner")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 *models.User
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.GetUserBySSOOwner(ctx, provider, subject)
+			return rv1, injected
+		}
+	}
+	return w.real.GetUserBySSOOwner(ctx, provider, subject)
+}
+
 func (w *FaultyStorage) GetUserByUsername(ctx context.Context, username string) (*models.User, error) {
 	fire, kind, injected := w.check("GetUserByUsername")
 	if fire {
@@ -7439,6 +7456,23 @@ func (w *FaultyStorage) SetUserMFAEnrolmentRequired(ctx context.Context, userID 
 		}
 	}
 	return w.real.SetUserMFAEnrolmentRequired(ctx, userID, required)
+}
+
+func (w *FaultyStorage) SetUserSSOOwnerIfMatches(ctx context.Context, id uint, from storage.SSOOwnerBinding, to storage.SSOOwnerBinding, updatedAt time.Time) (bool, error) {
+	fire, kind, injected := w.check("SetUserSSOOwnerIfMatches")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 bool
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.SetUserSSOOwnerIfMatches(ctx, id, from, to, updatedAt)
+			return rv1, injected
+		}
+	}
+	return w.real.SetUserSSOOwnerIfMatches(ctx, id, from, to, updatedAt)
 }
 
 func (w *FaultyStorage) SetUserWebAuthnEnabled(ctx context.Context, userID uint, enabled bool) error {

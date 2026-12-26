@@ -12,8 +12,8 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
 | secrets | 43 | 43 | 10 | 10 |
-| other | 128 | 43 | 22 | 13 |
-| **total** | **212** | **127** | **47** | **38** |
+| other | 129 | 43 | 22 | 13 |
+| **total** | **213** | **127** | **47** | **38** |
 
 ## groups
 
@@ -270,6 +270,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `REST POST /api/v1/users/{id}/restore` — user.restore
 - [x] `REST POST /api/v1/users/{id}/revoke-sessions` — user.revoke.sessions
 - [x] `REST POST /api/v1/users/{id}/suspend` — user.suspend
+- [ ] `REST POST /api/v1/users/{id}/unlink-sso` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [x] `REST POST /api/v1/users/{id}/unlock` — user.unlock
 - [ ] `REST POST /auth/login` — design: pre-authentication endpoint (establishes the credential); no principal whose authorization the layers could disagree on
 - [ ] `REST POST /auth/logout` — design: acts only on the caller's own session; not an authorization decision

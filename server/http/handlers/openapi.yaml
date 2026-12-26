@@ -6077,6 +6077,35 @@ paths:
         '409': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
 
+  /api/v1/users/{id}/unlink-sso:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+    post:
+      tags: [Users]
+      summary: Unlink the SSO identity that owns an account (INFOSEC-SSO-BINDING-1)
+      description: >-
+        Remove the SSO owner (provider and subject) recorded on an account, so the
+        next SSO login with the account's verified email binds it again. The step an
+        IdP migration that changes subjects needs: a bound account is entered only by
+        its owner, and any other identity is refused. Requires users.write and the
+        admin-rank ceiling over the target. A SCIM-provisioned account keeps its SCIM
+        externalId; an account bound before schema epoch 17 (external_id
+        sso:<provider>:<subject>) has that external_id cleared. Sessions are not
+        ended. Audited as auth.sso_unlinked (actor, target and provider, never the
+        subject), in the same transaction as the change; if the audit log refuses the
+        row nothing changes (503). 409 when the account has no SSO owner.
+      operationId: unlinkUserSSO
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: "Envelope `data` is null; `message` is \"SSO identity unlinked\"."
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+
   /api/v1/users/{id}/revoke-sessions:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}}

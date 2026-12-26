@@ -295,6 +295,7 @@ sso.providers.default_role
 sso.providers.group_role_map
 sso.providers.group_sync
 sso.providers.groups_claim
+sso.providers.insecure_idp_administers_email
 sso.providers.insecure_trust_saml_asserted_email
 sso.providers.issuer
 sso.providers.name

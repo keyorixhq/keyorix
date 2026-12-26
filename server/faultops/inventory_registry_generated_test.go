@@ -224,6 +224,7 @@ var knownOperations = map[string]bool{
 	"REST POST /api/v1/users/{id}/restore":                                                            true,
 	"REST POST /api/v1/users/{id}/revoke-sessions":                                                    true,
 	"REST POST /api/v1/users/{id}/suspend":                                                            true,
+	"REST POST /api/v1/users/{id}/unlink-sso":                                                         true,
 	"REST POST /api/v1/users/{id}/unlock":                                                             true,
 	"REST POST /auth/login":                                                                           true,
 	"REST POST /auth/logout":                                                                          true,

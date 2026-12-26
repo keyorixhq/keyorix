@@ -8,7 +8,7 @@ Method, population sources and blind spots: the header comment of `devtools/auth
 - Secret-reading = reaches, inside core, a `Decrypt*` invoke on an `internal/core/ports` interface, `(*encryption.Service).Decrypt*`, `(*KeyorixCore).decryptVersionValue`, or a `GetSecret` invoke on `ports.Connector`/`connect.Connector`.
 - Infra = core method reached by >=10% of all operations (a shared helper, not an operation); listed separately.
 
-Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
+Population: 387 REST routes (213 in scope), 89 gRPC methods (47 in scope).
 
 ## Operations by core entry point
 
@@ -273,6 +273,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `TransferSecretOwnership` | Y |  | typed | Authorize | POST /api/v1/secrets/{id}/transfer-ownership | — | no gRPC |
 | `TransitionMachineIdentity` | Y |  | none |  | PUT /api/v1/projects/{id}/machine-identities/{machineId} | keyorix.v1.MachineIdentityService.TransitionMachineIdentity |  |
 | `TransitionMembership` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize, guardLastProjectAdmin | PUT /api/v1/projects/{id}/memberships/{membershipId} | — | no gRPC |
+| `UnlinkUserSSO` | Y |  | none | Authorize | POST /api/v1/users/{id}/unlink-sso | — | no gRPC |
 | `UnlockUser` | Y |  | none |  | POST /api/v1/users/{id}/unlock | — | no gRPC |
 | `UpdateAlertEscalationPolicy` | Y |  | none |  | PUT /api/v1/alert-escalation-policies/{id} | — | no gRPC |
 | `UpdateAnomalyConfig` | Y |  | none |  | PUT /api/v1/admin/anomaly-config | — | no gRPC |

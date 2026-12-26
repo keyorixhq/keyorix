@@ -101,7 +101,10 @@ type UserStore interface {
 	// COALESCE(external_id,'') = '' AND deleted_at IS NULL". claimed=false (no
 	// error) means someone else federated the account first, or it is gone.
 	//
-	// This is resolveSSOUser's first-federation write (#2699). It used a
+	// It was resolveSSOUser's first-federation write (#2699) until
+	// INFOSEC-SSO-BINDING-1 moved the SSO owner to its own columns
+	// (SetUserSSOOwnerIfMatches); no production path calls it now, only test
+	// fixtures that model an account federated before. The original write used a
 	// full-row save (the since-deleted full-row storage user writer), whose GORM Save upsert-fallback resurrected
 	// an account an admin had deleted after resolveSSOUser's unlocked read —
 	// writing back deleted_at=NULL, is_active=true, account_state=active — and
@@ -110,6 +113,19 @@ type UserStore interface {
 	// afterwards so its login gate sees the committed row, not its own stale
 	// snapshot.
 	ClaimUserExternalIDIfUnset(ctx context.Context, id uint, externalID string, updatedAt time.Time) (claimed bool, err error)
+	// GetUserBySSOOwner returns the live user whose recorded SSO owner
+	// (sso_provider, sso_subject) is exactly (provider, subject), or an
+	// ErrUserNotFound-wrapped error. Both must be non-empty; an empty one matches
+	// nothing (INFOSEC-SSO-BINDING-1).
+	GetUserBySSOOwner(ctx context.Context, provider, subject string) (*models.User, error)
+	// SetUserSSOOwnerIfMatches persists ONLY sso_provider, sso_subject and
+	// external_id (plus updated_at) of a live user whose three current values are
+	// still exactly `from`: a column-scoped compare-and-set, never a full-row save
+	// (#2699). matched=false (no error) means the row moved or is gone since the
+	// caller read it; the caller re-reads and fails closed. resolveSSOUser binds
+	// with it (from = no owner) and the admin unlink clears with it (to = no
+	// owner). NULL columns are matched by "".
+	SetUserSSOOwnerIfMatches(ctx context.Context, id uint, from, to SSOOwnerBinding, updatedAt time.Time) (matched bool, err error)
 	// SetPasswordHash persists ONLY the password_hash and password_changed_at columns
 	// (plus updated_at) — a column-scoped write, deliberately not a full-row save,
 	// which could revert a concurrent lockout, MFA or account-state write (#484, the
@@ -162,4 +178,13 @@ type UserStore interface {
 	AddPasswordHistory(ctx context.Context, userID uint, hash string, at time.Time) error
 	RecentPasswordHashes(ctx context.Context, userID uint, limit int) ([]string, error)
 	PrunePasswordHistory(ctx context.Context, userID uint, keep int) error
+}
+
+// SSOOwnerBinding is the SSO-ownership state of one user row as
+// SetUserSSOOwnerIfMatches compares and writes it: the recorded owner columns and
+// the external_id beside them.
+type SSOOwnerBinding struct {
+	Provider   string
+	Subject    string
+	ExternalID string
 }

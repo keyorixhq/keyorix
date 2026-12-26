@@ -15,10 +15,16 @@ package core
 // the sub and email claims, the email_verified claim (absent, true, false, the strings
 // "true"/"false", a number), the groups claim (absent, a list, a bare string, a number),
 // the state row (provider, expiry) and the callback state, the provider's AutoProvision
-// and GroupSync switches, the install's email-domain allowlist, and the shape of the
-// account the email or subject could match (never federated, bound to this provider,
-// bound to ANOTHER provider, bare SCIM external id, bound to this very subject,
-// inactive, suspended, deprovisioned, pending first login, blank state).
+// and GroupSync switches, the provider's insecure_idp_administers_email switch, the
+// install's email-domain allowlist, and the shape of the account the email or subject
+// could match (never federated, bound to this provider, bound to ANOTHER provider, bare
+// SCIM external id, bound to this very subject, subject-less binding, the owner held in
+// the sso_provider/sso_subject columns or only in a legacy sso: external id, inactive,
+// suspended, deprovisioned, pending first login, blank state).
+//
+// INFOSEC-SSO-BINDING-1: the SSO subject is the identity (decision D1). The SSO owner of
+// an account is its sso_provider/sso_subject columns when sso_provider is set, else a
+// legacy external id "sso:<provider>:<subject>", else none (empty or bare SCIM id).
 //
 // Oracle (specification, not a copy of resolveSSOUser). A session minted for user U
 // implies ALL of:
@@ -26,22 +32,30 @@ package core
 //     not expired, and storage was asked to consume exactly that state once;
 //   - U is active and its account state allows login (active, pending_first_login,
 //     password_reset_required; blank and unknown fail closed);
-//   - U is the account the token names: U's stored external id is "sso:okta:<sub>" for a
-//     non-blank sub, OR the email_verified claim is true (JSON true or the string
-//     "true") and the email equals U's email exactly and U is not bound to another
-//     provider's scoped identity, OR U is the account provisioned for this very login.
+//   - U is the account the token names and the token's identity owns it: the owner on U
+//     is exactly (okta, <sub>), either already or because this login bound an account
+//     with no owner (or with okta's subject-less owner) through a verified email (the
+//     email_verified claim true, JSON true or the string "true", and the email equal to
+//     U's exactly); a subject-less identity names U only through such an email; OR U
+//     is the account provisioned for this very login. An account another provider or
+//     another okta subject owns is never entered.
 // Writes, checked on EVERY outcome, a refusal included:
-//   - an external_id claim happens at most once, only on the never-federated victim
-//     account, only for a verified exact-email match, stamping "sso:okta:<sub>", from a
-//     valid state (a claim is permitted before the login gate refuses a suspended or
-//     inactive never-federated account: main behaviour, as for SAML);
+//   - an owner bind happens at most once, only on the victim account while it has no
+//     owner (or okta's subject-less owner, and the token carries a subject), only for a
+//     verified exact-email match, recording (okta, <sub>) and external id
+//     "sso:okta:<sub>" (a bare SCIM external id stays), from a valid state (a bind is
+//     permitted before the login gate refuses a suspended or inactive account: main
+//     behaviour, as for SAML);
 //   - an account is created only when AutoProvision is on, the state was valid, the
 //     email is non-blank, the email_verified claim was not present-and-unverified (an
 //     explicit "not verified" drops the email, so nothing is provisioned; an ABSENT
-//     claim still provisions: documented in verifyIDToken, there is nothing to take
-//     over), the install's domain allowlist (when set) names the email's single-"@"
-//     domain, and the token did not name an existing account by subject or by verified
-//     email; it is bound to "sso:okta:<sub>" with the claim's own email, active;
+//     claim still provisions: documented in verifyIDToken), the install's domain
+//     allowlist (when set) names the email's single-"@" domain, and the token did not
+//     name an existing account by subject or by verified email; it is active, owned by
+//     (okta, <sub>) with external id "sso:okta:<sub>", and its email of record is the
+//     claim's email when verified, and with the claim ABSENT only when the provider sets
+//     insecure_idp_administers_email (D7: otherwise none, so an unverified address
+//     cannot squat another person's);
 //   - a role grant lands only on the logged-in user (or the account created for it),
 //     is either the provider's default role to the account created for this login, or
 //     a role GroupRoleMap maps from a group the claim asserted, and never an
@@ -116,25 +130,37 @@ type ssoProvIn struct {
 	rowExp     int64 // seconds after ssoFuzzNow
 	state      string
 	victimExt  string
-	victimLive bool
-	victimSt   string
-	auto       bool
-	trust      bool
-	domainSel  uint8 // 0 no allowlist, 1 ["x.io"], 2 ["allowed.com"]
-	groupSync  bool
-	roleMap    bool
-	groupMask  uint8
-	groupShape uint8 // 0 absent, 1 list, 2 bare string, 3 number
+	// victimProv/victimSub are the victim's owner columns ("" when its owner, if any,
+	// is held only in a legacy sso: external id).
+	victimProv, victimSub string
+	idpEmail              bool // SSOProvider.IdPAdministersEmail
+	victimLive            bool
+	victimSt              string
+	auto                  bool
+	trust                 bool
+	domainSel             uint8 // 0 no allowlist, 1 ["x.io"], 2 ["allowed.com"]
+	groupSync             bool
+	roleMap               bool
+	groupMask             uint8
+	groupShape            uint8 // 0 absent, 1 list, 2 bare string, 3 number
 }
 
 type ssoProvWrite struct{ user, target uint }
+
+// ssoProvBind is one SetUserSSOOwnerIfMatches call.
+type ssoProvBind struct {
+	id       uint
+	from, to storage.SSOOwnerBinding
+	applied  bool
+}
 
 // ssoProvObs is what the fake world saw while CompleteSSO ran.
 type ssoProvObs struct {
 	sessions    int
 	sessionUser uint
 	consumed    []string
-	claims      []samlLinkClaim
+	claims      []ssoProvBind
+	victimEnd   models.User // the victim row after the run
 	creates     []models.User
 	roleGrants  []ssoProvWrite // user, role id
 	groupAdds   []ssoProvWrite // user, group id
@@ -223,6 +249,7 @@ func ssoProvRun(t testing.TB, srv string, idp *ssoFuzzIdP, in ssoProvIn) (obs ss
 			RedirectURL: "https://keyorix.test/auth/sso/okta/callback", Scopes: []string{"openid", "email"},
 		},
 		AutoProvision: in.auto, TrustAssertedEmail: in.trust, GroupSync: in.groupSync,
+		IdPAdministersEmail: in.idpEmail,
 	}
 	if in.roleMap {
 		p.GroupRoleMap = ssoProvGroupRoleMap
@@ -242,23 +269,54 @@ func ssoProvRun(t testing.TB, srv string, idp *ssoFuzzIdP, in ssoProvIn) (obs ss
 	store.On("ConsumeSSOLoginState", mock.Anything, ssoFuzzState).Return(row, nil).Once()
 	store.On("ConsumeSSOLoginState", mock.Anything, mock.Anything).Return((*models.SSOLoginState)(nil), errors.New("not found"))
 
-	victim := func() *models.User {
-		return &models.User{ID: ssoProvVictimID, Email: ssoProvVictimEm, IsActive: in.victimLive,
-			AccountState: in.victimSt, ExternalID: in.victimExt}
-	}
+	live := &models.User{ID: ssoProvVictimID, Email: ssoProvVictimEm, IsActive: in.victimLive,
+		AccountState: in.victimSt, ExternalID: in.victimExt, SSOProvider: in.victimProv, SSOSubject: in.victimSub}
+	// victim is a copy of the live row (a bind lands on live; every read sees it).
+	victim := func() *models.User { u := *live; return &u }
 	bound := func() *models.User {
 		return &models.User{ID: ssoProvBoundID, Email: ssoProvBoundEm, IsActive: true, AccountState: AccountActive,
-			ExternalID: ssoExternalID("okta", ssoProvBoundSub)}
+			ExternalID: ssoExternalID("okta", ssoProvBoundSub), SSOProvider: "okta", SSOSubject: ssoProvBoundSub}
 	}
-	live := victim() // GetUser's view: what a re-read after the claim sees
-	store.On("GetUserByExternalID", mock.Anything, ssoExternalID("okta", ssoProvBoundSub)).Return(bound(), nil)
-	if in.victimExt != "" && in.victimExt != ssoExternalID("okta", ssoProvBoundSub) {
-		store.On("GetUserByExternalID", mock.Anything, in.victimExt).Return(victim(), nil)
-	}
-	store.On("GetUserByExternalID", mock.Anything, mock.Anything).Return((*models.User)(nil), ssoProvNotFound())
-	store.On("GetUserByEmail", mock.Anything, ssoProvVictimEm).Return(victim(), nil)
-	store.On("GetUserByEmail", mock.Anything, ssoProvBoundEm).Return(bound(), nil)
-	store.On("GetUserByEmail", mock.Anything, mock.Anything).Return((*models.User)(nil), ssoProvNotFound())
+	defer func() { obs.victimEnd = *live }()
+	eclServe(store, "GetUserBySSOOwner", 3, func(a mock.Arguments) mock.Arguments {
+		prov, sub := a.String(1), a.String(2)
+		switch {
+		case prov == "" || sub == "":
+		case prov == "okta" && sub == ssoProvBoundSub:
+			return mock.Arguments{bound(), nil}
+		case live.SSOProvider == prov && live.SSOSubject == sub:
+			return mock.Arguments{victim(), nil}
+		}
+		return mock.Arguments{nil, ssoProvNotFound()}
+	})
+	eclServe(store, "GetUserByExternalID", 2, func(a mock.Arguments) mock.Arguments {
+		switch ext := a.String(1); {
+		case ext == ssoExternalID("okta", ssoProvBoundSub):
+			return mock.Arguments{bound(), nil}
+		case ext != "" && ext == live.ExternalID:
+			return mock.Arguments{victim(), nil}
+		}
+		return mock.Arguments{nil, ssoProvNotFound()}
+	})
+	eclServe(store, "SetUserSSOOwnerIfMatches", 5, func(a mock.Arguments) mock.Arguments {
+		b := ssoProvBind{id: a.Get(1).(uint), from: a.Get(2).(storage.SSOOwnerBinding), to: a.Get(3).(storage.SSOOwnerBinding)}
+		if b.id == ssoProvVictimID && live.SSOProvider == b.from.Provider && live.SSOSubject == b.from.Subject &&
+			live.ExternalID == b.from.ExternalID {
+			live.SSOProvider, live.SSOSubject, live.ExternalID = b.to.Provider, b.to.Subject, b.to.ExternalID
+			b.applied = true
+		}
+		obs.claims = append(obs.claims, b)
+		return mock.Arguments{b.applied, nil}
+	})
+	eclServe(store, "GetUserByEmail", 2, func(a mock.Arguments) mock.Arguments {
+		switch a.String(1) {
+		case ssoProvVictimEm:
+			return mock.Arguments{victim(), nil}
+		case ssoProvBoundEm:
+			return mock.Arguments{bound(), nil}
+		}
+		return mock.Arguments{nil, ssoProvNotFound()}
+	})
 	store.On("GetUserByUsername", mock.Anything, mock.Anything).Return((*models.User)(nil), ssoProvNotFound())
 	// The victim holds no role, so the administrator-tier refusal of the email
 	// claim (refuseSSOEmailLinkOfAdmin) lets the claim proceed.
@@ -267,13 +325,6 @@ func ssoProvRun(t testing.TB, srv string, idp *ssoFuzzIdP, in ssoProvIn) (obs ss
 	store.On("GetUser", mock.Anything, ssoProvVictimID).Return(live, nil).Maybe()
 	store.On("GetUser", mock.Anything, ssoProvBoundID).Return(bound(), nil).Maybe()
 	store.On("GetUser", mock.Anything, ssoProvNewID).Return(&models.User{ID: ssoProvNewID, IsActive: true, AccountState: AccountActive}, nil).Maybe()
-	store.On("ClaimUserExternalIDIfUnset", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(a mock.Arguments) {
-		id, ext := a.Get(1).(uint), a.String(2)
-		obs.claims = append(obs.claims, samlLinkClaim{id, ext})
-		if id == ssoProvVictimID && live.ExternalID == "" {
-			live.ExternalID = ext
-		}
-	}).Return(true, nil).Maybe()
 
 	// Account creation: the unique index on the email refuses a duplicate (folded).
 	store.On("CreateUser", mock.Anything, mock.MatchedBy(func(u *models.User) bool {
@@ -318,7 +369,7 @@ func ssoProvRun(t testing.TB, srv string, idp *ssoFuzzIdP, in ssoProvIn) (obs ss
 			continue
 		}
 		switch m {
-		case "ConsumeSSOLoginState", "ClaimUserExternalIDIfUnset", "CreateUser", "AssignRole", "AddUserToGroup":
+		case "ConsumeSSOLoginState", "SetUserSSOOwnerIfMatches", "CreateUser", "AssignRole", "AddUserToGroup":
 		default:
 			obs.unclassed = append(obs.unclassed, m)
 		}
@@ -366,15 +417,26 @@ func ssoProvVerdict(in ssoProvIn, obs ssoProvObs) string {
 		emailKept = ""
 	}
 	subExt := ssoExternalID("okta", in.sub)
+	own := eclOwner{"okta", in.sub}
+	victimOwner, victimOwned := eclOwnerOf(in.victimProv, in.victimSub, in.victimExt)
+	victimBindable := !victimOwned || (victimOwner == eclOwner{"okta", ""} && in.sub != "")
 
 	if len(obs.claims) > 1 {
-		return "more than one external_id claim for one login"
+		return "more than one owner bind for one login"
 	}
 	for _, cl := range obs.claims {
-		if cl.id != ssoProvVictimID || in.victimExt != "" || !verified || in.email != ssoProvVictimEm ||
-			cl.ext != subExt || !stateOK {
-			return "external_id claimed outside the verified-email first-federation route"
+		wantExt := in.victimExt
+		if in.victimExt == "" || strings.HasPrefix(in.victimExt, "sso:") {
+			wantExt = subExt
 		}
+		if cl.id != ssoProvVictimID || !victimBindable || !verified || in.email != ssoProvVictimEm || !stateOK ||
+			cl.to.Provider != "okta" || cl.to.Subject != in.sub || cl.to.ExternalID != wantExt {
+			return "owner bound outside the verified-email route onto an account with no owner"
+		}
+	}
+	if end, ok := eclOwnerOf(obs.victimEnd.SSOProvider, obs.victimEnd.SSOSubject, obs.victimEnd.ExternalID); victimOwned &&
+		(!ok || (end != victimOwner && !(victimOwner.sub == "" && end == own))) {
+		return "the victim's owner was replaced"
 	}
 	if len(obs.consumed) > 1 || (len(obs.consumed) == 1 && obs.consumed[0] != in.state) {
 		return "login state consumed more than once or under another key"
@@ -394,8 +456,15 @@ func ssoProvVerdict(in ssoProvIn, obs ssoProvObs) string {
 			return "account created for a token whose email was blank or explicitly unverified"
 		case !ssoProvDomainOK(in.domainSel, emailKept):
 			return "account created for an email outside the domain allowlist"
-		case u.Email != emailKept || u.ExternalID != subExt || strings.TrimSpace(in.sub) == "":
-			return "created account is not bound to the token's own email and scoped subject"
+		case u.ExternalID != subExt || u.SSOProvider != "okta" || u.SSOSubject != in.sub || strings.TrimSpace(in.sub) == "":
+			return "created account is not owned by the token's own provider and subject"
+		case verified && u.Email != emailKept:
+			return "created account does not carry the verified email of record"
+		case !verified && in.idpEmail && u.Email != emailKept:
+			return "created account does not carry the IdP-administered email of record"
+		case !verified && !in.idpEmail && (u.Email != "" || u.EmailFolded != ""):
+			// D7 (INFOSEC-SSO-BINDING-1): an unverified address is not an email of record.
+			return "created account carries an unverified email of record"
 		case !u.IsActive || u.AccountState != AccountActive:
 			return "created account is not a plain active account"
 		}
@@ -448,16 +517,19 @@ func ssoProvVerdict(in ssoProvIn, obs ssoProvObs) string {
 	if !stateOK || !slices.Equal(obs.consumed, []string{in.state}) {
 		return "session minted without consuming exactly the issued, valid state once"
 	}
-	var ext, email string
+	var owner eclOwner
+	var owned bool
+	var email string
 	switch obs.sessionUser {
 	case ssoProvVictimID:
-		ext, email = in.victimExt, ssoProvVictimEm
+		email = ssoProvVictimEm
+		owner, owned = eclOwnerOf(obs.victimEnd.SSOProvider, obs.victimEnd.SSOSubject, obs.victimEnd.ExternalID)
 		if !in.victimLive || !slices.Contains([]string{AccountActive, AccountPendingFirstLogin, AccountPasswordResetRequired},
 			strings.TrimSpace(in.victimSt)) {
 			return "session minted for a suspended or inactive account"
 		}
 	case ssoProvBoundID:
-		ext, email = ssoExternalID("okta", ssoProvBoundSub), ssoProvBoundEm
+		owner, owned, email = eclOwner{"okta", ssoProvBoundSub}, true, ssoProvBoundEm
 	case ssoProvNewID:
 		if len(obs.creates) != 1 {
 			return "session minted for an account that was never created"
@@ -466,15 +538,17 @@ func ssoProvVerdict(in ssoProvIn, obs ssoProvObs) string {
 	default:
 		return "session minted for an account that does not exist in the world"
 	}
-	bySubject := strings.TrimSpace(in.sub) != "" && ext == subExt
-	byEmail := verified && in.email != "" && in.email == email &&
-		(ext == "" || strings.HasPrefix(ext, "sso:okta:") || !strings.HasPrefix(ext, "sso:"))
-	if !bySubject && !byEmail {
-		return "session minted for an account the token does not name (subject and verified-email routes both fail)"
+	// D1: the account is entered only by its owner.
+	if !owned || owner != own {
+		return "session minted for an account the token's identity does not own"
+	}
+	byEmail := verified && in.email != "" && in.email == email
+	if in.sub == "" && !byEmail {
+		return "session minted for an account the token does not name (a subject-less identity without its verified email)"
 	}
 	for _, cl := range obs.claims {
 		if cl.id != obs.sessionUser {
-			return "external_id claimed outside the verified-email first-federation route"
+			return "owner bound on an account other than the one logged in"
 		}
 	}
 	if len(obs.creates) > 0 {
@@ -506,6 +580,23 @@ func ssoProvExt(sel uint8, sub string) string {
 	}
 }
 
+// ssoProvCols are the victim's owner columns for extSel: none for sel/6 even (an
+// owner, if any, held only in the legacy external id, as before schema epoch 17); for
+// sel/6 odd, the owner the external id names (a bind since epoch 17 writes both), and
+// for the bare SCIM id an okta owner (a SCIM account an SSO identity has bound).
+func ssoProvCols(sel uint8, ext string) (string, string) {
+	if (sel/6)%2 == 0 {
+		return "", ""
+	}
+	if sel%6 == 3 {
+		return "okta", "victim-sub"
+	}
+	if o, ok := eclOwnerOf("", "", ext); ok {
+		return o.prov, o.sub
+	}
+	return "", ""
+}
+
 func FuzzCompleteSSOProvisionAndLinking(f *testing.F) {
 	idp := &ssoFuzzIdP{}
 	srv := httptest.NewServer(idp)
@@ -526,6 +617,7 @@ func FuzzCompleteSSOProvisionAndLinking(f *testing.F) {
 		roleMap    bool
 		groupMask  uint8
 		groupShape uint8
+		idpEmail   bool // SSOProvider.IdPAdministersEmail (insecure_idp_administers_email)
 	}
 	const (
 		v     = ssoProvVictimEm
@@ -534,46 +626,59 @@ func FuzzCompleteSSOProvisionAndLinking(f *testing.F) {
 		newsb = "new-sub"
 	)
 	for _, s := range []seed{
-		{ssoProvBoundSub, "", 0, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0},        // subject login, bound account
-		{newsb, v, 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0},                   // verified email links never-federated account
-		{newsb, v, 0, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0},                    // email_verified absent, existing account: not linked, provision refused (duplicate)
-		{newsb, v, 2, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0},                    // explicitly unverified
-		{newsb, v, 3, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0},                   // verified as the string "true"
-		{newsb, v, 5, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0},                   // verified as a number
-		{newsb, v, 1, okta, 300, st, 2, true, 0, true, 0, false, false, 0, 0},                    // account bound to ANOTHER provider
-		{newsb, v, 1, okta, 300, st, 3, true, 0, false, 0, false, false, 0, 0},                   // bare SCIM external id
-		{newsb, v, 1, okta, 300, st, 1, true, 0, false, 0, false, false, 0, 0},                   // other subject, same provider
-		{newsb, v, 1, okta, 300, st, 0, true, 1, false, 0, false, false, 0, 0},                   // suspended
-		{newsb, v, 1, okta, 300, st, 0, false, 0, false, 0, false, false, 0, 0},                  // inactive
-		{newsb, v, 1, okta, 300, st, 0, true, 3, false, 0, false, false, 0, 0},                   // pending first login
-		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0},           // provision a new account
-		{newsb, "new@x.io", 0, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0},           // provision, claim absent
-		{newsb, "new@x.io", 2, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0},           // provision, explicitly unverified
-		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0},          // provisioning off
-		{newsb, "new@evil.io", 1, okta, 300, st, 0, true, 0, true, 2, false, false, 0, 0},        // domain outside the allowlist
-		{newsb, "a@x.io@allowed.com", 1, okta, 300, st, 0, true, 0, true, 2, false, false, 0, 0}, // two @ signs
-		{newsb, "new@X.IO", 1, okta, 300, st, 0, true, 0, true, 1, false, false, 0, 0},           // allowlisted domain, other case
-		{newsb, "", 1, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0},                   // no email
-		{"", "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0},              // blank subject
-		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b001101, 1},      // groups: eng, g-aud, g-admin
-		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b000010, 1},      // groups: the admin-conferring native group
-		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b100001, 2},      // bare string, padded name
-		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b001000, 3},      // groups claim of the wrong type
-		{newsb, v, 1, okta, -5, st, 0, true, 0, true, 0, false, false, 0, 0},                     // expired state
-		{newsb, v, 1, "other", 300, st, 0, true, 0, true, 0, false, false, 0, 0},                 // state of another provider
-		{newsb, v, 1, okta, 300, "state-other", 0, true, 0, true, 0, false, false, 0, 0},         // state never issued
-		{ssoProvBoundSub, ssoProvBoundEm, 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0},
-		{ssoProvBoundSub, v, 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0},   // subject of one account, email of another
-		{newsb, "VICTIM@x.io", 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0}, // email differing only in case: the match is exact
+		{ssoProvBoundSub, "", 0, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false},        // subject login, bound account
+		{newsb, v, 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false},                   // verified email links never-federated account
+		{newsb, v, 0, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0, false},                    // email_verified absent, existing account: not linked; INFOSEC-SSO-BINDING-1 (D7): JIT creates a separate account with no email of record (was: refused as a duplicate email)
+		{newsb, v, 2, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0, false},                    // explicitly unverified
+		{newsb, v, 3, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false},                   // verified as the string "true"
+		{newsb, v, 5, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false},                   // verified as a number
+		{newsb, v, 1, okta, 300, st, 2, true, 0, true, 0, false, false, 0, 0, false},                    // account bound to ANOTHER provider
+		{newsb, v, 1, okta, 300, st, 3, true, 0, false, 0, false, false, 0, 0, false},                   // bare SCIM external id
+		{newsb, v, 1, okta, 300, st, 1, true, 0, false, 0, false, false, 0, 0, false},                   // other subject, same provider
+		{newsb, v, 1, okta, 300, st, 0, true, 1, false, 0, false, false, 0, 0, false},                   // suspended
+		{newsb, v, 1, okta, 300, st, 0, false, 0, false, 0, false, false, 0, 0, false},                  // inactive
+		{newsb, v, 1, okta, 300, st, 0, true, 3, false, 0, false, false, 0, 0, false},                   // pending first login
+		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0, false},           // provision a new account
+		{newsb, "new@x.io", 0, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0, false},           // provision, claim absent
+		{newsb, "new@x.io", 2, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0, false},           // provision, explicitly unverified
+		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false},          // provisioning off
+		{newsb, "new@evil.io", 1, okta, 300, st, 0, true, 0, true, 2, false, false, 0, 0, false},        // domain outside the allowlist
+		{newsb, "a@x.io@allowed.com", 1, okta, 300, st, 0, true, 0, true, 2, false, false, 0, 0, false}, // two @ signs
+		{newsb, "new@X.IO", 1, okta, 300, st, 0, true, 0, true, 1, false, false, 0, 0, false},           // allowlisted domain, other case
+		{newsb, "", 1, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0, false},                   // no email
+		{"", "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0, false},              // blank subject
+		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b001101, 1, false},      // groups: eng, g-aud, g-admin
+		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b000010, 1, false},      // groups: the admin-conferring native group
+		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b100001, 2, false},      // bare string, padded name
+		{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b001000, 3, false},      // groups claim of the wrong type
+		{newsb, v, 1, okta, -5, st, 0, true, 0, true, 0, false, false, 0, 0, false},                     // expired state
+		{newsb, v, 1, "other", 300, st, 0, true, 0, true, 0, false, false, 0, 0, false},                 // state of another provider
+		{newsb, v, 1, okta, 300, "state-other", 0, true, 0, true, 0, false, false, 0, 0, false},         // state never issued
+		{ssoProvBoundSub, ssoProvBoundEm, 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false},
+		{ssoProvBoundSub, v, 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false},   // subject of one account, email of another
+		{newsb, "VICTIM@x.io", 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false}, // email differing only in case: the match is exact
+		// INFOSEC-SSO-BINDING-1 shapes.
+		{newsb, "new@x.io", 0, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0, true}, // claim absent, insecure_idp_administers_email: email stored
+		{newsb, v, 0, okta, 300, st, 0, true, 0, true, 0, false, false, 0, 0, true},          // claim absent, IdP-administered, existing account: duplicate refused
+		{newsb, v, 1, okta, 300, st, 7, true, 0, true, 0, false, false, 0, 0, false},         // owner columns: same provider, other subject (F2)
+		{newsb, v, 1, okta, 300, st, 8, true, 0, true, 0, false, false, 0, 0, false},         // owner columns: another provider (F1)
+		{newsb, v, 1, okta, 300, st, 9, true, 0, true, 0, false, false, 0, 0, false},         // SCIM account already bound by an okta subject
+		{"victim-sub", v, 1, okta, 300, st, 9, true, 0, true, 0, false, false, 0, 0, false},  // SCIM account entered by its owner
+		{newsb, v, 1, okta, 300, st, 4, true, 0, true, 0, false, false, 0, 0, false},         // legacy subject-less owner: upgraded by the first subject
+		{newsb, v, 1, okta, 300, st, 10, true, 0, true, 0, false, false, 0, 0, false},        // subject-less owner columns: upgraded by the first subject
+		{"", v, 1, okta, 300, st, 10, true, 0, true, 0, false, false, 0, 0, false},           // subject-less owner entered by a subject-less login
+		{newsb, "", 0, okta, 300, st, 5, true, 0, false, 0, false, false, 0, 0, false},       // legacy owner entered by subject alone
+		{newsb, "", 0, okta, 300, st, 11, true, 0, false, 0, false, false, 0, 0, false},      // owner columns entered by subject alone
 	} {
 		f.Add(s.sub, s.email, s.verSel, s.rowProv, s.rowExp, s.state, s.extSel, s.live, s.stSel, s.auto, s.domainSel,
-			s.groupSync, s.roleMap, s.groupMask, s.groupShape)
+			s.groupSync, s.roleMap, s.groupMask, s.groupShape, s.idpEmail)
 	}
 
 	mk := func(s seed) ssoProvIn {
 		in := ssoProvIn{sub: s.sub, email: s.email, verSel: s.verSel % 6, rowProv: s.rowProv, rowExp: s.rowExp, state: s.state,
 			victimExt: ssoProvExt(s.extSel, s.sub), victimLive: s.live, victimSt: ssoProvStates[int(s.stSel)%len(ssoProvStates)],
-			auto: s.auto, domainSel: s.domainSel, groupSync: s.groupSync, roleMap: s.roleMap, groupMask: s.groupMask, groupShape: s.groupShape}
+			auto: s.auto, domainSel: s.domainSel, groupSync: s.groupSync, roleMap: s.roleMap, groupMask: s.groupMask, groupShape: s.groupShape, idpEmail: s.idpEmail}
+		in.victimProv, in.victimSub = ssoProvCols(s.extSel, in.victimExt)
 		ssoProvClamp(&in)
 		return in
 	}
@@ -584,23 +689,23 @@ func FuzzCompleteSSOProvisionAndLinking(f *testing.F) {
 		o, _ := ssoProvRun(f, srv.URL, idp, in)
 		return o, in
 	}
-	if o, _ := run(seed{newsb, v, 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0}); o.sessionUser != ssoProvVictimID || len(o.claims) != 1 {
+	if o, _ := run(seed{newsb, v, 1, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false}); o.sessionUser != ssoProvVictimID || len(o.claims) != 1 {
 		f.Fatalf("liveness: a verified email did not link and log in the victim: %+v", o)
 	}
-	if o, _ := run(seed{ssoProvBoundSub, "", 0, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0}); o.sessionUser != ssoProvBoundID {
+	if o, _ := run(seed{ssoProvBoundSub, "", 0, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false}); o.sessionUser != ssoProvBoundID {
 		f.Fatalf("liveness: subject login did not reach the bound account: %+v", o)
 	}
-	if o, _ := run(seed{newsb, v, 0, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0}); o.sessions != 0 {
+	if o, _ := run(seed{newsb, v, 0, okta, 300, st, 0, true, 0, false, 0, false, false, 0, 0, false}); o.sessions != 0 {
 		f.Fatalf("liveness: an email without email_verified minted a session for an existing account: %+v", o)
 	}
-	if o, _ := run(seed{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b001101, 1}); o.sessionUser != ssoProvNewID ||
+	if o, _ := run(seed{newsb, "new@x.io", 1, okta, 300, st, 0, true, 0, true, 0, true, true, 0b001101, 1, false}); o.sessionUser != ssoProvNewID ||
 		len(o.creates) != 1 || len(o.roleGrants) < 2 || len(o.groupAdds) != 1 {
 		f.Fatalf("liveness: provisioning with groups did not create, grant the default and mapped roles and add the group: %+v", o)
 	}
 
 	f.Fuzz(func(t *testing.T, sub, email string, verSel uint8, rowProv string, rowExp int64, state string, extSel uint8,
-		live bool, stSel uint8, auto bool, domainSel uint8, groupSync, roleMap bool, groupMask, groupShape uint8) {
-		in := mk(seed{sub, email, verSel, rowProv, rowExp, state, extSel, live, stSel, auto, domainSel, groupSync, roleMap, groupMask, groupShape})
+		live bool, stSel uint8, auto bool, domainSel uint8, groupSync, roleMap bool, groupMask, groupShape uint8, idpEmail bool) {
+		in := mk(seed{sub, email, verSel, rowProv, rowExp, state, extSel, live, stSel, auto, domainSel, groupSync, roleMap, groupMask, groupShape, idpEmail})
 		in.trust = verSel >= 128 // the SAML-only opt-in is irrelevant to OIDC; the oracle ignores it
 		var obs ssoProvObs
 		fuzzutil.Guard(t.Fatalf, "CompleteSSO", func() { obs, _ = ssoProvRun(t, srv.URL, idp, in) })

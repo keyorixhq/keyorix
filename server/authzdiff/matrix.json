@@ -5346,6 +5346,24 @@
       ]
     },
     {
+      "key": "REST POST /api/v1/users/{id}/unlink-sso",
+      "layer": "rest",
+      "handler": "handlers.UnlinkUserSSO",
+      "gate_perms": [
+        "permUsersRead",
+        "permUsersWrite"
+      ],
+      "gated": true,
+      "mutating": true,
+      "secret_reading": false,
+      "core_entries": [
+        "UnlinkUserSSO"
+      ],
+      "guard_reach": [
+        "Authorize"
+      ]
+    },
+    {
       "key": "REST POST /api/v1/users/{id}/unlock",
       "layer": "rest",
       "handler": "handlers.UnlockUser",
@@ -11332,6 +11350,21 @@
         "guardLastProjectAdmin"
       ],
       "core_refusal": "typed"
+    },
+    {
+      "core": "UnlinkUserSSO",
+      "rest": [
+        "POST /api/v1/users/{id}/unlink-sso"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": [
+        "Authorize"
+      ],
+      "core_refusal": "none"
     },
     {
       "core": "UnlockUser",
