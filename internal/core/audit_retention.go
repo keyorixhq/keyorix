@@ -46,7 +46,7 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 	// interleave between the hold check and the delete — it either committed
 	// before this transaction started (the check sees it and aborts) or blocks
 	// until this transaction finishes.
-	cutoff := c.now().UTC().AddDate(0, 0, -cfg.RetentionDays)
+	var cutoff time.Time
 	gaps, err := c.purgeWalkGaps(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load the audit seals: %w", err)
@@ -63,6 +63,14 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
 			return err
 		}
+		// FABLE-INFOSEC-HA-1 F2: the cutoff comes from the database's clock on
+		// PostgreSQL (retention_clock.go), read in this transaction, so the
+		// replica that serves the request cannot move it with its own clock.
+		now, err := c.retentionNowFrom(ctx, tx)
+		if err != nil {
+			return err
+		}
+		cutoff = now.UTC().AddDate(0, 0, -cfg.RetentionDays)
 		// #5926: walk what the purge removes before it is gone, so a break
 		// in it survives in the anchor (audit_retention_break.go). Read
 		// through tx, under the lock the legal-hold check took.
