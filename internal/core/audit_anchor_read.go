@@ -100,7 +100,11 @@ func (c *KeyorixCore) auditAnchorMarkerID(ctx context.Context) (uint, error) {
 //     auditLossDirAnchors). Anchors from before a later seal authenticate
 //     under a prefix of the list: they are evidence of nothing here (the loss
 //     lowered the count), so they neither raise the watermark nor have their
-//     head row checked. Files under another key version stay not_proven.
+//     head row checked;
+//   - the newest file under another key version names a head row the
+//     database lacks or holds with another hash: not_proven, even next to an
+//     authentic anchor (auditForeignAnchorAhead). Files under another key
+//     version that agree with the trail are evidence of nothing.
 func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	ap := c.auditAnchors
 	if ap == nil || !c.AuditCheckpointsAvailable() {
@@ -116,12 +120,19 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 		newestPath string
 		authentic  []ports.AuditAnchorFile
 		unheld     []string
+		foreign    = map[string]ports.AuditAnchorFile{}
 	)
 	for _, f := range files {
 		if err != nil || serr != nil {
 			break
 		}
-		if f.Anchor == nil || f.Anchor.KeyVersion != c.auditCkptKeyVersion {
+		if f.Anchor == nil {
+			continue
+		}
+		if kid := f.Anchor.KeyVersion; kid != c.auditCkptKeyVersion {
+			if g, seen := foreign[kid]; !seen || f.Anchor.HeadID > g.Anchor.HeadID {
+				foreign[kid] = f
+			}
 			continue
 		}
 		switch k := c.auditAnchorSeals(f.Anchor, seals.recs); {
@@ -144,6 +155,10 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	if err == nil && len(files) == 0 {
 		marker, merr = c.auditAnchorMarkerID(ctx)
 	}
+	ahead, aerr := "", error(nil)
+	if err == nil && serr == nil {
+		ahead, aerr = c.auditForeignAnchorAhead(ctx, foreign, seals.recs)
+	}
 
 	ap.mu.Lock()
 	ap.readProblem, ap.broken, ap.rolledBack = "", "", ""
@@ -162,6 +177,10 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 			ap.broken += fmt.Sprintf(" (%d such files)", len(unheld))
 		}
 		ap.rolledBack = ap.broken
+	case aerr != nil:
+		ap.readProblem = fmt.Sprintf("the anchors in %s under earlier key versions could not be checked against the audit trail (%v): a rollback across a key change would not be detected", ap.pub.Dir(), aerr)
+	case ahead != "":
+		ap.readProblem = ahead
 	case newest != nil:
 	case len(files) > 0:
 		ap.readProblem = fmt.Sprintf("none of the %d anchor files in %s authenticates under the current checkpoint key and seal list", len(files), ap.pub.Dir())

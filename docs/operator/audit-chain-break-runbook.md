@@ -697,7 +697,13 @@ after the break is not notarised: decide soon.
    one the restore writes into (the database's or a key file's directory), an empty
    `--anchor-dir`, or an empty configured directory while the archive's trail records
    `system.audit_anchor_publication_enabled`, refuses; files
-   under another key version or that do not parse are listed and not counted. With
+   under another key version or that do not parse are listed and not counted, except that a file
+   under another key version whose head id is past the archive's newest event refuses as
+   INDETERMINATE (the archive may be a rollback across a key change; since 2026-12-26). If you
+   restore past it deliberately with `--allow-rollback`, move that file out of the anchor
+   directory once the rollback is accounted for and keep it as evidence: a server on the
+   restored database reads `not_proven` for as long as an earlier-key anchor names an event the
+   database does not hold (or holds with another hash). With
    `--allow-rollback` the restore never moves or deletes an anchor: the newer anchors stay, and
    the warning says `the anchors in <dir> certify N events beyond this archive: after the
    restore, accept the loss with admin audit accept-loss`. Do that next (option 3, naming the

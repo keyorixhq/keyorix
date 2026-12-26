@@ -45,10 +45,15 @@ type restoreAnchorFile struct {
 // newest is the newest anchor under the archive's full seal list; unbound
 // is the first anchor that claims the archive's key version but
 // authenticates under none of its seal lists (exported after an accepted
-// loss the archive predates, or altered).
+// loss the archive predates, or altered). foreign is the anchor with the
+// highest head id among those signed under another key version (not
+// authenticated, cp.KeyVersion names its version): one past the archive's
+// head certifies more than the archive holds (D1, checkRollbackProtectionAnchored).
 type restoreAnchors struct {
 	newest       *restoreAnchorFile
 	unbound      *restoreAnchorFile
+	foreign      *restoreAnchorFile
+	keyVersion   string // the archive's checkpoint key version
 	archiveSeals int
 	lines        []string
 }
@@ -316,7 +321,7 @@ const auditSealsMetadataKey = "audit_seals" // #nosec G101 -- metadata key name,
 func classifyRestoreAnchors(dirs []*auditverify.AnchorDir, ck auditCheckpointKey, seals []*auditverify.Seal) *restoreAnchors {
 	bindings := auditverify.AnchorBindings(seals)
 	n := len(seals)
-	out := &restoreAnchors{archiveSeals: n}
+	out := &restoreAnchors{archiveSeals: n, keyVersion: ck.version}
 	paths := make([]string, 0, len(dirs))
 	for _, d := range dirs {
 		paths = append(paths, d.Path)
@@ -327,15 +332,18 @@ func classifyRestoreAnchors(dirs []*auditverify.AnchorDir, ck auditCheckpointKey
 		var notAnchors []string
 		for _, f := range d.Files {
 			b := f.Bundle
-			switch {
-			case b == nil:
+			if b == nil {
 				notAnchors = append(notAnchors, fmt.Sprintf("%s: %s", f.Path, f.Problem))
-				continue
-			case b.KeyVersion != ck.version:
-				foreign++
 				continue
 			}
 			cp := &auditverify.Checkpoint{ChainedEvents: b.ChainedEvents, HeadID: b.HeadID, HeadHash: b.HeadHash, KeyVersion: b.KeyVersion}
+			if b.KeyVersion != ck.version {
+				foreign++
+				if out.foreign == nil || cp.HeadID > out.foreign.cp.HeadID {
+					out.foreign = &restoreAnchorFile{path: f.Path, dir: d.Path, cp: cp}
+				}
+				continue
+			}
 			_, k, ok := auditverify.AuthenticateAnchor(b, [][]byte{ck.key}, bindings)
 			if !ok {
 				unbound++
