@@ -1191,6 +1191,10 @@
   "type": "string"
  },
  {
+  "path": "sso.providers[].insecure_idp_administers_email",
+  "type": "bool"
+ },
+ {
   "path": "sso.providers[].insecure_trust_saml_asserted_email",
   "type": "bool"
  },
