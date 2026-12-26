@@ -32,7 +32,8 @@ import (
 //     process killed within ClockMarkFirstRecord of every start leaves the mark where it
 //     was (#5970). The time a server is down is never counted; it cannot be measured.
 //   - A forward step that the process cannot account for is a jump: at start, more than
-//     ClockMarkMaxStartStep past the mark; while running, a wall clock that moved more than
+//     ClockMarkMaxStartStep past the mark, or any time at all when no mark is recorded yet
+//     (a new install, FABLE-INFOSEC-LICENSE-1 F2); while running, a wall clock that moved more than
 //     clockMarkSlack beyond the monotonic clock since the last observation. A jump is not
 //     recorded until the wall clock has kept tracking the monotonic clock from it for
 //     ClockMarkStartConfirm (a step at start) or ClockMarkJumpConfirm (a jump while
@@ -222,7 +223,10 @@ func (c *ClockMark) decide(now time.Time, mono time.Duration) time.Time {
 	if c.haveLast {
 		jump = now.Sub(c.lastWall)-(mono-c.lastMono) > clockMarkSlack
 	} else {
-		jump = !c.mark.IsZero() && now.Sub(c.mark) > ClockMarkMaxStartStep
+		// No mark at all (a new install) is a step of unknown size: it waits
+		// ClockMarkStartConfirm like any other start step, so a wrong first boot clock
+		// is not recorded at once (FABLE-INFOSEC-LICENSE-1 F2).
+		jump = c.mark.IsZero() || now.Sub(c.mark) > ClockMarkMaxStartStep
 	}
 	if !jump {
 		c.pending = false
@@ -238,8 +242,13 @@ func (c *ClockMark) decide(now time.Time, mono time.Duration) time.Time {
 			if mono-c.pendMono < c.pendWait {
 				return time.Time{}
 			}
-			c.logf("License clock mark: the host clock has stayed %s ahead of the recorded mark %s for %s; recording it",
-				now.Sub(c.mark).Round(time.Minute), fmtMark(c.mark), c.pendWait)
+			if c.mark.IsZero() {
+				c.logf("License clock mark: the host clock has run steadily for %s since the first start; recording %s as the first mark",
+					c.pendWait, fmtMark(now))
+			} else {
+				c.logf("License clock mark: the host clock has stayed %s ahead of the recorded mark %s for %s; recording it",
+					now.Sub(c.mark).Round(time.Minute), fmtMark(c.mark), c.pendWait)
+			}
 			c.pending = false
 			c.haveLast, c.lastWall, c.lastMono = true, now, mono
 			return now
@@ -249,6 +258,11 @@ func (c *ClockMark) decide(now time.Time, mono time.Duration) time.Time {
 	c.pendWait = ClockMarkJumpConfirm
 	if !c.haveLast {
 		c.pendWait = ClockMarkStartConfirm
+	}
+	if c.mark.IsZero() {
+		c.logf("License clock mark: no time is recorded yet (first start); the host clock (%s) is recorded once it has run steadily for %s",
+			fmtMark(now), c.pendWait)
+		return time.Time{}
 	}
 	c.logf("License clock mark: the host clock (%s) is %s ahead of the recorded mark %s (a downtime that long, or a clock that is fast); it is recorded once it has run steadily for %s",
 		fmtMark(now), now.Sub(c.mark).Round(time.Minute), fmtMark(c.mark), c.pendWait)

@@ -250,8 +250,9 @@ func TestClockMark_SkewWithinADayDoesNotDegrade(t *testing.T) {
 	}
 }
 
-// TestClockMark_StartRecordsAndAdvancesOnlyForward: the first start records the host clock,
-// each hourly observation moves it forward, and a clock behind the mark never lowers it.
+// TestClockMark_StartRecordsAndAdvancesOnlyForward: the first start records the host clock
+// once it has run ClockMarkStartConfirm (F2), each hourly observation moves it forward, and
+// a clock behind the mark never lowers it.
 func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 	store := &memStore{}
 	h := &fakeHost{wall: t0}
@@ -260,12 +261,18 @@ func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 		t.Fatal("no mark before the first observation")
 	}
 	observe(t, k)
-	if !store.stored(t).Equal(t0) || !k.Mark().Equal(t0) {
-		t.Fatalf("first start: stored %s, memory %s, want %s", store.stored(t), k.Mark(), t0)
+	if store.found || !k.Mark().IsZero() {
+		t.Fatalf("first start: stored %v, memory %s, want nothing before %s", store.found, k.Mark(), ClockMarkStartConfirm)
+	}
+	h.advance(ClockMarkStartConfirm)
+	observe(t, k)
+	start := t0.Add(ClockMarkStartConfirm)
+	if !store.stored(t).Equal(start) || !k.Mark().Equal(start) {
+		t.Fatalf("first record: stored %s, memory %s, want %s", store.stored(t), k.Mark(), start)
 	}
 	h.advance(observeEvery)
 	observe(t, k)
-	if !store.stored(t).Equal(t0.Add(time.Hour)) {
+	if !store.stored(t).Equal(start.Add(time.Hour)) {
 		t.Fatalf("hourly record: stored %s", store.stored(t))
 	}
 	// A small step back (NTP correction of 30 minutes) does not lower it; the mark moves on
@@ -273,8 +280,8 @@ func TestClockMark_StartRecordsAndAdvancesOnlyForward(t *testing.T) {
 	h.wall = h.wall.Add(-30 * time.Minute)
 	h.mono += observeEvery
 	observe(t, k)
-	if !store.stored(t).Equal(t0.Add(2 * time.Hour)) {
-		t.Fatalf("a clock behind the mark must not lower it: stored %s, want %s", store.stored(t), t0.Add(2*time.Hour))
+	if !store.stored(t).Equal(start.Add(2 * time.Hour)) {
+		t.Fatalf("a clock behind the mark must not lower it: stored %s, want %s", store.stored(t), start.Add(2*time.Hour))
 	}
 }
 
@@ -497,10 +504,12 @@ func TestClockMark_StorageFaults(t *testing.T) {
 	store2 := &memStore{writeErr: boom}
 	h2 := &fakeHost{wall: t0}
 	k2 := h2.keeper(store2)
+	observe(t, k2) // a first start writes nothing before ClockMarkStartConfirm (F2)
+	h2.advance(ClockMarkStartConfirm)
 	if err := k2.Observe(context.Background()); !errors.Is(err, boom) {
 		t.Fatalf("write fault: err %v", err)
 	}
-	if !k2.Mark().Equal(t0) || store2.found {
+	if !k2.Mark().Equal(h2.wall) || store2.found {
 		t.Fatalf("write fault: memory %s stored %v, want the observation in memory only", k2.Mark(), store2.found)
 	}
 }
@@ -527,13 +536,16 @@ func TestClockMark_RestoredOlderMarkIsRaised(t *testing.T) {
 }
 
 // TestClockMark_UnreadableValueIsReplaced: a stored value that is not a time counts as no
-// mark (logged, never a crash or a degrade) and is replaced by the next record.
+// mark (logged, never a crash or a degrade) and is replaced by the first record, which waits
+// ClockMarkStartConfirm like a first start's (F2).
 func TestClockMark_UnreadableValueIsReplaced(t *testing.T) {
 	store := &memStore{val: "not-a-time", found: true}
 	h := &fakeHost{wall: t0}
 	k := h.keeper(store)
 	observe(t, k)
-	if !store.stored(t).Equal(t0) {
+	h.advance(ClockMarkStartConfirm)
+	observe(t, k)
+	if !store.stored(t).Equal(h.wall) {
 		t.Fatalf("stored %q, want the host clock", store.val)
 	}
 	if !strings.Contains(strings.Join(h.logs, "\n"), "not a time") {

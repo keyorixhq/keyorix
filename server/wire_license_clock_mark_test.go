@@ -77,20 +77,20 @@ func TestStartLicenseClockMark_RecordedMarkAheadJudgesAtMark(t *testing.T) {
 	assert.Equal(t, ahead.Format(time.RFC3339Nano), store.val, "a clock behind the mark must not lower it")
 }
 
-// TestStartLicenseClockMark_FreshDatabaseRecordsAndGrants: the first start records this
-// host's clock and the licence keeps granting.
-func TestStartLicenseClockMark_FreshDatabaseRecordsAndGrants(t *testing.T) {
+// TestStartLicenseClockMark_FreshDatabaseHoldsFirstRecordAndGrants: the first start records
+// nothing at once (F2: a wrong first clock must not become the mark), logs that the first
+// record is pending, and the licence keeps granting.
+func TestStartLicenseClockMark_FreshDatabaseHoldsFirstRecordAndGrants(t *testing.T) {
 	store := &clockMarkStore{}
 	tok, reg := grantingLicence(t)
 	gate := license.NewGate(tok, reg, "dep-1", 14*24*time.Hour)
-	before := time.Now().UTC()
-	mark := startLicenseClockMark(store)
+	var mark *license.ClockMark
+	out := captureLicenseLog(t, func() { mark = startLicenseClockMark(store) })
 	gate.SetClockMark(mark.Mark)
 
-	require.True(t, store.found, "the start observation records the mark")
-	rec, err := time.Parse(time.RFC3339Nano, store.val)
-	require.NoError(t, err)
-	assert.False(t, rec.Before(before), "recorded %s, started %s", rec, before)
+	assert.False(t, store.found, "the first record waits ClockMarkStartConfirm")
+	assert.True(t, mark.Mark().IsZero())
+	assert.Contains(t, out, "no time is recorded yet")
 	assert.True(t, gate.HasFeature(licenseverify.FeatureBilling))
 }
 
