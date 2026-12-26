@@ -95,8 +95,8 @@ type UserProjectMembership struct {
 
 // IsProjectMember reports whether userID is a member of projectID, per the
 // definition at the top of this file. This is the ONE function every caller asks;
-// `storage.IsProjectMember` has exactly one call site in the repo (this one), which
-// is what guards/project_membership_definition_guard_test.go enforces.
+// `storage.IsProjectMember` has exactly one call site in the repo (isProjectMemberOn,
+// below), which is what guards/project_membership_definition_guard_test.go enforces.
 //
 // projectID 0 is never a project (it is the global-scope sentinel), so it is always
 // false — the storage layer agrees, and this is load-bearing for break-glass, which
@@ -104,7 +104,15 @@ type UserProjectMembership struct {
 //
 // Fails closed: any storage error returns (false, err), never (true, err).
 func (c *KeyorixCore) IsProjectMember(ctx context.Context, userID, projectID uint) (bool, error) {
-	return c.storage.IsProjectMember(ctx, userID, projectID)
+	return isProjectMemberOn(ctx, c.storage, userID, projectID)
+}
+
+// isProjectMemberOn is IsProjectMember asked through st, for a caller that must
+// read membership inside its own write transaction (grantBreakGlassTx re-checks it
+// under the project-admin-guard lock, INFOSEC-LIVENESS-RECHECK-1 C11). It is the
+// same definition, not a second one: the one call of the storage primitive.
+func isProjectMemberOn(ctx context.Context, st storage.Storage, userID, projectID uint) (bool, error) {
+	return st.IsProjectMember(ctx, userID, projectID)
 }
 
 // ListProjectMembershipsForUser returns every project userID is a member of, per

@@ -37,6 +37,8 @@ func TestRemoveProjectMember_ConcurrentBreakGlass_EveryDeletedGrantHasOneRow_Pos
 		proj = uint(7)
 		env  = uint(99)
 	)
+	seedLiveProjects(t, setupDB, proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
+	require.NoError(t, setupDB.Create(&models.Environment{ID: env, ProjectID: proj, Name: "prod"}).Error)
 	actor := models.User{Username: "bg-race-admin", Email: "bg-race-admin@example.com", IsActive: true, AccountState: AccountActive}
 	require.NoError(t, setupDB.Create(&actor).Error)
 	grantRolesAssignAt(t, c1, setupDB, Scope{}, &actor)
@@ -60,8 +62,9 @@ func TestRemoveProjectMember_ConcurrentBreakGlass_EveryDeletedGrantHasOneRow_Pos
 	// Replica B activates break-glass for the member while A sits before its
 	// delete. Serialized by the member's row (the fix), B waits for A's
 	// transaction, so it runs in its own goroutine and A is released after a
-	// grace period either way; B's grant then lands after the removal and
-	// survives it.
+	// grace period either way. B then re-checks membership in its own
+	// transaction (INFOSEC-LIVENESS-RECHECK-1, C11) and is refused: the removal
+	// committed first, so the removed member gets no emergency role.
 	bDone := make(chan error, 1)
 	go func() {
 		now := time.Now()
@@ -82,7 +85,7 @@ func TestRemoveProjectMember_ConcurrentBreakGlass_EveryDeletedGrantHasOneRow_Pos
 	if !bFinished {
 		errB = <-bDone
 	}
-	require.NoError(t, errB, "replica B's break-glass activation")
+	require.ErrorIs(t, errB, ErrBreakGlassNotProjectMember, "replica B's activation for a member removed before it committed")
 	t.Logf("replica B finished while A was paused: %v", bFinished)
 
 	var left int64
@@ -93,7 +96,8 @@ func TestRemoveProjectMember_ConcurrentBreakGlass_EveryDeletedGrantHasOneRow_Pos
 	for _, r := range removed {
 		descs = append(descs, r.Description)
 	}
-	const granted = 3 // two seeded, one by replica B's activation
+	require.Zero(t, left, "the refused activation granted nothing and the removal deleted both seeded grants")
+	const granted = 2 // two seeded; replica B's activation is refused
 	assert.Len(t, removed, granted-int(left),
 		"one role.removed row per grant the removal deleted (%d granted, %d left): %v", granted, left, descs)
 }

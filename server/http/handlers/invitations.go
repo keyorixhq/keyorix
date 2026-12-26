@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 )
 
 // ── Invitations ────────────────────────────────────────────────────────────
@@ -451,6 +452,11 @@ func (h *CatalogHandler) ResolveAccessRequest(w http.ResponseWriter, r *http.Req
 		// about who may act, not a state conflict -- 403, not 409.
 		case strings.Contains(msg, "cannot approve their own"):
 			status = http.StatusForbidden
+		// The grant's own transaction found the project or environment gone after
+		// the serial "no longer exists" pre-check passed (INFOSEC-LIVENESS-RECHECK-1,
+		// C13): the same conflict, and the request stays pending.
+		case errors.Is(resolveErr, storage.ErrParentDeleted):
+			status, msg = http.StatusConflict, errGrantScopeGone
 		default:
 			log.Printf("Error resolving access request %d for project %d: %v", reqID, projectID, resolveErr)
 			msg = clientSafe(resolveErr)

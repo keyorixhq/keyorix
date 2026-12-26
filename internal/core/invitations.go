@@ -1190,7 +1190,9 @@ func (c *KeyorixCore) approveAccessRequestWithExpiryLocked(ctx context.Context, 
 	// nonexistent project that goes live again — against potentially-stale intent — the
 	// moment the project is later restored, with no re-review of whether the original
 	// approval still makes sense. GetProject's default soft-delete scope makes this check
-	// double as the soft-delete check.
+	// double as the soft-delete check. A delete that commits after this read is caught by
+	// the grant itself: assignUserRole re-checks the project with lockLiveParent in its
+	// transaction and the refusal rolls the approval back (INFOSEC-LIVENESS-RECHECK-1, C13).
 	if _, err := c.storage.GetProject(ctx, req.ProjectID); err != nil {
 		// A read FAULT is a retry answer, not "the project is gone".
 		return nil, classifyReadError(err, fmt.Sprintf("cannot approve: project %d no longer exists", req.ProjectID))

@@ -265,8 +265,8 @@ func findMembershipCallSites(t *testing.T, root string, watched map[string]bool)
 // single definition being used, and listing each would make the allowlist grow with
 // correct code instead of with exceptions.
 var isProjectMemberNonSelfCallers = map[string]string{
-	"internal/core/project_membership_definition.go:IsProjectMember": "THE definition — the one place that may call the storage primitive. " +
-		"Every other caller asks c.IsProjectMember, which is this.",
+	"internal/core/project_membership_definition.go:isProjectMemberOn": "THE definition — the one place that may call the storage primitive. " +
+		"Every other caller asks c.IsProjectMember, which calls this (a write transaction passes its tx, INFOSEC-LIVENESS-RECHECK-1).",
 	"internal/faultstorage/faulty_storage_generated.go:IsProjectMember": "generated fault-injection passthrough (go generate ./internal/faultstorage/...), " +
 		"mechanically mirrors every storage method; not a semantic call site.",
 }

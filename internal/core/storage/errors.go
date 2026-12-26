@@ -192,8 +192,10 @@ var ErrEnvironmentHasSecrets = errors.New("environment still holds active secret
 
 // ErrParentDeleted is returned (wrapped) by RestoreEnvironment and RestoreSecret when the
 // parent project (or environment) is itself soft-deleted, so restoring the child would
-// resurrect a usable scope under a deleted parent. The refusal is about the target's
-// state: REST 409, gRPC FailedPrecondition.
+// resurrect a usable scope under a deleted parent; by AssignRole/AssignRoleWithExpiry when
+// the grant's project or environment does not exist or is soft-deleted; and by
+// TransitionDynamicSecretConfigDisabled when it enables a config whose project is
+// soft-deleted. The refusal is about the target's state: REST 409, gRPC FailedPrecondition.
 var ErrParentDeleted = errors.New("parent is deleted")
 
 // ErrDuplicateGroupName is returned (wrapped) by CreateGroup when the insert collides

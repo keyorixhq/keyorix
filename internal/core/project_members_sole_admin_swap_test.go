@@ -24,6 +24,7 @@ func TestSetProjectMemberRole_SoleAdminSwapBetweenTwoAdminRolesAllowed(t *testin
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
