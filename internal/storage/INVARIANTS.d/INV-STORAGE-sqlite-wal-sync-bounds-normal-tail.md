@@ -3,8 +3,12 @@
   durable within about `audit_sync_interval` (an fsync of the `-wal` file SQLite names for the main
   database), the task does no work while nothing is pending, never takes the audit chain lock, a
   SQLite lock or a connection, runs a final sync in `LocalStorage.Close` before any connection
-  closes, and after three failed syncs in a row stops every later batch from using the NORMAL
-  connection until restart (fail closed to strict). It never writes, drops or reorders a row. Why:
+  closes, and after three failed syncs in a row, or one sync that has not returned within three
+  intervals (a stall: one ERROR, counted, no second fsync started behind it), stops every later
+  batch from using the NORMAL connection until restart (fail closed to strict). Its status reader
+  (`GET /system/info`) takes no lock the fsync holds, and `Close` never waits for a stalled fsync
+  (it returns an error instead). A stalled fsync that returns later marks durable only the commits
+  counted before it began, and audit stays strict. It never writes, drops or reorders a row. Why:
   ADR-112 Amendment 8, Decision 1; without it the NORMAL tail is unbounded on a read-only workload
   (Amendment 7). The fsync covers every frame written before it in commit order (WAL-prefix
   argument), so it cannot open a gap or fork. A NORMAL attempt counts as pending even when it
@@ -14,6 +18,10 @@
   `TestSQLiteNormalReadAudits_WithoutSyncTask_TailIsLostToAPowerCut`),
   `TestSQLiteWALSync_IdleDatabaseDoesNoSyncWork`, `TestSQLiteWALSync_FullCommitClearsThePendingState`,
   `TestSQLiteWALSync_CloseRunsAFinalSync`, `TestSQLiteWALSync_RepeatedFailureFailsClosedToStrict`,
+  `TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline`,
+  `TestSQLiteWALSync_StalledFsyncReturningLate`, `TestSQLiteWALSync_CloseDoesNotWaitForAHungFsync`,
+  `TestSQLiteWALSync_PowerCutUnderSustainedLoadLosesAtMostOneInterval` (a read audit every 10ms,
+  a simulated cut every 50ms: the oldest lost row is younger than the interval + 100ms),
   `TestSQLiteWALSync_KillMinus9LosesNothingAcknowledged`; `internal/storage/store`
   `TestSQLiteWALSyncTracker_PendingAndMarks`. **Not covered**: a real power cut (pending e2e VM,
   dm-flakey), a disk or controller that acknowledges an fsync it did not perform, and non-audit

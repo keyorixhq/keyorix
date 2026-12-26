@@ -49,6 +49,41 @@ older backup archives included, are closed only by deleting them. With any provi
 the password key provider": there is no passphrase to change, so the cut-off is step 2 and step 3
 only, plus ending the old principal's access to the KMS key or secret store.
 
+### Leaked master passphrase: the response, in order
+
+Use this when the master passphrase of the `password` provider has leaked or may have leaked (a
+former administrator, a passphrase seen in a ticket or a shell history). Do the four steps in this
+order; each one assumes the one before it.
+
+1. **Change the passphrase.** Cut-off step 1 above: `admin encryption rotate-kek --confirm`.
+   It comes first so that the new DEK of step 2 is never wrapped under the leaked passphrase.
+2. **Rotate the DEK and remove the leftover key copies.** Cut-off steps 2 and 3 above:
+   `admin encryption rotate --confirm`, then delete the copies no command removes. Take a fresh
+   backup right after (`admin backup`, as in the preflight, section 2) and rely on that one.
+3. **Treat every archive taken before step 2 as readable.** Each one holds the old wrapped DEK,
+   opens with the passphrase that was current when it was taken (section 4, "An archive taken
+   before `rotate-kek`") and holds the values as they were then. Neither step 1 nor step 2 reaches
+   it. Destroy the archives you do not need; the ones you keep stay readable by whoever has the
+   leaked passphrase.
+4. **Rotate the secret values themselves.** Steps 1 to 3 protect the copy in Keyorix, not the
+   value: whoever opened an old archive or an old key copy already has the plaintext. Rotate at its
+   source every value that was stored when such a copy was taken. The same DEK also encrypts the
+   admin connection strings of dynamic-secret configs, the users' TOTP secrets, notification
+   channel URLs and the TLS CA (the sweep's table list in section 1), so they are exposed in the
+   same way.
+
+With a KMS or any provider other than `password` there is no passphrase: a leaked credential for
+the KMS key or secret store is answered by ending that access, then steps 2 to 4.
+
+**Planned, not built.** Two things would shorten this and are not in the product today:
+
+- a command that removes the leftover key copies (`dek.key.unbound-pending-*`, `*.pre-restore-*`);
+  until it exists, list and delete them by hand as in cut-off step 3;
+- DEK rotation as part of `rotate-kek`, so that changing the passphrase also replaces the DEK;
+  until then they are two commands, steps 1 and 2 above.
+
+No release or issue is set for either yet.
+
 ## 2. Preflight (all of it, every time)
 
 1. **Back up, off the host.** `admin backup` is the only rollback for a DEK rotation.

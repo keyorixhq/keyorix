@@ -40,9 +40,14 @@ func (c *KeyorixCore) auditLossPins(ctx context.Context, f *auditLossFindings, p
 			pins = append(pins, auditLossPin{ID: id, Hash: hash, Source: source})
 		}
 	}
-	binds := make([]auditSealBinding, 0, len(f.seals.recs)+1)
+	// A checkpoint signed since the binding carries the deployment id; one
+	// signed before it does not, and is a pin all the same.
+	binds := make([]auditSealBinding, 0, 2*(len(f.seals.recs)+1))
 	for k := range len(f.seals.recs) + 1 {
 		binds = append(binds, sealBindingOf(f.seals.recs[:k]))
+		if b := c.boundSealBindingOf(f.seals.recs[:k]); b.DeploymentID != "" {
+			binds = append(binds, b)
+		}
 	}
 	for after := uint(0); ; {
 		page, err := c.storage.ListAuditCheckpoints(ctx, after, auditLossCheckpointPage)
