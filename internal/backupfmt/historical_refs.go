@@ -78,6 +78,13 @@ var historicalReferences = []HistoricalReference{
 		Why: "a version comment is part of the secret's change record and carries its own Username snapshot; it " +
 			"lives and dies with the secret (store.SecretPurgeCascades)",
 	},
+	{
+		Table: "dynamic_secret_leases", Column: "issued_by_user_id", Parent: "users",
+		Why: "the issuer of a lease is attribution for the agent access view (ADR-061 A1 §4), kept with the lease " +
+			"record. It is not an authority grant: revoke-own also needs the random lease id (returned only to its " +
+			"issuer) and only removes access, so a reused user id gains nothing; nullifying it would erase who issued " +
+			"the credential",
+	},
 }
 
 // HistoricalReferences returns the columns CheckDanglingReferences skips.
