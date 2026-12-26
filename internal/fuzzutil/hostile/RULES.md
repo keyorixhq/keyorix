@@ -218,3 +218,17 @@ finding; findings that were reclassified are in the private findings log.
     without a Known entry the fuzzer would stop at its first hit. The entry
     keeps the finding visible (`HOSTILE-KNOWN[<id>]` on every hit) and
     traceable to its issue.
+17. Mutated JSON trees are capped at 200,000 nodes (harness bug fix, widens
+    amendment 12). The byte cap does not bound the work: each op rebuilds the
+    full node list and may clone a subtree, so a 5 MB body of small objects
+    (60000 copies of a 5-node object, then a cross-copy) cost the in-process
+    server ~335 MB while the connector itself read about 10 MB. O4 counts
+    process-wide `TotalAlloc`, so that was charged to the connector (machine
+    token input ef92857c290d16c6, intake keyorixhq/fuzz-corpus#470). An
+    oversized-list, crossover and wrap-in-container op that would pass the
+    node cap is refused unapplied (before its clone is built, so no replay
+    doubles the work), and an op that leaves the tree past it anyway is
+    dropped with every op after it, as for the byte cap. Coverage given up: a list whose elements are composite
+    is no longer grown to 60000 elements when that passes 200,000 nodes (a
+    list of scalars still is), and no mutated body above 200,000 nodes is
+    served. The O4 limit itself is unchanged.

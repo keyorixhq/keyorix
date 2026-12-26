@@ -50,6 +50,9 @@ type AuditLossAnchor struct {
 	HeadHash      string
 	KeyVersion    string
 	Signature     string
+	// DeploymentID is the deployment the file names (#5291), "" for one
+	// exported before the binding.
+	DeploymentID string
 }
 
 // AuditLossRequest is what the operator gives accept-loss.
@@ -552,7 +555,7 @@ func (c *KeyorixCore) auditLossResumeCheck(ctx context.Context, f *auditLossFind
 // (audit_seal_key_change.go, #3814).
 func (c *KeyorixCore) auditLossSealedCertifications(ctx context.Context, f *auditLossFindings, last *auditSeal) ([]AuditSealCount, error) {
 	var out []AuditSealCount
-	cur, prev := sealBindingOf(f.seals.recs), sealBindingOf(f.seals.recs[:len(f.seals.recs)-1])
+	cur, prev := c.boundSealBindingOf(f.seals.recs), c.boundSealBindingOf(f.seals.recs[:len(f.seals.recs)-1])
 	// Signed under the key before a key change (#3814): only what the
 	// transition record, MACed by both keys, names with its binding counts.
 	carried, err := c.activeAuditSealing(ctx, f.seals.recs)
@@ -892,7 +895,7 @@ func (c *KeyorixCore) auditLossWitness(f *auditLossFindings) (*AuditSealCount, s
 	if !found {
 		return nil, "", nil
 	}
-	pre := sealBindingOf(f.seals.recs)
+	pre := c.boundSealBindingOf(f.seals.recs)
 	switch {
 	case !c.checkpointSigMatchesUnder(w, wb, sig) && w.KeyVersion == c.auditCkptKeyVersion:
 		return nil, "", auditLossRefused("%s", auditWitnessGarbled(w))
@@ -1014,7 +1017,8 @@ func (c *KeyorixCore) auditLossAnchor(ctx context.Context, f *auditLossFindings,
 	}
 	ok := false
 	for k := 0; k <= len(f.seals.recs) && !ok; k++ {
-		ok = c.checkpointSigMatchesUnder(&models.AuditCheckpoint{ChainedEvents: a.ChainedEvents, HeadID: a.HeadID, HeadHash: a.HeadHash, KeyVersion: a.KeyVersion}, sealBindingOf(f.seals.recs[:k]), a.Signature)
+		b, ours := c.anchorSealBindingOf(f.seals.recs[:k], a.DeploymentID)
+		ok = ours && c.checkpointSigMatchesUnder(&models.AuditCheckpoint{ChainedEvents: a.ChainedEvents, HeadID: a.HeadID, HeadHash: a.HeadHash, KeyVersion: a.KeyVersion}, b, a.Signature)
 	}
 	if !ok {
 		return nil, auditLossRefused("the anchor file does not authenticate under the current checkpoint key")
@@ -1145,7 +1149,7 @@ func (c *KeyorixCore) AcceptAuditLoss(ctx context.Context, plan *AuditLossPlan) 
 			r.mac = auditSealMAC(c.auditCkptKey, r.kid, r.payload)
 			// The witness the re-seal will lower must be the one the plan
 			// named: checked before anything is written.
-			if why := c.auditWitnessLowerProblem("accept-loss", sealBindingOf(recs), sealBindingOf(append(slices.Clone(recs), r)), r.Before, r.After.Events, false); why != "" {
+			if why := c.auditWitnessLowerProblem("accept-loss", c.boundSealBindingOf(recs), c.boundSealBindingOf(append(slices.Clone(recs), r)), r.Before, r.After.Events, false); why != "" {
 				return fmt.Errorf("accept-loss: %s", why)
 			}
 			if err := c.storage.SetSystemMetadata(ctx, auditSealsKey, encodeAuditSeals(append(recs, r))); err != nil {
@@ -1313,7 +1317,7 @@ func (c *KeyorixCore) resealAuditCheckpoint(ctx context.Context, resume bool, pi
 		return nil, "", fmt.Errorf("%s: no seal record to re-seal under", op)
 	}
 	last := recs[len(recs)-1]
-	if why := c.auditWitnessLowerProblem(op, sealBindingOf(recs[:len(recs)-1]), bind, last.Before, cp.ChainedEvents, resume); why != "" {
+	if why := c.auditWitnessLowerProblem(op, c.boundSealBindingOf(recs[:len(recs)-1]), bind, last.Before, cp.ChainedEvents, resume); why != "" {
 		return nil, "", fmt.Errorf("%s: %s", op, why)
 	}
 	// The row and the mark commit together (AUDIT-ACCEPT-ATOMIC-1): a failure

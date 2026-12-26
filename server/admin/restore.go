@@ -926,6 +926,7 @@ func checkpointBundleToHighWaterString(b *auditverify.ExternalAnchorBundle) stri
 		HeadID:        b.HeadID,
 		HeadHash:      b.HeadHash,
 		KeyVersion:    b.KeyVersion,
+		DeploymentID:  b.DeploymentID,
 	}
 	return auditverify.EncodeHighWater(cp, b.Signature)
 }
@@ -968,6 +969,7 @@ func archiveSealedHighWater(b *auditverify.ExternalAnchorBundle, seals []*auditv
 		KeyVersion:    b.KeyVersion,
 		Seals:         bindings[k].Seals,
 		SealDigest:    bindings[k].Digest,
+		DeploymentID:  b.DeploymentID,
 	}
 	return auditverify.EncodeHighWater(cp, b.Signature), "", nil
 }

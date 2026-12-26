@@ -183,6 +183,31 @@ func (n *Node) approxSize(limit int) int {
 	return total
 }
 
+// nodeCount returns the number of nodes under n (n included), stopping as soon
+// as the count exceeds limit (it then returns some value > limit), so it costs
+// at most O(limit) steps however large the tree is.
+func (n *Node) nodeCount(limit int) int {
+	if n == nil {
+		return 0
+	}
+	total := 0
+	var walk func(n *Node) bool
+	walk = func(n *Node) bool {
+		total++
+		if total > limit {
+			return false
+		}
+		for _, c := range n.Kids {
+			if !walk(c) {
+				return false
+			}
+		}
+		return true
+	}
+	walk(n)
+	return total
+}
+
 // ref locates a node: parent==nil means the root.
 type ref struct {
 	parent *Node
