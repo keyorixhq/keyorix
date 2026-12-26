@@ -222,6 +222,8 @@ column dynamic_secret_leases.environment_id INTEGER notnull=0 default=<none> pk=
 column dynamic_secret_leases.expires_at DATETIME notnull=0 default=<none> pk=0
 column dynamic_secret_leases.id INTEGER notnull=0 default=<none> pk=1
 column dynamic_secret_leases.issued_at DATETIME notnull=0 default=<none> pk=0
+column dynamic_secret_leases.issued_by_machine_identity_id INTEGER notnull=0 default=<none> pk=0
+column dynamic_secret_leases.issued_by_user_id INTEGER notnull=0 default=<none> pk=0
 column dynamic_secret_leases.lease_id TEXT notnull=0 default=<none> pk=0
 column dynamic_secret_leases.project_id INTEGER notnull=0 default=<none> pk=0
 column dynamic_secret_leases.revoke_error TEXT notnull=0 default=<none> pk=0
@@ -715,8 +717,6 @@ column users.mfa_enrolment_required NUMERIC notnull=1 default=false pk=0
 column users.one_time_password_expires_at DATETIME notnull=0 default=<none> pk=0
 column users.password_changed_at DATETIME notnull=0 default=<none> pk=0
 column users.password_hash TEXT notnull=0 default=<none> pk=0
-column users.sso_provider TEXT notnull=1 default="" pk=0
-column users.sso_subject TEXT notnull=1 default="" pk=0
 column users.updated_at DATETIME notnull=0 default=<none> pk=0
 column users.username TEXT notnull=1 default=<none> pk=0
 column users.username_folded TEXT notnull=1 default=<none> pk=0
@@ -761,6 +761,7 @@ index idx_deployment_stats_snapshots_snapshot_date on deployment_stats_snapshots
 index idx_dynamic_secret_configs_classification on dynamic_secret_configs: CREATE INDEX `idx_dynamic_secret_configs_classification` ON `dynamic_secret_configs`(`classification`)
 index idx_dynamic_secret_configs_project_id on dynamic_secret_configs: CREATE INDEX `idx_dynamic_secret_configs_project_id` ON `dynamic_secret_configs`(`project_id`)
 index idx_dynamic_secret_leases_config_id on dynamic_secret_leases: CREATE INDEX `idx_dynamic_secret_leases_config_id` ON `dynamic_secret_leases`(`config_id`)
+index idx_dynamic_secret_leases_issued_by_machine_identity_id on dynamic_secret_leases: CREATE INDEX `idx_dynamic_secret_leases_issued_by_machine_identity_id` ON `dynamic_secret_leases`(`issued_by_machine_identity_id`)
 index idx_dynamic_secret_leases_lease_id on dynamic_secret_leases: CREATE UNIQUE INDEX `idx_dynamic_secret_leases_lease_id` ON `dynamic_secret_leases`(`lease_id`)
 index idx_env_project_name on environments: CREATE UNIQUE INDEX `idx_env_project_name` ON `environments`(`project_id`,`name`)
 index idx_environments_deleted_at on environments: CREATE INDEX `idx_environments_deleted_at` ON `environments`(`deleted_at`)
@@ -863,7 +864,6 @@ index uniq_secret_versions_node_version on secret_versions: CREATE UNIQUE INDEX 
 index uniq_share_records_active on share_records: CREATE UNIQUE INDEX uniq_share_records_active ON share_records (secret_id, recipient_id, is_group) WHERE deleted_at IS NULL
 index uniq_users_email_folded_active on users: CREATE UNIQUE INDEX uniq_users_email_folded_active ON users (email_folded) WHERE deleted_at IS NULL AND email <> ''
 index uniq_users_external_id_active on users: CREATE UNIQUE INDEX uniq_users_external_id_active ON users (external_id) WHERE deleted_at IS NULL AND external_id != ''
-index uniq_users_sso_owner_active on users: CREATE UNIQUE INDEX uniq_users_sso_owner_active ON users (sso_provider, sso_subject) WHERE deleted_at IS NULL AND sso_provider <> '' AND sso_subject <> ''
 index uniq_users_username_folded_active on users: CREATE UNIQUE INDEX uniq_users_username_folded_active ON users (username_folded) WHERE deleted_at IS NULL
 index uq_connect_ref_grant on connect_ref_grants: CREATE UNIQUE INDEX `uq_connect_ref_grant` ON `connect_ref_grants`(`role_id`,`connector`,`ref_prefix`)
 index ux_access_request_approver on access_request_approvals: CREATE UNIQUE INDEX `ux_access_request_approver` ON `access_request_approvals`(`request_id`,`approver_id`,`approver_machine_identity_id`)

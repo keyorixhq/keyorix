@@ -581,8 +581,8 @@ func ssoProvExt(sel uint8, sub string) string {
 }
 
 // ssoProvCols are the victim's owner columns for extSel: none for sel/6 even (an
-// owner, if any, held only in the legacy external id, as before schema epoch 17); for
-// sel/6 odd, the owner the external id names (a bind since epoch 17 writes both), and
+// owner, if any, held only in the legacy external id, as before schema epoch 18); for
+// sel/6 odd, the owner the external id names (a bind since epoch 18 writes both), and
 // for the bare SCIM id an okta owner (a SCIM account an SSO identity has bound).
 func ssoProvCols(sel uint8, ext string) (string, string) {
 	if (sel/6)%2 == 0 {

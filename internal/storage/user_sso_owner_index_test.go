@@ -1,6 +1,6 @@
 package storage
 
-// INFOSEC-SSO-BINDING-1 (schema epoch 17): users.sso_provider/sso_subject and
+// INFOSEC-SSO-BINDING-1 (schema epoch 18): users.sso_provider/sso_subject and
 // uniq_users_sso_owner_active. One SSO identity owns at most one live account, so
 // GetUserBySSOOwner is never ambiguous; a deleted account frees its owner, and a
 // subject-less SAML binding (sso_subject empty) is outside the index. The upgrade

@@ -407,4 +407,9 @@ var exercisingTests = map[string][]string{
 	// AUDIT-503-TAILS-NOV-1: documented together with its 503 audit_unavailable answer --
 	// secrets_retention_override_test.go.
 	"setSecretRetentionOverride": {"TestContractSetRetentionOverride_200"},
+	// ADR-061 A1 §4 (PR 5) agent leases and access view --
+	// openapi_contract_agent_lease_test.go.
+	"issueDynamicSecretLeaseByRef": {"TestContractAgentLease_IssueDynamicSecretLeaseByRef"},
+	"revokeOwnDynamicSecretLease":  {"TestContractAgentLease_RevokeOwnDynamicSecretLease"},
+	"getAgentAccess":               {"TestContractAgentLease_GetAgentAccess"},
 }

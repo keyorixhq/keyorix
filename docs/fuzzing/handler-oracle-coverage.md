@@ -240,6 +240,7 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST GET /api/v1/admin/billing/report` | false | false | openapi-stateful |
 | `REST GET /api/v1/admin/scheduler-metrics` | false | false | openapi-stateful |
 | `REST GET /api/v1/admin/usage` | false | false | openapi-stateful |
+| `REST GET /api/v1/agent/access` | false | false | openapi-stateful |
 | `REST GET /api/v1/alert-escalation-policies` | false | false | openapi-stateful |
 | `REST GET /api/v1/alert-escalation-policies/{id}` | false | false | generic-batch2 |
 | `REST GET /api/v1/audit/anomalies` | false | false | openapi-stateful |
@@ -465,8 +466,10 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST POST /api/v1/dynamic-secrets/configs` | true | false | openapi-stateful |
 | `REST POST /api/v1/dynamic-secrets/configs/{id}/issue` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/dynamic-secrets/configs/{id}/revoke-all` | true | false | openapi-stateful |
+| `REST POST /api/v1/dynamic-secrets/issue` | true | false | openapi-stateful |
 | `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/renew` | true | false | openapi-stateful |
 | `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke` | true | false | openapi-stateful |
+| `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own` | true | false | openapi-stateful |
 | `REST POST /api/v1/folders` | true | false | openapi-stateful |
 | `REST POST /api/v1/groups` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/groups/{id}/members` | true | false | authzdiff, openapi-stateful |

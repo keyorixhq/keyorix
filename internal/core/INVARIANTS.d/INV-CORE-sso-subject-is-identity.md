@@ -32,4 +32,4 @@
   `FuzzCompleteSSOProvisionAndLinking`.
   **Not covered**: a deprovisioned (soft-deleted) account with the same owner or email
   does not stop a new JIT account (F5, D2; open); the first verified email match still
-  decides who owns an unbound account; replicas below schema epoch 17 apply the old rule.
+  decides who owns an unbound account; replicas below schema epoch 18 apply the old rule.

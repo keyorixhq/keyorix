@@ -527,6 +527,7 @@ rest	GET /api/v1/admin/anomaly-config/	server/http/router.go	handlers.GetAnomaly
 rest	GET /api/v1/admin/billing/report	server/http/router.go	adminBillingHandler.GetBillingReport	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/admin/scheduler-metrics	server/http/router.go	<expr>.ServeHTTP	D	router.go:1086 wires customMiddleware.SchedulerMetricsHandler().ServeHTTP; server/middleware/scheduler_metrics.go:110-112 shows that's a stock promhttp.HandlerFor exposition endpoint, pure read.
 rest	GET /api/v1/admin/usage	server/http/router.go	adminUsageHandler.GetUsageReport	none	single/no write-shaped call found by a 1-hop scan of the handler body
+rest	GET /api/v1/agent/access	server/http/router.go	agentAccessHandler.GetAccess	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	GET /api/v1/alert-escalation-policies	server/http/router.go	alertEscalationHandler.List	D	server/http/handlers/alert_escalation.go:100-112 List only calls ListAlertEscalationPolicies and writes the JSON response -- no state writes.
 rest	GET /api/v1/alert-escalation-policies/{id}	server/http/router.go	alertEscalationHandler.Get	D	server/http/handlers/alert_escalation.go:115-131 Get only calls GetAlertEscalationPolicy and writes the JSON response -- no state writes.
 rest	GET /api/v1/audit/anomalies	server/http/router.go	handlers.ListAnomalyAlerts	none	single/no write-shaped call found by a 1-hop scan of the handler body
@@ -750,8 +751,10 @@ rest	POST /api/v1/connect/{name}/secret:read	server/http/router.go	connectHandle
 rest	POST /api/v1/dynamic-secrets/configs	server/http/router.go	dynamicSecretHandler.CreateConfig	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	POST /api/v1/dynamic-secrets/configs/{id}/issue	server/http/router.go	dynamicSecretHandler.IssueLease	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	POST /api/v1/dynamic-secrets/configs/{id}/revoke-all	server/http/router.go	dynamicSecretHandler.RevokeAllLeases	none	single/no write-shaped call found by a 1-hop scan of the handler body
+rest	POST /api/v1/dynamic-secrets/issue	server/http/router.go	dynamicSecretHandler.IssueLeaseByRef	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	POST /api/v1/dynamic-secrets/leases/{leaseID}/renew	server/http/router.go	dynamicSecretHandler.RenewLease	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke	server/http/router.go	dynamicSecretHandler.RevokeLease	none	single/no write-shaped call found by a 1-hop scan of the handler body
+rest	POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own	server/http/router.go	dynamicSecretHandler.RevokeOwnLease	none	single/no write-shaped call found by a 1-hop scan of the handler body
 rest	POST /api/v1/folders/	server/http/router.go	folderHandler.CreateFolder	D	FolderHandler.CreateFolder (server/http/handlers/folders_handler.go:64) has one real storage write (coreService.CreateFolder); AuthorizePrincipal/ProjectMFABlocked are read-only checks, sendCreated's w.Header().Set x2 are response headers.
 rest	POST /api/v1/groups/	server/http/router.go	groupHandler.CreateGroup	D	GroupHandler.CreateGroup (server/http/handlers/groups_handler.go:65) calls coreService.CreateGroup exactly once; no second write call exists despite the "ambiguous" scanner flag.
 rest	POST /api/v1/groups/{id}/members	server/http/router.go	groupHandler.AddGroupMember	none	single/no write-shaped call found by a 1-hop scan of the handler body

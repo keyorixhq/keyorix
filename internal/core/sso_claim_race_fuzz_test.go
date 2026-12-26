@@ -499,7 +499,7 @@ type eclIn struct {
 	state string  // victim account state
 	scim  bool    // the victim is SCIM-provisioned (bare externalId)
 	// legacy: the bound account's owner is recorded only in its sso: external_id
-	// (bound before schema epoch 17), not in the owner columns.
+	// (bound before schema epoch 18), not in the owner columns.
 	legacy bool
 	fault  eclFault
 	sched  []byte

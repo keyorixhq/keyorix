@@ -1,7 +1,7 @@
-## SSO account binding: the SSO subject is the identity (schema epoch 17)
+## SSO account binding: the SSO subject is the identity (schema epoch 18)
 
 **What changed.** An account now records the SSO identity that owns it, the provider and
-the subject (new columns `users.sso_provider` and `users.sso_subject`, schema epoch 17).
+the subject (new columns `users.sso_provider` and `users.sso_subject`, schema epoch 18).
 An SSO login finds its account by that owner first. A verified email (OIDC
 `email_verified: true`, SAML `insecure_trust_saml_asserted_email`) is used **once**: to
 bind an account that has no SSO owner yet, a local account or one SCIM provisioned. After
@@ -68,8 +68,8 @@ another person's address. Before, it stored the asserted address. If your IdP se
 behaviour (see `docs/configuration.d/sso__providers__insecure_idp_administers_email.md`).
 Accounts created before the upgrade keep their address.
 
-**Rolling upgrade and downgrade.** The compatibility floor stays 16: an epoch-16 replica
+**Rolling upgrade and downgrade.** The compatibility floor stays 16: an epoch-16 or epoch-17 replica
 ignores the new columns and applies the old rule for as long as it runs, so the new rule
-holds once every replica runs this release. A downgrade to epoch 16 keeps working; accounts
-bound while on epoch 17 then behave as before (a SCIM account bound only in the new columns
+holds once every replica runs this release. A downgrade to epoch 16 or 17 keeps working; accounts
+bound while on epoch 18 then behave as before (a SCIM account bound only in the new columns
 is again unbound for the older binary).

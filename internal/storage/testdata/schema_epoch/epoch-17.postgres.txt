@@ -222,6 +222,8 @@ column dynamic_secret_leases.environment_id bigint nullable=YES default=<none>
 column dynamic_secret_leases.expires_at timestamp with time zone nullable=YES default=<none>
 column dynamic_secret_leases.id bigint nullable=NO default=nextval('dynamic_secret_leases_id_seq'::regclass)
 column dynamic_secret_leases.issued_at timestamp with time zone nullable=YES default=<none>
+column dynamic_secret_leases.issued_by_machine_identity_id bigint nullable=YES default=<none>
+column dynamic_secret_leases.issued_by_user_id bigint nullable=YES default=<none>
 column dynamic_secret_leases.lease_id text nullable=YES default=<none>
 column dynamic_secret_leases.project_id bigint nullable=YES default=<none>
 column dynamic_secret_leases.revoke_error text nullable=YES default=<none>
@@ -715,8 +717,6 @@ column users.mfa_enrolment_required boolean nullable=NO default=false
 column users.one_time_password_expires_at timestamp with time zone nullable=YES default=<none>
 column users.password_changed_at timestamp with time zone nullable=YES default=<none>
 column users.password_hash text nullable=YES default=<none>
-column users.sso_provider text nullable=NO default=''::text
-column users.sso_subject text nullable=NO default=''::text
 column users.updated_at timestamp with time zone nullable=YES default=<none>
 column users.username text nullable=NO default=<none>
 column users.username_folded text nullable=NO default=<none>
@@ -788,6 +788,7 @@ index idx_deployment_stats_snapshots_snapshot_date on deployment_stats_snapshots
 index idx_dynamic_secret_configs_classification on dynamic_secret_configs: CREATE INDEX idx_dynamic_secret_configs_classification ON dynamic_secret_configs USING btree (classification)
 index idx_dynamic_secret_configs_project_id on dynamic_secret_configs: CREATE INDEX idx_dynamic_secret_configs_project_id ON dynamic_secret_configs USING btree (project_id)
 index idx_dynamic_secret_leases_config_id on dynamic_secret_leases: CREATE INDEX idx_dynamic_secret_leases_config_id ON dynamic_secret_leases USING btree (config_id)
+index idx_dynamic_secret_leases_issued_by_machine_identity_id on dynamic_secret_leases: CREATE INDEX idx_dynamic_secret_leases_issued_by_machine_identity_id ON dynamic_secret_leases USING btree (issued_by_machine_identity_id)
 index idx_dynamic_secret_leases_lease_id on dynamic_secret_leases: CREATE UNIQUE INDEX idx_dynamic_secret_leases_lease_id ON dynamic_secret_leases USING btree (lease_id)
 index idx_env_project_name on environments: CREATE UNIQUE INDEX idx_env_project_name ON environments USING btree (project_id, name)
 index idx_environments_deleted_at on environments: CREATE INDEX idx_environments_deleted_at ON environments USING btree (deleted_at)
@@ -947,7 +948,6 @@ index uniq_secret_versions_node_version on secret_versions: CREATE UNIQUE INDEX 
 index uniq_share_records_active on share_records: CREATE UNIQUE INDEX uniq_share_records_active ON share_records USING btree (secret_id, recipient_id, is_group) WHERE (deleted_at IS NULL)
 index uniq_users_email_folded_active on users: CREATE UNIQUE INDEX uniq_users_email_folded_active ON users USING btree (email_folded) WHERE ((deleted_at IS NULL) AND (email <> ''::text))
 index uniq_users_external_id_active on users: CREATE UNIQUE INDEX uniq_users_external_id_active ON users USING btree (external_id) WHERE ((deleted_at IS NULL) AND (external_id <> ''::text))
-index uniq_users_sso_owner_active on users: CREATE UNIQUE INDEX uniq_users_sso_owner_active ON users USING btree (sso_provider, sso_subject) WHERE ((deleted_at IS NULL) AND (sso_provider <> ''::text) AND (sso_subject <> ''::text))
 index uniq_users_username_folded_active on users: CREATE UNIQUE INDEX uniq_users_username_folded_active ON users USING btree (username_folded) WHERE (deleted_at IS NULL)
 index uq_connect_ref_grant on connect_ref_grants: CREATE UNIQUE INDEX uq_connect_ref_grant ON connect_ref_grants USING btree (role_id, connector, ref_prefix)
 index user_groups_pkey on user_groups: CREATE UNIQUE INDEX user_groups_pkey ON user_groups USING btree (user_id, group_id, project_id)

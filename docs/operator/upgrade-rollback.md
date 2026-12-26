@@ -104,7 +104,7 @@ the open `release-blocker` issues (separate steps above and in [RELEASING.md](..
 |---|---|---|---|
 | v0.96.0, v0.96.1, v0.96.3 | 2 | 2 | any v0.96.x |
 | v0.97.0 | 10 | 3 | v0.96.x or newer; once it has started, **no** v0.96.x binary starts on that database again |
-| `main` | 16 | 16 | v0.96.x or newer; same one-way rule. Once a database has been migrated to epoch 16, a v0.96.x or v0.97.0 binary, or a `main` build at epoch 15, no longer starts on it (their epoch is below the floor 16), so there is no rolling back to them without restoring a pre-upgrade backup ([audit-restart-rolling-update.md](../upgrading.d/audit-restart-rolling-update.md)). The number is `currentSchemaEpoch` in `internal/storage/factory_schema_epoch.go`; `scripts/release/check-release-numbers.sh` fails when this row differs from it |
+| `main` | 18 | 16 | v0.96.x or newer; same one-way rule. Once a database has been migrated to epoch 18 (or 17, or 16), a v0.96.x or v0.97.0 binary, or a `main` build at epoch 15, no longer starts on it (their epoch is below the floor 16), so there is no rolling back to them without restoring a pre-upgrade backup ([audit-restart-rolling-update.md](../upgrading.d/audit-restart-rolling-update.md)). The number is `currentSchemaEpoch` in `internal/storage/factory_schema_epoch.go`; `scripts/release/check-release-numbers.sh` fails when this row differs from it |
 
 The schema epoch and the floor are stored in `system_metadata`. A server
 refuses to start when the floor recorded there is above its own epoch. Between v0.96.1

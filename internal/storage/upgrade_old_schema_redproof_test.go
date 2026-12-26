@@ -320,7 +320,7 @@ func TestUpgradeInterrupted_StopThatNeverFiresIsNotAPass(t *testing.T) {
 // docs/findings/2026-11-09-FINDING-v091-interrupted-upgrade-artifact.md.
 func TestUpgradeInterrupted_V091_BarePathArtefact(t *testing.T) {
 	// 43, not 41: alterUsers adds users.sso_provider and sso_subject (two writes,
-	// schema epoch 17) before the MFA step-up table is created.
+	// schema epoch 18) before the MFA step-up table is created.
 	const tag, stop = "v0.91.0", 43
 
 	bare := ugRun(t, tag, false, nil, stop, ugHooks{bareInterrupt: true})

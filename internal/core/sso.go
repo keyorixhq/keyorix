@@ -621,7 +621,7 @@ const (
 
 // ssoOwnerOf relates the SSO owner of u to (provider, subject)
 // (INFOSEC-SSO-BINDING-1). The owner is the recorded sso_provider/sso_subject
-// columns; on a row without them (bound before schema epoch 17, or restored from
+// columns; on a row without them (bound before schema epoch 18, or restored from
 // an older archive) it is the legacy external_id sso:<provider>:<subject>. A bare
 // SCIM externalId names no SSO owner.
 func ssoOwnerOf(u *models.User, provider, subject string) ssoOwnerRelation {

@@ -12,8 +12,8 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
 | secrets | 43 | 43 | 10 | 10 |
-| other | 129 | 43 | 22 | 13 |
-| **total** | **213** | **127** | **47** | **38** |
+| other | 131 | 43 | 22 | 13 |
+| **total** | **215** | **127** | **47** | **38** |
 
 ## groups
 
@@ -234,8 +234,10 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [ ] `REST POST /api/v1/dynamic-secrets/configs` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [x] `REST POST /api/v1/dynamic-secrets/configs/{id}/issue` — dynamic.issue
 - [ ] `REST POST /api/v1/dynamic-secrets/configs/{id}/revoke-all` — fixture: needs a dynamic-secret backend (database/cloud) configured
+- [ ] `REST POST /api/v1/dynamic-secrets/issue` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/renew` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke` — fixture: needs a dynamic-secret backend (database/cloud) configured
+- [ ] `REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own` — fixture: needs a dynamic-secret backend (database/cloud) configured
 - [ ] `REST POST /api/v1/folders` — design: outside the families requested for this campaign (groups, projects, machine identities, invitations, access requests, memberships, secrets); not bound
 - [ ] `REST POST /api/v1/legal-hold` — model: legal-hold rules are not in the reference model
 - [x] `REST POST /api/v1/mfa-reset-requests` — mfaReset.request

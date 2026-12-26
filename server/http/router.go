@@ -168,6 +168,7 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 	licenseHandler := handlers.NewLicenseHandler(coreService)
 	rotationPolicyHandler := handlers.NewRotationPolicyHandler(coreService)
 	dynamicSecretHandler := handlers.NewDynamicSecretHandler(coreService)
+	agentAccessHandler := handlers.NewAgentAccessHandler(coreService)
 	rbacHandler := handlers.NewRBACHandler(coreService)
 	usersRolesHandler := handlers.NewUsersRolesHandler(coreService)
 	notificationHandler := handlers.NewNotificationHandler(coreService)
@@ -928,7 +929,21 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 			r.With(customMiddleware.RequireScopedPermission(permSecretsWrite, configScope)).Post("/configs/{id}/revoke-all", dynamicSecretHandler.RevokeAllLeases)
 			r.With(customMiddleware.RequireScopedPermission(permSecretsWrite, leaseScope)).Post("/leases/{leaseID}/renew", dynamicSecretHandler.RenewLease)
 			r.With(customMiddleware.RequireScopedPermission(permSecretsWrite, leaseScope)).Post("/leases/{leaseID}/revoke", dynamicSecretHandler.RevokeLease)
+
+			// Agent leases (ADR-061 Amendment 1 §4). Authorization is in core: the
+			// by-reference issue derives its scope from ?ref= and checks the
+			// caller's dynamic_secrets.lease (or secrets.write; an agent needs
+			// the lease permission itself) before the config name is looked up;
+			// revoke-own checks that the caller issued the lease.
+			r.Post("/issue", dynamicSecretHandler.IssueLeaseByRef)
+			r.Post("/leases/{leaseID}/revoke-own", dynamicSecretHandler.RevokeOwnLease)
 		})
+
+		// Agent access view (ADR-061 Amendment 1 §4): what the calling agent
+		// identity may read and lease. Refs and lease types only, never a value
+		// or a credential. Authorization is in core (agent identities only,
+		// literal permission checks on the agent's own grants). REST only.
+		r.Get("/agent/access", agentAccessHandler.GetAccess)
 
 		// Users endpoints (RBAC)
 		r.Route("/users", func(r chi.Router) {

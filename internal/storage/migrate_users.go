@@ -50,7 +50,7 @@ func alterUsers(db *gorm.DB, exec func(string) error) error {
 		}
 	}
 
-	// SSO owner of the account (INFOSEC-SSO-BINDING-1, schema epoch 17). Additive;
+	// SSO owner of the account (INFOSEC-SSO-BINDING-1, schema epoch 18). Additive;
 	// empty on every existing row, which core reads as "owner taken from a legacy
 	// sso: external_id, or none".
 	// Added through the GORM migrator, not a raw ALTER, so the upgraded column

@@ -1,5 +1,5 @@
 ### Security
-- **SSO: the SSO subject is the identity (schema epoch 17).** An account now records the
+- **SSO: the SSO subject is the identity (schema epoch 18).** An account now records the
   provider and subject that own it (`users.sso_provider`, `users.sso_subject`). A verified
   email binds an account with no owner, local or SCIM-provisioned, once; after that only
   that provider and subject sign in to it. A SCIM-provisioned account was entered by every
