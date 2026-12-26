@@ -49,9 +49,9 @@ func envCaseServer(t *testing.T) func() []string {
 // secrets into the child process.
 func TestFetchRunSecrets_ExactEnvironmentNameWinsOverCaseFold(t *testing.T) {
 	asked := envCaseServer(t)
-	client, err := apiClientWithSkewCheck(context.Background())
+	client, err := resolvedAPIClient(context.Background())
 	if err != nil {
-		t.Fatalf("apiClientWithSkewCheck: %v", err)
+		t.Fatalf("resolvedAPIClient: %v", err)
 	}
 	got, err := fetchRunSecrets(context.Background(), client, 1, "p", "Prod", nil)
 	if err != nil {
@@ -69,9 +69,9 @@ func TestFetchRunSecrets_ExactEnvironmentNameWinsOverCaseFold(t *testing.T) {
 // secret is listed or read.
 func TestFetchRunSecrets_AmbiguousEnvironmentNameReadsNothing(t *testing.T) {
 	asked := envCaseServer(t)
-	client, err := apiClientWithSkewCheck(context.Background())
+	client, err := resolvedAPIClient(context.Background())
 	if err != nil {
-		t.Fatalf("apiClientWithSkewCheck: %v", err)
+		t.Fatalf("resolvedAPIClient: %v", err)
 	}
 	got, err := fetchRunSecrets(context.Background(), client, 1, "p", "PROD", nil)
 	if err == nil {
@@ -95,9 +95,9 @@ func TestDefaultEnvironmentForProject_ExactDevelopmentWinsOverCaseFold(t *testin
 	}))
 	t.Cleanup(srv.Close)
 	setPATCreds(t, srv)
-	client, err := apiClientWithSkewCheck(context.Background())
+	client, err := resolvedAPIClient(context.Background())
 	if err != nil {
-		t.Fatalf("apiClientWithSkewCheck: %v", err)
+		t.Fatalf("resolvedAPIClient: %v", err)
 	}
 	id, ok, err := defaultEnvironmentForProject(context.Background(), client, 2)
 	if err != nil || !ok || id != 9 {
@@ -118,9 +118,9 @@ func TestDefaultEnvironmentForProject_AmbiguousFoldRequiresExplicitEnvironment(t
 	}))
 	t.Cleanup(srv.Close)
 	setPATCreds(t, srv)
-	client, err := apiClientWithSkewCheck(context.Background())
+	client, err := resolvedAPIClient(context.Background())
 	if err != nil {
-		t.Fatalf("apiClientWithSkewCheck: %v", err)
+		t.Fatalf("resolvedAPIClient: %v", err)
 	}
 	id, ok, err := defaultEnvironmentForProject(context.Background(), client, 2)
 	if err == nil || !strings.Contains(err.Error(), "--environment is required") {

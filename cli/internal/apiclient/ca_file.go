@@ -124,7 +124,7 @@ func newHardenedHTTPClientWithPool(pool *x509.CertPool, wrapErr func(error) erro
 	}
 	var rt http.RoundTripper = &errWrapTransport{base: transport, wrap: wrapErr}
 	c := NewHardenedHTTPClient()
-	c.Transport = &cappingTransport{base: rt}
+	c.Transport = hardenedTransport(rt)
 	return c, nil
 }
 

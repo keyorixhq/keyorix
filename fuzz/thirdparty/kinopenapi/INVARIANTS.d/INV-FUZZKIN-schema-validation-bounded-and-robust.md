@@ -13,7 +13,10 @@
   deterministic replay `TestKinSeeds_NoPanicRoundTrip` (`fuzz/thirdparty/kinopenapi`);
   the budget and round-trip detection are red/green-proven in `TestKinOracles_RedGreen`,
   and `TestKinHarness_NotVacuous` proves VisitJSON actually discriminates valid from
-  invalid instances. Does NOT verify: semantic schema equality (only kin's own marshal
+  invalid instances. The budget must also hold for the first input of a fresh fuzz worker:
+  `kinWarm` pays kin's one-time first-error cost unmetered, and
+  `TestKinSeedsFirstInputWithinBudgetInFreshProcess` measures every seed as the first call
+  of its own process (red without the warm-up, green with it). Does NOT verify: semantic schema equality (only kin's own marshal
   fixed point), cross-document `$ref` resolution (standalone-schema decode does not
   resolve refs), format-assertion correctness (default VisitJSON does not enforce
   formats unless registered), or anything with an attacker-controlled SCHEMA (none exists
