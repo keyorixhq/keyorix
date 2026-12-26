@@ -40,7 +40,7 @@ import (
 const expiringSoonWindow = 30 * 24 * time.Hour
 
 // MaxGrace caps the post-expiry grace window. Evaluate never applies more, whatever the
-// caller passes, and config validation refuses a license.grace_hours above MaxGraceHours, so
+// caller passes, and config validation clamps a license.grace_hours above MaxGraceHours, so
 // a configured century of grace cannot keep an expired licence granting (LICENSE-CLOCK-1).
 const MaxGrace = 90 * 24 * time.Hour
 
