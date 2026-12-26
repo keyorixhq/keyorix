@@ -5,8 +5,9 @@ it", #4824) and on 2026-12-22 accepted decisions D1 to D7 (§13) together with t
 FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. **As built (2026-12-24, `main`, in no release
 yet):** the #5926 fix, hash v3 and the version registry, the restart record format and the
 `RESTARTED` verdict, the notice (D7), and `admin audit restart-chain` with `--confirm --plan` and
-`--resume-seal` (#6024), the refusals while a restart is unfinished (section 11), and the drill
-(blocked until the trail is deployment-bound). Not built: exit 7 in `keyorix audit verify` (it exits 1).
+`--resume-seal` (#6024), the refusals while a restart is unfinished (section 11), the server
+minting the deployment id on its first start (#6065), and the drill (it no longer exits 77; no
+passing run is recorded here). Not built: exit 7 in `keyorix audit verify` (it exits 1).
 **Date:** 2026-12-18, revised 2026-12-22
 **Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
 version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),
@@ -950,9 +951,10 @@ New invariants with the implementation (as `INVARIANTS.d/` fragments):
 (`server/admin/audit_restart_chain.go`, #6024): plan, `--confirm --plan <digest>`, `--resume-seal`
 and the `RESTARTED` verdict with exit 7 in `admin verify-audit`. `keyorix audit verify` prints
 `RESTARTED` but exits 1 (`cli/cmd/audit.go:223-226`: the CLI's codes stop at 6), so D3's "exit 7
-in both tools" is not yet true. The drill `scripts/drills/restart-chain.sh` exists; it exits 77
-(`BLOCKED`, neither a pass nor a failure) while the plan step refuses a server-written trail as
-"not bound to a deployment id". The `kind="restart"` metric label exists
+in both tools" is not yet true. The drill `scripts/drills/restart-chain.sh` exists. It used to
+exit 77 (`BLOCKED`) because the plan step refused a server-written trail as "not bound to a
+deployment id"; since #6065 the server mints the id on its first start and the drill treats that
+refusal as a failure. No passing run of the drill is recorded in this document. The `kind="restart"` metric label exists
 (`internal/core/audit_verify_metrics.go:186`).
 
 **As built: the refusals of session 4 (RESTART-UNFINISHED-GUARD-1, 2026-12-25).** While a restart

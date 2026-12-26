@@ -506,9 +506,10 @@ its digest without `--confirm`; `--confirm --plan <digest>` writes the restart, 
 `--resume-seal <digest>` completes one that stopped part way. Built with it: the `RESTARTED`
 verdict and exit code 7 in `keyorix-server admin verify-audit`, the online status `restarted`, the
 `kind="restart"` metric label and the notice below. **`keyorix audit verify` prints `RESTARTED` but
-exits 1, not 7** (the CLI's exit codes stop at 6). The drill `scripts/drills/restart-chain.sh`
-exists but is blocked: it exits 77 (`BLOCKED: deployment id not bound`, not a pass) until the
-server mints a deployment id, so no drill has run the restart end to end yet. A binary without
+exits 1, not 7** (the CLI's exit codes stop at 6). The server now mints the audit
+deployment id on its first start (#6065), so the plan step no longer refuses a server-written
+trail. The drill `scripts/drills/restart-chain.sh` exists; no passing run of it is recorded here
+yet. A binary without
 these reads a restarted chain `BROKEN`: keep the evidence
 (section 6) and upgrade every replica and CLI first.
 
