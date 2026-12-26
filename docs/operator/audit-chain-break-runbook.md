@@ -500,14 +500,18 @@ so that rows written from then on are certified again. The chain is then **resta
 the closed segment stays broken and its rows are not verified. The record is HMAC-signed with the
 checkpoint key, like every record in `audit_seals`.
 
-**What is built today, and what is not.** `keyorix-server admin audit restart-chain` (section 7,
-option 5) **plans only**: it verifies, prints the plan and its digest, and writes nothing;
-`--confirm` refuses. So no deployment can reach RESTARTED through the product yet. These pieces
-exist: the offline verifier's reading of a restart record (`internal/auditverify`), the plan, and
-the notice below. These do not: the write, the `RESTARTED` verdict and exit code 7 in
-`verify-audit` and `keyorix audit verify`, the online status `restarted`, and the
-`kind="restart"` metric label. Until they are built, treat a restart record you find in
-`audit_seals` like any other break and keep the evidence (section 6).
+**What is built today, and what is not.** All of it is on `main` and in no release yet.
+`keyorix-server admin audit restart-chain` (section 7, option 5) verifies and prints the plan and
+its digest without `--confirm`; `--confirm --plan <digest>` writes the restart, and
+`--resume-seal <digest>` completes one that stopped part way. Built with it: the `RESTARTED`
+verdict and exit code 7 in `keyorix-server admin verify-audit`, the online status `restarted`, the
+`kind="restart"` metric label and the notice below. **`keyorix audit verify` prints `RESTARTED` but
+exits 1, not 7** (the CLI's exit codes stop at 6). The server now mints the audit
+deployment id on its first start (#6065), so the plan step no longer refuses a server-written
+trail. The drill `scripts/drills/restart-chain.sh` exists; no passing run of it is recorded here
+yet. A binary without
+these reads a restarted chain `BROKEN`: keep the evidence
+(section 6) and upgrade every replica and CLI first.
 
 **The notice.** Once the seal row holds a restart record, every response that returns audit events
 carries **one** notice naming the closed, broken segments. There is no per-row flag. It reads:
@@ -934,8 +938,9 @@ after the break is not notarised: decide soon.
 
 5. **Restart the chain in a new segment** (`keyorix-server admin audit restart-chain`, [ADR-134](../adr-134-audit-segment-restart.md)).
    For a break caused by modified rows with **no** surviving original and no signed artifact that
-   certifies their original hash, where options 1 to 4 do not apply. **In this release it plans
-   only; `--confirm` refuses and writes nothing** (section 3e). Run it with the server stopped:
+   certifies their original hash, where options 1 to 4 do not apply. **On `main`, in no release
+   yet:** without `--confirm` it plans and writes nothing; `--confirm --plan <digest>` writes the
+   restart (section 3e). Run it with the server stopped:
 
    ```sh
    keyorix-server admin audit restart-chain --expect-first-broken-id 18 \
@@ -964,8 +969,11 @@ after the break is not notarised: decide soon.
      keyorix-server admin audit restart-chain --config ./keyorix.yaml --recovery-key - --resume-seal <record digest> --passphrase-file /run/keyorix/master < recovery.key
    ```
 
-   Fix what failed and run it. `--resume-seal` takes only the recovery key and the passphrase, and
-   a resume that fails again prints the same command. `admin verify-audit` names the digest too.
+   Fix what failed and run it. `--resume-seal` takes only the recovery key and the passphrase
+   (unlike `repair-row`, it takes no `--confirm`, no plan flags and no fresh plan), and it
+   certifies the rows written in between. A resume that fails again prints the same command.
+   `admin verify-audit` names the digest too. While a restart is unfinished, a new one is refused
+   unless the new segment is itself broken.
 
    A completed restart, or a resume, appends a `system.audit_chain_restart_completed` event
    ("Audit chain restart completed") that names the record digest and says whether it was
@@ -1041,7 +1049,7 @@ after the break is not notarised: decide soon.
   options 1 and 2 of section 7 (ADR draft §5.5; sealing forged content in place was rejected).
   `system.audit_*` control events are not repaired by any command. The way forward for these
   cases is the segment restart (section 7, option 5, [ADR-134](../adr-134-audit-segment-restart.md)):
-  **planned only in this release, `--confirm` refuses**, so such a chain stays `BROKEN` and the
+  **on `main`, in no release yet**: until a release carries it, such a chain stays `BROKEN` and the
   ways forward remain options 1 and 2.
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
   own tooling: this runbook uses file copies and `pg_dump`. `admin backup` does not check the
