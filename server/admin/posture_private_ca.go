@@ -9,6 +9,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/privateca"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/tableprobe"
 )
 
 // collectPrivateCAExpiryPosture is the posture half of the private CA expiry
@@ -33,7 +34,12 @@ func collectPrivateCAExpiryPostureAt(ctx context.Context, cfg *config.Config, re
 		return
 	}
 	defer closeGormDB(db)
-	if !db.Migrator().HasTable(&models.TLSCA{}) {
+	exists, err := tableprobe.Exists(db, &models.TLSCA{})
+	if err != nil {
+		notEvaluated(err)
+		return
+	}
+	if !exists {
 		report.info("TLS certificate: no private CA exists yet; the first server start creates it")
 		return
 	}
