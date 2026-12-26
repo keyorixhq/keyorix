@@ -127,10 +127,14 @@ What a replica needs, by phase:
 - The presence lock is cooperative. A binary older than the presence guard, or one started
   with a different database, is not seen. Every replica must run a version with this setting
   and the same configuration.
-- Losing the presence lock while running (a pooler or a `pg_terminate_backend`) is STORAGE-3
-  item 2 (POOLER-LOCKLOSS-SESSION), which waits for #3299. Until that lands, a replica whose
-  presence connection was killed keeps serving without the lock. #3344's runtime epoch poll
-  fences its writes during a rotation.
+- Losing the presence lock while running (a pooler, a `pg_terminate_backend`, a database
+  failover) ends the replica. A liveness ping watches the lock connection
+  (`internal/config/pinned_lock_watch.go`, used in `internal/serverguard/serverguard.go`); when
+  it fails, the server logs that the lock was lost, shuts down and exits 1 so the supervisor
+  restarts it (`server/lock_loss.go`,
+  `TestAwaitShutdown_LostProcessLockEndsTheServer`). Until the ping notices, at most one ping
+  interval plus the ping timeout, the replica still serves without the lock; #3344's runtime
+  epoch poll fences its writes during a rotation.
 
 ## Not chosen
 

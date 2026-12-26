@@ -2,9 +2,12 @@
 
 ## Status
 
-Accepted and implemented on `main` (chart `kxop.scope` helper, `operator/cmd/main.go`
-`resolveScope`). It supersedes in part [ADR-060](adr-060-kubernetes-operator.md), whose RBAC
-text (packaging) predates it.
+Accepted; implemented on main. The binary's scope resolution is `resolveScope` and the
+Secret cache scope is `secretCacheOptions` (`operator/cmd/main.go`); the chart derives the
+binding and the flags from one helper, `kxop.scope`
+(`deploy/helm/keyorix-operator/templates/_helpers.tpl`). It supersedes in part
+[ADR-060](adr-060-kubernetes-operator.md), whose RBAC text (packaging) predates it.
+Section F (2026-12-25) records the Secret verb set that section E had deferred.
 
 ## Context
 
@@ -180,11 +183,35 @@ needs test coverage that doesn't route through the chart at all. Two new unit te
 - The dead `keyorixsecrets/finalizers` RBAC grant (round-143 finding #535, fix already
   pending in unmerged PR #1329) — unrelated axis (verb/resource hygiene, not namespace
   scope), left to that PR.
-- The full CRUD verb set on core `Secrets` (`create/update/patch/delete`, not just
-  `get/list/watch`) — a real, separate question (`delete` in particular is a likely finding
-  on its own, scoped to `wipeTargetSecret`'s use of it per #428). Verb scope and namespace
-  scope are independent axes; conflating them here would block this fix on a second, larger
-  design discussion. Deferred to its own future ADR.
+- The full CRUD verb set on core `Secrets` was deferred here; it is decided in section F.
+
+### F. The verb set on core Secrets (2026-12-25)
+
+The operator keeps all seven verbs on core `Secrets` in every namespace it is bound to: `get`,
+`list`, `watch`, `create`, `update`, `patch`, `delete` (the `+kubebuilder:rbac` marker in
+`operator/internal/controller/keyorixsecret_controller.go`, the chart's
+`deploy/helm/keyorix-operator/templates/rbac.yaml`). What each is for, checked against the
+controller:
+
+| Verb | Used for |
+|---|---|
+| `get` | reading the machine-token Secret a KeyorixSecret names, through the uncached API reader, so it needs no label; reading the target Secret before emptying or deleting it (`emptyManagedSecret`, `wipeTargetSecret`) |
+| `list`, `watch` | the informer behind `Owns(&corev1.Secret{})`, which notices a changed or deleted target and reconciles it back. The cache holds only Secrets with the operator's managed-by label (`secretCacheOptions`, `TestSecretCacheOptions_ScopesInformerToManagedSecrets` in `operator/cmd/main_test.go`) |
+| `create` | the first write of a target Secret (`applySecret`, through `controllerutil.CreateOrUpdate`) |
+| `update` | every later write of a target: new values, held or cleared keys (`applySecret`, `emptyManagedSecret`) |
+| `patch` | not called by the controller today; writes go through `CreateOrUpdate`, which updates. Kept because `update` already allows every change a patch can make, so removing it takes away no capability |
+| `delete` | pruning the target when its source is gone and `prunePolicy` says so (`wipeTargetSecret`); only a Secret that carries the managed-by label and is controlled by this KeyorixSecret is deleted |
+
+**The label restriction is not an RBAC boundary.** Kubernetes RBAC cannot restrict by label,
+and the names of target Secrets are chosen by whoever writes a KeyorixSecret, so
+`resourceNames` cannot list them in advance. The label selector limits what the operator
+caches, not what its ServiceAccount may read or change: with these verbs it can read and
+change every Secret in each bound namespace. The control is therefore the namespace boundary
+of sections A to D: bind the operator only to namespaces whose Secrets it may see. In
+particular, do not bind it to the namespace that holds the Keyorix server's own Secrets, or to
+any namespace with Secrets unrelated to KeyorixSecrets. The guards in the controller (no
+adoption of an unmanaged Secret, ownership check before a delete) limit what a KeyorixSecret
+author can make the operator do; they do not limit the ServiceAccount itself.
 
 ## Consequences
 

@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted.
+Accepted. Superseded in part: the RBAC scope by [ADR-076](adr-076-operator-rbac-scope.md), and
+the all-or-nothing reconcile by the per-key handling in [k8s-operator.md](k8s-operator.md)
+("Suspended and expired secrets"). Both points are marked where they appear below.
 
 ## Context
 
@@ -36,10 +38,13 @@ resource (`secrets.keyorix.io/v1alpha1`) into a native Kubernetes Secret.
   the whole reconcile (never a partial Secret) and records `Ready=False`/`SyncError` with
   backoff; success records `Ready=True` and requeues after `refreshInterval`.
   *(As built, a reference that is suspended or expired is held or cleared per key and the
-  other keys sync, so a partially refreshed Secret is possible; see
+  other keys sync (`buildDesired`,
+  `operator/internal/controller/keyorixsecret_controller.go`), so a partially refreshed
+  Secret is possible; see
   [k8s-operator.md](k8s-operator.md#suspended-and-expired-secrets). Every other fetch
-  failure still fails the whole reconcile. This is not part of ADR-076, which covers the
-  scope only.)*
+  failure, including a server that cannot be reached or rejects the operator's
+  credential, still fails the whole reconcile and leaves the target untouched. This is
+  not part of ADR-076, which covers the scope only.)*
 - **Owner-reference GC.** Because the target Secret is owned by the CR, deleting the CR
   garbage-collects the Secret — orphan cleanup is native, with no agent-side reaping
   logic (contrast ADR-057's label-based cleanup, which the agent needs because its
@@ -51,7 +56,7 @@ resource (`secrets.keyorix.io/v1alpha1`) into a native Kubernetes Secret.
   image is a distroless non-root static binary. *(Superseded in part by
   [ADR-076](adr-076-operator-rbac-scope.md): the Secrets grant is bound by a `RoleBinding`
   in the release namespace by default, and by a `ClusterRoleBinding` only with
-  `rbac.clusterScoped=true`.)*
+  `rbac.clusterScoped=true`. ADR-076 section F records the verb set on Secrets.)*
 
 ## Alternatives considered
 
