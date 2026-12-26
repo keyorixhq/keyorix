@@ -1,0 +1,1 @@
+ADR-126-PRIVATE-CA-EXPIRED-REFUSAL-NAMES-DATE	./internal/privateca	TestOpen_ExpiredCARefusalNamesTheDate	default-ci	pending	-	ADR-126 2.3/2.14: at and after the CA end the private-ca start is refused and the refusal says the CA expired and on which date, on both refusal paths (OpenIssuer, first IssueLeaf) (INV-PRIVATECA-expiry-notice-180d)
