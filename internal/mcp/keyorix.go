@@ -1,11 +1,14 @@
-// Package mcp implements a Model Context Protocol (MCP) server that exposes read-only
-// Keyorix secret access to an AI agent over stdio (ADR-061). It is a thin, audited proxy
+// Package mcp implements a Model Context Protocol (MCP) server that exposes Keyorix secret
+// access to an AI agent over stdio (ADR-061): static secrets read-only, dynamic secrets as
+// short-lived leases the identity can issue and revoke itself. It is a thin, audited proxy
 // in front of the Keyorix API: every call carries a least-privilege machine-identity
 // token and is subject to Keyorix's scoped permission, max_reads, suspension, and audit.
-// Secret values are never logged.
+// Secret values and lease credentials are never logged; a lease credential is returned
+// only by keyorix_issue_lease (ADR-061 Amendment 1 §4).
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -242,17 +245,40 @@ func (c *KeyorixClient) getJSON(ctx context.Context, path string, out any) error
 // X-Keyorix-Agent-Policy marker an ErrServerTooOld, before the body is decoded (a value
 // read: a server older than ADR-061 A1 would release every value to an agent).
 func (c *KeyorixClient) doJSON(ctx context.Context, path string, out any, requirePolicy bool) error {
+	return c.roundTrip(ctx, http.MethodGet, path, nil, out, requestOpts{requirePolicy: requirePolicy})
+}
+
+// requestOpts selects how roundTrip reads the answer.
+type requestOpts struct {
+	// requirePolicy: see doJSON.
+	requirePolicy bool
+	// leaseRoute marks the lease and access routes (ADR-061 A1 §4): an unmatched route is
+	// an old server (ErrServerTooOld), and any other failure is a *statusError that carries
+	// the status only, never the body, so the tool maps it to a fixed text.
+	leaseRoute bool
+}
+
+// roundTrip performs an authenticated request (body, when set, is a JSON document) and
+// decodes the {"data": …} envelope into out.
+func (c *KeyorixClient) roundTrip(ctx context.Context, method, path string, body []byte, out any, o requestOpts) error {
 	// c.hc (built in NewKeyorixClient above) already sets CheckRedirect to
 	// refuseRedirect, and c.baseURL is scheme-validated by validateKeyorixClientURL in
 	// NewKeyorixClient (both the constructor parameter AND a direct c.baseURL
 	// field read, so this destination is validated by the query's own model too).
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	var reqBody io.Reader
+	if body != nil {
+		reqBody = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reqBody)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	// ADR-061 A1 §3: the same "keyorix-mcp/<version>" as the User-Agent, in a header the
 	// server reads. A client claim: it only ever adds a refusal for a non-agent token.
 	req.Header.Set(clientHeader, c.userAgent)
@@ -263,6 +289,10 @@ func (c *KeyorixClient) doJSON(ctx context.Context, path string, out any, requir
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
+	requirePolicy := o.requirePolicy
+	if o.leaseRoute && resp.StatusCode >= 400 {
+		return leaseRouteError(resp)
+	}
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusConflict {
 		if refusal := classifyRefusal(resp); refusal != nil {
 			return refusal

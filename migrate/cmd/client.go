@@ -48,7 +48,12 @@ func newAPIClient(serverURL, token string) (*apiclient.ClientWithResponses, erro
 		if err != nil {
 			return nil, err
 		}
+		hc.Transport = httpsafe.RetryTransport{Base: hc.Transport}
 		opts = append(opts, apiclient.WithHTTPClient(hc))
+	} else {
+		// 429/503 from the server's rate limiter are retried with backoff (httpsafe.RetryTransport);
+		// without it a run over a few hundred secrets loses most items to the default limit.
+		opts = append(opts, apiclient.WithHTTPClient(&http.Client{Transport: httpsafe.RetryTransport{}}))
 	}
 	return apiclient.NewClientWithResponses(serverURL, opts...)
 }

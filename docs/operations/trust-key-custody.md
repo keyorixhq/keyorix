@@ -88,8 +88,21 @@ update-2026=<base64>@2028-06-30
 - It bounds a stolen key's lifetime in every binary built with the date, air-gapped ones
   included. It relies on the host clock: an operator who sets the clock back keeps the key
   trusted (the same limit as license expiry).
-- The dates for the first production keys are chosen at the key ceremony; `deploy/trust/`
-  holds no key yet.
+- **Choosing the dates (decision D1 (a), 2026-12-25, [ADR-062](../adr-062-air-gap-updates.md#key-validity-end-and-what-it-signed)).**
+  The hard cut-off above stays. The dates for the first production keys are chosen at the
+  key ceremony from the support period of the release lines that will embed them
+  ([ADR-067](../adr-067-release-lifecycle-support-policy.md)): a key's validity end must lie
+  after the end of the support period of every line built with it, plus the successor
+  margin of rule 3 below. `2028-06-30` in the example above is an example, not a default.
+  Three machine-checked rules go with it, none built yet (until they are, the custodian
+  checks them by hand at issuance and at release):
+  1. the issuing tool refuses a licence whose `not_after` is later than its signing key's
+     validity end, so no licence outlives its key;
+  2. the release key gate refuses to build when a purpose has no key valid for the whole
+     support period of the line being built;
+  3. a release built within a fixed margin of a key's end must embed the successor key (the
+     margin is set when the rule is built).
+  `deploy/trust/` holds no key yet.
 
 ## Shells and awk the gate runs under
 
@@ -124,6 +137,15 @@ docker run --rm -v "$PWD":/src -w /src golang:1.27.5-alpine \
    fingerprints. The check and the block to publish exist (TRUST-FP-CHECK-1, [Fingerprint
    reference](#fingerprint-reference)); still open: whether a release without a reference
    fails, how `release.yml` gets the reference, and signing the published block.
+
+   Automated since TRUST-FP-RELEASE-1: `scripts/release/release-notes.sh` prints the block
+   (update-key and licence-key fingerprints, copied from the reference file, never retyped)
+   into the release body when `TRUST_FINGERPRINTS_REF` is set, and `server/Dockerfile` runs
+   `trust-fingerprints.sh check-binary` on the server binary of a `v<digit>` tag build, with the
+   reference passed as the build secret `trust_fingerprints`; `TRUST_FINGERPRINTS_REQUIRED=1`
+   makes a missing reference fail both. Both are inert until the workflows pass the reference
+   (`.github/**` is changed separately), and the real image build is still pending an e2e VM
+   run. The block is not signed: it is published next to the binaries, not separately from them.
 
 ## Key fingerprint
 

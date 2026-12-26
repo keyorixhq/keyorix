@@ -489,7 +489,7 @@ the older encoding.
 
 What an operator does during the upgrade (replace every old replica; a rolling upgrade
 no longer breaks the chain, the old replicas fail closed until they are gone) is in
-[upgrading.d/audit-hash-version-3.md](../upgrading.d/audit-hash-version-3.md).
+[UPGRADING.md §6zzo](../UPGRADING.md#6zzo-audit-hash-version-3-schema-epoch-15-old-replicas-fail-closed-during-a-rollout).
 
 ### 3e. RESTARTED: a segment restart closed the broken part of the chain ([ADR-134](../adr-134-audit-segment-restart.md))
 
