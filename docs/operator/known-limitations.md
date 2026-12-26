@@ -634,10 +634,15 @@ valid ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 7, o
 `main` and in no release yet.** A modified row with no surviving original copy, or no signed
 artifact certifying its original hash, still stays `BROKEN`; a restart of the chain with a signed
 break marker for that case is [ADR-134](../adr-134-audit-segment-restart.md) (accepted
-2026-12-22). **Built so far: `admin audit restart-chain` plans only (`--confirm` refuses and writes
-nothing), the offline verifier reads a restart record, and the D7 notice (next paragraph). Not
-built: the write, the `RESTARTED` verdict, exit 7 and the online status `restarted`.** So such a
-chain still reads `BROKEN` in this release. Once a restart exists: the deployment is never valid
+2026-12-22). **Built on `main` and in no release yet: `admin audit restart-chain` (offline; without
+`--confirm` it plans and writes nothing, `--confirm --plan <digest>` writes the restart, `--resume-seal
+<digest>` completes one that stopped part way), the `RESTARTED` verdict (`verify-audit` exit 7), the
+online status `restarted`, the `kind="restart"` seal-record metric label and the D7 notice (next
+paragraph). `keyorix audit verify` prints `RESTARTED` but exits 1, not 7 (the CLI's codes stop at 6).
+The server mints the audit deployment id on its first start (#6065), so the plan step accepts a
+server-written trail. The drill `scripts/drills/restart-chain.sh` exists; no passing run of it is
+recorded here yet.** So in a release without these,
+such a chain still reads `BROKEN`. Once a restart exists: the deployment is never valid
 again and cannot run an older binary (it reads the chain `BROKEN`); the two names in the record
 are typed, not authenticated. The recovery key and the two names are **not** two-person
 control: `admin recovery-key rotate` asks for neither the old key nor the passphrase, so one person
@@ -648,4 +653,4 @@ and `TestRepairRow_OriginalSources` (`server/admin`) and `TestRepairRow_CrashAtE
 (`internal/core`), each on SQLite and PostgreSQL, and `scripts/drills/repair-row.sh`.
 
 **A restarted chain's notice is on the audit list, search, exports, the web page, `keyorix audit logs|search|export`, gRPC `GetAuditLogs` and `StreamAuditLogs` and the evidence pack only.**
-One notice per response names the closed, broken segments ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 3e); there is no per-row flag. On the gRPC stream it is a response header sent once before the first event, so a client that reads only the messages does not see it. It is not in SIEM delivery, the secret audit trail (`GET /api/v1/secrets/{id}/audit`), project activity, the RBAC audit log (REST or gRPC) or the dashboard activity feed, which return the same rows without it. A `# <notice>` first line in `audit/export.csv` breaks a parser that expects the header on line 1. The evidence pack names the closed segments but does not carry the restart records themselves (`seals[]`). No product path writes a restart record yet, so no response carries the notice in a real deployment today.
+One notice per response names the closed, broken segments ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 3e); there is no per-row flag. On the gRPC stream it is a response header sent once before the first event, so a client that reads only the messages does not see it. It is not in SIEM delivery, the secret audit trail (`GET /api/v1/secrets/{id}/audit`), project activity, the RBAC audit log (REST or gRPC) or the dashboard activity feed, which return the same rows without it. A `# <notice>` first line in `audit/export.csv` breaks a parser that expects the header on line 1. The evidence pack names the closed segments but does not carry the restart records themselves (`seals[]`). Only `admin audit restart-chain --confirm` writes a restart record, and it is in no release yet, so no response carries the notice in a released deployment today.
