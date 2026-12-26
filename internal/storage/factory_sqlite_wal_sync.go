@@ -37,7 +37,8 @@
 //
 // The task never runs on the commit path: it holds no audit chain lock, no
 // SQLite lock and no connection, and a commit never waits for it. On repeated
-// failure it fails closed to strict (see syncIfPending).
+// failure, or on one fsync that does not return within three intervals, it
+// fails closed to strict (see syncIfPending).
 package storage
 
 import (
@@ -46,6 +47,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -63,6 +65,17 @@ import (
 // disk is really gone.
 const sqliteWALSyncFailClosedAfter = 3
 
+// sqliteWALSyncDeadlineIntervals is how many intervals one fsync may take
+// before it counts as stalled (ADR-112 Amendment 8, note of 2026-12-26). A
+// disk that hangs instead of failing would otherwise leave the window
+// unbounded with no error at all, so a stall fails closed to strict at once:
+// the direction sqliteWALSyncFailClosedAfter failures already take.
+const sqliteWALSyncDeadlineIntervals = 3
+
+// errSQLiteWALSyncStalled is returned while an fsync that passed its deadline
+// has not come back: the task starts no second fsync behind it.
+var errSQLiteWALSyncStalled = errors.New("an earlier fsync of the SQLite -wal file has not returned")
+
 var (
 	sqliteWALSyncsTotal = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "keyorix_audit_wal_syncs_total",
@@ -70,12 +83,18 @@ var (
 	})
 	sqliteWALSyncFailuresTotal = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "keyorix_audit_wal_sync_failures_total",
-		Help: "Failed fsyncs of the SQLite -wal file by the audit_sync_interval task; three in a row move audit to strict until restart.",
+		Help: "Failed fsyncs of the SQLite -wal file by the audit_sync_interval task, stalls included; three in a row, or one stall, move audit to strict until restart.",
+	})
+	sqliteWALSyncStallsTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "keyorix_audit_wal_sync_stalls_total",
+		Help: "Fsyncs of the SQLite -wal file by the audit_sync_interval task that did not return within three intervals; each moves audit to strict until restart.",
 	})
 )
 
-// sqliteWALSyncer is the task. All of its state is guarded by mu, held only
-// by the task itself and by status readers: never by a commit.
+// sqliteWALSyncer is the task. Its counters are atomics, so a status reader
+// (GET /system/info) never waits for an fsync, and no lock is held while an
+// fsync runs. One reading may mix two moments (a count and a time from either
+// side of one sync); each field on its own is exact.
 type sqliteWALSyncer struct {
 	walPath  string
 	interval time.Duration
@@ -83,12 +102,15 @@ type sqliteWALSyncer struct {
 	// syncFile fsyncs the file at path (sqliteWALSyncFile when created).
 	syncFile func(path string) error
 
-	mu            sync.Mutex
-	syncs         uint64
-	failures      uint64
-	consecutive   uint64
-	lastSyncAt    time.Time
-	lastFailureAt time.Time
+	// inFlightSince is the UnixNano start of the fsync now running, 0 when
+	// none runs. It is also the guard that keeps fsyncs from overlapping.
+	inFlightSince atomic.Int64
+	syncs         atomic.Uint64
+	failures      atomic.Uint64
+	stalls        atomic.Uint64
+	consecutive   atomic.Uint64
+	lastSyncAt    atomic.Int64 // UnixNano, 0 before the first
+	lastFailureAt atomic.Int64 // UnixNano, 0 before the first
 
 	stopOnce sync.Once
 	stopErr  error
@@ -152,17 +174,29 @@ func (s *sqliteWALSyncer) run(tick <-chan time.Time) {
 // stop ends the task and runs one final sync, so a clean shutdown leaves
 // nothing pending. LocalStorage.Close calls it before it closes any
 // connection. It returns the final sync's error; later calls return the same.
+// It waits at most two deadlines (a tick's sync, then the final one), and not
+// at all for an fsync that already stalled: Close then reports that the rows
+// since the last sync may not be durable instead of hanging with the disk.
 func (s *sqliteWALSyncer) stop() error {
 	s.stopOnce.Do(func() {
 		close(s.cancel)
 		<-s.done
-		s.stopErr = s.syncIfPending()
+		if err := s.syncIfPending(); err != nil {
+			s.stopErr = fmt.Errorf("audit_sync_interval: final sync of the SQLite -wal file at shutdown: %w; "+
+				"read-audit rows committed since the last sync may not be durable", err)
+		}
 	})
 	return s.stopErr
 }
 
+// deadline is how long one fsync may take before it counts as stalled.
+func (s *sqliteWALSyncer) deadline() time.Duration {
+	return sqliteWALSyncDeadlineIntervals * s.interval
+}
+
 // syncIfPending fsyncs the -wal file when the tracker reports a NORMAL commit
-// not yet known to be durable, and does nothing otherwise.
+// not yet known to be durable, and does nothing otherwise. It returns within
+// the deadline whatever the disk does.
 //
 // On failure nothing is marked synced: the commits stay pending, the next tick
 // tries again, and no audit row is dropped or reordered (the task never
@@ -175,58 +209,140 @@ func (s *sqliteWALSyncer) stop() error {
 // for its own fsync as at strict, and a disk that cannot sync fails those
 // commits (and the reads behind them) loudly instead of silently widening the
 // loss window.
+//
+// An fsync that has not returned by the deadline (three intervals) is a
+// stall: it counts as one failure and one stall, logs one ERROR and fails
+// closed to strict at once. The task starts no further fsync while it hangs
+// (each call returns errSQLiteWALSyncStalled without a log line). If it
+// returns later, see finishStalled.
 func (s *sqliteWALSyncer) syncIfPending() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.inFlightSince.Load() != 0 {
+		return errSQLiteWALSyncStalled
+	}
 	target, pending := s.tracker.Pending()
 	if !pending {
 		return nil
 	}
-	if err := s.syncFile(s.walPath); err != nil {
-		s.failures++
-		s.consecutive++
-		s.lastFailureAt = time.Now().UTC()
-		sqliteWALSyncFailuresTotal.Inc()
-		log.Printf("ERROR: storage: audit_sync_interval: fsync of the SQLite -wal file failed (%d in a row): %v; "+
-			"read-audit rows committed since the last sync are not yet durable", s.consecutive, err)
-		if s.consecutive >= sqliteWALSyncFailClosedAfter && !s.tracker.FailedClosed() {
-			s.tracker.FailClosedToStrict()
-			log.Printf("ERROR: storage: audit_sync_interval: %d fsync failures in a row: audit durability fails closed "+
-				"to strict until restart (every audit commit now waits for its own disk sync; ADR-112 Amendment 8)",
-				s.consecutive)
-		}
-		return err
+	started := time.Now()
+	if !s.inFlightSince.CompareAndSwap(0, started.UnixNano()) {
+		return errSQLiteWALSyncStalled
 	}
-	s.tracker.MarkSynced(target)
-	s.syncs++
-	s.consecutive = 0
-	s.lastSyncAt = time.Now().UTC()
-	sqliteWALSyncsTotal.Inc()
-	return nil
+	done := make(chan error, 1)
+	go func() { done <- s.syncFile(s.walPath) }()
+	timer := time.NewTimer(s.deadline())
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		s.inFlightSince.Store(0)
+		if err != nil {
+			s.recordFailure(err)
+			return err
+		}
+		s.recordSuccess(target)
+		return nil
+	case <-timer.C:
+		s.recordStall(started)
+		go func() {
+			s.finishStalled(target, started, <-done)
+			s.inFlightSince.Store(0)
+		}()
+		return errSQLiteWALSyncStalled
+	}
 }
 
-// status is the task's reading for GET /system/info.
+// recordSuccess marks every NORMAL commit up to target durable: target was
+// read before the fsync began, so each of those commits had written its frames
+// to the -wal file before it.
+func (s *sqliteWALSyncer) recordSuccess(target uint64) {
+	s.tracker.MarkSynced(target)
+	s.syncs.Add(1)
+	s.consecutive.Store(0)
+	s.lastSyncAt.Store(time.Now().UnixNano())
+	sqliteWALSyncsTotal.Inc()
+}
+
+func (s *sqliteWALSyncer) recordFailure(err error) {
+	n := s.countFailure()
+	log.Printf("ERROR: storage: audit_sync_interval: fsync of the SQLite -wal file failed (%d in a row): %v; "+
+		"read-audit rows committed since the last sync are not yet durable", n, err)
+	if n >= sqliteWALSyncFailClosedAfter && !s.tracker.FailedClosed() {
+		s.tracker.FailClosedToStrict()
+		log.Printf("ERROR: storage: audit_sync_interval: %d fsync failures in a row: audit durability fails closed "+
+			"to strict until restart (every audit commit now waits for its own disk sync; ADR-112 Amendment 8)", n)
+	}
+}
+
+// recordStall counts a stalled fsync as one failure and one stall, writes the
+// one ERROR line for it and fails closed to strict.
+func (s *sqliteWALSyncer) recordStall(started time.Time) {
+	s.countFailure()
+	s.stalls.Add(1)
+	sqliteWALSyncStallsTotal.Inc()
+	s.tracker.FailClosedToStrict()
+	log.Printf("ERROR: storage: audit_sync_interval: fsync of the SQLite -wal file has not returned after %s "+
+		"(deadline: %d intervals of %s); read-audit rows committed since the last sync are not yet durable; "+
+		"audit durability fails closed to strict until restart (every audit commit now waits for its own disk sync; "+
+		"ADR-112 Amendment 8); check the disk that holds the database",
+		time.Since(started).Round(time.Millisecond), sqliteWALSyncDeadlineIntervals, s.interval)
+}
+
+// countFailure counts one failure and returns the failures in a row.
+func (s *sqliteWALSyncer) countFailure() uint64 {
+	s.failures.Add(1)
+	s.lastFailureAt.Store(time.Now().UnixNano())
+	sqliteWALSyncFailuresTotal.Inc()
+	return s.consecutive.Add(1)
+}
+
+// finishStalled handles a stalled fsync that returned after its deadline. It
+// runs on the stalled fsync's own goroutine, possibly after Close.
+//
+// A late success is a real fsync of the -wal file: every commit counted in
+// target had written its frames before it began, so they are marked durable
+// and the success is counted, exactly as on time. A late failure was already
+// counted as the stall and is only logged. Either way audit stays at strict
+// until restart (a disk that stalled once is not trusted with the NORMAL
+// connection again), and the task may start its next fsync at the next tick.
+func (s *sqliteWALSyncer) finishStalled(target uint64, started time.Time, err error) {
+	took := time.Since(started).Round(time.Millisecond)
+	if err != nil {
+		log.Printf("ERROR: storage: audit_sync_interval: the stalled fsync of the SQLite -wal file failed after %s: %v; "+
+			"audit durability stays strict until restart", took, err)
+		return
+	}
+	s.recordSuccess(target)
+	log.Printf("WARN: storage: audit_sync_interval: the stalled fsync of the SQLite -wal file returned after %s; "+
+		"the read-audit rows it covered are durable; audit durability stays strict until restart", took)
+}
+
+// status is the task's reading for GET /system/info. It reads atomics only,
+// so it answers while an fsync hangs.
 func (s *sqliteWALSyncer) status() auditsync.Status {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	_, pending := s.tracker.Pending()
 	st := auditsync.Status{
 		IntervalMS:           s.interval.Milliseconds(),
 		Pending:              pending,
-		SyncsTotal:           s.syncs,
-		FailuresTotal:        s.failures,
-		ConsecutiveFailures:  s.consecutive,
+		SyncsTotal:           s.syncs.Load(),
+		FailuresTotal:        s.failures.Load(),
+		StallsTotal:          s.stalls.Load(),
+		ConsecutiveFailures:  s.consecutive.Load(),
 		FailedClosedToStrict: s.tracker.FailedClosed(),
+		LastSyncAt:           unixNanoTime(s.lastSyncAt.Load()),
+		LastFailureAt:        unixNanoTime(s.lastFailureAt.Load()),
 	}
-	if !s.lastSyncAt.IsZero() {
-		t := s.lastSyncAt
-		st.LastSyncAt = &t
-	}
-	if !s.lastFailureAt.IsZero() {
-		t := s.lastFailureAt
-		st.LastFailureAt = &t
+	if since := unixNanoTime(s.inFlightSince.Load()); since != nil && time.Since(*since) > s.deadline() {
+		st.StalledSince = since
 	}
 	return st
+}
+
+// unixNanoTime returns the UTC time of n UnixNano, nil for 0.
+func unixNanoTime(n int64) *time.Time {
+	if n == 0 {
+		return nil
+	}
+	t := time.Unix(0, n).UTC()
+	return &t
 }
 
 // sqliteWALPath returns the -wal file SQLite writes for db's main database:
