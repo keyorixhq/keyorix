@@ -52,8 +52,9 @@
 //     would pass.
 //
 // What it does NOT cover, said plainly: non-GET routes that only read (POST
-// .../secrets/render, POST /connect/{name}/secret:read — all route-gated through
-// RequireScopedPermission today); query parameters other than project_id and
+// .../secrets/render, route-gated through RequireScopedPermission today; POST
+// /connect/{name}/secret:read, gated by core.AuthorizeConnectRead in the handler,
+// which applies the PAT restriction itself); query parameters other than project_id and
 // environment_id; ids other than the seeded canary objects'; data the canary
 // fixture does not create (e.g. a dynamic-secret lease, a break-glass activation).
 // gRPC has its own sweep in server/grpc/pat_restriction_read_family_test.go.

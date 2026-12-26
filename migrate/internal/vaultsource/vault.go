@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/keyorixhq/keyorix/migrate/internal/httpsafe"
 )
 
 // clientTimeout bounds every request this client makes to a configured Vault server, matching
@@ -136,9 +138,14 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 			return http.ErrUseLastResponse
 		},
 	}
+	var base http.RoundTripper
 	if tlsConfig != nil {
-		hc.Transport = &http.Transport{TLSClientConfig: tlsConfig}
+		base = &http.Transport{TLSClientConfig: tlsConfig}
 	}
+	// Vault's rate-limit quotas answer 429 (and a sealed/standby node 503): retry with backoff,
+	// honouring Retry-After. The total wait stays under clientTimeout, which bounds the whole
+	// request including the retries, so giving up reports the rate limit, not a bare timeout.
+	hc.Transport = httpsafe.RetryTransport{Base: base, MaxTotalWait: clientTimeout * 2 / 3}
 
 	c := &Client{
 		addr:      strings.TrimRight(cfg.Addr, "/"),

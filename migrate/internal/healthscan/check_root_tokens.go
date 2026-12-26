@@ -24,7 +24,9 @@ func checkTokenAccessorCount(ctx context.Context, c *Client) Result {
 		return Result{Err: err}
 	}
 	if status == StatusForbidden {
-		return denied("token-accessor-count", "auth/token/accessors", `path "auth/token/accessors" { capabilities = ["list"] }`)
+		return deniedNeeding("token-accessor-count", "auth/token/accessors",
+			`the server requires the "sudo" capability on this path in addition to "list" (granting it widens the token)`,
+			`path "auth/token/accessors" { capabilities = ["list", "sudo"] }`)
 	}
 	if status != StatusOK {
 		return Result{Err: fmt.Errorf("unexpected HTTP %d from auth/token/accessors", status)}
