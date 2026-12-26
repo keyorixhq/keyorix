@@ -48,3 +48,12 @@ func denied(id, path, policyLine string) Result {
 		PolicyLine: policyLine,
 	}}
 }
+
+// deniedNeeding is denied for a path where the stanza a plain read or list would suggest is not
+// enough: need says what the token is actually missing (the "sudo" capability, the trailing
+// slash), so the hint never repeats a stanza the policy already holds (#6105).
+func deniedNeeding(id, path, need, policyLine string) Result {
+	r := denied(id, path, policyLine)
+	r.NotChecked.Reason += "; " + need
+	return r
+}

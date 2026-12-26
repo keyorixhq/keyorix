@@ -470,11 +470,11 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// specific project/environment is scoped to that project. Creating a
 		// project has no parent scope, so it requires global write.
 		projectScope := customMiddleware.ScopeFromProjectParam("id")
-		// Keyorix Connect (ADR-043): read-through federation to external secret stores.
-		// Gated by the dedicated connect.read permission (ADR-044) — distinct from
-		// native secrets.read, so external-store access is granted explicitly.
-		r.With(customMiddleware.RequireScopedPermission("connect.read", customMiddleware.ScopeGlobal, customMiddleware.DenyMessage(core.ConnectReadDeniedMessage))).Get("/connect/connectors", connectHandler.ListConnectors)
-		r.With(customMiddleware.RequireScopedPermission("connect.read", customMiddleware.ScopeGlobal, customMiddleware.DenyMessage(core.ConnectReadDeniedMessage))).Post("/connect/{name}/secret:read", connectHandler.ReadSecret)
+		// Keyorix Connect (ADR-043): gated by connect.read (ADR-044). This gate refuses a
+		// caller holding it nowhere; the handlers then apply core.AuthorizeConnectRead
+		// (global, or in the connector's owning project, ADR-082 D-A).
+		r.With(customMiddleware.RequirePermissionInAnyScope("connect.read", customMiddleware.DenyMessage(core.ConnectReadDeniedMessage))).Get("/connect/connectors", connectHandler.ListConnectors)
+		r.With(customMiddleware.RequirePermissionInAnyScope("connect.read", customMiddleware.DenyMessage(core.ConnectReadDeniedMessage))).Post("/connect/{name}/secret:read", connectHandler.ReadSecret)
 		// Per-reference grant management (ADR-045) — scopes which refs which roles may
 		// read. Privileged role-authorization config, so gated by roles.read/roles.write
 		// rather than connect.read.
