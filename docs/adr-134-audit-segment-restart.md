@@ -7,7 +7,9 @@ yet):** the #5926 fix, hash v3 and the version registry, the restart record form
 `RESTARTED` verdict, the notice (D7), and `admin audit restart-chain` with `--confirm --plan` and
 `--resume-seal` (#6024), the refusals while a restart is unfinished (section 11), the server
 minting the deployment id on its first start (#6065), and the drill (it no longer exits 77; no
-passing run is recorded here). Not built: exit 7 in `keyorix audit verify` (it exits 1).
+passing run is recorded here), and the schema-epoch floor 16, which makes an epoch-15
+binary refuse to start once an epoch-16 binary has opened the database
+(`internal/storage/factory_schema_epoch.go`; checked 2026-12-25). Not built: exit 7 in `keyorix audit verify` (it exits 1).
 **Date:** 2026-12-18, revised 2026-12-22
 **Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
 version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),
