@@ -40,7 +40,9 @@ func TestHelmWebNginxSingleLayerHeadersAndNoPlainHTTPHSTS(t *testing.T) {
 			t.Errorf("the chart's plain-http web nginx adds HSTS unconditionally (%q)", m[0])
 		}
 	}
-	if regexp.MustCompile(`(?m)^\s*"~`).MatchString(conf) || regexp.MustCompile(`(?m)^\s+[0-9a-fA-F:.]+(/\d+)?\s+1;`).MatchString(conf) {
+	// The HSTS map's only regex entry is "~*^1:https$" (keyorix.web.hsts); the
+	// access-log masking maps carry regex entries of their own, so match that one.
+	if regexp.MustCompile(`(?m)^\s*"~\*\^1:`).MatchString(conf) || regexp.MustCompile(`(?m)^\s+[0-9a-fA-F:.]+(/\d+)?\s+1;`).MatchString(conf) {
 		t.Error("default values trust a proxy / define an HSTS value; web.trustedProxies must default to empty")
 	}
 

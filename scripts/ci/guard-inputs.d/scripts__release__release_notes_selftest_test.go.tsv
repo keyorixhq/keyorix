@@ -1,0 +1,1 @@
+scripts/release/release_notes_selftest_test.go	scripts/release/release-notes-selftest.sh,scripts/release/release-notes.sh,scripts/release/trust-fingerprints.sh	runs the release-notes self-test (release bodies for fixture repositories, including the trust key fingerprint block) from go test

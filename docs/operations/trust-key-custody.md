@@ -138,6 +138,15 @@ docker run --rm -v "$PWD":/src -w /src golang:1.27.5-alpine \
    reference](#fingerprint-reference)); still open: whether a release without a reference
    fails, how `release.yml` gets the reference, and signing the published block.
 
+   Automated since TRUST-FP-RELEASE-1: `scripts/release/release-notes.sh` prints the block
+   (update-key and licence-key fingerprints, copied from the reference file, never retyped)
+   into the release body when `TRUST_FINGERPRINTS_REF` is set, and `server/Dockerfile` runs
+   `trust-fingerprints.sh check-binary` on the server binary of a `v<digit>` tag build, with the
+   reference passed as the build secret `trust_fingerprints`; `TRUST_FINGERPRINTS_REQUIRED=1`
+   makes a missing reference fail both. Both are inert until the workflows pass the reference
+   (`.github/**` is changed separately), and the real image build is still pending an e2e VM
+   run. The block is not signed: it is published next to the binaries, not separately from them.
+
 ## Key fingerprint
 
 The fingerprint of a trust key is the SHA-256 of the raw 32-byte Ed25519 public key (the bytes

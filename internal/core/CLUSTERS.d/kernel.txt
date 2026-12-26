@@ -27,6 +27,7 @@ catalog.go
 classification.go
 classification_gate.go
 connect.go
+connect_read_gate.go
 constants.go
 errors.go
 errors_permission.go

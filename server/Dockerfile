@@ -99,6 +99,21 @@ RUN upd= && lic= && \
     "-X github.com/keyorixhq/keyorix/pkg/trust.licenseKeysB64=$lic" && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -tags "${BUILD_TAGS}" -ldflags "$*" \
     -o bin/keyorix-server ./server
+# The same out-of-band fingerprint check as `make release` (TRUST-FP-RELEASE-1), on the binary just
+# built: the key lists embedded in bin/keyorix-server are read back and compared with the reference
+# file, so an image cannot carry a key the key ceremony did not record. Only a release tag (VERSION
+# v<digit>...) is checked, as above; any other VERSION embeds no key. The reference is passed as the
+# build secret `trust_fingerprints` (`docker build --secret id=trust_fingerprints,src=<file>`), never
+# a file in the repository. Without it the step prints an UNVERIFIED banner and goes on, unless the
+# build arg TRUST_FINGERPRINTS_REQUIRED=1 is set, which fails the build (same switch as make release).
+# Local proof, no Docker: `scripts/release/trust-fingerprints.sh check-binary BINARY REF`.
+ARG TRUST_FINGERPRINTS_REQUIRED=
+RUN --mount=type=secret,id=trust_fingerprints,required=false \
+    case "${VERSION}" in \
+        v[0-9]*) ref= && \
+            if [ -f /run/secrets/trust_fingerprints ]; then ref=/run/secrets/trust_fingerprints; fi && \
+            sh scripts/release/trust-fingerprints.sh check-binary bin/keyorix-server "$ref" ;; \
+    esac
 
 # Runtime stage
 #

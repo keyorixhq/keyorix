@@ -7,6 +7,32 @@
 remains scoped to the design decision only — see "Out of scope" below for
 what is deliberately deferred to implementation-phase follow-up work.
 
+**Note (2026-12-26, `connect.read` in the owning project; decision D-A (b) of
+FABLE-INFOSEC-AUTHZ-1):** the gate in step 1 of (E) now also accepts
+`connect.read` held in the project that owns a `scope: project` connector, for
+that project's connectors only (`core.AuthorizeConnectRead`,
+`internal/core/connect_read_gate.go`, called by the REST handlers and
+`ConnectService`). The Consequences section already assumed this ("assign that
+role at a project scope"). Three passages below still describe the earlier
+global-only gate and are superseded on this point, though nothing else in them
+changes:
+- "`connect.read` stays global-only" in the Context section.
+- "four total, all global" in the investigation findings.
+- In (E), the paragraph saying that a project-narrowed PAT never clears the
+  gate. Such a PAT now clears it for its own project's connectors. The
+  re-examination that paragraph asks for: the PAT restriction is applied at the
+  connector's project scope.
+
+On the project path only a role that lists `connect.read` counts. The admin
+bypass (`project_admin`) does not, and neither does an environment-scoped
+grant. A platform connector, delegation through a `ConnectRefGrant` and an
+unknown name still need global `connect.read`. A caller who passes through the
+project path is also subject to that project's MFA policy (ADR-037). Machine
+identities therefore reach their own project's connectors (F-082-1). No
+built-in project role lists `connect.read`
+(`TestBuiltinRoles_ConnectReadOnlyOnGlobalAdmins`). Operator view:
+`docs/operator/connect-access.md`.
+
 ### Implementation plan (recorded here; not started)
 
 Four separate branches, one logical change each:
