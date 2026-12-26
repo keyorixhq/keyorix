@@ -61,6 +61,8 @@ type Source struct {
 
 	issuerNotAfter time.Time
 	lastCAWarn     time.Time
+	caEnd          time.Time // CAEnd of the issuer and its root
+	lastNotice     time.Time
 
 	mu      sync.Mutex // serialises renewals; GetCertificate never takes it
 	current atomic.Pointer[tls.Certificate]
@@ -101,10 +103,26 @@ func NewSource(ctx context.Context, p SourceParams) (*Source, error) {
 		return nil, fmt.Errorf("private CA source: issuer certificate: %w", err)
 	}
 	s.issuerNotAfter = ic.NotAfter
+	if s.caEnd, err = CAEnd(p.Issuer.RootDER(), p.Issuer.CertDER()); err != nil {
+		return nil, fmt.Errorf("private CA source: %w", err)
+	}
 	if err := s.renew(ctx); err != nil {
 		return nil, err
 	}
+	s.noticeExpiry()
 	return s, nil
+}
+
+// noticeExpiry logs the CA expiry notice (ExpiryNotice) at most once per
+// expiryNoticeEvery, from ExpiryNoticeWithin before the CA's end.
+func (s *Source) noticeExpiry() {
+	now := s.now()
+	msg := ExpiryNotice(s.caEnd, now)
+	if msg == "" || (!s.lastNotice.IsZero() && now.Sub(s.lastNotice) < expiryNoticeEvery) {
+		return
+	}
+	s.lastNotice = now
+	s.logf("WARNING: %s", msg)
 }
 
 // GetCertificate serves the current leaf. It is lock-free: a renewal swaps the
@@ -153,7 +171,9 @@ func (s *Source) Run(ctx context.Context, interval time.Duration) {
 }
 
 // RenewIfDue renews the leaf when it is due and reports the failure, if any.
+// Every call (every tick) also gives the CA expiry notice its chance.
 func (s *Source) RenewIfDue(ctx context.Context) error {
+	s.noticeExpiry()
 	if !s.Due() {
 		return nil
 	}
