@@ -2,6 +2,13 @@
 # Power-cut test for the SQLite backend on a dm-flakey device.
 #
 #   sudo scripts/powercut/run-dmflakey.sh --bin ./powercut [--fdatasync] [--n 20000] [--run-secs 5]
+#   sudo scripts/powercut/run-dmflakey.sh --bin ./powercut --standard [--sync-interval 500ms] [--slack 100ms]
+#
+# --standard runs audit_durability standard: one worker commits successful
+# secret.read audits (the synchronous=NORMAL connection, made durable by the
+# -wal sync task every --sync-interval), and verify accepts only a lost tail of
+# rows acknowledged no more than --sync-interval + --slack before the cut
+# (ADR-112 Amendment 8).
 #
 # Needs root, a Linux kernel with dm-flakey (modprobe dm-flakey), dmsetup,
 # losetup, mkfs.ext4, e2fsck. It works on a sparse file behind a loop device it
@@ -35,6 +42,7 @@ RUN_SECS=5
 WORKERS=4
 SIZE_MB=512
 WORK=/var/tmp/powercut
+MODE=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,6 +53,9 @@ while [ $# -gt 0 ]; do
     --workers) WORKERS=$2; shift 2 ;;
     --size-mb) SIZE_MB=$2; shift 2 ;;
     --work) WORK=$2; shift 2 ;;
+    --standard) MODE+=(-durability standard -event secret.read); WORKERS=1; shift ;;
+    --sync-interval) MODE+=(-sync-interval "$2"); shift 2 ;;
+    --slack) MODE+=(-slack "$2"); shift 2 ;;
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
 done
@@ -65,7 +76,17 @@ LOOP=""
 WPID=""
 mkdir -p "$WORK" "$MNT"
 
+# Every action that changes the machine (loop device, device-mapper table,
+# filesystem, mount, writer, cut) is logged with a UTC time to
+# $WORK/$NAME.actions.log, so a run that stops half way shows what to undo.
+ACTIONS_LOG=$WORK/$NAME.actions.log
+klog_act() {
+  printf '%s run-dmflakey: ACT %s%s\n' "$(date -u +%FT%TZ)" "$1" "${2:+ -> $2}" >> "$ACTIONS_LOG" 2>/dev/null || true
+}
+klog_act "start" "mode=${MODE[*]:-strict} fdatasync=${FDATASYNC:-off} n=$N workers=$WORKERS work=$WORK"
+
 cleanup() {
+  klog_act "cleanup" "kill writer, umount $MNT, dmsetup remove $NAME, losetup -d ${LOOP:-none}, rm $IMG"
   [ -n "$WPID" ] && kill -9 "$WPID" 2>/dev/null || true
   mountpoint -q "$MNT" && umount -l "$MNT" || true
   dmsetup remove --retry "$NAME" 2>/dev/null || true
@@ -77,24 +98,28 @@ trap cleanup EXIT
 
 truncate -s "${SIZE_MB}M" "$IMG"
 LOOP=$(losetup -f --show "$IMG")
+klog_act "losetup" "$LOOP on $IMG (${SIZE_MB}M)"
 SECTORS=$(blockdev --getsz "$LOOP")
 
 healthy_table() { echo "0 $SECTORS flakey $LOOP 0 1 0"; }
 dropping_table() { echo "0 $SECTORS flakey $LOOP 0 0 1 1 drop_writes"; }
 
+klog_act "dmsetup create, mkfs.ext4, mount" "/dev/mapper/$NAME on $MNT"
 healthy_table | dmsetup create "$NAME"
 mkfs.ext4 -q -F "/dev/mapper/$NAME"
 mount "/dev/mapper/$NAME" "$MNT"
 FSTYPE=$(findmnt -no FSTYPE "$MNT")
-echo "device=/dev/mapper/$NAME backing=$IMG ($(df -P "$WORK" | tail -1 | awk '{print $1}')) fs=$FSTYPE fdatasync=$([ -n "$FDATASYNC" ] && echo on || echo off)"
+echo "device=/dev/mapper/$NAME backing=$IMG ($(df -P "$WORK" | tail -1 | awk '{print $1}')) fs=$FSTYPE fdatasync=$([ -n "$FDATASYNC" ] && echo on || echo off) mode=${MODE[*]:-strict} workers=$WORKERS"
 
 : >"$ACKS"
-"$BIN" write -db "$MNT/pc.db" -acks "$ACKS" $FDATASYNC -n "$N" -workers "$WORKERS" &
+"$BIN" write -db "$MNT/pc.db" -acks "$ACKS" $FDATASYNC -n "$N" -workers "$WORKERS" ${MODE[@]+"${MODE[@]}"} &
 WPID=$!
+klog_act "writer started" "pid $WPID"
 sleep "$RUN_SECS"
 kill -0 "$WPID" 2>/dev/null || { echo "writer finished before the cut; raise --n or lower --run-secs" >&2; exit 3; }
 
 CUT_NS=$(date +%s%N)
+klog_act "power cut (drop_writes)" "$NAME at $CUT_NS"
 # --nolockfs: a plain suspend freezes the filesystem first (freeze_super, then
 # sync_filesystem), which writes every dirty page and the journal to the device
 # BEFORE the drop table loads. That would make durable whatever the commit's own
@@ -112,10 +137,11 @@ umount -l "$MNT" || true
 dmsetup remove --retry "$NAME"
 blockdev --flushbufs "$LOOP"
 
+klog_act "remount after the cut" "/dev/mapper/$NAME on $MNT"
 healthy_table | dmsetup create "$NAME"
 mount "/dev/mapper/$NAME" "$MNT"   # ext4 journal replay happens here
 set +e
-"$BIN" verify -db "$MNT/pc.db" -acks "$ACKS" -cutoff-ns "$CUT_NS"
+"$BIN" verify -db "$MNT/pc.db" -acks "$ACKS" -cutoff-ns "$CUT_NS" ${MODE[@]+"${MODE[@]}"}
 RC=$?
 set -e
 
@@ -123,7 +149,7 @@ set -e
 # because commits acknowledged after the cut were dropped. If it passes, the
 # drop never took effect and the PASS above proved nothing.
 set +e
-"$BIN" verify -db "$MNT/pc.db" -acks "$ACKS" >"$WORK/$NAME.control.txt" 2>&1
+"$BIN" verify -db "$MNT/pc.db" -acks "$ACKS" ${MODE[@]+"${MODE[@]}"} >"$WORK/$NAME.control.txt" 2>&1
 CRC=$?
 set -e
 if [ "$CRC" = 0 ]; then
@@ -145,4 +171,5 @@ else
   [ "$RC" = 0 ] && RC=5
 fi
 echo "e2fsck=$FSCK (log: $WORK/$NAME.e2fsck.txt)"
+klog_act "done" "verify_rc=$RC control_rc=$CRC e2fsck=$FSCK"
 exit "$RC"
