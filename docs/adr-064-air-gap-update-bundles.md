@@ -49,7 +49,8 @@ an error and surfaces nothing.
 
 **Anti-downgrade.** `CheckUpgrade(installed)` refuses a bundle whose version is not strictly
 newer than what is installed, and enforces `min_upgrade_from` (anti-skip). A first install
-(empty installed version) passes.
+(empty installed version) passes. *(Where "installed" comes from, and the second floor that
+`import` adds, are recorded in the amendment "Import floor as built" below.)*
 
 **CLI.**
 - `keyorix bundle build --src <dir> --version vX.Y.Z --key-id <id> --sign-key <pkcs8.pem>
@@ -98,5 +99,36 @@ newer than what is installed, and enforces `min_upgrade_from` (anti-skip). A fir
   a CLI command, that step needs the planned production signing tool.)
 - Maps to a future "supply-chain integrity" compliance control (NIS2 Art. 21, DORA ICT
   third-party risk, ENS `op.exp.*`).
+
+**Amendment (decision, 2026-12-25): import floor as built.** `keyorix bundle import` applies
+two floors, and neither of them knows what server is running:
+
+1. **Replay floor = the version of the CLI binary that runs the import.** `replayFloor()`
+   returns `cliversion.Version` (`cli/cmd/bundle.go:334-335`) and is passed as
+   `ImportOptions.ReplayFloor` (`cli/cmd/bundle.go:189`, field at
+   `pkg/bundleverify/import.go:40-44`). A bundle older than the CLI is refused; the same
+   version or newer passes (`Manifest.BelowReplayFloor`, `pkg/bundleverify/import.go:101`).
+   `--allow-older-bundle` is the only way past it and is reported in the output.
+2. **No-downgrade and anti-skip against the import record.** `CheckUpgrade`
+   (`pkg/bundleverify/bundleverify.go:884-894`) refuses a bundle that is not strictly newer than
+   the installed version. That version comes from the record of the last import: the marker in
+   `--dest`, cross-checked against the external install-state record kept outside `--dest`
+   (`pkg/bundleverify/install_state.go:14-26`, `KEYORIX_BUNDLE_STATE_DIR`, then
+   `XDG_CONFIG_HOME`, then `$HOME/.keyorix`), so deleting `--dest` is detected
+   (`ErrInstallStateReset`, cleared only by `--reset-install-state`). For a new `--dest` with no
+   record, `--installed-version` is required (`cli/cmd/bundle.go:319-323`); its value is the
+   operator's statement of what runs, not something the CLI checks. `--force` without it skips
+   this floor and says so.
+
+So a host operator who keeps an old CLI and imports into a new directory with a low
+`--installed-version` can stage an older, validly signed bundle without an override flag.
+Staging is not deployment: loading the images and the Helm upgrade stay the operator's steps.
+The control against running an older server on data written by a newer one is server-side:
+the schema-epoch floor of [ADR-097](adr-097-schema-epoch-downgrade-guard.md) and
+[ADR-101](adr-101-schema-epoch-compatibility-floor.md)
+(`internal/storage/factory_schema_epoch.go`), which refuses to start a binary below the
+compatibility floor recorded in the database. Asking the running server for its version at
+import time was not chosen: an offline staging host may not reach the server. Source:
+FABLE-INFOSEC-SUPPLY-1 F4, decision D4 (a).
 
 **Amendment (docs correction, 2026-12-17):** the code is in `pkg/trust`, `pkg/bundleverify` (build, sign, verify, import; `internal/bundle` only re-exports it) and `pkg/licenseverify`; `keyorix bundle build` is no longer in the CLI, signing today is done with `scripts/airgap-proof/airgapkit` (test keys only), and a production signing tool is planned (no date). Found by TRUST-AUDIT-1; status and decision unchanged.
