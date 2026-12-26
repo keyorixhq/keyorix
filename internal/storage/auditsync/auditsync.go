@@ -21,17 +21,23 @@ type Status struct {
 	Pending bool `json:"pending"`
 	// SyncsTotal counts successful fsyncs of the -wal file by the task.
 	SyncsTotal uint64 `json:"syncs_total"`
-	// FailuresTotal counts failed fsyncs since start.
+	// FailuresTotal counts failed fsyncs since start, stalls included.
 	FailuresTotal uint64 `json:"failures_total"`
+	// StallsTotal counts fsyncs that had not returned within three intervals;
+	// each moved audit to strict at once.
+	StallsTotal uint64 `json:"stalls_total"`
 	// ConsecutiveFailures counts failures since the last success.
 	ConsecutiveFailures uint64 `json:"consecutive_failures"`
-	// FailedClosedToStrict is true once repeated failures moved every audit
+	// FailedClosedToStrict is true once repeated failures or a stall moved every audit
 	// commit to synchronous=FULL (strict) for the rest of this process's life.
 	FailedClosedToStrict bool `json:"failed_closed_to_strict"`
 	// LastSyncAt and LastFailureAt are the times of the last success and the
 	// last failure, absent before the first one.
 	LastSyncAt    *time.Time `json:"last_sync_at,omitempty"`
 	LastFailureAt *time.Time `json:"last_failure_at,omitempty"`
+	// StalledSince is the start of an fsync that is past its deadline and
+	// still has not returned; absent otherwise.
+	StalledSince *time.Time `json:"stalled_since,omitempty"`
 }
 
 // Provider returns the current Status.
