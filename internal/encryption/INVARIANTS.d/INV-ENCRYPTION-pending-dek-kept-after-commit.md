@@ -3,8 +3,11 @@
   of the DEK the rows are under, and nothing deletes or overwrites it except
   `RecoverInterruptedRotation(db)`, which promotes it when the redo marker committed. A start
   never deletes it otherwise: with no marker it refuses (`ErrPendingDEKWithoutDEKEpoch`) when the
-  database records nothing at all (no `system_metadata` row, no encrypted row: a wrong DSN, an
-  unmounted data volume, a database without schema), and it moves the file aside to
+  database records no key material (no DEK/KEK epoch, DEK creation time, rotation protocol or
+  redo marker row in `system_metadata` (`keyMaterialMetadataKeys`), no encrypted row: a wrong DSN,
+  an unmounted data volume, a database without schema or only just migrated; the migration markers
+  and the `key_dir_lock` row that the boot writes before encryption starts do not count, #6101),
+  and it moves the file aside to
   `dek.key.unbound-pending-<UTC stamp>` when the database is in use (a marker for another DEK,
   remote storage, or a database another key directory uses); the DEK epoch refusal then names
   that file (KEYS-ROTATE-FIX-1 item 1). `RotateDEKWithSweep` keeps it on a failed pending→active rename and on
@@ -18,7 +21,9 @@
   `internal/encryptionops/review_coverage_test.go:TestKeyWriters_AfterInterruptedRotation_NewDEKSurvives`,
   `pending_dek_cleanup_guard_test.go:TestCleanPendingDEK_OnlyBehindTheRedoMarker` (no new bare
   caller), `pending_dek_start_other_db_test.go:TestStart_OtherDatabaseKeepsCommittedRotationPendingDEK`
-  (a start against another database). **Not covered**: a pending file removed by path or overwritten by a new writer outside
+  (a start against another database), `server/pending_dek_wrong_db_boot_test.go:TestBoot_PendingDEKOnFreshlyMigratedWrongDatabaseRefused_SQLite`
+  and `:TestBoot_PendingDEKOnFreshlyMigratedWrongDatabaseRefused_Postgres` (the real boot order
+  against a freshly migrated database, KEYS-ROTATE-REAL-BOOT-1). **Not covered**: a pending file removed by path or overwritten by a new writer outside
   these commands (the source guard matches `CleanPendingDEK` calls only); the sweep's
   `os.Rename` is not behind the `durableRename` fault seam, so `FuzzFaultInjectedOperations`
   does not reach it.

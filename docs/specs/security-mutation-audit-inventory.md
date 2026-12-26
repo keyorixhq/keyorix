@@ -253,8 +253,9 @@ its `user.updated` row to the owed record and adds
   (`access_request.bulk_approve_attempted` / `bulk_reject_attempted`): a summary
   record of per-request operations that are each audited in their own transaction
   above; the summary itself changes nothing.
-- **Access-review revoke proxy**: the `/system` proxy path and its audit helper were
-  deleted after ADR-108 Phase 6; the human path above is the only campaign-open path.
+- **Access-review campaign proxy path**: the `/system` proxy path was deleted under
+  ADR-108 (Phase 6), together with its `AuditCampaignCreated` helper; the human path
+  above is covered and is the only campaign-open path.
 - **Operator-configured startup settings** (`SetPasswordPolicy`, `SetSessionTTLs`, …):
   process configuration read at start, not runtime mutations;
   `security.posture_setting_changed` records a change between starts, and since #4718
