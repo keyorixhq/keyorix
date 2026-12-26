@@ -50,9 +50,17 @@ var ErrResponseTooLarge = errors.New("keyorix: response body exceeds the maximum
 func NewHardenedHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout:       requestTimeout,
-		Transport:     &cappingTransport{base: &errWrapTransport{base: http.DefaultTransport, wrap: wrapUntrustedName(nil)}},
+		Transport:     hardenedTransport(&errWrapTransport{base: http.DefaultTransport, wrap: wrapUntrustedName(nil)}),
 		CheckRedirect: refuseRedirect,
 	}
+}
+
+// hardenedTransport is the one transport stack every client in this CLI is built on, in all
+// three trust modes (system roots, a CA file, a pinned CA): the response-size cap outside, the
+// server API version signal (version_signal.go) inside it. TestEveryHTTPClientUsesHardenedTransport
+// fails if a client or a Transport assignment in this package bypasses it.
+func hardenedTransport(base http.RoundTripper) http.RoundTripper {
+	return &cappingTransport{base: &versionSignalTransport{base: base}}
 }
 
 // refuseRedirect matches the old CLI's internal/cli/common.refuseRemoteClientRedirect: a

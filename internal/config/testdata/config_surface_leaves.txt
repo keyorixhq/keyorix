@@ -129,7 +129,6 @@ locale.fallback_language
 locale.language
 membership.domain_allowlist
 membership.validation_mode
-minimum_cli_version
 notifications.email.broadcast_to
 notifications.email.enabled
 notifications.email.from

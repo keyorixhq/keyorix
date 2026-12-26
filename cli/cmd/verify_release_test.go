@@ -18,6 +18,7 @@ func runVerifyReleaseForTest(t *testing.T, args ...string) (code int, stdout, st
 	isolateCredentials(t)
 	reset := func() {
 		verifyReleaseTrustedRoot, verifyReleaseBundle, verifyReleaseTag, verifyReleaseIdentity, verifyReleaseIssuer = "", "", "", "", ""
+		verifyReleaseRequireSig = false
 		rootCmd.SetOut(nil)
 	}
 	reset()

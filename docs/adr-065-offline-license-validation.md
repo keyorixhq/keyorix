@@ -123,4 +123,29 @@ generates at init and the CLI reads from the server so that it cannot be typed, 
 an input to the licence-engine decision, which is open. Source: FABLE-INFOSEC-SUPPLY-1 F2,
 decision D2 (a).
 
+**Amendment (decision, 2026-12-25; landed 2026-12-26): Clock trust.** The server keeps a
+recorded clock high-water mark (`system_metadata` key `license_clock_high_water`, #5820; operator
+page `docs/operator/licence-clock.md`). How the host clock is trusted against it:
+
+- A host clock more than 24 hours (`ClockMarkSkew`) behind the mark is not trusted for expiry.
+  The licence is judged at `max(host clock, mark - 24 h)` (`pkg/licenseverify/licenseverify.go:249`,
+  `EvaluateWithClockMark`), with a `WARNING` naming the clock in the status reason and the log.
+  That time is never earlier than the host clock, so it can only bring an expiry closer: an
+  expired licence stays expired however far the clock is set back, and an in-date licence
+  keeps granting. Before this amendment such a clock made every licence `invalid`; one replica
+  whose clock ran fast for an hour therefore switched off an in-date licence on every replica
+  until all were stopped for `license-clock-reset` (FABLE-INFOSEC-LICENSE-1 F1).
+- No time is recorded until it has held: a start step of more than an hour, and the first
+  record of a deployment, wait an hour of steady running; a jump while running waits a day
+  (`internal/license/clockmark.go:221`). These holds bound when a wrong clock is recorded, not
+  how far ahead: a clock wrong for the whole hold is recorded as it is. With the rule above, a
+  mark ahead costs an in-date licence only the warning (F2).
+- The licence configuration never stops the server: `license.grace_hours` above 2160 (90 days)
+  is clamped to 2160 with a `WARNING` (`internal/config/config_license.go:39`), as this ADR's
+  fail-safe rule requires (F4).
+
+The mark is in the product's database, so anyone who can write it can lower or delete it
+(stated on the operator page); a floor that is not stored there is LICENSE-HARDEN-1. Source:
+FABLE-INFOSEC-LICENSE-1 F1, F2, F4, decisions N1 (b) and N3 (b); session LICENSE-CLOCK-FIX-1.
+
 **Amendment (docs correction, 2026-12-17):** the code is in `pkg/trust` and `pkg/licenseverify` (`internal/license` only re-exports it); `keyorix license issue` is no longer in the CLI (`install` and `status` remain), signing today is done with `scripts/airgap-proof/airgapkit` (test keys only), and a production signing tool is planned (no date). Found by TRUST-AUDIT-1; status and decision unchanged.

@@ -85,7 +85,7 @@ See https://github.com/keyorixhq/keyorix/issues/1816 for why`)
 	}
 
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}

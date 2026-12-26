@@ -8,8 +8,8 @@ import globals from 'globals';
 
 export default defineConfig(
     // Replaces .eslintignore / ignorePatterns. The legacy `eslint . --ext ts,tsx`
-    // only linted TS/TSX, so `public/` (e.g. the service worker sw.js) was never
-    // linted — keep it that way to avoid spurious no-undef on browser/SW globals.
+    // only linted TS/TSX, so `public/` was never linted — keep it that way to
+    // avoid spurious no-undef on browser globals in plain-JS static assets.
     {
         ignores: ['dist', 'node_modules', 'public', '**/*.config.ts', '**/*.config.js', '**/*.config.mjs'],
     },

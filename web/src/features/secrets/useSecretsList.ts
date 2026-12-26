@@ -2,7 +2,7 @@ import React, { useState, useMemo, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { secretsApi } from '../../services/secrets';
 import { environmentsApi } from '../../services/environments';
-import { queryKeys } from '../../lib/queryClient';
+import { queryKeys, SENSITIVE_GC_TIME } from '../../lib/queryClient';
 import { SecretFilters, PaginationState, SecretType, SecretFormData } from '../../types';
 import { useUIStore } from '../../store/uiStore';
 
@@ -212,6 +212,7 @@ export const useSecretsList = () => {
     // Mutations
     const createMutation = useMutation({
         mutationFn: (d: SecretFormData) => secretsApi.create(d),
+        gcTime: SENSITIVE_GC_TIME,
         onSuccess: () => {
             closeModal();
             queryClient.invalidateQueries({ queryKey: queryKeys.secrets.all });
@@ -221,6 +222,7 @@ export const useSecretsList = () => {
     const editMutation = useMutation({
         mutationFn: ({ id, name, type, value }: { id: number; name: string; type: SecretType; value: string }) =>
             secretsApi.update(id, buildEditUpdateData(name, type, value)),
+        gcTime: SENSITIVE_GC_TIME,
         onSuccess: () => {
             closeModal();
             queryClient.invalidateQueries({ queryKey: queryKeys.secrets.all });
@@ -237,6 +239,7 @@ export const useSecretsList = () => {
 
     const rotateMutation = useMutation({
         mutationFn: ({ id, newValue }: { id: number; newValue: string }) => secretsApi.rotate(id, newValue),
+        gcTime: SENSITIVE_GC_TIME,
         onSuccess: () => {
             closeModal();
             queryClient.invalidateQueries({ queryKey: queryKeys.secrets.all });

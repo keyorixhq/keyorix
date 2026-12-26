@@ -48,6 +48,16 @@ seed_data "$INST" "$PORT"
 step "verify the seed on the OLD release"
 verify_seed "$INST" "$PORT"
 
+# MACHTOKEN-DEFAULT-1 (#6055): a token asked for with no lifetime never expired before the upgrade
+# (the seed's own token carries --expires-in-days 30). It must stay valid and never-expiring after.
+step "machine token issued with no lifetime on the OLD release"
+out="$(cli "$INST" "$PORT" machine token issue drill-ci --name drill-token-nolife --project default)" \
+    || fail "machine token issue (no lifetime) on the old release"
+grep -qx 'Expires: never' <<<"$out" || fail "the old release did not issue a never-expiring token for no lifetime:
+$(grep -v '^Token:' <<<"$out")"
+write_bearer "$DRILL_DIR/$INST/bearer.machine-nolife.hdr" "$(awk '/^Token:/ {print $2}' <<<"$out")"
+ok "token minted before the upgrade: Expires: never"
+
 # audit checkpoints and the append-only audit writer flush on stop
 srv_stop "$INST"
 export DRILL_ADMIN_BIN="$DRILL_OLD_SERVER_BIN"  # lib.sh inst_admin runs this binary
@@ -108,6 +118,32 @@ fi
 
 step "verify the seed on the NEW release"
 verify_seed "$INST" "$PORT"
+
+step "machine token lifetimes after the upgrade (MACHTOKEN-DEFAULT-1, docs/upgrading.d/machine-token-default-lifetime.md)"
+out="$(http_body "$INST" "$PORT" "/api/v1/secrets/1?include_value=true" "$DRILL_DIR/$INST/bearer.machine-nolife.hdr")"
+grep -qF "$(cat "$DRILL_DIR/$INST/expect.secret1")" <<<"$out" || fail "the never-expiring token minted before the upgrade no longer reads secret 1: $out"
+out="$(cli "$INST" "$PORT" machine token list drill-ci --project default)" || fail "machine token list after the upgrade"
+row="$(grep -E '^[0-9]+ +drill-token-nolife ' <<<"$out" || true)"
+grep -qE ' never( |$)' <<<"$row" \
+    || fail "the token minted without a lifetime before the upgrade does not still read 'never' in the list:
+$out"
+ok "token minted before the upgrade: still valid, still never expires"
+out="$(cli "$INST" "$PORT" machine token issue drill-ci --name drill-token-default --project default)" \
+    || fail "machine token issue (no lifetime) on the new release"
+got="$(awk '/^Expires:/ {print $2}' <<<"$out")"
+want_lo="$(date -u -d '+89 days' +%F 2>/dev/null || date -u -v+89d +%F)"
+want_hi="$(date -u -d '+91 days' +%F 2>/dev/null || date -u -v+91d +%F)"
+{ [[ "$got" > "$want_lo" || "$got" == "$want_lo" ]] && [[ "$got" < "$want_hi" || "$got" == "$want_hi" ]]; } \
+    || fail "a token issued with no lifetime on the new release expires '$got', want a date 89-91 days from today ($want_lo .. $want_hi)"
+ok "token minted after the upgrade with no lifetime: Expires: $got (90-day default)"
+write_bearer "$DRILL_DIR/$INST/bearer.machine-default.hdr" "$(awk '/^Token:/ {print $2}' <<<"$out")"
+out="$(http_body "$INST" "$PORT" "/api/v1/secrets/1?include_value=true" "$DRILL_DIR/$INST/bearer.machine-default.hdr")"
+grep -qF "$(cat "$DRILL_DIR/$INST/expect.secret1")" <<<"$out" || fail "the 90-day token cannot read secret 1: $out"
+ok "90-day token authenticates and reads"
+out="$(cli "$INST" "$PORT" machine token issue drill-ci --name drill-token-never --project default --never-expires)" \
+    || fail "machine token issue --never-expires on the new release"
+grep -qx 'Expires: never' <<<"$out" || fail "--never-expires did not issue a never-expiring token"
+ok "--never-expires still available: Expires: never"
 
 step "write after the upgrade"
 (umask 077 && printf 'post-upgrade-%s' "$(rand_hex 6)" >"$DRILL_DIR/$INST/val.post")

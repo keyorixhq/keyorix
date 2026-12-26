@@ -89,7 +89,7 @@ func purgeModelTable(t *testing.T, db *gorm.DB, model any) string {
 // seedRowReferencing inserts one row of model's table whose column holds ref.
 // Every other string and []byte column gets a value unique to (column, ref) so
 // unique indexes on unrelated columns cannot collide between the rows of two
-// users. Returns the new row's id.
+// users. Returns the new row's id (0 for a composite key).
 func seedRowReferencing(t *testing.T, db *gorm.DB, model any, column string, ref uint) uint {
 	t.Helper()
 	stmt := &gorm.Statement{DB: db}
@@ -113,6 +113,9 @@ func seedRowReferencing(t *testing.T, db *gorm.DB, model any, column string, ref
 	require.NotNil(t, f, "%s has no column %s", stmt.Schema.Table, column)
 	require.NoError(t, f.Set(ctx, row.Elem(), ref))
 	require.NoError(t, db.Create(row.Interface()).Error, "seed %s.%s", stmt.Schema.Table, column)
+	if stmt.Schema.PrioritizedPrimaryField == nil {
+		return 0 // composite key: nothing references the row by id
+	}
 	id, _ := stmt.Schema.PrioritizedPrimaryField.ValueOf(ctx, row.Elem())
 	return uint(reflect.ValueOf(id).Uint())
 }

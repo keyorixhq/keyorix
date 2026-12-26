@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore';
 // redirect (see utils/routing.ts) so both paths apply the same
 // protocol-relative-path guard instead of maintaining it twice.
 import { isSafeReturnTo } from '../../utils/routing';
+import { knownSSOError, SSO_GENERIC_ERROR } from '../../utils/ssoError';
 
 // SSOCompletePage is the landing page the OIDC callback redirects the browser to.
 // The backend sets the session cookie directly on its own redirect response (see
@@ -24,7 +25,8 @@ export const SSOCompletePage: React.FC = () => {
         const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
         const error = params.get('error');
         if (error) {
-            navigate('/login?sso_error=' + encodeURIComponent(error), { replace: true });
+            // The fragment is attacker-writable: forward only a known reason.
+            navigate('/login?sso_error=' + encodeURIComponent(knownSSOError(error)), { replace: true });
             return;
         }
         const requestedReturnTo = params.get('return_to');
@@ -40,7 +42,7 @@ export const SSOCompletePage: React.FC = () => {
                 window.history.replaceState(null, '', window.location.pathname);
                 navigate(returnTo, { replace: true });
             } catch {
-                navigate('/login?sso_error=' + encodeURIComponent('SSO sign-in failed'), { replace: true });
+                navigate('/login?sso_error=' + encodeURIComponent(SSO_GENERIC_ERROR), { replace: true });
             }
         })();
     }, [completeSSOLogin, navigate]);

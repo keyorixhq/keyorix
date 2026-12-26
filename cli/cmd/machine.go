@@ -27,7 +27,9 @@ import (
 var machineCmd = &cobra.Command{
 	Use:   "machine",
 	Short: "Manage machine identities",
-	Long:  "Commands for listing, creating, and managing the lifecycle of project machine identities (CI, k8s, services, automation).",
+	Long: "Commands for listing, creating, and managing the lifecycle of project machine identities (CI, k8s, services, automation).\n\n" +
+		"An `agent` identity (--type agent) is for an AI assistant. It does not receive secret values by default: it can name a secret and read its metadata, and when it asks for the value the server refuses. " +
+		"A value reaches it only after an administrator grants the identity the role `project_agent_static_values` in that project, a separate, audited step (`keyorix machine grant-role`).",
 }
 
 func init() {
@@ -122,7 +124,10 @@ var (
 var machineCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a machine identity in a project",
-	RunE:  runMachineCreate,
+	Long: "Create a machine identity in a project.\n\n" +
+		"With --type agent the identity is for an AI assistant. It does not receive secret values by default, and it cannot be given an administrative role. " +
+		"Grant it `project_agent` to list the project's secrets and read their metadata; a value reaches it only after an administrator also grants `project_agent_static_values` (`keyorix machine grant-role`).",
+	RunE: runMachineCreate,
 }
 
 func init() {
@@ -358,23 +363,56 @@ func runMachineMigrateFromUser(cmd *cobra.Command, args []string) error {
 var (
 	machineGrantRoleProjectName  string
 	machineGrantRoleName         string
+	machineGrantRoleEnv          string
 	machineRevokeRoleProjectName string
 	machineRevokeRoleName        string
+	machineRevokeRoleEnv         string
 	machineRolesProjectName      string
 )
 
 var machineGrantRoleCmd = &cobra.Command{
 	Use:   "grant-role <name|id>",
 	Short: "Grant a machine identity a project-scoped role",
-	Long:  "Grant a machine identity a role at its project's scope, so tokens it issues can act with that role's permissions.",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runMachineGrantRole,
+	Long: "Grant a machine identity a role at its project's scope, so tokens it issues can act with that role's permissions.\n\n" +
+		"For an `agent` identity: `project_agent` lets it list the project's secrets and read their metadata but does not release a value. " +
+		"`project_agent_static_values` is the explicit release grant: it releases every static secret in the project that the identity may read, not one; with --environment it releases only those in that one environment. " +
+		"An `agent` identity cannot be given an administrative role.\n\n" +
+		"An environment-scoped grant is revoked only with the same --environment on `machine revoke-role`; `machine roles` does not show the scope.",
+	Args: cobra.ExactArgs(1),
+	RunE: runMachineGrantRole,
 }
 
 func init() {
 	machineGrantRoleCmd.Flags().StringVar(&machineGrantRoleProjectName, "project", "", "Project name or numeric ID")
 	machineGrantRoleCmd.Flags().StringVar(&machineGrantRoleName, "role", "", "Role name to grant (required)")
+	machineGrantRoleCmd.Flags().StringVar(&machineGrantRoleEnv, "environment", "", "Scope the grant to this environment of the project (default: every environment)")
 	machineCmd.AddCommand(machineGrantRoleCmd)
+}
+
+// resolveMachineGrantEnvironmentID finds the id and the server's spelling of the named environment within the project
+// for `machine grant-role/revoke-role --environment`. An unknown name is refused with the project's
+// environment names, so the reader sees what to pass instead.
+func resolveMachineGrantEnvironmentID(ctx context.Context, client *apiclient.ClientWithResponses, projectID int, name string) (int, string, error) {
+	envs, err := listEnvironments(ctx, client, uint(projectID)) // #nosec G115 -- projectID comes from a resolved project ID
+	if err != nil {
+		return 0, "", err
+	}
+	names := make([]*string, len(envs))
+	for i := range envs {
+		names[i] = &envs[i].Name
+	}
+	i, err := matchEnvironmentIndex(names, name)
+	if err != nil {
+		return 0, "", err
+	}
+	if i < 0 {
+		valid := make([]string, len(envs))
+		for k, e := range envs {
+			valid[k] = cliout.SanitizeForTerminal(e.Name)
+		}
+		return 0, "", usageErrorf("environment %q not found in project; valid environments: %s", name, strings.Join(valid, ", "))
+	}
+	return int(envs[i].ID), envs[i].Name, nil // #nosec G115 -- an environment id from the server's own listing
 }
 
 func runMachineGrantRole(cmd *cobra.Command, args []string) error {
@@ -398,12 +436,26 @@ func runMachineGrantRole(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := client.GrantMachineRoleWithResponse(ctx, projectID, derefInt(m.Id), apiclient.GrantMachineRoleJSONRequestBody{RoleId: roleID})
+	body := apiclient.GrantMachineRoleJSONRequestBody{RoleId: roleID}
+	envName := ""
+	if machineGrantRoleEnv != "" {
+		envID, name, err := resolveMachineGrantEnvironmentID(ctx, client, projectID, machineGrantRoleEnv)
+		if err != nil {
+			return err
+		}
+		body.EnvironmentId = &envID
+		envName = name
+	}
+	resp, err := client.GrantMachineRoleWithResponse(ctx, projectID, derefInt(m.Id), body)
 	if err != nil {
 		return fmt.Errorf("failed to grant role: %w", err)
 	}
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
 		return machineGrantRoleStatusError("grant machine role", resp.StatusCode(), resp.Body)
+	}
+	if envName != "" {
+		fmt.Printf("Granted role '%s' to machine identity '%s' in environment '%s'\n", machineGrantRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)), cliout.SanitizeForTerminal(envName))
+		return nil
 	}
 	fmt.Printf("Granted role '%s' to machine identity '%s'\n", machineGrantRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)))
 	return nil
@@ -444,14 +496,16 @@ func machineGrantRoleStatusError(what string, status int, body []byte) error {
 var machineRevokeRoleCmd = &cobra.Command{
 	Use:   "revoke-role <name|id>",
 	Short: "Remove a project-scoped role grant from a machine identity",
-	Long:  "Revoke a previously granted project-scoped role (distinct from `machine revoke`, which revokes the whole machine identity).",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runMachineRevokeRole,
+	Long: "Revoke a previously granted project-scoped role (distinct from `machine revoke`, which revokes the whole machine identity).\n\n" +
+		"A grant made with `machine grant-role --environment <env>` is removed only by passing the same --environment here; without it the command removes the project-wide grant and answers \"role not assigned\" while the environment-scoped grant stays live.",
+	Args: cobra.ExactArgs(1),
+	RunE: runMachineRevokeRole,
 }
 
 func init() {
 	machineRevokeRoleCmd.Flags().StringVar(&machineRevokeRoleProjectName, "project", "", "Project name or numeric ID")
 	machineRevokeRoleCmd.Flags().StringVar(&machineRevokeRoleName, "role", "", "Role name to revoke (required)")
+	machineRevokeRoleCmd.Flags().StringVar(&machineRevokeRoleEnv, "environment", "", "Revoke the grant scoped to this environment of the project (default: the project-wide grant)")
 	machineCmd.AddCommand(machineRevokeRoleCmd)
 }
 
@@ -476,12 +530,26 @@ func runMachineRevokeRole(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := client.RemoveMachineRoleWithResponse(ctx, projectID, derefInt(m.Id), roleID, nil)
+	var params *apiclient.RemoveMachineRoleParams
+	envName := ""
+	if machineRevokeRoleEnv != "" {
+		envID, name, err := resolveMachineGrantEnvironmentID(ctx, client, projectID, machineRevokeRoleEnv)
+		if err != nil {
+			return err
+		}
+		params = &apiclient.RemoveMachineRoleParams{EnvironmentId: &envID}
+		envName = name
+	}
+	resp, err := client.RemoveMachineRoleWithResponse(ctx, projectID, derefInt(m.Id), roleID, params)
 	if err != nil {
 		return fmt.Errorf("failed to revoke role: %w", err)
 	}
 	if resp.StatusCode() < 200 || resp.StatusCode() >= 300 {
 		return apiError("revoke machine role", resp.StatusCode(), resp.Body)
+	}
+	if envName != "" {
+		fmt.Printf("Revoked role '%s' from machine identity '%s' in environment '%s'\n", machineRevokeRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)), cliout.SanitizeForTerminal(envName))
+		return nil
 	}
 	fmt.Printf("Revoked role '%s' from machine identity '%s'\n", machineRevokeRoleName, cliout.SanitizeForTerminal(derefStr(m.Name)))
 	return nil

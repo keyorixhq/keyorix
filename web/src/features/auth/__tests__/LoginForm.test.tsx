@@ -48,11 +48,12 @@ describe('LoginForm', () => {
         expect(screen.getByRole('button', { name: 'Show password' })).toBeInTheDocument();
     });
 
-    it('calls onForgotPassword when the link is clicked', () => {
-        const onForgotPassword = vi.fn();
-        render(<LoginForm onSubmit={vi.fn()} onForgotPassword={onForgotPassword} />);
+    it('tells the user to ask an administrator instead of offering a reset form (F12)', () => {
+        render(<LoginForm onSubmit={vi.fn()} />);
 
-        fireEvent.click(screen.getByText('Forgot password?'));
-        expect(onForgotPassword).toHaveBeenCalled();
+        expect(screen.getByTestId('lost-password-hint')).toHaveTextContent(/Ask a Keyorix administrator/);
+        expect(screen.getByTestId('lost-password-hint')).toHaveTextContent('keyorix-server admin recover-admin');
+        expect(screen.getByTestId('lost-password-hint')).not.toHaveTextContent('docs/');
+        expect(screen.queryByText('Forgot password?')).not.toBeInTheDocument();
     });
 });

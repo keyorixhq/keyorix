@@ -33,7 +33,7 @@ type overrideEntry struct {
 
 var operationOverrides = map[string]overrideEntry{
 	// --- StatusExcluded: not real application mutations ---
-	"REST DELETE /metrics": {StatusExcluded, "the /metrics endpoint responds to any HTTP method identically (Prometheus text exposition, no state); chi.Walk sees it once per registered method, not once per real behavior — see TestEveryMutatingRouteDeniesReadOnly's own /sw.js precedent for the same catch-all-handler shape"},
+	"REST DELETE /metrics": {StatusExcluded, "the /metrics endpoint responds to any HTTP method identically (Prometheus text exposition, no state); chi.Walk sees it once per registered method, not once per real behavior — see TestEveryMutatingRouteDeniesReadOnly's own /metrics exemption for the same catch-all-handler shape"},
 	"REST PATCH /metrics":  {StatusExcluded, "see REST DELETE /metrics"},
 	"REST POST /metrics":   {StatusExcluded, "see REST DELETE /metrics"},
 	"REST PUT /metrics":    {StatusExcluded, "see REST DELETE /metrics"},

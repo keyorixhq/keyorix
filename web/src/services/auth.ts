@@ -3,8 +3,6 @@ import {
     LoginFormData,
     LoginResponse,
     RefreshTokenResponse,
-    PasswordResetRequest,
-    PasswordResetConfirm,
     User,
     ApiResponse,
     ProfileImpersonation,
@@ -188,42 +186,6 @@ export const authService = {
             return response.data?.data?.providers ?? [];
         } catch {
             return []; // SSO not configured / endpoint absent
-        }
-    },
-
-    async requestPasswordReset(data: PasswordResetRequest): Promise<void> {
-        try {
-            const response: AxiosResponse<ApiResponse<void>> = await authApi.post('/api/auth/password-reset', data);
-
-            if (!response.data.message) {
-                throw new Error('Password reset request failed');
-            }
-        } catch (error) {
-            if (axios.isAxiosError(error)) {
-                const message =
-                    error.response?.data?.error || error.response?.data?.message || 'Password reset request failed';
-                throw new Error(message, { cause: error });
-            }
-            throw error;
-        }
-    },
-
-    async confirmPasswordReset(data: PasswordResetConfirm): Promise<void> {
-        try {
-            const response: AxiosResponse<ApiResponse<void>> = await authApi.post(
-                '/api/auth/password-reset/confirm',
-                data
-            );
-
-            if (!response.data.message) {
-                throw new Error('Password reset failed');
-            }
-        } catch (error) {
-            if (axios.isAxiosError(error)) {
-                const message = error.response?.data?.error || error.response?.data?.message || 'Password reset failed';
-                throw new Error(message, { cause: error });
-            }
-            throw error;
         }
     },
 

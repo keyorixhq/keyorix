@@ -39,6 +39,24 @@ describe('SSOCompletePage', () => {
         expect(mockComplete).not.toHaveBeenCalled();
     });
 
+    it('forwards a known error reason to /login unchanged', async () => {
+        window.location.hash = '#error=access_denied';
+        render(<SSOCompletePage />);
+        await waitFor(() =>
+            expect(mockNavigate).toHaveBeenCalledWith('/login?sso_error=access_denied', { replace: true })
+        );
+    });
+
+    it('does not forward attacker-chosen error text from the fragment to /login (F6)', async () => {
+        window.location.hash = '#error=' + encodeURIComponent('Call +1 555 0100 to unlock');
+        render(<SSOCompletePage />);
+        await waitFor(() =>
+            expect(mockNavigate).toHaveBeenCalledWith('/login?sso_error=' + encodeURIComponent('SSO sign-in failed'), {
+                replace: true,
+            })
+        );
+    });
+
     it('falls back to / for a protocol-relative return_to (open-redirect guard, shared with utils/routing.ts)', async () => {
         window.location.hash = '#expires_at=2026-12-31T00:00:00Z&return_to=' + encodeURIComponent('//evil.example/x');
         render(<SSOCompletePage />);

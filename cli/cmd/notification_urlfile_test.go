@@ -34,7 +34,7 @@ func newChannelServer(t *testing.T) (*channelServer, *httptest.Server) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/version" {
-			_, _ = io.WriteString(w, `{"api_version":1,"minimum_cli_version":"1.0.0"}`)
+			_, _ = io.WriteString(w, `{"api_version":1}`)
 			return
 		}
 		cs.mu.Lock()

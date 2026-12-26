@@ -57,7 +57,7 @@ Exit codes:
 - [`keyorix secret`](#keyorix-secret) — Manage secrets
 - [`keyorix share`](#keyorix-share) — Share secrets with users and groups
 - [`keyorix sod`](#keyorix-sod) — Separation-of-duties policies and violations (ISO 27001 A.5.3)
-- [`keyorix status`](#keyorix-status) — Show the configured server, login state, and version-skew check
+- [`keyorix status`](#keyorix-status) — Show the configured server, login state, and API version
 - [`keyorix system`](#keyorix-system) — Server info and on-demand admin job triggers
 - [`keyorix trust`](#keyorix-trust) — Air-gap signing keys: generate a key pair, list the trusted public keys
 - [`keyorix usage`](#keyorix-usage) — View usage and activity reports
@@ -2199,6 +2199,8 @@ Manage machine identities
 
 Commands for listing, creating, and managing the lifecycle of project machine identities (CI, k8s, services, automation).
 
+An `agent` identity (--type agent) is for an AI assistant. It does not receive secret values by default: it can name a secret and read its metadata, and when it asks for the value the server refuses. A value reaches it only after an administrator grants the identity the role `project_agent_static_values` in that project, a separate, audited step (`keyorix machine grant-role`).
+
 **Usage:** `keyorix machine [command]`
 
 **Subcommands:**
@@ -2318,6 +2320,10 @@ keyorix machine binding rm ci-deployer 4 --project payments
 
 Create a machine identity in a project
 
+Create a machine identity in a project.
+
+With --type agent the identity is for an AI assistant. It does not receive secret values by default, and it cannot be given an administrative role. Grant it `project_agent` to list the project's secrets and read their metadata; a value reaches it only after an administrator also grants `project_agent_static_values` (`keyorix machine grant-role`).
+
 **Usage:** `keyorix machine create [flags]`
 
 **Examples:**
@@ -2360,6 +2366,10 @@ Grant a machine identity a project-scoped role
 
 Grant a machine identity a role at its project's scope, so tokens it issues can act with that role's permissions.
 
+For an `agent` identity: `project_agent` lets it list the project's secrets and read their metadata but does not release a value. `project_agent_static_values` is the explicit release grant: it releases every static secret in the project that the identity may read, not one; with --environment it releases only those in that one environment. An `agent` identity cannot be given an administrative role.
+
+An environment-scoped grant is revoked only with the same --environment on `machine revoke-role`; `machine roles` does not show the scope.
+
 **Usage:** `keyorix machine grant-role <name|id> [flags]`
 
 **Examples:**
@@ -2372,6 +2382,7 @@ keyorix machine grant-role ci-deployer --project payments --role project_develop
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--environment` | `string` | — | Scope the grant to this environment of the project (default: every environment) |
 | `--project` | `string` | — | Project name or numeric ID |
 | `--role` | `string` | — | Role name to grant (required) |
 
@@ -2462,6 +2473,8 @@ Remove a project-scoped role grant from a machine identity
 
 Revoke a previously granted project-scoped role (distinct from `machine revoke`, which revokes the whole machine identity).
 
+A grant made with `machine grant-role --environment \<env\>` is removed only by passing the same --environment here; without it the command removes the project-wide grant and answers "role not assigned" while the environment-scoped grant stays live.
+
 **Usage:** `keyorix machine revoke-role <name|id> [flags]`
 
 **Examples:**
@@ -2474,6 +2487,7 @@ keyorix machine revoke-role ci-deployer --project payments --role project_develo
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--environment` | `string` | — | Revoke the grant scoped to this environment of the project (default: the project-wide grant) |
 | `--project` | `string` | — | Project name or numeric ID |
 | `--role` | `string` | — | Role name to revoke (required) |
 
@@ -6003,10 +6017,11 @@ keyorix sod violations
 
 ## `keyorix status`
 
-Show the configured server, login state, and version-skew check
+Show the configured server, login state, and API version
 
 status shows which server the CLI talks to and whether you are logged in. It parses
-GET /health's response body and reports the GET /api/v1/version skew check.
+GET /health's response body and reports the server's API version (GET /api/v1/version) against the one this CLI
+was built for, naming the side to update; it never refuses because of a version.
 
 status also prints the credential file it reads: keyorix/credentials.yaml under the OS user
 config directory (~/.config on Linux, ~/Library/Application Support on macOS). The file is
@@ -6558,8 +6573,10 @@ checksums.txt is repeated, absolute or leaves the directory, or a file or checks
 a symlink. checksums.txt.sig, .pem, .sigstore.json and .bundle may sit in the directory
 unlisted.
 
-Without --trusted-root it does NOT check who produced checksums.txt and says
-SIGNATURE NOT VERIFIED.
+Without --trusted-root it does NOT check who produced checksums.txt, says
+SIGNATURE NOT VERIFIED and that only checksums were verified, and exits 0. In a script or
+pipeline that must not accept an unsigned release, add --require-signature: it exits 2
+without --trusted-root (nothing is checked), and with it a missing or bad signature exits 1.
 
 With --trusted-root \<file\> (a Sigstore trusted root copied from a connected host) it first
 verifies the Sigstore bundle over checksums.txt, offline: --bundle, or else
@@ -6590,6 +6607,7 @@ keyorix verify-release ./keyorix-v1.2.3 --trusted-root trusted_root.json --tag v
 | `--bundle` | `string` | — | Sigstore bundle over checksums.txt (default: checksums.txt.sigstore.json, else checksums.txt.bundle, in \<dir\>); needs --trusted-root |
 | `--certificate-identity` | `string` | — | required signing identity (certificate SAN), matched exactly; overrides the one --tag implies; needs --trusted-root |
 | `--certificate-oidc-issuer` | `string` | — | required OIDC issuer of the signing certificate, matched exactly (default https://token.actions.githubusercontent.com); needs --trusted-root |
+| `--require-signature` | — | — | exit non-zero unless the signature of checksums.txt was verified (refuses to run without --trusted-root); without it a checksums-only run exits 0 and says so |
 | `--tag` | `string` | — | release tag the files claim to be (vX.Y.Z); the signer must be the keyorix release workflow for this tag; needs --trusted-root |
 | `--trusted-root` | `string` | — | Sigstore trusted root JSON (copied from a connected host) to verify the checksums.txt signature bundle against, offline |
 
