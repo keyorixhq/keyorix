@@ -49,26 +49,31 @@ func grantingLicence(t *testing.T) (string, *trust.KeyRegistry) {
 	return tok, reg
 }
 
-// TestStartLicenseClockMark_RecordedMarkAheadDegradesGate is the server wiring of #5820: the
-// database records a time three days ahead of this host's clock (the clock was set back
-// since), so the gate built at start grants no commercial feature and the startup line says
-// why; the server itself starts.
-func TestStartLicenseClockMark_RecordedMarkAheadDegradesGate(t *testing.T) {
+// TestStartLicenseClockMark_RecordedMarkAheadJudgesAtMark is the server wiring of #5820 as
+// LICENSE-CLOCK-FIX-1 (N1 (b)) left it: the database records a time three days ahead of this
+// host's clock (the clock was set back since), so the gate built at start judges the licence
+// at the mark less a day. An in-date licence keeps granting; the start log and the status
+// reason carry a WARNING that names the clock. The server itself starts.
+func TestStartLicenseClockMark_RecordedMarkAheadJudgesAtMark(t *testing.T) {
 	ahead := time.Now().UTC().Add(72 * time.Hour)
 	store := &clockMarkStore{val: ahead.Format(time.RFC3339Nano), found: true}
 	tok, reg := grantingLicence(t)
 	gate := license.NewGate(tok, reg, "dep-1", 14*24*time.Hour)
 	require.True(t, gate.HasFeature(licenseverify.FeatureBilling), "premise: without the mark the licence grants")
 
-	mark := startLicenseClockMark(store)
+	var mark *license.ClockMark
+	startLog := captureLicenseLog(t, func() { mark = startLicenseClockMark(store) })
 	gate.SetClockMark(mark.Mark)
 
-	assert.False(t, gate.HasFeature(licenseverify.FeatureBilling))
+	assert.True(t, gate.HasFeature(licenseverify.FeatureBilling), "an in-date licence keeps granting with the clock behind the mark")
 	st := gate.Status()
-	assert.Equal(t, licenseverify.StateInvalid, st.State)
+	assert.Equal(t, licenseverify.StateActive, st.State)
+	assert.Contains(t, st.Reason, "WARNING")
+	assert.Contains(t, st.Reason, "set back")
+	assert.Contains(t, startLog, "WARNING: License clock mark")
+	assert.Contains(t, startLog, "behind the latest time this deployment has recorded")
 	out := captureLicenseLog(t, func() { logLicenseStatus(st) })
-	assert.Contains(t, out, "community baseline (state invalid)")
-	assert.Contains(t, out, "set back")
+	assert.Contains(t, out, "state active")
 	assert.Equal(t, ahead.Format(time.RFC3339Nano), store.val, "a clock behind the mark must not lower it")
 }
 

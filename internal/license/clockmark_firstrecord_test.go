@@ -31,7 +31,7 @@ func TestClockMark_FastKillLoopStillAdvances(t *testing.T) {
 	h := &fakeHost{wall: t0}
 	k := h.keeper(store)
 	observe(t, k)
-	if got := status(h, k); got != licenseverify.StateInvalid {
-		t.Fatalf("clock held at %s through the kill loop: state %s, want invalid (mark %s)", t0, got, k.Mark())
+	if got := rollback(t, h, k); got != licenseverify.StateExpired {
+		t.Fatalf("clock held at %s through the kill loop: a licence expiring at the held clock is %s, want expired (mark %s)", t0, got, k.Mark())
 	}
 }

@@ -55,7 +55,8 @@ const issuedAtSkew = 24 * time.Hour
 
 // ClockMarkSkew is how far the host clock may run behind the clock high-water mark (the
 // latest time the deployment has recorded, EvaluateWithClockMark) before the clock counts as
-// set back. It is issuedAtSkew: replicas whose clocks disagree by up to a day do not flap.
+// set back; the licence is then judged at mark - ClockMarkSkew. It is issuedAtSkew: replicas
+// whose clocks disagree by up to a day each judge at their own clock.
 const ClockMarkSkew = issuedAtSkew
 
 // unboundNote is the Status.Reason text for a feature-granting licence without
@@ -238,10 +239,13 @@ func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now tim
 
 // EvaluateWithClockMark is Evaluate with the clock high-water mark: the latest time this
 // deployment is known to have seen (the server keeps it in its database, internal/license
-// ClockMark). A clock more than ClockMarkSkew behind mark is wrong or was set back, so a
-// validly signed licence degrades to the baseline as invalid, exactly like a clock before
-// issued_at; it does not stop the server. A zero mark (none recorded) is Evaluate. This
-// package reads no storage: the caller owns the mark.
+// ClockMark). A clock more than ClockMarkSkew behind mark is wrong or was set back, so the
+// licence is judged at mark - ClockMarkSkew instead of the clock (decision N1 (b),
+// 2026-12-25): a licence in date at that time keeps its state, one that expired by then
+// stays expired, and either way Reason carries a WARNING that names the clock and the mark.
+// Setting the clock back therefore never revives an expired licence, and a wrong clock
+// never takes away a valid one. A zero mark (none recorded) is Evaluate. This package reads
+// no storage: the caller owns the mark.
 func EvaluateWithClockMark(token string, reg *trust.KeyRegistry, deploymentID string, now time.Time, grace time.Duration, mark time.Time) Status {
 	grace = min(grace, MaxGrace)
 	if strings.TrimSpace(token) == "" {
@@ -279,29 +283,39 @@ func EvaluateWithClockMark(token string, reg *trust.KeyRegistry, deploymentID st
 		}
 	}
 
-	if !lic.IssuedAt.IsZero() && now.Before(lic.IssuedAt.Add(-issuedAtSkew)) {
+	// at is the time the licence is judged at: the host clock, or mark - ClockMarkSkew when
+	// the clock is further behind the mark than that. It is never earlier than the clock, so
+	// it can only bring expiry forward, never push it back.
+	at, clockNote := now, ""
+	if !mark.IsZero() && now.Before(mark.Add(-ClockMarkSkew)) {
+		at = mark.Add(-ClockMarkSkew)
+		clockNote = fmt.Sprintf("WARNING: this host's clock (%s) is more than a day behind the latest time this deployment has recorded (%s): the clock is wrong or was set back, so the license is judged at %s; correct the clock (if the recorded time itself is wrong, see keyorix-server admin license-clock-reset)",
+			now.UTC().Format(time.RFC3339), mark.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339))
+	}
+
+	if !lic.IssuedAt.IsZero() && at.Before(lic.IssuedAt.Add(-issuedAtSkew)) {
 		base.State = StateInvalid
 		base.Reason = fmt.Sprintf("this host's clock (%s) is before the license was issued (%s): the clock is wrong or was set back; correct the clock — running the community baseline",
 			now.UTC().Format(time.RFC3339), lic.IssuedAt.UTC().Format(time.RFC3339))
 		return base
 	}
 
-	if !mark.IsZero() && now.Before(mark.Add(-ClockMarkSkew)) {
-		base.State = StateInvalid
-		base.Reason = fmt.Sprintf("this host's clock (%s) is more than a day behind the latest time this deployment has recorded (%s): the clock is wrong or was set back; correct the clock — running the community baseline (if the recorded time itself is wrong, see keyorix-server admin license-clock-reset)",
-			now.UTC().Format(time.RFC3339), mark.UTC().Format(time.RFC3339))
-		return base
-	}
-
-	st := evaluateExpiry(base, lic, now, grace)
+	st := evaluateExpiry(base, lic, at, grace)
 	if st.Grants() && lic.DeploymentID == "" && len(st.Features) > 0 {
-		if st.Reason == "" {
-			st.Reason = unboundNote
-		} else {
-			st.Reason += "; " + unboundNote
-		}
+		st.Reason = joinReason(st.Reason, unboundNote)
+	}
+	if clockNote != "" {
+		st.Reason = joinReason(st.Reason, clockNote)
 	}
 	return st
+}
+
+// joinReason appends note to a Status.Reason, separated by "; ".
+func joinReason(reason, note string) string {
+	if reason == "" {
+		return note
+	}
+	return reason + "; " + note
 }
 
 // evaluateExpiry sets the state, features and reason from not_after and the grace window.

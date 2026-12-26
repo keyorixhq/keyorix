@@ -6,14 +6,18 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/keyorixhq/keyorix/pkg/licenseverify"
 )
 
 // The clock high-water mark (LICENCE-CLOCK-HWM-1, #5820): the latest wall-clock time this
 // deployment has recorded, kept in system_metadata so every replica and every restart shares
 // it. The licence gate evaluates with it (licenseverify.EvaluateWithClockMark): a host clock
-// more than a day behind the mark was set back, and a validly signed licence degrades to the
-// community baseline, as for a clock before issued_at. The mark never touches start-up,
-// secrets access or unlicensed features; it only changes what the licence grants.
+// more than a day behind the mark is wrong or was set back, and the licence is judged at the
+// mark less a day instead of the clock, so setting the clock back never revives an expired
+// licence and a wrong clock never takes away a valid one (decision N1 (b), 2026-12-25); the
+// keeper logs a WARNING while that lasts. The mark never touches start-up, secrets access or
+// unlicensed features; it only changes what the licence grants.
 //
 // Rules, each enforced in Observe:
 //   - The mark only moves forward, by compare-and-set, so replicas never lower it.
@@ -109,6 +113,7 @@ type ClockMark struct {
 	pendWall time.Time
 	pendMono time.Duration
 	pendWait time.Duration // ClockMarkStartConfirm or ClockMarkJumpConfirm
+	behind   bool          // the last observation found the host clock more than ClockMarkSkew behind the mark
 }
 
 // NewClockMark returns a keeper over store using the host clock. Call Observe at start and
@@ -167,6 +172,7 @@ func (c *ClockMark) Observe(ctx context.Context) error {
 	}
 	c.raise(stored, mono)
 	target := maxTime(c.mark, c.decide(now, mono))
+	c.warnIfBehind(now)
 	// Two tries: a lost swap means another replica wrote; re-read and write only if still higher.
 	for range 2 {
 		if !target.After(stored) {
@@ -247,6 +253,25 @@ func (c *ClockMark) decide(now time.Time, mono time.Duration) time.Time {
 	c.logf("License clock mark: the host clock (%s) is %s ahead of the recorded mark %s (a downtime that long, or a clock that is fast); it is recorded once it has run steadily for %s",
 		fmtMark(now), now.Sub(c.mark).Round(time.Minute), fmtMark(c.mark), c.pendWait)
 	return time.Time{}
+}
+
+// warnIfBehind logs a WARNING when the host clock falls more than
+// licenseverify.ClockMarkSkew behind the mark (the gate then judges the licence at the mark
+// instead of the clock) and a line when it is back within it; once per change, not per
+// observation. Callers hold c.mu.
+func (c *ClockMark) warnIfBehind(now time.Time) {
+	behind := !c.mark.IsZero() && now.Before(c.mark.Add(-licenseverify.ClockMarkSkew))
+	if behind == c.behind {
+		return
+	}
+	c.behind = behind
+	if behind {
+		c.logf("WARNING: License clock mark: this host's clock (%s) is %s behind the latest time this deployment has recorded (%s): the clock is wrong or was set back; the licence is judged at %s until the clock is corrected (if the recorded time itself is wrong, see keyorix-server admin license-clock-reset)",
+			fmtMark(now), c.mark.Sub(now).Round(time.Minute), fmtMark(c.mark), fmtMark(c.mark.Add(-licenseverify.ClockMarkSkew)))
+		return
+	}
+	c.logf("License clock mark: this host's clock (%s) is again within %s of the recorded mark %s; the licence is judged at the host clock",
+		fmtMark(now), licenseverify.ClockMarkSkew, fmtMark(c.mark))
 }
 
 func maxTime(a, b time.Time) time.Time {
