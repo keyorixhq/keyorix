@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-const noticeMark = "WARNING: the private CA expires on "
-
 // TestExpiryNotice_Thresholds: nothing while more than 180 days remain; from
 // 180 days the notice names the date and the days left (rounded up); from the
 // end itself it says the CA expired, with the date.
@@ -56,7 +54,10 @@ func TestCAEnd_IsTheEarlierOfRootAndIssuer(t *testing.T) {
 	if want := minTime(o.Source.issuerNotAfter, o.Status.RootNotAfter).UTC(); !end.Equal(want) {
 		t.Fatalf("CAEnd %s, want %s", end, want)
 	}
-	if !end.Equal(o.Source.caEnd) {
+	if ExpiryNoticeWithin != noticeWithin {
+		t.Fatalf("ExpiryNoticeWithin %s, the behavioural tests assume %s", ExpiryNoticeWithin, noticeWithin)
+	}
+	if !end.Equal(caEndOf(t, e, o)) || !end.Equal(o.Source.caEnd) {
 		t.Fatalf("source CA end %s, want %s", o.Source.caEnd, end)
 	}
 	if _, err := CAEnd([]byte("x"), r.IssuerCertDER); err == nil {
@@ -72,86 +73,6 @@ func minTime(a, b time.Time) time.Time {
 		return a
 	}
 	return b
-}
-
-// TestSource_ExpiryNoticeFrom180Days: the running server logs the expiry
-// notice from 180 days before the CA's end, not earlier, at most once a day,
-// with the date.
-func TestSource_ExpiryNoticeFrom180Days(t *testing.T) {
-	e := newEnv(t)
-	s := mustOpen(t, e).Source
-	ctx := context.Background()
-	if strings.Contains(e.logs.String(), noticeMark) {
-		t.Fatalf("expiry notice logged for a new CA:\n%s", e.logs.String())
-	}
-	e.clock.Set(s.caEnd.Add(-ExpiryNoticeWithin - time.Hour))
-	_ = s.RenewIfDue(ctx)
-	if strings.Contains(e.logs.String(), noticeMark) {
-		t.Fatalf("expiry notice logged more than 180 days ahead:\n%s", e.logs.String())
-	}
-	e.clock.Advance(2 * time.Hour) // 180 days minus one hour
-	_ = s.RenewIfDue(ctx)
-	logs := e.logs.String()
-	if n := strings.Count(logs, noticeMark); n != 1 {
-		t.Fatalf("expiry notice logged %d times inside 180 days, want once:\n%s", n, logs)
-	}
-	if want := noticeMark + s.caEnd.UTC().Format(time.RFC3339) + " (180 days left)"; !strings.Contains(logs, want) {
-		t.Fatalf("expiry notice without the date or days left, want %q in:\n%s", want, logs)
-	}
-	for range 23 {
-		e.clock.Advance(time.Hour)
-		_ = s.RenewIfDue(ctx)
-	}
-	if n := strings.Count(e.logs.String(), noticeMark); n != 1 {
-		t.Fatalf("expiry notice logged %d times within a day, want once", n)
-	}
-	e.clock.Advance(time.Hour)
-	_ = s.RenewIfDue(ctx)
-	if n := strings.Count(e.logs.String(), noticeMark); n != 2 {
-		t.Fatalf("expiry notice logged %d times after a day, want twice", n)
-	}
-}
-
-// TestOpen_ExpiryNoticeAtStart: a start inside the 180 days logs the notice at
-// once, not only at the first tick.
-func TestOpen_ExpiryNoticeAtStart(t *testing.T) {
-	e := newEnv(t)
-	end := mustOpen(t, e).Source.caEnd
-	e.clock.Set(end.Add(-10 * 24 * time.Hour))
-	before := strings.Count(e.logs.String(), noticeMark)
-	mustOpen(t, e)
-	if n := strings.Count(e.logs.String(), noticeMark) - before; n != 1 {
-		t.Fatalf("expiry notice logged %d times at a start 10 days before the end, want once:\n%s", n, e.logs.String())
-	}
-	if !strings.Contains(e.logs.String(), "(10 days left)") {
-		t.Fatalf("notice without days left:\n%s", e.logs.String())
-	}
-}
-
-// TestOpen_ExpiredCARefusalNamesTheDate: at and after the CA's end the server
-// refuses to start, and the refusal says the CA expired and when. At the end
-// instant itself the issuer still verifies but cannot issue a leaf, so both
-// refusal paths are covered.
-func TestOpen_ExpiredCARefusalNamesTheDate(t *testing.T) {
-	e := newEnv(t)
-	end := mustOpen(t, e).Source.caEnd
-	want := "the private CA expired on " + end.UTC().Format(time.RFC3339)
-	for _, at := range []time.Duration{0, time.Second, 24 * time.Hour} {
-		e.clock.Set(end.Add(at))
-		cfg, _ := testCfg(t)
-		_, err := Open(context.Background(), cfg, e.deps())
-		if err == nil {
-			t.Fatalf("end%+v: an expired CA started", at)
-		}
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("end%+v: refusal %q, want it to contain %q", at, err, want)
-		}
-	}
-	e.clock.Set(end.Add(-time.Second))
-	cfg, _ := testCfg(t)
-	if _, err := Open(context.Background(), cfg, e.deps()); err != nil {
-		t.Fatalf("a CA one second before its end refused: %v", err)
-	}
 }
 
 // TestExpiryNoticeOf reads the active row only: no CA means no notice, and a CA
