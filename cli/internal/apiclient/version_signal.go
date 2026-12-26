@@ -37,6 +37,10 @@ type versionSignal struct {
 	suppressed bool
 	out        io.Writer
 	target     int
+	// server is the epoch the deciding answer carried; serverKnown is false when it sent
+	// none or one this CLI cannot read. RouteMissingAdvice reads them.
+	server      int
+	serverKnown bool
 }
 
 var signal = &versionSignal{out: os.Stderr, target: cliversion.TargetAPIVersion}
@@ -54,12 +58,12 @@ func SuppressVersionNotice() {
 func SetVersionNoticeOutput(w io.Writer) (restore func()) {
 	signal.mu.Lock()
 	defer signal.mu.Unlock()
-	out, decided, suppressed := signal.out, signal.decided, signal.suppressed
-	signal.out, signal.decided, signal.suppressed = w, false, false
+	out, decided, suppressed, server, known := signal.out, signal.decided, signal.suppressed, signal.server, signal.serverKnown
+	signal.out, signal.decided, signal.suppressed, signal.server, signal.serverKnown = w, false, false, 0, false
 	return func() {
 		signal.mu.Lock()
 		defer signal.mu.Unlock()
-		signal.out, signal.decided, signal.suppressed = out, decided, suppressed
+		signal.out, signal.decided, signal.suppressed, signal.server, signal.serverKnown = out, decided, suppressed, server, known
 	}
 }
 
@@ -83,6 +87,9 @@ func (s *versionSignal) observe(resp *http.Response) {
 		return
 	}
 	s.decided = true
+	if len(values) > 0 {
+		s.server, s.serverKnown = parseEpoch(values)
+	}
 	if s.suppressed {
 		return
 	}

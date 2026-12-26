@@ -15,8 +15,10 @@
 //     the server's (the server moved to a newer, additive epoch) is usually still fine --
 //     warn "upgrade available" rather than block. A CLI whose TargetAPIVersion is AHEAD of
 //     the server's may call a route the server genuinely lacks; this package can only warn
-//     in general here, the per-request 404 remapper (internal/apiclient) gives the precise
-//     "server too old for this command" error when a specific gap is actually hit.
+//     in general here. (An earlier version of this comment named a "per-request 404
+//     remapper" in internal/apiclient; none existed. The precise "the server does not know
+//     this command" error is apiclient.RouteMissing, used by cmd's apiError and
+//     httpStatusError, ADR-108 Amendment 2.)
 package skew
 
 import (

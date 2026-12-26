@@ -284,6 +284,9 @@ type apiErrorBody struct {
 // printed by this CLI goes through, so a crafted message can't inject a terminal escape
 // sequence (found by FuzzApiError, CLI-FUZZ target 2).
 func apiError(action string, statusCode int, body []byte) error {
+	if err := routeMissingError(action+" failed", statusCode, body); err != nil {
+		return err
+	}
 	var eb apiErrorBody
 	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
 		return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s failed: %s (HTTP %d)%s",
@@ -422,12 +425,30 @@ func nextStepHint(eb apiErrorBody) string {
 	return ""
 }
 
+// routeMissingError is the error for an answer that says the server has no route for the
+// request (apiclient.RouteMissing): the server does not know this command, and which side
+// to update. The exit code is the one the status always had (5 for 404, 1 for 405), so
+// scripts see no change; only the text stops reading as "not found". nil for any other
+// answer.
+func routeMissingError(what string, statusCode int, body []byte) error {
+	if !apiclient.RouteMissing(statusCode, body) {
+		return nil
+	}
+	return withExitCode(statusExitCode(statusCode), fmt.Errorf(
+		"%s: the server does not know this command (it has no route for the request, HTTP %d). "+
+			"Next step: %s (`keyorix status` shows both versions)",
+		what, statusCode, apiclient.RouteMissingAdvice()))
+}
+
 // httpStatusError is the failure path for a non-2xx response where the caller
 // has its own wording: "<what>: <server message> (HTTP <code>)", falling back to
 // "<what>: HTTP <code>" when the body carries no message. Every CLI command uses
 // this (or apiError) so a 403/409 always says why (#2937, #2938). what is a
 // phrase such as "failed to create secret".
 func httpStatusError(what string, statusCode int, body []byte) error {
+	if err := routeMissingError(what, statusCode, body); err != nil {
+		return err
+	}
 	var eb apiErrorBody
 	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
 		return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s: %s (HTTP %d)%s",

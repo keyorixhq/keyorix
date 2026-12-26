@@ -16,11 +16,14 @@ import (
 	customMiddleware "github.com/keyorixhq/keyorix/server/middleware"
 )
 
-// routerMissingRouteBody is the body the router sends for an unmatched /api/ path. The
-// thin CLI tells "this server does not know this command" apart from a handler's "not
-// found" by its error and message fields (cli/internal/apiclient/route_missing.go), so the
-// whole body is pinned here.
-const routerMissingRouteBody = `{"code":404,"error":"NotFound","message":"not found","success":false}`
+// routerMissingRouteBody and routerMissingMethodBody are the bodies the router sends for an
+// unmatched /api/ path and for a known path with a method it lacks. The thin CLI tells "this
+// server does not know this command" apart from a handler's answer by matching them exactly
+// (cli/internal/apiclient/route_missing.go), so both are pinned here.
+const (
+	routerMissingRouteBody  = `{"code":404,"error":"NotFound","message":"not found","success":false}`
+	routerMissingMethodBody = `{"code":405,"error":"MethodNotAllowed","message":"method not allowed","success":false}`
+)
 
 // TestRouter_APIVersionHeaderOnErrorAnswers drives the real router: success, 401, the
 // router's own 404 and 405 all carry Keyorix-Api-Version with the API epoch (ADR-108
@@ -58,8 +61,11 @@ func TestRouter_APIVersionHeaderOnErrorAnswers(t *testing.T) {
 		require.Equal(t, tc.status, rec.Code, "%s %s", tc.method, tc.path)
 		got := rec.Header().Values(customMiddleware.APIVersionHeader)
 		require.Equal(t, []string{want}, got, "%s %s: %s", tc.method, tc.path, customMiddleware.APIVersionHeader)
-		if tc.status == http.StatusNotFound {
+		switch tc.status {
+		case http.StatusNotFound:
 			require.Equal(t, routerMissingRouteBody, strings.TrimSpace(rec.Body.String()))
+		case http.StatusMethodNotAllowed:
+			require.Equal(t, routerMissingMethodBody, strings.TrimSpace(rec.Body.String()))
 		}
 	}
 	// The header never carries the build version or commit.
