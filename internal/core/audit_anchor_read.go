@@ -38,13 +38,12 @@ func (c *KeyorixCore) auditAnchorSeals(a *ports.AuditAnchor, recs []*auditSeal) 
 	if a == nil || a.KeyVersion != c.auditCkptKeyVersion {
 		return -1
 	}
-	if a.DeploymentID != "" && a.DeploymentID != c.sealBinding().DeploymentID {
-		return -1
-	}
 	cp := &models.AuditCheckpoint{ChainedEvents: a.ChainedEvents, HeadID: a.HeadID, HeadHash: a.HeadHash, KeyVersion: a.KeyVersion}
 	for k := len(recs); k >= 0; k-- {
-		b := sealBindingOf(recs[:k])
-		b.DeploymentID = a.DeploymentID
+		b, ours := c.anchorSealBindingOf(recs[:k], a.DeploymentID)
+		if !ours {
+			return -1
+		}
 		if c.checkpointSigMatchesUnder(cp, b, a.Signature) {
 			return k
 		}

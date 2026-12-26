@@ -36,6 +36,7 @@ Population: 389 REST routes (214 in scope), 89 gRPC methods (47 in scope).
 | `AssignUserRoleWithExpiry` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize | POST /api/v1/user-roles | — | no gRPC |
 | `AttestAccessReviewGrant` | Y |  | typed |  | POST /api/v1/projects/{id}/access-review/attest | — | no gRPC |
 | `Authorize` | Y |  | none | Authorize | POST /api/v1/roles<br>PUT /api/v1/roles/{id} | keyorix.v1.RoleService.CreateRole<br>keyorix.v1.RoleService.UpdateRole |  |
+| `AuthorizeConnectRead` | Y |  | none | Authorize | POST /api/v1/connect/{name}/secret:read | keyorix.v1.ConnectService.ReadSecret |  |
 | `AuthorizeLeaseRef` | Y |  | typed | Authorize | POST /api/v1/dynamic-secrets/issue | — | no gRPC |
 | `AuthorizeSecretPrincipalForSecret` |  |  | none | Authorize | GET /api/v1/secrets/{id} | — | no gRPC |
 | `AuthorizeSecretPrincipalForSecretAction` | Y |  | none | Authorize | — | keyorix.v1.SecretService.DeleteSecret<br>keyorix.v1.SecretService.GetSecretValue<br>keyorix.v1.SecretService.GrantSecretACL<br>keyorix.v1.SecretService.RevokeSecretACL<br>keyorix.v1.SecretService.SetSecretAutoRotate<br>keyorix.v1.SecretService.UpdateSecret<br>keyorix.v1.ShareService.ShareSecret | no REST |
@@ -304,8 +305,8 @@ Population: 389 REST routes (214 in scope), 89 gRPC methods (47 in scope).
 
 ## Infra core methods (excluded from operation rows)
 
-- `AuthorizePrincipal` (reached by 101 ops)
-- `ProjectRequiresMFA` (reached by 99 ops)
+- `AuthorizePrincipal` (reached by 99 ops)
+- `ProjectRequiresMFA` (reached by 101 ops)
 
 ## Residue: in-scope operations reaching no non-infra core entry
 

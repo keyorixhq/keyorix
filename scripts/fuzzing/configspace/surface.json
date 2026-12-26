@@ -1326,6 +1326,10 @@
   "type": "bool"
  },
  {
+  "path": "storage.database.schema_floor_check_interval",
+  "type": "string"
+ },
+ {
   "path": "storage.database.single_writer",
   "type": "bool"
  },

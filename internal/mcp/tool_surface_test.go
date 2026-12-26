@@ -12,14 +12,17 @@ import (
 // wantToolSurface is the whole MCP tool surface: every tool tools/list advertises and
 // the input parameter names of each (nested property names included). It is the
 // evidence for the mcp-server threat model rows MCP-5 (no tool takes a credential) and
-// MCP-6 (two read-only tools, no mutating tool).
+// MCP-6 (the tool list is exactly this, and only the lease tool mutates).
 //
 // Changing this literal changes the threat model: a PR that adds a tool (for example a
 // lease tool) or a parameter must update rows MCP-5 and MCP-6 in
 // docs/security/threat-models/mcp-server.md in the same PR.
 var wantToolSurface = map[string][]string{
-	"keyorix_get_secret":   {"ref"},
-	"keyorix_list_secrets": {"environment", "project"},
+	"keyorix_get_secret":        {"ref"},
+	"keyorix_list_secrets":      {"environment", "project"},
+	"keyorix_issue_lease":       {"ref", "ttl_seconds"},
+	"keyorix_revoke_lease":      {"lease_id"},
+	"keyorix_what_can_i_access": {},
 }
 
 // credentialParamWords are substrings that must not appear in any tool parameter
@@ -64,11 +67,11 @@ func schemaPropertyNames(schema map[string]any) []string {
 	return names
 }
 
-// TestToolSurface_ExactlyTwoReadOnlyTools_NoCredentialParameter lists the tools the
+// TestToolSurface_ExactTools_NoCredentialParameter lists the tools the
 // server advertises over tools/list, compares names and parameter names to
 // wantToolSurface, checks that no parameter name looks like a credential, and checks
 // that tools/call refuses a tool name that is not on the list.
-func TestToolSurface_ExactlyTwoReadOnlyTools_NoCredentialParameter(t *testing.T) {
+func TestToolSurface_ExactTools_NoCredentialParameter(t *testing.T) {
 	s := NewServer(&fakeReader{}, "")
 	resps := run(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	require.Len(t, resps, 1)
