@@ -171,10 +171,12 @@ func v5r1Ops() []opSpec {
 			// dynamic.issue: POST /api/v1/dynamic-secrets/configs/{id}/issue and
 			// DynamicSecretService.IssueLease. Gate: secrets.write at the scope of the CONFIG ROW's project
 			// (RequireScopedPermission with ScopeFromDynamicSecretConfigParam, router.go; loadConfigScoped
-			// in the gRPC service). Core IssueLease checks no permission (core_refusal="none"), so the core
-			// leg is transport-enforced and excluded. The harness wires a FakeEngine, so the admin's issue is
-			// a real allow.
-			name: "dynamic.issue", row: "IssueLease", targets: projTargets,
+			// in the gRPC service). Core IssueLease refuses with typed errors (core_refusal="typed": an
+			// inactive actor, and the ADR-061 A1 agent/MCP rules) but does not re-check secrets.write, so the
+			// core leg is excluded from both oracles (coreGateExcluded) and takes part only in
+			// TestCoreRefusesSuspendedActor. The harness wires a FakeEngine, so the admin's issue is a real
+			// allow.
+			name: "dynamic.issue", row: "IssueLease", targets: projTargets, coreGateExcluded: true,
 			req: func(fx *fixtures, t tgt, _ byte) requirement {
 				return requirement{perms: []string{"secrets.write"}, scope: pid(fx, t)}
 			},

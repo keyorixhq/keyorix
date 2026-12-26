@@ -202,7 +202,7 @@ do_status() {
 }
 
 do_reset() {
-  local n name uid body
+  local n name uid body out
   scn_step "reset: back to calm"
   n="$(scn_ack_all)"
   scn_ok "acknowledged $n open alert(s) (they stay in history and in the audit trail)"
@@ -223,10 +223,12 @@ print(json.dumps(c))' "$CFG_BACKUP")"
       case "$name" in
         user:*)
           uid="$(scn_cli_as admin user list | awk -v n="${name#user:}" '$2 == n {print $1}')"
-          if [ -n "$uid" ] && scn_cli_as admin user delete --id "$uid" --by admin@keyorix.demo --force >/dev/null 2>&1; then
+          if [ -z "$uid" ]; then
+            scn_info "throwaway account ${name#user:} is already gone (not in 'user list')"
+          elif out="$(scn_cli_as admin user delete --id "$uid" --force 2>&1)"; then
             scn_ok "deleted throwaway account ${name#user:}"
           else
-            scn_info "could not delete ${name#user:} (already gone?)"
+            scn_info "REFUSED: could not delete throwaway account ${name#user:} (id $uid), it is still there: $(printf '%s' "$out" | tail -n 1)"
           fi
           continue ;;
       esac
