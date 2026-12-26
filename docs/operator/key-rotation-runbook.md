@@ -144,6 +144,12 @@ only, plus ending the old principal's access to the KMS key or secret store.
    Error: refusing to rotate the DEK: could not acquire this database's exclusive lock (...), and --force cannot override it for a DEK rotation on PostgreSQL: a replica on another host that is still running would commit rows under the old DEK after the sweep, and they become undecryptable once the old DEK is gone. Stop every server that uses this database (every replica, on every host), then retry without --force; ...
    ```
 
+   `rotate-kek` and `migrate-provider` refuse `--force` on PostgreSQL the same way
+   (`--force cannot override it for a KEK change on PostgreSQL`): a replica still running on the
+   old key files keeps signing audit checkpoints under the old key, and audit verification then
+   reads BROKEN on every replica. Next to replicas, run the KEK change offline: stop every server
+   that uses the database (every replica, on every host), run it without `--force`, then start the
+   replicas with the new key files (j6). SQLite is unchanged.
    With no server holding the lock, `--force` changes nothing: the same command runs the normal
    rotation on PostgreSQL, so the flag only matters when something holds the lock.
    `rotate-kek` and `migrate-provider` open the database for this lock (#3513) even though
