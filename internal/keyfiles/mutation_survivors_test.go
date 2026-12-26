@@ -119,8 +119,8 @@ func TestReconcileKeySet_SaltPendingLeftover_NamesTheClearCommand(t *testing.T) 
 }
 
 // A DEK staging file is named as a DEK operation's leftover (the crash recovery
-// that runs next promotes or discards it), not as a generic staging file that
-// can be deleted.
+// that runs next promotes it, refuses to start or moves it aside, and never
+// deletes it), not as a generic staging file that can be deleted.
 func TestReconcileKeySet_DEKPendingLeftover_IsClassifiedAsDEKOperation(t *testing.T) {
 	dir := t.TempDir()
 	enc := passwordSetConfig()
@@ -140,5 +140,15 @@ func TestReconcileKeySet_DEKPendingLeftover_IsClassifiedAsDEKOperation(t *testin
 	}
 	if strings.Contains(joined, "can be deleted") {
 		t.Errorf("warnings = %q, a DEK staging file must not be offered for deletion", res.Warnings)
+	}
+	// The recovery outcomes the line must name: promote, refuse, move aside. The
+	// old "promotes or discards" wording promised a discard that never happens.
+	for _, want := range []string{"promotes it", "refuses to start", "moves it aside", "never deleted"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings = %q, want the DEK staging file line to name %q", res.Warnings, want)
+		}
+	}
+	if strings.Contains(joined, "discard") {
+		t.Errorf("warnings = %q, crash recovery never discards a pending DEK", res.Warnings)
 	}
 }
