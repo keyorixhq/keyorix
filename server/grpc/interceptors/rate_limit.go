@@ -210,3 +210,14 @@ func newGRPCTokenAuthFailureLimiter() *addrbudget.FailureLimiter {
 func recordGRPCTokenAuthFailure(ip string) bool {
 	return globalGRPCTokenAuthFailureLimiter.Record(ip)
 }
+
+// ResetGRPCTokenAuthFailureLimiterForTest is the gRPC twin of
+// middleware.ResetTokenAuthFailureLimiterForTest. Test servers in one process
+// share globalGRPCTokenAuthFailureLimiter and all dial over bufconn from the same
+// peer, and since the budget is asked before the lookup (AUTH-BUDGET-EXACT-1) a
+// budget an earlier test spent refuses a later test's valid uncached token. A
+// harness that builds a fresh server calls this to start with a full budget. It
+// only empties the map; production code never calls it.
+func ResetGRPCTokenAuthFailureLimiterForTest() {
+	globalGRPCTokenAuthFailureLimiter.Reset()
+}

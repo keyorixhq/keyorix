@@ -133,6 +133,7 @@ func newPATGuardWorld(t *testing.T) *patGuardWorld {
 	t.Helper()
 	require.NoError(t, i18n.InitializeForTesting())
 	t.Cleanup(i18n.ResetForTesting)
+	resetTokenAuthFailureBudgets()
 	return newPATGuardWorldOn(t, newFullSchemaTestCore(t))
 }
 

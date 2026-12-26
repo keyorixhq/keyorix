@@ -298,10 +298,18 @@ func (c *KeyorixCore) budgetReserve(ctx context.Context, b authBudget, key strin
 // as budgetReserve and budgetLimited do.
 func (c *KeyorixCore) budgetAdmit(ctx context.Context, b authBudget, key string) (uint, bool) {
 	id := c.budgetReserve(ctx, b, key)
+	admitted := false
+	defer func() {
+		// Refused, or the count panicked: either way the request gets no
+		// credential check, so its reservation must not stay counted.
+		if !admitted {
+			c.budgetRelease(ctx, b, id)
+		}
+	}()
 	if !c.budgetOthersSpent(ctx, b, key, id) {
+		admitted = true
 		return id, true
 	}
-	c.budgetRelease(ctx, b, id)
 	authBudgetRejectionsTotal.WithLabelValues(b.name).Inc()
 	return 0, false
 }
