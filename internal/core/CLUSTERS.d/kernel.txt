@@ -40,6 +40,7 @@ identity.go
 impersonation.go
 inactivity_suspend.go
 invitations.go
+issued_credentials.go
 last_admin_fence.go
 last_used_coalescer.go
 login_lockout.go
