@@ -35,8 +35,10 @@ v0.97.0 to `main`, rollback and restore: **PASS**, except that the documented re
 failed** then ([#5356](https://github.com/keyorixhq/keyorix/issues/5356)); the fix is on `main` and the same restore
 was re-run in containers on 2026-12-22 (PG-CONTAINER-DRILL-3, section 6.1a): **PASS** on PostgreSQL 15 and 16. The
 v0.97.0 CLI echoes the TOTP code at `mfa activate` and `mfa stepup` (hidden on `main`), and `rotate-kek` showed no
-prompt on the v0.97.0 image. The recovery key is in no Docker log. Helm/kind: **not run** (no control plane
-starts in `kind` on the VM, 6.5).
+prompt on the v0.97.0 image. The recovery key is in no Docker log. Helm/kind: J1 to J6 pass nightly on
+GitHub, and two server replicas were run on a kind cluster on the VM (6.5): install, cross-replica write and
+read, rolling restart, kill of one replica during writes, `helm upgrade` under writes and the audit chain (VALID through the API) pass;
+the DEK rotation step is **not proven** on Kubernetes (6.5).
 
 ## 1. Fresh install on PostgreSQL
 
@@ -704,20 +706,46 @@ recovery-key rotate`, with the PG 16 stack on the default `json-file` log driver
 
 PASS. This covers a terminal-less `run --rm`; `compose exec` against the running backend was not tried.
 
-### 6.5 Helm and kind: NOT RUN, and why
+### 6.5 Helm and kind: J1 to J6 nightly, two replicas run on the VM (HELM-REPLICA-DRILL-1, 2026-12-23)
 
-| Item | Result |
+The first version of this section said nothing of the chart had run, because `kind create cluster` produced no
+control plane on the VM. Two things changed that statement.
+
+**J1 to J6 run nightly on GitHub.** The workflow "Kubernetes e2e (nightly)"
+(`.github/workflows/k8s-e2e-nightly.yml`) runs `make k8s-e2e` (`scripts/k8s-e2e/run.sh`: J1 bundled-Postgres
+install, bootstrap, MFA and CLI round trip; J2 to J6) on `ubuntu-24.04`. Run with all six journeys passing:
+[actions/runs/51037483404](https://github.com/keyorixhq/keyorix/actions/runs/51037483404). That workflow does not
+run `multi-replica-secret.sh`.
+
+**The VM now creates a kind cluster.** `kind create cluster` (`kindest/node:v1.37.0`, kind v0.33.0) started a
+control plane on the VM in this session with no VM setting changed. The earlier failure (four attempts, no
+container in `crictl ps -a`) did not reproduce and its cause was not found; the logs of a failing run were not
+captured because the first attempt succeeded.
+
+**Two server replicas, `scripts/k8s-e2e/multi-replica-secret.sh` (Secret mode: `server.replicas=2`,
+`server.keysSecret`, no keys PVC, bundled PostgreSQL with TLS), cluster and namespace owned by the session:**
+
+| Step | Result |
 |---|---|
-| What the VM has | Docker Engine, `kind` v0.33.0, `helm` v3.22.0, `kubectl` v1.37.1, Go 1.27.2; images `keyorix-server`, `-web`, `-operator`, `-k8s-sync` tagged `k8s-e2e` and `r5339` from earlier runs; no cluster |
-| `helm lint deploy/helm/keyorix --set postgresql.auth.password=<x> --set secureBaseline.enabled=true` | PASS: `1 chart(s) linted, 0 chart(s) failed` (one `icon is recommended` note). A lint is not an install. |
-| `scripts/k8s-e2e/run.sh` (J1 bundled-Postgres install, bootstrap, MFA, CLI round trip; J2 to J6) with its own cluster name and image tag | **NOT RUN**: it exited at its first step, creating the kind cluster |
-| `kind create cluster` (`kindest/node:v1.37.0`), four attempts with 120 s, 600 s, 300 s and 120 s waits | **FAIL** every time: `kubeadm init` stops in `wait-control-plane` (`cannot obtain client without bootstrap`); `journalctl -u kubelet` in the node repeats `Unable to register node` and `Failed to ensure lease exists`; on the last attempt `crictl ps -a` in the node listed **no container at all**, so the kubelet never started an API server or etcd. Cause not found: no error names it, and the node is Debian kernel 6.12 with cgroup v2 and the systemd driver. |
-| `scripts/k8s-e2e/multi-replica-secret.sh` | **NOT RUN**: same `kind create cluster` |
+| `helm install`, two replicas | PASS: both Ready; `key_dir_lock: database`; the keys directory is read-only; no keys PVC; the database's `dek.epoch` equals the key Secret's `keyorix.io/dek-fingerprint` |
+| Write through pod 1, read through pod 2 | PASS |
+| Rolling restart | PASS: two Ready replicas afterwards |
+| Kill one replica (`kubectl delete pod --force --grace-period=0`) during a stream of `secret create` calls | PASS: all 16 acknowledged writes are listed through both replicas; 2 attempts failed and were never acknowledged |
+| `helm upgrade` (new image tag, two replicas) during the same stream of writes | PASS: all 31 acknowledged writes listed through both replicas; 23 attempts failed during the roll and were never acknowledged |
+| Audit chain (`keyorix audit verify --full` through a replica) | `Audit chain: VALID`, 69 chained events, 0 unchained, checked against a signed in-DB checkpoint |
+| DEK rotation with the replicas stopped (`keyorix-server admin encryption rotate` from the VM host through `kubectl port-forward` to the bundled PostgreSQL) | **NOT PROVEN**: the host-side CLI's TLS handshake to the forwarded PostgreSQL port fails with EOF (PostgreSQL logs `could not accept SSL connection: EOF detected`, `kubectl` logs `reset by peer`), while `psql` inside the PostgreSQL pod over TCP with TLS works. A NodePort to the node address timed out from the VM host. Not a chart finding until the cause is known; it is an open item below ([#5994](https://github.com/keyorixhq/keyorix/issues/5994)). |
 
-What is missing is a working kind node on this VM, not a chart finding: nothing of the chart was
-exercised beyond the lint, so no chart defect is reported. Next: look at the node's containerd and kubelet
-logs on a host where `kind create cluster` works (or give the VM a kind node image that starts), then
-run `KEYORIX_K8S_E2E_ONLY=j6 scripts/k8s-e2e/run.sh` first, since it needs only the server and web images.
+Fixes made to the script while getting it to run (all in the script, none in the chart): it addressed a
+PostgreSQL pod that does not exist (`-postgresql-0`; the chart's PostgreSQL is a Deployment), so the epoch check
+always read an empty value; `helm --wait` returns with one of two replicas Ready (the Deployment allows
+`maxUnavailable: 1`), so the script now waits for both; the CLI refuses a group-writable CA file and a
+second login inside one 30-second TOTP step, so the script writes the CA with mode 600 and waits for the next
+step. The kill and upgrade phases are new.
+
+The run that produced the last four rows used a copy of the script without the rotation step (rotation was the
+step that could not connect) and with step 6 replaced by `keyorix audit verify --full` through a replica (step 6's
+host-side `admin verify-audit` hits the same #5994 path); the committed script still contains both, so it stops at
+the rotation step on the VM. Repeat on a host where the admin CLI can reach the chart's PostgreSQL ([#5994](https://github.com/keyorixhq/keyorix/issues/5994)).
 
 ## Existing drills, run on PostgreSQL in the same session
 
@@ -763,12 +791,13 @@ PostgreSQL 15 and 16 with `admin validate --posture` saying `No deviations found
 install, backup, restore, upgrade and rollback (6.1); the interactive prompts (6.3); the recovery key
 and Docker logs (6.4).
 
-- Helm/Kubernetes variants of the install, backup, restore and rotation, and the Kubernetes Secret-mode
-  multi-replica walk (`scripts/k8s-e2e/multi-replica-secret.sh`): **not run**, `kind create cluster` does not
-  start a control plane on the e2e VM (6.5). A container (Compose) shape of the rotation was not walked
-  either: only `rotate-kek` ran there (6.3).
-- Several replicas: walked natively in 5.1 (two processes, loopback, the key set copied with `cp`); a replica
-  on another host and the Compose/Kubernetes shape are pending (a second Compose backend was not tried).
+- Kubernetes variants of backup, restore and DEK rotation: **not run**. J1 to J6 (install, bootstrap, MFA,
+  CLI round trip, J2 to J6) pass nightly on GitHub (6.5); on the VM the two-replica walk passed except the
+  DEK rotation step, which could not reach the chart's PostgreSQL from the host (6.5). A container (Compose)
+  shape of the rotation was not walked either: only `rotate-kek` ran there (6.3).
+- Several replicas: walked natively in 5.1 (two processes, loopback, the key set copied with `cp`) and as two
+  Kubernetes replicas in 6.5; a replica on another host and the Compose shape are pending (a second Compose
+  backend was not tried).
 - SSO: the lost-admin walk for an SSO-shaped account is 5.4; pending is the IdP login itself (the Keycloak
   journey) and PostgreSQL 17.
 - `mfa activate` and `mfa stepup` on a `main` terminal: hidden by code and by `TestCodePrompts_HiddenOnTerminal`, not yet
