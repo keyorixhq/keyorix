@@ -165,6 +165,16 @@ func clone(n *Node) *Node {
 // host. RULES.md amendment 12.
 const maxMutatedBody = 8 << 20
 
+// maxMutatedNodes caps the number of JSON tree nodes a mutated body may hold.
+// maxMutatedBody counts serialised bytes, but a small value costs ~100 bytes as
+// a Node and every op rebuilds the full node list (refs) and may clone a
+// subtree, so a tree under the byte cap can still cost hundreds of MB to work
+// on: 60000 copies of a 5-node object is ~300k nodes, 5 MB on the wire, and a
+// cross-copy doubles it: 335 MB allocated by the fake server. Those allocations are process-wide and were
+// charged to the connector by O4 (machine-token input ef92857c290d16c6, same
+// family as KFZ-2026-226 in the migrate copy). RULES.md amendment 17.
+const maxMutatedNodes = 200_000
+
 // MutateBody applies the program's JSON ops and truncation to a valid body.
 // A body that is not JSON passes through the ops untouched (only truncation
 // applies). An op that would take the tree past maxMutatedBody, and every op
@@ -177,7 +187,7 @@ func (p Program) MutateBody(valid []byte) []byte {
 				if !applyOp(&root, o) {
 					break // refused unapplied: the tree is still the one before o
 				}
-				if root.approxSize(maxMutatedBody) > maxMutatedBody {
+				if root.approxSize(maxMutatedBody) > maxMutatedBody || root.nodeCount(maxMutatedNodes) > maxMutatedNodes {
 					// Rebuild from the ops before this one; no clone per op needed.
 					root, _ = ParseJSON(valid)
 					for _, o := range p.Ops[:i] {
@@ -264,7 +274,7 @@ func applyOp(root **Node, o Op) bool {
 		if n.K == KArr && len(n.Kids) > 0 {
 			item = n.Kids[0]
 		}
-		if cnt*(item.approxSize(maxMutatedBody)+1) > maxMutatedBody {
+		if cnt*(item.approxSize(maxMutatedBody)+1) > maxMutatedBody || cnt*item.nodeCount(maxMutatedNodes) > maxMutatedNodes {
 			// Building it would allocate past the cap before MutateBody could
 			// drop it: refuse it unapplied.
 			return false
