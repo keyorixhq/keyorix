@@ -179,6 +179,16 @@ We would rather tell you these up front than have you find them:
   (default off); it hard-deletes soft-deleted records past
   `soft_delete.retention_days` and skips a tick while a legal hold applies. With
   it off, soft-deleted records are kept until you purge them.
+- **A purge removes data from the live database only.** What we promise about
+  deleting a secret, in full: "A deleted secret can be restored for the
+  retention period (30 days by default). After that, if the purge job is
+  enabled (it is off by default), the secret and all its versions are removed
+  from the live database. Copies remain in every backup taken before the purge,
+  for as long as you keep those backups, and in any system the value was
+  exported or synced to. The audit trail keeps the record that the secret
+  existed and who used it." Old versions are kept until the secret is purged,
+  and audit rows keep naming a purged user. Details:
+  [data lifecycle](../data-lifecycle.md).
 - *(Not a gap)* **PAT per-token permission scoping** is shipped (ADR-042): a
   personal access token can be minted with a restricted permission/scope subset
   of its owner's, rather than always inheriting the owner's full authority.
