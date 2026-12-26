@@ -1,0 +1,1 @@
+migrate/internal/healthscan/check_hints_test.go	migrate/healthscan-policy.hcl	checks the shipped policy file grants what each denied-check hint names
