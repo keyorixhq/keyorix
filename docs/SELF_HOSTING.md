@@ -801,7 +801,7 @@ Secret manifest as long as you keep database backups taken under it.
      An old replica writes audit rows without `hash_version` after the new
      replica's version 3 rows, and verification reports that as BROKEN, by design
      (ADR-029 amendment "hash version 3";
-     [upgrading.d/audit-hash-version-3.md](upgrading.d/audit-hash-version-3.md)).
+     [UPGRADING.md §6zzo](UPGRADING.md#6zzo-audit-hash-version-3-schema-epoch-15-old-replicas-fail-closed-during-a-rollout)).
      With the Helm chart and `server.replicas` above 1 (rendered as
      `RollingUpdate`), scale the server Deployment to 0 and wait until no server pod
      is left before `helm upgrade`; the note has the commands. There is no way back
@@ -810,7 +810,7 @@ Secret manifest as long as you keep database backups taken under it.
    - **Exception: the upgrade to schema epoch 16 (audit segment restart) is not
      rolling either.** Stop every epoch-15 replica before the first epoch-16 server
      or admin command opens the database
-     ([upgrading.d/audit-restart-rolling-update.md](upgrading.d/audit-restart-rolling-update.md)).
+     ([UPGRADING.md §6zzp](UPGRADING.md#6zzp-audit-segment-restart-schema-epoch-16-stop-every-older-replica-first)).
    - Do not run audit purges (`POST /api/v1/admin/jobs/purge-audit-logs`), key
      rotations or restores until the rollout has finished. A purge that lands on an
      old replica is refused. After a purge, old replicas report the audit chain
