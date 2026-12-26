@@ -9,6 +9,7 @@ import subprocess
 
 SCRIPT = pathlib.Path(__file__).with_name("run-mutation.sh")
 FLOOR = re.compile(r"^\d+(\.\d+)?$")
+GROUP_SPEC = re.compile(r"^\d+/\d+$")
 
 
 def _packages_block():
@@ -43,15 +44,29 @@ def test_every_entry_parses(tmp_path):
     res = _evaluate(tmp_path)
     entries = [line for line in res.stdout.splitlines() if line and not line.startswith("#")]
     labels = set()
+    pkg_group_specs = {}
     for line in entries:
         fields = line.split("|")
-        assert 2 <= len(fields) <= 5, line
+        assert 2 <= len(fields) <= 6, line
         pkg, label = fields[0], fields[1]
         assert (SCRIPT.parents[2] / pkg).is_dir(), line
         assert label and label not in labels, line
         labels.add(label)
         if len(fields) > 2 and fields[2]:
             assert fields[2].isdigit(), line
-        for floor in fields[3:]:
+        for floor in fields[3:5]:
             assert floor == "" or FLOOR.match(floor), line
+        if len(fields) > 5 and fields[5]:
+            assert GROUP_SPEC.match(fields[5]), line
+            pkg_group_specs.setdefault(pkg, []).append(fields[5])
     assert {"serverguard", "solewriter"} <= labels
+    # A split package's group_spec entries must cover every index of its own
+    # declared count exactly once (0/4, 1/4, 2/4, 3/4 -- never a gap or a
+    # repeat), so a future edit can't silently drop or duplicate a share of
+    # the package's files.
+    for pkg, specs in pkg_group_specs.items():
+        counts = {s.split("/")[1] for s in specs}
+        assert len(counts) == 1, (pkg, specs)
+        count = int(counts.pop())
+        idxs = sorted(int(s.split("/")[0]) for s in specs)
+        assert idxs == list(range(count)), (pkg, specs)
