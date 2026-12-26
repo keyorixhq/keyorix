@@ -295,7 +295,10 @@ func TestConnectRedis_SkipVerifyOtherSpellingsFailToParse(t *testing.T) {
 		_, err := connectRedis(context.Background(), "rediss://:pass@redis.example.com:6380/0?skip_verify="+v, true, false)
 		require.Error(t, err, v)
 		assert.Contains(t, err.Error(), "redis admin URI", v)
-		assert.NotContains(t, err.Error(), "pass", "the error must not quote the DSN")
+		// The password is "pass"; the fixed text of DSNParseError says "password", so
+		// the check is on the DSN's own text (userinfo and scheme), not the substring.
+		assert.NotContains(t, err.Error(), ":pass@", "the error must not quote the DSN")
+		assert.NotContains(t, err.Error(), "rediss://", "the error must not quote the DSN")
 	}
 }
 

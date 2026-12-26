@@ -23,7 +23,7 @@ import (
 )
 
 // expirePassword turns on a 1-day max age and backdates user 1's password, so
-// every login of hers runs the password-expiry gate's SetAccountState write.
+// every login of hers runs the password-expiry gate's conditional SetAccountStateIfMatches write.
 func (e *lockoutOracleEnv) expirePassword(t *testing.T) {
 	t.Helper()
 	e.h.coreService.SetPasswordPolicy(core.PasswordPolicy{MaxAgeDays: 1})
@@ -49,13 +49,13 @@ func TestLogin_PasswordExpiryGateFaultCostsTheSameAsAWrongPassword(t *testing.T)
 			probeEnv.expirePassword(t)
 			probeEnv.driveToThresholdMinusOne(t)
 			probeEnv.fs.Arm(&faultstorage.FaultSpec{
-				Method: "SetAccountState", NthCall: 1, Kind: kind, Err: assert.AnError,
+				Method: "SetAccountStateIfMatches", NthCall: 1, Kind: kind, Err: assert.AnError,
 			})
 			w := probeEnv.postLogin(t, lockoutOracleTestPassword)
 			require.True(t, probeEnv.fs.Fired(), "the gate's write must actually have been faulted")
 			probe := probeEnv.observe(t, w)
 
-			requireIndistinguishable(t, control, probe, "login/SetAccountState/"+kind.String())
+			requireIndistinguishable(t, control, probe, "login/SetAccountStateIfMatches/"+kind.String())
 			var sessions int64
 			require.NoError(t, probeEnv.db.Model(&models.Session{}).Count(&sessions).Error)
 			assert.Zero(t, sessions, "a post-verdict fault must leave no live session")

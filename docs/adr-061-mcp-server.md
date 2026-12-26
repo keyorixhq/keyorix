@@ -4,10 +4,11 @@
 
 Accepted. Amendment 1 (2026-12-17, accepted 2026-12-18, #5689) replaces the value-release
 rule of `keyorix_get_secret`; see the end of this ADR. The release rule is implemented
-(§7 PRs 1 to 4: #5689, #5723 with #5852, #5853, #5854). The lease tool and the "what can I
-access" tool (§7 PRs 5 and 6) are not built. §7 PR 8 (the CLI `--environment` flag for
-`grant-role` and `revoke-role`, the web identity type list) is built. §7 PR 7 is the
-documentation, without the lease part.
+(§7 PRs 1 to 4: #5689, #5723 with #5852, #5853, #5854). §7 PR 5 is built: the server routes
+for an agent lease (issue by reference, revoke-own, no renew) and the "what can I access"
+route. §7 PR 8 (the CLI `--environment` flag for `grant-role` and `revoke-role`, the web
+identity type list) is built. The `keyorix-mcp` tools on the lease and access routes (§7 PR 6)
+are not built. §7 PR 7 is the documentation, without the lease part.
 
 ## Context
 
@@ -87,12 +88,15 @@ come from the read-only audit MCP-AUDIT-1 and were re-checked at `origin/main`
 (§2 to §4, §7 PRs 2 to 4) is on `main`: the `agent` identity type and roles (#5723),
 the refusal to widen a role an agent holds to an admin tier (#5852), the release gate
 (#5853) and the `keyorix-mcp` client header, refusal texts and old-server check (#5854).
-Not built: the lease and the "what can I access" route and tool (§7 PRs 5 and 6).
-§7 PR 8 (`--environment` for `grant-role` and `revoke-role`, the web identity type list)
-is built. The "Decision"
+§7 PR 5 is built (A1-LEASE-1): the lease's issuer columns (schema epoch 17),
+`POST /api/v1/dynamic-secrets/issue?ref=`, revoke-own, the agent TTL (900 s default,
+3600 s ceiling, no renew), an agent revoking only its own leases on every route, and
+`GET /api/v1/agent/access`. §7 PR 8 (`--environment` for `grant-role` and `revoke-role`, the
+web identity type list) is built. Not built: the `keyorix-mcp` tools on the lease and access
+routes (§7 PR 6). The "Decision"
 section above is the original v1 text; where it says a value is returned to any token
 that may read it, the rule in this amendment replaces it. The sections below are
-unchanged and describe the decision; they are not all in force until PRs 5, 6 and 8 land.
+unchanged and describe the decision; they are not all in force until PR 6 lands.
 
 ### 1. What ships today
 
@@ -345,8 +349,13 @@ config is addressed by numeric id, and a lease row has no issuer column
   identity can see, type `dynamic/<backend>`.
 - **Route** `POST /api/v1/dynamic-secrets/issue?ref=` (by reference, like
   ADR-059), gated by `dynamic_secrets.lease` **or** `secrets.write` at the
-  config scope, so humans keep what they have. The id route keeps
-  `secrets.write`. Config names become unique per project/environment; existing
+  config scope, so humans keep what they have. The id route
+  (`configs/{id}/issue`, gRPC `IssueLease`) stays gated by `secrets.write` for
+  humans and service identities, but an `agent` identity needs a role that
+  lists `dynamic_secrets.lease` there too, and a non-agent caller carrying the
+  `keyorix-mcp` client claim is refused (both checks run in `IssueLease`, owner
+  decision 2026-12-25). An `agent` identity may not hold `secrets.write` at all:
+  the grant and the role edit that would add it are refused. Config names become unique per project/environment; existing
   duplicates (if any) answer 409 "rename one of them" on the by-ref route only.
 - **Schema.** `dynamic_secret_leases` gains `issued_by_user_id` and
   `issued_by_machine_identity_id` (nullable; old rows stay NULL), used for

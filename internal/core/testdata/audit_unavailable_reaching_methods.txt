@@ -28,6 +28,7 @@ BulkApproveAccessRequests
 BulkDeleteSecrets
 BulkRenameSecrets
 BulkRotateSecrets
+ChangePassword
 ClassifyDynamicSecretConfig
 ClassifyMachineIdentity
 ClassifyMachineToken
@@ -86,6 +87,7 @@ FinishWebAuthnLoginPending
 FinishWebAuthnPasswordlessLogin
 FinishWebAuthnPasswordlessLoginPending
 FinishWebAuthnReauth
+FinishWebAuthnReauthForSession
 FinishWebAuthnRegistration
 GrantSecretACL
 InviteGlobal
@@ -94,6 +96,7 @@ InviteMember
 InviteToProject
 InviteToProjectWithLink
 IssueLease
+IssueLeaseByRef
 IssueMachineToken
 IssueSetupToken
 LiftLegalHold
@@ -182,3 +185,4 @@ UpdateUser
 VerifyMFALogin
 VerifyMFALoginPending
 VerifyMFAStepUp
+VerifyMFAStepUpForSession

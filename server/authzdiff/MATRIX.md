@@ -8,7 +8,7 @@ Method, population sources and blind spots: the header comment of `devtools/auth
 - Secret-reading = reaches, inside core, a `Decrypt*` invoke on an `internal/core/ports` interface, `(*encryption.Service).Decrypt*`, `(*KeyorixCore).decryptVersionValue`, or a `GetSecret` invoke on `ports.Connector`/`connect.Connector`.
 - Infra = core method reached by >=10% of all operations (a shared helper, not an operation); listed separately.
 
-Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
+Population: 389 REST routes (214 in scope), 89 gRPC methods (47 in scope).
 
 ## Operations by core entry point
 
@@ -36,6 +36,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `AssignUserRoleWithExpiry` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize | POST /api/v1/user-roles | — | no gRPC |
 | `AttestAccessReviewGrant` | Y |  | typed |  | POST /api/v1/projects/{id}/access-review/attest | — | no gRPC |
 | `Authorize` | Y |  | none | Authorize | POST /api/v1/roles<br>PUT /api/v1/roles/{id} | keyorix.v1.RoleService.CreateRole<br>keyorix.v1.RoleService.UpdateRole |  |
+| `AuthorizeLeaseRef` | Y |  | typed | Authorize | POST /api/v1/dynamic-secrets/issue | — | no gRPC |
 | `AuthorizeSecretPrincipalForSecret` |  |  | none | Authorize | GET /api/v1/secrets/{id} | — | no gRPC |
 | `AuthorizeSecretPrincipalForSecretAction` | Y |  | none | Authorize | — | keyorix.v1.SecretService.DeleteSecret<br>keyorix.v1.SecretService.GetSecretValue<br>keyorix.v1.SecretService.GrantSecretACL<br>keyorix.v1.SecretService.RevokeSecretACL<br>keyorix.v1.SecretService.SetSecretAutoRotate<br>keyorix.v1.SecretService.UpdateSecret<br>keyorix.v1.ShareService.ShareSecret | no REST |
 | `BeginMFAEnrollment` | Y |  | none |  | POST /api/v1/auth/mfa/enroll | — | no gRPC |
@@ -123,7 +124,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `ExtendExpiringSecrets` | Y |  | typed | Authorize | POST /api/v1/projects/{id}/secrets/extend-expiring | — | no gRPC |
 | `FinishWebAuthnLoginPending` | Y |  | none |  | POST /auth/webauthn/login/finish | — | no gRPC |
 | `FinishWebAuthnPasswordlessLoginPending` | Y |  | none |  | POST /auth/webauthn/passwordless/finish | — | no gRPC |
-| `FinishWebAuthnReauth` | Y |  | none |  | POST /api/v1/auth/webauthn/reauth/finish | — | no gRPC |
+| `FinishWebAuthnReauthForSession` | Y |  | none |  | POST /api/v1/auth/webauthn/reauth/finish | — | no gRPC |
 | `FinishWebAuthnRegistration` | Y |  | none |  | POST /api/v1/auth/webauthn/register/finish | — | no gRPC |
 | `GetDynamicSecretConfig` | Y |  | none |  | PATCH /api/v1/dynamic-secrets/configs/{id}/admin-dsn<br>PATCH /api/v1/dynamic-secrets/configs/{id}/classification<br>PATCH /api/v1/dynamic-secrets/configs/{id}/enabled<br>POST /api/v1/dynamic-secrets/configs/{id}/issue<br>POST /api/v1/dynamic-secrets/configs/{id}/revoke-all | keyorix.v1.DynamicSecretService.ClassifyConfig<br>keyorix.v1.DynamicSecretService.IssueLease<br>keyorix.v1.DynamicSecretService.RevokeAllLeases<br>keyorix.v1.DynamicSecretService.UpdateConfigAdminDSN |  |
 | `GetDynamicSecretLease` | Y |  | none |  | POST /api/v1/dynamic-secrets/leases/{leaseID}/renew<br>POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke | keyorix.v1.DynamicSecretService.RenewLease<br>keyorix.v1.DynamicSecretService.RevokeLease |  |
@@ -146,7 +147,8 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `IsLoginRateLimited` | Y |  | none |  | DELETE /api/v1/auth/webauthn/credentials/{id}<br>POST /api/v1/auth/change-password<br>POST /api/v1/auth/mfa/activate<br>POST /api/v1/auth/mfa/disable<br>POST /api/v1/auth/mfa/recovery-codes/regenerate<br>POST /api/v1/auth/mfa/stepup<br>POST /api/v1/auth/webauthn/register/finish<br>POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/refresh<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/begin<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/begin<br>POST /auth/webauthn/passwordless/finish<br>PUT /api/v1/auth/profile | — | no gRPC |
 | `IsPasswordResetRateLimited` | Y |  | none |  | POST /auth/password-reset | — | no gRPC |
 | `IsSSOBeginRateLimited` | Y |  | none |  | GET /auth/saml/{provider}/login<br>GET /auth/sso/{provider}/login | — | no gRPC |
-| `IssueLease` | Y |  | none |  | POST /api/v1/dynamic-secrets/configs/{id}/issue | keyorix.v1.DynamicSecretService.IssueLease |  |
+| `IssueLease` | Y |  | typed |  | POST /api/v1/dynamic-secrets/configs/{id}/issue | keyorix.v1.DynamicSecretService.IssueLease |  |
+| `IssueLeaseByRef` | Y |  | typed | Authorize | POST /api/v1/dynamic-secrets/issue | — | no gRPC |
 | `IssueMachineToken` | Y |  | typed | Authorize | POST /api/v1/projects/{id}/machine-identities/{machineId}/tokens | keyorix.v1.MachineIdentityService.IssueMachineToken |  |
 | `LiftLegalHold` | Y |  | typed |  | DELETE /api/v1/legal-hold | — | no gRPC |
 | `ListPermissions` | Y |  | none |  | POST /api/v1/roles<br>PUT /api/v1/roles/{id} | — | no gRPC |
@@ -212,7 +214,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `RemoveUserFromGroup` | Y |  | none |  | DELETE /api/v1/groups/{id}/members/{userId} | keyorix.v1.GroupService.RemoveGroupMember |  |
 | `RemoveUserRole` | Y |  | none | guardLastProjectAdmin | DELETE /api/v1/user-roles | keyorix.v1.RoleService.RemoveRole |  |
 | `RenderSecretTemplate` | Y | Y | typed+untyped | Authorize | POST /api/v1/projects/{id}/secrets/render | — | no gRPC |
-| `RenewLease` | Y |  | none |  | POST /api/v1/dynamic-secrets/leases/{leaseID}/renew | keyorix.v1.DynamicSecretService.RenewLease |  |
+| `RenewLease` | Y |  | typed |  | POST /api/v1/dynamic-secrets/leases/{leaseID}/renew | keyorix.v1.DynamicSecretService.RenewLease |  |
 | `ReplaceSCIMGroup` | Y |  | untyped |  | PATCH /scim/v2/Groups/{id}<br>PUT /scim/v2/Groups/{id} | — | no gRPC |
 | `RequestMFAReset` | Y |  | none | Authorize | POST /api/v1/mfa-reset-requests | — | no gRPC |
 | `RequestPasswordReset` | Y |  | none |  | POST /auth/password-reset | — | no gRPC |
@@ -233,9 +235,10 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `RevokeAccessReviewGrant` | Y |  | typed | guardLastProjectAdmin | POST /api/v1/projects/{id}/access-review/revoke | — | no gRPC |
 | `RevokeBreakGlass` | Y |  | typed | guardLastProjectAdmin | POST /api/v1/projects/{id}/break-glass/{activationId}/revoke | keyorix.v1.BreakGlassService.RevokeBreakGlass |  |
 | `RevokeInvitation` | Y |  | none |  | DELETE /api/v1/projects/{id}/invitations/{invitationId} | — | no gRPC |
-| `RevokeLease` | Y |  | none |  | POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke | keyorix.v1.DynamicSecretService.RevokeLease |  |
-| `RevokeLeasesForConfig` | Y |  | none |  | POST /api/v1/dynamic-secrets/configs/{id}/revoke-all | keyorix.v1.DynamicSecretService.RevokeAllLeases |  |
+| `RevokeLease` | Y |  | typed |  | POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke | keyorix.v1.DynamicSecretService.RevokeLease |  |
+| `RevokeLeasesForConfig` | Y |  | typed |  | POST /api/v1/dynamic-secrets/configs/{id}/revoke-all | keyorix.v1.DynamicSecretService.RevokeAllLeases |  |
 | `RevokeMachineToken` | Y |  | none |  | DELETE /api/v1/projects/{id}/machine-identities/{machineId}/tokens/{tokenId} | keyorix.v1.MachineIdentityService.RevokeMachineToken |  |
+| `RevokeOwnLease` | Y |  | typed |  | POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own | — | no gRPC |
 | `RevokeOwnPAT` | Y |  | none |  | DELETE /api/v1/auth/tokens/{id} | — | no gRPC |
 | `RevokeOwnSession` | Y |  | none |  | DELETE /api/v1/auth/sessions/{id} | — | no gRPC |
 | `RevokeRiskException` | Y |  | typed |  | DELETE /api/v1/risk-exceptions/{id} | — | no gRPC |
@@ -292,7 +295,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 | `ValidateSessionToken` | Y |  | none | Authorize | POST /api/v1/auth/end-impersonation | — | no gRPC |
 | `VerifyEvidenceSignature` | Y |  | none |  | POST /api/v1/compliance/evidence/verify | — | no gRPC |
 | `VerifyMFALoginPending` | Y |  | none |  | POST /auth/mfa/verify | — | no gRPC |
-| `VerifyMFAStepUp` | Y |  | none |  | POST /api/v1/auth/mfa/stepup | — | no gRPC |
+| `VerifyMFAStepUpForSession` | Y |  | none |  | POST /api/v1/auth/mfa/stepup | — | no gRPC |
 | `WithdrawAccessRequest` | Y |  | none |  | POST /api/v1/projects/{id}/access-requests/{requestId}/withdraw<br>POST /api/v1/secret-access-requests/{requestId}/withdraw | — | no gRPC |
 | `WriteAuditCheckpointIncremental` | Y |  | none |  | POST /api/v1/audit/checkpoint | keyorix.v1.AuditService.WriteAuditCheckpoint |  |
 
@@ -302,7 +305,7 @@ Population: 386 REST routes (212 in scope), 89 gRPC methods (47 in scope).
 ## Infra core methods (excluded from operation rows)
 
 - `AuthorizePrincipal` (reached by 101 ops)
-- `ProjectRequiresMFA` (reached by 98 ops)
+- `ProjectRequiresMFA` (reached by 99 ops)
 
 ## Residue: in-scope operations reaching no non-infra core entry
 

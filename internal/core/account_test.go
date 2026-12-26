@@ -125,6 +125,7 @@ func TestChangePassword(t *testing.T) {
 
 		ms.On("GetUser", ctx, uint(1)).Return(user, nil)
 		ms.On("SetPasswordHash", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
+		ms.On("SetAccountStateIfMatches", ctx, uint(1), "", "", mock.Anything).Return(true, nil) // no state change, still conditional on the state read (C12)
 		ms.On("GetSession", ctx, "current-token").Return(&models.Session{ID: 7, UserID: 1}, nil)
 		ms.On("ListSessionTokenHashesForUser", ctx, uint(1)).Return([]string{}, nil)
 		ms.On("DeleteSessionsForUserExcept", ctx, uint(1), uint(7)).Return(nil)
@@ -133,6 +134,7 @@ func TestChangePassword(t *testing.T) {
 		ms.On("RecentPasswordHashes", ctx, uint(1), 5).Return([]string{}, nil)
 		ms.On("AddPasswordHistory", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
 		ms.On("PrunePasswordHistory", ctx, uint(1), 5).Return(nil)
+		ms.On("LogAuditEvent", mock.Anything, mock.AnythingOfType("*models.AuditEvent")).Return(nil) // AUDIT-PWCHANGE-1: the change commits with its audit row
 
 		const newPw = "Brandnew#Passw0rd!" // policy-compliant: 16+, upper/lower/digit/special
 		err := c.ChangePassword(ctx, 1, "oldpassword", newPw, "current-token")
@@ -152,6 +154,7 @@ func TestChangePassword(t *testing.T) {
 
 		ms.On("GetUser", ctx, uint(1)).Return(user, nil)
 		ms.On("SetPasswordHash", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
+		ms.On("SetAccountStateIfMatches", ctx, uint(1), "", "", mock.Anything).Return(true, nil) // no state change, still conditional on the state read (C12)
 		ms.On("GetSession", ctx, "current-token").Return(&models.Session{ID: 7, UserID: 1}, nil)
 		ms.On("ListSessionTokenHashesForUser", ctx, uint(1)).Return([]string{}, nil)
 		ms.On("DeleteSessionsForUserExcept", ctx, uint(1), uint(7)).Return(nil)
@@ -160,6 +163,7 @@ func TestChangePassword(t *testing.T) {
 		ms.On("RecentPasswordHashes", ctx, uint(1), 5).Return([]string{}, nil)
 		ms.On("AddPasswordHistory", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
 		ms.On("PrunePasswordHistory", ctx, uint(1), 5).Return(nil)
+		ms.On("LogAuditEvent", mock.Anything, mock.AnythingOfType("*models.AuditEvent")).Return(nil) // AUDIT-PWCHANGE-1: the change commits with its audit row
 
 		require.NoError(t, c.ChangePassword(ctx, 1, "oldpassword", "Brandnew#Passw0rd!", "current-token"))
 		ms.AssertCalled(t, "RevokeAllPersonalAccessTokensForUser", ctx, uint(1))
@@ -179,6 +183,7 @@ func TestChangePassword(t *testing.T) {
 
 		ms.On("GetUser", ctx, uint(1)).Return(user, nil)
 		ms.On("SetPasswordHash", ctx, uint(1), mock.AnythingOfType("string"), mock.Anything).Return(nil)
+		ms.On("SetAccountStateIfMatches", ctx, uint(1), "", "", mock.Anything).Return(true, nil) // no state change, still conditional on the state read (C12)
 		ms.On("GetSession", ctx, "current-token").Return(&models.Session{ID: 7, UserID: 1}, nil)
 		ms.On("ListSessionTokenHashesForUser", ctx, uint(1)).Return([]string{}, nil)
 		ms.On("DeleteSessionsForUserExcept", ctx, uint(1), uint(7)).Return(nil)

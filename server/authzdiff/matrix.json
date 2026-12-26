@@ -278,6 +278,17 @@
       ]
     },
     {
+      "key": "REST GET /api/v1/agent/access",
+      "layer": "rest",
+      "handler": "agentAccessHandler.GetAccess",
+      "gated": false,
+      "mutating": false,
+      "secret_reading": false,
+      "core_entries": [
+        "AgentAccess"
+      ]
+    },
+    {
       "key": "REST GET /api/v1/alert-escalation-policies",
       "layer": "rest",
       "handler": "alertEscalationHandler.List",
@@ -663,7 +674,7 @@
         "LogCurrentPasswordFailure",
         "ReleaseLoginAttempt",
         "ReserveLoginAttempt",
-        "VerifyMFAStepUp"
+        "VerifyMFAStepUpForSession"
       ],
       "decrypts_internally": true
     },
@@ -827,7 +838,7 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
-        "FinishWebAuthnReauth"
+        "FinishWebAuthnReauthForSession"
       ]
     },
     {
@@ -1336,6 +1347,23 @@
       "decrypts_internally": true
     },
     {
+      "key": "REST POST /api/v1/dynamic-secrets/issue",
+      "layer": "rest",
+      "handler": "dynamicSecretHandler.IssueLeaseByRef",
+      "gated": false,
+      "mutating": true,
+      "secret_reading": false,
+      "core_entries": [
+        "AuthorizeLeaseRef",
+        "IssueLeaseByRef",
+        "ProjectRequiresMFA"
+      ],
+      "guard_reach": [
+        "Authorize"
+      ],
+      "decrypts_internally": true
+    },
+    {
       "key": "REST POST /api/v1/dynamic-secrets/leases/{leaseID}/renew",
       "layer": "rest",
       "handler": "dynamicSecretHandler.RenewLease",
@@ -1364,6 +1392,18 @@
       "core_entries": [
         "GetDynamicSecretLease",
         "RevokeLease"
+      ],
+      "decrypts_internally": true
+    },
+    {
+      "key": "REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own",
+      "layer": "rest",
+      "handler": "dynamicSecretHandler.RevokeOwnLease",
+      "gated": false,
+      "mutating": true,
+      "secret_reading": false,
+      "core_entries": [
+        "RevokeOwnLease"
       ],
       "decrypts_internally": true
     },
@@ -7738,6 +7778,21 @@
       "core_refusal": "none"
     },
     {
+      "core": "AuthorizeLeaseRef",
+      "rest": [
+        "POST /api/v1/dynamic-secrets/issue"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": [
+        "Authorize"
+      ],
+      "core_refusal": "typed"
+    },
+    {
       "core": "AuthorizePrincipal",
       "rest": [
         "POST /api/v1/dynamic-secrets/configs",
@@ -9044,7 +9099,7 @@
       "core_refusal": "none"
     },
     {
-      "core": "FinishWebAuthnReauth",
+      "core": "FinishWebAuthnReauthForSession",
       "rest": [
         "POST /api/v1/auth/webauthn/reauth/finish"
       ],
@@ -9421,7 +9476,22 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "none"
+      "core_refusal": "typed"
+    },
+    {
+      "core": "IssueLeaseByRef",
+      "rest": [
+        "POST /api/v1/dynamic-secrets/issue"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": [
+        "Authorize"
+      ],
+      "core_refusal": "typed"
     },
     {
       "core": "IssueMachineToken",
@@ -9970,6 +10040,7 @@
       "core": "ProjectRequiresMFA",
       "rest": [
         "POST /api/v1/dynamic-secrets/configs",
+        "POST /api/v1/dynamic-secrets/issue",
         "POST /api/v1/folders",
         "POST /api/v1/rotation-policies",
         "POST /api/v1/secrets"
@@ -10024,7 +10095,7 @@
       ],
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 98,
+      "reached_by_all_ops": 99,
       "infra": true,
       "guards": null,
       "core_refusal": "none"
@@ -10439,7 +10510,7 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "ReplaceSCIMGroup",
@@ -10752,7 +10823,7 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "RevokeLeasesForConfig",
@@ -10767,7 +10838,7 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "RevokeMachineToken",
@@ -10783,6 +10854,19 @@
       "infra": false,
       "guards": null,
       "core_refusal": "none"
+    },
+    {
+      "core": "RevokeOwnLease",
+      "rest": [
+        "POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "typed"
     },
     {
       "core": "RevokeOwnPAT",
@@ -11608,7 +11692,7 @@
       "core_refusal": "none"
     },
     {
-      "core": "VerifyMFAStepUp",
+      "core": "VerifyMFAStepUpForSession",
       "rest": [
         "POST /api/v1/auth/mfa/stepup"
       ],

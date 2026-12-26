@@ -526,8 +526,10 @@ func (h *SecretHandler) GetSecretByName(w http.ResponseWriter, r *http.Request) 
 		}
 	}) // #nosec G118
 
-	// No total_reads here: this lookup is itself audited as a secret.read (async, above),
-	// so a count would be non-deterministic and would include non-value reads.
+	// No total_reads here: it is opt-in on GET /secrets/{id} only (include=total_reads),
+	// an O(reads) count. This lookup's own audit row (secret.metadata_read, written
+	// fire-and-forget above) is not a value read and is not in that count, which
+	// filters on action "read" (CountSecretReadsBySecretIDs).
 	h.sendSuccess(w, newSecretNodeWire(secret), "")
 }
 

@@ -1,8 +1,10 @@
 package handlers
 
 // IDENTITY-INPUT-BOUNDS-1 item 2: expires_in_days <= 0 used to mint a non-expiring
-// token with no error, and a huge value overflowed time.AddDate. 0 stays "never
-// expires"; a negative value or one above core.MaxMachineTokenLifetimeDays is 400.
+// token with no error, and a huge value overflowed time.AddDate. A negative value or
+// one above core.MaxMachineTokenLifetimeDays is 400. MACHTOKEN-DEFAULT-1 (ADR-030
+// amendment 2026-12-24): 0 is the 90-day default (never_expires:
+// machine_token_default_lifetime_test.go).
 
 import (
 	"bytes"
@@ -24,14 +26,14 @@ func TestIssueMachineToken_ExpiresInDaysBounds(t *testing.T) {
 	for _, tc := range []struct {
 		days       int64
 		wantStatus int
-		wantExpiry bool // a 201 that must carry an expiry about days from now
+		wantDays   int // the expiry a 201 must carry, in days from now
 	}{
-		{-1, http.StatusBadRequest, false},
-		{0, http.StatusCreated, false},
-		{36500, http.StatusCreated, true},
-		{36501, http.StatusBadRequest, false},
-		{math.MaxInt32, http.StatusBadRequest, false},
-		{math.MinInt32, http.StatusBadRequest, false},
+		{-1, http.StatusBadRequest, 0},
+		{0, http.StatusCreated, 90},
+		{36500, http.StatusCreated, 36500},
+		{36501, http.StatusBadRequest, 0},
+		{math.MaxInt32, http.StatusBadRequest, 0},
+		{math.MinInt32, http.StatusBadRequest, 0},
 	} {
 		t.Run(strconv.FormatInt(tc.days, 10), func(t *testing.T) {
 			h, projID := machineHandlerWithProjectS13(t)
@@ -51,7 +53,7 @@ func TestIssueMachineToken_ExpiresInDaysBounds(t *testing.T) {
 			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
 
 			// Effect, read from storage: a refused request mints nothing; an accepted
-			// one stores the expiry the request asked for (none for 0).
+			// one stores the expiry the request asked for (the 90-day default for 0).
 			creds, err := h.coreService.Storage().ListMachineIdentityCredentials(context.Background(), machine.ID)
 			require.NoError(t, err)
 			if tc.wantStatus != http.StatusCreated {
@@ -59,12 +61,8 @@ func TestIssueMachineToken_ExpiresInDaysBounds(t *testing.T) {
 				return
 			}
 			require.Len(t, creds, 1)
-			if !tc.wantExpiry {
-				assert.Nil(t, creds[0].ExpiresAt, "0 = never expires")
-				return
-			}
-			require.NotNil(t, creds[0].ExpiresAt)
-			want := time.Now().AddDate(0, 0, int(tc.days))
+			require.NotNil(t, creds[0].ExpiresAt, "0 = the 90-day default, not never")
+			want := time.Now().AddDate(0, 0, tc.wantDays)
 			assert.WithinDuration(t, want, *creds[0].ExpiresAt, time.Hour)
 		})
 	}

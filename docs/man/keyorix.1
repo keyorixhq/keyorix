@@ -2167,6 +2167,8 @@ Usage: \fBkeyorix machine token [command]\fR
 .SS keyorix machine token issue
 Issue a new bearer token for a machine identity
 .PP
+Issue a new bearer token for a machine identity. The token expires after 90 days unless \-\-expires\-in\-days sets another lifetime; \-\-never\-expires issues a token that never expires. The expiry date is printed with the token.
+.PP
 Usage: \fBkeyorix machine token issue <name|id> [flags]\fR
 .PP
 Examples:
@@ -2177,6 +2179,9 @@ keyorix machine token issue ci\-deployer \-\-project payments \-\-name github\-a
 
 # Or write it to a new 0600 file, so it never appears in your terminal or shell history
 keyorix machine token issue ci\-deployer \-\-project payments \-\-name github\-actions \-\-output\-file ./ci.token
+
+# Without \-\-expires\-in\-days the token expires after 90 days; a token that never expires must be asked for
+keyorix machine token issue ci\-deployer \-\-project payments \-\-name legacy\-cron \-\-never\-expires
 .fi
 .PP
 Flags:
@@ -2185,10 +2190,13 @@ Flags:
 Data classification: public | internal | confidential | restricted
 .TP
 \fB\-\-expires\-in\-days\fR \fIint\fR
-Token lifetime in days (0 = never expires)
+Token lifetime in days, 1\-36500 (default: 90 days)
 .TP
 \fB\-\-name\fR \fIstring\fR
 Token label (required)
+.TP
+\fB\-\-never\-expires\fR
+Issue a token that never expires (cannot be combined with \-\-expires\-in\-days)
 .TP
 \fB\-\-output\-file\fR \fIstring\fR
 Write the token to this new file (mode 0600, refuses to overwrite) instead of printing it, so it never passes through terminal scrollback or shell history
@@ -3782,8 +3790,8 @@ Flags:
 \fB\-\-confirm\fR
 Required to actually delete (omit to preview)
 .TP
-\fB\-\-env\fR \fIint\fR
-Environment ID (required for \-\-names)
+\fB\-\-env\fR \fIstring\fR
+Environment name or numeric ID; a value made only of digits is taken as an ID (required for \-\-names)
 .TP
 \fB\-\-ids\fR \fIintSlice\fR
 Comma\-separated secret IDs to delete
@@ -3791,8 +3799,8 @@ Comma\-separated secret IDs to delete
 \fB\-\-names\fR \fIstringSlice\fR
 Comma\-separated secret names to delete (requires \-\-project and \-\-env)
 .TP
-\fB\-\-project\fR \fIint\fR
-Project ID (required for \-\-names and for cross\-project guard)
+\fB\-\-project\fR \fIstring\fR
+Project name or numeric ID; a value made only of digits is taken as an ID (required for \-\-names and for cross\-project guard)
 .SS keyorix secret bulk\-rename
 Rename secrets toward naming\-policy conformance
 .PP
@@ -3816,8 +3824,8 @@ Flags:
 \fB\-\-apply\fR
 Actually rename (default is a dry run)
 .TP
-\fB\-\-project\fR \fIint\fR
-Project ID (required)
+\fB\-\-project\fR \fIstring\fR
+Project name or numeric ID; a value made only of digits is taken as an ID (required)
 .TP
 \fB\-\-rename\fR \fIstringArray\fR
 Rename as <id>=<new\-name> (repeatable)
@@ -3850,14 +3858,14 @@ Classification label filter (e.g. confidential)
 \fB\-\-confirm\fR
 Required: confirm you want to trigger bulk rotation
 .TP
-\fB\-\-env\fR \fIint\fR
-Environment ID (optional filter)
+\fB\-\-env\fR \fIstring\fR
+Environment name or numeric ID; a value made only of digits is taken as an ID (optional filter)
 .TP
 \fB\-\-names\fR \fIstring\fR
 Comma\-separated secret names to rotate (omit to rotate all matching)
 .TP
-\fB\-\-project\fR \fIint\fR
-Project ID (required)
+\fB\-\-project\fR \fIstring\fR
+Project name or numeric ID; a value made only of digits is taken as an ID (required)
 .SS keyorix secret cert
 Show a certificate secret's public X.509 metadata (expiry, issuer, SANs)
 .PP
@@ -4039,8 +4047,8 @@ keyorix secret delete \-\-project 3 \-\-environment 2 \-\-name DB_PASSWORD \-\-f
 .PP
 Flags:
 .TP
-\fB\-\-environment\fR \fIint\fR
-Environment ID (required with \-\-name) (default 1)
+\fB\-\-environment\fR \fIstring\fR
+Environment name or numeric ID; a value made only of digits is taken as an ID (used with \-\-name) (default 1)
 .TP
 \fB\-\-force\fR
 Skip confirmation prompt, and delete even if other secrets depend on this one
@@ -4054,8 +4062,8 @@ Secret ID
 \fB\-\-name\fR \fIstring\fR
 Secret name
 .TP
-\fB\-\-project\fR \fIint\fR
-Project ID (required with \-\-name) (default 1)
+\fB\-\-project\fR \fIstring\fR
+Project name or numeric ID; a value made only of digits is taken as an ID (used with \-\-name) (default 1)
 .SS keyorix secret deps
 Inspect and manage a secret's dependency graph
 .PP
@@ -4204,6 +4212,7 @@ Export secrets from Keyorix to dotenv, JSON, Vault YAML, or encrypted\-json form
 .PP
 Examples:
 .nf
+  keyorix secret export \-\-project payments \-\-env production \-\-format dotenv
   keyorix secret export \-\-project 7 \-\-env 3 \-\-format dotenv
   keyorix secret export \-\-project 7 \-\-env 3 \-\-format json \-\-output secrets.json
   keyorix secret export \-\-project 7 \-\-env 3 \-\-format vault \-\-output vault\-export.yaml
@@ -4217,6 +4226,8 @@ Supported formats:
   vault          Medusa/Vault YAML (importable back via 'keyorix secret import \-\-format vault')
   encrypted\-json RSA\-OAEP\-SHA256 + AES\-256\-GCM encrypted envelope (safe for airgap transfer)
 .fi
+.PP
+\-\-project and \-\-env each take a name or a numeric ID. A value made only of digits is taken as an ID (a project or environment whose name is all digits is reached by its ID). To see names and IDs: 'keyorix project list' and 'keyorix project environments <id>'.
 .PP
 Output goes to stdout unless \-\-output is specified. Warnings and summary are always printed to stderr.
 .PP
@@ -4234,8 +4245,8 @@ Flags:
 \fB\-\-encrypt\-for\fR \fIstring\fR
 Path to RSA public key PEM (switches format to encrypted\-json)
 .TP
-\fB\-\-env\fR \fIint\fR
-Environment ID (required)
+\fB\-\-env\fR \fIstring\fR
+Environment name or numeric ID; a value made only of digits is taken as an ID (required)
 .TP
 \fB\-\-format\fR \fIstring\fR
 Output format: dotenv, json, vault, encrypted\-json (default dotenv)
@@ -4243,8 +4254,8 @@ Output format: dotenv, json, vault, encrypted\-json (default dotenv)
 \fB\-\-output\fR \fIstring\fR
 Output file path (default: stdout)
 .TP
-\fB\-\-project\fR \fIint\fR
-Project ID (required)
+\fB\-\-project\fR \fIstring\fR
+Project name or numeric ID; a value made only of digits is taken as an ID (required)
 .SS keyorix secret fix
 Fix a hardcoded secret by moving it to an environment variable
 .PP
@@ -4358,8 +4369,8 @@ keyorix secret get \-\-ref payments/production/DB_PASSWORD
 .PP
 Flags:
 .TP
-\fB\-\-environment\fR \fIint\fR
-Environment ID (required with \-\-name) (default 1)
+\fB\-\-environment\fR \fIstring\fR
+Environment name or numeric ID; a value made only of digits is taken as an ID (used with \-\-name) (default 1)
 .TP
 \fB\-\-id\fR \fIint\fR
 Secret ID
@@ -4367,8 +4378,8 @@ Secret ID
 \fB\-\-name\fR \fIstring\fR
 Secret name
 .TP
-\fB\-\-project\fR \fIint\fR
-Project ID (required with \-\-name) (default 1)
+\fB\-\-project\fR \fIstring\fR
+Project name or numeric ID; a value made only of digits is taken as an ID (used with \-\-name) (default 1)
 .TP
 \fB\-\-ref\fR \fIstring\fR
 Reference: project/environment/name (reads the value)
@@ -4391,6 +4402,7 @@ Import secrets from a file
 Import secrets from a local file.
 .PP
 .nf
+  keyorix secret import \-\-file .env \-\-format dotenv \-\-project payments \-\-env production
   keyorix secret import \-\-file .env \-\-format dotenv \-\-project 7 \-\-env 3
   keyorix secret import \-\-file vault\-export.yaml \-\-format vault \-\-project 7 \-\-env 3
   keyorix secret import \-\-file secrets.json \-\-format json \-\-project 7 \-\-env 3
@@ -4433,8 +4445,8 @@ Path to RSA private key PEM to decrypt an encrypted\-json export
 \fB\-\-dry\-run\fR
 Show what would be imported without creating anything
 .TP
-\fB\-\-env\fR \fIint\fR
-Environment ID (required)
+\fB\-\-env\fR \fIstring\fR
+Environment name or numeric ID; a value made only of digits is taken as an ID (required)
 .TP
 \fB\-\-file\fR \fIstring\fR
 Path to the file to import (required)
@@ -4442,8 +4454,8 @@ Path to the file to import (required)
 \fB\-\-format\fR \fIstring\fR
 File format: dotenv, vault, json (default dotenv)
 .TP
-\fB\-\-project\fR \fIint\fR
-Project ID (required)
+\fB\-\-project\fR \fIstring\fR
+Project name or numeric ID; a value made only of digits is taken as an ID (required)
 .TP
 \fB\-\-skip\-existing\fR
 Skip secrets that already exist instead of failing (default true)

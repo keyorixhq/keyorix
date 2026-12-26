@@ -260,6 +260,10 @@ func ssoProvRun(t testing.TB, srv string, idp *ssoFuzzIdP, in ssoProvIn) (obs ss
 	store.On("GetUserByEmail", mock.Anything, ssoProvBoundEm).Return(bound(), nil)
 	store.On("GetUserByEmail", mock.Anything, mock.Anything).Return((*models.User)(nil), ssoProvNotFound())
 	store.On("GetUserByUsername", mock.Anything, mock.Anything).Return((*models.User)(nil), ssoProvNotFound())
+	// The victim holds no role, so the administrator-tier refusal of the email
+	// claim (refuseSSOEmailLinkOfAdmin) lets the claim proceed.
+	store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+	store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 	store.On("GetUser", mock.Anything, ssoProvVictimID).Return(live, nil).Maybe()
 	store.On("GetUser", mock.Anything, ssoProvBoundID).Return(bound(), nil).Maybe()
 	store.On("GetUser", mock.Anything, ssoProvNewID).Return(&models.User{ID: ssoProvNewID, IsActive: true, AccountState: AccountActive}, nil).Maybe()

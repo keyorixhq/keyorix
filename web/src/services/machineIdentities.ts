@@ -159,14 +159,17 @@ export const machineIdentitiesApi = {
     },
 
     // Issue a token. The raw token is returned ONCE for out-of-band delivery.
+    // Without expiresInDays the server applies its 90-day default (ADR-030, amendment
+    // 2026-12-24); a token that never expires must be asked for with neverExpires.
     async issueToken(
         projectId: number,
         machineId: number,
-        opts: { name: string; expiresInDays?: number; classification?: string }
+        opts: { name: string; expiresInDays?: number; neverExpires?: boolean; classification?: string }
     ): Promise<IssuedMachineToken> {
         const response = await apiClient.post(`/api/v1/projects/${projectId}/machine-identities/${machineId}/tokens`, {
             name: opts.name,
-            expires_in_days: opts.expiresInDays ?? 0,
+            ...(opts.expiresInDays ? { expires_in_days: opts.expiresInDays } : {}),
+            ...(opts.neverExpires ? { never_expires: true } : {}),
             classification: opts.classification ?? '',
         });
         const t = response.data.data ?? response.data;

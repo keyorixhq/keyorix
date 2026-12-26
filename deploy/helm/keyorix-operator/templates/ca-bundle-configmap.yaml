@@ -1,0 +1,14 @@
+{{- /* Rendered only for an inline caBundle.pem; existingConfigMap / existingSecret are the user's own objects. */ -}}
+{{- $ca := include "kxop.caBundle" . | fromYaml }}
+{{- if eq $ca.source "inline" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $ca.name | quote }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kxop.labels" . | nindent 4 }}
+data:
+  ca.crt: |
+    {{- .Values.caBundle.pem | trim | nindent 4 }}
+{{- end }}

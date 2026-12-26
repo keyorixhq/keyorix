@@ -2,6 +2,25 @@ keyorix-operator is installed.
 
 {{- if .Values.rbac.clusterScoped }}
 
+WARNING: rbac.clusterScoped=true grants this operator get/list/watch/create/update/
+patch/delete on Secrets in EVERY namespace. Do not run it on a cluster that hosts the
+Keyorix server: it can read, change and delete the server's master password, database
+password, bootstrap token and TLS keys. The chart does not check this mode.
+{{- else if .Values.insecureAllowServerNamespace }}
+
+WARNING: insecureAllowServerNamespace=true. The check that keeps this operator out of
+the Keyorix server's namespace is off; if the server runs in a namespace this operator
+watches, the operator can read, change and delete the server's Secrets.
+{{- else }}
+
+The chart refuses to bind the operator to a namespace that holds the Keyorix server.
+That check uses Helm's lookup and runs on `helm install` / `helm upgrade` only:
+`helm template`, Argo CD and Flux render without it, so with those keep the server's
+namespace out of this operator's scope yourself.
+{{- end }}
+
+{{- if .Values.rbac.clusterScoped }}
+
 This instance watches KeyorixSecret resources cluster-wide (rbac.clusterScoped=true)
 and materialises the referenced Keyorix secrets into native Kubernetes Secrets.
 {{- else if .Values.watchNamespaces }}
@@ -46,5 +65,15 @@ Keyorix secrets into native Kubernetes Secrets.
 
    kubectl get keyorixsecret -n <ns>
    kubectl get secret db-creds -n <ns>
+
+{{- with (include "kxop.caBundle" . | fromYaml) }}
+{{- if .source }}
+
+TLS to the Keyorix server uses the CA bundle from {{ .source }} {{ .name | quote }}
+(key {{ .key }}), mounted at /etc/keyorix-operator/ca/ca.crt (SSL_CERT_FILE).
+The manager reads it at start; after changing it, run:
+  kubectl -n {{ $.Release.Namespace }} rollout restart deploy/{{ include "kxop.fullname" $ }}
+{{- end }}
+{{- end }}
 
 Deleting the KeyorixSecret garbage-collects the Secret it created (owner reference).

@@ -90,7 +90,7 @@ PY
 scn_step "1/6 least privilege: an agent identity for the assistant (project_agent on the default project only)"
 scn_cli_as admin machine create --name "$ASSISTANT" --project default --type agent --classification internal >/dev/null
 scn_cli_as admin machine grant-role "$ASSISTANT" --project default --role project_agent >/dev/null
-tok="$(scn_cli_as admin machine token issue "$ASSISTANT" --name "${ASSISTANT}-token" --project default --classification internal | grep -oE 'kx_machine_[A-Za-z0-9_-]+' | head -n 1)"
+tok="$(scn_cli_as admin machine token issue "$ASSISTANT" --name "${ASSISTANT}-token" --project default --classification internal --expires-in-days 90 | grep -oE 'kx_machine_[A-Za-z0-9_-]+' | head -n 1)"
 [ -n "$tok" ] || { scn_fail "no machine token issued"; exit 1; }
 scn_ok "$ASSISTANT created (--type agent, role project_agent); the MCP server is further limited to ONE ref: $ALLOWED"
 

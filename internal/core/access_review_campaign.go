@@ -154,17 +154,6 @@ func (c *KeyorixCore) OpenAccessReviewCampaign(ctx context.Context, actorID, act
 	return &CampaignWithProgress{Campaign: campaign, Progress: CampaignProgress{Total: len(items), Pending: len(items)}}, nil
 }
 
-// AuditCampaignCreated emits the campaign_opened audit event on behalf of a
-// proxy caller (e.g. CreateAccessReviewCampaignProxy) that already ran the
-// OpenAccessReviewCampaign business logic on the downstream server and only
-// persisted the raw campaign row here. The proxy calls this after a successful
-// CreateAccessReviewCampaign storage write to keep the upstream audit trail
-// consistent with the human-facing OpenAccessReviewCampaign path.
-func (c *KeyorixCore) AuditCampaignCreated(ctx context.Context, actorID, projectID, campaignID uint, name string, itemCount int) {
-	c.auditProjectScoped(ctx, EventCampaignOpened, actorID, projectID,
-		fmt.Sprintf("opened access-review campaign %d (%q) with %d item(s) [via proxy]", campaignID, name, itemCount))
-}
-
 // ListAccessReviewCampaigns returns the project's campaigns, newest first, each
 // with its decision tally.
 func (c *KeyorixCore) ListAccessReviewCampaigns(ctx context.Context, projectID uint) ([]*CampaignWithProgress, error) {
