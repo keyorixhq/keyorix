@@ -1,4 +1,5 @@
 {{- $scope := include "kxop.scope" . | fromYaml }}
+{{- $ca := include "kxop.caBundle" . | fromYaml }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,6 +18,11 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: {{ .Values.metricsPort | default 8080 | quote }}
         prometheus.io/path: /metrics
+        {{- if eq $ca.source "inline" }}
+        # Rolls the pod when the inline bundle changes: the manager reads its trust
+        # roots once, at start.
+        checksum/ca-bundle: {{ .Values.caBundle.pem | sha256sum }}
+        {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -71,6 +77,19 @@ spec:
             - name: KEYORIX_METRICS_TOKEN
               value: {{ . | quote }}
             {{- end }}
+            {{- if $ca.source }}
+            # caBundle (values.yaml): Go's crypto/x509 reads SSL_CERT_FILE on Linux, so
+            # the manager trusts the mounted CA for TLS to spec.server. Replaces the
+            # mount that scripts/k8s-e2e/run.sh otherwise patches in by hand (F2).
+            - name: SSL_CERT_FILE
+              value: /etc/keyorix-operator/ca/ca.crt
+            {{- end }}
+          {{- if $ca.source }}
+          volumeMounts:
+            - name: ca-bundle
+              mountPath: /etc/keyorix-operator/ca
+              readOnly: true
+          {{- end }}
           ports:
             - name: metrics
               containerPort: {{ .Values.metricsPort | default 8080 }}
@@ -105,6 +124,21 @@ spec:
               cpu: 500m
               memory: 256Mi
             {{- end }}
+      {{- if $ca.source }}
+      volumes:
+        - name: ca-bundle
+          {{- if eq $ca.source "secret" }}
+          secret:
+            secretName: {{ $ca.name | quote }}
+          {{- else }}
+          configMap:
+            name: {{ $ca.name | quote }}
+          {{- end }}
+            defaultMode: 0444
+            items:
+              - key: {{ $ca.key | quote }}
+                path: ca.crt
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

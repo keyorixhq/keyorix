@@ -108,6 +108,11 @@ var restrictedPATUngatedWrites = map[string]RestrictedPATWritePolicy{
 	"POST /api/v1/secret-access-requests/{requestId}/withdraw":        refusedSelfService,
 	"/keyorix.v1.BreakGlassService/ActivateBreakGlass":                {Refusal: ErrRestrictedPATCannotBreakGlass},
 
+	// Agent leases (ADR-061 A1 §4) authorize in core; their clients are agent
+	// machine tokens, not PATs, so a restricted PAT keeps the default refusal.
+	"POST /api/v1/dynamic-secrets/issue":                       refusedSelfService,
+	"POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own": refusedSelfService,
+
 	// Allowed: own-credential revocation.
 	"DELETE /api/v1/auth/tokens/{id}":    {Allowed: true, Reason: reasonOwnRevoke},
 	"DELETE /api/v1/auth/tokens/expired": {Allowed: true, Reason: reasonOwnRevoke + " Bulk form: the caller's own EXPIRED tokens only."},
