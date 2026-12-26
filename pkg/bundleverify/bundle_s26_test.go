@@ -101,7 +101,7 @@ func TestVerify_S26_InvalidJSON(t *testing.T) {
 
 	// The "manifest" bytes are not JSON, but they are signed correctly.
 	fakeManifest := []byte("not valid json at all {{{")
-	sig := ed25519.Sign(priv, fakeManifest)
+	sig := sigSetFor(t, "k", ed25519.Sign(priv, fakeManifest))
 
 	reg := trust.NewRegistry()
 	require.NoError(t, reg.Add(trust.PurposeUpdate, "k", pub))
@@ -131,7 +131,7 @@ func TestVerify_S26_InvalidJSON(t *testing.T) {
 	// So we WILL hit the json.Unmarshal error branch without needing a valid key-id.
 	_, err = Verify(bytes.NewReader(buf.Bytes()), reg)
 	assert.Error(t, err, "expected parse error for non-JSON manifest")
-	assert.Contains(t, err.Error(), "parse manifest", "error should mention manifest parsing")
+	assert.ErrorIs(t, err, ErrManifestFormat, "error should name the manifest format")
 }
 
 // ---------------------------------------------------------------------------
@@ -338,26 +338,17 @@ func TestValidateAndPrepareExtract_S26_EmptyDest(t *testing.T) {
 // process — manifest has no key-id (via crafted bundle with empty key-id)
 // ---------------------------------------------------------------------------
 
-// TestVerify_S26_ManifestNoKeyID verifies that process() fails with "manifest has
-// no key-id" when the JSON manifest has an empty key-id field. We sign the manifest
-// bytes with a key and register that key under a NON-EMPTY key-id, but the manifest
-// JSON itself has key_id "". This means json.Unmarshal succeeds, m.KeyID is "",
-// and the check at line 282 fires BEFORE the reg.Verify call.
+// TestVerify_S26_ManifestNoKeyID verifies that process() fails when the signature set
+// names an empty key-id, even though the signature itself is valid: the set is malformed.
 func TestVerify_S26_ManifestNoKeyID(t *testing.T) {
 	_, priv, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 
-	// Craft a manifest JSON with an empty key_id.
-	manifestJSON := []byte(`{"version":"v1.0.0","released_at":"2023-11-14T00:00:00Z","key_id":"","components":[{"path":"a.bin","sha256":"2c624232cdd221771294dfbb310acbc8","size":1}]}`)
-	sig := ed25519.Sign(priv, manifestJSON)
+	manifestJSON := []byte(`{"format":1,"product":"keyorix","server_variant":"standard","version":"v1.0.0","released_at":"2023-11-14T00:00:00Z","components":[{"path":"a.bin","sha256":"2c624232cdd221771294dfbb310acbc8","size":1}]}`)
+	sig := sigSetFor(t, "", ed25519.Sign(priv, manifestJSON))
 
 	pub := priv.Public().(ed25519.PublicKey)
 	reg := trust.NewRegistry()
-	// We can't register "" — but that's fine, the empty-key-id check fires first.
-	// Register under any key to have a non-empty registry (ErrNoKeys won't fire here
-	// because key lookup happens at reg.Verify which is after the key-id check).
-	// Actually, reg.Verify is only called after the key-id check passes, so with
-	// an empty key-id we never even reach reg.Verify.
 	require.NoError(t, reg.Add(trust.PurposeUpdate, "somekey", pub))
 
 	var buf bytes.Buffer
@@ -375,7 +366,7 @@ func TestVerify_S26_ManifestNoKeyID(t *testing.T) {
 
 	_, err = Verify(bytes.NewReader(buf.Bytes()), reg)
 	assert.Error(t, err, "Verify with empty key-id must fail")
-	assert.Contains(t, err.Error(), "no key-id", "error must mention missing key-id")
+	assert.ErrorIs(t, err, trust.ErrBadSignatureSet, "an empty key-id makes the signature set malformed")
 }
 
 // ---------------------------------------------------------------------------
@@ -575,5 +566,5 @@ func TestSign_S26_LargeManifest(t *testing.T) {
 	m := &Manifest{Version: "v1.0.0", KeyID: "k", Components: components}
 	sig, err := Sign(m, priv)
 	require.NoError(t, err)
-	assert.Len(t, sig, ed25519.SignatureSize, "ed25519 signature must be 64 bytes")
+	assert.Len(t, soleSig(t, sig, "k"), ed25519.SignatureSize, "ed25519 signature must be 64 bytes")
 }

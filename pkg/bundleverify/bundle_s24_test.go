@@ -92,7 +92,7 @@ func TestVerify_ManifestNoKeyID(t *testing.T) {
 	// whose key_id field is empty, while keeping the old (now invalid) signature.
 	// The key-id check fires BEFORE the signature check, so signature validity
 	// is irrelevant here.
-	_, reg, priv := signedBundle(t, map[string]string{"a": "x"}, "v1.0.0", "update-2026", "")
+	_, _, priv := signedBundle(t, map[string]string{"a": "x"}, "v1.0.0", "update-2026", "")
 
 	// Build a manifest with no KeyID.
 	dir := srcDirWith(t, map[string]string{"a": "x"})
@@ -101,19 +101,8 @@ func TestVerify_ManifestNoKeyID(t *testing.T) {
 		t.Fatalf("BuildManifest: %v", err)
 	}
 	m.KeyID = "" // clear it after building
-	sig, err := Sign(m, priv)
-	if err != nil {
-		t.Fatalf("Sign: %v", err)
-	}
-	manifestBytes, err := m.MarshalCanonical()
-	if err != nil {
-		t.Fatalf("MarshalCanonical: %v", err)
-	}
-
-	raw := writeRawBundle(t, manifestBytes, sig, [][2]string{{"a", "x"}})
-	_, err = Verify(bytes.NewReader(raw), reg)
-	if err == nil {
-		t.Fatal("want error for manifest with empty key-id, got nil")
+	if _, err := Sign(m, priv); err == nil {
+		t.Fatal("Sign must refuse a manifest with no key-id")
 	}
 }
 

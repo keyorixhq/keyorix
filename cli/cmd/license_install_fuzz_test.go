@@ -53,7 +53,7 @@ package cmd
 //
 // What this does NOT verify:
 //   - Evaluate itself (fuzzed in pkg/licenseverify); the decider is a local re-statement of
-//     the documented token format and shares encoding/json with the code.
+//     the documented token format and shares encoding/json/v2 with the code.
 //   - Intermediate-directory symlinks in --dest (documented narrower guarantee: final
 //     component only); concurrent replacement of dest between open and write (TOCTOU).
 //   - Crash / ENOSPC mid-write atomicity through the fuzz loop (see the deterministic
@@ -64,7 +64,7 @@ package cmd
 import (
 	"crypto/ed25519"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -94,7 +94,7 @@ func licKeyAvailable() bool {
 	if err != nil {
 		return false
 	}
-	tok, err := licenseverify.Issue(licenseverify.License{Licensee: "probe", KeyID: licFuzzKeyID, NotAfter: time.Now().Add(24 * time.Hour)}, licFuzzPriv)
+	tok, err := licenseverify.Issue(licenseverify.License{Licensee: "probe", KeyID: licFuzzKeyID, IssuedAt: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour)}, licFuzzPriv)
 	if err != nil {
 		return false
 	}
@@ -260,11 +260,42 @@ func licDecide(file []byte, dep string, keyOK bool) licDecision {
 	if err != nil {
 		return decInvalid
 	}
-	sig, err := enc.DecodeString(strings.TrimSpace(parts[1]))
+	sigs, err := enc.DecodeString(strings.TrimSpace(parts[1]))
 	if err != nil {
 		return decInvalid
 	}
+	var set struct {
+		Format     int `json:"format"`
+		Signatures []struct {
+			Alg   string `json:"alg"`
+			KeyID string `json:"key_id"`
+			Sig   string `json:"sig"`
+		} `json:"signatures"`
+	}
+	if json.Unmarshal(sigs, &set, json.RejectUnknownMembers(true)) != nil || set.Format != 1 ||
+		len(set.Signatures) == 0 || len(set.Signatures) > 4 {
+		return decInvalid
+	}
+	verified, seen := false, map[string]bool{}
+	for _, s := range set.Signatures {
+		raw, derr := base64.StdEncoding.Strict().DecodeString(s.Sig)
+		if derr != nil || s.Sig == "" || s.Alg != "ed25519" || strings.TrimSpace(s.KeyID) == "" || seen[s.KeyID] {
+			return decInvalid
+		}
+		seen[s.KeyID] = true
+		if !keyOK || s.KeyID != licFuzzKeyID {
+			continue // a key the registry does not trust counts for nothing
+		}
+		if !ed25519.Verify(licFuzzPriv.Public().(ed25519.PublicKey), payload, raw) {
+			return decInvalid
+		}
+		verified = true
+	}
+	if !verified {
+		return decInvalid
+	}
 	var l struct {
+		Format       *int      `json:"format"`
 		Licensee     string    `json:"licensee"`
 		Plan         string    `json:"plan"`
 		Features     []string  `json:"features"`
@@ -272,15 +303,9 @@ func licDecide(file []byte, dep string, keyOK bool) licDecision {
 		NotAfter     time.Time `json:"not_after"`
 		DeploymentID string    `json:"deployment_id,omitempty"`
 		MaxSeats     int       `json:"max_seats,omitempty"`
-		KeyID        string    `json:"key_id"`
 	}
-	if json.Unmarshal(payload, &l) != nil {
-		return decInvalid
-	}
-	if strings.TrimSpace(l.KeyID) == "" || !keyOK || l.KeyID != licFuzzKeyID {
-		return decInvalid
-	}
-	if !ed25519.Verify(licFuzzPriv.Public().(ed25519.PublicKey), payload, sig) {
+	if json.Unmarshal(payload, &l, json.RejectUnknownMembers(true)) != nil || l.Format == nil || *l.Format != 1 ||
+		strings.TrimSpace(l.Licensee) == "" || l.IssuedAt.IsZero() || l.NotAfter.IsZero() {
 		return decInvalid
 	}
 	if l.DeploymentID != "" && (dep == "" || dep != l.DeploymentID) {

@@ -8,6 +8,10 @@ import (
 	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
+// testIssuedAt is the issued_at signed gives a licence that does not set one: before
+// every clock these tests evaluate at.
+var testIssuedAt = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
 // signed mints a license + a registry that trusts its key under keyID.
 func signed(t *testing.T, lic License) (string, *trust.KeyRegistry) {
 	t.Helper()
@@ -17,6 +21,9 @@ func signed(t *testing.T, lic License) (string, *trust.KeyRegistry) {
 	}
 	if lic.KeyID == "" {
 		lic.KeyID = "license-2026"
+	}
+	if lic.IssuedAt.IsZero() {
+		lic.IssuedAt = testIssuedAt
 	}
 	token, err := Issue(lic, priv)
 	if err != nil {

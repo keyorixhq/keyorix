@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/dsn"
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/middleware"
@@ -43,7 +44,8 @@ func dynamicSecretClientMessage(err error, op string) string {
 	if errors.Is(err, dsn.ErrNoHost) {
 		return dsn.ErrNoHost.Error() // a fixed text: never carries the DSN
 	}
-	if errors.Is(err, core.ErrDynamicSecretNotFound) || errors.Is(err, core.ErrDynamicSecretPrecondition) {
+	if errors.Is(err, core.ErrDynamicSecretNotFound) || errors.Is(err, core.ErrDynamicSecretPrecondition) ||
+		errors.Is(err, storage.ErrParentDeleted) { // the store's fixed enable refusal text (C1)
 		return err.Error()
 	}
 	log.Printf("%s: %s", op, dynamic.SanitizeErrorMessage(err))
@@ -54,7 +56,8 @@ func dynamicSecretClientMessage(err error, op string) string {
 // sentinel: 404 for a config, lease, project or environment that is not there
 // (core.ErrDynamicSecretNotFound), 400 for a refused input (core.ErrValidation), 403 for
 // an authorization refusal (core.ErrPermissionDenied), 409 for a lease operation the
-// config or lease state refuses (core.ErrDynamicSecretPrecondition), and the route's own
+// config or lease state refuses (core.ErrDynamicSecretPrecondition) and for an enable
+// the store refuses because the project is deleted (storage.ErrParentDeleted), and the route's own
 // fallback (400 for config writes, 502 for backend calls) for the rest.
 func dynamicSecretStatus(err error, fallback int) int {
 	switch {
@@ -62,7 +65,7 @@ func dynamicSecretStatus(err error, fallback int) int {
 		return http.StatusNotFound
 	case errors.Is(err, core.ErrPermissionDenied):
 		return http.StatusForbidden
-	case errors.Is(err, core.ErrDynamicSecretPrecondition):
+	case errors.Is(err, core.ErrDynamicSecretPrecondition), errors.Is(err, storage.ErrParentDeleted):
 		return http.StatusConflict
 	case errors.Is(err, core.ErrValidation):
 		return http.StatusBadRequest

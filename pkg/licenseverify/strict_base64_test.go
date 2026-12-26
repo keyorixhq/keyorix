@@ -49,9 +49,10 @@ func TestParseToken_RefusesNonCanonicalBase64(t *testing.T) {
 	parts := strings.Split(token, ".")
 	payloadB, sigB := parts[0], parts[1]
 
-	// Ed25519 signatures are 64 bytes: 86 base64url chars, 4 spare bits in the last.
-	if len(sigB) != 86 {
-		t.Fatalf("unexpected signature length %d", len(sigB))
+	// The signature part (a JSON signature set) must end in a character with spare bits
+	// for the spare-bit case to mean anything.
+	if len(sigB)%4 == 0 {
+		t.Fatalf("signature part length %d leaves no spare bits", len(sigB))
 	}
 
 	if st := Evaluate(token, reg, "", now, time.Hour); st.State != StateActive {
@@ -68,7 +69,7 @@ func TestParseToken_RefusesNonCanonicalBase64(t *testing.T) {
 	}
 	for name, tok := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, _, _, err := parseToken(tok); err == nil {
+			if _, _, err := parseToken(tok); err == nil {
 				t.Fatal("parseToken accepted a non-canonical encoding")
 			}
 			if st := Evaluate(tok, reg, "", now, time.Hour); st.Grants() {
@@ -94,7 +95,7 @@ func TestParseToken_RefusesNonCanonicalBase64(t *testing.T) {
 func TestParseToken_RefusesPayloadSpareBits(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	token, payloadB, sigB := tokenWithSpareBitsInPayload(t, now)
-	if _, _, _, err := parseToken(token); err != nil {
+	if _, _, err := parseToken(token); err != nil {
 		t.Fatalf("canonical token must parse: %v", err)
 	}
 	twin := setSpareBit(t, payloadB) + "." + sigB
@@ -106,7 +107,7 @@ func TestParseToken_RefusesPayloadSpareBits(t *testing.T) {
 	if !bytes.Equal(lenient, canon) {
 		t.Fatal("payload twin is not malleable; the test proves nothing")
 	}
-	if _, _, _, err := parseToken(twin); err == nil {
+	if _, _, err := parseToken(twin); err == nil {
 		t.Fatal("parseToken accepted a payload with non-zero trailing bits")
 	}
 }

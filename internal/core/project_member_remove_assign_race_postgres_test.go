@@ -35,6 +35,8 @@ func TestRemoveProjectMember_ConcurrentAssign_EveryDeletedGrantHasOneRow_Postgre
 		proj = uint(7)
 		env  = uint(99)
 	)
+	seedLiveProjects(t, setupDB, proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
+	require.NoError(t, setupDB.Create(&models.Environment{ID: env, ProjectID: proj, Name: "prod"}).Error)
 	actor := models.User{Username: "race-admin", Email: "race-admin@example.com", IsActive: true, AccountState: AccountActive}
 	require.NoError(t, setupDB.Create(&actor).Error)
 	grantRolesAssignAt(t, c1, setupDB, Scope{}, &actor)

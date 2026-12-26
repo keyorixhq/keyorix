@@ -16,6 +16,11 @@
   provider built bare, without the probe (tests driving a `KeyManager` directly), generates as
   before. Guard:
   `kek_no_mint_over_dek_test.go:TestKEKProviders_NeverMintOverAnExistingWrappedDEK` (every
-  provider, server-start and init paths, with and without the manifest). **Not covered**: the
-  shamir/file/env/exec providers generate no KEK file and are not in the table; a fallback chain
-  moving past a refused primary follows the existing `AllowWeakerFallback` rules.
+  provider, server-start and init paths, with and without the manifest). A fallback chain
+  moving past a refused primary does not mint either: the probe is wired on every provider in the
+  chain (`newKeyProviderFromConfig`), guarded by
+  `kek_no_mint_fallback_chain_test.go:TestKEKFallbackChain_RefusedPrimaryDoesNotMintInAFallback`
+  (every primary x fallback pair, `insecure_allow_weaker_kek_fallback: true`; the control test
+  `TestKEKFallbackChain_ControlBareFallbackMints` shows a probe-less fallback would mint).
+  **Not covered**: the shamir/file/env/exec providers generate no KEK file and are not in the
+  table (a fallback to one of them supplies an operator-given key, it mints nothing).
