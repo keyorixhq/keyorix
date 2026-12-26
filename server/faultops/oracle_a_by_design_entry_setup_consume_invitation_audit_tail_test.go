@@ -25,7 +25,9 @@ const (
 		"(the sweep diff names only LoginAttempt and AuditEvent). What remains is exactly what a dead link costs: the " +
 		"same 400, the LoginAttempt slot kept, a failure audit. Answering or charging it differently would tell the " +
 		"caller the token was valid."
-	setupInvitationAuditTailProvingTest = "internal/core/TestCompleteInvitationAccept_AcceptRowRefused_Undone; " +
+	setupInvitationAuditTailProvingTest = "internal/core/TestCompleteInvitationAccept_AccountRowRefused_NothingCreatedAndLinkLive; " +
+		"internal/core/TestCompleteInvitationAccept_ConsumeRowRefused_UndoneAndLinkLive; " +
+		"internal/core/TestCompleteInvitationAccept_AcceptRowRefused_Undone; " +
 		"internal/core/TestCompleteInvitationAccept_FailureAtEachStep_UndoesAndSaysWhatHappened; " +
 		"internal/core/TestCompleteInvitationAccept_PanicAtEachStep_UndoesTheAccept"
 )

@@ -1,0 +1,1 @@
+scripts/release/trustembed/fingerprint_cases_test.go	scripts/release/trust-fingerprints.sh,scripts/release/trustfp/**,scripts/release/trust-keys.sh,pkg/trust/keyinfo.go,Makefile	the out-of-band fingerprint check of the release trust keys: runs make trust-fingerprints-check on the swapped, added, dropped and malformed reference cases
