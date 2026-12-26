@@ -7,9 +7,10 @@ behind it.
 
 What this changes, and what it never touches:
 
-- It changes only what a licence grants. When the clock is untrusted, the licence state is
-  `invalid` and the server runs the community baseline, exactly as for a clock before
-  `issued_at`. The server still starts, secrets can still be read and written, and features
+- It changes only what a licence grants. When the clock is untrusted, the licence is judged
+  at the recorded time less 24 hours instead of at the host clock (see "When the clock is
+  behind the mark"): an expired licence stays expired, an in-date one keeps granting with a
+  `WARNING`. The server always starts, secrets can still be read and written, and features
   that need no licence are unaffected.
 - The CLI (`keyorix license status`, `keyorix license install`, `keyorix bundle import`)
   reads no server state. It judges a licence by the host clock alone, as before. The
@@ -26,34 +27,51 @@ What this changes, and what it never touches:
 - The mark also moves forward by the time the server has actually been running (its
   monotonic clock), whatever the wall clock says. A clock that is set back and then held
   there, for example stepped back again from cron before it reaches the mark, therefore
-  falls more than a day behind within a day and the licence degrades. Each replica adds only
+  falls more than a day behind within a day, and an expired licence stays expired. Each replica adds only
   the time it has run since it last read the shared mark, so replicas never count the same
   time twice. Because the running time is written so often, restarting the server does not
   stop the mark either: a killed server loses at most the last minute of its running time,
   a stopped one nothing. Time while the server is down is never counted.
 - The licence check uses the replica's in-memory copy and never reads the database.
 
-## When the licence degrades
+## When the clock is behind the mark
 
-If the host clock is **more than 24 hours behind** the mark, the licence grants nothing.
-The startup line and `GET /api/v1/license/status` give the reason:
+*Changed 2026-12-26 (LICENSE-CLOCK-FIX-1, decision N1). Before, a clock more than 24 hours
+behind the mark made every licence `invalid`, in date or not.*
+
+If the host clock is **more than 24 hours behind** the mark, the licence is judged at
+**the mark less 24 hours** instead of at the host clock. That time is always later than the
+host clock, so it can only bring an expiry closer, never push it away:
+
+- A licence that has expired (past its grace) at that time stays `expired`, however far the
+  clock was set back. Setting the clock back never revives an expired licence.
+- A licence still in date at that time keeps its state (`active`, or `expiring_soon` within
+  30 days of expiry or in its grace window) and keeps granting.
+
+In both cases the server logs, at start and whenever it changes:
 
 ```
-License: community baseline (state invalid) reason="this host's clock (...) is more than a day behind the latest time this deployment has recorded (...): the clock is wrong or was set back; correct the clock — running the community baseline (...)"
+WARNING: License clock mark: this host's clock (...) is ... behind the latest time this deployment has recorded (...): the clock is wrong or was set back; the licence is judged at ... until the clock is corrected (if the recorded time itself is wrong, see keyorix-server admin license-clock-reset)
 ```
 
-The 24-hour tolerance is the same as the `issued_at` tolerance. Replicas whose clocks differ
-by up to a day therefore never degrade each other. Fix: correct the host clock (NTP). The
-licence grants again on the next check; no restart is needed.
+and `GET /api/v1/license/status` carries the same warning in its `reason`. The 24-hour
+tolerance is the same as the `issued_at` tolerance: a clock up to a day behind the mark is
+judged at its own time with no warning, so replicas whose clocks differ by up to a day never
+affect each other. Fix: correct the host clock (NTP). The licence is judged at the host clock
+again on the next check, and the server logs that; no restart is needed.
 
 ## Forward clock jumps
 
 A clock that runs far ahead (a bad NTP answer, a wrong BIOS date) would push the mark into
-the future. The licence would then stay degraded after the clock is fixed. To prevent that,
-a forward step the server cannot account for is **not recorded at once**:
+the future, and every replica whose clock is right would then judge the licence at that
+future time (see above). To prevent that, a forward step the server cannot account for is
+**not recorded at once**:
 
 - At start, a step of more than 1 hour past the mark: a host clock that is fast at boot
   (before NTP corrects it), or a server that was down for more than an hour.
+- The very first record of a deployment (no mark yet: a new install, or the first start
+  after the upgrade that introduced the mark). Since LICENSE-CLOCK-FIX-1 (2026-12-26) it waits
+  like a start step, so a host whose clock is wrong at its first boot does not record it.
 - While running, the wall clock moving more than an hour faster than the process's
   monotonic clock between two observations.
 
@@ -65,14 +83,22 @@ hour behaves the same way: its mark keeps counting its running time and catches 
 clock after an hour of running; its licence is unaffected in the meantime. The wait is not
 kept across a restart, so a server that never runs for an hour while it is down for more than
 an hour between starts loses each downtime from the mark (see "Restart loops" below). A step
-of up to an hour is recorded at once, so a wrong clock can leave the mark at most an hour
-ahead, well inside the 24-hour tolerance. The server logs each jump it is waiting on, and the moment it
-accepts one (`License clock mark: ...`).
+of up to an hour is recorded at once.
+
+These holds do not bound how far ahead the mark can get: a clock that is wrong and stays
+wrong for the hold (an hour at start, a day while running) is recorded, however far ahead it
+is. *Corrected 2026-12-26: this page used to say a wrong clock could leave the mark at most an
+hour ahead, which was not true.* What a mark ahead costs: while the licence is in date at the
+mark less a day, nothing but the `WARNING` above; a licence that would expire before that
+time reads `expired` early. In that case correct the clock and run the recovery below. The
+server logs each jump it is waiting on, the pending first record (`no time is recorded yet`),
+and the moment it accepts one (`License clock mark: ...`).
 
 ## Recovery: `keyorix-server admin license-clock-reset`
 
-Use this only when a wrong future time was recorded (the jump held for more than a day) and
-the licence stays degraded after the clock was corrected.
+Use this only when a wrong future time was recorded (a jump held through its wait) and, after
+the clock was corrected, the server still logs the `WARNING` above or the licence reads
+`expired` although it is in date at the host clock.
 
 1. Correct the host clock first. The command trusts it.
 2. Stop every server replica. A running replica keeps the old mark in memory and would write
@@ -90,7 +116,7 @@ refuses and changes nothing.
 ## Faults, restores and limits
 
 - **Database fault.** A failed read keeps the last mark the replica knew, so a valid licence
-  is not degraded by a transient error. If no mark was ever read (the database was
+  is not judged at a stale time by a transient error. If no mark was ever read (the database was
   unreachable at start), the licence is judged by the clock alone, as before #5820, until a
   read succeeds. A failed write keeps the new mark in memory. Every fault is logged and counted
   as a `license_clock` job failure.
@@ -100,19 +126,21 @@ refuses and changes nothing.
   until the mark catches up: at once if the backup is less than an hour old, otherwise after
   an hour of running.
 - **Restart loops.** A server killed (not stopped) within 10 seconds of every start never
-  moves the mark, so a held set-back clock then never degrades the licence. Such a server
+  moves the mark, so a clock set back and held there keeps granting a licence that expired
+  after the mark was last moved. Such a server
   serves almost nothing. Any slower loop moves the mark by its running time less at most a
   minute per restart. A server that never runs for an hour and is down for more than an hour
   between starts also loses each downtime: its mark then follows its summed running time,
   not the clock, so a clock set back by up to that lag is not detected. The first process
   that runs for an hour clears the whole lag.
 - **Monotonic clock limits.** Time the host spends suspended is not counted, so the mark
-  lags behind, which only weakens the protection and never degrades a valid licence. An
+  lags behind, which only weakens the protection and never costs a valid licence. An
   operator who slows the kernel clock tick (`adjtimex`) also slows the monotonic clock, by up
   to about 10 %.
 - **What it does not stop.** Anyone who can write the database can delete or lower the mark;
   after a restart that gives the behaviour before #5820. They can also raise it far ahead,
-  which degrades commercial features only and is undone with `license-clock-reset`. Root on
+  which can only make the licence read `expired` early (commercial features only) and is
+  undone with `license-clock-reset`. Root on
   the host can change both the clock and the database. The mark makes rolling back the clock
   visible and ineffective for an operator without database write access. It is not a
   tamper-proof clock.

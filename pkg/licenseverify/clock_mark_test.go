@@ -7,12 +7,15 @@ import (
 )
 
 // LICENCE-CLOCK-HWM-1 (#5820): a host clock set back to any time after issued_at made an
-// expired licence valid again. The server now passes its recorded clock high-water mark,
-// and a clock more than a day behind it degrades the licence like a clock before issued_at.
+// expired licence valid again. The server now passes its recorded clock high-water mark.
+// LICENSE-CLOCK-FIX-1 (decision N1 (b), 2026-12-25): a clock more than a day behind it no
+// longer makes every licence invalid; the licence is judged at mark - 24 h instead, so an
+// expired one stays expired and one in date stays granting, both with a WARNING.
 
 // TestEvaluateWithClockMark_ClockSetBackAfterMarkDegrades: a licence that expired (grace
 // spent) is revived by Evaluate when the clock is set back inside its validity window; with
-// the recorded mark the same clock reading degrades to the baseline with its own reason.
+// the recorded mark the same clock reading is judged at the mark and stays expired, with a
+// WARNING that names the clock.
 func TestEvaluateWithClockMark_ClockSetBackAfterMarkDegrades(t *testing.T) {
 	issued := time.Unix(1_800_000_000, 0).UTC()
 	notAfter := issued.Add(365 * 24 * time.Hour)
@@ -38,12 +41,12 @@ func TestEvaluateWithClockMark_ClockSetBackAfterMarkDegrades(t *testing.T) {
 			}
 			st := EvaluateWithClockMark(token, reg, "dep-1", tc.clock, grace, mark)
 			if st.Grants() || st.HasFeature(FeatureAirgapUpdates) {
-				t.Fatalf("a clock more than a day behind the mark must degrade, got %s", st.State)
+				t.Fatalf("a clock more than a day behind the mark must not revive an expired licence, got %s", st.State)
 			}
-			if st.State != StateInvalid {
-				t.Fatalf("state = %s, want %s", st.State, StateInvalid)
+			if st.State != StateExpired {
+				t.Fatalf("state = %s, want %s (judged at the mark)", st.State, StateExpired)
 			}
-			for _, want := range []string{"set back", "latest time this deployment has recorded", mark.Format(time.RFC3339), "license-clock-reset"} {
+			for _, want := range []string{"license expired on", "WARNING", "set back", "latest time this deployment has recorded", tc.clock.Format(time.RFC3339), mark.Format(time.RFC3339), "license-clock-reset"} {
 				if !strings.Contains(st.Reason, want) {
 					t.Fatalf("reason must contain %q, got %q", want, st.Reason)
 				}
@@ -55,17 +58,75 @@ func TestEvaluateWithClockMark_ClockSetBackAfterMarkDegrades(t *testing.T) {
 	}
 }
 
-// TestEvaluateWithClockMark_InDateLicenceAlsoDegrades: the rule does not depend on expiry: a
-// clock set back more than a day behind the mark is untrusted even for a licence in date.
-func TestEvaluateWithClockMark_InDateLicenceAlsoDegrades(t *testing.T) {
+// TestEvaluateWithClockMark_InDateLicenceJudgedAtMark replaces
+// TestEvaluateWithClockMark_InDateLicenceAlsoDegrades, which pinned the opposite on purpose
+// (decision N1 (b), 2026-12-25; FABLE-INFOSEC-LICENSE-1 F1): a clock more than a day behind
+// the mark judges the licence at mark - 24 h. A licence in date there keeps granting, with a
+// WARNING that names the clock, the mark and the time it was judged at; the clock may be
+// any distance behind, even before issued_at (a dead clock battery). Judged at the mark, a
+// licence keeps its grace and its expiring-soon window, and one that expired between the
+// clock and the mark is expired.
+func TestEvaluateWithClockMark_InDateLicenceJudgedAtMark(t *testing.T) {
 	issued := time.Unix(1_800_000_000, 0).UTC()
+	notAfter := issued.Add(365 * 24 * time.Hour)
+	grace := 14 * 24 * time.Hour
 	token, reg := signed(t, License{
 		Licensee: "ACME", Features: []string{FeatureAirgapUpdates}, DeploymentID: "dep-1",
-		IssuedAt: issued, NotAfter: issued.Add(365 * 24 * time.Hour),
+		IssuedAt: issued, NotAfter: notAfter,
 	})
-	mark := issued.Add(100 * 24 * time.Hour)
-	if st := EvaluateWithClockMark(token, reg, "dep-1", mark.Add(-48*time.Hour), 0, mark); st.State != StateInvalid {
-		t.Fatalf("state = %s, want invalid", st.State)
+	for _, tc := range []struct {
+		name  string
+		clock time.Time
+		mark  time.Time
+		want  State
+	}{
+		{"two days behind, in date", issued.Add(98 * 24 * time.Hour), issued.Add(100 * 24 * time.Hour), StateActive},
+		{"a year behind, in date", issued.Add(time.Hour), issued.Add(200 * 24 * time.Hour), StateActive},
+		{"dead clock battery, before issued_at", time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), issued.Add(100 * 24 * time.Hour), StateActive},
+		{"inside the expiring-soon window at the mark", issued.Add(10 * 24 * time.Hour), notAfter.Add(-5 * 24 * time.Hour), StateExpiringSoon},
+		{"inside the grace at the mark", issued.Add(10 * 24 * time.Hour), notAfter.Add(5 * 24 * time.Hour), StateExpiringSoon},
+		{"past the grace at the mark", notAfter.Add(-10 * 24 * time.Hour), notAfter.Add(grace + 48*time.Hour), StateExpired},
+		// Judged at the mark less a day, not at the mark: a grace that ends 12 hours before
+		// the mark still grants.
+		{"grace ends within the day before the mark", notAfter.Add(-10 * 24 * time.Hour), notAfter.Add(grace + 12*time.Hour), StateExpiringSoon},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := EvaluateWithClockMark(token, reg, "dep-1", tc.clock, grace, tc.mark)
+			if st.State != tc.want {
+				t.Fatalf("state = %s, want %s (%s)", st.State, tc.want, st.Reason)
+			}
+			if st.HasFeature(FeatureAirgapUpdates) != st.Grants() {
+				t.Fatalf("features follow the state: granting %v, feature %v", st.Grants(), st.HasFeature(FeatureAirgapUpdates))
+			}
+			judged := tc.mark.Add(-ClockMarkSkew)
+			for _, want := range []string{"WARNING", "behind the latest time this deployment has recorded", tc.clock.Format(time.RFC3339), tc.mark.Format(time.RFC3339), "judged at " + judged.Format(time.RFC3339), "license-clock-reset"} {
+				if !strings.Contains(st.Reason, want) {
+					t.Fatalf("reason must contain %q, got %q", want, st.Reason)
+				}
+			}
+		})
+	}
+}
+
+// TestEvaluateWithClockMark_NeverRevivesAnExpiredLicence: for every clock behind a mark,
+// the verdict grants no more than the verdict at the mark's judging time with no mark, so
+// no clock reading, however far back, turns an expired licence into a granting one.
+func TestEvaluateWithClockMark_NeverRevivesAnExpiredLicence(t *testing.T) {
+	issued := time.Unix(1_800_000_000, 0).UTC()
+	notAfter := issued.Add(90 * 24 * time.Hour)
+	grace := 14 * 24 * time.Hour
+	token, reg := signed(t, License{
+		Licensee: "ACME", Features: []string{FeatureAirgapUpdates}, DeploymentID: "dep-1",
+		IssuedAt: issued, NotAfter: notAfter,
+	})
+	for m := notAfter.Add(-30 * 24 * time.Hour); m.Before(notAfter.Add(60 * 24 * time.Hour)); m = m.Add(37 * time.Hour) {
+		atMark := Evaluate(token, reg, "dep-1", m.Add(-ClockMarkSkew), grace)
+		for back := time.Duration(0); back < 400*24*time.Hour; back += 29 * time.Hour {
+			st := EvaluateWithClockMark(token, reg, "dep-1", m.Add(-back), grace, m)
+			if st.Grants() && !atMark.Grants() {
+				t.Fatalf("mark %s, clock %s back: %s grants, but at mark - 24 h the licence is %s", m, back, st.State, atMark.State)
+			}
+		}
 	}
 }
 
@@ -141,11 +202,15 @@ func TestGate_SetClockMark(t *testing.T) {
 		t.Fatal("a zero mark must not degrade")
 	}
 	mark = clock.Add(48 * time.Hour)
-	if g.HasFeature(FeatureBilling) || g.Status().State != StateInvalid {
-		t.Fatalf("clock two days behind the mark: want invalid, got %s", g.Status().State)
+	if st := g.Status(); !g.HasFeature(FeatureBilling) || !strings.Contains(st.Reason, "WARNING") {
+		t.Fatalf("clock two days behind the mark, licence in date there: want granting with a WARNING, got %s %q", st.State, st.Reason)
+	}
+	mark = issued.Add(500 * 24 * time.Hour) // the licence expired before this mark
+	if g.HasFeature(FeatureBilling) || g.Status().State != StateExpired {
+		t.Fatalf("clock behind a mark past expiry: want expired, got %s", g.Status().State)
 	}
 	mark = clock.Add(12 * time.Hour)
-	if !g.HasFeature(FeatureBilling) {
-		t.Fatal("the gate must re-read the mark on every call")
+	if st := g.Status(); !g.HasFeature(FeatureBilling) || st.Reason != "" {
+		t.Fatalf("the gate must re-read the mark on every call: got %s %q", st.State, st.Reason)
 	}
 }

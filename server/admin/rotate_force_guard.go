@@ -34,3 +34,31 @@ func refuseForcedDEKRotation(cfg *config.Config, dryRun bool) error {
 		"Stop every server that uses this database (every replica, on every host), then retry without --force; a lock left by a dead connection is released when PostgreSQL closes it (emergency SQL: %s)",
 		lockBypass, keyDirLockEmergencySQL)
 }
+
+// refuseForcedKEKChange refuses a KEK change (`admin encryption rotate-kek` and
+// `admin encryption migrate-provider`) on PostgreSQL when --force let it past
+// the exclusive database lock (lockBypass set by acquireDatabaseLock).
+//
+// Why (FABLE-INFOSEC-HA-1 F1, decision D1): the KEK epoch fences a replica's
+// new encryptions once the key change commits, but a replica that is still
+// running on the old key files keeps ticking audit verification and writes
+// checkpoints under the old audit key; every replica on the new key then reads
+// the audit state as sticky BROKEN ("other key epoch"). As for the DEK
+// rotation, only the presence lock keeps the change away from live replicas on
+// other hosts, so --force cannot drop it here either. SQLite has one host and
+// keeps its own key-directory lock. Guards: rotate_kek_force_cross_replica_postgres_test.go
+// (pg-gated, both commands) and TestEveryKEKChangingAdminCommandRefusesForce
+// (every admin function that reaches PrepareKEKEpochChange calls this first).
+func refuseForcedKEKChange(cfg *config.Config, command string) error {
+	if lockBypass == "" {
+		return nil
+	}
+	if cfg.Storage.Type != "postgres" && cfg.Storage.Type != "postgresql" {
+		return nil
+	}
+	return fmt.Errorf("refusing `%s`: could not acquire this database's exclusive lock (%s), and --force cannot override it for a KEK change on PostgreSQL: "+
+		"a replica that is still running on the old key files keeps signing audit checkpoints under the old key, and audit verification then reads BROKEN on every replica. "+
+		"Run the key change offline: stop every server that uses this database (every replica, on every host), retry without --force, then start the replicas with the new key files; "+
+		"a lock left by a dead connection is released when PostgreSQL closes it (emergency SQL: %s)",
+		command, lockBypass, keyDirLockEmergencySQL)
+}

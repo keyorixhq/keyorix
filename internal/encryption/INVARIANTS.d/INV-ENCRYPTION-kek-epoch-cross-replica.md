@@ -28,4 +28,5 @@
   (`TestKEKEpoch_UnreadableDatabaseFailsClosed`, `_AbsentTableStillPasses`). **Not covered**: a server on the old key files that starts between the key files
   committing and the epoch swap (only a crash of the key-change command opens that window; the first
   start on the new key set closes it); audit checkpoint ticks of a replica fenced at runtime (a key
-  change next to a live replica needs the presence lock bypassed); server binaries predating the epoch.
+  change next to a live replica needs the presence lock bypassed, which `--force` no longer does
+  on PostgreSQL: INV-ENCRYPTION-kek-change-never-forced-on-postgres); server binaries predating the epoch.
