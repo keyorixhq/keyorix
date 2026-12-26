@@ -87,8 +87,10 @@ file's digest against the manifest.
 
 ### 3.2 Signing & trust
 
-- **`ed25519` update-signing keypair.** Private key lives only in the release/issuance
-  path (CI secret today; offline HSM-backed at scale). The **public key is embedded in
+- **`ed25519` update-signing keypair.** The private key is kept offline on the
+  custodian's machine and never enters this repository, CI secrets or a release runner
+  (custody decision of 2026-12-01, [operations/trust-key-custody.md](operations/trust-key-custody.md));
+  a hardware token or HSM is revisited before 1.0. The **public key is embedded in
   the binary at build time** and its fingerprint published out-of-band (website, docs) so
   customers can pin it independently of any download.
 - Verification trusts **only** the embedded pinned key (and its `key_id`), never a key
@@ -155,9 +157,11 @@ update signing). The verifier uses the **embedded license public key**.
 
 ### 4.3 Anti-abuse (proportionate)
 
-- Optional binding to a `deployment_id` minted at init, so a license can't be trivially
-  copied between unrelated deployments. Mismatch → warning + audit, **not** a shutdown
-  (consistent with fail-safe).
+- Optional binding to a `deployment_id`. Mismatch → warning + audit, **not** a shutdown
+  (consistent with fail-safe). *As built:* the id is not minted at init; the operator sets
+  `license.deployment_id` (server) or `--deployment-id` (CLI), so the binding is a label for
+  audit and support, not a copy control (ADR-065, amendment of 2026-12-25). A server-generated
+  id is an input to the open licence-engine decision.
 - Expiry + signature defeat forgery/replay; no phone-home means no exfiltration channel.
 
 ### 4.4 CLI surface
@@ -171,7 +175,7 @@ update signing). The verifier uses the **embedded license public key**.
 |---|---|
 | Tampered bundle / image swap | `ed25519` manifest signature + per-component sha256; verify trusts only the embedded pinned key. |
 | Downgrade / version skip | `no-downgrade` + `min_upgrade_from` enforced on import. |
-| Forged or replayed license | `ed25519` signature + `not_after` + optional `deployment_id` binding. |
+| Forged or replayed license | `ed25519` signature + `not_after`; the optional `deployment_id` binding is a label, not a copy control (4.3). |
 | Signing-key compromise | Private keys never shipped; rotation via embedded `key_id` + transition window; fingerprints published out-of-band. HSM-backed issuance at scale. |
 | License lapse bricks prod | Fail-safe degrade-to-baseline; never destructive. |
 
