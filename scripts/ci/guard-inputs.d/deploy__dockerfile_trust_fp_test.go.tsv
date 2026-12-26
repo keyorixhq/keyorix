@@ -1,0 +1,1 @@
+deploy/dockerfile_trust_fp_test.go	server/Dockerfile,.dockerignore	reads the server/Dockerfile RUN steps and .dockerignore to assert that the image build compares the built binary's trust keys with the fingerprint reference (TRUST-FP-RELEASE-1); runs nothing and reads no script
