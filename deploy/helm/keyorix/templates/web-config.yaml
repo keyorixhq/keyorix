@@ -42,6 +42,10 @@ data:
         {{- end }}
       }
 
+      # Access log without bearer values in URLs: setup-link token, OIDC code/state
+      # (keyorix.web.logMasking in _helpers.tpl; docs/operator/proxy-access-logs.md).
+      {{- include "keyorix.web.logMasking" . | nindent 6 }}
+
       # HSTS only behind a trusted TLS-terminating proxy (web.trustedProxies).
       {{- include "keyorix.web.hsts" . | nindent 6 }}
 
