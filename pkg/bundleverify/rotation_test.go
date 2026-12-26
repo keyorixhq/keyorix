@@ -39,7 +39,7 @@ func importV1Under2026(t *testing.T) string {
 	old, _ := rotationKeys()
 	dest := t.TempDir()
 	v1, _ := signedBundleWithKey(t, old, map[string]string{"charts/keyorix-1.0.0.tgz": "1", "images/server.tar": "1"}, "v1.0.0", "update-2026", "")
-	_, err := Import(bytes.NewReader(v1), registryOf(t, map[string]ed25519.PrivateKey{"update-2026": old}), dest, ImportOptions{})
+	_, err := Import(bytes.NewReader(v1), registryOf(t, map[string]ed25519.PrivateKey{"update-2026": old}), dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 	return dest
 }
@@ -59,7 +59,7 @@ func TestImportAfterRotation(t *testing.T) {
 	_, cur := rotationKeys()
 	reg := registryOf(t, map[string]ed25519.PrivateKey{"update-2027": cur})
 
-	res, err := Import(bytes.NewReader(v2Under2027(t)), reg, dest, ImportOptions{})
+	res, err := Import(bytes.NewReader(v2Under2027(t)), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err, "a bundle signed by the current key must import over history signed by a retired one")
 	assert.Equal(t, []string{"charts/keyorix-1.0.0.tgz"}, res.StaleRemoved)
 	b, err := os.ReadFile(filepath.Join(dest, "images", "server.tar"))
@@ -67,7 +67,7 @@ func TestImportAfterRotation(t *testing.T) {
 	assert.Equal(t, "2", string(b))
 
 	v3, _ := signedBundleWithKey(t, cur, map[string]string{"images/server.tar": "3"}, "v1.2.0", "update-2027", "")
-	_, err = Import(bytes.NewReader(v3), reg, dest, ImportOptions{})
+	_, err = Import(bytes.NewReader(v3), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 }
 
@@ -120,7 +120,7 @@ func TestImportAfterRotation_PreviousRecordStillChecked(t *testing.T) {
 			_, cur := rotationKeys()
 			reg := registryOf(t, map[string]ed25519.PrivateKey{"update-2027": cur})
 
-			_, err := Import(bytes.NewReader(v2Under2027(t)), reg, dest, ImportOptions{})
+			_, err := Import(bytes.NewReader(v2Under2027(t)), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 			require.ErrorIs(t, err, ErrPreviousManifest)
 			assert.Contains(t, err.Error(), `key-id "update-2026"`)
 			assert.Contains(t, err.Error(), "import into a new, empty --dest")

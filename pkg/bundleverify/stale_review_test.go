@@ -17,11 +17,11 @@ func importV1ThenV2(t *testing.T, dest string, v1, v2 map[string]string, between
 	t.Helper()
 	priv := fixedTestKey()
 	raw, reg := signedBundleWithKey(t, priv, v1, "v1.0.0", "k", "")
-	_, err := Import(bytes.NewReader(raw), reg, dest, ImportOptions{})
+	_, err := Import(bytes.NewReader(raw), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 	between()
 	raw, reg = signedBundleWithKey(t, priv, v2, "v1.1.0", "k", "")
-	return Import(bytes.NewReader(raw), reg, dest, ImportOptions{})
+	return Import(bytes.NewReader(raw), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 }
 
 // TestRemoveStaleFiles_AliasOfNewComponentKept: a stale path that is the same file as a
@@ -110,7 +110,7 @@ func TestImport_ResumesAfterCrashBetweenRecordAndMarker(t *testing.T) {
 	require.NoError(t, writeExternalInstallState(dest, "v1.0.0"))
 
 	raw, reg := signedBundleWithKey(t, priv, map[string]string{"a": "2"}, "v1.1.0", "k", "")
-	_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{})
+	_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 	v, _, _ := PersistedInstalledVersion(dest)
 	assert.Equal(t, "v1.1.0", v)
@@ -119,7 +119,7 @@ func TestImport_ResumesAfterCrashBetweenRecordAndMarker(t *testing.T) {
 	require.NoError(t, writeInstalledVersion(dest, "v1.0.0"))
 	require.NoError(t, writeExternalInstallState(dest, "v1.0.0"))
 	raw, reg = signedBundleWithKey(t, priv, map[string]string{"a": "3"}, "v1.2.0", "k", "")
-	_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{})
+	_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.ErrorIs(t, err, ErrPreviousManifest)
 }
 
@@ -150,7 +150,7 @@ func TestImport_PreviousRecordWithUncleanPathRefused(t *testing.T) {
 	_, err := importV1ThenV2(t, dest, map[string]string{"a": "1"}, map[string]string{"a": "2"}, func() {})
 	require.NoError(t, err)
 	for _, p := range []string{"../x", "a/../b", "/etc/passwd", installedVersionMarker} {
-		m := &Manifest{Version: "v1.1.0", KeyID: "k", ReleasedAt: time.Unix(1_700_000_000, 0),
+		m := &Manifest{Format: ManifestFormat, Product: Product, ServerVariant: VariantStandard, Version: "v1.1.0", KeyID: "k", ReleasedAt: time.Unix(1_700_000_000, 0),
 			Components: []Component{{Path: p, SHA256: strings.Repeat("0", 64)}}}
 		mb, err := m.MarshalCanonical()
 		require.NoError(t, err)
@@ -159,7 +159,7 @@ func TestImport_PreviousRecordWithUncleanPathRefused(t *testing.T) {
 		_, err = writeManifestRecord(dest, mb, sig)
 		require.NoError(t, err)
 		raw, reg := signedBundleWithKey(t, priv, map[string]string{"a": "3"}, "v1.2.0", "k", "")
-		_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{})
+		_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 		require.ErrorIs(t, err, ErrPreviousManifest, p)
 	}
 }
@@ -199,7 +199,7 @@ func TestImport_PartialCommitIsAfterCommit(t *testing.T) {
 
 	require.NoError(t, os.Chmod(locked, 0o700))
 	raw, reg := signedBundleWithKey(t, priv, map[string]string{"a": "2", "z/x": "2"}, "v1.1.0", "k", "")
-	_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{})
+	_, err = Import(bytes.NewReader(raw), reg, dest, ImportOptions{ServerVariant: VariantStandard})
 	require.NoError(t, err)
 	b, err := os.ReadFile(filepath.Join(dest, "z", "x"))
 	require.NoError(t, err)
