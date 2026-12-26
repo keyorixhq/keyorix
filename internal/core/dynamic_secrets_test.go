@@ -1085,8 +1085,14 @@ func TestDynamicSecrets_RealFactoryValidatesBackend(t *testing.T) {
 
 	for _, backend := range []string{"postgres", "mysql", "mongodb", "redis"} {
 		adminDSN := "admin:p@tcp(h:3306)/?tls=true"
-		if backend == "postgres" {
+		switch backend {
+		case "postgres":
 			adminDSN = "postgres://admin:p@h/app?sslmode=verify-full"
+		case "mongodb":
+			// Save now refuses a mongodb or redis DSN its parser rejects.
+			adminDSN = "mongodb://admin:p@h:27017/?tls=true"
+		case "redis":
+			adminDSN = "rediss://admin:p@h:6379/0"
 		}
 		_, err := c.CreateDynamicSecretConfig(context.Background(), &CreateDynamicSecretConfigRequest{
 			Name: backend + "-cfg", ProjectID: 1, EnvironmentID: 2, BackendType: backend, AdminDSN: adminDSN,
