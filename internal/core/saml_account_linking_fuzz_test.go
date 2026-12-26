@@ -316,8 +316,10 @@ func samlLinkVerdict(in samlLinkIn, relay string, obs samlLinkObs) string {
 	}
 	if obs.sessions == 0 && obs.sessionUser == 0 {
 		// An assertion with no subject and no email once blanks are trimmed is refused
-		// before any account is looked up, whatever the stored bindings say.
-		if strings.TrimSpace(in.sub) == "" && strings.TrimSpace(in.email) == "" {
+		// before any account is looked up, whatever the stored bindings say. It is only
+		// parsed after the login state is accepted: a callback whose state is refused
+		// (unknown relay, other provider, expired) never reaches the assertion.
+		if len(obs.parseIDs) > 0 && strings.TrimSpace(in.sub) == "" && strings.TrimSpace(in.email) == "" {
 			if !strings.Contains(obs.errText, "carried no subject or email") {
 				return "an assertion with neither subject nor email refused with another text: " + obs.errText
 			}
@@ -436,6 +438,7 @@ func FuzzCompleteSAMLAccountLinking(f *testing.F) {
 		{true, "new-sub", v, corp, 300, 11, true, 0, samlLinkRelay},            // legacy id names the subject, recorded owner differs
 		{true, "new-sub", b, corp, 300, 0, true, 0, samlLinkRelay},             // email of the bound account, another subject
 		{false, " ", " ", corp, 300, 11, true, 0, samlLinkRelay},               // blank subject and email: refused before any lookup
+		{false, "", "", corp, 300, 11, true, 0, "0"},                           // blank assertion, relay never issued: the state is refused first
 	} {
 		f.Add(s.trust, s.sub, s.email, s.rowProv, s.rowExp, s.extSel, s.live, s.stateSel, s.relay)
 	}
