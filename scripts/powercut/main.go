@@ -192,7 +192,7 @@ func loadStandardConfig(dbPath string, m mode) *config.Config {
 	if err != nil {
 		fatalf("config path: %v", err)
 	}
-	if err := os.WriteFile(cfgPath, []byte(b.String()), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(b.String()), 0o600); err != nil { // #nosec G703 -- cfgPath derives from the operator's own -db flag to this hand-run power-cut tool, no remote input
 		fatalf("write %s: %v", cfgPath, err)
 	}
 	cfg, err := config.Load(cfgPath)
