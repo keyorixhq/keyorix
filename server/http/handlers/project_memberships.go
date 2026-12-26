@@ -186,6 +186,10 @@ func (h *CatalogHandler) TransitionMembership(w http.ResponseWriter, r *http.Req
 			status = http.StatusForbidden
 		case strings.Contains(msg, "cannot transition"):
 			status = http.StatusConflict
+		case errors.Is(err, corestorage.ErrParentDeleted):
+			// Activation grants the role; the store refuses it at a missing or
+			// soft-deleted project (INFOSEC-LIVENESS-RECHECK-1, C13).
+			status, msg = http.StatusConflict, errGrantScopeGone
 		default:
 			log.Printf("Error transitioning membership %d for project %d: %v", membershipID, projectID, err)
 			msg = clientSafe(err)

@@ -5,7 +5,8 @@ package handlers
 // INFOSEC-LIVENESS-RECHECK-1 made the store refuse a role grant at a missing or
 // soft-deleted project, and a dynamic-secret config enable under a deleted project, with
 // storage.ErrParentDeleted. The routes with their own error switch did not know that
-// sentinel: AddProjectMember and UpdateProjectMember answered 500 "internal error", the
+// sentinel: AddProjectMember, UpdateProjectMember and the membership activate answered
+// 500 "internal error", the
 // access-request approve answered 500 when the refusal came from the grant's own
 // transaction, and SetConfigEnabled answered 400. Each is a state conflict: 409 with a
 // client-safe text, like the routes on the shared classifier.
@@ -68,8 +69,21 @@ func TestProjectMemberRoutes_GrantAtDeletedOrMissingProjectIs409(t *testing.T) {
 		return w
 	}
 
+	activate := func(projectID string, m *models.ProjectMembership) *httptest.ResponseRecorder {
+		mid := strconv.FormatUint(uint64(m.ID), 10)
+		r := withChiParams(withUserCtx(jsonReq(t, http.MethodPut, "/api/v1/projects/"+projectID+"/memberships/"+mid,
+			`{"action":"activate"}`)), map[string]string{"id": projectID, "membershipId": mid})
+		w := httptest.NewRecorder()
+		h.TransitionMembership(w, r)
+		return w
+	}
+	// Activating a membership grants its role and has no project pre-check of its own.
+	membership := &models.ProjectMembership{ProjectID: proj.ID, UserID: member.ID, Role: "gone_role", State: core.MembershipProvisioned, InvitedAt: time.Now()}
+	require.NoError(t, db.Create(membership).Error)
+
 	require.NoError(t, db.Delete(proj).Error)
 
+	t.Run("TransitionMembership activate/soft-deleted project", func(t *testing.T) { requireGrantScopeGone409(t, activate(pid, membership)) })
 	t.Run("AddProjectMember/soft-deleted project", func(t *testing.T) { requireGrantScopeGone409(t, add(pid)) })
 	t.Run("AddProjectMember/missing project", func(t *testing.T) { requireGrantScopeGone409(t, add("4242")) })
 	t.Run("UpdateProjectMember/soft-deleted project", func(t *testing.T) { requireGrantScopeGone409(t, update(pid)) })
