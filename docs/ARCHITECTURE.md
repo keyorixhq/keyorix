@@ -15,9 +15,10 @@ inside the server itself.
    `internal/config`, or any cloud SDK — a dependency-guard test
    (`cli/internal/depguard`) walks the real `go list -deps` graph on every CI run to
    prove it, not just a source grep. No local database mode: every command is a network
-   call. A CLI build checks the server's advertised API version and refuses or warns on
-   skew (`cli/internal/skew`) rather than silently calling a route the server doesn't
-   have.
+   call. The CLI reads the server's API epoch from the `Keyorix-Api-Version` header on
+   every response and prints at most one line naming the side to update; it never refuses
+   because of a version (ADR-108 Amendment 2). A route the server lacks gives "the server
+   does not know this command" (`cli/internal/apiclient/route_missing.go`).
 
 2. **Server (`server/`)** — one binary, two APIs: the human-facing REST API
    (`server/http`) and gRPC (`server/grpc`) for machine clients (SDKs, `keyorix-mcp`,

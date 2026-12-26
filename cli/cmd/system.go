@@ -83,7 +83,7 @@ Requires a connection to a server and system.read.`,
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -146,7 +146,7 @@ notifications for those expiring within 1 day. Requires system.write.`,
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -185,7 +185,7 @@ notifications for those expiring within 1 day. Requires system.write.`,
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}

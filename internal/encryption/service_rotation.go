@@ -130,6 +130,17 @@ func (s *Service) RotateDEKWithSweep(passphrase string, db *gorm.DB) (*SweepResu
 		return nil, fmt.Errorf("clear the redo marker of an earlier DEK rotation: %w", err)
 	}
 
+	// Leave a key-material row (the rotation protocol, keyMaterialMetadataKeys)
+	// in this database before dek.key.pending is staged. A database no server
+	// has started yet (rotate right after init) holds none, and a crash between
+	// the staging and the sweep commit then left a pending DEK that boot refused
+	// as another database's (ErrPendingDEKWithoutDEKEpoch) instead of moving it
+	// aside as an uncommitted rotation's. Committed on its own: the sweep
+	// transaction records it again.
+	if err := recordDEKRotationProtocol(db); err != nil {
+		return nil, fmt.Errorf("refusing to rotate: %w", err)
+	}
+
 	// Write gate (#4654, INV-ENCRYPTION-dek-sweep-holds-service-write-lock): hold
 	// s.mu for writing from before the sweep until the Service has swapped to the
 	// new DEK. Encrypt* read the pair (s.encryptionService, key version) under

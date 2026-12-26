@@ -515,10 +515,6 @@
   "type": "string"
  },
  {
-  "path": "minimum_cli_version",
-  "type": "string"
- },
- {
   "path": "notifications.email.broadcast_to",
   "type": "string"
  },

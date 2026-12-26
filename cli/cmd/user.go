@@ -172,7 +172,7 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 	}
 
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -316,7 +316,7 @@ func runUserGet(_ *cobra.Command, _ []string) error {
 		return errors.New("use only one of --id or --email")
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -396,7 +396,7 @@ func runUserUpdate(_ *cobra.Command, _ []string) error {
 	}
 
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -457,7 +457,7 @@ func runUserDelete(_ *cobra.Command, _ []string) error {
 		return usageErrorf("user id is required (use --id)")
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -505,7 +505,7 @@ func runUserList(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -603,7 +603,7 @@ var userRevokeSessionsCmd = &cobra.Command{
 			return usageErrorf("user id is required (use --id)")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -655,7 +655,7 @@ func init() {
 // session identity behind the configured bearer token (see this file's doc comment on --by).
 func runAccountStateChange(userID uint, action, verbing, pastTense string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -710,7 +710,7 @@ var userResendSetupLinkCmd = &cobra.Command{
 			return usageErrorf("user id is required (use --id)")
 		}
 		ctx := context.Background()
-		client, err := apiClientWithSkewCheck(ctx)
+		client, err := resolvedAPIClient(ctx)
 		if err != nil {
 			return err
 		}
@@ -796,7 +796,7 @@ func resolveUserArg(ctx context.Context, client *apiclient.ClientWithResponses, 
 
 func runUserReissueOneTimePassword(_ *cobra.Command, args []string) error {
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -870,7 +870,7 @@ func runUserSuspendInactive(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("--days must be greater than 0")
 	}
 	ctx := context.Background()
-	client, err := apiClientWithSkewCheck(ctx)
+	client, err := resolvedAPIClient(ctx)
 	if err != nil {
 		return err
 	}
