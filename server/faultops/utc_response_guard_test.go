@@ -60,7 +60,6 @@ var utcGuardSkippedRoutes = map[string]string{
 	"/static/*":                        "web UI bundle; static files",
 	"/favicon.ico":                     "web UI bundle; static file",
 	"/manifest.json":                   "web UI bundle; static file",
-	"/sw.js":                           "web UI bundle; static file",
 	"/auth/sso/{provider}/login":       "redirects to an external IdP; no response body",
 	"/auth/sso/{provider}/callback":    "needs an IdP authorization code; error path only",
 	"/auth/saml/{provider}/login":      "redirects to the IdP with a SAML AuthnRequest; no JSON body",

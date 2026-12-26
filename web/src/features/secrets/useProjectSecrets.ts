@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { secretsApi } from '../../services/secrets';
-import { queryKeys } from '../../lib/queryClient';
+import { queryKeys, SENSITIVE_GC_TIME } from '../../lib/queryClient';
 import { SecretType, SecretFormData } from '../../types';
 
 const ITEMS_PER_PAGE = 20;
@@ -84,6 +84,7 @@ export const useProjectSecrets = ({ projectId, environmentId }: UseProjectSecret
 
     const createMutation = useMutation({
         mutationFn: (d: any) => secretsApi.create(d),
+        gcTime: SENSITIVE_GC_TIME,
         onSuccess: () => {
             closeModal();
             invalidate();
@@ -96,6 +97,7 @@ export const useProjectSecrets = ({ projectId, environmentId }: UseProjectSecret
             if (value.trim()) updateData.value = value;
             return secretsApi.update(id, updateData);
         },
+        gcTime: SENSITIVE_GC_TIME,
         onSuccess: () => {
             closeModal();
             invalidate();
@@ -112,6 +114,7 @@ export const useProjectSecrets = ({ projectId, environmentId }: UseProjectSecret
 
     const rotateMutation = useMutation({
         mutationFn: ({ id, newValue }: { id: number; newValue: string }) => secretsApi.rotate(id, newValue),
+        gcTime: SENSITIVE_GC_TIME,
         onSuccess: () => {
             closeModal();
             invalidate();
