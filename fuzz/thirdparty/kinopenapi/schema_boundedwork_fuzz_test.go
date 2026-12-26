@@ -137,6 +137,7 @@ func FuzzOpenAPISchemaBoundedWork(f *testing.F) {
 	for _, sd := range kinSeeds() {
 		f.Add(sd.schema, sd.instance)
 	}
+	kinWarm() // unmetered one-time process state, so the first input is judged warm
 
 	f.Fuzz(func(t *testing.T, schemaJSON, instanceJSON []byte) {
 		if len(schemaJSON) > maxSchemaBytes || len(instanceJSON) > maxInstanceBytes {

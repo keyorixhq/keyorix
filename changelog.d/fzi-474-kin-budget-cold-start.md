@@ -1,0 +1,2 @@
+### Testing
+- **kin-openapi schema fuzz budget now holds for a cold worker.** The malloc ceiling of `FuzzOpenAPISchemaBoundedWork` was calibrated on warm samples, so the first schema in a fresh fuzz worker that reached the validator's error path read about 210 mallocs against a ceiling of 90, although the same call costs about 14 once warm. The one-time cost is now paid unmetered (`kinWarm`) and `TestKinSeedsFirstInputWithinBudgetInFreshProcess` measures every seed as the first call of its own process.
