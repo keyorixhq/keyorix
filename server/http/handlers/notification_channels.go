@@ -1,7 +1,7 @@
 // notification_channels.go — CRUD endpoints for runtime-managed outbound
-// notification channels (webhook/slack/teams/email). The router gates the CRUD
-// routes on alerts.write (the alert_operator role; system.write holders keep
-// access through the one-time backfill) and GET .../retry-policy on system.read.
+// notification channels (webhook/slack/teams/email). The router gates every
+// route, the retry-policy read included, on alerts.write (the alert_operator
+// role; system.write holders keep access through the one-time backfill).
 //
 // A channel URL is a bearer credential (Slack-style tokens live in the path),
 // so it is returned in full exactly once, in the create response (#3425).

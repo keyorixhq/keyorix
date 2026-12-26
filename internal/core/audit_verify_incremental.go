@@ -35,12 +35,17 @@ import (
 // requires holds, but rows modified after they were written were restored to
 // their certified originals (audit_seal_repair.go): the chain was tampered
 // with, nothing is missing; never valid again. A chain with both reads sealed.
+// Restarted: the chain was broken and restarted in a new segment (ADR-134,
+// audit_seal_restart.go); every closed segment verifies against its restart
+// record and the current one walks cleanly; never valid again, and it
+// outranks sealed and repaired.
 const (
 	AuditVerifyStatusValid     = "valid"
 	AuditVerifyStatusBroken    = "broken"
 	AuditVerifyStatusNotProven = "not_proven"
 	AuditVerifyStatusSealed    = "sealed"
 	AuditVerifyStatusRepaired  = "repaired"
+	AuditVerifyStatusRestarted = "restarted"
 )
 
 // Report modes.
@@ -188,6 +193,9 @@ func fullAuditVerifyReport(v *storage.AuditChainVerification) *AuditVerifyReport
 	switch {
 	case !v.Valid:
 		r.Status = AuditVerifyStatusBroken
+	case v.SealRestarts > 0:
+		r.Status = AuditVerifyStatusRestarted
+		r.StateReason = v.SealReason
 	case v.Seals > 0 && v.SealRepairs == v.Seals:
 		r.Status = AuditVerifyStatusRepaired
 		r.StateReason = v.SealReason
@@ -308,6 +316,7 @@ func (c *KeyorixCore) auditTailCheck(ctx context.Context, maxRows int, forWrite 
 		v.Reason = fmt.Sprintf("head of %s: %s", auditBaseLabel(cp), v.Reason)
 	}
 	v.Checkpointed = true
+	applyPurgedBreak(v, anchor) // #5926: the tail does not reach the purged rows
 	switch {
 	case hwTampered:
 		c.failCheckpoint(v, nil, hwReason)

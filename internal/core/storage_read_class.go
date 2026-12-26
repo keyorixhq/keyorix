@@ -61,6 +61,21 @@ func (e *storageReadFault) Unwrap() []error { return []error{ErrStorageReadUnava
 // (STORAGE-ERR-CLASS-4).
 type authorizeReadFault struct{ storageReadFault }
 
+// authorizeLookupFault classifies a failed read of an authorization lookup (role
+// resolution, role-scope discovery, the share term, owner membership, the ACL
+// walk): a fault is an authorizeReadFault whatever its shape, so the gates answer
+// 503 / Unavailable instead of the 403 / PermissionDenied of "no permission" (a
+// scan error is not connection-shaped, and IsAuthorizeTransient alone would leave
+// it a 403, #5972 / #5978). A positive not-found is a verdict on the row and is
+// returned as is: it still denies, with the answer it gave before. Never use it
+// for the request's TARGET read (STORAGE-ERR-CLASS-4, see authorizeReadFault).
+func authorizeLookupFault(err error) error {
+	if isPositiveNotFound(err) {
+		return err
+	}
+	return &authorizeReadFault{storageReadFault{cause: err}}
+}
+
 // isPositiveNotFound reports whether a storage read error is a definitive "no such
 // row": gorm.ErrRecordNotFound (which LocalStorage's getters wrap with %w even when
 // they prefix their own text) or one of the typed not-found sentinels. Anything

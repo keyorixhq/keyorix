@@ -743,6 +743,11 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 	if err := alterAuditEvents(db, exec); err != nil {
 		return err
 	}
+	// #6027: an older binary's append must not add a NULL hash_version row after
+	// a versioned one (upgrade call site: after alterAuditEvents adds the column).
+	if err := store.EnsureAuditHashVersionTrigger(db); err != nil {
+		return err
+	}
 
 	if err := alterSessionImpersonationColumns(db, exec); err != nil {
 		return err
@@ -1268,6 +1273,10 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 		}
 		// #3359: the retention-anchor layout trigger (fresh-install call site).
 		if err := store.EnsureAuditRetentionAnchorTrigger(tx); err != nil {
+			return err
+		}
+		// #6027: the audit hash version trigger (fresh-install call site).
+		if err := store.EnsureAuditHashVersionTrigger(tx); err != nil {
 			return err
 		}
 		// ADR-097: only after every migration step above has succeeded -- a crash

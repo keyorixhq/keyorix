@@ -39,7 +39,7 @@ var rawPathAPICallers = []string{
 // mistyped secret, and showing it is what the operator needs. Adding a name here
 // is a review decision: a secret's _FILE variable belongs in secretenv.
 var nonSecretFileEnvVars = map[string]string{
-	"KEYORIX_CA_FILE": "CLI trust anchor: the PEM CA bundle to trust (cli/cmd/client.go), public material",
+	"KEYORIX_CA_FILE": "CLI and keyorix-mcp trust anchor: the PEM CA bundle to trust (cli/cmd/client.go, internal/mcp/ca_file.go), public material",
 }
 
 // fileEnvRead is a call that reads an environment variable whose name ends in

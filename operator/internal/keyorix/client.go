@@ -19,37 +19,46 @@ import (
 // maxResponseBodyBytes caps how much of FetchValue's HTTP response body is ever
 // decoded (#428 follow-up). Without a cap, json.NewDecoder(resp.Body) buffers an
 // arbitrarily large (or gzip-bomb-expanded, since Go's transport auto-decompresses)
-// response fully into memory — and this operator runs as a single cluster-wide
-// singleton reconciler (see maxConcurrentReconciles in the controller package), so an
+// response fully into memory — and this operator runs as a single
+// singleton reconciler per release (see maxConcurrentReconciles in the controller package), so an
 // OOM here doesn't just fail one reconcile, it halts secret sync for every
-// KeyorixSecret in the cluster. Mirrors the same constant/idiom already used by
+// KeyorixSecret that instance watches. Mirrors the same constant/idiom already used by
 // internal/mcp/keyorix.go's getJSON for the identical by-reference value endpoint.
 const maxResponseBodyBytes = 10 << 20 // 10 MiB
 
 // ErrSecretGone is wrapped into the error FetchValue returns when the Keyorix server
-// AFFIRMATIVELY reports the referenced secret no longer exists or is no longer
-// accessible (HTTP 404 Not Found carrying details.reason "secret_not_found" — the
-// server's ref resolution already collapses "never existed" and "soft-deleted" into
-// that one 404; a 404 without the reason is not gone, see notFoundError — or HTTP
-// 403 Forbidden, meaning the
-// caller's own scope was denied for that specific reference, e.g. a revoked
-// machine-identity role). Callers use errors.Is(err, ErrSecretGone) to distinguish
-// this confirmed case from a transient failure (network error, timeout, 5xx) where
-// taking a destructive action on a previously synced target would cause an unnecessary
-// outage for workloads that depend on it.
+// AFFIRMATIVELY reports the referenced secret no longer exists for this caller: HTTP 404
+// Not Found carrying details.reason "secret_not_found" (the server's ref resolution
+// already collapses "never existed" and "soft-deleted" into that one 404; a 404 without
+// the reason is not gone, see notFoundError). Callers use errors.Is(err, ErrSecretGone)
+// to distinguish this confirmed case from every other failure (network error, timeout,
+// 5xx, 401, 403) where taking a destructive action on a previously synced target would
+// cause an unnecessary outage for workloads that depend on it.
 //
-// A 401 is deliberately NOT folded into ErrSecretGone: unlike 403, it says the bearer
-// token itself is invalid/expired, not that the referenced secret's own existence or
-// grant was checked and denied. It gets its own sentinel, ErrUnauthorized, below.
-var ErrSecretGone = errors.New("secret reference no longer exists or is not accessible")
+// A 403 is never ErrSecretGone, whatever its body says (ErrAccessDenied, below): no
+// server path's 403 proves a revocation, and a WAF, an ingress, a proxy or a network
+// rule answers 403 too. A 401 is not either (ErrUnauthorized, below).
+var ErrSecretGone = errors.New("secret reference no longer exists")
 
 // ErrUnauthorized is wrapped into the error FetchValue returns on HTTP 401, classified
 // from the response status alone (never from message text). A 401 says the operator's OWN
 // bearer token is invalid, expired or rotated; it says nothing about the referenced
-// secret or this workload's grant on it (that is a 403/404, see ErrSecretGone). The
+// secret or this workload's grant on it (see ErrAccessDenied and ErrSecretGone). The
 // controller therefore never wipes a target Secret on a 401: it keeps it, reports
 // KeyorixAuthFailed and retries with backoff until the credential is fixed.
 var ErrUnauthorized = errors.New("bearer token rejected (unauthorized)")
+
+// ErrAccessDenied is wrapped into the error FetchValue returns on an HTTP 403 that
+// carries none of the secret-state codes below (schedule, max-reads, suspended,
+// expired): an empty body, HTML, JSON without a code, or any other code or reason,
+// including a forged "secret_not_found" or "revoked". It is classified from the status
+// alone; the body is never echoed. Such a 403 does not prove the grant was revoked: no
+// server path's 403 does (K8SSYNC-GONE-1, #5869), and a WAF, an ingress, a proxy, a
+// network rule or a grant that is being repaired answers 403 as well. It is therefore
+// NOT ErrSecretGone: the controller keeps the target Secret whatever prunePolicy says,
+// reports KeyorixAccessDenied and retries with backoff (decision K8SSYNC-GONE-1-403 = a,
+// 2026-12-22: revoking access does not clear the cluster copy).
+var ErrAccessDenied = errors.New("access refused (HTTP 403) without a recognised reason")
 
 // ErrSecretUnavailable is wrapped into the error FetchValue returns when the server
 // answers that the referenced secret exists and this token may read it, but the
@@ -191,8 +200,8 @@ func refuseRedirect(req *http.Request, _ []*http.Request) error {
 // underlying connection can be returned to net/http's keep-alive pool instead
 // of being torn down. FetchValue used to defer a bare resp.Body.Close() and
 // return without reading the body on every one of its five error branches
-// (404/403/401/400/>=400) — this operator is a single cluster-wide singleton
-// reconciler (see the maxResponseBodyBytes doc comment above), so an
+// (404/403/401/400/>=400) — this operator is a single singleton
+// reconciler per release (see the maxResponseBodyBytes doc comment above), so an
 // unnecessarily torn-down connection on every error response is not free.
 func drainAndClose(resp *http.Response) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBodyBytes))
@@ -323,13 +332,12 @@ func (c *Client) FetchValueInfo(ctx context.Context, ref string) (Value, error) 
 		// 404 too, and reading those as gone would wipe a working target Secret.
 		return Value{}, notFoundError(resp, ref)
 	case resp.StatusCode == http.StatusForbidden:
-		// Distinct from 401: this means the request was authenticated but the
-		// caller's own scope/grant for THIS reference was denied — e.g. a revoked
-		// machine-identity role. Treated the same as "gone". (A schedule refusal is
-		// also a 403 but carries its own code, handled above.)
-		return Value{}, fmt.Errorf("secret reference %q forbidden (HTTP 403) — access revoked: %w", ref, ErrSecretGone)
+		// Not gone (ErrAccessDenied): a 403 without one of the codes above may come from
+		// a proxy, a WAF or a network rule in front of Keyorix, and even the server's own
+		// 403 does not prove a revocation. The target Secret is kept.
+		return Value{}, fmt.Errorf("secret reference %q refused (HTTP 403, no recognised reason): %w", ref, ErrAccessDenied)
 	case resp.StatusCode == http.StatusUnauthorized:
-		// Unlike 403, a 401 says the token itself is invalid/expired — it says
+		// A 401 says the token itself is invalid/expired — it says
 		// nothing about whether the referenced secret still exists or is still
 		// permitted, so this must NOT be treated as ErrSecretGone. It is wrapped as
 		// ErrUnauthorized (see its doc comment); the controller keeps the target Secret.

@@ -10,6 +10,15 @@ export interface AuditLogEntry {
     timestamp: string;
 }
 
+/**
+ * The one notice of a response that returns audit events once the audit chain
+ * was restarted after a break (ADR-134 D7): the closed, broken segments. Absent
+ * on a chain never restarted. No per-row flag exists; this is the only signal.
+ */
+export interface AuditIntegrityNotice {
+    message: string;
+}
+
 export const useAuditLog = (params?: {
     page?: number;
     pageSize?: number;
@@ -50,6 +59,7 @@ interface AuditFeedPage {
     total?: number | undefined;
     totalExact?: boolean;
     nextCursor?: string;
+    integrityNotice?: AuditIntegrityNotice | undefined;
 }
 
 /**
@@ -106,6 +116,7 @@ export const useAuditLogFeed = (params?: AuditFeedParams) => {
                 total: data.total,
                 totalExact: data.total_exact,
                 nextCursor: data.next_cursor ?? undefined,
+                integrityNotice: data.integrity_notice ?? undefined,
             };
         },
         getNextPageParam: (last) => last.nextCursor || undefined,
@@ -117,6 +128,8 @@ export const useAuditLogFeed = (params?: AuditFeedParams) => {
     return {
         entries: pages.flatMap((p) => p.logs),
         total: pages[0]?.total,
+        // The newest response's notice: a restart seen on any page stays shown.
+        integrityNotice: [...pages].reverse().find((p) => p.integrityNotice)?.integrityNotice,
         totalExact: pages[0]?.totalExact ?? true,
         isLoading: query.isLoading,
         error: query.error,

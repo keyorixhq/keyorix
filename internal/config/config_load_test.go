@@ -44,16 +44,16 @@ func TestLoadMissingFile(t *testing.T) {
 	require.Error(t, err)
 }
 
-// An absent session block falls back to the historic 24h access window and no
-// absolute ceiling, so existing installs keep their old behaviour.
+// An absent session block falls back to the historic 24h access window under the
+// 12h absolute ceiling (ADR-135 D1).
 func TestSessionConfigDefaults(t *testing.T) {
 	var c SessionConfig // zero value = block absent
 	assert.Equal(t, 24*time.Hour, c.GetAccessTTL())
-	assert.Equal(t, time.Duration(0), c.GetAbsoluteTTL(), "no ceiling by default")
+	assert.Equal(t, 12*time.Hour, c.GetAbsoluteTTL(), "12h ceiling by default")
 }
 
-// A configured session block is parsed; invalid/non-positive values fall back to
-// the access-TTL default and to "no ceiling" respectively.
+// A configured session block is parsed; invalid values fall back to the defaults
+// (24h access window, 12h ceiling). Only an explicit "0" turns the ceiling off.
 func TestSessionConfigParsing(t *testing.T) {
 	c := SessionConfig{AccessTTL: "30m", AbsoluteTTL: "12h"}
 	assert.Equal(t, 30*time.Minute, c.GetAccessTTL())
@@ -61,7 +61,7 @@ func TestSessionConfigParsing(t *testing.T) {
 
 	bad := SessionConfig{AccessTTL: "nonsense", AbsoluteTTL: "nonsense"}
 	assert.Equal(t, 24*time.Hour, bad.GetAccessTTL(), "invalid access TTL → default")
-	assert.Equal(t, time.Duration(0), bad.GetAbsoluteTTL(), "invalid absolute TTL → no ceiling")
+	assert.Equal(t, 12*time.Hour, bad.GetAbsoluteTTL(), "invalid absolute TTL → the 12h default, not no ceiling")
 
 	zero := SessionConfig{AbsoluteTTL: "0"}
 	assert.Equal(t, time.Duration(0), zero.GetAbsoluteTTL(), `"0" → no ceiling`)

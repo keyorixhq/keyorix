@@ -227,7 +227,7 @@ type SSOLoginState struct {
 	// replays it on the token exchange so an intercepted authorization code cannot be
 	// redeemed without it. Empty for SAML logins and for OIDC state rows created before
 	// PKCE was added (CompleteSSO then omits the verifier, preserving the prior flow).
-	CodeVerifier string
+	CodeVerifier string    `json:"-"`
 	ExpiresAt    time.Time `gorm:"index"`
 	CreatedAt    time.Time
 }
@@ -599,7 +599,7 @@ type MFASecret struct {
 type MFARecoveryCode struct {
 	ID       uint   `gorm:"primaryKey"`
 	UserID   uint   `gorm:"index"`
-	CodeHash string `gorm:"index"`
+	CodeHash string `gorm:"index" json:"-"`
 	UsedAt   *time.Time
 }
 
@@ -1339,6 +1339,12 @@ type DynamicSecretLease struct {
 	IssuedAt       time.Time
 	ExpiresAt      time.Time `gorm:"index:idx_lease_status_expiry"`
 	RevokedAt      *time.Time
+	// IssuedByUserID / IssuedByMachineIdentityID name who issued the lease (ADR-061
+	// Amendment 1 §4): at most one is set. Revoke-own compares them with the caller.
+	// NULL on a lease issued before the columns existed (or by an epoch-15 replica):
+	// such a lease is nobody's own, so only a secrets.write holder can revoke it.
+	IssuedByUserID            *uint
+	IssuedByMachineIdentityID *uint `gorm:"index"`
 }
 
 // BeforeSave normalises ExpiresAt to UTC so SQLite string comparisons are
@@ -1702,7 +1708,15 @@ type AuditEvent struct {
 	// and (machine_identity_id, event_time) cost every audit INSERT a btree
 	// update. A "everything this identity did" view must build its index
 	// CONCURRENTLY (see store.AuditListIndexes) when it is added.
+	// Hashed from hash version 3 on (HashVersion); outside the chain on a NULL row.
 	MachineIdentityID *uint
+
+	// HashVersion selects the encoding EntryHash was computed with (ADR-029
+	// amendment "hash version 3", store's audit_chain_hash_version.go). NULL is a
+	// legacy row (the v2 TLV or the pre-#1452 encoding); 3 adds the domain tag and
+	// MachineIdentityID. Every append writes the current version, whatever the
+	// caller set; rows are never re-versioned in place.
+	HashVersion *int16 `gorm:"type:smallint"`
 
 	// RequestID is the server-minted id of the HTTP request that wrote the row
 	// (logging.ServerRequestID), for joining an audit row with that request's log

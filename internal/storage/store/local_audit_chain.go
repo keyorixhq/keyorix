@@ -225,15 +225,25 @@ func ComputeAuditEntryHash(e *models.AuditEvent, prevHash string) string {
 // severe, pointless performance regression with no security benefit, since
 // the threat model here is "detect tampering," not "resist offline brute-
 // forcing a stored hash." See the `write` closure below.
+//
+// The encoding is chosen by e.HashVersion (audit_chain_hash_version.go): NULL
+// is the v2 TLV above, 3 adds the domain tag in front and machine_identity_id
+// at the end. A version outside the registry has no encoding and gives "",
+// which equals no stored entry_hash of a chained row.
 func computeAuditEntryHash(e *models.AuditEvent, prevHash string) string {
-	return auditEntryHashOver(prevHash, auditEntryHashTail(e))
+	head, tail, ok := auditEntryHashParts(e)
+	if !ok {
+		return ""
+	}
+	return auditEntryHashOver(head, prevHash, tail)
 }
 
 // auditEntryHashOver is computeAuditEntryHash given the encoded fields: SHA-256
-// over the length-prefixed prevHash followed by tail (auditEntryHashTail).
+// over head, the length-prefixed prevHash and tail (auditEntryHashParts).
 // auditLinkedInsertSQL computes the same bytes in Postgres.
-func auditEntryHashOver(prevHash string, tail []byte) string {
+func auditEntryHashOver(head []byte, prevHash string, tail []byte) string {
 	h := sha256.New()
+	h.Write(head)
 	var lenBuf [8]byte
 	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(prevHash)))
 	h.Write(lenBuf[:])
@@ -277,9 +287,10 @@ func auditEntryHashTail(e *models.AuditEvent) []byte {
 	write(uptr(e.ActingAs))
 	write(strconv.FormatBool(e.Impersonation))
 	write(e.ActorType)
-	// MachineIdentityID and RequestID are deliberately not hashed. RequestID is an
-	// advisory correlation field outside the chain (docs/specs/audit-request-id.md
-	// §5); TestAuditEntryHash_IgnoresRequestID pins that.
+	// RequestID is deliberately not hashed: an advisory correlation field outside
+	// the chain (docs/specs/audit-request-id.md §5); TestAuditEntryHash_IgnoresRequestID
+	// pins that. MachineIdentityID is hashed from version 3 on, after this tail
+	// (auditEntryHashParts), never on a NULL-version row.
 	return b
 }
 
@@ -313,6 +324,9 @@ func normalizeAuditEventForHash(event *models.AuditEvent) {
 		t := true
 		event.Success = &t
 	}
+
+	// Every append is hashed and stored at the current hash version.
+	stampAuditHashVersion(event)
 }
 
 // stampAuditRequestID sets event.RequestID to the request id the server minted for
@@ -1040,12 +1054,14 @@ func (ls *LocalStorage) VerifyAuditChainSegment(ctx context.Context, seg storage
 	firstBatch := seg.AfterID == 0
 	anchor := seg.Anchor
 
+	versions := newAuditHashVersionWalk(nil)
 	if seg.AfterID > 0 {
-		broke, err := ls.pinAuditChainSeed(ctx, seg, result)
+		seed, broke, err := ls.pinAuditChainSeed(ctx, seg, result)
 		if err != nil || broke {
 			return result, err
 		}
 		prevHash, started, lastID, headID = seg.SeedHash, true, seg.AfterID, seg.AfterID
+		versions = newAuditHashVersionWalk(seed)
 	}
 
 	walked := 0
@@ -1091,7 +1107,7 @@ func (ls *LocalStorage) VerifyAuditChainSegment(ctx context.Context, seg storage
 				started = true
 			}
 		}
-		newPrev, newHead, newStarted, broke := verifyBatchEvents(batch, prevHash, started, result)
+		newPrev, newHead, newStarted, broke := verifyBatchEvents(batch, prevHash, started, versions, result)
 		if broke {
 			result.LinkBroken = seg.AfterID == 0 && result.Reason == auditLinkMismatchReason
 			return result, nil
@@ -1172,29 +1188,41 @@ func auditRowsOutsideWalkReason(held, want int64, lastID uint) string {
 // pinAuditChainSeed checks a segment's seed row before the walk continues past
 // it: the row must still exist, carry the entry_hash it was certified or last
 // verified with, and recompute from its own stored fields. broke reports a
-// failure already recorded on result.
-func (ls *LocalStorage) pinAuditChainSeed(ctx context.Context, seg storage.AuditChainSegment, result *storage.AuditChainVerification) (broke bool, err error) {
-	var seed models.AuditEvent
-	err = ls.db.WithContext(ctx).Where("id = ?", seg.AfterID).Take(&seed).Error
+// failure already recorded on result. The seed is returned so the walk after
+// it knows whether versioned rows have begun (auditHashVersionWalk).
+func (ls *LocalStorage) pinAuditChainSeed(ctx context.Context, seg storage.AuditChainSegment, result *storage.AuditChainVerification) (seed *models.AuditEvent, broke bool, err error) {
+	seed = &models.AuditEvent{}
+	err = ls.db.WithContext(ctx).Where("id = ?", seg.AfterID).Take(seed).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		brokenChain(result, seg.AfterID, fmt.Sprintf(
 			"audit event #%d, the certified/verified starting point of this walk, is missing (rows removed outside a sanctioned purge)", seg.AfterID))
-		return true, nil
+		return nil, true, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if seed.EntryHash != seg.SeedHash {
 		brokenChain(result, seg.AfterID, fmt.Sprintf(
 			"audit event #%d hash differs from the value it was certified/verified with (row rewritten)", seg.AfterID))
-		return true, nil
+		return nil, true, nil
 	}
-	if computeAuditEntryHash(&seed, seed.PrevHash) != seed.EntryHash {
+	genesis, broke, err := ls.pinAuditGenesisSeed(ctx, seg, seed, result)
+	if err != nil || broke {
+		return nil, broke, err
+	}
+	if genesis {
+		return seed, false, nil // versioned: the rows after it must be version 3
+	}
+	if reason := newAuditHashVersionWalk(nil).check(seed); reason != "" {
+		brokenChain(result, seg.AfterID, fmt.Sprintf("audit event #%d: %s", seg.AfterID, reason))
+		return nil, true, nil
+	}
+	if computeAuditEntryHash(seed, seed.PrevHash) != seed.EntryHash {
 		brokenChain(result, seg.AfterID, fmt.Sprintf(
 			"audit event #%d no longer recomputes to its entry_hash, so its contents changed after it was written (event modified)", seg.AfterID))
-		return true, nil
+		return nil, true, nil
 	}
-	return false, nil
+	return seed, false, nil
 }
 
 // MigrateAuditChainEncoding re-derives entry_hash/prev_hash for every chained
@@ -1336,6 +1364,7 @@ func (ls *LocalStorage) MigrateAuditChainEncoding(ctx context.Context, dryRun bo
 // both formats, and refusing that would push operators toward a force flag.
 func refuseIfAuditChainBroken(tx *gorm.DB, anchor *storage.AuditChainAnchor) error {
 	prevHash := auditGenesisHash
+	versions := newAuditHashVersionWalk(nil)
 	started := false
 	firstBatch := true
 	var lastID uint
@@ -1373,6 +1402,9 @@ func refuseIfAuditChainBroken(tx *gorm.DB, anchor *storage.AuditChainAnchor) err
 		for _, e := range batch {
 			if !started {
 				if e.EntryHash == "" {
+					if reason := auditUnchainedVersionReason(e); reason != "" {
+						return fmt.Errorf("%w: event %d: %s. Investigate before migrating", storage.ErrAuditChainReencodeRefused, e.ID, reason)
+					}
 					continue // leading unchained (pre-ADR-029) rows
 				}
 				started = true
@@ -1381,6 +1413,10 @@ func refuseIfAuditChainBroken(tx *gorm.DB, anchor *storage.AuditChainAnchor) err
 				return fmt.Errorf("%w: event %d has no entry_hash, so "+
 					"chain data was removed after it was written. Re-encoding would rewrite the chain around "+
 					"this gap and produce a chain that verifies. Investigate before migrating", storage.ErrAuditChainReencodeRefused, e.ID)
+			}
+			if reason := versions.check(e); reason != "" {
+				return fmt.Errorf("%w: event %d: %s. Re-encoding would re-hash the row under the version it now "+
+					"carries and leave the chain verifying. Investigate before migrating", storage.ErrAuditChainReencodeRefused, e.ID, reason)
 			}
 			if e.PrevHash != prevHash {
 				return fmt.Errorf("%w: event %d's prev_hash does not link "+
@@ -1433,10 +1469,14 @@ const auditLinkMismatchReason = "prev_hash does not link to the preceding event 
 // verifyBatchEvents processes one page of audit events against the running hash chain.
 // Returns the new prevHash, the last verified headID, the updated started flag, and
 // whether a chain break was detected (in which case result is already marked broken).
-func verifyBatchEvents(batch []*models.AuditEvent, prevHash string, started bool, result *storage.AuditChainVerification) (newPrev string, headID uint, newStarted bool, broke bool) {
+func verifyBatchEvents(batch []*models.AuditEvent, prevHash string, started bool, versions *auditHashVersionWalk, result *storage.AuditChainVerification) (newPrev string, headID uint, newStarted bool, broke bool) {
 	for _, e := range batch {
 		if !started {
 			if e.EntryHash == "" {
+				if reason := auditUnchainedVersionReason(e); reason != "" {
+					brokenChain(result, e.ID, reason)
+					return prevHash, headID, started, true
+				}
 				result.UnchainedEvents++
 				continue
 			}
@@ -1444,6 +1484,10 @@ func verifyBatchEvents(batch []*models.AuditEvent, prevHash string, started bool
 		}
 		if e.EntryHash == "" {
 			brokenChain(result, e.ID, "missing entry hash on a chained event (chain data removed)")
+			return prevHash, headID, started, true
+		}
+		if reason := versions.check(e); reason != "" {
+			brokenChain(result, e.ID, reason)
 			return prevHash, headID, started, true
 		}
 		if e.PrevHash != prevHash {
@@ -1466,7 +1510,7 @@ func verifyBatchEvents(batch []*models.AuditEvent, prevHash string, started bool
 			// that someone had tampered with their audit log after an ordinary
 			// upgrade. Now the row is tested against the old encoding and the
 			// two are reported as what they are.
-			if ComputeAuditEntryHashPre1452(e, e.PrevHash) == e.EntryHash {
+			if e.HashVersion == nil && ComputeAuditEntryHashPre1452(e, e.PrevHash) == e.EntryHash {
 				brokenChain(result, e.ID, "this row's entry_hash is valid under the old audit-hash "+
 					"format but not the current one — the chain has not been re-encoded since the "+
 					"2026-08-16 format change. This is an un-migrated upgrade, NOT evidence of tampering: "+

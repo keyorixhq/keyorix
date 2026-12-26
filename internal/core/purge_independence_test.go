@@ -34,6 +34,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
@@ -43,7 +44,7 @@ import (
 func newPurgeIndependenceCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 	t.Helper()
 	db := sqlitetest.OpenWithDialector(t, "purgeindependence_", sqlite.Open, &gorm.Config{})
-	require.NoError(t, db.AutoMigrate(models.AllTestModels()...))
+	require.NoError(t, db.AutoMigrate(storage.AllModels()...))
 	return NewKeyorixCore(store.NewLocalStorage(db)), db
 }
 

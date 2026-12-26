@@ -125,6 +125,15 @@ func authorizeScoped(ctx context.Context, cs *core.KeyorixCore, actor *intercept
 // an authorization lookup: the credential-lookup mapping's style, no error detail.
 const authorizeUnavailableMessage = "authorization temporarily unavailable, please retry"
 
+// authorizeUnavailable is the Unavailable status for a transient failure of an
+// authorization lookup. The status carries the fixed message only; the driver cause
+// (core.StorageReadFaultDetail) goes to the server log, since a classified read fault
+// renders as a fixed sentence and would otherwise leave the operator nothing (#5978).
+func authorizeUnavailable(err error) error {
+	log.Printf("authorization lookup failed, refusing (gRPC Unavailable): %s", core.StorageReadFaultDetail(err))
+	return status.Error(codes.Unavailable, authorizeUnavailableMessage)
+}
+
 // authorizeRefusal is the status for an authorization lookup that did not allow:
 // codes.Unavailable when err is a transient storage failure
 // (core.IsAuthorizeTransient: the client should retry), otherwise
@@ -138,7 +147,7 @@ func authorizeRefusal(ctx context.Context, err error, deniedMsg string) error {
 	}
 	if core.IsAuthorizeTransient(ctx, err) {
 		core.NoteSecretReadDenial(ctx, core.SecretReadDeniedInternalError)
-		return status.Error(codes.Unavailable, authorizeUnavailableMessage)
+		return authorizeUnavailable(err)
 	}
 	log.Printf("WARNING: authorization lookup failed, denying: error=%q", err.Error())
 	return status.Error(codes.PermissionDenied, deniedMsg)
@@ -228,7 +237,7 @@ func enforceProjectMFA(ctx context.Context, cs *core.KeyorixCore, actor *interce
 	}
 	if required {
 		return status.Error(codes.PermissionDenied,
-			"this project requires multi-factor authentication; sign in with a second factor (enrol one first if you have none) to access it")
+			core.ProjectMFARequiredMessage)
 	}
 	return nil
 }

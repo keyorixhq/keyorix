@@ -78,7 +78,10 @@ an enrolled passkey) is required for password sign-in by default (`security.requ
 on unless set to false). Existing installations get a 30-day grace window after
 upgrade. Either factor satisfies the mandate, and the mandate
 can be scoped to a single sensitive project even when the global policy is off
-(ADR-037). Password policy, short-lived sessions with an optional absolute
+(ADR-037). Such a project admits only a session that carries a second factor:
+one opened with it, or an SSO session whose user then confirmed a TOTP code or
+passkey held by Keyorix (ADR-135); the identity provider's own MFA is not
+trusted for this. Password policy, short-lived sessions with an optional absolute
 lifetime ceiling (see "How long do sessions last?" below), and first-login
 password-change enforcement are also shipped.
 
@@ -92,11 +95,10 @@ is untouched), and **every** action under it is tagged in the audit log with
 
 **How long do sessions last?**
 Configurable. Access tokens have a TTL (`session.access_ttl`, default 24h) and an
-optional **absolute lifetime ceiling** (`session.absolute_ttl`) that token refresh
-cannot extend. The built-in default has no ceiling, so a session can be refreshed
-indefinitely until you set one (short-lived is opt-in). When `absolute_ttl` is set, a session ends at that
-ceiling even if `access_ttl` is longer. The shipped config template sets
-`absolute_ttl: "12h"`, so a session ends 12 hours after sign-in. Active sessions are listable and individually revocable.
+**absolute lifetime ceiling** (`session.absolute_ttl`, default 12h) that token refresh
+cannot extend, so by default a session ends 12 hours after sign-in, even though `access_ttl` is longer.
+Setting `absolute_ttl: "0"` removes the ceiling (a session can then be refreshed indefinitely); the
+server warns about that at start-up. Active sessions are listable and individually revocable.
 
 **What is your password policy?**
 Configurable: minimum length, character-class complexity, reject-personal-info,
@@ -177,6 +179,16 @@ We would rather tell you these up front than have you find them:
   (default off); it hard-deletes soft-deleted records past
   `soft_delete.retention_days` and skips a tick while a legal hold applies. With
   it off, soft-deleted records are kept until you purge them.
+- **A purge removes data from the live database only.** What we promise about
+  deleting a secret, in full: "A deleted secret can be restored for the
+  retention period (30 days by default). After that, if the purge job is
+  enabled (it is off by default), the secret and all its versions are removed
+  from the live database. Copies remain in every backup taken before the purge,
+  for as long as you keep those backups, and in any system the value was
+  exported or synced to. The audit trail keeps the record that the secret
+  existed and who used it." Old versions are kept until the secret is purged,
+  and audit rows keep naming a purged user. Details:
+  [data lifecycle](../data-lifecycle.md).
 - *(Not a gap)* **PAT per-token permission scoping** is shipped (ADR-042): a
   personal access token can be minted with a restricted permission/scope subset
   of its owner's, rather than always inheriting the owner's full authority.

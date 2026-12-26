@@ -15,6 +15,21 @@ Keyorix needs one privileged connection, used only to create and drop the tempor
 Give it only that: for example `CREATEROLE`, plus the ability to grant the specific privileges
 you will hand out. Do not use a superuser.
 
+**PostgreSQL 16 or later: set `createrole_self_grant` for this role, or revoke fails.** Since
+version 16 a `CREATEROLE` role that creates a role gets admin rights over it but cannot use its
+privileges, so Keyorix cannot clean up what the template granted and `DROP ROLE` is refused. The
+symptom is `keyorix dynamic-secret revoke` answering `HTTP 502`, the lease turning to
+`revoke_failed`, and the credential still logging in until its expiry. Until
+[#6124](https://github.com/keyorixhq/keyorix/issues/6124) is fixed, run this once, before the first
+`issue`:
+
+```sql
+ALTER ROLE keyorix_admin SET createrole_self_grant = 'inherit, set';
+```
+
+It applies to the admin's next connection. A role issued earlier needs
+`GRANT <role> TO keyorix_admin WITH INHERIT TRUE, SET TRUE;` by hand before its revoke works.
+
 ## 2. Register the target (project admin)
 
 The admin connection string is never a command-line flag, so it does not land in shell history.
@@ -31,8 +46,12 @@ keyorix dynamic-secret create \
   --default-ttl 900 --max-ttl 3600 --max-active-leases 20
 ```
 
-`{{name}}` is replaced with the generated role name. Keyorix encrypts the connection string at
-rest and never returns it. `--max-ttl` is a hard ceiling and `--max-active-leases` limits how
+`{{name}}` is replaced with the generated role name, `kx_dyn_` plus random letters and digits. The
+role is created with `LOGIN` and nothing else, so the template must grant everything the
+application needs. If the database does not let `PUBLIC` connect (many hardened setups revoke
+it), add `GRANT CONNECT ON DATABASE payments TO {{name}};`, and `GRANT USAGE ON SCHEMA public TO
+{{name}};` for a schema `PUBLIC` cannot use; without them the credential is issued but the login is
+refused. Keyorix encrypts the connection string at rest and never returns it. `--max-ttl` is a hard ceiling and `--max-active-leases` limits how
 many credentials can exist at once.
 
 The connection must verify the database server's certificate: use `sslmode=verify-full`
@@ -45,6 +64,12 @@ with `dynamic_secrets.insecure_allow_plaintext_dynamic_secret_transport: true`; 
 issue and connection is then audited or logged with a WARNING. A config stored before this rule
 keeps issuing for one release with a WARNING and an audit event on every issue
 ([UPGRADING.md §6zt](UPGRADING.md#6zt-postgresql-and-mysql-dynamic-secret-admin_dsns-must-verify-the-server-certificate)).
+
+A database on a private, loopback or link-local address (which is what `db.internal` usually is) is
+refused as well, to keep the server from being pointed at your internal network. The operator opts
+in once, for every dynamic-secret backend, with
+`dynamic_secrets.insecure_allow_private_network_dynamic_secret_targets: true` in the server config
+(see [CONFIGURATION.md](CONFIGURATION.md)).
 
 The server also refuses connection-string options that read a file on the Keyorix server (such as
 `sslrootcert` or `tlsCAFile`) or that use the server's own ambient credentials. If a config stops
@@ -86,8 +111,10 @@ This tests the whole path, not only that the feature exists.
 
 ## Notes
 
-- Revoking a lease drops the role. Sessions that were already open may need to be ended
-  separately, depending on your PostgreSQL setup; check this in your environment.
+- Revoking a lease ends the role's open sessions and then drops it: a session that was running
+  a query when its lease was revoked was cut off (`terminating connection due to administrator
+  command`). On PostgreSQL 16 or later this holds only with the `createrole_self_grant` setting
+  from section 1.
 - Combine this with a workload identity (see
   [Kubernetes ServiceAccount authentication](./k8s-serviceaccount-auth.md)) so the application
   needs no stored Keyorix token either.

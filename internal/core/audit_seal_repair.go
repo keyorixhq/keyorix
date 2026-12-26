@@ -17,8 +17,8 @@
 // REPAIRED, exit 5), never valid; with an accepted loss as well, "sealed".
 //
 // This file holds the record and its write sequence (ApplyAuditRowRepair).
-// The command and the checks before it writes (offline, two people, the pin,
-// the original's hash, the plan: ADR §5.1-5.2) are `admin audit repair-row`.
+// The command and the checks before it writes (offline, two typed names, the
+// pin, the original's hash, the plan: ADR §5.1-5.2) are `admin audit repair-row`.
 package core
 
 import (
@@ -61,7 +61,9 @@ type AuditSealRepairRow struct {
 
 // AuditRowContent is the canonical form of an audit row kept in a repair
 // record: every field the entry hash covers (event_time as Unix microseconds,
-// as the hash encodes it), the two hashes, and the machine identity.
+// as the hash encodes it), the two hashes, the machine identity and the hash
+// version. hash_version is omitted when NULL, so a legacy row's form (and the
+// digest of a record of it) is what it was before the column existed.
 type AuditRowContent struct {
 	ID                uint   `json:"id"`
 	EventType         string `json:"event_type"`
@@ -80,6 +82,7 @@ type AuditRowContent struct {
 	MachineIdentityID *uint  `json:"machine_identity_id"`
 	PrevHash          string `json:"prev_hash"`
 	EntryHash         string `json:"entry_hash"`
+	HashVersion       *int16 `json:"hash_version,omitempty"`
 }
 
 // auditRowContentOf is e's canonical form.
@@ -87,7 +90,7 @@ func auditRowContentOf(e *models.AuditEvent) AuditRowContent {
 	return AuditRowContent{ID: e.ID, EventType: e.EventType, UserID: e.UserID, SecretNodeID: e.SecretNodeID, ProjectID: e.ProjectID,
 		IPAddress: e.IPAddress, Description: e.Description, Success: e.Success, EventTimeMicros: e.EventTime.UnixMicro(), Diff: e.Diff,
 		ImpersonatedBy: e.ImpersonatedBy, ActingAs: e.ActingAs, Impersonation: e.Impersonation, ActorType: e.ActorType,
-		MachineIdentityID: e.MachineIdentityID, PrevHash: e.PrevHash, EntryHash: e.EntryHash}
+		MachineIdentityID: e.MachineIdentityID, PrevHash: e.PrevHash, EntryHash: e.EntryHash, HashVersion: e.HashVersion}
 }
 
 func (s *auditSeal) isRepair() bool { return s.Kind == auditSealKindRepair }
@@ -112,7 +115,7 @@ func isSHA256Hex(s string) bool {
 // auditRepairShapeValid: a v 2 record is a repair of at least one row, in
 // strictly ascending id order, each with a certified hash, the digest of its
 // recorded modified bytes (which name the same id) and the original source's
-// digest; it names two different people and holds nothing of a loss. The
+// digest; it holds two different typed names and nothing of a loss. The
 // independent verifier applies the same rules (internal/auditverify).
 func auditRepairShapeValid(r *auditSeal) bool {
 	if r.Kind != auditSealKindRepair || len(r.Rows) == 0 || len(r.Gaps) > 0 || r.Truncation != nil || len(r.Unpinned) > 0 {
@@ -211,7 +214,8 @@ type AuditRowRepairRow struct {
 // AuditRowRepair is a repair the caller has proven (ADR §5.2).
 type AuditRowRepair struct {
 	Rows []AuditRowRepairRow
-	// Operator and Approver are two different people; OSUser the host user.
+	// Operator and Approver are two different typed names (not authenticated:
+	// they do not prove two people took part); OSUser the host user.
 	Operator, Approver, OSUser, Reason string
 	// Evidence is the hex SHA-256 of the evidence the operator kept.
 	Evidence string
@@ -245,7 +249,7 @@ func auditRowRepairProblem(req *AuditRowRepair) error {
 	case op == "" || ap == "" || strings.TrimSpace(req.Reason) == "" || !isSHA256Hex(strings.ToLower(req.Evidence)):
 		return auditRepairRefused("an operator, an approver, a reason and the evidence SHA-256 are required")
 	case strings.EqualFold(op, ap):
-		return auditRepairRefused("the operator and the approver must be two different people")
+		return auditRepairRefused("the operator and the approver must be two different names (typed, not authenticated: they do not prove that two people took part)")
 	}
 	var prev uint
 	for _, row := range req.Rows {
@@ -302,6 +306,9 @@ func (c *KeyorixCore) ApplyAuditRowRepair(ctx context.Context, req *AuditRowRepa
 			return auditRepairRefused("the audit seal record cannot be trusted: %s", set.problem)
 		}
 		recs := set.recs
+		if slices.ContainsFunc(recs, (*auditSeal).isRestart) {
+			return auditRepairRefused("the audit chain was restarted (a segment restart record is present): this server does not repair rows of a restarted chain yet (ADR-134 §7)")
+		}
 		for _, row := range req.Rows {
 			for _, r := range recs {
 				if r.isRepair() && slices.ContainsFunc(r.Rows, func(x AuditSealRepairRow) bool { return x.ID == row.Modified.ID }) {
@@ -355,6 +362,16 @@ func (c *KeyorixCore) ApplyAuditRowRepair(ctx context.Context, req *AuditRowRepa
 		}
 		last := set.recs[len(set.recs)-1]
 		res.Seq, res.Digest = last.Seq, last.digest()
+		// The head the record named must still be there with its hash: a row
+		// removed since would be sealed over unrecorded; the re-seal checks it
+		// again after its walk (resealAuditCheckpoint). The record names no
+		// count (a repair removes nothing), so the head is the whole pin.
+		pin := AuditSealCount{HeadID: rec.After.HeadID, HeadHash: rec.After.HeadHash}
+		if why, err := c.auditSealPinProblem(ctx, pin); err != nil {
+			return err
+		} else if why != "" {
+			return fmt.Errorf("repair-row: the audit chain changed since the repair record was written: %s; the repair stays incomplete and reads broken: investigate", why)
+		}
 		if !c.writeAuditEventFull(ctx, auditRepairEvent, nil, nil, nil, "", auditSealEventText(last)) {
 			return fmt.Errorf("repair-row: the in-chain %s event could not be appended (the repair stays incomplete and reads broken)", auditRepairEvent)
 		}
@@ -367,7 +384,7 @@ func (c *KeyorixCore) ApplyAuditRowRepair(ctx context.Context, req *AuditRowRepa
 		if set.problem != "" {
 			return fmt.Errorf("repair-row: the seal record does not verify after writing it: %s", set.problem)
 		}
-		cp, hw, err := c.resealAuditCheckpoint(ctx, false)
+		cp, hw, err := c.resealAuditCheckpoint(ctx, false, pin)
 		if err != nil {
 			return err
 		}

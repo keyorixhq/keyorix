@@ -4040,7 +4040,10 @@ func newConnectHandlerS4(t *testing.T) *ConnectHandler {
 }
 
 func TestConnectHandler_ListConnectors_HappyPath(t *testing.T) {
-	h := newConnectHandlerS4(t)
+	// The handler applies the connect.read gate itself (core.ConnectReadAuthorityFor),
+	// so the caller is the seeded admin, who holds connect.read globally.
+	cs, _ := freshCoreS12WithAdmin(t)
+	h := NewConnectHandler(cs)
 	req := withUserCtx(httptest.NewRequest(http.MethodGet, "/", nil))
 	w := httptest.NewRecorder()
 	h.ListConnectors(w, req)
@@ -4219,7 +4222,9 @@ func TestRedirectFragment_Direct(t *testing.T) {
 
 func newAuditHandlerS4(t *testing.T) *AuditHandler {
 	t.Helper()
-	return NewAuditHandler(newHandlerCoreS4(t))
+	// A per-test core: the audit list and export read the seal row (the integrity
+	// notice), and the shared S4 core must keep lacking that table.
+	return NewAuditHandler(newHandlerCore(t))
 }
 
 func TestGetAuditLogs_Unauthorized(t *testing.T) {

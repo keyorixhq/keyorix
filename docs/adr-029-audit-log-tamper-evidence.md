@@ -58,7 +58,7 @@ without verification noticing (`docs/specs/audit-request-id.md` §5; pinned by
 `TestAuditEntryHash_IgnoresRequestID` and `TestVerifyAuditChain_MixedRequestIDs_AndEditIsUndetected`).
 Confirm any join on a request id against the hash-covered fields of the row.
 For `machine_identity_id` this holds only for rows with `hash_version` NULL: see the
-amendment "hash version 3" at the end of this ADR (accepted 2026-12-22, not built yet).
+amendment "hash version 3" at the end of this ADR (accepted 2026-12-22, built 2026-12-23).
 
 `event_time` is encoded as **Unix microseconds** (`UnixMicro`), and the stored
 `event_time` is truncated to microseconds before both hashing and insert. This
@@ -128,7 +128,7 @@ double-migration hazard).
 - **Detectable**, not **prevented**: an attacker with DB write access can still
   modify rows, but cannot do so *undetectably* without recomputing the entire
   forward chain — and cannot at all if a verified `entry_hash` has been exported
-  off-box. Re-anchoring the head to an external notary is a future enhancement.
+  off-box. ~~Re-anchoring the head to an external notary is a future enhancement.~~ *Corrected by Amendment 2026-12-24: optional RFC 3161 anchoring of each checkpoint is built (`audit.checkpoint_notary`).*
 - **On-box re-verification cannot, by itself, detect tail-truncation or a
   genesis re-seed** (clarified 2026-06-13 after an internal audit). Because the
   genesis hash is a fixed public constant and nothing on-box records how long the
@@ -175,7 +175,10 @@ double-migration hazard).
     edit to skip enforcement. (Corrected 2026-12-11: this sentence used to say
     "any field"; the anchor columns, `id` and `created_at` are not signed.) A new
     checkpoint is refused over a chain shorter than an authenticated prior
-    checkpoint, so a truncation is never silently re-baselined away. Surfaced as `checkpointed`/`checkpoint_reason` on `/audit/verify` and in
+    checkpoint, so a truncation is never silently re-baselined away *(Amendment
+    2026-12-24: this holds while that authenticated checkpoint is present; when the
+    checkpoint rows are removed or made unverifiable, the next write re-baselines, as
+    the "Residual" bullet below says)*. Surfaced as `checkpointed`/`checkpoint_reason` on `/audit/verify` and in
     `keyorix audit verify`.
   - **Checkpoint-write serialization (#300):** `WriteAuditCheckpoint` is reachable
     from three unsynchronized triggers — the scheduler tick, the HTTP
@@ -206,6 +209,8 @@ double-migration hazard).
     signing key is KEK-derived, not DEK-derived (see above), so a routine
     `RotateDEKWithSweep` no longer triggers this at all — only a genuine
     KEK-provider migration (ADR-041, a far rarer, deliberate operator action) does.
+    **⚠️ Predates `rotate-kek` and the signed key transition; see "Correction 2026-12-24
+    (INFOSEC-DOCS-TRUTH-1)" below.**
   - **Residual (honest scope):** enforcement consults the latest checkpoint row.
     A DB-level actor who can write `audit_checkpoints` can therefore *neutralise*
     on-box enforcement — delete every row, or overwrite the latest slot with an
@@ -230,6 +235,47 @@ double-migration hazard).
   operator-owned; this ADR delivers tamper-*evidence*, moving compliance
   checklist row 11 from "⚠️ Roadmap" to "✅ hash-chained (verification API);
   physical immutability operator-owned".
+
+## Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1): key change and the checkpoint
+
+The "Key rotation" bullet in Consequences was written before `rotate-kek` and before the
+signed key transition (#3648, `docs/design-audit-key-transition.md`, which is a design
+document, not an ADR). Two of its sentences no longer describe the commands an operator
+runs:
+
+- "`verify` fails closed (reports invalid) until the next checkpoint write re-baselines
+  under the new key". For `rotate-kek` and `migrate-provider` this does not happen:
+  before any key file is written they verify the chain under the old key and record a key
+  transition signed by both keys; after the commit they re-sign the state, the high-water
+  mark and the retention anchor, append a `system.audit_key_transition` event and write a
+  fresh checkpoint. `keyorix audit verify` reads `VALID` straight after an honest rotation
+  (`docs/operator/key-rotation-runbook.md` section 5).
+- The KEK "only changes on a rare, deliberate KEK-provider migration". `rotate-kek` changes
+  the KEK, and with it the audit-checkpoint key, on the operator's schedule
+  (runbook section 1).
+
+The original sentences stay true for a key change that no recorded transition explains;
+which regime applies when is stated in the next correction.
+
+## Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1): two regimes for a changed key
+
+Which behaviour an operator sees depends on whether a signed transition explains the key change.
+
+- **A recorded key transition (`rotate-kek`, `migrate-provider`):** state is carried across. The
+  checkpoint, high-water mark, verification state and retention anchor are re-signed under the new
+  key, so nothing is re-baselined and `verify` stays `VALID`.
+- **No recorded transition (the key changed by other means, or a replica still on the old key):**
+  the re-baselining rule of this ADR still applies. A checkpoint write over a prior checkpoint whose
+  signature fails and whose `key_version` is superseded re-baselines under the current key, unless
+  the high-water mark or the signed verification state contradicts it. A prior checkpoint that fails
+  its signature while claiming the *current* key version is not a rotation: the write is refused as
+  tampering, and a forged key version that the high-water mark contradicts is detected
+  (`internal/core/audit_checkpoint.go`, the block after `LatestAuditCheckpoint`).
+
+`TestAuditCheckpoint_RotationRebaselines`, `TestAuditCheckpoint_TamperedKeyVersionDetected` and
+`TestAuditCheckpoint_ForgedKeyVersionHighWaterDetected` (`internal/core`) pass at this commit. The
+re-baselining regime is what the original "Key rotation" bullet describes; it is not removed, only
+no longer the path `rotate-kek` takes.
 
 ## Which checkpoint fields the HMAC covers
 
@@ -269,16 +315,21 @@ below and nothing else.
 
 ## Amendment: `machine_identity_id` inside the hash chain, hash version 3
 
-**Status:** Accepted (Andrei, 2026-12-22). It supersedes the sentence in
+**Status:** Accepted (Andrei, 2026-12-22). Built 2026-12-23 (AUDIT-HASH-V3-1,
+Refs #4824): `internal/storage/store/audit_chain_hash_version.go` and
+`internal/auditverify/hash_version.go`, schema epoch 15 (floor 15). Version 4 is
+in the registry as BROKEN until ADR-134 builds it. It supersedes the sentence in
 "Canonical encoding" that places `machine_identity_id` and `request_id`
 "deliberately outside the chain", **only** for `machine_identity_id` and
 **only** for rows with `hash_version` 3 or higher. `request_id` stays outside
 the chain. Source: the AUDIT-HASH-MACHINE-ID-1 report (re-check on
 `origin/main` `ed0d5f0ea`, 2026-12-11) and the FABLE-AUDIT-SEGMENT-REVIEW-1
-review of ADR-134 (finding F13). No code changes with this amendment. The
+review of ADR-134 (finding F13). ~~No code changes with this amendment. The
 implementation waits for the audit append path to be free (PERF-AUDIT-LOCK-1,
 #5448, and OPT-AUDIT-RT-1 own it today). It lands before ADR-134, which adds
-version 4 to the registry below.
+version 4 to the registry below.~~ *Corrected by Amendment 2026-12-24: these
+sentences were written before the build; version 3 is built, as the Status line
+says.*
 
 **Why accepted (2026-12-22).** ADR-134 (audit chain segment restart) builds on
 a row hash version. The number it uses and the NULL rule it widens must be
@@ -373,3 +424,29 @@ chain is VALID; v3 followed by NULL is BROKEN; a row with `hash_version` 1, 2,
 5 or 6 is BROKEN; restore and verify of an old and a new archive; byte equality
 between the store and `auditverify` encoders, with a golden vector that fixes
 the tag bytes and both values of the presence byte.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): secret versions, and three corrections
+
+**Secret versions (as built on origin/main, 2026-12-24).** Each change of a
+secret's value adds a `SecretVersion` row (`internal/storage/models`) with the next
+version number and its own encrypted value; the newest row is the current value.
+A version row has no state of its own: nothing marks it active, retired or revoked,
+and `read_count` is display only. A rollback (`RollbackSecret`,
+`internal/core/versions.go`) does not move a pointer back: it writes a new version
+with the old value and audits `secret.rolled_back` in the same transaction, so the
+audit trail and the version list both grow forward; rolling back to the current
+version is refused. Versions are kept until the secret itself is purged. Test:
+`TestRollbackSecret` (`internal/core/rollback_test.go`).
+
+**Corrections in place** (marked where they stand above):
+
+- The external notary is not a future enhancement: optional RFC 3161 anchoring of
+  each written checkpoint is built (`audit.checkpoint_notary`, off unless enabled).
+  The anchor is best effort: a failed anchor call does not fail the checkpoint.
+  Tests: `TestAuditCheckpoint_AnchorsWhenNotarySet`,
+  `TestAuditCheckpoint_AnchorIsBestEffort` (`internal/core/audit_checkpoint_test.go`).
+- "A truncation is never silently re-baselined away" holds only while an
+  authenticated prior checkpoint is present. The "Residual (honest scope)" bullet
+  describes the case where it is not; that bullet is the complete statement.
+- The hash version 3 amendment said both "Built 2026-12-23" and "No code changes
+  with this amendment". The second sentence predates the build and is struck.

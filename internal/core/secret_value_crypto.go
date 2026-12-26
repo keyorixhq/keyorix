@@ -56,7 +56,9 @@ func (c *KeyorixCore) encryptVersionValue(secret *models.SecretNode, value []byt
 //     encryptor. If none is available, this errors rather than handing back ciphertext
 //     as though it were plaintext.
 //   - Plaintext row (empty "{}"/nil metadata — written while encryption was
-//     disabled): returned as-is.
+//     disabled): returned as-is only when no encryptor is wired. With an
+//     encryptor wired it is refused: encryption enabled means no secret version
+//     is stored unencrypted.
 //   - Ambiguous row (metadata fails to parse, or parses but has no usable
 //     "algorithm"): this can only happen via data corruption — every current writer
 //     sets EncryptedValue and EncryptionMetadata together — but if it does, we cannot
@@ -68,6 +70,13 @@ func (c *KeyorixCore) encryptVersionValue(secret *models.SecretNode, value []byt
 func (c *KeyorixCore) decryptVersionValue(secret *models.SecretNode, version *models.SecretVersion) ([]byte, error) {
 	switch versionMetadataStatus(version.EncryptionMetadata) {
 	case metadataPlaintext:
+		// With an encryptor wired every row this core writes is an envelope, so a
+		// row carrying the plaintext marker was not written by it. Its bytes are
+		// not bound to this secret by any AAD and are not returned as the value.
+		// Same error class as the malformed-metadata refusal below.
+		if c.secretValueEncryptor != nil {
+			return nil, fmt.Errorf("secret version %d is not encrypted; encryption is enabled", version.ID)
+		}
 		return version.EncryptedValue, nil
 	case metadataAmbiguous:
 		// The metadata is neither the confirmed-plaintext empty marker nor a
@@ -96,7 +105,8 @@ type metadataStatus int
 const (
 	// metadataPlaintext: the confirmed plaintext marker — metadata is nil/empty
 	// (exactly "{}" or len==0). Written by the current code path only when
-	// encryption is disabled. Safe to return EncryptedValue as-is.
+	// encryption is disabled. EncryptedValue is returned as-is only when no
+	// encryptor is wired; decryptVersionValue refuses it otherwise.
 	metadataPlaintext metadataStatus = iota
 	// metadataEncrypted: well-formed JSON with a non-empty "algorithm" field.
 	// Must be decrypted with a wired encryptor; decryptVersionValue errors if

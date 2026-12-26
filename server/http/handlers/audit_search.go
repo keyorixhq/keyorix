@@ -192,5 +192,8 @@ func (h *AuditHandler) SearchAuditLogs(w http.ResponseWriter, r *http.Request) {
 		resp["total"] = result.Total
 		resp["total_exact"] = result.TotalExact
 	}
+	if !h.addIntegrityNotice(w, r, resp) {
+		return
+	}
 	sendSuccess(w, resp, "")
 }

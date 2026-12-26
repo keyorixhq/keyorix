@@ -110,7 +110,7 @@ Each item is a default that holds unless an `insecure_` setting says otherwise.
 **Identity and access**
 - No default credentials; first access uses the one-time bootstrap token.
 - MFA required for admin accounts by default.
-- Short default session lifetime; short-lived machine tokens; revocation takes effect immediately (#G18).
+- Short default session lifetime; short-lived machine tokens; revocation takes effect immediately (#G18). *(Machine tokens: see Amendment 2026-12-24 — a token issued without a lifetime expires after 90 days; a never-expiring token needs an explicit `never_expires` request.)*
 - Break-glass stays single-person, so it works in a real emergency, but it always produces an immediate alert and an audit event, and every activation must be reviewed afterwards: an open activation without a recorded review shows as a posture deviation. This matches the market (Infisical's "bypass approvals" works the same way) and DORA, which requires emergency access on a need-to-use basis and segregation of duties but not multiple approvers (RTS 2024/1774 Art. 21).
 - Approval workflows ("dual control": a second person must approve before a secret is read, for selected policies) are a separate, later feature, not part of this baseline. Vault (control groups) and Infisical (access requests) both sell this as an enterprise feature; whether Keyorix includes it in the AGPL core or gates it is an open licensing decision (see open questions). Key-management dual control (PCI DSS 3.6/3.7) is already covered by the Shamir recovery split.
 - Authorization is deny by default; any error while resolving permissions denies (fail closed). The fault-injection fuzzer's oracle (c) enforces this; #2412 is a current violation.
@@ -126,6 +126,7 @@ Each item is a default that holds unless an `insecure_` setting says otherwise.
 - Scheduled KEK rotation on by default, with a configurable interval.
 - HSM/KMS key protection available as an option (exists: `server/admin/encryption.go`).
 - The recovery key can be split among several people (Shamir), so no single person can recover alone (exists: `internal/crypto/shamir_provider.go`).
+  - **Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1): the control exists, but for a different key.** `shamir_provider.go` splits the **KEK** (the `shamir` key provider: K of N shares unseal the key that wraps the DEK). It does not split the local admin recovery key; that one is a single key, and a Shamir M-of-N split of it is deliberately deferred (`internal/storage/store/local_recovery_key.go`, `docs/design-b2-recover-admin.md`). A K-of-N split of the TPM recovery code is a separate, allowed-as-an-option decision in ADR-117 (D11.3, resolved 2026-11-10). Read the bullet above as "the KEK can be split among several people".
 
 **Supply chain and updates**
 - Every binary is signed (Ed25519/cosign), with SBOM and SLSA provenance (exists).
@@ -970,6 +971,12 @@ Decision 1 (implemented):
   `TestSQLiteWALSync_RepeatedFailureFailsClosedToStrict`,
   `TestSQLiteWALSync_KillMinus9LosesNothingAcknowledged` (kill -9 with the task
   running: nothing acknowledged lost, chain valid), `TestSQLiteWALSyncTracker_*`.
+- Added 2026-12-26 (see the note below):
+  `TestSQLiteWALSync_PowerCutUnderSustainedLoadLosesAtMostOneInterval` (loss
+  bound under load), `TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline`,
+  `TestSQLiteWALSync_StalledFsyncReturningLate`,
+  `TestSQLiteWALSync_CloseDoesNotWaitForAHungFsync` (hung sync), and
+  `scripts/powercut` `TestCheckStandardTail` (the real-cut acceptance rule).
 - Config: `internal/config/audit_sync_interval_test.go` (default, range, refused
   on PostgreSQL and SQLite `strict`, settings-diff value).
 - `GET /system/info`: `TestMakeSystemInfoHandler_ReportsAuditSync`.
@@ -985,6 +992,64 @@ Decision 2 (not implemented; to write with it):
   the power-state override active stays VALID.
 - Power-loss behaviour stays "pending e2e VM (dm-flakey)", as in Amendment 7: no
   claim beyond the WAL-prefix argument is made without that test.
+
+### Note (2026-12-26): Decision 1 built and measured; the rule for a hung sync
+
+Decision 1 (R1.20) is on main (`internal/storage/factory_sqlite_wal_sync.go`) and is
+now measured under load, not only after an idle interval.
+
+- **What is lost at most.** Only successful read audits committed on the NORMAL
+  connection, and only as a tail: rows acknowledged since the last completed
+  fsync of the `-wal` file. Every FULL commit (writes, denials, failures, admin
+  events), every row before the last fsync, and the chain over the survivors
+  are kept. The oldest lost row is younger than one `audit_sync_interval` plus
+  the time of one fsync. `TestSQLiteWALSync_PowerCutUnderSustainedLoadLosesAtMostOneInterval`
+  holds the bound "younger than the interval + 100 ms" as a permanent test: a
+  read audit every 10 ms for 1.3 s, a simulated power cut every 50 ms. Measured
+  on the developer machine (macOS, APFS) on 2026-12-26: at 100 ms at most 6 rows
+  lost, the oldest 59 ms old (bound 200 ms); at 500 ms at most 41 rows, the oldest
+  450 ms old (bound 600 ms). A real power cut is the separate
+  `scripts/powercut` standard mode (`run-dmflakey.sh --standard`), whose verify
+  accepts a lost tail within the interval + `-slack` (default 100 ms) and
+  nothing else.
+- **Real power cut, 2026-12-26: failed the 100 ms slack.** One run on the e2e VM
+  (dm-flakey `drop_writes` on ext4 over a loop device, kernel 6.12, interval
+  500 ms): 15 read audits lost, all a tail (no gap), chain valid, e2fsck clean,
+  positive control red as it must be. The oldest lost row had been acknowledged
+  624 ms before the cut, so it was over the 600 ms window. Cause, from the
+  acknowledgement times: the fsync that would have covered it began on its tick
+  about 215 ms before the cut and had not finished. fsync on that disk measures
+  p50 42 ms and p99 192 ms (strict commit bench, same VM). The loss bound on
+  real disks is therefore one interval plus one fsync. A fixed 100 ms only
+  holds on fast disks. The longest a stalled fsync can delay it is the
+  three-interval deadline, after which the server fails closed. The
+  "pending e2e VM" lines of Amendments 7 and 8 stay until a run passes.
+- **A hung sync.** Failures that return an error were already bounded (three in
+  a row fail closed). A disk that hangs inside fsync returned nothing, so before
+  this note the task counted no failure, never failed closed, and held the mutex
+  that `GET /system/info` and shutdown waited on: the window grew without bound
+  and without an error. The rule now:
+  1. One fsync has a deadline of three intervals. When it passes, the task
+     counts one failure and one stall (`keyorix_audit_wal_sync_stalls_total`,
+     `security.audit_sync.stalls_total`), logs one `ERROR`, and fails closed to
+     `strict` until restart (the tracker's existing `FailClosedToStrict`).
+  2. No second fsync starts while the stalled one hangs. Status is read from
+     atomics with no lock the fsync holds, so `GET /system/info` answers,
+     showing `stalled_since`.
+  3. If the stalled fsync returns later with success, it is counted and marks
+     durable the commits counted before it began (an fsync covers every earlier
+     frame, so this is safe). A late error is only logged, since the stall was
+     already counted. In both cases audit stays `strict` until restart: a disk
+     that stalled once does not get the NORMAL connection back.
+  4. Shutdown waits for the task's final sync for at most two deadlines and not
+     at all for an fsync that has already stalled. `Close` then returns an
+     error saying the rows since the last sync may not be durable.
+  The deadline is a hang detector and not a speed limit. At the lowest
+  interval (10 ms, deadline 30 ms) a slow but working disk can trip it. That is
+  the safe direction (strict, slower reads), and the upgrade note says so.
+  Enforcement: `TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline`,
+  `TestSQLiteWALSync_StalledFsyncReturningLate`,
+  `TestSQLiteWALSync_CloseDoesNotWaitForAHungFsync`.
 
 ### Open questions
 
@@ -1033,6 +1098,8 @@ within the write path's bound.
 
 2. **Narrowing is never blocked.** A revoke, removal, suspension, lock, expiry,
    deletion, deactivation or logout commits, and its audit row is owed: a durable
+   *("deletion" is narrowed by Amendment 2026-12-24: it means deleting an access
+   path, not deleting a secret)*
    `pending_audit_events` record in the same transaction, appended later by any
    replica and marked as written late. This is Andrei's rule of 2026-10-14
    (revocation is never blocked by the audit log) and is unchanged for every
@@ -1142,7 +1209,7 @@ stops it.
 | Rule | State |
 |---|---|
 | 1, 3, 4 | In force. The connector's first grant is fail closed (commit a52c6dbc2, `TestCreateConnectRefGrant_FirstGrantOpensDelegation_FailsClosed`). The offline `admin recover-admin` and `admin recovery-key rotate` and the first-admin bootstrap commit with their rows: a refused row grants nothing (#5427, `TestPerformRecoverAdmin_AuditOutage_GrantsNothing`, `TestRotateRecoveryKey_AuditOutage_StoresNothing`, `TestBootstrapSystem_AuditOutage_InitializesNothing`). |
-| 2 | In force for every operation it already covered, for passkey removal that leaves another passkey (#5210, `TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`), for placing a legal hold (#5373, `TestPlaceLegalHold_AuditOutage_HoldCommitsRowOwedAndPurgeStopped`) and, since #5420, for the narrowing operations G16-G20: an access-review revoke decision (G16, `DecideAccessReviewItem`), an access-review grant revoke (G17, `RevokeAccessReviewGrant`; `AttestAccessReviewGrant` is a widening and answers 503, `TestAccessReviewAttestGrant_AuditOutage_FailsClosed`), a dynamic lease revoke and revoke-all (G18, `RevokeLease`, `RevokeLeasesForConfig`), the password-expiry gate's move to password_reset_required (G19, `setPasswordResetRequiredAfterMatch`) and ending a completed setup-only session (G20, `EndSetupSessionIfComplete`). Tests: `TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost`, `TestDynamicLeaseRevokeAuditRows_RevokeCommitsRowOwed`, `TestDynamicLeaseRevoke_LeaseRowGone_TargetDropRowStillOwed`, `TestPasswordExpiryGate_AuditOutage_RowOwed`, `TestEndSetupSession_AuditOutage_RowOwed`. Not yet: session-family revoke on reuse, logout, own password change. |
+| 2 | In force for every operation it already covered, for passkey removal that leaves another passkey (#5210, `TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`), for placing a legal hold (#5373, `TestPlaceLegalHold_AuditOutage_HoldCommitsRowOwedAndPurgeStopped`) and, since #5420, for the narrowing operations G16-G20: an access-review revoke decision (G16, `DecideAccessReviewItem`), an access-review grant revoke (G17, `RevokeAccessReviewGrant`; `AttestAccessReviewGrant` is a widening and answers 503, `TestAccessReviewAttestGrant_AuditOutage_FailsClosed`), a dynamic lease revoke and revoke-all (G18, `RevokeLease`, `RevokeLeasesForConfig`), the password-expiry gate's move to password_reset_required (G19, `setPasswordResetRequiredAfterMatch`) and ending a completed setup-only session (G20, `EndSetupSessionIfComplete`). Tests: `TestRevocationAudit_EffectCommitsAndRowIsOwedNeverLost`, `TestDynamicLeaseRevokeAuditRows_RevokeCommitsRowOwed`, `TestDynamicLeaseRevoke_LeaseRowGone_TargetDropRowStillOwed`, `TestPasswordExpiryGate_AuditOutage_RowOwed`, `TestEndSetupSession_AuditOutage_RowOwed`. ~~Not yet: session-family revoke on reuse, logout, own password change.~~ *Corrected by Amendment 2026-12-24: the session-family revoke on reuse is owed; logout and own password change are not yet.* |
 | 5 | A TOTP or recovery-code login refused for its row answers and counts like a wrong code (#5210, `TestVerifyMFA_LoginRowRefusedIsIdenticalToAWrongCode`; #5394, `TestVerifyMFA_RecoveryRowRefusedIsIdenticalToAWrongCode`). Not yet as decided: the TOTP step is given back instead of staying consumed, and a spent recovery code's row is rolled back instead of owed. The passkey, SSO and SAML logins refuse with the audit-unavailable answer (503, nothing counted toward the lockout), as decided (`FinishWebAuthnLogin`, `FinishWebAuthnPasswordlessLogin`, `sendAuditUnavailable`). |
 | 6 | Not yet: the re-authentication still writes its own row and refuses on it. |
 | 7 | In force (#5394): the password-only login commits its session with its login row, and a refused row answers like a wrong password (`TestPasswordLogin_SessionCommitsWithItsLoginRow`, `TestLogin_PasswordOnlyLoginRowRefusedIsIdenticalToAWrongPassword`). The consequence is the one under "Consequences": no interactive login completes during an outage (`docs/upgrading.d/password-login-fails-closed-on-audit-outage.md`). |
@@ -1215,6 +1282,47 @@ that goes stale, and the review that changes a row updates it.
   re-authentication row in the same transaction; the password-only login commits
   with its login row; placing a legal hold is owed and lifting one stays fail
   closed.
+
+## Amendment 2026-12-24 (ADR-AMEND-1): secret read and delete, the reach of rule 2, and machine tokens
+
+Decision by Andrei, 2026-12-05, recorded here: **a secret read and a secret
+delete are both refused while the audit log cannot record them.**
+
+- **Secret read (as built).** The value is not returned; the answer is 503
+  audit-unavailable (#5411, `TestLogSecretReadWithProject_RefusedRowIsAuditUnavailable`,
+  `TestSecretValueRead_AuditRowRefused_Is503AuditUnavailable`). This is rule 8.
+- **Secret delete (as built).** The delete appends its `secret.deleted` row in its
+  own transaction (AUDIT-MUTATION-TX-1, `internal/core/secret_mutation_audit.go`),
+  so a refused row rolls the delete back and the secret stays. Tests:
+  `TestSecretMutationAudit_RowExistsIffMutationCommitted`
+  (`internal/core/secret_mutation_audit_tx_test.go`, delete among the mutations),
+  `TestBulkDeleteSecrets_AuditOutageReportsRetryableMessageAndDeletesNothing`
+  (`internal/core/bulk_delete_audit_outage_test.go`).
+
+**Rule 2, "deletion", narrowed.** In Amendment 9 rule 2 the word "deletion" covers
+the end of an access path: a session, a token, a grant or membership, a passkey
+that is not the last one. It does not cover deleting a secret. A secret delete
+destroys data and is fail closed, as above.
+
+**Rule 2, "Not yet", corrected.** Checked on origin/main 2026-12-24:
+
+- The session-family revoke on refresh-token reuse is owed (#4718,
+  `TestRefreshSession_ReplayOfRotatedTokenDetectedAndFamilyRevoked`,
+  `internal/core/session_ttl_test.go`). Done.
+- Logout is not yet owed: `Logout` (`internal/core/auth.go`) deletes the session,
+  and the handler writes the audit row afterwards. No test found for an owed
+  logout row.
+- A user's own password change is not yet owed: its audit row is written after
+  the commit. No test found for an owed row.
+
+**Machine tokens.** A machine token issued without a lifetime expires after 90
+days (`MachineTokenExpiresAt`, `internal/core/machine_token_lifetime.go`;
+decided by Andrei on 2026-12-24, built by MACHTOKEN-DEFAULT-1). A token that never
+expires needs an explicit `never_expires` request. Tokens issued before the
+change keep their stored lifetime, so a never-expiring one stays never-expiring
+until it is rotated or revoked.
+The decision and its wire form are in [ADR-030](adr-030-machine-token-authentication.md),
+Amendment 2026-12-24.
 
 ## Definition of done
 

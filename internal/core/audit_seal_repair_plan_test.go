@@ -216,7 +216,7 @@ func TestRepairRow_SameNameForBoth_Refused_Plan(t *testing.T) {
 		orig, _ := repairModify(t, e, 4)
 		req := repairPlanReq(orig)
 		req.Approver = " OPS-oncall "
-		repairRefusedPlan(t, e.c, req, "two different people")
+		repairRefusedPlan(t, e.c, req, "two different names")
 	})
 }
 

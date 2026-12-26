@@ -12,12 +12,14 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
@@ -59,9 +61,10 @@ func TestSecretMutationRPC_SecondLookupFault_IsUnavailableThenRecovers(t *testin
 			requireUnavailable(t, err)
 
 			// A non-transient lookup error is not an outage: it stays a fail-closed denial.
+			// Since #5978 core classifies every other storage error of the permission read as an outage: the non-outage shape left is a positive not-found, a verdict.
 			fs2 := faultstorage.NewFaultyStorage(store.NewLocalStorage(r.db), nil)
 			svc2 := NewSecretService(core.NewKeyorixCore(fs2))
-			fs2.Arm(&faultstorage.FaultSpec{Method: "ResolveUserPermissionAt", NthCall: 2, Kind: faultstorage.KindError, Err: errors.New("opaque lookup failure")})
+			fs2.Arm(&faultstorage.FaultSpec{Method: "ResolveUserPermissionAt", NthCall: 2, Kind: faultstorage.KindError, Err: fmt.Errorf("opaque lookup failure: %w", gorm.ErrRecordNotFound)})
 			err = c.call(svc2, ctx, created.GetId())
 			require.True(t, fs2.Fired())
 			assert.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)

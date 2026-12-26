@@ -128,6 +128,14 @@ func (m *MockStorage) VerifyAuditChainSegment(ctx context.Context, seg storage.A
 	return args.Get(0).(*storage.AuditChainVerification), args.Error(1)
 }
 
+func (m *MockStorage) CommitAuditClosedSegment(ctx context.Context, q storage.AuditClosedSegmentQuery) (*storage.AuditClosedSegment, error) {
+	args := m.Called(ctx, q)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*storage.AuditClosedSegment), args.Error(1)
+}
+
 func (m *MockStorage) MigrateAuditChainEncoding(ctx context.Context, dryRun bool, anchor *storage.AuditChainAnchor) (*storage.AuditChainMigrationResult, error) {
 	args := m.Called(ctx, dryRun, anchor)
 	if args.Get(0) == nil {

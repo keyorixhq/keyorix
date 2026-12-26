@@ -913,6 +913,12 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	err := h.coreService.ChangePassword(r.Context(), userCtx.UserID, body.CurrentPassword, body.NewPassword, token)
 	h.settleCredentialCheck(r, att, userCtx, "change_password", err)
 	if err != nil {
+		// The auth.password_changed row could not be written: the change rolled
+		// back, nothing changed (503, retry). Only reachable after the current
+		// password matched, which a 400 policy refusal already tells the caller.
+		if sendAuditUnavailable(w, err) {
+			return
+		}
 		if errors.Is(err, core.ErrIncorrectCurrentPassword) {
 			sendError(w, "Unauthorized", "Current password is incorrect", http.StatusUnauthorized, nil)
 			return

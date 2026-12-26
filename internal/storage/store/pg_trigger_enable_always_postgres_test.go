@@ -62,6 +62,12 @@ var pgTriggerInstallers = []pgTriggerInstaller{
 		models:   []any{&models.SystemMetadata{}},
 		triggers: []struct{ table, name string }{{"system_metadata", AuditRetentionAnchorTrigger}},
 	},
+	{
+		file:     "internal/storage/store/audit_hash_version_trigger.go",
+		ensure:   EnsureAuditHashVersionTrigger,
+		models:   []any{&models.AuditEvent{}},
+		triggers: []struct{ table, name string }{{"audit_events", AuditHashVersionTrigger}},
+	},
 }
 
 // pgTriggerInstallersElsewhere are production files outside this package that

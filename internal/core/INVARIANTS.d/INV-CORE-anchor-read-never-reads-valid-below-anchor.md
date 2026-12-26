@@ -21,4 +21,6 @@
   `TestRollbackProof_ReplayedThenCheckpointed_OlderAnchorStillChecked`,
   `TestAnchorRead_NoneAuthenticates_NotProven`, `TestAnchorRead_UnreadableAtRuntime_NotProven`,
   `TestRollbackProof_RestoredBeforeSeal_DetectedWithAnchorDir`,
-  `TestAnchorRead_PreSealAndPostSealAnchors_NotBroken` (SQLite and PostgreSQL).
+  `TestAnchorRead_PreSealAndPostSealAnchors_NotBroken`,
+  `TestAnchorRead_PreSealAnchorAboveSurvivingCount_NotBroken` (a pre-seal anchor above the
+  surviving count: a restarted core still checkpoints; SQLite and PostgreSQL).

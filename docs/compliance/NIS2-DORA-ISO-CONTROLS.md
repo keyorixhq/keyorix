@@ -117,10 +117,11 @@ authentication).
 
 **Keyorix provides:**
 - **Session tokens** with a configurable access TTL (default 24 h) and an
-  optional absolute lifetime ceiling (`absolute_ttl`, off by default) that
-  refresh cannot extend; `/auth/refresh` rotates the token and, when a ceiling is
-  set, refuses past it. Without a ceiling a session can be refreshed
-  indefinitely. Active sessions are listable and individually revocable.
+  absolute lifetime ceiling (`absolute_ttl`, 12 h by default) that refresh
+  cannot extend; `/auth/refresh` rotates the token and refuses past the ceiling.
+  Only an explicit `absolute_ttl: "0"` removes the ceiling, so a session can then
+  be refreshed indefinitely, and the server warns about it at start-up. Active
+  sessions are listable and individually revocable.
 - **Password policy** — configurable minimum length, character-class complexity,
   reject-personal-info, reject-common-passwords (offline denylist), password
   history (no-reuse), and max-age expiry.
@@ -142,7 +143,9 @@ authentication).
   factor are confined to enrolment; PAT / machine / OIDC are exempt). The mandate
   is enforceable **deployment-wide or per-project** (ADR-037: a sensitive project
   can require MFA even when the global policy is off), giving risk-proportionate
-  step-up.
+  step-up. A project that requires MFA admits only a session carrying a second
+  factor: one opened with it, or an SSO session that confirmed a Keyorix-held
+  TOTP code or passkey (ADR-135); the identity provider's own MFA is not trusted.
 
 **Status:** Shipped.
 
@@ -183,7 +186,8 @@ functions; NIS2 supply-chain security (Art. 21(2)(d)); ISO 27001 Annex A 5.19–
   ([`AUDIT-LOG-PROVISIONS.md`](./AUDIT-LOG-PROVISIONS.md) §5).
 - **Soft delete + restore** — users (and projects/environments) are soft-deleted
   and restorable, preserving audit and ownership history rather than hard-erasing
-  it.
+  it. A purge removes records from the live database only; copies in earlier
+  backups and in audit rows remain ([data lifecycle](../data-lifecycle.md)).
 
 **Status:** Shipped. (The retention purge scheduler for soft-deleted records is
 wired and opt-in: `purge.enabled`, default off; it skips while a legal hold applies.)

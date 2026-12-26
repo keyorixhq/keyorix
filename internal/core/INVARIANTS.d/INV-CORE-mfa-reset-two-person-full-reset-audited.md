@@ -11,7 +11,15 @@
   transition (`DecideMFAResetRequestIfPending`) and its `mfa.reset_approved` / `mfa.reset`
   rows. The host command (`server/admin/reset_mfa_logic.go`) applies the same function with
   its `admin.reset_mfa` row in its own transaction. Global admins, SSO/SCIM, suspended or
-  inactive accounts and machine identities are refused on both paths. At approval the
+  inactive accounts and machine identities are refused on both paths. One account rule,
+  `mfaResetAdminAccountUsable` (active, not login-blocked, not restricted), decides the
+  requester at request time, the requester and approver re-checks at approval and the
+  up-front approver count: a request is refused with `ErrMFAResetNoSecondAdmin` unless
+  another global admin passes that rule and has a second factor, so no request is accepted
+  that no admin could approve (AUTHZ-TAILS-1; guard `mfa_reset_restricted_approver_count_test.go`
+  `TestMFAReset_RestrictedOnlyOtherAdmin_RequestRefusedNoSecondAdmin`,
+  `TestMFAReset_RestrictedRequester_RequestRefused`, calibration
+  `TestMFAReset_ActiveOnlyOtherAdmin_RequestAccepted`). At approval the
   requester must still be an active, not login-blocked, not restricted (#5819) global admin,
   and the requester, approver (role, active, not restricted, second factor) and target rules are re-checked on their row locks
   inside the approval transaction, locked in ascending user-ID order (#3800); at

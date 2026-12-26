@@ -23,6 +23,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
+	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/stretchr/testify/assert"
@@ -70,13 +71,9 @@ func isConnectionError(err error) bool {
 
 const lastAdminSweepPGTrials = 15
 
-var lastAdminSweepPGModels = []any{
-	&models.User{}, &models.Session{}, &models.AuditEvent{}, &models.PendingAuditEvent{}, &models.PersonalAccessToken{},
-	&models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.UserRole{},
-	&models.Project{}, &models.Environment{},
-	&models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-	&models.SecretNode{}, &models.ShareRecord{}, &models.AccessRequest{}, &models.SecretACL{}, &models.SystemMetadata{},
-}
+// lastAdminSweepPGModels is the whole production schema: a hand-picked list
+// missed password_histories and mfa_step_up_grants.
+var lastAdminSweepPGModels = kxstorage.AllModels()
 
 // newPGLastAdminSchemaDSN creates a fresh isolated schema, migrates it, seeds
 // the one shared roles.assign permission every fixture below needs, and

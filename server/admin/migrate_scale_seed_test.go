@@ -185,8 +185,8 @@ func seedScale(t *testing.T, db *gorm.DB, svc *encryption.Service, spec scaleSpe
 }
 
 // seedScaleAudit links n events onto the chain head in id order, using the
-// store's own hash function, so verify-audit accepts them as it accepts rows
-// the server wrote.
+// store's own version stamp and hash function, so verify-audit accepts them as
+// it accepts rows the server wrote.
 func seedScaleAudit(t *testing.T, db *gorm.DB, n int, projectIDs []uint, users []models.User, nodeIDs []uint) {
 	t.Helper()
 	prev := scaleGenesisHash
@@ -209,6 +209,7 @@ func seedScaleAudit(t *testing.T, db *gorm.DB, n int, projectIDs []uint, users [
 				nid := nodeIDs[i%len(nodeIDs)]
 				ev.SecretNodeID = &nid
 			}
+			store.StampAuditHashVersion(&ev)
 			ev.PrevHash = prev
 			ev.EntryHash = store.ComputeAuditEntryHash(&ev, prev)
 			prev = ev.EntryHash
@@ -299,4 +300,31 @@ func TestScaleSeed_SQLite_SeedsEverythingChainVerifiesAndDecrypts(t *testing.T) 
 	require.EqualValues(t, spec.Secrets*spec.Versions, decryptAllScale(t, db, svc))
 	closeGormDB(db)
 	verifyAuditValid(t, cfgPath, int64(spec.Audit))
+}
+
+// TestScaleSeed_SQLite_AuditOnTopOfServerRowVerifies seeds on top of a row the
+// server itself appended (hash version 3), as scripts/migrate/scalegen does on
+// top of the bootstrap commands' rows. A seeded row without the version after
+// it reads BROKEN by the registry's monotonic rule, so the seed must stamp it.
+func TestScaleSeed_SQLite_AuditOnTopOfServerRowVerifies(t *testing.T) {
+	resetBackupRestoreFlags(t)
+	require.NoError(t, i18n.InitializeForTesting())
+	t.Setenv("KEYORIX_MASTER_PASSWORD", scaleSeedPassphrase)
+
+	dir := t.TempDir()
+	chdirTest(t, dir)
+	svc := encryption.NewService(&config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}, dir)
+	require.NoError(t, svc.Initialize(scaleSeedPassphrase))
+	cfgPath, cfg := newSQLiteScaleConfig(t, dir)
+	st, err := createStorageClosedAtCleanup(t, cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeTestStorage(st) })
+	require.NoError(t, st.LogAuditEvent(t.Context(), &models.AuditEvent{EventType: "admin.init", Description: "bootstrap"}))
+
+	spec := scaleSpec{Projects: 1, Users: 1, Secrets: 1, Versions: 1, Audit: 5}
+	db, err := storage.OpenGormDB(cfg)
+	require.NoError(t, err)
+	seedScale(t, db, svc, spec)
+	closeGormDB(db)
+	verifyAuditValid(t, cfgPath, int64(spec.Audit)+1)
 }

@@ -60,7 +60,12 @@ func (f *fakeAzure) ListPasswordKeyIDs(_ context.Context, _ string) ([]string, e
 	}
 	return append([]string(nil), f.existing...), nil
 }
-func (f *fakeAzure) AddPassword(_ context.Context, appID string) (string, string, error) {
+
+// FindPasswordKeyIDs: this fake keeps no names, so it never finds a secret by name.
+func (f *fakeAzure) FindPasswordKeyIDs(context.Context, string, string) ([]string, error) {
+	return nil, nil
+}
+func (f *fakeAzure) AddPassword(_ context.Context, appID, _ string) (string, string, error) {
 	if f.addErr != nil {
 		return "", "", f.addErr
 	}

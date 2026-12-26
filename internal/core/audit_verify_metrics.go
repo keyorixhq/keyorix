@@ -66,7 +66,7 @@ var (
 
 	auditVerifySealRecords = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "keyorix_audit_verify_seal_records",
-		Help: "Authenticated audit seal records, by kind: loss (an accepted loss, admin audit accept-loss; the chain reads sealed) and repair (a row modified after it was written and restored to its certified original; the chain reads repaired). Any non-zero value means the chain is never reported valid. Absent until this process has authenticated the seal record.",
+		Help: "Authenticated audit seal records, by kind: loss (an accepted loss, admin audit accept-loss; the chain reads sealed) and repair (a row modified after it was written and restored to its certified original; the chain reads repaired), and restart (a segment restart, ADR-134; the chain reads restarted). Any non-zero value means the chain is never reported valid. Absent until this process has authenticated the seal record.",
 	}, []string{"kind"})
 
 	auditVerifyStateDiscontinuities = prometheus.NewCounter(prometheus.CounterOpts{
@@ -170,14 +170,18 @@ func (c *KeyorixCore) observeAuditVerifyStateUntrusted(st *auditVerifyState, rej
 // observeAuditSealRecords publishes the number of authenticated seal records by
 // kind (audit_seal.go, audit_seal_repair.go).
 func observeAuditSealRecords(recs []*auditSeal) {
-	var loss, repair int
+	var loss, repair, restart int
 	for _, r := range recs {
-		if r.isRepair() {
+		switch {
+		case r.isRepair():
 			repair++
-		} else {
+		case r.isRestart():
+			restart++
+		default:
 			loss++
 		}
 	}
 	auditVerifySealRecords.WithLabelValues("loss").Set(float64(loss))
 	auditVerifySealRecords.WithLabelValues("repair").Set(float64(repair))
+	auditVerifySealRecords.WithLabelValues("restart").Set(float64(restart))
 }

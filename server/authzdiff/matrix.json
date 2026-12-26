@@ -278,6 +278,17 @@
       ]
     },
     {
+      "key": "REST GET /api/v1/agent/access",
+      "layer": "rest",
+      "handler": "agentAccessHandler.GetAccess",
+      "gated": false,
+      "mutating": false,
+      "secret_reading": false,
+      "core_entries": [
+        "AgentAccess"
+      ]
+    },
+    {
       "key": "REST GET /api/v1/alert-escalation-policies",
       "layer": "rest",
       "handler": "alertEscalationHandler.List",
@@ -406,6 +417,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "ResolveMachineNames",
         "ResolveUsernames",
         "Storage"
@@ -426,6 +438,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "LogAuditLogExported",
         "ResolveMachineNames",
         "ResolveUsernames",
@@ -446,6 +459,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "ListAuditPage",
         "ResolveMachineNames",
         "ResolveUsernames"
@@ -505,6 +519,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "ResolveMachineNames",
         "ResolveUsernames",
         "SearchAuditLogs"
@@ -659,7 +674,7 @@
         "LogCurrentPasswordFailure",
         "ReleaseLoginAttempt",
         "ReserveLoginAttempt",
-        "VerifyMFAStepUp"
+        "VerifyMFAStepUpForSession"
       ],
       "decrypts_internally": true
     },
@@ -823,7 +838,7 @@
       "mutating": true,
       "secret_reading": false,
       "core_entries": [
-        "FinishWebAuthnReauth"
+        "FinishWebAuthnReauthForSession"
       ]
     },
     {
@@ -1082,7 +1097,9 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "ConnectReadableConnectorNames"
+        "ConnectListableConnectorNames",
+        "ConnectReadAuthorityFor",
+        "ProjectRequiresMFA"
       ],
       "guard_reach": [
         "Authorize"
@@ -1138,6 +1155,8 @@
       "mutating": true,
       "secret_reading": true,
       "core_entries": [
+        "AuthorizeConnectRead",
+        "ProjectRequiresMFA",
         "ReadFederatedSecret"
       ],
       "guard_reach": [
@@ -1332,6 +1351,23 @@
       "decrypts_internally": true
     },
     {
+      "key": "REST POST /api/v1/dynamic-secrets/issue",
+      "layer": "rest",
+      "handler": "dynamicSecretHandler.IssueLeaseByRef",
+      "gated": false,
+      "mutating": true,
+      "secret_reading": false,
+      "core_entries": [
+        "AuthorizeLeaseRef",
+        "IssueLeaseByRef",
+        "ProjectRequiresMFA"
+      ],
+      "guard_reach": [
+        "Authorize"
+      ],
+      "decrypts_internally": true
+    },
+    {
       "key": "REST POST /api/v1/dynamic-secrets/leases/{leaseID}/renew",
       "layer": "rest",
       "handler": "dynamicSecretHandler.RenewLease",
@@ -1360,6 +1396,18 @@
       "core_entries": [
         "GetDynamicSecretLease",
         "RevokeLease"
+      ],
+      "decrypts_internally": true
+    },
+    {
+      "key": "REST POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own",
+      "layer": "rest",
+      "handler": "dynamicSecretHandler.RevokeOwnLease",
+      "gated": false,
+      "mutating": true,
+      "secret_reading": false,
+      "core_entries": [
+        "RevokeOwnLease"
       ],
       "decrypts_internally": true
     },
@@ -1943,7 +1991,7 @@
       "layer": "rest",
       "handler": "notificationChannelHandler.GetRetryPolicy",
       "gate_perms": [
-        "permSystemRead"
+        "permAlertsWrite"
       ],
       "gated": true,
       "mutating": false,
@@ -6510,6 +6558,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "AuthorizePrincipal",
         "ListAuditPage",
         "ProjectRequiresMFA",
@@ -6560,6 +6609,7 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "AuditIntegrityNotice",
         "AuthorizePrincipal",
         "ProjectRequiresMFA",
         "ReauthorizeImpersonation",
@@ -7193,8 +7243,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "AuthorizePrincipal",
-        "ConnectReadableConnectorNames",
+        "ConnectListableConnectorNames",
+        "ConnectReadAuthorityFor",
         "ProjectRequiresMFA"
       ],
       "guard_reach": [
@@ -7225,7 +7275,7 @@
       "mutating": false,
       "secret_reading": true,
       "core_entries": [
-        "AuthorizePrincipal",
+        "AuthorizeConnectRead",
         "ProjectRequiresMFA",
         "ReadFederatedSecret"
       ],
@@ -7732,6 +7782,38 @@
       "core_refusal": "none"
     },
     {
+      "core": "AuthorizeConnectRead",
+      "rest": [
+        "POST /api/v1/connect/{name}/secret:read"
+      ],
+      "grpc": [
+        "keyorix.v1.ConnectService.ReadSecret"
+      ],
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 2,
+      "infra": false,
+      "guards": [
+        "Authorize"
+      ],
+      "core_refusal": "none"
+    },
+    {
+      "core": "AuthorizeLeaseRef",
+      "rest": [
+        "POST /api/v1/dynamic-secrets/issue"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": [
+        "Authorize"
+      ],
+      "core_refusal": "typed"
+    },
+    {
       "core": "AuthorizePrincipal",
       "rest": [
         "POST /api/v1/dynamic-secrets/configs",
@@ -7749,7 +7831,6 @@
         "keyorix.v1.BreakGlassService.RevokeBreakGlass",
         "keyorix.v1.ConnectService.CreateRefGrant",
         "keyorix.v1.ConnectService.DeleteRefGrant",
-        "keyorix.v1.ConnectService.ReadSecret",
         "keyorix.v1.DynamicSecretService.ClassifyConfig",
         "keyorix.v1.DynamicSecretService.CreateConfig",
         "keyorix.v1.DynamicSecretService.IssueLease",
@@ -7794,7 +7875,7 @@
       ],
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 101,
+      "reached_by_all_ops": 99,
       "infra": true,
       "guards": [
         "Authorize"
@@ -9038,7 +9119,7 @@
       "core_refusal": "none"
     },
     {
-      "core": "FinishWebAuthnReauth",
+      "core": "FinishWebAuthnReauthForSession",
       "rest": [
         "POST /api/v1/auth/webauthn/reauth/finish"
       ],
@@ -9415,7 +9496,22 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "none"
+      "core_refusal": "typed"
+    },
+    {
+      "core": "IssueLeaseByRef",
+      "rest": [
+        "POST /api/v1/dynamic-secrets/issue"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": [
+        "Authorize"
+      ],
+      "core_refusal": "typed"
     },
     {
       "core": "IssueMachineToken",
@@ -9963,7 +10059,9 @@
     {
       "core": "ProjectRequiresMFA",
       "rest": [
+        "POST /api/v1/connect/{name}/secret:read",
         "POST /api/v1/dynamic-secrets/configs",
+        "POST /api/v1/dynamic-secrets/issue",
         "POST /api/v1/folders",
         "POST /api/v1/rotation-policies",
         "POST /api/v1/secrets"
@@ -10018,7 +10116,7 @@
       ],
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 98,
+      "reached_by_all_ops": 101,
       "infra": true,
       "guards": null,
       "core_refusal": "none"
@@ -10433,7 +10531,7 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "ReplaceSCIMGroup",
@@ -10746,7 +10844,7 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "RevokeLeasesForConfig",
@@ -10761,7 +10859,7 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "RevokeMachineToken",
@@ -10777,6 +10875,19 @@
       "infra": false,
       "guards": null,
       "core_refusal": "none"
+    },
+    {
+      "core": "RevokeOwnLease",
+      "rest": [
+        "POST /api/v1/dynamic-secrets/leases/{leaseID}/revoke-own"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "typed"
     },
     {
       "core": "RevokeOwnPAT",
@@ -11602,7 +11713,7 @@
       "core_refusal": "none"
     },
     {
-      "core": "VerifyMFAStepUp",
+      "core": "VerifyMFAStepUpForSession",
       "rest": [
         "POST /api/v1/auth/mfa/stepup"
       ],

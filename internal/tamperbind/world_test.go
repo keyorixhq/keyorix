@@ -113,7 +113,7 @@ func newWorldWith(t testing.TB, wrap func(*encryption.Service) ports.EncryptionP
 	// Extra audit rows with distinct values in every hashed column.
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	tr, fa := true, false
-	uid, sid, pid := uint(7), uint(3), uint(2)
+	uid, sid, pid, mid := uint(7), uint(3), uint(2), uint(5)
 	for i := range 4 {
 		ev := &models.AuditEvent{
 			EventType: fmt.Sprintf("tamper.probe.%d", i), IPAddress: fmt.Sprintf("10.0.0.%d", i+1),
@@ -121,7 +121,7 @@ func newWorldWith(t testing.TB, wrap func(*encryption.Service) ports.EncryptionP
 			ActorType: "user", Diff: fmt.Sprintf(`{"n":%d}`, i),
 		}
 		if i%2 == 1 {
-			ev.UserID, ev.SecretNodeID, ev.ProjectID, ev.Success = &uid, &sid, &pid, &fa
+			ev.UserID, ev.SecretNodeID, ev.ProjectID, ev.Success, ev.MachineIdentityID = &uid, &sid, &pid, &fa, &mid
 		}
 		require.NoError(t, local.LogAuditEvent(w.ctx, ev))
 	}

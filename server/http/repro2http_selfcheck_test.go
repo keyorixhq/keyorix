@@ -38,6 +38,13 @@ var echoExpect = map[string]int{
 	"POST /api/v1/secrets/ admin 12":    4,
 	"pg POST /api/v1/secrets/ admin 19": 4,
 	"pg POST /api/v1/folders/ admin 12": 4,
+
+	// The entries pick a route by index modulo the route count, so a PR that adds
+	// routes moves them onto other routes; these keys are where the three committed
+	// entries land with the agent-lease routes registered.
+	"POST /api/v1/secret-access-requests/{requestId}/withdraw admin 12":    4,
+	"pg POST /api/v1/secret-access-requests/{requestId}/withdraw admin 19": 4,
+	"pg POST /api/v1/dynamic-secrets/leases/{leaseID}/renew admin 12":      4,
 }
 
 func echoSecretRegistry(r *requestEchoRun) map[string]repro2http.Class {
@@ -194,11 +201,11 @@ func writeSelfcheckArtefacts(t *testing.T, out *repro2http.Sanitised) {
 
 func TestReproToHTTPEchoSelfCheck(t *testing.T) {
 	n, fails := runEchoSelfCheck(t, nil)
-	if n == 0 {
-		t.Fatal("no entry was converted")
-	}
 	for _, f := range fails {
 		t.Error(f)
+	}
+	if n == 0 {
+		t.Fatal("no entry was converted")
 	}
 	t.Logf("echo reproducers converted and replayed: %d", n)
 }

@@ -573,6 +573,11 @@ var ErrSessionNotFound = errors.New("session not found")
 // handler's existing non-ErrSessionNotFound branch (500) to report — that branch
 // already existed and was already correct; it was simply unreachable for this
 // specific failure before now.
+//
+// ADR-135 D3: the session and every MFA step-up grant of its user are deleted in one
+// transaction (endSessionAndStepUpGrantsInTx), so a PAT or another session of the
+// user cannot read a restricted secret under a grant earned before the logout. If
+// that transaction fails nothing is deleted and the error propagates (500).
 func (c *KeyorixCore) Logout(ctx context.Context, token string) error {
 	session, err := c.storage.GetSession(ctx, token)
 	if err != nil {
@@ -581,7 +586,9 @@ func (c *KeyorixCore) Logout(ctx context.Context, token string) error {
 		}
 		return fmt.Errorf("logout: session lookup failed: %w", err)
 	}
-	return c.storage.DeleteSession(ctx, session.ID)
+	return c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		return endSessionAndStepUpGrantsInTx(ctx, tx, session.UserID, session.ID)
+	})
 }
 
 // EventSessionReuseDetected audits a refresh attempt against an already-rotated
@@ -658,6 +665,19 @@ func (c *KeyorixCore) RefreshSession(ctx context.Context, token string) (*models
 		// successful refresh — a reuse of a stale refresh token.
 		c.handleSessionReuse(ctx, old)
 		return nil, fmt.Errorf("session not found or expired")
+	}
+	if old.AbsoluteExpiresAt == nil && c.sessionAbsoluteTTL > 0 && old.ImpersonatedBy == nil {
+		// ADR-135 D1: a row stored before the install had a ceiling (an unset
+		// session.absolute_ttl used to mean none) gets one at its first refresh:
+		// its creation time plus the configured ceiling. Past that, it is refused
+		// below like any session past its ceiling; otherwise the replacement row
+		// carries it. Only this copy changes; the stored row is retired by the
+		// rotation or deleted by the refusal. An impersonation session keeps its
+		// own rule (1h, never refreshed) and is refused just below.
+		backfilled := *old
+		ceiling := old.CreatedAt.Add(c.sessionAbsoluteTTL).UTC()
+		backfilled.AbsoluteExpiresAt = &ceiling
+		old = &backfilled
 	}
 	if old.AbsoluteExpiresAt != nil {
 		// #1653: refuse a now that looks earlier than one this process has

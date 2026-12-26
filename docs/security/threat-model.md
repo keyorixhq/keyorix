@@ -40,6 +40,17 @@ never as closed.
 | **Session / PAT / machine / setup / reset tokens** | SHA-256-hashed at rest (session tokens are 256-bit random opaque values looked up directly — `SECURITY-VERIFICATION.md` "Known, accepted residual risks") | Each is a distinct blast radius: session (time-bounded), PAT (until revoked, now scopeable per ADR-042), machine identity (service-to-service), setup/reset (single-use, short-TTL). |
 | **Audit log content** | `audit_events`, hash-chained (ADR-029) | The record a regulator or an incident responder relies on; must be complete, attributable, and itself tamper-evident. |
 | **TLS/OIDC signing material** | Operator-supplied certs; issuer JWKS fetched over HTTPS only | Protects the transport and the machine-identity federation trust boundary. |
+| † **User password hashes** (`User.PasswordHash`, `PasswordHistory`) | bcrypt, cost 12 (`internal/core/bcrypt_cost.go`); never returned (`json:"-"`) | Offline guessing of a stolen hash. A backup archive carries them readable without the key. |
+| † **MFA seeds and recovery codes** | Seeds under the DEK with AAD (ADR-010 note 2026-12-18); recovery codes stored hashed | A seed lets its holder mint valid TOTP codes; the DEK protects it, so DEK compromise reaches it. |
+| † **WebAuthn credentials** | Public key blob, stored plain | Public data, not a secret; listed so its absence is a decision, not a gap. |
+| † **Dynamic-secret admin DSNs and stored lease credentials** | Under the DEK with AAD (ADR-035, ADR-010 note); plaintext when encryption is off | The DSN is a privileged database login; a lease credential is a live downstream login until it expires or is revoked. |
+| † **Notification channel URLs** | Under the DEK (#2432); shown redacted in audit diffs | A webhook URL often embeds its own token. |
+| † **Connector and rotation credentials** | Operator config file or environment, not the database | Outside the DEK; protected by the host and the config file's permissions only. |
+| † **Internal CA and ACME keys** (`TLSCA`, `ACMECacheEntry`) | Under the DEK (ADR-010 note); never returned | Issuer key for certificates the server mints. |
+| † **Personal data** (names, e-mail, IP address, user agent) | Plain in the database, in audit descriptions and in backup archives | Privacy and erasure obligations; copies in audit rows and archives outlive a user purge. |
+| † **Secret access log** (`SecretAccessLog`) | Plain, in the database | Shows who read which secret and when; no retention rule is stated. |
+
+† Added 2026-12-24 (INFOSEC-DOCS-TRUTH-1): these classes are stored but had no row. The protection column states what the code does today; it is not a claim that the residual risk is closed.
 
 ## 3. Trust boundaries
 
@@ -66,8 +77,8 @@ Each row: **Threat → Mitigation → Evidence → Residual risk.**
   reusable tokens SHA-256-hashed and looked up by hash, never compared in
   plaintext → `SECURITY-VERIFICATION.md` "Token handling" → Residual: a leaked
   raw token is valid until revoked/expired; mitigated by short session TTLs and
-  an optional absolute lifetime ceiling (`session.absolute_ttl`, off by default)
-  that refresh cannot extend.
+  an absolute lifetime ceiling (`session.absolute_ttl`, 12h by default; `"0"`
+  turns it off) that refresh cannot extend.
 - **Tampering** (unauthorized data modification) → Every write path funnels
   through `core.Authorize`/`core.AuthorizePrincipal` before mutation; PAT
   restrictions apply *before* role resolution and the admin bypass (ADR-042) →

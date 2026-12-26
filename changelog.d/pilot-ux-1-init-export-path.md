@@ -1,0 +1,2 @@
+### Fixed
+- **`admin init` now refuses a `--root-key-export-path` inside the server's data directory.** It accepted the path, wrote the config, and the server then refused to start for the same reason at its first start. Init applies the server's own rule (`privateca.CheckExportPath`) before it writes anything: the path may not be in the config file's directory, the working directory or the key directory, and may not already exist. Nothing is written when it refuses. Closes #5983.

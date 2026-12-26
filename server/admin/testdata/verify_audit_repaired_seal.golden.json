@@ -20,6 +20,7 @@
         "entry_hash": "<sha256>",
         "event_time_us": "<time>",
         "event_type": "secret.read",
+        "hash_version": 3,
         "id": 3,
         "impersonated_by": null,
         "impersonation": false,

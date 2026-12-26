@@ -138,7 +138,9 @@ chart 0.96.3: the CRD had no `onSuspend` before the apply and had it after.
 the `aws-kms`, `gcp-kms` and `azure-kms` key providers and the cloud connectors are not in
 them. Check the downloaded assets offline with `scripts/release/verify-release.sh
 --offline` ([operator/verifying-releases.md](operator/verifying-releases.md)); backup and
-restore are as above ([AIRGAP_RUNBOOK.md](AIRGAP_RUNBOOK.md)). Release QA ran
+restore are as above ([AIRGAP_RUNBOOK.md](AIRGAP_RUNBOOK.md)). The whole air-gapped
+upgrade, from checking the files to the rollback by restore, is one procedure there
+("Upgrading an air-gapped install from v0.97.0, with the way back"). Release QA ran
 `scripts/airgap-e2e.sh` (`--network none`) against the image built with `BUILD_TAGS=noaws,noazure,nogcp`
 and checked that the air-gapped binary's SBOM and build info list no cloud SDK. Run on
 rc.2, in an empty network namespace: `verify-release.sh --offline --assets-dir <the rc.2
@@ -462,8 +464,9 @@ restore into SQLite, so getting an old SQLite-era install onto v0.95.2 on
 Postgres is a 3-hop procedure, not a direct restore:
 
 1. Restore the old binary's v1 archive into an **intermediate SQLite**
-   database, using v0.95.2's `admin restore` (v1 reading is kept
-   indefinitely, see section 4).
+   database, using the `admin restore` of a v0.97.x binary or any earlier
+   release that reads v1. Current releases refuse a v1 archive (section 4,
+   6zzk), so this first hop needs that older binary.
 2. Take a fresh v2 backup of that intermediate SQLite database.
 3. Restore that v2 archive into the real Postgres target.
 
@@ -474,9 +477,9 @@ paths; `target.yaml`: `storage.type: postgres` and an empty database), with the
 same `KEYORIX_MASTER_PASSWORD` throughout:
 
 ```sh
-keyorix-server admin restore --config intermediate.yaml --input old-v1-backup.tar.gz
-keyorix-server admin backup  --config intermediate.yaml --output intermediate-v2.tar.gz
-keyorix-server admin restore --config target.yaml --input intermediate-v2.tar.gz
+keyorix-server admin restore --config intermediate.yaml --input old-v1-backup.tar.gz   # v0.97.x or older binary
+keyorix-server admin backup  --config intermediate.yaml --output intermediate-v2.tar.gz # same older binary
+keyorix-server admin restore --config target.yaml --input intermediate-v2.tar.gz        # the release you upgrade to
 ```
 
 (An earlier revision of this page showed `--output-db`, `--db` and `--target-dsn`;
@@ -499,12 +502,15 @@ skip.
 
 - **v0.95.2 writes only the v2 format.** `admin backup` produces the new
   backend-neutral, NDJSON/logical archive — there is no v1-output mode.
-- **v1 archives still restore.** `admin restore` auto-detects the archive's
-  declared format version and dispatches to the right reader; v1-reading
-  support is kept "until 1.0" per the design doc's own decision
-  (`design-b3-backup-v2.md` §3.6 decision 3). You do not need to convert an
-  old v1 archive before restoring it — `admin restore --input old.tar.gz`
-  works directly on v0.95.2.
+- **v1 archives are refused by current releases.** `admin restore` reads
+  only v2 and refuses an archive in the retired v1 format with `backup
+  archive "<path>" is in the retired v1 format, which this binary no longer
+  reads ...`, changing nothing. A v1 archive carries no manifest signature,
+  and the v1 reader was removed (KFZ-2026-186, section 6zzk). To use one,
+  restore it with a v0.97.x or earlier binary into an intermediate SQLite
+  database, take a v2 backup there, and restore that (section 3). v0.95.2
+  and v0.95.3 still read v1; the design doc's "until 1.0" decision
+  (`design-b3-backup-v2.md` §3.6 decision 3) no longer holds.
 - **v2 supports PostgreSQL.** `admin backup`/`admin restore` now work
   against both SQLite and PostgreSQL targets, not SQLite-only as before.
 - **The manifest signing key depends on the KEK, not on anything global.**
@@ -536,7 +542,8 @@ skip.
   witness behind that mark exists on SQLite only, and it advances only when a signed
   checkpoint is certified; PostgreSQL has none (section 7).
 - **Restoring a v0.95.x backup into this release (#3452).** A backup taken
-  by v0.95.0–v0.95.3 restores directly, on SQLite and on PostgreSQL; no
+  by v0.95.2–v0.95.3 (the releases that write v2; v0.95.0 and v0.95.1 wrote v1,
+  see above) restores directly, on SQLite and on PostgreSQL; no
   intermediate version is needed. Those releases stored a notification
   channel's webhook URL in plaintext (the `url` column); restore loads it,
   then encrypts it under the restored keys and clears the plaintext column
@@ -2417,7 +2424,8 @@ and the passphrase in `KEYORIX_CA_ROOT_KEY_PASSPHRASE` (or `_FILE`) or a 0600 fi
 With several replicas on one PostgreSQL database, the first replica to start creates the CA
 under the key-initialisation lock and the others use it.
 
-**Schema epoch 11.** The `tls_ca` table is additive; the compatibility floor stays at 3, so an
+**Schema epoch 11.** The `tls_ca` table is additive; this change leaves the compatibility floor
+at 3 (the release that carries it still ends at a higher floor because of later changes: §7), so an
 older replica keeps booting during a rolling upgrade. An older binary ignores the table and serves
 its listeners' own `tls.cert_file`/`key_file`: after a downgrade, `private-ca` is not served.
 `admin restore` keeps its strict rule: an epoch-10 binary cannot restore a backup taken by this
@@ -2426,39 +2434,6 @@ release, although the change is only an added table.
 **DEK rotation** (`admin encryption rotate`) re-encrypts the CA's issuer key with every other
 encrypted column. `keyorix-server admin tls status` prints the CA's fingerprint and the export
 location at any time, from the database, without the keys (`--ca-pem` prints the CA certificate).
-
-## 6zzf. admin restore refuses a v1 backup archive unless --accept-unsigned-v1 is given
-
-From v0.98.0, `admin restore` refuses an archive in the retired v1 format (physical,
-SQLite-only, written by `admin backup` before 2026-09-28) and changes nothing. Up to v0.97.x
-it read a v1 archive directly.
-
-Why: restore chose its reader from the archive's own `format_version`, and a v1 archive
-carries no manifest signature. A signed v2 archive whose database file was edited and then
-relabelled `format_version: 1` skipped the signature check altogether and restored the
-edited rows. Anyone who could change the archive file could do this; no passphrase or KEK
-was needed (KFZ-2026-186).
-
-Who is affected: only an operator who still restores a v1 archive, which in practice means
-the first hop of the SQLite-era upgrade in section 3 ("Upgrading from v0.94.x or v0.93.x").
-Restoring a v2 archive is unchanged.
-
-What you see without the flag: `backup archive "<path>" is in the retired v1 format, which
-carries no manifest signature ... Refusing to restore it.`
-
-What to do: pass `--accept-unsigned-v1` only for a v1 archive whose whole path from the old
-install to this host you trust, restore it into an intermediate SQLite database, and take a
-v2 backup straight away. Restore prints a WARNING that the database file is not
-authenticated. The first hop of section 3 becomes:
-
-```sh
-keyorix-server admin restore --config intermediate.yaml --input old-v1-backup.tar.gz --accept-unsigned-v1
-keyorix-server admin backup  --config intermediate.yaml --output intermediate-v2.tar.gz
-keyorix-server admin restore --config target.yaml --input intermediate-v2.tar.gz
-```
-
-When this note is folded, the section 3 command block and the section 4 bullet "v1 archives
-still restore" change to match it.
 
 ## 6zzg. SQLite now checks the DEK at start, and the schema epoch is unchanged
 
@@ -2479,10 +2454,12 @@ writes it, and only after the DEK has decrypted the newest secret version, so an
 right key files needs no action. `dek.key` and the other key files keep their format. A SQLite
 `admin encryption rotate` keeps the epoch in step in the same transaction as the re-encryption.
 
-**Schema epoch.** The schema epoch is still 10 and the compatibility floor still 3, as in v0.97.0,
-so the start-up schema check (`database declares a minimum compatible schema epoch of ...`) will
-not refuse a v0.97.0 binary on a database the newer one migrated. Roll back by restoring the
-pre-upgrade backup with the v0.97.0 binary (`docs/UPGRADING.md` §1a step 6), as for any upgrade.
+**Schema epoch.** This change did not move the schema epoch. When it was written the epoch was
+10 and the compatibility floor 3, as in v0.97.0, so the start-up schema check did not refuse a
+v0.97.0 binary. That no longer holds for the release that carries it: later changes raised the
+floor (to 16 on `main`, §7), and a v0.97.0 binary is refused on a database the newer release
+has started against (`database declares a minimum compatible schema epoch of ...`). Roll back
+by restoring the pre-upgrade backup with the v0.97.0 binary into an empty target (§7).
 
 ## 6zzh. OIDC providers whose token endpoint is on another host are skipped at start-up
 
@@ -2546,49 +2523,418 @@ from 2 to 3; it is never lowered.
   (recorded protocol absent or 2, with or without a `tls_ca` table) and records 3.
 - `admin restore` refuses a target recorded at 3 with an older binary in the same way (UPGRADING §6zs).
 
+## 6zzk. admin restore no longer reads v1 backup archives
+
+From the release that carries this note, `admin restore` refuses an archive in the retired v1 format
+(physical, SQLite-only, written by `admin backup` before 2026-09-28) outright and changes nothing.
+The v1 reader was removed, and there is no flag that brings it back.
+
+Why: a v1 archive carries no manifest signature. Restore chose its reader from the archive's own
+`format_version`, so a signed v2 archive whose database file was edited and relabelled `format_version: 1`
+skipped the signature check altogether (KFZ-2026-186). Keeping the reader behind a flag kept the
+unsigned path alive for no remaining user.
+
+Who is affected: only an operator who still holds a v1 archive. Restoring a v2 archive is unchanged.
+
+What you see: `backup archive "<path>" is in the retired v1 format, which this binary no longer reads ...`.
+
+What to do: restore the v1 archive with a release that still reads it (v0.97.x, or any release before
+this note's) into an intermediate SQLite database, take a v2 backup there, and restore that with this
+release. The first hop of the SQLite-era upgrade therefore needs that older binary, not this one.
+
+Sections 3 and 4 above show the first hop with the older binary.
+
+## 6zzl. SSO-linked accounts can no longer sign in with a local password, TOTP or passkey
+
+**What changes.** An account whose `external_id` starts with `sso:` is refused every local
+sign-in: password, TOTP or recovery code, a passkey as second factor, and passwordless passkey
+sign-in. Such an account was either created just-in-time by an SSO provider with
+`auto_provision`, or is a local account that an SSO sign-in claimed by its verified email.
+These accounts now sign in through their identity provider only, so disabling the user at the
+IdP stops every new sign-in. Before this release the claimed account's old password (and any
+TOTP or passkey it had) kept working after the IdP disabled the user. That was the local-login
+part of SCIM-7 in `docs/security/threat-models/scim-and-sso-accounts.md`.
+
+The refusal is the `401` that path already sends for a failed attempt (`Invalid credentials`
+for a password, `Code not accepted.` for TOTP, `Assertion failed or challenge expired` /
+`Passwordless login failed` for passkeys), so it reveals neither whether the credential was
+right nor that the account is SSO-linked. On the password path a right password is counted
+toward the account lockout exactly like a wrong one; the TOTP and passkey refusals happen
+before the code or assertion is checked.
+
+**Exception: global administrators.** An SSO-linked account that holds a global administrator
+role (directly or through a group) keeps local sign-in, as the break-glass for an IdP outage.
+Because disabling such an administrator at the IdP does not end their local sign-in, the server
+prints a `SECURITY:` line at startup naming each one (`name (id N)`), and
+`admin validate --posture` prints the same list as a warning (not a counted deviation). When one
+of them leaves, suspend them in Keyorix as well: `keyorix user suspend --id <id>`.
+
+**Who is affected, and what to do before upgrading.**
+
+- Users who signed in once with SSO and still use their old local password, TOTP or passkey
+  for the web UI or the CLI must sign in with SSO from now on. List the affected accounts
+  (read-only):
+
+  ```sql
+  SELECT id, username, external_id FROM users
+   WHERE external_id LIKE 'sso:%' AND deleted_at IS NULL;
+  ```
+
+- An install that has since disabled its SSO provider, or whose IdP is unreachable, leaves
+  those non-administrator users with no way to sign in. Re-enable the provider, or, for a user
+  who should keep local sign-in, an administrator can recreate them as a local account.
+- Make sure at least one administrator can sign in without the IdP: either a local
+  (non-SSO) administrator or an SSO-linked global administrator (listed at startup).
+
+**Not changed.** Sessions and personal access tokens that already exist are not revoked by this
+release; an IdP disable still does not end them (see "Offboarding an SSO / JIT account" in
+`docs/CONFIGURATION.md`). SCIM-provisioned accounts (a bare `externalId`, deactivated by SCIM
+itself) and local accounts that never signed in through SSO are unaffected.
+
+**Supersedes.** The old "Group 3: an SSO-claimed native account keeps its local password" in
+`docs/CONFIGURATION.md` ("Offboarding an SSO / JIT account") no longer holds except for global
+administrators, as described above; that section now says so.
+
+## 6zzm. Admin commands: no key generation by readers, backup refuses a newer schema, core dumps off
+
+**What changes.**
+
+- **Commands that only read the keys no longer generate missing ones.** On an empty or partial key
+  directory, `admin backup`, `admin audit export-checkpoint-key` (and `accept-loss`, `repair-row`),
+  `admin encryption status`, `validate`, `rotate --dry-run`, `key-secret export`,
+  `auth-encryption status`, `auth-encryption validate` and the TLS
+  step-up used to write a new salt, DEK or wrapped KEK. Now they fail, name each missing file and
+  point at `admin encryption init`. A script that relied on one of them to create keys must call
+  `admin encryption init` instead.
+- **`admin backup` refuses a database a newer binary migrated.** When the recorded
+  `schema_epoch` is above the binary's, the archive would lack every table the newer release added.
+  The backup now fails before it writes anything. Run it with the binary that migrated the database.
+  Released binaries up to v0.97.0 do not have this check, and nothing in the database can add it to
+  them. Never back up with an older binary than the one that last ran `admin migrate` or started the
+  server.
+- **A committed `admin encryption rotate` shreds `<dek_path>.migrate-backup.*`.** These are the
+  previous DEK wrapped under an older KEK or provider. Boot recovery of a rotation that committed
+  also shreds them. Until a DEK rotation, `migrate-provider cleanup` is still the way to remove them.
+- **Every `admin` command runs with core dumps disabled**, as the server does: RLIMIT_CORE=0, and
+  non-dumpable on Linux, so a debugger without CAP_SYS_PTRACE cannot attach. A failure to apply this
+  stops the command with exit status 1.
+
+## 6zzn. `admin restore` and `admin audit accept-loss` read `audit.anchor_publication.dir`
+
+Before: both commands read anchor directories only when they were passed with `--anchor-dir`. A
+restore of an archive behind the configured directory's newest anchor succeeded without the flag.
+
+Now: both commands read the configured `audit.anchor_publication.dir` whether or not
+`--anchor-dir` is given (ADR-129 §5.1). `--anchor-dir` adds directories and does not replace the
+configured one. What you will see:
+
+- A restore of an archive behind the newest anchor in the configured directory is refused,
+  naming the anchor file. To roll back on purpose, pass `--allow-rollback` and then run
+  `admin audit accept-loss --first-broken-id <the anchor's head id>` before servers write new
+  audit rows.
+- A configured directory that is missing or unreadable on the host that runs the command refuses
+  the command and names the setting. Mount the directory, or run the command with the config of
+  a host that has it.
+- A configured directory that is empty while the trail (for a restore, the archive's) records
+  `system.audit_anchor_publication_enabled` refuses: anchor publication was on, so the anchors
+  were removed or the wrong directory is mounted. Copy the anchor files back first.
+- `--anchor-dir ""` is refused. Until now it read the working directory.
+
+Nothing changes when `audit.anchor_publication.dir` is not set.
+
+## 6zzo. Audit hash version 3: schema epoch 15; old replicas fail closed during a rollout
+
+This release adds the column `audit_events.hash_version` and raises the schema epoch
+and its compatibility floor to 15. The column is nullable, so PostgreSQL adds it
+without rewriting the table, and existing rows are not changed or re-hashed.
+
+- **An older replica that is still running fails closed; it no longer breaks the chain.**
+  An older server writes audit rows without `hash_version`, and verification reports
+  such a row after a version 3 row as BROKEN, a break that cannot be repaired in place.
+  On PostgreSQL the first server of this release to start installs a trigger on
+  `audit_events` that refuses that row (#6027). From then on an older replica behaves as
+  it does when its audit store is unreachable. No row without `hash_version` is stored.
+  The epoch-15 floor already makes an older binary refuse to start on an upgraded database.
+  - **v0.97.0:** a change whose audit row it writes in the same transaction (secret
+    create, update, delete, suspend and the other audited mutations), and a secret value
+    read, fail with HTTP 503 (`audit_unavailable`, `Retry-After`) and the change rolls
+    back with the refused row. An event it writes after the operation has already
+    succeeded is not written, and its log shows `SECURITY: failed to persist audit event`.
+  - **v0.96.x and earlier:** a secret value read fails (HTTP 500, "Failed to record audit
+    trail"), but those releases write a change's audit row only after the change has
+    committed, so the change (a secret create or update, for example) succeeds and its
+    audit event is lost; the log shows `SECURITY: failed to persist audit event` for each
+    one. Verification still reports VALID, because nothing was appended.
+- **What you still have to do: replace every older replica.** A plain rolling upgrade
+  (Helm `RollingUpdate` with `server.replicas` greater than 1) is now safe for the chain,
+  but each old pod serves those errors, and leaves those events out of the trail, until
+  it is replaced. **From v0.96.x or earlier**, where the lost events are changes that did
+  happen, stop every old replica before the first server of this release starts (scale
+  the deployment to zero, then upgrade), or count the `SECURITY: failed to persist audit
+  event` lines in the old pods' logs as the record of what the trail is missing. Let the
+  rollout finish (`kubectl rollout status deployment/<release>-keyorix-server`) and do not
+  pause it, or pin an old replica, while the new version serves. The server logs of an old
+  pod show the trigger's message, `refusing an audit row without hash_version after a row
+  with hash_version 3`. Other orchestrators: replace every old server process; the order
+  no longer matters for the chain.
+- **Afterwards**, `keyorix-server admin verify-audit` (or `keyorix audit verify`) reports
+  VALID.
+- **SQLite** is a single process, so no older binary appends next to the new one, and the
+  trigger is not installed there.
+- Rows written before the upgrade keep `hash_version` NULL and verify as before.
+  Their `machine_identity_id` is still recoverable but not tamper-evident; rows written
+  after the upgrade hash it. A backup holding them restores as before: the trigger lets
+  through NULL rows that come before the first versioned row.
+- `keyorix-auditverify` from this release verifies databases and archives from earlier
+  releases (the missing column reads as NULL). An older `keyorix-auditverify` reports a
+  database holding version 3 rows as BROKEN; upgrade the verifier together with the
+  server.
+
+**Rollback.** v0.97.0 (schema epoch 10) is a released version. Once a server from this
+release has started on a database, v0.97.0 and every other release below schema epoch 15
+refuses to start on it (the floor), and that cannot be undone in place. The only way
+back is to restore a backup taken **before** the upgrade (`keyorix-server admin backup
+--output <path>`, run with the old version just before you upgrade) and run the old
+version on the restored database. Take that backup first.
+
+## 6zzp. Audit segment restart: schema epoch 16; stop every older replica first
+
+This release raises the schema epoch and its compatibility floor to 16. Nothing in the
+schema changes. The floor exists because of `admin audit restart-chain` (ADR-134): a
+binary at schema epoch 15 reads a restarted chain's seal record as malformed. If such a
+binary ran after a restart, its first checkpoint or verification tick would save a
+discontinuity into the verification state that all replicas share, and every replica,
+upgraded ones included, would read the chain BROKEN for good (#6027 F5).
+
+- **From v0.97.0 or earlier:** nothing new. The floor-15 procedure in the note "Audit hash
+  version 3" already stops every old replica before the first server of this release
+  starts. No released binary is at epoch 15.
+- **From a build at schema epoch 15** (a `main` build with audit hash version 3, before this
+  release): stop every server, scale the deployment to zero, then start this release. Once
+  a server or an admin command of this release has opened the database, an epoch-15
+  binary refuses to start, with `minimum compatible schema epoch of 16` and `binary's
+  schema epoch 15` in the error. On Helm, a pod of the old
+  ReplicaSet that restarts goes into a crash loop on that error. Finish the rollout. Do
+  not roll back the image.
+
+**Rolling update across a restart-chain release, in order:**
+
+1. Take a backup with the old version (`keyorix-server admin backup --output <path>`).
+2. Stop every server. `restart-chain` takes the exclusive database lock, so it refuses
+   while any server, old or new, is running.
+3. Install this release on every host, together with `keyorix-auditverify` and the
+   `keyorix` CLI. Older ones read a restarted chain BROKEN.
+4. Run `keyorix-server admin audit restart-chain` (plan), then `--confirm`, with this
+   release. Its first step migrates the database, which records floor 16.
+5. Start the servers, all on this release.
+
+**What each state looks like:**
+
+| State | What you see |
+|---|---|
+| Upgraded replica after a complete restart | `GET /api/v1/audit/verify` status `restarted`. `keyorix-server admin verify-audit` prints RESTARTED (exit 7). |
+| Epoch-15 binary started after this release opened the database | The binary does not start. The error is the floor refusal above. Nothing is written to the database. |
+| Restart interrupted before it finished | BROKEN, with `is unfinished: run admin audit restart-chain --resume-seal <digest>`. Run that command with this release. |
+| An epoch-15 binary ran after a restart (only possible with an earlier `main` build of the restart, which lacked this floor) | Every replica reads BROKEN with `audit verification state discontinuity (seal record) ... the audit_seals record is malformed`. A tick or a full verification does not clear it, and `accept-loss` cannot accept it (audit chain break runbook). Restoring the backup from step 1 returns the database to its state before the restart; rows written since are lost. |
+
+**Rollback.** Once a server or admin command of this release has opened a database, every
+binary below schema epoch 16 refuses to start on it, and that cannot be undone in place.
+To go back, restore the backup from step 1 and run the old version on it.
+
+## 6zzq. Per-principal request budgets are on by default
+
+**What changes.** A server config without `server.http.ratelimit` and `server.grpc.ratelimit`
+keys now limits each authenticated principal (user or machine identity) to:
+
+| Transport | Requests per second | Burst |
+|---|---|---|
+| HTTP | 50 | 100 |
+| gRPC | 25 | 50 |
+
+Before, leaving the keys out left the budget off. The numbers are the ones the Helm chart's
+`secureBaseline` profile and the shipped config templates already wrote, so an install from
+those files sees no change. The budget is kept in the memory of each server process: with N
+replicas one principal can make N times the budget in total, and a restart resets it.
+
+**What a client sees.** A request over the budget is not processed. HTTP answers
+`429 Too Many Requests` with `Retry-After: 1` and a JSON body whose `error` is `RateLimited`;
+gRPC answers `ResourceExhausted`. `/health`, `/readyz`, `/api/v1/version`, `/status` and
+`/metrics` are never limited. `keyorix_rate_limit_rejections_total{limiter="principal"}`
+(HTTP) and `{limiter="grpc_principal"}` (gRPC) count the refusals, so you can see after the
+upgrade whether any caller hits the budget.
+
+**Check before you upgrade.** A job that makes many requests with one credential can now be
+throttled: more than 50 requests per second sustained (or 100 at once) over HTTP, or 25 (or
+50) over gRPC. Typical cases are a bulk import or sync with many mappings through one token.
+Give such a job its own machine identity, make it retry on 429 after `Retry-After`, or raise
+the numbers.
+
+**Raise the budget.**
+
+```yaml
+server:
+  http:
+    ratelimit:
+      requests_per_second: 200
+      burst: 400
+```
+
+**Turn it off** (only when something in front of Keyorix already limits callers):
+
+```yaml
+server:
+  http:
+    ratelimit:
+      enabled: false
+  grpc:
+    ratelimit:
+      enabled: false
+```
+
+The server then logs a notice at start, and `keyorix-server admin validate --posture` reports
+`server.insecure_disable_api_ratelimit` as in effect. Leaving the keys out no longer does.
+
+**Stricter numbers.** While a budget is on, a written `requests_per_second` or `burst` of
+zero or less now stops the server at start with a message naming the key and pointing to
+`enabled: false`. Before, `requests_per_second: 0` silently turned the budget off and
+`burst: 0` fell back to the rate. A `requests_per_second` written without `burst` still
+behaves as before (burst equals the rate).
+
+Reference: [Per-principal request budgets](operations/api-rate-limits.md).
+
+## 6zzr. Sessions end 12 hours after login by default
+
+`session.absolute_ttl` now defaults to `12h` (ADR-135 D1). Before, a config without it, or with it set to `""`, had no ceiling: a session could be refreshed forever. Now every new session ends 12 hours after sign-in, and the default 24h access window is cut to that. Users of the web UI see "Your session has ended. Sign in again to continue." on the sign-in page; the CLI answers `keyorix login` as the next step, as it does for any expired session.
+
+- **Configs that already set a duration** (the shipped template writes `absolute_ttl: "12h"`): nothing changes.
+- **Configs with no `session` block, or `absolute_ttl: ""`:** sessions now end 12h after sign-in. To keep sessions refreshable forever, set `absolute_ttl: "0"`. The server then logs at every start `WARNING: session.insecure_disable_absolute_ceiling is in effect (true) ...`, and `keyorix admin validate --posture` lists it as a deviation, like the other weakened settings.
+- **An unparseable or negative value** is still refused at start-up; nothing reads it as "no ceiling" any more.
+- **Sessions open at the upgrade:** a session created without a ceiling keeps working until its current access window ends (at most `access_ttl`, 24h by default). At its first refresh after the upgrade it gets a ceiling of its creation time plus `absolute_ttl`. If that time has already passed, the refresh is refused and the user signs in again; otherwise the session ends at that time. No database migration is involved. With `absolute_ttl: "0"` such sessions keep no ceiling.
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker
 Compose, SQLite and PostgreSQL), is [operator/upgrade-rollback.md](operator/upgrade-rollback.md).
 
-**Rolling back to the v0.97.0 binary from a later build (main): restore into a fresh
-target, not in place.** A v0.97.0 binary refuses a database whose servers recorded DEK
-rotation protocol 3 (a later build records it on every start with encryption on, §6zs,
-§6zzj): `this binary's DEK rotation is older than the one this database's servers use:
-this database records DEK rotation protocol 3 ..., this binary implements 2`. It refuses
-even with `--overwrite-existing --replace-existing-data --allow-rollback`, so the
-in-place recipe in step 3 below cannot work from a later build back to v0.97.0 on a
-database that build has started against. Restore into a fresh, empty data directory
-(SQLite) or a new, empty database (PostgreSQL) with the v0.97.0 binary, then run
-`admin verify-audit` with it. Tested both ways on the v0.97.0 release assets rolled back
-from main: the restore exits 0, `verify-audit` is VALID, the server starts and logins and
-secrets are intact (data written on the later build is gone). The evidence and the exact
-refusal texts per flag combination are in
-[operations/upgrade-drill-v0.97.0-to-main.md](operations/upgrade-drill-v0.97.0-to-main.md)
-sections 3.2 and 4.
+**The way back is a restore, and only a restore.** After an upgrade from v0.97.0 the old
+binary does not start on the new database, and nothing lowers the floor that stops it. Going
+back means restoring a backup taken **before** the upgrade, with the old binary, into an empty
+target. Everything written after that backup is lost. Take the backup first (§1).
 
-**First decide which rollback is possible.** A server refuses to start when the
-database records a compatibility floor above its own schema epoch (ADR-101).
+A server refuses to start when the database records a compatibility floor above its own
+schema epoch (ADR-101). Which rollback is possible depends on the floor:
 
 - **Same floor (e.g. within v0.96.x, all epoch 2): put the old binary or image back.**
   Stop the new version, put back the old binary (or set the Compose pins back), and
   start. Data written on the new version is kept. Checked for v0.96.3 → v0.96.1: the old
   release read and wrote the upgraded data, and `admin verify-audit` stayed VALID with
   both binaries.
-- **Floor raised (v0.96.x → v0.97.0, floor 3, §6q): restore the backup.** The old
-  binary refuses with `database declares a minimum compatible schema epoch of 3 (database
-  schema epoch 10)`, and nothing lowers the floor. For v0.97.0, rollback is a restore: a
-  v0.96.x binary never starts again on a database a v0.97 server has started against. A database written by a binary with a newer epoch but
-  without a recorded floor is refused with `database schema epoch N is newer than this
-  binary's schema epoch M` (ADR-097).
+- **Floor raised: restore the backup.**
+  - v0.96.x → v0.97.0 (floor 3, §6q): the old binary refuses with `database declares a
+    minimum compatible schema epoch of 3 (database schema epoch 10)`.
+  - v0.97.0 → the next release (today `main`, schema epoch 17, floor 16;
+    `minCompatibleSchemaEpoch` in `internal/storage/factory_schema_epoch.go`): the floor was
+    raised to 15 by audit hash version 3 (§6zzo) and to 16 by the audit segment restart
+    (§6zzp), so v0.97.0
+    (epoch 10) refuses with `database declares a minimum compatible schema epoch of 16`
+    (the number is the floor the database records). A v0.97.0 binary also refuses the
+    DEK rotation protocol the newer release records (4 today, v0.97.0 implements 2) with
+    every flag combination, so a restore **in place** with `--overwrite-existing
+    --replace-existing-data --allow-rollback` is refused as well: restore into an empty
+    target.
+  - A database written by a binary with a newer epoch but without a recorded floor is
+    refused with `database schema epoch N is newer than this binary's schema epoch M`
+    (ADR-097).
 
-Restoring the backup you took in step 1:
+**Before you roll back.** Work through this list first. Each line is a way a rollback goes
+wrong that the binaries do not stop.
 
-1. Stop the new version and put back the old binary or image. Restore with that old
-   binary, the version the backup came from. `admin restore` refuses an archive
-   whose schema epoch is newer than its own.
-2. **SQLite:** restoring over the upgraded install on the same host may need
-   `--allow-rollback`. Without it, restore refuses with `refusing to restore: this
+- [ ] Every server and replica of the new release is stopped (a replica that is still
+  running does not re-check the floor and keeps writing to the database you are about to
+  replace).
+- [ ] You have the backup taken **before** the upgrade, **with the old binary**, its
+  `sha256sum`, the configuration file it was taken with, the master passphrase that was
+  current when it was taken (§1a step 2) and the old binary itself with its `checksums.txt`.
+  An air-gapped host cannot fetch the old binary again: [AIRGAP_RUNBOOK.md](AIRGAP_RUNBOOK.md).
+- [ ] You accept that everything written after that backup is gone: secrets, users and
+  audit events, and **revocations too**. A token, session or grant revoked after the backup
+  is active again, so list what was revoked (the audit trail of the database you are
+  replacing shows it) and revoke it again after the restore.
+- [ ] No pending administrator MFA reset: cancel it, or make sure the user enrolled again,
+  before the old binary sees it (see "Administrator MFA reset: before a downgrade").
+- [ ] The upgraded database and key files are kept aside, not deleted, until the rolled-back
+  install is confirmed.
+- [ ] The configuration for the old binary: remove every key that is new in the newer
+  release (the old binary refuses a file with an unknown key and names it). Check the two
+  security defaults that disappear on the way back: a file without a `ratelimit` block gets
+  the per-principal rate limiter on the newer release and none on v0.97.0, and a file
+  without `session.absolute_ttl` gets a 12 hour session ceiling there and none on v0.97.0
+  (§6zzq, §6zzr).
+  Add both to the file by hand. A file written by `admin init` already names them. (Read
+  from the code difference between v0.97.0 and `main`; not measured on a running v0.97.0.)
+
+**Do not run ANY old-binary command against the upgraded database.** Putting the old
+server back is refused, but three admin commands of the old binary are not, and each
+misleads:
+
+- `admin backup` **exits 0 and writes an incomplete archive** (it lacks every table the
+  newer release added: on the drill database 80 tables against 82 from the newer binary; the binary of the
+  newer release refuses to back up such a database, §6zzm).
+  It prints `Backup written to ...` and, as a side note, `could not record this action to
+  the audit chain (database not usable ...)`; both are easy to read as success. Do not take "one more backup" with the old binary in a failed
+  upgrade; a binary of the newer release refuses a database newer than itself, an old one
+  does not, and nothing in the database can add that check to a released binary. The
+  archive that counts is the one from before the upgrade.
+- `admin verify-audit` **reports BROKEN ("row was changed after it was written") on a
+  healthy database** and exits 1 (on the drill database: `event #44's recorded entry_hash
+  does not match the row's contents`, the first event the newer release wrote): the old
+  verifier cannot read the audit hash version the newer release writes. The verifier of the newer release reports VALID on the same data. The
+  same goes for an older `keyorix-auditverify`.
+- `admin validate` exits 0 and reports nothing, although the server refuses to start. An
+  exit 0 from `validate` does not mean the old binary can run on that database; the
+  refusal shows when the server starts. Read the server's last line, not its first: the old
+  server prints `Startup validation passed` and `HTTP server will bind ...` and only then
+  fails with `failed to initialize core service: ... minimum compatible schema epoch of 16`
+  (exit 1, nothing migrated).
+
+Run the old binary only on the empty target of step 4 below. Never run a key operation
+(`rotate`, `rotate-kek`, `migrate-provider`) with it either (step 8).
+
+**The rollback, step by step.** Reproduced with a v0.97.0 binary built from its tag and
+`main` by `scripts/drills/upgrade.sh` on SQLite and on PostgreSQL (2026-12-26, both
+passed; the old-binary behaviours above were measured on the SQLite database that run
+leaves behind, not on PostgreSQL).
+
+1. Before the upgrade, with every server stopped: take the backup **with the old binary**
+   (`keyorix-server admin backup --output pre-upgrade.tar.gz`) and keep it with the items
+   of the checklist above.
+2. Upgrade. If it has to be undone: **stop every server and replica of the new release.**
+3. Run no old-binary command against the upgraded database (above).
+4. Prepare an empty target. SQLite: move the upgraded database file and the key files
+   aside and use an empty data directory with the same configuration (same key paths).
+   PostgreSQL: a new empty database, or empty the schema (`DROP SCHEMA public CASCADE;
+   CREATE SCHEMA public;`; drop and recreate the database where the role does not own
+   `public`). Restoring over the upgraded data in place is refused even with
+   `--overwrite-existing --replace-existing-data --allow-rollback`.
+5. Restore with the old binary: `keyorix-server admin restore --input pre-upgrade.tar.gz`
+   (into the empty target of step 4; add `--overwrite-existing` where the key files
+   already exist, and see the notes below). It must exit 0.
+6. `keyorix-server admin verify-audit` with the old binary must print VALID.
+7. Fix the configuration (checklist above), then start the old server. Everything written
+   after the backup is gone.
+8. Do not run key operations (`rotate`, `rotate-kek`, `migrate-provider`) on the
+   rolled-back binary: it does not maintain the key-set manifest (section 6za), and the
+   next upgrade would refuse the keys it wrote.
+
+Notes on step 5, per backend:
+
+- Restore with the old binary, the version the backup came from. `admin restore` refuses
+  an archive whose schema epoch is newer than its own, before it writes anything. A
+  backup taken on the older release restores into the newer one too: the restore migrates
+  in the same command, and the result is the newer schema, which the old binary then
+  refuses.
+- **SQLite:** restoring over the upgraded install on the same host may need
+  `--allow-rollback`. Without it, restore refuses with `refusing to restore: this
    backup's audit trail (N event(s)) is M event(s) BEHIND this host's own last known
    state (K event(s)) -- restoring it would silently un-revoke any user/credential
    access revoked since this backup was taken. Pass --allow-rollback if this is a
@@ -2602,31 +2948,36 @@ Restoring the backup you took in step 1:
    `keyorix audit checkpoint` forces one), so right after an upgrade, with no
    checkpoint since the backup, the refusal may not appear and `--allow-rollback` is
    not needed; after `keyorix audit checkpoint` it does appear.
-   **PostgreSQL:** there is no audit high-water witness. The server wires it for SQLite
-   only (`server/wire_audit.go`; [known-limitations.md](operator/known-limitations.md),
-   [#5016](https://github.com/keyorixhq/keyorix/issues/5016)), so the witness part of
-   this refusal does not occur and, into an emptied or new database,
-   `--allow-rollback` is not asked for. Do not add it.
-3. SQLite: `admin restore ... --overwrite-existing` moves the existing database and key
-   files aside (`*.pre-restore-<timestamp>`); add `--allow-rollback` only if step 2's
-   refusal appears, and leave `.audit-highwater-witness` where it is. **PostgreSQL: empty the
-   database first** (`DROP SCHEMA public CASCADE; CREATE SCHEMA public;`, or drop and
-   recreate the database), then restore with `--overwrite-existing` (the key files
-   exist, so the flag is needed).
-   `--overwrite-existing` does not empty a PostgreSQL database: over existing rows the
-   restore fails on a duplicate key *after* it has already replaced the key files
-   (SELF_HOSTING.md §5). These are the v0.96.x binary's flags. With a v0.97.0 binary,
-   a restore over a database that holds data needs `--replace-existing-data` as well
-   (`--overwrite-existing` alone is refused with `the restore target database holds
-   data (tables with rows: ...) -- restore refuses to replace it with
-   --overwrite-existing alone`), and a v0.97.0 binary is refused outright when the
-   target's servers recorded DEK rotation protocol 3: see the v0.97.0 case at the top
-   of this section and §6zs.
-4. Run `admin verify-audit` after the restore, with the binary you rolled back to, and
-   check that the chain is intact.
-5. Do not run key operations (`rotate`, `rotate-kek`, `migrate-provider`) on the
-   rolled-back binary: it does not maintain the key-set manifest (section 6za),
-   and the next upgrade would refuse the keys it wrote.
+  `--overwrite-existing` moves the existing database and key files aside
+  (`*.pre-restore-<timestamp>`); add `--allow-rollback` only if the refusal appears, and
+  leave `.audit-highwater-witness` where it is.
+- **PostgreSQL:** the server does not maintain an audit high-water witness there (it
+  wires it for SQLite only, `server/wire_audit.go`;
+  [known-limitations.md](operator/known-limitations.md),
+  [#5016](https://github.com/keyorixhq/keyorix/issues/5016)), but `admin restore` is not
+  without rollback references. It compares the archive with three things: the audit events
+  the destination database itself holds; the witness file `.audit-highwater-witness` in the
+  directory of the first key file, which an earlier restore on this host left there; and
+  the newest anchor in `audit.anchor_publication.dir` (read whether or not `--anchor-dir`
+  is given) and in every `--anchor-dir`. An archive behind any of them is refused, and the
+  refusal asks for `--allow-rollback`. Into a new empty database, on a host that has no
+  earlier restore witness and no anchor directory, none of the three exists and the flag
+  is not asked for. So do not add the flag in advance, and do not refuse it when the
+  restore asks for it: it is the intended protection, and the flag un-revokes whatever was
+  revoked after the backup. After a restore that needed it against an anchor directory,
+  (§6zzn) run `admin audit accept-loss --first-broken-id <the anchor's head id>` before any server
+  writes new audit rows.
+- **PostgreSQL, the target:** empty the database first (step 4), then restore with
+  `--overwrite-existing` (the key files exist, so the flag is needed).
+  `--overwrite-existing` does not empty a PostgreSQL database: over existing rows the
+  restore fails on a duplicate key *after* it has already replaced the key files
+  (SELF_HOSTING.md §5). These are the v0.96.x binary's flags. With a v0.97.0 binary, a
+  restore over a database that holds data needs `--replace-existing-data` as well
+  (`--overwrite-existing` alone is refused with `the restore target database holds data
+  (tables with rows: ...) -- restore refuses to replace it with --overwrite-existing
+  alone`), and a v0.97.0 binary is refused outright when the target's servers recorded a
+  newer DEK rotation protocol than it implements (§6zs, §6zzj): this is why step 4 asks for
+  an empty target.
 
 ## 8. See also
 

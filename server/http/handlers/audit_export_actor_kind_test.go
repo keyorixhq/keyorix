@@ -37,7 +37,7 @@ func TestExportAuditLogs_RehashesWithStoredActorTypeAndShowsKindSeparately(t *te
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}))
+	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{}, &models.SystemMetadata{}))
 	alice := &models.User{Username: "alice", Email: "alice@example.com"}
 	require.NoError(t, db.Create(alice).Error)
 
@@ -45,6 +45,7 @@ func TestExportAuditLogs_RehashesWithStoredActorTypeAndShowsKindSeparately(t *te
 	ctx := context.Background()
 	tru, fls := true, false
 	pid := uint(3)
+	mid := uint(7)
 	seed := []struct {
 		e    models.AuditEvent
 		kind string
@@ -54,6 +55,8 @@ func TestExportAuditLogs_RehashesWithStoredActorTypeAndShowsKindSeparately(t *te
 		{models.AuditEvent{EventType: "data.retention_purged", ActorType: "system", Success: &tru}, "system"},
 		{models.AuditEvent{EventType: "auth.login_failed", ActorType: "user", IPAddress: "198.51.100.7", Success: &fls, Description: "Failed login attempt for username: bob"}, "user"},
 		{models.AuditEvent{EventType: "secret.updated", ActorType: "user", UserID: &alice.ID, Success: &tru, Diff: `{"name":{"from":"a","to":"b"}}`}, "user"},
+		// machine_identity_id is hashed from hash version 3: the export must carry it.
+		{models.AuditEvent{EventType: "secret.read", ActorType: "machine", MachineIdentityID: &mid, Success: &tru}, "machine"},
 	}
 	base := time.Now().UTC()
 	for i := range seed {
@@ -85,6 +88,8 @@ func TestExportAuditLogs_RehashesWithStoredActorTypeAndShowsKindSeparately(t *te
 				Impersonation    bool            `json:"impersonation"`
 				PrevHash         string          `json:"prev_hash"`
 				EntryHash        string          `json:"entry_hash"`
+				HashVersion      *int64          `json:"hash_version"`
+				MachineIdentity  *uint64         `json:"machine_identity_id"`
 			} `json:"events"`
 		} `json:"data"`
 	}
@@ -103,7 +108,9 @@ func TestExportAuditLogs_RehashesWithStoredActorTypeAndShowsKindSeparately(t *te
 			Success: &success, EventTime: x.Timestamp, Diff: string(x.Diff),
 			Impersonation: x.Impersonation, ActorType: x.ActorType,
 			PrevHash: x.PrevHash, EntryHash: x.EntryHash,
+			HashVersion: x.HashVersion, MachineIdentityID: x.MachineIdentity,
 		}
+		require.NotNil(t, x.HashVersion, "%s: a freshly appended row exports its hash_version", x.EventType)
 		require.NotEmpty(t, x.EntryHash, "%s: chained row", x.EventType)
 		assert.Equal(t, prev, x.PrevHash, "%s: prev_hash links to the previous entry_hash", x.EventType)
 		assert.True(t, auditverify.EntryHashMatchesAnyKnownEncoding(row),

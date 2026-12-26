@@ -25,6 +25,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
 const (
@@ -39,6 +40,7 @@ type depEnv struct {
 	log   func(ctx context.Context, e *models.AuditEvent) error
 	open  func() *auditverify.DB
 	other func() depEnv // a second deployment on the same backend and key
+	local *store.LocalStorage
 }
 
 // onBothBackends runs fn on SQLite and, when KEYORIX_TEST_PG_DSN is set, on
@@ -47,11 +49,11 @@ func onBothBackends(t *testing.T, fn func(t *testing.T, e depEnv)) {
 	var lite, pg func(t *testing.T) depEnv
 	lite = func(t *testing.T) depEnv {
 		f := newDiffFixture(t)
-		return depEnv{t: t, ctx: f.ctx, db: f.db, log: f.local.LogAuditEvent, open: f.openIndependent, other: func() depEnv { return lite(t) }}
+		return depEnv{t: t, ctx: f.ctx, db: f.db, log: f.local.LogAuditEvent, open: f.openIndependent, other: func() depEnv { return lite(t) }, local: f.local}
 	}
 	pg = func(t *testing.T) depEnv {
 		f := newPGFixture(t)
-		return depEnv{t: t, ctx: f.ctx, db: f.db, log: f.local.LogAuditEvent, open: f.openIndependent, other: func() depEnv { return pg(t) }}
+		return depEnv{t: t, ctx: f.ctx, db: f.db, log: f.local.LogAuditEvent, open: f.openIndependent, other: func() depEnv { return pg(t) }, local: f.local}
 	}
 	t.Run("sqlite", func(t *testing.T) { fn(t, lite(t)) })
 	t.Run("postgres", func(t *testing.T) { fn(t, pg(t)) })

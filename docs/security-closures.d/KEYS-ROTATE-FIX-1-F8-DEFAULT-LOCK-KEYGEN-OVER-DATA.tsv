@@ -1,0 +1,1 @@
+KEYS-ROTATE-FIX-1-F8-DEFAULT-LOCK-KEYGEN-OVER-DATA	./server	TestDefaultKeyDirLock_EmptyKeyDirOnUsedDatabaseWritesNoKeys	default-ci	pending	-	with the default key_dir_lock an empty key directory on a used database got a new dek.key, kek.salt and manifest before the DEK epoch guard refused; the pre-generation check now runs in both lock modes (FABLE-INFOSEC-KEYS-1 F8)

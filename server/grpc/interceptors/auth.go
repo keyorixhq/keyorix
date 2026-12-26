@@ -3,6 +3,7 @@ package interceptors
 import (
 	"context"
 	"errors"
+	"log"
 	"net"
 	"slices"
 	"strings"
@@ -452,7 +453,7 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
 	// Resolve roles + permissions for downstream per-method authorization.
 	identity, err := coreService.GetUserIdentity(ctx, user.ID)
 	if err != nil {
-		return nil, nil, status.Errorf(codes.Internal, "failed to resolve user identity")
+		return nil, nil, identityLoadRefusal(err)
 	}
 
 	return &UserContext{
@@ -473,6 +474,25 @@ func authenticateRequest(ctx context.Context, coreService *core.KeyorixCore, req
 		// context (core.WithImpersonation) — audit parity with HTTP.
 		ImpersonatedBy: impersonatedBy,
 	}, restriction, nil
+}
+
+// identityLoadUnavailableMessage is the fixed text of an identity-load storage
+// fault. It is the services' authorization-outage text (authorizeUnavailable in
+// server/grpc/services), so a request answers one outage text whichever
+// authorization read failed (server/faultops TestAuthorizeLookup_ScanFaultIsOutageNotVerdict).
+const identityLoadUnavailableMessage = "authorization temporarily unavailable, please retry"
+
+// identityLoadRefusal is the status for a failed load of the caller's roles and
+// permissions (GetUserIdentity, storage reads only). A storage fault of any shape
+// (core.ReadFault: anything but a positive not-found) is retryable: Unavailable
+// with fixed text, the cause only in the server log (#6003). Anything else stays
+// Internal. Both refuse: no identity, no handler.
+func identityLoadRefusal(err error) error {
+	if fault := core.ReadFault(err); fault != nil {
+		log.Printf("WARNING: gRPC auth: loading the caller's identity failed, refusing (Unavailable): %s", core.StorageReadFaultDetail(fault))
+		return status.Error(codes.Unavailable, identityLoadUnavailableMessage)
+	}
+	return status.Error(codes.Internal, "failed to resolve user identity")
 }
 
 func validateGRPCMachineToken(ctx context.Context, coreService *core.KeyorixCore, token string) (*UserContext, *core.PATRestriction, error) {

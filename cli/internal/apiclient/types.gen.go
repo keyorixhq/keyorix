@@ -31,6 +31,7 @@ const (
 	Broken    AuditIntegrityPostureVerificationStatus = "broken"
 	NotProven AuditIntegrityPostureVerificationStatus = "not_proven"
 	Repaired  AuditIntegrityPostureVerificationStatus = "repaired"
+	Restarted AuditIntegrityPostureVerificationStatus = "restarted"
 	Sealed    AuditIntegrityPostureVerificationStatus = "sealed"
 	Valid     AuditIntegrityPostureVerificationStatus = "valid"
 )
@@ -2523,9 +2524,12 @@ type IssueMachineTokenJSONBody struct {
 	// Classification Data classification: public | internal | confidential | restricted
 	Classification *string `json:"classification,omitempty"`
 
-	// ExpiresInDays Optional; omit or 0 for no expiry
+	// ExpiresInDays Lifetime in days, 1..36500; omit or 0 for the 90-day default
 	ExpiresInDays *int   `json:"expires_in_days,omitempty"`
 	Name          string `json:"name"`
+
+	// NeverExpires Issue a token that never expires; refused (400) together with expires_in_days > 0
+	NeverExpires *bool `json:"never_expires,omitempty"`
 }
 
 // BulkDeleteSecretsJSONBody defines parameters for BulkDeleteSecrets.

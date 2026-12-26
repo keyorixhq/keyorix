@@ -97,6 +97,11 @@ the same KEK source is used to wrap a rotated DEK.
   the file path and env var are trusted configuration. The KEK is validated to be
   exactly 32 bytes and wiped after the DEK is unwrapped, as before.
 
+**Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to the Consequences above (original text kept):**
+
+- **"Rotating the KEK itself ... is an external/operator action and a Tier-2 concern"** is out of date: `keyorix encryption rotate-kek` re-wraps the DEK under a new KEK for the `password` provider, and `encryption migrate-provider` moves it between providers (ADR-041). The order and the cut-off sequence are in `docs/operator/key-rotation-runbook.md`. `RotateDEK` named in the Design section no longer exists as a function; DEK rotation is `RotateDEKWithSweep`.
+- **"Wiped after the DEK is unwrapped" is true of one byte slice only.** The KEK slice is wiped (`wipeBytes`, `internal/encryption/keymanager_lifecycle.go`) once the DEK and the keys derived from the KEK are in hand. What stays in memory for the process lifetime: the DEK, three keys derived from the KEK (the evidence-signing key, the audit-checkpoint key and the backup-manifest key) and, for the `password` provider, the passphrase as a `string` (ADR-099). With the passphrase and the on-disk salt both held, the KEK can be re-derived at any time, which is what lets a rotation run in the same process. The statement does not mean the KEK capability leaves memory.
+
 ### Note on package location
 
 The backlog placed this in `internal/crypto/`, and that is where the interface and

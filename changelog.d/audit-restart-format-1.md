@@ -1,0 +1,3 @@
+### Security
+
+- `keyorix-auditverify` understands segment restart records (ADR-134 §5-§6, seal record v 3, kind `restart`) and the version 4 genesis row. A restarted trail reads the new verdict RESTARTED (exit 7), never VALID. The verifier commits every row of a closed segment byte for byte (canonical row bytes v1, every column), lists every break of each segment and reports each segment's verdict in `segments[]` of the JSON output. A changed closed segment, a version 4 row without its record, a record from another deployment and a purge that cuts into a closed segment read BROKEN. No command writes a restart yet.

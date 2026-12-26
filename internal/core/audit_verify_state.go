@@ -317,6 +317,21 @@ type auditVerifyEvidence struct {
 	seal        uint
 	sealNamed   map[string]uint
 	repairNamed map[string]uint
+	// restartDone maps the record digest each segment restart completion
+	// event names to its newest id (auditRestartCompletedEvent).
+	restartDone map[string]uint
+}
+
+// noteRestartDone adds one segment restart completion event.
+func (ev *auditVerifyEvidence) noteRestartDone(id uint, description string) {
+	m := auditSealEventDigestRE.FindStringSubmatch(description)
+	if m == nil {
+		return
+	}
+	if ev.restartDone == nil {
+		ev.restartDone = map[string]uint{}
+	}
+	ev.restartDone[m[1]] = max(ev.restartDone[m[1]], id)
 }
 
 // noteSeal adds one accepted-loss (repair false) or row-repair event.
@@ -435,7 +450,7 @@ func (c *KeyorixCore) scanAuditVerifyEvidence(ctx context.Context) (auditVerifyE
 	for after < head {
 		from := after
 		evs, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{
-			Actions:   []string{auditVerifyStateMarkerEvent, auditChainVerificationFailedEvent, auditVerifyStateDiscontinuityEvent, auditKeyTransitionEvent, auditSealEvent, auditRepairEvent},
+			Actions:   []string{auditVerifyStateMarkerEvent, auditChainVerificationFailedEvent, auditVerifyStateDiscontinuityEvent, auditKeyTransitionEvent, auditSealEvent, auditRepairEvent, auditRestartCompletedEvent},
 			AfterID:   &from,
 			UpToID:    &head,
 			Ascending: true,
@@ -462,6 +477,8 @@ func (c *KeyorixCore) scanAuditVerifyEvidence(ctx context.Context) (auditVerifyE
 				idx.ev.keyTransition = max(idx.ev.keyTransition, e.ID)
 			case auditSealEvent, auditRepairEvent:
 				idx.ev.noteSeal(e.ID, e.Description, e.EventType == auditRepairEvent)
+			case auditRestartCompletedEvent:
+				idx.ev.noteRestartDone(e.ID, e.Description)
 			}
 			after = max(after, e.ID)
 		}
@@ -471,6 +488,7 @@ func (c *KeyorixCore) scanAuditVerifyEvidence(ctx context.Context) (auditVerifyE
 	ev := idx.ev
 	ev.sealNamed = maps.Clone(idx.ev.sealNamed)
 	ev.repairNamed = maps.Clone(idx.ev.repairNamed)
+	ev.restartDone = maps.Clone(idx.ev.restartDone)
 	return ev, nil
 }
 
@@ -699,6 +717,9 @@ func auditVerifyStateSealProblem(s *auditVerifyState, seals *auditSealSet, ev au
 		return fmt.Sprintf("audit event #%d records an accepted loss or a row repair, but the audit_seals record is missing", ev.seal)
 	case seals.problem != "":
 		return "the audit seal record cannot be trusted: " + seals.problem
+	case s.Seals == len(seals.recs)-1 && seals.recs[s.Seals].isRestart():
+		r := seals.recs[s.Seals]
+		return auditRestartMissingProblem(r, ev.restartDone[r.digest()])
 	case s.Seals < len(seals.recs):
 		return fmt.Sprintf("the persisted verification state was saved before accepted loss #%d (an older row put back over an acceptance)", s.Seals+1)
 	case s.Seals > len(seals.recs):
@@ -963,6 +984,20 @@ func (c *KeyorixCore) saveAuditVerifyState(ctx context.Context, st *auditVerifyS
 	if !c.AuditCheckpointsAvailable() {
 		return nil
 	}
+	if err := c.prepareAuditVerifyStateSave(ctx, st); err != nil {
+		return err
+	}
+	if err := c.storeAuditVerifyStateOn(ctx, c.storage, st); err != nil {
+		return err
+	}
+	c.bumpAuditVerifyGen(st.Gen)
+	c.observeAuditVerifyState(st)
+	return nil
+}
+
+// prepareAuditVerifyStateSave is saveAuditVerifyState's read half: it fills
+// every field the save sets from c.storage. storeAuditVerifyStateOn writes it.
+func (c *KeyorixCore) prepareAuditVerifyStateSave(ctx context.Context, st *auditVerifyState) error {
 	if !st.stored.read {
 		val, ok, err := c.storage.GetSystemMetadata(ctx, auditVerifyStateKey)
 		if err != nil {
@@ -1003,12 +1038,18 @@ func (c *KeyorixCore) saveAuditVerifyState(ctx context.Context, st *auditVerifyS
 	st.AuditHead = head
 	st.Placed = true
 	st.DeploymentID = c.sealBinding().DeploymentID
+	return nil
+}
+
+// storeAuditVerifyStateOn signs st and compare-and-sets it through s against
+// the row it was read from (errAuditVerifyStateConflict when that row moved).
+func (c *KeyorixCore) storeAuditVerifyStateOn(ctx context.Context, s storage.Storage, st *auditVerifyState) error {
 	payload, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
 	val := strings.Join([]string{"avs-v1", base64.RawURLEncoding.EncodeToString(payload), c.signAuditVerifyState(payload)}, auditVerifyStateSep)
-	swapped, err := c.storage.CompareAndSetSystemMetadata(ctx, auditVerifyStateKey, st.stored.val, st.stored.found, val)
+	swapped, err := s.CompareAndSetSystemMetadata(ctx, auditVerifyStateKey, st.stored.val, st.stored.found, val)
 	if err != nil {
 		return err
 	}
@@ -1016,8 +1057,6 @@ func (c *KeyorixCore) saveAuditVerifyState(ctx context.Context, st *auditVerifyS
 		return errAuditVerifyStateConflict
 	}
 	st.stored = auditVerifyStoredRow{val: val, found: true, read: true}
-	c.bumpAuditVerifyGen(st.Gen)
-	c.observeAuditVerifyState(st)
 	return nil
 }
 

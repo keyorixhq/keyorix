@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -152,7 +153,7 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		}
 		fmt.Println(string(b))
 	} else {
-		label := map[string]string{"valid": "VALID", "broken": "BROKEN", "not_proven": "NOT PROVEN", "sealed": "SEALED", "repaired": "REPAIRED"}[status]
+		label := map[string]string{"valid": "VALID", "broken": "BROKEN", "not_proven": "NOT PROVEN", "sealed": "SEALED", "repaired": "REPAIRED", "restarted": "RESTARTED"}[status]
 		if label == "" {
 			label = strings.ToUpper(status)
 		}
@@ -187,6 +188,8 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 			fmt.Printf("  sealed:           %s\n", sealedReason(v))
 		case "repaired":
 			fmt.Printf("  repaired:         %s\n", repairedReason(v))
+		case "restarted":
+			fmt.Printf("  restarted:        %s\n", cliout.SanitizeForTerminal(v.StateReason))
 		default:
 			if v.CheckpointReason != "" {
 				fmt.Printf("  note:             %s\n", cliout.SanitizeForTerminal(v.CheckpointReason))
@@ -217,6 +220,10 @@ func runAuditVerify(_ *cobra.Command, _ []string) error {
 		// Exit 5 matches "keyorix-server admin verify-audit" (REPAIRED). It is also the
 		// CLI's not-found code; the printed status tells the two apart.
 		return withExitCode(exitRepaired, fmt.Errorf("audit chain REPAIRED: %s", repairedReason(v)))
+	case "restarted":
+		// Exit 1: the CLI's exit codes stop at 6 ("keyorix-server admin verify-audit"
+		// exits 7 on RESTARTED); the printed status names it.
+		return fmt.Errorf("audit chain RESTARTED: %s", v.StateReason)
 	default:
 		return fmt.Errorf("audit chain verification FAILED (first broken id %d): %s", v.FirstBrokenID, v.Reason)
 	}
@@ -325,6 +332,8 @@ type exportPage struct {
 	Events     *[]json.RawMessage `json:"events"` // pointer: a missing or null array is an error, not an empty export
 	Count      int                `json:"count"`
 	NextCursor *uint              `json:"next_cursor"`
+	// IntegrityNotice is present only on a restarted chain (ADR-134 D7); stderr, not the export.
+	IntegrityNotice *auditIntegrityNotice `json:"integrity_notice"`
 }
 
 type csvEventRow struct {
@@ -408,6 +417,7 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 	}
 
 	var lastCursor *uint
+	noticeShown := false
 	for {
 		if after > math.MaxInt {
 			return fail(fmt.Errorf("cursor %d is above the supported range", after))
@@ -431,6 +441,10 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 		}
 		if page.Events == nil {
 			return fail(errors.New("export reply has no data.events array"))
+		}
+		if !noticeShown {
+			noticeShown = true // once per export, not once per page
+			printIntegrityNotice(cmd.ErrOrStderr(), page.IntegrityNotice)
 		}
 		for i, e := range *page.Events {
 			pos := total + 1 // 1-based position of this event in the export
@@ -706,6 +720,23 @@ type auditPageFooter struct {
 	Total      *int64  `json:"total"`
 	TotalExact *bool   `json:"total_exact"`
 	NextCursor *string `json:"next_cursor"`
+	// IntegrityNotice is present only on a restarted chain (ADR-134 D7).
+	IntegrityNotice *auditIntegrityNotice `json:"integrity_notice"`
+}
+
+// auditIntegrityNotice is the one notice a response that returns audit events
+// carries once the audit chain was restarted after a break: the closed, broken
+// segments (ADR-134 §6.4). It goes to stderr, so stdout stays the events.
+type auditIntegrityNotice struct {
+	Message string `json:"message"`
+}
+
+// printIntegrityNotice writes the notice, if any, as one line on w (stderr).
+func printIntegrityNotice(w io.Writer, n *auditIntegrityNotice) {
+	if n == nil || n.Message == "" {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "audit integrity notice: %s\n", cliout.SanitizeForTerminal(serverText(n.Message)))
 }
 
 type logsPage struct {
@@ -713,7 +744,7 @@ type logsPage struct {
 	auditPageFooter
 }
 
-func runAuditLogs(_ *cobra.Command, _ []string) error {
+func runAuditLogs(cmd *cobra.Command, _ []string) error {
 	if auditLogLimit < 1 || auditLogLimit > 100 {
 		return fmt.Errorf("--limit must be between 1 and 100")
 	}
@@ -778,6 +809,7 @@ func runAuditLogs(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	printIntegrityNotice(cmd.ErrOrStderr(), page.IntegrityNotice)
 	if len(page.Logs) == 0 {
 		fmt.Println("No audit events match.")
 		return nil
@@ -917,7 +949,7 @@ type searchPage struct {
 	auditPageFooter
 }
 
-func runAuditSearch(_ *cobra.Command, _ []string) error {
+func runAuditSearch(cmd *cobra.Command, _ []string) error {
 	if auditSearchLimit < 1 || auditSearchLimit > 1000 {
 		return fmt.Errorf("--limit must be between 1 and 1000")
 	}
@@ -999,6 +1031,7 @@ func runAuditSearch(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	printIntegrityNotice(cmd.ErrOrStderr(), page.IntegrityNotice)
 	if len(page.Events) == 0 {
 		fmt.Println("No audit events match.")
 		return nil

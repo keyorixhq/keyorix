@@ -41,7 +41,8 @@ type AuditRowRepairRequest struct {
 	Source       string
 	SourceDigest string
 	Hash         AuditEntryHasher
-	// Operator and Approver are two different people; OSUser the host user.
+	// Operator and Approver are two different typed names (not authenticated:
+	// they do not prove two people took part); OSUser the host user.
 	Operator, Approver, OSUser, Reason string
 	Evidence                           string
 	// ResumeSeal is the digest of the unfinished repair record the operator
@@ -152,7 +153,7 @@ func (c *KeyorixCore) PlanAuditRowRepair(ctx context.Context, req AuditRowRepair
 	case op == "" || ap == "" || strings.TrimSpace(req.Reason) == "" || !isSHA256Hex(strings.ToLower(req.Evidence)):
 		return nil, auditRepairRefused("an operator, an approver, a reason and the evidence SHA-256 are required")
 	case strings.EqualFold(op, ap):
-		return nil, auditRepairRefused("the operator and the approver must be two different people")
+		return nil, auditRepairRefused("the operator and the approver must be two different names (typed, not authenticated: they do not prove that two people took part)")
 	}
 	if why := AuditLossTextProblem(op, strings.TrimSpace(req.Reason)); why != "" {
 		return nil, auditRepairRefused("%s", why)
@@ -268,12 +269,17 @@ func (c *KeyorixCore) auditRepairCandidate(ctx context.Context, f *auditLossFind
 	return &AuditRowRepairPlanRow{ID: id, Modified: row, Original: &o, Kept: keepUnprovenColumns(&o, row)}, nil
 }
 
-// keepUnprovenColumns sets o's machine_identity_id, which the entry hash does
-// not cover (store.ComputeAuditEntryHash), to the current row's: the hash match
-// proves every other column of the copy, never this one, so a repair does not
-// write it (request_id likewise; it is never read from a copy). It returns the
-// copy's value when it differs, for the plan.
+// keepUnprovenColumns sets o's machine_identity_id to the current row's when o
+// is a legacy (NULL hash_version) row, whose entry hash does not cover it
+// (store.ComputeAuditEntryHash): the hash match proves every other column of
+// the copy, never this one, so a repair does not write it (request_id
+// likewise; it is never read from a copy). It returns the copy's value when it
+// differs, for the plan. A versioned original keeps its own value: hash
+// version 3 covers it, so the proof below proves it too.
 func keepUnprovenColumns(o, row *models.AuditEvent) []AuditRowFieldDiff {
+	if o.HashVersion != nil {
+		return nil
+	}
 	uptr := func(p *uint) string {
 		if p == nil {
 			return "null"
@@ -600,7 +606,7 @@ func AuditRowFromContent(c AuditRowContent) *models.AuditEvent {
 	return &models.AuditEvent{ID: c.ID, EventType: c.EventType, UserID: c.UserID, SecretNodeID: c.SecretNodeID, ProjectID: c.ProjectID,
 		IPAddress: c.IPAddress, Description: c.Description, Success: c.Success, EventTime: time.UnixMicro(c.EventTimeMicros).UTC(), Diff: c.Diff,
 		ImpersonatedBy: c.ImpersonatedBy, ActingAs: c.ActingAs, Impersonation: c.Impersonation, ActorType: c.ActorType,
-		MachineIdentityID: c.MachineIdentityID, PrevHash: c.PrevHash, EntryHash: c.EntryHash}
+		MachineIdentityID: c.MachineIdentityID, PrevHash: c.PrevHash, EntryHash: c.EntryHash, HashVersion: c.HashVersion}
 }
 
 // auditRowContentJSON is e's canonical form as a repair record keeps it.
@@ -656,6 +662,14 @@ func (c *KeyorixCore) RepairAuditRows(ctx context.Context, plan *AuditRowRepairP
 		if err := c.sealHook("row"); err != nil {
 			return err
 		}
+		// The head the record named must still be there with its hash: a row
+		// removed since would be sealed over unrecorded.
+		pin := AuditSealCount{HeadID: last.After.HeadID, HeadHash: last.After.HeadHash}
+		if why, err := c.auditSealPinProblem(ctx, pin); err != nil {
+			return err
+		} else if why != "" {
+			return fmt.Errorf("repair-row: the audit chain changed since the repair record was written: %s; the repair stays incomplete and reads broken: investigate", why)
+		}
 		if set.pending {
 			if !c.writeAuditEventFull(ctx, auditRepairEvent, nil, nil, nil, "", auditSealEventText(last)) {
 				return fmt.Errorf("repair-row: the in-chain %s event could not be appended (the repair stays incomplete and reads broken; re-run)", auditRepairEvent)
@@ -670,7 +684,7 @@ func (c *KeyorixCore) RepairAuditRows(ctx context.Context, plan *AuditRowRepairP
 		if set.problem != "" {
 			return fmt.Errorf("repair-row: the seal record does not verify after completing it: %s", set.problem)
 		}
-		cp, hw, err := c.resealAuditCheckpoint(ctx, true)
+		cp, hw, err := c.resealAuditCheckpoint(ctx, true, pin)
 		if err != nil {
 			return err
 		}

@@ -60,6 +60,15 @@ func alterAuditEvents(db *gorm.DB, exec func(string) error) error {
 				return err
 			}
 		}
+		// Epoch 15 (AUDIT-HASH-V3-1, ADR-029 amendment "hash version 3"): the
+		// encoding a row's entry_hash was computed with. Nullable with no default,
+		// so existing rows read NULL (legacy, never re-versioned) and Postgres
+		// changes only the catalog (no rewrite).
+		if !columnExists(db, "audit_events", "hash_version") {
+			if err := exec("ALTER TABLE audit_events ADD COLUMN hash_version SMALLINT"); err != nil {
+				return err
+			}
+		}
 		// DB-TUNE-1: drop the prev_hash/entry_hash indexes earlier releases
 		// created (models.AuditEvent once tagged both `gorm:"index"`). No query
 		// looks a row up by either hash: VerifyAuditChain, internal/auditverify,

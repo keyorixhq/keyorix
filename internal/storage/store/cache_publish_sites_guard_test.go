@@ -39,9 +39,14 @@ import (
 
 // cachePublishers: cache field name -> publishing methods on that cache type.
 var cachePublishers = map[string]map[string]bool{
-	"secretMetaCache": {"setNode": true, "setVersion": true, "setSchedule": true},
-	"rolePermCache":   {"set": true},
-	"foldMemo":        {"set": true},
+	"secretMetaCache": {
+		"setNode": true, "setVersion": true, "setSchedule": true,
+		// The token-guarded publishers every fill site uses (#5924); the plain
+		// ones above stay for the cache's own tests (TestSecretCacheFillsAreEvictionGuarded).
+		"setNodeAt": true, "setVersionAt": true, "setScheduleAt": true,
+	},
+	"rolePermCache": {"set": true},
+	"foldMemo":      {"set": true},
 }
 
 // cachePublisherTypes: receiver type -> field it is held in (for the

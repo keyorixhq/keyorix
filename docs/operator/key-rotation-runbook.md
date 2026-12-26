@@ -13,13 +13,76 @@ hashes, paths and times differ on your install.
 
 | You need to... | Run | What changes | What does not |
 |---|---|---|---|
-| Replace the key that encrypts the data (suspected DEK exposure, policy) | `admin encryption rotate` | A new DEK; every DEK-encrypted row is re-encrypted in **one** transaction (secret versions, API tokens and clients, password resets, MFA secrets, dynamic-secret configs and leases, notification channels). | The master passphrase. |
+| Replace the key that encrypts the data (suspected DEK exposure, policy) | `admin encryption rotate` | A new DEK; every DEK-encrypted row is re-encrypted in **one** transaction. Tables that current versions write, so new rows are re-encrypted: secret versions, MFA secrets, dynamic-secret configs and leases, notification channels, the TLS CA and the ACME cache. Tables that hold only legacy rows from older releases, because no current version writes them: `api_tokens` and `api_clients` (from before the service-account API was removed; once `service_accounts_purge_v1` reads `empty` in `system_metadata`, there are none) and `password_resets` (the current password-reset flow does not use it; the marker does not cover this table). | The master passphrase. |
 | Change the master passphrase (departure, exposure, policy) | `admin encryption rotate-kek` | The wrapped DEK, under a KEK derived from the new passphrase and a fresh salt. The evidence-signing and audit-checkpoint keys change with it. | No data row and not the DEK value. The audit chain does change: a `system.audit_key_transition` event is appended and the verification state is re-signed under the new key (section 5). The database must still be reachable: it is read to finish an interrupted DEK rotation first. |
 | Move the KEK to another provider (password, file, env, exec, shamir, tpm, aws-kms, gcp-kms, azure-kms) | `admin encryption migrate-provider --to-type ... --confirm` | The DEK wrapping only; the previous wrapped DEK is kept as `<dek_path>.migrate-backup.*`. | Secret values. Like `rotate-kek`, it needs the database reachable. |
 | Replace the lost-admin recovery key | `admin recovery-key rotate` | The recovery verifier; the old key stops working at once. See [j5-lost-admin.md](j5-lost-admin.md). | Not an encryption key. |
 
 Rotating the DEK does not change the audit-checkpoint key (it is KEK-derived); rotating the KEK
 does. That matters for the audit chain: section 5.
+
+**`rotate-kek` does not revoke.** It re-wraps the same DEK under a new KEK, so anyone who kept the
+old passphrase and any old copy of `dek.key` (a backup archive, a `*.migrate-backup.*` file, an old
+Secret revision) can still open the current DEK. Copies of the key files sit beside the live ones
+(`dek.key.backup.*`, `dek.key.unbound-pending-*`, `*.pre-restore-*`) and in every earlier archive.
+
+Cut-off after a departure or an exposure, three steps, in this order (file KEK, password provider):
+
+1. `admin encryption rotate-kek --confirm`: the new passphrase. It does not touch the old copies.
+2. `admin encryption rotate --confirm`: a new DEK, every row re-encrypted. After this an old
+   passphrase with an old wrapped DEK yields only the superseded DEK, which opens no current row.
+   A committed rotation also deletes `dek.key.backup.*` and shreds `*.migrate-backup.*` in the key
+   directory, so on this host those two need no further step.
+3. Delete the copies no command removes. `admin encryption migrate-provider cleanup --dry-run`,
+   then `--confirm`, covers only `*.migrate-backup.*` (and a leftover `<backup>.restoring`); it is
+   the fallback when the shred in step 2 logged a warning. `dek.key.unbound-pending-*` and
+   `*.pre-restore-*` (key files and whole previous databases) have no cleanup command: list them
+   in the key and data directories and delete them yourself once the restored instance is verified.
+   A command that removes them is not built yet.
+
+What stays valid after step 3: the data written or re-encrypted since step 2 is safe from the old
+passphrase. Anything an attacker already holds a copy of stays readable: an archive taken before
+step 2 opens with the passphrase that was current when it was taken (see "An archive taken before
+`rotate-kek`", section 4) and holds the old DEK and the data under it. Copies outside this host,
+older backup archives included, are closed only by deleting them. With any provider other than
+`password` (a KMS included) step 1 is refused with "rotate-kek changes the master passphrase of
+the password key provider": there is no passphrase to change, so the cut-off is step 2 and step 3
+only, plus ending the old principal's access to the KMS key or secret store.
+
+### Leaked master passphrase: the response, in order
+
+Use this when the master passphrase of the `password` provider has leaked or may have leaked (a
+former administrator, a passphrase seen in a ticket or a shell history). Do the four steps in this
+order; each one assumes the one before it.
+
+1. **Change the passphrase.** Cut-off step 1 above: `admin encryption rotate-kek --confirm`.
+   It comes first so that the new DEK of step 2 is never wrapped under the leaked passphrase.
+2. **Rotate the DEK and remove the leftover key copies.** Cut-off steps 2 and 3 above:
+   `admin encryption rotate --confirm`, then delete the copies no command removes. Take a fresh
+   backup right after (`admin backup`, as in the preflight, section 2) and rely on that one.
+3. **Treat every archive taken before step 2 as readable.** Each one holds the old wrapped DEK,
+   opens with the passphrase that was current when it was taken (section 4, "An archive taken
+   before `rotate-kek`") and holds the values as they were then. Neither step 1 nor step 2 reaches
+   it. Destroy the archives you do not need; the ones you keep stay readable by whoever has the
+   leaked passphrase.
+4. **Rotate the secret values themselves.** Steps 1 to 3 protect the copy in Keyorix, not the
+   value: whoever opened an old archive or an old key copy already has the plaintext. Rotate at its
+   source every value that was stored when such a copy was taken. The same DEK also encrypts the
+   admin connection strings of dynamic-secret configs, the users' TOTP secrets, notification
+   channel URLs and the TLS CA (the sweep's table list in section 1), so they are exposed in the
+   same way.
+
+With a KMS or any provider other than `password` there is no passphrase: a leaked credential for
+the KMS key or secret store is answered by ending that access, then steps 2 to 4.
+
+**Planned, not built.** Two things would shorten this and are not in the product today:
+
+- a command that removes the leftover key copies (`dek.key.unbound-pending-*`, `*.pre-restore-*`);
+  until it exists, list and delete them by hand as in cut-off step 3;
+- DEK rotation as part of `rotate-kek`, so that changing the passphrase also replaces the DEK;
+  until then they are two commands, steps 1 and 2 above.
+
+No release or issue is set for either yet.
 
 ## 2. Preflight (all of it, every time)
 

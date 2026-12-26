@@ -28,6 +28,8 @@ package http
 import (
 	"fmt"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -209,6 +211,20 @@ func osMethodRank(m string) int {
 	return 3
 }
 
+// osRequestTargetsOperation reports whether the built request still addresses the operation's
+// path template. A boundary-mode round substitutes an empty string for a string path parameter,
+// which leaves an empty path segment ("/auth/setup/"): no route matches it, the router answers
+// 404, and that status belongs to no operation, so it must not be charged to the operation's
+// spec. Which operation hits this depends on the seeded byte stream, so it moves whenever the
+// operation list changes. A 404 the handler itself writes for a well-formed path still counts.
+func osRequestTargetsOperation(o *osOp, req *http.Request) bool {
+	p := req.URL.EscapedPath()
+	if strings.Contains(p, "//") {
+		return false
+	}
+	return strings.HasSuffix(p, "/") == strings.HasSuffix(o.tmpl, "/")
+}
+
 // osObserveStatuses is the deterministic census: operationId -> status codes answered.
 func osObserveStatuses(t *testing.T, w *osWorld) map[string]map[int]bool {
 	t.Helper()
@@ -248,7 +264,9 @@ func osObserveStatuses(t *testing.T, w *osWorld) map[string]map[int]bool {
 			req := w.osBuildRequest(st, o, princ, mode, rd)
 			targetID := osPrimaryTargetID(o, req)
 			rec := osExec(w, req)
-			record(o, rec.Code)
+			if osRequestTargetsOperation(o, req) {
+				record(o, rec.Code)
+			}
 			osBindResponse(st, o, rec, targetID)
 		}
 	}
@@ -373,4 +391,30 @@ type parityRecorderTB struct {
 
 func (r *parityRecorderTB) Errorf(format string, args ...any) {
 	r.errs = append(r.errs, fmt.Sprintf(format, args...))
+}
+
+// TestOpenAPIStatusParity_EmptySegmentIsNotTheOperation pins osRequestTargetsOperation: the
+// boundary round's empty path parameter ("/auth/setup/") reaches no route, so its router 404
+// is not a status of the operation; a well-formed path still is.
+func TestOpenAPIStatusParity_EmptySegmentIsNotTheOperation(t *testing.T) {
+	setup := &osOp{method: "GET", tmpl: "/auth/setup/{token}"}
+	nested := &osOp{method: "GET", tmpl: "/api/v1/groups/{id}/members"}
+	for _, c := range []struct {
+		name string
+		op   *osOp
+		path string
+		want bool
+	}{
+		{"well-formed", setup, "/auth/setup/v7", true},
+		{"empty trailing parameter", setup, "/auth/setup/", false},
+		{"empty inner parameter", nested, "/api/v1/groups//members", false},
+		{"escaped slash stays one segment", setup, "/auth/setup/a%2Fb", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, c.path, nil)
+			if got := osRequestTargetsOperation(c.op, req); got != c.want {
+				t.Fatalf("osRequestTargetsOperation(%q, %q) = %v, want %v", c.op.tmpl, c.path, got, c.want)
+			}
+		})
+	}
 }

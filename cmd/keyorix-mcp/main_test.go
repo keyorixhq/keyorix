@@ -267,3 +267,17 @@ func TestMainSubprocess_ServeErrorIsFatal(t *testing.T) {
 	assert.Equal(t, 1, exitCode)
 	assert.Contains(t, stderr, "serve:")
 }
+
+// KEYORIX_CA_FILE is read by main(): an unusable file aborts startup naming the
+// variable, and a usable one is acknowledged on stderr (#5981).
+func TestMainSubprocess_CAFileUnusable(t *testing.T) {
+	if os.Getenv("KEYORIX_MCP_MAIN_SUBPROCESS") == "1" {
+		main()
+		return
+	}
+	stderr, exitCode, runErr := runMainSubprocess(t, "TestMainSubprocess_CAFileUnusable",
+		[]string{"KEYORIX_URL=https://keyorix.example.com", "KEYORIX_TOKEN=t", "KEYORIX_CA_FILE=/nonexistent/ca.pem"}, nil)
+	require.Error(t, runErr, "main() must exit non-zero on an unusable KEYORIX_CA_FILE")
+	assert.Equal(t, 1, exitCode)
+	assert.Contains(t, stderr, "KEYORIX_CA_FILE")
+}

@@ -16,7 +16,9 @@ import (
 // ("create" / "commit" / "delete:<id>"). It returns "" when the log is legal:
 //   - a delete before the first "commit" is allowed only for a positively Inactive key that
 //     was evicted before the "create" (the at-cap path);
-//   - after a commit that returned an error, the only delete allowed is the created key.
+//   - after a commit that returned an error, the only delete allowed is the created key;
+//   - with no commit at all (the create reply was unreadable, issue #5919), the only delete
+//     allowed after the "create" is the created key, newID.
 //
 // commitFailed says whether the commit callback returned an error.
 func commitOrderViolation(calls []string, inactive map[string]bool, newID string, commitFailed bool) string {
@@ -30,6 +32,9 @@ func commitOrderViolation(calls []string, inactive map[string]bool, newID string
 		switch {
 		case commit < 0 || i < commit:
 			if create >= 0 && i > create {
+				if commit < 0 && id == newID {
+					continue
+				}
 				return fmt.Sprintf("%s ran after create and before commit", c)
 			}
 			if !inactive[id] {
@@ -89,6 +94,8 @@ func TestAWSIAMCommitOrder_OracleFlagsPlantedMutants(t *testing.T) {
 		"active key evicted at cap":         {"delete:AKIAA", "create", "commit"},
 		"inactive deleted after create":     {"create", "delete:AKIAI", "commit"},
 		"prior deleted after failed commit": {"create", "commit", "delete:AKIAA"},
+		"new key deleted, then committed":   {"create", "delete:AKIANEW", "commit"},
+		"new and prior deleted, no commit":  {"create", "delete:AKIANEW", "delete:AKIAA"},
 	}
 	for name, calls := range mutants {
 		t.Run(name, func(t *testing.T) {
@@ -98,4 +105,6 @@ func TestAWSIAMCommitOrder_OracleFlagsPlantedMutants(t *testing.T) {
 	}
 	legal := []string{"delete:AKIAI", "create", "commit", "delete:AKIAA"}
 	assert.Empty(t, commitOrderViolation(legal, inactive, "AKIANEW", false))
+	assert.Empty(t, commitOrderViolation([]string{"create", "delete:AKIANEW"}, inactive, "AKIANEW", false),
+		"removing only the created key when nothing was committed is legal")
 }

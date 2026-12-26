@@ -135,7 +135,7 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 		i, err := localca.OpenIssuer(d.Sealer, r.IssuerKeySealed, aad(r), r.IssuerCertDER, r.RootCertDER,
 			localca.VerifyOptions{Names: cc.Names, Now: d.Now, BuildDate: d.BuildDate})
 		if err != nil {
-			return openError(err)
+			return openError(err, r, d.Now)
 		}
 		if !r.CreatedAudited {
 			// At least once: the record is written before the CA is used, and a
@@ -158,6 +158,9 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 		BuildDate: d.BuildDate, Replica: d.Replica, Now: d.Now, Logf: d.Logf,
 	})
 	if err != nil {
+		if e := expiredError(err, rec, d.Now); e != nil {
+			return nil, e
+		}
 		return nil, fmt.Errorf("private CA: the first server certificate could not be issued: %w", err)
 	}
 	st, err := StatusOf(rec)
@@ -184,8 +187,27 @@ func Open(ctx context.Context, cfg *config.Config, d Deps) (*Opened, error) {
 	return &Opened{Source: src, Status: st, Created: created, RootDER: pub[0], PublishedDER: pub}, nil
 }
 
+// expiredError wraps err with the dated expiry notice when the CA of r has
+// reached its end at now (nil = time.Now), and is nil otherwise: a server that
+// refuses to start because its CA ended says so, with the date, whichever check
+// refused first (ADR-126 2.3).
+func expiredError(err error, r *CARow, now func() time.Time) error {
+	if now == nil {
+		now = time.Now
+	}
+	t := now()
+	end, eerr := CAEnd(r.RootCertDER, r.IssuerCertDER)
+	if eerr != nil || t.Before(end) {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", ExpiryNotice(end, t), err)
+}
+
 // openError words a stored CA that cannot be used.
-func openError(err error) error {
+func openError(err error, r *CARow, now func() time.Time) error {
+	if e := expiredError(err, r, now); e != nil {
+		return e
+	}
 	switch {
 	case localca.IsProblem(err, localca.ProblemOpenFailed):
 		return fmt.Errorf("the private CA's issuer key could not be decrypted (wrong data encryption key, or the tls_ca row was changed): the server does not start in private-ca mode. Restore the matching keys or database: %w", err)

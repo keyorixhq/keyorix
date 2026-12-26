@@ -67,12 +67,13 @@ func TestPurgeDeletedUsersBefore_SessionDeleteFails(t *testing.T) {
 
 func TestPurgeDeletedUsersBefore_FinalUserDeleteFails(t *testing.T) {
 	t.Parallel()
-	ls := newPurgeUsersFixture(t, &models.UserRole{}, &models.UserGroup{}, &models.ShareRecord{},
-		&models.PersonalAccessToken{}, &models.SecretACL{}, &models.Session{})
+	ls := newPurgeUsersFixture(t, append([]any{&models.UserRole{}, &models.UserGroup{}, &models.ShareRecord{},
+		&models.PersonalAccessToken{}, &models.SecretACL{}, &models.Session{}}, userPurgeCascadeModels()...)...)
 
-	// 6 delete-family statements precede the final User delete: UserRole,
-	// UserGroup, ShareRecord, PersonalAccessToken, SecretACL, Session.
-	dropTableAfterDeletes(t, ls.db, 6, "users")
+	// 6 delete-family statements (UserRole, UserGroup, ShareRecord,
+	// PersonalAccessToken, SecretACL, Session) and the user cascade precede the
+	// final User delete.
+	dropTableAfterDeletes(t, ls.db, 6+len(UserPurgeIndirectCascades())+len(UserPurgeCascades()), "users")
 
 	_, err := ls.PurgeDeletedUsersBefore(context.Background(), time.Now().UTC())
 	require.Error(t, err)
@@ -80,7 +81,9 @@ func TestPurgeDeletedUsersBefore_FinalUserDeleteFails(t *testing.T) {
 
 func newPurgeProjectsFixture(t *testing.T, extraModels ...any) *LocalStorage {
 	t.Helper()
-	ls := newPartialSecretsDB(t, append([]any{&models.Project{}}, extraModels...)...)
+	// The lease and config tables always exist: the eligibility query reads them.
+	ls := newPartialSecretsDB(t, append([]any{&models.Project{}, &models.DynamicSecretConfig{}, &models.DynamicSecretLease{}},
+		extraModels...)...)
 	p := &models.Project{Name: "purge-me"}
 	require.NoError(t, ls.db.Create(p).Error)
 	require.NoError(t, ls.db.Exec("UPDATE projects SET deleted_at = ? WHERE id = ?", time.Now().Add(-48*time.Hour), p.ID).Error)
@@ -91,29 +94,31 @@ func TestPurgeDeletedProjectsBefore_UserRoleDeleteFails(t *testing.T) {
 	t.Parallel()
 	ls := newPurgeProjectsFixture(t)
 	_, err := ls.PurgeDeletedProjectsBefore(context.Background(), time.Now().UTC())
-	require.Error(t, err)
+	require.ErrorContains(t, err, "user_roles")
 }
 
 func TestPurgeDeletedProjectsBefore_GroupRoleDeleteFails(t *testing.T) {
 	t.Parallel()
 	ls := newPurgeProjectsFixture(t, &models.UserRole{})
 	_, err := ls.PurgeDeletedProjectsBefore(context.Background(), time.Now().UTC())
-	require.Error(t, err)
+	require.ErrorContains(t, err, "group_roles")
 }
 
 func TestPurgeDeletedProjectsBefore_MachineIdentityRoleDeleteFails(t *testing.T) {
 	t.Parallel()
 	ls := newPurgeProjectsFixture(t, &models.UserRole{}, &models.GroupRole{})
 	_, err := ls.PurgeDeletedProjectsBefore(context.Background(), time.Now().UTC())
-	require.Error(t, err)
+	require.ErrorContains(t, err, "machine_identity_roles")
 }
 
 func TestPurgeDeletedProjectsBefore_FinalProjectDeleteFails(t *testing.T) {
 	t.Parallel()
-	ls := newPurgeProjectsFixture(t, &models.UserRole{}, &models.GroupRole{}, &models.MachineIdentityRole{})
+	ls := newPurgeProjectsFixture(t, append([]any{&models.UserRole{}, &models.GroupRole{}, &models.MachineIdentityRole{}},
+		projectPurgeChildModels()...)...)
 
-	// 3 delete-family statements precede the final Project delete.
-	dropTableAfterDeletes(t, ls.db, 3, "projects")
+	// 3 role-grant deletes and the 6 child deletes (purgeProjectChildren) precede
+	// the final Project delete.
+	dropTableAfterDeletes(t, ls.db, 3+6, "projects")
 
 	_, err := ls.PurgeDeletedProjectsBefore(context.Background(), time.Now().UTC())
 	require.Error(t, err)

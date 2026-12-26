@@ -188,7 +188,7 @@ func TestVerifyBatchEvents_S26_EmptyHashOnStartedChain(t *testing.T) {
 	bad.PrevHash = good.EntryHash
 
 	batch := []*models.AuditEvent{good, bad}
-	_, _, _, broke := verifyBatchEvents(batch, auditGenesisHash, false, result)
+	_, _, _, broke := verifyBatchEvents(batch, auditGenesisHash, false, newAuditHashVersionWalk(nil), result)
 	assert.True(t, broke, "an empty EntryHash on a chained event must break the chain")
 	assert.False(t, result.Valid)
 	assert.Contains(t, result.Reason, "missing entry hash")

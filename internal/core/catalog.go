@@ -551,7 +551,7 @@ func (c *KeyorixCore) revokeProjectDynamicSecretLeases(ctx context.Context, proj
 	}
 	var revokedTotal, failedTotal int
 	for _, cfg := range configs {
-		revoked, failed, rerr := c.RevokeLeasesForConfig(ctx, cfg.ID, 0, "project deleted")
+		revoked, failed, rerr := c.revokeLeasesForConfig(ctx, cfg.ID, 0, "project deleted")
 		if rerr != nil {
 			// RevokeLeasesForConfig only errors on a failure to even list the config's
 			// leases (not on a per-lease target failure, which it counts in `failed`

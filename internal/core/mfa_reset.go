@@ -161,8 +161,18 @@ func mfaResetTargetRefusal(err error, targetID uint) string {
 	return ""
 }
 
-// eligibleMFAResetApprovers counts the active global admins other than the
-// requester and the target who have a second factor, i.e. who could approve.
+// mfaResetAdminAccountUsable is the one account-state rule a global admin must
+// meet to take part in an MFA reset, as requester or approver: active, not
+// login-blocked and not restricted (#5819). The request refusal, both approval
+// re-checks and the approver count all read it, so a request is never accepted
+// on the strength of an admin the approval would refuse (AUTHZ-TAILS-1).
+func mfaResetAdminAccountUsable(u *models.User) bool {
+	return u.IsActive && !AccountLoginBlocked(u.ID, u.AccountState) && !AccountRestricted(u.AccountState)
+}
+
+// eligibleMFAResetApprovers counts the global admins other than the requester
+// and the target whose account is usable (mfaResetAdminAccountUsable) and who
+// have a second factor, i.e. who could approve.
 func (c *KeyorixCore) eligibleMFAResetApprovers(ctx context.Context, requesterID, targetID uint) (int, error) {
 	ids, err := c.globalAdminIDs(ctx)
 	if err != nil {
@@ -177,7 +187,7 @@ func (c *KeyorixCore) eligibleMFAResetApprovers(ctx context.Context, requesterID
 		if err != nil {
 			continue
 		}
-		if u.IsActive && !AccountLoginBlocked(u.ID, u.AccountState) && userHasSecondFactor(u) {
+		if mfaResetAdminAccountUsable(u) && userHasSecondFactor(u) {
 			n++
 		}
 	}
@@ -190,6 +200,13 @@ func (c *KeyorixCore) RequestMFAReset(ctx context.Context, actorID uint, actorIs
 	actor, err := c.requireMFAResetActor(ctx, actorID, actorIsMachine, EventMFAResetRequested, "request")
 	if err != nil {
 		return nil, err
+	}
+	// The approval refuses a requester whose account is not usable
+	// (refuseMFAResetRequesterChanged), so such a request could never be approved.
+	if !mfaResetAdminAccountUsable(actor) {
+		c.writeAuditEventFailed(ctx, EventMFAResetRequested, actorPtr(actorID), nil, "",
+			fmt.Sprintf("MFA reset request DENIED: user %d is not an active, unrestricted account", actorID))
+		return nil, ErrMFAResetAdminRequired
 	}
 	in.Reason, in.Evidence = strings.TrimSpace(in.Reason), strings.TrimSpace(in.Evidence)
 	if in.Reason == "" || !mfaResetVerifiedBy[in.VerifiedBy] {
@@ -275,7 +292,7 @@ func refuseIfMFAResetPending(ctx context.Context, st storage.Storage, targetID u
 // compromised admin, or forcing a password reset on one, must also stop their
 // pending requests from being approved by someone else.
 func refuseMFAResetRequesterChanged(ctx context.Context, st storage.Storage, requester *models.User) error {
-	if !requester.IsActive || AccountLoginBlocked(requester.ID, requester.AccountState) || AccountRestricted(requester.AccountState) {
+	if !mfaResetAdminAccountUsable(requester) {
 		return ErrMFAResetRequesterChanged
 	}
 	role, err := isGlobalAdminRoleNameOn(ctx, st, requester.ID)
@@ -315,7 +332,7 @@ func mfaResetRequester(ctx context.Context, st storage.Storage, id uint, lock bo
 // factor. An approver demoted, suspended or put under a forced password change
 // after that check gets the actor refusals, never a reset.
 func refuseMFAResetApproverChanged(ctx context.Context, st storage.Storage, approver *models.User) error {
-	if !approver.IsActive || AccountLoginBlocked(approver.ID, approver.AccountState) || AccountRestricted(approver.AccountState) {
+	if !mfaResetAdminAccountUsable(approver) {
 		return ErrMFAResetAdminRequired
 	}
 	role, err := isGlobalAdminRoleNameOn(ctx, st, approver.ID)

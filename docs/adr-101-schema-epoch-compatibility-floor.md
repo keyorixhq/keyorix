@@ -12,6 +12,9 @@ lowered, by `recordSchemaEpoch`, so an older binary the floor lets start cannot 
 database back down. `admin restore` keeps the strict rule, since a backup manifest carries no
 floor. The remainder of this document is the original design record.
 
+**Amended 2026-12-26:** a running server also re-reads the floor on a timer and shuts down
+when it rises above its epoch; see the amendment at the end.
+
 **Original status, superseded by the Implemented note above:** Accepted — deferred (2026-09-04). This is a design decision for a fix that has
 not been implemented yet. It must land **before `currentSchemaEpoch`
 (`internal/storage/factory_schema_epoch.go`, formerly `factory.go`) is first bumped past 1** (the current number is `currentSchemaEpoch` in `internal/storage/factory_schema_epoch.go`; this list ends at 9, later epochs are described where they are bumped: 2 for `secret_nodes.purge_at`, with the floor raised to 2 because an epoch-1 binary does not maintain the column and a stale date could purge early, see ADR-032's amendment; 3 for the additive `pending_audit_events` table together with the v2 audit retention anchor and `secret_nodes.suspend_clear_synced_copies` (one epoch, no release shipped between them), with the floor raised to 3 because an epoch-2 binary misreads the v2 anchor and never writes the suspend-clear column (#3359, #3362); 4 for `machine_identities.cascade_suspended_project_id/_at` (#3433), floor unchanged at 3 because an epoch-3 binary leaves the identities suspended on restore, which fails closed; 5 for the degraded break-glass columns (BREAKGLASS-OWED-1), floor unchanged at 3 because an epoch-4 binary leaves them at their "not degraded" defaults and still drains the owed rows; 6 for `audit_events.request_id` (AUDIT-REQUEST-ID-1), floor unchanged at 3 because an epoch-5 binary never reads the column and its rows are NULL, which means "no request id"; 7 for `roles.assignable_scope` (#3546), floor unchanged at 3 because an epoch-6 binary never writes it and its roles take the fail-closed project default; 8 for `users.mfa_enrolment_required` and the `mfa_reset_requests` table (RECOVERY-MFA-RESET-1), floor unchanged at 3 because an epoch-7 binary never reads or writes either (a reset account also carries `password_reset_required` and a one-time password, which every older binary honours, so an older replica still confines it to a password change); 9 for `pending_audit_events.request_id` (AUDIT-REQUEST-ID-2), floor unchanged at 3 because an epoch-8 binary records owed rows with NULL, which backfills as "no request id"; the floor mechanism itself is implemented, see the status note above) — see
@@ -169,3 +172,37 @@ to go looking for it.
 - This ADR does not change anything about the legacy `migrations/*.down.sql`
   files, `#1679`, or any other open finding — scoped strictly to the schema-epoch
   mechanism ADR-097 introduced.
+
+## Amendment 2026-12-26 (INFOSEC-HA-FLOOR-1): a running server stops when the floor rises above it
+
+Decision 2026-12-25 (FABLE-INFOSEC-HA-1, D2, option (a)). Implemented 2026-12-26.
+
+**Problem.** The floor was checked only at start. During a rolling upgrade, the first
+replica on the new release migrates and raises the floor, but replicas still on the
+old release keep serving until they restart. When the floor was raised because an
+old binary writes something the new schema can no longer accept (audit hash
+version 3; the restart segment of the audit chain), each case so far needed its own
+database trigger to refuse those writes.
+
+**Decision.** A running server re-reads `schema_min_compatible_epoch` on a timer,
+`storage.database.schema_floor_check_interval` (default 10s, allowed 1s to 5m).
+If the floor is above this binary's `currentSchemaEpoch`, or is corrupt, the server
+logs one `ERROR` line that names both numbers, then shuts down the same way as after
+a lost process lock: new requests are refused, requests in flight get the normal
+shutdown time to finish, and the process exits 1. The start-up check then refuses
+the restart. A failed read is not a raise: it is logged with a running count and
+retried at the next tick, and the server keeps running. A database outage is not
+evidence that the floor moved, and the presence lock already covers a lost
+connection. Only the floor is re-read. A newer `schema_epoch` with the floor
+unchanged means the new schema still accepts this binary, as at start. The check
+runs the same way on SQLite, as one local primary-key read. There it covers a newer
+binary's `admin migrate --force` run against the database of a running server.
+
+**What it does not do.** It does not close the window between the raise and the
+shutdown: up to one interval, plus the read, plus the drain time. The per-case
+triggers therefore stay as defence in depth, and none is removed. For a floor raise
+where even one write from an old replica cannot be repaired, the advice stays the
+same: scale the old release to zero before the new one migrates. What changes is
+that a new floor raise no longer needs a new trigger for the old replicas to stop.
+Code: `internal/storage/schema_floor_running.go` (`CheckRunningSchemaFloor`),
+`server/schema_floor_watch.go`; invariant `INV-STORAGE-running-schema-floor`.

@@ -460,7 +460,7 @@ func (s *SecretGRPCService) ListSecrets(ctx context.Context, req *pb.ListSecrets
 			// The HTTP list answers this 422 ShareListOverCap (see ShareGRPCService.ListUserShares).
 			return nil, status.Error(codes.FailedPrecondition, "secret list is over the per-request cap; narrow the filter first")
 		case core.IsAuthorizeTransient(ctx, err):
-			return nil, status.Error(codes.Unavailable, authorizeUnavailableMessage)
+			return nil, authorizeUnavailable(err)
 		}
 		log.Printf("ListSecrets: %v", err)
 		if serr, ok := storageUnavailableStatus(err); ok {

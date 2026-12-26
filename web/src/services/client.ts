@@ -1,5 +1,5 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
-import { useAuthStore, shouldRefreshToken, isTokenExpired } from '../store/authStore';
+import { useAuthStore, shouldRefreshToken, isTokenExpired, type LogoutReason } from '../store/authStore';
 import { getEnvConfig, generateId } from '../utils';
 import { getCsrfToken, CSRF_HEADER_NAME, CSRF_PROTECTED_METHODS } from '../utils/auth';
 
@@ -45,7 +45,7 @@ apiClient.interceptors.request.use(
         // (utils/auth.ts), not the token itself, so this needs no other change.
         if (!isAuthEndpoint && authStore.isAuthenticated) {
             if (isTokenExpired()) {
-                await authStore.logout();
+                await authStore.logout('session_ended');
                 throw new Error('Session expired');
             }
 
@@ -96,10 +96,10 @@ const sessionEndFlag = (body: unknown): boolean => {
 // from before its awaits, and a logout that finished meanwhile already revoked the
 // session and is redirecting; a second one would redirect again (authStore.ts,
 // inFlightLogout). A logout still running reads as signed in, and is joined.
-const logoutIfStillSignedIn = async (): Promise<void> => {
+const logoutIfStillSignedIn = async (reason?: LogoutReason): Promise<void> => {
     const current = useAuthStore.getState();
     if (current.isAuthenticated) {
-        await current.logout();
+        await current.logout(reason);
     }
 };
 
@@ -116,7 +116,7 @@ const handle401 = async (
         return;
     }
     if (error.config?.url?.includes('/auth/refresh')) {
-        await logoutIfStillSignedIn();
+        await logoutIfStillSignedIn('session_ended');
         authStore.setError('Your session has expired. Please log in again.');
         return;
     }
@@ -152,6 +152,15 @@ export const MFA_ENROLMENT_URL = '/profile?tab=security&mfa=required';
 // secrets answer 409 with their own codes; the server's `message` says which.
 const SECRET_OUTSIDE_SCHEDULE = 'SecretAccessOutsideSchedule';
 
+// The `error` code of a 403 from a project that requires MFA, for a session without a
+// second factor (server: middleware projectMFARequiredResponse, gRPC PermissionDenied).
+const PROJECT_MFA_REQUIRED = 'ProjectMFARequired';
+
+export const isProjectMFARequired = (error: unknown): boolean =>
+    axios.isAxiosError(error) &&
+    error.response?.status === 403 &&
+    (error.response.data as { error?: string } | undefined)?.error === PROJECT_MFA_REQUIRED;
+
 const handle403 = (error: AxiosError, authStore: ReturnType<typeof useAuthStore.getState>): void => {
     // ADR-025: a restricted account is blocked from everything but the
     // password change. Route it to the profile page rather than just
@@ -171,6 +180,10 @@ const handle403 = (error: AxiosError, authStore: ReturnType<typeof useAuthStore.
         if (!window.location.pathname.startsWith('/profile')) {
             window.location.href = MFA_ENROLMENT_URL;
         }
+    } else if (code === PROJECT_MFA_REQUIRED) {
+        // ADR-135 D2: the session has no second factor for a project that requires one.
+        // The view that asked offers the confirm (ProjectMfaConfirm), so no generic
+        // "no permission" error.
     } else if (code === SECRET_OUTSIDE_SCHEDULE) {
         // ERRMAP-1: a read outside the secret's access schedule. The caller has access,
         // just not now; the view that asked shows the server's reason, so no generic

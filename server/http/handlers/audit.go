@@ -156,7 +156,28 @@ func (h *AuditHandler) GetAuditLogs(w http.ResponseWriter, r *http.Request) { //
 		resp["total_exact"] = result.TotalExact
 		resp["total_pages"] = totalPages
 	}
+	if !h.addIntegrityNotice(w, r, resp) {
+		return
+	}
 	sendSuccess(w, resp, "")
+}
+
+// addIntegrityNotice sets resp["integrity_notice"] when the audit chain was
+// restarted (ADR-134 §6.4, D7): one notice per response that returns audit
+// events, naming the closed, broken segments. Absent on a chain never
+// restarted. A notice that cannot be read is a 500, never a response without it
+// (it answers false and has written the error).
+func (h *AuditHandler) addIntegrityNotice(w http.ResponseWriter, r *http.Request, resp map[string]any) bool {
+	notice, err := h.coreService.AuditIntegrityNotice(r.Context())
+	if err != nil {
+		log.Printf("audit: reading the integrity notice: %v", err)
+		sendError(w, "InternalServerError", "Failed to read the audit integrity notice", http.StatusInternalServerError, nil)
+		return false
+	}
+	if notice != nil {
+		resp["integrity_notice"] = notice
+	}
+	return true
 }
 
 // sendAuditPageError answers the caller errors of core.ListAuditPage (a bad
@@ -249,6 +270,11 @@ type AuditExportEntry struct {
 	// including tail-truncation, which on-box re-verification cannot catch.
 	PrevHash  string `json:"prev_hash,omitempty"`
 	EntryHash string `json:"entry_hash,omitempty"`
+	// HashVersion and MachineIdentityID are hash inputs from version 3 on: a
+	// verifier selects the encoding by hash_version (absent = a legacy row) and
+	// v3 hashes machine_identity_id, so a v3 row cannot be re-derived without both.
+	HashVersion       *int16 `json:"hash_version,omitempty"`
+	MachineIdentityID *uint  `json:"machine_identity_id,omitempty"`
 	// RequestID: see AuditLogEntry.RequestID. Not part of the chain.
 	RequestID string `json:"request_id,omitempty"`
 }
@@ -337,6 +363,8 @@ func (h *AuditHandler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 			EntryHash:        e.EntryHash,
 			RequestID:        auditRequestID(e),
 		}
+		entry.HashVersion = e.HashVersion
+		entry.MachineIdentityID = e.MachineIdentityID
 		if e.Diff != "" {
 			entry.Diff = json.RawMessage(e.Diff)
 		}
@@ -350,11 +378,15 @@ func (h *AuditHandler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 		nextCursor = &id
 	}
 
-	sendSuccess(w, map[string]any{
+	resp := map[string]any{
 		"events":      entries,
 		"count":       len(entries),
 		"next_cursor": nextCursor,
-	}, "")
+	}
+	if !h.addIntegrityNotice(w, r, resp) {
+		return
+	}
+	sendSuccess(w, resp, "")
 }
 
 // exportActorName is the export feed's actor: the acting user's name (blank when

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 
@@ -32,6 +33,31 @@ type fakeAuditStream struct {
 	ctx  context.Context
 	mu   sync.Mutex
 	sent []*pb.AuditLog
+	// header is the response header metadata; headerSent records whether it
+	// was sent before the first event (ADR-134 D7 notice).
+	header       metadata.MD
+	headerSent   bool
+	headerBefore bool
+}
+
+func (f *fakeAuditStream) SetHeader(md metadata.MD) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.header = metadata.Join(f.header, md)
+	return nil
+}
+func (f *fakeAuditStream) SendHeader(md metadata.MD) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.header = metadata.Join(f.header, md)
+	f.headerSent = true
+	f.headerBefore = len(f.sent) == 0
+	return nil
+}
+func (f *fakeAuditStream) headerState() (metadata.MD, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.header, f.headerSent && f.headerBefore
 }
 
 func (f *fakeAuditStream) Context() context.Context { return f.ctx }
@@ -67,7 +93,7 @@ func newStreamCore(t *testing.T) (*AuditGRPCService, *gorm.DB) {
 	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.User{},
 		&models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.UserRole{},
 		&models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-		&models.Project{}, &models.Environment{}))
+		&models.Project{}, &models.Environment{}, &models.SystemMetadata{}))
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "admin"}).Error)
 	// User 1 = super_admin (global) so the audit.read check passes (stream tests
 	// authenticate as user 1); the denied test uses an ungranted user id.

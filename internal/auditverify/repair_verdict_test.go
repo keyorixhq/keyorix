@@ -12,10 +12,11 @@ import (
 )
 
 // TestVerdictOrder_RepairedBetweenValidAndSealed: VALID < REPAIRED < SEALED <
-// INDETERMINATE < BROKEN (ADR draft §5.4), whatever order the checks escalate
-// in, and each verdict has its own exit code (REPAIRED 5, never 0 or 4).
+// RESTARTED < INDETERMINATE < BROKEN (ADR draft §5.4, ADR-134 §6.2), whatever
+// order the checks escalate in, and each verdict has its own exit code
+// (REPAIRED 5, RESTARTED 7, never 0 or 4).
 func TestVerdictOrder_RepairedBetweenValidAndSealed(t *testing.T) {
-	order := []Verdict{VerdictValid, VerdictRepaired, VerdictSealed, VerdictIndeterminate, VerdictBroken}
+	order := []Verdict{VerdictValid, VerdictRepaired, VerdictSealed, VerdictRestarted, VerdictIndeterminate, VerdictBroken}
 	for i := range order {
 		for j := range order {
 			r := &Result{Verdict: VerdictValid}
@@ -28,7 +29,7 @@ func TestVerdictOrder_RepairedBetweenValidAndSealed(t *testing.T) {
 	for _, v := range order {
 		exit[v] = (&Result{Verdict: v}).ExitCode()
 	}
-	assert.Equal(t, map[Verdict]int{VerdictValid: 0, VerdictBroken: 1, VerdictIndeterminate: 2, VerdictSealed: 4, VerdictRepaired: 5}, exit)
+	assert.Equal(t, map[Verdict]int{VerdictValid: 0, VerdictBroken: 1, VerdictIndeterminate: 2, VerdictSealed: 4, VerdictRepaired: 5, VerdictRestarted: 7}, exit)
 	assert.Len(t, verdictRank, len(order), "every verdict is ranked")
 }
 

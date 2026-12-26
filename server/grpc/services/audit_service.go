@@ -15,7 +15,9 @@ import (
 	"github.com/keyorixhq/keyorix/server/grpc/interceptors"
 	pb "github.com/keyorixhq/keyorix/server/proto/pb"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -35,6 +37,12 @@ var auditStreamFallbackInterval = 30 * time.Second
 var auditStreamReauthInterval = 30 * time.Second
 
 const auditStreamBatch = 100
+
+// AuditIntegrityNoticeHeader is the response header key under which
+// StreamAuditLogs sends the ADR-134 D7 audit integrity notice, once, before the
+// first event: a serialized pb.AuditIntegrityNotice (a -bin key, because the
+// notice text is not ASCII). Absent on a chain never restarted.
+const AuditIntegrityNoticeHeader = "keyorix-audit-integrity-notice-bin"
 
 // auditStreamMaxPerPrincipal bounds how many concurrent StreamAuditLogs a single
 // principal may hold open — an unbounded caller could otherwise open arbitrarily many
@@ -255,7 +263,66 @@ func (s *AuditGRPCService) GetAuditLogs(ctx context.Context, req *pb.GetAuditLog
 	if result.NextCursor != "" {
 		resp.NextCursor = &result.NextCursor
 	}
+	// ADR-134 D7: the same notice as REST GET /audit/logs. One that cannot be
+	// read fails the call, never a response without it.
+	notice, err := s.core.AuditIntegrityNotice(ctx)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, internalFailure("failed to read the audit integrity notice", err)
+	}
+	resp.IntegrityNotice = auditIntegrityNoticeToProto(notice)
 	return resp, nil
+}
+
+// auditIntegrityNoticeToProto maps the core notice to its proto form, field for
+// field with the REST JSON; nil (a chain never restarted) stays nil.
+func auditIntegrityNoticeToProto(n *core.AuditIntegrityNotice) *pb.AuditIntegrityNotice {
+	if n == nil {
+		return nil
+	}
+	out := &pb.AuditIntegrityNotice{
+		Message:         n.Message,
+		Segments:        make([]*pb.AuditClosedSegment, 0, len(n.Segments)),
+		Unauthenticated: n.Unauthenticated,
+	}
+	for _, seg := range n.Segments {
+		out.Segments = append(out.Segments, &pb.AuditClosedSegment{
+			Segment:       intToU32(seg.Segment),
+			RestartSeq:    intToU32(seg.RestartSeq),
+			RestartAt:     timestamppb.New(seg.RestartAt),
+			FromId:        seg.FromID,
+			ThroughId:     seg.ThroughID,
+			FirstBrokenId: seg.FirstBrokenID,
+			BreakCount:    seg.BreakCount,
+		})
+	}
+	return out
+}
+
+// auditIntegrityNoticeHeader is the stream's response header: the serialized
+// notice under AuditIntegrityNoticeHeader, or no key on a chain never restarted.
+func (s *AuditGRPCService) auditIntegrityNoticeHeader(ctx context.Context) (metadata.MD, error) {
+	notice, err := s.core.AuditIntegrityNotice(ctx)
+	if err != nil {
+		// A client that left during the read gets its context error, not
+		// Internal (as the stream's other storage reads do).
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, internalFailure("failed to read the audit integrity notice", err)
+	}
+	md := metadata.MD{}
+	if notice == nil {
+		return md, nil
+	}
+	b, err := proto.Marshal(auditIntegrityNoticeToProto(notice))
+	if err != nil {
+		return nil, status.Error(codes.Internal, "failed to encode the audit integrity notice")
+	}
+	md.Set(AuditIntegrityNoticeHeader, string(b))
+	return md, nil
 }
 
 // GetRBACAuditLogs returns the RBAC audit trail (role assignments/removals).
@@ -474,6 +541,20 @@ func (s *AuditGRPCService) StreamAuditLogs(req *pb.StreamAuditLogsRequest, strea
 	}
 	defer release()
 
+	// ADR-134 D7: one notice per response that returns audit events, sent in the
+	// header before any event (always sent now, so a client can read Header()
+	// before the first event arrives). A segment restart runs only with every
+	// server stopped (ADR-134 §4.1), so none can happen under a running stream:
+	// one notice at the start is enough. One that cannot be read fails the stream
+	// before it sends anything.
+	md, err := s.auditIntegrityNoticeHeader(ctx)
+	if err != nil {
+		return err
+	}
+	if err := stream.SendHeader(md); err != nil {
+		return err
+	}
+
 	// Subscribe BEFORE reading the head id so no write between the two is missed: a
 	// write in that window leaves a pending tick, and the first drain queries from the
 	// head cursor anyway.
@@ -553,6 +634,13 @@ func (s *AuditGRPCService) StreamAuditLogs(req *pb.StreamAuditLogsRequest, strea
 			// Dedicated re-auth ticker fires on its own schedule regardless of event
 			// volume — high-frequency wakes can no longer starve this check (#108).
 			if err := s.reauthorizeAuditStream(ctx, actor); err != nil {
+				// The select picks at random when the client cancel and this tick are
+				// both ready, and the re-authorization reads storage on the cancelled
+				// context: that read failure is the client leaving, not a refusal
+				// (#5848). A failure with a live context still ends the stream closed.
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return ctxErr
+				}
 				return err
 			}
 		case <-wake:

@@ -57,6 +57,15 @@ The status of every runbook gap, with the command or test that proves it, is in
     changed with `UPDATE audit_events SET description=...`); the same result on SQLite is recorded
     in the runbook.
   - Tracked: no issue; the decision is open (NEEDS ADMIN). Fix trigger: that decision.
+- **With `encryption.enabled=false`, an audit retention purge cannot tell which of the rows it
+  removed were broken.** Without a checkpoint key the purge writes no anchor, so nothing records
+  that a removed row had been modified. Afterwards a purge of a modified row and a purge of a sound
+  row read the same: `audit verify` reports the chain as not valid, with a link break at the first
+  surviving event, and the reason text is identical. The break is never reported as valid; it is
+  only indistinguishable from an honest unkeyed purge until a keyed purge runs. This is a limit of
+  running without a key, not something the product can fix. Proof:
+  `TestAuditRetention_UnkeyedPurge_BrokenAndSoundReadAlike` in
+  `internal/core/audit_review_characterisation_test.go`.
 - **`admin init` on PostgreSQL is not in the audit chain when the schema does not exist yet.**
   Every other run of `admin init`, and every `admin migrate`, is recorded strictly: if the audit
   event cannot be written the command exits non-zero, and running it again records it (both are
@@ -102,6 +111,28 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Tracked: [pilot-runbook-gaps.md](pilot-runbook-gaps.md) row 4c. Fix trigger: none set.
   - Proof: `scripts/drills/kek-archive.sh`, run 2026-12-04 at `dc3955cea` on SQLite and on
     PostgreSQL: `KEK ARCHIVE DRILL PASSED` (steps A to D).
+  - After a leaked passphrase: the four steps in order are in
+    [key-rotation-runbook.md](key-rotation-runbook.md#leaked-master-passphrase-the-response-in-order),
+    section 1. Every archive taken before the DEK rotation stays readable with the leaked
+    passphrase.
+- **After a restore, dynamic credentials issued since the archive are not tracked.** A restore
+  puts back the lease table as the archive holds it. A database user issued after the archive
+  still exists on its target, but no lease row names it, and the expiry sweep, the lease lists
+  and revocation all start from the lease table (`ListExpiredActiveLeases`,
+  `internal/storage/store/local_dynamic.go`), so nothing in Keyorix will ever revoke it. A lease
+  revoked after the archive reads `active` again although its user is already gone from the
+  target; its later revocation finds nothing to drop.
+  - You see: nothing. The restore reports success and the lease views show the archive's state.
+  - Data or access: a PostgreSQL role is created with `VALID UNTIL` (the lease's expiry), so it
+    stops logging in at that time, but the role stays. MySQL, MongoDB and Redis users have no
+    expiry on the target: an untracked one keeps working until someone drops it. AWS STS, Azure
+    and GCP credentials and Kubernetes tokens expire on their own lifetime; a revocable Kubernetes
+    lease also leaves its bound Secret in the namespace.
+  - Workaround: after a restore, on each target list the users whose names start with `kx_dyn_`
+    (PostgreSQL, MySQL, MongoDB, Redis) and drop those that no `active` lease in the restored
+    database names as its role name; in Kubernetes, delete the `keyorix-dyn-*` Secrets that no
+    `active` lease names.
+  - Tracked: no issue; audit FABLE-INFOSEC-DATA-1, finding F5. Fix trigger: none set.
 - **No warning when replicas use the password KEK provider without a shared `kek.salt`.** Every
   replica must have the same master passphrase **and** the same `kek.salt` and DEK file
   (ADR-039). Nothing checks this when the configuration is loaded: a replica that is missing
@@ -359,17 +390,34 @@ The status of every runbook gap, with the command or test that proves it, is in
     `internal/core/INVARIANTS.d/INV-CORE-sso-account-no-local-login.md`; design in
     [jit-offboarding.md](../design/jit-offboarding.md) (§1 group 3, F3, NA-3 b). Fix trigger:
     none set (the exception is by decision).
+- **A local administrator cannot be linked to an SSO identity by its email.** Since
+  INFOSEC-SSO-ADMIN-LINK-1 a first SSO sign-in whose verified email (OIDC `email_verified`, SAML
+  with `TrustAssertedEmail`) matches a local account that has never signed in through SSO is
+  refused when that account holds an administrator-tier role at the global scope, directly or
+  through a group: an admin-bypass role, a canonical admin role, or a role with `roles.assign`.
+  Otherwise anyone who can edit users at the IdP could take the account over, without its local
+  MFA. Keyorix has no way to link an SSO identity from a signed-in local session.
+  - You see: the sign-in page says "no Keyorix account matches this SSO identity"; the server
+    log has a `SECURITY:` line and the audit log an `auth.sso_link_admin_refused` event naming
+    the account id and the provider.
+  - Data or access: none lost; the administrator keeps local sign-in. An account an SSO sign-in
+    linked before the upgrade keeps signing in through SSO.
+  - Workaround: give the administrator's IdP user a different email, let it sign in as its own
+    account (auto-provisioning or SCIM), and grant that account the role in Keyorix. Keep the
+    local account as the break-glass.
+  - Tracked: `internal/core/INVARIANTS.d/INV-CORE-sso-email-link-refuses-admin-tier.md`. Fix
+    trigger: a linking flow from a signed-in local session.
 - **Ending a user's session at the IdP does not end their Keyorix session.** Keyorix keeps no IdP
   token or session id (only the `id_token` of the code exchange is read, without
   `offline_access`) and has no back-channel logout, single logout or CAEP receiver. This holds for
   OIDC and SAML, and for SCIM-managed and `sso:` accounts alike: a user who logs out at the IdP,
   or whose IdP session an administrator kills, stays signed in to Keyorix.
   - You see: nothing; the Keyorix session and any PAT keep working.
-  - Data or access: until the session expires or is refreshed past its ceiling. `session.absolute_ttl`
-    is unset by default, so by default a session refreshes indefinitely. For a SCIM-managed
+  - Data or access: until the session reaches its ceiling, `session.absolute_ttl` (12h after
+    login by default; with `"0"` a session refreshes indefinitely). For a SCIM-managed
     account a SCIM deactivate or delete still ends it at once; for an `sso:` account only a
     Keyorix administrator can.
-  - Workaround: set `session.absolute_ttl` (install-wide, sessions only; there is no SSO-only key
+  - Workaround: lower `session.absolute_ttl` (install-wide, sessions only; there is no SSO-only key
     yet) and disable leavers in Keyorix.
   - Tracked: SCIM-7 and BACKLOG `JIT-OFFBOARDING-GAP`; design in
     [jit-offboarding.md](../design/jit-offboarding.md) (§2a row E5; option (b) back-channel logout,
@@ -495,18 +543,15 @@ The status of every runbook gap, with the command or test that proves it, is in
 
 ## Kubernetes operator
 
-- **A 403 from anything in front of Keyorix counts as "access revoked" and wipes the target
-  Secret under `prunePolicy: Delete`.** The operator reads every HTTP 403 from
-  `GET /api/v1/secrets/value?ref=` as `ErrSecretGone` (`operator/internal/keyorix/client.go`,
-  `case http.StatusForbidden`), including a 403 that a WAF, an ingress or a proxy sends without
-  the request reaching Keyorix. A 404 no longer has this problem: it counts as gone only with
-  the server's `details.reason: "secret_not_found"` (`INV-KOP-gone-only-on-server-reason`). What
-  you see: `Ready=False`, reason `UpstreamSecretGone`, and the target Secret deleted, behind the
-  mass-revocation circuit breaker when several `KeyorixSecret`s share a token. Data is not
-  exposed; a workload loses a Secret it should still have. Workaround: set
-  `spec.prunePolicy: Keep` on resources behind such a proxy, or make sure nothing in front of
-  Keyorix answers 403 for `/api/v1/secrets/value`. No operator issue yet; the same gap in
-  the k8s-sync agent is #5593. No fix date.
+- **Removing a workload's grant does not clear the operator's synced copy.** A 403 from
+  `GET /api/v1/secrets/value?ref=` without a recognised code is `ErrAccessDenied`, never
+  "gone" (#5977): the target Secret is kept, `Ready=False` with reason `KeyorixAccessDenied`,
+  and the controller retries. This is deliberate: no 403 proves a revocation, and a WAF, an
+  ingress, a proxy or a network rule answers 403 too (decision K8SSYNC-GONE-1-403, the same
+  rule as the k8s-sync agent). Workaround: to clear the copy, delete the secret in Keyorix
+  (the server's reasoned 404 removes it under `prunePolicy: Delete`), suspend it with *Also
+  clear copies synced to Kubernetes clusters*, or delete the `KeyorixSecret`. Not planned to
+  change: the server sends no revocation reason a 403 could carry.
 
 ## Tenancy
 
@@ -588,11 +633,19 @@ record, and checkpoints resume. The chain then reads `REPAIRED` (`verify-audit` 
 valid ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 7, option 4). **It is on
 `main` and in no release yet.** A modified row with no surviving original copy, or no signed
 artifact certifying its original hash, still stays `BROKEN`; a restart of the chain with a signed
-break marker for that case is designed in [ADR-134](../adr-134-audit-segment-restart.md)
-(accepted 2026-12-22, not built). The recovery key and the two names are **not** two-person
+break marker for that case is [ADR-134](../adr-134-audit-segment-restart.md) (accepted
+2026-12-22). **Built so far: `admin audit restart-chain` plans only (`--confirm` refuses and writes
+nothing), the offline verifier reads a restart record, and the D7 notice (next paragraph). Not
+built: the write, the `RESTARTED` verdict, exit 7 and the online status `restarted`.** So such a
+chain still reads `BROKEN` in this release. Once a restart exists: the deployment is never valid
+again and cannot run an older binary (it reads the chain `BROKEN`); the two names in the record
+are typed, not authenticated. The recovery key and the two names are **not** two-person
 control: `admin recovery-key rotate` asks for neither the old key nor the passphrase, so one person
 with the passphrase and a shell on the host can rotate the key and repair alone with two typed
 names. Custody is one secret, the passphrase. A rotation shows afterwards as an
 `admin.recovery_key.rotated` event ("now generation N") in the chain. Proof: `TestRepairRow_Command_NothingWithoutConfirmThenRepaired`
 and `TestRepairRow_OriginalSources` (`server/admin`) and `TestRepairRow_CrashAtEachStep_ReadsBrokenThenResumes`
 (`internal/core`), each on SQLite and PostgreSQL, and `scripts/drills/repair-row.sh`.
+
+**A restarted chain's notice is on the audit list, search, exports, the web page, `keyorix audit logs|search|export`, gRPC `GetAuditLogs` and `StreamAuditLogs` and the evidence pack only.**
+One notice per response names the closed, broken segments ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 3e); there is no per-row flag. On the gRPC stream it is a response header sent once before the first event, so a client that reads only the messages does not see it. It is not in SIEM delivery, the secret audit trail (`GET /api/v1/secrets/{id}/audit`), project activity, the RBAC audit log (REST or gRPC) or the dashboard activity feed, which return the same rows without it. A `# <notice>` first line in `audit/export.csv` breaks a parser that expects the header on line 1. The evidence pack names the closed segments but does not carry the restart records themselves (`seals[]`). No product path writes a restart record yet, so no response carries the notice in a real deployment today.
