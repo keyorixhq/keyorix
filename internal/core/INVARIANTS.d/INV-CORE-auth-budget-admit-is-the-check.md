@@ -12,6 +12,6 @@
   `TestBudgetAdmit_ConcurrentBurstAdmitsAtMostTheLimit`,
   `TestBudgetAdmit_SequentialAdmitsExactlyTheLimit`,
   `TestBudgetAdmit_StorageDownStillAdmitsAtMostTheLimit`, `TestAuthBudgets_IPv6CountsBySlash64`,
-  `TestAuthBudgets_FallbackAuditKeepsFullAddress` (SQLite and PostgreSQL). Not covered: the
-  relay endpoint (`RecordLoginAttemptRelay`) still stores an IPv6 relay row under the full
-  address.
+  `TestAuthBudgets_FallbackAuditKeepsFullAddress` (SQLite and PostgreSQL). Not covered:
+  `RecordLoginAttemptRelay` (no production caller) still keys an IPv6 address by the full
+  address and refuses the `/64` form.

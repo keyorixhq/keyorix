@@ -164,7 +164,7 @@ func (rl *grpcRateLimiter) interceptStream(srv any, stream grpc.ServerStream, _ 
 }
 
 // grpcTokenAuthFailureBurst and globalGRPCTokenAuthFailureLimiter mirror the HTTP
-// stack's ipFailureLimiter (server/middleware/rate_limit.go, PAT-003): a per-IP
+// stack's globalTokenAuthFailureLimiter (server/middleware/rate_limit.go, PAT-003): a per-IP
 // budget on FAILED gRPC token-validation attempts, independent of the
 // per-PRINCIPAL budgets GRPCRateLimitInterceptor and StreamRateLimitInterceptor
 // enforce (G41 member 2).
@@ -205,7 +205,8 @@ func newGRPCTokenAuthFailureLimiter() *addrbudget.FailureLimiter {
 // recordGRPCTokenAuthFailure records a failed gRPC token-validation attempt for
 // the given source IP, returning false once the IP has exceeded its failure
 // budget (grpcTokenAuthFailureBurst, refilling at 1/s — same shape as HTTP's
-// tokenAuthFailureLimiter).
+// globalTokenAuthFailureLimiter). The auth path itself uses Admit and Fail
+// (grpcAuthFailure); this one-step form is for tests that only spend.
 func recordGRPCTokenAuthFailure(ip string) bool {
 	return globalGRPCTokenAuthFailureLimiter.Record(ip)
 }

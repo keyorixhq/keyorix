@@ -552,8 +552,8 @@ func TestAuthInterceptor_ImpersonationSessionStampsAdminInAudit(t *testing.T) {
 // chain and is keyed off context Auth itself sets, so a caller sending nothing
 // but invalid credentials never reaches it and was previously never throttled
 // at all — unlimited invalid-token attempts per second. The fix is the inline
-// per-IP failure budget in grpcAuthFailure (recordGRPCTokenAuthFailure, see
-// rate_limit.go), invoked from authenticateRequest itself so both the unary and
+// per-address failure budget (globalGRPCTokenAuthFailureLimiter, see
+// rate_limit.go), asked from authenticateRequest itself so both the unary and
 // stream auth paths are covered from one place. These tests are the second half
 // of the G41 detection idea: "send N failed-auth unary calls; assert the budget
 // kicks in (not just that failed-auth calls succeed indefinitely)".

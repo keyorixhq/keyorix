@@ -96,8 +96,9 @@ func (h *AuthHandler) admitLoginAttempt(ctx context.Context, w http.ResponseWrit
 }
 
 // loginSlot is one reserved unit of an IP's login budget (#2936). ok is false
-// when nothing was reserved (blank IP, or the best-effort reservation write
-// failed), in which case there is nothing to return.
+// when nothing was reserved (blank IP), in which case there is nothing to
+// return. A reservation the store could not write is held by the budget's
+// in-memory fallback under a fallback id, and is returned the same way.
 type loginSlot struct {
 	id uint
 	ok bool

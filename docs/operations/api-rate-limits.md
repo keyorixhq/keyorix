@@ -46,13 +46,14 @@ templates already use.
 - **Key.** One token bucket per principal: `machine:<id>` for a machine identity,
   `user:<id>` for a user (session, personal access token, OIDC or Kubernetes login), and
   `ip:<address>` only for a request that reaches the limiter without a principal. The
-  address has no port, so new connections do not get fresh buckets.
+  address has no port, so new connections do not get fresh buckets, and an IPv6 address is
+  counted by its /64 (an IPv4-mapped address as its IPv4 address).
 - **Per replica.** Buckets live in the memory of one server process. A restart resets
   them, and N replicas behind a load balancer allow N times the budget to one principal.
   Size the numbers per replica.
 - **After authentication.** The budget runs after the credential check. A request with a
-  missing or wrong credential is refused first (and counts against the separate per-IP
-  failed-token budget), so an unauthenticated caller cannot spend an authenticated
+  missing or wrong credential is refused first (and counts against the separate per-address
+  failed-token budget, below), so an unauthenticated caller cannot spend an authenticated
   principal's bucket, even from the same address.
 - **Never limited.** `/health`, `/readyz`, `/api/v1/version`, `/status` and `/metrics` are
   outside the budget, so probes and scrapes keep working under load.
@@ -70,6 +71,42 @@ The request is not processed. Clients should wait and retry; a client that makes
 with one credential should keep under the rate or retry on 429. The counter
 `keyorix_rate_limit_rejections_total{limiter="principal"}` (HTTP) and
 `{limiter="grpc_principal"}` (gRPC) counts the refusals; see [metrics](metrics.md).
+
+## Per-address authentication budgets
+
+Separate from the per-principal budget, and not configurable, these bound credential
+guessing by source address:
+
+| Budget | Limit | Stored | Over the limit |
+|---|---|---|---|
+| Login family (password, MFA, WebAuthn, refresh, setup link) | 10 failed attempts per 15 minutes | database, shared by replicas | HTTP 429 |
+| Password reset request | 5 per 15 minutes | database | HTTP 429 |
+| SSO / SAML login start | 20 per 15 minutes | database | HTTP 429 |
+| Failed token authentication (PAT, machine token, session, SCIM token) | burst 10, then 1 per second | memory, per replica | HTTP 429, gRPC `ResourceExhausted` |
+
+- **Address.** An IPv4 address; an IPv4-mapped IPv6 address counts as its IPv4 address; an
+  IPv6 address counts by its /64, so every address of one /64 shares one budget. The
+  address is the client address after `server.http.trusted_proxies` is applied. Audit
+  events still record the full client address.
+- **Exact under concurrency.** For the three database budgets the attempt is recorded
+  first and the request then counts every other attempt from the address; when those
+  have spent the budget it removes its own record and answers 429. So a burst of
+  simultaneous requests gets at most the limit through to the credential check. On the
+  strict side, a simultaneous burst larger than what is left of the budget can get fewer
+  than the limit through; a refused request costs the address nothing.
+- **Failed tokens are refused before the lookup.** Once an address has spent its
+  failed-token budget, a request with a token that is not cached is refused without a
+  database lookup, unless a refilled token (one per second) pays for it. A client behind
+  the same address or /64 as an attacker who keeps the budget spent therefore waits up to
+  about a second, or gets 429 and retries, for each token the server has not seen
+  recently; a token it already used successfully is cached and served normally.
+  (A SCIM token is compared in memory, with no lookup; a wrong one counts against the same
+  budget.)
+- **Connections are not limited by the server.** Limit connections per client and in
+  total at the load balancer or reverse proxy, and through the process's file-descriptor
+  limit; see [the timeouts matrix](../security/production-hardening-matrix.d/timeouts.md).
+- An operator clears an address's login budget with `keyorix-server admin
+  clear-login-lockout`; for an IPv6 address it clears the address's /64.
 
 ## Raising or disabling
 

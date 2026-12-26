@@ -80,7 +80,7 @@ yes or no; "test" means the guard is in the code and no test pins it.
 | [#3426](https://github.com/keyorixhq/keyorix/issues/3426) | bug | notifications-webhooks.md NW-5 | A failed API-managed delivery logs the full URL, including a path-embedded token (`url.Redacted` masks only userinfo) |
 | [#3427](https://github.com/keyorixhq/keyorix/issues/3427) | test | notifications-webhooks.md NW-3 | No test for the redirect refusal in alert escalation or for the create-time DNS-resolution refusal |
 | [#3428](https://github.com/keyorixhq/keyorix/issues/3428) | decision | rate-limits-and-lockout.md RL-9 | Online `UnlockUser` clears the lockout before a best-effort audit write; the offline command audits first |
-| [#3429](https://github.com/keyorixhq/keyorix/issues/3429) | bug (low) | rate-limits-and-lockout.md RL-5 | The gRPC failed-auth IP limiter swept its whole map on every call (the HTTP twin was amortised by #G19). Fixed; `TestGRPCIPFailureLimiter_SweepAmortized` pins it; the coordinator can close it |
+| [#3429](https://github.com/keyorixhq/keyorix/issues/3429) | bug (low) | rate-limits-and-lockout.md RL-5 | The gRPC failed-auth IP limiter swept its whole map on every call (the HTTP twin was amortised by #G19). Fixed; `TestGRPCIPFailureLimiter_SweepAmortized` pinned it. 2026-12-26 (AUTH-BUDGET-EXACT-1): the limiter no longer sweeps (a capped LRU map, `internal/addrbudget`), so that test is gone; `TestFailureLimiter_HardCapEvictsLeastRecentlyUsed` bounds the map; the coordinator can close it |
 
 Already tracked elsewhere, cited in the documents rather than refiled:
 
