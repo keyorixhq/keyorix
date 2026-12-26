@@ -62,7 +62,7 @@ func validRef(ref string) bool {
 	if len(ref) > 512 || strings.Count(ref, "/") != 2 {
 		return false
 	}
-	for _, p := range strings.SplitN(ref, "/", 3) {
+	for p := range strings.SplitSeq(ref, "/") {
 		if p == "" {
 			return false
 		}
@@ -147,8 +147,7 @@ func leaseErrorText(err error) string {
 	if errors.Is(err, ErrServerTooOld) {
 		return serverTooOldText
 	}
-	var se *statusError
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*statusError](err); ok {
 		switch se.Status {
 		case 400:
 			return leaseBadReqText

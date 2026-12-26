@@ -2,8 +2,10 @@ package mcp
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -59,11 +61,7 @@ func surfaceViolations(tools []string, classes map[string]outputClass, results m
 		}
 	}
 	for name := range classes {
-		found := false
-		for _, t := range tools {
-			found = found || t == name
-		}
-		if !found {
+		if !slices.Contains(tools, name) {
 			bad = append(bad, fmt.Sprintf("toolOutputs classifies %q, which is not an advertised tool", name))
 		}
 	}
@@ -164,15 +162,7 @@ func TestToolSurface_OutputClasses_MutantsFail(t *testing.T) {
 	require.Empty(t, surfaceViolations(tools, toolOutputs, good), "the unmutated surface must pass")
 
 	clone := func() (map[string]outputClass, map[string]string) {
-		c := map[string]outputClass{}
-		for k, v := range toolOutputs {
-			c[k] = v
-		}
-		r := map[string]string{}
-		for k, v := range good {
-			r[k] = v
-		}
-		return c, r
+		return maps.Clone(toolOutputs), maps.Clone(good)
 	}
 
 	t.Run("access tool returns a value", func(t *testing.T) {
