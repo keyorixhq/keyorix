@@ -15,7 +15,7 @@ import (
 // the bareCoreForTest kit, seam_test.go (one case per rewrite and per "left"
 // kind) and untouched_test.go (exported API only), stored as *.go.txt so linters
 // do not treat the fixture as code; fixture strips the suffix.
-// testdata/seam_test.go.golden is seam_test.go after the rewrite.
+// testdata/seam_test.go.golden.txt is seam_test.go after the rewrite.
 
 func fixture(t *testing.T) map[string][]byte {
 	t.Helper()
@@ -46,7 +46,7 @@ func TestRewriteMatchesGoldenAndCountsLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden, err := os.ReadFile(filepath.Join("testdata", "seam_test.go.golden"))
+	golden, err := os.ReadFile(filepath.Join("testdata", "seam_test.go.golden.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestRewriteMatchesGoldenAndCountsLeft(t *testing.T) {
 // nothing more to rewrite while still counting what it leaves.
 func TestRewriteOutputTypeChecksAndIsIdempotent(t *testing.T) {
 	srcs := fixture(t)
-	golden, err := os.ReadFile(filepath.Join("testdata", "seam_test.go.golden"))
+	golden, err := os.ReadFile(filepath.Join("testdata", "seam_test.go.golden.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestRunWritesThroughGoList(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/core\n\ngo 1.24\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	golden, err := os.ReadFile(filepath.Join("testdata", "seam_test.go.golden"))
+	golden, err := os.ReadFile(filepath.Join("testdata", "seam_test.go.golden.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
