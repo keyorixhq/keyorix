@@ -1,4 +1,4 @@
-package ci_test
+package shortproof_test
 
 import (
 	"os"
@@ -21,6 +21,11 @@ import (
 // merge queue's test-suite run re-proves in full before anything reaches main.
 // Those two jobs are the only exemption, named below; a -short anywhere else in
 // ci.yml, and any -short in the two scripts, fails.
+//
+// This lives in its own package on purpose: scripts/ci takes over ten minutes
+// to test, so a file added there makes the SonarCloud PR coverage step (go test
+// -timeout 600s on every changed package) time out, and starve server/faultops
+// running beside it.
 //
 // What this does NOT cover: a -short supplied indirectly (an environment
 // variable such as GOFLAGS, a variable expanded from another file) or a new
@@ -63,7 +68,7 @@ func shortFlagFindings(name, text string, jobAware bool) []string {
 }
 
 func TestShortNeverPassedByProofLegs(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("..", ".."))
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
