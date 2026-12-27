@@ -66,6 +66,10 @@ func (c *KeyorixCore) UpdateDynamicSecretConfigAdminDSN(ctx context.Context, req
 	if err := dsn.CheckNamesHost(cfg.BackendType, req.AdminDSN); err != nil {
 		return nil, validationError(err)
 	}
+	// Then the parse check, as at create (INFOSEC-DSN-REFUSE-1).
+	if err := c.checkAdminDSNParsesOnSave(cfg.BackendType, req.AdminDSN); err != nil {
+		return nil, err
+	}
 	// #4374: an edited admin_dsn gets no soft period (dsn.StoredSQLTransportGrace).
 	transportWeakness, err := c.checkAdminDSNTransportOnSave(cfg.BackendType, req.AdminDSN)
 	if err != nil {

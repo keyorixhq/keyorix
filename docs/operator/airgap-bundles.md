@@ -3,10 +3,13 @@
 **Not usable with a published release yet.** No published release embeds an update-signing key and no official bundle is published, so `bundle verify` and `bundle import` refuse every bundle on v0.97.0 (see [embedded-keys-caveat.md](../security/embedded-keys-caveat.md), EMBEDDED-KEY-CAVEAT). This page describes the mechanism as built and tested on `main`.
 
 An air-gapped site gets Keyorix releases as one signed file, `keyorix-<version>.tar.gz`. You
-check it with `keyorix bundle verify` and stage it with `keyorix bundle import --dest <dir>`,
-then load the images and run the Helm upgrade from that directory. This page covers the three
-rules import enforces on top of the signature check. For each one it says what is refused,
-which flag (if any) overrides it, and what you see in the output.
+check it with `keyorix bundle verify` and stage it with `keyorix bundle import --dest <dir>
+--server-variant standard|airgap`, then load the images and run the Helm upgrade from that
+directory. This page covers the three rules import enforces on top of the signature check. For
+each one it says what is refused, which flag (if any) overrides it, and what you see in the
+output. Import also refuses a bundle that carries the other server variant than the one
+`--server-variant` names; no flag overrides that. The file format and the signature rules are
+in [signed-formats.md](../security/signed-formats.md).
 
 ## 1. A bundle older than your CLI is refused
 

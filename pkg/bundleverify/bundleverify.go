@@ -23,6 +23,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -132,15 +133,85 @@ type Component struct {
 	Size   int64  `json:"size"`
 }
 
-// Manifest describes a bundle: what version it carries, the components it pins, the
-// signing key-id, and the anti-skip floor. Signing the manifest transitively authenticates
-// every component, because each is pinned by sha256.
+// ManifestFormat is the one manifest format this binary reads and writes. A manifest with
+// any other format, no format, an unknown field or a repeated field is refused.
+const ManifestFormat = 1
+
+// Product is the product every bundle this binary accepts must name.
+const Product = "keyorix"
+
+// Server variants a bundle can carry. The standard server links the cloud SDKs; the
+// air-gapped server is built with -tags noaws,noazure,nogcp (Makefile, ADR-109 step 6).
+const (
+	VariantStandard = "standard"
+	VariantAirgap   = "airgap"
+)
+
+// ErrManifestFormat means manifest.json is not a manifest this binary reads: an unknown or
+// missing format, an unknown or repeated field, trailing data, or a product or server variant
+// it does not know.
+var ErrManifestFormat = errors.New("bundle: manifest format not supported")
+
+// ErrWrongServerVariant means the bundle carries a different server variant than the one
+// the import was told it is for (ImportOptions.ServerVariant).
+var ErrWrongServerVariant = errors.New("bundle: server variant does not match")
+
+// Manifest describes a bundle: its format, product and server variant, what version it
+// carries, the components it pins, and the anti-skip floor. Signing the manifest
+// transitively authenticates every component, because each is pinned by sha256.
+//
+// KeyID is not part of the signed manifest: the signatures live in manifest.sig, a
+// trust.SignatureSet that names the key-id and algorithm of each. Sign signs with KeyID;
+// Verify sets it to the key-id of the signature that verified.
 type Manifest struct {
+	Format         int         `json:"format"`
+	Product        string      `json:"product"`
+	ServerVariant  string      `json:"server_variant"`
 	Version        string      `json:"version"`
 	ReleasedAt     time.Time   `json:"released_at"`
 	MinUpgradeFrom string      `json:"min_upgrade_from,omitempty"`
-	KeyID          string      `json:"key_id"`
 	Components     []Component `json:"components"`
+	KeyID          string      `json:"-"`
+}
+
+// parseManifest decodes signed manifest bytes strictly: the format is read first, so a
+// newer manifest is named as such rather than as an unknown field; then the whole document is
+// decoded refusing unknown fields, repeated fields (encoding/json/v2 default), case-folded
+// names and trailing data; then product and server variant must be ones this binary knows.
+func parseManifest(b []byte) (*Manifest, error) {
+	var head struct {
+		Format *int `json:"format"`
+	}
+	if err := jsonv2.Unmarshal(b, &head); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrManifestFormat, err)
+	}
+	if head.Format == nil {
+		return nil, fmt.Errorf("%w: no format field", ErrManifestFormat)
+	}
+	if *head.Format != ManifestFormat {
+		return nil, fmt.Errorf("%w: format %d (this binary reads format %d)", ErrManifestFormat, *head.Format, ManifestFormat)
+	}
+	var m Manifest
+	if err := jsonv2.Unmarshal(b, &m, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrManifestFormat, err)
+	}
+	if m.Product != Product {
+		return nil, fmt.Errorf("%w: product %q (this binary accepts %q)", ErrManifestFormat, m.Product, Product)
+	}
+	if m.ServerVariant != VariantStandard && m.ServerVariant != VariantAirgap {
+		return nil, fmt.Errorf("%w: server variant %q (want %q or %q)", ErrManifestFormat, m.ServerVariant, VariantStandard, VariantAirgap)
+	}
+	return &m, nil
+}
+
+// verifyManifestSignature checks sigBytes (a trust.SignatureSet) over the exact manifest
+// bytes for the update purpose and returns the key-id that verified.
+func verifyManifestSignature(reg *trust.KeyRegistry, manifestBytes, sigBytes []byte) (string, error) {
+	set, err := trust.ParseSignatureSet(sigBytes)
+	if err != nil {
+		return "", err
+	}
+	return reg.VerifySet(trust.PurposeUpdate, manifestBytes, set)
 }
 
 // MarshalCanonical renders the manifest deterministically (components sorted by path,
@@ -190,7 +261,8 @@ func isUnsafeCleanComponentPath(clean string) bool {
 }
 
 // BuildManifest walks srcDir and pins every regular file (by relative path) with its
-// sha256 and size. It refuses reserved names; manifest.json/manifest.sig are written by
+// sha256 and size, for the standard server variant (set ServerVariant on the result for
+// another). It refuses reserved names; manifest.json/manifest.sig are written by
 // WriteBundle, not taken from srcDir. Maintainer-only (`keyorix bundle build`) -- see the
 // package doc comment for why this stays out of the thin CLI's command surface even though
 // it lives in the same public package as Verify/Extract.
@@ -241,6 +313,9 @@ func BuildManifest(srcDir, version, keyID, minUpgradeFrom string, releasedAt tim
 	}
 	sort.Slice(components, func(i, j int) bool { return components[i].Path < components[j].Path })
 	return &Manifest{
+		Format:         ManifestFormat,
+		Product:        Product,
+		ServerVariant:  VariantStandard,
 		Version:        strings.TrimSpace(version),
 		ReleasedAt:     releasedAt.UTC(),
 		MinUpgradeFrom: strings.TrimSpace(minUpgradeFrom),
@@ -250,7 +325,7 @@ func BuildManifest(srcDir, version, keyID, minUpgradeFrom string, releasedAt tim
 }
 
 // WriteBundle writes the signed bundle to w: manifest.json first, then manifest.sig, then
-// every component file (sorted by path). sig must be an ed25519 signature over the exact
+// every component file (sorted by path). sig must be a signature set over the exact
 // canonical manifest bytes (see Sign). Maintainer-only, see BuildManifest's doc comment.
 func WriteBundle(w io.Writer, srcDir string, m *Manifest, sig []byte) error {
 	manifestBytes, err := m.MarshalCanonical()
@@ -291,14 +366,18 @@ func WriteBundle(w io.Writer, srcDir string, m *Manifest, sig []byte) error {
 	return gz.Close()
 }
 
-// Sign returns an ed25519 signature over the canonical manifest bytes. The private key is
-// the offline signing secret; it never ships with the bundle. Maintainer-only.
+// Sign returns manifest.sig: a signature set holding one Ed25519 signature by m.KeyID over
+// the canonical manifest bytes. The private key is the offline signing secret; it never
+// ships with the bundle. Maintainer-only.
 func Sign(m *Manifest, priv ed25519.PrivateKey) ([]byte, error) {
+	if strings.TrimSpace(m.KeyID) == "" {
+		return nil, fmt.Errorf("bundle: key-id is required")
+	}
 	b, err := m.MarshalCanonical()
 	if err != nil {
 		return nil, err
 	}
-	return ed25519.Sign(priv, b), nil
+	return trust.MarshalSignatureSet(trust.NewEd25519Signature(strings.TrimSpace(m.KeyID), ed25519.Sign(priv, b)))
 }
 
 func writeTarBytes(tw *tar.Writer, name string, b []byte) error {
@@ -360,7 +439,7 @@ func Verify(r io.Reader, reg *trust.KeyRegistry) (*Manifest, error) {
 // overwrites identical verified content, so import is idempotent. After the move it removes
 // the files the previous import's signed manifest record listed and this manifest does not
 // (removeStaleFiles), and refuses up front when that record cannot be verified
-// (ErrPreviousManifest). It applies no replay floor; see Import.
+// (ErrPreviousManifest). It applies no replay floor and no server-variant check; see Import.
 func Extract(r io.Reader, reg *trust.KeyRegistry, destDir, installedVersion string) (*Manifest, error) {
 	return process(r, reg, &extractOpts{destDir: destDir, installedVersion: installedVersion})
 }
@@ -385,6 +464,8 @@ type extractOpts struct {
 	allowBelowFloor bool
 	// result, when non-nil, receives what the import did beyond staging (see ImportResult).
 	result *ImportResult
+	// serverVariant, when set, must equal the manifest's server_variant (Import requires it).
+	serverVariant string
 }
 
 // process is the single streaming pass shared by Verify and Extract. It reads the manifest
@@ -408,18 +489,21 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 		return nil, err
 	}
 
-	var m Manifest
-	if err := json.Unmarshal(manifestBytes, &m); err != nil {
-		return nil, fmt.Errorf("bundle: parse manifest: %w", err)
-	}
-	if strings.TrimSpace(m.KeyID) == "" {
-		return nil, fmt.Errorf("bundle: manifest has no key-id")
-	}
-	// Verify the signature over the EXACT manifest.json bytes carried in the archive,
-	// against the embedded trusted key named by the manifest's key-id. A forged key-id is
+	// Verify the signature set over the EXACT manifest.json bytes carried in the archive,
+	// against the embedded trusted keys, before the manifest is parsed. A forged key-id is
 	// not in the embedded registry, so this fails closed.
-	if err := reg.Verify(trust.PurposeUpdate, m.KeyID, manifestBytes, sig); err != nil {
+	keyID, err := verifyManifestSignature(reg, manifestBytes, sig)
+	if err != nil {
 		return nil, fmt.Errorf("bundle: manifest signature: %w", err)
+	}
+	pm, err := parseManifest(manifestBytes)
+	if err != nil {
+		return nil, err
+	}
+	m := *pm
+	m.KeyID = keyID
+	if opts != nil && opts.serverVariant != "" && m.ServerVariant != opts.serverVariant {
+		return nil, fmt.Errorf("%w: the bundle carries the %s server, the import is for the %s server", ErrWrongServerVariant, m.ServerVariant, opts.serverVariant)
 	}
 
 	// When staging, gate on no-downgrade BEFORE writing any component, and prepare destDir.

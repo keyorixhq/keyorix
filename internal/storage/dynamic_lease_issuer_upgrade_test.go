@@ -43,6 +43,7 @@ func runDynamicLeaseIssuerUpgrade(t *testing.T, db *gorm.DB) {
 
 	// The schema of an install that predates the columns, holding leases.
 	require.NoError(t, db.Exec("DROP INDEX IF EXISTS idx_dynamic_secret_leases_issued_by_machine_identity_id").Error)
+	require.NoError(t, db.Exec("DROP INDEX IF EXISTS idx_dynamic_secret_leases_issued_by_user_id").Error) // epoch 18
 	require.NoError(t, db.Exec("ALTER TABLE dynamic_secret_leases DROP COLUMN issued_by_machine_identity_id").Error)
 	require.NoError(t, db.Exec("ALTER TABLE dynamic_secret_leases DROP COLUMN issued_by_user_id").Error)
 	require.False(t, columnExists(db, "dynamic_secret_leases", "issued_by_user_id"))
@@ -61,6 +62,7 @@ func runDynamicLeaseIssuerUpgrade(t *testing.T, db *gorm.DB) {
 	require.True(t, columnExists(db, "dynamic_secret_leases", "issued_by_user_id"))
 	require.True(t, columnExists(db, "dynamic_secret_leases", "issued_by_machine_identity_id"))
 	require.True(t, indexExists(db, "idx_dynamic_secret_leases_issued_by_machine_identity_id"))
+	require.True(t, indexExists(db, "idx_dynamic_secret_leases_issued_by_user_id"), "epoch 18: the offboarding view's index")
 
 	var legacy []models.DynamicSecretLease
 	require.NoError(t, db.Order("lease_id").Find(&legacy).Error)

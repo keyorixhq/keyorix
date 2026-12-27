@@ -42,6 +42,16 @@ import (
 //     text before a raw '/' in the password as `invalid port ":<prefix>"` and a
 //     space makes it quote the whole URL as `invalid userinfo`; go-redis repeats
 //     the rest of a password with a numeric prefix as `invalid URL path`)
+//   - go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring: Parse,
+//     ParseWithOptions, ParseAndValidate, ParseAndValidateWithOptions
+//   - go.mongodb.org/mongo-driver/v2/mongo/options: `.Validate()` on
+//     `options.Client().ApplyURI(d)`, written as one chain or on a name assigned
+//     from that chain in the same function (`opts := ...ApplyURI(d)` then
+//     `opts.Validate()`); the ApplyURI argument decides the literal rule
+//   - net/url: Parse, ParseRequestURI, in files under internal/dynamic/ only
+//     (INFOSEC-DSN-REFUSE-1: every admin_dsn there is a URL with a password; the
+//     url.Error text quotes it, see the redis line above; elsewhere net/url parses
+//     URLs that carry no password and the rule would be noise)
 //
 // The source's error is the LAST name on the left of `x, err := pkg.F(...)`,
 // `x, err = ...` or `var x, err = ...`. It stays tainted from the end of that
@@ -62,16 +72,16 @@ import (
 //
 // A tainted name inside a call to a function whose name ends in DSNParseError
 // or DSNParseReason (dynamic.PostgresDSNParseError, MySQLDSNParseError,
-// RedisDSNParseError, config.postgresDSNParseError, ...) is the sanctioned
-// redaction and is not a
-// use. errors.Is/As/AsType, strings.* and regexp.* on the error are not sinks.
+// RedisDSNParseError, MongoDSNParseError, config.postgresDSNParseError, ...) or
+// to netutil.RedactErrorURLs (it replaces a url.Error from a parse as a whole by
+// a fixed text) is the sanctioned redaction and is not a use. errors.Is/As/AsType, strings.* and regexp.* on the error are not sinks.
 //
 // NOT covered: the error copied to another variable (`e := err`), stored in a
 // struct field or composite literal (`&T{Err: err}`), sent on a channel, or
 // returned from a closure the parser call does not sit in; a driver call made
-// through a function value or an interface; parsers other than the four listed
-// (pgx v4, lib/pq, sql.Open's lazy DSN parse, the mongo URI parsers, a bare
-// net/url.Parse of a DSN); a
+// through a function value or an interface; parsers other than the ones listed
+// (pgx v4, lib/pq, sql.Open's lazy DSN parse, mongo.Connect's own parse of
+// options it validates again, net/url outside internal/dynamic/); a
 // wrapper in another package that formats the error it receives. Exempted
 // files below are skipped whole.
 
@@ -109,6 +119,28 @@ var sources = map[string]func(name string) bool{
 	"github.com/redis/go-redis/v9": func(n string) bool {
 		return n == "ParseURL" || n == "ParseClusterURL" || n == "ParseFailoverURL"
 	},
+	mongoConnstring: func(n string) bool { return strings.HasPrefix(n, "Parse") },
+	"net/url":       func(n string) bool { return n == "Parse" || n == "ParseRequestURI" },
+}
+
+const (
+	mongoConnstring = "go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
+	mongoOptions    = "go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// sourceScopes limits a source to files under a path prefix.
+var sourceScopes = map[string]string{"net/url": "internal/dynamic/"}
+
+// scopedImports drops the imports of sources whose scope rel is outside of.
+func scopedImports(imports map[string]string, rel string) map[string]string {
+	out := make(map[string]string, len(imports))
+	for name, p := range imports {
+		if scope, ok := sourceScopes[p]; ok && !strings.HasPrefix(rel, scope) {
+			continue
+		}
+		out[name] = p
+	}
+	return out
 }
 
 var logMethods = map[string]bool{
@@ -154,21 +186,62 @@ func importNames(f *ast.File) map[string]string {
 	return m
 }
 
+func literalFirstArg(call *ast.CallExpr) bool {
+	if len(call.Args) == 0 {
+		return false
+	}
+	lit, ok := call.Args[0].(*ast.BasicLit)
+	return ok && lit.Kind == token.STRING
+}
+
+// applyURIChain reports whether e is `<options import>.<F>(...)...ApplyURI(d)`
+// with d not a string literal.
+func applyURIChain(imports map[string]string, e ast.Expr) bool {
+	call, ok := e.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "ApplyURI" || literalFirstArg(call) {
+		return false
+	}
+	for x := sel.X; ; {
+		switch v := x.(type) {
+		case *ast.CallExpr:
+			x = v.Fun
+		case *ast.SelectorExpr:
+			if id, ok := v.X.(*ast.Ident); ok {
+				return imports[id.Name] == mongoOptions
+			}
+			x = v.X
+		default:
+			return false
+		}
+	}
+}
+
 // parserCall reports whether call is a recognised parser call, and its name.
-func parserCall(imports map[string]string, call *ast.CallExpr) (string, bool) {
+// optNames are the names the function assigned from an ApplyURI chain.
+func parserCall(imports map[string]string, call *ast.CallExpr, optNames ...map[string]bool) (string, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return "", false
+	}
+	if sel.Sel.Name == "Validate" && len(call.Args) == 0 {
+		if applyURIChain(imports, sel.X) {
+			return "options.ApplyURI(...).Validate", true
+		}
+		if id, ok := sel.X.(*ast.Ident); ok && len(optNames) > 0 && optNames[0][id.Name] {
+			return id.Name + ".Validate (options.ApplyURI)", true
+		}
 	}
 	x, ok := sel.X.(*ast.Ident)
 	if !ok {
 		return "", false
 	}
 	if match, ok := sources[imports[x.Name]]; ok && match(sel.Sel.Name) {
-		if len(call.Args) > 0 {
-			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				return "", false // a literal in the source: no operator-typed DSN to echo
-			}
+		if literalFirstArg(call) {
+			return "", false // a literal in the source: no operator-typed DSN to echo
 		}
 		return x.Name + "." + sel.Sel.Name, true
 	}
@@ -179,6 +252,18 @@ type taint struct {
 	name       string
 	from, to   token.Pos
 	parserName string
+}
+
+// errIdent is the name the error lands in: the last of two or more names, or
+// the only one (`err := opts.Validate()`).
+func errIdent(exprs []ast.Expr) string {
+	if len(exprs) == 1 {
+		if id, ok := exprs[0].(*ast.Ident); ok && id.Name != "_" {
+			return id.Name
+		}
+		return ""
+	}
+	return lastIdent(exprs)
 }
 
 func lastIdent(exprs []ast.Expr) string {
@@ -201,7 +286,7 @@ func sanctioned(call *ast.CallExpr) bool {
 	case *ast.SelectorExpr:
 		n = f.Sel.Name
 	}
-	return strings.HasSuffix(n, "DSNParseError") || strings.HasSuffix(n, "DSNParseReason")
+	return strings.HasSuffix(n, "DSNParseError") || strings.HasSuffix(n, "DSNParseReason") || n == "RedactErrorURLs"
 }
 
 // mentions reports whether name appears in e outside a sanctioned redactor call.
@@ -260,6 +345,17 @@ func findInFunc(fset *token.FileSet, imports map[string]string, body *ast.BlockS
 	var assigns []assign
 	var taints []taint
 
+	// Names assigned from an options ApplyURI chain (opts := options.Client().ApplyURI(d)).
+	optNames := map[string]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if s, ok := n.(*ast.AssignStmt); ok && len(s.Lhs) == 1 && len(s.Rhs) == 1 {
+			if id, ok := s.Lhs[0].(*ast.Ident); ok && applyURIChain(imports, s.Rhs[0]) {
+				optNames[id.Name] = true
+			}
+		}
+		return true
+	})
+
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.AssignStmt:
@@ -270,8 +366,8 @@ func findInFunc(fset *token.FileSet, imports map[string]string, body *ast.BlockS
 			}
 			if len(s.Rhs) == 1 {
 				if call, ok := s.Rhs[0].(*ast.CallExpr); ok {
-					if pn, ok := parserCall(imports, call); ok {
-						if name := lastIdent(s.Lhs); name != "" {
+					if pn, ok := parserCall(imports, call, optNames); ok {
+						if name := errIdent(s.Lhs); name != "" {
 							taints = append(taints, taint{name: name, from: s.End(), parserName: pn})
 						}
 					}
@@ -280,7 +376,7 @@ func findInFunc(fset *token.FileSet, imports map[string]string, body *ast.BlockS
 		case *ast.ValueSpec:
 			if len(s.Values) == 1 && len(s.Names) >= 2 {
 				if call, ok := s.Values[0].(*ast.CallExpr); ok {
-					if pn, ok := parserCall(imports, call); ok {
+					if pn, ok := parserCall(imports, call, optNames); ok {
 						if id := s.Names[len(s.Names)-1]; id.Name != "_" {
 							taints = append(taints, taint{name: id.Name, from: s.End(), parserName: pn})
 						}
@@ -324,7 +420,7 @@ func findInFunc(fset *token.FileSet, imports map[string]string, body *ast.BlockS
 		case *ast.ReturnStmt:
 			if len(s.Results) == 1 {
 				if call, ok := s.Results[0].(*ast.CallExpr); ok {
-					if pn, ok := parserCall(imports, call); ok {
+					if pn, ok := parserCall(imports, call, optNames); ok {
 						add(s.Pos(), "the error of %s is returned unchanged", pn)
 					}
 				}
@@ -359,10 +455,10 @@ func findInFunc(fset *token.FileSet, imports map[string]string, body *ast.BlockS
 }
 
 func findHits(fset *token.FileSet, f *ast.File, rel string) []hit {
-	imports := importNames(f)
+	imports := scopedImports(importNames(f), rel)
 	relevant := false
 	for _, p := range imports {
-		if _, ok := sources[p]; ok {
+		if _, ok := sources[p]; ok || p == mongoOptions {
 			relevant = true
 		}
 	}
@@ -490,6 +586,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
@@ -497,9 +594,14 @@ import (
 	pgc "github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
 )
 
 var _ = redis.ParseURL
+var _ = url.Parse
+var _ = options.Client
+var _ = connstring.Parse
 var _ = errors.New
 var _ = fmt.Sprint
 var _ = slog.Info
@@ -510,42 +612,60 @@ var _ = pgc.ParseConfig
 var _ = pgxpool.ParseConfig
 var logger *slog.Logger
 `
+	const inDynamic = "internal/dynamic/fixture.go" // inside the net/url scope
 	cases := []struct {
 		name string
 		body string
 		want int
+		rel  string // default fixture.go
 	}{
-		{"pgx %w", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 1},
-		{"pgx %v", `func f(d string) error { _, err := pgx.ParseConfigWithOptions(d, pgx.ParseConfigOptions{}); if err != nil { return fmt.Errorf("x: %v", err) }; return nil }`, 1},
-		{"aliased pgconn Error()", `func f(d string) error { _, perr := pgc.ParseConfig(d); if perr != nil { return errors.New("x: " + perr.Error()) }; return nil }`, 1},
-		{"pgxpool", `func f(d string) error { _, err := pgxpool.ParseConfig(d); if err != nil { return fmt.Errorf("%w", err) }; return nil }`, 1},
-		{"mysql", `func f(d string) error { _, err := mysql.ParseDSN(d); if err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 1},
-		{"slog.Warn", `func f(d string) { _, err := mysql.ParseDSN(d); if err != nil { slog.Warn("bad", "err", err) } }`, 1},
-		{"slog.Any in logger method", `func f(d string) { _, err := pgx.ParseConfig(d); if err != nil { logger.Error("bad", slog.Any("e", err)) } }`, 1},
-		{"returned unchanged", `func f(d string) (int, error) { _, err := mysql.ParseDSN(d); if err != nil { return 0, err }; return 1, nil }`, 1},
-		{"return err.Error()", `func f(d string) string { _, err := mysql.ParseDSN(d); if err != nil { return err.Error() }; return "" }`, 1},
-		{"direct return", `func f(d string) (*pgx.ConnConfig, error) { return pgx.ParseConfig(d) }`, 1},
-		{"if-init form", `func f(d string) error { if _, err := mysql.ParseDSN(d); err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 1},
-		{"var form", `func f(d string) error { var _, err = mysql.ParseDSN(d); return fmt.Errorf("%w", err) }`, 1},
-		{"closure", `func f(d string) { _, err := pgx.ParseConfig(d); func() { slog.Info("x", "e", err) }() }`, 1},
-		{"redis %w", `func f(d string) error { _, err := redis.ParseURL(d); if err != nil { return fmt.Errorf("invalid redis admin URI: %w", err) }; return nil }`, 1},
-		{"redis ParseClusterURL", `func f(d string) error { _, err := redis.ParseClusterURL(d); if err != nil { return fmt.Errorf("x: %v", err) }; return nil }`, 1},
-		{"redis ParseFailoverURL Error()", `func f(d string) error { _, err := redis.ParseFailoverURL(d); if err != nil { return errors.New(err.Error()) }; return nil }`, 1},
-		{"redis returned unchanged", `func f(d string) (*redis.Options, error) { return redis.ParseURL(d) }`, 1},
-		{"redis log", `func f(d string) { _, err := redis.ParseURL(d); if err != nil { slog.Warn("bad", "err", err) } }`, 1},
-		{"redis name not imported", `func f(d string) error { _, err := rds.ParseURL(d); return fmt.Errorf("x: %w", err) }`, 0}, // rds is not an import of the header: not a source
+		{"pgx %w", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 1, ""},
+		{"pgx %v", `func f(d string) error { _, err := pgx.ParseConfigWithOptions(d, pgx.ParseConfigOptions{}); if err != nil { return fmt.Errorf("x: %v", err) }; return nil }`, 1, ""},
+		{"aliased pgconn Error()", `func f(d string) error { _, perr := pgc.ParseConfig(d); if perr != nil { return errors.New("x: " + perr.Error()) }; return nil }`, 1, ""},
+		{"pgxpool", `func f(d string) error { _, err := pgxpool.ParseConfig(d); if err != nil { return fmt.Errorf("%w", err) }; return nil }`, 1, ""},
+		{"mysql", `func f(d string) error { _, err := mysql.ParseDSN(d); if err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 1, ""},
+		{"slog.Warn", `func f(d string) { _, err := mysql.ParseDSN(d); if err != nil { slog.Warn("bad", "err", err) } }`, 1, ""},
+		{"slog.Any in logger method", `func f(d string) { _, err := pgx.ParseConfig(d); if err != nil { logger.Error("bad", slog.Any("e", err)) } }`, 1, ""},
+		{"returned unchanged", `func f(d string) (int, error) { _, err := mysql.ParseDSN(d); if err != nil { return 0, err }; return 1, nil }`, 1, ""},
+		{"return err.Error()", `func f(d string) string { _, err := mysql.ParseDSN(d); if err != nil { return err.Error() }; return "" }`, 1, ""},
+		{"direct return", `func f(d string) (*pgx.ConnConfig, error) { return pgx.ParseConfig(d) }`, 1, ""},
+		{"if-init form", `func f(d string) error { if _, err := mysql.ParseDSN(d); err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 1, ""},
+		{"var form", `func f(d string) error { var _, err = mysql.ParseDSN(d); return fmt.Errorf("%w", err) }`, 1, ""},
+		{"closure", `func f(d string) { _, err := pgx.ParseConfig(d); func() { slog.Info("x", "e", err) }() }`, 1, ""},
+		{"redis %w", `func f(d string) error { _, err := redis.ParseURL(d); if err != nil { return fmt.Errorf("invalid redis admin URI: %w", err) }; return nil }`, 1, ""},
+		{"redis ParseClusterURL", `func f(d string) error { _, err := redis.ParseClusterURL(d); if err != nil { return fmt.Errorf("x: %v", err) }; return nil }`, 1, ""},
+		{"redis ParseFailoverURL Error()", `func f(d string) error { _, err := redis.ParseFailoverURL(d); if err != nil { return errors.New(err.Error()) }; return nil }`, 1, ""},
+		{"redis returned unchanged", `func f(d string) (*redis.Options, error) { return redis.ParseURL(d) }`, 1, ""},
+		{"redis log", `func f(d string) { _, err := redis.ParseURL(d); if err != nil { slog.Warn("bad", "err", err) } }`, 1, ""},
+		{"redis name not imported", `func f(d string) error { _, err := rds.ParseURL(d); return fmt.Errorf("x: %w", err) }`, 0, ""}, // rds is not an import of the header: not a source
 
-		{"sanctioned redactor", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return fmt.Errorf("x: %w", PostgresDSNParseError(err)) }; return nil }`, 0},
-		{"redis sanctioned redactor", `func f(d string) error { _, err := redis.ParseURL(d); if err != nil { return fmt.Errorf("x: %w", dynamic.RedisDSNParseError(err)) }; return nil }`, 0},
-		{"redis error discarded", `func f(d string) bool { _, err := redis.ParseURL(d); if err != nil { return false }; return true }`, 0},
-		{"redis literal argument", `func f() error { _, err := redis.ParseURL("redis://localhost:6379/0"); if err != nil { return err }; return nil }`, 0},
-		{"redis other function", `func f(d string) error { _, err := redis.NewClient(d); return fmt.Errorf("x: %w", err) }`, 0},
-		{"fixed message", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return errors.New("bad dsn") }; return nil }`, 0},
-		{"matching only", `func f(d string) bool { _, err := pgx.ParseConfig(d); return err != nil && strings.Contains(err.Error(), "x") }`, 0},
-		{"errors.As only", `func f(d string) bool { _, err := pgx.ParseConfig(d); var p *pgc.ParseConfigError; return errors.As(err, &p) }`, 0},
-		{"reassigned before use", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return errors.New("bad") }; _, err = pgx.ConnectConfig(nil, nil); return fmt.Errorf("x: %w", err) }`, 0},
-		{"literal argument", `func f() error { _, err := pgxpool.ParseConfig("sslmode=disable"); if err != nil { return err }; return nil }`, 0},
-		{"other package same name", `func f(d string) error { _, err := other.ParseConfig(d); return fmt.Errorf("x: %w", err) }`, 0},
+		{"mongo connstring %w", `func f(d string) error { _, err := connstring.Parse(d); if err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 1, ""},
+		{"mongo ParseAndValidate returned", `func f(d string) (*connstring.ConnString, error) { return connstring.ParseAndValidate(d) }`, 1, ""},
+		{"mongo ApplyURI chain Validate %w", `func f(d string) error { if err := options.Client().ApplyURI(d).Validate(); err != nil { return fmt.Errorf("invalid mongodb admin URI: %w", err) }; return nil }`, 1, ""},
+		{"mongo ApplyURI via variable", `func f(d string) error { opts := options.Client().ApplyURI(d); if err := opts.Validate(); err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 1, ""},
+		{"mongo Validate logged", `func f(d string) { opts := options.Client().ApplyURI(d); err := opts.Validate(); slog.Warn("bad", "err", err) }`, 1, ""},
+		{"net/url %w in internal/dynamic", `func f(d string) error { u, err := url.Parse(d); if err != nil { return fmt.Errorf("invalid mongodb admin URI: %w", err) }; _ = u; return nil }`, 1, inDynamic},
+		{"net/url ParseRequestURI returned in internal/dynamic", `func f(d string) (*url.URL, error) { return url.ParseRequestURI(d) }`, 1, inDynamic},
+
+		{"sanctioned redactor", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return fmt.Errorf("x: %w", PostgresDSNParseError(err)) }; return nil }`, 0, ""},
+		{"redis sanctioned redactor", `func f(d string) error { _, err := redis.ParseURL(d); if err != nil { return fmt.Errorf("x: %w", dynamic.RedisDSNParseError(err)) }; return nil }`, 0, ""},
+		{"redis error discarded", `func f(d string) bool { _, err := redis.ParseURL(d); if err != nil { return false }; return true }`, 0, ""},
+		{"redis literal argument", `func f() error { _, err := redis.ParseURL("redis://localhost:6379/0"); if err != nil { return err }; return nil }`, 0, ""},
+		{"redis other function", `func f(d string) error { _, err := redis.NewClient(d); return fmt.Errorf("x: %w", err) }`, 0, ""},
+		{"fixed message", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return errors.New("bad dsn") }; return nil }`, 0, ""},
+		{"matching only", `func f(d string) bool { _, err := pgx.ParseConfig(d); return err != nil && strings.Contains(err.Error(), "x") }`, 0, ""},
+		{"errors.As only", `func f(d string) bool { _, err := pgx.ParseConfig(d); var p *pgc.ParseConfigError; return errors.As(err, &p) }`, 0, ""},
+		{"reassigned before use", `func f(d string) error { _, err := pgx.ParseConfig(d); if err != nil { return errors.New("bad") }; _, err = pgx.ConnectConfig(nil, nil); return fmt.Errorf("x: %w", err) }`, 0, ""},
+		{"literal argument", `func f() error { _, err := pgxpool.ParseConfig("sslmode=disable"); if err != nil { return err }; return nil }`, 0, ""},
+		{"other package same name", `func f(d string) error { _, err := other.ParseConfig(d); return fmt.Errorf("x: %w", err) }`, 0, ""},
+		{"mongo sanctioned redactor", `func f(d string) error { opts := options.Client().ApplyURI(d); if err := opts.Validate(); err != nil { return fmt.Errorf("x: %w", dynamic.MongoDSNParseError(err)) }; return nil }`, 0, ""},
+		{"mongo literal ApplyURI", `func f() error { if err := options.Client().ApplyURI("mongodb://localhost").Validate(); err != nil { return err }; return nil }`, 0, ""},
+		{"other Validate", `func f(c interface{ Validate() error }) error { if err := c.Validate(); err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 0, ""},
+		{"Validate on a name not from ApplyURI", `func f(d string) error { opts := options.Client(); if err := opts.Validate(); err != nil { return fmt.Errorf("x: %w", err) }; return nil }`, 0, ""},
+		{"net/url outside internal/dynamic", `func f(d string) error { _, err := url.Parse(d); return fmt.Errorf("x: %w", err) }`, 0, "internal/core/fixture.go"},
+		{"net/url RedactErrorURLs", `func f(d string) error { _, err := url.Parse(d); if err != nil { return fmt.Errorf("x: %w", netutil.RedactErrorURLs(err)) }; return nil }`, 0, inDynamic},
+		{"net/url fixed reason", `func f(d string) error { _, err := url.Parse(d); if err != nil { return &DSNParseError{Backend: "postgresql", Reason: "x"} }; return nil }`, 0, inDynamic},
+		{"net/url error discarded", `func f(d string) string { u, err := url.Parse(d); if err != nil { return d }; return u.Host }`, 0, inDynamic},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -554,7 +674,11 @@ var logger *slog.Logger
 			if err != nil {
 				t.Fatalf("fixture does not parse: %v", err)
 			}
-			if got := findHits(fset, f, "fixture.go"); len(got) != c.want {
+			rel := c.rel
+			if rel == "" {
+				rel = "fixture.go"
+			}
+			if got := findHits(fset, f, rel); len(got) != c.want {
 				t.Errorf("want %d hit(s), got %d: %v", c.want, len(got), got)
 			}
 		})

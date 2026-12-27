@@ -312,13 +312,14 @@ func TestSign_Cov_MultipleComponents(t *testing.T) {
 
 	sig, err := Sign(m, priv)
 	require.NoError(t, err)
-	assert.Len(t, sig, ed25519.SignatureSize, "signature must be 64 bytes")
+	raw := soleSig(t, sig, "sig-key")
+	assert.Len(t, raw, ed25519.SignatureSize, "signature must be 64 bytes")
 
 	// Verify: MarshalCanonical should produce the same bytes as Sign uses.
 	canonical, err := m.MarshalCanonical()
 	require.NoError(t, err)
 	pub := priv.Public().(ed25519.PublicKey)
-	assert.True(t, ed25519.Verify(pub, canonical, sig), "signature must verify against canonical bytes")
+	assert.True(t, ed25519.Verify(pub, canonical, raw), "signature must verify against canonical bytes")
 
 	// The original component order must not have been mutated.
 	assert.Equal(t, "z/last.bin", m.Components[0].Path, "Sign must not mutate the receiver")

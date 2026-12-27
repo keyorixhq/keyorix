@@ -116,6 +116,14 @@ func (m *MockStorage) GetMachineIdentityCredentialByID(ctx context.Context, id u
 	return args.Get(0).(*models.MachineIdentityCredential), args.Error(1)
 }
 
+func (m *MockStorage) ListLiveMachineCredentialsIssuedByUser(ctx context.Context, userID, projectID uint, now time.Time) ([]*models.MachineIdentityCredential, error) {
+	args := m.Called(ctx, userID, projectID, now)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).([]*models.MachineIdentityCredential), args.Error(1)
+}
+
 func (m *MockStorage) ListMachineIdentityCredentials(ctx context.Context, machineID uint) ([]*models.MachineIdentityCredential, error) {
 	args := m.Called(ctx, machineID)
 	if args.Get(0) == nil {

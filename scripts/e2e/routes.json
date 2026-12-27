@@ -10,7 +10,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 564
+    "router_go_line": 567
   },
   {
     "method": "POST",
@@ -23,7 +23,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 565
+    "router_go_line": 568
   },
   {
     "method": "GET",
@@ -36,7 +36,7 @@
     "gate_perms": [
       "permSystemRead"
     ],
-    "router_go_line": 1381
+    "router_go_line": 1387
   },
   {
     "method": "PUT",
@@ -49,7 +49,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1382
+    "router_go_line": 1388
   },
   {
     "method": "GET",
@@ -62,7 +62,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1325
+    "router_go_line": 1331
   },
   {
     "method": "POST",
@@ -72,7 +72,7 @@
     "gate_fns": [
       "RequirePermission"
     ],
-    "router_go_line": 1040
+    "router_go_line": 1046
   },
   {
     "method": "POST",
@@ -85,7 +85,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1350
+    "router_go_line": 1356
   },
   {
     "method": "POST",
@@ -98,7 +98,7 @@
     "gate_perms": [
       "permAlertsWrite"
     ],
-    "router_go_line": 1365
+    "router_go_line": 1371
   },
   {
     "method": "POST",
@@ -111,7 +111,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1355
+    "router_go_line": 1361
   },
   {
     "method": "POST",
@@ -124,7 +124,7 @@
     "gate_perms": [
       "permAlertsWrite"
     ],
-    "router_go_line": 1352
+    "router_go_line": 1358
   },
   {
     "method": "POST",
@@ -137,7 +137,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1375
+    "router_go_line": 1381
   },
   {
     "method": "POST",
@@ -150,7 +150,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1358
+    "router_go_line": 1364
   },
   {
     "method": "POST",
@@ -163,7 +163,7 @@
     "gate_perms": [
       "permAlertsWrite"
     ],
-    "router_go_line": 1362
+    "router_go_line": 1368
   },
   {
     "method": "POST",
@@ -176,7 +176,7 @@
     "gate_perms": [
       "permAlertsWrite"
     ],
-    "router_go_line": 1351
+    "router_go_line": 1357
   },
   {
     "method": "POST",
@@ -189,7 +189,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1369
+    "router_go_line": 1375
   },
   {
     "method": "POST",
@@ -202,7 +202,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1373
+    "router_go_line": 1379
   },
   {
     "method": "POST",
@@ -215,7 +215,7 @@
     "gate_perms": [
       "permAlertsWrite"
     ],
-    "router_go_line": 1370
+    "router_go_line": 1376
   },
   {
     "method": "GET",
@@ -228,7 +228,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1192
+    "router_go_line": 1198
   },
   {
     "method": "GET",
@@ -241,14 +241,14 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1316
+    "router_go_line": 1322
   },
   {
     "method": "GET",
     "pattern": "/api/v1/agent/access",
     "feature_group": "agent",
     "gated": false,
-    "router_go_line": 949
+    "router_go_line": 953
   },
   {
     "method": "GET",
@@ -327,7 +327,7 @@
       "permAuditRead",
       "permSystemRead"
     ],
-    "router_go_line": 1179
+    "router_go_line": 1185
   },
   {
     "method": "POST",
@@ -341,7 +341,7 @@
       "permAuditRead",
       "permSystemWrite"
     ],
-    "router_go_line": 1183
+    "router_go_line": 1189
   },
   {
     "method": "POST",
@@ -355,7 +355,7 @@
       "permAuditRead",
       "permSystemWrite"
     ],
-    "router_go_line": 1171
+    "router_go_line": 1177
   },
   {
     "method": "GET",
@@ -369,7 +369,7 @@
       "permAuditRead",
       "permSystemRead"
     ],
-    "router_go_line": 1162
+    "router_go_line": 1168
   },
   {
     "method": "GET",
@@ -383,7 +383,7 @@
       "permAuditRead",
       "permSystemRead"
     ],
-    "router_go_line": 1163
+    "router_go_line": 1169
   },
   {
     "method": "GET",
@@ -396,7 +396,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1151
+    "router_go_line": 1157
   },
   {
     "method": "POST",
@@ -410,7 +410,7 @@
       "permAuditRead",
       "permSystemWrite"
     ],
-    "router_go_line": 1175
+    "router_go_line": 1181
   },
   {
     "method": "GET",
@@ -423,7 +423,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1164
+    "router_go_line": 1170
   },
   {
     "method": "GET",
@@ -436,7 +436,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1165
+    "router_go_line": 1171
   },
   {
     "method": "GET",
@@ -449,7 +449,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1152
+    "router_go_line": 1158
   },
   {
     "method": "GET",
@@ -462,7 +462,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1166
+    "router_go_line": 1172
   },
   {
     "method": "GET",
@@ -475,7 +475,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1168
+    "router_go_line": 1174
   },
   {
     "method": "POST",
@@ -649,7 +649,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1233
+    "router_go_line": 1239
   },
   {
     "method": "GET",
@@ -662,7 +662,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1236
+    "router_go_line": 1242
   },
   {
     "method": "GET",
@@ -675,7 +675,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1224
+    "router_go_line": 1230
   },
   {
     "method": "GET",
@@ -688,7 +688,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1241
+    "router_go_line": 1247
   },
   {
     "method": "GET",
@@ -701,7 +701,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1244
+    "router_go_line": 1250
   },
   {
     "method": "POST",
@@ -714,7 +714,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1253
+    "router_go_line": 1259
   },
   {
     "method": "GET",
@@ -727,7 +727,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1270
+    "router_go_line": 1276
   },
   {
     "method": "POST",
@@ -740,7 +740,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1272
+    "router_go_line": 1278
   },
   {
     "method": "GET",
@@ -753,7 +753,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1277
+    "router_go_line": 1283
   },
   {
     "method": "GET",
@@ -766,7 +766,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1278
+    "router_go_line": 1284
   },
   {
     "method": "GET",
@@ -779,7 +779,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1283
+    "router_go_line": 1289
   },
   {
     "method": "GET",
@@ -792,7 +792,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1226
+    "router_go_line": 1232
   },
   {
     "method": "GET",
@@ -805,7 +805,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1231
+    "router_go_line": 1237
   },
   {
     "method": "GET",
@@ -818,7 +818,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1257
+    "router_go_line": 1263
   },
   {
     "method": "POST",
@@ -831,7 +831,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1256
+    "router_go_line": 1262
   },
   {
     "method": "GET",
@@ -923,21 +923,21 @@
     "pattern": "/api/v1/dynamic-secrets/configs",
     "feature_group": "dynamic-secrets",
     "gated": false,
-    "router_go_line": 924
+    "router_go_line": 928
   },
   {
     "method": "POST",
     "pattern": "/api/v1/dynamic-secrets/configs",
     "feature_group": "dynamic-secrets",
     "gated": false,
-    "router_go_line": 923
+    "router_go_line": 927
   },
   {
     "method": "GET",
     "pattern": "/api/v1/dynamic-secrets/configs/refused-admin-dsn",
     "feature_group": "dynamic-secrets",
     "gated": false,
-    "router_go_line": 925
+    "router_go_line": 929
   },
   {
     "method": "GET",
@@ -950,7 +950,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 926
+    "router_go_line": 930
   },
   {
     "method": "PATCH",
@@ -963,7 +963,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 929
+    "router_go_line": 933
   },
   {
     "method": "PATCH",
@@ -976,7 +976,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 927
+    "router_go_line": 931
   },
   {
     "method": "PATCH",
@@ -989,7 +989,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 928
+    "router_go_line": 932
   },
   {
     "method": "POST",
@@ -1002,7 +1002,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 930
+    "router_go_line": 934
   },
   {
     "method": "GET",
@@ -1015,7 +1015,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 931
+    "router_go_line": 935
   },
   {
     "method": "POST",
@@ -1028,14 +1028,14 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 932
+    "router_go_line": 936
   },
   {
     "method": "POST",
     "pattern": "/api/v1/dynamic-secrets/issue",
     "feature_group": "dynamic-secrets",
     "gated": false,
-    "router_go_line": 941
+    "router_go_line": 945
   },
   {
     "method": "POST",
@@ -1048,7 +1048,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 933
+    "router_go_line": 937
   },
   {
     "method": "POST",
@@ -1061,21 +1061,21 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 934
+    "router_go_line": 938
   },
   {
     "method": "POST",
     "pattern": "/api/v1/dynamic-secrets/leases/{leaseID}/revoke-own",
     "feature_group": "dynamic-secrets",
     "gated": false,
-    "router_go_line": 942
+    "router_go_line": 946
   },
   {
     "method": "GET",
     "pattern": "/api/v1/environments",
     "feature_group": "environments",
     "gated": false,
-    "router_go_line": 697
+    "router_go_line": 701
   },
   {
     "method": "DELETE",
@@ -1088,7 +1088,7 @@
     "gate_perms": [
       "permSecretsDelete"
     ],
-    "router_go_line": 692
+    "router_go_line": 696
   },
   {
     "method": "GET",
@@ -1101,14 +1101,14 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 871
+    "router_go_line": 875
   },
   {
     "method": "POST",
     "pattern": "/api/v1/folders",
     "feature_group": "folders",
     "gated": false,
-    "router_go_line": 872
+    "router_go_line": 876
   },
   {
     "method": "DELETE",
@@ -1121,7 +1121,7 @@
     "gate_perms": [
       "permSecretsDelete"
     ],
-    "router_go_line": 873
+    "router_go_line": 877
   },
   {
     "method": "GET",
@@ -1134,7 +1134,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 1046
+    "router_go_line": 1052
   },
   {
     "method": "POST",
@@ -1148,7 +1148,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 1049
+    "router_go_line": 1055
   },
   {
     "method": "DELETE",
@@ -1162,7 +1162,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 1052
+    "router_go_line": 1058
   },
   {
     "method": "GET",
@@ -1175,7 +1175,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 1050
+    "router_go_line": 1056
   },
   {
     "method": "PUT",
@@ -1189,7 +1189,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 1051
+    "router_go_line": 1057
   },
   {
     "method": "GET",
@@ -1202,7 +1202,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 1057
+    "router_go_line": 1063
   },
   {
     "method": "POST",
@@ -1216,7 +1216,7 @@
       "permRolesAssign",
       "permUsersRead"
     ],
-    "router_go_line": 1067
+    "router_go_line": 1073
   },
   {
     "method": "DELETE",
@@ -1230,7 +1230,7 @@
       "permRolesAssign",
       "permUsersRead"
     ],
-    "router_go_line": 1068
+    "router_go_line": 1074
   },
   {
     "method": "POST",
@@ -1244,7 +1244,7 @@
       "permRolesAssign",
       "permUsersRead"
     ],
-    "router_go_line": 1056
+    "router_go_line": 1062
   },
   {
     "method": "GET",
@@ -1258,7 +1258,7 @@
       "permRolesRead",
       "permUsersRead"
     ],
-    "router_go_line": 1076
+    "router_go_line": 1082
   },
   {
     "method": "POST",
@@ -1272,7 +1272,7 @@
       "permRolesAssign",
       "permUsersRead"
     ],
-    "router_go_line": 1077
+    "router_go_line": 1083
   },
   {
     "method": "DELETE",
@@ -1286,7 +1286,7 @@
       "permRolesAssign",
       "permUsersRead"
     ],
-    "router_go_line": 1078
+    "router_go_line": 1084
   },
   {
     "method": "GET",
@@ -1300,7 +1300,7 @@
       "permSecretsRead",
       "permUsersRead"
     ],
-    "router_go_line": 1060
+    "router_go_line": 1066
   },
   {
     "method": "GET",
@@ -1314,7 +1314,7 @@
       "permSecretsRead",
       "permUsersRead"
     ],
-    "router_go_line": 1063
+    "router_go_line": 1069
   },
   {
     "method": "GET",
@@ -1327,7 +1327,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1215
+    "router_go_line": 1221
   },
   {
     "method": "POST",
@@ -1340,7 +1340,7 @@
     "gate_perms": [
       "permUsersWrite"
     ],
-    "router_go_line": 554
+    "router_go_line": 557
   },
   {
     "method": "DELETE",
@@ -1353,7 +1353,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1263
+    "router_go_line": 1269
   },
   {
     "method": "GET",
@@ -1366,7 +1366,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1261
+    "router_go_line": 1267
   },
   {
     "method": "POST",
@@ -1379,7 +1379,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1262
+    "router_go_line": 1268
   },
   {
     "method": "GET",
@@ -1392,7 +1392,7 @@
     "gate_perms": [
       "permSystemRead"
     ],
-    "router_go_line": 1195
+    "router_go_line": 1201
   },
   {
     "method": "GET",
@@ -1405,7 +1405,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1210
+    "router_go_line": 1216
   },
   {
     "method": "GET",
@@ -1418,7 +1418,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1211
+    "router_go_line": 1217
   },
   {
     "method": "GET",
@@ -1431,7 +1431,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1206
+    "router_go_line": 1212
   },
   {
     "method": "GET",
@@ -1444,7 +1444,7 @@
     "gate_perms": [
       "permUsersWrite"
     ],
-    "router_go_line": 1293
+    "router_go_line": 1299
   },
   {
     "method": "POST",
@@ -1457,7 +1457,7 @@
     "gate_perms": [
       "permUsersWrite"
     ],
-    "router_go_line": 1294
+    "router_go_line": 1300
   },
   {
     "method": "POST",
@@ -1470,7 +1470,7 @@
     "gate_perms": [
       "permUsersWrite"
     ],
-    "router_go_line": 1295
+    "router_go_line": 1301
   },
   {
     "method": "POST",
@@ -1483,7 +1483,7 @@
     "gate_perms": [
       "permUsersWrite"
     ],
-    "router_go_line": 1296
+    "router_go_line": 1302
   },
   {
     "method": "GET",
@@ -1608,7 +1608,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1202
+    "router_go_line": 1208
   },
   {
     "method": "GET",
@@ -1621,7 +1621,7 @@
     "gate_perms": [
       "permRolesRead"
     ],
-    "router_go_line": 1113
+    "router_go_line": 1119
   },
   {
     "method": "GET",
@@ -1634,7 +1634,7 @@
     "gate_perms": [
       "permRolesRead"
     ],
-    "router_go_line": 1120
+    "router_go_line": 1126
   },
   {
     "method": "GET",
@@ -1706,14 +1706,14 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 558
+    "router_go_line": 561
   },
   {
     "method": "POST",
     "pattern": "/api/v1/projects/{id}/access-requests",
     "feature_group": "projects",
     "gated": false,
-    "router_go_line": 559
+    "router_go_line": 562
   },
   {
     "method": "PUT",
@@ -1726,14 +1726,14 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 560
+    "router_go_line": 563
   },
   {
     "method": "POST",
     "pattern": "/api/v1/projects/{id}/access-requests/{requestId}/withdraw",
     "feature_group": "projects",
     "gated": false,
-    "router_go_line": 561
+    "router_go_line": 564
   },
   {
     "method": "GET",
@@ -1857,14 +1857,14 @@
     "pattern": "/api/v1/projects/{id}/break-glass",
     "feature_group": "projects",
     "gated": false,
-    "router_go_line": 595
+    "router_go_line": 598
   },
   {
     "method": "POST",
     "pattern": "/api/v1/projects/{id}/break-glass",
     "feature_group": "projects",
     "gated": false,
-    "router_go_line": 594
+    "router_go_line": 597
   },
   {
     "method": "POST",
@@ -1877,7 +1877,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 608
+    "router_go_line": 611
   },
   {
     "method": "POST",
@@ -1890,7 +1890,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 596
+    "router_go_line": 599
   },
   {
     "method": "GET",
@@ -1916,7 +1916,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 685
+    "router_go_line": 689
   },
   {
     "method": "POST",
@@ -1929,7 +1929,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 686
+    "router_go_line": 690
   },
   {
     "method": "POST",
@@ -1943,7 +1943,7 @@
       "permSecretsRead",
       "permSecretsWrite"
     ],
-    "router_go_line": 680
+    "router_go_line": 684
   },
   {
     "method": "POST",
@@ -1957,7 +1957,7 @@
       "permSecretsRead",
       "permSecretsWrite"
     ],
-    "router_go_line": 672
+    "router_go_line": 676
   },
   {
     "method": "GET",
@@ -1983,7 +1983,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 641
+    "router_go_line": 645
   },
   {
     "method": "GET",
@@ -1996,7 +1996,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 547
+    "router_go_line": 550
   },
   {
     "method": "POST",
@@ -2009,7 +2009,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 548
+    "router_go_line": 551
   },
   {
     "method": "DELETE",
@@ -2022,7 +2022,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 549
+    "router_go_line": 552
   },
   {
     "method": "POST",
@@ -2035,7 +2035,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 551
+    "router_go_line": 554
   },
   {
     "method": "GET",
@@ -2048,7 +2048,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 610
+    "router_go_line": 613
   },
   {
     "method": "POST",
@@ -2061,7 +2061,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 612
+    "router_go_line": 615
   },
   {
     "method": "POST",
@@ -2076,7 +2076,7 @@
       "permRolesAssign",
       "permUsersWrite"
     ],
-    "router_go_line": 615
+    "router_go_line": 618
   },
   {
     "method": "GET",
@@ -2089,7 +2089,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 611
+    "router_go_line": 614
   },
   {
     "method": "PUT",
@@ -2102,7 +2102,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 618
+    "router_go_line": 621
   },
   {
     "method": "PATCH",
@@ -2115,7 +2115,20 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 619
+    "router_go_line": 622
+  },
+  {
+    "method": "GET",
+    "pattern": "/api/v1/projects/{id}/machine-identities/{machineId}/issued-credentials",
+    "feature_group": "projects",
+    "gated": true,
+    "gate_fns": [
+      "RequireScopedPermission"
+    ],
+    "gate_perms": [
+      "permUsersRead"
+    ],
+    "router_go_line": 630
   },
   {
     "method": "GET",
@@ -2128,7 +2141,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 633
+    "router_go_line": 637
   },
   {
     "method": "POST",
@@ -2141,7 +2154,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 632
+    "router_go_line": 636
   },
   {
     "method": "DELETE",
@@ -2154,7 +2167,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 634
+    "router_go_line": 638
   },
   {
     "method": "GET",
@@ -2167,7 +2180,7 @@
     "gate_perms": [
       "permRolesRead"
     ],
-    "router_go_line": 630
+    "router_go_line": 634
   },
   {
     "method": "POST",
@@ -2180,7 +2193,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 628
+    "router_go_line": 632
   },
   {
     "method": "DELETE",
@@ -2193,7 +2206,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 629
+    "router_go_line": 633
   },
   {
     "method": "GET",
@@ -2206,7 +2219,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 626
+    "router_go_line": 629
   },
   {
     "method": "POST",
@@ -2219,7 +2232,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 625
+    "router_go_line": 628
   },
   {
     "method": "DELETE",
@@ -2232,7 +2245,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 627
+    "router_go_line": 631
   },
   {
     "method": "PATCH",
@@ -2245,7 +2258,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 620
+    "router_go_line": 623
   },
   {
     "method": "GET",
@@ -2301,6 +2314,19 @@
   },
   {
     "method": "GET",
+    "pattern": "/api/v1/projects/{id}/members/{userId}/issued-credentials",
+    "feature_group": "projects",
+    "gated": true,
+    "gate_fns": [
+      "RequireScopedPermission"
+    ],
+    "gate_perms": [
+      "permRolesAssign"
+    ],
+    "router_go_line": 543
+  },
+  {
+    "method": "GET",
     "pattern": "/api/v1/projects/{id}/memberships",
     "feature_group": "projects",
     "gated": true,
@@ -2310,7 +2336,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 543
+    "router_go_line": 546
   },
   {
     "method": "POST",
@@ -2323,7 +2349,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 544
+    "router_go_line": 547
   },
   {
     "method": "PUT",
@@ -2336,7 +2362,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 545
+    "router_go_line": 548
   },
   {
     "method": "POST",
@@ -2388,7 +2414,7 @@
     "gate_perms": [
       "permSecretsDelete"
     ],
-    "router_go_line": 664
+    "router_go_line": 668
   },
   {
     "method": "POST",
@@ -2401,7 +2427,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 660
+    "router_go_line": 664
   },
   {
     "method": "POST",
@@ -2414,7 +2440,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 662
+    "router_go_line": 666
   },
   {
     "method": "GET",
@@ -2427,7 +2453,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 639
+    "router_go_line": 643
   },
   {
     "method": "GET",
@@ -2440,7 +2466,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 642
+    "router_go_line": 646
   },
   {
     "method": "POST",
@@ -2453,7 +2479,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 658
+    "router_go_line": 662
   },
   {
     "method": "GET",
@@ -2466,7 +2492,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 645
+    "router_go_line": 649
   },
   {
     "method": "GET",
@@ -2479,7 +2505,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 648
+    "router_go_line": 652
   },
   {
     "method": "GET",
@@ -2492,7 +2518,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 640
+    "router_go_line": 644
   },
   {
     "method": "POST",
@@ -2505,7 +2531,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 656
+    "router_go_line": 660
   },
   {
     "method": "POST",
@@ -2518,7 +2544,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 635
+    "router_go_line": 639
   },
   {
     "method": "POST",
@@ -2531,7 +2557,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 650
+    "router_go_line": 654
   },
   {
     "method": "POST",
@@ -2544,7 +2570,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 649
+    "router_go_line": 653
   },
   {
     "method": "GET",
@@ -2583,7 +2609,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 691
+    "router_go_line": 695
   },
   {
     "method": "GET",
@@ -2596,7 +2622,7 @@
     "gate_perms": [
       "permRolesRead"
     ],
-    "router_go_line": 1108
+    "router_go_line": 1114
   },
   {
     "method": "GET",
@@ -2609,7 +2635,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 586
+    "router_go_line": 589
   },
   {
     "method": "POST",
@@ -2622,7 +2648,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 585
+    "router_go_line": 588
   },
   {
     "method": "DELETE",
@@ -2635,7 +2661,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 587
+    "router_go_line": 590
   },
   {
     "method": "GET",
@@ -2648,7 +2674,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1287
+    "router_go_line": 1293
   },
   {
     "method": "POST",
@@ -2661,7 +2687,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1288
+    "router_go_line": 1294
   },
   {
     "method": "DELETE",
@@ -2674,7 +2700,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1290
+    "router_go_line": 1296
   },
   {
     "method": "POST",
@@ -2687,7 +2713,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1289
+    "router_go_line": 1295
   },
   {
     "method": "GET",
@@ -2700,7 +2726,7 @@
     "gate_perms": [
       "permRolesRead"
     ],
-    "router_go_line": 1084
+    "router_go_line": 1090
   },
   {
     "method": "POST",
@@ -2714,7 +2740,7 @@
       "permRolesRead",
       "permRolesWrite"
     ],
-    "router_go_line": 1085
+    "router_go_line": 1091
   },
   {
     "method": "GET",
@@ -2727,7 +2753,7 @@
     "gate_perms": [
       "permRolesRead"
     ],
-    "router_go_line": 1095
+    "router_go_line": 1101
   },
   {
     "method": "DELETE",
@@ -2741,7 +2767,7 @@
       "permRolesRead",
       "permRolesWrite"
     ],
-    "router_go_line": 1098
+    "router_go_line": 1104
   },
   {
     "method": "GET",
@@ -2754,7 +2780,7 @@
     "gate_perms": [
       "permRolesRead"
     ],
-    "router_go_line": 1096
+    "router_go_line": 1102
   },
   {
     "method": "PUT",
@@ -2768,7 +2794,7 @@
       "permRolesRead",
       "permRolesWrite"
     ],
-    "router_go_line": 1097
+    "router_go_line": 1103
   },
   {
     "method": "GET",
@@ -2781,7 +2807,7 @@
     "gate_perms": [
       "permRolesRead"
     ],
-    "router_go_line": 1099
+    "router_go_line": 1105
   },
   {
     "method": "POST",
@@ -2795,7 +2821,7 @@
       "permRolesRead",
       "permRolesWrite"
     ],
-    "router_go_line": 1100
+    "router_go_line": 1106
   },
   {
     "method": "DELETE",
@@ -2809,7 +2835,7 @@
       "permRolesRead",
       "permRolesWrite"
     ],
-    "router_go_line": 1101
+    "router_go_line": 1107
   },
   {
     "method": "GET",
@@ -2822,7 +2848,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 883
+    "router_go_line": 887
   },
   {
     "method": "GET",
@@ -2848,14 +2874,14 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 890
+    "router_go_line": 894
   },
   {
     "method": "POST",
     "pattern": "/api/v1/rotation-policies",
     "feature_group": "rotation-policies",
     "gated": false,
-    "router_go_line": 894
+    "router_go_line": 898
   },
   {
     "method": "GET",
@@ -2868,7 +2894,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 891
+    "router_go_line": 895
   },
   {
     "method": "GET",
@@ -2881,7 +2907,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 892
+    "router_go_line": 896
   },
   {
     "method": "DELETE",
@@ -2894,7 +2920,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 896
+    "router_go_line": 900
   },
   {
     "method": "GET",
@@ -2907,7 +2933,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 893
+    "router_go_line": 897
   },
   {
     "method": "PUT",
@@ -2920,42 +2946,42 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 895
+    "router_go_line": 899
   },
   {
     "method": "GET",
     "pattern": "/api/v1/secret-access-requests",
     "feature_group": "secret-access-requests",
     "gated": false,
-    "router_go_line": 579
+    "router_go_line": 582
   },
   {
     "method": "POST",
     "pattern": "/api/v1/secret-access-requests",
     "feature_group": "secret-access-requests",
     "gated": false,
-    "router_go_line": 578
+    "router_go_line": 581
   },
   {
     "method": "GET",
     "pattern": "/api/v1/secret-access-requests/{requestId}",
     "feature_group": "secret-access-requests",
     "gated": false,
-    "router_go_line": 580
+    "router_go_line": 583
   },
   {
     "method": "PUT",
     "pattern": "/api/v1/secret-access-requests/{requestId}",
     "feature_group": "secret-access-requests",
     "gated": false,
-    "router_go_line": 581
+    "router_go_line": 584
   },
   {
     "method": "POST",
     "pattern": "/api/v1/secret-access-requests/{requestId}/withdraw",
     "feature_group": "secret-access-requests",
     "gated": false,
-    "router_go_line": 582
+    "router_go_line": 585
   },
   {
     "method": "GET",
@@ -2968,7 +2994,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 903
+    "router_go_line": 907
   },
   {
     "method": "POST",
@@ -2981,7 +3007,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 904
+    "router_go_line": 908
   },
   {
     "method": "DELETE",
@@ -2994,7 +3020,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 907
+    "router_go_line": 911
   },
   {
     "method": "GET",
@@ -3007,7 +3033,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 905
+    "router_go_line": 909
   },
   {
     "method": "PUT",
@@ -3020,7 +3046,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 906
+    "router_go_line": 910
   },
   {
     "method": "POST",
@@ -3033,21 +3059,21 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 908
+    "router_go_line": 912
   },
   {
     "method": "GET",
     "pattern": "/api/v1/secrets",
     "feature_group": "secrets",
     "gated": false,
-    "router_go_line": 714
+    "router_go_line": 718
   },
   {
     "method": "POST",
     "pattern": "/api/v1/secrets",
     "feature_group": "secrets",
     "gated": false,
-    "router_go_line": 816
+    "router_go_line": 820
   },
   {
     "method": "GET",
@@ -3060,7 +3086,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 753
+    "router_go_line": 757
   },
   {
     "method": "GET",
@@ -3073,7 +3099,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 734
+    "router_go_line": 738
   },
   {
     "method": "GET",
@@ -3086,14 +3112,14 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 739
+    "router_go_line": 743
   },
   {
     "method": "GET",
     "pattern": "/api/v1/secrets/policy",
     "feature_group": "secrets",
     "gated": false,
-    "router_go_line": 716
+    "router_go_line": 720
   },
   {
     "method": "GET",
@@ -3106,7 +3132,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 727
+    "router_go_line": 731
   },
   {
     "method": "GET",
@@ -3119,7 +3145,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 718
+    "router_go_line": 722
   },
   {
     "method": "GET",
@@ -3132,7 +3158,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 719
+    "router_go_line": 723
   },
   {
     "method": "GET",
@@ -3145,7 +3171,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 745
+    "router_go_line": 749
   },
   {
     "method": "DELETE",
@@ -3158,7 +3184,7 @@
     "gate_perms": [
       "permSecretsDelete"
     ],
-    "router_go_line": 842
+    "router_go_line": 846
   },
   {
     "method": "GET",
@@ -3171,7 +3197,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 754
+    "router_go_line": 758
   },
   {
     "method": "PUT",
@@ -3184,7 +3210,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 817
+    "router_go_line": 821
   },
   {
     "method": "GET",
@@ -3197,7 +3223,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 768
+    "router_go_line": 772
   },
   {
     "method": "GET",
@@ -3210,7 +3236,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 769
+    "router_go_line": 773
   },
   {
     "method": "GET",
@@ -3223,7 +3249,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 770
+    "router_go_line": 774
   },
   {
     "method": "GET",
@@ -3236,7 +3262,7 @@
     "gate_perms": [
       "permSecretsManage"
     ],
-    "router_go_line": 796
+    "router_go_line": 800
   },
   {
     "method": "POST",
@@ -3249,7 +3275,7 @@
     "gate_perms": [
       "permSecretsManage"
     ],
-    "router_go_line": 797
+    "router_go_line": 801
   },
   {
     "method": "DELETE",
@@ -3262,7 +3288,7 @@
     "gate_perms": [
       "permSecretsManage"
     ],
-    "router_go_line": 798
+    "router_go_line": 802
   },
   {
     "method": "GET",
@@ -3275,7 +3301,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 773
+    "router_go_line": 777
   },
   {
     "method": "PATCH",
@@ -3288,7 +3314,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 826
+    "router_go_line": 830
   },
   {
     "method": "GET",
@@ -3301,7 +3327,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 784
+    "router_go_line": 788
   },
   {
     "method": "GET",
@@ -3314,7 +3340,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 813
+    "router_go_line": 817
   },
   {
     "method": "PATCH",
@@ -3327,7 +3353,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 818
+    "router_go_line": 822
   },
   {
     "method": "POST",
@@ -3340,7 +3366,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 822
+    "router_go_line": 826
   },
   {
     "method": "GET",
@@ -3353,7 +3379,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 779
+    "router_go_line": 783
   },
   {
     "method": "POST",
@@ -3366,7 +3392,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 780
+    "router_go_line": 784
   },
   {
     "method": "DELETE",
@@ -3379,7 +3405,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 781
+    "router_go_line": 785
   },
   {
     "method": "PATCH",
@@ -3392,7 +3418,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 819
+    "router_go_line": 823
   },
   {
     "method": "GET",
@@ -3405,7 +3431,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 782
+    "router_go_line": 786
   },
   {
     "method": "GET",
@@ -3418,7 +3444,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 788
+    "router_go_line": 792
   },
   {
     "method": "POST",
@@ -3431,7 +3457,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 833
+    "router_go_line": 837
   },
   {
     "method": "GET",
@@ -3444,7 +3470,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 774
+    "router_go_line": 778
   },
   {
     "method": "GET",
@@ -3457,7 +3483,7 @@
     "gate_perms": [
       "permSecretsManage"
     ],
-    "router_go_line": 786
+    "router_go_line": 790
   },
   {
     "method": "POST",
@@ -3470,7 +3496,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 844
+    "router_go_line": 848
   },
   {
     "method": "POST",
@@ -3483,7 +3509,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 835
+    "router_go_line": 839
   },
   {
     "method": "PATCH",
@@ -3496,7 +3522,7 @@
     "gate_perms": [
       "permSecretsManage"
     ],
-    "router_go_line": 810
+    "router_go_line": 814
   },
   {
     "method": "GET",
@@ -3509,7 +3535,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 766
+    "router_go_line": 770
   },
   {
     "method": "POST",
@@ -3522,7 +3548,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 831
+    "router_go_line": 835
   },
   {
     "method": "POST",
@@ -3535,7 +3561,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 827
+    "router_go_line": 831
   },
   {
     "method": "GET",
@@ -3548,7 +3574,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 793
+    "router_go_line": 797
   },
   {
     "method": "POST",
@@ -3561,7 +3587,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 830
+    "router_go_line": 834
   },
   {
     "method": "DELETE",
@@ -3574,7 +3600,7 @@
     "gate_perms": [
       "permSecretsManage"
     ],
-    "router_go_line": 803
+    "router_go_line": 807
   },
   {
     "method": "GET",
@@ -3587,7 +3613,7 @@
     "gate_perms": [
       "permSecretsManage"
     ],
-    "router_go_line": 801
+    "router_go_line": 805
   },
   {
     "method": "PUT",
@@ -3600,14 +3626,14 @@
     "gate_perms": [
       "permSecretsManage"
     ],
-    "router_go_line": 802
+    "router_go_line": 806
   },
   {
     "method": "DELETE",
     "pattern": "/api/v1/secrets/{id}/self-share",
     "feature_group": "secrets",
     "gated": false,
-    "router_go_line": 840
+    "router_go_line": 844
   },
   {
     "method": "POST",
@@ -3620,7 +3646,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 836
+    "router_go_line": 840
   },
   {
     "method": "GET",
@@ -3633,7 +3659,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 767
+    "router_go_line": 771
   },
   {
     "method": "GET",
@@ -3646,7 +3672,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 772
+    "router_go_line": 776
   },
   {
     "method": "POST",
@@ -3659,7 +3685,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 834
+    "router_go_line": 838
   },
   {
     "method": "GET",
@@ -3672,7 +3698,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 775
+    "router_go_line": 779
   },
   {
     "method": "PUT",
@@ -3685,7 +3711,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 776
+    "router_go_line": 780
   },
   {
     "method": "POST",
@@ -3698,7 +3724,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 832
+    "router_go_line": 836
   },
   {
     "method": "GET",
@@ -3711,7 +3737,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 758
+    "router_go_line": 762
   },
   {
     "method": "GET",
@@ -3724,7 +3750,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 759
+    "router_go_line": 763
   },
   {
     "method": "GET",
@@ -3737,7 +3763,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 762
+    "router_go_line": 766
   },
   {
     "method": "POST",
@@ -3750,7 +3776,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 763
+    "router_go_line": 767
   },
   {
     "method": "DELETE",
@@ -3763,7 +3789,7 @@
     "gate_perms": [
       "permSecretsManage"
     ],
-    "router_go_line": 765
+    "router_go_line": 769
   },
   {
     "method": "GET",
@@ -3776,7 +3802,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 864
+    "router_go_line": 868
   },
   {
     "method": "GET",
@@ -3789,7 +3815,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 851
+    "router_go_line": 855
   },
   {
     "method": "GET",
@@ -3802,7 +3828,7 @@
     "gate_perms": [
       "permSecretsRead"
     ],
-    "router_go_line": 857
+    "router_go_line": 861
   },
   {
     "method": "DELETE",
@@ -3815,7 +3841,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 860
+    "router_go_line": 864
   },
   {
     "method": "PUT",
@@ -3828,7 +3854,7 @@
     "gate_perms": [
       "permSecretsWrite"
     ],
-    "router_go_line": 859
+    "router_go_line": 863
   },
   {
     "method": "GET",
@@ -3841,7 +3867,7 @@
     "gate_perms": [
       "permSystemRead"
     ],
-    "router_go_line": 1302
+    "router_go_line": 1308
   },
   {
     "method": "POST",
@@ -3854,7 +3880,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1303
+    "router_go_line": 1309
   },
   {
     "method": "DELETE",
@@ -3867,7 +3893,7 @@
     "gate_perms": [
       "permSystemWrite"
     ],
-    "router_go_line": 1304
+    "router_go_line": 1310
   },
   {
     "method": "GET",
@@ -3880,7 +3906,7 @@
     "gate_perms": [
       "permAuditRead"
     ],
-    "router_go_line": 1305
+    "router_go_line": 1311
   },
   {
     "method": "GET",
@@ -3945,7 +3971,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 1144
+    "router_go_line": 1150
   },
   {
     "method": "POST",
@@ -3958,7 +3984,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 1143
+    "router_go_line": 1149
   },
   {
     "method": "GET",
@@ -3971,7 +3997,7 @@
     "gate_perms": [
       "permRolesAssign"
     ],
-    "router_go_line": 1145
+    "router_go_line": 1151
   },
   {
     "method": "GET",
@@ -3984,7 +4010,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 954
+    "router_go_line": 958
   },
   {
     "method": "POST",
@@ -3998,7 +4024,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 959
+    "router_go_line": 963
   },
   {
     "method": "GET",
@@ -4011,7 +4037,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 970
+    "router_go_line": 974
   },
   {
     "method": "GET",
@@ -4024,7 +4050,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 978
+    "router_go_line": 982
   },
   {
     "method": "GET",
@@ -4037,7 +4063,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 977
+    "router_go_line": 981
   },
   {
     "method": "GET",
@@ -4050,7 +4076,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 960
+    "router_go_line": 964
   },
   {
     "method": "GET",
@@ -4063,7 +4089,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 962
+    "router_go_line": 966
   },
   {
     "method": "DELETE",
@@ -4076,7 +4102,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 987
+    "router_go_line": 991
   },
   {
     "method": "GET",
@@ -4089,7 +4115,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 979
+    "router_go_line": 983
   },
   {
     "method": "PUT",
@@ -4103,7 +4129,20 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 983
+    "router_go_line": 987
+  },
+  {
+    "method": "GET",
+    "pattern": "/api/v1/users/{id}/issued-credentials",
+    "feature_group": "users",
+    "gated": true,
+    "gate_fns": [
+      "RequirePermission"
+    ],
+    "gate_perms": [
+      "permUsersRead"
+    ],
+    "router_go_line": 999
   },
   {
     "method": "GET",
@@ -4116,7 +4155,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 1022
+    "router_go_line": 1028
   },
   {
     "method": "GET",
@@ -4129,7 +4168,7 @@
     "gate_perms": [
       "permUsersRead"
     ],
-    "router_go_line": 1017
+    "router_go_line": 1023
   },
   {
     "method": "POST",
@@ -4143,7 +4182,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 994
+    "router_go_line": 1000
   },
   {
     "method": "POST",
@@ -4157,7 +4196,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 1001
+    "router_go_line": 1007
   },
   {
     "method": "POST",
@@ -4171,7 +4210,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 995
+    "router_go_line": 1001
   },
   {
     "method": "POST",
@@ -4185,7 +4224,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 997
+    "router_go_line": 1003
   },
   {
     "method": "POST",
@@ -4199,7 +4238,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 988
+    "router_go_line": 992
   },
   {
     "method": "POST",
@@ -4213,7 +4252,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 991
+    "router_go_line": 995
   },
   {
     "method": "GET",
@@ -4227,7 +4266,7 @@
       "permRolesRead",
       "permUsersRead"
     ],
-    "router_go_line": 1013
+    "router_go_line": 1019
   },
   {
     "method": "PUT",
@@ -4241,7 +4280,7 @@
       "permRolesAssign",
       "permUsersRead"
     ],
-    "router_go_line": 1020
+    "router_go_line": 1026
   },
   {
     "method": "GET",
@@ -4255,7 +4294,7 @@
       "permSecretsRead",
       "permUsersRead"
     ],
-    "router_go_line": 1035
+    "router_go_line": 1041
   },
   {
     "method": "POST",
@@ -4269,7 +4308,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 993
+    "router_go_line": 997
   },
   {
     "method": "POST",
@@ -4283,7 +4322,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 1005
+    "router_go_line": 1011
   },
   {
     "method": "POST",
@@ -4297,7 +4336,7 @@
       "permUsersRead",
       "permUsersWrite"
     ],
-    "router_go_line": 989
+    "router_go_line": 993
   },
   {
     "method": "GET",
@@ -4444,7 +4483,7 @@
     "pattern": "/openapi.yaml",
     "feature_group": "root",
     "gated": false,
-    "router_go_line": 1393
+    "router_go_line": 1399
   },
   {
     "method": "GET",
@@ -4602,7 +4641,7 @@
     "pattern": "/swagger/",
     "feature_group": "root",
     "gated": false,
-    "router_go_line": 1392
+    "router_go_line": 1398
   },
   {
     "method": "POST",
