@@ -3982,9 +3982,12 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "ListEnvironments",
         "MostAccessedSecrets",
-        "ProjectRequiresMFA"
+        "ProjectRequiresMFA",
+        "Storage"
+      ],
+      "raw_storage": [
+        "GetSecretsByIDs"
       ]
     },
     {
@@ -3998,9 +4001,12 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "ListEnvironments",
         "ProjectRequiresMFA",
+        "Storage",
         "UnusedSecrets"
+      ],
+      "raw_storage": [
+        "GetSecretsByIDs"
       ]
     },
     {
@@ -11403,7 +11409,7 @@
       ],
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 34,
+      "reached_by_all_ops": 36,
       "infra": false,
       "guards": null,
       "core_refusal": "none"
