@@ -1,0 +1,2 @@
+### Internal
+- **Three black-box core tests moved from `internal/core` to `internal/core/coretests` (pure move, no production change).** `credential_legacy_zoned_expiry_test.go`, `kdf_enumeration_pg_text_premise_test.go` and `suspend_refusal_hint_test.go` now test the exported API from outside the package, so editing them no longer recompiles the in-package core test binary. `scripts/refactor/provemove` reports a pure move and the test-name sets are identical.
