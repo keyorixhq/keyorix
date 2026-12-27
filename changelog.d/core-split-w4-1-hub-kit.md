@@ -1,0 +1,2 @@
+### Testing
+- **Core-free bootstrapped-core kit.** The fixtures behind `newBootstrappedCore` (migrated in-memory SQLite store, bootstrap admin, `seedUserWithRole`, `foldedTestUser`, a copy of `seedLiveScopeProjects`) now live in the test-only package `internal/core/coretests/kit`, which does not import `internal/core`. `internal/core` and `internal/core/coretests` each keep a short `newBootstrappedCore` wrapper, so the tests that only need these fixtures can move to `coretests` in later batches. Same roles, same seeded admin; no production code change.
