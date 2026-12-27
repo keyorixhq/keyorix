@@ -1,0 +1,1 @@
+scripts/ci/short_never_proof_test.go	scripts/ci-test-legs.sh,scripts/ci/run-guards.sh,.github/workflows/ci.yml	TestShortNeverPassedByProofLegs reads the two CI scripts and ci.yml as text and fails when a proof leg passes -short to go test (only the pull_request quick-tier jobs test-quick-root and test-quick-cli may); it does not skip under -short
