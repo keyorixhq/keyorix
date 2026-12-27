@@ -1,0 +1,1 @@
+GROWTH_MAX_FILES	285	removed	#6179	the global files ceiling is replaced by per-package rows in scripts/ci/growth-ceilings.tsv, which check-growth-guards.sh --ratchet holds down (a raised row needs a new reason)

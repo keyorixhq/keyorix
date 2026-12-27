@@ -1,0 +1,1 @@
+GROWTH_MAX_DEPENDENTS	58	removed	#6179	the global dependents ceiling is replaced by per-package rows in scripts/ci/growth-ceilings.tsv, which check-growth-guards.sh --ratchet holds down (a raised row needs a new reason)
