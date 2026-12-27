@@ -154,24 +154,26 @@ cost more CI and review. Nobody pays that bill when the design is chosen (the
 architecture-cost lesson: AI does not feel the pain, and a reviewer rarely asks about
 CI cost at design time), so the build pays it for us. `make check-growth` runs
 `scripts/ci/check-growth-guards.sh`, which re-measures the root module with `go list`
-and fails when a package under `internal/` or `server/` is over a ceiling:
+and fails when a package under `internal/` or `server/` is over **its own** ceiling,
+a row in `scripts/ci/growth-ceilings.tsv`:
 
-| Check | Ceiling variable in `scripts/ci/check-growth-guards.sh` |
+| Check | Column in `scripts/ci/growth-ceilings.tsv` |
 |---|---|
-| non-test `.go` files per package | `MAX_FILES` |
-| transitive dependents per package (in the module) | `MAX_DEPENDENTS` |
+| non-test `.go` files per package | `max_files` |
+| transitive dependents per package (in the module) | `max_dependents` |
 
-The script is the single source of the ceiling numbers and of today's measurement
-(`scripts/ci/check-growth-guards.sh --print`, worst first); this page does not repeat
-them, because a copy goes stale. The ceilings were last raised on 2026-12-11 (#5300); the
-per-package reasons are in `docs/design/architecture-growth-baseline.md`.
+A package without a row gets the `*default` row (new packages start small). The file is
+the single source of the ceiling numbers and each row carries its reason; today's
+measurement is `scripts/ci/check-growth-guards.sh --print` (worst first). This page does
+not repeat the numbers, because a copy goes stale. The ratchet was decided on 2026-12-27:
+ceilings only go down unless a reason is recorded (`--ratchet` fails a raised ceiling with
+an unchanged reason); history and reasoning are in `docs/design/architecture-growth-baseline.md`.
 
 Files rather than lines because generated code (`server/proto/pb`, `internal/faultstorage`)
 inflates lines without being design growth. The failure line names the package and by how
 much it is over. When it fires, split the package (a sub-package, or a leaf with a narrow
-interface); if the growth is intended, raise the ceiling in the same PR and give the reason
-in `docs/design/architecture-growth-baseline.md`, which also holds the full per-package
-table and the method.
+interface); if the growth is intended, edit the package's row in the same PR (new number, new reason);
+`docs/design/architecture-growth-baseline.md` holds the full per-package table and the method.
 
 **Do not add a new shared append-only file.** A file every PR appends to (a ledger, a
 registry list, a running log) conflicts with every other PR touching it: 19 of 152 merges

@@ -1,0 +1,199 @@
+# Per-package growth ceilings for scripts/ci/check-growth-guards.sh (ratchet, decided 2026-12-27, CORE-ARCH-B2-1).
+#
+# Columns (tab-separated): package, max_files, max_dependents, reason.
+#   max_files       non-test .go files in the package
+#   max_dependents  packages of the root module that transitively import it
+#   reason          required, one line, never empty
+# A package with no row gets the *default row. The default is for NEW packages: one that
+# outgrows it gets its own row, with the reason, in the PR that causes the growth.
+#
+# Ratchet: a ceiling only goes down unless the reason is recorded. To raise one, edit its row,
+# set the new number and REPLACE the reason with why (what was added and why it cannot be a
+# sub-package). `check-growth-guards.sh --ratchet [REF]` fails a raised ceiling whose reason
+# text equals the one at REF (default origin/main). To lower one after a split, edit the number.
+# Baseline rows are the value measured on origin/main 1f3131613 (2026-12-27): files +2 (none for a package with 40 or more files),
+# dependents +3 headroom; the two packages that were over the old global ceilings are at their
+# measured value, no headroom. Method and history: docs/design/architecture-growth-baseline.md.
+# Rows for packages that no longer exist are reported as a note, not a failure: delete them.
+package	max_files	max_dependents	reason
+*default	25	20	for a package with no row: a new package starts small; raise it with a reason of its own
+internal/acmecert	7	4	baseline 2026-12-27 measured 5 files, 1 dependents
+internal/acmecert/acmefake	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/addrbudget	3	22	baseline 2026-12-27 measured 1 files, 19 dependents
+internal/anomaly	4	22	baseline 2026-12-27 measured 2 files, 19 dependents
+internal/audit/siem	5	3	baseline 2026-12-27 measured 3 files, 0 dependents
+internal/auditanchor	3	5	baseline 2026-12-27 measured 1 files, 2 dependents
+internal/auditverify	29	15	baseline 2026-12-27 measured 27 files, 12 dependents
+internal/auditverify/anchorbundle	4	16	baseline 2026-12-27 measured 2 files, 13 dependents
+internal/backupfmt	15	4	baseline 2026-12-27 measured 13 files, 1 dependents
+internal/besteffort	3	42	baseline 2026-12-27 measured 1 files, 39 dependents
+internal/besteffortguard	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/bootchecks	5	4	baseline 2026-12-27 measured 3 files, 1 dependents
+internal/boundedworksweep	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/bundle	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/canary	3	5	baseline 2026-12-27 measured 1 files, 2 dependents
+internal/clockcheck	3	47	baseline 2026-12-27 measured 1 files, 44 dependents
+internal/config	60	45	baseline 2026-12-27 measured 60 files, 42 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+internal/connect	13	18	baseline 2026-12-27 measured 11 files, 15 dependents
+internal/connect/connecttypes	3	51	baseline 2026-12-27 measured 1 files, 48 dependents
+internal/core	299	21	raised to measured 299 files (old global ceiling 285), no headroom: 277 on 2026-12-11, 299 on 2026-12-27 (+22 in 16 days); splitting is a separate project, so new features stay out of the top level where they do not need it
+internal/core/certparse	4	22	baseline 2026-12-27 measured 2 files, 19 dependents
+internal/core/coretests	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/core/dsn	10	60	baseline 2026-12-27 measured 8 files, 57 dependents
+internal/core/guards	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/core/ports	8	59	baseline 2026-12-27 measured 6 files, 56 dependents
+internal/core/rules	14	36	baseline 2026-12-27 measured 12 files, 33 dependents
+internal/core/storage	53	34	baseline 2026-12-27 measured 53 files, 31 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+internal/core/storage/storagetest	54	3	baseline 2026-12-27 measured 54 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+internal/crypto	18	15	baseline 2026-12-27 measured 16 files, 12 dependents
+internal/crypto/awskms	3	11	baseline 2026-12-27 measured 1 files, 8 dependents
+internal/crypto/azurekms	3	11	baseline 2026-12-27 measured 1 files, 8 dependents
+internal/crypto/gcpkms	3	11	baseline 2026-12-27 measured 1 files, 8 dependents
+internal/crypto/internal/fastkdfprobe	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/cryptoinventory	9	5	baseline 2026-12-27 measured 7 files, 2 dependents
+internal/csvsafe	3	22	baseline 2026-12-27 measured 1 files, 19 dependents
+internal/delivery	4	46	baseline 2026-12-27 measured 2 files, 43 dependents
+internal/di	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/docsdrift	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+internal/dsnechoguard	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/dynamic	20	17	baseline 2026-12-27 measured 18 files, 14 dependents
+internal/dynamic/dynamictest	6	3	baseline 2026-12-27 measured 4 files, 0 dependents
+internal/egressguard	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+internal/encryption	38	10	baseline 2026-12-27 measured 36 files, 7 dependents
+internal/encryption/aead	4	11	baseline 2026-12-27 measured 2 files, 8 dependents
+internal/encryptionops	11	4	baseline 2026-12-27 measured 9 files, 1 dependents
+internal/envflag	3	48	baseline 2026-12-27 measured 1 files, 45 dependents
+internal/evidencesink	6	3	baseline 2026-12-27 measured 4 files, 0 dependents
+internal/faultstorage	6	4	baseline 2026-12-27 measured 4 files, 1 dependents
+internal/faultstorage/gen	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil	7	6	baseline 2026-12-27 measured 5 files, 3 dependents
+internal/fuzzutil/archdiff	7	5	baseline 2026-12-27 measured 5 files, 2 dependents
+internal/fuzzutil/archdiff/cmd/archdiff	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/archdiff/probes	5	4	baseline 2026-12-27 measured 3 files, 1 dependents
+internal/fuzzutil/arithcheck	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/fuzzutil/boundedwork	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/fuzzutil/canary	5	4	baseline 2026-12-27 measured 3 files, 1 dependents
+internal/fuzzutil/complexity	3	4	baseline 2026-12-27 measured 1 files, 1 dependents
+internal/fuzzutil/egressref	6	3	baseline 2026-12-27 measured 4 files, 0 dependents
+internal/fuzzutil/errlogcheck	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/grammar	7	3	baseline 2026-12-27 measured 5 files, 0 dependents
+internal/fuzzutil/hostile	8	3	baseline 2026-12-27 measured 6 files, 0 dependents
+internal/fuzzutil/identcanon	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/fuzzutil/laws	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/linearize	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/mealy	9	6	baseline 2026-12-27 measured 7 files, 3 dependents
+internal/fuzzutil/milestonereach	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/osairgap	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/persist	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/fuzzutil/quirks	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/fuzzutil/reachcheck	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/resguard	17	3	baseline 2026-12-27 measured 15 files, 0 dependents
+internal/fuzzutil/resporacle	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/retrofit	5	5	baseline 2026-12-27 measured 3 files, 2 dependents
+internal/fuzzutil/retrofit/judge	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/roundtrip	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/fuzzutil/sinkspec	4	5	baseline 2026-12-27 measured 2 files, 2 dependents
+internal/fuzzutil/sqltenant	8	3	baseline 2026-12-27 measured 6 files, 0 dependents
+internal/fuzzutil/streamcheck	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/taint	4	4	baseline 2026-12-27 measured 2 files, 1 dependents
+internal/fuzzutil/timeoracle	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/timingct	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/fuzzutil/zapscenario	6	4	baseline 2026-12-27 measured 4 files, 1 dependents
+internal/guardrules	7	3	baseline 2026-12-27 measured 5 files, 0 dependents
+internal/hardening	4	4	baseline 2026-12-27 measured 2 files, 1 dependents
+internal/i18n	3	33	baseline 2026-12-27 measured 1 files, 30 dependents
+internal/identity	5	48	baseline 2026-12-27 measured 3 files, 45 dependents
+internal/integrity	6	4	baseline 2026-12-27 measured 4 files, 1 dependents
+internal/k8ssync	11	4	baseline 2026-12-27 measured 9 files, 1 dependents
+internal/kdfmeter	3	23	baseline 2026-12-27 measured 1 files, 20 dependents
+internal/keyfiles	10	17	baseline 2026-12-27 measured 8 files, 14 dependents
+internal/libconformance	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/license	4	6	baseline 2026-12-27 measured 2 files, 3 dependents
+internal/localca	11	46	baseline 2026-12-27 measured 9 files, 43 dependents
+internal/logging	7	35	baseline 2026-12-27 measured 5 files, 32 dependents
+internal/mcp	9	4	baseline 2026-12-27 measured 7 files, 1 dependents
+internal/metricsdoc	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+internal/mountguard	3	6	baseline 2026-12-27 measured 1 files, 3 dependents
+internal/netutil	11	42	baseline 2026-12-27 measured 9 files, 39 dependents
+internal/notary	5	18	baseline 2026-12-27 measured 3 files, 15 dependents
+internal/notifychan	9	3	baseline 2026-12-27 measured 7 files, 0 dependents
+internal/oidcverify	6	22	baseline 2026-12-27 measured 4 files, 19 dependents
+internal/pgxlimits	3	18	baseline 2026-12-27 measured 1 files, 15 dependents
+internal/pqwrap	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/privateca	10	4	baseline 2026-12-27 measured 8 files, 1 dependents
+internal/protectedmetrics	3	36	baseline 2026-12-27 measured 1 files, 33 dependents
+internal/ratelimitmetrics	3	12	baseline 2026-12-27 measured 1 files, 9 dependents
+internal/recoverykey	3	6	baseline 2026-12-27 measured 1 files, 3 dependents
+internal/refusaldocs	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+internal/releaseverify	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/restorejournal	3	6	baseline 2026-12-27 measured 1 files, 3 dependents
+internal/rotation	13	3	baseline 2026-12-27 measured 11 files, 0 dependents
+internal/rotation/quote	4	4	baseline 2026-12-27 measured 2 files, 1 dependents
+internal/saml	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/saml/samltest	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/secretenv	5	60	raised to measured 60 dependents (old global ceiling 58); no headroom. Single entry point for reading a configured secret (*_FILE convention), every new component that takes a secret adds an importer
+internal/secrettemplate	3	25	baseline 2026-12-27 measured 1 files, 22 dependents
+internal/secrettemplate/yamlescape	3	5	baseline 2026-12-27 measured 1 files, 2 dependents
+internal/securefiles	3	55	baseline 2026-12-27 measured 1 files, 52 dependents
+internal/servercert	8	8	baseline 2026-12-27 measured 6 files, 5 dependents
+internal/serverguard	4	5	baseline 2026-12-27 measured 2 files, 2 dependents
+internal/smtpauth	3	48	baseline 2026-12-27 measured 1 files, 45 dependents
+internal/solewriter	7	6	baseline 2026-12-27 measured 5 files, 3 dependents
+internal/solewriter/swstate	3	22	baseline 2026-12-27 measured 1 files, 19 dependents
+internal/sqlitepath	3	46	baseline 2026-12-27 measured 1 files, 43 dependents
+internal/startup	4	5	baseline 2026-12-27 measured 2 files, 2 dependents
+internal/statemap	5	4	baseline 2026-12-27 measured 3 files, 1 dependents
+internal/storage	49	16	baseline 2026-12-27 measured 49 files, 13 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+internal/storage/auditsync	3	19	baseline 2026-12-27 measured 1 files, 16 dependents
+internal/storage/models	14	43	baseline 2026-12-27 measured 12 files, 40 dependents
+internal/storage/sqlitedialect	9	19	baseline 2026-12-27 measured 7 files, 16 dependents
+internal/storage/sqllogicfuzz	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/storage/store	115	18	baseline 2026-12-27 measured 115 files, 15 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+internal/storage/tableprobe	3	24	baseline 2026-12-27 measured 1 files, 21 dependents
+internal/tamperbind	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/testhelper	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/testutil/fuzzworld	7	3	baseline 2026-12-27 measured 5 files, 0 dependents
+internal/testutil/leakcheck	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/testutil/pgcanary	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/testutil/pgdsn	7	5	baseline 2026-12-27 measured 5 files, 2 dependents
+internal/testutil/pgpriv	3	4	baseline 2026-12-27 measured 1 files, 1 dependents
+internal/testutil/pgwirecount	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/testutil/schedfuzz	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/testutil/sqlitetest	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/testutil/srcpath	4	9	baseline 2026-12-27 measured 2 files, 6 dependents
+internal/testutil/synctestfuzz	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/threatmodelcheck	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+internal/timingcheck	6	3	baseline 2026-12-27 measured 4 files, 0 dependents
+internal/tlsmetrics	5	4	baseline 2026-12-27 measured 3 files, 1 dependents
+internal/tlsreload	3	9	baseline 2026-12-27 measured 1 files, 6 dependents
+internal/upgradegrace	3	4	baseline 2026-12-27 measured 1 files, 1 dependents
+internal/urlleakguard	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/utils/safeconv	3	8	baseline 2026-12-27 measured 1 files, 5 dependents
+internal/verifierflip	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/version	3	15	baseline 2026-12-27 measured 1 files, 12 dependents
+internal/webauthnrp	4	3	baseline 2026-12-27 measured 2 files, 0 dependents
+internal/wycheproof	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/wycheproof/wvec	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+internal/yamlsafe	3	5	baseline 2026-12-27 measured 1 files, 2 dependents
+server	78	3	baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+server/admin	86	3	baseline 2026-12-27 measured 86 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+server/authzdiff	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+server/errclass	3	7	baseline 2026-12-27 measured 1 files, 4 dependents
+server/faultops	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+server/grpc	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+server/grpc/interceptors	14	5	baseline 2026-12-27 measured 12 files, 2 dependents
+server/grpc/services	21	4	baseline 2026-12-27 measured 19 files, 1 dependents
+server/http	7	3	baseline 2026-12-27 measured 5 files, 0 dependents
+server/http/handlers	146	4	baseline 2026-12-27 measured 146 files, 1 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+server/http/handlers/contracttest	8	3	baseline 2026-12-27 measured 6 files, 0 dependents
+server/http/handlers/httpx	8	6	baseline 2026-12-27 measured 6 files, 3 dependents
+server/http/handlers/reports	6	4	baseline 2026-12-27 measured 4 files, 1 dependents
+server/http/handlers/webauthnparse	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
+server/httpguards	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+server/middleware	27	11	baseline 2026-12-27 measured 25 files, 8 dependents
+server/pgfault	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+server/proto/pb	4	6	baseline 2026-12-27 measured 2 files, 3 dependents
+server/soak	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
+server/validation	3	5	baseline 2026-12-27 measured 1 files, 2 dependents
+server/webui	3	4	baseline 2026-12-27 measured 1 files, 1 dependents
+server/wirefuzz	2	3	baseline 2026-12-27 measured 0 files, 0 dependents

@@ -64,11 +64,12 @@ a single global ceiling only constrains the package that sets it. `internal/core
 is held at 260 (raised on 2026-12-11, see below), but `server/http/handlers` (130 files) could still double and
 `internal/storage/store` (96) could nearly triple before the guard speaks. A
 per-package ratchet (each package capped at its own measured value plus
-headroom, new packages at a small default) would close that; it is a policy
-choice, so it is raised as a recommendation in the PR, not built here.
+headroom, new packages at a small default) would close that. It was left
+undecided here and is decided below (2026-12-27).
 
 Raise a ceiling only in the PR that causes the growth, with the reason added to
-this file. Prefer splitting the package.
+this file. Prefer splitting the package. (Superseded 2026-12-27: the reason now goes
+in the package's row of `scripts/ci/growth-ceilings.tsv`.)
 
 ## Ceilings raised 2026-12-11 (#5300)
 
@@ -105,6 +106,46 @@ baseline `bf93a951c` against `ed0d5f0ea`):
 
 Checked 2026-12-11: `scripts/ci/check-growth-guards.sh` exits 0 and
 `--self-test` exits 0 at these ceilings (outputs are in the PR body).
+
+## Per-package ratchet (decided 2026-12-27, CORE-ARCH-B2-1)
+
+The 2026-12-11 raise (285 files, 58 dependents) was used up in 16 days: on
+`origin/main` `1f3131613` `internal/core` had 299 files (+22) and `internal/secretenv`
+60 dependents (+5), so `make check-growth` was red again. Two global raises in two
+months failed for the same reason: one number can only constrain the package that sets
+it, and every raise is a policy choice made after the fact. The recommendation above is
+now decided: a ratchet.
+
+- **One row per package** in `scripts/ci/growth-ceilings.tsv`: `package`, `max_files`,
+  `max_dependents`, `reason`. Each package starts at its measured value on 2026-12-27
+  plus headroom of 2 files (none for the 8 packages with 40 or more files, which are the
+  ones the ratchet exists for) and 3 dependents. `internal/core` (files) and
+  `internal/secretenv` (dependents) are at their measured value with no headroom and a
+  row-level reason.
+- **New packages** have no row and fall under the `*default` row (a small package that
+  must say why it needs more).
+- **Ceilings only go down unless a reason is recorded.** Raising a ceiling means editing
+  that package's row, setting the number and replacing the reason text. A row's reason
+  can never be empty (the script exits 2 on a malformed file), and
+  `check-growth-guards.sh --ratchet [REF]` (default `origin/main`) fails a ceiling that is
+  higher than at REF while its reason text is unchanged. Lowering a ceiling after a split
+  is an edit of the number, nothing else.
+- **Failure message** names the package, the measured value, the ceiling, the row it came
+  from (or the default) and the edit that raises it.
+- **Rows of removed packages** are reported as a `NOTE`, not a failure, so a deletion
+  never fails an unrelated PR; delete the row.
+
+Cost, known: the file is one shared table, so two PRs raising rows for different packages
+touch neighbouring lines of the same file (git merges them unless the same row is
+edited). A PR that adds a package under the default needs no edit. If conflicts become
+frequent the table can become one file per package; not done now because the guard is
+not yet in CI and there is no measured conflict.
+
+Tool: `scripts/ci/check-growth-guards.sh` reads the file through
+`scripts/ci/growth_measure.py`; `--self-test` covers green at the real values, red one
+below the maximum for both metrics, red for a small package over its own row while larger
+ones pass (what a global ceiling hid), the `*default` fallback, a row without a reason and
+a file without a default row (exit 2, never green), and the ratchet.
 
 ## Append-only ledger check: threshold evidence
 

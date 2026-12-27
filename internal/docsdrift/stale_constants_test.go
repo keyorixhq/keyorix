@@ -4,7 +4,9 @@ package docsdrift
 // the day its source changes: PR #5466 raised the growth ceilings 260/44 to
 // 285/58 in scripts/ci/check-growth-guards.sh while INV-CORE-package-file-ceiling
 // and docs/ARCHITECTURE.md still stated the old values, and only a reviewer saw
-// it. For every constant below the single source is a shell variable default;
+// it. (Those two globals no longer exist: the ceilings are per package rows in
+// scripts/ci/growth-ceilings.tsv, which no prose restates; the calibration below
+// keeps their real wording as the red/green fixture.) For every constant below the single source is a shell variable default;
 // each registered copy is a prose or table spot that states the same number, and
 // this guard reads both and fails when they differ.
 //
@@ -61,26 +63,6 @@ var (
 )
 
 var staleConstants = []staleConstant{
-	{
-		name:   "GROWTH_MAX_FILES",
-		source: growthScript,
-		read:   rx(`MAX_FILES="\$\{GROWTH_MAX_FILES:-(\d+)\}"`),
-		copies: []staleCopy{
-			{file: growthScript, pattern: rx(`ceiling (\d+) = \d+ files`)},
-			{file: ciReadme, pattern: rx("more than (\\d+) non-test `\\.go` files")},
-			{file: growthDoc, pattern: rx("\\| files per package \\| \\d+ \\| `[^`]+` \\| (\\d+) \\|"), last: true},
-		},
-	},
-	{
-		name:   "GROWTH_MAX_DEPENDENTS",
-		source: growthScript,
-		read:   rx(`MAX_DEPENDENTS="\$\{GROWTH_MAX_DEPENDENTS:-(\d+)\}"`),
-		copies: []staleCopy{
-			{file: growthScript, pattern: rx(`ceiling (\d+) = \d+ dependents`)},
-			{file: ciReadme, pattern: rx(`more than (\d+) transitive dependents`)},
-			{file: growthDoc, pattern: rx("\\| dependents per package \\| \\d+ \\| `[^`]+` \\| (\\d+) \\|"), last: true},
-		},
-	},
 	{
 		name:   "LEDGER_MAX_APPEND",
 		source: ledgerScript,
@@ -220,7 +202,12 @@ func TestStaleConstantCopiesMatchTheirSource(t *testing.T) {
 // the real wording PR #5466 left behind (ceilings 260/44 after the raise to
 // 285/58) and the registered patterns run against today's real files.
 func TestStaleConstantCopies_Calibration(t *testing.T) {
-	filesCopy := staleConstants[0].copies
+	// The wording the retired GROWTH_MAX_FILES copies used (calibration fixtures only).
+	filesCopy := []staleCopy{
+		{file: growthScript, pattern: rx(`ceiling (\d+) = \d+ files`)},
+		{file: ciReadme, pattern: rx("more than (\\d+) non-test `\\.go` files")},
+		{file: growthDoc, pattern: rx("\\| files per package \\| \\d+ \\| `[^`]+` \\| (\\d+) \\|"), last: true},
+	}
 
 	t.Run("real stale wording is red, current wording is green", func(t *testing.T) {
 		stale := "- files per package | 226 | `internal/core` | 260 | 34 files (1.15x) |\n"
@@ -256,7 +243,7 @@ func TestStaleConstantCopies_Calibration(t *testing.T) {
 
 	t.Run("a wrapped sentence still matches", func(t *testing.T) {
 		wrapped := "warns (never fails) when a PR gains more\nthan 50 lines and removes none in an existing"
-		cp := staleConstants[2].copies[3]
+		cp := staleConstants[0].copies[3]
 		if got := staleCopyFindings("LEDGER_MAX_APPEND", "50", growthDoc, cp, wrapped); len(got) != 0 {
 			t.Errorf("line-wrapped copy with the right number must be green, got %v", got)
 		}
