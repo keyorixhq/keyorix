@@ -2811,6 +2811,303 @@ Reference: [Per-principal request budgets](operations/api-rate-limits.md).
 - **An unparseable or negative value** is still refused at start-up; nothing reads it as "no ceiling" any more.
 - **Sessions open at the upgrade:** a session created without a ceiling keeps working until its current access window ends (at most `access_ttl`, 24h by default). At its first refresh after the upgrade it gets a ceiling of its creation time plus `absolute_ttl`. If that time has already passed, the refresh is refused and the user signs in again; otherwise the session ends at that time. No database migration is involved. With `absolute_ttl: "0"` such sessions keep no ceiling.
 
+## 6zzs. `audit.anchor_publication.dir`: operations on the directory are bounded; `accept-loss` publishes into it
+
+Nothing to do unless the directory is very large or on a slow mount. Only servers with
+`audit.anchor_publication.dir` set are affected.
+
+- **Bounds.** A publication or look-up in the directory now gives up after 10 seconds. A read of
+  the whole directory (the start-up check, the catch-up at start, every full verification) gives
+  up after 10 seconds without progress (the listing or one file does not come back: a hung
+  mount) or after 5 minutes in total. Before, a hung NFS mount held the checkpoint lock, and
+  every checkpoint writer behind it, for as long as it hung.
+- **New start refusal.** At start, a directory that does not answer within those bounds now
+  refuses the start (`did not answer the start-up check`, or `the start-up check did not finish`)
+  instead of hanging it. At runtime the same condition reads `not_proven` in `audit verify`.
+- **Large directories.** The server never prunes the directory, and every read reads every file.
+  On local disk 20,000 files read in about 3 seconds; on NFS each file costs several round trips
+  (not measured here). At the default `audit_checkpoints.schedule` (24h) that is at most 365
+  files a year; at `1h`, 8,760; at `15m`, about 35,000. If a read of the whole directory nears 5
+  minutes on your mount, prune it as the "Sizing and retention" paragraph of `docs/CONFIGURATION.md`
+  (section "Published audit anchors") describes; the start-up message names that section.
+- **`admin audit accept-loss`** now writes one file into the configured directory: the
+  checkpoint it signs for the surviving trail, published the way the server publishes. A
+  publication failure prints a warning with the `admin audit export-checkpoint` command to run
+  and never undoes the acceptance.
+
+## 6zzt. `audit.anchor_publication.dir`: a relative or unclean path is now refused at config load
+
+Only servers with `audit.anchor_publication.dir` set are affected, and only if the value is not an
+absolute, clean path.
+
+- **Before.** The config accepted any string. A relative path (`anchors`, `./anchors`) was refused
+  later only if the start-up directory check failed on it; otherwise it was mis-resolved, following
+  the working directory of whichever process started the server.
+- **Now.** `keyorix-server` refuses to start (and `keyorix-server admin diagnose` and `admin migrate`
+  refuse the config) with
+  `audit.anchor_publication.dir must be an absolute path` or
+  `audit.anchor_publication.dir must be a clean path (no '..', '.', repeated or trailing separators)`;
+  the second message names the cleaned path to use.
+- **What to do.** Set the key to an absolute path without `..`, `.`, doubled or trailing slashes, for
+  example `/var/lib/keyorix-anchors` (not `/var/lib/keyorix-anchors/`). An empty or absent key (publication
+  off) stays valid. The Helm chart already renders a clean absolute path.
+- The start-up check that the directory exists, can be read and is writable is unchanged.
+
+## 6zzu. Published audit anchors (`audit.anchor_publication.dir`, off by default)
+
+Nothing changes on upgrade: the key is off by default, and a server without it starts and
+verifies as before. On PostgreSQL, `admin validate --posture` now prints one informational
+line while it is off: `audit anchor publication is off: a whole-trail rollback is not detected`.
+
+To turn it on, create a directory outside the database's backup and snapshot set (on
+Kubernetes, a volume every replica mounts), set `audit.anchor_publication.dir` to it and
+restart. The first start on an existing trail publishes an anchor for the newest checkpoint
+and writes one `system.audit_anchor_publication_enabled` audit event; with no checkpoint yet,
+both follow the first checkpoint. From then on:
+
+- a missing or unreadable directory refuses the start (it is not treated as empty);
+- an empty directory reads BROKEN, because the trail holds the event;
+- a rollback of the whole trail below the newest anchor reads BROKEN on the next start, in
+  `audit verify` and in `admin verify-audit --anchor-dir <dir>`.
+
+To turn it off again, remove the key. The event stays in the trail; a later start with the
+key set and an empty directory then reads BROKEN, so copy the old anchors back first.
+Details: [audit.anchor_publication.dir](CONFIGURATION.md#published-audit-anchors-auditanchor_publicationdir).
+
+## 6zzv. The first start binds the audit trail to this deployment (ADR-127, #5291)
+
+On the first server start after the upgrade, the server binds the audit trail to a new random
+deployment id, once, in one transaction:
+
+- it stores the `audit_deployment_id` row;
+- it appends one audit event, `system.audit_deployment_bound`;
+- with `storage.encryption` enabled, it writes a fresh checkpoint and high-water mark, re-signs the
+  retention anchor and re-saves the verification state, all signed under the id.
+
+The log says `audit trail bound to deployment sha256:<12 hex> (marker audit event #N)`. Every later
+start and every other replica loads the stored id (`audit trail bound to deployment ...`). Nothing
+needs configuring. After the binding, two deployments that share the key files no longer
+authenticate each other's checkpoints and anchors, and `admin audit restart-chain` can plan a
+restart (before this release it refused every server-written trail as "not bound to a deployment id").
+
+If the trail does not verify at that start (a broken chain, a tampered high-water mark, an untrusted
+seal record), the server logs `SECURITY: the audit trail was not bound to a deployment id ...`,
+starts unbound, and tries again on every later start. Fix the cause first (see
+`docs/operator/audit-chain-break-runbook.md`). Binding would re-sign the tampered artifacts, so it
+is never done over a break.
+
+**Upgrade every replica together.** Stop all replicas, then start the new ones. A replica of an
+earlier release that runs after the binding signs and reads in the pre-binding form:
+
+- it refuses to checkpoint ("latest checkpoint #N fails its signature under the current key
+  version");
+- it reads the online status `broken`;
+- its verification state row makes `admin verify-audit` read BROKEN ("an artifact from before the
+  binding was put back (downgrade)").
+
+The same applies to a rollback to an earlier release after the first start. To recover, run the new
+release on every replica, then run one full verification (`keyorix audit verify --full`, or
+`GET /api/v1/audit/verify?full=true`). It reads `valid`, and checkpoints resume.
+
+## 6zzw. Audit responses carry a notice once the chain was restarted (ADR-134)
+
+Nothing changes for a chain that was never restarted: no response carries a new field, a new
+line or a banner. A segment restart is written only by `keyorix-server admin audit
+restart-chain --confirm --plan <digest>` (offline, never from the API), so this applies once an
+operator has run one. What this release adds is the notice on the reading side:
+
+- `GET /api/v1/audit/logs`, `/audit/search`, `/audit/export`: a field `data.integrity_notice`
+  (`message`, `segments[]`, `unauthenticated`) when the seal row holds a restart record.
+- `GET /api/v1/audit/export.csv`: a first line `# <message>`. A consumer that expects the header
+  on line 1 must skip lines that start with `#`.
+- `keyorix audit logs|search|export`: one line `audit integrity notice: ...` on stderr.
+- The web Audit log page: a banner; its own CSV download carries the same first line.
+- The evidence pack (`keyorix compliance export`): `segments[]` and `integrity_notice`.
+
+A response that cannot read the seal row is HTTP 500, not a response without the notice.
+
+Built with the write: the `RESTARTED` verdict and exit code 7 in `keyorix-server admin
+verify-audit`, and the online status `restarted`. `keyorix audit verify` prints `RESTARTED` but
+exits 1, not 7. Upgrade every replica and every CLI before the first start after a segment
+restart: an older binary reads a restarted chain `BROKEN` and does not print the notice.
+
+## 6zzx. Audit purge and KEK changes refuse while a segment restart is unfinished
+
+A segment restart (`keyorix-server admin audit restart-chain --confirm --plan <digest>`) that
+stopped part way reads `BROKEN` and names its record digest. From this release, while it is
+unfinished:
+
+- `POST /api/v1/admin/jobs/purge-audit-logs` (the retention purge, also when a scheduler calls it)
+  returns **409** with a message naming `admin audit restart-chain --resume-seal <digest>`, and
+  deletes no audit rows. Before, it ran.
+- `keyorix-server admin encryption rotate-kek` and `admin encryption migrate-provider` fail with
+  the same message before any key file is written: `dek.key`, `kek.salt` and the configuration are
+  unchanged and no backup is left. Before, they ran, and the record could no longer be completed
+  under the new key.
+
+What to do: stop the server and run `keyorix-server admin audit restart-chain --resume-seal
+<digest> --recovery-key -` with the digest from the message, then repeat the purge or the key
+change. A scheduled purge that gets 409 can simply be retried on its next run after the resume.
+Nothing changes for a deployment without an unfinished restart.
+
+## 6zzy. The rollback witness is never lowered by the server; --allow-rollback resets it
+
+On SQLite installs, the server no longer writes a lower high-water mark over `.audit-highwater-witness`. Suppose the database file is replaced by an older copy while the witness is not. The next checkpoint then records a verification failure (source `witness`): the audit status and `keyorix admin verify-audit` read BROKEN with "older copy".
+
+What to do: a restore you intended goes through `keyorix admin restore --allow-rollback`. It now sets the witness to the restored archive's mark, and keeps the previous witness as `.audit-highwater-witness.pre-restore-<timestamp>` beside it. If you put a database file back by hand, the BROKEN status is the intended signal. Investigate it, then redo the restore with `admin restore --allow-rollback`.
+
+## 6zzz. A password change is refused while the audit log refuses its row
+
+`POST /auth/change-password` now records its `auth.password_changed` audit row in the same
+transaction as the new password hash and the end of the caller's other sessions. If the audit log
+cannot take the row (an audit outage), the request answers `503 audit_unavailable` with a
+`Retry-After` header and the message "could not record the change in the audit log; nothing was
+changed, retry". Nothing changes: the old password stays valid, a pending password-reset
+restriction stays, and the caller's other sessions keep working. Before, the password was changed
+and the other sessions ended first, and the row was written afterwards, best-effort; during an
+outage the change succeeded with no audit row.
+
+A wrong current password is still answered `401` and a password the policy refuses (too short,
+reused) still `400`, outage or not; the `503` comes only after the current password matched.
+
+What to do: nothing, unless a script or an account-recovery runbook changes passwords and treats
+any non-200 answer as final. Retry a `503 audit_unavailable` once the audit log takes rows again;
+the same request then succeeds. A user who must
+change a password during the outage (for example after a forced reset) cannot until it ends.
+Each delivered change still writes exactly one `auth.password_changed` row, now committed before
+the response is sent.
+
+## 6zzza. Offline admin commands and the first-admin bootstrap fail when the audit log is unavailable
+
+These commands used to finish their work and then print `note: could not record this action to the audit chain` when the audit row could not be written. They now exit non-zero and leave nothing behind:
+
+- `keyorix-server admin recover-admin`: nothing is reset and no one-time password is printed.
+- `keyorix-server admin recovery-key rotate` (interactive and unattended): the previous key stays valid. The new key's sheet or `--recovery-key-file` is removed: destroy any copy of it.
+- `keyorix-server admin backup`: the archive is removed. If removal also fails, the error names the file: delete it.
+- `keyorix-server admin audit export-checkpoint-key`: no key file is written.
+
+`POST /system/init` (first-admin bootstrap) answers `503 audit_unavailable` with a `Retry-After` header and creates nothing. The bootstrap token stays usable.
+
+What to do: restore the audit log's writability (disk space, database permissions, or the cause named in the error), then run the command again. Scripts that treated the printed note as success now see a failure exit code.
+
+## 6zzzb. The password-only login is refused while the audit log refuses its row
+
+`POST /auth/login` for an account without a second factor now records its `auth.login` audit
+row in the same transaction as the session. If the audit log cannot take the row (an audit
+outage), the login is refused with the same `401 Invalid credentials` as a wrong password, and
+the attempt counts toward the account lockout. Before, the session was issued and the row was
+written afterwards, best-effort.
+
+Logins with a second factor, a passkey or SSO already behaved this way, so during an audit outage
+no new interactive login completes. Degraded break-glass (ADR-112 Amendment 6) is not a way in:
+it is a role activation by a user who is already signed in. Sessions opened before the outage keep
+working (`/auth/refresh` included), but an operator with no open session cannot sign in until the
+audit log takes rows again.
+
+What to do: nothing, unless you alert on `auth.login` rows. Each delivered password login still
+writes exactly one `auth.login` row; it is now committed before the response is sent.
+
+## 6zzzc. A retention purge on a broken audit chain keeps the break (v4 retention anchor)
+
+Nothing changes for a healthy audit chain. Its purges write the same retention anchor as
+before, and it keeps reading VALID.
+
+If the chain does not verify when a retention purge runs, and the purge removes the broken
+rows, the purge still runs. The anchor it signs now records the break in a new v4 layout.
+From then on, the server (`GET /api/v1/audit/verify`, the compliance posture) and
+`admin verify-audit` read BROKEN and name the first broken row. Before this release they
+read VALID once the purge had removed the evidence. Later purges and `rotate-kek` /
+`migrate-provider` keep the record. Another purge does not clear it; only a segment
+restart (ADR-134) will.
+
+Downgrade: a binary from before this release cannot read a v4 anchor. It ignores it and
+reads the chain BROKEN from genesis. The exception is a trail where every row was purged
+and no checkpoint was ever written: that reads VALID online and INDETERMINATE in
+`admin verify-audit`, the verdict such a trail got before this release.
+
+A chain that already reads BROKEN for a reason that is not tampering gets that state made
+permanent by its next purge. That covers a retention anchor that is missing (a purge ran while
+no checkpoint signing key was configured), one signed under a superseded key, and a chain
+that is still in the old hash format. The next purge no longer re-anchors such a chain. It
+records a purged break, and from then on only a segment restart (ADR-134) clears it. Before a
+purge runs, run `keyorix audit migrate-chain-encoding` on an old-format chain. The server's log lines
+for a missing or unverifiable anchor now say this, not that the next purge re-anchors.
+
+Rolling upgrade and rollback: a binary from before this release cannot parse a v4 anchor. If
+it runs a purge, it writes an older anchor over the v4 one, and the record of the break is
+gone. On PostgreSQL the database refuses that write once a replica of this release has
+started: the older purge fails and deletes nothing. Before this release, the database's
+anchor trigger refused this release's own v4 write over a v2 anchor; the trigger is
+rewritten at every start. An older replica that restarts during the rollout puts back its
+own trigger body (no v4 guard) until a replica of this release starts again. Nothing
+refuses the older purge on SQLite, or from a binary rolled back after the upgrade. Do not
+let a binary from before this release run retention purges against a database this
+release has purged.
+
+## 6zzzd. SQLite `audit_durability: standard` now has a bounded loss window (`audit_sync_interval`)
+
+Nothing to do. A SQLite server at `storage.database.audit_durability: standard` now runs a
+background task that makes successful read-audit rows durable (an fsync of the `-wal` file) at most
+every `storage.database.audit_sync_interval`, default `500ms` (ADR-112 Amendment 8, Decision 1).
+Before, those rows stayed unsynced until the next write or checkpoint, with no time bound. The
+start-up `INFO` line now names the interval instead of "no time bound on SQLite", and
+`GET /api/v1/system/info` gains `security.audit_sync`. The section on audit durability still says
+`standard` refuses to start on SQLite; that has not been true since Amendment 7, and SQLite
+`standard` covers read audits only.
+
+`audit_sync_interval` set on PostgreSQL or on SQLite `strict` refuses to start: remove it there.
+SQLite `strict` (the default) and PostgreSQL are unchanged.
+
+## 6zzze. A hung SQLite `-wal` fsync fails audit closed to strict
+
+Nothing to do unless you alert on audit sync. This applies to a SQLite server at
+`storage.database.audit_durability: standard`. If one fsync of the `-wal` file by the
+`audit_sync_interval` task has not returned within three intervals (1.5s at the default `500ms`),
+the server now:
+
+- logs one `ERROR` that names the disk;
+- counts the stall in the new counter `keyorix_audit_wal_sync_stalls_total` and in
+  `keyorix_audit_wal_sync_failures_total`;
+- moves audit durability to strict until restart, as three failed syncs in a row already did.
+
+Every later audit commit then waits for its own disk sync. Before this change a disk that hung
+instead of returning an error counted nothing and never failed closed, and
+`GET /api/v1/system/info` and shutdown waited for the disk.
+
+`security.audit_sync` in `GET /api/v1/system/info` gains `stalls_total` and, while a stalled fsync
+has not returned, `stalled_since`. It answers while the fsync hangs. If the stalled fsync returns
+later, a success is counted (`syncs_total`) and the rows it covered are durable, but audit stays
+strict until restart. Shutdown no longer waits for a stalled fsync: it returns an error saying that
+read-audit rows committed since the last sync may not be durable, and the process exits.
+
+With a very short `audit_sync_interval` (for example `10ms`, deadline `30ms`), a slow disk can fail
+closed even though it never truly hangs. That direction is safe (strict audit, slower reads). Keep
+the interval at a few hundred milliseconds or more if your disk's fsync latency is not well below
+three intervals. The section on audit failure behaviour in `docs/security/hardening-guide.md`
+does not mention stalls yet.
+
+SQLite `strict` (the default) and PostgreSQL are unchanged.
+
+## 6zzzf. `admin verify-audit` with a key and nothing signed: INDETERMINATE (exit 2)
+
+Nothing changes for a server that has started with its key: its first audit tick signs the
+trail (checkpoint, high-water mark, verification state), and `admin verify-audit` with the
+key reads VALID as before.
+
+With the checkpoint key supplied, a non-empty trail that nothing signed in the database
+authenticates now reads INDETERMINATE (`no_signed_trace`, exit 2) instead of VALID. You see it for:
+
+- a database no keyed server has started on yet (built only with `admin` commands or a
+  generator), or one whose checkpoints are turned off;
+- the automatic verify-audit after `admin restore` of such a database, or of an older
+  unsigned backup: the restore prints `INDETERMINATE` and does not fail; the first server
+  start signs the trail, and verify-audit reads VALID from then on;
+- a database whose checkpoints, high-water mark and verification state were deleted.
+
+Scripts that treat any non-zero exit of `admin verify-audit` as BROKEN should test for
+exit 1 (BROKEN) and handle 2 (INDETERMINATE). To prove such a trail, verify it against an
+external anchor with `--anchor <file>` or `--anchor-dir <dir>`.
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker
