@@ -40,7 +40,7 @@ func newStatsTestCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 		&models.MachineIdentity{},
 		&models.AuditEvent{},
 	))
-	c := &KeyorixCore{storage: store.NewLocalStorage(db), now: time.Now}
+	c := bareCoreForTest(store.NewLocalStorage(db), time.Now)
 	return c, db
 }
 
@@ -51,7 +51,7 @@ func TestGetProjectStats_Empty(t *testing.T) {
 	c, _ := newStatsTestCore(t)
 	ctx := context.Background()
 
-	proj, err := c.storage.CreateProject(ctx, &models.Project{Name: "empty-proj"})
+	proj, err := c.StorageForTesting().CreateProject(ctx, &models.Project{Name: "empty-proj"})
 	require.NoError(t, err)
 
 	stats, err := c.GetProjectStats(ctx, proj.ID)
@@ -80,13 +80,13 @@ func TestGetProjectStats_SecretCounts(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 
-	proj, err := c.storage.CreateProject(ctx, &models.Project{Name: "counts-proj"})
+	proj, err := c.StorageForTesting().CreateProject(ctx, &models.Project{Name: "counts-proj"})
 	require.NoError(t, err)
-	env, err := c.storage.CreateEnvironment(ctx, &models.Environment{Name: "prod", ProjectID: proj.ID})
+	env, err := c.StorageForTesting().CreateEnvironment(ctx, &models.Environment{Name: "prod", ProjectID: proj.ID})
 	require.NoError(t, err)
 
 	mkSecret := func(name string, expiration *time.Time) {
-		_, err := c.storage.CreateSecret(ctx, &models.SecretNode{
+		_, err := c.StorageForTesting().CreateSecret(ctx, &models.SecretNode{
 			Name:          name,
 			ProjectID:     proj.ID,
 			EnvironmentID: env.ID,
@@ -129,14 +129,14 @@ func TestGetProjectStats_ClassificationBreakdown(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 
-	proj, err := c.storage.CreateProject(ctx, &models.Project{Name: "classif-proj"})
+	proj, err := c.StorageForTesting().CreateProject(ctx, &models.Project{Name: "classif-proj"})
 	require.NoError(t, err)
-	env, err := c.storage.CreateEnvironment(ctx, &models.Environment{Name: "prod", ProjectID: proj.ID})
+	env, err := c.StorageForTesting().CreateEnvironment(ctx, &models.Environment{Name: "prod", ProjectID: proj.ID})
 	require.NoError(t, err)
 
 	labels := []string{"confidential", "confidential", "internal", "internal", "internal", "public", ""}
 	for i, lbl := range labels {
-		_, err := c.storage.CreateSecret(ctx, &models.SecretNode{
+		_, err := c.StorageForTesting().CreateSecret(ctx, &models.SecretNode{
 			Name:           "sec-" + string(rune('a'+i)),
 			ProjectID:      proj.ID,
 			EnvironmentID:  env.ID,
@@ -167,25 +167,25 @@ func TestGetProjectStats_RotationHealth(t *testing.T) {
 	ctx := context.Background()
 
 	fixed := time.Date(2026, 7, 19, 12, 0, 0, 0, time.UTC)
-	c.now = func() time.Time { return fixed }
+	c.SetClockForTesting(func() time.Time { return fixed })
 
-	proj, err := c.storage.CreateProject(ctx, &models.Project{Name: "rotation-proj"})
+	proj, err := c.StorageForTesting().CreateProject(ctx, &models.Project{Name: "rotation-proj"})
 	require.NoError(t, err)
-	env, err := c.storage.CreateEnvironment(ctx, &models.Environment{Name: "prod", ProjectID: proj.ID})
+	env, err := c.StorageForTesting().CreateEnvironment(ctx, &models.Environment{Name: "prod", ProjectID: proj.ID})
 	require.NoError(t, err)
 
 	// Create two secrets: one recently rotated (ok), one long-overdue.
 	recentRotatedAt := fixed.Add(-5 * 24 * time.Hour)    // 5 days ago
 	overdueRotatedAt := fixed.Add(-200 * 24 * time.Hour) // 200 days ago
 
-	_, err = c.storage.CreateSecret(ctx, &models.SecretNode{
+	_, err = c.StorageForTesting().CreateSecret(ctx, &models.SecretNode{
 		Name: "recent", ProjectID: proj.ID, EnvironmentID: env.ID,
 		Type: "password", IsSecret: true,
 		LastRotatedAt: &recentRotatedAt,
 		CreatedAt:     recentRotatedAt, UpdatedAt: fixed,
 	})
 	require.NoError(t, err)
-	_, err = c.storage.CreateSecret(ctx, &models.SecretNode{
+	_, err = c.StorageForTesting().CreateSecret(ctx, &models.SecretNode{
 		Name: "overdue", ProjectID: proj.ID, EnvironmentID: env.ID,
 		Type: "password", IsSecret: true,
 		LastRotatedAt: &overdueRotatedAt,
@@ -195,7 +195,7 @@ func TestGetProjectStats_RotationHealth(t *testing.T) {
 
 	// A 90-day project-scoped rotation policy covering both secrets.
 	pID := proj.ID
-	require.NoError(t, c.storage.CreateRotationPolicy(ctx, &models.RotationPolicy{
+	require.NoError(t, c.StorageForTesting().CreateRotationPolicy(ctx, &models.RotationPolicy{
 		Name:            "90d policy",
 		Scope:           "project",
 		ProjectID:       &pID,
