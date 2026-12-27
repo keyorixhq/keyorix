@@ -22,6 +22,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/logging"
+	"github.com/keyorixhq/keyorix/internal/ratelimitmetrics"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -437,6 +438,27 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// AUTH-BUDGET-EXACT-1 (F2): the per-address failed-token budget is asked
+	// BEFORE the store lookup. Every lookup reserves a token, and with none
+	// left the request is refused here with no database work (see
+	// addrbudget.FailureLimiter). A cache hit above never gets here, so a
+	// client whose valid token is cached is served even while another client
+	// behind the same address keeps the budget spent.
+	ticket, admitted := globalTokenAuthFailureLimiter.Admit(hostOnly(r.RemoteAddr))
+	if !admitted {
+		ratelimitmetrics.Reject(ratelimitmetrics.FailedAuthIP)
+		tooManyRequestsResponse(w, "too many invalid token attempts")
+		return
+	}
+	// A lookup that panics (recovered further out) settles nothing below:
+	// hand the reserved token back, as the gRPC interceptor does.
+	settled := false
+	defer func() {
+		if !settled {
+			globalTokenAuthFailureLimiter.Refund(ticket)
+		}
+	}()
+
 	// Slow path: DB lookup. Capture the start time BEFORE the DB read so a
 	// concurrent revoke landing during validation is recognized as "after" us and
 	// can't be resurrected by our positive cache write (see cacheSetValidated).
@@ -463,6 +485,8 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 			// many legitimate callers sharing one NAT/egress IP retrying during a
 			// shared blip would otherwise trip tokenAuthFailureBurst and start
 			// getting 429'd once the backend is already healthy again.
+			settled = true
+			globalTokenAuthFailureLimiter.Refund(ticket)
 			serviceUnavailableResponse(w, "authentication temporarily unavailable, please retry")
 			return
 		}
@@ -470,13 +494,18 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 		cacheSet(key, tokenCacheEntry{userCtx: nil, expiresAt: time.Now().Add(invalidTokenTTL)})
 		// Rate-limit by source IP: after tokenAuthFailureBurst failures the IP is
 		// throttled at 1 failure/s to mitigate token brute-forcing (PAT-003).
-		if !recordTokenAuthFailure(hostOnly(r.RemoteAddr)) {
+		settled = true
+		if !globalTokenAuthFailureLimiter.Fail(ticket) {
+			ratelimitmetrics.Reject(ratelimitmetrics.FailedAuthIP)
 			tooManyRequestsResponse(w, "too many invalid token attempts")
 			return
 		}
 		unauthorizedResponse(w, "Invalid or expired token")
 		return
 	}
+	// The store judged the token valid: a token Admit reserved goes back.
+	settled = true
+	globalTokenAuthFailureLimiter.Refund(ticket)
 
 	// Session tokens (not PAT / machine / OIDC-JWT — same prefix check as
 	// impersonation resolution below) get extra slow-path handling.

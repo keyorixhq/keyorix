@@ -152,6 +152,14 @@ Format: `INV-MW-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   #G19 (the sweep previously ran full O(n) on every failed attempt). Guard: `rate_limit.go`
   lines ~140-189; `rate_limit_test.go` (`TestIPFailureLimiter_StillEnforcesBudget`,
   `TestIPFailureLimiter_SweepAmortized`).
+  Note, 2026-12-26 (AUTH-BUDGET-EXACT-1): `ipFailureLimiter` and its sweep are replaced by
+  `addrbudget.FailureLimiter` (`globalTokenAuthFailureLimiter`): a hard cap of 100,000 keys
+  with least-recently-used eviction, and entries dropped once refilled, so no sweep exists and
+  the map cannot grow with the distinct-address count. `TestIPFailureLimiter_SweepAmortized` is
+  gone; the bound is guarded by `internal/addrbudget`
+  `TestFailureLimiter_HardCapEvictsLeastRecentlyUsed` and
+  `TestFailureLimiter_RefilledEntriesAreDropped`. The budget is now asked before the lookup:
+  `INV-MW-failed-token-budget-before-lookup`.
 - **INV-MW-17** `MaxBodyBytes`: every request body is capped via `http.MaxBytesReader`; a cap
   ≤0 disables it explicitly (a deliberate passthrough, not an accident). Guard:
   `body_limit.go` lines ~10-19; `body_limit_test.go` (`TestMaxBodyBytes_RejectsOversize`,

@@ -29,6 +29,7 @@ import (
 // and registers it in internal/testutil/srcpath/corefamily.d
 // (TestCoreDepsAfterSplitAreRegisteredLeavesGuard).
 var coreProductionKeyorixDeps = []string{
+	"internal/addrbudget",
 	"internal/anomaly",
 	"internal/besteffort",
 	"internal/core/certparse",
@@ -63,6 +64,9 @@ var coreProductionKeyorixDeps = []string{
 // re-review N4: following R2's message alone let a kernel file leave core
 // for a leaf no source guard scanned.
 var coreDepsBeforeSplit = []string{
+	// AUTH-BUDGET-EXACT-1: the bounded per-address failure-budget table (stdlib only); written
+	// for this PR, never held core code.
+	"internal/addrbudget",
 	"internal/besteffort",
 	"internal/core/certparse",
 	"internal/core/dsn",

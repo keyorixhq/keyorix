@@ -112,6 +112,11 @@ Format: `INV-GRPC-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   not shared state with the HTTP one. Guard: `interceptors/rate_limit.go`;
   `interceptors/rate_limit_test.go` (substantial, ~16KB — cite specific test names before
   relying on a particular one).
+  Note, 2026-12-26 (AUTH-BUDGET-EXACT-1): `grpcIPFailureLimiter` is replaced by
+  `globalGRPCTokenAuthFailureLimiter`, an `addrbudget.FailureLimiter` (still separate state from
+  the HTTP one): capped at 100,000 peers with least-recently-used eviction, keyed by
+  `addrbudget.Key`, asked before the store lookup
+  (`INV-GRPC-failed-token-budget-before-lookup`). Its sweep tests are gone with the sweep.
 - **INV-GRPC-12** The recovery interceptor catches a panic raised by a DOWNSTREAM interceptor
   in the chain, not only a panic in the final handler — interceptor chain ORDER matters
   (recovery must wrap everything registered after it). Guard: `interceptors/recovery.go`;

@@ -380,13 +380,14 @@ func authBudgetProgram(t *testing.T, w *authBudgetWorldT, prog []byte) {
 }
 
 // authBudgetCanon is the stored spelling of a bucket label: written out here, not
-// derived from CanonicalIP.
+// derived from CanonicalIP. A non-mapped IPv6 address is stored as its /64 network
+// (AUTH-BUDGET-EXACT-1 F3), so every spelling of ::1 is the one key "::/64".
 func authBudgetCanon(bucket string) string {
 	switch bucket {
 	case "A":
 		return "10.0.0.1"
 	case "B":
-		return "::1"
+		return "::/64"
 	case "C":
 		return "192.168.1.1"
 	case "E":

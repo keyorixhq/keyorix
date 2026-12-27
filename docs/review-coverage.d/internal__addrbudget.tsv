@@ -1,0 +1,1 @@
+internal/addrbudget	none	-	AUTH-BUDGET-EXACT-1 (2026-12-26): new package, the per-address key (IPv4 as is, IPv4-mapped as IPv4, IPv6 by /64) and the capped LRU failed-token budget used by server/middleware and server/grpc/interceptors; tests and a mutation run by the authoring session only (TestKey, TestFailureLimiter_*), no independent adversarial pass yet	pending

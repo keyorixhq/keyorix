@@ -25,6 +25,12 @@
 // fix changes the SIZE of the exploitable window from "however long the
 // slow credential check takes" (bcrypt, deliberately ~tens of
 // milliseconds) down to "however long decode takes" (sub-millisecond).
+//
+// Correction, AUTH-BUDGET-EXACT-1 (2026-12-26): shrinking the window was not
+// closing it. A simultaneous burst still ran 30 to 99 credential checks per
+// window (report F1). The reservation is now the check (core.AdmitLoginAttempt:
+// insert, count the others, release and refuse when over), and the ceiling is
+// asserted exactly, per round, in the test below.
 package handlers
 
 import (
@@ -87,16 +93,17 @@ func runLoginBurst(t *testing.T, h *AuthHandler, ip string, burst int) (unauthor
 // made it flaky — see the note at the end of this function. It now covers the
 // load-shape properties only; the ceiling itself is asserted exactly in
 // login_rate_limit_reserve_interleaving_test.go.
+//
+// AUTH-BUDGET-EXACT-1 (2026-12-26): the ceiling is now asserted here too, per
+// round: at most LoginMaxAttempts of each burst reach the credential check.
+// The deterministic tests below proved a slot is taken before the check, not
+// that the check and the slot were one step; they were not, and a
+// simultaneous burst ran 30 to 99 checks per window (report F1). With the
+// reservation as the check (core.AdmitLoginAttempt) the bound is exact, not
+// statistical, so it holds under -race as well and the -race skip is gone. The
+// same bound on the production storage factory, SQLite and PostgreSQL:
+// login_budget_exact_concurrency_test.go.
 func TestLogin_ConcurrentBurst_RateLimitBoundsCredentialChecks(t *testing.T) {
-	if raceDetectorActive {
-		// -race instruments every memory access, slowing execution enough to
-		// change the relative timing between the DB-backed reserve and the
-		// bcrypt credential check this test depends on — confirmed
-		// empirically to flake under -race even against the fixed code. See
-		// login_rate_limit_reserve_race_test.go.
-		t.Skip("timing-sensitive concurrency test flakes under -race (see comment); the fix itself " +
-			"is red/green-verified manually, see docs/findings/2026-09-20-FINDING-login-lockout-mfa-recheck.md")
-	}
 	h := NewAuthHandler(freshCoreS12(t), false)
 
 	const burst = 30
@@ -121,6 +128,9 @@ func TestLogin_ConcurrentBurst_RateLimitBoundsCredentialChecks(t *testing.T) {
 		unauthorized, tooMany, other := runLoginBurst(t, h, ip, burst)
 		t.Logf("round=%d ip=%s unauthorized(reached credential check)=%d too_many_requests=%d other=%d",
 			round, ip, unauthorized, tooMany, other)
+		assert.LessOrEqual(t, unauthorized, int64(core.LoginMaxAttempts),
+			"round %d: %d of %d concurrent wrong-password logins from one address reached the credential check; the budget is %d",
+			round, unauthorized, burst, core.LoginMaxAttempts)
 		totalUnauthorized += unauthorized
 		totalTooMany += tooMany
 		totalOther += other
@@ -158,6 +168,4 @@ func TestLogin_ConcurrentBurst_RateLimitBoundsCredentialChecks(t *testing.T) {
 	// 150-request burst through the real handler and require that every single
 	// response is a clean 401 or 429 (no 500, no panic, no torn state), which
 	// sequential-dispatch interleaving by construction never exercises.
-	t.Logf("ceiling property is asserted exactly by TestLogin_ExhaustedBudgetRefusesWhileChecksStillInFlight; " +
-		"this test now covers only the load-shape properties (no 5xx under a simultaneous burst, limiter has effect)")
 }
