@@ -345,6 +345,9 @@ func TestOracleAByDesign_RowsAreFullyAttributed(t *testing.T) {
 // left as decoration, because a reader seeing it reasonably concludes the
 // oracle still flags that case.
 func TestOracleAByDesign_RowsAreLoadBearing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+	}
 	for _, e := range oracleAByDesignErrors {
 		label := fmt.Sprintf("%s/%s/%s", e.op, e.method, e.kind)
 		t.Run(label, func(t *testing.T) {

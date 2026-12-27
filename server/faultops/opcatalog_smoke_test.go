@@ -10,6 +10,9 @@ import (
 // fresh, fault-free world, it must actually succeed. An operation that can't
 // even complete cleanly would make every fuzz finding involving it uninterpretable.
 func TestOpCatalog_SucceedsWithNoFaultArmed(t *testing.T) {
+	if testing.Short() {
+		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+	}
 	for _, op := range opCatalog {
 		t.Run(op.Key, func(t *testing.T) {
 			w := newFaultWorld(t, nil)
