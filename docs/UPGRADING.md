@@ -3685,6 +3685,237 @@ not configuration keys.
 all of them and keeps signing in with them; to add another it must first delete passkeys until it
 holds fewer than 20. A client that registers passkeys with names over 64 characters must shorten them.
 
+## 6zzzzk. Schema epoch 17: leases record their issuer, and agent identities get short leases
+
+**Who is affected.** Every install, at the schema level; behaviour changes only for
+machine identities of type `agent` (ADR-061 Amendment 1).
+
+**What changes.**
+
+- The upgrade adds two nullable columns to the dynamic-secret lease table:
+  `issued_by_user_id` and `issued_by_machine_identity_id` (indexed). The schema
+  epoch moves to 17 and the compatibility floor stays at 16, so a binary of the
+  previous release still starts against an upgraded database (mixed versions
+  mid-rollout, or a one-release rollback); it ignores the new columns, and the
+  agent lease rules below do not apply on it. Leases that exist before the upgrade,
+  or that an older binary issues, keep empty columns: they stay
+  revocable through the existing revoke and revoke-all routes, but no identity
+  can revoke them through the new revoke-own route.
+- An `agent` identity issues a lease from a config with
+  `POST /api/v1/dynamic-secrets/issue?ref=<project>/<environment>/<config>` when a
+  role granted to it there lists `dynamic_secrets.lease` (the `project_agent`
+  role does). An admin role, `secrets.write` or the bypass flag does not let an
+  agent lease. Users and other machine identities may use the route with
+  `dynamic_secrets.lease` or `secrets.write`, as on the existing issue route.
+- A lease issued by an `agent` identity lasts 900 seconds unless it asks for
+  less, and never more than 3600 seconds. An `agent` identity cannot renew a
+  lease (403), and can revoke only the leases it issued, on every revoke route:
+  an agent that also holds an admin role no longer revokes other identities'
+  leases or runs revoke-all.
+- `GET /api/v1/agent/access` shows an `agent` identity which secret references it
+  may read and which dynamic configs it may lease from; any other caller gets 403.
+
+**What to do.** Nothing for users, service, CI or `automation` identities. If an
+`agent` identity was used to renew leases or to revoke other identities' leases,
+use a non-agent identity for that.
+
+## 6zzzzl. AWS IAM rotation at the two-key limit
+
+An IAM user can hold at most two access keys. When a user is already at that limit, the `aws-iam`
+rotation backend now frees a slot only by deleting an **Inactive** key. Before, it deleted the
+oldest key (or, failing that, the first listed) before creating the new one.
+
+If both keys are Active the rotation fails without deleting or creating anything, and the error says
+so. Deactivate or delete one access key for that user in AWS IAM (the one no longer in use), then
+retry the rotation (on demand, or on the next scheduled run). Users with at most one key, or with an
+Inactive key, rotate exactly as before. The `gcp-service-account` and `azure-app` backends are
+unchanged.
+
+## 6zzzzm. Keyorix Connect accepts `connect.read` held in the connector's owning project
+
+Up to now, the Keyorix Connect read routes (`GET /api/v1/connect/connectors`,
+`POST /api/v1/connect/{name}/secret:read`, gRPC `ConnectService.ListConnectors` and
+`ConnectService.ReadSecret`) required `connect.read` at the global scope. As a
+result, machine identities, which hold roles only in their own project, could
+never use Connect. Now `connect.read` held in the project that owns a
+`scope: project` connector also passes, for that project's connectors only. This
+is the behaviour ADR-082 describes.
+
+What changes on upgrade:
+
+- **Nobody gains access by default.** Only `admin` and `system_admin` list
+  `connect.read`, both at the global scope. No built-in project role does, and the
+  permission bypass of `project_admin` does not count. Access through the project
+  scope exists only where an administrator assigns a role that lists
+  `connect.read` in a project.
+- **Global holders see no change.** They still list and read every connector their
+  ownership allows.
+- **Machine identities can use Connect** once their role in their project lists
+  `connect.read`, for that project's connectors.
+- **A personal access token restricted to a project** now reaches that project's
+  connectors when its owner holds `connect.read` there or globally. Before, such a
+  token was refused on every Connect route.
+- **Project MFA applies.** For access through the project scope, the owning
+  project's MFA policy applies (ADR-037).
+- **The refusal text changed.** The 403 (REST) and `PermissionDenied` (gRPC) text
+  now reads:
+  `Insufficient permissions: Keyorix Connect needs the connect.read permission, held at global scope or in the project that owns the connector, through a role that lists connect.read. No built-in project role includes it; ask an administrator to grant it.`
+  It is the same for another project's connector and for a connector that does
+  not exist. A script that matches the text should match the status code (403)
+  instead.
+
+Who can read what, and how to grant it: [Keyorix Connect access](operator/connect-access.md).
+
+## 6zzzzn. A redis or mongodb admin_dsn that names no host is refused when edited or created
+
+A dynamic-secret `admin_dsn` for a redis or mongodb backend with no host in the address (`redis://`, `rediss://:6379/0`, `mongodb:///db`) is refused with HTTP 400 `admin_dsn names no host: ...` when the config is created or its `admin_dsn` is edited. Such a DSN could never issue a lease: the client library fills in `localhost` and the egress guard refuses it. Give the host (`host:port`, or a comma-separated host list for mongodb).
+
+Nothing stored is changed or deleted. At startup the log lists each stored config like this as `WARNING: dynamic secrets: config <id> stores a redis admin_dsn that names no host` (config ids only, the first 20, then a count); issue from it was already failing. Replace its `admin_dsn` with `PATCH /api/v1/dynamic-secrets/configs/{id}/admin-dsn`. A stored plaintext redis or mongodb `admin_dsn` (no `rediss://` / `tls=true`) is refused the same way when edited; see "Plaintext redis/mongodb and hostless postgres/mysql admin_dsn refused at save".
+
+## 6zzzzo. Plaintext redis/mongodb and hostless postgres/mysql admin_dsn refused at save
+
+A dynamic-secret `admin_dsn` that could never issue a lease is now refused when it is created or edited, with HTTP 400, instead of being stored:
+
+- **redis or mongodb without TLS** (`redis://...`, `mongodb://...` without `tls=true`). Use `rediss://` or `tls=true` (`mongodb+srv://` already implies TLS). The message names the option and the fix, not the host: `admin_dsn option "no TLS (redis://)" is not allowed for redis backends: it can connect without TLS; use rediss://, or the operator can set dynamic_secrets.insecure_allow_plaintext_dynamic_secret_transport` (mongodb: `"no TLS (tls=true missing)"`, `set tls=true`). An issue from a stored config like this is now refused by Keyorix with the same message and HTTP 409 (before: HTTP 502 with a generic message, when the connection was refused). With that operator setting a plaintext save is accepted and audited as `dynamic_secret.config_insecure_transport`.
+- **New with the operator setting: every lease issued from a plaintext redis or mongodb config writes a `dynamic_lease.insecure_transport` audit event, and the issue fails closed when that event cannot be written** (`ErrMutationAuditUnavailable`, nothing is minted), as it already did for postgres and mysql. Before, the engine only logged a WARNING. If the audit store is unavailable, such issues now fail until it is back.
+- **postgres or mysql with no host** (`u:p@tcp()/db`, `u:p@/db`, `postgres:///db`, a key-value DSN without `host=`), with the message `admin_dsn names no host: ...`. Name the host; a unix socket path (`host=/var/run/postgresql`, `u:p@unix(/run/mysqld/mysqld.sock)/db`) counts.
+
+Nothing stored is changed or deleted. At startup the log lists the stored configs that would be refused: plaintext redis/mongodb ones as `SECURITY: dynamic secrets: config <id> stores an admin_dsn ...` lines (issue from them already failed), hostless postgres/mysql ones as `WARNING: dynamic secrets: config <id> stores a <backend> admin_dsn that names no host` (the first 20, then a count). Replace the `admin_dsn` of each with `PATCH /api/v1/dynamic-secrets/configs/{id}/admin-dsn`.
+
+A revoke of a lease on a mysql config whose password contains the text `compress=true` no longer fails.
+
+## 6zzzzp. `keyorix-k8s-sync`: a 403 or an environment-list problem no longer removes a synced Secret
+
+Before, the agent removed the synced key (and, with no key left, the whole target Secret,
+with the default `pruneOnRevoke: true`) on any HTTP 403 and when the configured environment
+was missing from the server's environment list. A proxy or ingress answering 403, a token
+used from a network it is not allowed from, a misspelt environment name, an empty or
+filtered list, or a login page served instead of the API could delete a live Secret. With
+one target the mass-revocation breaker did not protect it.
+
+Now the only answer that removes a synced copy is an HTTP 404 on the secret lookup or the
+value read whose body carries `details.reason: "secret_not_found"` (the secret was deleted,
+or this agent may no longer see it). A 403 of any kind, a 404 without that reason, and an
+environment list that is a 404, lacks the environment or is not a well-formed list leave the
+target Secret byte for byte as it is. The target is counted `failed`, retried with backoff,
+and every pass logs `nothing was removed` and what to check.
+
+What you may need to do: if you relied on removing an agent's grant to clear the cluster
+copy, delete the secret in Keyorix instead, or remove the mapping (with `cleanup` on). Watch
+the `failed` outcome (`keyorix_k8s_sync_secrets_total{outcome="failed"}`) to see a target
+that is denied or misconfigured. Agent and server come from the same release; nothing in the
+configuration changes. See [k8s-sync](k8s-sync.md) and the 2026-12-21 amendment of
+[ADR-133](adr-133-k8s-sync-resolve-secret-by-name.md).
+
+## 6zzzzq. `keyorix-k8s-sync`: agent and server must come from the same release
+
+The agent used to find a secret's id by listing the whole environment page by page. It now asks
+the server once, `GET /api/v1/secrets/by-name?name=...&project_id=...&environment_id=...`, then
+reads the value as before ([ADR-133](adr-133-k8s-sync-resolve-secret-by-name.md)). A sync pass
+makes at most three requests per mapping, however many secrets the environment holds.
+
+What you must do: upgrade the Keyorix **server first** (or in the same step), then the agent.
+Agent and server must come from the same release; the chart `keyorix-k8s-sync` follows the
+server release, so installing both from the same release satisfies this. Nothing changes in the
+agent's configuration, token or permissions: the new request needs the same `secrets.read` scope
+as the list it replaces.
+
+How the agent reads a 404: it treats it as "the secret is gone" (and, with the default
+`pruneOnRevoke: true`, drops the key from the target Secret, removing the Secret when no key is
+left) only when the server says so with the reason `secret_not_found` in the 404 body. A 404
+without that reason (a server that does not know the lookup route, a proxy, a wrong `keyorix_url`
+path) is a plain error: the agent reports that the server did not recognise the request, counts
+the target as failed, and removes and changes nothing. Against such a server the agent fails the
+same way on every pass until the server is upgraded; the synced Secrets stay as they are. The
+other side of this: on a server that does not send the reason, a secret that was really deleted
+is not pruned either.
+
+What you will see in the audit trail: one extra `secret.metadata_read` event ("looked up secret"
+in the activity view) per mapping per sync pass, next to the `secret.read` event the value read
+already writes. At the default 5 minute interval that is 288 extra events a day per mapping. They
+are not value reads: they do not count towards `total_reads` or the read-frequency anomaly rules,
+and they stay audited even with `insecure_audit_skip_reads` set.
+
+## 6zzzzr. `keyorix-mcp` needs an agent identity, and values are released by grant
+
+**Who is affected.** Anyone who runs `keyorix-mcp` (an AI assistant reading secrets) with a
+token that does not belong to an identity of type `agent`: a CI, service or `automation`
+machine identity, or a personal token. This was the documented setup before ADR-061
+Amendment 1 (`--type automation` or `--type service`, role `project_viewer`).
+
+**What changes.** The server refuses every value read that arrives with the
+`X-Keyorix-Client: keyorix-mcp/<version>` header from a non-agent identity: HTTP 403
+`McpRequiresAgentIdentity`. The assistant is told:
+
+```text
+this token is not an agent identity; create one with `keyorix machine create --name <name> --type agent --project <p>` and use its token
+```
+
+An `agent` identity also does not receive a static secret's value until an administrator
+grants it `project_agent_static_values`; until then it is refused with 403
+`SecretValueNotReleasedToAgent`, and the assistant is told the command to ask for. An old
+setup keeps listing secrets and stops returning values. Nothing else about the server,
+the CLI or CI tokens changes: a CI identity used directly (not through `keyorix-mcp`) is
+unaffected.
+
+**Move an existing setup** (as a project administrator, replacing `assistant` and `default`):
+
+1. Create the identity: `keyorix machine create --project default --name assistant --type agent`.
+2. Give it the baseline role: `keyorix machine grant-role assistant --project default --role project_agent`.
+3. Only if the assistant must read values, release them: `keyorix machine grant-role assistant --project default --role project_agent_static_values`.
+   This releases every static secret in the project the identity may read. A `restricted`
+   secret is never released to an agent while a restricted-secret gate is on.
+4. Issue a token to a file: `keyorix machine token issue assistant --project default --name mcp --expires-in-days 30 --output-file ./mcp.token`.
+5. In the assistant's configuration replace `KEYORIX_TOKEN` (or `KEYORIX_TOKEN_FILE`) with the new token.
+6. Revoke the old identity or token: `keyorix machine revoke <old-name> --project default --force`.
+
+**Upgrade the Keyorix server and `keyorix-mcp` together.** A `keyorix-mcp` of this release
+passes no value to the assistant when the server does not mark its response with
+`X-Keyorix-Agent-Policy: 1` ("the Keyorix server is older than this keyorix-mcp; upgrade the
+server"), because a server older than the release gate would hand out every value.
+
+Walk-through with real output: [howto-enable-mcp.md](howto-enable-mcp.md).
+
+## 6zzzzs. Kubernetes operator: a 403 no longer removes a synced Secret
+
+Before, the operator read every HTTP 403 on a value read without a recognised code as "access
+revoked" and, with the default `prunePolicy: Delete`, deleted the target Secret (reason
+`UpstreamSecretGone`). A WAF, an ingress, a proxy or a network rule answering 403 could delete
+a live Secret.
+
+Now the only answer that removes a synced copy is an HTTP 404 whose body carries
+`details.reason: "secret_not_found"` (the secret was deleted, or this token may no longer see
+it). A 403 of any kind leaves the target Secret byte for byte as it is, whatever
+`prunePolicy` says: `Ready=False` with the new reason `KeyorixAccessDenied` (the message says
+nothing was removed and what to check), one Warning Event `KeyorixAccessDenied`, the counter
+`keyorix_operator_access_denied_total`, and a retry with backoff. Schedule, max-reads,
+suspended and expired answers are unchanged.
+
+What you may need to do: if you relied on removing a workload's grant to clear the cluster
+copy, delete the secret in Keyorix instead, suspend it with *Also clear copies synced to
+Kubernetes clusters*, or delete the `KeyorixSecret`. An alert on `UpstreamSecretGone` no longer
+fires for a 403; alert on reason `KeyorixAccessDenied` or on
+`keyorix_operator_access_denied_total` to see a refused read. Nothing in the CRD or chart
+values changes. See [the operator guide](k8s-operator.md).
+
+## 6zzzzt. Kubernetes operator: operator and server must come from the same release
+
+The operator now treats an HTTP 404 from `GET /api/v1/secrets/value?ref=` as "the secret is
+gone" (and, with `prunePolicy: Delete`, deletes the target Secret) only when the 404 body
+carries `details.reason: "secret_not_found"`. The server adds that reason to the by-ref 404
+for a secret that does not exist; `error`, `message` and `code` keep their values.
+
+What you must do: upgrade the Keyorix **server first** (or in the same step), then the
+operator. Against an older server, a secret that was really deleted is no longer pruned: the
+`KeyorixSecret` shows `Ready=False`, reason `SyncError`, with a message saying the server did
+not recognise the request and that operator and server must come from the same release, and
+the operator retries with backoff. The target Secret keeps its last synced value until the
+server is upgraded. The same message appears behind a proxy or with a wrong `keyorixURL` path
+that answers 404; nothing is deleted in that case either.
+
+A 401 never wipes, and since #5977 a 403 never wipes either (see "Kubernetes operator: a
+403 no longer removes a synced Secret").
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker
