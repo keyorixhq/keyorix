@@ -1,0 +1,2 @@
+### Documentation
+- **Where a new `internal/core` test goes.** `CLAUDE.md` now says that a black-box test of `internal/core` goes in `internal/core/coretests` (using `StorageForTesting()`, `SetClockForTesting()`, `EffectiveNow()` and the `coretests/kit` package), and that tests needing unexported symbols, or pinned by a weight file, a ledger or closure row, a registry entry, a fuzz target or a Postgres gate, stay in package core. Docs only (ADR-121); replaces the planned report-only inflow check.
