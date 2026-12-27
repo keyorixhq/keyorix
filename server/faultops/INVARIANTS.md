@@ -9,6 +9,6 @@ are extended.
 New invariants go in `INVARIANTS.d/INV-FAULTOPS-<slug>.md` (one per file), not
 appended here.
 
-Format: `INV-FAULTOPS-<slug> <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
+Format: `INV-FAULTOPS-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)` (new entries as slug IDs, `INV-FAULTOPS-<kebab-slug>`).
 (This package uses only slug-ID fragments under `INVARIANTS.d/`; this file
 exists to declare the prefix and hold shared context.)
