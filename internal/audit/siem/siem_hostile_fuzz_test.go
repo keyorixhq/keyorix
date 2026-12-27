@@ -88,16 +88,6 @@ func hostileSIEMAcked(provider Provider, status int, body []byte, complete bool)
 // the harness writes no body for a 204, so the client has nothing to inflate.
 // Faults that stop the headers (hang, garbage, accept-close) do not qualify,
 // nor does any other status.
-// hostileFrameKeepsComplete reports whether a hostile.Program frame (1-based, 0 = none) is one
-// the harness never marks incomplete on its own.
-func hostileFrameKeepsComplete(frame int) bool {
-	switch frame {
-	case 0, 2, 4, 8, 9, 10, 11, 12:
-		return true
-	}
-	return false
-}
-
 func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
 	if rec.Complete {
 		return true
@@ -107,8 +97,21 @@ func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
 	// trailer-giant (frames[1,3,7,8,9,10,11], hostile/program.go) leave Complete untouched: they
 	// would count as whole without the encoding, so the encoding alone made the exchange
 	// incomplete and the client still read a whole 204.
-	encodingOnly := p.Fault == 0 && p.Enc > 0 && hostileFrameKeepsComplete(p.Frame)
+	// slow-drip (faults[4]) answers with its own well-formed Content-Length framing and never
+	// writes the frame, so only the encoding can have made the exchange incomplete there too.
+	slowDrip := p.Fault == 5
+	encodingOnly := p.Enc > 0 && ((p.Fault == 0 && hostileFrameKeepsComplete(p.Frame)) || slowDrip)
 	return rec.Active && rec.Status == 204 && rec.Redirect == 0 && (afterHeaders || encodingOnly)
+}
+
+// hostileFrameKeepsComplete reports whether a hostile.Program frame (1-based, 0 = none) is one
+// the harness never marks incomplete on its own.
+func hostileFrameKeepsComplete(frame int) bool {
+	switch frame {
+	case 0, 2, 4, 8, 9, 10, 11, 12:
+		return true
+	}
+	return false
 }
 
 func siemHostileRoutes(provider Provider) []hostile.Route {
@@ -235,6 +238,8 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 		{Route: 48, Occ: 0, Status: 4, Enc: 3, Frame: 2}, {Route: 48, Occ: 0, Status: 4, Enc: 3, Frame: 4},
 		{Route: 48, Occ: 0, Status: 4, Enc: 3, Frame: 10}, {Route: 48, Occ: 0, Status: 4, Enc: 3, Frame: 11},
 		{Route: 48, Occ: 0, Status: 4, Enc: 3, Frame: 12},
+		{Route: 48, Occ: 0, Status: 4, Enc: 5, Fault: 5},           // CI-found: gzip-label-raw + slow-drip on a 204
+		{Route: 48, Occ: 0, Status: 4, Enc: 2, Fault: 5, Frame: 1}, // slow-drip ignores the frame
 	} {
 		for pi := range hostileSIEMProviders {
 			f.Add(append([]byte{byte(pi)}, hostile.Encode(p)...))
@@ -275,6 +280,9 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"204 gzip-bomb encoding + te-and-cl frame", rec(204, false), hostile.Program{Enc: 2, Frame: 8}, true},
 		{"204 gzip-corrupt encoding + close-delimited frame", rec(204, false), hostile.Program{Enc: 3, Frame: 9}, true},
 		{"204 encoding + frame", rec(204, false), hostile.Program{Enc: 2, Frame: 1}, false},
+		{"204 gzip-label-raw encoding + slow-drip", rec(204, false), hostile.Program{Enc: 5, Fault: 5}, true},
+		{"204 gzip-bomb encoding + slow-drip + frame", rec(204, false), hostile.Program{Enc: 2, Fault: 5, Frame: 1}, true},
+		{"204 slow-drip without encoding", rec(204, false), hostile.Program{Fault: 5}, false},
 		{"204 encoding + hang", rec(204, false), hostile.Program{Enc: 2, Fault: 4}, false},
 		{"200 gzip-bomb encoding", rec(200, false), hostile.Program{Enc: 2}, false},
 		{"204 hang", rec(204, false), hostile.Program{Fault: 4}, false},
