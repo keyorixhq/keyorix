@@ -24,7 +24,7 @@ func TestRevokeUserSessions(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Session{}, &models.AuditEvent{}, &models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
 		&models.Project{}, &models.Environment{})) // the admin-rank ceiling's grant listing joins both (#4025)
-	c := &KeyorixCore{storage: store.NewLocalStorage(db), now: time.Now}
+	c := bareCoreForTest(store.NewLocalStorage(db), time.Now)
 	ctx := context.Background()
 
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "admin", Email: "a@t.com"}).Error)
@@ -48,11 +48,11 @@ func TestRevokeUserSessions(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 2, n)
 
-		left, err := c.storage.ListSessionsByUser(ctx, 2)
+		left, err := c.StorageForTesting().ListSessionsByUser(ctx, 2)
 		require.NoError(t, err)
 		assert.Empty(t, left, "target has no sessions left")
 
-		other, err := c.storage.ListSessionsByUser(ctx, 3)
+		other, err := c.StorageForTesting().ListSessionsByUser(ctx, 3)
 		require.NoError(t, err)
 		assert.Len(t, other, 1, "bystander's session untouched")
 
@@ -63,7 +63,7 @@ func TestRevokeUserSessions(t *testing.T) {
 	})
 
 	t.Run("the account state is unchanged (force-logout, not suspend)", func(t *testing.T) {
-		u, err := c.storage.GetUser(ctx, 2)
+		u, err := c.StorageForTesting().GetUser(ctx, 2)
 		require.NoError(t, err)
 		assert.NotEqual(t, AccountSuspended, u.AccountState)
 	})
@@ -108,7 +108,7 @@ func TestRevokeUserSessions_EvictsImpersonationSessionsStarted(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Session{}, &models.AuditEvent{}, &models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
 		&models.Project{}, &models.Environment{})) // the admin-rank ceiling's grant listing joins both (#4025)
-	c := &KeyorixCore{storage: store.NewLocalStorage(db), now: time.Now}
+	c := bareCoreForTest(store.NewLocalStorage(db), time.Now)
 	ctx := context.Background()
 
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "admin", Email: "a@t.com"}).Error)

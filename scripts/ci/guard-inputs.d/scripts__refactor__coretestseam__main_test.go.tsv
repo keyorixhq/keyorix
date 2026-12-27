@@ -1,0 +1,1 @@
+scripts/refactor/coretestseam/main_test.go	!**	reads only its own testdata fixture; the go.mod it names is a throwaway module file it writes into t.TempDir(), not the repo go.mod

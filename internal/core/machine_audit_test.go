@@ -14,7 +14,7 @@ import (
 var machineAuditFixed = time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
 
 func newMachineAuditCore(store *MockStorage) *KeyorixCore {
-	return &KeyorixCore{storage: store, now: func() time.Time { return machineAuditFixed }}
+	return bareCoreForTest(store, func() time.Time { return machineAuditFixed })
 }
 
 func TestGetMachineAuditReport_Empty(t *testing.T) {
