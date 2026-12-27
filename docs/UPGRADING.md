@@ -3421,6 +3421,270 @@ nothing. A row that cannot be decrypted fails the dry run the same way it would 
 No operator step is required. To close the exposure without a DEK rotation, run the dry run, then
 `upgrade-aad`, with the server stopped.
 
+## 6zzzu. Authentication budgets: exact under concurrency, counted per IPv6 /64
+
+Nothing to configure. What changes for operators and clients:
+
+- **IPv6 clients are counted by their /64.** The login (10 failed attempts per 15 minutes),
+  password-reset (5) and SSO-start (20) budgets, the failed-token budget (burst 10, then 1 per
+  second) and the per-principal limiter's fallback for a request without a principal now key an
+  IPv6 address by its /64. Clients that share a /64 share these budgets. IPv4 is unchanged; an
+  IPv4-mapped address (`::ffff:192.0.2.1`) counts as its IPv4 address. Audit events still
+  carry the full address.
+- **`keyorix-server admin clear-login-lockout --ip <IPv6 address>`** clears the budget of the
+  address's /64 and says so: `cleared N counted login attempt(s) for IP 2001:db8:9:1::abc
+  (counted under 2001:db8:9:1::/64)`. Attempts recorded before the upgrade under a full IPv6
+  address no longer count toward any budget (the count now reads the /64 key) and expire with
+  their 15-minute window, so an IPv6 client starts the upgraded server with an unspent budget.
+- **Simultaneous bursts get at most the budget through.** A burst of login, password-reset or
+  SSO-start requests from one address used to pass the budget check together; now at most the
+  limit of them reach the credential check and the rest get 429 at once. A burst larger than
+  what is left can get fewer than the limit through. Requests one after another are admitted
+  up to the limit, as before. A client that fires parallel logins from one address may see
+  429 sooner than before.
+- **Failed-token 429 comes before the lookup.** Every request whose token is not cached
+  reserves one unit of the failed-token budget before the database lookup and hands it back
+  when the token is valid; with none left it is answered 429 (gRPC `ResourceExhausted`)
+  without a lookup. So more than 10 simultaneous uncached lookups from one address or /64 get
+  429 until the ones in flight finish; cached tokens are unaffected. A legitimate client behind
+  the same address or /64 as such a caller may wait up to about a second, or get 429 and
+  retry, for each uncached token; a token it already used successfully is served from the
+  cache as before.
+- **Connections.** The server does not limit the number of connections; set per-client and
+  total limits at the load balancer and through the file-descriptor limit. See
+  [the timeouts matrix](security/production-hardening-matrix.d/timeouts.md).
+
+## 6zzzv. gRPC refuses a NUL character in a string field
+
+The REST API has always answered 400 for a NUL character (U+0000) in the path, query or body of an authenticated `/api/v1` request. The gRPC API now does the same: a NUL in any string field of an authenticated request (nested messages, repeated fields, map keys and values, and every message of a client stream) is answered `InvalidArgument` with the text `request contains a NUL character in field <name>`, before the service handler runs. The text names the field and never repeats the content. A request without valid credentials still gets `Unauthenticated`.
+
+Before, a NUL in such a field was accepted on SQLite and, on PostgreSQL, ended in `Internal` (SQLSTATE 22021).
+
+The secret value itself is exempt, as on REST: `CreateSecretRequest.value` and `UpdateSecretRequest.value` may contain a NUL. A client that sent a NUL in any other string field (a secret name, a tag, a metadata key or value, a filter) must stop sending it.
+
+## 6zzzw. Logout ends the step-up grant for restricted secrets
+
+With `classification.restricted_requires_mfa_stepup` on, reading a restricted secret needs an unexpired MFA step-up grant. The grant belongs to the user, not to one session. Until this release it outlived a logout for the rest of its window (15 minutes by default): a personal access token of the user, or another browser session, could still read restricted secrets after the user signed out.
+
+From this release, a logout (`POST /auth/logout`) and revoking one of your own sessions (`DELETE /api/v1/auth/sessions/{id}`, the Sessions page) delete every step-up grant of the user, the restricted-read grant and the re-authentication grant, in the same transaction as the session (ADR-135 D3). This happens also when the user has other live sessions.
+
+**What users and automation will see.** Other sessions of the user stay signed in. The next restricted-secret read from any of them, or from a PAT of the user, is refused with `403` (`Access denied`, the same answer as before the first step-up), until the user confirms the factor again (`POST /api/v1/auth/mfa/stepup`, or a passkey sign-in). A CI job that reads restricted secrets with a PAT under a step-up opened by a person now stops working when that person logs out. Reads of non-restricted secrets are not affected.
+
+**Audit.** The `auth.logout` and `session.revoked` rows now say that the user's step-up grants were ended. If the grant delete fails, the session is not deleted either and the request answers `500` (`503` while storage is unavailable), so the client can retry; a session is never ended with a grant left live.
+
+Nothing to configure. Revoking a user's sessions as an administrator does not end their step-up grants yet; ADR-135 leaves that open. The description of `classification.restricted_requires_mfa_stepup` in `docs/CONFIGURATION.md` says the same.
+
+## 6zzzx. A refused second-factor code now says how many attempts are left
+
+`POST /auth/mfa/verify` (the TOTP or recovery code after the password) used to refuse with
+`401 Invalid or expired code`. It now refuses with `401 Code not accepted.`, followed by the
+account's lockout status:
+
+- with attempts to spare: `Code not accepted. 4 attempts left before sign-in to this account is
+  locked for 1 minute.`, and `details` carries `attempts_remaining` and `lockout_seconds`;
+- once the account is locked: `Code not accepted. Sign-in to this account is locked; try again in
+  1 minute.`, with a `Retry-After` header (seconds) and `details` carrying `retry_after_seconds`
+  (and `locked_until` when the lock is stored).
+
+The wording does not say the code was wrong, because a correct code whose login could not be
+recorded (an audit outage) gets the same answer. The status is shown only on this step, which is
+reached after the password was verified; `POST /auth/login` still answers an unknown user, a wrong
+password and a locked account with the same `Invalid credentials`. With
+`security.login_lockout.insecure_disable_login_lockout: true` there is nothing to count, and the
+answer is the plain `Code not accepted.` with no `details` and no `Retry-After`.
+
+What to do: a script or client that matched the text `Invalid or expired code` must match the
+`401` status (or `Code not accepted`) instead. The `keyorix` CLI prints the server's message.
+
+## 6zzzy. A password containing a NUL character is refused
+
+The password policy now refuses any new password that contains a NUL (null, `\x00`)
+character, on every path that sets one: the first-admin `/system/init`, setup-link
+consume (`/auth/setup/consume`), user create, change-password and the admin
+password checks. This rule is not configurable and applies whatever `password_policy`
+you set.
+
+Why: the request-body filter rejects any JSON body that contains a NUL with a 400.
+A password set with one (possible through setup and init, which did not refuse it)
+could never be sent back as the current password for change-password or a
+re-authentication, so the account could not change its password or pass those checks.
+
+**Action for existing installs:** none unless a user already has such a password.
+That user still signs in only if their client can send the NUL; if they are locked
+out of change-password or re-authentication, an administrator issues them a new
+server-generated one-time password with `keyorix user reissue-one-time-password <user>`.
+They sign in with it and must change their password at that login, and the new
+password goes through the refusing policy. An administrator stuck on their own
+account uses `keyorix-server admin recover-admin`. No data migration is needed or
+performed.
+
+## 6zzzz. Peer tokens of machines suspended or revoked before the lineage sweep
+
+Suspending or revoking a machine identity now revokes every token its credentials issued for a
+peer machine, and so does the suspension a project delete cascades to (AUTHN-LINEAGE-TAILS-1 and
+-2). The sweep runs when the transition happens. Upgrading does not run it for transitions that
+already happened, so a peer token issued by a machine that was suspended or revoked on an earlier
+build stays valid, and reactivating the issuer or restoring its project does not change that. Tokens
+issued on v0.97.0 carry no link to their issuer at all and cannot be found by any sweep.
+
+If you suspended or revoked a machine identity that had issued tokens for other machines, list its
+issuances with `keyorix audit search --action machine_identity.token_issued --actor <machine name>`
+and revoke the tokens of each peer it names with `keyorix machine token list <peer> --project
+<project>` and `keyorix machine token revoke <peer> <token-id> --project <project>`. The full
+entry, with what each command shows, is in
+[known-limitations.md](operator/known-limitations.md#machine-identities).
+
+## 6zzzza. A role grant at a missing or deleted project or environment is refused
+
+A project- or environment-scoped role grant now needs the project, and the environment when
+one is given, to exist and not be deleted at the moment the grant commits. Otherwise the
+server refuses it with HTTP 409 (gRPC `FailedPrecondition`) and writes nothing. This covers
+adding a project member, changing a member's role, granting a role directly, approving an
+access request and accepting an invitation at such a scope. Before this release the grant
+row was written and authorized nothing until the project was restored, when it became live
+with no one deciding it again.
+
+Global grants are not affected. If an automation granted roles at project ids it had not
+created yet, create the project first.
+
+Enabling a dynamic-secret config under a deleted project was already refused; it is now also
+refused when the delete commits while the enable is in flight. Disabling is never refused.
+
+## 6zzzzb. SAML: an assertion with several different e-mail addresses is refused
+
+**What changed.** Before, when a SAML assertion carried more than one value in the e-mail
+attribute (several attributes with the configured e-mail name, or one attribute with several
+values), Keyorix silently used one of them, chosen by the order the IdP wrote the attributes in.
+With `sso.providers[].trust_asserted_email` that order decided which account the login linked to. Keyorix now
+refuses the login when those values name two different addresses (compared after Unicode NFC
+normalisation and lower case). Values that differ only in case, Unicode form or surrounding
+blanks are one address and stay accepted. The refusal applies to every login of that assertion,
+also when the account is found by the NameID.
+
+**What you see.** The browser gets the usual generic "invalid SAML response" error. The server
+log says why, without the addresses:
+
+```
+saml: provider "<name>": response refused: saml: assertion carries several distinct email values (after NFC and lower case) in its email attributes; the IdP must send one address
+```
+
+**What to do if your IdP sends several addresses.** Fix it on the IdP side, so that the attribute
+Keyorix reads as the e-mail (`sso.providers[].saml.email_attribute`, by default
+`http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`) carries exactly one address:
+
+- Map the e-mail claim to a single-valued source attribute (the primary address, for example the
+  user principal name or the `mail` attribute), not to a multi-valued one such as proxy
+  addresses or aliases.
+- Remove duplicate claim rules that emit the e-mail attribute twice from different sources.
+- If the IdP must keep sending the other addresses, send them under another attribute name and
+  leave the e-mail attribute with the primary address only.
+
+Check with your IdP's SAML tracer (or the browser's SAML developer tools) that the assertion has
+one `Attribute` with that name and one `AttributeValue` in it, then retry the login.
+
+## 6zzzzc. Secret lists refuse a session without a second factor when a returned row belongs to a project that requires MFA
+
+**What changes.** For a project with `require_mfa` set, `GET /api/v1/secrets/{id}` already
+answered 403 `ProjectMFARequired` to an interactive session that had not confirmed a second
+factor. The lists that can return rows of several projects now answer the same way when any
+row they would return belongs to such a project: `GET /api/v1/secrets`,
+`/api/v1/groups/{id}/shared-secrets`, `/api/v1/groups/{id}/shares`,
+`/api/v1/secrets/quota-report`, `/api/v1/secrets/inventory.csv`,
+`/api/v1/secrets/name-conformance`, `/api/v1/secrets/usage/most-accessed`,
+`/api/v1/secrets/usage/unused`, `/api/v1/folders`, `/api/v1/rotation-policies`,
+`/api/v1/rotation-policies/evaluate`, `/api/v1/rotation-policies/status` and
+`/api/v1/rotation-calendar`. The whole response is refused; rows are not filtered out. This
+matches the gRPC `ListSecrets`.
+
+**Who sees it.** Only interactive sessions without a confirmed second factor (for example an
+SSO login, or an account that enrolled after signing in), and only while a project in the
+result requires MFA. PATs and machine tokens are not affected, and nothing changes for a
+deployment where no project sets `require_mfa`.
+
+**What to do.** Confirm the second factor for the session (`POST /api/v1/auth/mfa/stepup` with
+an authenticator code, `keyorix mfa stepup` in the CLI, or passkey re-authentication; a
+recovery code does not confirm the session), or enrol one first. A script that lists as such a
+session can pass `project_id=` for a project that does not require MFA, or use a PAT.
+
+## 6zzzzd. Sessions end at the configured ceiling; MFA-required projects need a second-factor session
+
+**Session ceiling.** When `session.access_ttl` is longer than `session.absolute_ttl`, a session now ends at `absolute_ttl` instead of lasting the whole access window. With the shipped template (`access_ttl: "24h"`, `absolute_ttl: "12h"`) users sign in again 12h after login instead of 24h. To keep the old length, set `absolute_ttl` to the access window or to `"0"` (no ceiling; an empty or missing `absolute_ttl` now means 12h, see "Sessions end 12 hours after login by default").
+
+**Per-project MFA.** A project with `require_mfa` now requires the session itself to have been opened with a second factor (TOTP, recovery code or WebAuthn). Sessions opened before the upgrade, SSO sessions and impersonation sessions do not carry one: their users get `ProjectMFARequired` (HTTP 403, gRPC `PermissionDenied`) on those projects and must sign in again with their second factor. An account that signs in only through SSO, with no local password and TOTP or WebAuthn, cannot open such a session yet and is refused on those projects until that is supported. PATs and machine identities are exempt as before.
+
+**gRPC behind a proxy.** `server.grpc.trusted_proxies` now takes effect (it used to log a warning and be ignored). If it is set, the client address on gRPC calls from a listed proxy comes from `x-forwarded-for` / `x-real-ip`, which changes what the token IP allowlist and rate limits see. Remove the key if your gRPC proxy does not set these headers itself.
+
+**Tokens minted by tokens.** A PAT created with a PAT, and a machine token one machine issues for another, are revoked with the token that created them. Suspending or revoking a machine identity also revokes the tokens its credentials issued for other machines; re-activating a suspended identity does not bring those tokens back, so issue new ones.
+
+**Schema epoch 13.** Three nullable/defaulted columns are added (`sessions.second_factor`, `personal_access_tokens.parent_pat_id`, `machine_identity_credentials.issued_by_credential_id`); a rolling upgrade is safe.
+
+## 6zzzze. A session row without an expiry is refused
+
+A `sessions` row whose `expires_at` is NULL used to authenticate with no end, and kept a cached login alive. It is now refused as expired: the request gets HTTP 401 (gRPC `Unauthenticated`) and the user signs in again. Keyorix itself always sets `expires_at` when it opens, rotates or refreshes a session, so only a row written or edited outside Keyorix (a manual SQL edit, an external import) is affected.
+
+`CleanupExpiredSessions` deletes rows with `expires_at` in the past and never matches a NULL row, so such rows stay in the table. They authorize nothing; to remove them, run `DELETE FROM sessions WHERE expires_at IS NULL;`.
+
+A cached login is also no longer kept alive by a session row that belongs to a different user than the cached one: the request gets 401 "Invalid or expired token" and the cache entry is dropped.
+
+## 6zzzzf. SSO no longer links a local administrator by its email
+
+Breaking for installs that relied on it. A first SSO sign-in whose verified email (OIDC
+`email_verified`, SAML with `TrustAssertedEmail`) matches a local account that has never signed
+in through SSO is now refused when that account holds an administrator-tier role at the global
+scope (admin-bypass role, canonical admin role or a role with `roles.assign`, directly or through
+a group). The sign-in page shows "no Keyorix account matches this SSO identity", nothing is
+linked and no account is auto-provisioned; the audit log gets an `auth.sso_link_admin_refused`
+event and the server log a `SECURITY:` line naming the account id and the provider.
+
+Nothing changes for an account an SSO sign-in already linked before the upgrade, or for an
+account without such a role. To let an administrator use SSO, give their IdP user a different
+email, let it sign in as its own account (auto-provisioning or SCIM), and grant that account the
+role in Keyorix; keep the local account as the break-glass. See
+[known-limitations.md](operator/known-limitations.md).
+
+## 6zzzzg. SSO group joins and first email links are audited and fail closed
+
+An SSO login that adds the user to an IdP-mapped group now writes `group.member_added`, and the first login that links an IdP identity to an existing local account by verified email writes the new event `auth.sso_linked`. Each row commits with the change it records. While the audit log is unavailable, such a login is refused: the group membership or the link is not stored and no session is issued. The OIDC callback and the SAML ACS answer, as for every SSO login error, with a `302` redirect to the SSO completion page whose URL fragment carries `error=` with the fixed sentence "could not record the change in the audit log; nothing was changed, retry"; there is no `503` status and no `audit_unavailable` code on these endpoints. A later login, once the audit log is writable again, applies the change. The same applies to the first SSO or SAML login of a SCIM-provisioned account, which clears `pending_first_login` and writes `scim.first_login_completed`. A group the user already belongs to writes no second `group.member_added` row. Other logins (no group added, no account linked, not a SCIM account's first login) are not affected. If you filter or alert on audit event types, add `auth.sso_linked`.
+
+## 6zzzzh. SCIM can offboard SSO / JIT accounts (opt-in, `sso.providers[].scim_offboarding`)
+
+**What changes.** Nothing unless you set the new provider key
+`sso.providers[].scim_offboarding: true`. With it on, a SCIM `active=false` or `DELETE`
+for one of that provider's `sso:` accounts (JIT-provisioned or SSO-claimed) deactivates
+it and revokes its sessions and PATs, instead of being refused. Every other SCIM change
+to those accounts stays refused.
+
+**What to do.** If your IdP pushes SCIM deactivations, consider turning the key on for
+it. "Offboarding an SSO / JIT account" in CONFIGURATION.md still describes the default
+(key off); with the key on, the manual administrator steps there are needed only for
+providers without it and for IdP disables that are not pushed over SCIM.
+
+## 6zzzzi. SSO sessions can confirm a second factor for MFA-required projects
+
+A project with `require_mfa` admits only a session that carries a second factor. Until now an SSO session could never carry one, so SSO users were refused on such projects even with TOTP or a passkey enrolled in Keyorix. Now the user confirms a factor Keyorix holds for the current session: an authenticator code on `POST /api/v1/auth/mfa/stepup` (the web app offers it on the refusal) or a passkey on `/api/v1/auth/webauthn/reauth/begin` and `/finish`. Only that session is marked, until it ends; a refresh keeps the mark. A recovery code does not mark the session. Each confirm writes an `auth.session_second_factor_confirmed` audit event; if that row cannot be written, the confirm fails and nothing is marked.
+
+What you will see:
+
+- The `ProjectMFARequired` message (HTTP 403, gRPC `PermissionDenied`) changed: it now names the two ways in (confirm for this session, or enrol first). Clients that match on the old exact text must match on the `ProjectMFARequired` code instead.
+- `POST /api/v1/auth/mfa/stepup` from an account with no authenticator app enrolled answers HTTP 403 `SecondFactorNotEnrolled` (was 401). From an impersonation or setup-only session it answers 403 `SessionCannotConfirmSecondFactor`.
+- A successful step-up or passkey re-authentication returns `data.session_second_factor` (true when the session was marked).
+
+Nothing to configure. MFA done at the identity provider is still not trusted (no `amr`/`acr` setting). In a multi-replica deployment, another replica may refuse the confirmed session until its auth-cache entry expires (up to the cache TTL, 30 seconds by default); retrying succeeds.
+
+## 6zzzzj. Passkeys: at most 20 per account, names at most 64 characters
+
+**What changes.** `POST /api/v1/auth/webauthn/register/begin` and `/finish` now refuse with `409`
+("passkey limit reached: delete a passkey before registering another") once an account stores 20
+passkeys, disabled (clone-flagged) ones included, and `/finish` refuses with `400` a passkey name
+longer than 64 characters after trimming (characters, not bytes; a name is never truncated). The
+refusal comes before the password or step-up check and before the registration ceremony is used up.
+The limits are fixed (`core.MaxWebAuthnCredentialsPerUser`, `core.MaxWebAuthnCredentialNameRunes`),
+not configuration keys.
+
+**What to do.** Nothing for normal use. An account that already holds more than 20 passkeys keeps
+all of them and keeps signing in with them; to add another it must first delete passkeys until it
+holds fewer than 20. A client that registers passkeys with names over 64 characters must shorten them.
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker
