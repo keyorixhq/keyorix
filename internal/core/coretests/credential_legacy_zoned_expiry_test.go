@@ -1,4 +1,4 @@
-package core
+package coretests
 
 // #5320 (SQLITE-FIDELITY-1): an expiry a release before SQLITE-UTC-NOWFUNC-1
 // stored with an RFC3339 offset ("+02:00", a zone with no name) comes back from
@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	sqlite "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
@@ -29,12 +30,12 @@ func TestValidateCredential_LegacyZonedExpiryOnProductionSQLite(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(models.AllTestModels()...))
 
 	t0 := time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC)
-	c := NewKeyorixCore(store.NewLocalStorage(db))
+	c := core.NewKeyorixCore(store.NewLocalStorage(db))
 	c.SetClockForTesting(func() time.Time { return t0 })
 	c.SetBootstrapToken("legacy-zoned-bootstrap")
 	ctx := context.Background()
 	const password = "LegacyZonedAdmin-Pass123!"
-	boot, err := c.BootstrapSystem(ctx, &BootstrapRequest{
+	boot, err := c.BootstrapSystem(ctx, &core.BootstrapRequest{
 		Username: "lzadmin", Email: "lzadmin@example.com", Password: password, Token: "legacy-zoned-bootstrap",
 	})
 	require.NoError(t, err)
@@ -65,7 +66,7 @@ func TestValidateCredential_LegacyZonedExpiryOnProductionSQLite(t *testing.T) {
 			require.Equal(t, tc.accept, err == nil, "ValidatePATToken err=%v", err)
 		})
 		t.Run("session/"+tc.name, func(t *testing.T) {
-			sess, _, err := c.Login(ctx, &LoginRequest{Username: "lzadmin", Password: password})
+			sess, _, err := c.Login(ctx, &core.LoginRequest{Username: "lzadmin", Password: password})
 			require.NoError(t, err)
 			plant("sessions", sess.ID, "absolute_expires_at", future)
 			plant("sessions", sess.ID, "expires_at", tc.value)
@@ -73,9 +74,9 @@ func TestValidateCredential_LegacyZonedExpiryOnProductionSQLite(t *testing.T) {
 			require.Equal(t, tc.accept, err == nil, "ValidateSessionToken err=%v", err)
 		})
 		t.Run("machine/"+tc.name, func(t *testing.T) {
-			m, err := c.CreateMachineIdentity(ctx, boot.Project.ID, "lz-m-"+tc.name[:4], MachineTypeService, "", "", boot.User.ID, 0)
+			m, err := c.CreateMachineIdentity(ctx, boot.Project.ID, "lz-m-"+tc.name[:4], core.MachineTypeService, "", "", boot.User.ID, 0)
 			require.NoError(t, err)
-			issued, err := c.IssueMachineToken(ctx, boot.Project.ID, m.ID, boot.User.ID, IssueMachineTokenParams{Name: "lz-t"})
+			issued, err := c.IssueMachineToken(ctx, boot.Project.ID, m.ID, boot.User.ID, core.IssueMachineTokenParams{Name: "lz-t"})
 			require.NoError(t, err)
 			plant("machine_identity_credentials", issued.Credential.ID, "expires_at", tc.value)
 			_, _, _, _, err = c.ValidateMachineToken(ctx, issued.PlainToken)
