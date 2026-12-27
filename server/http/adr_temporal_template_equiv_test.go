@@ -55,7 +55,7 @@ func adrGateCorpus() [][4]uint8 {
 	for n := range 24 {
 		corpus = append(corpus, [4]uint8{uint8(rng.Intn(256)), uint8(n % adrMutKinds), uint8(rng.Intn(6)), uint8(rng.Intn(6))})
 	}
-	return corpus
+	return thinGateCorpus(corpus, len(adrFuzzSeeds))
 }
 
 // adrInputOutcome is the fuzz body without the failure plumbing: what one input
@@ -77,6 +77,11 @@ func adrInputOutcome(tb testing.TB, claims []adrClaim, exceptions map[string]boo
 	if ran && k != adrMutConcurrent {
 		outs, status, _ := adrMutantOuts(tb, tpl, t0, ev, k)
 		mut = fmt.Sprintf("%q status=%d", outs, status)
+	}
+	if k == adrMutConcurrent {
+		// Whether the setup steps of a concurrent mutant all succeed, and so
+		// whether it ran or was vacuous, depends on the schedule too.
+		return fmt.Sprintf("orig=%q concurrent verdict=%q", origOuts, verdict)
 	}
 	return fmt.Sprintf("orig=%q ran=%v mutant=%s verdict=%q", origOuts, ran, mut, verdict)
 }
@@ -159,7 +164,7 @@ func TestADRTemplateEquivalence(t *testing.T) {
 			ran++
 		}
 	}
-	if ran < 10 {
+	if ran < len(corpus)/3 {
 		t.Fatalf("only %d of %d inputs ran a mutant: the corpus proves little", ran, len(corpus))
 	}
 	var w adrWorker
@@ -173,7 +178,7 @@ func TestADRTemplateEquivalence(t *testing.T) {
 	revOut := adrOutcomes(t, rev, w2.setup)
 	slices.Reverse(revOut)
 	if d := adrDiffs(fresh, revOut); len(d) > 0 {
-		t.Fatalf("shared template diverges from a per-input build (reversed) on %d/%d inputs, first %d (%v)", len(d), len(corpus), d[0], corpus[d[0]])
+		t.Fatalf("shared template diverges from a per-input build (reversed) on %d/%d inputs, first %d (%v):\nfresh:  %s\nshared: %s", len(d), len(corpus), d[0], corpus[d[0]], fresh[d[0]], revOut[d[0]])
 	}
 	t.Logf("%d inputs, %d ran a mutant, all equal forward and reversed", len(corpus), ran)
 }

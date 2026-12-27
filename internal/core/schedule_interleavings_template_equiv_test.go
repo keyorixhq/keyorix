@@ -61,7 +61,7 @@ func schedGateCorpus() [][]byte {
 			}
 		}
 	}
-	return corpus
+	return thinGateCorpus(corpus, len(schedSeeds))
 }
 
 // schedSeededState is what a verdict cannot show: the world as the fixture

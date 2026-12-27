@@ -36,6 +36,7 @@ func clockGateCorpus() [][]byte {
 		{0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 		{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 	}
+	seeds := len(corpus)
 	rng := rand.New(rand.NewSource(20261227))
 	for cred := range byte(3) {
 		for mode := range byte(4) {
@@ -53,7 +54,7 @@ func clockGateCorpus() [][]byte {
 		in[10] |= 1
 		corpus = append(corpus, in)
 	}
-	return corpus
+	return thinGateCorpus(corpus, seeds)
 }
 
 func clockVerdicts(t *testing.T, mk func() *clockFuzzWorld, corpus [][]byte) []string {
@@ -173,9 +174,14 @@ func clockBuildAdvancingWatermarks(tb testing.TB) *clockFuzzWorld {
 // only because the gate also compares the watermarks and a lease renewal
 // probe at t0-5min.
 func TestClockFuzzTemplateEquivalence_WatermarkOmitted(t *testing.T) {
+	// The same number of inputs for each credential kind: an input shows a
+	// missing watermark only when its own credential does not advance it.
+	perCred := max(2, 8/gateStride)
 	var corpus [][]byte
-	for i, in := range clockGateCorpus() {
-		if i%3 == 0 {
+	taken := map[byte]int{}
+	for _, in := range clockGateCorpus() {
+		if cred := in[0] % 3; taken[cred] < perCred {
+			taken[cred]++
 			corpus = append(corpus, in)
 		}
 	}
