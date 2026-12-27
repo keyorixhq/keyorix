@@ -9,6 +9,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,8 +133,11 @@ func (c listMFACase) guardedMarker() string {
 }
 
 func listMFACases() []listMFACase {
-	calendar := "/api/v1/rotation-calendar?from=" + time.Now().AddDate(-1, 0, 0).Format(time.DateOnly) +
-		"&to=" + time.Now().AddDate(1, 0, 0).Format(time.DateOnly)
+	// The window is relative to the clock and only needs to span the seeded
+	// rotation policies; no pass/fail decision depends on the date itself.
+	from, to := time.Now().AddDate(-1, 0, 0), time.Now().AddDate(1, 0, 0)
+	calendar := fmt.Sprintf("/api/v1/rotation-calendar?from=%04d-%02d-%02d&to=%04d-%02d-%02d",
+		from.Year(), from.Month(), from.Day(), to.Year(), to.Month(), to.Day())
 	return []listMFACase{
 		{name: "GET /secrets", target: "/api/v1/secrets", handle: func(r *listMFARig) http.HandlerFunc { return r.secretH.ListSecrets }, filters: true},
 		{name: "GET /groups/{id}/shared-secrets", target: "/api/v1/groups/1/shared-secrets", params: map[string]string{"id": "1"}, handle: func(r *listMFARig) http.HandlerFunc { return r.shareH.ListGroupSharedSecrets }},

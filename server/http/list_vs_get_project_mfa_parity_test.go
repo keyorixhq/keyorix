@@ -53,8 +53,11 @@ func TestProjectMFA_ListVsGetParity(t *testing.T) {
 		IsGroup: true, Permission: "read"}).Error)
 	require.NoError(t, w.c.SetSecretNamePolicy(core.SecretNamePolicy{Enabled: true, Pattern: "^[A-Z][A-Z0-9_]*$"}))
 
-	calendar := "/api/v1/rotation-calendar?from=" + time.Now().AddDate(-1, 0, 0).Format(time.DateOnly) +
-		"&to=" + time.Now().AddDate(1, 0, 0).Format(time.DateOnly)
+	// The window is relative to the clock and only needs to span the seeded rotation
+	// policy; no pass/fail decision depends on the date itself.
+	from, to := time.Now().AddDate(-1, 0, 0), time.Now().AddDate(1, 0, 0)
+	calendar := fmt.Sprintf("/api/v1/rotation-calendar?from=%04d-%02d-%02d&to=%04d-%02d-%02d",
+		from.Year(), from.Month(), from.Day(), to.Year(), to.Month(), to.Day())
 	// Every REST route that returns the secret as a row, with what the row looks like
 	// in its body (a share row names only the secret id).
 	lists := []struct{ path, row string }{
