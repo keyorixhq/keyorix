@@ -190,6 +190,13 @@ func (c *KeyorixCore) CreateDynamicSecretConfig(ctx context.Context, req *Create
 	if err := dsn.CheckNamesHost(req.BackendType, req.AdminDSN); err != nil {
 		return nil, validationError(err)
 	}
+	// A redis/mongodb admin_dsn its parser refuses is never stored: the parser's
+	// text quotes the DSN, password included (INFOSEC-DSN-REFUSE-1). After the host
+	// check, so a hostless DSN gets its own refusal; that check stays silent on a
+	// DSN net/url cannot read, and this one speaks.
+	if err := c.checkAdminDSNParsesOnSave(req.BackendType, req.AdminDSN); err != nil {
+		return nil, err
+	}
 	// #4374: a postgres/mysql admin_dsn whose connection does not verify the server
 	// certificate is refused unless the operator allowed insecure transport.
 	transportWeakness, err := c.checkAdminDSNTransportOnSave(req.BackendType, req.AdminDSN)

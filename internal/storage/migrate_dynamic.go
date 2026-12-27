@@ -85,5 +85,9 @@ func addDynamicLeaseIssuerColumns(db *gorm.DB, exec func(string) error) error {
 			}
 		}
 	}
-	return exec("CREATE INDEX IF NOT EXISTS idx_dynamic_secret_leases_issued_by_machine_identity_id ON dynamic_secret_leases (issued_by_machine_identity_id)")
+	if err := exec("CREATE INDEX IF NOT EXISTS idx_dynamic_secret_leases_issued_by_machine_identity_id ON dynamic_secret_leases (issued_by_machine_identity_id)"); err != nil {
+		return err
+	}
+	// Schema epoch 18: the offboarding view lists a user's live leases.
+	return exec("CREATE INDEX IF NOT EXISTS idx_dynamic_secret_leases_issued_by_user_id ON dynamic_secret_leases (issued_by_user_id)")
 }

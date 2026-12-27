@@ -58,6 +58,9 @@ func (m *MockStorage) ExtendDynamicSecretLeaseExpiry(_ context.Context, _ string
 func (m *MockStorage) RecordDynamicSecretLeaseRevocation(_ context.Context, _, _, _, _ string, _ *time.Time) (bool, error) {
 	return true, nil
 }
+func (m *MockStorage) ListLiveLeasesIssuedBy(_ context.Context, _, _, _ uint) ([]*models.DynamicSecretLease, error) {
+	return nil, nil
+}
 func (m *MockStorage) ListExpiredActiveLeases(_ context.Context, _ time.Time) ([]*models.DynamicSecretLease, error) {
 	return nil, nil
 }

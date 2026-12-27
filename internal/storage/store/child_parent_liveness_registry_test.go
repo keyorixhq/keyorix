@@ -137,6 +137,9 @@ var childFKTargets = map[string]string{
 	// parent row is gone is simply not cascaded, so it is not a liveness parent.
 	"PersonalAccessToken.ParentPATID":                "-",
 	"MachineIdentityCredential.IssuedByCredentialID": "-",
+	// REDTEAM D-4: the human issuer, attribution for the offboarding view. A
+	// machine token outlives its creator by design, so not a liveness parent.
+	"MachineIdentityCredential.IssuedByUserID": "-",
 }
 
 func childLiveModelName(m any) (reflect.Type, string) {

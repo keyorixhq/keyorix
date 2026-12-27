@@ -257,6 +257,10 @@ func newSweep(t testing.TB, seed uint64) *sweep {
 		s.close()
 		t.Fatalf("INVALID RUN: %v", err)
 	}
+	if err := s.driveUnparsableNoSQLDSNs(); err != nil {
+		s.close()
+		t.Fatalf("INVALID RUN: %v", err)
+	}
 	return s
 }
 

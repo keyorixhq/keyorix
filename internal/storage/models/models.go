@@ -1343,7 +1343,9 @@ type DynamicSecretLease struct {
 	// Amendment 1 §4): at most one is set. Revoke-own compares them with the caller.
 	// NULL on a lease issued before the columns existed (or by an epoch-15 replica):
 	// such a lease is nobody's own, so only a secrets.write holder can revoke it.
-	IssuedByUserID            *uint
+	// Both are indexed: the offboarding view (INFOSEC-LEASE-HOLDER-1) lists a
+	// principal's live leases by them.
+	IssuedByUserID            *uint `gorm:"index"`
 	IssuedByMachineIdentityID *uint `gorm:"index"`
 }
 
@@ -2236,6 +2238,13 @@ type MachineIdentityCredential struct {
 	// issuer: its expiry is capped at the issuer's, and revoking the issuer
 	// revokes it (F-042-1).
 	IssuedByCredentialID *uint `gorm:"index"`
+	// IssuedByUserID is the user who issued this credential (REDTEAM D-4), so the
+	// offboarding view can show the machine tokens a suspended, deleted or removed
+	// person left behind. Attribution only: the credential does not depend on the
+	// user staying active (machine identities outlive their creator by design).
+	// NULL when a machine issued it (see IssuedByCredentialID) or on a credential
+	// issued before the column existed (schema epoch 18): issuer unknown.
+	IssuedByUserID *uint `gorm:"index"`
 }
 
 // BeforeSave normalises ExpiresAt to UTC so SQLite string comparisons are
