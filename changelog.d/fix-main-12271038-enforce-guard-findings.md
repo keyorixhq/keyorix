@@ -1,0 +1,2 @@
+### Fixed
+- **Main CI green again under guard enforcement.** Five report-only guards (egress inventory, SAFE-CAS full-row writers, raw database path, OpenAPI status parity, textmap) became blocking on push to main and had real findings from recently merged work. `listProjects` now declares the `403` it already returned for `include_deleted=true` (generated CLI and migrate clients regenerated), the project purge's two update writes are named and reviewed against the SAFE-CAS ledger, and the new egress, textmap and audit-witness path sites are inventoried.
