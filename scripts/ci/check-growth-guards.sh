@@ -83,10 +83,20 @@ case "${1:-}" in
     ;;
   --ratchet)
     ref="${2:-origin/main}"
-    base="$(mktemp "${TMPDIR:-/tmp}/growth-base.XXXXXX")"
-    trap 'rm -f "$base"' EXIT
-    if ! git -C "$root" show "$ref:$rel_ceilings" >"$base" 2>/dev/null; then
-      echo "growth-guards: $ref has no $rel_ceilings (first introduction or unknown ref): ratchet comparison skipped, ceilings still checked" >&2
+    # An unknown or unfetched ref is a tool failure (exit 2), never "no ratchet": only a ref that
+    # resolves and lacks the file (first introduction) skips the comparison.
+    if ! git -C "$root" rev-parse --verify --quiet "$ref^{commit}" >/dev/null; then
+      echo "growth-guards ERROR: ref $ref not found (fetch it; use fetch-depth: 0)" >&2
+      exit 2
+    fi
+    base_file="$(mktemp "${TMPDIR:-/tmp}/growth-base.XXXXXX")"
+    trap 'rm -f "$base_file"' EXIT
+    base="$base_file"
+    if git -C "$root" cat-file -e "$ref:$rel_ceilings" 2>/dev/null; then
+      git -C "$root" show "$ref:$rel_ceilings" >"$base_file" ||
+        { echo "growth-guards ERROR: cannot read $rel_ceilings at $ref" >&2; exit 2; }
+    else
+      echo "growth-guards: $ref has no $rel_ceilings (first introduction): ratchet comparison skipped, ceilings still checked" >&2
       base=""
     fi
     echo "growth-guards: ratchet against ${base:+$ref}${base:-nothing} (measuring, a few seconds)" >&2
@@ -162,9 +172,27 @@ with open(out,"w") as f:
       fail "ratchet failure does not name the package and the raise: $out"
     MK_REASON_PKG="$pkg_f" MK_REASON="grew for a recorded reason" mk "$work/reasoned.tsv" "$pkg_f" "$worst_f" "$pkg_d" "$worst_d"
     run_check "$work/reasoned.tsv" "$work/base.tsv" >/dev/null || fail "a raised ceiling with a new reason failed the ratchet"
-        # the real file: green on this tree and every row has a reason (load_ceilings enforces it)
+    # ratchet: deleting a row of a measured package raises its ceiling to the *default row: red.
+    # (the default 25,20 is above the small package's own row, which sits at its measured value)
+    MK_SKIP="$small" mk "$work/cur-norow.tsv" "$pkg_f" "$worst_f" "$pkg_d" "$worst_d"
+    if out="$(run_check "$work/cur-norow.tsv" "$work/exact.tsv")"; then fail "a deleted row of a measured package passed the ratchet"; fi
+    grep -q "^FAIL $small: row removed, ceiling now the \*default row (max_files " <<<"$out" ||
+      fail "ratchet failure for a deleted row does not name the package: $out"
+    # a deleted row of a package that is no longer measured is not a failure
+    { cat "$work/exact.tsv"; printf 'internal/growth-selftest-gone\t1\t1\tself-test\n'; } >"$work/base-gone.tsv"
+    out="$(run_check "$work/exact.tsv" "$work/base-gone.tsv")" || fail "a deleted row of an unmeasured package failed the ratchet: $out"
+    # the ratchet itself must fail closed: an unknown ref is exit 2, not "no ratchet"
+    rc=0; out="$("$0" --ratchet refs/heads/growth-selftest-no-such-ref 2>&1)" || rc=$?
+    { [ "$rc" -eq 2 ] && grep -q "not found" <<<"$out"; } || fail "an unknown ratchet ref did not exit 2 with 'not found' (rc=$rc): $out"
+    # ...while a ref that resolves and predates the file (first introduction) still skips with a note
+    first="$(git -C "$root" rev-list --max-parents=0 HEAD 2>/dev/null | tail -n 1)"
+    if [ -n "$first" ] && ! git -C "$root" cat-file -e "$first:$rel_ceilings" 2>/dev/null; then
+      rc=0; out="$("$0" --ratchet "$first" 2>&1)" || rc=$?
+      { [ "$rc" -eq 0 ] && grep -q "first introduction" <<<"$out"; } || fail "a ratchet ref without the file did not skip with a note (rc=$rc): $out"
+    fi
+    # the real file: green on this tree and every row has a reason (load_ceilings enforces it)
     run_check "$ceilings" >/dev/null || fail "the real $rel_ceilings is red on this tree"
-    echo "growth-guards self-test OK: red one below the real maximum (files $worst_f in $pkg_f, dependents $worst_d in $pkg_d), red for a small package over its own row, *default fallback, malformed file rejected (exit 2), ratchet red without a new reason, green at max and on the real ceilings file"
+    echo "growth-guards self-test OK: red one below the real maximum (files $worst_f in $pkg_f, dependents $worst_d in $pkg_d), red for a small package over its own row, *default fallback, malformed file rejected (exit 2), ratchet red without a new reason and for a deleted row, unknown ratchet ref exit 2, green at max and on the real ceilings file"
     exit 0
     ;;
   "") ;;

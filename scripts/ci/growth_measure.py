@@ -135,14 +135,29 @@ def stale_rows(rows, ceilings):
     return sorted(p for p in ceilings if p != DEFAULT_ROW and p not in seen)
 
 
-def check_raises(cur, base, path="scripts/ci/growth-ceilings.tsv"):
+def check_raises(cur, base, path="scripts/ci/growth-ceilings.tsv", measured=()):
     """Ratchet: a ceiling above the one in `base` needs a new reason text.
 
     A package with no row in `base` is compared with base's *default row; a new
     row has no earlier reason to compare with, so only the reason's presence
     (load_ceilings) is enforced for it.
+
+    A row deleted from `cur` makes its package fall back to cur's *default row,
+    which is a raise without any reason: it fails when that default is above the
+    base row, for packages in `measured`. Rows of packages no longer measured are
+    left to stale_rows (a note).
     """
     fails = []
+    cmf, cmd, _ = cur[DEFAULT_ROW]
+    for pkg in sorted(set(measured)):
+        if pkg in cur or pkg not in base:
+            continue
+        bmf, bmd, _ = base[pkg]
+        raised = [f"{col} {old} -> {new}" for col, old, new in
+                  (("max_files", bmf, cmf), ("max_dependents", bmd, cmd)) if new > old]
+        if raised:
+            fails.append(f"FAIL {pkg}: row removed, ceiling now the {DEFAULT_ROW} row ({', '.join(raised)}); "
+                         f"keep the row in {path} or lower it")
     for pkg in sorted(cur):
         mf, md, why = cur[pkg]
         bmf, bmd, bwhy = base.get(pkg) or base[DEFAULT_ROW]
@@ -179,7 +194,8 @@ def main():
             sys.exit(2)
         fails = check(rows, ceilings, os.path.relpath(a.ceilings, a.root))
         if base:
-            fails += check_raises(ceilings, base, os.path.relpath(a.ceilings, a.root))
+            fails += check_raises(ceilings, base, os.path.relpath(a.ceilings, a.root),
+                                  [r["pkg"] for r in rows])
         worst_f = max(rows, key=lambda r: r["files"])
         worst_d = max(rows, key=lambda r: r["dependents"])
         print(f"measured {len(rows)} packages under internal/ and server/; "
