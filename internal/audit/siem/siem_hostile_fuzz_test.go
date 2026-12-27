@@ -93,10 +93,11 @@ func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
 		return true
 	}
 	afterHeaders := p.Fault >= 1 && p.Fault <= 3 // faults[0..2], hostile/program.go
-	// Frames chunked, dup-cl, te-and-cl, close-delimited, chunk-ext-giant, header-giant and
-	// trailer-giant (frames[1,3,7,8,9,10,11], hostile/program.go) leave Complete untouched: they
+	// Frames chunked, te-and-cl, close-delimited, chunk-ext-giant, header-giant and
+	// trailer-giant (frames[1,7,8,9,10,11], hostile/program.go) leave Complete untouched: they
 	// would count as whole without the encoding, so the encoding alone made the exchange
 	// incomplete and the client still read a whole 204.
+	// dup-cl is excluded: net/http rejects conflicting Content-Length even on a 204.
 	// slow-drip (faults[4]) answers with its own well-formed Content-Length framing and never
 	// writes the frame, so only the encoding can have made the exchange incomplete there too.
 	slowDrip := p.Fault == 5
@@ -108,7 +109,7 @@ func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
 // the harness never marks incomplete on its own.
 func hostileFrameKeepsComplete(frame int) bool {
 	switch frame {
-	case 0, 2, 4, 8, 9, 10, 11, 12:
+	case 0, 2, 8, 9, 10, 11, 12:
 		return true
 	}
 	return false
@@ -280,6 +281,7 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"204 gzip-bomb encoding + te-and-cl frame", rec(204, false), hostile.Program{Enc: 2, Frame: 8}, true},
 		{"204 gzip-corrupt encoding + close-delimited frame", rec(204, false), hostile.Program{Enc: 3, Frame: 9}, true},
 		{"204 encoding + frame", rec(204, false), hostile.Program{Enc: 2, Frame: 1}, false},
+		{"204 gzip-corrupt encoding + dup-cl frame", rec(204, false), hostile.Program{Enc: 3, Frame: 4}, false},
 		{"204 gzip-label-raw encoding + slow-drip", rec(204, false), hostile.Program{Enc: 5, Fault: 5}, true},
 		{"204 gzip-bomb encoding + slow-drip + frame", rec(204, false), hostile.Program{Enc: 2, Fault: 5, Frame: 1}, true},
 		{"204 slow-drip without encoding", rec(204, false), hostile.Program{Fault: 5}, false},
