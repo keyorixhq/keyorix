@@ -15,6 +15,13 @@ func (hs *HookStore) GetUserByEmail(ctx context.Context, email string) (*models.
 	return hs.Storage.GetUserByEmail(ctx, email)
 }
 
+func (hs *HookStore) GetUserBySSOOwner(ctx context.Context, provider, subject string) (*models.User, error) {
+	if hk := hs.h.GetUserBySSOOwner; hk != nil {
+		return hk(hs.Storage, ctx, provider, subject)
+	}
+	return hs.Storage.GetUserBySSOOwner(ctx, provider, subject)
+}
+
 func (hs *HookStore) GetUser(ctx context.Context, id uint) (*models.User, error) {
 	if hk := hs.h.GetUser; hk != nil {
 		return hk(hs.Storage, ctx, id)

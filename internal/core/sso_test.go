@@ -201,40 +201,98 @@ func TestResolveSSOUser(t *testing.T) {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound)
 	}
 
-	t.Run("externalId match wins", func(t *testing.T) {
+	// ownerMiss: no account records (provider, sub) as its SSO owner.
+	ownerMiss := func(store *MockStorage, provider, sub string) {
+		store.On("GetUserBySSOOwner", mock.Anything, provider, sub).Return((*models.User)(nil), notFound())
+	}
+	// refusedRow accepts the auth.sso_bound_elsewhere_refused row of a refusal.
+	refusedRow := func(store *MockStorage) {
+		store.On("LogAuditEvent", mock.Anything, mock.MatchedBy(func(e *models.AuditEvent) bool {
+			return e.EventType == EventSSOBoundElsewhereRefused
+		})).Return(nil).Once()
+	}
+
+	t.Run("recorded owner match wins", func(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
+		store.On("GetUserBySSOOwner", mock.Anything, "okta", "okta|123").Return(&models.User{ID: 7, SSOProvider: "okta", SSOSubject: "okta|123"}, nil)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
+		require.NoError(t, err)
+		assert.Equal(t, uint(7), u.ID)
+		store.AssertNotCalled(t, "GetUserByExternalID", mock.Anything, mock.Anything)
+		store.AssertNotCalled(t, "GetUserByEmail", mock.Anything, mock.Anything)
+	})
+
+	t.Run("legacy externalId match wins when no owner is recorded", func(t *testing.T) {
+		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "okta", "okta|123")
 		// The subject is looked up under this provider's scoped external_id.
-		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return(&models.User{ID: 7}, nil)
+		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return(&models.User{ID: 7, ExternalID: "sso:okta:okta|123"}, nil)
 		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
 		require.NoError(t, err)
 		assert.Equal(t, uint(7), u.ID)
 		store.AssertNotCalled(t, "GetUserByEmail", mock.Anything, mock.Anything)
 	})
 
-	t.Run("verified email links a never-federated account and claims it", func(t *testing.T) {
+	t.Run("legacy externalId of an account whose recorded owner is another identity is refused", func(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "okta", "okta|123")
+		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").
+			Return(&models.User{ID: 7, ExternalID: "sso:okta:okta|123", SSOProvider: "azure", SSOSubject: "abc"}, nil)
+		refusedRow(store)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
+		require.ErrorIs(t, err, ErrSSOAccountBoundElsewhere)
+		assert.Equal(t, SSOMsgNoAccountMatches, err.Error())
+		assert.Nil(t, u)
+	})
+
+	t.Run("verified email binds an account with no SSO owner", func(t *testing.T) {
+		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "okta", "okta|123")
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: ""}, nil)
-		// First link claims the account for this provider+subject (so a later provider
-		// can't re-link it).
-		// #2699: the claim is a column-scoped conditional write of external_id
-		// alone, and the caller then re-reads so its login gate acts on the
-		// COMMITTED row rather than the snapshot read above.
-		store.On("ClaimUserExternalIDIfUnset", mock.Anything, uint(9), "sso:okta:okta|123", mock.Anything).Return(true, nil)
-		// The link writes auth.sso_linked in the claim's transaction (fail closed).
+		store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+		store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+		// The bind is a column-scoped compare-and-set from what was read (#2699),
+		// and the caller then re-reads so its login gate acts on the COMMITTED row.
+		store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9),
+			storage.SSOOwnerBinding{},
+			storage.SSOOwnerBinding{Provider: "okta", Subject: "okta|123", ExternalID: "sso:okta:okta|123"},
+			mock.Anything).Return(true, nil)
+		// The bind writes auth.sso_linked in its transaction (fail closed).
 		store.On("LogAuditEvent", mock.Anything, mock.MatchedBy(func(e *models.AuditEvent) bool { return e.EventType == EventSSOLinked })).Return(nil).Once()
-		store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:okta:okta|123", IsActive: true, AccountState: AccountActive}, nil)
+		store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:okta:okta|123",
+			SSOProvider: "okta", SSOSubject: "okta|123", IsActive: true, AccountState: AccountActive}, nil)
 		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
 		require.NoError(t, err)
 		assert.Equal(t, uint(9), u.ID)
-		assert.Equal(t, "sso:okta:okta|123", u.ExternalID, "the re-read row, not the pre-claim snapshot, is what comes back")
-		store.AssertCalled(t, "ClaimUserExternalIDIfUnset", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		assert.Equal(t, "okta|123", u.SSOSubject, "the re-read row, not the pre-bind snapshot, is what comes back")
 		store.AssertExpectations(t)
 		store.AssertNotCalled(t, "UpdateUserIfActiveStateMatches", mock.Anything, mock.Anything, mock.Anything)
 	})
 
+	t.Run("verified email binds a SCIM account and keeps its bare externalId", func(t *testing.T) {
+		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "okta", "okta|123")
+		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
+		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: "scim-1"}, nil)
+		store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+		store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+		store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9),
+			storage.SSOOwnerBinding{ExternalID: "scim-1"},
+			storage.SSOOwnerBinding{Provider: "okta", Subject: "okta|123", ExternalID: "scim-1"},
+			mock.Anything).Return(true, nil)
+		store.On("LogAuditEvent", mock.Anything, mock.MatchedBy(func(e *models.AuditEvent) bool { return e.EventType == EventSSOLinked })).Return(nil).Once()
+		store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "scim-1",
+			SSOProvider: "okta", SSOSubject: "okta|123", IsActive: true, AccountState: AccountActive}, nil)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
+		require.NoError(t, err)
+		assert.Equal(t, uint(9), u.ID)
+		store.AssertExpectations(t)
+	})
+
 	t.Run("unverified email does NOT match an existing account (no takeover)", func(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "okta", "okta|123")
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		// emailVerified=false: the email fallback is skipped entirely — an IdP that merely
 		// asserts (or omits email_verified for) an address can't claim an existing account.
@@ -246,29 +304,38 @@ func TestResolveSSOUser(t *testing.T) {
 
 	t.Run("email fallback refuses an account bound to a different provider", func(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "okta", "okta|123")
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		// This email belongs to an account already bound to IdP "azure". The "okta"
 		// assertion must NOT be able to claim it — that is the takeover this guards.
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").
 			Return(&models.User{ID: 99, ExternalID: "sso:azure:abc"}, nil)
+		refusedRow(store)
 		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "different SSO provider")
+		require.ErrorIs(t, err, ErrSSOAccountBoundElsewhere)
+		assert.Equal(t, SSOMsgNoAccountMatches, err.Error(), "the browser learns nothing about the account")
 		assert.Nil(t, u)
+		store.AssertNotCalled(t, "SetUserSSOOwnerIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
-	t.Run("email fallback allows an account bound to the SAME provider", func(t *testing.T) {
+	// INFOSEC-SSO-BINDING-1 (F2): the same provider's OTHER subject asserting the
+	// same address was let in before; the subject is the identity, so it is refused.
+	t.Run("email fallback refuses an account bound to another subject of the SAME provider", func(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "okta", "okta|123")
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").
-			Return(&models.User{ID: 11, ExternalID: "sso:okta:other-sub"}, nil)
+			Return(&models.User{ID: 11, ExternalID: "sso:okta:other-sub", SSOProvider: "okta", SSOSubject: "other-sub"}, nil)
+		refusedRow(store)
 		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
-		require.NoError(t, err)
-		assert.Equal(t, uint(11), u.ID)
+		require.ErrorIs(t, err, ErrSSOAccountBoundElsewhere)
+		assert.Equal(t, SSOMsgNoAccountMatches, err.Error())
+		assert.Nil(t, u)
 	})
 
 	t.Run("no match returns nil (caller decides)", func(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "okta", "okta|123")
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return((*models.User)(nil), notFound())
 		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
@@ -277,37 +344,60 @@ func TestResolveSSOUser(t *testing.T) {
 	})
 
 	// No-subject regression: a SAML assertion can carry an email with no Subject (see
-	// CompleteSAML). The claim protection must still bind the account to THIS provider
-	// so a later, different provider can't take it over by asserting the same email —
-	// silently skipping the claim step just because sub=="" would defeat it.
-	t.Run("verified email with NO subject still claims the account for this provider", func(t *testing.T) {
+	// CompleteSAML). The bind must still record THIS provider so a later, different
+	// provider can't take the account over by asserting the same email.
+	t.Run("verified email with NO subject still binds the account to this provider", func(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
-		// sub=="" so the externalId fast-path lookup must not even run.
+		// sub=="" so the owner and externalId lookups must not even run.
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: ""}, nil)
-		store.On("ClaimUserExternalIDIfUnset", mock.Anything, uint(9), "sso:okta:", mock.Anything).Return(true, nil)
-		// The link writes auth.sso_linked in the claim's transaction (fail closed).
+		store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+		store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+		store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9),
+			storage.SSOOwnerBinding{},
+			storage.SSOOwnerBinding{Provider: "okta", Subject: "", ExternalID: "sso:okta:"},
+			mock.Anything).Return(true, nil)
 		store.On("LogAuditEvent", mock.Anything, mock.MatchedBy(func(e *models.AuditEvent) bool { return e.EventType == EventSSOLinked })).Return(nil).Once()
-		store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:okta:", IsActive: true, AccountState: AccountActive}, nil)
+		store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:okta:", SSOProvider: "okta",
+			IsActive: true, AccountState: AccountActive}, nil)
 		u, err := c.resolveSSOUser(context.Background(), "okta", "", "ada@x.io", true, "")
 		require.NoError(t, err)
 		require.NotNil(t, u)
 		assert.Equal(t, uint(9), u.ID)
-		store.AssertCalled(t, "ClaimUserExternalIDIfUnset", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		store.AssertExpectations(t)
-		store.AssertNotCalled(t, "UpdateUserIfActiveStateMatches", mock.Anything, mock.Anything, mock.Anything)
+		store.AssertNotCalled(t, "GetUserBySSOOwner", mock.Anything, mock.Anything, mock.Anything)
 		store.AssertNotCalled(t, "GetUserByExternalID", mock.Anything, mock.Anything)
 	})
 
-	// Once claimed via a no-subject assertion, a DIFFERENT provider asserting the same
-	// email must still be refused — that is the whole point of the claim.
-	t.Run("account claimed via a no-subject assertion still blocks a different provider", func(t *testing.T) {
+	// A subject-less binding's first assertion with a subject binds that subject, once.
+	t.Run("a subject-less binding gains the first subject of its provider", func(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "okta", "okta|123")
+		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
+		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: "sso:okta:", SSOProvider: "okta"}, nil)
+		store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9),
+			storage.SSOOwnerBinding{Provider: "okta", ExternalID: "sso:okta:"},
+			storage.SSOOwnerBinding{Provider: "okta", Subject: "okta|123", ExternalID: "sso:okta:okta|123"},
+			mock.Anything).Return(true, nil)
+		store.On("LogAuditEvent", mock.Anything, mock.MatchedBy(func(e *models.AuditEvent) bool { return e.EventType == EventSSOLinked })).Return(nil).Once()
+		store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:okta:okta|123", SSOProvider: "okta",
+			SSOSubject: "okta|123", IsActive: true, AccountState: AccountActive}, nil)
+		u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
+		require.NoError(t, err)
+		assert.Equal(t, uint(9), u.ID)
+		store.AssertExpectations(t)
+	})
+
+	// Once bound via a no-subject assertion, a DIFFERENT provider asserting the same
+	// email must still be refused — that is the whole point of the bind.
+	t.Run("account bound via a no-subject assertion still blocks a different provider", func(t *testing.T) {
+		c, store, _, _ := ssoTestCore(t)
+		ownerMiss(store, "azure", "azure|1")
 		store.On("GetUserByExternalID", mock.Anything, "sso:azure:azure|1").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").
 			Return(&models.User{ID: 9, ExternalID: "sso:okta:"}, nil)
+		refusedRow(store)
 		u, err := c.resolveSSOUser(context.Background(), "azure", "azure|1", "ada@x.io", true, "")
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "different SSO provider")
+		require.ErrorIs(t, err, ErrSSOAccountBoundElsewhere)
 		assert.Nil(t, u)
 	})
 }
@@ -321,6 +411,7 @@ func TestProvisionSSOUser(t *testing.T) {
 	t.Run("JIT-creates an active passwordless user with the default role", func(t *testing.T) {
 		c, store, _, p := ssoTestCore(t)
 		// No existing match (gated resolve re-check), unique username derivation.
+		store.On("GetUserBySSOOwner", mock.Anything, "okta", "okta|123").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return((*models.User)(nil), notFound())
 		store.On("GetUserByUsername", mock.Anything, "ada").Return((*models.User)(nil), notFound())
@@ -341,6 +432,8 @@ func TestProvisionSSOUser(t *testing.T) {
 		assert.Equal(t, AccountActive, created.AccountState)
 		assert.True(t, created.IsActive)
 		assert.Equal(t, "sso:okta:okta|123", created.ExternalID, "JIT account is bound to the asserting provider")
+		assert.Equal(t, "okta", created.SSOProvider, "JIT account records its SSO owner")
+		assert.Equal(t, "okta|123", created.SSOSubject)
 		assert.Equal(t, "ada@x.io", created.Email)
 		assert.Equal(t, "Ada Lovelace", created.DisplayName)
 		assert.NotEmpty(t, created.PasswordHash) // unusable random hash, not blank
@@ -374,6 +467,7 @@ func TestProvisionSSOUser(t *testing.T) {
 	t.Run("does NOT reuse an existing account on an unverified email", func(t *testing.T) {
 		c, store, _, p := ssoTestCore(t)
 		// sub does not match; an existing victim account DOES match the email.
+		store.On("GetUserBySSOOwner", mock.Anything, "okta", "evil|999").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:evil|999").Return((*models.User)(nil), notFound())
 		victim := &models.User{ID: 7, Username: "victim", Email: "victim@corp.com", ExternalID: "sso:okta:legit"}
 		store.On("GetUserByEmail", mock.Anything, "victim@corp.com").Return(victim, nil)
@@ -391,12 +485,15 @@ func TestProvisionSSOUser(t *testing.T) {
 		assert.Equal(t, uint(99), u.ID, "must be the fresh account, not the victim (id 7)")
 		require.NotNil(t, created)
 		assert.Equal(t, "sso:okta:evil|999", created.ExternalID, "fresh account bound to the asserting provider+subject, not the victim")
-		store.AssertNotCalled(t, "ClaimUserExternalIDIfUnset", mock.Anything, mock.Anything, mock.Anything, mock.Anything) // victim not claimed/reused
+		// D7 (INFOSEC-SSO-BINDING-1): an unverified address is not stored on the JIT account.
+		assert.Empty(t, created.Email, "an unverified address is not the fresh account's e-mail of record")
+		store.AssertNotCalled(t, "SetUserSSOOwnerIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything) // victim not bound/reused
 		store.AssertNotCalled(t, "UpdateUserIfActiveStateMatches", mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("reuses an existing user instead of duplicating", func(t *testing.T) {
 		c, store, _, p := ssoTestCore(t)
+		store.On("GetUserBySSOOwner", mock.Anything, "okta", "okta|123").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return(&models.User{ID: 5}, nil)
 		u, err := c.provisionSSOUser(context.Background(), p, "okta|123", "ada@x.io", true, "Ada", "")
 		require.NoError(t, err)
@@ -410,6 +507,7 @@ func TestProvisionSSOUser(t *testing.T) {
 	t.Run("honours a configured default_role", func(t *testing.T) {
 		c, store, _, p := ssoTestCore(t)
 		p.DefaultRole = "system_auditor"
+		store.On("GetUserBySSOOwner", mock.Anything, "okta", "okta|123").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return((*models.User)(nil), notFound())
 		store.On("GetUserByUsername", mock.Anything, "ada").Return((*models.User)(nil), notFound())
@@ -432,6 +530,7 @@ func TestProvisionSSOUser(t *testing.T) {
 	t.Run("an unknown default_role refuses the whole provision, no orphaned user", func(t *testing.T) {
 		c, store, _, p := ssoTestCore(t)
 		p.DefaultRole = "does_not_exist"
+		store.On("GetUserBySSOOwner", mock.Anything, "okta", "okta|123").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
 		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return((*models.User)(nil), notFound())
 		store.On("GetUserByUsername", mock.Anything, "ada").Return((*models.User)(nil), notFound())
@@ -827,6 +926,7 @@ func TestCompleteSSO_PasswordExpiredGateError(t *testing.T) {
 
 	store.On("ConsumeSSOLoginState", mock.Anything, "state-exp").Return(
 		&models.SSOLoginState{Provider: "okta", Nonce: testNonce, ReturnTo: "/dash", ExpiresAt: time.Now().Add(time.Minute)}, nil)
+	store.On("GetUserBySSOOwner", mock.Anything, "okta", "okta|55").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 	store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|55").Return(expiredUser, nil)
 	store.On("SetAccountState", mock.Anything, uint(55), AccountPasswordResetRequired, mock.Anything).
 		Return(errors.New("db unavailable"))
@@ -883,6 +983,7 @@ func TestCompleteSSO_LockedAccountSkipsGroupRoleSync(t *testing.T) {
 
 	store.On("ConsumeSSOLoginState", mock.Anything, "state-locked").Return(
 		&models.SSOLoginState{Provider: "okta", Nonce: testNonce, ReturnTo: "/dash", ExpiresAt: time.Now().Add(time.Minute)}, nil)
+	store.On("GetUserBySSOOwner", mock.Anything, "okta", "okta|66").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 	store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|66").Return(lockedUser, nil)
 
 	session, _, _, err := c.CompleteSSO(context.Background(), "okta", "auth-code", "state-locked", "ua", "1.2.3.4")
@@ -931,11 +1032,16 @@ func TestSanitizeReturnTo(t *testing.T) {
 // be refused, not completed onto an account bound elsewhere.
 func TestResolveSSOUser_LostClaimToOtherProviderIsRefused(t *testing.T) {
 	c, store, _, _ := ssoTestCore(t)
+	store.On("GetUserBySSOOwner", mock.Anything, "okta", "okta|123").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 	store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 	store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: ""}, nil)
-	store.On("ClaimUserExternalIDIfUnset", mock.Anything, uint(9), "sso:okta:okta|123", mock.Anything).Return(false, nil)
-	store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:azure:azure|999", IsActive: true, AccountState: AccountActive}, nil)
+	store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+	store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
+	store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9), mock.Anything, mock.Anything, mock.Anything).Return(false, nil)
+	store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, ExternalID: "sso:azure:azure|999",
+		SSOProvider: "azure", SSOSubject: "azure|999", IsActive: true, AccountState: AccountActive}, nil)
 	u, err := c.resolveSSOUser(context.Background(), "okta", "okta|123", "ada@x.io", true, "")
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrSSOAccountBoundElsewhere)
+	assert.Equal(t, SSOMsgNoAccountMatches, err.Error())
 	assert.Nil(t, u)
 }

@@ -531,6 +531,17 @@ type User struct {
 	// make SSO/SCIM identity resolution (GetUserByExternalID) ambiguous. Blank
 	// rows (every local account) coexist freely.
 	ExternalID string `gorm:"index"`
+	// SSOProvider and SSOSubject name the SSO identity that owns the account
+	// (INFOSEC-SSO-BINDING-1): written once, when an SSO login binds an account that
+	// had no SSO owner, or when SSO JIT creates the account. After that only this
+	// provider and subject sign in to it (core.resolveSSOUser). Separate from
+	// ExternalID, so a SCIM account keeps its bare SCIM externalId when it is bound.
+	// Both empty: no owner recorded here (core still reads a legacy
+	// sso:<provider>:<subject> ExternalID as the owner). SSOSubject is empty for a
+	// subject-less SAML binding. (sso_provider, sso_subject) is unique among live
+	// rows with both set (partial index uniq_users_sso_owner_active).
+	SSOProvider string `gorm:"column:sso_provider;not null;default:''" json:"-"`
+	SSOSubject  string `gorm:"column:sso_subject;not null;default:''" json:"-"`
 	// Per-account login lockout (brute-force protection). FailedLoginAttempts counts
 	// consecutive failed password logins within the configured window;
 	// LoginLockedUntil (when set and in the future) refuses login regardless of the

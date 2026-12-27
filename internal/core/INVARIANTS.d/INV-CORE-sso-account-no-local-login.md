@@ -15,6 +15,9 @@
   the user there must end their sign-in, and a local password, TOTP or
   passkey left over from before the claim (or enrolled during an SSO session)
   outlived it (docs/design/jit-offboarding.md §1, §4(d), decision NA-3 b).
+  An administrator's `UnlinkUserSSO` keeps the account in the scheme (the
+  `sso::unlinked:<id>` marker), so unlinking never restores local login or
+  opens `ReissueOneTimePassword` (`TestUnlinkUserSSO_AccountStaysOffLocalPaths`).
   Global administrators keep local sign-in as the break-glass for an IdP
   outage and are listed at startup and by `admin validate --posture`
   (`ListSSOAdminsWithLocalLogin`). Not covered: SCIM accounts (bare

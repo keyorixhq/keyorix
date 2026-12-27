@@ -96,6 +96,7 @@ type StoreHooks struct {
 	GetStats                                  func(next storage.Storage, ctx context.Context) (*storage.StorageStats, error)
 	GetUser                                   func(next storage.Storage, ctx context.Context, id uint) (*models.User, error)
 	GetUserByEmail                            func(next storage.Storage, ctx context.Context, email string) (*models.User, error)
+	GetUserBySSOOwner                         func(next storage.Storage, ctx context.Context, provider, subject string) (*models.User, error)
 	GetUserByUsername                         func(next storage.Storage, ctx context.Context, username string) (*models.User, error)
 	GetUserGroupRoleIDsAt                     func(next storage.Storage, ctx context.Context, userID uint, scope storage.Scope) ([]uint, error)
 	GetUserGroupsAt                           func(next storage.Storage, ctx context.Context, userID uint, scope storage.Scope) ([]*models.Group, error)

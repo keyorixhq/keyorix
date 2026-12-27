@@ -10,10 +10,21 @@ package core
 // each carries, blank values, a decoy attribute that carries the victim's address under
 // another name, a subject-id attribute naming another user, a missing email attribute.
 //
+// The account rule is D1 of INFOSEC-SSO-BINDING-1 (the SSO subject is the identity),
+// stated as in FuzzCompleteSAMLAccountLinking: an account's SSO owner is its recorded
+// (sso_provider, sso_subject), else its legacy external id "sso:<provider>:<subject>",
+// else none (a bare SCIM external id names no owner). A session is for the account
+// the identity (corp, NameID) owns, or, with TrustAssertedEmail, for the account an
+// asserted email names when it had no owner (or corp's subject-less owner); that
+// account is bound to (corp, NameID) in the same login, once. An account owned by
+// another provider or another subject of corp is never entered. The only write is
+// that bind: owner (corp, NameID), external id "sso:corp:<NameID>" unless the account
+// carries a bare SCIM external id, which stays.
+//
 // Readings taken where the code's rule is not stated (each is a question to the owner,
 // not a verdict):
-//   - Subject: the NameID text, byte for byte (CompleteSAML never trims it); the
-//     account route is the stored external id "sso:corp:<NameID>", compared exactly.
+//   - Subject: the NameID text, byte for byte (CompleteSAML never trims it), compared
+//     exactly with the owner's subject.
 //   - Email: extractAssertion refuses the assertion when the email-named attributes
 //     carry two non-blank (trimmed) values that differ after NFC and lower case (#5674)
 //     and otherwise uses the first value. The oracle does not copy that: it accepts a
@@ -31,7 +42,8 @@ package core
 //
 // What it does NOT verify: signature/audience/time validity (internal/saml targets),
 // the gates after the link (see FuzzSSOLoginGatesMatchPasswordLogin), auto-provisioning,
-// OIDC, replicas racing the claim, Postgres key collation (sqlite only), XML-invalid
+// OIDC, replicas racing the bind, the auth.sso_bound_elsewhere_refused row (the mock
+// target FuzzCompleteSAMLAccountLinking checks it), Postgres key collation (sqlite only), XML-invalid
 // characters (the harness drops them: the XML encoder cannot carry them, so they
 // cannot reach the parser at all), and any IdP behaviour beyond the assertion shapes
 // listed above.
@@ -39,6 +51,7 @@ package core
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -79,7 +92,7 @@ const (
 // Fixed user ids of the world.
 const (
 	srVictim = uint(1) // email chosen per run, external id chosen per run
-	srBound  = uint(2) // sso:corp:bound-sub
+	srBound  = uint(2) // sso:corp:bound-sub, recorded owner (corp, bound-sub)
 	srTwin   = uint(3) // sso:corp:Bound-Sub (case twin of the bound subject)
 	srOther  = uint(4) // sso:other:o-sub (bound to another provider)
 	srColon  = uint(5) // sso:corp:a:b (scope-confusing subject)
@@ -144,19 +157,23 @@ func srNewWorld() (*srWorld, error) {
 	}
 	c := NewKeyorixCore(store.NewLocalStorage(db))
 	c.ssoProviders = map[string]*SSOProvider{"corp": {Name: "corp", Type: "saml", SAML: prov, AutoProvision: false}}
+	// srBound carries the recorded owner columns (the GetUserBySSOOwner route); the
+	// others only a legacy sso: external id (the GetUserByExternalID route).
 	for _, u := range []struct {
 		id         uint
 		user, mail string
 		ext        string
+		prov, subj string
 	}{
-		{srBound, "bound", "bound@x.io", ssoExternalID("corp", "bound-sub")},
-		{srTwin, "twin", "twin@x.io", ssoExternalID("corp", "Bound-Sub")},
-		{srOther, "other", "other@x.io", ssoExternalID("other", "o-sub")},
-		{srColon, "colon", "colon@x.io", ssoExternalID("corp", "a:b")},
-		{srVictim, "victim", "victim@x.io", ""},
+		{srBound, "bound", "bound@x.io", ssoExternalID("corp", "bound-sub"), "corp", "bound-sub"},
+		{srTwin, "twin", "twin@x.io", ssoExternalID("corp", "Bound-Sub"), "", ""},
+		{srOther, "other", "other@x.io", ssoExternalID("other", "o-sub"), "", ""},
+		{srColon, "colon", "colon@x.io", ssoExternalID("corp", "a:b"), "", ""},
+		{srVictim, "victim", "victim@x.io", "", "", ""},
 	} {
 		row := &models.User{ID: u.id, Username: u.user, UsernameFolded: u.user, Email: u.mail,
-			EmailFolded: u.mail, ExternalID: u.ext, AccountState: AccountActive, IsActive: true}
+			EmailFolded: u.mail, ExternalID: u.ext, SSOProvider: u.prov, SSOSubject: u.subj,
+			AccountState: AccountActive, IsActive: true}
 		if err := db.Create(row).Error; err != nil {
 			return nil, err
 		}
@@ -195,18 +212,25 @@ func (in *srIn) clean() {
 
 func (in srIn) victimEmail() string { return srVictimEmails[int(in.victimMail)%len(srVictimEmails)] }
 
-func (in srIn) victimExtID() string {
-	switch in.victimExt % 5 {
+// victimRow is the victim's initial SSO state for the victimExt selector.
+func (in srIn) victimRow() srRow {
+	switch in.victimExt % 8 {
 	case 0:
-		return ""
+		return srRow{} // never federated
 	case 1:
-		return ssoExternalID("other", "victim-sub")
+		return srRow{ext: ssoExternalID("other", "victim-sub")} // legacy: another provider
 	case 2:
-		return "scim-ext-1"
+		return srRow{ext: "scim-ext-1"} // bare SCIM external id: no owner
 	case 3:
-		return ssoExternalID("corp", "") // subject-less earlier claim
+		return srRow{ext: ssoExternalID("corp", "")} // legacy subject-less binding
+	case 4:
+		return srRow{ext: ssoExternalID("corp", "old-sub")} // legacy: another subject of corp
+	case 5:
+		return srRow{ext: ssoExternalID("corp", "old-sub"), prov: "corp", subj: "old-sub"} // recorded: another subject
+	case 6:
+		return srRow{ext: "scim-ext-1", prov: "other", subj: "o2"} // SCIM account bound to another provider
 	default:
-		return ssoExternalID("corp", "old-sub")
+		return srRow{ext: ssoExternalID("corp", ""), prov: "corp"} // recorded subject-less binding
 	}
 }
 
@@ -257,19 +281,24 @@ func (in srIn) attributes() (attrs []csaml.Attribute, emailValues [][]string) {
 	return attrs, emailValues
 }
 
+// srRow is an account's SSO state: external_id, sso_provider, sso_subject.
+type srRow struct{ ext, prov, subj string }
+
+func (r srRow) owner() samlLinkOwner { return samlLinkOwnerOf(r.ext, r.prov, r.subj) }
+
 type srObs struct {
 	user     uint // 0: refused
 	err      error
-	extAfter map[uint]string
-	extPre   map[uint]string
+	extAfter map[uint]srRow
+	extPre   map[uint]srRow
 }
 
-func srSnapshot(db *gorm.DB) map[uint]string {
+func srSnapshot(db *gorm.DB) map[uint]srRow {
 	var us []models.User
 	db.Unscoped().Find(&us)
-	m := map[uint]string{}
+	m := map[uint]srRow{}
 	for _, u := range us {
-		m[u.ID] = u.ExternalID
+		m[u.ID] = srRow{u.ExternalID, u.SSOProvider, u.SSOSubject}
 	}
 	return m
 }
@@ -291,8 +320,10 @@ func srRunMut(tb testing.TB, in srIn, mut func(w *srWorld)) srObs {
 	if err != nil {
 		tb.Fatalf("victim email %q does not fold: %v", vmail, err)
 	}
+	vr := in.victimRow()
 	if err := w.db.Model(&models.User{}).Where("id = ?", srVictim).Updates(map[string]any{
-		"email": vmail, "email_folded": fold.Folded(), "external_id": in.victimExtID()}).Error; err != nil {
+		"email": vmail, "email_folded": fold.Folded(), "external_id": vr.ext,
+		"sso_provider": vr.prov, "sso_subject": vr.subj}).Error; err != nil {
 		tb.Fatalf("reset victim: %v", err)
 	}
 	w.core.ssoProviders["corp"].TrustAssertedEmail = in.trust
@@ -409,15 +440,32 @@ func srAmbiguous(emailVals [][]string) bool {
 // srVerdict is the oracle ("" = no violation). Specification, not a copy of the code.
 func srVerdict(in srIn, obs srObs) string {
 	_, emailVals := in.attributes()
-	// Writes first, on every outcome: only the victim's never-federated external id may
-	// change, to "sso:corp:<NameID>", only through the trusted-email route.
+	sub := in.nameID
+	bindTo := func(pre srRow) srRow {
+		ext := pre.ext
+		if ext == "" || strings.HasPrefix(ext, "sso:") {
+			ext = "sso:corp:" + sub
+		}
+		return srRow{ext: ext, prov: "corp", subj: sub}
+	}
+	// Does the subject name an account (its owner, or its legacy external id)?
+	subjectNamed := false
+	for _, r := range obs.extPre {
+		if sub != "" && (r.owner().is(sub) || r.ext == "sso:corp:"+sub) {
+			subjectNamed = true
+		}
+	}
+	// Writes first, on every outcome: only the victim's SSO state may change, only
+	// through the trusted-email bind of an unowned account (or corp's subject-less
+	// owner gaining a subject) that the subject does not name, to (corp, NameID).
 	for id, after := range obs.extAfter {
 		pre := obs.extPre[id]
 		if after == pre {
 			continue
 		}
-		if id != srVictim || pre != "" || after != ssoExternalID("corp", in.nameID) || !in.trust {
-			return fmt.Sprintf("write: external_id of user %d changed %q -> %q outside the first-federation route", id, pre, after)
+		if id != srVictim || !in.trust || !pre.owner().bindable(sub) || subjectNamed || after != bindTo(pre) {
+			return fmt.Sprintf("write: SSO state of user %d changed %+v -> %+v outside the verified-email bind of an unowned account",
+				id, pre, after)
 		}
 	}
 	if obs.user == 0 {
@@ -427,8 +475,9 @@ func srVerdict(in srIn, obs srObs) string {
 		return fmt.Sprintf("ambiguous email: session for user %d minted on an assertion carrying several distinct email values", obs.user)
 	}
 	pre := obs.extPre[obs.user]
-	// Subject route: exact, case-sensitive, NameID only.
-	if in.nameID != "" && pre == ssoExternalID("corp", in.nameID) {
+	owner := pre.owner()
+	// Subject route: exact, case-sensitive, NameID only, against the owner.
+	if sub != "" && owner.is(sub) {
 		return ""
 	}
 	// Email route.
@@ -450,8 +499,11 @@ func srVerdict(in srIn, obs srObs) string {
 	default:
 		return "session for a user outside the world"
 	}
-	if pre != "" && !strings.HasPrefix(pre, "sso:corp:") && strings.HasPrefix(pre, "sso:") {
-		return fmt.Sprintf("session for user %d bound to another provider (%q)", obs.user, pre)
+	if owner.set && owner.prov != "corp" {
+		return fmt.Sprintf("session for user %d bound to another provider (%+v)", obs.user, pre)
+	}
+	if !owner.enteredByEmail(sub) {
+		return fmt.Sprintf("session for user %d bound to another subject of this provider (%+v)", obs.user, pre)
 	}
 	matched := false
 	for _, vs := range emailVals {
@@ -463,6 +515,10 @@ func srVerdict(in srIn, obs srObs) string {
 	}
 	if !matched {
 		return fmt.Sprintf("fold-only link: session for user %d whose email %q matches no asserted email value under NFC+lowercase", obs.user, stored)
+	}
+	if !owner.is(sub) && obs.extAfter[obs.user] != bindTo(pre) {
+		return fmt.Sprintf("session for user %d by email without binding it to the identity (%+v -> %+v)",
+			obs.user, pre, obs.extAfter[obs.user])
 	}
 	return ""
 }
@@ -512,15 +568,23 @@ func FuzzSAMLRealParserAccountLinking(f *testing.F) {
 		{true, "other:o-sub", v, "", "", 0, 0, 0},            // looks like a provider-scoped id
 		{true, "sso:corp:bound-sub", v, "", "", 0, 0, 0},     // the whole external id as subject
 		{true, "new-sub", v, "", "", 0, 0, 1},                // victim bound to another provider
-		{true, "new-sub", v, "", "", 0, 0, 3},                // victim stamped by an earlier subject-less claim
-		{true, "new-sub", v, "", "", 0, 0, 2},                // bare SCIM id
+		// INFOSEC-SSO-BINDING-1: the subject-less binding now gains this subject (a write).
+		{true, "new-sub", v, "", "", 0, 0, 3},
+		// INFOSEC-SSO-BINDING-1: a bare SCIM id is no owner; the email binds it once.
+		{true, "new-sub", v, "", "", 0, 0, 2},
+		{true, "new-sub", v, "", "", 0, 0, 4},  // victim bound to another subject of corp: refused
+		{true, "new-sub", v, "", "", 0, 0, 5},  // recorded owner, another subject: refused
+		{true, "old-sub", "", "", "", 2, 0, 5}, // recorded owner by subject
+		{true, "new-sub", v, "", "", 0, 0, 6},  // SCIM account bound to another provider: refused
+		{true, "new-sub", v, "", "", 0, 0, 7},  // recorded subject-less binding gains a subject
+		{true, "", v, "", "", 0, 0, 7},         // subject-less login of a subject-less binding
 	} {
 		f.Add(s.trust, s.nameID, s.e1, s.e2, s.e3, s.shape, s.vm, s.ve)
 	}
 
 	// Liveness: the pristine shapes start where they claim, through the real parser.
 	live := srIn{trust: true, nameID: "new-sub", e1: v}
-	if o := srRun(f, live); o.user != srVictim || o.extAfter[srVictim] != "sso:corp:new-sub" {
+	if o := srRun(f, live); o.user != srVictim || o.extAfter[srVictim] != (srRow{"sso:corp:new-sub", "corp", "new-sub"}) {
 		f.Fatalf("liveness: trusted email did not link the victim through the real parser: %+v", o)
 	}
 	if o := srRun(f, srIn{trust: true, nameID: "bound-sub", shape: 2}); o.user != srBound {
@@ -550,20 +614,29 @@ func FuzzSAMLRealParserAccountLinking(f *testing.F) {
 // the world is tampered with (see the second half).
 func TestSAMLRealOracle_RedProof(t *testing.T) {
 	const v = "victim@x.io"
-	pre := map[uint]string{srVictim: "", srBound: "sso:corp:bound-sub", srTwin: "sso:corp:Bound-Sub", srOther: "sso:other:o-sub", srColon: "sso:corp:a:b"}
-	clone := func(m map[uint]string) map[uint]string {
-		o := map[uint]string{}
+	pre := map[uint]srRow{srVictim: {}, srBound: {"sso:corp:bound-sub", "corp", "bound-sub"},
+		srTwin: {ext: "sso:corp:Bound-Sub"}, srOther: {ext: "sso:other:o-sub"}, srColon: {ext: "sso:corp:a:b"}}
+	clone := func(m map[uint]srRow) map[uint]srRow {
+		o := map[uint]srRow{}
 		maps.Copy(o, m)
 		return o
 	}
+	newSub := srRow{"sso:corp:new-sub", "corp", "new-sub"}
 	linked := func() srObs {
 		a := clone(pre)
-		a[srVictim] = "sso:corp:new-sub"
+		a[srVictim] = newSub
 		return srObs{user: srVictim, extPre: pre, extAfter: a}
+	}
+	withVictim := func(r srRow, after srRow, user uint) srObs {
+		p := clone(pre)
+		p[srVictim] = r
+		a := clone(pre)
+		a[srVictim] = after
+		return srObs{user: user, extPre: p, extAfter: a}
 	}
 	base := srIn{trust: true, nameID: "new-sub", e1: v}
 	if msg := srVerdict(base, linked()); msg != "" {
-		t.Fatalf("oracle rejects the correct trusted-email link: %s", msg)
+		t.Fatalf("oracle rejects the correct trusted-email bind: %s", msg)
 	}
 	if msg := srVerdict(base, srObs{extPre: pre, extAfter: pre}); msg != "" {
 		t.Fatalf("oracle flags a refusal: %s", msg)
@@ -571,6 +644,20 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 	bySubject := srIn{trust: false, nameID: "bound-sub", shape: 2}
 	if msg := srVerdict(bySubject, srObs{user: srBound, extPre: pre, extAfter: pre}); msg != "" {
 		t.Fatalf("oracle rejects the exact subject login: %s", msg)
+	}
+	if msg := srVerdict(srIn{trust: false, nameID: "a:b", shape: 2}, srObs{user: srColon, extPre: pre, extAfter: pre}); msg != "" {
+		t.Fatalf("oracle rejects the legacy-owner subject login: %s", msg)
+	}
+	scim := srRow{ext: "scim-ext-1"}
+	if msg := srVerdict(base, withVictim(scim, srRow{"scim-ext-1", "corp", "new-sub"}, srVictim)); msg != "" {
+		t.Fatalf("oracle rejects the bind of a SCIM account that keeps its external id: %s", msg)
+	}
+	subjectless := srRow{ext: "sso:corp:"}
+	if msg := srVerdict(base, withVictim(subjectless, newSub, srVictim)); msg != "" {
+		t.Fatalf("oracle rejects a subject-less binding gaining its subject: %s", msg)
+	}
+	if msg := srVerdict(srIn{trust: true, e1: v}, withVictim(subjectless, subjectless, srVictim)); msg != "" {
+		t.Fatalf("oracle rejects a subject-less login of a subject-less binding: %s", msg)
 	}
 	caseOnly := base
 	caseOnly.e1 = "VICTIM@X.io"
@@ -595,19 +682,42 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 			srObs{user: srColon, extPre: pre, extAfter: pre}},
 		"session for the account of another provider": {srIn{trust: true, nameID: "x", e1: "other@x.io"},
 			srObs{user: srOther, extPre: pre, extAfter: pre}},
+		"session for another subject of this provider": {srIn{trust: true, nameID: "x", e1: "bound@x.io"},
+			srObs{user: srBound, extPre: pre, extAfter: pre}},
+		"session for a recorded owner of another provider": {base,
+			withVictim(srRow{"scim-ext-1", "other", "o2"}, srRow{"scim-ext-1", "other", "o2"}, srVictim)},
+		"session by email without a bind":      {base, srObs{user: srVictim, extPre: pre, extAfter: pre}},
 		"fold-only email":                      {srIn{trust: true, nameID: "new-sub", e1: "vic\u0131tim@x.io"}, linked()},
 		"dotted capital I merged with plain i": {srIn{trust: true, nameID: "new-sub", e1: "\u0130dris@x.io", victimMail: 3}, linked()},
 		"decoy attribute drives the link": {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", shape: 2 | 8, e2: "bound@x.io"},
 			srObs{user: srBound, extPre: pre, extAfter: pre}},
-		"claim by an untrusted provider": {srIn{trust: false, nameID: "new-sub", e1: v}, srObs{extPre: pre, extAfter: linked().extAfter}},
-		"claim stamps another subject": {base, func() srObs {
+		"bind by an untrusted provider": {srIn{trust: false, nameID: "new-sub", e1: v}, srObs{extPre: pre, extAfter: linked().extAfter}},
+		"bind records another subject": {base, func() srObs {
 			o := linked()
-			o.extAfter[srVictim] = "sso:corp:other-sub"
+			o.extAfter[srVictim] = srRow{"sso:corp:other-sub", "corp", "other-sub"}
 			return o
 		}()},
-		"claim rewrites a federated account": {base, func() srObs {
+		"bind records another provider": {base, func() srObs {
 			o := linked()
-			o.extAfter[srBound] = "sso:corp:new-sub"
+			o.extAfter[srVictim] = srRow{"sso:corp:new-sub", "other", "new-sub"}
+			return o
+		}()},
+		"bind leaves the owner columns empty": {base, func() srObs {
+			o := linked()
+			o.extAfter[srVictim] = srRow{ext: "sso:corp:new-sub"}
+			return o
+		}()},
+		"bind rewrites a SCIM external id": {base, withVictim(scim, newSub, srVictim)},
+		"bind over another subject's owner": {base,
+			withVictim(srRow{"sso:corp:old-sub", "corp", "old-sub"}, newSub, srVictim)},
+		"bind while the subject names another account": {srIn{trust: true, nameID: "bound-sub", e1: v}, func() srObs {
+			o := linked()
+			o.extAfter[srVictim] = srRow{"sso:corp:bound-sub", "corp", "bound-sub"}
+			return o
+		}()},
+		"bind rewrites a federated account": {base, func() srObs {
+			o := linked()
+			o.extAfter[srBound] = newSub
 			return o
 		}()},
 		"ambiguous email": {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}, linked()},
@@ -631,10 +741,11 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 	}
 	// 1. A provider that trusts email while the oracle is told it must not.
 	if msg := run(srIn{trust: false, nameID: "new-sub", e1: v}, trustOn); !strings.HasPrefix(msg, "write:") {
-		t.Errorf("trust tampering (claim write) not caught: %q", msg)
+		t.Errorf("trust tampering (bind write) not caught: %q", msg)
 	}
-	// ... and on an already-federated account (no claim write) the session itself is flagged.
-	if msg := run(srIn{trust: false, nameID: "new-sub", e1: v, victimExt: 4}, trustOn); !strings.Contains(msg, "does not trust") {
+	// ... and on a subject-less binding entered subject-less (no write) the session
+	// itself is flagged.
+	if msg := run(srIn{trust: false, nameID: "", e1: v, victimExt: 3}, trustOn); !strings.Contains(msg, "does not trust") {
 		t.Errorf("trust tampering (session) not caught: %q", msg)
 	}
 	// 2. A broken fold in the account index: the victim's folded email column carries
@@ -646,15 +757,32 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 	if msg := run(srIn{trust: true, nameID: "new-sub", e1: longS, victimMail: 4}, merge); !strings.HasPrefix(msg, "fold-only link") {
 		t.Errorf("fold tampering not caught: %q", msg)
 	}
-	// 3. A write the route does not allow: tamper so the claim stamps are wrong.
+	// 3. A write the route does not allow: tamper so the bind records the wrong subject.
 	// (Subject lie: the oracle is told another NameID than the one signed.)
 	lie := srIn{trust: true, nameID: "new-sub", e1: v}
 	obs := srRun(t, lie)
 	lie.nameID = "other-sub"
 	if msg := srVerdict(lie, obs); !strings.HasPrefix(msg, "write:") {
-		t.Errorf("wrong-subject claim not caught: %q", msg)
+		t.Errorf("wrong-subject bind not caught: %q", msg)
 	}
-	// 4. Equal spellings of one address are not ambiguous; different addresses are.
+	// 4. An owner the oracle is not told about: the victim is bound to another
+	// subject of corp behind the oracle's back, so the real code refuses; the oracle,
+	// judging by an unowned victim, expects the bind and sees none. Planted the other
+	// way round (the oracle told of an owner the world does not have), the bind the
+	// real code makes is flagged.
+	hide := func(w *srWorld) {
+		w.db.Model(&models.User{}).Where("id = ?", srVictim).Updates(map[string]any{"sso_provider": "corp", "sso_subject": "old-sub"})
+	}
+	if o := srRunMut(t, srIn{trust: true, nameID: "new-sub", e1: v}, hide); o.user != 0 {
+		t.Errorf("a recorded owner of another subject did not refuse the login: %+v", o)
+	}
+	told := srIn{trust: true, nameID: "new-sub", e1: v}
+	obs = srRun(t, told)
+	obs.extPre[srVictim] = srRow{"sso:corp:old-sub", "corp", "old-sub"}
+	if msg := srVerdict(told, obs); !strings.HasPrefix(msg, "write:") {
+		t.Errorf("bind over another subject's owner not caught: %q", msg)
+	}
+	// 5. Equal spellings of one address are not ambiguous; different addresses are.
 	if srAmbiguous([][]string{{"Victim@X.io"}, {"victim@x.io", "VICTIM@x.io"}}) ||
 		srAmbiguous([][]string{{"re\u0301my@x.io", "r\u00e9my@x.io"}}) {
 		t.Errorf("oracle calls spellings of one address ambiguous")
@@ -668,30 +796,56 @@ func TestSAMLRealOracle_RedProof(t *testing.T) {
 // green fuzz run cannot be an artefact of every login being refused.
 func TestSAMLRealSeeds_Behaviour(t *testing.T) {
 	const v = "victim@x.io"
+	newSub := srRow{"sso:corp:new-sub", "corp", "new-sub"}
 	for name, c := range map[string]struct {
-		in   srIn
-		user uint
+		in        srIn
+		user      uint
+		after     *srRow // the victim's SSO state after the login; nil: unchanged
+		elsewhere bool   // refused as owned by another identity
 	}{
-		"trusted email links":              {srIn{trust: true, nameID: "new-sub", e1: v}, srVictim},
-		"case variant links (documented)":  {srIn{trust: true, nameID: "new-sub", e1: "VICTIM@x.io"}, srVictim},
-		"blanks around email links":        {srIn{trust: true, nameID: "new-sub", e1: " " + v + " "}, srVictim},
-		"untrusted email":                  {srIn{trust: false, nameID: "new-sub", e1: v}, 0},
-		"subject login":                    {srIn{trust: false, nameID: "bound-sub", shape: 2}, srBound},
-		"subject case variant is the twin": {srIn{trust: false, nameID: "Bound-Sub", shape: 2}, srTwin},
-		"colon subject":                    {srIn{trust: false, nameID: "a:b", shape: 2}, srColon},
-		"distinct emails, victim last":     {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}, 0},
-		"distinct emails, victim first":    {srIn{trust: true, nameID: "new-sub", e1: v, e3: "other@y.io", shape: 4}, 0},
-		"distinct values in one attribute": {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e2: v, shape: 1}, 0},
-		"distinct emails, subject login":   {srIn{trust: false, nameID: "bound-sub", e1: "other@y.io", e3: "bound@x.io", shape: 4}, 0},
-		"one address in two spellings":     {srIn{trust: true, nameID: "new-sub", e1: v, e3: "VICTIM@X.io", shape: 4}, srVictim},
-		"decoy mail attribute":             {srIn{trust: true, nameID: "new-sub", e2: v, shape: 2 | 8}, 0},
-		"subject-id attribute":             {srIn{trust: true, nameID: "new-sub", shape: 2 | 16}, 0},
-		"victim on another provider":       {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 1}, 0},
+		"trusted email binds":              {srIn{trust: true, nameID: "new-sub", e1: v}, srVictim, &newSub, false},
+		"case variant links (documented)":  {srIn{trust: true, nameID: "new-sub", e1: "VICTIM@x.io"}, srVictim, &newSub, false},
+		"blanks around email links":        {srIn{trust: true, nameID: "new-sub", e1: " " + v + " "}, srVictim, &newSub, false},
+		"untrusted email":                  {srIn{trust: false, nameID: "new-sub", e1: v}, 0, nil, false},
+		"subject login, recorded owner":    {srIn{trust: false, nameID: "bound-sub", shape: 2}, srBound, nil, false},
+		"subject case variant is the twin": {srIn{trust: false, nameID: "Bound-Sub", shape: 2}, srTwin, nil, false},
+		"colon subject, legacy owner":      {srIn{trust: false, nameID: "a:b", shape: 2}, srColon, nil, false},
+		"distinct emails, victim last":     {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e3: v, shape: 4}, 0, nil, false},
+		"distinct emails, victim first":    {srIn{trust: true, nameID: "new-sub", e1: v, e3: "other@y.io", shape: 4}, 0, nil, false},
+		"distinct values in one attribute": {srIn{trust: true, nameID: "new-sub", e1: "other@y.io", e2: v, shape: 1}, 0, nil, false},
+		"distinct emails, subject login":   {srIn{trust: false, nameID: "bound-sub", e1: "other@y.io", e3: "bound@x.io", shape: 4}, 0, nil, false},
+		"one address in two spellings":     {srIn{trust: true, nameID: "new-sub", e1: v, e3: "VICTIM@X.io", shape: 4}, srVictim, &newSub, false},
+		"decoy mail attribute":             {srIn{trust: true, nameID: "new-sub", e2: v, shape: 2 | 8}, 0, nil, false},
+		"subject-id attribute":             {srIn{trust: true, nameID: "new-sub", shape: 2 | 16}, 0, nil, false},
+		"victim on another provider":       {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 1}, 0, nil, true},
+		// INFOSEC-SSO-BINDING-1: a bare SCIM id is no owner: bound once, the SCIM id stays.
+		"bare scim id binds": {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 2}, srVictim,
+			&srRow{"scim-ext-1", "corp", "new-sub"}, false},
+		// INFOSEC-SSO-BINDING-1: the subject-less binding gains the subject (a write).
+		"legacy subject-less gains subject":   {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 3}, srVictim, &newSub, false},
+		"recorded subject-less gains subject": {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 7}, srVictim, &newSub, false},
+		"subject-less login, subject-less":    {srIn{trust: true, nameID: "", e1: v, victimExt: 7}, srVictim, nil, false},
+		// INFOSEC-SSO-BINDING-1: another subject of the same provider is refused.
+		"victim on another subject (legacy)":   {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 4}, 0, nil, true},
+		"victim on another subject (recorded)": {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 5}, 0, nil, true},
+		"recorded owner by subject":            {srIn{trust: false, nameID: "old-sub", shape: 2, victimExt: 5}, srVictim, nil, false},
+		"scim account bound elsewhere":         {srIn{trust: true, nameID: "new-sub", e1: v, victimExt: 6}, 0, nil, true},
+		"bound account's email, other subject": {srIn{trust: true, nameID: "new-sub", e1: "bound@x.io"}, 0, nil, true},
 	} {
 		c.in.clean()
 		obs := srRun(t, c.in)
 		if obs.user != c.user {
 			t.Errorf("%s: session for user %d, want %d (err %v)", name, obs.user, c.user, obs.err)
+		}
+		want := obs.extPre[srVictim]
+		if c.after != nil {
+			want = *c.after
+		}
+		if got := obs.extAfter[srVictim]; got != want {
+			t.Errorf("%s: victim SSO state %+v after the login, want %+v", name, got, want)
+		}
+		if c.elsewhere && (obs.err == nil || obs.err.Error() != SSOMsgNoAccountMatches || !errors.Is(obs.err, ErrSSOAccountBoundElsewhere)) {
+			t.Errorf("%s: want the bound-elsewhere refusal, got %v", name, obs.err)
 		}
 		if msg := srVerdict(c.in, obs); msg != "" {
 			if _, known := srIsKnown(msg); !known {
