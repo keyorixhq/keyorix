@@ -3108,6 +3108,319 @@ Scripts that treat any non-zero exit of `admin verify-audit` as BROKEN should te
 exit 1 (BROKEN) and handle 2 (INDETERMINATE). To prove such a trail, verify it against an
 external anchor with `--anchor <file>` or `--anchor-dir <dir>`.
 
+## 6zzzg. `admin recover-admin` / `admin reset-mfa`: the one-time password comes first
+
+Both commands now print the one-time password and its `Expires:` line BEFORE they store it,
+and only then the report (`Recovered admin account: ...` / `MFA reset for ...`, each now
+followed by `The one-time password above is now set.`). The lines themselves are unchanged.
+A script that takes the line after `One-time password` and matches the report line works
+as before. A script that expects the report above the password must change.
+
+Run with stdout closed (`>&-`) or sent to `/dev/null`, they now stop before reading the
+recovery key and change nothing:
+
+    Error: recover-admin: stdout is closed or a device that discards what is written, so the
+    one-time password would be lost and the account left locked. Nothing was changed. Run it
+    on a terminal, or send stdout to a file or a pipe
+
+(`reset-mfa:` for the other command.) Previously the account was reset and the password
+lost. A terminal, a pipe and a regular file are accepted. If a write to them fails, nothing
+is stored.
+
+## 6zzzh. API client secrets kept from old installs are re-sealed bound to their client ID
+
+Current versions never write `api_clients.encrypted_client_secret`: API client creation stores
+only a SHA-256 hash of the secret, and the admin-managed API-client issuance routes were removed.
+The column is filled only on databases from installs that predate that removal. On those, the
+next DEK rotation (`keyorix-server admin encryption rotate` or
+`keyorix-server admin encryption auth-encryption rotate`), or
+`keyorix-server admin encryption upgrade-aad` without rotating the DEK, re-encrypts each such secret with associated data naming its client ID, as legacy password-reset tokens
+(`password_resets` rows from older releases; no current version writes that table) and, on those same pre-removal databases, any leftover API tokens already are, so an encrypted
+secret copied onto another client's row no longer decrypts. Once the `service_accounts_purge_v1`
+marker reads `empty` (see "Legacy service-account tables are checked at every start"), the
+database holds no API clients or API tokens and this does not apply to it. The rotation summary counts these rows under the legacy AAD upgrades.
+
+Rows sealed the old way are still read until that rotation runs; no operator step is needed.
+A rotation now refuses a row whose secret was copied from another client
+(`failed to decrypt api_client id=N`): delete or clear that row's `encrypted_client_secret`
+and run the rotation again.
+
+## 6zzzi. `bundle import` keeps working after the update signing key is rotated
+
+**What changes.** Each `keyorix bundle import` writes `.keyorix-manifest.signed` into `--dest`.
+The next import checks that file before it removes the files the earlier import staged. Until now
+it checked the file only against the keys this CLI trusts. A CLI built after the update key was
+rotated (it no longer trusts the old key-id), or a CLI whose copy of the old key has passed its
+validity date, therefore refused every bundle into an existing `--dest`, including bundles signed
+by the new key.
+
+Now the import also accepts that file when the install-state record outside `--dest`
+(`$XDG_CONFIG_HOME/keyorix/bundle-installs/`, `~/.keyorix/bundle-installs/` or
+`KEYORIX_BUNDLE_STATE_DIR`) recorded its SHA-256 and key-id when it was imported. The output then
+shows `previous import: signed by key-id <old>, which this binary no longer trusts (...); accepted
+because the install-state record pinned it when <version> was imported on <date>`. Every NEW bundle
+is still checked against the keys this CLI trusts: a bundle signed by a retired or expired key is
+refused as before.
+
+**What you may see.** The install-state record gets these fields at the first import with this
+release. A `--dest` whose last import was made by an older CLI has a record without them. If the
+update key is rotated before that `--dest` has had one import with this release, the next import
+is refused. The message names the key-id, the version and release date of the previous import, and
+the way out: move `--dest` aside and import into a new, empty `--dest`. If the new `--dest` has the
+same path, add `--reset-install-state` and `--installed-version <running version>`. Nothing is
+staged when the import is refused. The same refusal appears when `KEYORIX_BUNDLE_STATE_DIR=-`
+turns the install-state record off, and when the file in `--dest` is not the one that was recorded.
+
+**What to do.** Before you retire an update key, import one bundle with this release into each
+`--dest`. After that, imports keep working once the old key is gone.
+
+## 6zzzj. `keyorix bundle import` refuses older bundles, removes stale files and refuses non-regular entries
+
+Air-gapped sites only. If you do not use `keyorix bundle import`, nothing changes.
+
+- **Older bundles are refused.** Import refuses a bundle whose version is lower than the CLI's
+  own version. `--force`, `--reset-install-state`, `KEYORIX_BUNDLE_STATE_DIR=-` and a new
+  `--dest` no longer get it through. Use the new `--allow-older-bundle` flag only for a
+  deliberate rollback, into a new, empty `--dest`; the override is printed in the output.
+  Before: any validly signed bundle passed once the install state was reset.
+- **Stale files are removed.** Importing over an earlier import deletes the files the earlier
+  bundle installed that the new one does not ship, such as the previous `charts/keyorix-*.tgz`.
+  Files the earlier bundle did not install, and anything outside `--dest`, are not touched.
+  Directories left empty are kept.
+  Each import now writes `.keyorix-manifest.signed` into `--dest`.
+- **Action for an existing `--dest`.** A directory staged by an older CLI has no
+  `.keyorix-manifest.signed`, so the first import into it is refused with "the previous
+  import's signed manifest record at the destination cannot be verified". Move the old
+  directory aside and import into an empty `--dest`, passing `--installed-version
+  <running version>`. If the new `--dest` reuses the old path, also pass
+  `--reset-install-state`.
+- **Non-regular archive entries are refused.** Symlinks, hardlinks, devices, FIFOs and
+  directory entries used to be skipped silently. Now verify and import refuse the whole bundle.
+  Official bundles contain none.
+- Verify and import print the signed release date and its age. A bundle more than 180 days
+  old gets a warning.
+
+Details: [docs/operator/airgap-bundles.md](operator/airgap-bundles.md).
+
+## 6zzzk. exec key provider: the helper's stderr is no longer in the start error
+
+When the `exec` key provider's command exits non-zero, the server's start error used to end
+with `(stderr: ...)`, up to 200 bytes of what the helper printed on stderr. A helper can echo
+the key or its own credentials there, so the error now names only the command and its exit
+status:
+
+```
+exec key provider: command "op" failed (exit status 1); its stderr is not shown, as it can echo key material: run the command by hand to see its message
+```
+
+The helper's stderr is discarded. To see why it failed, run the configured `exec_command` by
+hand as the user the server runs as. Nothing else changes: the accepted output formats (raw 32
+bytes, hex, base64), the 30 s timeout and the 1 MiB output cap are as before.
+
+## 6zzzl. `admin init` refuses a root-key export path inside the data directory
+
+`keyorix-server admin init --certificates private-ca --root-key-export-path <path>` now applies at
+init the rule the server applies at its first start: the export may not be inside the server's own
+data directories (the directory of the config file, the working directory and the key directory
+`keys/`), and may not already exist. Before, init accepted such a path, wrote the config, and the
+server then refused to start:
+
+    Error: --root-key-export-path refused, nothing was written: server.certificates.private_ca.root_key_export_path (<path>) is inside the server's data directory <dir>: the root key must leave this box; write it to removable media
+
+What changes for you:
+
+- A script that passes an export path inside the install directory now fails at `admin init` (exit 1,
+  nothing written) instead of at the first server start. Point it at removable media or another
+  location off the box, as before.
+- A path on removable media, outside those directories, is accepted exactly as before.
+
+## 6zzzm. `rotate-kek --force` refused next to PostgreSQL replicas; retention purges use the database clock
+
+**Breaking for scripts that pass `--force`.** On PostgreSQL, `keyorix-server admin encryption
+rotate-kek --force` and `admin encryption migrate-provider --force` now exit 1 with
+`--force cannot override it for a KEK change on PostgreSQL` when another server (a replica) or
+admin command holds the database's lock; before, they warned and changed the KEK anyway, and the
+replica still on the old key files made audit verification read BROKEN on every replica. With
+nothing holding the lock, `--force` changes nothing. What to do: run KEK changes offline: stop
+every server that uses the database (every replica, on every host), run the command without
+`--force`, then start the replicas with the new key files (docs/operator/key-rotation-runbook.md,
+section 2, and docs/operator/j6-key-rotation.md). SQLite is unchanged.
+
+**Retention purges on PostgreSQL now measure their cutoff against the PostgreSQL server's clock**,
+not the clock of the replica that runs them (audit-log purge, soft-delete purge, compliance-record
+purge, per-secret purge dates). A replica whose clock runs ahead no longer deletes rows inside the
+retention window. If the database clock cannot be read the purge fails and logs the error, and
+runs again at the next interval; it does not fall back to the host clock. Keep the database
+server's clock synchronised (NTP), since it now decides what is old enough to delete. SQLite keeps
+the host clock. No configuration change is needed.
+
+## 6zzzn. A start never deletes a DEK rotation's dek.key.pending
+
+Before: when a server started and the database held no DEK-rotation redo marker, boot deleted
+`dek.key.pending`. If the rotation had committed its re-encryption in another database (a start
+against the wrong DSN, or before the data volume was mounted), that file was the only copy of
+the DEK the rows are under, and they were lost.
+
+Now a start never deletes it:
+
+- **The database records nothing** (no `system_metadata` row and no encrypted row: an empty or
+  freshly migrated database, or one without schema): the start is refused with
+  `the key directory holds dek.key.pending but the database has no DEK epoch and no encrypted
+  data`. Start against the database the rotation ran on; that start finishes the rotation. If
+  it really is the right database, move `dek.key.pending` out of the key directory (keep it)
+  and start again.
+- **Any other database without a matching marker** (one in use, a marker for another DEK, or
+  `storage.type: remote`): the file is moved aside to `dek.key.unbound-pending-<UTC stamp>` in
+  the key directory and the start goes on. If the DEK epoch check then refuses the start, its
+  message names that file; putting it back as `dek.key` recovers the rows. Delete a moved-aside
+  file only once the server runs healthy on the right database.
+
+`admin encryption init` no longer generates a KEK file next to an existing wrapped DEK. Before,
+with `dek.key` present but the provider's KEK file missing (`kek.salt` for the password provider,
+the `wrapped_key_path` file for aws-kms, gcp-kms and azure-kms), init generated a new one, failed
+to unwrap the DEK with it and left the new file in the key directory, where it had to be removed
+before the real one could be put back. Now init refuses with `... is missing but key material
+wrapped under it exists ... none is generated: restore <path>` and writes nothing, as the TPM
+provider already did. Restore the file from backup (or mount the volume that holds it). Server
+start is unchanged: it already refused this key set as incomplete.
+
+With the default `storage.encryption.key_dir_lock` (the key-directory flock), a server started
+with an empty key directory against a database that is already in use (it records a DEK epoch
+or holds secret versions) is now refused before it writes any key file, with the same `refusing
+to generate a new DEK` message `key_dir_lock: database` already gave. Before, it generated
+`dek.key`, `kek.salt` and `keyset.manifest.json` there first and was refused only afterwards by
+the DEK epoch check, which left a second, unrelated key set in that directory. Point the server
+at the deployment's key directory (or restore the key set from backup); there is nothing to
+clean up after the new refusal.
+
+## 6zzzo. `recover-admin` and `reset-mfa` read the recovery key as the sheet shows it
+
+`keyorix-server admin recover-admin --recovery-key -` and `admin reset-mfa` used to read exactly one
+line of stdin, so the recovery key entered on the two lines the key ceremony and the recovery sheet
+show it was refused as `recovery key does not match` and counted as a failed attempt. They now read
+until they have all 52 symbols (dashes, spaces, line breaks and case are ignored) or the input
+ends. What an operator sees:
+
+- On a terminal the command prompts for the key and does not echo it; after a partial line it says
+  how many symbols it has and waits for the next line (Ctrl-D ends the input, Ctrl-C stops without
+  changing anything). Do not put the key on the command line: type or paste it at the prompt.
+- Piped input (`age -d ... | keyorix-server admin recover-admin ... --recovery-key -`) works as
+  before; a key split over several lines now works too.
+- Empty stdin (or only blank lines) now fails with `no recovery key read from stdin` instead of
+  `read recovery key from stdin: EOF`, and still records no attempt. A script that matched the old
+  text must match the new one. A short or wrong key still fails with
+  `recovery key does not match` and one audited attempt.
+
+## 6zzzp. `admin recovery-key rotate` without a terminal needs `--recovery-key-file` or `--recipient`
+
+**Who is affected:** anything that runs `keyorix-server admin recovery-key rotate` without a
+terminal and reads the key from its output: an install script, a CI job, a compose or Kubernetes
+entrypoint, `ssh host keyorix-server admin recovery-key rotate`, a command with `| tee` or `> file`.
+
+**Before:** without a terminal, `rotate` stored the new key and printed it in plaintext to stdout.
+The key ended up in a pipe or a log, and when stdout was closed nobody received it while the
+previous key had already stopped working.
+
+**Now:** unless stdin and stdout are both terminals, `rotate` exits 1 and changes nothing:
+
+```
+recovery-key rotate: no terminal, so the key would land in a log or a pipe. Run it on a terminal, or add --recovery-key-file <path> (a 0600 file outside the data directory) or --recipient <age1pq1...>.
+```
+
+**What to do:** pick one.
+
+- Run it on a terminal (`ssh -t host ...`): the key ceremony shows the key and asks for one group
+  back before the key is stored.
+- Name a file for the recovery sheet:
+
+  ```bash
+  keyorix-server admin recovery-key rotate --config ./keyorix.yaml --recovery-key-file /mnt/usb/keyorix-recovery-sheet.txt
+  ```
+
+  The file must not exist, is created with mode 0600 and may not be inside one of the server's data
+  directories (the config, database, key, TLS and secret-file directories). Stdout gets only
+  `Recovery key stored (key id RK-..., generation N). Recovery sheet: <path>`. The key is on the two
+  lines after `Recovery key:` in the sheet; print the sheet or move it to offline storage, then
+  delete the file.
+- Encrypt the key to an age recipient, as before: `--recipient <age1...> --output <file>`.
+
+`--recovery-key-file` cannot be combined with `--recipient` or `--output`. The line that reports
+success changed too: it is `Recovery key stored (key id ..., generation N).` for a first key and
+for a rotation (before: `Recovery key generated (generation 1).` / `Recovery key rotated
+(generation N).`). A script that matched the old text must be updated.
+
+## 6zzzq. `admin restore --force` refuses while a server or key operation holds `dek.lock`
+
+`keyorix-server admin restore` now takes the key-directory lock (`dek.lock`) after the database
+lock and holds it until its journal is written, so that `admin init`, `encryption init` and
+`auth-encryption enable` cannot create a DEK or salt beside the key set it installs. `--force`
+still goes past a held database lock, but never past this one: a restore run with `--force`
+next to a live server, a rotation or another key command on the same key directory now stops
+with `refusing to restore: another process already holds the DEK lock` and changes nothing.
+
+Stop the server (or let the key operation finish) and run the restore again. With encryption
+disabled or `storage.encryption.key_dir_lock: database` no key-directory lock is taken.
+
+A refused restore leaves an empty `dek.lock` in the key directory (and the key directory itself
+if the restore created it), as every other key command does. It is safe to leave in place.
+
+## 6zzzr. Update bundles and licence tokens use signed format 1; `bundle import` needs `--server-variant`
+
+**What changes.** The update bundle manifest and the licence payload now carry `"format": 1`,
+are decoded strictly, and are signed with a signature set that names the algorithm and key-id
+of each signature ([security/signed-formats.md](security/signed-formats.md)). This release
+reads only format 1. No published release embeds an update or licence key yet
+([security/embedded-keys-caveat.md](security/embedded-keys-caveat.md)), so no signed bundle
+or token in the field is affected. A bundle or token made by an earlier build (a test key, the
+air-gap proof) is refused and must be made again with this release's tools.
+
+**What you must do.**
+
+- Add `--server-variant standard` (or `airgap` for the air-gapped server build) to every
+  `keyorix bundle import` command. Without it the command stops with a usage error. A bundle
+  that carries the other variant is refused and nothing is staged.
+- A `--dest` staged by an earlier build holds `.keyorix-manifest.signed` in the old format, and
+  the next import into it is refused (`previous import record`). Import into a new, empty
+  `--dest`.
+- Licence tokens: an earlier-format token shows `state: invalid` with a `signature:` reason, and
+  the server runs the community baseline, as for any invalid licence. Issue a new token. A token
+  must now carry `issued_at`. `keyorix license issue` and the `airgapkit` proof tool always set it.
+- Bundle builders: `bundleverify.BuildManifest` writes `server_variant: standard`; set
+  `ServerVariant` on the manifest for an air-gapped build (`airgapkit bundle-build
+  -server-variant airgap`).
+
+**What you see.** `keyorix bundle verify` and `bundle import` print a `server:` line, for example
+`server:     keyorix standard`.
+
+## 6zzzs. Secret versions stored without encryption are no longer readable when encryption is enabled
+
+With `storage.encryption.enabled: true`, a secret version whose stored value is not encrypted (its
+encryption metadata is empty) is no longer returned. A read, rollback, render or certificate
+inspection of that version fails with `secret version <id> is not encrypted; encryption is enabled`,
+and a DEK rotation (`keyorix-server admin encryption rotate`) stops with `secret version <id> is not encrypted`
+instead of a deserialize error. Installs without encryption are not affected.
+
+Installs that ran v0.87.4 or earlier with encryption enabled may hold such old secret versions;
+those versions are no longer readable. To recover, re-create the secret value (write a new version
+of the secret, or delete and re-create it); the new version is stored encrypted. A DEK rotation that
+stops on such a row names its id; remove or replace that version, then rotate again.
+
+## 6zzzt. `upgrade-aad` also binds API tokens, API client secrets and password-reset tokens
+
+`keyorix-server admin encryption upgrade-aad` re-sealed only `mfa_secrets`,
+`dynamic_secret_configs` and `dynamic_secret_leases`. Databases that went through releases up to
+v0.91.0 can also hold `api_tokens`, `api_clients` and `password_resets` rows that
+`auth-encryption migrate` encrypted without associated data; until now only a full DEK rotation
+bound those to their owner or client ID. `upgrade-aad` now re-seals them as well, under the
+current DEK, and its summary counts them.
+
+New: `keyorix-server admin encryption upgrade-aad --dry-run` prints, per table, the encrypted rows
+the command would re-encrypt and how many of them are still in the legacy no-AAD form, and writes
+nothing. A row that cannot be decrypted fails the dry run the same way it would fail the real run.
+
+No operator step is required. To close the exposure without a DEK rotation, run the dry run, then
+`upgrade-aad`, with the server stopped.
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker
