@@ -169,6 +169,9 @@ func sgReset(tb testing.TB, w *srWorld, in sgIn, ext string) {
 		"is_active": in.active, "account_state": in.stateStr(), "password_changed_at": changed,
 		"login_locked_until": lockedUntil, "last_failed_login_at": lastFailed, "failed_login_attempts": failures,
 		"login_lockout_count": 0, "mfa_enabled": in.mfa, "web_authn_enabled": in.passkey, "external_id": ext,
+		// INFOSEC-SSO-BINDING-1: an earlier iteration's SAML login records the SSO
+		// owner; ext alone decides the account's federation state here.
+		"sso_provider": "", "sso_subject": "",
 	}).Error
 	if err != nil {
 		tb.Fatalf("reset gate account: %v", err)

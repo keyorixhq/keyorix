@@ -288,6 +288,17 @@ var InsecureSettingsRegistry = []InsecureSetting{
 		},
 	},
 	{
+		Name:        "sso.providers.insecure_idp_administers_email",
+		SourcePaths: []string{"sso.providers.insecure_idp_administers_email"},
+		Describe:    "stores an SSO provider's unverified asserted email on accounts it JIT-provisions (the address can squat another person's)",
+		InEffect: func(c *Config) bool {
+			return anySSOProviderInEffect(c, func(p SSOProviderConfig) bool { return p.IdPAdministersEmail })
+		},
+		Value: func(c *Config) string {
+			return boolStr(anySSOProviderInEffect(c, func(p SSOProviderConfig) bool { return p.IdPAdministersEmail }))
+		},
+	},
+	{
 		Name:            "sso.providers.saml.insecure_allow_idp_initiated_saml",
 		SourcePaths:     []string{"sso.providers.saml.insecure_allow_idp_initiated_saml"},
 		DeprecatedAlias: "sso.providers[].saml.allow_idp_initiated",

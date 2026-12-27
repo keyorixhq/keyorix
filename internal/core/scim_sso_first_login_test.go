@@ -103,8 +103,9 @@ func countAuditEvents(t *testing.T, c *KeyorixCore, eventType string) int {
 }
 
 // firstLoginFaults are the suite's injected faults: an audit outage for one
-// event type, and a one-shot step that runs right after the login's email lookup
-// returned (resolveSSOUser), i.e. between the read the login gates judge and the
+// event type, and a one-shot step that runs right after the login's email or SSO
+// owner lookup found the account (resolveSSOUser), i.e. between the read the login
+// gates judge and the
 // conditional clear, committed outside any transaction like a concurrent admin
 // write. casMisses counts conditional writes that matched nothing.
 type firstLoginFaults struct {
@@ -119,6 +120,20 @@ func (f *firstLoginFaults) onEmailRead(step func(ctx context.Context, next stora
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.afterEmailRead = step
+}
+
+// runAfterRead runs the armed step once, after a lookup that found the account.
+func (f *firstLoginFaults) runAfterRead(ctx context.Context, next storage.Storage, u *models.User, err error) {
+	if err != nil {
+		return
+	}
+	f.mu.Lock()
+	step := f.afterEmailRead
+	f.afterEmailRead = nil
+	f.mu.Unlock()
+	if step != nil {
+		step(ctx, next, u)
+	}
 }
 
 func (f *firstLoginFaults) casMisses() int {
@@ -144,13 +159,14 @@ func (f *firstLoginFaults) wrap(inner storage.Storage) storage.Storage {
 		},
 		GetUserByEmail: func(next storage.Storage, ctx context.Context, email string) (*models.User, error) {
 			u, err := next.GetUserByEmail(ctx, email)
-			f.mu.Lock()
-			step := f.afterEmailRead
-			f.afterEmailRead = nil
-			f.mu.Unlock()
-			if err == nil && step != nil {
-				step(ctx, next, u)
-			}
+			f.runAfterRead(ctx, next, u, err)
+			return u, err
+		},
+		// INFOSEC-SSO-BINDING-1: a bound account is found by its SSO owner, and that
+		// read is the one its login gates judge (an e-mail bind re-reads the row).
+		GetUserBySSOOwner: func(next storage.Storage, ctx context.Context, provider, subject string) (*models.User, error) {
+			u, err := next.GetUserBySSOOwner(ctx, provider, subject)
+			f.runAfterRead(ctx, next, u, err)
 			return u, err
 		},
 		SetAccountStateIfMatches: func(next storage.Storage, ctx context.Context, id uint, from, to string, at time.Time) (bool, error) {
@@ -275,6 +291,7 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 	t.Run("CAS miss: account suspended after the login read it is refused", func(t *testing.T) {
 		u, err := c.ProvisionSCIMUser(ctx, 0, "cas-sus", "Cas", "cas-sus@x.io", "ext-cas-sus", true)
 		require.NoError(t, err)
+		bindSCIMAccountTo(t, c, u.ID, "ext-cas-sus", "okta|cas-sus")
 		before, missesBefore := countAuditEvents(t, c, EventSCIMFirstLoginCompleted), f.casMisses()
 		f.onEmailRead(func(ctx context.Context, next storage.Storage, got *models.User) {
 			require.Equal(t, u.ID, got.ID)
@@ -293,6 +310,7 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 	t.Run("CAS miss: account activated meanwhile logs in without a first-login row", func(t *testing.T) {
 		u, err := c.ProvisionSCIMUser(ctx, 0, "cas-act", "Cas", "cas-act@x.io", "ext-cas-act", true)
 		require.NoError(t, err)
+		bindSCIMAccountTo(t, c, u.ID, "ext-cas-act", "okta|cas-act")
 		before, missesBefore := countAuditEvents(t, c, EventSCIMFirstLoginCompleted), f.casMisses()
 		f.onEmailRead(func(ctx context.Context, next storage.Storage, got *models.User) {
 			require.NoError(t, next.SetAccountState(ctx, got.ID, AccountActive, time.Now()))
@@ -362,4 +380,17 @@ func TestSCIMUserFirstSSOLogin_ClearsPendingFirstLogin_Postgres(t *testing.T) {
 		Locale: config.LocaleConfig{Language: "en", FallbackLanguage: "en"},
 	}))
 	runSCIMSSOFirstLoginSuite(t, store.NewLocalStorage(db))
+}
+
+// bindSCIMAccountTo records (okta, subject) as the SSO owner of a SCIM account,
+// as an earlier login's e-mail bind would, so the next login finds it by owner:
+// INFOSEC-SSO-BINDING-1 made the e-mail bind re-read the row, so only a bound
+// account's login still judges a read a concurrent write can make stale.
+func bindSCIMAccountTo(t *testing.T, c *KeyorixCore, id uint, externalID, subject string) {
+	t.Helper()
+	ok, err := c.storage.SetUserSSOOwnerIfMatches(context.Background(), id,
+		storage.SSOOwnerBinding{ExternalID: externalID},
+		storage.SSOOwnerBinding{Provider: "okta", Subject: subject, ExternalID: externalID}, time.Now())
+	require.NoError(t, err)
+	require.True(t, ok)
 }

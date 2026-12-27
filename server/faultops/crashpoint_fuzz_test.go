@@ -132,6 +132,14 @@ func cpFuzzRun(t *testing.T, in cpFuzzInput) (*cpWorld, *cpFuzzModel, []cpCall) 
 				t.Fatalf("backfill: %v", err)
 			}
 		case 4:
+			if len(m.names) == 0 {
+				// A rotation before any secret exists runs on a database with no DEK
+				// epoch and no encrypted row (this world never boots the epoch guard).
+				// A booted server always has the epoch, and a start that finds a staged
+				// key in such a database refuses on purpose (RecoverInterruptedRotation),
+				// so a cut there is not a crash the product can be in.
+				continue
+			}
 			m.svc.Shutdown()
 			rot := encryption.NewService(cpEncConfig(), m.keyDir)
 			if err := rot.Initialize(cpPass); err != nil {

@@ -181,7 +181,8 @@ func TestCompleteSAML_NativeAdminTakeoverRejectedByDefault(t *testing.T) {
 // fix: a validly-signed assertion from provider "corp" must NOT be able to take over an
 // account already bound to a different SSO provider ("azure") merely by asserting its
 // email — even with auto-provisioning enabled and TrustAssertedEmail on. The login must
-// fail closed and mint no session.
+// fail closed with the text of an unknown identity (INFOSEC-SSO-BINDING-1: the browser
+// learns nothing about the account) and mint no session.
 func TestCompleteSAML_CrossProviderEmailTakeoverRejected(t *testing.T) {
 	t.Parallel()
 	stub := &stubSAML{info: &ports.SAMLAssertion{Subject: "corp|evil", Email: "admin@x.io", Name: "Mallory"}}
@@ -199,11 +200,13 @@ func TestCompleteSAML_CrossProviderEmailTakeoverRejected(t *testing.T) {
 	session, user, _, err := c.CompleteSAML(context.Background(), "corp",
 		httptest.NewRequest(http.MethodPost, "/auth/saml/corp/acs", nil), "relay-6", "ua", "1.2.3.4")
 	require.Error(t, err)
-	assert.ErrorContains(t, err, "different SSO provider")
+	require.ErrorIs(t, err, ErrSSOAccountBoundElsewhere)
+	assert.Equal(t, SSOMsgNoAccountMatches, err.Error())
 	assert.Nil(t, session)
 	assert.Nil(t, user)
-	// The takeover must never reach session creation.
+	// The takeover must never reach session creation, nor provision a duplicate.
 	store.AssertNotCalled(t, "CreateSession", mock.Anything, mock.Anything)
+	store.AssertNotCalled(t, "CreateUser", mock.Anything, mock.Anything)
 }
 
 // TestCompleteSAML_PasswordExpiredGateError covers the r123 expiry gate path:
@@ -320,7 +323,8 @@ func TestCompleteSAML_JITProvisionDoesNotReuseUnverifiedEmailMatch(t *testing.T)
 	require.NotNil(t, created)
 	assert.Equal(t, "sso:corp:corp|evil", created.ExternalID, "fresh account bound to the asserting subject")
 	store.AssertNotCalled(t, "GetUserByEmail", mock.Anything, mock.Anything, "an unverified email must never even be looked up")
-	store.AssertNotCalled(t, "ClaimUserExternalIDIfUnset", mock.Anything, mock.Anything, mock.Anything, mock.Anything) // the victim account must never be claimed
+	store.AssertNotCalled(t, "SetUserSSOOwnerIfMatches", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything) // the victim account must never be bound
+	assert.Empty(t, created.Email, "D7: an untrusted asserted address is not the fresh account's e-mail of record")
 }
 
 // TestCompleteSAML_TrustAssertedEmailOptInLinksExistingAccount is the positive
@@ -337,15 +341,17 @@ func TestCompleteSAML_TrustAssertedEmailOptInLinksExistingAccount(t *testing.T) 
 		&models.SSOLoginState{Provider: "corp", Nonce: "req-1", ExpiresAt: time.Now().Add(time.Minute)}, nil)
 	store.On("GetUserByExternalID", mock.Anything, "sso:corp:corp|123").Return((*models.User)(nil), userNotFound())
 	store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, IsActive: true, AccountState: AccountActive, ExternalID: ""}, nil)
-	// #2699: the first-federation claim is a column-scoped conditional write of
-	// external_id, followed by a re-read so the login gate below acts on the
+	// #2699: the first-federation bind is a column-scoped conditional write of the
+	// SSO owner, followed by a re-read so the login gate below acts on the
 	// committed row rather than the snapshot GetUserByEmail returned.
 	// The account holds no role, so the administrator-tier refusal of the email
 	// claim (refuseSSOEmailLinkOfAdmin) lets the claim proceed.
 	store.On("GetUserRoleIDsAt", mock.Anything, uint(9), mock.Anything).Return([]uint{}, nil).Once()
 	store.On("GetUserGroupRoleIDsAt", mock.Anything, uint(9), mock.Anything).Return([]uint{}, nil).Once()
-	store.On("ClaimUserExternalIDIfUnset", mock.Anything, uint(9), "sso:corp:corp|123", mock.Anything).Return(true, nil)
-	store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, IsActive: true, AccountState: AccountActive, ExternalID: "sso:corp:corp|123"}, nil)
+	store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9), storage.SSOOwnerBinding{},
+		storage.SSOOwnerBinding{Provider: "corp", Subject: "corp|123", ExternalID: "sso:corp:corp|123"}, mock.Anything).Return(true, nil)
+	store.On("GetUser", mock.Anything, uint(9)).Return(&models.User{ID: 9, IsActive: true, AccountState: AccountActive,
+		ExternalID: "sso:corp:corp|123", SSOProvider: "corp", SSOSubject: "corp|123"}, nil)
 	store.On("CreateSession", mock.Anything, mock.Anything).Return(&models.Session{ID: 1, UserID: 9, SessionToken: "tok"}, nil)
 	store.On("UpdateLastLogin", mock.Anything, uint(9), mock.Anything).Return(nil)
 	store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)

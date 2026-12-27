@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -22,7 +23,8 @@ func ssoProvLinkIn() ssoProvIn {
 // ssoProvLinkObs is what a correct login of ssoProvLinkIn leaves behind.
 func ssoProvLinkObs() ssoProvObs {
 	return ssoProvObs{sessions: 1, sessionUser: ssoProvVictimID, consumed: []string{ssoFuzzState},
-		claims: []samlLinkClaim{{ssoProvVictimID, "sso:okta:s"}}}
+		claims:    []ssoProvBind{{id: ssoProvVictimID, to: storage.SSOOwnerBinding{Provider: "okta", Subject: "s", ExternalID: "sso:okta:s"}, applied: true}},
+		victimEnd: models.User{ID: ssoProvVictimID, SSOProvider: "okta", SSOSubject: "s", ExternalID: "sso:okta:s"}}
 }
 
 // ssoProvJITIn provisions a new account with the groups eng, g-aud and g-admin asserted.
@@ -34,7 +36,8 @@ func ssoProvJITIn() ssoProvIn {
 
 func ssoProvJITObs() ssoProvObs {
 	return ssoProvObs{sessions: 1, sessionUser: ssoProvNewID, consumed: []string{ssoFuzzState},
-		creates:    []models.User{{Email: "new@x.io", ExternalID: "sso:okta:s", IsActive: true, AccountState: AccountActive}},
+		creates: []models.User{{Email: "new@x.io", ExternalID: "sso:okta:s", SSOProvider: "okta", SSOSubject: "s",
+			IsActive: true, AccountState: AccountActive}},
 		roleGrants: []ssoProvWrite{{ssoProvNewID, ssoProvDefaultID}, {ssoProvNewID, ssoProvAuditorID}},
 		groupAdds:  []ssoProvWrite{{ssoProvNewID, ssoProvEngGroup}}}
 }
@@ -84,13 +87,29 @@ func TestSSOProvOracle_RedProof(t *testing.T) {
 		"two sessions":         {ssoProvLinkIn, ssoProvLinkObs, func(_ *ssoProvIn, o *ssoProvObs) { o.sessions = 2 }},
 		"unknown user":         {ssoProvLinkIn, ssoProvLinkObs, func(_ *ssoProvIn, o *ssoProvObs) { o.sessionUser = 99 }},
 		"claim of someone else": {ssoProvLinkIn, ssoProvLinkObs, func(_ *ssoProvIn, o *ssoProvObs) {
-			o.claims = []samlLinkClaim{{ssoProvBoundID, "sso:okta:s"}}
+			o.claims[0].id = ssoProvBoundID
 		}},
-		"claim stamps another scheme": {ssoProvLinkIn, ssoProvLinkObs, func(_ *ssoProvIn, o *ssoProvObs) { o.claims[0].ext = "sso:other:s" }},
-		"two claims":                  {ssoProvLinkIn, ssoProvLinkObs, func(_ *ssoProvIn, o *ssoProvObs) { o.claims = append(o.claims, o.claims[0]) }},
+		"claim binds another provider": {ssoProvLinkIn, ssoProvLinkObs, func(_ *ssoProvIn, o *ssoProvObs) { o.claims[0].to.Provider = "other" }},
+		"two claims":                   {ssoProvLinkIn, ssoProvLinkObs, func(_ *ssoProvIn, o *ssoProvObs) { o.claims = append(o.claims, o.claims[0]) }},
 		"session for the wrong account": {ssoProvLinkIn, ssoProvLinkObs, func(in *ssoProvIn, o *ssoProvObs) {
 			o.sessionUser, o.claims = ssoProvBoundID, nil
 			in.email, in.sub = ssoProvVictimEm, "other-sub"
+		}},
+		// INFOSEC-SSO-BINDING-1: the owner columns and the e-mail of record (D7).
+		"bind over owner columns of another subject": {ssoProvLinkIn, ssoProvLinkObs, func(in *ssoProvIn, _ *ssoProvObs) {
+			in.victimProv, in.victimSub = "okta", "old"
+		}},
+		"bind over owner columns of another provider": {ssoProvLinkIn, ssoProvLinkObs, func(in *ssoProvIn, _ *ssoProvObs) {
+			in.victimProv, in.victimSub = "other", "s"
+		}},
+		"session for an account another subject owns": {ssoProvLinkIn, ssoProvLinkObs, func(_ *ssoProvIn, o *ssoProvObs) {
+			o.claims, o.victimEnd.SSOSubject = nil, "other"
+		}},
+		"unverified email stored without IdP administration": {ssoProvJITIn, ssoProvJITObs, func(in *ssoProvIn, _ *ssoProvObs) {
+			in.verSel = 0
+		}},
+		"created account without owner columns": {ssoProvJITIn, ssoProvJITObs, func(_ *ssoProvIn, o *ssoProvObs) {
+			o.creates[0].SSOProvider, o.creates[0].SSOSubject = "", ""
 		}},
 		"unclassified write": {ssoProvLinkIn, ssoProvLinkObs, func(_ *ssoProvIn, o *ssoProvObs) { o.unclassed = []string{"UpdateUser"} }},
 
@@ -216,7 +235,7 @@ func TestSSOProvSeeds_Behaviour(t *testing.T) {
 		"explicitly unverified":                           {link, func(in *ssoProvIn) { in.verSel = 2 }, want{}},
 		"number is not verified":                          {link, func(in *ssoProvIn) { in.verSel = 5 }, want{}},
 		"bound to another provider":                       {link, func(in *ssoProvIn) { in.victimExt = "sso:other:v" }, want{}},
-		"bare scim id, verified":                          {link, func(in *ssoProvIn) { in.victimExt = "scim-ext-1" }, want{user: ssoProvVictimID}},
+		"bare scim id, verified":                          {link, func(in *ssoProvIn) { in.victimExt = "scim-ext-1" }, want{user: ssoProvVictimID, claims: 1}}, // INFOSEC-SSO-BINDING-1: was claims 0 (no claim over a SCIM id); the owner columns bind and the SCIM id stays,
 		"suspended, claimed then refused":                 {link, func(in *ssoProvIn) { in.victimSt = AccountSuspended }, want{claims: 1}},
 		"inactive, claimed then refused":                  {link, func(in *ssoProvIn) { in.victimLive = false }, want{claims: 1}},
 		"pending first login":                             {link, func(in *ssoProvIn) { in.victimSt = AccountPendingFirstLogin }, want{user: ssoProvVictimID, claims: 1}},
@@ -224,9 +243,13 @@ func TestSSOProvSeeds_Behaviour(t *testing.T) {
 		"state of another provider":                       {link, func(in *ssoProvIn) { in.rowProv = "other" }, want{}},
 		"state never issued":                              {link, func(in *ssoProvIn) { in.state = "x" }, want{}},
 		"subject names the bound user":                    {link, func(in *ssoProvIn) { in.sub, in.email, in.verSel = ssoProvBoundSub, "", 0 }, want{user: ssoProvBoundID}},
-		"existing account, absent claim, provisioning on": {link, func(in *ssoProvIn) { in.verSel, in.auto = 0, true }, want{}}, // duplicate email refuses
+		"existing account, absent claim, provisioning on": {link, func(in *ssoProvIn) { in.verSel, in.auto = 0, true }, want{user: ssoProvNewID, creates: 1, roleGrants: 1}}, // INFOSEC-SSO-BINDING-1 (D7): was refused as a duplicate email; the unverified address is not stored, so a separate account without an email is created
 		"provision, verified":                             {jit, func(in *ssoProvIn) { in.groupSync, in.roleMap = false, false }, want{user: ssoProvNewID, creates: 1, roleGrants: 1}},
 		"provision, claim absent":                         {jit, func(in *ssoProvIn) { in.verSel, in.groupSync, in.roleMap = 0, false, false }, want{user: ssoProvNewID, creates: 1, roleGrants: 1}},
+		"provision, claim absent, IdP administers email":  {jit, func(in *ssoProvIn) { in.verSel, in.idpEmail, in.groupSync, in.roleMap = 0, true, false, false }, want{user: ssoProvNewID, creates: 1, roleGrants: 1}},
+		"owner columns of another subject":                {link, func(in *ssoProvIn) { in.victimProv, in.victimSub = "okta", "old" }, want{}}, // INFOSEC-SSO-BINDING-1: refused, owner kept
+		"owner columns of another provider":               {link, func(in *ssoProvIn) { in.victimProv, in.victimSub = "other", "v" }, want{}},
+		"subject-less owner upgraded":                     {link, func(in *ssoProvIn) { in.victimProv = "okta" }, want{user: ssoProvVictimID, claims: 1}},
 		"provision, explicitly unverified":                {jit, func(in *ssoProvIn) { in.verSel = 2 }, want{}},
 		"provisioning off":                                {jit, func(in *ssoProvIn) { in.auto = false }, want{}},
 		"domain outside the allowlist":                    {jit, func(in *ssoProvIn) { in.domainSel, in.email = 2, "new@evil.io" }, want{}},
