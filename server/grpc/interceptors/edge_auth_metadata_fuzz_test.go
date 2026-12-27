@@ -278,7 +278,7 @@ func FuzzGRPCEdgeAuthMetadata(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		// Fresh limiter each input (see above).
-		globalGRPCTokenAuthFailureLimiter = &grpcIPFailureLimiter{limiters: map[string]*grpcPrincipalBucket{}}
+		globalGRPCTokenAuthFailureLimiter = newGRPCTokenAuthFailureLimiter()
 
 		md, suppliedTok, ctxMode := buildHostileMD(data, w)
 
@@ -624,7 +624,7 @@ func edgeCalibrate(f *testing.F, w *edgeWorld, chain grpc.UnaryServerInterceptor
 	handler := func(ctx context.Context, _ any) (any, error) { return "ok", nil }
 	for range 3 { // three passes to stabilise the p99
 		for _, data := range cal {
-			globalGRPCTokenAuthFailureLimiter = &grpcIPFailureLimiter{limiters: map[string]*grpcPrincipalBucket{}}
+			globalGRPCTokenAuthFailureLimiter = newGRPCTokenAuthFailureLimiter()
 			md, _, cm := buildHostileMD(data, w)
 			sink.resetInput(nil)
 			base, cancel := edgeContext(cm)

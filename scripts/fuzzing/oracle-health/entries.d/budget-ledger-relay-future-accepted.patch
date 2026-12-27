@@ -1,8 +1,8 @@
 diff --git a/internal/core/rate_limit.go b/internal/core/rate_limit.go
-index 075be5128..8b60508c6 100644
+index e4fdaf395..5ce321011 100644
 --- a/internal/core/rate_limit.go
 +++ b/internal/core/rate_limit.go
-@@ -194,7 +194,7 @@ func (c *KeyorixCore) RecordLoginAttemptRelay(ctx context.Context, key string, a
+@@ -239,7 +239,7 @@ func (c *KeyorixCore) RecordLoginAttemptRelay(ctx context.Context, key string, a
  	if net.ParseIP(canon) == nil {
  		return ErrInvalidLoginAttemptKey
  	}
@@ -10,4 +10,4 @@ index 075be5128..8b60508c6 100644
 +	if at.After(c.now()) && false {
  		return ErrFutureLoginAttemptTimestamp
  	}
- 	if err := c.storage.RecordLoginAttempt(ctx, prefix+canon, at); err != nil {
+ 	// Stored under the budget key (the /64 for IPv6), the key the limiter reads.

@@ -60,6 +60,7 @@ func newAuthPathWorld(t *testing.T, wire func(*core.KeyorixCore)) *authPathWorld
 		t.Fatal(err)
 	}
 	t.Cleanup(i18n.ResetForTesting)
+	resetTokenAuthFailureBudgets()
 	prevLog := log.Writer()
 	log.SetOutput(io.Discard)
 	t.Cleanup(func() { log.SetOutput(prevLog) })

@@ -5,12 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/time/rate"
 )
 
 func newRLRequest(userID uint) *http.Request {
@@ -96,54 +94,19 @@ func TestPrincipalRateLimit_FallsBackToIPForUnauthenticated(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, w2.Code, "a second request from the same IP within burst=1 must be limited")
 }
 
-// TestIPFailureLimiter_SweepAmortized is #G19: ipFailureLimiter.allow used to
-// call sweepLocked() on EVERY invocation (a full O(n) scan of the limiter map
-// under the shared mutex), unlike its sibling principalRateLimiter.allow, which
-// explicitly amortizes the identical sweep to once every
-// principalLimiterSweepEvery calls. Proven deterministically here (idle entries
-// must survive until the amortization boundary, not be swept on the very next
-// call) rather than via a timing-based benchmark, which would be flaky in CI.
-func TestIPFailureLimiter_SweepAmortized(t *testing.T) {
-	l := &ipFailureLimiter{limiters: make(map[string]*principalBucket)}
-
-	// An entry idle well past principalLimiterIdleTTL — eligible for eviction the
-	// moment a sweep actually runs.
-	l.limiters["203.0.113.9"] = &principalBucket{
-		limiter:  rate.NewLimiter(rate.Limit(1), tokenAuthFailureBurst),
-		lastSeen: time.Now().Add(-2 * principalLimiterIdleTTL),
-	}
-
-	// Fewer calls than the amortization interval: the idle entry must survive —
-	// sweepLocked() must not have run yet. Each call uses a distinct IP so the
-	// idle entry itself is never touched/refreshed by allow().
-	for range principalLimiterSweepEvery - 1 {
-		l.allow("10.0.0.1")
-	}
-	l.mu.Lock()
-	_, stillPresent := l.limiters["203.0.113.9"]
-	l.mu.Unlock()
-	assert.True(t, stillPresent,
-		"an idle entry must survive until the sweep amortization boundary, not be evicted on every call")
-
-	// One more call crosses the Nth-call boundary: the sweep must now have run.
-	l.allow("10.0.0.2")
-	l.mu.Lock()
-	_, stillPresent = l.limiters["203.0.113.9"]
-	l.mu.Unlock()
-	assert.False(t, stillPresent, "the idle entry must be evicted once the amortized sweep runs")
-}
-
-// TestIPFailureLimiter_StillEnforcesBudget is a basic sanity check that
-// amortizing the sweep didn't change allow()'s actual rate-limiting behavior:
-// a single IP still gets exactly tokenAuthFailureBurst allowances before being
-// throttled.
+// TestIPFailureLimiter_StillEnforcesBudget is a basic sanity check of the
+// failed-token budget: a single IP still gets exactly tokenAuthFailureBurst
+// allowances before being throttled. (#G19's amortized-sweep test went with the
+// sweep: the limiter is addrbudget.FailureLimiter now, which drops idle entries
+// from its least recently used end and never scans the map; see
+// internal/addrbudget.)
 func TestIPFailureLimiter_StillEnforcesBudget(t *testing.T) {
-	l := &ipFailureLimiter{limiters: make(map[string]*principalBucket)}
+	l := newTokenAuthFailureLimiter()
 
 	for i := range tokenAuthFailureBurst {
-		require.True(t, l.allow("198.51.100.5"), "call %d within the burst must be allowed", i+1)
+		require.True(t, l.Record("198.51.100.5"), "call %d within the burst must be allowed", i+1)
 	}
-	assert.False(t, l.allow("198.51.100.5"), "a call past the burst must be denied")
+	assert.False(t, l.Record("198.51.100.5"), "a call past the burst must be denied")
 }
 
 // RATELIMIT-PRINCIPAL-DEFAULT: the budget is keyed by the authenticated principal,

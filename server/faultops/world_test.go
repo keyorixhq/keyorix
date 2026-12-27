@@ -198,6 +198,7 @@ func newFaultWorld(t *testing.T, spec *faultstorage.FaultSpec) *faultWorld {
 	}
 	logWorldPhase(t, "bootstrap+login", worldPhase)
 
+	resetTokenAuthFailureBudgets()
 	worldPhase = time.Now()
 	handler, err := httpserver.NewRouter(faultWorldRouterConfig(), testCore)
 	if err != nil {

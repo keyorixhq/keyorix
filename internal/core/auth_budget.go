@@ -93,6 +93,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/protectedmetrics"
 )
 
@@ -280,6 +281,70 @@ func (c *KeyorixCore) budgetReserve(ctx context.Context, b authBudget, key strin
 	return id
 }
 
+// budgetAdmit is the reservation that is also the check (AUTH-BUDGET-EXACT-1,
+// F1): it reserves one attempt for key FIRST, then counts the attempts of
+// everybody else inside the window, and when they have spent b already it
+// releases its own reservation and refuses. Checking first and reserving
+// second (budgetLimited, then budgetReserve) let every request of a
+// concurrent burst pass the check before any of them had written: the
+// report counted 30 to 99 password checks for a budget of 10.
+//
+// Why it holds: the count runs after the request's own insert has committed,
+// so of any set of admitted requests the one whose insert committed last sees
+// every other admitted row and is admitted only if they are fewer than the
+// limit. At most limit reservations admitted this way are therefore held at
+// once. A refused request may make a concurrent one refuse too before it
+// releases; that errs on the strict side. A storage error falls back exactly
+// as budgetReserve and budgetLimited do.
+func (c *KeyorixCore) budgetAdmit(ctx context.Context, b authBudget, key string) (uint, bool) {
+	id := c.budgetReserve(ctx, b, key)
+	admitted := false
+	defer func() {
+		// Refused, or the count panicked: either way the request gets no
+		// credential check, so its reservation must not stay counted.
+		if !admitted {
+			c.budgetRelease(ctx, b, id)
+		}
+	}()
+	if !c.budgetOthersSpent(ctx, b, key, id) {
+		admitted = true
+		return id, true
+	}
+	authBudgetRejectionsTotal.WithLabelValues(b.name).Inc()
+	return 0, false
+}
+
+// budgetOthersSpent is budgetLimitedDecision for a request that holds the
+// reservation self: it counts every attempt for key except self.
+func (c *KeyorixCore) budgetOthersSpent(ctx context.Context, b authBudget, key string, self uint) bool {
+	since := c.now().Add(-b.window)
+	f := c.authBudgetFallback(b)
+	mem := int64(f.countExcept(key, since, false, self))
+	if mem >= int64(c.fallbackLimit(b)) {
+		return true
+	}
+	n, err := c.storage.CountRecentLoginAttempts(ctx, b.prefix+key, since)
+	if err != nil {
+		c.noteAuthBudgetFallback(ctx, b, "check", key, nil, err)
+		return int64(f.countExcept(key, since, true, self)) >= int64(c.fallbackLimit(b))
+	}
+	if self&authFallbackIDBit == 0 && n > 0 {
+		n-- // self is a stored row, committed before the count
+	}
+	return n+mem >= int64(b.limit)
+}
+
+// budgetRelease refunds the reservation id, stored or taken by the fallback.
+func (c *KeyorixCore) budgetRelease(ctx context.Context, b authBudget, id uint) {
+	if id&authFallbackIDBit != 0 {
+		c.budgetReleaseFallback(b, id)
+		return
+	}
+	besteffort.Run(ctx, "auth_budget.release", func() error {
+		return c.budgetReleaseStored(ctx, b, id)
+	})
+}
+
 // budgetWriteKeyed stores one attempt against key under a reservation key
 // generated here, before the write, and retries a failed write ONCE with the
 // same key. The store is idempotent per reservation key, so the retry returns
@@ -389,7 +454,7 @@ func (c *KeyorixCore) noteAuthBudgetFallback(ctx context.Context, b authBudget, 
 	}
 	c.authFallbackLast[b.name] = authFallbackMark{at: c.now(), window: b.window}
 	c.authFallbackMu.Unlock()
-	ip := key
+	ip := budgetAuditAddr(ctx, key)
 	if userID != nil {
 		ip = ""
 	}
@@ -530,6 +595,12 @@ func (f *authFallbackLimiter) forget(a authFallbackAttempt) {
 // count returns how many attempts key has at or after since, mirrored ones
 // only when withMirrored is set.
 func (f *authFallbackLimiter) count(key string, since time.Time, withMirrored bool) int {
+	return f.countExcept(key, since, withMirrored, 0)
+}
+
+// countExcept is count without the attempt that is, or mirrors, the
+// reservation self (0: none).
+func (f *authFallbackLimiter) countExcept(key string, since time.Time, withMirrored bool, self uint) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	el, ok := f.byKey[key]
@@ -540,6 +611,9 @@ func (f *authFallbackLimiter) count(key string, since time.Time, withMirrored bo
 	f.prune(e, since)
 	n := 0
 	for _, a := range e.attempts {
+		if self != 0 && (a.id == self || a.storedID == self) {
+			continue
+		}
 		if withMirrored || !a.mirrored {
 			n++
 		}

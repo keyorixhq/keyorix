@@ -32,6 +32,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,6 +67,21 @@ var budgetEntryPoints = map[string]string{
 	"password_reset": "IsPasswordResetRateLimited",
 	"sso_begin":      "IsSSOBeginRateLimited",
 }
+
+// budgetAdmitPoints is the call each budget's handlers must spend their
+// attempt through: the reservation that is also the check (AUTH-BUDGET-EXACT-1,
+// F1). The entry point above is only the cheap early refusal; checking and then
+// recording in two statements let a concurrent burst all pass the check.
+var budgetAdmitPoints = map[string]string{
+	"login":          "admitLoginAttempt",
+	"password_reset": "AdmitPasswordResetAttempt",
+	"sso_begin":      "AdmitSSOBeginAttempt",
+}
+
+// budgetUncheckedSpends are the core calls that spend a per-address budget
+// WITHOUT checking it: count-then-insert in a handler is exactly F1's race, so
+// no handler may call them (TestNoHandlerSpendsABudgetUnchecked).
+var budgetUncheckedSpends = []string{"ReserveLoginAttempt", "RecordFailedLogin", "RecordPasswordResetAttempt", "RecordSSOBeginAttempt"}
 
 var authRouteClasses = map[string]authRouteClass{
 	"POST /auth/login":                         {kind: routeIPBudget, handler: "AuthHandler.Login", budget: "login"},
@@ -278,6 +294,8 @@ func TestEveryAuthRoute_IsClassifiedAndBudgeted(t *testing.T) {
 			require.True(t, ok, "%s: unknown budget %q", key, cls.budget)
 			assert.True(t, callsSelector(fd.Body, entry),
 				"%s: %s no longer calls %s, so this public route has no %s budget", key, cls.handler, entry, cls.budget)
+			assert.True(t, callsSelector(fd.Body, budgetAdmitPoints[cls.budget]),
+				"%s: %s does not spend its attempt through %s, so a concurrent burst can pass the check before any attempt is counted (AUTH-BUDGET-EXACT-1)", key, cls.handler, budgetAdmitPoints[cls.budget])
 		case routeAuthenticated:
 			// Authentication is checked above, on the router. A handler that
 			// checks the caller's credential spends the login budget too
@@ -299,8 +317,8 @@ func TestEveryAuthRoute_IsClassifiedAndBudgeted(t *testing.T) {
 	// helper; pin that it still does.
 	admit, ok := methods["AuthHandler.admitCredentialCheck"]
 	if assert.True(t, ok, "AuthHandler.admitCredentialCheck not found") {
-		assert.True(t, callsSelector(admit.Body, "checkLoginRateLimit") && callsSelector(admit.Body, "reserveLoginAttempt"),
-			"admitCredentialCheck must check the login budget and reserve its slot before the credential check")
+		assert.True(t, callsSelector(admit.Body, "checkLoginRateLimit") && callsSelector(admit.Body, "admitLoginAttempt"),
+			"admitCredentialCheck must check the login budget and take its slot through admitLoginAttempt before the credential check")
 	}
 	var stale []string
 	for key := range authRouteClasses {
@@ -310,6 +328,44 @@ func TestEveryAuthRoute_IsClassifiedAndBudgeted(t *testing.T) {
 	}
 	sort.Strings(stale)
 	assert.Empty(t, stale, "classified routes router.go no longer registers: remove them so this table stays a complete picture")
+}
+
+// TestNoHandlerSpendsABudgetUnchecked is F1's class guard (AUTH-BUDGET-EXACT-1):
+// no function in this package calls a core primitive that spends a per-address
+// budget without checking it, so no handler can reintroduce the
+// check-then-insert shape that let a concurrent burst run 30 to 99 credential
+// checks against a budget of 10. Derived from every non-test file's AST, not
+// from the route table, so a helper is covered too. It does not see a call made
+// through a func value or from another package.
+func TestNoHandlerSpendsABudgetUnchecked(t *testing.T) {
+	methods := handlerMethods(t)
+	require.Contains(t, methods, "AuthHandler.Login", "parsed no AuthHandler methods: this guard would pass vacuously")
+	require.True(t, callsSelector(methods["AuthHandler.admitLoginAttempt"].Body, "AdmitLoginAttempt"),
+		"admitLoginAttempt must take its slot through core.AdmitLoginAttempt")
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir(".")
+	require.NoError(t, err)
+	parsed := 0
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		require.NoError(t, err)
+		parsed++
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && slices.Contains(budgetUncheckedSpends, sel.Sel.Name) {
+				t.Errorf("%s: calls %s, which spends a per-address budget without checking it; take the attempt through the budget's Admit call (the count is the check)", fset.Position(call.Pos()), sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	require.Positive(t, parsed)
 }
 
 // --- the sweep ---------------------------------------------------------------

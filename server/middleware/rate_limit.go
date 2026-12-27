@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/keyorixhq/keyorix/internal/addrbudget"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/ratelimitmetrics"
 )
@@ -130,78 +131,46 @@ func rateLimitKey(r *http.Request) string {
 			return "user:" + strconv.FormatUint(uint64(uc.UserID), 10)
 		}
 	}
-	return "ip:" + hostOnly(r.RemoteAddr)
+	return "ip:" + addrbudget.Key(hostOnly(r.RemoteAddr))
 }
 
-// tokenAuthFailureLimiter enforces a per-IP rate limit on failed token
+// tokenAuthFailureLimiter enforces a per-address rate limit on failed token
 // authentication attempts — PAT, machine, and session tokens alike. Prevents an
-// attacker from flooding auth with invalid tokens without bound. Each IP is
-// allowed a burst of tokenAuthFailureBurst failures, refilling at 1/s. The limiter
-// is in-process and not cluster-coordinated (same trade-off as PrincipalRateLimit).
+// attacker from flooding auth with invalid tokens without bound. Each address
+// (addrbudget.Key: an IPv6 client by its /64) is allowed a burst of
+// tokenAuthFailureBurst failures, refilling at 1/s; once spent, it is refused
+// before the store is asked (AUTH-BUDGET-EXACT-1, see handleAuthRequest). The
+// limiter is in-process and not cluster-coordinated (same trade-off as
+// PrincipalRateLimit).
 const tokenAuthFailureBurst = 10
 
-type ipFailureLimiter struct {
-	mu       sync.Mutex
-	limiters map[string]*principalBucket
-	requests uint64
+// tokenAuthFailureMaxKeys caps the addresses the limiter tracks (F3): beyond
+// it the least recently used is evicted, which only returns a budget early.
+const tokenAuthFailureMaxKeys = 100_000
+
+var globalTokenAuthFailureLimiter = newTokenAuthFailureLimiter()
+
+func newTokenAuthFailureLimiter() *addrbudget.FailureLimiter {
+	return addrbudget.NewFailureLimiter(tokenAuthFailureBurst, 1, tokenAuthFailureMaxKeys)
 }
 
-var globalTokenAuthFailureLimiter = &ipFailureLimiter{
-	limiters: make(map[string]*principalBucket),
-}
-
-// recordTokenAuthFailure records a failed auth attempt for the given source IP,
-// returning false when the IP has exceeded its failure budget. Caller should
-// respond with 429 in that case.
+// recordTokenAuthFailure records a failed auth attempt for the given source IP
+// that needed no store lookup (SCIM's static token), returning false when the
+// address has exceeded its failure budget. Caller should respond with 429 in
+// that case.
 func recordTokenAuthFailure(ip string) bool {
-	ok := globalTokenAuthFailureLimiter.allow(ip)
+	ok := globalTokenAuthFailureLimiter.Record(ip)
 	if !ok {
 		ratelimitmetrics.Reject(ratelimitmetrics.FailedAuthIP)
 	}
 	return ok
 }
 
-// ResetTokenAuthFailureLimiterForTest forgets every per-IP failure bucket.
+// ResetTokenAuthFailureLimiterForTest forgets every per-address failure bucket.
 // Test servers in one process share globalTokenAuthFailureLimiter and all dial
 // from the same client address, so a harness that builds a fresh server calls this
 // to start with a full budget. It only empties the map: burst and refill rate are
 // unchanged, and production code never calls it.
 func ResetTokenAuthFailureLimiterForTest() {
-	l := globalTokenAuthFailureLimiter
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.limiters = make(map[string]*principalBucket)
-	l.requests = 0
-}
-
-// #G19: allow() previously called sweepLocked() on EVERY invocation — a full O(n)
-// scan of the limiter map under the shared mutex on every single failed-auth
-// attempt, unlike principalRateLimiter.allow (above), which explicitly amortizes
-// the identical sweep to once every principalLimiterSweepEvery calls. Under a
-// sustained token-brute-forcing flood (the exact scenario this limiter exists to
-// bound) that made the O(n) sweep run at full request rate, scaling cost with the
-// number of distinct attacking IPs instead of bounding it.
-func (l *ipFailureLimiter) allow(ip string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.requests++
-	if l.requests%principalLimiterSweepEvery == 0 {
-		l.sweepLocked()
-	}
-	b, ok := l.limiters[ip]
-	if !ok {
-		b = &principalBucket{limiter: rate.NewLimiter(rate.Limit(1), tokenAuthFailureBurst)}
-		l.limiters[ip] = b
-	}
-	b.lastSeen = time.Now()
-	return b.limiter.Allow()
-}
-
-func (l *ipFailureLimiter) sweepLocked() {
-	cutoff := time.Now().Add(-principalLimiterIdleTTL)
-	for k, b := range l.limiters {
-		if b.lastSeen.Before(cutoff) {
-			delete(l.limiters, k)
-		}
-	}
+	globalTokenAuthFailureLimiter.Reset()
 }

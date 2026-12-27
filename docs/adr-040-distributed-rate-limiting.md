@@ -164,3 +164,33 @@ actual `NewRouter`, points a real `store.RemoteStorage` at it as a "downstream"
 server's storage, and drives repeated failed logins through
 `core.KeyorixCore.RecordFailedLogin`/`IsLoginRateLimited` to prove the Nth attempt is
 genuinely throttled.
+
+## Addendum (2026-12-26, AUTH-BUDGET-EXACT-1): the reservation is the check; IPv6 by /64
+
+The 2026-10-10 amendment says writing the reservation before the credential check stops a
+concurrent burst from outrunning the count. It did not: the handler still read the count
+(`IsLoginRateLimited`) and then wrote the reservation, two statements, so a simultaneous burst
+all read an unspent budget; the report measured 30 to 99 credential checks per 15-minute window
+for a budget of 10 on SQLite and PostgreSQL. Decision: the reservation is the check.
+`budgetAdmit` (`internal/core/auth_budget.go`) writes the attempt first, then counts every
+other attempt of the key in the window, and when those have reached the limit deletes its own
+row and refuses (HTTP 429). The request whose insert committed last sees every other admitted
+row, so at most the limit is admitted however many arrive together; a refused request leaves
+nothing counted. The `login`, `password_reset` and `sso_begin` budgets all go through it
+(`AdmitLoginAttempt`, `AdmitPasswordResetAttempt`, `AdmitSSOBeginAttempt`). The cost, accepted:
+a simultaneous burst larger than what is left may be admitted below the limit (each request
+counts reservations that are released a moment later); a burst within what is left is admitted
+in full, and sequential attempts get the whole budget. The release-on-success rule of the
+2026-10-10 amendment is unchanged.
+
+The key of each per-IP budget is now the IPv4 address, an IPv4-mapped address's IPv4 address,
+or an IPv6 address's /64 (`budgetKey`); before, every IPv6 address had its own budget.
+`RecordLoginAttemptRelay` (no production caller on `main`: the remote login-attempt store
+described in the 2026-07-05 addendum is gone) still accepts only a plain IP and stores it
+under the full canonical address; a relay wired up again must key by `budgetKey` and accept
+the `/64` form (a follow-up).
+
+Verification: `TestBudgetAdmit_ConcurrentBurstAdmitsAtMostTheLimit`,
+`TestLogin_ConcurrentBurst_AtMostTheBudgetOfCredentialChecks`,
+`TestPasswordResetAndSSOBegin_ConcurrentBurst_AtMostTheBudget` (SQLite and PostgreSQL) and
+`TestAuthBudgets_IPv6CountsBySlash64`.

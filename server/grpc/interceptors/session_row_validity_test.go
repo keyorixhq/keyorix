@@ -43,7 +43,7 @@ func TestAuthInterceptor_SessionWithNullExpiry_IsUnauthenticated(t *testing.T) {
 	}
 
 	prevLimiter := globalGRPCTokenAuthFailureLimiter
-	globalGRPCTokenAuthFailureLimiter = &grpcIPFailureLimiter{limiters: map[string]*grpcPrincipalBucket{}}
+	globalGRPCTokenAuthFailureLimiter = newGRPCTokenAuthFailureLimiter()
 	t.Cleanup(func() { globalGRPCTokenAuthFailureLimiter = prevLimiter })
 
 	exp := time.Now().Add(24 * time.Hour)

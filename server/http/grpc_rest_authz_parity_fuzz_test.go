@@ -345,6 +345,12 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 	f.Fuzz(func(t *testing.T, program []byte) {
 		ctx := context.Background()
 
+		// Every request here comes from one address. Wrong tokens spend the
+		// failed-token budget, which is asked before the lookup, so a spent budget
+		// would refuse a valid token on gRPC (no auth cache) while REST serves it
+		// from its identity cache: a false parity divergence, not an authz one.
+		resetTokenAuthFailureBudgets()
+
 		// Per-iteration reset: drop fuzz-principal grants. No token-cache flush — the
 		// middleware's positive cache holds only the authenticated IDENTITY (which never
 		// changes); the per-request permission check re-reads grants from the DB, so a
