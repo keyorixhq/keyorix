@@ -1,0 +1,2 @@
+### Internal
+- **`make check-growth` is green on main again.** Two rows of `scripts/ci/growth-ceilings.tsv` were raised to their measured values, each with the PR that caused the growth in its reason: `server/http/handlers` 146 to 147 files (per-project MFA refusal helper for the REST secret lists) and `internal/netutil` 42 to 62 dependents (`IsLoopbackHost` became the single loopback source). No other row, guard or ledger changed.
