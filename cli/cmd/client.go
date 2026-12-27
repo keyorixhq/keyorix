@@ -388,6 +388,12 @@ const (
 	errCodeSecretMaxReadsExhausted = "SecretMaxReadsExhausted"
 )
 
+// errCodeProjectMFARequired is the code (HTTP 403) of a read of a project that requires
+// MFA by a session that has not confirmed a second factor (ADR-037,
+// middleware.projectMFARequiredResponse). A list that returns a row of such a project
+// answers it too (MFA-LIST-REST-1).
+const errCodeProjectMFARequired = "ProjectMFARequired"
+
 // errCodeSuspendAuditUnavailable is the code (HTTP 500) of a suspend that asked to clear
 // synced copies and was refused because the audit log cannot record it
 // (core.SuspendAuditUnavailableCode). The refused secret(s) were left unchanged.
@@ -406,6 +412,10 @@ func nextStepHint(eb apiErrorBody) string {
 	case errCodePasswordChangeRequired:
 		return " Next step: set your own password with `keyorix change-password`; " +
 			"if the message above also asks for a second factor, enrol it with `keyorix mfa enroll`, then `keyorix mfa activate`."
+	case errCodeProjectMFARequired:
+		return " Next step: confirm your second factor for this session with `keyorix mfa stepup` " +
+			"(an authenticator code; a recovery code does not count), then run the command again. " +
+			"If you have no second factor, enrol one with `keyorix mfa enroll`, then `keyorix mfa activate`."
 	case errCodeSecretOutsideSchedule:
 		return " Next step: read it inside its access window " +
 			"(`keyorix secret get-schedule <secret-id>` shows it)."
