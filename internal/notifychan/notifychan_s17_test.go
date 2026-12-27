@@ -1,5 +1,5 @@
 // notifychan_s17_test.go — coverage sprint 17 for internal/notifychan.
-// Targets: secure_transport.go (validateEndpoint, isLoopbackHost,
+// Targets: secure_transport.go (validateEndpoint, netutil.IsLoopbackHost,
 // refuseDisallowedHost, isDisallowedIP, refuseRedirectDowngrade),
 // delivery.go (redactURLHost empty-host branch, enqueue drop path,
 // deliver retry-with-shutdown-abandonment path),
@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/netutil"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,21 +101,21 @@ func TestValidateEndpoint_RejectsHostnameResolvingToPrivateIP(t *testing.T) {
 }
 
 func TestIsLoopbackHost_LocalhostIsLoopback(t *testing.T) {
-	assert.True(t, isLoopbackHost("localhost"))
+	assert.True(t, netutil.IsLoopbackHost("localhost"))
 }
 
 func TestIsLoopbackHost_LoopbackIPIsLoopback(t *testing.T) {
-	assert.True(t, isLoopbackHost("127.0.0.1"))
-	assert.True(t, isLoopbackHost("::1"))
+	assert.True(t, netutil.IsLoopbackHost("127.0.0.1"))
+	assert.True(t, netutil.IsLoopbackHost("::1"))
 }
 
 func TestIsLoopbackHost_ExternalIsNotLoopback(t *testing.T) {
-	assert.False(t, isLoopbackHost("203.0.113.1"))
-	assert.False(t, isLoopbackHost("example.com"))
+	assert.False(t, netutil.IsLoopbackHost("203.0.113.1"))
+	assert.False(t, netutil.IsLoopbackHost("example.com"))
 }
 
 func TestIsLoopbackHost_NonIPNonLocalhost(t *testing.T) {
-	assert.False(t, isLoopbackHost("myserver"))
+	assert.False(t, netutil.IsLoopbackHost("myserver"))
 }
 
 func TestIsDisallowedIP_LoopbackIsAllowed(t *testing.T) {

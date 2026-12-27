@@ -333,21 +333,10 @@ func validateFetcherBaseURL(raw string) error {
 	if u.Scheme == "https" {
 		return nil
 	}
-	if u.Scheme != "http" || !isLoopbackHostname(u.Hostname()) {
+	if u.Scheme != "http" || !netutil.IsLoopbackHost(u.Hostname()) {
 		return fmt.Errorf("keyorix_url %q must use https (http is allowed only for a loopback host)", netutil.RedactURLHost(raw))
 	}
 	return nil
-}
-
-// isLoopbackHostname reports whether host is localhost or a loopback IP.
-func isLoopbackHostname(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
 }
 
 // Fetch resolves ref ("<environment>/<name>") to the secret's id and returns its

@@ -6,7 +6,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core/rules"
-	"github.com/keyorixhq/keyorix/internal/servercert"
+	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
 // Thresholds for the hardening warnings. They are advice, not the secure
@@ -50,7 +50,7 @@ func warnNonLoopbackBind(cfg *config.Config, report *postureReport) {
 		name string
 		inst config.ServerInstanceConfig
 	}{{"HTTP", cfg.Server.HTTP}, {"gRPC", cfg.Server.GRPC}} {
-		if !l.inst.Enabled || servercert.IsLoopbackHost(l.inst.BindHost()) {
+		if !l.inst.Enabled || netutil.IsLoopbackHost(l.inst.BindHost()) {
 			continue
 		}
 		report.warn(fmt.Sprintf("%s listener binds %s, reachable from the network: bind 127.0.0.1 behind a reverse proxy, or restrict the port with a firewall",

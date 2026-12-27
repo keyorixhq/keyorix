@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -190,23 +189,13 @@ func validateJWKSScheme(raw string) error {
 	case "https":
 		return nil
 	case "http":
-		if isLoopbackHost(u.Hostname()) {
+		if netutil.IsLoopbackHost(u.Hostname()) {
 			return nil
 		}
 		return fmt.Errorf("jwks_uri %q must use https (http is allowed only for localhost)", netutil.RedactURLHost(raw))
 	default:
 		return fmt.Errorf("jwks_uri %q must use https", netutil.RedactURLHost(raw))
 	}
-}
-
-func isLoopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
 }
 
 // Key returns the public key for (issuer, kid), fetching/refreshing the issuer's

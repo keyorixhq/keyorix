@@ -123,7 +123,7 @@ func validateEndpoint(raw string, allowPrivateNetwork, allowInsecureTransport bo
 	case "https":
 		// scheme OK; fall through to the destination-IP check
 	case "http":
-		if !allowInsecureTransport && !isLoopbackHost(u.Hostname()) {
+		if !allowInsecureTransport && !netutil.IsLoopbackHost(u.Hostname()) {
 			return fmt.Errorf("evidencesink: endpoint %q must use https (set evidence_delivery.webhook.insecure_allow_plaintext_evidence_transport only for a trusted internal or loopback target)", netutil.RedactURLHost(raw))
 		}
 	default:
@@ -135,16 +135,6 @@ func validateEndpoint(raw string, allowPrivateNetwork, allowInsecureTransport bo
 		}
 	}
 	return nil
-}
-
-func isLoopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
 }
 
 // lookupIPAddr resolves a hostname to its IP addresses — a var so tests can

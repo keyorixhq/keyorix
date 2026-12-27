@@ -1,0 +1,1 @@
+internal/netutil/loopback_copies_guard_test.go	operator/go.mod,!operator/**/*.go,docs/guard-rollout.d/*	root-module walk over every non-test .go file (Go changes run the Go jobs anyway), plus its rollout row; nested modules are skipped by the presence of their go.mod (operator/go.mod is that input), their .go files are never parsed

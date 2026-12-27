@@ -42,30 +42,13 @@ import (
 // without a real DNS query.
 var dialResolve netutil.Resolver = netutil.DefaultResolver
 
-// isLoopbackHost reports whether host names the local machine -- "localhost"
-// or a literal loopback IP. Mirrors evidencesink/notifychan's identically-
-// named helper: a SIEM collector, like a webhook/evidence receiver, is an
-// operator-configured EXTERNAL endpoint (not a backend-infrastructure admin
-// DSN like the dynamic-secrets Postgres/MySQL/Mongo/Redis connections, where
-// even loopback is refused) -- a local receiver is a legitimate dev/test
-// target for this class of destination.
-func isLoopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
-}
-
 // isDisallowedIP reports whether ip is refused as a SIEM-forwarder target: the
 // shared webhook-tier SSRF policy (netutil.IsPrivateOrLinkLocalExceptLoopback) —
 // every private/link-local/IMDS/CGNAT range the backend tier refuses, in every
 // embedded-IPv4 IPv6 encoding (NAT64 well-known/local-use, IPv4-compatible,
 // 6to4, Teredo), with loopback permitted (a SIEM collector, like a webhook /
 // evidence receiver, is an operator-configured endpoint that may legitimately
-// run on the local host during dev/test -- see isLoopbackHost above -- unlike a
+// run on the local host during dev/test -- see netutil.IsLoopbackHost -- unlike a
 // backend admin DSN, which is the deployment's own services).
 //
 // Delegating to the shared predicate (rather than the hand-rolled stdlib
@@ -135,7 +118,7 @@ type Config struct {
 	// AllowPrivateNetworkTarget opts Endpoint out of the SSRF guard -- a
 	// SEPARATE decision from InsecureSkipVerify (#130). False by default:
 	// Endpoint's resolved host must not be private/link-local/IMDS (loopback
-	// exempt -- see isLoopbackHost/isDisallowedIP).
+	// exempt -- see netutil.IsLoopbackHost/isDisallowedIP).
 	AllowPrivateNetworkTarget bool
 	// AllowInsecureTransport permits a plaintext (http://) Endpoint. False by
 	// default: Endpoint must be https unless it targets loopback. Every use of
@@ -213,7 +196,7 @@ func newForwarder(cfg Config, baseBackoff time.Duration) (*Forwarder, error) {
 	// not whether the SIEM forwarder is safe.
 	guard := netutil.Guard{AllowInsecureTransport: cfg.AllowInsecureTransport, InsecureTransportKey: "audit.siem.insecure_allow_plaintext_siem_transport"}
 	if u, perr := url.Parse(cfg.Endpoint); perr == nil {
-		tlsSatisfied := u.Scheme == "https" || isLoopbackHost(u.Hostname())
+		tlsSatisfied := u.Scheme == "https" || netutil.IsLoopbackHost(u.Hostname())
 		if err := guard.RequireTLS(tlsSatisfied, "siem endpoint", netutil.RedactURLHost(cfg.Endpoint)); err != nil {
 			return nil, err
 		}
