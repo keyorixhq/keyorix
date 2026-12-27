@@ -83,14 +83,18 @@ func hostileSIEMAcked(provider Provider, status int, body []byte, complete bool)
 // fired, but a 204 has no body by definition: net/http ignores the announced
 // Content-Length for it, so a fault that fires after the headers (rst-after-
 // headers, rst-mid-body, close-after-headers) still leaves the client a whole,
-// empty 204. Faults that stop the headers (hang, garbage, accept-close) do not
-// qualify, nor does any other status.
+// empty 204. The same holds for a content-encoding the harness marks incomplete
+// (gzip-bomb, gzip-corrupt, gzip-label-raw) when no fault or frame is in play:
+// the harness writes no body for a 204, so the client has nothing to inflate.
+// Faults that stop the headers (hang, garbage, accept-close) do not qualify,
+// nor does any other status.
 func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
 	if rec.Complete {
 		return true
 	}
 	afterHeaders := p.Fault >= 1 && p.Fault <= 3 // faults[0..2], hostile/program.go
-	return rec.Active && rec.Status == 204 && rec.Redirect == 0 && afterHeaders
+	encodingOnly := p.Fault == 0 && p.Frame == 0 && p.Enc > 0
+	return rec.Active && rec.Status == 204 && rec.Redirect == 0 && (afterHeaders || encodingOnly)
 }
 
 func siemHostileRoutes(provider Provider) []hostile.Route {
@@ -210,6 +214,8 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 		{Route: 0, Occ: 0, Ops: []hostile.Op{{Code: 8, A: 9, B: 7}}}, // first event only, huge value
 		{Route: 0, Occ: 1, Status: 4, Fault: 1},                      // 204 + body fault after headers: whole empty answer
 		{Route: 0, Occ: 1, Status: 4, Fault: 2}, {Route: 0, Occ: 1, Status: 4, Fault: 3},
+		{Route: 0, Occ: 1, Status: 4, Enc: 2}, {Route: 0, Occ: 1, Status: 4, Enc: 3}, // 204 + encoding the harness marks incomplete
+		{Route: 0, Occ: 1, Status: 4, Enc: 5},
 	} {
 		for pi := range hostileSIEMProviders {
 			f.Add(append([]byte{byte(pi)}, hostile.Encode(p)...))
@@ -244,6 +250,12 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"204 rst-after-headers", rec(204, false), hostile.Program{Fault: 1}, true},
 		{"204 rst-mid-body", rec(204, false), hostile.Program{Fault: 2}, true},
 		{"204 close-after-headers", rec(204, false), hostile.Program{Fault: 3}, true},
+		{"204 gzip-bomb encoding", rec(204, false), hostile.Program{Enc: 2}, true},
+		{"204 gzip-corrupt encoding", rec(204, false), hostile.Program{Enc: 3}, true},
+		{"204 gzip-label-raw encoding", rec(204, false), hostile.Program{Enc: 5}, true},
+		{"204 encoding + frame", rec(204, false), hostile.Program{Enc: 2, Frame: 1}, false},
+		{"204 encoding + hang", rec(204, false), hostile.Program{Enc: 2, Fault: 4}, false},
+		{"200 gzip-bomb encoding", rec(200, false), hostile.Program{Enc: 2}, false},
 		{"204 hang", rec(204, false), hostile.Program{Fault: 4}, false},
 		{"204 garbage", rec(0, false), hostile.Program{Fault: 6}, false},
 		{"204 cl-too-long frame, no fault", rec(204, false), hostile.Program{Frame: 1}, false},
