@@ -15,13 +15,16 @@ that everything on it is documented, tested and recoverable:
 - **Monitoring** of health, metrics and the audit chain.
 
 Not on this path: high availability or several replicas, SQLite, a managed database,
-Kubernetes (see the [Helm chart](../../deploy/helm/keyorix/README.md) and
+Kubernetes (the install journeys J1 to J6 run nightly and two replicas were run on a kind
+cluster, see [pg-pilot-proof.md](pg-pilot-proof.md) 6.5; see also the [Helm chart](../../deploy/helm/keyorix/README.md) and
 [operator/j8-kubernetes.md](../operator/j8-kubernetes.md)), edge devices
 ([edge-deployment.md](../edge-deployment.md)) and air-gapped hosts
 ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
 
 Each step names the document that has the detail. This page was written from the code
-and the Compose files; run the whole procedure once on a staging host before the pilot.
+and the Compose files. The Compose procedure was run end to end on a test host, including a restore
+into wiped volumes ([pg-pilot-proof.md](pg-pilot-proof.md) section 6 and 6.1a); run it once on your
+own staging host before the pilot.
 
 > **Check the release first.** This page lives on `main` and describes `main`. The newest
 > tag, v0.97.0 (2026-11-25), has `docs/operations/`, `scripts/drills/`, a `docker-compose.yml`
