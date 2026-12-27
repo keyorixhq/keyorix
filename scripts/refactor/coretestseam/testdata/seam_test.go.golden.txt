@@ -1,0 +1,40 @@
+package core
+
+func newCore(s Storage) *KeyorixCore {
+	return bareCoreForTest(s, fixedNow)
+}
+
+func storageOnly(s Storage) *KeyorixCore { return bareCoreForTest(s, nil) }
+
+func reads(c *KeyorixCore) Storage {
+	_ = c.StorageForTesting().Get()
+	return (c).StorageForTesting()
+}
+
+func clock(c *KeyorixCore) Time { return c.EffectiveNow() }
+
+func setClock(c, d *KeyorixCore) {
+	c.SetClockForTesting(func() Time { _ = d.StorageForTesting().Get(); return d.EffectiveNow() })
+}
+
+func nestedLiteral(c *KeyorixCore) *KeyorixCore {
+	return bareCoreForTest(c.StorageForTesting(), c.now)
+}
+
+func leftAlone(c *KeyorixCore, s Storage) {
+	c.storage = s
+	p := &c.storage
+	_ = p
+	c.now, c.other = fixedNow, 1
+	f := c.now
+	_ = f
+	_ = &KeyorixCore{storage: c.StorageForTesting(), other: 2}
+	_ = KeyorixCore{storage: s}
+}
+
+func notKeyorixCore(o *Other) Time {
+	_ = o.storage
+	o.now = fixedNow
+	_ = &Other{storage: nil}
+	return o.now()
+}
