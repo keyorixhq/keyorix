@@ -535,6 +535,9 @@ func runCanaryLeakCheck(t *testing.T, op operation, fault *faultstorage.FaultSpe
 }
 
 func TestCanaryLeakAcrossSecretOperations(t *testing.T) {
+	if testing.Short() {
+		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+	}
 	ops := secretTouchingOps()
 	if len(ops) == 0 {
 		t.Fatal("no secret-touching operations found in opCatalog — has the catalog's naming convention changed?")

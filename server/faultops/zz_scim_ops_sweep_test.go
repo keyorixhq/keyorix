@@ -56,6 +56,9 @@ var scimSweepExpectedInputs = map[string]int{
 // state changed). Only the sweep reaches that call; the fuzzer picks the op from one
 // byte of ~300.
 func TestSCIMOpsFaultSweep(t *testing.T) {
+	if testing.Short() {
+		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+	}
 	methods := storageInterfaceMethodNames()
 	if len(scimSweepExpectedInputs) != len(scimSweepOps) {
 		t.Fatalf("scimSweepExpectedInputs pins %d ops, scimSweepOps lists %d", len(scimSweepExpectedInputs), len(scimSweepOps))
