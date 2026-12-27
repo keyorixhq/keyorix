@@ -241,6 +241,14 @@ Details: docs/agent/code-scanning-alerts.md - read it when you triage or dismiss
   tests.** Run those with `GOFLAGS= go test ...`.
 - **New test doubles must not embed the whole storage interface** (a repo guard forbids
   it). Embed or implement only the methods the test needs.
+- **Where a new `internal/core` test goes (ADR-121):** a black-box test (exported API only:
+  no unexported identifier, no `c.storage` / `c.now` access) goes in `internal/core/coretests`,
+  using `StorageForTesting()`, `SetClockForTesting()`, `EffectiveNow()` and the core-free kit
+  `internal/core/coretests/kit`. A test that needs an unexported symbol stays in package core.
+  **Never move a pinned test:** one named in `scripts/ci-test-weights.tsv`,
+  `scripts/ci/guard-weights.tsv`, `docs/security-closures.d/`, `docs/adr-conformance-enforced.d/`
+  or `docs/review-coverage.d/`, a registry entry (`internal/core/REGISTRY-ENTRIES.md`), a fuzz
+  target, or a Postgres-gated test stays where it is.
 - **A security fix needs red/green proof**: the test fails without the fix and passes
   with it. If the red proof needs a throwaway edit to a production file, ask the
   coordinator first.
