@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
 // WebAuthnConfig configures the WebAuthn relying party (ADR-036). RPID is the
@@ -50,7 +52,7 @@ func validateWebAuthnRP(wc WebAuthnConfig) error {
 			return fmt.Errorf("webauthn rp_origin %q is not a valid origin URL (expected scheme://host[:port], e.g. https://app.example.com)", o)
 		}
 		host := strings.ToLower(u.Hostname())
-		loopback := isLoopbackConfigHost(host)
+		loopback := netutil.IsLoopbackHost(host)
 		switch u.Scheme {
 		case "https":
 			// ok

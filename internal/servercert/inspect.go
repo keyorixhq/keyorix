@@ -5,13 +5,13 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
-	"net"
 	"strings"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/clockcheck"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/localca"
+	"github.com/keyorixhq/keyorix/internal/netutil"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/tlsreload"
 )
@@ -205,7 +205,7 @@ func bindVersusSANs(r *Report, f ServedFile, leaf *x509.Certificate) {
 		return
 	}
 	for _, h := range f.Hosts {
-		if !isLoopbackHost(h) {
+		if !netutil.IsLoopbackHost(h) {
 			r.add(KindAdvisory, "the server listens on %s but its certificate names only %s: clients on the network will get a name error",
 				h, strings.Join(sans, ", "))
 			return
@@ -225,14 +225,6 @@ func loopbackOnly(c *x509.Certificate) bool {
 		}
 	}
 	return true
-}
-
-func isLoopbackHost(h string) bool {
-	if strings.EqualFold(h, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
 }
 
 // describe words a certificate's names and remaining lifetime.

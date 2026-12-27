@@ -6,7 +6,6 @@ import (
 	"crypto"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -105,22 +104,10 @@ func validateTSAURL(raw string) error {
 	if u.Host == "" {
 		return fmt.Errorf("rfc3161: url %q is missing a host", netutil.RedactURLHost(raw))
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+	if u.Scheme != "https" && !(u.Scheme == "http" && netutil.IsLoopbackHost(u.Hostname())) {
 		return fmt.Errorf("rfc3161: url %q must use https (http is allowed only for a loopback host, for local testing)", netutil.RedactURLHost(raw))
 	}
 	return nil
-}
-
-// isLoopbackHost reports whether host is localhost or a loopback IP — mirrors
-// the same helper this codebase uses elsewhere for outbound-URL TLS checks.
-func isLoopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
 }
 
 func (r *RFC3161) Anchor(ctx context.Context, message []byte) (_ *Receipt, err error) {

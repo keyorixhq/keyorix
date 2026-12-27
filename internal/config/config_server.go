@@ -469,20 +469,6 @@ func validateAllowedOrigins(origins []string) error {
 	return nil
 }
 
-// isLoopbackConfigHost reports whether host is a loopback hostname/literal, for
-// the http-only-on-loopback dev exception in validateWebAuthnRP. Kept as a plain
-// string check (no net import) — the set of loopback spellings a browser origin
-// can carry is small and fixed, and this is a config-hygiene check, not a network
-// guard.
-func isLoopbackConfigHost(host string) bool {
-	switch host {
-	case "localhost", "127.0.0.1", "::1":
-		return true
-	default:
-		return false
-	}
-}
-
 // validateServerSection checks server.http / server.grpc: TLS modes, log formats, bind hosts, ports,
 // ciphers, CORS origins and TLS material (Validate step).
 func validateServerSection(c *Config) error {

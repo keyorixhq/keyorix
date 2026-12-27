@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -98,11 +97,7 @@ func validateKeyorixClientURL(raw string) error {
 	case "https":
 		return nil
 	case "http":
-		host := u.Hostname()
-		if host == "localhost" {
-			return nil
-		}
-		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if netutil.IsLoopbackHost(u.Hostname()) {
 			return nil
 		}
 		return fmt.Errorf("KEYORIX_URL %q must use https (http is allowed only for localhost): the bearer token and every secret value read through it would otherwise travel in plaintext", netutil.RedactURLHost(raw))

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -134,7 +133,7 @@ func validateTokenEndpoint(raw string, iss *url.URL, extraHosts []string) error 
 	}
 	switch {
 	case tok.Scheme == "https":
-	case tok.Scheme == "http" && iss.Scheme == "http" && isLoopbackHostname(tok.Hostname()):
+	case tok.Scheme == "http" && iss.Scheme == "http" && netutil.IsLoopbackHost(tok.Hostname()):
 	default:
 		return fmt.Errorf("discovery token_endpoint on host %q must use https (http only for a loopback issuer)", tok.Hostname())
 	}
@@ -158,20 +157,10 @@ func requireSecureOrLoopback(u *url.URL, label string) error {
 	if u.Scheme == "https" {
 		return nil
 	}
-	if u.Scheme == "http" && isLoopbackHostname(u.Hostname()) {
+	if u.Scheme == "http" && netutil.IsLoopbackHost(u.Hostname()) {
 		return nil
 	}
 	return fmt.Errorf("%s %q must use https (http is allowed only for localhost)", label, u.Redacted())
-}
-
-func isLoopbackHostname(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
 }
 
 // noDiscoveryCrossOriginRedirect rejects a discovery redirect that changes host or

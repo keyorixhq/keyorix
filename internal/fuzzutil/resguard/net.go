@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
 // NetMeter is the network seam and the air-gap oracle. It hands the harness a
@@ -159,17 +161,14 @@ func (c *countingConn) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// isLoopbackAddr reports whether a "host:port" names a loopback destination.
-// A bare "localhost" counts; a hostname that would need DNS does NOT (it is
-// treated as non-loopback so the oracle fires rather than resolving it).
+// isLoopbackAddr reports whether a "host:port" names a loopback destination
+// (netutil.IsLoopbackHost on the host part). "localhost" counts; a hostname that
+// would need DNS does NOT (it is treated as non-loopback so the oracle fires
+// rather than resolving it).
 func isLoopbackAddr(address string) bool {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		host = address
 	}
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return netutil.IsLoopbackHost(host)
 }

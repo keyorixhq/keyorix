@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
 // postureFuncs evaluates the independent insecure-posture predicates of model.yaml on
@@ -145,12 +146,10 @@ func listeners(c *config.Config) []namedListener {
 	return []namedListener{{"http", c.Server.HTTP}, {"grpc", c.Server.GRPC}}
 }
 
+// isLoopbackHost is netutil.IsLoopbackHost after stripping the brackets an
+// origin without a port keeps ("http://[::1]" -> hostOfOrigin "[::1]").
 func isLoopbackHost(h string) bool {
-	if h == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(strings.Trim(h, "[]"))
-	return ip != nil && ip.IsLoopback()
+	return netutil.IsLoopbackHost(strings.Trim(h, "[]"))
 }
 
 func hostOfOrigin(o string) string {
