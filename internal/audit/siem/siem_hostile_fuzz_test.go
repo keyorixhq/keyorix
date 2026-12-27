@@ -93,7 +93,9 @@ func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
 		return true
 	}
 	afterHeaders := p.Fault >= 1 && p.Fault <= 3 // faults[0..2], hostile/program.go
-	encodingOnly := p.Fault == 0 && p.Frame == 0 && p.Enc > 0
+	// Frame 8 is te-and-cl (frames[7], hostile/program.go): it leaves Complete untouched, so
+	// the encoding alone made the exchange incomplete and the client still read a whole 204.
+	encodingOnly := p.Fault == 0 && (p.Frame == 0 || p.Frame == 8) && p.Enc > 0
 	return rec.Active && rec.Status == 204 && rec.Redirect == 0 && (afterHeaders || encodingOnly)
 }
 
@@ -216,6 +218,7 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 		{Route: 0, Occ: 1, Status: 4, Fault: 2}, {Route: 0, Occ: 1, Status: 4, Fault: 3},
 		{Route: 0, Occ: 1, Status: 4, Enc: 2}, {Route: 0, Occ: 1, Status: 4, Enc: 3}, // 204 + encoding the harness marks incomplete
 		{Route: 0, Occ: 1, Status: 4, Enc: 5},
+		{Route: 48, Occ: 0, Status: 4, Enc: 2, Frame: 8}, // CI-found: gzip-bomb + te-and-cl on a 204
 	} {
 		for pi := range hostileSIEMProviders {
 			f.Add(append([]byte{byte(pi)}, hostile.Encode(p)...))
@@ -253,6 +256,7 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"204 gzip-bomb encoding", rec(204, false), hostile.Program{Enc: 2}, true},
 		{"204 gzip-corrupt encoding", rec(204, false), hostile.Program{Enc: 3}, true},
 		{"204 gzip-label-raw encoding", rec(204, false), hostile.Program{Enc: 5}, true},
+		{"204 gzip-bomb encoding + te-and-cl frame", rec(204, false), hostile.Program{Enc: 2, Frame: 8}, true},
 		{"204 encoding + frame", rec(204, false), hostile.Program{Enc: 2, Frame: 1}, false},
 		{"204 encoding + hang", rec(204, false), hostile.Program{Enc: 2, Fault: 4}, false},
 		{"200 gzip-bomb encoding", rec(200, false), hostile.Program{Enc: 2}, false},
