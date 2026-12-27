@@ -7,6 +7,7 @@ bundle. These are the tools; their output goes in the PR body.
 |---|---|
 | `go run ./scripts/refactor/provemove -base <tree> -head <tree> -dirs <old,new> [-strip core -pkgmap coretests=core -rename a=A]` | Did the PR only move declarations? Prints `PURE MOVE: N declarations identical` or the CHANGED/MISSING/ADDED keys. Doc comment in `provemove/main.go` lists what it does not check. |
 | `go run ./scripts/refactor/coretestclass [-relax storage,now] [-out dir]` | Which in-package test files of `internal/core` are black-box (helper closure included), and which of those may move in a wave (fuzz, testdata, Postgres, registry, source-scan and ledger-cited files excluded). |
+| `go run ./scripts/refactor/coretestseam [-pkg ./internal/core] [-n] file_test.go...` | Rewrites the named in-package test files to reach `KeyorixCore.storage`/`.now` through exported API (`StorageForTesting()`, `EffectiveNow()`, `SetClockForTesting(f)`, `bareCoreForTest(s, now)` from `bare_core_kit_test.go`), type-aware, and prints per file what it left (storage writes, literals with other fields, `now` value uses). `-n` counts without writing. The seam step before a file can move to `coretests`. |
 | `scripts/refactor/measure-core.sh [--importers]` | The before/after tables: build-cache archive sizes and the test-side counts with 30-day edits. |
 
 Making the two trees for `provemove`: `git worktree` does not work in sandboxed sessions, so
