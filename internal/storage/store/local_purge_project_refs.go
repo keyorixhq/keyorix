@@ -138,7 +138,14 @@ func purgeProjectReferences(tx *gorm.DB, eligible func() *gorm.DB) error {
 		for _, a := range n.Also {
 			set[a] = nil
 		}
-		if e := tx.Unscoped().Model(n.Model).Where(n.Column+" IN (?)", eligible()).Updates(set).Error; e != nil {
+		// The write names its table (the full-row-writer sweep must resolve it), so a
+		// model added to ProjectPurgeNullifies fails closed here until it has its own
+		// write and its own SAFE-CAS review.
+		if _, ok := n.Model.(*models.MachineIdentity); !ok {
+			return fmt.Errorf("project purge: no write for nullified model %T (add one, reviewed against the full-row writers of its table)", n.Model)
+		}
+		// safe-cas-writer-ok: MachineIdentity: clears only the cascade-suspend marker of identities a purged project suspended, leaving state alone; TransitionMachineIdentityState's state CAS therefore still matches and a full-row write built on a read from before the purge would carry the marker back (transitionMachineInTx serialises on FOR UPDATE and re-reads; ClassifyMachineIdentity reads unlocked, a residual window, not covered by a test).
+		if e := tx.Unscoped().Model(&models.MachineIdentity{}).Where(n.Column+" IN (?)", eligible()).Updates(set).Error; e != nil {
 			return fmt.Errorf("project purge: clear %T.%s: %w", n.Model, n.Column, e)
 		}
 	}
@@ -195,6 +202,7 @@ func purgeInvitationAssignments(tx *gorm.DB, purged []uint) error {
 			}
 			set["assignments_json"] = string(b)
 		}
+		// safe-cas-writer-ok: ProjectInvitation: gated on state = 'pending' like UpdateProjectInvitation, whose every ledgered writer moves the row off pending in the same write: after either order the row is not pending with a stale snapshot, and this write misses a row that writer already moved.
 		if e := tx.Model(&models.ProjectInvitation{}).Where("id = ? AND state = ?", inv.ID, "pending").Updates(set).Error; e != nil {
 			return fmt.Errorf("project purge: drop purged projects from invitation %d: %w", inv.ID, e)
 		}

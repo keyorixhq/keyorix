@@ -919,6 +919,7 @@ paths:
                             name: {type: string}
                             description: {type: string}
         '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
     post:
       tags: [Projects]
       summary: Create a project

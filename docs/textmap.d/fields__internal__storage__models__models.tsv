@@ -207,6 +207,8 @@ internal/storage/models:User.Email	claims
 internal/storage/models:User.EmailFolded	claims
 internal/storage/models:User.ExternalID	claims
 internal/storage/models:User.PasswordHash	system
+internal/storage/models:User.SSOProvider	claims
+internal/storage/models:User.SSOSubject	claims
 internal/storage/models:User.Username	names
 internal/storage/models:User.UsernameFolded	system
 internal/storage/models:WebAuthnCredential.Name	names
