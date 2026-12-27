@@ -18842,6 +18842,7 @@ type ListFoldersResponse struct {
 		Data *[]Secret `json:"data,omitempty"`
 	}
 	JSON401 *Error
+	JSON403 *Error
 }
 
 // Status returns HTTPResponse.Status
@@ -21634,6 +21635,7 @@ type ListRotationPoliciesResponse struct {
 	}
 	JSON400 *Error
 	JSON401 *Error
+	JSON403 *Error
 }
 
 // Status returns HTTPResponse.Status
@@ -21693,6 +21695,7 @@ type EvaluateRotationPoliciesResponse struct {
 	}
 	JSON400 *Error
 	JSON401 *Error
+	JSON403 *Error
 }
 
 // Status returns HTTPResponse.Status
@@ -29787,6 +29790,13 @@ func ParseListFoldersResponse(rsp *http.Response) (*ListFoldersResponse, error) 
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	}
 
 	return response, nil
@@ -34723,6 +34733,13 @@ func ParseListRotationPoliciesResponse(rsp *http.Response) (*ListRotationPolicie
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	}
 
 	return response, nil
@@ -34831,6 +34848,13 @@ func ParseEvaluateRotationPoliciesResponse(rsp *http.Response) (*EvaluateRotatio
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	}
 

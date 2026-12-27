@@ -749,6 +749,11 @@ func decodeMixedPrincipalFuzzInput(data []byte) (pIdx, opIdx int, tp uint, ok bo
 // above for the model's sources, v1 scope, and what is deliberately not
 // covered yet.
 func FuzzMixedPrincipalAuthority(f *testing.F) {
+	// Before reachcheck.Declare on purpose: a declared state this run never
+	// reaches fails TestMain, so a skipped harness must not be declared.
+	if testing.Short() {
+		f.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+	}
 	reachcheck.Declare("mixed-principal-authority",
 		"mixedprincipal.denied-op-compared",
 		"mixedprincipal.impersonation-active-during-check")

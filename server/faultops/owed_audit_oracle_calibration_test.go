@@ -570,6 +570,9 @@ func TestOwedAuditOracle_NamedLockEffectThenError(t *testing.T) {
 // TestOwedAuditOracle_SweepReuseMatchesFreshWorlds proves the reused drive reaches
 // the same verdict as fresh worlds case by case.
 func TestOwedAuditOracle_SweepEveryScopedOp(t *testing.T) {
+	if testing.Short() {
+		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+	}
 	kinds, nths := owedSweepGrid()
 	ops := owedAuditScopedOps()
 	var accepted, same, neverFired, notSuccess int
@@ -740,6 +743,9 @@ func owedCalSweepOp(t *testing.T, op string, kinds []faultstorage.FaultKind, nth
 // the whole-catalog sweep found four more. One world per op, in its own subtest (a
 // Postgres world holds a pool until its test ends).
 func TestOwedAuditOracle_EveryOwingCatalogOpIsScoped(t *testing.T) {
+	if testing.Short() {
+		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+	}
 	ctx := t.Context()
 	for i := range opCatalog {
 		op := &opCatalog[i]

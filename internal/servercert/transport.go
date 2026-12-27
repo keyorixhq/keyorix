@@ -8,6 +8,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/localca"
+	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
 // CleartextGraceEndsRelease is ADR-126 2.8's release N+2 for the cleartext rule:
@@ -38,7 +39,7 @@ func CleartextOnNetwork(cfg *config.Config) []CleartextExposure {
 	}
 	var out []CleartextExposure
 	for _, l := range listeners(cfg) {
-		if l.inst.Enabled && !l.inst.TLS.Enabled && !IsLoopbackHost(l.inst.BindHost()) {
+		if l.inst.Enabled && !l.inst.TLS.Enabled && !netutil.IsLoopbackHost(l.inst.BindHost()) {
 			out = append(out, CleartextExposure{Listener: l.name, Host: l.inst.BindHost()})
 		}
 	}
@@ -108,7 +109,7 @@ func LoopbackNamesOnNetwork(cfg *config.Config) error {
 		return nil
 	}
 	for _, l := range listeners(cfg) {
-		if l.inst.Enabled && !IsLoopbackHost(l.inst.BindHost()) {
+		if l.inst.Enabled && !netutil.IsLoopbackHost(l.inst.BindHost()) {
 			return fmt.Errorf("the %s listener is bound to %s, which other machines can reach, but server.certificates.names lists only %s: clients on the network would get a name error. "+
 				"Add the name or address clients type to server.certificates.names, or bind the listener to 127.0.0.1",
 				l.name, l.inst.BindHost(), strings.Join(names.All(), ", "))
@@ -153,10 +154,4 @@ type listener struct {
 
 func listeners(cfg *config.Config) []listener {
 	return []listener{{"HTTP", cfg.Server.HTTP}, {"gRPC", cfg.Server.GRPC}}
-}
-
-// IsLoopbackHost reports whether a bind host is loopback: "localhost" or a
-// loopback IP literal (config.validateBindHost allows nothing else besides IPs).
-func IsLoopbackHost(h string) bool {
-	return isLoopbackHost(h)
 }

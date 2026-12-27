@@ -187,6 +187,9 @@ func captureVerdict(t *testing.T, name string, data []byte, reusedRef, reusedW *
 // TestWorldReuseSoundness is the mandatory gate itself. See the package doc
 // comment above.
 func TestWorldReuseSoundness(t *testing.T) {
+	if testing.Short() {
+		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+	}
 	inputs := loadFaultOpsCorpus(t)
 	t.Logf("soundness gate: %d corpus inputs", len(inputs))
 

@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/netutil"
 	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/tlsmetrics"
 	"golang.org/x/crypto/acme"
@@ -126,10 +127,10 @@ func bindListener(inst config.ServerInstanceConfig) (net.Listener, error) {
 // bindScopeNote returns a log suffix saying who can reach a listener bound to
 // host. Empty for loopback, a warning for any wider bind.
 func bindScopeNote(host string) string {
-	ip := net.ParseIP(host)
-	if host == "localhost" || (ip != nil && ip.IsLoopback()) {
+	if netutil.IsLoopbackHost(host) {
 		return ""
 	}
+	ip := net.ParseIP(host)
 	if ip != nil && ip.IsUnspecified() {
 		return " (ALL interfaces: reachable from the network; set server.*.host to 127.0.0.1 to restrict)"
 	}

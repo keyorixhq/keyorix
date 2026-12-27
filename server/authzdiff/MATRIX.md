@@ -307,7 +307,7 @@ Population: 393 REST routes (215 in scope), 89 gRPC methods (47 in scope).
 ## Infra core methods (excluded from operation rows)
 
 - `AuthorizePrincipal` (reached by 99 ops)
-- `ProjectRequiresMFA` (reached by 101 ops)
+- `ProjectRequiresMFA` (reached by 114 ops)
 
 ## Residue: in-scope operations reaching no non-infra core entry
 

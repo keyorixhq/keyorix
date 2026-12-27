@@ -138,6 +138,9 @@ func maxAuditEventID(w *faultWorld) uint {
 // FuzzAuditCompleteness is FUZZ-MECH M6. See the package doc comment above
 // for the exact properties asserted and why "exactly one" is not one of them.
 func FuzzAuditCompleteness(f *testing.F) {
+	if testing.Short() {
+		f.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+	}
 	for i := range opCatalog {
 		f.Add(uint8(i))
 	}

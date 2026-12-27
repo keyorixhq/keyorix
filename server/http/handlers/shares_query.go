@@ -190,15 +190,25 @@ func (h *ShareHandler) sendShareViewPage(w http.ResponseWriter, r *http.Request,
 // is returned: treating it as an empty set made the MFA check fail open (review of
 // #3018), matching the gRPC-side shareProjectIDs (share_service.go).
 func (h *ShareHandler) shareViewProjectIDs(ctx context.Context, views []core.ShareView) ([]uint, error) {
-	if len(views) == 0 {
-		return nil, nil
-	}
-	secretIDSet := make(map[uint]bool, len(views))
 	secretIDs := make([]uint, 0, len(views))
 	for _, v := range views {
-		if !secretIDSet[v.SecretID] {
-			secretIDSet[v.SecretID] = true
-			secretIDs = append(secretIDs, v.SecretID)
+		secretIDs = append(secretIDs, v.SecretID)
+	}
+	return h.secretsProjectIDs(ctx, secretIDs)
+}
+
+// secretsProjectIDs returns the projects of the secrets named by secretIDs (duplicates
+// allowed), for an aggregate MFA check over rows that carry only a secret ID.
+func (h *ShareHandler) secretsProjectIDs(ctx context.Context, ids []uint) ([]uint, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	secretIDSet := make(map[uint]bool, len(ids))
+	secretIDs := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if !secretIDSet[id] {
+			secretIDSet[id] = true
+			secretIDs = append(secretIDs, id)
 		}
 	}
 	secrets, err := h.coreService.Storage().GetSecretsByIDs(ctx, secretIDs)
@@ -346,6 +356,16 @@ func (h *ShareHandler) ListGroupSharedSecrets(w http.ResponseWriter, r *http.Req
 		h.sendError(w, "InternalError", "Failed to list group shared secrets", http.StatusInternalServerError, nil)
 		return
 	}
+	// The route gate is RequirePermission (project 0, no MFA): apply the per-project
+	// MFA policy over the shared secrets' own projects, as ListSharedSecrets does.
+	if refuseRowsProjectMFA(w, r, h.coreService, secrets, func(s *models.SecretNode) uint {
+		if s == nil {
+			return 0
+		}
+		return s.ProjectID
+	}) {
+		return
+	}
 	if secrets == nil {
 		secrets = []*models.SecretNode{}
 	}
@@ -391,6 +411,25 @@ func (h *ShareHandler) ListGroupShares(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("Error listing group shares: %v", err)
 		h.sendError(w, "InternalError", "Failed to list group shares", http.StatusInternalServerError, nil)
+		return
+	}
+	// A share record names its secret, not the project: resolve the projects, then apply
+	// the per-project MFA policy as GET /shares does (shareViewsMFAAllowed). A failed
+	// lookup refuses (503), it never lets the list through.
+	secretIDs := make([]uint, 0, len(shares))
+	for _, sh := range shares {
+		if sh != nil {
+			secretIDs = append(secretIDs, sh.SecretID)
+		}
+	}
+	projectIDs, err := h.secretsProjectIDs(r.Context(), secretIDs)
+	if err != nil {
+		log.Printf("group share list: failed to resolve project ids for the MFA check: %v", err)
+		core.NoteSecretReadDenial(r.Context(), core.SecretReadDeniedInternalError)
+		middleware.WriteProjectMFARefusal(w, err)
+		return
+	}
+	if middleware.RefuseProjectsMFA(w, r, h.coreService, projectIDs) {
 		return
 	}
 	if shares == nil {

@@ -3,6 +3,7 @@ package egressref
 import (
 	"net"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -145,6 +146,7 @@ func FuzzHTTPSOrLoopbackHTTP(f *testing.F, validate func(raw string) error, requ
 	}
 	f.Add("http://localhost:8080/")
 	f.Add("http://[::1]/")
+	f.Add("http://loCALhost")
 	f.Fuzz(func(t *testing.T, raw string) {
 		if validate(raw) != nil {
 			return
@@ -160,7 +162,9 @@ func FuzzHTTPSOrLoopbackHTTP(f *testing.F, validate func(raw string) error, requ
 		case "https":
 		case "http":
 			h := u.Hostname()
-			if ip := net.ParseIP(h); !(h == "localhost" || (ip != nil && ip.IsLoopback())) {
+			// "localhost" is a DNS name, so it is case-insensitive (RFC 4343); the oracle
+			// stays independent of netutil.IsLoopbackHost, which states the same rule.
+			if ip := net.ParseIP(h); !(strings.EqualFold(h, "localhost") || (ip != nil && ip.IsLoopback())) {
 				t.Fatalf("ACCEPTED plaintext http to non-loopback host %q (%q)", h, raw)
 			}
 		default:

@@ -1,6 +1,6 @@
 // server_s3_test.go — additional coverage for server/main.go helper functions
 // that previously had 0% coverage: cmpOr, requireSecureOrLoopback,
-// isLoopbackHostname, noDiscoveryCrossOriginRedirect, ssoCompleteURL, loadCertPool,
+// netutil.IsLoopbackHost, noDiscoveryCrossOriginRedirect, ssoCompleteURL, loadCertPool,
 // buildSSOProviders, buildSAMLProvider.
 // Also covers lockedRun in scheduler_run.go.
 package main
@@ -14,7 +14,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
+	"github.com/keyorixhq/keyorix/internal/netutil"
+	sqlite "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -42,7 +43,7 @@ func TestCmpOr_BothEmpty(t *testing.T) {
 	}
 }
 
-// ── isLoopbackHostname ────────────────────────────────────────────────────────
+// ── netutil.IsLoopbackHost ────────────────────────────────────────────────────────
 
 func TestIsLoopbackHostname(t *testing.T) {
 	cases := []struct {
@@ -59,9 +60,9 @@ func TestIsLoopbackHostname(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.host, func(t *testing.T) {
-			got := isLoopbackHostname(tc.host)
+			got := netutil.IsLoopbackHost(tc.host)
 			if got != tc.want {
-				t.Errorf("isLoopbackHostname(%q) = %v, want %v", tc.host, got, tc.want)
+				t.Errorf("netutil.IsLoopbackHost(%q) = %v, want %v", tc.host, got, tc.want)
 			}
 		})
 	}

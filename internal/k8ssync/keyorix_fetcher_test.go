@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/netutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -89,11 +90,11 @@ func TestValidateFetcherBaseURL(t *testing.T) {
 // loopback: the literal "localhost", a loopback IP literal, and a non-loopback host
 // (by name or by IP) which must return false.
 func TestIsLoopbackHostname(t *testing.T) {
-	assert.True(t, isLoopbackHostname("localhost"))
-	assert.True(t, isLoopbackHostname("127.0.0.1"))
-	assert.True(t, isLoopbackHostname("::1"))
-	assert.False(t, isLoopbackHostname("example.com"))
-	assert.False(t, isLoopbackHostname("8.8.8.8"))
+	assert.True(t, netutil.IsLoopbackHost("localhost"))
+	assert.True(t, netutil.IsLoopbackHost("127.0.0.1"))
+	assert.True(t, netutil.IsLoopbackHost("::1"))
+	assert.False(t, netutil.IsLoopbackHost("example.com"))
+	assert.False(t, netutil.IsLoopbackHost("8.8.8.8"))
 }
 
 // TestKeyorixFetcher_InvalidBaseURLRejectedAtRequestTime exercises getJSON's runtime

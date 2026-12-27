@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/keyorixhq/keyorix/internal/netutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,8 +82,8 @@ func TestIsLoopbackHost(t *testing.T) {
 		{"169.254.169.254", false},
 	}
 	for _, c := range cases {
-		got := isLoopbackHost(c.host)
-		assert.Equalf(t, c.want, got, "isLoopbackHost(%q)", c.host)
+		got := netutil.IsLoopbackHost(c.host)
+		assert.Equalf(t, c.want, got, "netutil.IsLoopbackHost(%q)", c.host)
 	}
 }
 

@@ -83,6 +83,7 @@ counts (Invariants, Guarded, UNGUARDED) and their total with `scripts/gen-invari
 | `scripts/fuzzing/time-travel` | [scripts/fuzzing/time-travel/INVARIANTS.md](../scripts/fuzzing/time-travel/INVARIANTS.md) |
 | `server/admin` | [server/admin/INVARIANTS.md](../server/admin/INVARIANTS.md) |
 | `server/authzdiff` | [server/authzdiff/INVARIANTS.md](../server/authzdiff/INVARIANTS.md) |
+| `server/faultops` | [server/faultops/INVARIANTS.md](../server/faultops/INVARIANTS.md) |
 | `server/grpc` (+ `interceptors`) | [server/grpc/INVARIANTS.md](../server/grpc/INVARIANTS.md) |
 | `server/grpc/services` | [server/grpc/services/INVARIANTS.md](../server/grpc/services/INVARIANTS.md) |
 | `server/http` (+ `handlers`) | [server/http/INVARIANTS.md](../server/http/INVARIANTS.md) |

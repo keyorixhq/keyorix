@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
@@ -27,6 +28,11 @@ func (h *SecretHandler) DeploymentSecretsInventoryCSV(w http.ResponseWriter, r *
 	items, err := h.coreService.DeploymentSecretsInventory(r.Context())
 	if err != nil {
 		h.sendError(w, "InternalError", "Failed to build secret inventory", http.StatusInternalServerError, nil)
+		return
+	}
+	// Every project's rows, behind a project-0 gate: apply the per-project MFA policy
+	// over the rows' projects before any byte of the CSV is written (ADR-037, #G17).
+	if refuseRowsProjectMFA(w, r, h.coreService, items, func(it core.DeploymentSecretInventoryItem) uint { return it.ProjectID }) {
 		return
 	}
 

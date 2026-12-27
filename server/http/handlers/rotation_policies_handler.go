@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/middleware"
 	"github.com/keyorixhq/keyorix/server/validation"
 )
@@ -117,6 +118,17 @@ func (h *RotationPolicyHandler) List(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("Error listing rotation policies: %v", err)
 		h.sendError(w, "InternalError", "Failed to list rotation policies", http.StatusInternalServerError, nil)
+		return
+	}
+	// Unscoped, the list spans every project behind a project-0 gate (no MFA): apply the
+	// per-project MFA policy over the policies' projects (#G17). A deployment-wide policy
+	// (no project) is no project's MFA question.
+	if refuseRowsProjectMFA(w, r, h.coreService, policies, func(p *models.RotationPolicy) uint {
+		if p == nil || p.ProjectID == nil {
+			return 0
+		}
+		return *p.ProjectID
+	}) {
 		return
 	}
 
@@ -371,6 +383,15 @@ func (h *RotationPolicyHandler) Evaluate(w http.ResponseWriter, r *http.Request)
 		h.sendError(w, "InternalError", "Failed to evaluate rotation policies", http.StatusInternalServerError, nil)
 		return
 	}
+	// Rows name secrets of every project when unscoped (see List).
+	if refuseRowsProjectMFA(w, r, h.coreService, evaluations, func(e *core.RotationPolicyEvaluation) uint {
+		if e == nil {
+			return 0
+		}
+		return e.ProjectID
+	}) {
+		return
+	}
 
 	h.sendSuccess(w, evaluations, "")
 }
@@ -409,6 +430,15 @@ func (h *RotationPolicyHandler) Status(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("Error getting rotation status: %v", err)
 		h.sendError(w, "InternalError", "Failed to get rotation status", http.StatusInternalServerError, nil)
+		return
+	}
+	// Rows name secrets of every project when unscoped (see List).
+	if refuseRowsProjectMFA(w, r, h.coreService, entries, func(e *core.RotationStatusEntry) uint {
+		if e == nil {
+			return 0
+		}
+		return e.ProjectID
+	}) {
 		return
 	}
 
