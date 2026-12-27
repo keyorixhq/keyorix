@@ -7,6 +7,7 @@
 package handlers
 
 import (
+	"log"
 	"net/http"
 	"strconv"
 
@@ -70,6 +71,13 @@ func (h *SecretHandler) UsageMostAccessed(w http.ResponseWriter, r *http.Request
 		h.sendError(w, "InternalError", "Failed to compute most-accessed secrets", http.StatusInternalServerError, nil)
 		return
 	}
+	envIDs := make([]uint, 0, len(stats))
+	for _, s := range stats {
+		envIDs = append(envIDs, s.EnvironmentID)
+	}
+	if h.refuseUsageRowsMFA(w, r, envIDs) {
+		return
+	}
 
 	h.sendSuccess(w, map[string]any{"secrets": stats, "days": days}, "")
 }
@@ -100,6 +108,38 @@ func (h *SecretHandler) UsageUnused(w http.ResponseWriter, r *http.Request) {
 		h.sendError(w, "InternalError", "Failed to compute unused secrets", http.StatusInternalServerError, nil)
 		return
 	}
+	envIDs := make([]uint, 0, len(stats))
+	for _, s := range stats {
+		envIDs = append(envIDs, s.EnvironmentID)
+	}
+	if h.refuseUsageRowsMFA(w, r, envIDs) {
+		return
+	}
 
 	h.sendSuccess(w, map[string]any{"secrets": stats, "days": days}, "")
+}
+
+// refuseUsageRowsMFA applies the per-project MFA policy (ADR-037) over the projects of
+// a usage report's rows. Without project_id the report spans every project behind a
+// project-0 gate (#G17). Its rows name only their environment, so the environments are
+// mapped to their projects first. A failed lookup refuses (503), it never lets the
+// report through. An environment that no longer exists maps to no project, as a
+// nonexistent project is no MFA question (middleware.ProjectMFAVerdict).
+func (h *SecretHandler) refuseUsageRowsMFA(w http.ResponseWriter, r *http.Request, envIDs []uint) bool {
+	if len(envIDs) == 0 {
+		return false
+	}
+	envs, err := h.coreService.ListEnvironments(r.Context())
+	if err != nil {
+		log.Printf("usage report: failed to resolve environments for the MFA check: %v", err)
+		middleware.WriteProjectMFARefusal(w, err)
+		return true
+	}
+	projectOfEnv := make(map[uint]uint, len(envs))
+	for _, e := range envs {
+		if e != nil {
+			projectOfEnv[e.ID] = e.ProjectID
+		}
+	}
+	return refuseRowsProjectMFA(w, r, h.coreService, envIDs, func(id uint) uint { return projectOfEnv[id] })
 }

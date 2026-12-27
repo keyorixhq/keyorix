@@ -1452,7 +1452,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "ListFolders"
+        "ListFolders",
+        "ProjectRequiresMFA"
       ]
     },
     {
@@ -1693,7 +1694,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "ListGroupSharedSecrets"
+        "ListGroupSharedSecrets",
+        "ProjectRequiresMFA"
       ],
       "guard_reach": [
         "Authorize"
@@ -1711,7 +1713,12 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "ListGroupShares"
+        "ListGroupShares",
+        "ProjectRequiresMFA",
+        "Storage"
+      ],
+      "raw_storage": [
+        "GetSecretsByIDs"
       ],
       "guard_reach": [
         "Authorize"
@@ -3573,7 +3580,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "GetRotationCalendar"
+        "GetRotationCalendar",
+        "ProjectRequiresMFA"
       ]
     },
     {
@@ -3602,7 +3610,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "ListRotationPolicies"
+        "ListRotationPolicies",
+        "ProjectRequiresMFA"
       ]
     },
     {
@@ -3632,7 +3641,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "EvaluateRotationPolicies"
+        "EvaluateRotationPolicies",
+        "ProjectRequiresMFA"
       ]
     },
     {
@@ -3646,7 +3656,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "GetRotationStatus"
+        "GetRotationStatus",
+        "ProjectRequiresMFA"
       ]
     },
     {
@@ -3862,7 +3873,8 @@
         "ListEnvironments",
         "ListProjects",
         "ListReadableSecrets",
-        "ListSecretsInScope"
+        "ListSecretsInScope",
+        "ProjectRequiresMFA"
       ],
       "guard_reach": [
         "Authorize"
@@ -3914,7 +3926,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "DeploymentSecretsInventory"
+        "DeploymentSecretsInventory",
+        "ProjectRequiresMFA"
       ]
     },
     {
@@ -3928,7 +3941,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "DeploymentSecretNameConformance"
+        "DeploymentSecretNameConformance",
+        "ProjectRequiresMFA"
       ]
     },
     {
@@ -3953,7 +3967,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "ListSecretsWithQuota"
+        "ListSecretsWithQuota",
+        "ProjectRequiresMFA"
       ]
     },
     {
@@ -3967,7 +3982,9 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
-        "MostAccessedSecrets"
+        "ListEnvironments",
+        "MostAccessedSecrets",
+        "ProjectRequiresMFA"
       ]
     },
     {
@@ -3981,6 +3998,8 @@
       "mutating": false,
       "secret_reading": false,
       "core_entries": [
+        "ListEnvironments",
+        "ProjectRequiresMFA",
         "UnusedSecrets"
       ]
     },
@@ -10240,7 +10259,7 @@
       ],
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 101,
+      "reached_by_all_ops": 114,
       "infra": true,
       "guards": null,
       "core_refusal": "none"
@@ -11384,7 +11403,7 @@
       ],
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 33,
+      "reached_by_all_ops": 34,
       "infra": false,
       "guards": null,
       "core_refusal": "none"

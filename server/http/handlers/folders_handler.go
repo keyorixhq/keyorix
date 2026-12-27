@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/errclass"
 	"github.com/keyorixhq/keyorix/server/middleware"
 	"github.com/keyorixhq/keyorix/server/validation"
@@ -173,6 +174,16 @@ func (h *FolderHandler) ListFolders(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("Error listing folders: %v", err)
 		h.sendError(w, "InternalError", "Failed to list folders", http.StatusInternalServerError, nil)
+		return
+	}
+	// Without project_id the list spans every project and the scope gate ran at project
+	// 0 (no MFA): apply the per-project MFA policy over the folders' projects (#G17).
+	if refuseRowsProjectMFA(w, r, h.coreService, folders, func(f *models.SecretNode) uint {
+		if f == nil {
+			return 0
+		}
+		return f.ProjectID
+	}) {
 		return
 	}
 

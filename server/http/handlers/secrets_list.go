@@ -201,6 +201,9 @@ func (h *SecretHandler) ListSecrets(w http.ResponseWriter, r *http.Request) { //
 			h.sendError(w, "InternalError", errFailedToListSecrets, http.StatusInternalServerError, nil)
 			return
 		}
+		if h.refuseSecretListMFA(w, r, filter, response) {
+			return
+		}
 		h.resolveSecretNames(r.Context(), response.Secrets)
 		h.sendSuccess(w, newSecretListResponseWire(response), "")
 		return
@@ -217,8 +220,32 @@ func (h *SecretHandler) ListSecrets(w http.ResponseWriter, r *http.Request) { //
 		h.sendListSecretsError(w, r, err)
 		return
 	}
+	if h.refuseSecretListMFA(w, r, filter, response) {
+		return
+	}
 	h.resolveSecretNames(r.Context(), response.Secrets)
 	h.sendSuccess(w, newSecretListResponseWire(response), "")
+}
+
+// refuseSecretListMFA applies the per-project MFA policy (ADR-037) to a secret list, as
+// the gRPC ListSecrets does: over the requested project_id and over the project of
+// every returned row. The route has no scope gate, and an unscoped list spans every
+// project the caller reads, so without this the list returned the rows GET
+// /secrets/{id} refuses (MFA-LIST-REST-1). Machine tokens are exempt in the verdict
+// itself (ADR-037: non-interactive credentials).
+func (h *SecretHandler) refuseSecretListMFA(w http.ResponseWriter, r *http.Request, filter *models.SecretListFilter, response *models.SecretListResponse) bool {
+	projectIDs := make([]uint, 0, len(response.Secrets)+1)
+	if filter.ProjectID != nil {
+		// The named project decides even when it has no rows, as the scope gate of
+		// every other project-scoped list does.
+		projectIDs = append(projectIDs, *filter.ProjectID)
+	}
+	for _, s := range response.Secrets {
+		if s != nil && s.SecretNode != nil {
+			projectIDs = append(projectIDs, s.ProjectID)
+		}
+	}
+	return middleware.RefuseProjectsMFA(w, r, h.coreService, projectIDs)
 }
 
 // sendListSecretsError answers a failed human-principal secrets list. A share list at
