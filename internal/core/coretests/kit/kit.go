@@ -1,6 +1,9 @@
 // Package kit holds the core-free test fixtures that both internal/core's
 // in-package tests and internal/core/coretests use: a migrated in-memory
-// SQLite store, the bootstrap admin's credentials, and user/role seeding.
+// SQLite store, the bootstrap admin's credentials, a folded test user and live
+// scope projects. seedUserWithRole stays in the two _test.go wrappers: it
+// inserts a user, and server/faultops treats a user insert in a non-test
+// internal/core file as a production site needing lost-ack handling.
 //
 // It must NOT import internal/core: a core in-package test cannot import a
 // package that imports core (import cycle in test), and the kit has to serve
@@ -14,7 +17,6 @@
 package kit
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
@@ -22,7 +24,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/config"
-	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/identity"
 	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
@@ -77,20 +78,6 @@ func SQLiteTableNames(t testing.TB, db *gorm.DB) []string {
 		"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
 	).Scan(&names).Error)
 	return names
-}
-
-// SeedUserWithRole creates a fresh user and assigns it roleName at the given
-// scope, bypassing core.CreateUser so no default role is attached.
-func SeedUserWithRole(t testing.TB, st *store.LocalStorage, username, roleName string, scope storage.Scope) uint {
-	t.Helper()
-	ctx := context.Background()
-	u, err := st.CreateUser(ctx, FoldedTestUser(t, username, username+"@example.com"))
-	require.NoError(t, err)
-	role, err := st.GetRoleByName(ctx, roleName)
-	require.NoErrorf(t, err, "role %s must be seeded", roleName)
-	SeedLiveScopeProjects(t, st.DB(), scope.ProjectID)
-	require.NoError(t, st.AssignRole(ctx, u.ID, role.ID, scope))
-	return u.ID
 }
 
 // FoldedTestUser builds a models.User with UsernameFolded/EmailFolded

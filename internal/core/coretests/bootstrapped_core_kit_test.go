@@ -34,10 +34,19 @@ func newBootstrappedCore(t *testing.T) (*core.KeyorixCore, *store.LocalStorage) 
 }
 
 // seedUserWithRole creates a fresh user and assigns it roleName at the given
-// scope, bypassing core.CreateUser so no default role is attached.
+// scope, bypassing core.CreateUser so no default role is attached. It stays in this
+// _test.go file, not the kit: server/faultops TestPartialCommit_EveryUserCreateSiteHandlesLostAck
+// treats every user insert in a non-test internal/core file as a production site.
 func seedUserWithRole(t *testing.T, st *store.LocalStorage, username, roleName string, scope storage.Scope) uint {
 	t.Helper()
-	return kit.SeedUserWithRole(t, st, username, roleName, scope)
+	ctx := context.Background()
+	u, err := st.CreateUser(ctx, foldedTestUser(t, username, username+"@example.com"))
+	require.NoError(t, err)
+	role, err := st.GetRoleByName(ctx, roleName)
+	require.NoErrorf(t, err, "role %s must be seeded", roleName)
+	kit.SeedLiveScopeProjects(t, st.DB(), scope.ProjectID)
+	require.NoError(t, st.AssignRole(ctx, u.ID, role.ID, scope))
+	return u.ID
 }
 
 // foldedTestUser builds a models.User with UsernameFolded/EmailFolded populated
