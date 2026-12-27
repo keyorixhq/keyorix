@@ -29,6 +29,13 @@ func TestAuthInterceptor_FreshAddressConcurrentBurstBoundedLookups(t *testing.T)
 	h := setupAuthHelper(t)
 	defer h.Cleanup()
 	require.NoError(t, h.DB.AutoMigrate(&models.PersonalAccessToken{}))
+	// The helper's database is ":memory:", private to each pool connection: a
+	// burst that opened a second connection would read a database without the
+	// table, and a storage fault answers Unavailable and hands the budget token
+	// back, which is not the invalid-token path this test measures.
+	sqlDB, err := h.DB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
 
 	// Every query the store runs, counted at the database handle the core
 	// uses, and slowed so the burst is really in flight at once.
