@@ -13,8 +13,9 @@ import (
 
 // testdata/core is a package core with a KeyorixCore, a same-named-field Other,
 // the bareCoreForTest kit, seam_test.go (one case per rewrite and per "left"
-// kind) and untouched_test.go (exported API only). testdata/seam_test.go.golden
-// is seam_test.go after the rewrite.
+// kind) and untouched_test.go (exported API only), stored as *.go.txt so linters
+// do not treat the fixture as code; fixture strips the suffix.
+// testdata/seam_test.go.golden is seam_test.go after the rewrite.
 
 func fixture(t *testing.T) map[string][]byte {
 	t.Helper()
@@ -24,11 +25,14 @@ func fixture(t *testing.T) map[string][]byte {
 		t.Fatal(err)
 	}
 	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go.txt") {
+			continue
+		}
 		b, err := os.ReadFile(filepath.Join("testdata", "core", e.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
-		srcs[e.Name()] = b
+		srcs[strings.TrimSuffix(e.Name(), ".txt")] = b
 	}
 	return srcs
 }
