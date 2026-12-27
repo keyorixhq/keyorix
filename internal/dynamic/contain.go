@@ -146,6 +146,25 @@ func (c *containedEngine) AdminDSNTransportWeakness(adminDSN string) (w *dsn.Tra
 	return inspector.AdminDSNTransportWeakness(adminDSN)
 }
 
+// CheckAdminDSNParses forwards to an engine whose admin_dsn parser quotes its input
+// (ports.DynamicAdminDSNParseChecker); other engines answer nil. A panic while the
+// driver parses the DSN answers a fixed-reason parse error, so a save is refused
+// rather than let through unchecked.
+func (c *containedEngine) CheckAdminDSNParses(adminDSN string) (err error) {
+	checker, ok := c.inner.(ports.DynamicAdminDSNParseChecker)
+	if !ok {
+		return nil
+	}
+	var panicErr error
+	defer func() {
+		if panicErr != nil {
+			err = &DSNParseError{Backend: c.inner.BackendType(), Reason: "the driver failed while parsing it"}
+		}
+	}()
+	defer RecoverClientPanic(engineComponent, c.inner.BackendType(), "CheckAdminDSNParses", &panicErr)()
+	return checker.CheckAdminDSNParses(adminDSN)
+}
+
 // RevokeInvalidatesCredential parses the DSN in some engines; a panic there answers
 // false (the conservative audit wording: do not claim the provider credential died).
 func (c *containedEngine) RevokeInvalidatesCredential(adminDSN string) (ok bool) {
