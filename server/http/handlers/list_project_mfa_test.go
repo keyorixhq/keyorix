@@ -247,3 +247,28 @@ func TestListProjectMFA_NonInteractiveCallerExempt(t *testing.T) {
 		})
 	}
 }
+
+// TestListProjectMFA_UsageRowInDeletedEnvironment: a usage-report row is checked
+// against its secret's project, not its environment's. A suspended secret survives the
+// deletion of its environment (DeleteEnvironment refuses only while active secrets
+// remain), and the usage queries still return it. Mapped through the environment, that
+// row resolved to no project and was served to a session without a second factor, while
+// GET /secrets/{id} refuses the same session (review of #6178, F1).
+func TestListProjectMFA_UsageRowInDeletedEnvironment(t *testing.T) {
+	rig := newListMFARig(t)
+	require.NoError(t, rig.db.Where("project_id = ?", 2).Delete(&models.SecretNode{}).Error)
+	require.NoError(t, rig.db.Model(&models.SecretNode{}).Where("project_id = ? AND is_secret = ?", 1, true).Update("status", "suspended").Error)
+	require.NoError(t, rig.db.Delete(&models.Environment{}, 1).Error)
+	for _, c := range listMFACases() {
+		if !strings.HasPrefix(c.name, "GET /secrets/usage/") {
+			continue
+		}
+		t.Run(c.name, func(t *testing.T) {
+			ok := serveListMFA(rig, c, c.target, true)
+			require.Equal(t, http.StatusOK, ok.Code, ok.Body.String())
+			require.Contains(t, ok.Body.String(), "guarded-", "the fixture must put the orphaned row in the report")
+
+			requireProjectMFARefusal(t, c, serveListMFA(rig, c, c.target, false))
+		})
+	}
+}

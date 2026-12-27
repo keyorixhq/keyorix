@@ -425,6 +425,7 @@ func (h *ShareHandler) ListGroupShares(w http.ResponseWriter, r *http.Request) {
 	projectIDs, err := h.secretsProjectIDs(r.Context(), secretIDs)
 	if err != nil {
 		log.Printf("group share list: failed to resolve project ids for the MFA check: %v", err)
+		core.NoteSecretReadDenial(r.Context(), core.SecretReadDeniedInternalError)
 		middleware.WriteProjectMFARefusal(w, err)
 		return
 	}
