@@ -15,6 +15,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/server/http/handlers/httpx"
+	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
 // RotationCalendarHandler serves GET /api/v1/rotation-calendar.
@@ -67,6 +68,15 @@ func (h *RotationCalendarHandler) Get(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("Error fetching rotation calendar [%s, %s]: %v", from.Format(time.DateOnly), to.Format(time.DateOnly), err)
 		httpx.SendError(w, "InternalError", "Failed to fetch rotation calendar", http.StatusInternalServerError, nil)
+		return
+	}
+	// Unscoped, the calendar names secrets of every project behind a project-0 gate (no
+	// MFA): apply the per-project MFA policy over the entries' projects (ADR-037, #G17).
+	projectIDs := make([]uint, 0, len(entries))
+	for _, e := range entries {
+		projectIDs = append(projectIDs, e.ProjectID)
+	}
+	if middleware.RefuseProjectsMFA(w, r, h.coreService, projectIDs) {
 		return
 	}
 

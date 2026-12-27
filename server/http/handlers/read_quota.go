@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
@@ -37,6 +38,11 @@ func (h *SecretHandler) GetQuotaReport(w http.ResponseWriter, r *http.Request) {
 	secrets, err := h.coreService.ListSecretsWithQuota(r.Context())
 	if err != nil {
 		h.sendError(w, "InternalError", "Failed to fetch quota report", http.StatusInternalServerError, nil)
+		return
+	}
+	// The report spans every project and its route gate checks MFA at project 0 only:
+	// apply the per-project MFA policy over the rows' projects (ADR-037, #G17).
+	if refuseRowsProjectMFA(w, r, h.coreService, secrets, func(s models.SecretNode) uint { return s.ProjectID }) {
 		return
 	}
 
