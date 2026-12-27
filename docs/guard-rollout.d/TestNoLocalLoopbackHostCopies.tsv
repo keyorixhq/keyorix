@@ -1,1 +1,1 @@
-TestNoLocalLoopbackHostCopies	internal/netutil	#0	new repo-wide scan for local loopback-host copies (CORE-ARCH-B7-1): report-only until the first green nightly on main
+TestNoLocalLoopbackHostCopies	internal/netutil	#6180	new repo-wide scan for local loopback-host copies (CORE-ARCH-B7-1): report-only until the first green nightly on main
