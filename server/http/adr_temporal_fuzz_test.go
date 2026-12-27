@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/keyorixhq/keyorix/internal/i18n"
 )
 
 const adrExceptionsDir = "../../docs/fuzzing/adr-temporal-exceptions.d"
@@ -178,17 +180,17 @@ func adrEnforcedClaims(tb testing.TB) []adrClaim {
 	return out
 }
 
-// adrMutantVerdict runs one mutant; it returns "" when the input is vacuous
-// or the claim holds, and the failure otherwise.
-func adrMutantVerdict(t *testing.T, tpl *fsmTemplate, t0 time.Time, c adrClaim, origOuts []string, ev []adrEvent, kind int) (string, bool) {
-	word := c.adrWord()
-	r := newADRRun(t, tpl, t0)
+// adrMutantOuts runs one mutant on a fresh server and returns what each step
+// observed and the HTTP status of the last one; false when the mutant cannot
+// run (a concurrent mutant holding a step that moves the shared clock).
+func adrMutantOuts(tb testing.TB, tpl *fsmTemplate, t0 time.Time, ev []adrEvent, kind int) ([]string, int, bool) {
+	r := newADRRun(tb, tpl, t0)
 	defer r.cl.closeDB()
 	var outs []string
 	if kind == adrMutConcurrent {
 		var ok bool
-		if outs, ok = runADRConcurrent(t, r, ev); !ok {
-			return "", false
+		if outs, ok = runADRConcurrent(tb, r, ev); !ok {
+			return nil, 0, false
 		}
 	} else {
 		outs = make([]string, len(ev))
@@ -196,13 +198,24 @@ func adrMutantVerdict(t *testing.T, tpl *fsmTemplate, t0 time.Time, c adrClaim, 
 			outs[k] = r.adrStep(e.sym)
 		}
 	}
+	return outs, r.status, true
+}
+
+// adrMutantVerdict runs one mutant; it returns "" when the input is vacuous
+// or the claim holds, and the failure otherwise.
+func adrMutantVerdict(t testing.TB, tpl *fsmTemplate, t0 time.Time, c adrClaim, origOuts []string, ev []adrEvent, kind int) (string, bool) {
+	word := c.adrWord()
+	outs, status, ok := adrMutantOuts(t, tpl, t0, ev, kind)
+	if !ok {
+		return "", false
+	}
 	last := len(ev) - 1
 	for k, e := range ev[:last] {
 		if e.orig >= 0 && e.orig < len(word)-1 && strings.HasPrefix(origOuts[e.orig], "2") && !strings.HasPrefix(outs[k], "2") {
 			return "", false // the setup was not rebuilt: vacuous
 		}
 	}
-	if err := adrCheck(c.expected, outs[last], r.status); err != nil {
+	if err := adrCheck(c.expected, outs[last], status); err != nil {
 		syms := make([]string, len(ev))
 		for k, e := range ev {
 			syms[k] = e.sym
@@ -212,15 +225,50 @@ func adrMutantVerdict(t *testing.T, tpl *fsmTemplate, t0 time.Time, c adrClaim, 
 	return "", true
 }
 
+// adrFuzzSeeds is the seed corpus (row, kind, i, j), in a variable so the
+// template equivalence gate replays the very same inputs.
+var adrFuzzSeeds = [][4]uint8{
+	{0, adrMutCacheExpire, 1, 0}, {1, adrMutReorder, 0, 1}, {6, adrMutClock, 1, 0}, {12, adrMutDuplicate, 3, 0},
+	{12, adrMutConcurrent, 0, 0}, {13, adrMutCacheExpire, 4, 0}, {20, adrMutConcurrent, 0, 0}, {24, adrMutReorder, 2, 3},
+}
+
+// adrWorker is the world one fuzz worker runs every input on: the seeded
+// template (bootstrap, three users with hashed passwords, an enrolled MFA
+// secret) built once, on the first input that needs it. Every request of every
+// input still goes to a NEW server restored from the template's image by
+// newFSMClient (new database, core, router and clock; the per-IP failed-token
+// limiter is reset there), so what is shared is the read-only image, the
+// encryptor, the TOTP secret and the operator's session token.
+type adrWorker struct {
+	tpl *fsmTemplate
+	t0  time.Time
+}
+
+// setup is fsmSetup for one input: the same per-test environment (i18n, quiet
+// logs, both undone when the input ends), with the template reused after the
+// first build. The template and t0 are built together, so every query's clock
+// starts one TOTP step after the template was built, as with a per-input build.
+func (w *adrWorker) setup(t *testing.T) (*fsmTemplate, time.Time) {
+	t.Helper()
+	if w.tpl == nil {
+		w.tpl, w.t0 = fsmSetup(t)
+		return w.tpl, w.t0
+	}
+	if err := i18n.InitializeForTesting(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(i18n.ResetForTesting)
+	quietLogs(t)
+	return w.tpl, w.t0
+}
+
 func FuzzADRTemporalSequence(f *testing.F) {
 	claims := adrEnforcedClaims(f)
 	exceptions := loadADRExceptions(f)
-	for _, s := range [][4]uint8{
-		{0, adrMutCacheExpire, 1, 0}, {1, adrMutReorder, 0, 1}, {6, adrMutClock, 1, 0}, {12, adrMutDuplicate, 3, 0},
-		{12, adrMutConcurrent, 0, 0}, {13, adrMutCacheExpire, 4, 0}, {20, adrMutConcurrent, 0, 0}, {24, adrMutReorder, 2, 3},
-	} {
+	for _, s := range adrFuzzSeeds {
 		f.Add(s[0], s[1], s[2], s[3])
 	}
+	var worker adrWorker
 	f.Fuzz(func(t *testing.T, row, kind, i, j uint8) {
 		c := claims[int(row)%len(claims)]
 		k := int(kind) % adrMutKinds
@@ -231,7 +279,7 @@ func FuzzADRTemporalSequence(f *testing.F) {
 		if !ok {
 			return
 		}
-		tpl, t0 := fsmSetup(t)
+		tpl, t0 := worker.setup(t)
 		orig, origOuts, _ := runADRWord(t, tpl, t0, c.adrWord())
 		orig.cl.closeDB()
 		if v, _ := adrMutantVerdict(t, tpl, t0, c, origOuts, ev, k); v != "" {
