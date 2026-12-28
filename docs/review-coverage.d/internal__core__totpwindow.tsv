@@ -1,0 +1,1 @@
+internal/core/totpwindow	none	-	FUZZ-MAP-LEAF-3: the TOTP step window check moved verbatim out of internal/core (reviewed under that package); leaf importing only stdlib and pquerna/otp, validateTOTPStep calls it; self-tested by the published-vector tests and their planted variants	pending
