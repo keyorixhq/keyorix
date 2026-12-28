@@ -244,11 +244,11 @@ type adrWorker struct {
 	t0  time.Time
 }
 
-// setup is fsmSetup for one input: the same per-test environment (i18n, quiet
+// templateFor is fsmSetup for one input: the same per-test environment (i18n, quiet
 // logs, both undone when the input ends), with the template reused after the
 // first build. The template and t0 are built together, so every query's clock
 // starts one TOTP step after the template was built, as with a per-input build.
-func (w *adrWorker) setup(t *testing.T) (*fsmTemplate, time.Time) {
+func (w *adrWorker) templateFor(t *testing.T) (*fsmTemplate, time.Time) {
 	t.Helper()
 	if w.tpl == nil {
 		w.tpl, w.t0 = fsmSetup(t)
@@ -279,7 +279,7 @@ func FuzzADRTemporalSequence(f *testing.F) {
 		if !ok {
 			return
 		}
-		tpl, t0 := worker.setup(t)
+		tpl, t0 := worker.templateFor(t)
 		orig, origOuts, _ := runADRWord(t, tpl, t0, c.adrWord())
 		orig.cl.closeDB()
 		if v, _ := adrMutantVerdict(t, tpl, t0, c, origOuts, ev, k); v != "" {

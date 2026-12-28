@@ -5,7 +5,6 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -16,36 +15,6 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/testutil/fuzzworld"
 )
-
-// adrRecTB records what one fuzz input reports (every Error, Fatal and Skip)
-// instead of failing the subtest, so two worlds can be compared verdict for
-// verdict. Fatal and FailNow end the input's goroutine, as for a real *testing.T.
-type adrRecTB struct {
-	testing.TB
-	mu   sync.Mutex
-	msgs []string
-}
-
-func (r *adrRecTB) add(s string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.msgs = append(r.msgs, s)
-}
-func (r *adrRecTB) Helper()                           {}
-func (r *adrRecTB) Logf(string, ...any)               {}
-func (r *adrRecTB) Log(...any)                        {}
-func (r *adrRecTB) Errorf(format string, args ...any) { r.add(fmt.Sprintf(format, args...)) }
-func (r *adrRecTB) Error(args ...any)                 { r.add(fmt.Sprint(args...)) }
-func (r *adrRecTB) Fail()                             { r.add("Fail()") }
-func (r *adrRecTB) FailNow()                          { runtime.Goexit() }
-func (r *adrRecTB) Fatalf(format string, args ...any) {
-	r.add(fmt.Sprintf(format, args...))
-	runtime.Goexit()
-}
-func (r *adrRecTB) Fatal(args ...any) {
-	r.add(fmt.Sprint(args...))
-	runtime.Goexit()
-}
 
 // adrGateCorpus is the fuzz seeds plus a deterministic spread: every mutation
 // kind over rows spread across the enforced claims, with random positions.
@@ -101,7 +70,7 @@ func adrOutcomes(t *testing.T, corpus [][4]uint8, setup func(*testing.T) (*fsmTe
 				return
 			}
 			tpl, t0 := setup(t)
-			rec := &adrRecTB{TB: t}
+			rec := fuzzworld.NewRecTB(t)
 			var res string
 			done := make(chan struct{})
 			go func() {
@@ -118,7 +87,7 @@ func adrOutcomes(t *testing.T, corpus [][4]uint8, setup func(*testing.T) (*fsmTe
 			case <-time.After(2 * time.Minute):
 				t.Fatalf("input %d %v did not finish in 2m", i, in)
 			}
-			out[i] = fmt.Sprintf("%s reported=%q", res, strings.Join(rec.msgs, " | "))
+			out[i] = fmt.Sprintf("%s reported=%q", res, strings.Join(rec.Msgs(), " | "))
 		})
 	}
 	return out
@@ -168,14 +137,14 @@ func TestADRTemplateEquivalence(t *testing.T) {
 		t.Fatalf("only %d of %d inputs ran a mutant: the corpus proves little", ran, len(corpus))
 	}
 	var w adrWorker
-	fwd := adrOutcomes(t, corpus, w.setup)
+	fwd := adrOutcomes(t, corpus, w.templateFor)
 	if d := adrDiffs(fresh, fwd); len(d) > 0 {
 		t.Fatalf("shared template diverges from a per-input build (forward) on %d/%d inputs, first %d (%v):\nfresh:  %s\nshared: %s", len(d), len(corpus), d[0], corpus[d[0]], fresh[d[0]], fwd[d[0]])
 	}
 	rev := slices.Clone(corpus)
 	slices.Reverse(rev)
 	var w2 adrWorker
-	revOut := adrOutcomes(t, rev, w2.setup)
+	revOut := adrOutcomes(t, rev, w2.templateFor)
 	slices.Reverse(revOut)
 	if d := adrDiffs(fresh, revOut); len(d) > 0 {
 		t.Fatalf("shared template diverges from a per-input build (reversed) on %d/%d inputs, first %d (%v):\nfresh:  %s\nshared: %s", len(d), len(corpus), d[0], corpus[d[0]], fresh[d[0]], revOut[d[0]])
@@ -202,7 +171,7 @@ func TestADRTemplateEquivalence_PlantedLeak(t *testing.T) {
 	var base adrWorker
 	base.tpl, base.t0 = fsmSetup(t)
 	leaky, _ := adrSharedDBWorker(t, &base)
-	got := adrOutcomes(t, corpus, leaky.setup)
+	got := adrOutcomes(t, corpus, leaky.templateFor)
 	d := adrDiffs(fresh, got)
 	if len(d) == 0 {
 		t.Fatalf("planted leak (one database shared across queries) was NOT detected: the gate is vacuous")
@@ -219,7 +188,7 @@ func TestADRTemplateEquivalence_DirtyTemplate(t *testing.T) {
 	var base adrWorker
 	base.tpl, base.t0 = fsmSetup(t)
 	leaky, shared := adrSharedDBWorker(t, &base)
-	adrOutcomes(t, corpus[:8], leaky.setup)
+	adrOutcomes(t, corpus[:8], leaky.templateFor)
 	path := filepath.Join(t.TempDir(), "dirty.db")
 	if err := shared.Exec("VACUUM INTO ?", path).Error; err != nil {
 		t.Fatalf("VACUUM INTO: %v", err)
@@ -231,7 +200,7 @@ func TestADRTemplateEquivalence_DirtyTemplate(t *testing.T) {
 	dirty := *base.tpl
 	dirty.image = image
 	w := adrWorker{tpl: &dirty, t0: base.t0}
-	got := adrOutcomes(t, corpus, w.setup)
+	got := adrOutcomes(t, corpus, w.templateFor)
 	d := adrDiffs(fresh, got)
 	if len(d) == 0 {
 		t.Fatalf("dirty template (used rows in the image) was NOT detected: the gate is vacuous")
