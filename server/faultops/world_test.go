@@ -265,14 +265,21 @@ func newFaultWorld(t *testing.T, spec *faultstorage.FaultSpec) *faultWorld {
 
 // quiesceWorldCore stops a world core's background bookkeeping so the core (and
 // the DB/schema-cache graph it pins) can be collected once the iteration's
-// t.Cleanup runs. It flushes the last-used coalescer (stops its armed 30 s
-// timer), flushes any open secret-read-denial aggregation window, and drains
-// detached goSafe goroutines. It is the exact teardown resetForReuse
-// (world_reuse_test.go) already performs before discarding a core; see
-// newFaultWorld's registration site for why a fresh world needs it too (IF1).
+// t.Cleanup runs. It drains detached goSafe goroutines (which may still record a
+// last-used stamp), flushes any open secret-read-denial aggregation window, then
+// STOPS the last-used coalescer. FlushLastUsed alone is not a stop: a stamp recorded
+// after it re-arms the timer, and a flush that fails re-arms it too (finishFlush),
+// so a world torn down while a late stamp or a slow final flush was in flight kept a
+// 30 s (then 1 s doubling) timer pinning its whole core against a closed DB; the
+// leak gate read 2-3 of 24 worlds pinned in the coverage-instrumented CI run of the
+// whole package. StopLastUsed latches the coalescer: no later stamp or failure arms
+// a timer. See newFaultWorld's registration site for why a fresh world needs it (IF1).
+// resetForReuse (world_reuse_test.go) keeps FlushLastUsed: it discards the core
+// itself right after.
 func quiesceWorldCore(c *core.KeyorixCore) {
-	c.FlushLastUsed(context.Background())
+	drainAllBackgroundGoroutines()
 	c.FlushSecretReadDenials()
+	c.StopLastUsed(context.Background())
 	drainAllBackgroundGoroutines()
 }
 
