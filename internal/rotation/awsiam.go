@@ -28,6 +28,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 
+	"github.com/keyorixhq/keyorix/internal/awstransport"
 	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
@@ -80,7 +81,7 @@ func (e *AWSIAMExecutor) client(ctx context.Context) (iamAPI, error) {
 	if e.newClient != nil {
 		return e.newClient(ctx)
 	}
-	var opts []func(*awsconfig.LoadOptions) error
+	opts := []func(*awsconfig.LoadOptions) error{awstransport.LoadOption()}
 	if e.region != "" {
 		opts = append(opts, awsconfig.WithRegion(e.region))
 	}

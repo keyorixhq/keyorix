@@ -37,6 +37,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 
+	"github.com/keyorixhq/keyorix/internal/awstransport"
 	"github.com/keyorixhq/keyorix/internal/netutil"
 )
 
@@ -168,7 +169,7 @@ func NewObjectStore(ctx context.Context, cfg ObjectStoreConfig) (*ObjectStore, e
 		tr.DialContext = dialCtx
 		endpointHTTPClient = &http.Client{Transport: tr}
 	}
-	var loadOpts []func(*awsconfig.LoadOptions) error
+	loadOpts := []func(*awsconfig.LoadOptions) error{awstransport.LoadOption()}
 	if cfg.Region != "" {
 		loadOpts = append(loadOpts, awsconfig.WithRegion(cfg.Region))
 	}

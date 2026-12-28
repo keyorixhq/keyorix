@@ -131,8 +131,18 @@ pass "verify-audit (explicit, standalone re-check)"
 "$SERVER_BIN" admin verify-audit --config "$CONFIG_PATH" \
     || fail "admin verify-audit exited non-zero after restore -- audit chain not VALID"
 
-pass "start #2 (post-restore), confirm secret is readable again"
+pass "start #2 (post-restore), sign in again (the restore ended the archive's sessions), confirm secret is readable again"
 start_server "postrestore"
+# The archive records the TOTP step the first login used (anti-replay), so wait for a later one.
+relogged=0
+for _ in 1 2 3; do
+    MFA_LOGIN_CODE="$(cd "$REPO_ROOT" && HOME="$REAL_HOME" GOWORK=off go run scripts/totpgen/main.go "$MFA_SECRET")" \
+        || fail "totpgen exited non-zero"
+    if KEYORIX_PASSWORD="$ADMIN_PASSWORD" KEYORIX_MFA_CODE="$MFA_LOGIN_CODE" \
+        "$CLI_BIN" login --server "$SERVER_URL" --username admin; then relogged=1; break; fi
+    sleep 30
+done
+[ "$relogged" = 1 ] || fail "login after restore exited non-zero"
 RESTORE_GET="$("$CLI_BIN" secret get --id 1 --show-value)" || fail "secret get after restore exited non-zero"
 echo "$RESTORE_GET" | grep -qF "$SECRET_VALUE" || fail "secret value did not survive backup/restore -- got:
 $RESTORE_GET"

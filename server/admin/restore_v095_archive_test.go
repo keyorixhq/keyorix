@@ -138,6 +138,7 @@ func TestAdminRestore_V0953Archive_URLEncryptionFailureIsRecoverable(t *testing.
 	}
 	out, err := captureStdout(t, func() error { return runAdminRestore(nil, nil) })
 	require.Error(t, err, "output:\n%s", out)
+	require.Contains(t, out, "verify-audit on the restored database: VALID", "verified before the commit")
 	restoreStepHook = orig
 
 	cfg, err := loadConfig()
@@ -155,6 +156,8 @@ func TestAdminRestore_V0953Archive_URLEncryptionFailureIsRecoverable(t *testing.
 	out, err = captureStdout(t, func() error { return runAdminRestore(nil, nil) })
 	require.NoError(t, err, "recover output:\n%s", out)
 	require.Contains(t, out, "Rolled forward")
+	require.NotContains(t, out, "verify-audit on the restored database",
+		"the journal records the chain as verified before install; --recover does not walk it again")
 	require.NoError(t, restorejournal.RefuseIfPresent(cfg), "recovery must remove the journal")
 	requireV0953ArchiveRestored(t, out)
 }
@@ -185,7 +188,6 @@ func setupV0953ArchiveRestore(t *testing.T, storageBlock func(dir string) string
 // original under the restored keys.
 func requireV0953ArchiveRestored(t *testing.T, out string) {
 	t.Helper()
-	require.Contains(t, out, "verify-audit on the restored database: VALID")
 	require.Contains(t, out, "Encrypted 1 notification channel URL(s)")
 
 	cfg, err := loadConfig()

@@ -81,3 +81,9 @@ into the output. Pinned by INV-HTTP-crypto-inventory-metadata-only.
    differently would each report their own.
 6. **Schema drift.** CycloneDX will move past 1.6. The vendored 1.6 copy keeps tests deterministic and offline;
    moving versions means replacing all three schema files together.
+7. **Client-side encrypted export (2026-12-28, ADR-143 D4a).** The server always lists `secret-export`
+   (class `export-encryption`): files that `keyorix secret export --format encrypted-json` writes wrap a
+   per-file AES-256-GCM key to the recipient's RSA public key (RSA-OAEP-256, 2048 bits minimum), so they are
+   scored as classical public-key cryptography and quantum-vulnerable. The server cannot see whether such
+   files exist; the asset states the capability, not a count. The CLI prints one line on every encrypted
+   export saying the file is not quantum-resistant. A hybrid post-quantum recipient is a later item (R14).

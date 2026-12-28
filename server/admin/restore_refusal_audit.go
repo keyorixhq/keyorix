@@ -4,7 +4,8 @@ package admin
 //
 // A restore refused after its archive was opened (an unsupported format, an
 // unsafe or corrupt entry, a failed preflight, a key unwrap or signature
-// failure, a newer rotation protocol, the rollback protection) appends one
+// failure, a newer rotation protocol, the rollback protection, a BROKEN or
+// keyless audit chain found by the pre-install verification) appends one
 // admin.restore_refused event to the target's audit chain, through the same
 // admin_cli write every other admin event uses (writeAdminAuditEvent). Where
 // the target has no audit chain to append to (a fresh SQLite path, an empty
@@ -45,6 +46,7 @@ const (
 	restoreRefusalSignature         = "signature"           // manifest signature invalid
 	restoreRefusalRotationProtocol  = "rotation-protocol"   // the archive records a newer DEK rotation protocol
 	restoreRefusalRollback          = "rollback-protection" // seal records, anchors, witness, destination audit trail
+	restoreRefusalAuditChain        = "audit-chain"         // the archive's audit chain verifies BROKEN, or a keyless check without --forensic-keyless-verify
 )
 
 // restoreRefusalHost names the host in the record.

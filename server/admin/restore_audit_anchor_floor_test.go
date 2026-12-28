@@ -82,11 +82,11 @@ func restoreThenWriteThenVerify(t *testing.T, archivePath string, verify func(*c
 	restoreMaxTotalBytes = 0
 	out, err := captureStdout(t, func() error { return runAdminRestore(nil, nil) })
 	require.NoError(t, err, "restore output was:\n%s", out)
-	// Nothing signed follows the anchor yet (a checkpoint tick writes a row of
-	// its own, so none can sit over an empty table): the restore's own event
-	// walks clean but unauthenticated. Before the fix it sat at #1, below the
-	// anchor, and the restore failed BROKEN.
-	require.Contains(t, out, restoredWithoutSignedTrace(1), "restore output was:\n%s", out)
+	// The restore verifies the archive before install: an empty table under
+	// its restart anchor. The floor itself is checked below, once events are
+	// written after the restore (before the fix the first sat at #1, below the
+	// anchor, and walked BROKEN).
+	require.Contains(t, out, "verify-audit on the restored database: VALID -- checked before install", "restore output was:\n%s", out)
 
 	cfg, err := loadConfig()
 	require.NoError(t, err)
