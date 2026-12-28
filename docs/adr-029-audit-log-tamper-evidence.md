@@ -317,8 +317,13 @@ below and nothing else.
 
 **Status:** Accepted (Andrei, 2026-12-22). Built 2026-12-23 (AUDIT-HASH-V3-1,
 Refs #4824): `internal/storage/store/audit_chain_hash_version.go` and
-`internal/auditverify/hash_version.go`, schema epoch 15 (floor 15). Version 4 is
-in the registry as BROKEN until ADR-134 builds it. It supersedes the sentence in
+`internal/auditverify/hash_version.go`, schema epoch 15 (floor 15). ~~Version 4 is
+in the registry as BROKEN until ADR-134 builds it.~~ *Corrected 2026-12-28: version 4,
+the segment genesis row of ADR-134, is built (`internal/storage/store/audit_chain_hash_version.go:45`,
+`internal/auditverify/hash_version.go:39`). The `machine_identity_id` hashing of this
+amendment is built and tested (`TestAuditChain_MachineIdentityIDIsHashed`,
+`internal/storage/store`; `TestDifferential_MachineIdentityIDIsHashed`,
+`internal/auditverify`), so it is not an open amendment.* It supersedes the sentence in
 "Canonical encoding" that places `machine_identity_id` and `request_id`
 "deliberately outside the chain", **only** for `machine_identity_id` and
 **only** for rows with `hash_version` 3 or higher. `request_id` stays outside

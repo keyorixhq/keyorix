@@ -3,13 +3,18 @@
 **Status:** Accepted (Andrei, 2026-12-22). Andrei decided on 2026-12-10 to build this ("do
 it", #4824) and on 2026-12-22 accepted decisions D1 to D7 (§13) together with the
 FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. **As built (2026-12-24, `main`, in no release
-yet):** the #5926 fix, hash v3 and the version registry, the restart record format and the
-`RESTARTED` verdict, the notice (D7), and `admin audit restart-chain` with `--confirm --plan` and
+yet):** the #5926 fix (closed), hash v3 and the version registry, the restart record format and the
+`RESTARTED` verdict, the notice (D7) on the API, the web page, the CLI and the evidence pack, and
+on gRPC audit reads (#6047), and `admin audit restart-chain` with `--confirm --plan` and
 `--resume-seal` (#6024), the refusals while a restart is unfinished (section 11), the server
-minting the deployment id on its first start (#6065), and the drill (it no longer exits 77; no
+minting the deployment id on the first start at which the trail verifies (#6065), and the drill
+`scripts/drills/restart-chain.sh` (#6064; it no longer exits 77; no
 passing run is recorded here), and the schema-epoch floor 16, which makes an epoch-15
 binary refuse to start once an epoch-16 binary has opened the database
 (`internal/storage/factory_schema_epoch.go`; checked 2026-12-25). Not built: exit 7 in `keyorix audit verify` (it exits 1).
+Known limits as built: offline `verify-audit` does not name `--resume-seal` for an unfinished
+restart (section 4.4, #6169), and a trail that was broken before it was ever bound cannot be
+planned (runbook section 7, option 5).
 **Date:** 2026-12-18, revised 2026-12-22
 **Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
 version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),
@@ -178,6 +183,19 @@ keyorix-server admin audit restart-chain \
   [--confirm --plan <digest>] [--resume-seal <digest>] --config <keyorix.yaml>
 ```
 
+> **As built (2026-12-28).** The command has these flags and no others besides the global ones
+> (`server/admin/audit_restart_chain.go:100-112`, `server/admin/admin.go:64`):
+> `--expect-first-broken-id`, `--operator`, `--approver`, `--reason`, `--evidence-sha256`,
+> `--recovery-key` (must be `-`), `--no-anchor-dir-acknowledged`, `--confirm`, `--plan`,
+> `--resume-seal`, `--config`, and the passphrase flags `--passphrase-file` and
+> `--passphrase-fd` (`--passphrase-stdin` and the global `--force` exist but this command refuses
+> them: stdin carries the recovery key, and it takes the exclusive database lock;
+> `server/admin/audit_restart_chain.go:125-126,187`).
+> `--anchor`, `--anchor-sha256`, `--anchor-dir` and `--no-original-available` in the block above
+> are not built: the command refuses them as unknown flags. Exit codes: 0 restarted or resumed;
+> 1 refused, plan printed with nothing written, or a write that stopped part way
+> (`server/admin/audit_restart_chain.go:95-96`).
+
 - `--expect-first-broken-id` is the id the operator read in the break report. A different
   first broken id refuses ("the chain breaks at #N, not #M: read the current report"). It
   stops a segment restart planned on an old report.
@@ -295,6 +313,15 @@ without the record. Such a deployment reads BROKEN: "segment restart #k is unfin
 admin audit restart-chain --resume-seal <digest>". Every operation that refuses on BROKEN
 refuses, so a server started in this state takes no checkpoint. It may append rows. They
 link to the genesis row or to later rows, as for any head.
+
+> **As built, known limit (2026-12-28, #6169).** Offline `verify-audit` reads an unfinished
+> restart BROKEN but does not name `--resume-seal <digest>`, and it does not read the
+> verification state (step 4) for that diagnosis: `internal/auditverify` re-implements only six
+> of the state row's rules (`internal/auditverify/verifystate.go:14-21`) and has no
+> unfinished-restart diagnosis (no "unfinished" or "resume-seal" in the package). The error of
+> the failed `restart-chain --confirm` and the online `GET /api/v1/audit/verify` name the digest
+> (`scripts/drills/restart-chain.sh:286-299`). Binding the trail to a deployment id (#6065)
+> does not change this.
 
 `--resume-seal <digest>` completes it. It checks that:
 - the record authenticates;
