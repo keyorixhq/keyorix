@@ -1,0 +1,1 @@
+ADR-143-D4-EXPORT-SAYS-NOT-QUANTUM-RESISTANT	./cli/cmd	TestSecretExport_EncryptedJSONSaysNotQuantumResistant	default-ci	pending	-	ADR-143 D4a: keyorix secret export --format encrypted-json (and --encrypt-for) prints one stderr line saying the file is not quantum-resistant and still exits 0; a plaintext export does not print it
