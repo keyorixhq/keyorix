@@ -7,6 +7,7 @@ package core
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log"
@@ -17,10 +18,10 @@ import (
 	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
-	"github.com/keyorixhq/keyorix/internal/core/totpwindow"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/kdfmeter"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 )
 
@@ -1063,19 +1064,32 @@ func isTOTPShaped(code string) bool {
 }
 
 // totpPeriod is the TOTP step length in seconds.
-const totpPeriod = totpwindow.Period
+const totpPeriod = 30
 
 // validateTOTPStep verifies code against the current step and ±1 skew and, on a match,
 // returns the matched time-step (unix/period) so the caller can enforce single-use
-// (anti-replay). Unlike validateTOTP it identifies WHICH step matched. The window itself
-// lives in the leaf package internal/core/totpwindow (see its doc.go).
+// (anti-replay). Unlike validateTOTP it identifies WHICH step matched.
 func (c *KeyorixCore) validateTOTPStep(secret, code string) (int64, bool) {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return 0, false
+	}
 	// Defence in depth: every caller refuses TOTP under FIPS enforcement before
 	// it gets here (ErrTOTPUnavailableInFIPSMode). HMAC-SHA-1 would panic.
 	if totpFIPSEnforced() {
 		return 0, false
 	}
-	return totpwindow.ValidateStep(secret, code, c.now())
+	now := c.now().UTC()
+	for _, delta := range []int64{0, -1, 1} {
+		t := now.Add(time.Duration(delta*totpPeriod) * time.Second)
+		expected, err := totp.GenerateCodeCustom(secret, t, totp.ValidateOpts{
+			Period: totpPeriod, Skew: 0, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1,
+		})
+		if err == nil && subtle.ConstantTimeCompare([]byte(code), []byte(expected)) == 1 {
+			return t.Unix() / totpPeriod, true
+		}
+	}
+	return 0, false
 }
 
 func (c *KeyorixCore) auditMFAFailed(ctx context.Context, userID uint, phase string) {

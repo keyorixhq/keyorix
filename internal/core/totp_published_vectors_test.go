@@ -1,4 +1,4 @@
-package totpwindow
+package core
 
 import (
 	"fmt"
