@@ -124,6 +124,9 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'admin.restore_completed': 'Restore completed',
     'admin.restore_rollback_override': 'Restore of an older backup forced (rollback check overridden)',
     'admin.restore_recovered': 'Interrupted restore recovered',
+    'admin.restore_credentials_kept': "Restore kept the backup's credentials (--keep-credentials)",
+    'admin.restore_forensic_keyless_verify':
+        'Restore verified the audit chain without the checkpoint key (--forensic-keyless-verify)',
     'admin.init': 'Server initialized',
     'admin.migrate': 'Database migrated',
     'admin.reset_mfa': 'MFA reset by admin command',

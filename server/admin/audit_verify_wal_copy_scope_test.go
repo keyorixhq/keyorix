@@ -44,6 +44,9 @@ func TestVerifyRestoredAudit_WALDatabaseNeedsNoTempDir(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "keyorix.db")
 	seedWALCheckpointedDB(t, dbPath)
 	missingTMPDIR(t)
+	// No key files here: the keyless walk needs the forensic flag.
+	restoreForensicKeylessVerify = true
+	t.Cleanup(func() { restoreForensicKeylessVerify = false })
 
 	_, err := captureStdout(t, func() error { return verifyRestoredAudit(&config.Config{}, dbPath) })
 	require.NoError(t, err)
