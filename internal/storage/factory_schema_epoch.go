@@ -151,7 +151,7 @@ const schemaEpochMetadataKey = "schema_epoch"
 // taken before the upgrade. Old replicas must be stopped before the first epoch-15
 // replica starts: a replica already running does not re-check the floor, and the Helm
 // chart's RollingUpdate (server.replicas > 1) would keep one serving, so the upgrade
-// note gives a scale-to-zero procedure (docs/upgrading.d/audit-hash-version-3.md).
+// note gives a scale-to-zero procedure (docs/UPGRADING.md §6zzo).
 //
 // Floor 16 (the audit segment restart, ADR-134; no DDL): `admin audit restart-chain`
 // writes a version-3 seal record and a hash-version-4 genesis row. An epoch-15 binary
@@ -163,7 +163,7 @@ const schemaEpochMetadataKey = "schema_epoch"
 // refuse to start once an epoch-16 binary (restart-chain itself included, which migrates
 // before it writes) has opened the database. No released binary is epoch 15 (v0.97.0 is
 // epoch 10 and already refused by floor 15), so this costs no release. The same
-// scale-to-zero rule applies (docs/upgrading.d/audit-restart-rolling-update.md).
+// scale-to-zero rule applies (docs/UPGRADING.md §6zzp).
 //
 // Epoch 17 (dynamic_secret_leases.issued_by_user_id and issued_by_machine_identity_id,
 // ADR-061 Amendment 1 §4) leaves it at 16: nullable columns an epoch-16 replica never

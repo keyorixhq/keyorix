@@ -17,6 +17,19 @@ import (
 // including under `go test`, which never calls main() and so never touches this var.
 var masterPassphraseSource crypto.PassphraseSource
 
+// enforceEncryptionAtRestOptOut refuses to start with encryption off unless
+// storage.encryption.insecure_disable_encryption_at_rest is set (REDTEAM D-6).
+// With the opt-out set the start goes on and warnInsecureSettingsInEffect
+// reports the deviation. A leftover opt-out next to enabled: true is moot and
+// only warned about.
+func enforceEncryptionAtRestOptOut(cfg *config.Config) error {
+	enc := &cfg.Storage.Encryption
+	if enc.Enabled && enc.InsecureDisableEncryptionAtRest {
+		log.Printf("WARNING: %s: true has no effect while storage.encryption.enabled is true; remove it", config.EncryptionAtRestOptOutKey)
+	}
+	return enc.CheckAtRestOptOut()
+}
+
 // initializeEncryption sources the KEK per the configured key provider (ADR-038)
 // and returns an initialized encryption.Service. If encryption is disabled in
 // config, it returns nil without error. For the default "password" provider it

@@ -317,6 +317,35 @@ characters (`openssl rand -hex 32`) in `KEYORIX_BOOTSTRAP_TOKEN` or the file nam
 `KEYORIX_BOOTSTRAP_TOKEN_FILE`, or unset both and let the server generate a one-time token,
 then start again. **In place:** yes. [UPGRADING.md §6g](../UPGRADING.md).
 
+### Encryption at rest off without the explicit opt-out
+
+Real output (`admin init --dev` config with `storage.encryption.enabled: false`, SQLite):
+
+```
+...
+startup validation warning: Encryption is disabled
+Startup validation passed (config, file permissions, encryption keys, database).
+...
+encryption at rest: storage.encryption.enabled is false or not set: the database would store secret values, dynamic-secret admin DSNs, dynamic-secret lease credentials and notification channel URLs in clear (MFA enrolment is refused). For a new install set storage.encryption.enabled: true and run `keyorix-server admin encryption init`. To run without encryption knowingly (development, tests, or an existing unencrypted database, see docs/UPGRADING.md), set storage.encryption.insecure_disable_encryption_at_rest: true
+keyorix-server: exit 78 (operator action required): ...
+```
+
+**Match:** `storage.encryption.enabled is false or not set: the database would store secret values`
+
+**Exit status:** 78. `admin diagnose` prints the same text as `[FAIL] encryption at rest`.
+
+**Cause.** `storage.encryption.enabled` is false or missing (false is its default), and
+`storage.encryption.insecure_disable_encryption_at_rest` is not set. The refusal comes after
+the start-up warnings and before any listener opens. **Fix.** New install: set
+`enabled: true` and run `keyorix-server admin encryption init`. An existing install whose
+database was created with encryption off: set
+[`storage.encryption.insecure_disable_encryption_at_rest: true`](../configuration.d/storage__encryption__insecure_disable_encryption_at_rest.md)
+and do **not** switch to `enabled: true`, because secrets written in clear become
+unreadable (no in-place conversion; see the upgrade note "The server refuses to start with
+encryption off"). With the opt-out the server starts and logs
+`WARNING: storage.encryption.insecure_disable_encryption_at_rest is in effect` at every start.
+**In place:** yes (a config edit and a restart).
+
 ---
 
 ## TLS
