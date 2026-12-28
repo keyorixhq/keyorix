@@ -416,9 +416,11 @@ var InsecureSettingsRegistry = []InsecureSetting{
 			}))
 		},
 	},
+	// The opt-out key only lets the server start (CheckAtRestOptOut); the
+	// weakening is enabled: false, so InEffect reads that alone.
 	{
 		Name:        "storage.encryption.insecure_disable_encryption_at_rest",
-		SourcePaths: []string{"storage.encryption.enabled"},
+		SourcePaths: []string{"storage.encryption.enabled", EncryptionAtRestOptOutKey},
 		Describe:    "secrets stored unencrypted at rest",
 		InEffect:    func(c *Config) bool { return !c.Storage.Encryption.Enabled },
 		Value:       func(c *Config) string { return boolStr(!c.Storage.Encryption.Enabled) },

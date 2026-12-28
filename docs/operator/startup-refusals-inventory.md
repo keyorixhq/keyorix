@@ -119,6 +119,7 @@ exits **2** (flag parsing).
 | C | main.go:147 | `Failed to set up logging (server.log.format` (a `log.Fatalf` of its own since EDGE-STARTUP-NOV-1, no longer under the `Configuration is invalid:` prefix) |
 | C | main.go:228 | `Failed to initialize i18n system` |
 | C | main.go:148 | `invalid file descriptor` (`--passphrase-fd`) |
+| R | config_encryption.go (`CheckAtRestOptOut`, the `bootRefusals` row `encryption at rest`, exit **78**) | `storage.encryption.enabled is false or not set: the database would store secret values` |
 
 ### TLS (listeners and database)
 
