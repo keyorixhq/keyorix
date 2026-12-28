@@ -12,7 +12,7 @@ import (
 // TestAuditCheckpoint_OnDemandWriteRecordsRequester: an on-demand checkpoint over REST
 // or gRPC writes one audit.checkpoint_written row attributed to the caller. The
 // checkpoint row proves the chain head but not who asked for it; before this the two
-// ops were in knownUnauditedOperations (REVIEW-5533-DEEP-1 M1), now FuzzAuditCompleteness
+// ops were in knownUnauditedOperations (REVIEW-5533-DEEP-1 M1), now TestAuditCompleteness
 // oracle 1 asserts on them like on every other op.
 //
 // The event type is spelled out, not core.EventAuditCheckpointWritten: it is a wire

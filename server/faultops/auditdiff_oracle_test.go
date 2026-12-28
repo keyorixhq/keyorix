@@ -306,7 +306,9 @@ func adSequence(ctx context.Context, w *faultWorld, data []byte) ([]adStep, erro
 	for i := 0; i < n && len(data) >= 3; i, data = i+1, data[3:] {
 		g, idx, tp := data[0], int(data[1]), uint(data[2]&1)
 		if g&1 == 0 {
-			steps = append(steps, adCatalogStep(w, opCatalog[idx%len(opCatalog)]))
+			// data[2]'s upper bits are unused by a catalog step: they pick the
+			// 256-op page, so every op stays reachable past 256 (op_selector_test.go).
+			steps = append(steps, adCatalogStep(w, opCatalog[legacyOpIndex(data[1], data[2]>>1, len(opCatalog))]))
 		} else {
 			p := principals[int(g>>1)%int(numPrincipalKinds)]
 			steps = append(steps, adM1Step(w, mw, p, m1Ops[idx%len(m1Ops)], tp))

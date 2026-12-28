@@ -20,7 +20,7 @@
 //  2. TestCanaryLeakAcrossSecretOperations is the broad sweep: every
 //     opCatalog operation whose key names a secret-shaped resource (secrets,
 //     ACLs, shares, dynamic secrets, secret templates) — read-only reuse of
-//     opCatalog, exactly like FuzzAuditCompleteness in
+//     opCatalog, exactly like TestAuditCompleteness in
 //     audit_completeness_fuzz_test.go, no changes to opcatalog_test.go — run
 //     with no fault, then faulted at the first and last distinct
 //     storage.Storage method its own unfaulted dry run actually calls
