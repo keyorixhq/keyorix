@@ -109,8 +109,8 @@ moment and does the periodic work; the rest serve API traffic and skip the job.
   at start only; a replica that is already running does not re-check it. When a release
   raises the floor, the old replicas must be stopped before the first new one starts
   (scale to zero); the upgrade note of that release says so (floor 15:
-  `docs/upgrading.d/audit-hash-version-3.md`; floor 16:
-  `docs/upgrading.d/audit-restart-rolling-update.md`; reasons in the comments above
+  `docs/UPGRADING.md` §6zzo; floor 16:
+  `docs/UPGRADING.md` §6zzp; reasons in the comments above
   `minCompatibleSchemaEpoch`, `internal/storage/factory_schema_epoch.go`). The bundled Helm
   chart renders `server.replicas > 1` with a `RollingUpdate` strategy (`maxUnavailable: 1`,
   `maxSurge: 1`, `deploy/helm/keyorix/templates/server-deployment.yaml`), which does not

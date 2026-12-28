@@ -18,34 +18,6 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// purgeDeletedBefore runs its single DELETE inside gorm's Transaction so that, when
-// the caller is already inside a transaction (core.PurgeExpiredSoftDeletes runs all
-// four purge steps in one, for the legal-hold check), the statement is a SAVEPOINT.
-// A bare statement would, on PostgreSQL, abort the caller's whole transaction when it
-// fails: every later step then fails with "current transaction is aborted" and the
-// COMMIT becomes a ROLLBACK, losing the steps that had succeeded. With the savepoint a
-// failed delete rolls back to it and the outer transaction stays usable. Outside a
-// transaction it is simply a one-statement transaction. Like the other Purge* steps it
-// returns 0 with the error on failure.
-func (ls *LocalStorage) purgeDeletedBefore(ctx context.Context, model any, before time.Time) (int64, error) {
-	before = before.UTC() // deleted_at is UTC text on SQLite; a host-zone bound mis-orders (#3914)
-	var purged int64
-	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Unscoped().
-			Where(sqlWhereDeletedBefore, before).
-			Delete(model)
-		if result.Error != nil {
-			return result.Error
-		}
-		purged = result.RowsAffected
-		return nil
-	})
-	if err != nil {
-		return 0, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
-	}
-	return purged, nil
-}
-
 // PurgeDeletedUsersBefore hard-deletes soft-deleted users past the retention window,
 // together with every row that references them as a principal — role/group
 // membership, shares they RECEIVED, personal access tokens, sessions, and every
@@ -289,15 +261,63 @@ func purgeProjectChildren(tx *gorm.DB, eligible func() *gorm.DB) error {
 	return nil
 }
 
-// PurgeDeletedEnvironmentsBefore is NOT #276-sibling-affected despite RestoreEnvironment
-// existing: unlike the Pluck-then-delete-by-ID-list shape used above, purgeDeletedBefore
-// issues a single DELETE ... WHERE deleted_at IS NOT NULL AND deleted_at < before
-// statement — there is no separate SELECT and no stale ID list for a concurrent restore
-// to race against, so the predicate is necessarily evaluated against live row state at
-// delete time already. That statement runs in its own (nested: savepoint) transaction
-// like every other Purge* step, so its failure cannot abort a caller's transaction.
+// PurgeDeletedEnvironmentsBefore hard-deletes soft-deleted environments past the
+// retention window together with every row that belongs to them, in one
+// transaction (ENV-PURGE-REFS-1). Deleting only the environments row left role
+// grants, dynamic-secret configs and leases and rotation policies naming a missing
+// environment, and restore refused every later archive. What is deleted, kept or
+// holds the environment back is classified in local_purge_environment_refs.go: an
+// environment with a lease that may still hold a credential on the target, or with
+// any secret node (a live folder or suspended secret, or a soft-deleted secret
+// still before its own purge date) is held back; the next purge after they are gone
+// takes it.
+//
+// #276-sibling: the eligible ids are gathered by a SELECT and the deletes run after
+// it, so every delete re-applies the predicate against the environments' live
+// deleted_at (stillEligible); an environment restored in between is left whole.
 func (ls *LocalStorage) PurgeDeletedEnvironmentsBefore(ctx context.Context, before time.Time) (int64, error) {
-	return ls.purgeDeletedBefore(ctx, &models.Environment{}, before)
+	before = before.UTC() // deleted_at is UTC text on SQLite; a host-zone bound mis-orders (#3914)
+	var purged int64
+	// gorm's Transaction is a SAVEPOINT when core.PurgeExpiredSoftDeletes already holds
+	// one, so a failed statement here cannot abort the caller's transaction on
+	// PostgreSQL (every later step would fail and the COMMIT become a ROLLBACK).
+	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if e := purgeOrphanedEnvironmentReferences(tx); e != nil {
+			return e
+		}
+		var ids []uint
+		if e := tx.Unscoped().Model(&models.Environment{}).
+			Where(sqlWhereDeletedBefore, before).
+			Where(environmentHolds()).
+			Pluck("id", &ids).Error; e != nil {
+			return e
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		stillEligible := func() *gorm.DB {
+			return tx.Unscoped().Model(&models.Environment{}).
+				Select("id").
+				Where(sqlWhereIDsDeletedBefore, ids, before).
+				Where(environmentHolds())
+		}
+		if e := purgeEnvironmentReferences(tx, stillEligible); e != nil {
+			return e
+		}
+		re := tx.Unscoped().
+			Where(sqlWhereIDsDeletedBefore, ids, before).
+			Where(environmentHolds()).
+			Delete(&models.Environment{})
+		if re.Error != nil {
+			return re.Error
+		}
+		purged = re.RowsAffected
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
+	}
+	return purged, nil
 }
 
 // secretPurgeCandidate is the projection of a soft-deleted secret the purge decides on.

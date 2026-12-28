@@ -43,7 +43,7 @@ var projectPurgedChildren = map[tableColumn]bool{
 
 // projectSweptByOwnStep are the references that outlive PurgeDeletedProjectsBefore
 // by design and are removed by the next step of the SAME retention run
-// (core.PurgeExpiredSoftDeletes: projects, then environments, then secrets): a
+// (core.PurgeExpiredSoftDeletes: projects, then secrets, then environments): a
 // project's soft-delete cascades a deleted_at onto its environments and secrets,
 // and each has its own purge. TestProjectPurge_LeavesNoDanglingReference runs the
 // three steps in that order.
@@ -222,7 +222,7 @@ func TestProjectReferencesAreClassified(t *testing.T) {
 //   - HISTORICAL (historical_refs.go, with a reason).
 //
 // It covers a project purge only. An environment deleted on its own, with its
-// project kept, is a separate path (F-2) this guard does not claim.
+// project kept, is TestEnvironmentReferencesAreClassified's (ENV-PURGE-REFS-1).
 func requireSweptChildrenClassified(t *testing.T, edges []referenceEdge, deletedFrom map[string]bool) {
 	t.Helper()
 	swept := map[string]bool{}

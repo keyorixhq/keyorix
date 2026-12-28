@@ -359,6 +359,6 @@ Every number is a medians-of-three, emulated-latency figure from one laptop.
   restart raised it to 16. Old replicas must be stopped before the first new one starts; the
   reasons are in the comments above `minCompatibleSchemaEpoch`,
   `internal/storage/factory_schema_epoch.go`, and in
-  `docs/upgrading.d/audit-hash-version-3.md`.)*
+  `docs/UPGRADING.md` §6zzo.)*
 - The remaining serial work per batch is one round trip plus the SQL hashing under the lock. That
   is the next ceiling if cluster audit load grows beyond what these numbers show.

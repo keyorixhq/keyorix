@@ -83,9 +83,9 @@ func runRestoreAfterProjectPurgeIDReuse(t *testing.T, backend string) {
 	n, err := ls.PurgeDeletedProjectsBefore(ctx, cutoff)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n, "the soft-deleted project must be purged")
-	_, err = ls.PurgeDeletedEnvironmentsBefore(ctx, cutoff)
+	_, err = ls.PurgeDeletedSecretsBefore(ctx, cutoff) // core.PurgeExpiredSoftDeletes order: secrets, then environments
 	require.NoError(t, err)
-	_, err = ls.PurgeDeletedSecretsBefore(ctx, cutoff)
+	_, err = ls.PurgeDeletedEnvironmentsBefore(ctx, cutoff)
 	require.NoError(t, err)
 
 	archive := filepath.Join(t.TempDir(), "after-project-purge.tar.gz")
