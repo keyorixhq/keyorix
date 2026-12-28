@@ -246,7 +246,8 @@ type auditTail struct {
 // maxRows bounds the walk (0 = unbounded). It never writes.
 func (c *KeyorixCore) auditTailCheck(ctx context.Context, maxRows int, forWrite bool) (*auditTail, error) {
 	// Checkpoint signatures are checked under the seal list (audit_seal.go).
-	if _, err := c.loadAuditSeals(ctx); err != nil {
+	set, err := c.loadAuditSeals(ctx)
+	if err != nil {
 		return nil, err
 	}
 	cp, err := c.storage.LatestAuditCheckpoint(ctx)
@@ -316,7 +317,7 @@ func (c *KeyorixCore) auditTailCheck(ctx context.Context, maxRows int, forWrite 
 		v.Reason = fmt.Sprintf("head of %s: %s", auditBaseLabel(cp), v.Reason)
 	}
 	v.Checkpointed = true
-	applyPurgedBreak(v, anchor) // #5926: the tail does not reach the purged rows
+	applyPurgedBreak(v, anchor, set.newestClosedTail()) // #5926: the tail does not reach the purged rows
 	switch {
 	case hwTampered:
 		c.failCheckpoint(v, nil, hwReason)

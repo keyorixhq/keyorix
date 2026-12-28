@@ -47,12 +47,13 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 	// before this transaction started (the check sees it and aborts) or blocks
 	// until this transaction finishes.
 	var cutoff time.Time
-	gaps, err := c.purgeWalkGaps(ctx)
+	set, err := c.purgeSealSet(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load the audit seals: %w", err)
 	}
 	var n int64
 	var brk *storage.AuditPurgedBreak
+	var capped string
 	txErr := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 		// AUDIT-OUTAGE-LEGALHOLD-1: on PostgreSQL the transaction above serializes
 		// nothing, and DeleteAuditLogsBefore's audit-chain lock is taken after the
@@ -78,14 +79,22 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err != nil {
 			return fmt.Errorf("failed to load the previous audit chain re-anchor: %w", err)
 		}
-		walk, err := c.walkPurgedPrefix(ctx, tx, prev, cutoff, gaps)
+		// #6099: on a restarted chain the purge removes a closed segment whole
+		// or not at all and walks only the current segment
+		// (audit_retention_restart.go); the cutoff may come back earlier.
+		plan, err := c.planAuditPurge(ctx, tx, prev, cutoff, set)
 		if err != nil {
 			return fmt.Errorf("failed to verify the audit rows the purge removes: %w", err)
 		}
+		walk := plan.walk
+		capped = plan.capped
 		var anchor *storage.AuditChainAnchor
-		n, anchor, err = tx.DeleteAuditLogsBefore(ctx, cutoff)
+		n, anchor, err = tx.DeleteAuditLogsBefore(ctx, plan.cutoff)
 		if err != nil {
 			return fmt.Errorf("failed to purge audit logs: %w", err)
+		}
+		if err := plan.checkSurvivor(anchor); err != nil {
+			return err
 		}
 		// The purge reached into the chained (post-ADR-029) region: without a
 		// signed re-anchor recording the new earliest surviving row, the hash
@@ -129,6 +138,9 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 	}
 	desc := fmt.Sprintf("audit log retention purge: removed %d event(s) older than %d days (cutoff %s)",
 		n, cfg.RetentionDays, cutoff.UTC().Format(time.RFC3339))
+	if capped != "" {
+		desc += "; " + capped
+	}
 	if brk != nil {
 		desc += fmt.Sprintf("; rows of a broken audit chain were removed (first broken #%d): the signed retention anchor keeps the break and the chain does not verify",
 			brk.FirstBrokenID)

@@ -423,7 +423,7 @@ func Verify(ctx context.Context, db *DB, opts Options) (*Result, error) {
 	}
 	// #5926: a purge removed rows of a broken chain; the walk can no longer
 	// see them, the authenticated anchor says so.
-	if purgedBreak != nil && result.Verdict != VerdictBroken {
+	if purgedBreakInForce(purgedBreak, seals) && result.Verdict != VerdictBroken {
 		id := purgedBreak.FirstBrokenID
 		result.FirstBrokenID = &id
 		result.escalate(VerdictBroken, PurgedBreakReason(anchor.RowID, *purgedBreak))

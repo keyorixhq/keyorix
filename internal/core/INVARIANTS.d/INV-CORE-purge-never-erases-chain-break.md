@@ -15,8 +15,15 @@
   pre-v4 binary's purge on SQLite, or after a rollback, or while a restarted pre-v4 replica
   has put back the older trigger body, erases the break (only the schema-epoch floor stops
   that binary from starting). The seal list the purge walk
-  steps over is read before the transaction (`purgeWalkGaps`); this fails closed. Why:
-  #5926. Guard: `TestPurgeAfterBreak_*` (`internal/auditverify`, SQLite and Postgres),
+  steps over is read before the transaction (`purgeSealSet`); this fails closed. On a
+  restarted chain (ADR-134 §10.1 rules 1, 2, 7; #6099; `planAuditPurge`) the purge removes a
+  closed segment whole or not at all (a cutoff inside one is lowered to its first row, and a
+  first survivor inside one rolls the purge back), removes nothing while a closed segment or
+  genesis row does not verify, and walks only the current segment for the purged break. Both
+  verifiers apply one rule to an anchor's purged break (`purgedBreakInForce`, mirrored in
+  `internal/auditverify`): in force unless its first broken id is at or before the tail the
+  newest authenticated restart record closed. Why: #5926, #6099. Guard: `TestPurgeRestarted_*`
+  (`internal/core`, SQLite and PostgreSQL), `TestPurgeAfterBreak_*` (`internal/auditverify`, SQLite and Postgres),
   `TestPurgedBreak_*` (PostgreSQL with the production trigger),
   `TestAuditRetentionAnchor_PreV4PurgeCannotDropThePurgedBreak_Postgres`,
   `TestAuditRetentionAnchor_OlderLayoutCannotReplaceV2_Postgres`, `TestNextPurgedBreak`, `TestAuditRetentionAnchorV4_*`,
