@@ -588,7 +588,18 @@ func (c *KeyorixCore) applyNewPassword(ctx context.Context, user *models.User, n
 	if errors.Is(err, ErrUserAccountStateConflict) {
 		return err
 	}
-	if err != nil {
+	if _, lost := errors.AsType[*errAuditCommitUnacknowledged](err); lost {
+		// The transaction asked to commit and then failed: the change may have
+		// landed. Read it back. A landed change is delivered: its held audit rows
+		// are forwarded and the steps below run (session eviction, PAT revocation).
+		// Otherwise the outcome stays unknown: the retryable 503 of
+		// commitOutcomeUnknown, which does not claim nothing changed, and the rows
+		// stay unforwarded (a rolled-back row must not reach the off-box mirror).
+		if !c.passwordHashLanded(ctx, user.ID, string(hash)) {
+			return commitOutcomeUnknown(err)
+		}
+		c.flushDeliveredAudit(err)
+	} else if err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	// Committed. evictSessionsAndAudit recovers its own panic.
@@ -633,6 +644,20 @@ func (c *KeyorixCore) applyNewPassword(ctx context.Context, user *models.User, n
 		c.invalidateTokenCache(hashes...)
 	}
 	return nil
+}
+
+// passwordHashLanded reports whether userID's stored password hash is hash, the
+// one applyNewPassword just wrote (a fresh salt, so no other write produces it):
+// the read-back of a password change whose commit acknowledgement was lost. A
+// failed read, or a panic in it, is "not known to have landed".
+func (c *KeyorixCore) passwordHashLanded(ctx context.Context, userID uint, hash string) (landed bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			landed = false
+		}
+	}()
+	u, err := c.storage.GetUser(ctx, userID)
+	return err == nil && u != nil && u.PasswordHash == hash
 }
 
 // revokePATsAfterPasswordChange is RevokeAllPersonalAccessTokensForUser with a

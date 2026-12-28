@@ -1,0 +1,2 @@
+### Security
+- **A resumed `admin audit accept-loss` refuses a chain that grew after its plan.** The apply pinned only the head row the resume plan read, so a row appended between the plan and `--confirm` was certified by the re-seal without any check having read it. The apply now refuses with "the audit chain changed since the plan was made: audit event #N was appended after #M" and writes nothing; re-run the plan and confirm it. Rows appended before the resume plan (a server start, a key change) are read by the plan and still resume.
