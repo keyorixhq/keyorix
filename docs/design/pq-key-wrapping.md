@@ -4,6 +4,11 @@ Status: **draft for decision; Q1-Q9 (§15) answered by Andrei on 2026-10-23, Q10
 accepted until Andrei approves it, and no production key path changes before then.
 Session RD-PQWRAP-1, 2026-10-23, against origin/main `da6fbb33d`.
 
+**Note (2026-12-28, [ADR-143](../adr-143-post-quantum-minimum.md)):** the scope decision is now
+recorded in ADR-143, which wins where it and this note disagree. This note stays as the design
+background for the keyset and the envelope (still deferred; Q10 still open). Dated corrections
+below; the original text is kept.
+
 Proof of concept: `internal/pqwrap` (imported by nothing). Its tests are the evidence for every
 "the PoC shows" sentence below. Measured performance is in the session report and the PR
 description, not here, because measurements go stale.
@@ -40,6 +45,19 @@ key transition records), and the code under `internal/encryption`, `internal/cry
   AES-GCM code passes its own nonce, which that mode refuses (§9, reproduced). The PoC envelope
   does run under `fips140=only`.
 - Ten decisions for Andrei are in §15; Q1-Q9 are decided, Q10 is open.
+
+**Correction 2026-12-28 ([ADR-143](../adr-143-post-quantum-minimum.md)), to two bullets above
+(original text kept):**
+
+- There are **three** classical public-key hops, not two. The third is the client-side encrypted
+  secret export (`keyorix secret export --format encrypted-json` / `--encrypt-for`), which wraps a
+  per-file AES key to the recipient's RSA key with RSA-OAEP-SHA256
+  (`cli/cmd/secret_export_encrypt.go`). It is now in the crypto inventory as `secret-export` and
+  the CLI says on each export that the file is not quantum-resistant (ADR-143 D4); the hybrid
+  recipient is deferred (R14).
+- Keyorix now runs under `fips140=only`: Q7 was built (`internal/encryption/aead/aead.go` uses
+  `cipher.NewGCMWithRandomNonce`; `internal/encryption/fips_selftest.go` runs at boot; the posture
+  prints the Go FIPS mode line and the self-test result, `server/admin/posture.go`). See §9.
 
 ## 2. Goals and non-goals
 
@@ -89,6 +107,12 @@ for two public-key hops", not "Keyorix is not quantum-safe". Second, any future 
 wraps to a public key (offline escrow, disaster-recovery sites, cross-cluster key transfer, HSM
 export) would add a new exposure if it used a classical algorithm. That is what this design
 prevents.
+
+**Correction 2026-12-28 ([ADR-143](../adr-143-post-quantum-minimum.md)), to the table and "two
+public-key hops" above (original text kept):** a third row belongs in the table: the
+client-side encrypted secret export, RSA-OAEP-SHA256 to the recipient's RSA key, exposed to Shor
+for every file ever written. It is outside the server's key hierarchy (the file leaves the
+system), which is why this table missed it. See the correction under §1.
 
 ## 4. The construction
 
@@ -472,6 +496,12 @@ and keeps the claims accurate. **Decided (Q1, Andrei, 2026-10-23): option R.**
 
   **Decided (Q4, Andrei, 2026-10-23):** 2 now (posture warning and docs, no break for existing
   installs), 1 (Managed HSM symmetric key) as a follow-up.
+
+  **Note (2026-12-28, [ADR-143](../adr-143-post-quantum-minimum.md) D2.5):** the posture warning
+  was not built until this date. `admin validate --posture` now warns when encryption is on and
+  `azure-kms` is the primary or a fallback key provider (`server/admin/posture_pq_kek.go`,
+  `TestPQKEKWrapPosture`). The Managed HSM follow-up stays deferred, reopened when a customer runs
+  `azure-kms` in production.
 - AWS KMS and GCP KMS: symmetric keys by default, so no action. If an operator configures an
   asymmetric key (RSA decrypt), refuse it or flag it in the posture. Today the providers call
   symmetric `Encrypt`; asymmetric keys are not used, but nothing checks that. Follow-up: a startup
@@ -513,6 +543,15 @@ allowed). `fips140=only` breaks at the first encryption, because `wrapKey` and t
 `NewGCMWithRandomNonce`, whose layout `nonce‖ct‖tag` is the same as today's) is a prerequisite for
 any FIPS claim, and independent of PQ. **Decided (Q7, Andrei, 2026-10-23):** a separate backlog item,
 not part of R4.
+
+**Correction 2026-12-28 ([ADR-143](../adr-143-post-quantum-minimum.md)), to "What Keyorix does
+today" above and "repo on 1.27.2" at the top of this section (original text kept):** Q7 was
+built (FIPS-GCM-NONCE-1). The encryption service uses `cipher.NewGCMWithRandomNonce`
+(`internal/encryption/aead/aead.go`), a FIPS self-test runs at boot and refuses start on failure
+(`internal/encryption/fips_selftest.go`), and `admin validate --posture` prints the Go FIPS mode
+line and the self-test result. There is still no Keyorix setting: the mode is Go's `GODEBUG`.
+The repository pins `toolchain go1.27.5`. The AWS clients keep the hybrid TLS key exchange in
+FIPS mode since ADR-143 D3.
 
 **The PoC:** it uses `NewGCMWithRandomNonce`. Each X25519 operation runs inside
 `fips140.WithoutEnforcement`, scoped to that one call, with the same justification the standard
@@ -664,6 +703,10 @@ against this budget. The measured numbers are in the session report, not here.
 | Q8 | Reword R4's acceptance from "new writes use hybrid envelopes" to "every public-key wrap at rest is hybrid; key files self-describing; legacy readable; rewrap migrates key files; backups rewrap offline" | **Decided 2026-10-23:** reworded as proposed |
 | Q9 | Legacy-60 reader lifetime | **Decided 2026-10-23:** keep indefinitely |
 | Q10 | Origin authentication of a backup archive for a KEK-less (escrow) restore (§6): (a1) a signature over the backup manifest by an install signing key (hybrid or ML-DSA, with R8) whose verification key is recorded at the escrow ceremony, or (a2) an archive digest the operator records out of band at backup time. Either way, the mechanism must cover the archive's keyset bytes (every slot and its stored recipient public key), because the recipient set carried across an escrow restore comes from it (§7), and a DEK rotation (ADR-010 sweep) is mandatory right after any escrow restore | **Open.** Recommendation: (a1), with (a2) accepted as the minimum until R8 ships; the post-restore DEK rotation is mandatory in both cases. Until Q10 is decided, the archive-only escrow restore is not offered |
+
+**Note (2026-12-28, [ADR-143](../adr-143-post-quantum-minimum.md)):** Q4 "posture warning now"
+was built on this date (see §8). Q7 was built earlier (see §9). Q10 is still open; ADR-143 lists
+it with the keyset as deferred, with the condition that reopens it.
 
 ## 16. New vs state of the art
 

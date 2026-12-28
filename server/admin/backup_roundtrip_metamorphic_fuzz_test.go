@@ -374,8 +374,9 @@ func assertLogicalEqual(t *testing.T, a, b map[string][]map[string]any, context 
 // idempotence (oracle 4) consistent: each successive restore appends one more
 // such event, all of which this filter removes.
 var operationSelfEventTypes = map[string]bool{
-	"admin.restore_completed": true,
-	"admin.backup_created":    true,
+	"admin.restore_completed":        true,
+	"admin.backup_created":           true,
+	"admin.restore_credentials_kept": true, // backup_restore_property_test.go restores with --keep-credentials
 }
 
 func dropOperationSelfEvents(rows []map[string]any) []map[string]any {

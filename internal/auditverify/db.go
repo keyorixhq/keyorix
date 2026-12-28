@@ -28,9 +28,19 @@ const (
 	BackendPostgres
 )
 
+// Querier is the read surface every statement of this package goes through:
+// a *sql.DB, a *sql.Tx, or any connection pool with the same two methods.
+type Querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // DB is a minimal, read-oriented handle over an audit database artifact.
 type DB struct {
-	sql     *sql.DB
+	// sql is the pool this handle opened and Close closes; nil for OnQuerier.
+	sql *sql.DB
+	// q runs every query: sql, or the caller's querier for OnQuerier.
+	q       Querier
 	backend Backend
 	// cleanup removes the private copy a WAL-mode SQLite file is verified
 	// from (sqlite_wal_copy.go); idempotent (sync.OnceFunc); nil for Postgres.
@@ -93,7 +103,7 @@ func openSQLite(path, openPath string, cleanup func()) (*DB, error) {
 		cleanup()
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
-	return &DB{sql: sqlDB, backend: BackendSQLite, cleanup: cleanup}, nil
+	return &DB{sql: sqlDB, q: sqlDB, backend: BackendSQLite, cleanup: cleanup}, nil
 }
 
 // sqliteURIPath percent-escapes the bytes SQLite's URI parser gives a meaning
@@ -114,7 +124,7 @@ func OpenPostgres(dsn string) (*DB, error) {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("open postgres: %w", redactPostgresOpenError(err))
 	}
-	return &DB{sql: sqlDB, backend: BackendPostgres}, nil
+	return &DB{sql: sqlDB, q: sqlDB, backend: BackendPostgres}, nil
 }
 
 // OpenPostgresConfig is OpenPostgres for an already-parsed connection config
@@ -126,13 +136,27 @@ func OpenPostgresConfig(cc *pgx.ConnConfig) (*DB, error) {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("open postgres: %w", redactPostgresOpenError(err))
 	}
-	return &DB{sql: sqlDB, backend: BackendPostgres}, nil
+	return &DB{sql: sqlDB, q: sqlDB, backend: BackendPostgres}, nil
+}
+
+// OnQuerier verifies through q, a connection or transaction the caller owns
+// and keeps owning: Close does not close it. `admin restore` verifies the
+// archive's chain inside its own load transaction this way, before anything
+// is installed. Each statement's rows are read to the end before the next
+// statement runs, so a single-connection *sql.Tx serves every query. On
+// PostgreSQL a failed statement aborts q's transaction, so the caller's
+// COMMIT fails too: a failed read can only fail the caller, never pass it.
+func OnQuerier(q Querier, backend Backend) *DB {
+	return &DB{q: q, backend: backend}
 }
 
 // Close closes the underlying connection(s) and removes the private copy a
 // WAL-mode SQLite file was verified from, if any.
 func (d *DB) Close() error {
-	err := d.sql.Close()
+	var err error
+	if d.sql != nil {
+		err = d.sql.Close()
+	}
 	d.RemovePrivateCopy()
 	return err
 }
@@ -201,7 +225,7 @@ func (d *DB) auditOptionalColumns(ctx context.Context) (string, error) {
 		if d.backend == BackendPostgres {
 			q = `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'audit_events'`
 		}
-		rows, err := d.sql.QueryContext(ctx, q)
+		rows, err := d.q.QueryContext(ctx, q)
 		if err != nil {
 			d.optionalColumnsErr = fmt.Errorf("read audit_events columns: %w", err)
 			return
@@ -244,7 +268,7 @@ func (d *DB) StreamAuditEvents(ctx context.Context, afterID uint64, limit int) (
 		return nil, err
 	}
 	q := d.rebind(`SELECT ` + auditEventColumns + optional + ` FROM audit_events WHERE id > ? ORDER BY id ASC LIMIT ?`)
-	rows, err := d.sql.QueryContext(ctx, q, afterID, limit)
+	rows, err := d.q.QueryContext(ctx, q, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query audit_events: %w", err)
 	}
@@ -270,7 +294,7 @@ func (d *DB) StreamAuditEvents(ctx context.Context, afterID uint64, limit int) (
 func (d *DB) CountAuditEventsThrough(ctx context.Context, throughID uint64) (int64, error) {
 	var n int64
 	q := d.rebind(`SELECT COUNT(*) FROM audit_events WHERE id IS NULL OR id <= ?`)
-	if err := d.sql.QueryRowContext(ctx, q, throughID).Scan(&n); err != nil {
+	if err := d.q.QueryRowContext(ctx, q, throughID).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count audit_events: %w", err)
 	}
 	return n, nil
@@ -378,13 +402,13 @@ func nonNegativeUint64(v sql.NullInt64, column string) (*uint64, error) {
 // LatestCheckpoint returns the most recently written audit_checkpoints row,
 // or (nil, nil) when none exists.
 func (d *DB) LatestCheckpoint(ctx context.Context) (*Checkpoint, error) {
-	return d.scanCheckpoint(d.sql.QueryRowContext(ctx, d.rebind(checkpointColumns+`ORDER BY id DESC LIMIT 1`)))
+	return d.scanCheckpoint(d.q.QueryRowContext(ctx, d.rebind(checkpointColumns+`ORDER BY id DESC LIMIT 1`)))
 }
 
 // CheckpointByID returns the audit_checkpoints row with the given id, or
 // (nil, nil) when none exists.
 func (d *DB) CheckpointByID(ctx context.Context, id uint64) (*Checkpoint, error) {
-	return d.scanCheckpoint(d.sql.QueryRowContext(ctx, d.rebind(checkpointColumns+`WHERE id = ?`), id))
+	return d.scanCheckpoint(d.q.QueryRowContext(ctx, d.rebind(checkpointColumns+`WHERE id = ?`), id))
 }
 
 const checkpointColumns = `SELECT id, chained_events, head_id, head_hash, key_version, signature, ` +
@@ -416,7 +440,7 @@ func (d *DB) scanCheckpoint(row *sql.Row) (*Checkpoint, error) {
 // given id; found is false when no such row exists (e.g. truncated away).
 func (d *DB) AuditEntryHashByID(ctx context.Context, id uint64) (hash string, found bool, err error) {
 	q := d.rebind(`SELECT entry_hash FROM audit_events WHERE id = ?`)
-	err = d.sql.QueryRowContext(ctx, q, id).Scan(&hash)
+	err = d.q.QueryRowContext(ctx, q, id).Scan(&hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -430,7 +454,7 @@ func (d *DB) AuditEntryHashByID(ctx context.Context, id uint64) (hash string, fo
 // the key has never been set.
 func (d *DB) GetSystemMetadata(ctx context.Context, key string) (value string, found bool, err error) {
 	q := d.rebind(`SELECT value FROM system_metadata WHERE key = ?`)
-	err = d.sql.QueryRowContext(ctx, q, key).Scan(&value)
+	err = d.q.QueryRowContext(ctx, q, key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -451,16 +475,16 @@ func (d *DB) GetSystemMetadata(ctx context.Context, key string) (value string, f
 // reference preserves the declared "datetime" type and scans natively.
 func (d *DB) EventRange(ctx context.Context) (fromID, toID uint64, fromTime, toTime time.Time, empty bool, err error) {
 	var minID, maxID sql.NullInt64
-	if err := d.sql.QueryRowContext(ctx, `SELECT MIN(id), MAX(id) FROM audit_events`).Scan(&minID, &maxID); err != nil {
+	if err := d.q.QueryRowContext(ctx, `SELECT MIN(id), MAX(id) FROM audit_events`).Scan(&minID, &maxID); err != nil {
 		return 0, 0, time.Time{}, time.Time{}, false, fmt.Errorf("query audit_events id range: %w", err)
 	}
 	if !minID.Valid {
 		return 0, 0, time.Time{}, time.Time{}, true, nil
 	}
-	if err := d.sql.QueryRowContext(ctx, `SELECT event_time FROM audit_events ORDER BY id ASC LIMIT 1`).Scan(&fromTime); err != nil {
+	if err := d.q.QueryRowContext(ctx, `SELECT event_time FROM audit_events ORDER BY id ASC LIMIT 1`).Scan(&fromTime); err != nil {
 		return 0, 0, time.Time{}, time.Time{}, false, fmt.Errorf("query audit_events earliest event_time: %w", err)
 	}
-	if err := d.sql.QueryRowContext(ctx, `SELECT event_time FROM audit_events ORDER BY id DESC LIMIT 1`).Scan(&toTime); err != nil {
+	if err := d.q.QueryRowContext(ctx, `SELECT event_time FROM audit_events ORDER BY id DESC LIMIT 1`).Scan(&toTime); err != nil {
 		return 0, 0, time.Time{}, time.Time{}, false, fmt.Errorf("query audit_events latest event_time: %w", err)
 	}
 	fromIDPtr, err := nonNegativeUint64(minID, "id")

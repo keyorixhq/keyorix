@@ -39,15 +39,15 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Proof: [audit-chain.md](../security/threat-models/audit-chain.md) AUDIT-1 and section 4;
     `TestTruncationProof_*` in `internal/auditverify/truncation_proof_test.go`.
   - Tracked: no issue yet. Fix trigger: none set.
-- **`admin backup` accepts a chain broken by a modified row (exits 0, the archive restores into a
-  BROKEN database).** Accepted limitation, pending the product decision on whether `admin backup`
+- **`admin backup` accepts a chain broken by a modified row (exits 0, and the restore of the
+  archive is refused).** Accepted limitation, pending the product decision on whether `admin backup`
   should refuse a broken chain. `admin backup` does not run the audit verification. On a chain
   broken by a modified row it exits 0 and writes an archive that carries nothing about the break.
-  `admin restore` of that archive loads every row, then runs its own `verify-audit`.
+  `admin restore` of that archive verifies the loaded chain before install and refuses it.
   - You see: `Backup written to ... .tar.gz (...)` and exit 0 on the backup; on the restore,
     `verify-audit on the restored database: BROKEN (event #N's recorded entry_hash does not match
-    the row's contents ...)`, then `Error: the restored database failed automatic audit-chain
-    verification (BROKEN) -- do not trust this restore` and exit 1, with the rows left loaded.
+    the row's contents ...) -- checked before install`, then `refusing to restore: the archive's
+    audit chain is BROKEN (...) -- nothing was installed` and exit 1, the target left as it was.
   - Data or access: nothing is lost, but the archive is not a known-good restore point, and the
     exit 0 of the backup says nothing about the chain.
   - Workaround: run `keyorix-server admin verify-audit` before `admin backup` and keep its result

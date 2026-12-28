@@ -35,6 +35,20 @@ the whole system is quantum-safe.
 | Java SDK | yes with JDK 25.0.5 (Temurin); other JDKs not tested | the SDK (`KeyorixClient` with a CA path, `health()`) run on JDK 25.0.5 against a Go 1.27.2 `crypto/tls` test server (not the Keyorix binary): the server logged `X25519MLKEM768`; the same client with `-Djdk.tls.namedGroups=x25519` logged `X25519`. Older JDKs were not tested; treat them as classical until you check |
 | Outbound connectors (webhooks, Vault, KMS, Kubernetes...) | the client side offers it; the remote service decides | they use Go's default groups |
 
+**Correction 2026-12-28 ([ADR-143](adr-143-post-quantum-minimum.md) D3), to the "Outbound
+connectors" row above (original text kept):** until this date the row was not true for AWS
+clients in Go FIPS mode. aws-sdk-go-v2 narrowed their groups to P-256, P-384 and P-521 when
+`GODEBUG=fips140=on` or `only`, so the Secrets Manager connector, aws-iam rotation, the AWS
+KMS key provider, aws-sts dynamic secrets, the S3 evidence sink and their credential lookups
+negotiated P-384. They now share one client (`internal/awstransport`) that restores Go's
+defaults and negotiate X25519MLKEM768 in both modes; wire tests:
+`TestHTTPClient_NegotiatesX25519MLKEM768_FIPS` (`internal/awstransport`),
+`TestAWSConnectorTransport_NegotiatesX25519MLKEM768_FIPS` (`internal/connect`),
+`TestAWSKMS_New_NegotiatesX25519MLKEM768_FIPS` (`internal/crypto/awskms`). Other outbound
+clients use Go's defaults with no wire test, and outbound clients accept TLS 1.2, where a TLS
+1.2-only remote gets classical ECDHE. The Java row's test server was built with Go 1.27.2; the
+repository now pins `toolchain go1.27.5`.
+
 The SDKs inherit their language runtime's TLS library. Whether *your* client negotiates the
 hybrid is a property of its runtime version; check it with the commands below.
 
@@ -99,6 +113,12 @@ while diagnosing a handshake problem (next section). Keyorix itself sets neither
 (`rg -i 'tlsmlkem|CurvePreferences|GODEBUG'` over the repository finds no setting).
 `TestPQTransport_RevertSwitch_TLSMLKEM0_FallsBackToClassical` pins that the switch works.
 
+**Correction 2026-12-28 ([ADR-143](adr-143-post-quantum-minimum.md)), to "nor any
+`CurvePreferences`" above (original text kept):** `internal/awstransport` assigns
+`CurvePreferences = nil`, which means Go's defaults, to undo the AWS SDK's FIPS-mode list. The
+repo-wide guard (`TestPQTransport_NothingNarrowsTheKeyExchange_RepoWide`) accepts that
+assignment and no other (`TestPQTransport_GuardMatcher`), so the `rg` above now finds it.
+
 ## When it can break a connection
 
 The hybrid key share makes the TLS ClientHello about 1.2 KB larger, which can exceed one
@@ -127,6 +147,12 @@ an older Go (1.24-1.26 before the fix) and run them in `fips140=only`, you will 
 the workaround there is `GODEBUG=fips140=only,tlsmlkem=0`. The `operator/` module declares
 Go 1.26.6 in `go.mod`; its release images build with the 1.27 toolchain, but a build with
 the declared minimum was not tested.
+
+**Correction 2026-12-28 ([ADR-143](adr-143-post-quantum-minimum.md)), to this section
+(original text kept):** every module (root, `cli/`, `operator/`, `migrate/`) now declares
+`go 1.27`, and root and `operator/` pin `toolchain go1.27.5`; the Go 1.26.6 caveat no longer
+applies. The table was measured on Go 1.27.2 for the listeners; the AWS clients were measured
+on Go 1.27.5 under `fips140=on` and `only` (ADR-143 D3).
 
 In FIPS mode, classical clients that offer only X25519 (many tools) cannot connect;
 P-256-capable clients can. That is a property of FIPS mode, not of the hybrid.
@@ -157,5 +183,14 @@ documentation and the Go/OpenSSL versions they build with, not from a run.
   (`GODEBUG=fips140=only go test ./server -run TestPQTransport`).
 - Not covered by an automated test: the Node, Python and Java SDKs (checked by hand against a
   test server; Java on JDK 25.0.5 only), and TLS terminated by a proxy.
+
+**Addition 2026-12-28 ([ADR-143](adr-143-post-quantum-minimum.md)):**
+
+- The AWS client wire tests (listed under "What negotiates it") run themselves again in a
+  child process under `fips140=on` and `fips140=only` (`internal/testutil/fipsrerun`), so
+  they cover FIPS mode in every normal `go test` run. The listener tests above still need
+  `GODEBUG` set by hand; no CI job runs them in FIPS mode.
+- The CLI tests (`cli/internal/apiclient`) live in a separate module: run them from `cli/`
+  with `GOWORK=off go test` and `-run 'TLS|X25519'`.
 
 Design note and risks: [design/post-quantum-transport.md](design/post-quantum-transport.md).
