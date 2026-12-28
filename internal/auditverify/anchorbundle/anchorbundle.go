@@ -49,3 +49,10 @@ func ParseExternalAnchorBundle(data []byte) (*ExternalAnchorBundle, error) {
 	}
 	return &b, nil
 }
+
+// MarshalAnchorBundle is the export-checkpoint file format. It is the writer half of
+// the codec whose reader is ParseExternalAnchorBundle (auditverify.MarshalAnchorBundle
+// delegates here), kept next to it so the round-trip oracle runs in this package.
+func MarshalAnchorBundle(b *ExternalAnchorBundle) ([]byte, error) {
+	return json.MarshalIndent(b, "", "  ")
+}
