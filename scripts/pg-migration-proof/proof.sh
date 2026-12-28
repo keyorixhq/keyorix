@@ -18,6 +18,8 @@
 #   PROOF_FILLER_SECRETS=20   extra secrets, so the audit chain holds well over 50 events
 #   DRILL_KEEP=1              keep the work area (see scripts/drills/lib.sh)
 # The last line is `SQLITE -> POSTGRESQL PROOF PASSED`.
+# --keep-credentials on every restore: this check compares every table's checksum and reuses the
+# source's tokens, so it moves the data byte for byte (a restore ends the archive's credentials by default).
 set -euo pipefail
 shopt -s inherit_errexit
 # shellcheck source=../drills/lib.sh
@@ -292,7 +294,7 @@ step "admin restore into an EMPTY PostgreSQL database"
 pg_target "$DST" "$PDST" "$PROOF_PG_DSN_FILE" "$SRC" "$PSRC"
 on_pg "$PROOF_PG_DSN_FILE"
 T0=$SECONDS
-inst_admin "$DST" restore --input "$EXT/backup.tar.gz" >"$DRILL_DIR/restore.log" 2>&1 || { cat "$DRILL_DIR/restore.log" >&2; fail "admin restore into PostgreSQL failed"; }
+inst_admin "$DST" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$DRILL_DIR/restore.log" 2>&1 || { cat "$DRILL_DIR/restore.log" >&2; fail "admin restore into PostgreSQL failed"; }
 grep -q 'VALID' "$DRILL_DIR/restore.log" || { cat "$DRILL_DIR/restore.log" >&2; fail "restore output does not show verify-audit VALID"; }
 ok "restore took $((SECONDS - T0))s; its own verify-audit said VALID"
 [ "$(shasum -a 256 "$d/keyorix.db" | cut -c1-64)" = "$SHA_AFTER_BACKUP" ] || fail "the SQLite file changed during restore"
@@ -409,7 +411,7 @@ cp "$DRILL_DIR/$DST/pg-backup.tar.gz" "$EXT/pg-backup.tar.gz"
 ok "archive $(wc -c <"$EXT/pg-backup.tar.gz" | tr -d ' ') bytes"
 pg_target "$BAK" "$PBAK" "$PROOF_PG_DSN_FILE2" "$DST" "$PDST"
 on_pg "$PROOF_PG_DSN_FILE2"
-inst_admin "$BAK" restore --input "$EXT/pg-backup.tar.gz" >"$DRILL_DIR/pgrestore.log" 2>&1 || { cat "$DRILL_DIR/pgrestore.log" >&2; fail "admin restore PostgreSQL -> PostgreSQL failed"; }
+inst_admin "$BAK" restore --keep-credentials --input "$EXT/pg-backup.tar.gz" >"$DRILL_DIR/pgrestore.log" 2>&1 || { cat "$DRILL_DIR/pgrestore.log" >&2; fail "admin restore PostgreSQL -> PostgreSQL failed"; }
 grep -q 'VALID' "$DRILL_DIR/pgrestore.log" || fail "PostgreSQL restore output does not show VALID"
 mc "$BAK" table-sums --audit-max-id "$DST_AUDIT_MAX" >"$DRILL_DIR/bak.sums" || fail "table-sums on the restored copy"
 mismatch="$(jq -n -r --slurpfile s "$DRILL_DIR/dst2.sums" --slurpfile d "$DRILL_DIR/bak.sums" '

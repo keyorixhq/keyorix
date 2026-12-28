@@ -24,7 +24,7 @@ type OwedBreakGlassStatus struct {
 // UnsettledBreakGlassActivationIDs returns the ids of degraded break-glass
 // activations whose owed audit rows are not all in the chain yet, ascending.
 func (d *DB) UnsettledBreakGlassActivationIDs(ctx context.Context) ([]uint64, error) {
-	rows, err := d.sql.QueryContext(ctx, d.rebind(
+	rows, err := d.q.QueryContext(ctx, d.rebind(
 		`SELECT id FROM break_glass_activations WHERE degraded = ? AND audit_settled_at IS NULL ORDER BY id ASC`), true)
 	if err != nil {
 		return nil, fmt.Errorf("query break_glass_activations: %w", err)

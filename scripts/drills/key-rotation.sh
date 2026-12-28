@@ -159,7 +159,8 @@ export KEYORIX_MASTER_PASSWORD="$OLD_PW"
 inst_admin tgt restore --input "$EXT/pre-rotation.tar.gz" >"$DRILL_DIR/restore-old.log" 2>&1 \
     || { cat "$DRILL_DIR/restore-old.log" >&2; fail "restore of the pre-rotation archive failed"; }
 srv_start tgt "$PT"
-DRILL_SEED_DIR="$I" DRILL_MFA_FROM="$I" verify_seed tgt "$PT"
+# The restore ended the archive's credentials: the machine token minted on $I is revoked.
+DRILL_CREDENTIALS_ENDED=1 DRILL_SEED_DIR="$I" DRILL_MFA_FROM="$I" verify_seed tgt "$PT"
 srv_stop tgt
 ok "pre-rotation archive restored and decrypts with the OLD passphrase"
 export KEYORIX_MASTER_PASSWORD="$NEW_PW"

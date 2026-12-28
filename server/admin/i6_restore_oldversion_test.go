@@ -168,10 +168,10 @@ func runI6RestoreAndVerify(t *testing.T, tag string, storageBlock func(dir strin
 
 	out, err := captureStdout(t, func() error { return runAdminRestore(nil, nil) })
 	require.NoError(t, err, "restore output:\n%s", out)
-	// The archive's trail is empty and nothing in it is signed; the restore's own
-	// event is the one event, which no checkpoint authenticates yet.
-	require.Contains(t, out, restoredWithoutSignedTrace(1),
-		"an old-version archive with an empty trail restores INDETERMINATE (no_signed_trace), never BROKEN")
+	// The archive's trail is empty; the restore verifies it before install,
+	// before its own event exists.
+	require.Contains(t, out, "verify-audit on the restored database: VALID -- checked before install",
+		"an old-version archive with an empty trail restores, never BROKEN")
 	require.NotContains(t, out, "could not derive the audit-checkpoint key")
 
 	cfg, err := loadConfig()
