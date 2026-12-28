@@ -3916,6 +3916,327 @@ that answers 404; nothing is deleted in that case either.
 A 401 never wipes, and since #5977 a 403 never wipes either (see "Kubernetes operator: a
 403 no longer removes a synced Secret").
 
+## 6zzzzu. `admin init` can choose how clients reach the server (opt-in; the default is unchanged)
+
+**What changes.** `keyorix-server admin init` (ADR-126 §2.2) can write a `server.certificates`
+block for a new config instead of the self-signed certificate. This is opt-in in this release:
+**the default does not change.** Without a terminal and without `--certificates`, init writes the
+same secure baseline as before, with a self-signed `certs/server.crt` and `certs/server.key`, and
+prints a short note on how to choose another source. `private-ca` stays opt-in until the verifier
+matrix of ADR-126 §3 (e2e VM and browsers) has passed.
+
+- **On a terminal** init asks one question. Answer `0` keeps the self-signed certificate, the
+  default in this release (the README, QUICK_START and quickstart-60s steps need that answer).
+  The other answers are: only this machine, a LAN or air-gapped network (it
+  asks the names and offers this machine's name and addresses, but never picks one for you), a
+  proxy that does TLS (it asks the proxy addresses), or your organisation's certificate (it asks
+  the files and checks them now). The public-internet answer writes source `acme` (see the note
+  "ACME certificates are served"). `--tls-dns-name` alone skips the question and keeps the
+  self-signed certificate.
+- **To choose without a terminal**: `--certificates private-ca|acme|byo|proxy`, `--name <dns-or-ip>`
+  (repeatable), `--root-key export|discard`, `--root-key-export-path`,
+  `--root-key-passphrase-file` (both absolute paths), `--trusted-proxy`, `--byo-cert-file`,
+  `--byo-key-file`, `--byo-ca-bundle-file`. There is no flag for the root-key passphrase: the
+  server reads `KEYORIX_CA_ROOT_KEY_PASSPHRASE` (or `_FILE`). With `private-ca` and the default
+  `root_key: export` the server refuses to start until it has a passphrase source and an export
+  path on removable media, or `root_key: discard` is set.
+- A chosen source seeds `server.http.allowed_origins` and `webauthn.rp_id` / `rp_origins` from the
+  names (passkeys stay off until `webauthn.enabled: true`; an IP address is never a passkey
+  identity). The seeded origins carry port 8080: change them too if you change
+  `server.http.port`. A LAN name sets `server.http.host: "0.0.0.0"` (TLS stays on); a proxy config
+  binds `0.0.0.0` and answers only `trusted_proxies`.
+- Refused, writing nothing: a wildcard or unparsable name, a missing answer, a `byo` pair
+  the server would not serve, `--certificates` (or its companions) together with `--dev`,
+  `--secure-files` or an existing config, and `--tls-dns-name` together with `--certificates`.
+
+**Unchanged.** Existing scripts that run `admin init` without flags, or with `--tls-dns-name`,
+get the same config and certificate files as before; no action is needed. A person who runs a
+bare `admin init` at a terminal now sees the question above and answers `0` for the same result.
+An existing config is
+never changed by init. `admin init --secure-files` keeps generating the self-signed pair, except
+for a config that declares `server.certificates.source`, where it generates none (the server
+supplies or validates the certificate). The container entrypoint gains an opt-in
+`KEYORIX_CERT_SOURCE` (with `KEYORIX_TLS_DNS_NAMES`, `KEYORIX_TRUSTED_PROXIES`,
+`KEYORIX_CA_ROOT_KEY`, `KEYORIX_CA_ROOT_KEY_EXPORT_PATH` and the `KEYORIX_BYO_*` files): when set,
+it writes a new config with those options if none exists, and says so when one does. Without it
+the entrypoint behaves as before.
+
+## 6zzzzv. FIPS 140-only boot self-test refusal exits 78
+
+Under `GODEBUG=fips140=only`, a server whose boot self-test fails now exits with status **78**
+(operator action required), like the other refusals only an operator can fix. It exited **1**
+before. The log line is unchanged:
+
+    Refusing to start: fips140 self-test failed on <path>: <cause>
+
+and it is now followed by the usual last line on stderr:
+
+    keyorix-server: exit 78 (operator action required): the configuration or key material was refused; read the error above, fix it, then start the service again. Restarting without a fix will fail the same way.
+
+What changes for you:
+
+- The shipped systemd unit (`deploy/edge/keyorix-server.service`, `RestartPreventExitStatus=78`)
+  stops after this refusal instead of retrying it every `RestartSec=30`. Retrying never helped:
+  the build or the `GODEBUG` setting has to change first.
+- A script, health check or supervisor rule that tests for exit status 1 to detect this
+  refusal must test for 78 instead. Matching the log text `fips140 self-test failed on` works
+  as before.
+
+Nothing changes outside `GODEBUG=fips140=only`: the self-test does not run there.
+
+## 6zzzzw. Helm: the server pod's init containers now request their full CPU limit
+
+**What changes.** The `prepare-files` (secureBaseline) and `prepare-keys` (`server.keysSecret`)
+init containers of the server pod used to request `10m` CPU with a `100m` limit. They now request
+`100m`, so every container of the pod has requests equal to limits for CPU and memory and
+Kubernetes classifies the pod as Guaranteed (it counts init containers too; ADR-100). The limits
+are unchanged and there is no new value to set.
+
+**Who notices.** A node must be able to reserve the larger of the init request (`100m`) and the
+server container's requests (1 CPU by default) for the pod, so with the default sizing the
+scheduling footprint does not change. Only a release that lowered `server.resources` below
+`100m` CPU sees the pod's effective request rise to `100m`.
+
+**Check after upgrading:** `kubectl get pod -l app.kubernetes.io/component=server -o jsonpath='{.items[*].status.qosClass}'`
+prints `Guaranteed`.
+
+## 6zzzzx. Helm: `secureBaseline.enabled=false` is refused by a server image from v0.98.0
+
+**What changes.** With `secureBaseline.enabled=false` the chart renders the server listener on
+`0.0.0.0` without TLS. Since the cleartext rule (ADR-126, §6zz) a server from v0.98.0 refuses to
+start with that: the pod exits 78 and crash-loops, with `transport security: the HTTP listener on
+0.0.0.0 serves cleartext (no TLS) on an address other machines can reach ...` in its log. A fresh
+install is refused from its first start. A release whose database already has users is only
+warned on every start, until v0.100.0, which refuses it too.
+
+**The chart does not offer a way around it, on purpose.** There is no value that sets a certificate
+source or allows cleartext. Keep `secureBaseline.enabled=true` (the default since chart 0.96.0).
+`false` stays right for one case: an `image.tag` of v0.95.3 or older, whose server has neither the
+baseline nor the rule. Moving such a release to a newer image means removing the `false` in the
+same upgrade.
+
+**Check before upgrading the image:** `helm get values <release> -a | grep -A1 secureBaseline`. See
+`deploy/helm/keyorix/README.md` and `deploy/helm/keyorix/values.yaml`.
+
+## 6zzzzy. Legacy service-account tables are checked at every start
+
+The service-account API was removed in v0.87.0, and no authentication path has accepted a service-account
+client or token since. The `api_clients` and `api_tokens` tables are kept only so a database that still
+has rows from an older release keeps migrating and rotating keys. At every start the migration counts the
+rows of both tables (one `COUNT` each, inside the migration, which PostgreSQL serialises across replicas with an advisory lock,
+so two replicas starting together are safe) and records the result in `system_metadata`:
+
+| Rows | What you see | `system_metadata` key `service_accounts_purge_v1` |
+|---|---|---|
+| none in either table | nothing | set to `empty` |
+| any row in either table | one log line starting `WARNING: legacy service-account tables are not empty`, with the row count of each table (never row contents) | removed |
+
+The start never fails because of this and no row is changed or deleted. Nothing is required of you. If the
+warning appears, take a backup, review the rows and, if you do not need them, delete them with
+`DELETE FROM api_tokens; DELETE FROM api_clients;`; the next start then sets the marker. Once the marker
+reads `empty`, the database holds no API tokens or API clients, so the key-rotation rows and the
+`upgrade-aad` step for them do not apply to it.
+
+The marker is re-evaluated on every start, so restoring an old backup that carries rows clears it again.
+The models and the key-rotation sweep for these tables are still shipped; they are removed in a later
+release only for installs whose marker reads `empty`.
+
+## 6zzzzz. Private CA: posture deviation and daily warning from 180 days before the CA's end
+
+With `server.certificates.source: private-ca`, `keyorix-server admin validate --posture` now
+reports a `tls-certificate` deviation (and exits non-zero) from 180 days before the private CA's
+end, and the server logs `WARNING: the private CA expires on <date> (<n> days left)` once a day.
+The CA's end is the earlier of its root's and its issuer's end; `admin tls status` shows the
+fingerprints, posture prints the date. A CA created by this release's defaults lasts 5 years, so
+no install sees the deviation before 180 days ahead of that.
+
+To clear it, rotate the CA before its end: `keyorix-server admin tls rotate-ca --confirm`, install
+the new root (`admin tls status --ca-pem`) on every client, then
+`keyorix-server admin tls rotate-ca --activate --confirm` and re-pin each CLI with the printed
+`keyorix login --ca-fingerprint` command.
+
+A server that refuses to start because its CA has ended now says
+`the private CA expired on <date>` in its refusal. Nothing else about start-up changed: it refused before too.
+
+## 6zzzzza. Private CA rotation, and two roots in export_ca_file while one is staged
+
+Installs with `server.certificates.source: private-ca` can now replace their CA with
+`keyorix-server admin tls rotate-ca` (staged by default; see its `--help`). While a rotation is
+staged, `server.certificates.private_ca.export_ca_file` and `admin tls status --ca-pem` hold two
+PEM certificates, the current root first and the next one second, so clients trust both before the
+switch. A tool that reads that file and expects exactly one certificate must accept a bundle. After
+`rotate-ca --activate` the file holds the new root only (from the next start).
+
+A server that refuses to start because its configured names no longer match its CA now names the
+fix: `keyorix-server admin tls names add|remove` stages a CA for the new names and
+`admin tls rotate-ca --activate --confirm` switches to it.
+
+## 6zzzzzb. Web nginx access log masks setup tokens and OIDC code/state; ingress-nginx access log off by default
+
+- **Docker image and Helm web pod:** the access log format changes from `main` (Docker
+  image) or nginx's built-in `combined` (Helm) to `keyorix_masked`. The fields are those
+  of `main`; for the Helm pod that adds a trailing `"$http_x_forwarded_for"` field to
+  `combined`. The request field now shows `/auth/setup/[MASKED]` for old setup links and
+  `<path>?[MASKED]` for SSO/SAML URLs and for any query with a `code`, `state` or
+  `*token` parameter. The Referer field is masked the same way. Log parsers that read
+  the old fields keep working. Anything that matched on the raw query of those URLs
+  sees `[MASKED]` now.
+- **Helm Ingress (`ingress.enabled=true`):** the chart now adds
+  `nginx.ingress.kubernetes.io/enable-access-log: "false"`, so ingress-nginx stops
+  logging requests for this Ingress. Its log format cannot be masked per Ingress. To
+  keep the controller log, set `ingress.controllerAccessLog=true` and mask it in the
+  controller's `log-format-upstream`, or set the annotation yourself in
+  `ingress.annotations` (your value wins).
+
+Details and the masking rules: [proxy access logs](operator/proxy-access-logs.md).
+
+## 6zzzzzc. `security.require_transport_tls` now accepts `server.certificates.source: proxy`
+
+With `server.certificates.source: proxy` the cleartext listener is the intended shape (TLS ends at
+your proxy or load balancer), so it no longer conflicts with `security.require_transport_tls: true`.
+Before, the server refused to start on that combination ("listener has no TLS but
+security.require_transport_tls is set") and `keyorix-server admin validate` reported a `tls`
+deviation, which is why the proxy topology (`server/config/production.yaml`) had to set
+`require_transport_tls: false`.
+
+**What to do:** if you set `require_transport_tls: false` only because of the proxy, you can set it to
+`true` now. Nothing else changes; leaving it `false` keeps working.
+
+What the requirement means in proxy mode, and what it does not:
+
+- It is met only while `server.http.trusted_proxies` is a list the server can enforce. The server
+  then answers only loopback and those networks on the TLS-less listener (HTTP and gRPC, on any bind
+  address) and closes every other peer before reading a byte. An empty list, an entry that is not an
+  IP or CIDR, or entries that together match every address are still refused at start, with the
+  requirement on or off.
+- The hop from the proxy to the server stays cleartext. The requirement says "no client can reach the
+  cleartext listener except through your proxy", not that the hop is encrypted. If that hop crosses a
+  network you do not control, use `source: private-ca`, `byo` or `acme` and keep TLS on the listener.
+- With any other source (`private-ca`, `byo`, `acme`, or none) a listener without TLS is still
+  refused when `require_transport_tls` is set.
+
+`keyorix-server admin validate` reports a proxy-mode cleartext listener as informational (the existing
+"TLS terminated at proxy" line) whether or not the requirement is set.
+
+## 6zzzzzd. `admin restore` refuses a SQLite database path containing `?`
+
+`keyorix-server admin restore` now stops before changing anything when `storage.database.path`
+contains a `?`. The server opens only the part before the `?` (the rest is read as connection
+parameters), and such a restore never completed: it failed part way, possibly after writing into
+the live database.
+
+To restore, set `storage.database.path` to the database file's own path, the part before the `?`
+(if the file's real name contains a `?`, move or rename it first), and run the restore again.
+
+## 6zzzzze. A running server stops when a newer release raises the schema floor
+
+From this release on, a running server re-reads the schema compatibility floor
+every `storage.database.schema_floor_check_interval` (default `10s`). Suppose one
+replica runs a release that raises the floor above this release's schema epoch
+(the release notes say so) and migrates the shared database. Each replica still on
+this release then logs `ERROR: ... minimum compatible schema epoch of N ... above
+this binary's schema epoch M ...`, finishes its in-flight requests and exits with
+status 1. Your supervisor's restart of the old binary is refused, as before. Roll
+the remaining replicas onto the new release.
+
+Nothing changes for an upgrade that does not raise the floor: a newer
+`schema_epoch` alone does not stop an older replica. A database that cannot be
+read (an outage, a failover) never stops the server through this check. It logs
+`WARNING: could not re-read the schema compatibility floor (...)` with a count,
+and logs a recovery line once reads work again.
+
+The check narrows the window after a floor raise; it does not close it. An old
+replica can still write for up to one interval plus its shutdown time. Where the
+release notes ask you to stop every server before upgrading (scale to zero), keep
+doing that. On SQLite the check covers `admin migrate --force` by a newer binary
+against the database of a running server. Details:
+[storage.database.schema_floor_check_interval](CONFIGURATION.md#schema-floor-check-interval-storagedatabaseschema_floor_check_interval).
+
+## 6zzzzzf. SQLite `storage.database.path` written as an absolute `file:` URI
+
+Earlier releases read `storage.database.path: "file:/data/k.db"` as a path relative to the
+config file's directory: the server created and used `<config dir>/file:/data/k.db`, not
+`/data/k.db`. This release opens the file the URI names (`/data/k.db`), as SQLite does.
+
+If such a deployment already holds data at the old place, the server and every admin command
+now refuse to load the config and print both paths. Nothing is moved automatically. Either:
+
+- **Move the data to the file the URI names.** Stop every server on this data, finish any
+  interrupted `admin restore` first (`keyorix-server admin restore --recover` on the old
+  release), then move `<config dir>/file:/data/k.db` together with its `-wal` and `-shm` files
+  and the `.audit-highwater-witness` file in the same directory to `/data/`, and start the
+  server. The witness must move with the database, or the next `admin restore` has no
+  rollback mark to compare against.
+- **Or keep the old place:** set `storage.database.path` to the plain path the error names
+  (`<config dir>/file:/data/k.db`).
+
+Deployments with a plain path, a relative `file:` URI, or no data at the old place are not
+affected.
+
+## 6zzzzzg. A read-only SQLite data directory exits 78
+
+A server whose SQLite data directory (the directory of `storage.database.path`) it cannot write
+now exits with status **78** (operator action required). It exited **1** before, with only
+`attempt to write a readonly database (1544)`. The log line now names the directory and the fix:
+
+    failed to initialize core service: failed to initialize storage: failed to connect to database: attempt to write a readonly database (1544): the SQLite data directory <datadir> cannot be written by the server; make it (and the database file in it) writable by the user that runs keyorix-server, or check for a read-only mount
+
+and it is followed by the usual last line on stderr:
+
+    keyorix-server: exit 78 (operator action required): the configuration or key material was refused; read the error above, fix it, then start the service again. Restarting without a fix will fail the same way.
+
+What changes for you:
+
+- The shipped systemd unit (`deploy/edge/keyorix-server.service`, `RestartPreventExitStatus=78`)
+  stops after this refusal instead of retrying it every `RestartSec=30`. Retrying never helped:
+  the directory has to be made writable first (`chown`/`chmod`, a read-write mount).
+- A script or supervisor rule that tests for exit status 1 to detect this failure must test for 78
+  instead. Matching the log text `cannot be written by the server` works.
+
+Nothing changes on PostgreSQL. See [startup-refusals.md](operator/startup-refusals.md).
+
+## 6zzzzzh. New compliance control `transport-certificate`: cleartext during the upgrade grace period shows as a deviation
+
+The compliance control matrix (`GET /api/v1/compliance/controls`, `keyorix compliance controls`, the
+Compliance page) gains one control, **Server transport certificate** (id `transport-certificate`,
+area Cryptography). It judges the certificate the server itself presents, read from the live
+certificate source, and it is separate from "Certificate expiry hygiene", which covers
+certificate-typed secrets.
+
+Every enabled TLS listener (HTTP and gRPC) is read on its own, because each can serve a different
+certificate (under the legacy source, each listener's own `tls.cert_file`). The worst verdict wins
+and the detail names the listener: a healthy HTTP certificate beside an expired gRPC one is a Gap,
+and a listener whose certificate cannot be read ahead of a handshake (HTTP `auto_cert`) makes the
+control Unknown, never Pass. The certificate is read on every request; the Compliance page reuses
+its reading for up to a minute.
+
+What you will see, by `server.certificates.source`:
+
+| Source | Control |
+|---|---|
+| `private-ca`, `byo` | Pass with the algorithm and the expiry date; Gap when the certificate is expired or has under 7 days left, or when a name in `server.certificates.names` is not covered by its SANs. Between 7 and 30 days the control stays Pass and the detail says "renew soon". |
+| `proxy` | Unknown, "TLS terminated at the proxy: the certificate is not observable by Keyorix". |
+| `acme` | Unknown until the ACME source is served by this build. |
+| not declared (legacy) | Pass or Gap on expiry; names are not checked because none are declared. Not configured when no listener serves TLS and every listener is on loopback. |
+
+**Cleartext during the upgrade grace period.** A deployment upgraded from a release that allowed
+cleartext on the network (see "Cleartext on the network is refused outside proxy mode") is still
+allowed to start with a warning until it starts once without cleartext on the network, or reaches
+release v0.100.0. While that is the case the control is a **Gap whose detail begins with
+`DEVIATION (upgrade grace period, ends with release v0.100.0)`**, never a Pass, whatever the other
+listener serves. The grace period ends with a release, not on a calendar date, so the detail names
+the release. From release v0.100.0 such a start is refused, and a cleartext finding, if one is ever
+reported, is a plain Gap with no grace wording.
+
+**What to do:** nothing is required. To clear the deviation, turn TLS on (`server.certificates`), or
+set `server.certificates.source: proxy` with `server.http.trusted_proxies` when a TLS-terminating
+proxy is in front.
+
+The crypto inventory (`GET /api/v1/compliance/crypto-inventory`, also as CBOM with `?format=cbom`)
+lists the same certificates, one asset per enabled TLS listener (`tls.transport.http`,
+`tls.transport.grpc`: algorithm, key size, not-after), for the `private-ca` and `byo` sources, in place of the per-listener entries read from `cert_file`, which
+are not what those sources serve. It never contains a private key or a fingerprint.
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker
