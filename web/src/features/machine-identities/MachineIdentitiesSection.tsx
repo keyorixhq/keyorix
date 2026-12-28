@@ -33,6 +33,7 @@ const typeLabel: Record<MachineIdentityType, string> = {
     service: 'Service',
     automation: 'Automation',
     other: 'Other',
+    node: 'Node',
     agent: 'Agent',
 };
 
