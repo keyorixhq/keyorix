@@ -119,6 +119,24 @@ describe('MachineTokensPanel', () => {
         expect(screen.queryByText('Machine token issued')).not.toBeInTheDocument();
     });
 
+    it('agent identities do not offer never-expiring or lifetimes over 90 days', () => {
+        render(<MachineTokensPanel projectId={3} machineId={7} canManage identityType="agent" />);
+        const values = Array.from((screen.getByLabelText('Token lifetime') as HTMLSelectElement).options).map(
+            (o) => o.value
+        );
+        expect(values).toEqual(['30', '']);
+        expect(screen.getByText(/Agent tokens last at most 90 days/)).toBeInTheDocument();
+    });
+
+    it.each(['ci', 'service', 'node', undefined] as const)('%s identities keep the never-expiring option', (t) => {
+        render(<MachineTokensPanel projectId={3} machineId={7} canManage identityType={t} />);
+        const values = Array.from((screen.getByLabelText('Token lifetime') as HTMLSelectElement).options).map(
+            (o) => o.value
+        );
+        expect(values).toEqual(['30', '', '365', 'never']);
+        expect(screen.queryByText(/Agent tokens last at most/)).toBeNull();
+    });
+
     // MACHTOKEN-DEFAULT-1 (ADR-030, amendment 2026-12-24): the default sends no lifetime
     // (the server's 90 days), never-expiring is an explicit choice, and the modal shows
     // the resulting expiry.

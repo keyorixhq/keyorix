@@ -40,6 +40,8 @@ fi
 . "$WORKDIR/lib-alert.sh"
 # shellcheck source=/dev/null
 . "$WORKDIR/lib-http.sh"
+# shellcheck source=/dev/null
+. "$WORKDIR/lib-zap.sh"
 
 AUTH_TMP=""
 ZAP_CONTAINER_UID="${ZAP_CONTAINER_UID:-1000}"
@@ -144,8 +146,12 @@ run_authenticated_pass() {
     # accepted-exceptions.yaml, applied post-scan by create-issues.sh.
     #
     # The bearer token lives only in $AUTH_TMP/zap-auth.prop, mounted read-only;
-    # -z carries just the file path, so no argv or `docker inspect` field has it.
-    docker run --rm \
+    # -z carries just the heap size and the file path, so no argv or `docker
+    # inspect` field has it. zap_pass (lib-zap.sh) adds the container memory
+    # limit and the wall-clock limit; a timeout, OOM kill or ZAP error
+    # (exit 3) fails the run, findings (exit 0, 1, 2) do not.
+    local rc=0
+    zap_pass "zap-$label-$TIMESTAMP" \
       --pull never \
       --network keyorix-dast_default \
       -v "$WORKDIR/results:/zap/wrk" \
@@ -156,10 +162,14 @@ run_authenticated_pass() {
       -f openapi \
       -r "$(basename "$report")" \
       -J "zap-$label-$TIMESTAMP-$SCAN_SHA.json" \
-      -z "-configfile /zap/auth/zap-auth.prop" \
-      -I || true
+      -z "-Xmx$ZAP_HEAP -configfile /zap/auth/zap-auth.prop" \
+      -I || rc=$?
     rm -rf "$AUTH_TMP"
     AUTH_TMP=""
+    if [ "$rc" != 0 ]; then
+        zap_pass_failed "$label" "$rc"
+        exit 1
+    fi
     echo "[$(date -u +%FT%TZ)] ZAP $label pass done -> $report"
     if [ -x "$WORKDIR/create-issues.sh" ]; then
         "$WORKDIR/create-issues.sh" "-" "$WORKDIR/results/zap-$label-$TIMESTAMP-$SCAN_SHA.json"
