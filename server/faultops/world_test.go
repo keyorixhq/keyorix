@@ -267,13 +267,20 @@ func newFaultWorld(t *testing.T, spec *faultstorage.FaultSpec) *faultWorld {
 // the DB/schema-cache graph it pins) can be collected once the iteration's
 // t.Cleanup runs. It flushes the last-used coalescer (stops its armed 30 s
 // timer), flushes any open secret-read-denial aggregation window, and drains
-// detached goSafe goroutines. It is the exact teardown resetForReuse
-// (world_reuse_test.go) already performs before discarding a core; see
-// newFaultWorld's registration site for why a fresh world needs it too (IF1).
+// detached goSafe goroutines. See newFaultWorld's registration site for why a
+// fresh world needs it (IF1).
+//
+// The coalescer is stopped LAST and for good (StopLastUsed), not just flushed:
+// a flush leaves it able to re-arm, and a stamp recorded after it (a request
+// still finishing, or a goroutine the drain below waits for) arms a fresh 30 s
+// timer that pins the world's *KeyorixCore long past
+// TestWorldFixtureNoRetainedMemoryGrowth's 5 s wait. How often that happened
+// depended on machine load: 2 of 5 full-package runs failed with 2 of 24 worlds
+// pinned, none standalone. Stop latches, so nothing re-arms whatever the timing.
 func quiesceWorldCore(c *core.KeyorixCore) {
-	c.FlushLastUsed(context.Background())
 	c.FlushSecretReadDenials()
 	drainAllBackgroundGoroutines()
+	c.StopLastUsed(context.Background())
 }
 
 // migrateWorldSchema migrates a world's schema: every test model, audit_checkpoints
