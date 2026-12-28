@@ -523,6 +523,14 @@ $out"
     grep -qE '^1[[:space:]]+1[[:space:]]+1[[:space:]]+2[[:space:]]' <<<"$out" || fail "share to alice is gone:
 $out"
     ok "share intact"
+    # DRILL_CREDENTIALS_ENDED=1: $name was restored without --keep-credentials, so the machine
+    # token minted before the backup must be revoked.
+    if [ "${DRILL_CREDENTIALS_ENDED:-0}" = 1 ]; then
+        want="$(http_code "$name" "$port" "/api/v1/secrets/1?include_value=true" "$DRILL_DIR/$src/bearer.machine.hdr")"
+        [ "$want" = 401 ] || fail "the archived machine token still authenticates after the restore (HTTP $want, want 401)"
+        ok "the archived machine token is revoked (HTTP 401)"
+        return
+    fi
     out="$(http_body "$name" "$port" "/api/v1/secrets/1?include_value=true" "$DRILL_DIR/$src/bearer.machine.hdr")"
     grep -qF "$(cat "$DRILL_DIR/$src/expect.secret1")" <<<"$out" || fail "machine token no longer reads secret 1: $out"
     ok "machine token still authenticates and reads"

@@ -205,7 +205,9 @@ server:
 EOF
 
 pass "new: admin restore (v2 archive -> HEAD/postgres target)"
-"$NEW_SERVER_BIN" admin restore --config "$NEW_CONFIG" --input "$MID_ARCHIVE" \
+# --keep-credentials: the probes below reuse the token minted on the old binary before the backup
+# (a restore ends the archive's credentials by default, and the authz probe would then see 401).
+"$NEW_SERVER_BIN" admin restore --keep-credentials --config "$NEW_CONFIG" --input "$MID_ARCHIVE" \
     || fail "new admin restore (v2->postgres) exited non-zero (this also runs verify-audit internally and fails on a BROKEN chain)"
 
 pass "new: admin verify-audit (explicit, standalone re-check)"

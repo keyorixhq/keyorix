@@ -23,7 +23,8 @@ import (
 
 const transportFailPrefix = "[FAIL] transport security: "
 
-// writeTransportDiagnoseConfig writes a keyless (encryption off) local-SQLite
+// writeTransportDiagnoseConfig writes a keyless (encryption off, with the opt-out
+// boot requires) local-SQLite
 // config whose HTTP listener is described by httpYAML (the lines under
 // `server.http:`, 6-space indented), and points the diagnose command at it.
 func writeTransportDiagnoseConfig(t *testing.T, httpYAML, extraServerYAML string) *config.Config {
@@ -38,6 +39,7 @@ func writeTransportDiagnoseConfig(t *testing.T, httpYAML, extraServerYAML string
     path: %s
   encryption:
     enabled: false
+    insecure_disable_encryption_at_rest: true
 server:
   http:
 %s

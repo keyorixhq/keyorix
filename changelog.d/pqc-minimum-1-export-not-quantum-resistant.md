@@ -1,0 +1,2 @@
+### Changed
+- **Encrypted secret exports say they are not quantum-resistant.** `keyorix secret export --format encrypted-json` (or `--encrypt-for`) now prints one line on stderr saying the file protects its key with RSA only and is not quantum-resistant; the export still succeeds. The crypto inventory and CBOM list the export as `secret-export` (class `export-encryption`, RSA-OAEP-256, quantum-vulnerable). A hybrid post-quantum recipient is planned (ADR-143).

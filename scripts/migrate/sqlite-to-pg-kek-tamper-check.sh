@@ -162,7 +162,9 @@ ok "refused: $(echo "$out" | tail -1); no key files installed"
 step "admin restore into an EMPTY PostgreSQL database with the NEW passphrase"
 pg_target "$DST" "$PDST" "$MIGRATE_PG_DSN_FILE" "$SRC"
 on_pg "$MIGRATE_PG_DSN_FILE"
-inst_admin "$DST" restore --input "$EXT/backup.tar.gz" >"$DRILL_DIR/restore.log" 2>&1 \
+# --keep-credentials: this check is a byte-faithful move (every table's checksum, the source's
+# machine token still authenticating); a restore ends the archive's credentials by default.
+inst_admin "$DST" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$DRILL_DIR/restore.log" 2>&1 \
     || { cat "$DRILL_DIR/restore.log" >&2; fail "admin restore into PostgreSQL failed"; }
 grep -q 'VALID' "$DRILL_DIR/restore.log" || { cat "$DRILL_DIR/restore.log" >&2; fail "restore output does not show verify-audit VALID"; }
 [ "$(shasum -a 256 "$d/keyorix.db" | awk '{print $1}')" = "$SRC_DB_SHA" ] || fail "the SQLite source changed during the restore"
@@ -228,7 +230,7 @@ grep -qE "first broken id: +$TID\$" <<<"$out" || { echo "$out" >&2; fail "verify
 ok "source: BROKEN, first broken id $TID"
 
 step "admin backup + restore of the tampered source into an EMPTY PostgreSQL database"
-# `admin backup` does not verify the chain (it copies rows); the restore does, and refuses to bless the result.
+# `admin backup` does not verify the chain (it copies rows); the restore does, before install, and refuses it.
 inst_admin "$TAM" backup --output ./backup.tar.gz >"$DRILL_DIR/tam-backup.log" 2>&1 \
     || { cat "$DRILL_DIR/tam-backup.log" >&2; fail "admin backup of the tampered source failed"; }
 ok "backup of the tampered source succeeds (it does not verify the chain: the check is on the source and on restore)"
@@ -240,10 +242,9 @@ inst_admin "$TDST-b" restore --input "$DRILL_DIR/$TAM/backup.tar.gz" >"$DRILL_DI
 grep -q "verify-audit on the restored database: BROKEN" "$DRILL_DIR/tam-restore.log" \
     || { cat "$DRILL_DIR/tam-restore.log" >&2; fail "restore did not report BROKEN"; }
 grep -q "event #$TID" "$DRILL_DIR/tam-restore.log" || { cat "$DRILL_DIR/tam-restore.log" >&2; fail "restore did not name event #$TID"; }
-grep -q 'do not trust this restore' "$DRILL_DIR/tam-restore.log" || fail "restore did not warn not to trust the result"
-ok "restore exit $RS_RC: BROKEN at event #$TID, \"do not trust this restore\""
-out="$(inst_admin "$TDST-b" verify-audit 2>&1)" && { echo "$out" >&2; fail "verify-audit on the migrated copy of the tampered chain exited 0"; }
-grep -qE "first broken id: +$TID\$" <<<"$out" || { echo "$out" >&2; fail "migrated copy: first broken id is not $TID"; }
-ok "the migrated PostgreSQL copy also verifies BROKEN at id $TID: the break travels with the data and is not hidden or repaired"
+grep -q 'refusing to restore: the archive.s audit chain is BROKEN' "$DRILL_DIR/tam-restore.log" \
+    || { cat "$DRILL_DIR/tam-restore.log" >&2; fail "restore did not refuse the BROKEN chain"; }
+[ ! -e "$DRILL_DIR/$TDST-b/keys/dek.key" ] && [ ! -e "$DRILL_DIR/$TDST-b/keys/kek.salt" ] || fail "refused restore installed key files"
+ok "restore exit $RS_RC: BROKEN at event #$TID, refused before install; no key files installed"
 
 echo "SQLITE -> POSTGRESQL KEK/TAMPER CHECK PASSED"

@@ -34,7 +34,7 @@ triage, containment and evidence. Section 7 lists what does exist, section 8 wha
 | Prometheus (these series are on the authenticated `GET /api/v1/admin/scheduler-metrics`, **not** on `/metrics`: a scrape of `/metrics` on a server with a recorded break has none of them, RUNBOOK-CAPTURE-2) | `keyorix_audit_verify_failure_recorded` (1 while a break is recorded: page on it), `keyorix_audit_verify_state_discontinuity` (1 while a sticky state discontinuity is recorded), `keyorix_audit_verify_state_rejected`, `keyorix_audit_verify_last_success_timestamp_seconds{check="tail"\|"full"}` | |
 | Compliance posture | `GET /api/v1/compliance/posture`, field `audit_integrity` | reads the persisted state, walks nothing |
 | Offline, independent code | `keyorix-server admin verify-audit` | exit `0` VALID, `1` BROKEN, `2` INDETERMINATE, `3` usage/input error |
-| Restore | `keyorix-server admin restore` runs `verify-audit` on the restored database | fails (non-zero) on BROKEN |
+| Restore | `keyorix-server admin restore` runs `verify-audit` on the archive's chain, loaded but not yet installed | refuses (non-zero, nothing installed) on BROKEN |
 
 How the server treats a break (`docs/specs/audit-incremental-verification.md` §3-§5):
 

@@ -535,6 +535,8 @@ var bootRefusals = []struct {
 	name  string
 	check func(*config.Config) error
 }{
+	// REDTEAM D-6: encryption off needs storage.encryption.insecure_disable_encryption_at_rest.
+	{"encryption at rest", enforceEncryptionAtRestOptOut},
 	// Refuse (or warn) when key material on disk is readable beyond its owner.
 	{"key file security", enforceKeyFilePermissions},
 	// Same policy for the files behind KEYORIX_*_FILE secrets (DB password, master

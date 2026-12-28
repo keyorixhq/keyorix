@@ -176,6 +176,7 @@ func cryptoInventoryInputs(ctx context.Context, cfg *config.Config, coreService 
 		DEKPath:           enc.DEKPath,
 		WebAuthnEnabled:   cfg.WebAuthn.Enabled,
 		WebAuthnRPID:      cfg.WebAuthn.RPID,
+		SecretExport:      true,
 	}
 	for _, fb := range enc.KeyProvider.Fallbacks {
 		in.FallbackProviders = append(in.FallbackProviders, fb.Type)
