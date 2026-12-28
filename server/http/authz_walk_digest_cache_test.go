@@ -58,6 +58,9 @@ func awDigestProbeFor(t *testing.T, db *gorm.DB) *awDigestProbe {
 		}
 	}
 	actual, _ := awDigestProbes.LoadOrStore(db, p)
+	// The probe (its last digest, its connection) lives as long as the test that created it; a
+	// later caller on the same handle then builds a fresh one instead of using a closed conn.
+	t.Cleanup(func() { awDigestProbes.CompareAndDelete(db, actual) })
 	return actual.(*awDigestProbe)
 }
 
@@ -94,6 +97,9 @@ func awTakeDigest(t *testing.T, db *gorm.DB, tables []string) *awDigest {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	tok, ok := p.changeToken(db)
+	if !ok && !p.off {
+		t.Logf("awTakeDigest: change token unreadable, taking a full digest (cache bypassed)")
+	}
 	if ok && p.last != nil && tok == p.token && slices.Equal(tables, p.tables) {
 		return p.last
 	}
@@ -104,6 +110,20 @@ func awTakeDigest(t *testing.T, db *gorm.DB, tables []string) *awDigest {
 		p.last = nil
 	}
 	return d
+}
+
+// awRequireCacheHit: on a shared Postgres server another database's commit moves the
+// cluster-wide snapshot; a quiet step must hit once nothing has committed for one digest.
+func awRequireCacheHit(t *testing.T, db *gorm.DB, tables []string) *awDigest {
+	t.Helper()
+	for range 50 {
+		a := awTakeDigest(t, db, tables)
+		if b := awTakeDigest(t, db, tables); a == b {
+			return b
+		}
+	}
+	t.Fatal("no cache hit in 50 quiet digest pairs")
+	return nil
 }
 
 // awDigestsEqual compares two digests row by row on the hashes and the audit event ids.
@@ -143,8 +163,8 @@ func TestAWDigestCacheMatchesFullDigest(t *testing.T) {
 
 			d0 := awTakeDigest(t, db, tables)
 			require.True(t, awDigestsEqual(d0, awTakeDigestFull(t, db, tables)), "first digest differs from a full one")
-			d1 := awTakeDigest(t, db, tables)
-			require.Same(t, d0, d1, "nothing committed, so the cached digest must be returned")
+			d1 := awRequireCacheHit(t, db, tables)
+			require.True(t, awDigestsEqual(d0, d1), "quiet step changed the digest")
 
 			require.NoError(t, w.a.db.Create(&models.Project{Name: "aw-digest-probe-direct"}).Error)
 			d2 := awTakeDigest(t, db, tables)
@@ -159,8 +179,8 @@ func TestAWDigestCacheMatchesFullDigest(t *testing.T) {
 			require.True(t, awDigestsEqual(d3, awTakeDigestFull(t, db, tables)), "digest after a routed write differs from a full one")
 			require.NotEmpty(t, awDiff(d2, d3, 0), "the routed write is not visible in the diff")
 
-			d4 := awTakeDigest(t, db, tables)
-			require.Same(t, d3, d4)
+			d4 := awRequireCacheHit(t, db, tables)
+			require.True(t, awDigestsEqual(d3, d4), "quiet step changed the digest")
 			require.True(t, awDigestsEqual(d4, awTakeDigestFull(t, db, tables)))
 
 			d5 := awTakeDigest(t, db, tables[:len(tables)-1])
