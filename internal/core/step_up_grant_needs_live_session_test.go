@@ -42,6 +42,10 @@ var stepUpSessionEnds = []stepUpSessionEnd{
 	{"logout", func(c *KeyorixCore, _ uint, sess *models.Session) error {
 		return c.Logout(context.Background(), sess.SessionToken)
 	}},
+	{"admin-force-logout", func(c *KeyorixCore, adminID uint, _ *models.Session) error {
+		_, err := c.RevokeUserSessions(context.Background(), adminID, 1)
+		return err
+	}},
 }
 
 // admin adds the user that force-logs alice out (no roles, like alice: the rank

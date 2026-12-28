@@ -184,3 +184,41 @@ func TestRevokeOwnSession_GrantDeleteFails_SessionKept(t *testing.T) {
 		assert.True(t, sessionLive(t, w.c, b.SessionToken), "the session delete is rolled back with the grant delete")
 	})
 }
+
+// TestRevokeUserSessions_EndsStepUpGrants_PATReadOfRestrictedSecretRefused is ADR-135
+// D3 carried to the admin force-logout (FABLE-INFOSEC-RACE-1 D-4 (a), gap G-4): the
+// grants end with the sessions, so a PAT of the user is refused the restricted read
+// until a new step-up.
+func TestRevokeUserSessions_EndsStepUpGrants_PATReadOfRestrictedSecretRefused(t *testing.T) {
+	forMFAParityBackends(t, func(t *testing.T, mk mfaCoreFactory) {
+		w := newStepUpLogoutWorld(t, mk)
+		adminID := w.admin(t)
+		w.login(t)
+		w.stepUp(t)
+		pat := w.pat(t)
+		require.NoError(t, w.patRead(t, pat), "premise: the PAT reads the restricted secret under the step-up grant")
+
+		n, err := w.c.RevokeUserSessions(context.Background(), adminID, 1)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+
+		assert.Zero(t, stepUpGrantCount(t, w.db), "an admin force-logout must end every step-up grant of the user, both purposes")
+		require.ErrorIs(t, w.patRead(t, pat), ErrPermissionDenied, "after a force-logout the PAT must not read a restricted secret without a new step-up")
+	})
+}
+
+// TestRevokeUserSessions_GrantDeleteFails_SessionsKept: the grant delete failing rolls
+// the session delete back, so the admin sees a failed revoke and retries; never the
+// sessions gone with a grant left live.
+func TestRevokeUserSessions_GrantDeleteFails_SessionsKept(t *testing.T) {
+	forMFAParityBackends(t, func(t *testing.T, mk mfaCoreFactory) {
+		w := newStepUpLogoutWorld(t, mk)
+		adminID := w.admin(t)
+		sess := w.login(t)
+		require.NoError(t, w.db.Migrator().DropTable(&models.MFAStepUpGrant{}))
+
+		_, err := w.c.RevokeUserSessions(context.Background(), adminID, 1)
+		require.Error(t, err, "a force-logout whose grant delete failed must be reported as failed")
+		assert.True(t, sessionLive(t, w.c, sess.SessionToken), "the session delete is rolled back with the grant delete")
+	})
+}
