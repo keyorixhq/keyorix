@@ -213,6 +213,13 @@ the target's 2xx/401/403/other counts. Interactsh is off (`-ni`): its
 out-of-band payloads would carry target URLs to public servers, at the cost of
 the OOB-only templates.
 
+**Measured** (first local run, nuclei 3.11, templates 10.5.5, default knobs):
+`a-root` 518 s / 89k requests, `a-api` 713 s / 128k requests, so pass A takes
+about 21 minutes; `b-dast` 69 s / 9.4k requests and `b-tpl` 74 s / 6.7k
+requests, so pass B takes under 3 minutes. A target that is down still costs
+pass A its full template set at the rate limit (about 21 minutes) before both
+controls fail it.
+
 ## GitHub issue creation
 
 `create-issues.sh` runs automatically after every scan. It:
