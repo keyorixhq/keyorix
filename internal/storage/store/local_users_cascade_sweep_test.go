@@ -170,7 +170,7 @@ func TestDeleteGroup_RowsAffectedZero(t *testing.T) {
 
 	err = ls.DeleteGroup(ctx, g.ID)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "GroupNotFound")
+	assert.ErrorIs(t, err, storage.ErrGroupNotFound)
 }
 
 func TestListGroupsPage_FindErrorAfterCountSucceeds(t *testing.T) {
