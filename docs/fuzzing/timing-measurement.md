@@ -60,7 +60,7 @@ prefix; the useful classes there are "near-match vs random" and "exists vs missi
 | `inproc/backupfmt.VerifyManifestSignature` | signature wrong in last char / wrong in first char | `internal/backupfmt/manifest_sign.go:61,73` |
 
 Paths read and **not** targeted (reason): machine-token lookup `internal/core/machine_token.go:608`
-(hashed, same shape as the PAT path); CSRF double-submit `server/middleware/csrf.go:54`,
+(hashed, same shape as the PAT path); CSRF double-submit `server/middleware/csrfguard/csrfguard.go:57`,
 SCIM bearer `server/middleware/scim.go:28`, `internal/core/rules/scim_token.go:95`, bootstrap
 token `internal/core/auth_bootstrap.go:271`, MFA code `internal/core/mfa.go:1033`, recovery
 ceremony `server/admin/recovery_key_ceremony.go:544`, metrics bearer `server/http/router.go:1660`

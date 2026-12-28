@@ -109,6 +109,37 @@ Built with `/opt/keyorix-dast/build-scanner.sh`. Rebuild whenever:
 The image is **never pulled at scan time** (`--pull never`) to keep scans
 deterministic and avoid network failures mid-scan.
 
+## ZAP memory and time limits
+
+**The DAST guest needs 8 GB of memory.** One ZAP container runs at a time (the
+scan lock) next to the target stack (Keyorix server and PostgreSQL) and the OS.
+
+Without a limit, the ZAP launcher sizes its JVM heap at a quarter of the memory
+it sees, and inside a container that is the host's memory, not the guest's: the heap can then outgrow the whole guest, which swaps until the scan
+crawls or hangs. `scripts/dast/lib-zap.sh` sets three values, used by
+`scan-zap.sh`, `scan-zap-auth.sh` (both passes) and `scan-zap-full.sh`:
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `ZAP_HEAP` | `3g` | `-Xmx` for ZAP's JVM, passed through the scan script's `-z` argument (the ZAP 2.17.0 launcher reads it there) |
+| `ZAP_MEMORY` | `4g` | `docker run --memory` and `--memory-swap` (no swap): the heap plus room for the JVM's own overhead and the Python wrapper. A pass that outgrows it is OOM-killed inside its container, not the guest |
+| `ZAP_PASS_TIMEOUT` | `3h` | wall clock per ZAP pass (`timeout` syntax). A pass normally takes about an hour; one hung for six and held the scan lock all that time |
+
+Budget at the defaults: 4 GB ZAP container at most, the rest of the 8 GB for
+Keyorix, PostgreSQL and the OS. Keep `ZAP_MEMORY` about 1 GB above `ZAP_HEAP`
+when changing either; set them in `.env` (they are not secrets) or the cron
+environment.
+
+A pass that hits the timeout is killed by container name (stopping only the
+`docker` client would leave the container running and the lock held). A pass
+that hits the timeout or is OOM-killed sends a `DAST-ALERT` naming the pass and
+the limit, files no issues for that pass, and ends the script with exit 1, so
+`heartbeat.log` records `exit=1` and `check-heartbeat.sh` does not count it as a
+success. The same holds when ZAP itself reports an error (its exit 3) or
+docker cannot start the scan. ZAP's findings codes (0 pass, 1 FAIL-level
+alerts, 2 warnings only) are a finished scan: its alerts are filed as issues
+as before, and the run counts as a success.
+
 ## Scan types and schedule
 
 Three scans run on a fixed cron schedule (`/etc/cron.d/keyorix-dast`,

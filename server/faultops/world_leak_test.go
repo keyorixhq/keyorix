@@ -258,7 +258,14 @@ func TestWorldFixtureNoRetainedMemoryGrowth(t *testing.T) {
 	// tolerance, and no dependence on what else the process is doing.
 	var pinned int
 	var pinnedWorlds []int
-	deadline := time.Now().Add(5 * time.Second)
+	// A stopped timer is not free at once: the runtime only marks its heap entry
+	// deleted and keeps it, with everything its callback references, until it
+	// sweeps that heap, at the latest at the original due time (30 s for the
+	// last-used timer, similar for request timeouts). So a clean teardown can hold
+	// a world for that long when other timers are alive. A real leak re-arms or
+	// never ends, so it is still pinned at the end of a longer wait.
+	const releaseWait = 90 * time.Second
+	deadline := time.Now().Add(releaseWait)
 	for {
 		runtime.GC()
 		pinned, pinnedWorlds = 0, pinnedWorlds[:0]
@@ -274,10 +281,10 @@ func TestWorldFixtureNoRetainedMemoryGrowth(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if pinned != 0 {
-		t.Fatalf("%d of %d torn-down worlds (indices %v) still have a reachable *KeyorixCore 5 s after teardown "+
+		t.Fatalf("%d of %d torn-down worlds (indices %v) still have a reachable *KeyorixCore %v after teardown "+
 			"(heap grew %d bytes/world; informational bound %d): a torn-down world is still pinned, "+
 			"most likely by the last-used coalescer's armed timer. "+
-			"Confirm newFaultWorld quiesces the coalescer before the DB closes.", pinned, n, pinnedWorlds, perWorld, maxPerWorldBytes)
+			"Confirm newFaultWorld quiesces the coalescer before the DB closes.", pinned, n, pinnedWorlds, releaseWait, perWorld, maxPerWorldBytes)
 	}
 	if afterGoroutines > beforeGoroutines+maxGoroutineGrowth {
 		t.Fatalf("world fixture leaks goroutines: %d -> %d over %d worlds (> +%d allowed); "+
