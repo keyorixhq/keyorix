@@ -86,9 +86,20 @@ The archive's manifest is signature-verified (HMAC-SHA256, KEK-derived key)
 BEFORE any byte reaches the real target -- an
 authenticity check a plain checksum cannot provide, since anyone who can
 edit the archive can recompute a checksum to match. Restore also runs
-'admin verify-audit' automatically against the restored database once
-migrations are applied, and fails (non-zero exit) if it reports the audit
-chain BROKEN.
+'admin verify-audit' automatically on the archive's audit chain inside the
+load, BEFORE anything is installed, under the checkpoint key unwrapped from
+the archive's key files, and refuses (nothing installed) if the chain is
+BROKEN. A check without that key is refused too unless
+--forensic-keyless-verify is given (recorded in the audit trail). An archive
+with no signed checkpoint at all reports INDETERMINATE and is restored.
+
+The load also ends the credentials the archive carried: every session,
+personal access token, machine credential and service-account token, unused
+MFA recovery code, password-reset and setup link, and in-flight MFA or SSO
+step. Users sign in again and tokens are reissued; a token revoked or a code
+used after the backup was taken cannot come back. Dynamic-secret leases are
+not touched. --keep-credentials keeps them valid (recorded in the audit
+trail).
 
 Each restored file is written atomically (temp file + fsync + rename into
 the target directory, which is itself fsynced afterward), so a failure or
@@ -615,6 +626,25 @@ func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) 
 	if rollbackCheck.overrodeRollback {
 		journal.RollbackOverrideEvent = rollbackOverrideEventText(rollbackCheck)
 	}
+	// Ending the credentials is the default and part of the restore, so it is
+	// told in admin.restore_completed; keeping them is an opt-out with its own
+	// event, like --allow-rollback.
+	if restoreKeepCredentials {
+		journal.CredentialsKeptEvent = credentialsKeptEventText
+	} else {
+		journal.CompletedEvent += "; " + credentialsEndedEventText
+	}
+	journal.VerifiedBeforeInstall = true
+	if len(ckptKey.key) == 0 && restoreForensicKeylessVerify {
+		journal.ForensicKeylessEvent = forensicKeylessEventText
+	}
+	// The load verifies the archive's audit chain before it commits; a
+	// refusal there is the archive's, recorded like the checks above.
+	defer func() {
+		if isRestoreChainRefusal(err) {
+			refusal = restoreRefusalAuditChain
+		}
+	}()
 
 	if isPG {
 		journal.Backend = "postgres"
@@ -681,10 +711,7 @@ func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) 
 		fmt.Printf("The replaced key files and database were kept as <path>.pre-restore-%s.\n", restoreTS)
 	}
 	fmt.Println("Run 'keyorix-server admin diagnose' to further confirm the restore.")
-	if isPG {
-		return verifyRestoredAuditPostgres(cfg)
-	}
-	return verifyRestoredAudit(cfg, dbPath)
+	return nil
 }
 
 // loadPostgresRestore is the PostgreSQL commit point: migrations, then ONE
@@ -721,6 +748,9 @@ func loadPostgresRestore(cfg *config.Config, manifest backupfmt.Manifest, stagin
 			return err
 		}
 		if err := backfillOTPExpiryForOlderArchive(tx, manifest); err != nil {
+			return err
+		}
+		if err := verifyAndEndCredentialsInLoad(tx, cfg, auditverify.BackendPostgres, ckptKey); err != nil {
 			return err
 		}
 		// Every restored row carries its original, explicit id; PostgreSQL
@@ -792,6 +822,9 @@ func buildStagedSQLiteRestore(cfg *config.Config, stagedDB string, manifest back
 			return err
 		}
 		if err := backfillOTPExpiryForOlderArchive(tx, manifest); err != nil {
+			return err
+		}
+		if err := verifyAndEndCredentialsInLoad(tx, cfg, auditverify.BackendSQLite, ckptKey); err != nil {
 			return err
 		}
 		floor, err := restoredAuditIDFloor(tx, auditIDFloor, ckptKey)
@@ -1416,7 +1449,9 @@ func readExistingDatabaseAuditEventCount(dbPath string) (int64, error) {
 // automatically so an operator doesn't have to remember to do it by hand.
 // Only a BROKEN verdict fails restore (non-zero exit); VALID and
 // INDETERMINATE are both reported but do not, matching verify-audit's own
-// documented semantics.
+// documented semantics. Since the restore verifies the archive before install
+// (restore_verify_before_install.go), this post-install check runs only for
+// `--recover` of a journal an older binary wrote (VerifiedBeforeInstall unset).
 func verifyRestoredAudit(cfg *config.Config, dbPath string) error {
 	// In place: the restored file is server-owned, so it is not copied to
 	// $TMPDIR (a full copy of the vault, and a restore that already committed
@@ -1444,13 +1479,18 @@ func runVerifyRestoredAudit(cfg *config.Config, db *auditverify.DB) error {
 	// checkpoint key `admin audit export-checkpoint-key` would write, so a retention
 	// gap left by a sanctioned purge authenticates (without it every database that was
 	// ever purged restored as INDETERMINATE, while `admin verify-audit
-	// --checkpoint-key-file` on the same data said VALID). A failure to derive it is
-	// not fatal: verification still runs, and says why it could not authenticate.
+	// --checkpoint-key-file` on the same data said VALID). A key that cannot be
+	// derived fails the check (exit 1) unless --forensic-keyless-verify: a keyless
+	// walk authenticates no checkpoint and could still read VALID (AUDIT D3).
 	if key, _, kerr := deriveCheckpointKeyWith(cfg, restorePassphrase.resolve); kerr == nil {
 		defer crypto.WipeBytes(key)
 		opts.CheckpointKey = key
+	} else if !restoreForensicKeylessVerify {
+		return newExitCodeError(1, fmt.Errorf("could not derive the audit-checkpoint key to verify the restored database (%w) -- "+
+			"its audit chain is not verified: do not trust this restore until 'keyorix-server admin verify-audit' passes with the key, "+
+			"or run --recover again with --forensic-keyless-verify to verify without it", kerr))
 	} else {
-		fmt.Printf("note: could not derive the audit-checkpoint key for the automatic verify-audit: %v\n", kerr)
+		fmt.Printf("WARNING: --forensic-keyless-verify is in effect: could not derive the audit-checkpoint key (%v); verifying without it\n", kerr)
 	}
 
 	result, err := auditverify.Verify(context.Background(), db, opts)

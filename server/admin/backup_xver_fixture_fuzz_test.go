@@ -163,8 +163,9 @@ func xverAssertO1(t *testing.T, archivePath string, exp xverExpected, known []kn
 	dstDir, out, err := xverRestore(t, archivePath, 0, 0)
 	require.NoError(t, err, "O1: the pristine frozen fixture must restore cleanly (stdout: %s)", out)
 	// The frozen fixture's 2 events were written without a server tick, so
-	// nothing signed covers them or the restore's own event.
-	require.Contains(t, out, restoredWithoutSignedTrace(3),
+	// nothing signed covers them (verified before install, without the
+	// restore's own event).
+	require.Contains(t, out, restoredWithoutSignedTrace(2),
 		"O1: restore must verify the audit chain on the restored store")
 
 	dstCfg, err := loadConfig() // we are chdir'd in dstDir

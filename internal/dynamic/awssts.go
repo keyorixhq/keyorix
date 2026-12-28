@@ -47,6 +47,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+
+	"github.com/keyorixhq/keyorix/internal/awstransport"
 )
 
 // stsMinDurationSeconds is the AWS AssumeRole minimum (15 minutes).
@@ -85,7 +87,7 @@ func (e *AWSSTSEngine) client(ctx context.Context, region string) (stsRoleAssume
 	if e.newClient != nil {
 		return e.newClient(ctx, region)
 	}
-	var opts []func(*awsconfig.LoadOptions) error
+	opts := []func(*awsconfig.LoadOptions) error{awstransport.LoadOption()}
 	if region != "" {
 		opts = append(opts, awsconfig.WithRegion(region))
 	}

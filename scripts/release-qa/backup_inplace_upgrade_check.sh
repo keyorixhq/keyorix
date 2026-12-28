@@ -230,7 +230,9 @@ PY
     echo "============================================================" >&2
     cd "$dst"
     write_config ./keyorix.yaml "$dst_storage"
-    "$NEW_SERVER_BIN" admin restore --config ./keyorix.yaml --input "$archive" > "$dst/restore.log" 2>&1 \
+    # --keep-credentials: compare_counts compares every table's row count (a restore deletes the
+    # archive's sessions by default).
+    "$NEW_SERVER_BIN" admin restore --keep-credentials --config ./keyorix.yaml --input "$archive" > "$dst/restore.log" 2>&1 \
         || { tail -30 "$dst/restore.log" >&2; fail "$label: admin restore"; }
     "$NEW_SERVER_BIN" admin verify-audit --config ./keyorix.yaml > "$dst/verify-audit.log" 2>&1 \
         || { tail -30 "$dst/verify-audit.log" >&2; fail "$label: admin verify-audit"; }
