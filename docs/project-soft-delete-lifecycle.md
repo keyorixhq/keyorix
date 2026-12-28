@@ -42,3 +42,38 @@ becomes live under a deleted project),
 `INV-STORE-project-purge-leaves-no-orphans.md` (the purge leaves no reference to the project or
 to its purged environments except a classified historical record) and
 `server/admin/INVARIANTS.d/INV-ADMIN-restore-never-reissues-purged-id.md`.
+
+## Purge and a concurrent restore
+
+`PurgeDeletedProjectsBefore` and `PurgeDeletedUsersBefore` first lock the eligible parent rows
+(`SELECT ... FOR UPDATE`, in id order, on PostgreSQL), then delete the children and finally the
+parents. A restore that arrives while the purge runs waits for that lock, re-reads the row after the
+purge commits, and answers "not found". Without the lock (PURGE-USER-LEFTOVERS-1, C8 of
+FABLE-INFOSEC-RACE-1) a restore committing between the child deletes and the parent delete
+succeeded: the parent came back live, but its role grants, memberships and owned rows were already
+gone. SQLite has a single writer, so the two cannot interleave there. Guard:
+`internal/storage/store/purge_restore_row_lock_postgres_test.go`. A restore does not yet refuse an
+object whose deletion is older than the purge cutoff (RACE-1 D-2 (b), not part of this change).
+
+## User row: what the purge removes and what stays
+
+A deleted user is restorable until the retention window ends; then `PurgeDeletedUsersBefore`
+removes the user in one transaction with everything the user owned. Every column that can hold a
+`users.id` is classified in `internal/storage/store/local_purge_user_refs.go`, and
+`internal/backupfmt` `TestUserReferencesAreClassified` and `TestUserActorColumnsAreClassified` fail
+on a new column that is not.
+
+| Rows | On purge | Why |
+|------|----------|-----|
+| Role grants, group memberships, shares owned or received, personal access tokens, secret ACL grants, sessions (including those the user opened while impersonating) | hard-deleted by the purge's own statements | access the user held |
+| MFA secrets, recovery codes, step-up tokens and grants, MFA challenges, MFA reset requests about the user, WebAuthn credentials and sessions, password history, password resets, IdP links, API tokens, setup tokens issued for the user, project memberships, access requests (with their approvals), notifications, settings, stats snapshots | hard-deleted (`UserPurgeCascades`, `UserPurgeIndirectCascades`) | credentials and personal data of the user |
+| `secret_nodes.owner_id` (live and soft-deleted secrets), `sod_policies.created_by`, `project_memberships.invited_by` | the row stays, the column is set to 0 (`UserPurgeNullifies`) | the column gives the user it names something (ownership, the right to delete an SoD policy, another member's activation notice) that a later user given the same id would inherit |
+| Audit events, API call log, break-glass activations, approval sign-offs, secret version comments, dynamic-secret leases and machine credentials the user issued | kept (`backupfmt.HistoricalReferences`) | history by design; audit and the other retention jobs own their lifetime |
+| Actor columns such as `created_by`, `decided_by`, `resolved_by`, `approved_by`, `granted_by`, `legal_holds.placed_by`, `access_review_items.principal_id` | kept as a bare id (`UserPurgeAttributions`, each with its reason) | a record of who did something; no authorization check lets the named user do more. `legal_holds.placed_by` lets the placer lift an active hold, but the purge never runs while a hold is active |
+
+What stays carries no personal data of the user except the bare id, and the audit trail holds the
+same facts. A few rows keep personal data under their own retention: project invitations are keyed
+by e-mail and go with their project; access-review items keep the reviewed principal's name and
+e-mail until `DeleteClosedAccessReviewsBefore` removes the closed campaign.
+
+Invariant: `internal/storage/store/INVARIANTS.d/INV-STORE-user-purge-leaves-no-orphans.md`.
