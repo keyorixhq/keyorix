@@ -28,6 +28,8 @@ export const INTENTIONALLY_UNLABELLED = {
     'auth.session_facts_unavailable': DIAG,
     'auth.session_revocation_panicked': DIAG,
     'auth.undelivered_session_revoked': SYS,
+    'auth.undelivered_session_second_factor_cleared': SYS,
+    'auth.undelivered_session_second_factor_unresolved': DIAG,
     'auth.undelivered_session_unresolved': DIAG,
     'break_glass.notify_panicked': DIAG,
     'data.login_attempts_pruned': SYS,

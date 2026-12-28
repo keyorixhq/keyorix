@@ -115,6 +115,11 @@ func (m *MockStorage) MarkSessionSecondFactor(ctx context.Context, sessionID, us
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *MockStorage) ClearSessionSecondFactor(ctx context.Context, sessionID, userID uint) (bool, error) {
+	args := m.Called(ctx, sessionID, userID)
+	return args.Bool(0), args.Error(1)
+}
+
 func (m *MockStorage) ListSessionTokenHashesForUser(ctx context.Context, userID uint) ([]string, error) {
 	args := m.Called(ctx, userID)
 	if args.Get(0) == nil {

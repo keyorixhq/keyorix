@@ -160,6 +160,19 @@ func (ls *LocalStorage) MarkSessionSecondFactor(ctx context.Context, sessionID, 
 	return res.RowsAffected > 0, nil
 }
 
+// ClearSessionSecondFactor sets SecondFactor=false on session sessionID of
+// userID while it is true: the undo of a stamp whose confirm was refused after
+// it landed. Rotated rows match too: the undo targets the row that was stamped.
+func (ls *LocalStorage) ClearSessionSecondFactor(ctx context.Context, sessionID, userID uint) (bool, error) {
+	res := ls.db.WithContext(ctx).Model(&models.Session{}).
+		Where("id = ? AND user_id = ? AND second_factor = ?", sessionID, userID, true).
+		Update("second_factor", false)
+	if res.Error != nil {
+		return false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // ListSessionTokenHashesByFamily returns the stored session_token hashes for every
 // (live or rotated) session sharing familyID, so the reuse-detection path can evict
 // each from the auth cache before deleting them (#211).

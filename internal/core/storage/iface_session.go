@@ -75,6 +75,11 @@ type SessionStore interface {
 	// nothing for another user's session, an impersonation or setup-only session,
 	// or a rotated one. marked=false (no error) when no row matched.
 	MarkSessionSecondFactor(ctx context.Context, sessionID, userID uint) (marked bool, err error)
+	// ClearSessionSecondFactor undoes a stamp whose confirm was refused after
+	// its write landed (a lost commit acknowledgement): it sets SecondFactor=false
+	// on session sessionID of userID only while it is true. cleared=false (no
+	// error) when no row matched (already false, gone, or another user's).
+	ClearSessionSecondFactor(ctx context.Context, sessionID, userID uint) (cleared bool, err error)
 	// ListSessionTokenHashesForUser returns the stored session_token values (SHA-256
 	// hashes — equal to the auth-cache key) for every session owned by or impersonating
 	// userID, so a state change can evict them from the auth cache immediately.

@@ -13,7 +13,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 )
 
@@ -44,23 +46,45 @@ const (
 	sessionFactorPasskey = "passkey"
 )
 
+// EventUndeliveredSessionStampCleared records that a confirm was refused after
+// its write had landed (a lost commit acknowledgement, a panic after the commit)
+// and the stamp it set was cleared, so the refused confirm leaves the session as
+// it was. #nosec G101 -- audit event type, not a credential
+const EventUndeliveredSessionStampCleared = "auth.undelivered_session_second_factor_cleared"
+
+// EventUndeliveredSessionStampUnresolved records that, after a refused confirm,
+// it could not be established that the session does not carry a stamp the
+// confirm set. Loud on purpose, like EventUndeliveredStepUpGrantUnresolved. #nosec G101 -- audit event type, not a credential
+const EventUndeliveredSessionStampUnresolved = "auth.undelivered_session_second_factor_unresolved"
+
+// sessionStamp is the calling session as checkSessionMayConfirm read it before
+// the confirm: its stored token hash (the HTTP auth-cache key, which
+// evictStampedSession clears once a stamp has committed or been undone), and
+// whether it was already stamped (an earlier confirm, or a login that verified a
+// second factor). A refused confirm undoes only a stamp it can have set itself
+// (clearUndeliveredStamp), so stampedBefore keeps an earlier stamp out of reach.
+type sessionStamp struct {
+	sessionID     uint
+	tokenHash     string
+	stampedBefore bool
+}
+
 // checkSessionMayConfirm is the pre-verdict half of ADR-135 D2.5: refused in core,
 // whatever the transport's own route gates say. sessionID nil (a PAT or machine
-// principal, or a caller with no session) stamps nothing and is not refused here.
-// It returns the session's stored token hash (the HTTP auth-cache key), which
-// evictStampedSession clears once the stamp has committed.
-func (c *KeyorixCore) checkSessionMayConfirm(ctx context.Context, userID uint, sessionID *uint) (string, error) {
+// principal, or a caller with no session) stamps nothing, is not refused here,
+// and returns a nil sessionStamp.
+func (c *KeyorixCore) checkSessionMayConfirm(ctx context.Context, userID uint, sessionID *uint) (*sessionStamp, error) {
 	if sessionID == nil {
-		return "", nil
+		return nil, nil
 	}
 	s, err := c.storage.GetSessionByID(ctx, *sessionID)
 	if err != nil {
-		return "", classifyReadError(err, "session not found")
+		return nil, classifyReadError(err, "session not found")
 	}
 	if s.UserID != userID || s.ImpersonatedBy != nil || s.SetupOnly {
-		return "", ErrSessionCannotConfirmSecondFactor
+		return nil, ErrSessionCannotConfirmSecondFactor
 	}
-	return s.SessionToken, nil
+	return &sessionStamp{sessionID: s.ID, tokenHash: s.SessionToken, stampedBefore: s.SecondFactor}, nil
 }
 
 // evictStampedSession drops the stamped session's HTTP auth-cache entry, so its
@@ -87,4 +111,73 @@ func (c *KeyorixCore) stampSessionOn(ctx context.Context, tx storage.Storage, tg
 	c.writeAuditEventFullOn(ctx, tgt, EventSessionSecondFactorConfirmed, &uid, nil, nil, "",
 		fmt.Sprintf("user %d confirmed a second factor on session_id=%d (factor=%s)", userID, sessionID, factor))
 	return nil
+}
+
+// clearUndeliveredStamp undoes the stamp of a confirm that is being refused
+// after its stamping write failed or panicked: the write may still have landed
+// (a lost commit acknowledgement, a panic after the commit), and a refused
+// confirm must leave the session as it was. stamp nil (nothing was to be
+// stamped) or stampedBefore (the session carried the stamp before this attempt,
+// so nothing of this attempt can be undone without taking an earlier stamp
+// with it) is a no-op. Otherwise a session found stamped now is cleared with a
+// conditional update; the clear is a narrowing, so its row is owed
+// (withOwedAuditMutation's split, runOwedAuditMutation) and the trail of a
+// refused confirm never ends with auth.session_second_factor_confirmed. The
+// auth cache is evicted after the clear commits and before the row settles, so
+// no cached stamp outlives it. Best-effort and panic-safe: the confirm is
+// already being refused. A read or clear that fails or panics is logged and
+// audited as EventUndeliveredSessionStampUnresolved.
+//
+// A concurrent confirm on the same session that commits between this
+// attempt's pre-read and this undo is indistinguishable from this attempt's own
+// landed stamp, and is cleared too: fail-closed (that session confirms again),
+// and the trail ends with this undo's row, matching the state.
+func (c *KeyorixCore) clearUndeliveredStamp(ctx context.Context, userID uint, stamp *sessionStamp, factor string) {
+	if stamp == nil || stamp.stampedBefore {
+		return
+	}
+	uid, sid := userID, stamp.sessionID
+	unresolved := func(what string, err error) error {
+		log.Printf("SECURITY: a refused second-factor confirm (factor=%s) of user %d on session_id=%d %s: %v", factor, userID, sid, what, err)
+		c.writeAuditEventFailed(ctx, EventUndeliveredSessionStampUnresolved, &uid, nil, "",
+			fmt.Sprintf("a refused second-factor confirm (factor=%s) of user %d on session_id=%d %s; the session may carry a stamp the confirm was refused", factor, userID, sid, what))
+		return err
+	}
+	besteffort.Run(ctx, "core.clearUndeliveredStamp", func() (rerr error) {
+		defer func() {
+			if r := recover(); r != nil {
+				rerr = unresolved("could not be undone (the undo panicked)", fmt.Errorf("panic: %s", panicText(r)))
+			}
+		}()
+		s, err := c.storage.GetSessionByID(ctx, sid)
+		if err != nil {
+			if isPositiveNotFound(err) {
+				return nil // gone: nothing is left to carry a stamp
+			}
+			return unresolved("could not be checked for a landed stamp", err)
+		}
+		if !s.SecondFactor {
+			return nil
+		}
+		settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			cleared, err := tx.ClearSessionSecondFactor(ctx, sid, uid)
+			if err != nil || !cleared {
+				return err
+			}
+			c.writeAuditEventFullOn(ctx, tgt, EventUndeliveredSessionStampCleared, &uid, nil, nil, "",
+				fmt.Sprintf("a second-factor confirm (factor=%s) of user %d on session_id=%d was refused after its stamp landed; the stamp was cleared", factor, userID, sid))
+			return nil
+		})
+		if err != nil {
+			return unresolved("landed its stamp, and clearing it failed", err)
+		}
+		c.evictStampedSession(stamp.tokenHash)
+		settle()
+		if s.RotatedAt != nil {
+			// A refresh rotated the session in the window and its successor copied
+			// the stamp: this undo cleared the stamped row only.
+			return unresolved("landed its stamp on a session rotated since, whose successor may carry it", errors.New("session rotated after the stamp landed"))
+		}
+		return nil
+	})
 }
