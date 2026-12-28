@@ -331,7 +331,9 @@ func TestRelativeFileValueNeverEchoed_ServerBinary(t *testing.T) {
 	run := func(t *testing.T, dir, value string) string {
 		t.Helper()
 		cfgPath := filepath.Join(dir, "keyorix.yaml")
-		if err := os.WriteFile(cfgPath, []byte("storage:\n  type: local\n  database:\n    path: \"./keyorix.db\"\n"), 0o600); err != nil {
+		// The opt-out lets boot get past the encryption-at-rest refusal to the
+		// secret-file checks this test is about.
+		if err := os.WriteFile(cfgPath, []byte("storage:\n  type: local\n  database:\n    path: \"./keyorix.db\"\n  encryption:\n    insecure_disable_encryption_at_rest: true\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "KEYORIX_CONFIG_PATH=" + cfgPath}

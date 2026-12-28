@@ -16,6 +16,7 @@ storage:
     max_idle_conns: 5
   encryption:
     enabled: false  # TEST-ONLY DEFAULT (#G36) — plaintext-at-rest, never for real data.
+    insecure_disable_encryption_at_rest: true  # the server refuses enabled: false without it
     dek_path: ""
     salt_path: ""
 

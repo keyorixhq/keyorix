@@ -1358,6 +1358,10 @@
   "type": "bool"
  },
  {
+  "path": "storage.encryption.insecure_disable_encryption_at_rest",
+  "type": "bool"
+ },
+ {
   "path": "storage.encryption.key_dir_lock",
   "type": "string"
  },

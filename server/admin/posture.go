@@ -350,6 +350,7 @@ var multiPathUnnarrowed = map[string]string{
 	"server.insecure_disable_max_request_body_cap":                        "weak only when a cap is written negative (the default is a 10 MiB cap), so the weak side is always a key the file wrote",
 	"storage.database.insecure_disable_database_tls":                      "ssl_mode and dsn describe ONE connection; the dsn's sslmode wins when present, so whichever the operator wrote is the one that decides",
 	"storage.database.insecure_allow_plaintext_database_fallback":         "same single connection as insecure_disable_database_tls (pgx's own default for a dsn without sslmode is prefer, and the operator wrote that dsn)",
+	"storage.encryption.insecure_disable_encryption_at_rest":              "one state, two keys: enabled false (written or the default) is the weak state, and the server runs it only when the opt-out is written true, so a running server's deviation always has a key the file wrote",
 }
 
 // writesAnyOf reports whether the config file (explicit, from
