@@ -3,6 +3,8 @@ package core
 import (
 	"fmt"
 	"time"
+
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
 // MaxMachineTokenLifetimeDays is the absolute upper bound on a machine token's
@@ -54,4 +56,35 @@ func machineTokenLifetimeNote(expiresAt *time.Time) string {
 		return "never expires"
 	}
 	return "expires " + expiresAt.UTC().Format(time.RFC3339)
+}
+
+// AgentMachineTokenMaxLifetimeDays is the fixed ceiling on the bearer token
+// lifetime of a machine identity of type `agent` (FABLE-INFOSEC-MCP-1 D-D,
+// owner decision 2026-12-25). Not configurable: an agent token is held by a
+// process an LLM steers, so it is bounded like a session, not like a service.
+const AgentMachineTokenMaxLifetimeDays = 90
+
+// agentTokenLifetimeSkew absorbs the gap between the transport's clock, which
+// MachineTokenExpiresAt reads, and core's (c.now) for the same request.
+const agentTokenLifetimeSkew = time.Minute
+
+// requireAgentTokenLifetime refuses an `agent` identity's token that never
+// expires or expires more than AgentMachineTokenMaxLifetimeDays after now. It
+// judges the lifetime the request asked for (params.ExpiresAt), before the
+// issuer cap (F-042-1) may lower it, so never_expires is refused even when the
+// issuing machine's own expiry would have bounded it. Identities of any other
+// type are unaffected.
+func requireAgentTokenLifetime(m *models.MachineIdentity, expiresAt *time.Time, now time.Time) error {
+	if m.IdentityType != MachineTypeAgent {
+		return nil
+	}
+	if expiresAt == nil {
+		return fmt.Errorf("%w: a token for an agent identity must expire; never_expires is refused (at most %d days)",
+			ErrInvalidInput, AgentMachineTokenMaxLifetimeDays)
+	}
+	if expiresAt.After(now.UTC().AddDate(0, 0, AgentMachineTokenMaxLifetimeDays).Add(agentTokenLifetimeSkew)) {
+		return fmt.Errorf("%w: a token for an agent identity expires within %d days; expires_in_days must be between 1 and %d",
+			ErrInvalidInput, AgentMachineTokenMaxLifetimeDays, AgentMachineTokenMaxLifetimeDays)
+	}
+	return nil
 }
