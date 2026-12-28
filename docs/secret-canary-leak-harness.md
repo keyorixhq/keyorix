@@ -41,7 +41,7 @@ Two passes in `canary_leak_fault_fuzz_test.go`, one shared scanner:
    `/secrets/...`, gRPC `SecretService`/`ShareService.ShareSecret`,
    secret templates, dynamic secrets) — read-only reuse of `opCatalog`,
    no edits to `opcatalog_test.go`, following the same convention as the
-   existing `FuzzAuditCompleteness`. Each op runs unfaulted, then faulted at
+   existing `TestAuditCompleteness`. Each op runs unfaulted, then faulted at
    the first and last distinct `storage.Storage` method its own unfaulted
    dry run actually calls (discovered via `FaultyStorage.Calls()`, not a
    hand-maintained per-op table), both as an error and as a panic. Needles

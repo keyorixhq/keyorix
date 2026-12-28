@@ -71,6 +71,6 @@ func FuzzOwedAuditRevocations(f *testing.F) {
 			t.Fatalf("op %q (catalog index %d) or method %q (index %d) is not in the harness", op, opIdx, method, methodIdx)
 		}
 		// The harness's own input encoding (driveFaultCase builds the same bytes).
-		runOneFuzzIterationReporting(t, t, []byte{byte(opIdx), byte(methodIdx >> 8), byte(methodIdx), byte(nth - 1), fuzzKindSelector(kind)}, ref, w, nil)
+		runOneFuzzIterationReporting(t, t, encodeLegacyFuzzOp(opIdx, methodIdx, nth, fuzzKindSelector(kind)), ref, w, nil)
 	})
 }

@@ -122,7 +122,7 @@ func faultOpsExplicitSeeds() [][]byte {
 		if methodIdx < 0 {
 			return nil
 		}
-		return []byte{byte(opIdx), byte(methodIdx >> 8), byte(methodIdx), byte(nth - 1), kind}
+		return encodeLegacyFuzzOp(opIdx, methodIdx, nth, kind)
 	}
 
 	var out [][]byte
