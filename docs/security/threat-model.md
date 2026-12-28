@@ -329,7 +329,7 @@ removed. See [`testing.md`](testing.md) and
 [`SDLC.md`](SDLC.md#branch-protection) for the full detail. The checks
 themselves: `govulncheck` (known-vulnerability gate, checked on every PR), `gosec` +
 `golangci-lint` (static analysis), `go test -race` (the full suite including
-security regressions), `go vet`, `gitleaks` (PR-scoped secret history scan),
+security regressions; the `server/faultops` legs run it in the nightly run, not in the merge queue), `go vet`, `gitleaks` (PR-scoped secret history scan),
 `CodeQL` (cross-function taint tracking, both Go modules), `checkov` (Helm
 chart security-policy scanning), `go-licenses` (dependency license
 compliance — the allowlist was derived from the actual dependency tree and

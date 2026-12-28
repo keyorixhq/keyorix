@@ -62,6 +62,11 @@ on:
         required: false
         default: false
         type: boolean
+      faultops_no_race:
+        description: 'Run the server/faultops legs without -race, as a merge_group run does (CI-FAULTOPS-RACE-1); use with verbose_tests to measure it against a normal dispatch'
+        required: false
+        default: false
+        type: boolean
   # Nightly full run on main. A push to main skips test-suite, e2e-smoke and
   # most other jobs whenever the merge queue already passed that exact SHA
   # (changes.queue_verified), so "main green" said nothing about the journeys:
@@ -2027,6 +2032,9 @@ jobs:
           VERBOSE_TESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.verbose_tests || false }}
           # Merge queue only (MQ-LEVERS-2 P2): see the go test line below.
           KNOWN_FLAKE_RERUN: ${{ github.event_name == 'merge_group' && '1' || '' }}
+          # CI-FAULTOPS-RACE-1: the server/faultops legs skip -race in the merge
+          # queue (and on a dispatch that asks for it); every other event keeps it.
+          FAULTOPS_NO_RACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && inputs.faultops_no_race)) && '1' || '' }}
         run: |
           # Which packages each leg runs, and why each excluded package is
           # excluded, now lives in one place (scripts/ci-test-legs.sh) shared
@@ -2151,8 +2159,23 @@ jobs:
           # `FLAKE-RERUN-COUNT` line and a job-summary entry for every rerun,
           # and never touches the coverage profile. A test that fails twice,
           # or is not listed, fails the leg as before.
+          # CI-FAULTOPS-RACE-1 (2026-12-28): the faultops sweeps are sequential
+          # (the repo's own race inventory, docs/fuzzing/oracle-race-inventory.md,
+          # lists one concurrent harness there) and ran 6-15x slower under -race;
+          # one -race catch in this package's history, in the test's own log
+          # buffer. The merge queue runs them without it; the nightly schedule,
+          # push to main and a plain workflow_dispatch still run them under
+          # -race, and the same production paths run under -race in the core,
+          # http, grpc and admin legs. -covermode=atomic is kept, so the
+          # coverage-floor gate reads the same profile.
+          race_flag="-race"
+          case "$leg" in
+            faultops-*)
+              if [ "$FAULTOPS_NO_RACE" = "1" ]; then race_flag=""; fi
+              ;;
+          esac
           # shellcheck disable=SC2086
-          python3 scripts/ci/rerun-known-flakes.py --label "${{ matrix.leg }}" -- go test -race $verbose_flag $ag_flag -timeout ${{ matrix.timeout }}s -run "$run_filter" $shuffle_flag -coverprofile=${{ matrix.coverage-file }} -covermode=atomic $pkgs
+          python3 scripts/ci/rerun-known-flakes.py --label "${{ matrix.leg }}" -- go test $race_flag $verbose_flag $ag_flag -timeout ${{ matrix.timeout }}s -run "$run_filter" $shuffle_flag -coverprofile=${{ matrix.coverage-file }} -covermode=atomic $pkgs
 
       - name: Upload coverage artifact
         if: steps.leg.outputs.run == 'true'
