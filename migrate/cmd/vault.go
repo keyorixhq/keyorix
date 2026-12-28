@@ -298,8 +298,13 @@ func countNoun(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
+// printSummary ends the run with the outcome counts. A dry run (nil results) counts the plan; an
+// --apply run counts the write results, so a failed write is an error, not the create/update planned.
 func printSummary(items []plan.Item, results []plan.Result) {
 	counts := report.Summary(items)
+	if results != nil {
+		counts = report.ResultSummary(results)
+	}
 	_, _ = fmt.Fprintf(os.Stdout, "\n%d create, %d update, %d skip, %d conflict, %d error\n",
 		counts[plan.Create], counts[plan.Update], counts[plan.Skip], counts[plan.Conflict], counts[plan.Error])
 	if notice := report.ValueTooLargeNotice(items, results); notice != "" {
