@@ -93,19 +93,25 @@ func TestNotificationChannel_CreateAndUpdateRefuseIPLiteralForms(t *testing.T) {
 // branch as hostnames. A libc-style resolver turns them back into the address
 // they spell; the Go resolver fails on them. Both outcomes must be refused.
 func TestNotificationChannel_CreateAndUpdateRefuseNonCanonicalIPv4Spellings(t *testing.T) {
-	spellings := []struct{ name, host string }{
-		{"decimal", "167772161"},
-		{"decimal loopback", "2130706433"},
-		{"decimal IMDS", "2852039166"},
-		{"octal dotted", "012.0.0.1"},
-		{"octal loopback", "0177.0.0.1"},
-		{"hex integer", "0x0a000001"},
-		{"hex dotted", "0x0a.0.0.1"},
-		{"hex IMDS", "0xa9fea9fe"},
-		{"short form", "10.1"},
-		{"short loopback", "127.1"},
-		{"trailing dot", "10.0.0.1."},
-		{"IPv6 zone", "[fe80::1%25eth0]"},
+	spellings := []struct {
+		name, host string
+		// lookupFailsWant is the refusal when the resolver fails. A zoned IPv6
+		// literal is classified by its address before any lookup, so it is refused
+		// as link-local whatever the resolver does.
+		lookupFailsWant string
+	}{
+		{"decimal", "167772161", "could not resolve"},
+		{"decimal loopback", "2130706433", "could not resolve"},
+		{"decimal IMDS", "2852039166", "could not resolve"},
+		{"octal dotted", "012.0.0.1", "could not resolve"},
+		{"octal loopback", "0177.0.0.1", "could not resolve"},
+		{"hex integer", "0x0a000001", "could not resolve"},
+		{"hex dotted", "0x0a.0.0.1", "could not resolve"},
+		{"hex IMDS", "0xa9fea9fe", "could not resolve"},
+		{"short form", "10.1", "could not resolve"},
+		{"short loopback", "127.1", "could not resolve"},
+		{"trailing dot", "10.0.0.1.", "could not resolve"},
+		{"IPv6 zone", "[fe80::1%25eth0]", "private/link-local"},
 	}
 	for _, tc := range spellings {
 		url := "https://" + tc.host + "/hook"
@@ -119,7 +125,7 @@ func TestNotificationChannel_CreateAndUpdateRefuseNonCanonicalIPv4Spellings(t *t
 		})
 		t.Run("lookup fails/"+tc.name, func(t *testing.T) {
 			resolverFor(t, nil, errors.New("no such host"))
-			refuseOnCreateAndUpdate(t, url, "could not resolve")
+			refuseOnCreateAndUpdate(t, url, tc.lookupFailsWant)
 		})
 	}
 }
