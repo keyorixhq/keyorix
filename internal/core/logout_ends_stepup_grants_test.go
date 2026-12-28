@@ -25,6 +25,7 @@ type stepUpLogoutWorld struct {
 	c      *KeyorixCore
 	db     *gorm.DB
 	secret string
+	codes  []string // recovery codes
 	clock  atomic.Int64
 }
 
@@ -36,7 +37,7 @@ func newStepUpLogoutWorld(t *testing.T, mk mfaCoreFactory) *stepUpLogoutWorld {
 	w.clock.Store(fixed.UnixNano())
 	c.now = func() time.Time { return time.Unix(0, w.clock.Load()).UTC() }
 	c.SetClassificationRestrictedRequiresMFAStepUp(true, 15)
-	w.secret, _ = activateMFAForTest(t, c, fixed)
+	w.secret, w.codes = activateMFAForTest(t, c, fixed)
 	return w
 }
 
