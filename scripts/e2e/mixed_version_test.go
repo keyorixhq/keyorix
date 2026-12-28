@@ -122,7 +122,7 @@ func TestMixedVersion_RollingUpgrade_Postgres(t *testing.T) {
 	expectNoUnversionedAuditRow(t, pg)
 	// v0.96.x audits a create after committing it, so its creates landed
 	// without their secret.created rows: the gap an unreplaced old replica
-	// leaves (docs/upgrading.d/audit-hash-version-3.md).
+	// leaves (docs/UPGRADING.md §6zzo).
 	var unaudited int
 	if err := pg.QueryRow(`SELECT count(*) FROM secret_nodes s WHERE s.name LIKE 'concurrent-N1-%'
 AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.event_type = 'secret.created' AND e.secret_node_id = s.id)`).Scan(&unaudited); err != nil {
