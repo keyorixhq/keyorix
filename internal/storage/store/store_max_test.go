@@ -1322,6 +1322,7 @@ func TestAssignRoleToGroup_AlreadyAssigned(t *testing.T) {
 	require.NoError(t, err)
 	role, _ := ls.CreateRole(ctx, groleName, "")
 	scope := storage.Scope{ProjectID: 7}
+	seedLiveProjects(t, ls, 7) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 
 	require.NoError(t, ls.AssignRoleToGroup(ctx, 4, role.ID, scope))
 	err = ls.AssignRoleToGroup(ctx, 4, role.ID, scope)

@@ -754,6 +754,7 @@ func TestRBAC_GroupRoles(t *testing.T) {
 	assert.NotZero(t, group.ID)
 
 	scope := coreStorage.Scope{ProjectID: 1, EnvironmentID: 0}
+	seedLiveProjects(t, ls, 1) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 
 	// AssignRoleToGroup.
 	require.NoError(t, ls.AssignRoleToGroup(ctx, group.ID, role.ID, scope))

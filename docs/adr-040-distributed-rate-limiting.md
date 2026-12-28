@@ -186,9 +186,11 @@ in full, and sequential attempts get the whole budget. The release-on-success ru
 The key of each per-IP budget is now the IPv4 address, an IPv4-mapped address's IPv4 address,
 or an IPv6 address's /64 (`budgetKey`); before, every IPv6 address had its own budget.
 `RecordLoginAttemptRelay` (no production caller on `main`: the remote login-attempt store
-described in the 2026-07-05 addendum is gone) still accepts only a plain IP and stores it
-under the full canonical address; a relay wired up again must key by `budgetKey` and accept
-the `/64` form (a follow-up).
+described in the 2026-07-05 addendum is gone) accepts a plain IP, optionally behind the
+`pwreset:` or `sso:` namespace prefix (a `/64` spelling is refused as an invalid key), and
+stores it under `budgetKey`, the same key the limiter reads: the IPv4 address, or the `/64`
+of an IPv6 address; it does not store the full canonical IPv6 address. A relay wired up
+again therefore needs no key change.
 
 Verification: `TestBudgetAdmit_ConcurrentBurstAdmitsAtMostTheLimit`,
 `TestLogin_ConcurrentBurst_AtMostTheBudgetOfCredentialChecks`,
