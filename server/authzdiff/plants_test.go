@@ -33,11 +33,14 @@ import (
 // nightly schedule, manual dispatch and ci:full-labelled PRs only, never the
 // merge queue.
 type plant struct {
-	name           string
-	file           string // repo-relative
-	anchor, repl   string
-	op             string
-	minUnexplained int
+	name         string
+	file         string // repo-relative
+	anchor, repl string
+	// alsoAnchor/alsoRepl is an optional second edit in the same file, for a
+	// defect that only shows once two defence-in-depth checks are both gone.
+	alsoAnchor, alsoRepl string
+	op                   string
+	minUnexplained       int
 	// bucket is the partition bucket the plant's cases must land in; "" means
 	// "unexplained" (a strict sweep fails on them).
 	bucket string
@@ -141,10 +144,17 @@ var plants = append([]plant{
 		// user who passes input validation, and REST and gRPC — which have no gate
 		// of their own on this op — over-allow the same non-members, so every leg
 		// allows what the memberOnly model rule denies.
+		//
+		// Both membership checks are removed: INFOSEC-LIVENESS-RECHECK-1 (C11)
+		// repeats the question inside the write transaction (grantBreakGlassTx),
+		// so removing only the first check became an equivalent mutant (0
+		// unexplained cases, nightly authzdiff-plants red from 2026-12-27).
 		name:           "breakglass-activate-membership-gate-removed",
 		file:           "internal/core/break_glass.go",
 		anchor:         "\tif !affiliated {\n\t\treturn nil, refuseBreakGlass(fmt.Sprintf(\"%s: %s\", i18n.T(\"ErrorPermissionDenied\", nil), \"break-glass is available only to members of the project\"), ErrBreakGlassNotProjectMember, ErrPermissionDenied)\n\t}\n",
 		repl:           "\t_ = affiliated // PLANT: break-glass membership gate removed\n",
+		alsoAnchor:     "\tif !member {\n\t\treturn nil, refuseBreakGlass(fmt.Sprintf(\"%s: %s\", i18n.T(\"ErrorPermissionDenied\", nil), \"break-glass is available only to members of the project\"), ErrBreakGlassNotProjectMember, ErrPermissionDenied)\n\t}\n",
+		alsoRepl:       "\t_ = member // PLANT: break-glass in-transaction membership recheck removed\n",
 		op:             "breakglass.activate",
 		minUnexplained: 10,
 	},
@@ -577,9 +587,16 @@ func TestPlantsAreDetected(t *testing.T) {
 			if n := strings.Count(string(src), pl.anchor); n != 1 {
 				t.Fatalf("plant anchor drifted: found %d times in %s (want 1) — re-point this plant at the current code", n, pl.file)
 			}
+			plantedSrc := strings.Replace(string(src), pl.anchor, pl.repl, 1)
+			if pl.alsoAnchor != "" {
+				if n := strings.Count(plantedSrc, pl.alsoAnchor); n != 1 {
+					t.Fatalf("plant second anchor drifted: found %d times in %s (want 1) — re-point this plant at the current code", n, pl.file)
+				}
+				plantedSrc = strings.Replace(plantedSrc, pl.alsoAnchor, pl.alsoRepl, 1)
+			}
 			dir := t.TempDir()
 			patched := filepath.Join(dir, filepath.Base(pl.file))
-			if err := os.WriteFile(patched, []byte(strings.Replace(string(src), pl.anchor, pl.repl, 1)), 0o600); err != nil {
+			if err := os.WriteFile(patched, []byte(plantedSrc), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			ov, _ := json.Marshal(map[string]any{"Replace": map[string]string{orig: patched}})

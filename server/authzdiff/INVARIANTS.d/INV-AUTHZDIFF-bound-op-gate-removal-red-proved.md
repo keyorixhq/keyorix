@@ -13,7 +13,9 @@
   Why: "a guard nobody has watched fail is not a guard" and "validate a mechanism
   against a failure that actually happened" (root `CLAUDE.md`). The break-glass
   plant (`breakglass-activate-membership-gate-removed`, bucket `unexplained`)
-  removes `ActivateBreakGlass`'s `IsProjectMember` refusal — the self-elevation
+  removes `ActivateBreakGlass`'s `IsProjectMember` refusal AND the same refusal repeated
+  inside the write transaction (`grantBreakGlassTx`, since INFOSEC-LIVENESS-RECHECK-1;
+  removing only the first is an equivalent mutant) — the self-elevation
   gate whose earlier "holds the install baseline counts as membership" form was
   the #284-era bug — so core, REST and gRPC (neither transport has a gate of its
   own) over-allow every non-member the `memberOnly` model rule denies, and a

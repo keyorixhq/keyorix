@@ -149,6 +149,7 @@ internal/storage/models	14	43	baseline 2026-12-27 measured 12 files, 40 dependen
 internal/storage/sqlitedialect	9	19	baseline 2026-12-27 measured 7 files, 16 dependents
 internal/storage/sqllogicfuzz	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/storage/store	116	18	raised 115 to measured 116 files: local_purge_environment_refs.go (environment purge removes every row that names the environment, INV-STORE-environment-purge-leaves-no-orphans) sits next to the purge code it extends and uses the unexported local store type; no file headroom (40 or more files: the packages the ratchet is for); baseline 2026-12-27 was 115 files, 15 dependents
+internal/storage/store	116	18	raised 115 to measured 116 files (PR #6198, ENV-PURGE-REFS-1): local_purge_environment_refs.go holds the environment-purge reference cleanup next to the local purge code that calls it and shares its unexported transaction helpers, so it cannot move to a sub-package without exporting them; no file headroom (40 or more files: the packages the ratchet is for); baseline 2026-12-27 was 115 files, 15 dependents (40 or more files: the packages the ratchet is for)
 internal/storage/tableprobe	3	24	baseline 2026-12-27 measured 1 files, 21 dependents
 internal/tamperbind	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/testhelper	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
@@ -177,6 +178,7 @@ internal/wycheproof/wvec	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/yamlsafe	3	5	baseline 2026-12-27 measured 1 files, 2 dependents
 server	78	3	baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
 server/admin	89	3	raised 86 to measured 89 files: restore_verify_before_install.go and restore_end_credentials.go (restore verifies the archive chain and ends archived credentials, INV-ADMIN-restore-ends-archived-credentials) and posture_pq_kek.go (ADR-143 post-quantum minimum posture warning) are admin-command code that shares the package's unexported restore and posture helpers; no file headroom (40 or more files: the packages the ratchet is for); baseline 2026-12-27 was 86 files, 0 dependents
+server/admin	89	3	raised 86 to measured 89 files (PRs #6203 and #6200): restore_end_credentials.go and restore_verify_before_install.go add the restore-time credential handling beside the restore handlers they extend, and posture_pq_kek.go adds the PQ KEK posture check beside the other posture checks, all using the package's unexported handler state so none can be a sub-package; no file headroom (40 or more files: the packages the ratchet is for); baseline 2026-12-27 was 86 files, 0 dependents (40 or more files: the packages the ratchet is for)
 server/authzdiff	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
 server/errclass	3	7	baseline 2026-12-27 measured 1 files, 4 dependents
 server/faultops	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
