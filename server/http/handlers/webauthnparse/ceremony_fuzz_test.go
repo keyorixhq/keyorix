@@ -41,6 +41,33 @@ const (
 	fzOrigin = "https://localhost"
 )
 
+// fzOriginAllowed reports whether a client-data origin is the relying party's
+// origin. Scheme and host are case-insensitive (RFC 3986 sections 3.1 and
+// 3.2.2), so an origin that differs from fzOrigin only in ASCII letter case is
+// the same origin. The fold is ASCII-only on purpose: Unicode simple folding
+// also equates some non-ASCII letters with ASCII ones, which would let a
+// look-alike host pass this oracle. Everything else (path, userinfo, port, any
+// other byte) is NOT allowed here, so the oracle still flags it. It does not
+// say a relying party SHOULD accept a mixed-case origin, only that accepting
+// one is not accepting a different origin.
+func fzOriginAllowed(origin string) bool {
+	if len(origin) != len(fzOrigin) {
+		return false
+	}
+	lower := func(c byte) byte {
+		if 'A' <= c && c <= 'Z' {
+			return c + 'a' - 'A'
+		}
+		return c
+	}
+	for i := 0; i < len(origin); i++ {
+		if lower(origin[i]) != lower(fzOrigin[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 var (
 	fzChallengeRaw = bytes.Repeat([]byte{0xC7}, 32)
 	fzChallenge    = base64.RawURLEncoding.EncodeToString(fzChallengeRaw)
@@ -112,7 +139,12 @@ func fzAuthData(tb testing.TB, flags byte, attested []byte) []byte {
 
 func fzClientData(tb testing.TB, typ string) []byte {
 	tb.Helper()
-	b, err := json.Marshal(map[string]any{"type": typ, "challenge": fzChallenge, "origin": fzOrigin, "crossOrigin": false})
+	return fzClientDataFor(tb, typ, fzOrigin)
+}
+
+func fzClientDataFor(tb testing.TB, typ, origin string) []byte {
+	tb.Helper()
+	b, err := json.Marshal(map[string]any{"type": typ, "challenge": fzChallenge, "origin": origin, "crossOrigin": false})
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -150,11 +182,18 @@ func fzB64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 // whose contents fail verification deeper inside each format's parser.
 func registrationSeeds(tb testing.TB) [][]byte {
 	tb.Helper()
+	return registrationSeedsFor(tb, fzOrigin)
+}
+
+// registrationSeedsFor is registrationSeeds with the client data's origin set
+// to origin, re-signed, so a test can build a ceremony from any origin string.
+func registrationSeedsFor(tb testing.TB, origin string) [][]byte {
+	tb.Helper()
 	k := fzKey(tb)
 	attested := append(append(make([]byte, 16), byte(len(fzCredID)>>8), byte(len(fzCredID))), fzCredID...)
 	attested = append(attested, fzCOSEKey(tb, k)...)
 	authData := fzAuthData(tb, 0x45, attested) // UP | UV | AT
-	cd := fzClientData(tb, "webauthn.create")
+	cd := fzClientDataFor(tb, "webauthn.create", origin)
 	sig := fzSign(tb, k, authData, cd)
 	cert := fzCert(tb, k)
 	stmts := []struct {
@@ -193,9 +232,16 @@ func registrationSeeds(tb testing.TB) [][]byte {
 // assertionSeed returns a valid assertion by fzKey for fzCredID.
 func assertionSeed(tb testing.TB) []byte {
 	tb.Helper()
+	return assertionSeedFor(tb, fzOrigin)
+}
+
+// assertionSeedFor is assertionSeed with the client data's origin set to
+// origin, re-signed.
+func assertionSeedFor(tb testing.TB, origin string) []byte {
+	tb.Helper()
 	k := fzKey(tb)
 	authData := fzAuthData(tb, 0x05, nil) // UP | UV
-	cd := fzClientData(tb, "webauthn.get")
+	cd := fzClientDataFor(tb, "webauthn.get", origin)
 	b, err := json.Marshal(map[string]any{
 		"id": fzB64(fzCredID), "rawId": fzB64(fzCredID), "type": "public-key",
 		"response": map[string]any{
@@ -277,7 +323,7 @@ func FuzzWebAuthnRegistrationCeremony(f *testing.F) {
 			t.Fatalf("credential created from client data of type %q", cdd.Type)
 		case cdd.Challenge != fzChallenge:
 			t.Fatalf("credential created for challenge %q, session had %q", cdd.Challenge, fzChallenge)
-		case cdd.Origin != fzOrigin:
+		case !fzOriginAllowed(cdd.Origin):
 			t.Fatalf("credential created from origin %q", cdd.Origin)
 		case !bytes.Equal(ad.RPIDHash, rpIDHash[:]):
 			t.Fatalf("credential created with rpIdHash %x", ad.RPIDHash)
@@ -334,7 +380,7 @@ func FuzzWebAuthnAssertionCeremony(f *testing.F) {
 			t.Fatalf("login accepted client data of type %q", cdd.Type)
 		case cdd.Challenge != fzChallenge:
 			t.Fatalf("login accepted challenge %q, session had %q", cdd.Challenge, fzChallenge)
-		case cdd.Origin != fzOrigin:
+		case !fzOriginAllowed(cdd.Origin):
 			t.Fatalf("login accepted origin %q", cdd.Origin)
 		case !bytes.Equal(ad.RPIDHash, rpIDHash[:]):
 			t.Fatalf("login accepted rpIdHash %x", ad.RPIDHash)

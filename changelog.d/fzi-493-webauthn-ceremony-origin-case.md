@@ -1,0 +1,2 @@
+### Fixed
+- **The WebAuthn ceremony fuzz oracles no longer flag an origin that differs only in ASCII letter case.** `FuzzWebAuthnRegistrationCeremony` and `FuzzWebAuthnAssertionCeremony` compared the client-data origin byte for byte, so `https://localhosT`, which is the same origin (scheme and host are case-insensitive), failed the nightly replay as "credential created from origin". The oracles now compare up to ASCII case only; a non-ASCII look-alike host, a path, userinfo or a port is still flagged. Test code only: no handler or relying-party behaviour changes.
