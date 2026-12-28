@@ -69,3 +69,26 @@ func TestValueTooLarge_HasItsOwnErrorKind(t *testing.T) {
 		t.Errorf("notice for generic errors only = %q, want empty", n)
 	}
 }
+
+// TestResultSummary_FailedWriteCountsAsError: a result with a write Error counts under error, not
+// under the outcome the plan intended (#6118).
+func TestResultSummary_FailedWriteCountsAsError(t *testing.T) {
+	create := plan.Item{Outcome: plan.Create}
+	update := plan.Item{Outcome: plan.Update}
+	planned := plan.Item{Outcome: plan.Error}
+	got := ResultSummary([]plan.Result{
+		{Item: create, Ran: true},
+		{Item: create, Ran: true, Error: "HTTP 429"},
+		{Item: update, Ran: true, Error: "HTTP 503"},
+		{Item: planned},
+	})
+	want := map[plan.Outcome]int{plan.Create: 1, plan.Error: 3}
+	for o, n := range want {
+		if got[o] != n {
+			t.Errorf("ResultSummary[%s] = %d, want %d (all: %v)", o, got[o], n, got)
+		}
+	}
+	if got[plan.Update] != 0 {
+		t.Errorf("ResultSummary[update] = %d, want 0", got[plan.Update])
+	}
+}
