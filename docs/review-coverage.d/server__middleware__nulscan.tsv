@@ -1,0 +1,1 @@
+server/middleware/nulscan	none	-	FUZZ-MAP-LEAF-3: JSONHasNUL moved verbatim out of server/middleware (reviewed under that package); stdlib-only leaf, no auth or storage decisions of its own; self-tested by nulscan_fuzz_test.go and the middleware end-to-end test	pending

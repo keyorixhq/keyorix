@@ -97,7 +97,8 @@ func TestChangePassword_CommitAckLost_UnconfirmedIs503(t *testing.T) {
 			assert.True(t, passwordIs(t, db, curPwNew), "premise: the commit landed")
 			assert.EqualValues(t, 1, pwChangedRows(t, db), "the landed password has its audit row")
 			assert.EqualValues(t, 0, otherSessions(t, db), "the session purge committed with it")
-			assert.Empty(t, fwd.types, "nothing is forwarded for a change not known to have committed")
+			assert.Equal(t, []string{EventUserCredentialsRevoked}, fwd.types,
+				"nothing is forwarded for a change not known to have committed; only the fail-closed PAT revocation, a committed change of its own (CHANGEPW-UNKNOWN-REVOKE-1)")
 
 			// Retry, same request, storage healthy again.
 			heal()

@@ -160,6 +160,17 @@ func (ls *LocalStorage) MarkSessionSecondFactor(ctx context.Context, sessionID, 
 	return res.RowsAffected > 0, nil
 }
 
+// LockLiveSession reports whether session sessionID of userID is still live (not
+// deleted, not rotated away), under lockLiveParent: FOR SHARE on Postgres, the
+// transaction alone on SQLite. A logout or force-logout deletes the session row
+// before the user's step-up grants, so a grant written before this re-check either
+// makes that DELETE wait for this transaction (and the grant delete that follows
+// then sees the grant), or this re-check waits for the logout and sees no session.
+func (ls *LocalStorage) LockLiveSession(ctx context.Context, sessionID, userID uint) (bool, error) {
+	return lockLiveParent(ls.db.WithContext(ctx), &models.Session{},
+		"id = ? AND user_id = ? AND rotated_at IS NULL", sessionID, userID)
+}
+
 // ListSessionTokenHashesByFamily returns the stored session_token hashes for every
 // (live or rotated) session sharing familyID, so the reuse-detection path can evict
 // each from the auth cache before deleting them (#211).

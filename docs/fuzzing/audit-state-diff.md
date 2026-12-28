@@ -2,7 +2,7 @@
 
 Status: harness in `server/faultops/auditdiff_*_test.go` (test code only).
 
-Existing harnesses check parts of the audit trail: `FuzzAuditCompleteness`
+Existing harnesses check parts of the audit trail: `TestAuditCompleteness`
 ("a successful catalog call writes at least one row, row `Success` agrees with the
 result, chain verifies"), `FuzzDeniedOpAuditNeverSuccess` ("a denied no-effect call
 writes no `Success=true` row") and the owed-audit fault oracles. None compares **what a

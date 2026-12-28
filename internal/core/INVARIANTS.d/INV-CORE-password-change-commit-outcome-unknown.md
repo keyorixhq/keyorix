@@ -13,6 +13,12 @@
   and one that landed, each followed by the retry, on SQLite and PostgreSQL:
   `TestChangePassword_CommitOutcomeUnknown_503ThenRetry_BothBackends` (`internal/core`); both
   503 bodies against openapi.yaml, then the retry:
-  `TestChangePassword_503MatchesSpecAndRetryChangesOnce` (`server/http/handlers`). Not covered: on an
-  unconfirmed outcome that did land, the post-commit PAT revocation and auth-cache eviction
-  do not run in that request (as before this fix).
+  `TestChangePassword_503MatchesSpecAndRetryChangesOnce` (`server/http/handlers`). An unconfirmed outcome
+  still revokes fail-closed (`revokeOnUnknownPasswordChange`, CHANGEPW-UNKNOWN-REVOKE-1): the
+  other sessions listed in the transaction are evicted from the auth cache, and every PAT of
+  the user is revoked with an owed `user.credentials_revoked` row and evicted, whether or not
+  the change landed; a failed revocation is audited
+  (`user.password_change_pat_revoke_failed`) and evicts the user's whole auth cache. Guard:
+  `TestChangePassword_CommitOutcomeUnknown_RevokesPATsAndEvicts`,
+  `TestChangePassword_CommitOutcomeUnknown_RevokeFailsIsLoudAndSweepsCache` (`internal/core`,
+  SQLite and PostgreSQL).
