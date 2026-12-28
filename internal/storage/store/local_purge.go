@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -66,13 +67,22 @@ func (ls *LocalStorage) purgeDeletedBefore(ctx context.Context, model any, befor
 // same "deleted_at IS NOT NULL AND deleted_at < before" predicate the SELECT used,
 // keyed on id — not just the ID list — so a user a restore raced out from under the
 // purge is left alone.
+//
+// C8 (FABLE-INFOSEC-RACE-1): the per-statement predicate alone is not enough on
+// PostgreSQL. Under READ COMMITTED a RestoreUser that commits after the child deletes
+// and before the final users delete is seen by that delete only: the user stays live
+// while its role grants, memberships and every UserPurgeCascades row are already gone,
+// and the restore has reported success. The eligible users rows are therefore read
+// FOR UPDATE (lockPurgeCandidates) before anything is deleted: a concurrent restore
+// waits for the purge to commit and then finds no row (not found), and a restore that
+// committed first makes the row ineligible before the lock is taken.
 func (ls *LocalStorage) PurgeDeletedUsersBefore(ctx context.Context, before time.Time) (int64, error) { // NOSONAR -- cognitive complexity 17, suppress go:S3776
 	before = before.UTC() // deleted_at is UTC text on SQLite; a host-zone bound mis-orders (#3914)
 	var purged int64
 	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var ids []uint
-		if e := tx.Unscoped().Model(&models.User{}).
-			Where(sqlWhereDeletedBefore, before).
+		if e := lockPurgeCandidates(tx.Unscoped().Model(&models.User{}).
+			Where(sqlWhereDeletedBefore, before)).
 			Pluck("id", &ids).Error; e != nil {
 			return e
 		}
@@ -173,14 +183,19 @@ func (ls *LocalStorage) PurgeDeletedUsersBefore(ctx context.Context, before time
 // the sweep revokes such a lease through its config's admin DSN, so deleting the
 // config would leave a database role nothing can drop. The next purge after the
 // lease finishes takes the project.
+//
+// C8 (FABLE-INFOSEC-RACE-1): as for users, the eligible projects rows are read FOR
+// UPDATE first (lockPurgeCandidates), so a RestoreProject (which locks the same row
+// before touching any child) waits and then answers not found instead of reviving a
+// project whose grants, memberships and dynamic-secret configs the purge already deleted.
 func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before time.Time) (int64, error) {
 	before = before.UTC() // deleted_at is UTC text on SQLite; a host-zone bound mis-orders (#3914)
 	var purged int64
 	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var ids []uint
-		if e := tx.Unscoped().Model(&models.Project{}).
+		if e := lockPurgeCandidates(tx.Unscoped().Model(&models.Project{}).
 			Where(sqlWhereDeletedBefore, before).
-			Where(projectHasNoLiveLease).
+			Where(projectHasNoLiveLease)).
 			Pluck("id", &ids).Error; e != nil {
 			return e
 		}
@@ -249,6 +264,19 @@ func (ls *LocalStorage) PurgeDeletedProjectsBefore(ctx context.Context, before t
 		return 0, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	return purged, nil
+}
+
+// lockPurgeCandidates makes q, the SELECT of a purge's eligible parent ids, take
+// FOR UPDATE on PostgreSQL, in id order so two purges lock in the same order. Every
+// later statement of the purge then works on rows no concurrent restore can revive
+// before the purge commits. SQLite has no row lock and a single writer: the purge's
+// transaction already excludes a restore there, so the clause is omitted (same split
+// as LockUserForUpdate).
+func lockPurgeCandidates(q *gorm.DB) *gorm.DB {
+	if q.Dialector.Name() != "postgres" {
+		return q
+	}
+	return q.Order("id").Clauses(clause.Locking{Strength: "UPDATE"})
 }
 
 // projectHasNoLiveLease is true for a projects row none of whose leases may still
