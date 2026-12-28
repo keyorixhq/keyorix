@@ -2811,6 +2811,1531 @@ Reference: [Per-principal request budgets](operations/api-rate-limits.md).
 - **An unparseable or negative value** is still refused at start-up; nothing reads it as "no ceiling" any more.
 - **Sessions open at the upgrade:** a session created without a ceiling keeps working until its current access window ends (at most `access_ttl`, 24h by default). At its first refresh after the upgrade it gets a ceiling of its creation time plus `absolute_ttl`. If that time has already passed, the refresh is refused and the user signs in again; otherwise the session ends at that time. No database migration is involved. With `absolute_ttl: "0"` such sessions keep no ceiling.
 
+## 6zzs. `audit.anchor_publication.dir`: operations on the directory are bounded; `accept-loss` publishes into it
+
+Nothing to do unless the directory is very large or on a slow mount. Only servers with
+`audit.anchor_publication.dir` set are affected.
+
+- **Bounds.** A publication or look-up in the directory now gives up after 10 seconds. A read of
+  the whole directory (the start-up check, the catch-up at start, every full verification) gives
+  up after 10 seconds without progress (the listing or one file does not come back: a hung
+  mount) or after 5 minutes in total. Before, a hung NFS mount held the checkpoint lock, and
+  every checkpoint writer behind it, for as long as it hung.
+- **New start refusal.** At start, a directory that does not answer within those bounds now
+  refuses the start (`did not answer the start-up check`, or `the start-up check did not finish`)
+  instead of hanging it. At runtime the same condition reads `not_proven` in `audit verify`.
+- **Large directories.** The server never prunes the directory, and every read reads every file.
+  On local disk 20,000 files read in about 3 seconds; on NFS each file costs several round trips
+  (not measured here). At the default `audit_checkpoints.schedule` (24h) that is at most 365
+  files a year; at `1h`, 8,760; at `15m`, about 35,000. If a read of the whole directory nears 5
+  minutes on your mount, prune it as the "Sizing and retention" paragraph of `docs/CONFIGURATION.md`
+  (section "Published audit anchors") describes; the start-up message names that section.
+- **`admin audit accept-loss`** now writes one file into the configured directory: the
+  checkpoint it signs for the surviving trail, published the way the server publishes. A
+  publication failure prints a warning with the `admin audit export-checkpoint` command to run
+  and never undoes the acceptance.
+
+## 6zzt. `audit.anchor_publication.dir`: a relative or unclean path is now refused at config load
+
+Only servers with `audit.anchor_publication.dir` set are affected, and only if the value is not an
+absolute, clean path.
+
+- **Before.** The config accepted any string. A relative path (`anchors`, `./anchors`) was refused
+  later only if the start-up directory check failed on it; otherwise it was mis-resolved, following
+  the working directory of whichever process started the server.
+- **Now.** `keyorix-server` refuses to start (and `keyorix-server admin diagnose` and `admin migrate`
+  refuse the config) with
+  `audit.anchor_publication.dir must be an absolute path` or
+  `audit.anchor_publication.dir must be a clean path (no '..', '.', repeated or trailing separators)`;
+  the second message names the cleaned path to use.
+- **What to do.** Set the key to an absolute path without `..`, `.`, doubled or trailing slashes, for
+  example `/var/lib/keyorix-anchors` (not `/var/lib/keyorix-anchors/`). An empty or absent key (publication
+  off) stays valid. The Helm chart already renders a clean absolute path.
+- The start-up check that the directory exists, can be read and is writable is unchanged.
+
+## 6zzu. Published audit anchors (`audit.anchor_publication.dir`, off by default)
+
+Nothing changes on upgrade: the key is off by default, and a server without it starts and
+verifies as before. On PostgreSQL, `admin validate --posture` now prints one informational
+line while it is off: `audit anchor publication is off: a whole-trail rollback is not detected`.
+
+To turn it on, create a directory outside the database's backup and snapshot set (on
+Kubernetes, a volume every replica mounts), set `audit.anchor_publication.dir` to it and
+restart. The first start on an existing trail publishes an anchor for the newest checkpoint
+and writes one `system.audit_anchor_publication_enabled` audit event; with no checkpoint yet,
+both follow the first checkpoint. From then on:
+
+- a missing or unreadable directory refuses the start (it is not treated as empty);
+- an empty directory reads BROKEN, because the trail holds the event;
+- a rollback of the whole trail below the newest anchor reads BROKEN on the next start, in
+  `audit verify` and in `admin verify-audit --anchor-dir <dir>`.
+
+To turn it off again, remove the key. The event stays in the trail; a later start with the
+key set and an empty directory then reads BROKEN, so copy the old anchors back first.
+Details: [audit.anchor_publication.dir](CONFIGURATION.md#published-audit-anchors-auditanchor_publicationdir).
+
+## 6zzv. The first start binds the audit trail to this deployment (ADR-127, #5291)
+
+On the first server start after the upgrade, the server binds the audit trail to a new random
+deployment id, once, in one transaction:
+
+- it stores the `audit_deployment_id` row;
+- it appends one audit event, `system.audit_deployment_bound`;
+- with `storage.encryption` enabled, it writes a fresh checkpoint and high-water mark, re-signs the
+  retention anchor and re-saves the verification state, all signed under the id.
+
+The log says `audit trail bound to deployment sha256:<12 hex> (marker audit event #N)`. Every later
+start and every other replica loads the stored id (`audit trail bound to deployment ...`). Nothing
+needs configuring. After the binding, two deployments that share the key files no longer
+authenticate each other's checkpoints and anchors, and `admin audit restart-chain` can plan a
+restart (before this release it refused every server-written trail as "not bound to a deployment id").
+
+If the trail does not verify at that start (a broken chain, a tampered high-water mark, an untrusted
+seal record), the server logs `SECURITY: the audit trail was not bound to a deployment id ...`,
+starts unbound, and tries again on every later start. Fix the cause first (see
+`docs/operator/audit-chain-break-runbook.md`). Binding would re-sign the tampered artifacts, so it
+is never done over a break.
+
+**Upgrade every replica together.** Stop all replicas, then start the new ones. A replica of an
+earlier release that runs after the binding signs and reads in the pre-binding form:
+
+- it refuses to checkpoint ("latest checkpoint #N fails its signature under the current key
+  version");
+- it reads the online status `broken`;
+- its verification state row makes `admin verify-audit` read BROKEN ("an artifact from before the
+  binding was put back (downgrade)").
+
+The same applies to a rollback to an earlier release after the first start. To recover, run the new
+release on every replica, then run one full verification (`keyorix audit verify --full`, or
+`GET /api/v1/audit/verify?full=true`). It reads `valid`, and checkpoints resume.
+
+## 6zzw. Audit responses carry a notice once the chain was restarted (ADR-134)
+
+Nothing changes for a chain that was never restarted: no response carries a new field, a new
+line or a banner. A segment restart is written only by `keyorix-server admin audit
+restart-chain --confirm --plan <digest>` (offline, never from the API), so this applies once an
+operator has run one. What this release adds is the notice on the reading side:
+
+- `GET /api/v1/audit/logs`, `/audit/search`, `/audit/export`: a field `data.integrity_notice`
+  (`message`, `segments[]`, `unauthenticated`) when the seal row holds a restart record.
+- `GET /api/v1/audit/export.csv`: a first line `# <message>`. A consumer that expects the header
+  on line 1 must skip lines that start with `#`.
+- `keyorix audit logs|search|export`: one line `audit integrity notice: ...` on stderr.
+- The web Audit log page: a banner; its own CSV download carries the same first line.
+- The evidence pack (`keyorix compliance export`): `segments[]` and `integrity_notice`.
+
+A response that cannot read the seal row is HTTP 500, not a response without the notice.
+
+Built with the write: the `RESTARTED` verdict and exit code 7 in `keyorix-server admin
+verify-audit`, and the online status `restarted`. `keyorix audit verify` prints `RESTARTED` but
+exits 1, not 7. Upgrade every replica and every CLI before the first start after a segment
+restart: an older binary reads a restarted chain `BROKEN` and does not print the notice.
+
+## 6zzx. Audit purge and KEK changes refuse while a segment restart is unfinished
+
+A segment restart (`keyorix-server admin audit restart-chain --confirm --plan <digest>`) that
+stopped part way reads `BROKEN` and names its record digest. From this release, while it is
+unfinished:
+
+- `POST /api/v1/admin/jobs/purge-audit-logs` (the retention purge, also when a scheduler calls it)
+  returns **409** with a message naming `admin audit restart-chain --resume-seal <digest>`, and
+  deletes no audit rows. Before, it ran.
+- `keyorix-server admin encryption rotate-kek` and `admin encryption migrate-provider` fail with
+  the same message before any key file is written: `dek.key`, `kek.salt` and the configuration are
+  unchanged and no backup is left. Before, they ran, and the record could no longer be completed
+  under the new key.
+
+What to do: stop the server and run `keyorix-server admin audit restart-chain --resume-seal
+<digest> --recovery-key -` with the digest from the message, then repeat the purge or the key
+change. A scheduled purge that gets 409 can simply be retried on its next run after the resume.
+Nothing changes for a deployment without an unfinished restart.
+
+## 6zzy. The rollback witness is never lowered by the server; --allow-rollback resets it
+
+On SQLite installs, the server no longer writes a lower high-water mark over `.audit-highwater-witness`. Suppose the database file is replaced by an older copy while the witness is not. The next checkpoint then records a verification failure (source `witness`): the audit status and `keyorix admin verify-audit` read BROKEN with "older copy".
+
+What to do: a restore you intended goes through `keyorix admin restore --allow-rollback`. It now sets the witness to the restored archive's mark, and keeps the previous witness as `.audit-highwater-witness.pre-restore-<timestamp>` beside it. If you put a database file back by hand, the BROKEN status is the intended signal. Investigate it, then redo the restore with `admin restore --allow-rollback`.
+
+## 6zzz. A password change is refused while the audit log refuses its row
+
+`POST /auth/change-password` now records its `auth.password_changed` audit row in the same
+transaction as the new password hash and the end of the caller's other sessions. If the audit log
+cannot take the row (an audit outage), the request answers `503 audit_unavailable` with a
+`Retry-After` header and the message "could not record the change in the audit log; nothing was
+changed, retry". Nothing changes: the old password stays valid, a pending password-reset
+restriction stays, and the caller's other sessions keep working. Before, the password was changed
+and the other sessions ended first, and the row was written afterwards, best-effort; during an
+outage the change succeeded with no audit row.
+
+A wrong current password is still answered `401` and a password the policy refuses (too short,
+reused) still `400`, outage or not; the `503` comes only after the current password matched.
+
+What to do: nothing, unless a script or an account-recovery runbook changes passwords and treats
+any non-200 answer as final. Retry a `503 audit_unavailable` once the audit log takes rows again;
+the same request then succeeds. A user who must
+change a password during the outage (for example after a forced reset) cannot until it ends.
+Each delivered change still writes exactly one `auth.password_changed` row, now committed before
+the response is sent.
+
+## 6zzza. Offline admin commands and the first-admin bootstrap fail when the audit log is unavailable
+
+These commands used to finish their work and then print `note: could not record this action to the audit chain` when the audit row could not be written. They now exit non-zero and leave nothing behind:
+
+- `keyorix-server admin recover-admin`: nothing is reset and no one-time password is printed.
+- `keyorix-server admin recovery-key rotate` (interactive and unattended): the previous key stays valid. The new key's sheet or `--recovery-key-file` is removed: destroy any copy of it.
+- `keyorix-server admin backup`: the archive is removed. If removal also fails, the error names the file: delete it.
+- `keyorix-server admin audit export-checkpoint-key`: no key file is written.
+
+`POST /system/init` (first-admin bootstrap) answers `503 audit_unavailable` with a `Retry-After` header and creates nothing. The bootstrap token stays usable.
+
+What to do: restore the audit log's writability (disk space, database permissions, or the cause named in the error), then run the command again. Scripts that treated the printed note as success now see a failure exit code.
+
+## 6zzzb. The password-only login is refused while the audit log refuses its row
+
+`POST /auth/login` for an account without a second factor now records its `auth.login` audit
+row in the same transaction as the session. If the audit log cannot take the row (an audit
+outage), the login is refused with the same `401 Invalid credentials` as a wrong password, and
+the attempt counts toward the account lockout. Before, the session was issued and the row was
+written afterwards, best-effort.
+
+Logins with a second factor, a passkey or SSO already behaved this way, so during an audit outage
+no new interactive login completes. Degraded break-glass (ADR-112 Amendment 6) is not a way in:
+it is a role activation by a user who is already signed in. Sessions opened before the outage keep
+working (`/auth/refresh` included), but an operator with no open session cannot sign in until the
+audit log takes rows again.
+
+What to do: nothing, unless you alert on `auth.login` rows. Each delivered password login still
+writes exactly one `auth.login` row; it is now committed before the response is sent.
+
+## 6zzzc. A retention purge on a broken audit chain keeps the break (v4 retention anchor)
+
+Nothing changes for a healthy audit chain. Its purges write the same retention anchor as
+before, and it keeps reading VALID.
+
+If the chain does not verify when a retention purge runs, and the purge removes the broken
+rows, the purge still runs. The anchor it signs now records the break in a new v4 layout.
+From then on, the server (`GET /api/v1/audit/verify`, the compliance posture) and
+`admin verify-audit` read BROKEN and name the first broken row. Before this release they
+read VALID once the purge had removed the evidence. Later purges and `rotate-kek` /
+`migrate-provider` keep the record. Another purge does not clear it; only a segment
+restart (ADR-134) will.
+
+Downgrade: a binary from before this release cannot read a v4 anchor. It ignores it and
+reads the chain BROKEN from genesis. The exception is a trail where every row was purged
+and no checkpoint was ever written: that reads VALID online and INDETERMINATE in
+`admin verify-audit`, the verdict such a trail got before this release.
+
+A chain that already reads BROKEN for a reason that is not tampering gets that state made
+permanent by its next purge. That covers a retention anchor that is missing (a purge ran while
+no checkpoint signing key was configured), one signed under a superseded key, and a chain
+that is still in the old hash format. The next purge no longer re-anchors such a chain. It
+records a purged break, and from then on only a segment restart (ADR-134) clears it. Before a
+purge runs, run `keyorix audit migrate-chain-encoding` on an old-format chain. The server's log lines
+for a missing or unverifiable anchor now say this, not that the next purge re-anchors.
+
+Rolling upgrade and rollback: a binary from before this release cannot parse a v4 anchor. If
+it runs a purge, it writes an older anchor over the v4 one, and the record of the break is
+gone. On PostgreSQL the database refuses that write once a replica of this release has
+started: the older purge fails and deletes nothing. Before this release, the database's
+anchor trigger refused this release's own v4 write over a v2 anchor; the trigger is
+rewritten at every start. An older replica that restarts during the rollout puts back its
+own trigger body (no v4 guard) until a replica of this release starts again. Nothing
+refuses the older purge on SQLite, or from a binary rolled back after the upgrade. Do not
+let a binary from before this release run retention purges against a database this
+release has purged.
+
+## 6zzzd. SQLite `audit_durability: standard` now has a bounded loss window (`audit_sync_interval`)
+
+Nothing to do. A SQLite server at `storage.database.audit_durability: standard` now runs a
+background task that makes successful read-audit rows durable (an fsync of the `-wal` file) at most
+every `storage.database.audit_sync_interval`, default `500ms` (ADR-112 Amendment 8, Decision 1).
+Before, those rows stayed unsynced until the next write or checkpoint, with no time bound. The
+start-up `INFO` line now names the interval instead of "no time bound on SQLite", and
+`GET /api/v1/system/info` gains `security.audit_sync`. The section on audit durability still says
+`standard` refuses to start on SQLite; that has not been true since Amendment 7, and SQLite
+`standard` covers read audits only.
+
+`audit_sync_interval` set on PostgreSQL or on SQLite `strict` refuses to start: remove it there.
+SQLite `strict` (the default) and PostgreSQL are unchanged.
+
+## 6zzze. A hung SQLite `-wal` fsync fails audit closed to strict
+
+Nothing to do unless you alert on audit sync. This applies to a SQLite server at
+`storage.database.audit_durability: standard`. If one fsync of the `-wal` file by the
+`audit_sync_interval` task has not returned within three intervals (1.5s at the default `500ms`),
+the server now:
+
+- logs one `ERROR` that names the disk;
+- counts the stall in the new counter `keyorix_audit_wal_sync_stalls_total` and in
+  `keyorix_audit_wal_sync_failures_total`;
+- moves audit durability to strict until restart, as three failed syncs in a row already did.
+
+Every later audit commit then waits for its own disk sync. Before this change a disk that hung
+instead of returning an error counted nothing and never failed closed, and
+`GET /api/v1/system/info` and shutdown waited for the disk.
+
+`security.audit_sync` in `GET /api/v1/system/info` gains `stalls_total` and, while a stalled fsync
+has not returned, `stalled_since`. It answers while the fsync hangs. If the stalled fsync returns
+later, a success is counted (`syncs_total`) and the rows it covered are durable, but audit stays
+strict until restart. Shutdown no longer waits for a stalled fsync: it returns an error saying that
+read-audit rows committed since the last sync may not be durable, and the process exits.
+
+With a very short `audit_sync_interval` (for example `10ms`, deadline `30ms`), a slow disk can fail
+closed even though it never truly hangs. That direction is safe (strict audit, slower reads). Keep
+the interval at a few hundred milliseconds or more if your disk's fsync latency is not well below
+three intervals. The section on audit failure behaviour in `docs/security/hardening-guide.md`
+does not mention stalls yet.
+
+SQLite `strict` (the default) and PostgreSQL are unchanged.
+
+## 6zzzf. `admin verify-audit` with a key and nothing signed: INDETERMINATE (exit 2)
+
+Nothing changes for a server that has started with its key: its first audit tick signs the
+trail (checkpoint, high-water mark, verification state), and `admin verify-audit` with the
+key reads VALID as before.
+
+With the checkpoint key supplied, a non-empty trail that nothing signed in the database
+authenticates now reads INDETERMINATE (`no_signed_trace`, exit 2) instead of VALID. You see it for:
+
+- a database no keyed server has started on yet (built only with `admin` commands or a
+  generator), or one whose checkpoints are turned off;
+- the automatic verify-audit after `admin restore` of such a database, or of an older
+  unsigned backup: the restore prints `INDETERMINATE` and does not fail; the first server
+  start signs the trail, and verify-audit reads VALID from then on;
+- a database whose checkpoints, high-water mark and verification state were deleted.
+
+Scripts that treat any non-zero exit of `admin verify-audit` as BROKEN should test for
+exit 1 (BROKEN) and handle 2 (INDETERMINATE). To prove such a trail, verify it against an
+external anchor with `--anchor <file>` or `--anchor-dir <dir>`.
+
+## 6zzzg. `admin recover-admin` / `admin reset-mfa`: the one-time password comes first
+
+Both commands now print the one-time password and its `Expires:` line BEFORE they store it,
+and only then the report (`Recovered admin account: ...` / `MFA reset for ...`, each now
+followed by `The one-time password above is now set.`). The lines themselves are unchanged.
+A script that takes the line after `One-time password` and matches the report line works
+as before. A script that expects the report above the password must change.
+
+Run with stdout closed (`>&-`) or sent to `/dev/null`, they now stop before reading the
+recovery key and change nothing:
+
+    Error: recover-admin: stdout is closed or a device that discards what is written, so the
+    one-time password would be lost and the account left locked. Nothing was changed. Run it
+    on a terminal, or send stdout to a file or a pipe
+
+(`reset-mfa:` for the other command.) Previously the account was reset and the password
+lost. A terminal, a pipe and a regular file are accepted. If a write to them fails, nothing
+is stored.
+
+## 6zzzh. API client secrets kept from old installs are re-sealed bound to their client ID
+
+Current versions never write `api_clients.encrypted_client_secret`: API client creation stores
+only a SHA-256 hash of the secret, and the admin-managed API-client issuance routes were removed.
+The column is filled only on databases from installs that predate that removal. On those, the
+next DEK rotation (`keyorix-server admin encryption rotate` or
+`keyorix-server admin encryption auth-encryption rotate`), or
+`keyorix-server admin encryption upgrade-aad` without rotating the DEK, re-encrypts each such secret with associated data naming its client ID, as legacy password-reset tokens
+(`password_resets` rows from older releases; no current version writes that table) and, on those same pre-removal databases, any leftover API tokens already are, so an encrypted
+secret copied onto another client's row no longer decrypts. Once the `service_accounts_purge_v1`
+marker reads `empty` (see "Legacy service-account tables are checked at every start"), the
+database holds no API clients or API tokens and this does not apply to it. The rotation summary counts these rows under the legacy AAD upgrades.
+
+Rows sealed the old way are still read until that rotation runs; no operator step is needed.
+A rotation now refuses a row whose secret was copied from another client
+(`failed to decrypt api_client id=N`): delete or clear that row's `encrypted_client_secret`
+and run the rotation again.
+
+## 6zzzi. `bundle import` keeps working after the update signing key is rotated
+
+**What changes.** Each `keyorix bundle import` writes `.keyorix-manifest.signed` into `--dest`.
+The next import checks that file before it removes the files the earlier import staged. Until now
+it checked the file only against the keys this CLI trusts. A CLI built after the update key was
+rotated (it no longer trusts the old key-id), or a CLI whose copy of the old key has passed its
+validity date, therefore refused every bundle into an existing `--dest`, including bundles signed
+by the new key.
+
+Now the import also accepts that file when the install-state record outside `--dest`
+(`$XDG_CONFIG_HOME/keyorix/bundle-installs/`, `~/.keyorix/bundle-installs/` or
+`KEYORIX_BUNDLE_STATE_DIR`) recorded its SHA-256 and key-id when it was imported. The output then
+shows `previous import: signed by key-id <old>, which this binary no longer trusts (...); accepted
+because the install-state record pinned it when <version> was imported on <date>`. Every NEW bundle
+is still checked against the keys this CLI trusts: a bundle signed by a retired or expired key is
+refused as before.
+
+**What you may see.** The install-state record gets these fields at the first import with this
+release. A `--dest` whose last import was made by an older CLI has a record without them. If the
+update key is rotated before that `--dest` has had one import with this release, the next import
+is refused. The message names the key-id, the version and release date of the previous import, and
+the way out: move `--dest` aside and import into a new, empty `--dest`. If the new `--dest` has the
+same path, add `--reset-install-state` and `--installed-version <running version>`. Nothing is
+staged when the import is refused. The same refusal appears when `KEYORIX_BUNDLE_STATE_DIR=-`
+turns the install-state record off, and when the file in `--dest` is not the one that was recorded.
+
+**What to do.** Before you retire an update key, import one bundle with this release into each
+`--dest`. After that, imports keep working once the old key is gone.
+
+## 6zzzj. `keyorix bundle import` refuses older bundles, removes stale files and refuses non-regular entries
+
+Air-gapped sites only. If you do not use `keyorix bundle import`, nothing changes.
+
+- **Older bundles are refused.** Import refuses a bundle whose version is lower than the CLI's
+  own version. `--force`, `--reset-install-state`, `KEYORIX_BUNDLE_STATE_DIR=-` and a new
+  `--dest` no longer get it through. Use the new `--allow-older-bundle` flag only for a
+  deliberate rollback, into a new, empty `--dest`; the override is printed in the output.
+  Before: any validly signed bundle passed once the install state was reset.
+- **Stale files are removed.** Importing over an earlier import deletes the files the earlier
+  bundle installed that the new one does not ship, such as the previous `charts/keyorix-*.tgz`.
+  Files the earlier bundle did not install, and anything outside `--dest`, are not touched.
+  Directories left empty are kept.
+  Each import now writes `.keyorix-manifest.signed` into `--dest`.
+- **Action for an existing `--dest`.** A directory staged by an older CLI has no
+  `.keyorix-manifest.signed`, so the first import into it is refused with "the previous
+  import's signed manifest record at the destination cannot be verified". Move the old
+  directory aside and import into an empty `--dest`, passing `--installed-version
+  <running version>`. If the new `--dest` reuses the old path, also pass
+  `--reset-install-state`.
+- **Non-regular archive entries are refused.** Symlinks, hardlinks, devices, FIFOs and
+  directory entries used to be skipped silently. Now verify and import refuse the whole bundle.
+  Official bundles contain none.
+- Verify and import print the signed release date and its age. A bundle more than 180 days
+  old gets a warning.
+
+Details: [docs/operator/airgap-bundles.md](operator/airgap-bundles.md).
+
+## 6zzzk. exec key provider: the helper's stderr is no longer in the start error
+
+When the `exec` key provider's command exits non-zero, the server's start error used to end
+with `(stderr: ...)`, up to 200 bytes of what the helper printed on stderr. A helper can echo
+the key or its own credentials there, so the error now names only the command and its exit
+status:
+
+```
+exec key provider: command "op" failed (exit status 1); its stderr is not shown, as it can echo key material: run the command by hand to see its message
+```
+
+The helper's stderr is discarded. To see why it failed, run the configured `exec_command` by
+hand as the user the server runs as. Nothing else changes: the accepted output formats (raw 32
+bytes, hex, base64), the 30 s timeout and the 1 MiB output cap are as before.
+
+## 6zzzl. `admin init` refuses a root-key export path inside the data directory
+
+`keyorix-server admin init --certificates private-ca --root-key-export-path <path>` now applies at
+init the rule the server applies at its first start: the export may not be inside the server's own
+data directories (the directory of the config file, the working directory and the key directory
+`keys/`), and may not already exist. Before, init accepted such a path, wrote the config, and the
+server then refused to start:
+
+    Error: --root-key-export-path refused, nothing was written: server.certificates.private_ca.root_key_export_path (<path>) is inside the server's data directory <dir>: the root key must leave this box; write it to removable media
+
+What changes for you:
+
+- A script that passes an export path inside the install directory now fails at `admin init` (exit 1,
+  nothing written) instead of at the first server start. Point it at removable media or another
+  location off the box, as before.
+- A path on removable media, outside those directories, is accepted exactly as before.
+
+## 6zzzm. `rotate-kek --force` refused next to PostgreSQL replicas; retention purges use the database clock
+
+**Breaking for scripts that pass `--force`.** On PostgreSQL, `keyorix-server admin encryption
+rotate-kek --force` and `admin encryption migrate-provider --force` now exit 1 with
+`--force cannot override it for a KEK change on PostgreSQL` when another server (a replica) or
+admin command holds the database's lock; before, they warned and changed the KEK anyway, and the
+replica still on the old key files made audit verification read BROKEN on every replica. With
+nothing holding the lock, `--force` changes nothing. What to do: run KEK changes offline: stop
+every server that uses the database (every replica, on every host), run the command without
+`--force`, then start the replicas with the new key files (docs/operator/key-rotation-runbook.md,
+section 2, and docs/operator/j6-key-rotation.md). SQLite is unchanged.
+
+**Retention purges on PostgreSQL now measure their cutoff against the PostgreSQL server's clock**,
+not the clock of the replica that runs them (audit-log purge, soft-delete purge, compliance-record
+purge, per-secret purge dates). A replica whose clock runs ahead no longer deletes rows inside the
+retention window. If the database clock cannot be read the purge fails and logs the error, and
+runs again at the next interval; it does not fall back to the host clock. Keep the database
+server's clock synchronised (NTP), since it now decides what is old enough to delete. SQLite keeps
+the host clock. No configuration change is needed.
+
+## 6zzzn. A start never deletes a DEK rotation's dek.key.pending
+
+Before: when a server started and the database held no DEK-rotation redo marker, boot deleted
+`dek.key.pending`. If the rotation had committed its re-encryption in another database (a start
+against the wrong DSN, or before the data volume was mounted), that file was the only copy of
+the DEK the rows are under, and they were lost.
+
+Now a start never deletes it:
+
+- **The database records nothing** (no `system_metadata` row and no encrypted row: an empty or
+  freshly migrated database, or one without schema): the start is refused with
+  `the key directory holds dek.key.pending but the database has no DEK epoch and no encrypted
+  data`. Start against the database the rotation ran on; that start finishes the rotation. If
+  it really is the right database, move `dek.key.pending` out of the key directory (keep it)
+  and start again.
+- **Any other database without a matching marker** (one in use, a marker for another DEK, or
+  `storage.type: remote`): the file is moved aside to `dek.key.unbound-pending-<UTC stamp>` in
+  the key directory and the start goes on. If the DEK epoch check then refuses the start, its
+  message names that file; putting it back as `dek.key` recovers the rows. Delete a moved-aside
+  file only once the server runs healthy on the right database.
+
+`admin encryption init` no longer generates a KEK file next to an existing wrapped DEK. Before,
+with `dek.key` present but the provider's KEK file missing (`kek.salt` for the password provider,
+the `wrapped_key_path` file for aws-kms, gcp-kms and azure-kms), init generated a new one, failed
+to unwrap the DEK with it and left the new file in the key directory, where it had to be removed
+before the real one could be put back. Now init refuses with `... is missing but key material
+wrapped under it exists ... none is generated: restore <path>` and writes nothing, as the TPM
+provider already did. Restore the file from backup (or mount the volume that holds it). Server
+start is unchanged: it already refused this key set as incomplete.
+
+With the default `storage.encryption.key_dir_lock` (the key-directory flock), a server started
+with an empty key directory against a database that is already in use (it records a DEK epoch
+or holds secret versions) is now refused before it writes any key file, with the same `refusing
+to generate a new DEK` message `key_dir_lock: database` already gave. Before, it generated
+`dek.key`, `kek.salt` and `keyset.manifest.json` there first and was refused only afterwards by
+the DEK epoch check, which left a second, unrelated key set in that directory. Point the server
+at the deployment's key directory (or restore the key set from backup); there is nothing to
+clean up after the new refusal.
+
+## 6zzzo. `recover-admin` and `reset-mfa` read the recovery key as the sheet shows it
+
+`keyorix-server admin recover-admin --recovery-key -` and `admin reset-mfa` used to read exactly one
+line of stdin, so the recovery key entered on the two lines the key ceremony and the recovery sheet
+show it was refused as `recovery key does not match` and counted as a failed attempt. They now read
+until they have all 52 symbols (dashes, spaces, line breaks and case are ignored) or the input
+ends. What an operator sees:
+
+- On a terminal the command prompts for the key and does not echo it; after a partial line it says
+  how many symbols it has and waits for the next line (Ctrl-D ends the input, Ctrl-C stops without
+  changing anything). Do not put the key on the command line: type or paste it at the prompt.
+- Piped input (`age -d ... | keyorix-server admin recover-admin ... --recovery-key -`) works as
+  before; a key split over several lines now works too.
+- Empty stdin (or only blank lines) now fails with `no recovery key read from stdin` instead of
+  `read recovery key from stdin: EOF`, and still records no attempt. A script that matched the old
+  text must match the new one. A short or wrong key still fails with
+  `recovery key does not match` and one audited attempt.
+
+## 6zzzp. `admin recovery-key rotate` without a terminal needs `--recovery-key-file` or `--recipient`
+
+**Who is affected:** anything that runs `keyorix-server admin recovery-key rotate` without a
+terminal and reads the key from its output: an install script, a CI job, a compose or Kubernetes
+entrypoint, `ssh host keyorix-server admin recovery-key rotate`, a command with `| tee` or `> file`.
+
+**Before:** without a terminal, `rotate` stored the new key and printed it in plaintext to stdout.
+The key ended up in a pipe or a log, and when stdout was closed nobody received it while the
+previous key had already stopped working.
+
+**Now:** unless stdin and stdout are both terminals, `rotate` exits 1 and changes nothing:
+
+```
+recovery-key rotate: no terminal, so the key would land in a log or a pipe. Run it on a terminal, or add --recovery-key-file <path> (a 0600 file outside the data directory) or --recipient <age1pq1...>.
+```
+
+**What to do:** pick one.
+
+- Run it on a terminal (`ssh -t host ...`): the key ceremony shows the key and asks for one group
+  back before the key is stored.
+- Name a file for the recovery sheet:
+
+  ```bash
+  keyorix-server admin recovery-key rotate --config ./keyorix.yaml --recovery-key-file /mnt/usb/keyorix-recovery-sheet.txt
+  ```
+
+  The file must not exist, is created with mode 0600 and may not be inside one of the server's data
+  directories (the config, database, key, TLS and secret-file directories). Stdout gets only
+  `Recovery key stored (key id RK-..., generation N). Recovery sheet: <path>`. The key is on the two
+  lines after `Recovery key:` in the sheet; print the sheet or move it to offline storage, then
+  delete the file.
+- Encrypt the key to an age recipient, as before: `--recipient <age1...> --output <file>`.
+
+`--recovery-key-file` cannot be combined with `--recipient` or `--output`. The line that reports
+success changed too: it is `Recovery key stored (key id ..., generation N).` for a first key and
+for a rotation (before: `Recovery key generated (generation 1).` / `Recovery key rotated
+(generation N).`). A script that matched the old text must be updated.
+
+## 6zzzq. `admin restore --force` refuses while a server or key operation holds `dek.lock`
+
+`keyorix-server admin restore` now takes the key-directory lock (`dek.lock`) after the database
+lock and holds it until its journal is written, so that `admin init`, `encryption init` and
+`auth-encryption enable` cannot create a DEK or salt beside the key set it installs. `--force`
+still goes past a held database lock, but never past this one: a restore run with `--force`
+next to a live server, a rotation or another key command on the same key directory now stops
+with `refusing to restore: another process already holds the DEK lock` and changes nothing.
+
+Stop the server (or let the key operation finish) and run the restore again. With encryption
+disabled or `storage.encryption.key_dir_lock: database` no key-directory lock is taken.
+
+A refused restore leaves an empty `dek.lock` in the key directory (and the key directory itself
+if the restore created it), as every other key command does. It is safe to leave in place.
+
+## 6zzzr. Update bundles and licence tokens use signed format 1; `bundle import` needs `--server-variant`
+
+**What changes.** The update bundle manifest and the licence payload now carry `"format": 1`,
+are decoded strictly, and are signed with a signature set that names the algorithm and key-id
+of each signature ([security/signed-formats.md](security/signed-formats.md)). This release
+reads only format 1. No published release embeds an update or licence key yet
+([security/embedded-keys-caveat.md](security/embedded-keys-caveat.md)), so no signed bundle
+or token in the field is affected. A bundle or token made by an earlier build (a test key, the
+air-gap proof) is refused and must be made again with this release's tools.
+
+**What you must do.**
+
+- Add `--server-variant standard` (or `airgap` for the air-gapped server build) to every
+  `keyorix bundle import` command. Without it the command stops with a usage error. A bundle
+  that carries the other variant is refused and nothing is staged.
+- A `--dest` staged by an earlier build holds `.keyorix-manifest.signed` in the old format, and
+  the next import into it is refused (`previous import record`). Import into a new, empty
+  `--dest`.
+- Licence tokens: an earlier-format token shows `state: invalid` with a `signature:` reason, and
+  the server runs the community baseline, as for any invalid licence. Issue a new token. A token
+  must now carry `issued_at`. `keyorix license issue` and the `airgapkit` proof tool always set it.
+- Bundle builders: `bundleverify.BuildManifest` writes `server_variant: standard`; set
+  `ServerVariant` on the manifest for an air-gapped build (`airgapkit bundle-build
+  -server-variant airgap`).
+
+**What you see.** `keyorix bundle verify` and `bundle import` print a `server:` line, for example
+`server:     keyorix standard`.
+
+## 6zzzs. Secret versions stored without encryption are no longer readable when encryption is enabled
+
+With `storage.encryption.enabled: true`, a secret version whose stored value is not encrypted (its
+encryption metadata is empty) is no longer returned. A read, rollback, render or certificate
+inspection of that version fails with `secret version <id> is not encrypted; encryption is enabled`,
+and a DEK rotation (`keyorix-server admin encryption rotate`) stops with `secret version <id> is not encrypted`
+instead of a deserialize error. Installs without encryption are not affected.
+
+Installs that ran v0.87.4 or earlier with encryption enabled may hold such old secret versions;
+those versions are no longer readable. To recover, re-create the secret value (write a new version
+of the secret, or delete and re-create it); the new version is stored encrypted. A DEK rotation that
+stops on such a row names its id; remove or replace that version, then rotate again.
+
+## 6zzzt. `upgrade-aad` also binds API tokens, API client secrets and password-reset tokens
+
+`keyorix-server admin encryption upgrade-aad` re-sealed only `mfa_secrets`,
+`dynamic_secret_configs` and `dynamic_secret_leases`. Databases that went through releases up to
+v0.91.0 can also hold `api_tokens`, `api_clients` and `password_resets` rows that
+`auth-encryption migrate` encrypted without associated data; until now only a full DEK rotation
+bound those to their owner or client ID. `upgrade-aad` now re-seals them as well, under the
+current DEK, and its summary counts them.
+
+New: `keyorix-server admin encryption upgrade-aad --dry-run` prints, per table, the encrypted rows
+the command would re-encrypt and how many of them are still in the legacy no-AAD form, and writes
+nothing. A row that cannot be decrypted fails the dry run the same way it would fail the real run.
+
+No operator step is required. To close the exposure without a DEK rotation, run the dry run, then
+`upgrade-aad`, with the server stopped.
+
+## 6zzzu. Authentication budgets: exact under concurrency, counted per IPv6 /64
+
+Nothing to configure. What changes for operators and clients:
+
+- **IPv6 clients are counted by their /64.** The login (10 failed attempts per 15 minutes),
+  password-reset (5) and SSO-start (20) budgets, the failed-token budget (burst 10, then 1 per
+  second) and the per-principal limiter's fallback for a request without a principal now key an
+  IPv6 address by its /64. Clients that share a /64 share these budgets. IPv4 is unchanged; an
+  IPv4-mapped address (`::ffff:192.0.2.1`) counts as its IPv4 address. Audit events still
+  carry the full address.
+- **`keyorix-server admin clear-login-lockout --ip <IPv6 address>`** clears the budget of the
+  address's /64 and says so: `cleared N counted login attempt(s) for IP 2001:db8:9:1::abc
+  (counted under 2001:db8:9:1::/64)`. Attempts recorded before the upgrade under a full IPv6
+  address no longer count toward any budget (the count now reads the /64 key) and expire with
+  their 15-minute window, so an IPv6 client starts the upgraded server with an unspent budget.
+- **Simultaneous bursts get at most the budget through.** A burst of login, password-reset or
+  SSO-start requests from one address used to pass the budget check together; now at most the
+  limit of them reach the credential check and the rest get 429 at once. A burst larger than
+  what is left can get fewer than the limit through. Requests one after another are admitted
+  up to the limit, as before. A client that fires parallel logins from one address may see
+  429 sooner than before.
+- **Failed-token 429 comes before the lookup.** Every request whose token is not cached
+  reserves one unit of the failed-token budget before the database lookup and hands it back
+  when the token is valid; with none left it is answered 429 (gRPC `ResourceExhausted`)
+  without a lookup. So more than 10 simultaneous uncached lookups from one address or /64 get
+  429 until the ones in flight finish; cached tokens are unaffected. A legitimate client behind
+  the same address or /64 as such a caller may wait up to about a second, or get 429 and
+  retry, for each uncached token; a token it already used successfully is served from the
+  cache as before.
+- **Connections.** The server does not limit the number of connections; set per-client and
+  total limits at the load balancer and through the file-descriptor limit. See
+  [the timeouts matrix](security/production-hardening-matrix.d/timeouts.md).
+
+## 6zzzv. gRPC refuses a NUL character in a string field
+
+The REST API has always answered 400 for a NUL character (U+0000) in the path, query or body of an authenticated `/api/v1` request. The gRPC API now does the same: a NUL in any string field of an authenticated request (nested messages, repeated fields, map keys and values, and every message of a client stream) is answered `InvalidArgument` with the text `request contains a NUL character in field <name>`, before the service handler runs. The text names the field and never repeats the content. A request without valid credentials still gets `Unauthenticated`.
+
+Before, a NUL in such a field was accepted on SQLite and, on PostgreSQL, ended in `Internal` (SQLSTATE 22021).
+
+The secret value itself is exempt, as on REST: `CreateSecretRequest.value` and `UpdateSecretRequest.value` may contain a NUL. A client that sent a NUL in any other string field (a secret name, a tag, a metadata key or value, a filter) must stop sending it.
+
+## 6zzzw. Logout ends the step-up grant for restricted secrets
+
+With `classification.restricted_requires_mfa_stepup` on, reading a restricted secret needs an unexpired MFA step-up grant. The grant belongs to the user, not to one session. Until this release it outlived a logout for the rest of its window (15 minutes by default): a personal access token of the user, or another browser session, could still read restricted secrets after the user signed out.
+
+From this release, a logout (`POST /auth/logout`) and revoking one of your own sessions (`DELETE /api/v1/auth/sessions/{id}`, the Sessions page) delete every step-up grant of the user, the restricted-read grant and the re-authentication grant, in the same transaction as the session (ADR-135 D3). This happens also when the user has other live sessions.
+
+**What users and automation will see.** Other sessions of the user stay signed in. The next restricted-secret read from any of them, or from a PAT of the user, is refused with `403` (`Access denied`, the same answer as before the first step-up), until the user confirms the factor again (`POST /api/v1/auth/mfa/stepup`, or a passkey sign-in). A CI job that reads restricted secrets with a PAT under a step-up opened by a person now stops working when that person logs out. Reads of non-restricted secrets are not affected.
+
+**Audit.** The `auth.logout` and `session.revoked` rows now say that the user's step-up grants were ended. If the grant delete fails, the session is not deleted either and the request answers `500` (`503` while storage is unavailable), so the client can retry; a session is never ended with a grant left live.
+
+Nothing to configure. Revoking a user's sessions as an administrator does not end their step-up grants yet; ADR-135 leaves that open. The description of `classification.restricted_requires_mfa_stepup` in `docs/CONFIGURATION.md` says the same.
+
+## 6zzzx. A refused second-factor code now says how many attempts are left
+
+`POST /auth/mfa/verify` (the TOTP or recovery code after the password) used to refuse with
+`401 Invalid or expired code`. It now refuses with `401 Code not accepted.`, followed by the
+account's lockout status:
+
+- with attempts to spare: `Code not accepted. 4 attempts left before sign-in to this account is
+  locked for 1 minute.`, and `details` carries `attempts_remaining` and `lockout_seconds`;
+- once the account is locked: `Code not accepted. Sign-in to this account is locked; try again in
+  1 minute.`, with a `Retry-After` header (seconds) and `details` carrying `retry_after_seconds`
+  (and `locked_until` when the lock is stored).
+
+The wording does not say the code was wrong, because a correct code whose login could not be
+recorded (an audit outage) gets the same answer. The status is shown only on this step, which is
+reached after the password was verified; `POST /auth/login` still answers an unknown user, a wrong
+password and a locked account with the same `Invalid credentials`. With
+`security.login_lockout.insecure_disable_login_lockout: true` there is nothing to count, and the
+answer is the plain `Code not accepted.` with no `details` and no `Retry-After`.
+
+What to do: a script or client that matched the text `Invalid or expired code` must match the
+`401` status (or `Code not accepted`) instead. The `keyorix` CLI prints the server's message.
+
+## 6zzzy. A password containing a NUL character is refused
+
+The password policy now refuses any new password that contains a NUL (null, `\x00`)
+character, on every path that sets one: the first-admin `/system/init`, setup-link
+consume (`/auth/setup/consume`), user create, change-password and the admin
+password checks. This rule is not configurable and applies whatever `password_policy`
+you set.
+
+Why: the request-body filter rejects any JSON body that contains a NUL with a 400.
+A password set with one (possible through setup and init, which did not refuse it)
+could never be sent back as the current password for change-password or a
+re-authentication, so the account could not change its password or pass those checks.
+
+**Action for existing installs:** none unless a user already has such a password.
+That user still signs in only if their client can send the NUL; if they are locked
+out of change-password or re-authentication, an administrator issues them a new
+server-generated one-time password with `keyorix user reissue-one-time-password <user>`.
+They sign in with it and must change their password at that login, and the new
+password goes through the refusing policy. An administrator stuck on their own
+account uses `keyorix-server admin recover-admin`. No data migration is needed or
+performed.
+
+## 6zzzz. Peer tokens of machines suspended or revoked before the lineage sweep
+
+Suspending or revoking a machine identity now revokes every token its credentials issued for a
+peer machine, and so does the suspension a project delete cascades to (AUTHN-LINEAGE-TAILS-1 and
+-2). The sweep runs when the transition happens. Upgrading does not run it for transitions that
+already happened, so a peer token issued by a machine that was suspended or revoked on an earlier
+build stays valid, and reactivating the issuer or restoring its project does not change that. Tokens
+issued on v0.97.0 carry no link to their issuer at all and cannot be found by any sweep.
+
+If you suspended or revoked a machine identity that had issued tokens for other machines, list its
+issuances with `keyorix audit search --action machine_identity.token_issued --actor <machine name>`
+and revoke the tokens of each peer it names with `keyorix machine token list <peer> --project
+<project>` and `keyorix machine token revoke <peer> <token-id> --project <project>`. The full
+entry, with what each command shows, is in
+[known-limitations.md](operator/known-limitations.md#machine-identities).
+
+## 6zzzza. A role grant at a missing or deleted project or environment is refused
+
+A project- or environment-scoped role grant now needs the project, and the environment when
+one is given, to exist and not be deleted at the moment the grant commits. Otherwise the
+server refuses it with HTTP 409 (gRPC `FailedPrecondition`) and writes nothing. This covers
+adding a project member, changing a member's role, granting a role directly, approving an
+access request and accepting an invitation at such a scope. Before this release the grant
+row was written and authorized nothing until the project was restored, when it became live
+with no one deciding it again.
+
+Global grants are not affected. If an automation granted roles at project ids it had not
+created yet, create the project first.
+
+Enabling a dynamic-secret config under a deleted project was already refused; it is now also
+refused when the delete commits while the enable is in flight. Disabling is never refused.
+
+## 6zzzzb. SAML: an assertion with several different e-mail addresses is refused
+
+**What changed.** Before, when a SAML assertion carried more than one value in the e-mail
+attribute (several attributes with the configured e-mail name, or one attribute with several
+values), Keyorix silently used one of them, chosen by the order the IdP wrote the attributes in.
+With `sso.providers[].trust_asserted_email` that order decided which account the login linked to. Keyorix now
+refuses the login when those values name two different addresses (compared after Unicode NFC
+normalisation and lower case). Values that differ only in case, Unicode form or surrounding
+blanks are one address and stay accepted. The refusal applies to every login of that assertion,
+also when the account is found by the NameID.
+
+**What you see.** The browser gets the usual generic "invalid SAML response" error. The server
+log says why, without the addresses:
+
+```
+saml: provider "<name>": response refused: saml: assertion carries several distinct email values (after NFC and lower case) in its email attributes; the IdP must send one address
+```
+
+**What to do if your IdP sends several addresses.** Fix it on the IdP side, so that the attribute
+Keyorix reads as the e-mail (`sso.providers[].saml.email_attribute`, by default
+`http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`) carries exactly one address:
+
+- Map the e-mail claim to a single-valued source attribute (the primary address, for example the
+  user principal name or the `mail` attribute), not to a multi-valued one such as proxy
+  addresses or aliases.
+- Remove duplicate claim rules that emit the e-mail attribute twice from different sources.
+- If the IdP must keep sending the other addresses, send them under another attribute name and
+  leave the e-mail attribute with the primary address only.
+
+Check with your IdP's SAML tracer (or the browser's SAML developer tools) that the assertion has
+one `Attribute` with that name and one `AttributeValue` in it, then retry the login.
+
+## 6zzzzc. Secret lists refuse a session without a second factor when a returned row belongs to a project that requires MFA
+
+**What changes.** For a project with `require_mfa` set, `GET /api/v1/secrets/{id}` already
+answered 403 `ProjectMFARequired` to an interactive session that had not confirmed a second
+factor. The lists that can return rows of several projects now answer the same way when any
+row they would return belongs to such a project: `GET /api/v1/secrets`,
+`/api/v1/groups/{id}/shared-secrets`, `/api/v1/groups/{id}/shares`,
+`/api/v1/secrets/quota-report`, `/api/v1/secrets/inventory.csv`,
+`/api/v1/secrets/name-conformance`, `/api/v1/secrets/usage/most-accessed`,
+`/api/v1/secrets/usage/unused`, `/api/v1/folders`, `/api/v1/rotation-policies`,
+`/api/v1/rotation-policies/evaluate`, `/api/v1/rotation-policies/status` and
+`/api/v1/rotation-calendar`. The whole response is refused; rows are not filtered out. This
+matches the gRPC `ListSecrets`.
+
+**Who sees it.** Only interactive sessions without a confirmed second factor (for example an
+SSO login, or an account that enrolled after signing in), and only while a project in the
+result requires MFA. PATs and machine tokens are not affected, and nothing changes for a
+deployment where no project sets `require_mfa`.
+
+**What to do.** Confirm the second factor for the session (`POST /api/v1/auth/mfa/stepup` with
+an authenticator code, `keyorix mfa stepup` in the CLI, or passkey re-authentication; a
+recovery code does not confirm the session), or enrol one first. A script that lists as such a
+session can pass `project_id=` for a project that does not require MFA, or use a PAT.
+
+## 6zzzzd. Sessions end at the configured ceiling; MFA-required projects need a second-factor session
+
+**Session ceiling.** When `session.access_ttl` is longer than `session.absolute_ttl`, a session now ends at `absolute_ttl` instead of lasting the whole access window. With the shipped template (`access_ttl: "24h"`, `absolute_ttl: "12h"`) users sign in again 12h after login instead of 24h. To keep the old length, set `absolute_ttl` to the access window or to `"0"` (no ceiling; an empty or missing `absolute_ttl` now means 12h, see "Sessions end 12 hours after login by default").
+
+**Per-project MFA.** A project with `require_mfa` now requires the session itself to have been opened with a second factor (TOTP, recovery code or WebAuthn). Sessions opened before the upgrade, SSO sessions and impersonation sessions do not carry one: their users get `ProjectMFARequired` (HTTP 403, gRPC `PermissionDenied`) on those projects and must sign in again with their second factor. An account that signs in only through SSO, with no local password and TOTP or WebAuthn, cannot open such a session yet and is refused on those projects until that is supported. PATs and machine identities are exempt as before.
+
+**gRPC behind a proxy.** `server.grpc.trusted_proxies` now takes effect (it used to log a warning and be ignored). If it is set, the client address on gRPC calls from a listed proxy comes from `x-forwarded-for` / `x-real-ip`, which changes what the token IP allowlist and rate limits see. Remove the key if your gRPC proxy does not set these headers itself.
+
+**Tokens minted by tokens.** A PAT created with a PAT, and a machine token one machine issues for another, are revoked with the token that created them. Suspending or revoking a machine identity also revokes the tokens its credentials issued for other machines; re-activating a suspended identity does not bring those tokens back, so issue new ones.
+
+**Schema epoch 13.** Three nullable/defaulted columns are added (`sessions.second_factor`, `personal_access_tokens.parent_pat_id`, `machine_identity_credentials.issued_by_credential_id`); a rolling upgrade is safe.
+
+## 6zzzze. A session row without an expiry is refused
+
+A `sessions` row whose `expires_at` is NULL used to authenticate with no end, and kept a cached login alive. It is now refused as expired: the request gets HTTP 401 (gRPC `Unauthenticated`) and the user signs in again. Keyorix itself always sets `expires_at` when it opens, rotates or refreshes a session, so only a row written or edited outside Keyorix (a manual SQL edit, an external import) is affected.
+
+`CleanupExpiredSessions` deletes rows with `expires_at` in the past and never matches a NULL row, so such rows stay in the table. They authorize nothing; to remove them, run `DELETE FROM sessions WHERE expires_at IS NULL;`.
+
+A cached login is also no longer kept alive by a session row that belongs to a different user than the cached one: the request gets 401 "Invalid or expired token" and the cache entry is dropped.
+
+## 6zzzzf. SSO no longer links a local administrator by its email
+
+Breaking for installs that relied on it. A first SSO sign-in whose verified email (OIDC
+`email_verified`, SAML with `TrustAssertedEmail`) matches a local account that has never signed
+in through SSO is now refused when that account holds an administrator-tier role at the global
+scope (admin-bypass role, canonical admin role or a role with `roles.assign`, directly or through
+a group). The sign-in page shows "no Keyorix account matches this SSO identity", nothing is
+linked and no account is auto-provisioned; the audit log gets an `auth.sso_link_admin_refused`
+event and the server log a `SECURITY:` line naming the account id and the provider.
+
+Nothing changes for an account an SSO sign-in already linked before the upgrade, or for an
+account without such a role. To let an administrator use SSO, give their IdP user a different
+email, let it sign in as its own account (auto-provisioning or SCIM), and grant that account the
+role in Keyorix; keep the local account as the break-glass. See
+[known-limitations.md](operator/known-limitations.md).
+
+## 6zzzzg. SSO group joins and first email links are audited and fail closed
+
+An SSO login that adds the user to an IdP-mapped group now writes `group.member_added`, and the first login that links an IdP identity to an existing local account by verified email writes the new event `auth.sso_linked`. Each row commits with the change it records. While the audit log is unavailable, such a login is refused: the group membership or the link is not stored and no session is issued. The OIDC callback and the SAML ACS answer, as for every SSO login error, with a `302` redirect to the SSO completion page whose URL fragment carries `error=` with the fixed sentence "could not record the change in the audit log; nothing was changed, retry"; there is no `503` status and no `audit_unavailable` code on these endpoints. A later login, once the audit log is writable again, applies the change. The same applies to the first SSO or SAML login of a SCIM-provisioned account, which clears `pending_first_login` and writes `scim.first_login_completed`. A group the user already belongs to writes no second `group.member_added` row. Other logins (no group added, no account linked, not a SCIM account's first login) are not affected. If you filter or alert on audit event types, add `auth.sso_linked`.
+
+## 6zzzzh. SCIM can offboard SSO / JIT accounts (opt-in, `sso.providers[].scim_offboarding`)
+
+**What changes.** Nothing unless you set the new provider key
+`sso.providers[].scim_offboarding: true`. With it on, a SCIM `active=false` or `DELETE`
+for one of that provider's `sso:` accounts (JIT-provisioned or SSO-claimed) deactivates
+it and revokes its sessions and PATs, instead of being refused. Every other SCIM change
+to those accounts stays refused.
+
+**What to do.** If your IdP pushes SCIM deactivations, consider turning the key on for
+it. "Offboarding an SSO / JIT account" in CONFIGURATION.md still describes the default
+(key off); with the key on, the manual administrator steps there are needed only for
+providers without it and for IdP disables that are not pushed over SCIM.
+
+## 6zzzzi. SSO sessions can confirm a second factor for MFA-required projects
+
+A project with `require_mfa` admits only a session that carries a second factor. Until now an SSO session could never carry one, so SSO users were refused on such projects even with TOTP or a passkey enrolled in Keyorix. Now the user confirms a factor Keyorix holds for the current session: an authenticator code on `POST /api/v1/auth/mfa/stepup` (the web app offers it on the refusal) or a passkey on `/api/v1/auth/webauthn/reauth/begin` and `/finish`. Only that session is marked, until it ends; a refresh keeps the mark. A recovery code does not mark the session. Each confirm writes an `auth.session_second_factor_confirmed` audit event; if that row cannot be written, the confirm fails and nothing is marked.
+
+What you will see:
+
+- The `ProjectMFARequired` message (HTTP 403, gRPC `PermissionDenied`) changed: it now names the two ways in (confirm for this session, or enrol first). Clients that match on the old exact text must match on the `ProjectMFARequired` code instead.
+- `POST /api/v1/auth/mfa/stepup` from an account with no authenticator app enrolled answers HTTP 403 `SecondFactorNotEnrolled` (was 401). From an impersonation or setup-only session it answers 403 `SessionCannotConfirmSecondFactor`.
+- A successful step-up or passkey re-authentication returns `data.session_second_factor` (true when the session was marked).
+
+Nothing to configure. MFA done at the identity provider is still not trusted (no `amr`/`acr` setting). In a multi-replica deployment, another replica may refuse the confirmed session until its auth-cache entry expires (up to the cache TTL, 30 seconds by default); retrying succeeds.
+
+## 6zzzzj. Passkeys: at most 20 per account, names at most 64 characters
+
+**What changes.** `POST /api/v1/auth/webauthn/register/begin` and `/finish` now refuse with `409`
+("passkey limit reached: delete a passkey before registering another") once an account stores 20
+passkeys, disabled (clone-flagged) ones included, and `/finish` refuses with `400` a passkey name
+longer than 64 characters after trimming (characters, not bytes; a name is never truncated). The
+refusal comes before the password or step-up check and before the registration ceremony is used up.
+The limits are fixed (`core.MaxWebAuthnCredentialsPerUser`, `core.MaxWebAuthnCredentialNameRunes`),
+not configuration keys.
+
+**What to do.** Nothing for normal use. An account that already holds more than 20 passkeys keeps
+all of them and keeps signing in with them; to add another it must first delete passkeys until it
+holds fewer than 20. A client that registers passkeys with names over 64 characters must shorten them.
+
+## 6zzzzk. Schema epoch 17: leases record their issuer, and agent identities get short leases
+
+**Who is affected.** Every install, at the schema level; behaviour changes only for
+machine identities of type `agent` (ADR-061 Amendment 1).
+
+**What changes.**
+
+- The upgrade adds two nullable columns to the dynamic-secret lease table:
+  `issued_by_user_id` and `issued_by_machine_identity_id` (indexed). The schema
+  epoch moves to 17 and the compatibility floor stays at 16, so a binary of the
+  previous release still starts against an upgraded database (mixed versions
+  mid-rollout, or a one-release rollback); it ignores the new columns, and the
+  agent lease rules below do not apply on it. Leases that exist before the upgrade,
+  or that an older binary issues, keep empty columns: they stay
+  revocable through the existing revoke and revoke-all routes, but no identity
+  can revoke them through the new revoke-own route.
+- An `agent` identity issues a lease from a config with
+  `POST /api/v1/dynamic-secrets/issue?ref=<project>/<environment>/<config>` when a
+  role granted to it there lists `dynamic_secrets.lease` (the `project_agent`
+  role does). An admin role, `secrets.write` or the bypass flag does not let an
+  agent lease. Users and other machine identities may use the route with
+  `dynamic_secrets.lease` or `secrets.write`, as on the existing issue route.
+- A lease issued by an `agent` identity lasts 900 seconds unless it asks for
+  less, and never more than 3600 seconds. An `agent` identity cannot renew a
+  lease (403), and can revoke only the leases it issued, on every revoke route:
+  an agent that also holds an admin role no longer revokes other identities'
+  leases or runs revoke-all.
+- `GET /api/v1/agent/access` shows an `agent` identity which secret references it
+  may read and which dynamic configs it may lease from; any other caller gets 403.
+
+**What to do.** Nothing for users, service, CI or `automation` identities. If an
+`agent` identity was used to renew leases or to revoke other identities' leases,
+use a non-agent identity for that.
+
+## 6zzzzl. AWS IAM rotation at the two-key limit
+
+An IAM user can hold at most two access keys. When a user is already at that limit, the `aws-iam`
+rotation backend now frees a slot only by deleting an **Inactive** key. Before, it deleted the
+oldest key (or, failing that, the first listed) before creating the new one.
+
+If both keys are Active the rotation fails without deleting or creating anything, and the error says
+so. Deactivate or delete one access key for that user in AWS IAM (the one no longer in use), then
+retry the rotation (on demand, or on the next scheduled run). Users with at most one key, or with an
+Inactive key, rotate exactly as before. The `gcp-service-account` and `azure-app` backends are
+unchanged.
+
+## 6zzzzm. Keyorix Connect accepts `connect.read` held in the connector's owning project
+
+Up to now, the Keyorix Connect read routes (`GET /api/v1/connect/connectors`,
+`POST /api/v1/connect/{name}/secret:read`, gRPC `ConnectService.ListConnectors` and
+`ConnectService.ReadSecret`) required `connect.read` at the global scope. As a
+result, machine identities, which hold roles only in their own project, could
+never use Connect. Now `connect.read` held in the project that owns a
+`scope: project` connector also passes, for that project's connectors only. This
+is the behaviour ADR-082 describes.
+
+What changes on upgrade:
+
+- **Nobody gains access by default.** Only `admin` and `system_admin` list
+  `connect.read`, both at the global scope. No built-in project role does, and the
+  permission bypass of `project_admin` does not count. Access through the project
+  scope exists only where an administrator assigns a role that lists
+  `connect.read` in a project.
+- **Global holders see no change.** They still list and read every connector their
+  ownership allows.
+- **Machine identities can use Connect** once their role in their project lists
+  `connect.read`, for that project's connectors.
+- **A personal access token restricted to a project** now reaches that project's
+  connectors when its owner holds `connect.read` there or globally. Before, such a
+  token was refused on every Connect route.
+- **Project MFA applies.** For access through the project scope, the owning
+  project's MFA policy applies (ADR-037).
+- **The refusal text changed.** The 403 (REST) and `PermissionDenied` (gRPC) text
+  now reads:
+  `Insufficient permissions: Keyorix Connect needs the connect.read permission, held at global scope or in the project that owns the connector, through a role that lists connect.read. No built-in project role includes it; ask an administrator to grant it.`
+  It is the same for another project's connector and for a connector that does
+  not exist. A script that matches the text should match the status code (403)
+  instead.
+
+Who can read what, and how to grant it: [Keyorix Connect access](operator/connect-access.md).
+
+## 6zzzzn. A redis or mongodb admin_dsn that names no host is refused when edited or created
+
+A dynamic-secret `admin_dsn` for a redis or mongodb backend with no host in the address (`redis://`, `rediss://:6379/0`, `mongodb:///db`) is refused with HTTP 400 `admin_dsn names no host: ...` when the config is created or its `admin_dsn` is edited. Such a DSN could never issue a lease: the client library fills in `localhost` and the egress guard refuses it. Give the host (`host:port`, or a comma-separated host list for mongodb).
+
+Nothing stored is changed or deleted. At startup the log lists each stored config like this as `WARNING: dynamic secrets: config <id> stores a redis admin_dsn that names no host` (config ids only, the first 20, then a count); issue from it was already failing. Replace its `admin_dsn` with `PATCH /api/v1/dynamic-secrets/configs/{id}/admin-dsn`. A stored plaintext redis or mongodb `admin_dsn` (no `rediss://` / `tls=true`) is refused the same way when edited; see "Plaintext redis/mongodb and hostless postgres/mysql admin_dsn refused at save".
+
+## 6zzzzo. Plaintext redis/mongodb and hostless postgres/mysql admin_dsn refused at save
+
+A dynamic-secret `admin_dsn` that could never issue a lease is now refused when it is created or edited, with HTTP 400, instead of being stored:
+
+- **redis or mongodb without TLS** (`redis://...`, `mongodb://...` without `tls=true`). Use `rediss://` or `tls=true` (`mongodb+srv://` already implies TLS). The message names the option and the fix, not the host: `admin_dsn option "no TLS (redis://)" is not allowed for redis backends: it can connect without TLS; use rediss://, or the operator can set dynamic_secrets.insecure_allow_plaintext_dynamic_secret_transport` (mongodb: `"no TLS (tls=true missing)"`, `set tls=true`). An issue from a stored config like this is now refused by Keyorix with the same message and HTTP 409 (before: HTTP 502 with a generic message, when the connection was refused). With that operator setting a plaintext save is accepted and audited as `dynamic_secret.config_insecure_transport`.
+- **New with the operator setting: every lease issued from a plaintext redis or mongodb config writes a `dynamic_lease.insecure_transport` audit event, and the issue fails closed when that event cannot be written** (`ErrMutationAuditUnavailable`, nothing is minted), as it already did for postgres and mysql. Before, the engine only logged a WARNING. If the audit store is unavailable, such issues now fail until it is back.
+- **postgres or mysql with no host** (`u:p@tcp()/db`, `u:p@/db`, `postgres:///db`, a key-value DSN without `host=`), with the message `admin_dsn names no host: ...`. Name the host; a unix socket path (`host=/var/run/postgresql`, `u:p@unix(/run/mysqld/mysqld.sock)/db`) counts.
+
+Nothing stored is changed or deleted. At startup the log lists the stored configs that would be refused: plaintext redis/mongodb ones as `SECURITY: dynamic secrets: config <id> stores an admin_dsn ...` lines (issue from them already failed), hostless postgres/mysql ones as `WARNING: dynamic secrets: config <id> stores a <backend> admin_dsn that names no host` (the first 20, then a count). Replace the `admin_dsn` of each with `PATCH /api/v1/dynamic-secrets/configs/{id}/admin-dsn`.
+
+A revoke of a lease on a mysql config whose password contains the text `compress=true` no longer fails.
+
+## 6zzzzp. `keyorix-k8s-sync`: a 403 or an environment-list problem no longer removes a synced Secret
+
+Before, the agent removed the synced key (and, with no key left, the whole target Secret,
+with the default `pruneOnRevoke: true`) on any HTTP 403 and when the configured environment
+was missing from the server's environment list. A proxy or ingress answering 403, a token
+used from a network it is not allowed from, a misspelt environment name, an empty or
+filtered list, or a login page served instead of the API could delete a live Secret. With
+one target the mass-revocation breaker did not protect it.
+
+Now the only answer that removes a synced copy is an HTTP 404 on the secret lookup or the
+value read whose body carries `details.reason: "secret_not_found"` (the secret was deleted,
+or this agent may no longer see it). A 403 of any kind, a 404 without that reason, and an
+environment list that is a 404, lacks the environment or is not a well-formed list leave the
+target Secret byte for byte as it is. The target is counted `failed`, retried with backoff,
+and every pass logs `nothing was removed` and what to check.
+
+What you may need to do: if you relied on removing an agent's grant to clear the cluster
+copy, delete the secret in Keyorix instead, or remove the mapping (with `cleanup` on). Watch
+the `failed` outcome (`keyorix_k8s_sync_secrets_total{outcome="failed"}`) to see a target
+that is denied or misconfigured. Agent and server come from the same release; nothing in the
+configuration changes. See [k8s-sync](k8s-sync.md) and the 2026-12-21 amendment of
+[ADR-133](adr-133-k8s-sync-resolve-secret-by-name.md).
+
+## 6zzzzq. `keyorix-k8s-sync`: agent and server must come from the same release
+
+The agent used to find a secret's id by listing the whole environment page by page. It now asks
+the server once, `GET /api/v1/secrets/by-name?name=...&project_id=...&environment_id=...`, then
+reads the value as before ([ADR-133](adr-133-k8s-sync-resolve-secret-by-name.md)). A sync pass
+makes at most three requests per mapping, however many secrets the environment holds.
+
+What you must do: upgrade the Keyorix **server first** (or in the same step), then the agent.
+Agent and server must come from the same release; the chart `keyorix-k8s-sync` follows the
+server release, so installing both from the same release satisfies this. Nothing changes in the
+agent's configuration, token or permissions: the new request needs the same `secrets.read` scope
+as the list it replaces.
+
+How the agent reads a 404: it treats it as "the secret is gone" (and, with the default
+`pruneOnRevoke: true`, drops the key from the target Secret, removing the Secret when no key is
+left) only when the server says so with the reason `secret_not_found` in the 404 body. A 404
+without that reason (a server that does not know the lookup route, a proxy, a wrong `keyorix_url`
+path) is a plain error: the agent reports that the server did not recognise the request, counts
+the target as failed, and removes and changes nothing. Against such a server the agent fails the
+same way on every pass until the server is upgraded; the synced Secrets stay as they are. The
+other side of this: on a server that does not send the reason, a secret that was really deleted
+is not pruned either.
+
+What you will see in the audit trail: one extra `secret.metadata_read` event ("looked up secret"
+in the activity view) per mapping per sync pass, next to the `secret.read` event the value read
+already writes. At the default 5 minute interval that is 288 extra events a day per mapping. They
+are not value reads: they do not count towards `total_reads` or the read-frequency anomaly rules,
+and they stay audited even with `insecure_audit_skip_reads` set.
+
+## 6zzzzr. `keyorix-mcp` needs an agent identity, and values are released by grant
+
+**Who is affected.** Anyone who runs `keyorix-mcp` (an AI assistant reading secrets) with a
+token that does not belong to an identity of type `agent`: a CI, service or `automation`
+machine identity, or a personal token. This was the documented setup before ADR-061
+Amendment 1 (`--type automation` or `--type service`, role `project_viewer`).
+
+**What changes.** The server refuses every value read that arrives with the
+`X-Keyorix-Client: keyorix-mcp/<version>` header from a non-agent identity: HTTP 403
+`McpRequiresAgentIdentity`. The assistant is told:
+
+```text
+this token is not an agent identity; create one with `keyorix machine create --name <name> --type agent --project <p>` and use its token
+```
+
+An `agent` identity also does not receive a static secret's value until an administrator
+grants it `project_agent_static_values`; until then it is refused with 403
+`SecretValueNotReleasedToAgent`, and the assistant is told the command to ask for. An old
+setup keeps listing secrets and stops returning values. Nothing else about the server,
+the CLI or CI tokens changes: a CI identity used directly (not through `keyorix-mcp`) is
+unaffected.
+
+**Move an existing setup** (as a project administrator, replacing `assistant` and `default`):
+
+1. Create the identity: `keyorix machine create --project default --name assistant --type agent`.
+2. Give it the baseline role: `keyorix machine grant-role assistant --project default --role project_agent`.
+3. Only if the assistant must read values, release them: `keyorix machine grant-role assistant --project default --role project_agent_static_values`.
+   This releases every static secret in the project the identity may read. A `restricted`
+   secret is never released to an agent while a restricted-secret gate is on.
+4. Issue a token to a file: `keyorix machine token issue assistant --project default --name mcp --expires-in-days 30 --output-file ./mcp.token`.
+5. In the assistant's configuration replace `KEYORIX_TOKEN` (or `KEYORIX_TOKEN_FILE`) with the new token.
+6. Revoke the old identity or token: `keyorix machine revoke <old-name> --project default --force`.
+
+**Upgrade the Keyorix server and `keyorix-mcp` together.** A `keyorix-mcp` of this release
+passes no value to the assistant when the server does not mark its response with
+`X-Keyorix-Agent-Policy: 1` ("the Keyorix server is older than this keyorix-mcp; upgrade the
+server"), because a server older than the release gate would hand out every value.
+
+Walk-through with real output: [howto-enable-mcp.md](howto-enable-mcp.md).
+
+## 6zzzzs. Kubernetes operator: a 403 no longer removes a synced Secret
+
+Before, the operator read every HTTP 403 on a value read without a recognised code as "access
+revoked" and, with the default `prunePolicy: Delete`, deleted the target Secret (reason
+`UpstreamSecretGone`). A WAF, an ingress, a proxy or a network rule answering 403 could delete
+a live Secret.
+
+Now the only answer that removes a synced copy is an HTTP 404 whose body carries
+`details.reason: "secret_not_found"` (the secret was deleted, or this token may no longer see
+it). A 403 of any kind leaves the target Secret byte for byte as it is, whatever
+`prunePolicy` says: `Ready=False` with the new reason `KeyorixAccessDenied` (the message says
+nothing was removed and what to check), one Warning Event `KeyorixAccessDenied`, the counter
+`keyorix_operator_access_denied_total`, and a retry with backoff. Schedule, max-reads,
+suspended and expired answers are unchanged.
+
+What you may need to do: if you relied on removing a workload's grant to clear the cluster
+copy, delete the secret in Keyorix instead, suspend it with *Also clear copies synced to
+Kubernetes clusters*, or delete the `KeyorixSecret`. An alert on `UpstreamSecretGone` no longer
+fires for a 403; alert on reason `KeyorixAccessDenied` or on
+`keyorix_operator_access_denied_total` to see a refused read. Nothing in the CRD or chart
+values changes. See [the operator guide](k8s-operator.md).
+
+## 6zzzzt. Kubernetes operator: operator and server must come from the same release
+
+The operator now treats an HTTP 404 from `GET /api/v1/secrets/value?ref=` as "the secret is
+gone" (and, with `prunePolicy: Delete`, deletes the target Secret) only when the 404 body
+carries `details.reason: "secret_not_found"`. The server adds that reason to the by-ref 404
+for a secret that does not exist; `error`, `message` and `code` keep their values.
+
+What you must do: upgrade the Keyorix **server first** (or in the same step), then the
+operator. Against an older server, a secret that was really deleted is no longer pruned: the
+`KeyorixSecret` shows `Ready=False`, reason `SyncError`, with a message saying the server did
+not recognise the request and that operator and server must come from the same release, and
+the operator retries with backoff. The target Secret keeps its last synced value until the
+server is upgraded. The same message appears behind a proxy or with a wrong `keyorixURL` path
+that answers 404; nothing is deleted in that case either.
+
+A 401 never wipes, and since #5977 a 403 never wipes either (see "Kubernetes operator: a
+403 no longer removes a synced Secret").
+
+## 6zzzzu. `admin init` can choose how clients reach the server (opt-in; the default is unchanged)
+
+**What changes.** `keyorix-server admin init` (ADR-126 §2.2) can write a `server.certificates`
+block for a new config instead of the self-signed certificate. This is opt-in in this release:
+**the default does not change.** Without a terminal and without `--certificates`, init writes the
+same secure baseline as before, with a self-signed `certs/server.crt` and `certs/server.key`, and
+prints a short note on how to choose another source. `private-ca` stays opt-in until the verifier
+matrix of ADR-126 §3 (e2e VM and browsers) has passed.
+
+- **On a terminal** init asks one question. Answer `0` keeps the self-signed certificate, the
+  default in this release (the README, QUICK_START and quickstart-60s steps need that answer).
+  The other answers are: only this machine, a LAN or air-gapped network (it
+  asks the names and offers this machine's name and addresses, but never picks one for you), a
+  proxy that does TLS (it asks the proxy addresses), or your organisation's certificate (it asks
+  the files and checks them now). The public-internet answer writes source `acme` (see the note
+  "ACME certificates are served"). `--tls-dns-name` alone skips the question and keeps the
+  self-signed certificate.
+- **To choose without a terminal**: `--certificates private-ca|acme|byo|proxy`, `--name <dns-or-ip>`
+  (repeatable), `--root-key export|discard`, `--root-key-export-path`,
+  `--root-key-passphrase-file` (both absolute paths), `--trusted-proxy`, `--byo-cert-file`,
+  `--byo-key-file`, `--byo-ca-bundle-file`. There is no flag for the root-key passphrase: the
+  server reads `KEYORIX_CA_ROOT_KEY_PASSPHRASE` (or `_FILE`). With `private-ca` and the default
+  `root_key: export` the server refuses to start until it has a passphrase source and an export
+  path on removable media, or `root_key: discard` is set.
+- A chosen source seeds `server.http.allowed_origins` and `webauthn.rp_id` / `rp_origins` from the
+  names (passkeys stay off until `webauthn.enabled: true`; an IP address is never a passkey
+  identity). The seeded origins carry port 8080: change them too if you change
+  `server.http.port`. A LAN name sets `server.http.host: "0.0.0.0"` (TLS stays on); a proxy config
+  binds `0.0.0.0` and answers only `trusted_proxies`.
+- Refused, writing nothing: a wildcard or unparsable name, a missing answer, a `byo` pair
+  the server would not serve, `--certificates` (or its companions) together with `--dev`,
+  `--secure-files` or an existing config, and `--tls-dns-name` together with `--certificates`.
+
+**Unchanged.** Existing scripts that run `admin init` without flags, or with `--tls-dns-name`,
+get the same config and certificate files as before; no action is needed. A person who runs a
+bare `admin init` at a terminal now sees the question above and answers `0` for the same result.
+An existing config is
+never changed by init. `admin init --secure-files` keeps generating the self-signed pair, except
+for a config that declares `server.certificates.source`, where it generates none (the server
+supplies or validates the certificate). The container entrypoint gains an opt-in
+`KEYORIX_CERT_SOURCE` (with `KEYORIX_TLS_DNS_NAMES`, `KEYORIX_TRUSTED_PROXIES`,
+`KEYORIX_CA_ROOT_KEY`, `KEYORIX_CA_ROOT_KEY_EXPORT_PATH` and the `KEYORIX_BYO_*` files): when set,
+it writes a new config with those options if none exists, and says so when one does. Without it
+the entrypoint behaves as before.
+
+## 6zzzzv. FIPS 140-only boot self-test refusal exits 78
+
+Under `GODEBUG=fips140=only`, a server whose boot self-test fails now exits with status **78**
+(operator action required), like the other refusals only an operator can fix. It exited **1**
+before. The log line is unchanged:
+
+    Refusing to start: fips140 self-test failed on <path>: <cause>
+
+and it is now followed by the usual last line on stderr:
+
+    keyorix-server: exit 78 (operator action required): the configuration or key material was refused; read the error above, fix it, then start the service again. Restarting without a fix will fail the same way.
+
+What changes for you:
+
+- The shipped systemd unit (`deploy/edge/keyorix-server.service`, `RestartPreventExitStatus=78`)
+  stops after this refusal instead of retrying it every `RestartSec=30`. Retrying never helped:
+  the build or the `GODEBUG` setting has to change first.
+- A script, health check or supervisor rule that tests for exit status 1 to detect this
+  refusal must test for 78 instead. Matching the log text `fips140 self-test failed on` works
+  as before.
+
+Nothing changes outside `GODEBUG=fips140=only`: the self-test does not run there.
+
+## 6zzzzw. Helm: the server pod's init containers now request their full CPU limit
+
+**What changes.** The `prepare-files` (secureBaseline) and `prepare-keys` (`server.keysSecret`)
+init containers of the server pod used to request `10m` CPU with a `100m` limit. They now request
+`100m`, so every container of the pod has requests equal to limits for CPU and memory and
+Kubernetes classifies the pod as Guaranteed (it counts init containers too; ADR-100). The limits
+are unchanged and there is no new value to set.
+
+**Who notices.** A node must be able to reserve the larger of the init request (`100m`) and the
+server container's requests (1 CPU by default) for the pod, so with the default sizing the
+scheduling footprint does not change. Only a release that lowered `server.resources` below
+`100m` CPU sees the pod's effective request rise to `100m`.
+
+**Check after upgrading:** `kubectl get pod -l app.kubernetes.io/component=server -o jsonpath='{.items[*].status.qosClass}'`
+prints `Guaranteed`.
+
+## 6zzzzx. Helm: `secureBaseline.enabled=false` is refused by a server image from v0.98.0
+
+**What changes.** With `secureBaseline.enabled=false` the chart renders the server listener on
+`0.0.0.0` without TLS. Since the cleartext rule (ADR-126, §6zz) a server from v0.98.0 refuses to
+start with that: the pod exits 78 and crash-loops, with `transport security: the HTTP listener on
+0.0.0.0 serves cleartext (no TLS) on an address other machines can reach ...` in its log. A fresh
+install is refused from its first start. A release whose database already has users is only
+warned on every start, until v0.100.0, which refuses it too.
+
+**The chart does not offer a way around it, on purpose.** There is no value that sets a certificate
+source or allows cleartext. Keep `secureBaseline.enabled=true` (the default since chart 0.96.0).
+`false` stays right for one case: an `image.tag` of v0.95.3 or older, whose server has neither the
+baseline nor the rule. Moving such a release to a newer image means removing the `false` in the
+same upgrade.
+
+**Check before upgrading the image:** `helm get values <release> -a | grep -A1 secureBaseline`. See
+`deploy/helm/keyorix/README.md` and `deploy/helm/keyorix/values.yaml`.
+
+## 6zzzzy. Legacy service-account tables are checked at every start
+
+The service-account API was removed in v0.87.0, and no authentication path has accepted a service-account
+client or token since. The `api_clients` and `api_tokens` tables are kept only so a database that still
+has rows from an older release keeps migrating and rotating keys. At every start the migration counts the
+rows of both tables (one `COUNT` each, inside the migration, which PostgreSQL serialises across replicas with an advisory lock,
+so two replicas starting together are safe) and records the result in `system_metadata`:
+
+| Rows | What you see | `system_metadata` key `service_accounts_purge_v1` |
+|---|---|---|
+| none in either table | nothing | set to `empty` |
+| any row in either table | one log line starting `WARNING: legacy service-account tables are not empty`, with the row count of each table (never row contents) | removed |
+
+The start never fails because of this and no row is changed or deleted. Nothing is required of you. If the
+warning appears, take a backup, review the rows and, if you do not need them, delete them with
+`DELETE FROM api_tokens; DELETE FROM api_clients;`; the next start then sets the marker. Once the marker
+reads `empty`, the database holds no API tokens or API clients, so the key-rotation rows and the
+`upgrade-aad` step for them do not apply to it.
+
+The marker is re-evaluated on every start, so restoring an old backup that carries rows clears it again.
+The models and the key-rotation sweep for these tables are still shipped; they are removed in a later
+release only for installs whose marker reads `empty`.
+
+## 6zzzzz. Private CA: posture deviation and daily warning from 180 days before the CA's end
+
+With `server.certificates.source: private-ca`, `keyorix-server admin validate --posture` now
+reports a `tls-certificate` deviation (and exits non-zero) from 180 days before the private CA's
+end, and the server logs `WARNING: the private CA expires on <date> (<n> days left)` once a day.
+The CA's end is the earlier of its root's and its issuer's end; `admin tls status` shows the
+fingerprints, posture prints the date. A CA created by this release's defaults lasts 5 years, so
+no install sees the deviation before 180 days ahead of that.
+
+To clear it, rotate the CA before its end: `keyorix-server admin tls rotate-ca --confirm`, install
+the new root (`admin tls status --ca-pem`) on every client, then
+`keyorix-server admin tls rotate-ca --activate --confirm` and re-pin each CLI with the printed
+`keyorix login --ca-fingerprint` command.
+
+A server that refuses to start because its CA has ended now says
+`the private CA expired on <date>` in its refusal. Nothing else about start-up changed: it refused before too.
+
+## 6zzzzza. Private CA rotation, and two roots in export_ca_file while one is staged
+
+Installs with `server.certificates.source: private-ca` can now replace their CA with
+`keyorix-server admin tls rotate-ca` (staged by default; see its `--help`). While a rotation is
+staged, `server.certificates.private_ca.export_ca_file` and `admin tls status --ca-pem` hold two
+PEM certificates, the current root first and the next one second, so clients trust both before the
+switch. A tool that reads that file and expects exactly one certificate must accept a bundle. After
+`rotate-ca --activate` the file holds the new root only (from the next start).
+
+A server that refuses to start because its configured names no longer match its CA now names the
+fix: `keyorix-server admin tls names add|remove` stages a CA for the new names and
+`admin tls rotate-ca --activate --confirm` switches to it.
+
+## 6zzzzzb. Web nginx access log masks setup tokens and OIDC code/state; ingress-nginx access log off by default
+
+- **Docker image and Helm web pod:** the access log format changes from `main` (Docker
+  image) or nginx's built-in `combined` (Helm) to `keyorix_masked`. The fields are those
+  of `main`; for the Helm pod that adds a trailing `"$http_x_forwarded_for"` field to
+  `combined`. The request field now shows `/auth/setup/[MASKED]` for old setup links and
+  `<path>?[MASKED]` for SSO/SAML URLs and for any query with a `code`, `state` or
+  `*token` parameter. The Referer field is masked the same way. Log parsers that read
+  the old fields keep working. Anything that matched on the raw query of those URLs
+  sees `[MASKED]` now.
+- **Helm Ingress (`ingress.enabled=true`):** the chart now adds
+  `nginx.ingress.kubernetes.io/enable-access-log: "false"`, so ingress-nginx stops
+  logging requests for this Ingress. Its log format cannot be masked per Ingress. To
+  keep the controller log, set `ingress.controllerAccessLog=true` and mask it in the
+  controller's `log-format-upstream`, or set the annotation yourself in
+  `ingress.annotations` (your value wins).
+
+Details and the masking rules: [proxy access logs](operator/proxy-access-logs.md).
+
+## 6zzzzzc. `security.require_transport_tls` now accepts `server.certificates.source: proxy`
+
+With `server.certificates.source: proxy` the cleartext listener is the intended shape (TLS ends at
+your proxy or load balancer), so it no longer conflicts with `security.require_transport_tls: true`.
+Before, the server refused to start on that combination ("listener has no TLS but
+security.require_transport_tls is set") and `keyorix-server admin validate` reported a `tls`
+deviation, which is why the proxy topology (`server/config/production.yaml`) had to set
+`require_transport_tls: false`.
+
+**What to do:** if you set `require_transport_tls: false` only because of the proxy, you can set it to
+`true` now. Nothing else changes; leaving it `false` keeps working.
+
+What the requirement means in proxy mode, and what it does not:
+
+- It is met only while `server.http.trusted_proxies` is a list the server can enforce. The server
+  then answers only loopback and those networks on the TLS-less listener (HTTP and gRPC, on any bind
+  address) and closes every other peer before reading a byte. An empty list, an entry that is not an
+  IP or CIDR, or entries that together match every address are still refused at start, with the
+  requirement on or off.
+- The hop from the proxy to the server stays cleartext. The requirement says "no client can reach the
+  cleartext listener except through your proxy", not that the hop is encrypted. If that hop crosses a
+  network you do not control, use `source: private-ca`, `byo` or `acme` and keep TLS on the listener.
+- With any other source (`private-ca`, `byo`, `acme`, or none) a listener without TLS is still
+  refused when `require_transport_tls` is set.
+
+`keyorix-server admin validate` reports a proxy-mode cleartext listener as informational (the existing
+"TLS terminated at proxy" line) whether or not the requirement is set.
+
+## 6zzzzzd. `admin restore` refuses a SQLite database path containing `?`
+
+`keyorix-server admin restore` now stops before changing anything when `storage.database.path`
+contains a `?`. The server opens only the part before the `?` (the rest is read as connection
+parameters), and such a restore never completed: it failed part way, possibly after writing into
+the live database.
+
+To restore, set `storage.database.path` to the database file's own path, the part before the `?`
+(if the file's real name contains a `?`, move or rename it first), and run the restore again.
+
+## 6zzzzze. A running server stops when a newer release raises the schema floor
+
+From this release on, a running server re-reads the schema compatibility floor
+every `storage.database.schema_floor_check_interval` (default `10s`). Suppose one
+replica runs a release that raises the floor above this release's schema epoch
+(the release notes say so) and migrates the shared database. Each replica still on
+this release then logs `ERROR: ... minimum compatible schema epoch of N ... above
+this binary's schema epoch M ...`, finishes its in-flight requests and exits with
+status 1. Your supervisor's restart of the old binary is refused, as before. Roll
+the remaining replicas onto the new release.
+
+Nothing changes for an upgrade that does not raise the floor: a newer
+`schema_epoch` alone does not stop an older replica. A database that cannot be
+read (an outage, a failover) never stops the server through this check. It logs
+`WARNING: could not re-read the schema compatibility floor (...)` with a count,
+and logs a recovery line once reads work again.
+
+The check narrows the window after a floor raise; it does not close it. An old
+replica can still write for up to one interval plus its shutdown time. Where the
+release notes ask you to stop every server before upgrading (scale to zero), keep
+doing that. On SQLite the check covers `admin migrate --force` by a newer binary
+against the database of a running server. Details:
+[storage.database.schema_floor_check_interval](CONFIGURATION.md#schema-floor-check-interval-storagedatabaseschema_floor_check_interval).
+
+## 6zzzzzf. SQLite `storage.database.path` written as an absolute `file:` URI
+
+Earlier releases read `storage.database.path: "file:/data/k.db"` as a path relative to the
+config file's directory: the server created and used `<config dir>/file:/data/k.db`, not
+`/data/k.db`. This release opens the file the URI names (`/data/k.db`), as SQLite does.
+
+If such a deployment already holds data at the old place, the server and every admin command
+now refuse to load the config and print both paths. Nothing is moved automatically. Either:
+
+- **Move the data to the file the URI names.** Stop every server on this data, finish any
+  interrupted `admin restore` first (`keyorix-server admin restore --recover` on the old
+  release), then move `<config dir>/file:/data/k.db` together with its `-wal` and `-shm` files
+  and the `.audit-highwater-witness` file in the same directory to `/data/`, and start the
+  server. The witness must move with the database, or the next `admin restore` has no
+  rollback mark to compare against.
+- **Or keep the old place:** set `storage.database.path` to the plain path the error names
+  (`<config dir>/file:/data/k.db`).
+
+Deployments with a plain path, a relative `file:` URI, or no data at the old place are not
+affected.
+
+## 6zzzzzg. A read-only SQLite data directory exits 78
+
+A server whose SQLite data directory (the directory of `storage.database.path`) it cannot write
+now exits with status **78** (operator action required). It exited **1** before, with only
+`attempt to write a readonly database (1544)`. The log line now names the directory and the fix:
+
+    failed to initialize core service: failed to initialize storage: failed to connect to database: attempt to write a readonly database (1544): the SQLite data directory <datadir> cannot be written by the server; make it (and the database file in it) writable by the user that runs keyorix-server, or check for a read-only mount
+
+and it is followed by the usual last line on stderr:
+
+    keyorix-server: exit 78 (operator action required): the configuration or key material was refused; read the error above, fix it, then start the service again. Restarting without a fix will fail the same way.
+
+What changes for you:
+
+- The shipped systemd unit (`deploy/edge/keyorix-server.service`, `RestartPreventExitStatus=78`)
+  stops after this refusal instead of retrying it every `RestartSec=30`. Retrying never helped:
+  the directory has to be made writable first (`chown`/`chmod`, a read-write mount).
+- A script or supervisor rule that tests for exit status 1 to detect this failure must test for 78
+  instead. Matching the log text `cannot be written by the server` works.
+
+Nothing changes on PostgreSQL. See [startup-refusals.md](operator/startup-refusals.md).
+
+## 6zzzzzh. New compliance control `transport-certificate`: cleartext during the upgrade grace period shows as a deviation
+
+The compliance control matrix (`GET /api/v1/compliance/controls`, `keyorix compliance controls`, the
+Compliance page) gains one control, **Server transport certificate** (id `transport-certificate`,
+area Cryptography). It judges the certificate the server itself presents, read from the live
+certificate source, and it is separate from "Certificate expiry hygiene", which covers
+certificate-typed secrets.
+
+Every enabled TLS listener (HTTP and gRPC) is read on its own, because each can serve a different
+certificate (under the legacy source, each listener's own `tls.cert_file`). The worst verdict wins
+and the detail names the listener: a healthy HTTP certificate beside an expired gRPC one is a Gap,
+and a listener whose certificate cannot be read ahead of a handshake (HTTP `auto_cert`) makes the
+control Unknown, never Pass. The certificate is read on every request; the Compliance page reuses
+its reading for up to a minute.
+
+What you will see, by `server.certificates.source`:
+
+| Source | Control |
+|---|---|
+| `private-ca`, `byo` | Pass with the algorithm and the expiry date; Gap when the certificate is expired or has under 7 days left, or when a name in `server.certificates.names` is not covered by its SANs. Between 7 and 30 days the control stays Pass and the detail says "renew soon". |
+| `proxy` | Unknown, "TLS terminated at the proxy: the certificate is not observable by Keyorix". |
+| `acme` | Unknown until the ACME source is served by this build. |
+| not declared (legacy) | Pass or Gap on expiry; names are not checked because none are declared. Not configured when no listener serves TLS and every listener is on loopback. |
+
+**Cleartext during the upgrade grace period.** A deployment upgraded from a release that allowed
+cleartext on the network (see "Cleartext on the network is refused outside proxy mode") is still
+allowed to start with a warning until it starts once without cleartext on the network, or reaches
+release v0.100.0. While that is the case the control is a **Gap whose detail begins with
+`DEVIATION (upgrade grace period, ends with release v0.100.0)`**, never a Pass, whatever the other
+listener serves. The grace period ends with a release, not on a calendar date, so the detail names
+the release. From release v0.100.0 such a start is refused, and a cleartext finding, if one is ever
+reported, is a plain Gap with no grace wording.
+
+**What to do:** nothing is required. To clear the deviation, turn TLS on (`server.certificates`), or
+set `server.certificates.source: proxy` with `server.http.trusted_proxies` when a TLS-terminating
+proxy is in front.
+
+The crypto inventory (`GET /api/v1/compliance/crypto-inventory`, also as CBOM with `?format=cbom`)
+lists the same certificates, one asset per enabled TLS listener (`tls.transport.http`,
+`tls.transport.grpc`: algorithm, key size, not-after), for the `private-ca` and `byo` sources, in place of the per-listener entries read from `cert_file`, which
+are not what those sources serve. It never contains a private key or a fingerprint.
+
+## 6zzzzzi. minimum_cli_version is removed; the CLI reports version differences and never refuses
+
+**Who is affected.** Every install whose config sets `minimum_cli_version`, and every
+script that reads `minimum_cli_version` from `GET /api/v1/version` (ADR-108 Amendment 2).
+
+**What changes.**
+
+- `minimum_cli_version` is removed. A config file that still sets it, even to an empty
+  string, fails to load with exit 78, naming the key:
+  `"minimum_cli_version" was removed in 0.98.0 (the server no longer sets a CLI version
+  floor; a defective CLI is answered by revoking its tokens): remove the
+  "minimum_cli_version:" line`. Delete that line and start the server again.
+- `GET /api/v1/version` now returns only `{"api_version": N}`.
+- Every server response, error answers included, carries the REST API epoch in the
+  `Keyorix-Api-Version` header (documented in `openapi.yaml`). A proxy in front of the
+  server must pass it through; if it strips it, the CLI says once that the server does not
+  report its API version.
+- The CLI never refuses a command because of a version. When the server's epoch differs
+  from the one it was built for, or the header is missing, it prints at most one line on
+  stderr per run naming the side to update. Output on stdout and exit codes are unchanged.
+  `keyorix status` and `keyorix doctor` show both versions.
+- When the server has no route for a command, the CLI now says "the server does not know
+  this command" and which side to update, instead of a bare "not found". The exit code is
+  the same as before (5 for 404, 1 for 405).
+- Every CLI request carries `User-Agent: keyorix-cli/<version>`. An administrator with
+  `audit.read` sees it in a secret's access log (`GET /api/v1/secrets/{id}/access-log`);
+  each user sees it in their own sessions list (`GET /api/v1/auth/sessions`).
+
+**What to do instead of a version floor.** To stop a defective CLI build, revoke the
+tokens it holds (`keyorix pat revoke <token-id>`, and `keyorix user revoke-sessions --id <user-id>`
+to end a user's sessions) and have the users install a fixed build.
+
+## 6zzzzzj. Licence: a clock set back behind the recorded time cannot revive an expired licence
+
+- The server now records the latest time it has seen in `system_metadata`
+  (`license_clock_high_water`), at start, 10 seconds later, every minute and on a graceful stop, on every replica (the
+  `license_clock` background job). The recorded time also advances by the time the server
+  has actually run, so holding a set-back clock does not stop it. No new table and no
+  configuration key.
+- A host clock more than 24 hours behind that recorded time judges the licence at the
+  recorded time less 24 hours instead of at the host clock. A licence that is expired at
+  that time stays expired, however far the clock was set back. A licence still in date at
+  that time keeps granting, and the server logs `WARNING: License clock mark: this host's
+  clock (...) is ... behind the latest time this deployment has recorded (...)`; the same
+  warning is in the licence status reason. Correct the clock to clear it. The server always
+  starts, and secrets access and features that need no licence are never affected.
+- The first time is recorded after the server has run for an hour, on the first start after
+  the upgrade as on a new install, so a wrong clock at first boot that is corrected within
+  that hour leaves no trace. Nothing changes for a deployment whose clock is right. Replicas
+  within 24 hours of each other do not affect each other.
+- A forward clock step of more than an hour is recorded only after it held: for an hour
+  when seen at start (a fast boot clock, or a downtime longer than an hour), for 24 hours
+  when the clock jumped while the server was running. If a wrong future time was recorded anyway,
+  correct the clock, stop every replica and run
+  `keyorix-server admin license-clock-reset` (offline, audited). See
+  [operator/licence-clock.md](operator/licence-clock.md).
+- `keyorix license status`, `license install` and `bundle import` read no server state and
+  still judge a licence by the host clock alone.
+
+## 6zzzzzk. Licence grace capped at 90 days; clock before issue date degrades
+
+- `license.grace_hours` applies at most `2160` (90 days). A larger value does not stop the server:
+  it starts with `2160` and logs `WARNING: license.grace_hours is <n>; the maximum is 2160 (90 days):
+  using 2160`. Lower it, or remove it to use the default `336` (14 days), to clear the warning.
+  `keyorix license status --grace-hours` and `license install --grace-hours` apply at most 90 days
+  as well.
+- A host clock more than 24 hours before a licence's `issued_at` makes the licence `invalid`:
+  commercial features are off until the clock is corrected; secrets access and the server are not
+  affected. `keyorix license status` shows the reason with both dates. `keyorix license install`
+  refuses the licence until the clock is right.
+- A licence that grants features and carries no `deployment_id` keeps working, and its status note
+  now says that it grants on any install that trusts its signing key. Ask for a licence bound to
+  your `license.deployment_id`.
+
+## 6zzzzzl. `PUT /api/v1/secrets/{id}/schedule` and `PUT /api/v1/secrets/{id}/tags` refuse a missing required member
+
+The OpenAPI spec already declared `allowed_days`, `start_hour` and `end_hour` (schedule) and `tags` (tags) required and non-null, but the server read an absent or `null` member as a zero value. A schedule request without `start_hour` opened the access window at midnight, and a tags request without `tags` replaced the secret's tags with an empty list. Both now answer HTTP 400 with the member's name, before anything is stored.
+
+An explicit `"start_hour": 0` and an explicit `"tags": []` are still valid (the first opens the window at midnight on purpose, the second clears the tags). `timezone` stays optional and defaults to `UTC`.
+
+The Keyorix CLI (`keyorix secret set-schedule`, `keyorix secret tags --set ""`) and the web UI already send every member, so they are unaffected. A script or SDK call that omitted one of these members, or sent it as `null`, must now send it. For a script that cleared tags by sending `{}` or `{"tags": null}`, send `{"tags": []}`.
+
+## 6zzzzzm. `admin validate` checks the schema; `verify-release --require-signature`
+
+`keyorix-server admin validate` now runs the schema epoch and compatibility-floor check
+the server runs at start, read-only. A database the server refuses to start on now makes
+`admin validate` exit 1 with the server's message, where it used to print "All validations
+passed!" and exit 0. A script that treated that exit code as "safe to start" now sees the
+refusal first. When the database cannot be reached the command prints
+`Schema epoch and compatibility floor: NOT CHECKED (<reason>)` and keeps exit code 0 (a
+first install has no database yet); read that line, it is not a pass. See
+[startup refusals](operator/startup-refusals.md#what-admin-validate-says-about-the-schema-before-you-start-the-server).
+
+`keyorix verify-release` now ends an unsigned run with "Only checksums were verified" and
+still exits 0. To make an unsigned release a failure in a script, add `--require-signature`
+with `--trusted-root` and `--tag`: the exit code is then 0 only when the signature of
+`checksums.txt` was verified, 1 when it is missing or bad, and 2 when `--trusted-root` is not
+given. See [verifying releases](operator/verifying-releases.md#requiring-the-signature).
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker

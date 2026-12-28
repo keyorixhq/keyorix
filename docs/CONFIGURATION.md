@@ -958,6 +958,57 @@ log (stdout, a pipe to a log collector). If that sink stalls and the queue fills
 Any other value is rejected at startup. The Helm chart sets it with
 `server.accessLog.onSinkStall`.
 
+### Audit sync interval on SQLite (`storage.database.audit_sync_interval`)
+
+`storage.database.audit_sync_interval` (ADR-112 Amendment 8, Decision 1) bounds
+how long a successful read-audit row committed at `audit_durability: standard`
+on SQLite can wait before it is on disk. At `standard`, SQLite commits batches
+of successful secret-value read audits on a `synchronous=NORMAL` connection
+(Amendment 7); a background task fsyncs the database's `-wal` file at most this
+often, and only while such rows are waiting, so an idle database does no work.
+An OS crash or power loss can then lose up to about this long of read-audit
+rows, as a tail of the hash chain; PostgreSQL's equivalent window is ~600 ms.
+
+```yaml
+storage:
+  type: sqlite
+  database:
+    audit_durability: standard
+    audit_sync_interval: 500ms
+```
+
+A Go duration; default `500ms`; allowed `10ms` to `5s`. Valid only with
+`storage.type: local` or `sqlite` and `audit_durability: standard`: set
+anywhere else it refuses to start. Config file only. The start-up `INFO` line,
+`admin validate` and the posture report state the effective interval;
+`GET /api/v1/system/info` reports the task under `security.audit_sync`; a
+change between two starts is audited by the settings diff. Three failed syncs
+in a row move audit to `strict` until restart (see
+[`security/hardening-guide.md` §5a](security/hardening-guide.md#5a-audit-durability-levels)).
+
+### Schema floor check interval (`storage.database.schema_floor_check_interval`)
+
+`storage.database.schema_floor_check_interval` sets how often a running server
+re-reads the schema compatibility floor (ADR-101, amendment 2026-12-26). When a
+newer release has migrated the database and raised the floor above this binary's
+schema epoch, the server logs an `ERROR` line naming both numbers. It then shuts
+down: new requests are refused, requests in flight get the normal shutdown time,
+and it exits 1. Its restart is refused until it runs the newer release. A failed
+read only logs a `WARNING` and is retried; the server keeps running.
+
+```yaml
+storage:
+  database:
+    schema_floor_check_interval: 10s
+```
+
+A Go duration; default `10s`; allowed `1s` to `5m`. A value outside that range
+or one that is not a duration refuses to start. Applies to PostgreSQL and SQLite
+alike; each check is one primary-key read. Config file only. The start-up log
+line `Schema compatibility floor: re-checked every …` states the effective value.
+The check cannot be turned off: the maximum bounds how long an old replica can
+keep serving after a newer one declared the schema unsafe for it.
+
 ## Encryption & KEK providers
 
 Envelope encryption (ADR-004): a per-process **DEK** encrypts secrets/tokens and
@@ -2610,7 +2661,7 @@ restricted-read permission in the table is named `secrets.read.restricted`.
 |---|---|---|
 | `classification.restricted_requires_approval` | `false` | The approved, secret-scoped access request described above. |
 | `classification.restricted_requires_permission` | `false` | The user must hold the restricted-read permission for the secret's project and environment (checked with the normal authorization path). Only tightens access: it never grants a read. Grant the permission to the roles that should see restricted values *before* enabling, or no one passes. |
-| `classification.restricted_requires_mfa_stepup` | `false` | The user must hold an unexpired MFA step-up grant for restricted-secret reads. A grant is minted by an explicit MFA step-up verification, or ambiently by a WebAuthn login. It is a separate purpose from the re-authentication step-up used for account-security changes; neither satisfies the other. |
+| `classification.restricted_requires_mfa_stepup` | `false` | The user must hold an unexpired MFA step-up grant for restricted-secret reads. A grant is minted by an explicit MFA step-up verification, or ambiently by a WebAuthn login. It is a separate purpose from the re-authentication step-up used for account-security changes; neither satisfies the other. The grant belongs to the user, not to one session: a logout and revoking one of your own sessions delete every step-up grant of the user (also when other sessions stay live), so the next restricted read from another session or a personal access token of that user is refused with `403` until the user confirms the factor again. Revoking a user's sessions as an administrator does not end their grants. |
 | `classification.restricted_mfa_stepup_window_minutes` | `15` | How long, in minutes, a step-up grant stays valid. `0` or a negative value means 15. Only used when `restricted_requires_mfa_stepup` is on. |
 | `classification.mfa_stepup_grant_retention_days` | `30` | How many days an *expired* grant row is kept before a maintenance sweep deletes it. `0` or a negative value means 30. The sweep (`mfa_stepup_grant_prune`) runs every 6 hours whether or not the step-up gate is on; it is bookkeeping. Each explicit step-up is audited as `mfa.stepup_verified`; a grant minted by a WebAuthn login is covered by that login's audit event. It does not change how long a grant is active. |
 
@@ -2718,6 +2769,137 @@ audit:
   full spool never loses the audit record itself. A line over 4 MiB is skipped and
   logged. The path needs to be writable by the server user and on a volume that
   survives restarts (in a container, a mounted volume).
+
+### Published audit anchors (`audit.anchor_publication.dir`)
+
+`audit.anchor_publication.dir` (ADR-127 §5 and Amendment 1) is a directory
+outside the database where the server publishes every signed audit checkpoint
+as an `export-checkpoint` file, and from which it reads the newest one back at
+start and at the start of every full verification. With it set, a rollback of
+the whole audit trail (a database snapshot, PITR or file copy restored while no
+server runs) reads BROKEN on the next start, in `audit verify` and in
+`admin verify-audit --anchor-dir`, without anyone scheduling
+`admin audit export-checkpoint`.
+
+```yaml
+audit:
+  anchor_publication:
+    dir: /var/lib/keyorix-anchors
+```
+
+An absolute path; default empty (off). The directory must already exist: the
+server never creates it, so an unmounted volume is not written underneath. Put
+it on storage the database's backups and snapshots do not restore together
+with the database (another volume, an NFS/RWX mount shared by every replica, or
+a path a sync job copies off the host); a directory inside the database's own
+snapshot set proves nothing. On Kubernetes a pod-local path or `emptyDir` is
+lost with the pod: the server refuses to start with the directory on an
+`emptyDir` volume (found from `/proc/self/mountinfo`) or on an anonymous
+Docker volume (`docker run -v /path`); use a PersistentVolumeClaim or a host
+bind mount. Every replica uses the same shared directory: a replica
+started with its own empty directory after another replica recorded the
+marker event below reads BROKEN and publishes nothing. Separate per-host
+directories are for offline checks only (copy each and pass each with
+`admin verify-audit --anchor-dir`).
+
+- Files are named `anchor-<chained_events>-<head_id>-<12 hex of signature>.json`,
+  created exclusively with mode `0600` and synced; a file is never overwritten,
+  renamed or deleted by the server. Every file is read: the newest anchor that
+  authenticates sets the certified count, and every anchor that authenticates
+  has its head row checked, so removing older files weakens the detection of
+  a rolled-back trail that was written again. Copy files off the host before
+  removing any.
+- An anchor signed under the current checkpoint key but under a seal list the
+  database does not hold (published after an `admin audit accept-loss` or
+  `repair-row` the restored database does not have) reads BROKEN: the trail
+  was rolled back past an accepted loss, or the file was altered. The server
+  then refuses to write a checkpoint over that trail and publishes nothing.
+  Anchors from before a later accepted loss are not counted.
+- A configured directory that is missing, not a directory or unreadable at
+  start refuses the start. A directory the server cannot write into at start is
+  a start-up warning, not a refusal.
+- A failed publication (full disk, a volume unmounted after the start,
+  permissions) never refuses audit writes or secret operations: the checkpoint
+  stands, the failure is logged and counted
+  (`keyorix_audit_anchor_publication_failures_total`), and `audit verify`
+  reports `not_proven` ("the newest checkpoint was not published since
+  <time>") until a publication succeeds.
+- The first start with the key set publishes a catch-up anchor for the newest
+  existing checkpoint and then writes a `system.audit_anchor_publication_enabled`
+  audit event; a later start writes neither again. On a trail with no
+  checkpoint yet, the event follows the first published anchor. From then on an
+  empty directory reads BROKEN (the anchors were removed, or the wrong directory
+  is mounted), and the server publishes nothing into it while it does, so the
+  evidence survives restarts. After checking the trail offline, copy an
+  off-host anchor or an `admin audit export-checkpoint` file into it.
+- On PostgreSQL with the key unset, `admin validate --posture` prints an
+  informational line that a whole-trail rollback is not detected.
+- Config file only. A change between two starts is audited by the settings diff.
+
+**Sizing and retention.** The server only adds files to this directory;
+pruning it is the operator's job.
+
+- *How many.* A file is written when a checkpoint certifies a count, head and
+  signature that have no file yet. At the default `audit_checkpoints.schedule`
+  (24h) that is at most one file a day, so at most 365 a year; a tick over a
+  trail with no new events writes none (measured: five such ticks added no
+  file). An on-demand `POST /api/v1/audit/checkpoint`, a key transition, a
+  seal repair and the catch-up at a first start can each add one more. A
+  shorter schedule multiplies it: 1h is at most 8,760 files a year.
+- *How big.* Each file is the `export-checkpoint` JSON, about 230 bytes
+  without an external timestamp notary. Measured once, on one machine (macOS,
+  SQLite, a test harness, 30 checkpoints, no notary; not a benchmark): 232 to
+  234 bytes a file, and `du` reported 4 KiB a file (120 KiB for 30). By
+  arithmetic from that: a year at 24h is about 85 KB of content and about 1.4
+  MiB on a file system with 4 KiB blocks; a year at 1h is about 2 MB of
+  content and about 34 MiB in blocks. With a notary configured the receipt is
+  part of the file and the files are larger; that was not measured. The
+  count matters more than the bytes: start and every full verification read
+  every file, and a full verification does one point lookup in the database
+  per file that authenticates. A read gives up after 10 seconds without
+  progress (a hung mount: the listing or one file does not come back) or
+  after 5 minutes in total; past either the start is refused and `audit
+  verify` reports `not_proven`. Prune before a read of the whole directory
+  nears 5 minutes on your mount.
+- *What is safe to delete.* Only files older than the oldest backup you still
+  intend to restore, and only after a copy is somewhere off the host. A
+  restored backup holds the head rows those files certify, so they add
+  nothing for it.
+- *What is not.* The newest file (it sets the certified count; deleting it
+  silently widens the window to the previous checkpoint), anything newer than
+  the oldest backup you still intend to restore (restoring that backup to a
+  trail shorter than an anchor is exactly what the anchor is there to catch),
+  and all of them (an empty directory reads BROKEN once the marker event
+  exists). The server does not notice a deleted file.
+- *Check before you delete.* List the candidates first, for example
+  `find /var/lib/keyorix-anchors -name 'anchor-*.json' -mtime +400 -print`
+  (`-mtime` is the publication time only while the files were not copied
+  with new timestamps), compare with the date of your oldest backup, then
+  remove exactly the names you listed.
+- *Write-once copy.* ADR-127 option (b+) is the operator's own copy of the
+  directory to write-once media or an S3 Object Lock bucket
+  (`lock_mode: compliance`); a copy that cannot be removed within its
+  retention survives a rollback of the host and of this directory together.
+  The server does not upload (ADR-127 step 6 is not built): run the copy from
+  a sync job, and let that copy, not this directory, hold the long history
+  while this directory is pruned.
+
+**Behaviour you may see.**
+
+- A checkpoint written by a key transition or a seal repair leaves the marker
+  event `system.audit_anchor_publication_enabled` to the next ordinary
+  checkpoint or the next start. Until it is written, an emptied directory is
+  not yet reported BROKEN.
+- Several replicas started together on one database against one shared
+  directory may each write one marker event. Harmless: the trail then holds
+  more than one.
+- With an external timestamp notary configured, a checkpoint over a trail that
+  has not changed since the last one gets a new receipt, so its anchor file has
+  the same name and different bytes. The server leaves the first file as it is,
+  logs `exists with other content`, counts one
+  `keyorix_audit_anchor_publication_failures_total`, and `audit verify` reads
+  `not_proven` until the next checkpoint over new events publishes. Seen in a
+  test with a stand-in notary; not seen against a real timestamp authority.
 
 ## scim
 
@@ -3168,6 +3350,48 @@ The code exchange itself runs on the same guarded client as discovery: it never 
 to http. That tier does not cover every metadata address (for example AWS's IPv6
 `fd00:ec2::254`), and with an egress proxy the guard applies to the proxy; see
 `docs/security/egress-inventory.md`.
+
+### `sso.providers.scim_offboarding`
+
+`sso.providers[].scim_offboarding` (bool, default `false`) lets SCIM offboard this
+provider's SSO accounts: the accounts it created just in time, and native accounts
+claimed by a sign-in through it (`external_id` = `sso:<provider>:<sub>`). Without it SCIM
+refuses those accounts, so an IdP disable leaves their sessions and PATs working (see
+"Offboarding an SSO / JIT account").
+
+```yaml
+sso:
+  providers:
+    - name: okta
+      scim_offboarding: true
+```
+
+With the key on, for that provider's accounts only:
+
+- SCIM `PUT`/`PATCH` with `active=false` deactivates the account. Login is blocked, and
+  every session, step-up grant and PAT is revoked in the same transaction, as for an
+  account SCIM created. A `PUT` may repeat the stored email (any letter case) and any
+  `displayName`; neither is written.
+- SCIM `DELETE` deprovisions and soft-deletes the account, with the same revocation.
+- `GET /scim/v2/Users/{id}` and the `userName eq` filter return the account, so the IdP
+  can find the id it deactivates. The unfiltered list does not.
+- Everything else stays refused, as a 404: an email or `displayName` change, a
+  deactivation that names a different email, `active=true` (reactivation stays an
+  administrator action: `keyorix user reactivate --id <id>` clears the deprovisioned state,
+  then `keyorix user update --id <id> --active true`; the revoked PATs stay revoked), and
+  SCIM group membership. A SCIM
+  token can therefore disable these accounts but never rebind or take one over.
+- The last-administrator guard applies: SCIM never deactivates or deletes the install's
+  last administrator.
+
+The audit row is the usual `scim.user_updated` or `scim.user_deprovisioned`, with the
+provider named in the description. The key is read at startup and does not need the
+provider's discovery to succeed. It is ignored, with a `SECURITY:` log line, for a
+provider whose name contains `:` or is another provider's name followed by `:`.
+
+Turn it on when your IdP pushes SCIM deactivations and you want them to offboard SSO
+users. Keep it off when the SCIM token is less trusted than the IdP itself: with it on,
+whoever holds the token can disable these accounts.
 
 ## membership
 
