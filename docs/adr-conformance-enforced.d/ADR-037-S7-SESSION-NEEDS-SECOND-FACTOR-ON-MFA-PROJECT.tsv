@@ -1,0 +1,1 @@
+ADR-037-S7-SESSION-NEEDS-SECOND-FACTOR-ON-MFA-PROJECT	./server/middleware	TestProjectMFABlocked_EnrolledAccountWithoutSessionSecondFactor	default-ci	pre-existing	-	a session without a second-factor stamp is blocked on an MFA-required project even when the account is enrolled

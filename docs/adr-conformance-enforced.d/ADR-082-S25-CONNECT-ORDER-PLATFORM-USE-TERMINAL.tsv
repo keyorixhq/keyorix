@@ -1,0 +1,1 @@
+ADR-082-S25-CONNECT-ORDER-PLATFORM-USE-TERMINAL	./internal/core	TestConnectOwnership_PlatformConnectorRequiresPlatformUse	default-ci	pre-existing	-	connect order: connect.platform.use denial on a platform connector is terminal

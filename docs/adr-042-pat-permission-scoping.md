@@ -266,8 +266,13 @@ As built on origin/main, 2026-12-24.
   `session.revoked`, not `impersonation.end`, and does not restore the
   administrator's session (the HTTP end handler does that, ADR-135 A2). Tests:
   `TestPATRestriction_RestrictedPATRevokesOnlyOwnTokensAndSessions`
-  (`server/http/pat_restriction_self_service_test.go`); no test found for an
-  impersonation session revoked this way.
+  (`server/http/pat_restriction_self_service_test.go`). **Corrected 2026-12-28**:
+  the sentence "no test found" was too broad. A related path is tested: purging
+  all of a user's sessions (suspend or force logout) also drops the impersonation
+  sessions that user started, `TestDeleteSessionsForUserExcept_AlsoDropsImpersonationStarted`
+  (`internal/storage/store/account_store_test.go`). That test does not call
+  `RevokeOwnSession`; no test found drives the own-session revoke against an
+  impersonation session on the caller's account.
 
 ## Addendum (2026-11-08): machine tokens have a mint-time ceiling only (PAT-SCOPE-TAILS-1 item 4)
 

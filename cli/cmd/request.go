@@ -507,8 +507,8 @@ func runRequestReview(_ *cobra.Command, _ []string) error { // NOSONAR -- cognit
 	// state, since under dual control an approve may still be pending more approvals.
 	updated, err := fetchAccessRequest(ctx, client, projectID, requestReviewID)
 	if err != nil {
-		return fmt.Errorf("access request %d was %sd, but re-fetching its state to confirm failed: %w",
-			requestReviewID, requestReviewAction, err)
+		return fmt.Errorf("access request %d was %s, but re-fetching its state to confirm failed: %w",
+			requestReviewID, requestDecisionPastTense(requestReviewAction), err)
 	}
 	switch requestReviewAction {
 	case "approve":
@@ -527,6 +527,17 @@ func runRequestReview(_ *cobra.Command, _ []string) error { // NOSONAR -- cognit
 		fmt.Printf("Access request %d rejected.\n", updated.ID)
 	}
 	return nil
+}
+
+// requestDecisionPastTense maps an accepted --action to its past tense.
+func requestDecisionPastTense(action string) string {
+	switch action {
+	case "approve":
+		return "approved"
+	case "reject":
+		return "rejected"
+	}
+	return action
 }
 
 // ── request secret-access ────────────────────────────────────────────────────

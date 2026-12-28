@@ -1,0 +1,1 @@
+ADR-082-S24-GLOBAL-ROLE-REACHES-EVERY-CONNECTOR	./internal/core	TestConnectOwnership_MachineIdentityGlobalRoleGetsWildcard	default-ci	pre-existing	-	a global-scoped role yields the {0,0} entry that reaches every project connector

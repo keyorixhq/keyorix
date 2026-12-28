@@ -1,0 +1,1 @@
+ADR-030-S5-MACHINE-SUSPEND-REVOKES-PEER-TOKENS	./internal/core	TestTransitionMachineIdentity_SuspendRevokesIssuedPeerTokens	default-ci	pre-existing	-	suspending a machine identity revokes the tokens it issued to peers
