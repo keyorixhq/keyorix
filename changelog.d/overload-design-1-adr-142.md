@@ -1,0 +1,2 @@
+### Documentation
+- **ADR-142 (Proposed) designs load shedding for the authenticated API**: a limit of requests in flight per replica after authentication and the per-principal budget, a short bounded wait, then `503` with `Retry-After`; narrowing operations and break-glass are never refused; `/readyz` reports sustained overload with hysteresis and a cluster-wide cap. No behaviour changes yet. `docs/operations/api-rate-limits.md` now states that readiness does not reflect load today.

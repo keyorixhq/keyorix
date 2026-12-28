@@ -32,9 +32,9 @@ type ReconcileResult struct {
 	Adopted []string
 	// AdoptReason says why (for the audit event and the log line).
 	AdoptReason string
-	// AdoptionDeferred: the set has no manifest but rotation staging files are
-	// present, so it was not adopted; the caller adopts it with
-	// AdoptProvenKeySet once the active set has been proved to open.
+	// AdoptionDeferred: the set has no manifest (or an unparseable one), so it
+	// was not adopted; the caller adopts it with AdoptProvenKeySet once the
+	// active set has been proved to open.
 	AdoptionDeferred bool
 }
 
@@ -50,6 +50,8 @@ type ReconcileResult struct {
 //     the staged content; only the commit was lost).
 //   - IntentAbandoned, or no intent: writes nothing, and warns about leftover
 //     staging files.
+//   - No manifest, or an unparseable one: writes nothing and sets
+//     AdoptionDeferred (deferAdoption); the set is adopted only after it opens.
 //
 // Whatever the intent, it first removes the staging files interrupted
 // manifest writes left (removeManifestStagingFiles), with a warning each.
@@ -73,13 +75,11 @@ func ReconcileKeySet(enc *config.EncryptionConfig, baseDir string, fs ManifestFS
 		return nil, err
 	}
 	if st.Manifest == nil {
-		if len(st.Leftovers) > 0 {
-			deferAdoption(st, enc, baseDir, res)
-			return res, nil
-		}
-		if err := adoptWholeSet(st, required, fs, res, ""); err != nil {
-			return nil, err
-		}
+		// Never adopted before the set has opened (AdoptProvenKeySet after
+		// Initialize): a start refused at unwrap (a wrong passphrase, kek.salt
+		// or KEK) would otherwise record the files that did not open, and then
+		// refuse the right one when the operator puts it back.
+		deferAdoption(st, enc, baseDir, res)
 		return res, nil
 	}
 	next := st.Manifest.Next

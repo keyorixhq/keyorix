@@ -55,15 +55,19 @@ combined). Choosing between them:
 
 **3. Store the token as a Secret, with the label the operator requires.** The operator
 refuses a token Secret without this label. The token file ends with a newline, and the
-operator does not trim the stored value, so strip it as shown (`--from-file` would keep it):
+operator does not trim the stored value, so strip it into a second file first (`--from-file`
+on the original would keep the newline). Both files are owner-only (`umask 077`), and the
+token is in no command's argument list, where every local user could read it with `ps`
+while the command runs:
 
 ```bash
-kubectl -n app create secret generic keyorix-token \
-  --from-literal=token="$(tr -d '\n' < ./k8s-operator.token)"
+umask 077
+tr -d '\n' < ./k8s-operator.token > ./k8s-operator.token.trimmed
+kubectl -n app create secret generic keyorix-token --from-file=token=./k8s-operator.token.trimmed
 kubectl -n app label secret keyorix-token secrets.keyorix.io/token-secret=true
 ```
 
-Then delete `./k8s-operator.token` from your machine.
+Then delete `./k8s-operator.token` and `./k8s-operator.token.trimmed` from your machine.
 
 **4. Ask for a secret.** Apply this, with your own server, key names and references:
 

@@ -53,6 +53,10 @@ func TestReconcileKeySet_AuditSinkFailureIsBestEffort(t *testing.T) {
 	if err := boot.ReconcileKeySet(); err != nil {
 		t.Fatalf("a failed key-set audit write must not fail the start: %v", err)
 	}
+	// The adoption (and its event) waits until the set has opened.
+	if err := boot.Initialize("pass"); err != nil {
+		t.Fatalf("a failed key-set audit write must not fail the start: %v", err)
+	}
 	if len(attempted) != 1 || attempted[0] != EventKeySetManifestAdopted {
 		t.Fatalf("audit writes attempted = %v, want one %s", attempted, EventKeySetManifestAdopted)
 	}
@@ -69,6 +73,9 @@ func TestReconcileKeySet_AuditSinkFailureIsBestEffort(t *testing.T) {
 	next := open()
 	next.SetAuditSink(failing)
 	if err := next.ReconcileKeySet(); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Initialize("pass"); err != nil {
 		t.Fatal(err)
 	}
 	if len(attempted) != 0 {

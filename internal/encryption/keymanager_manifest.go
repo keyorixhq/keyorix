@@ -117,8 +117,7 @@ func (s *Service) ReconcileKeySet() error {
 }
 
 // adoptDeferredKeySet adopts the manifest-less set ReconcileKeySet left alone
-// because of its rotation staging files (keyfiles.AdoptProvenKeySet), once
-// Initialize has opened it. Not fatal: until it succeeds the set is exactly as
+// (keyfiles.AdoptProvenKeySet), once Initialize has opened it. Not fatal: until it succeeds the set is exactly as
 // checked as before the manifest existed, and the next start tries again.
 func (s *Service) adoptDeferredKeySet() {
 	s.mu.Lock()
