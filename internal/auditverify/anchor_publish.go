@@ -9,7 +9,6 @@ package auditverify
 import (
 	"bytes"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,11 +16,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/keyorixhq/keyorix/internal/auditverify/anchorbundle"
 )
 
-// MarshalAnchorBundle is the export-checkpoint file format.
+// MarshalAnchorBundle is the export-checkpoint file format
+// (anchorbundle.MarshalAnchorBundle).
 func MarshalAnchorBundle(b *ExternalAnchorBundle) ([]byte, error) {
-	return json.MarshalIndent(b, "", "  ")
+	return anchorbundle.MarshalAnchorBundle(b)
 }
 
 // AnchorFileName is ADR-127 §5.1's name for b:
