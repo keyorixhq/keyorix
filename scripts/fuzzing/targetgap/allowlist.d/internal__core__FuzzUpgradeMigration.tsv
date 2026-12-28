@@ -1,0 +1,1 @@
+internal/core|FuzzUpgradeMigration	seed sweep, not a fuzz target: its only input is a uint8 that picks one of 3 fixture databases (sel%3) and the 3 seeds cover all of them, so mutation adds no case; the seeds run every fixture as an ordinary test in CI test-suite (core legs, not -short) (OPIDX-WIDE-1)

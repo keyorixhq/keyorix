@@ -1,0 +1,2 @@
+### Testing
+- **`FuzzUpgradeMigration` leaves the fuzz rotation.** Its only input picks one of three fixture databases and its three seeds cover all of them, so an hour of fuzzing ran the same three cases over and over. The function and its oracles are unchanged; the seeds still run every fixture as an ordinary test in CI's `test-suite` core legs (merge queue and main, not `-short`), and a `targetgap` allowlist entry records why it is not in `scripts/fuzzing/targets.d`.
