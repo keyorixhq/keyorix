@@ -669,9 +669,17 @@ possession principle (proof cannot be meaningfully relayed spoke-to-hub) and
 
 The other 12 of the campaign's 35 confirmed findings are unaffected by this note: 2
 were already fixed independently (`TransitionMachineIdentityStateProxy`,
-`UpdateMachineIdentityCredentialProxy`), and 10 have a real live caller and still
-need a ceiling fix (`CreateAccessRequestProxy`, `UpdateAccessRequestProxy`,
+`UpdateMachineIdentityCredentialProxy`), and 10 had a real live caller and were
+still to get a ceiling fix (`CreateAccessRequestProxy`, `UpdateAccessRequestProxy`,
 `CreateInvitationProxy`, `UpdateInvitationProxy`, `UpdateUserIfActiveStateMatchesProxy`,
 `CreateMachineIdentityProxy`, `CreateMachineIdentityCredentialProxy`,
 `RevokeMachineIdentityCredentialProxy`, `CreateOIDCBindingProxy`,
 `DeleteOIDCBindingProxy`) — tracked in `docs/g80-tracking-issue-draft.md`, not this ADR.
+
+**Corrected 2026-12-28**: nothing is left to fix in that list. The whole
+`/system` proxy tier these ten handlers belonged to was later deleted (ADR-108
+Phase 6, recorded in ADR-110, "Context"), so no proxy handler lacks a ceiling;
+the checks now live in `internal/core`, which every transport calls. For the
+ceiling that applies to creating an OIDC binding, see
+`TestCreateOIDCBinding_RequiresGlobalAdminAuthority`
+(`internal/core/coretests/oidc_binding_test.go`).

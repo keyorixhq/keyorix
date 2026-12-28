@@ -8946,6 +8946,9 @@ components:
         config routes, the project's MFA policy on project-scoped routes):
         `error` `storage_unavailable`, `message` "storage
         temporarily unavailable, please retry".
+        (5) The operation's audit row could not be written: `error` is
+        `audit_unavailable`, nothing changed and no value is returned; retry after
+        `Retry-After`.
       headers:
         Retry-After:
           description: Seconds to wait before retrying.
