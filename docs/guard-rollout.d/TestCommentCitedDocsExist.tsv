@@ -1,0 +1,1 @@
+TestCommentCitedDocsExist	internal/docsdrift	#6218	new guard over Go and shell comments citing docs/*.md paths (the sibling of TestDocsCitedRepoPathsExist, which scans docs/ only); report-only until its first green nightly on main

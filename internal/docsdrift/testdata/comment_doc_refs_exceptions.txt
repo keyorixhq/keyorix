@@ -1,0 +1,7 @@
+# Repo docs paths that a Go or shell comment cites on purpose although they do not exist (code_comment_doc_refs_test.go).
+# One `path<TAB>reason` per line, path as normalizePathRef writes it. A row no comment needs is an error.
+docs/QUICK_START.md	internal/docsdrift/helpers_test.go records that a past task brief named this path while the file lives at the repo root: the wrong path is the point of the comment
+docs/X.md	scripts/ci/guardinputs/guardinputs_test.go uses it as a made-up example path in a comment about the guard-inputs format
+docs/adr-999-x.md	scripts/ci/guardinputs/adrfast_test.go uses it as a made-up ADR file name in a fixture comment
+docs/fuzz/DEP-FUZZ-MATRIX.md	scripts/fuzzing/depmatrix/report.go names the file the generator writes; it is built by that generator and absent from a clean checkout by design (docs/fuzz/DEP-FUZZ-MATRIX-README.md)
+docs/*guide*.md	scripts/metrics/complexity.sh describes the file-name pattern its doc-page counter matches (case-sensitive, so it matches no file today); a glob, not a citation
