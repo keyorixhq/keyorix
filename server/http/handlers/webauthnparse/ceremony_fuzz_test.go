@@ -19,14 +19,17 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/keyorixhq/keyorix/internal/core/ports"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil"
+	"github.com/keyorixhq/keyorix/internal/webauthnrp"
 )
 
 // The ceremony targets below run what the WebAuthn finish handlers run after
 // the parse (server/http/handlers/webauthn.go -> internal/core/webauthn.go):
-// webauthn.CreateCredential for registration and webauthn.ValidateLogin for
-// login, reauth and passwordless. FuzzWebAuthnCredentialResponse stops at the
-// parse, but the attestation statement of every format (packed, tpm,
+// the relying party server/wire_webauthn.go builds (internal/webauthnrp, which
+// ends every ceremony with the strict origin match), FinishRegistration for
+// registration and ValidateLogin for login, reauth and passwordless.
+// FuzzWebAuthnCredentialResponse stops at the parse, but the attestation statement of every format (packed, tpm,
 // android-key, android-safetynet, fido-u2f, apple, compound: x5c certificates,
 // TPM certInfo/pubArea structures, JWS) is decoded only in CreateCredential's
 // verification, so the parse-only target never reached it. The seeds are real
@@ -112,7 +115,12 @@ func fzAuthData(tb testing.TB, flags byte, attested []byte) []byte {
 
 func fzClientData(tb testing.TB, typ string) []byte {
 	tb.Helper()
-	b, err := json.Marshal(map[string]any{"type": typ, "challenge": fzChallenge, "origin": fzOrigin, "crossOrigin": false})
+	return fzClientDataFrom(tb, typ, fzOrigin)
+}
+
+func fzClientDataFrom(tb testing.TB, typ, origin string) []byte {
+	tb.Helper()
+	b, err := json.Marshal(map[string]any{"type": typ, "challenge": fzChallenge, "origin": origin, "crossOrigin": false})
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -190,12 +198,38 @@ func registrationSeeds(tb testing.TB) [][]byte {
 	return out
 }
 
+// noneRegistration is the valid "none" registration seed with the client data
+// naming origin.
+func noneRegistration(tb testing.TB, origin string) []byte {
+	tb.Helper()
+	attested := append(append(make([]byte, 16), byte(len(fzCredID)>>8), byte(len(fzCredID))), fzCredID...)
+	attested = append(attested, fzCOSEKey(tb, fzKey(tb))...)
+	att, err := webauthncbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": fzAuthData(tb, 0x45, attested)})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	b, err := json.Marshal(map[string]any{
+		"id": fzB64(fzCredID), "rawId": fzB64(fzCredID), "type": "public-key",
+		"response": map[string]any{"clientDataJSON": fzB64(fzClientDataFrom(tb, "webauthn.create", origin)), "attestationObject": fzB64(att)},
+	})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return b
+}
+
 // assertionSeed returns a valid assertion by fzKey for fzCredID.
 func assertionSeed(tb testing.TB) []byte {
 	tb.Helper()
+	return assertionFrom(tb, fzOrigin)
+}
+
+// assertionFrom is assertionSeed signed over client data naming origin.
+func assertionFrom(tb testing.TB, origin string) []byte {
+	tb.Helper()
 	k := fzKey(tb)
 	authData := fzAuthData(tb, 0x05, nil) // UP | UV
-	cd := fzClientData(tb, "webauthn.get")
+	cd := fzClientDataFrom(tb, "webauthn.get", origin)
 	b, err := json.Marshal(map[string]any{
 		"id": fzB64(fzCredID), "rawId": fzB64(fzCredID), "type": "public-key",
 		"response": map[string]any{
@@ -233,43 +267,92 @@ func TestCeremonySeeds_AreAcceptedByTheLibrary(t *testing.T) {
 	}
 }
 
+// originRegressions are genuine ceremonies (valid signature, challenge and
+// rpIdHash) whose client data origin is a near form of fzOrigin, with whether
+// the strict origin match accepts it. They are seeds of both ceremony targets,
+// so plain go test runs each through the oracle; the first one, an upper-case
+// ASCII letter in the host, is the input that settled the oracle's comparison.
+var originRegressions = []struct {
+	origin string
+	ok     bool
+}{
+	{"https://localhosT", true},
+	{"HTTPS://LOCALHOST", true},
+	{"https://localhoſt", false}, // U+017F
+	{"https://localhost/", false},
+	{"https://user@localhost", false},
+	{"https://localhost:443", false},
+	{"https://localhost.", false},
+}
+
+// TestOriginRegressionSeeds_Verdicts pins each regression seed's outcome
+// through the product's relying party, so a seed that stops reaching the origin
+// match (or a match that starts folding more) fails here, not silently.
+func TestOriginRegressionSeeds_Verdicts(t *testing.T) {
+	rp := webauthnrp.Wrap(fzRP(t))
+	for _, tc := range originRegressions {
+		pcc, err := protocol.ParseCredentialCreationResponseBytes(noneRegistration(t, tc.origin))
+		if err != nil {
+			t.Fatalf("%q registration does not parse: %v", tc.origin, err)
+		}
+		sd := fzSession()
+		if _, err := rp.FinishRegistration(ports.WebAuthnUser{ID: fzUserID, Name: "fuzz", DisplayName: "fuzz"}, &sd, pcc); (err == nil) != tc.ok {
+			t.Errorf("registration from %q: err = %v, want accepted=%v", tc.origin, err, tc.ok)
+		}
+		pcr, err := protocol.ParseCredentialRequestResponseBytes(assertionFrom(t, tc.origin))
+		if err != nil {
+			t.Fatalf("%q assertion does not parse: %v", tc.origin, err)
+		}
+		cred, sd := fzStoredUser(t).creds[0], fzSession()
+		user := ports.WebAuthnUser{ID: fzUserID, Name: "fuzz", DisplayName: "fuzz", Credentials: []ports.WebAuthnCredential{&cred}}
+		if _, err := rp.ValidateLogin(user, &sd, pcr); (err == nil) != tc.ok {
+			t.Errorf("assertion from %q: err = %v, want accepted=%v", tc.origin, err, tc.ok)
+		}
+	}
+}
+
 func fzStoredUser(tb testing.TB) fzUser {
 	tb.Helper()
 	return fzUser{creds: []webauthn.Credential{{ID: fzCredID, PublicKey: fzCOSEKey(tb, fzKey(tb))}}}
 }
 
-// FuzzWebAuthnRegistrationCeremony: parse plus CreateCredential, as
+// FuzzWebAuthnRegistrationCeremony: parse plus FinishRegistration, as
 // FinishWebAuthnRegistration runs them. Invariants: no panic or hang; no error
 // together with a credential; a created credential implies the checks the
 // relying party must make on registration held (type webauthn.create, the
-// session's challenge, an allowed origin, this RP's rpIdHash, user presence,
+// session's challenge, the configured origin (fzASCIILower), this RP's rpIdHash, user presence,
 // an attested credential whose ID and key are the ones returned).
 func FuzzWebAuthnRegistrationCeremony(f *testing.F) {
 	for _, s := range registrationSeeds(f) {
 		f.Add(s)
 	}
-	rp := fzRP(f)
+	for _, r := range originRegressions {
+		f.Add(noneRegistration(f, r.origin))
+	}
+	rp := webauthnrp.Wrap(fzRP(f))
 	rpIDHash := sha256.Sum256([]byte(fzRPID))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var (
-			pcc  *protocol.ParsedCredentialCreationData
-			cred *webauthn.Credential
-			err  error
+			pcc *protocol.ParsedCredentialCreationData
+			v   ports.WebAuthnVerified
+			err error
 		)
-		fuzzutil.Guard(t.Fatalf, "CreateCredential", func() {
+		fuzzutil.Guard(t.Fatalf, "FinishRegistration", func() {
 			if pcc, err = protocol.ParseCredentialCreationResponseBytes(data); err != nil {
 				return
 			}
-			cred, err = rp.CreateCredential(fzUser{}, fzSession(), pcc)
+			sd := fzSession()
+			v, err = rp.FinishRegistration(ports.WebAuthnUser{ID: fzUserID, Name: "fuzz", DisplayName: "fuzz"}, &sd, pcc)
 		})
+		cred, _ := v.Credential.(*webauthn.Credential)
 		if err != nil {
-			if cred != nil {
-				t.Fatalf("CreateCredential returned an error and a credential: %v", err)
+			if v.Credential != nil {
+				t.Fatalf("FinishRegistration returned an error and a credential: %v", err)
 			}
 			return
 		}
 		if cred == nil {
-			t.Fatal("CreateCredential returned neither an error nor a credential")
+			t.Fatal("FinishRegistration returned neither an error nor a credential")
 		}
 		cdd, ad := pcc.Response.CollectedClientData, pcc.Response.AttestationObject.AuthData
 		switch {
@@ -277,7 +360,7 @@ func FuzzWebAuthnRegistrationCeremony(f *testing.F) {
 			t.Fatalf("credential created from client data of type %q", cdd.Type)
 		case cdd.Challenge != fzChallenge:
 			t.Fatalf("credential created for challenge %q, session had %q", cdd.Challenge, fzChallenge)
-		case cdd.Origin != fzOrigin:
+		case fzASCIILower(cdd.Origin) != fzOrigin:
 			t.Fatalf("credential created from origin %q", cdd.Origin)
 		case !bytes.Equal(ad.RPIDHash, rpIDHash[:]):
 			t.Fatalf("credential created with rpIdHash %x", ad.RPIDHash)
@@ -294,28 +377,34 @@ func FuzzWebAuthnRegistrationCeremony(f *testing.F) {
 // them. Invariants: no panic or hang; no error together with a credential; a
 // successful login implies an independent ECDSA check of the signature over
 // authenticatorData || SHA-256(clientDataJSON) under the stored key, the
-// session's challenge, type webauthn.get, an allowed origin, this RP's
+// session's challenge, type webauthn.get, the configured origin (fzASCIILower), this RP's
 // rpIdHash, user presence and the stored credential ID.
 func FuzzWebAuthnAssertionCeremony(f *testing.F) {
 	f.Add(assertionSeed(f))
-	rp := fzRP(f)
-	user := fzStoredUser(f)
+	for _, r := range originRegressions {
+		f.Add(assertionFrom(f, r.origin))
+	}
+	rp := webauthnrp.Wrap(fzRP(f))
+	stored := fzStoredUser(f).creds[0]
 	pub := &fzKey(f).PublicKey
 	rpIDHash := sha256.Sum256([]byte(fzRPID))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var (
-			pcr  *protocol.ParsedCredentialAssertionData
-			cred *webauthn.Credential
-			err  error
+			pcr *protocol.ParsedCredentialAssertionData
+			v   ports.WebAuthnVerified
+			err error
 		)
 		fuzzutil.Guard(t.Fatalf, "ValidateLogin", func() {
 			if pcr, err = protocol.ParseCredentialRequestResponseBytes(data); err != nil {
 				return
 			}
-			cred, err = rp.ValidateLogin(user, fzSession(), pcr)
+			cred, sd := stored, fzSession() // fresh copies: the library updates the credential it is given
+			user := ports.WebAuthnUser{ID: fzUserID, Name: "fuzz", DisplayName: "fuzz", Credentials: []ports.WebAuthnCredential{&cred}}
+			v, err = rp.ValidateLogin(user, &sd, pcr)
 		})
+		cred, _ := v.Credential.(*webauthn.Credential)
 		if err != nil {
-			if cred != nil {
+			if v.Credential != nil {
 				t.Fatalf("ValidateLogin returned an error and a credential: %v", err)
 			}
 			return
@@ -334,7 +423,7 @@ func FuzzWebAuthnAssertionCeremony(f *testing.F) {
 			t.Fatalf("login accepted client data of type %q", cdd.Type)
 		case cdd.Challenge != fzChallenge:
 			t.Fatalf("login accepted challenge %q, session had %q", cdd.Challenge, fzChallenge)
-		case cdd.Origin != fzOrigin:
+		case fzASCIILower(cdd.Origin) != fzOrigin:
 			t.Fatalf("login accepted origin %q", cdd.Origin)
 		case !bytes.Equal(ad.RPIDHash, rpIDHash[:]):
 			t.Fatalf("login accepted rpIdHash %x", ad.RPIDHash)
@@ -344,4 +433,18 @@ func FuzzWebAuthnAssertionCeremony(f *testing.F) {
 			t.Fatalf("login returned credential %x, only %x is stored", cred.ID, fzCredID)
 		}
 	})
+}
+
+// fzASCIILower is the oracle's origin comparison: a ceremony may succeed only
+// for client data whose origin is fzOrigin byte for byte once the ASCII letters
+// A-Z are lower-cased (scheme and host compare without case; nothing else is
+// folded, so U+017F or U+212A in the host, a path, a port or user info fail).
+func fzASCIILower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }

@@ -408,11 +408,14 @@ type decodedFuzzOp struct {
 }
 
 func decodeFuzzOp(data []byte) (decodedFuzzOp, bool) {
-	if len(opCatalog) == 0 {
-		return decodedFuzzOp{}, false
-	}
-	methods := storageInterfaceMethodNames()
-	if len(methods) == 0 {
+	return decodeFuzzOpWith(data, len(opCatalog), storageInterfaceMethodNames())
+}
+
+// decodeFuzzOpWith is decodeFuzzOp for a catalogue of nOps ops and an explicit
+// method list, so a test can decode against a catalogue larger than today's.
+// The op index is legacyOpIndex(data[0], data[5]) (op_selector_test.go).
+func decodeFuzzOpWith(data []byte, nOps int, methods []string) (decodedFuzzOp, bool) {
+	if nOps == 0 || len(methods) == 0 {
 		return decodedFuzzOp{}, false
 	}
 	b := func(i int) byte {
@@ -421,7 +424,7 @@ func decodeFuzzOp(data []byte) (decodedFuzzOp, bool) {
 		}
 		return 0
 	}
-	opIdx := int(b(0)) % len(opCatalog)
+	opIdx := legacyOpIndex(b(0), b(legacyOpPageByte), nOps)
 	methodIdx := (int(b(1))<<8 | int(b(2))) % len(methods)
 	nthCall := 1 + int(b(3))%5
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
@@ -436,7 +439,8 @@ func decodeFuzzOp(data []byte) (decodedFuzzOp, bool) {
 
 func FuzzStorageFaultOperations(f *testing.F) {
 	// Seeds: one per known bug class, plus one clean seed per oracle. Byte
-	// layout: [opIndex, methodIdxHi, methodIdxLo, nthCall-1..4, kindSelector].
+	// layout: [opIndex, methodIdxHi, methodIdxLo, nthCall-1..4, kindSelector,
+	// opPage] (opPage only for op 256 on; see op_selector_test.go).
 	seedFor := func(opKey, method string, nth int, kind byte) []byte {
 		opIdx := -1
 		for i, op := range opCatalog {
@@ -459,7 +463,7 @@ func FuzzStorageFaultOperations(f *testing.F) {
 		if methodIdx < 0 {
 			return nil
 		}
-		return []byte{byte(opIdx), byte(methodIdx >> 8), byte(methodIdx), byte(nth - 1), kind}
+		return encodeLegacyFuzzOp(opIdx, methodIdx, nth, kind)
 	}
 
 	// F3: fault RemovePermissionFromRole inside UpdateRole's replaceRolePermissions.

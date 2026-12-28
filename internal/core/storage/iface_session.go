@@ -75,6 +75,14 @@ type SessionStore interface {
 	// nothing for another user's session, an impersonation or setup-only session,
 	// or a rotated one. marked=false (no error) when no row matched.
 	MarkSessionSecondFactor(ctx context.Context, sessionID, userID uint) (marked bool, err error)
+	// LockLiveSession re-reads session sessionID of userID and reports whether it
+	// is still live (present and not rotated away). On Postgres it takes SELECT ...
+	// FOR SHARE on the row, so it serializes against a logout or force-logout,
+	// whose session DELETE row-locks it before the step-up grants are deleted
+	// (ADR-135 D3). Only meaningful on the transaction-scoped Storage WithTransaction
+	// hands fn, called after the write it guards (the step-up grant insert), rolling
+	// the transaction back on false.
+	LockLiveSession(ctx context.Context, sessionID, userID uint) (live bool, err error)
 	// ListSessionTokenHashesForUser returns the stored session_token values (SHA-256
 	// hashes — equal to the auth-cache key) for every session owned by or impersonating
 	// userID, so a state change can evict them from the auth cache immediately.

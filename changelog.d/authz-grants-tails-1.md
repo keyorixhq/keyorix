@@ -1,0 +1,3 @@
+### Fixed
+- **Granting a role to a group at a project or environment that does not exist, or is deleted, is now refused.** `POST /groups/{id}/roles` and the time-bound group grant wrote a `group_roles` row at a missing or soft-deleted project (which `RestoreProject` could later make live again); they now answer 409 and write nothing, as the user grants already did. Grants at a live project are unaffected.
+- **A notification-channel URL whose host is a zoned IPv6 literal (`https://[fe80::1%25eth0]/`) is now refused at send time like the unzoned address.** The create-time check already refused it through name resolution; the send-time literal check treated it as a hostname.

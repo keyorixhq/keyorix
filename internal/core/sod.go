@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"strings"
 
@@ -182,12 +183,59 @@ func (c *KeyorixCore) CreateSoDPolicy(ctx context.Context, actorID uint, name, d
 	// SOD-001: scan for principals that already hold both sides of the new policy.
 	// Violations are recorded via audit events so operators are immediately alerted;
 	// they do not prevent creation (the policy is already persisted above).
-	if report, scanErr := c.scanPolicyViolations(ctx, policy); scanErr == nil && len(report.Violations) > 0 {
-		c.writeAuditEvent(ctx, EventSoDPreExistingViolations, actorPtr(actorID), nil,
-			fmt.Sprintf("new SoD policy %d (%q) has %d pre-existing violation(s); run DetectSoDViolations to enumerate them", policy.ID, name, len(report.Violations)))
-	}
+	c.recordPreExistingSoDViolations(ctx, actorID, policy)
 
 	return policy, nil
+}
+
+// recordPreExistingSoDViolations runs the pre-existing-violation scan for a policy
+// that has already committed and records the outcome as one
+// sod.pre_existing_violations audit row: Success=true with the count when the scan
+// finished and found violations, nothing when it finished clean, and Success=false
+// when it did not finish. A scan that failed outright (a ListUsers error, a panic)
+// and a scan that skipped principals it could not read (report.Degraded, the same
+// signal DetectSoDViolations hands the operator) are the same outcome here: whether
+// someone already holds both permissions is unknown, and the operator must repeat
+// the scan. Before, both were dropped, and "no event" read as "no violations".
+// The cause goes to the log only (INV-CORE-audit-description-no-external-error-text).
+// Nothing is returned and a panic is recovered: the policy is committed, so the
+// create must not be reported as failed.
+func (c *KeyorixCore) recordPreExistingSoDViolations(ctx context.Context, actorID uint, policy *models.SoDPolicy) {
+	var report *SoDViolationsReport
+	var scanErr error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				report, scanErr = nil, fmt.Errorf("panic: %v", panicText(r))
+			}
+		}()
+		report, scanErr = c.scanPolicyViolations(ctx, policy)
+	}()
+
+	var cause string
+	switch {
+	case scanErr != nil:
+		cause = scanErr.Error()
+		if report != nil && report.Degraded {
+			cause += "; " + strings.Join(report.DegradedReasons, "; ")
+		}
+	case report.Degraded:
+		cause = strings.Join(report.DegradedReasons, "; ")
+	case len(report.Violations) > 0:
+		c.writeAuditEvent(ctx, EventSoDPreExistingViolations, actorPtr(actorID), nil,
+			fmt.Sprintf("new SoD policy %d (%q) has %d pre-existing violation(s); run DetectSoDViolations to enumerate them", policy.ID, policy.Name, len(report.Violations)))
+		return
+	default:
+		return
+	}
+	found := 0
+	if report != nil {
+		found = len(report.Violations)
+	}
+	log.Printf("SECURITY: WARN: SoD policy %d (%q, actor %d): the scan for pre-existing violations did not finish after the policy was created (%d violation(s) found before it stopped); the policy stands, run DetectSoDViolations to repeat the scan: %s",
+		policy.ID, policy.Name, actorID, found, cause)
+	c.writeAuditEventFailed(ctx, EventSoDPreExistingViolations, actorPtr(actorID), nil, "",
+		fmt.Sprintf("new SoD policy %d (%q): the scan for pre-existing violations did not finish (%d violation(s) found before it stopped), so it is unknown whether other principals already hold both permissions; run DetectSoDViolations to repeat the scan", policy.ID, policy.Name, found))
 }
 
 // ListSoDPolicies returns all separation-of-duties policies.
@@ -307,7 +355,9 @@ func (c *KeyorixCore) DetectSoDViolations(ctx context.Context) (*SoDViolationsRe
 
 // scanPolicyViolations runs DetectSoDViolations scoped to a single policy.
 // Used by CreateSoDPolicy to detect pre-existing violators without re-scanning
-// every existing policy on every creation.
+// every existing policy on every creation. On a ListUsers error it returns the
+// report so far together with the error, so the caller can say what was found
+// before the scan stopped.
 func (c *KeyorixCore) scanPolicyViolations(ctx context.Context, policy *models.SoDPolicy) (*SoDViolationsReport, error) {
 	policies := []*models.SoDPolicy{policy}
 	report := &SoDViolationsReport{Violations: []SoDViolation{}}
@@ -315,7 +365,7 @@ func (c *KeyorixCore) scanPolicyViolations(ctx context.Context, policy *models.S
 	for page := 1; ; page++ {
 		users, total, err := c.storage.ListUsers(ctx, &storage.UserFilter{Page: page, PageSize: pageSize})
 		if err != nil {
-			return nil, err
+			return report, err
 		}
 		c.appendUserSoDViolations(ctx, report, users, policies)
 		if len(users) < pageSize || int64(page*pageSize) >= total {
