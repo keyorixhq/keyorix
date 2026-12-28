@@ -97,7 +97,9 @@ type MachineStore interface {
 	// ListLiveMachineCredentialsIssuedByUser returns the machine credentials userID
 	// issued (REDTEAM D-4) that are neither revoked nor expired at now. projectID
 	// != 0 narrows to credentials of machine identities in that project. Newest
-	// first, capped. The offboarding view (INFOSEC-LEASE-HOLDER-1).
+	// first, at most 10001 rows: one past the 10000 row cap, so a caller can tell a list
+	// that was cut from a full one and refuse it (#6187). The offboarding view
+	// (INFOSEC-LEASE-HOLDER-1).
 	ListLiveMachineCredentialsIssuedByUser(ctx context.Context, userID, projectID uint, now time.Time) ([]*models.MachineIdentityCredential, error)
 	// SetMachineIdentityCredentialClassification persists ONLY the
 	// classification column of credentialID, and only if the row's CURRENT

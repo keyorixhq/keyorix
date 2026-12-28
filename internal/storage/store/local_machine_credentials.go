@@ -122,6 +122,7 @@ func (ls *LocalStorage) ListActiveMachineIdentityCredentials(ctx context.Context
 }
 
 // ListLiveMachineCredentialsIssuedByUser: see the storage.Storage interface doc.
+// It fetches maxUnboundedListRows+1 rows so the caller can tell a cut list from a full one (#6187).
 // now is normalised to UTC like every stored expires_at (G81).
 func (ls *LocalStorage) ListLiveMachineCredentialsIssuedByUser(ctx context.Context, userID, projectID uint, now time.Time) ([]*models.MachineIdentityCredential, error) {
 	if userID == 0 {
@@ -135,7 +136,7 @@ func (ls *LocalStorage) ListLiveMachineCredentialsIssuedByUser(ctx context.Conte
 			Where("machine_identities.project_id = ?", projectID)
 	}
 	var rows []*models.MachineIdentityCredential
-	if err := q.Order("machine_identity_credentials.created_at DESC").Limit(maxUnboundedListRows).Find(&rows).Error; err != nil {
+	if err := q.Order("machine_identity_credentials.created_at DESC").Limit(maxUnboundedListRows + 1).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
 	return rows, nil
