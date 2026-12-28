@@ -1,3 +1,9 @@
+//go:build !race
+
+// Not built with the race detector: hashing at cost 12 there takes minutes (442 s for
+// this file against 22 s without it), and what is compared, the verdict at two costs,
+// has nothing to do with races. The quick CI tier runs it without the detector.
+
 package sdkdiff
 
 import (

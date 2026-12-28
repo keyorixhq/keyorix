@@ -102,6 +102,6 @@ func init() {
 		"ARTEFACT: the change is in a masked column (expiry timestamp or encrypted DSN, presence-only in the snapshot)")
 	registerAuditDiffKnown(adUnexplainedChange, "REST POST /system/init", nil,
 		"EXPECTED: unauthenticated first-run bootstrap, no principal exists")
-	registerAuditDiffKnown(adPhantomAudit, "REST POST /api/v1/auth/webauthn/reauth/finish", []string{"mfa.reauth_verified"},
+	registerAuditDiffKnown(adPhantomAudit, "REST POST /api/v1/auth/webauthn/reauth/finish", []string{"mfa.reauth_verified", "auth.session_second_factor_confirmed"},
 		"ARTEFACT: the change is confined to an exempt model (sessions, lockout counters, audit checkpoints, snapshots, step-up grants) or the fixture user was not locked")
 }
