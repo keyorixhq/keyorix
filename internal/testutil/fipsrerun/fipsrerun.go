@@ -24,8 +24,7 @@ func Run(t *testing.T, name, mode string) {
 	if cur := os.Getenv("GODEBUG"); cur != "" {
 		godebug = cur + "," + godebug
 	}
-	// #nosec G204 -- re-runs this test binary with a test name chosen by the calling test
-	cmd := exec.Command(os.Args[0], "-test.run", "^"+name+"$", "-test.v", "-test.count=1")
+	cmd := exec.Command(os.Args[0], "-test.run", "^"+name+"$", "-test.v", "-test.count=1") // #nosec G204 G702 -- re-runs this test binary itself // nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command -- os.Args[0] is this test binary; name is the caller's own test name, never external input
 	cmd.Env = append(os.Environ(), "GODEBUG="+godebug)
 	out, err := cmd.CombinedOutput()
 	s := string(out)
