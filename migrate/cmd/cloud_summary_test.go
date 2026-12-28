@@ -84,3 +84,44 @@ func TestPrintCloudSummary_DryRunCountsPlan(t *testing.T) {
 		t.Fatalf("dry-run summary:\n%s", out)
 	}
 }
+
+// A cloud dry run whose plan holds an error must exit non-zero, as vault's does: otherwise
+// `aws ... && aws ... --apply` chains straight past a plan error.
+func TestCloudDryRun_PlanErrorExitsNonZero(t *testing.T) {
+	t.Setenv(caFileEnv, "")
+	const tok = "kx_pat_abc123rest"
+	api, err := newAPIClient(fakeKeyorixWrites(t, "").URL, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tgt := target.New(api, 1, 1)
+	ctx := context.Background()
+	built, err := plan.BuildPlan(ctx, tgt, []plan.Entry{{SourceKind: "aws", Path: "aws:alpha", Name: "alpha", Value: "v", SourceID: "id-alpha"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := plan.Item{Entry: plan.Entry{SourceKind: "aws", Path: "aws:bad", Name: "bad", SourceID: "id-bad"}, Outcome: plan.Error, Reason: "unreadable"}
+	items := append([]plan.Item{bad}, built...)
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	runErr := runCloudPlan(ctx, tgt, tok, items, built, false, false, "")
+	os.Stdout = orig
+	_ = w.Close()
+	outB, _ := io.ReadAll(r)
+	out := string(outB)
+
+	if runErr == nil {
+		t.Fatalf("cloud dry run with a plan error returned nil, want an error\n%s", out)
+	}
+	if !strings.Contains(out, "1 create, 0 update, 0 skip, 0 conflict, 1 error") {
+		t.Fatalf("dry-run summary:\n%s", out)
+	}
+	if strings.Contains(out, "Dry run only") {
+		t.Fatalf("dry run with a plan error still prints the clean-run line:\n%s", out)
+	}
+}

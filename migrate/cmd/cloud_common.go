@@ -132,6 +132,12 @@ func runCloudPlan(ctx context.Context, tgt *target.Client, keyorixTok string, it
 			}
 		}
 		printSummary(items, nil)
+		// Same rule as vault's dry run: a plan with errors exits non-zero so a chained
+		// `... && ... --apply` does not run past it.
+		if n := report.Summary(items)[plan.Error]; n > 0 {
+			_, _ = fmt.Fprintf(os.Stdout, "\n%s\n", dryRunErrorsLine(n))
+			return fmt.Errorf("dry run found %s; fix them and run again before --apply", countNoun(n, "error"))
+		}
 		_, _ = fmt.Fprintln(os.Stdout, "\nDry run only — pass --apply to execute this plan.")
 		return nil
 	}
