@@ -11,6 +11,15 @@ HB_LOG="$WORKDIR/results/heartbeat.log"
 START_TS="$(date -u +%FT%TZ)"
 SCAN_SHA=""
 
+if [ -f "$WORKDIR/.env" ]; then
+    # shellcheck source=/dev/null
+    set -a; . "$WORKDIR/.env"; set +a
+fi
+# shellcheck source=/dev/null
+. "$WORKDIR/lib-alert.sh"
+# shellcheck source=/dev/null
+. "$WORKDIR/lib-zap.sh"
+
 record_heartbeat() {
     local rc=$?
     echo "$(date -u +%FT%TZ) scan=zap-api start=$START_TS end=$(date -u +%FT%TZ) exit=$rc sha=${SCAN_SHA:-unknown}" >> "$HB_LOG"
@@ -40,7 +49,11 @@ echo "[$(date -u +%FT%TZ)] Starting ZAP API scan (OpenAPI-driven, anonymous, sha
 # applied post-scan by create-issues.sh, so there is one suppression
 # mechanism instead of two. The raw alert now reaches the JSON report
 # unsuppressed; create-issues.sh is what decides not to file it.
-docker run --rm \
+#
+# zap_pass (lib-zap.sh): heap via -z, container memory limit, wall-clock limit.
+# ZAP's own exit code (findings) is ignored as before; a timeout or OOM kill is not.
+rc=0
+zap_pass "zap-api-$TIMESTAMP" \
   --pull never \
   --network keyorix-dast_default \
   -v "$WORKDIR/results:/zap/wrk" \
@@ -50,7 +63,12 @@ docker run --rm \
   -f openapi \
   -r "$(basename "$REPORT")" \
   -J "zap-$TIMESTAMP-$SCAN_SHA.json" \
-  -I || true
+  -z "-Xmx$ZAP_HEAP" \
+  -I || rc=$?
+if [ "$rc" != 0 ]; then
+    zap_pass_failed "API (anonymous)" "$rc"
+    exit 1
+fi
 
 echo "[$(date -u +%FT%TZ)] ZAP done (sha=$SCAN_SHA) — $REPORT"
 if [ -x "$WORKDIR/create-issues.sh" ]; then
