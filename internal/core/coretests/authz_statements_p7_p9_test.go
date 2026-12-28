@@ -15,9 +15,8 @@ import (
 // that match re and are not allowed by ok.
 func fieldsMatching(v any, re *regexp.Regexp, ok func(name string) bool) []string {
 	var out []string
-	rt := reflect.TypeOf(v)
-	for i := 0; i < rt.NumField(); i++ {
-		n := rt.Field(i).Name
+	for f := range reflect.TypeOf(v).Fields() {
+		n := f.Name
 		if re.MatchString(n) && !ok(n) {
 			out = append(out, n)
 		}
@@ -61,7 +60,7 @@ func TestP7_MachineIdentityHasNoPasswordMFAOrLogin(t *testing.T) {
 func TestP9_MachinesAreNotInvited(t *testing.T) {
 	t.Parallel()
 	assert.Empty(t, p9Check(models.ProjectInvitation{}), "ProjectInvitation may name a machine only as the inviter")
-	_, hasEmail := reflect.TypeOf(models.ProjectInvitation{}).FieldByName("Email")
+	_, hasEmail := reflect.TypeFor[models.ProjectInvitation]().FieldByName("Email")
 	assert.True(t, hasEmail, "an invitation is addressed to an email")
 
 	// The mutation: a model with an invitee machine reference is flagged.

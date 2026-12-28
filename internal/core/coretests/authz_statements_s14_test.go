@@ -2,6 +2,7 @@ package coretests
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"testing"
 
@@ -24,11 +25,8 @@ func s14Holders(t *testing.T, perms func(role string) []string) []string {
 	t.Helper()
 	var holders []string
 	for _, role := range s14SeededRoles {
-		for _, p := range perms(role) {
-			if p == "connect.read" {
-				holders = append(holders, role)
-				break
-			}
+		if slices.Contains(perms(role), "connect.read") {
+			holders = append(holders, role)
 		}
 	}
 	sort.Strings(holders)
