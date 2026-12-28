@@ -80,7 +80,7 @@ func TestSCIMOpsFaultSweep(t *testing.T) {
 			for nth := 1; nth <= n; nth++ {
 				for kind := range 3 {
 					total++
-					data := []byte{byte(opIdx), byte(mi >> 8), byte(mi), byte(nth - 1), byte(kind)}
+					data := encodeLegacyFuzzOp(opIdx, mi, nth, byte(kind))
 					t.Run(fmt.Sprintf("%s/%x", key, data), func(t *testing.T) {
 						runOneFuzzIterationWithWorlds(t, data, ref, w, func(oracleInput) { fired++ })
 					})
