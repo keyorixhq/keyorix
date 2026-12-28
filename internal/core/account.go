@@ -595,7 +595,9 @@ func (c *KeyorixCore) applyNewPassword(ctx context.Context, user *models.User, n
 		// Otherwise the outcome stays unknown: the retryable 503 of
 		// commitOutcomeUnknown, which does not claim nothing changed, and the rows
 		// stay unforwarded (a rolled-back row must not reach the off-box mirror).
+		// The revocations still run, fail-closed (revokeOnUnknownPasswordChange).
 		if !c.passwordHashLanded(ctx, user.ID, string(hash)) {
+			c.revokeOnUnknownPasswordChange(ctx, user.ID, ev, keepHash)
 			return commitOutcomeUnknown(err)
 		}
 		c.flushDeliveredAudit(err)
@@ -658,6 +660,57 @@ func (c *KeyorixCore) passwordHashLanded(ctx context.Context, userID uint, hash 
 	}()
 	u, err := c.storage.GetUser(ctx, userID)
 	return err == nil && u != nil && u.PasswordHash == hash
+}
+
+// revokeOnUnknownPasswordChange is the revocation of a password change whose
+// outcome is unknown (commit acknowledgement lost, read-back failed). If the change
+// landed, its session purge committed with it but the PATs and every auth-cache
+// entry are still live, and a PAT minted from a stolen session would outlive a
+// compromise-driven change. So it revokes as if the change landed: the other
+// sessions listed in the transaction are evicted from the auth cache, and every PAT
+// of the user is revoked in its own transaction with an owed
+// user.credentials_revoked row, then evicted. If the change did not land this
+// costs the user a re-login, never a leak. A failed revocation is loud (SECURITY
+// log, EventPasswordChangePATRevokeFailed) and evicts the user's whole auth cache.
+// It never fails the caller, which answers the 503 either way.
+func (c *KeyorixCore) revokeOnUnknownPasswordChange(ctx context.Context, userID uint, ev sessionEvictions, keepHash string) {
+	ev.Hashes = slices.DeleteFunc(ev.Hashes, func(h string) bool { return h == keepHash })
+	c.evictSessionsAndAudit(ctx, userID, ev, evictTombstone, "change_password_outcome_unknown")
+	hashes, settle, err := c.revokePATsOwed(ctx, userID,
+		fmt.Sprintf("revoked all personal access tokens of user %d: their password change was not confirmed by the database (outcome unknown), revoked fail-closed", userID))
+	if err != nil {
+		uid := userID
+		swept := c.evictUserTokenCache(userID)
+		log.Printf("SECURITY: password change for user %d has an unknown outcome, and revoking their personal access tokens failed (per-user auth-cache eviction ran: %t): %v", userID, swept, err)
+		c.writeAuditEventFailed(ctx, EventPasswordChangePATRevokeFailed, &uid, nil, "",
+			fmt.Sprintf("password change for user %d has an unknown outcome (it may have landed), and revoking their personal access tokens FAILED — any PAT minted from a compromised session may remain live, investigate immediately", userID))
+		return
+	}
+	c.invalidateTokenCache(hashes...)
+	settle()
+}
+
+// revokePATsOwed revokes every PAT of userID in one transaction that owes the
+// user.credentials_revoked row (runOwedAuditMutation), with a panic turned into an
+// error. settle appends the owed row; call it after the cache eviction.
+func (c *KeyorixCore) revokePATsOwed(ctx context.Context, userID uint, description string) (hashes []string, settle func(), err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			hashes, settle, err = nil, nil, fmt.Errorf("PAT revocation panicked: %v", panicText(r))
+		}
+	}()
+	settle, err = c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		var rerr error
+		if hashes, rerr = tx.RevokeAllPersonalAccessTokensForUser(ctx, userID); rerr != nil {
+			return rerr
+		}
+		c.writeAuditEventFullOn(ctx, tgt, EventUserCredentialsRevoked, actorPtr(userID), nil, nil, "", description)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return hashes, settle, nil
 }
 
 // revokePATsAfterPasswordChange is RevokeAllPersonalAccessTokensForUser with a

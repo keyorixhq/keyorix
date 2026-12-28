@@ -1289,6 +1289,27 @@ func (ls *LocalStorage) assignGroupRole(ctx context.Context, groupID, roleID uin
 		if err := tx.Create(&groupRole).Error; err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
+		// The same write-then-check as assignUserRole (INFOSEC-LIVENESS-RECHECK-1, C13):
+		// a group grant never commits under a missing or soft-deleted project or
+		// environment (REVIEW-6166 LOW-3).
+		if scope.ProjectID != 0 {
+			live, err := lockLiveParent(tx, &models.Project{}, sqlWhereID, scope.ProjectID)
+			if err != nil {
+				return err
+			}
+			if !live {
+				return storage.Typed(storage.ErrParentDeleted, "cannot grant the role: the project does not exist or is deleted", nil)
+			}
+		}
+		if scope.EnvironmentID != 0 {
+			live, err := lockLiveParent(tx, &models.Environment{}, sqlWhereID, scope.EnvironmentID)
+			if err != nil {
+				return err
+			}
+			if !live {
+				return storage.Typed(storage.ErrParentDeleted, "cannot grant the role: the environment does not exist or is deleted", nil)
+			}
+		}
 		return nil
 	})
 }

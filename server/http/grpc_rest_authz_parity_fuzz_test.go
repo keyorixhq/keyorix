@@ -340,6 +340,10 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 	f.Add([]byte{0, 0, 0, 4, 3, 0}) // read-only grant p0@projA, then create as p0 -> both deny
 	f.Add([]byte{0, 0, 0, 7, 3, 0}) // read-only grant p0@projA, then role-assign as p0 -> both deny
 	f.Add([]byte{2})                // triggers the account-state gate probe (program[0]%4==2)
+	// More wrong-token reads than the failed-token budget allows, then a valid
+	// token's read: the valid token must not be refused on gRPC for the wrong
+	// tokens earlier reads of the same input sent.
+	f.Add(parityBudgetSpendingProgram())
 	f.Add([]byte{})
 
 	f.Fuzz(func(t *testing.T, program []byte) {
@@ -349,6 +353,9 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 		// failed-token budget, which is asked before the lookup, so a spent budget
 		// would refuse a valid token on gRPC (no auth cache) while REST serves it
 		// from its identity cache: a false parity divergence, not an authz one.
+		// One input can hold more wrong-token reads than the budget allows, so
+		// readParity resets it again before every read; this reset covers the
+		// write probes, which skip a ResourceExhausted outcome anyway.
 		resetTokenAuthFailureBudgets()
 
 		// Per-iteration reset: drop fuzz-principal grants. No token-cache flush — the
@@ -420,6 +427,10 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 
 		// readParity drives BOTH surfaces with the same token+secret and asserts parity.
 		readParity := func(tokLabel, token string, sec paritySecret) {
+			// Both reads start from a full budget, so neither surface is refused
+			// for the wrong tokens earlier reads of this input sent. Nothing is
+			// classified away: a refusal of the read itself still counts.
+			resetTokenAuthFailureBudgets()
 			restOK, restVal := restRead(token, sec.ref)
 			grpcOK, grpcVal := grpcRead(token, sec.id)
 			if restOK != grpcOK {
@@ -642,6 +653,7 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 
 			// Positive control: both surfaces must read A now, else the post-suspend check is
 			// vacuous and we skip it (no false positive).
+			resetTokenAuthFailureBudgets()
 			if preR, _ := restRead(tok, w.secA.ref); !preR {
 				return
 			}
@@ -653,6 +665,7 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 				return
 			}
 
+			resetTokenAuthFailureBudgets()
 			restOK, restVal := restRead(tok, w.secA.ref)
 			grpcOK, grpcVal := grpcRead(tok, w.secA.id)
 			// ABSOLUTE: a suspended account must be denied on each surface.
@@ -737,4 +750,17 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 			accountStateParity()
 		}
 	})
+}
+
+// parityBudgetSpendingProgram reads secret A with a garbage token one time more
+// than either transport's failed-token budget allows (10), then reads it as the
+// admin. Before readParity reset the budgets per read, gRPC refused the admin
+// with ResourceExhausted while REST served it from its identity cache.
+func parityBudgetSpendingProgram() []byte {
+	const wrongReads = 11
+	var p []byte
+	for range wrongReads {
+		p = append(p, 2, 1, 0) // read, garbage-token, secret A
+	}
+	return append(p, 2, 2, 0) // read, admin, secret A
 }

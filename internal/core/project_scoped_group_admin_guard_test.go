@@ -25,6 +25,7 @@ func TestDeleteGroup_RefusesLastProjectAdmin(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -51,6 +52,7 @@ func TestDeleteGroup_AllowsWhenAnotherProjectAdminExists(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
@@ -122,6 +124,7 @@ func TestRemoveUserFromGroup_RefusesLastProjectAdminMember(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -149,6 +152,7 @@ func TestRemoveUserFromGroup_AllowsWhenAnotherGroupMemberSurvives(t *testing.T) 
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -182,6 +186,7 @@ func TestDeprovisionSCIMGroup_RefusesLastProjectAdmin(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 

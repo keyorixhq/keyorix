@@ -23,7 +23,8 @@ func TestRevokeUserSessions(t *testing.T) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Session{}, &models.AuditEvent{}, &models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-		&models.Project{}, &models.Environment{})) // the admin-rank ceiling's grant listing joins both (#4025)
+		&models.Project{}, &models.Environment{}, // the admin-rank ceiling's grant listing joins both (#4025)
+		&models.MFAStepUpGrant{})) // the force-logout ends the step-up grants (ADR-135 D3)
 	c := bareCoreForTest(store.NewLocalStorage(db), time.Now)
 	ctx := context.Background()
 
@@ -107,7 +108,8 @@ func TestRevokeUserSessions_EvictsImpersonationSessionsStarted(t *testing.T) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Session{}, &models.AuditEvent{}, &models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.UserRole{}, &models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-		&models.Project{}, &models.Environment{})) // the admin-rank ceiling's grant listing joins both (#4025)
+		&models.Project{}, &models.Environment{}, // the admin-rank ceiling's grant listing joins both (#4025)
+		&models.MFAStepUpGrant{})) // the force-logout ends the step-up grants (ADR-135 D3)
 	c := bareCoreForTest(store.NewLocalStorage(db), time.Now)
 	ctx := context.Background()
 
