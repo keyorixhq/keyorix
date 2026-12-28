@@ -947,6 +947,12 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		if sendAuditUnavailable(w, err) {
 			return
 		}
+		// The change asked to commit and its outcome is unknown (core's
+		// commitOutcomeUnknown): the password may have changed. A retryable 503
+		// whose text does not claim nothing changed, never the 400 of a refusal.
+		if sendStorageUnavailable(w, err) {
+			return
+		}
 		if errors.Is(err, core.ErrIncorrectCurrentPassword) {
 			sendError(w, "Unauthorized", "Current password is incorrect", http.StatusUnauthorized, nil)
 			return

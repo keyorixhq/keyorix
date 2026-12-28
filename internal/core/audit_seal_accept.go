@@ -1169,9 +1169,20 @@ func (c *KeyorixCore) AcceptAuditLoss(ctx context.Context, plan *AuditLossPlan) 
 		// would lower the high-water mark past it. The re-seal walk checks the
 		// rows below the head and the count (resealAuditCheckpoint).
 		pin := plan.chain
-		if why, err := c.auditSealPinProblem(ctx, pin); err != nil {
+		why, err := c.auditSealPinProblem(ctx, pin)
+		if err != nil {
 			return err
-		} else if why != "" {
+		}
+		if why == "" && plan.Resume {
+			// A resume completes the chain its plan walked, not one that grew
+			// since: plan.chain is the head auditLossResumeCheck verified, and
+			// a row appended after it (the head pin alone still passes) would
+			// be certified by the re-seal without any check having read it.
+			if why, err = c.auditSealAppendedProblem(ctx, pin); err != nil {
+				return err
+			}
+		}
+		if why != "" {
 			return fmt.Errorf("accept-loss: the audit chain changed since the plan was made: %s; the seal stays incomplete and reads broken: investigate before re-running", why)
 		}
 		if set.pending {
@@ -1236,6 +1247,21 @@ func (c *KeyorixCore) auditSealPinProblem(ctx context.Context, pin AuditSealCoun
 		return fmt.Sprintf("audit event #%d, the chain head when it was planned, is gone", pin.HeadID), nil
 	case hash != pin.HeadHash:
 		return fmt.Sprintf("audit event #%d, the chain head when it was planned, was rewritten", pin.HeadID), nil
+	}
+	return "", nil
+}
+
+// auditSealAppendedProblem says why the chain holds rows above pin's head
+// ("" when pin's head is still the newest row). A row appended between a
+// resume plan and its apply was read by no check of the plan; refusing it
+// costs the operator a re-run, whose plan walks it.
+func (c *KeyorixCore) auditSealAppendedProblem(ctx context.Context, pin AuditSealCount) (string, error) {
+	head, err := c.storage.MaxAuditEventID(ctx)
+	if err != nil {
+		return "", err
+	}
+	if head > pin.HeadID {
+		return fmt.Sprintf("audit event #%d was appended after #%d, the chain head when it was planned", head, pin.HeadID), nil
 	}
 	return "", nil
 }
