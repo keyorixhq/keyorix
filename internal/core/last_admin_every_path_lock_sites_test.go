@@ -10,13 +10,13 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"slices"
 	"sort"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/testutil/srcpath"
 )
 
 // lastAdminLockSitePaths maps each function that references
@@ -49,15 +49,11 @@ var lastAdminLockSitePaths = map[string][]string{
 func TestLastAdmin_EveryLockSiteHasACrossReplicaPath(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
-	entries, err := os.ReadDir(".")
+	paths, err := srcpath.CoreFamilyGoFiles()
 	require.NoError(t, err)
 	var found []string
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+	for _, path := range paths {
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 		require.NoError(t, err)
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
