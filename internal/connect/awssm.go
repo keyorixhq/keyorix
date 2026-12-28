@@ -45,6 +45,8 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
+
+	"github.com/keyorixhq/keyorix/internal/awstransport"
 )
 
 // smSecretGetter is the slice of the Secrets Manager client the connector uses — an
@@ -100,7 +102,7 @@ func (c *AWSSecretsManagerConnector) client(ctx context.Context) (smSecretGetter
 	if c.newClient != nil {
 		return c.newClient(ctx, c.region)
 	}
-	var opts []func(*awsconfig.LoadOptions) error
+	opts := []func(*awsconfig.LoadOptions) error{awstransport.LoadOption()}
 	if c.region != "" {
 		opts = append(opts, awsconfig.WithRegion(c.region))
 	}
@@ -119,7 +121,8 @@ func (c *AWSSecretsManagerConnector) client(ctx context.Context) (smSecretGetter
 	// awsBaseTransport() is a REAL clone of the SDK's own default transport
 	// (hardened_client.go), via its own exported constructor -- not a
 	// hand-copied approximation, so it tracks the SDK's actual tuning
-	// (including its FIPS-mode TLS curve-preference restriction) automatically.
+	// automatically; its FIPS-mode TLS group list is cleared so the hybrid
+	// post-quantum key exchange stays on (internal/awstransport).
 	return secretsmanager.NewFromConfig(cfg, func(o *secretsmanager.Options) {
 		o.HTTPClient = awsSMHTTPClient()
 	}), nil

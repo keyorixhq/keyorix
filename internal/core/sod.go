@@ -248,7 +248,12 @@ func (c *KeyorixCore) DeleteSoDPolicy(ctx context.Context, actorID, id uint) err
 		return err
 	}
 
-	if actorID != policy.CreatedBy && !isAdminTier {
+	// CreatedBy 0 names nobody (the user purge clears a purged creator to 0), and
+	// every machine-identity request reaches core with actorID 0, so the creator
+	// branch must never match 0: otherwise any machine caller holding system.write
+	// could delete a policy whose creator was purged (REVIEW-6206-DEEP-1 F1).
+	isCreator := policy.CreatedBy != 0 && actorID == policy.CreatedBy
+	if !isCreator && !isAdminTier {
 		c.writeAuditEventFailed(ctx, EventSoDPolicyDeleted, actorPtr(actorID), nil, "",
 			fmt.Sprintf("SoD policy %d delete DENIED: actor %d is neither the creator (%d) nor an admin-tier principal", id, actorID, policy.CreatedBy))
 		return wrapSoDPermissionDenied(fmt.Errorf("%s: %s", i18n.T("ErrorPermissionDenied", nil),

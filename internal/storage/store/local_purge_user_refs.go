@@ -18,9 +18,13 @@
 //     user (audit trail, call log, break-glass review, approval sign-off);
 //     backupfmt.HistoricalReferences lists those with a reason each, and
 //     restore's dangling-reference check skips exactly them.
+//   - ATTRIBUTION: an actor column (created_by, decided_by, ...) that records
+//     who did something and grants that user nothing (UserPurgeAttributions,
+//     with a reason each). Restore does not check these columns.
 //
 // TestUserReferencesAreClassified (backupfmt/user_purge_refs_guard_test.go)
-// fails when a new column referencing a user is in neither list.
+// fails when a new column referencing a user is in none of these lists;
+// TestUserActorColumnsAreClassified does the same for actor columns.
 package store
 
 import (
@@ -64,9 +68,75 @@ type UserPurgeNullification struct {
 // owner authority to whichever user next gets that id. 0 is the codebase's
 // "ownerless" state (ClearProjectSecretOwnership does the same for an offboarded
 // member); restore's dangling check skips 0 and still refuses any other value.
+//
+// sod_policies.created_by: the creator may delete the policy without being
+// admin-tier (core DeleteSoDPolicy), and deleting a policy loosens a preventive
+// control. Machine identities reach core with actor id 0, so 0 is not "nobody"
+// by itself: core DeleteSoDPolicy refuses the creator branch when CreatedBy is
+// 0, which leaves deletion to admin-tier principals only. Every column listed
+// here needs such a 0 refusal at each place that compares it with the caller.
+//
+// project_memberships.invited_by: the inviter is notified when the invitee
+// becomes active (core notifyMembershipActivated), so a reused id would receive
+// another user's membership and project name. 0 is "nobody to notify".
 func UserPurgeNullifies() []UserPurgeNullification {
 	return []UserPurgeNullification{
 		{&models.SecretNode{}, "owner_id"},
+		{&models.SoDPolicy{}, "created_by"},
+		{&models.ProjectMembership{}, "invited_by"},
+	}
+}
+
+// UserPurgeAttribution is one actor column the user purge keeps on purpose:
+// it names who did something, and nothing reads it as a grant of authority.
+type UserPurgeAttribution struct {
+	Table  string
+	Column string
+	Why    string
+}
+
+// UserPurgeAttributions lists the actor columns (created_by, decided_by, ...) and
+// the polymorphic principal columns that keep a purged user's id after the purge.
+// Each is a bare number with no personal data; the audit trail holds the same
+// fact. A column that some code path reads as authority (the user it names may
+// do more than others) does not belong here: it goes to UserPurgeNullifies.
+func UserPurgeAttributions() []UserPurgeAttribution {
+	const decision = "who decided; a decision record, read by no authorization check"
+	const creator = "who created the row; read by no authorization check"
+	return []UserPurgeAttribution{
+		{"access_requests", "resolved_by", decision},
+		{"access_review_campaigns", "created_by", creator},
+		{"access_review_campaigns", "closed_by", decision},
+		{"access_review_items", "decided_by", decision},
+		{"access_review_items", "principal_id", "snapshot of the reviewed principal (user or group) at campaign open; " +
+			"the review record, removed with its closed campaign by access-review retention"},
+		{"alert_escalation_policies", "created_by", creator},
+		{"anomaly_alerts", "acknowledged_by", decision},
+		{"audit_events", "impersonated_by", "audit_events is append-only and hash-chained; audit retention removes it"},
+		{"break_glass_activations", "reviewed_by", decision},
+		{"break_glass_activations", "revoked_by", decision},
+		{"legal_holds", "placed_by", "lets the placer lift an ACTIVE hold, but the purge never runs while a hold is " +
+			"active (core PurgeExpiredSoftDeletes), so at purge time it names only released holds and grants nothing"},
+		{"legal_holds", "released_by", decision},
+		{"machine_identities", "created_by", "who created the identity; access review only uses it to REFUSE that " +
+			"user reviewing the identity (self-review), so a reused id gains nothing"},
+		{"machine_identity_oidc_bindings", "created_by", creator},
+		{"mfa_reset_requests", "requested_by", "who asked; only used to refuse the requester approving the same " +
+			"request (core mfa_reset.go), and the request is cascaded when its TARGET is purged"},
+		{"mfa_reset_requests", "decided_by", decision},
+		{"project_invitations", "invited_by", "the inviter's authority makes the grants when the invitation is accepted " +
+			"(core applyInvitationGrants, requireInviterActive), so it is not attribution only; kept because 0 would " +
+			"skip requireInviterActive and fail open; a purged inviter is not found, so a pending invitation is " +
+			"refused at accept unless the id is reused first, and it expires after 14 days"},
+		{"rejection_reason_templates", "created_by", creator},
+		{"risk_exceptions", "created_by", "the creator may revoke the exception (tightens, never loosens) and may not " +
+			"approve it; clearing it to 0 would let anyone approve a pending exception nobody answers for (#1529)"},
+		{"risk_exceptions", "approved_by", decision},
+		{"risk_exceptions", "revoked_by", decision},
+		{"secret_acls", "granted_by", "who granted the ACL; read by no authorization check"},
+		{"secret_dependencies", "created_by", creator},
+		{"secret_templates", "created_by", creator},
+		{"setup_tokens", "created_by", "who issued the token; read by no authorization check"},
 	}
 }
 
@@ -140,6 +210,10 @@ func purgeUserReferences(tx *gorm.DB, eligible func() *gorm.DB) error {
 		switch n.Model.(type) {
 		case *models.SecretNode:
 			q = tx.Unscoped().Model(&models.SecretNode{})
+		case *models.SoDPolicy:
+			q = tx.Model(&models.SoDPolicy{})
+		case *models.ProjectMembership:
+			q = tx.Model(&models.ProjectMembership{})
 		default:
 			return fmt.Errorf("user purge: no update path for nullified %T.%s", n.Model, n.Column)
 		}

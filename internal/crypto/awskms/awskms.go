@@ -12,6 +12,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/keyorixhq/keyorix/internal/awstransport"
 	keyorixcrypto "github.com/keyorixhq/keyorix/internal/crypto"
 )
 
@@ -62,7 +63,7 @@ func New(ctx context.Context, keyID string, encContext map[string]string, allowF
 	if keyID == "" {
 		return nil, fmt.Errorf("aws-kms: kms_key_id is required")
 	}
-	cfg, err := config.LoadDefaultConfig(ctx)
+	cfg, err := config.LoadDefaultConfig(ctx, awstransport.LoadOption())
 	if err != nil {
 		return nil, fmt.Errorf("aws-kms: load AWS config: %w", err)
 	}

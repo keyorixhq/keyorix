@@ -19,9 +19,13 @@ interactive session **without a second factor** is denied access to that project
 scoped resources, even when the deployment-wide policy is off.
 
 - **Model:** `Project.RequireMFA bool` (additive column, default false). Toggled
-  via `PUT /api/v1/projects/{id}` with `{"require_mfa": true|false}` (gated by the
-  same `secrets.write`-on-project authorization as other project edits); a nil
-  field leaves it unchanged. The toggle is audited
+  via `PUT /api/v1/projects/{id}` with `{"require_mfa": true|false}`. **Corrected
+  2026-12-28**: changing `require_mfa` needs `roles.assign` at the project, not
+  only the `secrets.write` that other project edits need, so a plain writer
+  cannot switch the project's MFA enforcement off; this is stricter than the text
+  said, and `TestProjectService_UpdateRequireMFANeedsRolesAssign`
+  (`server/grpc/services/project_service_test.go`) pins it. A nil field leaves
+  it unchanged. The toggle is audited
   (`project.mfa_requirement_enabled|disabled`).
 - **Enforcement** lives at the HTTP authorization layer, where the request's
   interactivity is known. `ProjectMFABlocked` denies (403 `ProjectMFARequired`)

@@ -16,4 +16,7 @@
   the default against one whole-table batch, with altered/deleted rows on every boundary and
   v1/v2 retention-anchored prefixes).
   **Not covered**: a caller that opens its own transaction and hands this package a `*DB`
-  inside it (no such caller exists: `OpenSQLiteReadOnly`/`OpenPostgres*` own the pool).
+  inside it (`OnQuerier`). One caller does, deliberately: `admin restore` verifies the archive
+  inside its own uncommitted load transaction (server/admin restore_verify_before_install.go),
+  where the snapshot is the load's own and no concurrent writer exists; every other caller
+  uses `OpenSQLiteReadOnly`/`OpenPostgres*`, which own the pool.

@@ -15,13 +15,14 @@ import (
 	sqlite "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 )
 
-// TestAdminRestore_BrokenPostInstallVerdictExitsOneAndKeepsDatabase: a backup
-// of a database whose signed audit chain was edited restores (the backup only
-// warns), and the automatic verify-audit after the install says BROKEN. The
-// restore then exits 1 and leaves the restored database in place for the
-// operator to investigate: it is neither reported as a good restore nor rolled
-// back.
-func TestAdminRestore_BrokenPostInstallVerdictExitsOneAndKeepsDatabase(t *testing.T) {
+// TestAdminRestore_BrokenArchiveRefusedBeforeInstall: a backup of a database
+// whose signed audit chain was edited is taken (the backup only warns), and
+// the restore's verification of the archive's chain, inside the load and
+// before install, says BROKEN (AUDIT D3). The restore is refused: nothing is
+// installed, so the target database is never created, and the refusal names
+// the verdict. Until AUDIT D3 the restore installed the archive and only then
+// exited 1, the tampered database already in place.
+func TestAdminRestore_BrokenArchiveRefusedBeforeInstall(t *testing.T) {
 	resetBackupRestoreFlags(t)
 	require.NoError(t, i18n.InitializeForTesting())
 	t.Setenv("KEYORIX_MASTER_PASSWORD", "test-passphrase-1234")
@@ -63,24 +64,15 @@ func TestAdminRestore_BrokenPostInstallVerdictExitsOneAndKeepsDatabase(t *testin
 
 	out, err := captureStdout(t, func() error { return runAdminRestore(nil, nil) })
 	require.Error(t, err, "output was:\n%s", out)
-	var exit *exitCodeError
-	require.True(t, errors.As(err, &exit), "want an exit-code error, got %T: %v", err, err)
-	require.Equal(t, 1, exit.code)
-	require.Contains(t, err.Error(), "do not trust this restore")
+	require.True(t, isRestoreChainRefusal(err), "want the pre-install chain refusal, got %T: %v", err, err)
+	require.Contains(t, err.Error(), "refusing to restore: the archive's audit chain is BROKEN")
 	require.Contains(t, out, "verify-audit on the restored database: BROKEN")
-	require.NotContains(t, out, "verify-audit on the restored database: VALID")
+	require.NotContains(t, out, "Restored ")
 
-	// The restored database stays in place, holding the archive's rows.
+	// Nothing was installed: the target database was never created.
 	_, err = os.Stat(dstDBPath)
-	require.NoError(t, err, "the restored database must be kept")
-	restored, err := gorm.Open(sqlite.Open(dstDBPath), &gorm.Config{})
+	require.True(t, errors.Is(err, os.ErrNotExist), "a refused restore must not install a database: %v", err)
+	staged, err := filepath.Glob(filepath.Join(dstDir, "*restore*"))
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		if s, e := restored.DB(); e == nil {
-			_ = s.Close()
-		}
-	})
-	var desc string
-	require.NoError(t, restored.Raw("SELECT description FROM audit_events WHERE id = 1").Scan(&desc).Error)
-	require.Equal(t, "forged by a database writer", desc, "the kept database is the restored one")
+	require.Empty(t, staged, "no staged or journal file may be left behind")
 }

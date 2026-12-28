@@ -122,7 +122,7 @@ if starts_with "$NEW_PW"; then fail "the server started with the NEW passphrase 
 grep -qiE 'passphrase|unwrap' "$d/server.log" || { tail -5 "$d/server.log" >&2; fail "the refusal of the NEW passphrase did not mention the passphrase"; }
 export KEYORIX_MASTER_PASSWORD="$OLD_PW"
 srv_start "$I" "$P"
-verify_seed "$I" "$P"
+DRILL_CREDENTIALS_ENDED=1 verify_seed "$I" "$P" # the restore ended the archive's credentials
 out="$(cli "$I" "$P" secret list)" || fail "secret list failed after the restore"
 if grep -q 'post-kek-marker' <<<"$out"; then fail "the write made after the archive survived the restore"; fi
 out="$(cli "$I" "$P" audit logs --limit 100)" || fail "audit logs failed after the restore"
@@ -151,7 +151,7 @@ try_restore "$NEW_PW" "$EXT/post-kek.tar.gz" ${RB[@]+"${RB[@]}"}
 if starts_with "$OLD_PW"; then fail "the server started with the OLD passphrase after B1 was restored"; fi
 export KEYORIX_MASTER_PASSWORD="$NEW_PW"
 srv_start "$I" "$P"
-verify_seed "$I" "$P"
+DRILL_CREDENTIALS_ENDED=1 verify_seed "$I" "$P" # the restore ended the archive's credentials
 out="$(cli "$I" "$P" secret list)" || fail "secret list failed after restoring B1"
 grep -q 'post-kek-marker' <<<"$out" || fail "the marker write is missing after restoring B1"
 srv_stop "$I"

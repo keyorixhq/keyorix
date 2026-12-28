@@ -30,7 +30,8 @@ journal"). Older releases (v0.96.x and earlier) installed the archive's key file
    `<path>.restoring-<random>`, and so is the key-set manifest that records them
    (`keyset.manifest.json`: their SHA-256 hashes, one generation past the replaced
    manifest). On SQLite the whole restored database is also built and loaded at
-   `<db>.restoring-<timestamp>`. The live files are not touched. Without
+   `<db>.restoring-<timestamp>`, its audit chain is verified and the credentials it carries
+   are ended (see "Before install" below). The live files are not touched. Without
    `--overwrite-existing` an existing `keyset.manifest.json` is refused at the checks, like
    an existing key file.
 3. **Journal.** Every directory holding a staged file is fsynced, then
@@ -40,7 +41,9 @@ journal"). Older releases (v0.96.x and earlier) installed the archive's key file
 4. **Commit point.**
    - PostgreSQL: one transaction empties the target's tables (`--overwrite-existing`),
      loads the archive, runs the mandatory checks (row counts, dangling references),
-     resyncs the id sequences and records the journal's token in `system_metadata`.
+     verifies the archive's audit chain and ends the credentials it carries (see "Before
+     install" below), resyncs the id sequences and records the journal's token in
+     `system_metadata`.
    - SQLite: the journal itself. It is written only once every staged file is complete.
 5. **Install.** Every entry is checked first (see "Recovery refuses" below). Then each
    staged file is renamed over its target, the key files first, then the manifest, then
@@ -50,8 +53,10 @@ journal"). Older releases (v0.96.x and earlier) installed the archive's key file
 6. **Finish.** The `admin.restore_completed` audit event (and
    `admin.restore_rollback_override` under `--allow-rollback`), the rollback-protection
    witness, the encryption of any plaintext notification-channel URL a v0.95.x archive
-   carried (a failure there keeps the journal, so `--recover` runs it again), removal of the
-   journal, then the automatic `verify-audit`. The audit events are
+   carried (a failure there keeps the journal, so `--recover` runs it again), then removal of
+   the journal. `admin.restore_completed` says whether the archive's credentials were ended;
+   `--keep-credentials` and `--forensic-keyless-verify` each add an event of their own
+   (`admin.restore_credentials_kept`, `admin.restore_forensic_keyless_verify`). The audit events are
    written before the journal is removed, so a crash between the two makes `--recover`
    write them a second time: the trail can show the same restore twice, never zero times.
    A failed audit write (the audit database is full or unreachable) also keeps the
@@ -61,6 +66,47 @@ journal"). Older releases (v0.96.x and earlier) installed the archive's key file
    missing events and removes the journal. The same holds for `--recover` itself: its own
    `admin.restore_recovered` event is written before the journal goes, so a failed write
    leaves the journal for the next `--recover`.
+
+## Before install: audit chain and credentials
+
+Both steps run on the loaded rows inside the load (the SQLite staged file, the PostgreSQL
+load transaction), before anything is committed or installed.
+
+**Audit chain.** Restore runs the `verify-audit` walk on the archive's audit chain under the
+checkpoint key unwrapped from the archive's own key files, and prints
+`verify-audit on the restored database: <VERDICT> ... -- checked before install`.
+
+- `BROKEN` is refused: `refusing to restore: the archive's audit chain is BROKEN (...) --
+  nothing was installed`, exit 1. The live database and key files stay as they were (a
+  populated target gets one `admin.restore_refused` event, class `audit-chain`). Restore an
+  earlier archive and investigate this one
+  ([audit-chain-break-runbook.md](audit-chain-break-runbook.md)).
+- `VALID`, `REPAIRED`, `SEALED` and `RESTARTED` are printed and the restore goes on.
+- `INDETERMINATE` for an archive that holds no signed checkpoint at all (a database no keyed
+  server ever served) is printed and the restore goes on: it is a property of the archive.
+- If the checkpoint key cannot be derived, the restore is refused before the walk. With
+  `--forensic-keyless-verify` it walks without the key (checkpoint signatures, retention
+  anchors and seal records go unauthenticated), still refuses `BROKEN`, and records
+  `admin.restore_forensic_keyless_verify`. The flag covers only that case.
+
+**Credentials.** By default the restore ends every credential the archive carried:
+
+| Ended | How |
+|---|---|
+| sessions, password-reset rows, MFA challenges, WebAuthn ceremonies, step-up tokens and grants, SSO login states | deleted |
+| personal access tokens, machine credentials, service-account tokens | revoked |
+| unused MFA recovery codes | marked used |
+| setup links not yet used | expired |
+
+Dynamic-secret leases are not touched. Users sign in again (TOTP and WebAuthn enrolments
+stay); personal access tokens and machine credentials are issued again. Restore prints the
+counts (`Ended the credentials the archive carried: ...`). Without this, a token revoked or a
+recovery code used after the backup became valid again, and anyone holding a copy of the
+archive held live credentials.
+
+`--keep-credentials` keeps them as the archive had them (a byte-faithful move, for example
+SQLite to PostgreSQL with the clients' tokens unchanged) and records
+`admin.restore_credentials_kept`.
 
 **Progress.** While the data loads (step 2 on SQLite, step 4 on PostgreSQL) restore prints
 a line on stderr at every table boundary and every 10 seconds inside a large table, so a
@@ -238,10 +284,9 @@ installed. Do not delete the journal and start the server on the files as they a
 - A restore that failed or was rolled back writes no audit event of its own (a rollback by
   `--recover` writes `admin.restore_recovered`). The chain is the one that was live.
 - A completed restore leaves the archive's chain plus `admin.restore_completed` (and the
-  rollback-override event), and `verify-audit` runs automatically. A `BROKEN` verdict
-  fails the command but does not undo the restore: the restored data is in place, and
-  the archive is the thing to investigate
-  ([audit-chain-break-runbook.md](audit-chain-break-runbook.md)).
+  events of the opt-out flags). The archive's chain was verified before install, so a
+  `BROKEN` archive is never installed. `--recover` of a journal written by an older
+  binary, which verified only after install, still runs that check after rolling forward.
 - Every restore moves the restored `audit_events` id past the archive's retention anchor
   (to its RowID-1 at least), with or without `--allow-rollback`. An archive whose audit
   table a purge emptied holds the anchor but no row; without the floor the restore's own

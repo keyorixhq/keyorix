@@ -169,7 +169,7 @@ func TestPurgeDeletedUsersBefore_RemovesEveryUserPurgeCascade(t *testing.T) {
 						// seed with a distinct ref so unique columns differ, then point it at uid
 						id := seedRowReferencing(t, db, n.Model, n.Column, uid+uint(i)*1000)
 						require.NoError(t, db.Table(table).Where("id = ?", id).Update(n.Column, uid).Error)
-						if i == 1 {
+						if i == 1 && db.Migrator().HasColumn(n.Model, "deleted_at") {
 							require.NoError(t, db.Table(table).Where("id = ?", id).
 								Update("deleted_at", time.Now().UTC().AddDate(0, 0, -1)).Error)
 						}
