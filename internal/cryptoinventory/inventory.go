@@ -43,6 +43,9 @@ type Inputs struct {
 	SAML                []SAMLInput
 	Database            *DatabaseTLSInput
 	Backup              *BackupInput
+	// SecretExport lists the CLI's encrypted secret export (secretExportAsset).
+	// The server sets it always: the export is a client feature it cannot see.
+	SecretExport bool
 }
 
 // SAMLInput is one SAML provider's IdP metadata (public: entity, endpoints and
@@ -195,6 +198,9 @@ func Build(in Inputs, p Policy, now time.Time) Inventory {
 					"can be recovered from the archive alone. Protect backups like the KEK itself, or supply the shares through shamir_share_env, which is not backed up",
 				in.Backup.ShamirShareFiles))
 		}
+	}
+	if in.SecretExport {
+		assets = append(assets, secretExportAsset())
 	}
 	inv.Notes = append(inv.Notes,
 		"Keyorix signs no JWTs of its own: sessions are opaque tokens stored hashed. JWT keys listed are external issuers' verification keys.")
@@ -502,6 +508,22 @@ func backupAsset(b BackupInput) Asset {
 			"rebuilt from the archive alone, so its encryption cannot be credited", b.ShamirShareFiles)
 	}
 	return a
+}
+
+// secretExportAsset is the encrypted secret export the CLI writes (keyorix
+// secret export --format encrypted-json, or --encrypt-for). The server always
+// lists it: any user who can read secrets can write such a file, and the server
+// cannot know whether one exists. Each file's AES-256-GCM key is wrapped to the
+// recipient's RSA public key (at least 2048 bits, enforced by the CLI), so a
+// copied file is open to harvest now, decrypt later. A hybrid post-quantum
+// recipient is planned (ADR-143, R14).
+func secretExportAsset() Asset {
+	return Asset{ID: "secret-export", Name: "Encrypted secret export (CLI)", Class: ClassExportEncryption,
+		Primitive: "pke", Algorithm: "RSA-OAEP-256", KeySizeBits: 2048, Asymmetric: true,
+		Storage: "files written by keyorix secret export --format encrypted-json, wherever the user keeps them; not tracked by the server",
+		Notes: "format keyorix-encrypted-export-v1 (RSA-OAEP-SHA256+AES-256-GCM): the per-file AES-256-GCM key is wrapped to the recipient's " +
+			"RSA public key (2048 bits is the minimum the CLI accepts; larger keys score the same). A copied file can be stored now and opened " +
+			"once RSA falls (harvest now, decrypt later); a hybrid post-quantum recipient is planned (ADR-143)"}
 }
 
 // uniqueAssetIDs renames repeated asset IDs in place (a configuration may repeat

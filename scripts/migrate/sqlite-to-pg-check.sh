@@ -37,6 +37,8 @@
 #   throwaway database a dynamic-secret config points at).
 #   MIGRATE_AUDIT_EVENTS=10000   number of recent audit events to seed (>= 10000)
 #   DRILL_KEEP=1                 keep the work area (see scripts/drills/lib.sh)
+# --keep-credentials on every restore: this check compares every table's checksum and reuses the
+# source's tokens, so it moves the data byte for byte (a restore ends the archive's credentials by default).
 set -euo pipefail
 # shellcheck disable=SC1091 # dynamic path (dirname of BASH_SOURCE); scripts/drills/lib.sh is linted on its own
 source "$(dirname "${BASH_SOURCE[0]}")/../drills/lib.sh"
@@ -288,7 +290,7 @@ step "admin restore into an EMPTY PostgreSQL database (same command, only the co
 pg_target "$DST" "$PDST" "$MIGRATE_PG_DSN_FILE"
 on_pg "$MIGRATE_PG_DSN_FILE"
 T0=$SECONDS
-inst_admin "$DST" restore --input "$EXT/backup.tar.gz" >"$DRILL_DIR/restore.log" 2>&1 \
+inst_admin "$DST" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$DRILL_DIR/restore.log" 2>&1 \
     || { cat "$DRILL_DIR/restore.log" >&2; fail "admin restore into PostgreSQL failed"; }
 ok "restore took $((SECONDS - T0))s"
 grep -q 'VALID' "$DRILL_DIR/restore.log" || { cat "$DRILL_DIR/restore.log" >&2; fail "restore output does not show verify-audit VALID"; }
@@ -443,7 +445,7 @@ grep -q 'type: sqlite' "$DRILL_DIR/$BACK/keyorix.yaml" || fail "the SQLite targe
 cp -R "$DRILL_DIR/$SRC/certs" "$DRILL_DIR/$BACK/certs"
 cp -R "$DRILL_DIR/$SRC/secrets" "$DRILL_DIR/$BACK/secrets"
 on_sqlite
-inst_admin "$BACK" restore --input "$EXT/backup-pg.tar.gz" >"$DRILL_DIR/restore-back.log" 2>&1 \
+inst_admin "$BACK" restore --keep-credentials --input "$EXT/backup-pg.tar.gz" >"$DRILL_DIR/restore-back.log" 2>&1 \
     || { cat "$DRILL_DIR/restore-back.log" >&2; fail "admin restore of the PostgreSQL archive into SQLite failed"; }
 grep -q 'VALID' "$DRILL_DIR/restore-back.log" || { cat "$DRILL_DIR/restore-back.log" >&2; fail "restore output does not show verify-audit VALID"; }
 ok "restore's own verify-audit said VALID"
@@ -492,7 +494,7 @@ inst_bg() {
 # <pattern>. Returns 1 if the restore ran to completion before the pattern appeared.
 kill_restore_at() {
     local inst="$1" pattern="$2" log="$DRILL_DIR/kill-$1.log"
-    inst_bg "$inst" "$log" "$DRILL_SERVER_BIN" admin restore --input "$EXT/backup.tar.gz" --config ./keyorix.yaml
+    inst_bg "$inst" "$log" "$DRILL_SERVER_BIN" admin restore --keep-credentials --input "$EXT/backup.tar.gz" --config ./keyorix.yaml
     for _ in $(seq 1 4000); do
         grep -q "$pattern" "$log" 2>/dev/null && break
         kill -0 "$BG_PID" 2>/dev/null || break
@@ -550,7 +552,7 @@ failure_leg() {
         || fail "the SQLite source changed while a restore was killed"
     ok "no key file installed, no row committed, the SQLite source file is untouched"
 
-    if inst_admin "$inst" restore --input "$EXT/backup.tar.gz" >"$DRILL_DIR/rerun-$inst.log" 2>&1; then
+    if inst_admin "$inst" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$DRILL_DIR/rerun-$inst.log" 2>&1; then
         fail "a restore was accepted while a killed restore's journal was unresolved"
     fi
     grep -q -- '--recover' "$DRILL_DIR/rerun-$inst.log" \
@@ -569,12 +571,12 @@ failure_leg() {
 
     case "$mode" in
         overwrite)
-            inst_admin "$inst" restore --input "$EXT/backup.tar.gz" --overwrite-existing >"$DRILL_DIR/restart-$inst.log" 2>&1 \
+            inst_admin "$inst" restore --keep-credentials --input "$EXT/backup.tar.gz" --overwrite-existing >"$DRILL_DIR/restart-$inst.log" 2>&1 \
                 || { cat "$DRILL_DIR/restart-$inst.log" >&2; fail "restore --overwrite-existing after --recover failed"; }
             ;;
         cleanup)
             restore_cleanup "$inst"
-            inst_admin "$inst" restore --input "$EXT/backup.tar.gz" >"$DRILL_DIR/restart-$inst.log" 2>&1 \
+            inst_admin "$inst" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$DRILL_DIR/restart-$inst.log" 2>&1 \
                 || { cat "$DRILL_DIR/restart-$inst.log" >&2; fail "restore into the recreated empty database failed"; }
             ;;
     esac
@@ -610,7 +612,7 @@ refusal_legs() {
 
     # a loaded target: a complete migration into B
     pg_target "$first" "$(drill_port 31)" "$MIGRATE_PG_DSN_FILE2"
-    inst_admin "$first" restore --input "$EXT/backup.tar.gz" >"$DRILL_DIR/ne-first.log" 2>&1 \
+    inst_admin "$first" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$DRILL_DIR/ne-first.log" 2>&1 \
         || { cat "$DRILL_DIR/ne-first.log" >&2; fail "setup: restore into B failed"; }
     mc "$first" table-sums >"$DRILL_DIR/ne-before.sums" || fail "table-sums on the loaded target"
     ok "setup: database B holds a complete migration ($(jq -s 'map(select(.table!="__audit_max_id")) | map(.count) | add' "$DRILL_DIR/ne-before.sums") rows)"
@@ -618,7 +620,7 @@ refusal_legs() {
     # leg 1: a second restore (an instance with no keys, a plain restore) into the non-empty B
     pg_target "$second" "$(drill_port 32)" "$MIGRATE_PG_DSN_FILE2"
     log="$DRILL_DIR/refuse-nonempty.log"
-    if inst_admin "$second" restore --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
+    if inst_admin "$second" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
         fail "a restore into a NON-EMPTY PostgreSQL database was accepted"
     fi
     echo "    non-empty target: refused: $(grep -m1 -iE 'not empty|non-empty|already|existing' "$log" | cut -c1-200)"
@@ -631,7 +633,7 @@ refusal_legs() {
 
     # the same plain restore from the instance that already holds the right keys
     log="$DRILL_DIR/refuse-nonempty-withkeys.log"
-    if inst_admin "$first" restore --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
+    if inst_admin "$first" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
         fail "a second plain restore over a loaded target (same instance) was accepted"
     fi
     mc "$first" table-sums >"$DRILL_DIR/ne-after2.sums" || fail "table-sums after the 2nd refusal"
@@ -644,7 +646,7 @@ refusal_legs() {
     pg_target "$wrongpw" "$(drill_port 33)" "$MIGRATE_PG_DSN_FILE2"
     log="$DRILL_DIR/refuse-wrongpw.log"
     if inst_run "$wrongpw" env KEYORIX_MASTER_PASSWORD="wrong-$(rand_hex 8)" KEYORIX_CONFIG_PATH=./keyorix.yaml \
-        "$DRILL_SERVER_BIN" admin restore --input "$EXT/backup.tar.gz" --config ./keyorix.yaml >"$log" 2>&1; then
+        "$DRILL_SERVER_BIN" admin restore --keep-credentials --input "$EXT/backup.tar.gz" --config ./keyorix.yaml >"$log" 2>&1; then
         fail "a restore with a WRONG master password was accepted"
     fi
     echo "    wrong master password: refused: $(grep -m1 -iE 'password|decrypt|key' "$log" | cut -c1-200)"
@@ -676,7 +678,7 @@ refusal_legs() {
     log="$DRILL_DIR/refuse-otherkeys.log"
     # `encryption init` also migrated the schema, so this refusal comes from the non-empty-schema
     # check; leg 3b below isolates the key check.
-    if inst_admin "$diffkeys" restore --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
+    if inst_admin "$diffkeys" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
         fail "a restore into a target holding its own keys and schema was accepted"
     fi
     echo "    target with other keys: refused: $(grep -m1 -iE 'key|exist|already' "$log" | cut -c1-200)"
@@ -688,7 +690,7 @@ refusal_legs() {
     # can refuse it now. The keys of another instance must never be replaced by the archive's.
     mc "$diffkeys" reset-pg >/dev/null || fail "reset-pg on the other-keys target"
     log="$DRILL_DIR/refuse-otherkeys-noschema.log"
-    if inst_admin "$diffkeys" restore --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
+    if inst_admin "$diffkeys" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
         fail "a restore into an empty database was accepted although the target holds its own, different keys"
     fi
     echo "    own keys, no schema: refused: $(grep -m1 -iE 'key|exist|already' "$log" | cut -c1-200)"
@@ -719,7 +721,7 @@ overwrite_empty_leg() {
     pg_target "$inst" "$(drill_port 35)" "$MIGRATE_PG_DSN_FILE2"
     on_pg "$MIGRATE_PG_DSN_FILE2"
     mc "$inst" reset-pg >/dev/null || fail "reset-pg before the overwrite leg"
-    inst_admin "$inst" restore --input "$EXT/backup.tar.gz" --overwrite-existing >"$DRILL_DIR/overwrite-empty.log" 2>&1 \
+    inst_admin "$inst" restore --keep-credentials --input "$EXT/backup.tar.gz" --overwrite-existing >"$DRILL_DIR/overwrite-empty.log" 2>&1 \
         || { cat "$DRILL_DIR/overwrite-empty.log" >&2; fail "restore --overwrite-existing into an EMPTY target failed"; }
     compare_to_source "$inst"
     ok "restore --overwrite-existing into an empty target: all tables equal the source"

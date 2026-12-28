@@ -279,7 +279,7 @@ func TestJourney_DisasterRecovery(t *testing.T) {
 		}
 	})
 
-	t.Run("a token revoked before backup is still revoked after restore", func(t *testing.T) {
+	t.Run("a token revoked before backup stays revoked, and the restore ends the others", func(t *testing.T) {
 		mEnv := machineEnv(restored, n6RevokedToken)
 		_, err := runCLIRaw(cliBin, mEnv, "secret", "get", "--ref", seeded.ProjectRef)
 		if err == nil {
@@ -294,16 +294,19 @@ func TestJourney_DisasterRecovery(t *testing.T) {
 			t.Errorf("revoked machine token REST read after restore: want exactly %d, got %d", http.StatusUnauthorized, restEnv.StatusCode)
 		}
 
-		// Positive control: n6ControlToken was issued for the SAME machine
-		// identity BEFORE the backup and never revoked -- it must still
-		// succeed after restore. Without this, the denial above could just
-		// as easily mean the restored route/credentials wiring is broken
-		// generally, not that revocation specifically survived. Issued
-		// before backup (not fresh after restore), so this actually proves
-		// a pre-existing credential survives backup/restore.
+		// n6ControlToken was issued for the SAME machine identity BEFORE the
+		// backup and never revoked: the restore ends every credential the
+		// archive carried (REDTEAM D-2, ASBUILT-1 3(b)), so it is denied too.
+		// The wiring control is restoredToken, a login after the restore,
+		// which reads the restored secrets above.
 		controlEnv := machineEnv(restored, n6ControlToken)
-		if _, err := runCLIRaw(cliBin, controlEnv, "secret", "get", "--ref", seeded.ProjectRef); err != nil {
-			t.Errorf("positive control: a pre-existing, non-revoked token for the same machine identity was denied after restore -- restored credential wiring itself is broken, not just revocation")
+		if _, err := runCLIRaw(cliBin, controlEnv, "secret", "get", "--ref", seeded.ProjectRef); err == nil {
+			t.Fatal("a token issued before the backup still read a secret after restore (the restore must end it)")
+		}
+		ctlRest := restCall(t, restored, n6ControlToken, http.MethodGet,
+			"/api/v1/secrets/value?ref="+url.QueryEscape(seeded.ProjectRef), nil)
+		if ctlRest.StatusCode != http.StatusUnauthorized {
+			t.Errorf("pre-backup machine token REST read after restore: want exactly %d, got %d", http.StatusUnauthorized, ctlRest.StatusCode)
 		}
 	})
 

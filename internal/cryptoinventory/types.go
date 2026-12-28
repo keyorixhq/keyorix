@@ -33,6 +33,9 @@ const (
 	ClassDatabaseTLSCert Class = "database-tls-certificate"
 	// ClassBackupEncryption is the protection applied to a backup archive.
 	ClassBackupEncryption Class = "backup-encryption"
+	// ClassExportEncryption is the protection applied to a secret export file
+	// written by the CLI (keyorix secret export --format encrypted-json).
+	ClassExportEncryption Class = "export-encryption"
 )
 
 // Risk levels.

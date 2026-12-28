@@ -1,0 +1,1 @@
+internal/testutil/fipsrerun	none	-	PQC-MINIMUM-1 (2026-12-28): test-only helper that re-runs one test of the current test binary in a child process under GODEBUG=fips140=on/only and requires --- PASS plus fips140.Enabled=true in its output; imported only by *_test.go files	test-helper

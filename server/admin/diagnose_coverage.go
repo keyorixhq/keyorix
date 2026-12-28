@@ -48,6 +48,7 @@ var BootCoverage = map[string]BootStepCoverage{
 	"checkTransportTLSPosture":                        {Check: "transport security"},
 	"enforceCleartextRule":                            {Check: "transport security"},
 	"r.check":                                         {Via: "bootRefusals"},
+	"bootRefusals/encryption at rest":                 {Check: "encryption at rest"},
 	"bootRefusals/key file security":                  {Check: "key file security"},
 	"bootRefusals/secret file security":               {Check: "secret file security"},
 	"bootRefusals/scim":                               {Check: "scim"},
