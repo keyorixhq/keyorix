@@ -43,6 +43,9 @@ var diagnoseBootChecks = []diagnoseBootCheck{
 	{"FIPS self-test", noGrace(func(*config.Config) error { return encryption.BootFIPSSelfTest() })},
 	// server/main.go: the locale files and settings (i18n.Initialize).
 	{"i18n", noGrace(func(cfg *config.Config) error { return i18n.Initialize(cfg) })},
+	// bootRefusals "encryption at rest" (REDTEAM D-6): encryption off without
+	// storage.encryption.insecure_disable_encryption_at_rest.
+	{"encryption at rest", noGrace(func(cfg *config.Config) error { return cfg.Storage.Encryption.CheckAtRestOptOut() })},
 	// bootRefusals "key file security": key material readable beyond its owner.
 	{"key file security", bootchecks.KeyFilePermissions},
 	// bootRefusals "secret file security": the files behind KEYORIX_*_FILE secrets.
