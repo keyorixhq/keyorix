@@ -56,7 +56,7 @@ internal/core	TestLastUsedWritesStoreUTC	9.6
 internal/core	TestConcurrency_DeleteGroup_ExactlyOneOfTwoAdminGroupsRemoved	9.5
 internal/core	TestConcurrency_ApproveAccessRequestWithExpiry_ThresholdRace	9.4
 internal/core	TestCreateUserStoresOneTimePasswordExpiryAsUTC	9.3
-internal/core	FuzzUpgradeMigrationPostgres	9.2
+internal/core	TestUpgradeMigrationPostgres	9.2
 internal/core	TestSessionMintAndRefreshStoreLastSeenAsUTC	9.2
 internal/core	FuzzFakeClockExtremes	9.0
 internal/core	TestConcurrency_AssignUserRole_SoDGrantRace	9.0
@@ -85,7 +85,7 @@ internal/core	TestNamedLockOverlap_RestoreSecretVsDeleteEnvironment_LostLocksRac
 internal/core	TestInterleaveDriver_ReportsBlockedWhenTheFixSerializes_Postgres	6.5
 internal/core	TestStepUpGate_LowerClassification_NeverGated	6.5
 internal/core	TestLockOrder_InProcessLocksFollowDeclaredOrder	6.3
-internal/core	FuzzUpgradeMigration	6.1
+internal/core	TestUpgradeMigration	6.1
 internal/core	TestSecurityMutationAudit_UpdateSharePermission_ByDirection	6.0
 internal/core	TestUpdateUser_DeactivationCleanupFailure_AuditedAfterCommit	6.0
 internal/core	TestReplaceUserRoleSet_SelfReplaceCommit2CeilingFault_IsRetrySafe	5.8
