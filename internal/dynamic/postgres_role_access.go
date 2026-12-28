@@ -48,7 +48,7 @@ func grantAdminAccessToRole(ctx context.Context, conn *pgx.Conn, ident string) e
 	if major, ok := postgresMajorVersion(conn); ok && major < postgresRoleMembershipOptionsMin {
 		return nil
 	}
-	_, err := conn.Exec(ctx, fmt.Sprintf("GRANT %s TO CURRENT_USER WITH INHERIT TRUE, SET TRUE", ident))
+	_, err := conn.Exec(ctx, fmt.Sprintf("GRANT %s TO CURRENT_USER WITH INHERIT TRUE, SET TRUE", ident)) // nosemgrep: go.lang.security.audit.sqli.pgx-sqli.pgx-sqli -- DDL cannot be parameterized; ident is the already-quoted identifier of the role this connection just created, never request input
 	if err == nil {
 		return nil
 	}
