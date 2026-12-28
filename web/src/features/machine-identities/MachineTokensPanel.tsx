@@ -26,7 +26,9 @@ export const AGENT_TOKEN_MAX_DAYS = 90;
 
 const lifetimeOptionsFor = (identityType?: MachineIdentityType) =>
     identityType === 'agent'
-        ? LIFETIME_OPTIONS.filter((o) => o.value !== 'never' && (o.value === '' || Number(o.value) <= AGENT_TOKEN_MAX_DAYS))
+        ? LIFETIME_OPTIONS.filter(
+              (o) => o.value !== 'never' && (o.value === '' || Number(o.value) <= AGENT_TOKEN_MAX_DAYS)
+          )
         : LIFETIME_OPTIONS;
 
 const lifetimeRequest = (lifetime: string): { expiresInDays?: number; neverExpires?: boolean } =>
