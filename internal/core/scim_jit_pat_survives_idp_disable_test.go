@@ -13,7 +13,7 @@ import (
 // TestJITOffboardingGap_PATSurvivesSCIMDeactivation pins the SCIM offboarding contract
 // for an account the IdP JIT-provisioned through SSO (external_id `sso:<provider>:<sub>`;
 // threat model SCIM-7; operator text in CONFIGURATION.md "Offboarding an SSO / JIT
-// account" and docs/configuration.d/sso__providers__scim_offboarding.md).
+// account" and docs/CONFIGURATION.md, section `sso.providers.scim_offboarding`).
 //
 // key_off (the default, unchanged since #3493): SCIM does not manage the account. A SCIM
 // active=false (PUT/PATCH) or DELETE is refused as "not a SCIM-managed account", changes
