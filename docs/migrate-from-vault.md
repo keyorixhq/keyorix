@@ -74,16 +74,18 @@ Add `read` on `secret/data/<path>/*` and `read` plus `list` on `secret/metadata/
 Read the plan (`create`, `update`, `skip`, `conflict`) and the summary line: it must say
 `0 error`. A dry run that found errors ends its output with `N errors, nothing written` and then
 an `Error: dry run found N errors; ...` line on stderr, and exits non-zero (1), so a script can
-chain it with `--apply`; a clean dry run exits 0. `--apply` itself exits 0 even when some items
-failed ([#6107](https://github.com/keyorixhq/keyorix/issues/6107)), and its summary line counts
-the plan, not the writes ([#6118](https://github.com/keyorixhq/keyorix/issues/6118)): an item
-whose write failed (HTTP 429, a 5xx, `toolarge`) is still counted under `create` or `update`, so
-`0 error` on that line does not mean every item was written. Count the failures from the report
-instead: `jq -s 'map(select(.outcome=="error")) | length' migration-report.json` must print `0`
-(or, on the output, `grep -cE '^(error|toolarge) '` must print `0`). A value above Keyorix's
-default `max_secret_size` (64 KiB) but at most 1 MiB is `create` in the dry run, with a warning
-in its reason; if the server refuses it on `--apply`, it shows as `toolarge`, is not written, a
-notice line follows the summary, and it stays counted under `create`. A value above 1 MiB, the
+chain it with `--apply`; a clean dry run exits 0. `--apply` exits non-zero (1) when any item
+failed, lists each one under `Failed items:` and ends on `N items failed, M written`
+([#6107](https://github.com/keyorixhq/keyorix/issues/6107)). Its summary line counts what was
+written, not what was planned ([#6118](https://github.com/keyorixhq/keyorix/issues/6118)): an item
+whose write failed (HTTP 429, a 5xx, `toolarge`, a network error) is counted under `error`, not
+under the `create` or `update` it was planned as, so `0 error` on that line means every item was
+written. The report is a cross-check, not a requirement:
+`jq -s 'map(select(.outcome=="error")) | length' migration-report.json` prints the same number
+as the `error` count (on the output, `grep -cE '^(error|toolarge) '` does too). A value above
+Keyorix's default `max_secret_size` (64 KiB) but at most 1 MiB is `create` in the dry run, with a
+warning in its reason; if the server refuses it on `--apply`, it shows as `toolarge`, is not
+written, is counted under `error`, and a notice line follows the summary. A value above 1 MiB, the
 hard maximum no server configuration can raise, is a plan-time `error` shown as `toolarge`: it
 is counted under `error` and the dry run exits 1. A server on the default rate limit (50 requests/s, burst 100) answers a migration
 of a few hundred secrets with `HTTP 429` for many items, and the tool does not retry
@@ -474,9 +476,9 @@ the four payments secrets are readable in the mapped environment (HTTP 200) and 
 **Where the documented flow did not hold as written** (fixed in this page unless an issue is
 named): the Vault token of step 2 cannot do step 4 (above); the migration token of step 3 cannot
 run `plan-access` (above); the last line of a failing dry run; how a value over
-`max_secret_size` shows up; the summary line of `--apply`, which counts failed writes under
-`create`/`update` ([#6118](https://github.com/keyorixhq/keyorix/issues/6118); the page now
-says to count failures from the report); the scan policy ([#6105](https://github.com/keyorixhq/keyorix/issues/6105)) and the silent empty
+`max_secret_size` shows up; the summary line of `--apply`, which counted failed writes under
+`create`/`update` ([#6118](https://github.com/keyorixhq/keyorix/issues/6118); fixed, the line
+now counts failed writes under `error`); the scan policy ([#6105](https://github.com/keyorixhq/keyorix/issues/6105)) and the silent empty
 plan ([#6104](https://github.com/keyorixhq/keyorix/issues/6104)); the missing retry on 429
 ([#6106](https://github.com/keyorixhq/keyorix/issues/6106)); the exit code of `--apply`
 ([#6107](https://github.com/keyorixhq/keyorix/issues/6107)).

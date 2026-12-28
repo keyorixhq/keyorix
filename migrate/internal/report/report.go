@@ -123,6 +123,21 @@ func Summary(items []plan.Item) map[plan.Outcome]int {
 	return counts
 }
 
+// ResultSummary counts what an --apply run actually did: each result counts under its plan outcome,
+// except a result whose write failed (any Error: HTTP 429, 413, 5xx, network), which counts under
+// plan.Error, the same outcome ResultLine reports for it.
+func ResultSummary(results []plan.Result) map[plan.Outcome]int {
+	counts := make(map[plan.Outcome]int)
+	for _, res := range results {
+		if res.Error != "" {
+			counts[plan.Error]++
+			continue
+		}
+		counts[res.Item.Outcome]++
+	}
+	return counts
+}
+
 // ValueTooLargeNotice returns a one-line callout for the end-of-run summary when any item was
 // refused at plan time, or rejected at apply time, for exceeding the target's max_secret_size —
 // so that class is visible without reading every "error" line (#2544). results may be nil (a

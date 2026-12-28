@@ -89,6 +89,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'invitation.created': 'Invitation sent',
     'invitation.accepted': 'Invitation accepted',
     'invitation.revoked': 'Invitation revoked',
+    'invitation.accept_signed_in': 'Invitation accepted by a signed-in user',
     'invitation.accept_failed': 'Invitation accept failed',
     'invitation.accept_race_reverted': 'Invitation accept undone: invitation was revoked meanwhile',
     'invitation.accept_race_revoke_failed': 'Invitation accept could not be undone: manual cleanup needed',
