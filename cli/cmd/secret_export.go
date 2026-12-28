@@ -21,6 +21,12 @@ import (
 
 const fmtEncryptedJSON = "encrypted-json"
 
+// exportNotQuantumResistantNote is printed on every encrypted-json export: the
+// file's key is wrapped with RSA only, so a copy kept today can be opened once
+// RSA falls (ADR-143; listed as secret-export in the crypto inventory).
+const exportNotQuantumResistantNote = "NOTE: this encrypted export protects its key with RSA only and is not quantum-resistant: " +
+	"anyone who keeps a copy could decrypt it once large quantum computers exist."
+
 var (
 	exportFormat     string
 	exportOutput     string
@@ -115,6 +121,8 @@ func runSecretExport(_ *cobra.Command, _ []string) (retErr error) {
 
 	if strings.ToLower(format) != fmtEncryptedJSON {
 		fmt.Fprintln(os.Stderr, "WARNING: exported secrets are in plaintext. Handle with care.")
+	} else {
+		fmt.Fprintln(os.Stderr, exportNotQuantumResistantNote)
 	}
 
 	if err := writeExportedSecrets(out, format, fetched, exportEncryptFor, envID); err != nil {
