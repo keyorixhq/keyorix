@@ -156,6 +156,8 @@ func purgeEnvironmentReferences(tx *gorm.DB, eligible func() *gorm.DB) error {
 // environment is gone: a lease that may still hold a credential on the target (the
 // expired-lease sweep revokes it, and a later run takes it), and a config that a
 // kept lease still names.
+//
+// #nosec G101 -- table names and SQL predicates, not credentials.
 var environmentOrphanKeep = map[string]string{
 	"dynamic_secret_leases":  "status IN ('active', 'revoke_failed')",
 	"dynamic_secret_configs": "EXISTS (SELECT 1 FROM dynamic_secret_leases l WHERE l.config_id = dynamic_secret_configs.id)",
