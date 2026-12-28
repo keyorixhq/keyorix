@@ -69,6 +69,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'machine_identity.token_issued': 'Machine token issued',
     'machine_identity.token_rotated': 'Machine token rotated',
     'machine_identity.token_revoked': 'Machine token revoked',
+    'machine_identity.names_listed': 'Machine identity listed secret names',
     'machine_identity.role_granted': 'Machine role granted',
     'machine_identity.role_removed': 'Machine role removed',
     'machine_identity.activated': 'Machine identity activated',

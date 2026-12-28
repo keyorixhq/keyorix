@@ -80,6 +80,10 @@ func (c *KeyorixCore) AgentAccess(ctx context.Context) (*AgentAccess, error) {
 			return nil, err
 		}
 	}
+	c.auditMachineNameListing(ctx, machineNamesListedDetail{ // D-C: one row per view
+		Action: machineNamesListedAgentAccess, Scopes: len(scopes),
+		NamesReturned: len(out.Secrets) + len(out.DynamicConfigs), Truncated: out.Truncated,
+	})
 	return out, nil
 }
 
