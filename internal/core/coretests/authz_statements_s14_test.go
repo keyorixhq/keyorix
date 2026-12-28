@@ -8,23 +8,29 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
 // S14: connect.read is held by exactly the admin and system_admin built-in
 // roles; no other seeded role carries it.
 
+// s14SeededRoles is a floor, not the set checked: the test enumerates every
+// role in the bootstrapped store, so a newly seeded built-in role is covered
+// without editing this list.
 var s14SeededRoles = []string{
 	"admin", "editor", "viewer",
 	"system_admin", "system_auditor", "system_viewer",
 	"project_admin", "project_developer", "project_viewer", "project_auditor",
+	"project_agent", "project_agent_static_values", "alert_operator",
 }
 
-// s14Holders returns the sorted names of the roles in s14SeededRoles whose
-// permission list (as returned by perms) contains connect.read.
-func s14Holders(t *testing.T, perms func(role string) []string) []string {
+// s14Holders returns the sorted names of the roles in roles whose permission
+// list (as returned by perms) contains connect.read.
+func s14Holders(t *testing.T, roles []string, perms func(role string) []string) []string {
 	t.Helper()
 	var holders []string
-	for _, role := range s14SeededRoles {
+	for _, role := range roles {
 		if slices.Contains(perms(role), "connect.read") {
 			holders = append(holders, role)
 		}
@@ -50,12 +56,17 @@ func TestS14_ConnectReadHeldOnlyByAdminRoles(t *testing.T) {
 		return names
 	}
 
-	assert.Equal(t, []string{"admin", "system_admin"}, s14Holders(t, real),
+	var names []string
+	require.NoError(t, st.DB().WithContext(ctx).Model(&models.Role{}).Pluck("name", &names).Error)
+	require.Subset(t, names, s14SeededRoles, "every known built-in role must be seeded")
+
+	assert.Equal(t, []string{"admin", "system_admin"}, s14Holders(t, names, real),
 		"S14: only admin and system_admin may hold connect.read")
 }
 
-// The mutation: a seeded-role table that also gives connect.read to editor must
-// be flagged by the same checker, so the assertion above is not vacuous.
+// The mutation: a seeded-role table that also gives connect.read to editor or
+// to an agent role must be flagged by the same checker, so the assertion above
+// is not vacuous.
 func TestS14_ConnectReadHeldOnlyByAdminRoles_RejectsWiderGrant(t *testing.T) {
 	t.Parallel()
 	wrong := func(role string) []string {
@@ -65,7 +76,16 @@ func TestS14_ConnectReadHeldOnlyByAdminRoles_RejectsWiderGrant(t *testing.T) {
 		}
 		return nil
 	}
-	assert.NotEqual(t, []string{"admin", "system_admin"}, s14Holders(t, wrong))
+	assert.NotEqual(t, []string{"admin", "system_admin"}, s14Holders(t, s14SeededRoles, wrong))
+
+	agent := func(role string) []string {
+		switch role {
+		case "admin", "system_admin", "project_agent":
+			return []string{"connect.read"}
+		}
+		return nil
+	}
+	assert.NotEqual(t, []string{"admin", "system_admin"}, s14Holders(t, s14SeededRoles, agent))
 
 	missing := func(role string) []string {
 		if role == "admin" {
@@ -73,5 +93,5 @@ func TestS14_ConnectReadHeldOnlyByAdminRoles_RejectsWiderGrant(t *testing.T) {
 		}
 		return nil
 	}
-	assert.NotEqual(t, []string{"admin", "system_admin"}, s14Holders(t, missing))
+	assert.NotEqual(t, []string{"admin", "system_admin"}, s14Holders(t, s14SeededRoles, missing))
 }

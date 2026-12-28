@@ -32,7 +32,8 @@ func TestS8_ProjectMFAGateAppliesToSessionsOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Role{}, &models.UserRole{},
 		&models.Permission{}, &models.RolePermission{}, &models.Group{}, &models.GroupRole{},
-		&models.UserGroup{}, &models.Project{}, &models.Environment{}, &models.AuditEvent{}))
+		&models.UserGroup{}, &models.Project{}, &models.Environment{}, &models.AuditEvent{},
+		&models.MachineIdentity{}, &models.MachineIdentityRole{}, &models.SystemMetadata{}))
 
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "alice", AccountState: "active"}).Error)
 	adminRole := &models.Role{Name: "admin", BypassesPermissionChecks: true}
@@ -40,6 +41,16 @@ func TestS8_ProjectMFAGateAppliesToSessionsOnly(t *testing.T) {
 	require.NoError(t, db.Create(&models.UserRole{UserID: 1, RoleID: adminRole.ID}).Error)
 	require.NoError(t, db.Create(&models.Project{ID: 1, Name: "needs-mfa", RequireMFA: true}).Error)
 	require.NoError(t, db.Create(&models.Environment{ID: 10, ProjectID: 1, Name: "prod"}).Error)
+
+	// The machine principal holds a non-bypass role listing secrets.write at
+	// project 1, so its request is authorized and reaches the MFA gate.
+	require.NoError(t, db.Create(&models.MachineIdentity{ID: 1, ProjectID: 1, Name: "ci", IdentityType: "ci", State: "active"}).Error)
+	writePerm := &models.Permission{Name: "secrets.write"}
+	require.NoError(t, db.Create(writePerm).Error)
+	writerRole := &models.Role{Name: "secret_writer"}
+	require.NoError(t, db.Create(writerRole).Error)
+	require.NoError(t, db.Create(&models.RolePermission{RoleID: writerRole.ID, PermissionID: writePerm.ID}).Error)
+	require.NoError(t, db.Create(&models.MachineIdentityRole{MachineIdentityID: 1, RoleID: writerRole.ID, ProjectID: 1}).Error)
 
 	handler, err := NewSecretHandler(core.NewKeyorixCore(store.NewLocalStorage(db)))
 	require.NoError(t, err)
@@ -68,6 +79,7 @@ func TestS8_ProjectMFAGateAppliesToSessionsOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rr := post(tc.u)
+			t.Logf("status %d body %s", rr.Code, rr.Body.String())
 			if tc.blocked {
 				assert.Equal(t, http.StatusForbidden, rr.Code)
 				assert.Contains(t, rr.Body.String(), "ProjectMFARequired")
@@ -75,6 +87,10 @@ func TestS8_ProjectMFAGateAppliesToSessionsOnly(t *testing.T) {
 			}
 			assert.NotContains(t, rr.Body.String(), "ProjectMFARequired",
 				"S8: a non-session principal must not be stopped by the project MFA gate")
+			// Fail closed: a refusal for any other reason (no permission, a
+			// storage error) never reaches the MFA gate, so it proves nothing.
+			assert.NotContains(t, []int{http.StatusForbidden, http.StatusInternalServerError, http.StatusServiceUnavailable}, rr.Code,
+				"S8: the request must get past authorization and the MFA gate; body: %s", rr.Body.String())
 		})
 	}
 }
