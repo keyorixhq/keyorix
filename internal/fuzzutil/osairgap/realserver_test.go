@@ -26,6 +26,7 @@ storage:
     path: "%DBPATH%"
   encryption:
     enabled: false
+    insecure_disable_encryption_at_rest: true
 security:
   enable_file_permission_check: false
   auto_fix_file_permissions: false

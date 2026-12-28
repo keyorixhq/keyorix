@@ -1,10 +1,10 @@
 diff --git a/cli/cmd/client.go b/cli/cmd/client.go
-index ffb50e06d..96f93089a 100644
+index 052e4f0cb..a73bfeac6 100644
 --- a/cli/cmd/client.go
 +++ b/cli/cmd/client.go
-@@ -290,7 +290,7 @@ type apiErrorBody struct {
- // sequence (found by FuzzApiError, CLI-FUZZ target 2).
- func apiError(action string, statusCode int, body []byte) error {
+@@ -288,7 +288,7 @@ func apiError(action string, statusCode int, body []byte) error {
+ 		return err
+ 	}
  	var eb apiErrorBody
 -	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
 +	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" && false {
