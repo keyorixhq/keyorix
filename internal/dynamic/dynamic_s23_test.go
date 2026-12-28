@@ -482,8 +482,9 @@ func handleFakePGConnFailOnNth(conn net.Conn, failAfter int) {
 // template's GRANT fails: Issue should drop the half-provisioned role and
 // return a "run creation template" error.
 func TestPostgresEngine_Issue_TemplateFails(t *testing.T) {
-	// failAfter=1: the CREATE ROLE succeeds (query 1), then the GRANT fails (query 2).
-	host, port := startFakePGServerFailOnNthQuery(t, 1)
+	// failAfter=2: CREATE ROLE (query 1) and the admin's own GRANT (query 2, #6124)
+	// succeed, then the template's GRANT fails (query 3).
+	host, port := startFakePGServerFailOnNthQuery(t, 2)
 	// G48: these tests dial a fake PostgreSQL server on 127.0.0.1 — an
 	// explicit, intentional loopback target, mirroring the
 	// allow_private_network_targets opt-in a real operator would set to
@@ -495,6 +496,22 @@ func TestPostgresEngine_Issue_TemplateFails(t *testing.T) {
 	_, _, err := e.Issue(ctx, fakePGDSN(host, port), "GRANT CONNECT ON DATABASE app TO {{name}}", time.Minute)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "creation template")
+}
+
+// Issue #6124: when the admin cannot be given INHERIT and SET on the new role, Issue fails
+// and hands out no credential (it could not be revoked on PostgreSQL 16+).
+func TestPostgresEngine_Issue_AdminGrantFailsIssuesNothing(t *testing.T) {
+	// failAfter=1: CREATE ROLE succeeds (query 1), the admin's GRANT fails (query 2).
+	host, port := startFakePGServerFailOnNthQuery(t, 1)
+	e := &PostgresEngine{allowPrivateNetwork: true, transport: plaintextFakeServer}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cred, role, err := e.Issue(ctx, fakePGDSN(host, port), "", time.Minute)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "INHERIT and SET")
+	assert.Empty(t, cred.Username)
+	assert.Empty(t, cred.Password)
+	assert.Empty(t, role)
 }
 
 // ─── PostgresEngine.Revoke – happy path ────────────────────────────────────

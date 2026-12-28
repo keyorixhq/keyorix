@@ -839,6 +839,12 @@ func (c *KeyorixCore) revokeLoadedLease(ctx context.Context, lease *models.Dynam
 			lease.RevokeError = "revocation unconfirmed: the target answered that the credential is already gone, but that answer could not be confirmed; the credential may still be live and the revoke is retried"
 			refusedOption = ": revocation unconfirmed (the target's not-found answer could not be confirmed)"
 		}
+		// #6124: the target refused the admin role the privilege to drop the role (PostgreSQL 16+
+		// without INHERIT and SET on it). Fixed wording; the driver error is in the log line above.
+		if errors.Is(rerr, dsn.ErrRevokeAccessDenied) {
+			lease.RevokeError = "backend revoke refused: the admin role lacks the privilege to drop the role (PostgreSQL 16 or later: grant it INHERIT and SET on the role, see docs/dynamic-secrets-postgresql.md); the credential may still be live and the revoke is retried"
+			refusedOption = ": the admin role lacks the privilege to drop the role"
+		}
 		if fe, ok := errors.AsType[*dsn.ForbiddenOptionError](rerr); ok {
 			lease.RevokeError = fmt.Sprintf("backend revoke refused: admin_dsn option %q blocks the revoke; drop the lease's role by hand (the reason is in the server log)", fe.Option)
 			refusedOption = fmt.Sprintf(": admin_dsn option %q refused", fe.Option)
