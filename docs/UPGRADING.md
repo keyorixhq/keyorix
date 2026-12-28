@@ -4237,6 +4237,105 @@ lists the same certificates, one asset per enabled TLS listener (`tls.transport.
 `tls.transport.grpc`: algorithm, key size, not-after), for the `private-ca` and `byo` sources, in place of the per-listener entries read from `cert_file`, which
 are not what those sources serve. It never contains a private key or a fingerprint.
 
+## 6zzzzzi. minimum_cli_version is removed; the CLI reports version differences and never refuses
+
+**Who is affected.** Every install whose config sets `minimum_cli_version`, and every
+script that reads `minimum_cli_version` from `GET /api/v1/version` (ADR-108 Amendment 2).
+
+**What changes.**
+
+- `minimum_cli_version` is removed. A config file that still sets it, even to an empty
+  string, fails to load with exit 78, naming the key:
+  `"minimum_cli_version" was removed in 0.98.0 (the server no longer sets a CLI version
+  floor; a defective CLI is answered by revoking its tokens): remove the
+  "minimum_cli_version:" line`. Delete that line and start the server again.
+- `GET /api/v1/version` now returns only `{"api_version": N}`.
+- Every server response, error answers included, carries the REST API epoch in the
+  `Keyorix-Api-Version` header (documented in `openapi.yaml`). A proxy in front of the
+  server must pass it through; if it strips it, the CLI says once that the server does not
+  report its API version.
+- The CLI never refuses a command because of a version. When the server's epoch differs
+  from the one it was built for, or the header is missing, it prints at most one line on
+  stderr per run naming the side to update. Output on stdout and exit codes are unchanged.
+  `keyorix status` and `keyorix doctor` show both versions.
+- When the server has no route for a command, the CLI now says "the server does not know
+  this command" and which side to update, instead of a bare "not found". The exit code is
+  the same as before (5 for 404, 1 for 405).
+- Every CLI request carries `User-Agent: keyorix-cli/<version>`. An administrator with
+  `audit.read` sees it in a secret's access log (`GET /api/v1/secrets/{id}/access-log`);
+  each user sees it in their own sessions list (`GET /api/v1/auth/sessions`).
+
+**What to do instead of a version floor.** To stop a defective CLI build, revoke the
+tokens it holds (`keyorix pat revoke <token-id>`, and `keyorix user revoke-sessions --id <user-id>`
+to end a user's sessions) and have the users install a fixed build.
+
+## 6zzzzzj. Licence: a clock set back behind the recorded time cannot revive an expired licence
+
+- The server now records the latest time it has seen in `system_metadata`
+  (`license_clock_high_water`), at start, 10 seconds later, every minute and on a graceful stop, on every replica (the
+  `license_clock` background job). The recorded time also advances by the time the server
+  has actually run, so holding a set-back clock does not stop it. No new table and no
+  configuration key.
+- A host clock more than 24 hours behind that recorded time judges the licence at the
+  recorded time less 24 hours instead of at the host clock. A licence that is expired at
+  that time stays expired, however far the clock was set back. A licence still in date at
+  that time keeps granting, and the server logs `WARNING: License clock mark: this host's
+  clock (...) is ... behind the latest time this deployment has recorded (...)`; the same
+  warning is in the licence status reason. Correct the clock to clear it. The server always
+  starts, and secrets access and features that need no licence are never affected.
+- The first time is recorded after the server has run for an hour, on the first start after
+  the upgrade as on a new install, so a wrong clock at first boot that is corrected within
+  that hour leaves no trace. Nothing changes for a deployment whose clock is right. Replicas
+  within 24 hours of each other do not affect each other.
+- A forward clock step of more than an hour is recorded only after it held: for an hour
+  when seen at start (a fast boot clock, or a downtime longer than an hour), for 24 hours
+  when the clock jumped while the server was running. If a wrong future time was recorded anyway,
+  correct the clock, stop every replica and run
+  `keyorix-server admin license-clock-reset` (offline, audited). See
+  [operator/licence-clock.md](operator/licence-clock.md).
+- `keyorix license status`, `license install` and `bundle import` read no server state and
+  still judge a licence by the host clock alone.
+
+## 6zzzzzk. Licence grace capped at 90 days; clock before issue date degrades
+
+- `license.grace_hours` applies at most `2160` (90 days). A larger value does not stop the server:
+  it starts with `2160` and logs `WARNING: license.grace_hours is <n>; the maximum is 2160 (90 days):
+  using 2160`. Lower it, or remove it to use the default `336` (14 days), to clear the warning.
+  `keyorix license status --grace-hours` and `license install --grace-hours` apply at most 90 days
+  as well.
+- A host clock more than 24 hours before a licence's `issued_at` makes the licence `invalid`:
+  commercial features are off until the clock is corrected; secrets access and the server are not
+  affected. `keyorix license status` shows the reason with both dates. `keyorix license install`
+  refuses the licence until the clock is right.
+- A licence that grants features and carries no `deployment_id` keeps working, and its status note
+  now says that it grants on any install that trusts its signing key. Ask for a licence bound to
+  your `license.deployment_id`.
+
+## 6zzzzzl. `PUT /api/v1/secrets/{id}/schedule` and `PUT /api/v1/secrets/{id}/tags` refuse a missing required member
+
+The OpenAPI spec already declared `allowed_days`, `start_hour` and `end_hour` (schedule) and `tags` (tags) required and non-null, but the server read an absent or `null` member as a zero value. A schedule request without `start_hour` opened the access window at midnight, and a tags request without `tags` replaced the secret's tags with an empty list. Both now answer HTTP 400 with the member's name, before anything is stored.
+
+An explicit `"start_hour": 0` and an explicit `"tags": []` are still valid (the first opens the window at midnight on purpose, the second clears the tags). `timezone` stays optional and defaults to `UTC`.
+
+The Keyorix CLI (`keyorix secret set-schedule`, `keyorix secret tags --set ""`) and the web UI already send every member, so they are unaffected. A script or SDK call that omitted one of these members, or sent it as `null`, must now send it. For a script that cleared tags by sending `{}` or `{"tags": null}`, send `{"tags": []}`.
+
+## 6zzzzzm. `admin validate` checks the schema; `verify-release --require-signature`
+
+`keyorix-server admin validate` now runs the schema epoch and compatibility-floor check
+the server runs at start, read-only. A database the server refuses to start on now makes
+`admin validate` exit 1 with the server's message, where it used to print "All validations
+passed!" and exit 0. A script that treated that exit code as "safe to start" now sees the
+refusal first. When the database cannot be reached the command prints
+`Schema epoch and compatibility floor: NOT CHECKED (<reason>)` and keeps exit code 0 (a
+first install has no database yet); read that line, it is not a pass. See
+[startup refusals](operator/startup-refusals.md#what-admin-validate-says-about-the-schema-before-you-start-the-server).
+
+`keyorix verify-release` now ends an unsigned run with "Only checksums were verified" and
+still exits 0. To make an unsigned release a failure in a script, add `--require-signature`
+with `--trusted-root` and `--tag`: the exit code is then 0 only when the signature of
+`checksums.txt` was verified, 1 when it is missing or bad, and 2 when `--trusted-root` is not
+given. See [verifying releases](operator/verifying-releases.md#requiring-the-signature).
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker
