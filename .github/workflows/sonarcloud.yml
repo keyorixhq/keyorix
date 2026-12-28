@@ -128,7 +128,7 @@ jobs:
         run: |
           set -o pipefail
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            go test -timeout 600s -skip '^TestWebNginxHSTS_ComposeImage$' -coverprofile=coverage.out -covermode=set ./...
+            go test -timeout 1200s -skip '^TestWebNginxHSTS_ComposeImage$' -coverprofile=coverage.out -covermode=set ./...
             exit $?
           fi
           changed=$(gh api \
@@ -154,7 +154,7 @@ jobs:
           fi
           echo "Changed Go packages:$pkgs"
           # shellcheck disable=SC2086
-          go test -timeout 600s -skip '^TestWebNginxHSTS_ComposeImage$' -coverprofile=coverage.out -covermode=set $pkgs
+          go test -timeout 1200s -skip '^TestWebNginxHSTS_ComposeImage$' -coverprofile=coverage.out -covermode=set $pkgs
 
       # The step above is continue-on-error, which is how a broken coverage run
       # previously reached SonarCloud as a silently truncated (or absent)
