@@ -224,7 +224,8 @@ controls fail it.
 
 `create-issues.sh` runs automatically after every scan. It:
 
-1. Parses the Nuclei SARIF (levels `warning`/`error` → Medium/High) and the ZAP
+1. Parses the Nuclei SARIF (levels `warning`/`error` → Medium/High; `scan-nuclei.sh`
+   writes medium as `warning`, high and critical as `error`) and the ZAP
    JSON (risk codes ≥ 1, i.e. Low and above).
 2. For each finding, constructs a title of the form `[DAST] <scanner>/<id>: <name>`.
 3. Checks whether an open issue with that exact title already exists in
@@ -349,3 +350,4 @@ mechanism.
 | #1213, #1273, #1302, #1971 (closed) | `ZAP/10055` (alert_ref `10055-6`): CSP: style-src unsafe-inline | Required by the SPA's CSS-in-JS / Tailwind runtime. `script-src` does not carry `unsafe-inline`, so inline script injection (the primary XSS vector) remains blocked. Genuine (accepted) CSP gap, not a scanner false positive — expected to keep recurring on every full scan. Scoped to the specific `alert_ref` `10055-6`, not the bare `10055` family, which has other, unrelated sub-checks that must still file. |
 | #1210, #1245, #1249 (closed) | `ZAP/100001: Unexpected Content-Type was returned`, for the bare target URL (`/`) and random top-level paths | zap-api-scan.py's "Unexpected Content Types" rule checks every URL ZAP visits, not just declared OpenAPI operations — including the base target URL it always hits first and assorted spider/connectivity probes. Those URLs correctly fall through to the SPA shell (`text/html`) per `server/http/router.go`'s `NotFound` handler, since they're not under any backend route prefix and must stay servable as client-side routes. Genuine API paths (`/api/`, `/auth/`, etc.) are unaffected and still enforce JSON-only content types (#1245/#1247 fixed that case in application code). |
 | #1972 (closed) | `ZAP/10010: Cookie No HttpOnly Flag`, param `csrf_token` | `csrf_token` is deliberately non-HttpOnly — the SPA reads it and echoes it back as `X-CSRF-Token` for the double-submit CSRF pattern (see `server/middleware/session_cookie.go`'s `SetCSRFCookie` doc comment). Scoped to param `csrf_token` specifically — the same rule firing on `kx_session`/`kx_admin_session` would be a real bug and must still file. |
+| none | Nuclei `prometheus-metrics` (medium) on `/metrics` | The metrics page is open by design while `server.http.metrics_token` (or `metrics_token_file`) is unset, as on the DAST instance. Only this path at this severity is accepted; the same rule elsewhere, or rated higher, still files. |

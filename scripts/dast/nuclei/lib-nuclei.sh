@@ -162,12 +162,13 @@ nuclei_split_control() {
 # stdout, the shape create-issues.sh and the intake read (.runs[0].results[],
 # ruleId, level, message.text, locations[0]...uri). nuclei's own -sarif-export
 # records only the host (uri "."), which can neither tell the control apart nor
-# give an issue its URL. Level mapping is nuclei's own (info none, low and
-# medium note, high warning, critical error), so create-issues.sh files exactly
-# what it filed before.
+# give an issue its URL. Levels follow create-issues.sh, which files `warning` as
+# Medium and `error` as High: info none, low note, medium warning, high and
+# critical error. nuclei's own export writes medium as `note`, so a medium finding
+# never became an issue.
 nuclei_jsonl_to_sarif() {
     jq -s '
-    def level: {"info":"none","low":"note","medium":"note","high":"warning","critical":"error"}[.info.severity // "info"] // "none";
+    def level: {"info":"none","low":"note","medium":"warning","high":"error","critical":"error"}[.info.severity // "info"] // "none";
     {
       "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
       "version": "2.1.0",

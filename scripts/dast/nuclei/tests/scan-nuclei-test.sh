@@ -276,7 +276,36 @@ n=findings
 check "$n: exit 0" test "$(rc_of $n)" = 0
 check "$n: SARIF has exactly the real finding" test "$(jq -r '[.runs[0].results[].ruleId] | join(",")' "$work/$n/dast/results/"nuclei-*.sarif)" = "planted-finding"
 check "$n: finding carries its URL" test "$(jq -r '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri' "$work/$n/dast/results/"nuclei-*.sarif)" = "http://keyorix:8080/api/v1/version"
-check "$n: high maps to warning (filed by create-issues)" test "$(jq -r '.runs[0].results[0].level' "$work/$n/dast/results/"nuclei-*.sarif)" = warning
+check "$n: high maps to error (filed as High by create-issues)" test "$(jq -r '.runs[0].results[0].level' "$work/$n/dast/results/"nuclei-*.sarif)" = error
+
+# The real create-issues.sh with the real accepted-exceptions.yaml, dry run: every
+# severity from medium up is filed, and the accepted open /metrics page is not, but
+# only that page, only at that severity.
+ci="$work/create-issues"
+mkdir -p "$ci/results"
+cp "$dast/create-issues.sh" "$dast/accepted-exceptions.yaml" "$dast/lib-alert.sh" "$ci/"
+nuclei_row() { printf '{"template-id":"%s","host":"keyorix","matched-at":"%s","info":{"name":"%s","severity":"%s"}}\n' "$1" "$2" "$1" "$3"; }
+{
+    nuclei_row t-low http://keyorix:8080/a low
+    nuclei_row t-medium http://keyorix:8080/a medium
+    nuclei_row t-high http://keyorix:8080/a high
+    nuclei_row t-critical http://keyorix:8080/a critical
+    nuclei_row prometheus-metrics http://keyorix:8080/metrics medium
+} | (. "$dast/nuclei/lib-nuclei.sh" && nuclei_jsonl_to_sarif) > "$ci/results/nuclei-x-0123456789ab.sarif"
+bash "$ci/create-issues.sh" --dry-run "$ci/results/nuclei-x-0123456789ab.sarif" - > "$ci/out" 2>&1 || true
+for sev in medium high critical; do
+    check "create-issues: $sev is filed" grep -q "would file: .*Nuclei/t-$sev:" "$ci/out"
+done
+check "create-issues: low is not filed" not grep -q 't-low' "$ci/out"
+check "create-issues: open /metrics is an accepted exception" grep -q 'suppressed (accepted exception): .*prometheus-metrics' "$ci/out"
+{
+    nuclei_row prometheus-metrics http://keyorix:8080/api/v1/metrics medium
+    nuclei_row prometheus-metrics http://keyorix:8080/metrics high
+} | (. "$dast/nuclei/lib-nuclei.sh" && nuclei_jsonl_to_sarif) > "$ci/results/nuclei-y-0123456789ab.sarif"
+bash "$ci/create-issues.sh" --dry-run "$ci/results/nuclei-y-0123456789ab.sarif" - > "$ci/out2" 2>&1 || true
+check "create-issues: the same rule on another path is filed" grep -q 'would file: \[DAST\] Nuclei/prometheus-metrics' "$ci/out2"
+check "create-issues: a higher severity is filed as escalated" grep -q 'exception risk escalated' "$ci/out2"
+check "create-issues: nothing suppressed there" not grep -q 'suppressed (accepted exception): ' "$ci/out2"
 check "$n: create-issues called" issues_called $n
 
 run_case no-control a FAKE_NUCLEI=no-control
