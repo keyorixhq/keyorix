@@ -1627,10 +1627,10 @@ func TestOpScopedAcceptableByDesign_UnrestrictedEntriesIgnoreNthCall(t *testing.
 // TestOpScopedAcceptableByDesign_KeepSessionLookupFailure_RequiresLogEvidence
 // (#2835) proves the 3 GetSession entries (mfa/activate, mfa/disable,
 // change-password) and the 2 DeleteSessionsForUserExcept entries (mfa/disable,
-// webauthn/register/finish) all require their new log evidence, exactly like
-// the WithTransaction entry above -- a [Session, AuditEvent] diff alone must
-// not be waved through without proof the REVIEWED fallback (not some other,
-// unreviewed cause) actually produced it. Red without requireLogSubstring:
+// webauthn/register/finish) all require their new log evidence -- a
+// [Session, AuditEvent] diff alone must not be waved through without proof the
+// REVIEWED fallback (not some other, unreviewed cause) actually produced it.
+// Red without requireLogSubstring:
 // every "no log"/"unrelated log" case below would wrongly return true.
 func TestOpScopedAcceptableByDesign_KeepSessionLookupFailure_RequiresLogEvidence(t *testing.T) {
 	const keepSessionLog = "2026/10/09 17:00:00 SECURITY: change_password: could not resolve the caller's own session (fault-fuzz injected failure) -- purging ALL sessions for user 1 instead of sparing the caller's\n"

@@ -36,7 +36,6 @@ export const INTENTIONALLY_UNLABELLED = {
     'license.evaluated': SYS,
     'mfa.undelivered_stepup_grant_revoked': SYS,
     'mfa.undelivered_stepup_grant_unresolved': DIAG,
-    'project.environment_seed_failed': DIAG,
     'project_member.role_confirmed_unchanged': SYS,
     'secret.rotate_noop': SYS,
     'setup_token.consume_error': DIAG,
