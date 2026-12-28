@@ -1,4 +1,4 @@
-package core
+package totpwindow
 
 import (
 	"strings"
@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Planted defects for the published-vector oracle in totp_published_vectors_test.go:
+// Planted defects for the published-vector oracle in published_vectors_test.go:
 // each wraps the real verifier and loosens exactly one rule. The oracle must fail on
 // every one; the control must stay green. Production code is not edited: the loosened
 // verifiers live here and are passed to the same checker as validateTOTPStep.
