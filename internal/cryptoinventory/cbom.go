@@ -311,7 +311,7 @@ func relatedType(a Asset) string {
 	switch a.Class {
 	case ClassKEK, ClassDEK, ClassSigningKey, ClassAuditHMACKey:
 		return "secret-key"
-	case ClassWebAuthn, ClassJWTKey, ClassSAMLCertificate, ClassDatabaseTLSCert:
+	case ClassWebAuthn, ClassJWTKey, ClassSAMLCertificate, ClassDatabaseTLSCert, ClassExportEncryption:
 		return "public-key"
 	case ClassBackupEncryption:
 		return "other"
