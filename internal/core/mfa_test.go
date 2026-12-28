@@ -30,6 +30,13 @@ func newMFATestCore(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	// Close the database when the test ends, after every other cleanup (LIFO):
+	// an in-memory SQLite held open leaks its cgo memory for the process lifetime.
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	return newMFATestCoreOn(t, db)
 }
 

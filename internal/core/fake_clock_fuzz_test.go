@@ -190,6 +190,10 @@ func buildFkcWorldWithEncryption(t testing.TB, start time.Time, enc *encryption.
 	}
 	clock := &clockBox{t: start}
 	c := NewKeyorixCore(store.NewLocalStorage(db))
+	// Registered after the database's Close, so it runs before it: the last-used
+	// coalescer re-arms its timer after every failed flush, so one left running
+	// against the closed database keeps the whole world reachable for good.
+	t.Cleanup(func() { c.StopLastUsed(context.Background()) })
 	c.SetClockForTesting(clock.now)
 	c.SetAuthEncryptor(enc)
 	fake := &dynamictest.FakeEngine{NativeExpiry: true}
