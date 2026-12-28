@@ -159,6 +159,16 @@
         "one": "Secreto eliminado con éxito",
         "other": "Secreto eliminado con éxito"
     },
+    "SuccessSecretShared": {
+        "description": "Success message for creating a share of a secret",
+        "one": "Secreto compartido con éxito",
+        "other": "Secreto compartido con éxito"
+    },
+    "SuccessShareUpdated": {
+        "description": "Success message for updating a share of a secret",
+        "one": "Recurso compartido actualizado con éxito",
+        "other": "Recurso compartido actualizado con éxito"
+    },
     "SuccessUserCreated": {
         "description": "Success message for user creation",
         "one": "Usuario creado con éxito",

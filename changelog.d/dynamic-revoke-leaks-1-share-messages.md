@@ -1,0 +1,2 @@
+### Fixed
+- **Creating or updating a share answered with the raw keys `SuccessSecretShared` and `SuccessShareUpdated` instead of a message ([#6125](https://github.com/keyorixhq/keyorix/issues/6125)).** Both keys were used by `POST /api/v1/secrets/{id}/share` and `PUT /api/v1/shares/{id}` but missing from the message catalog, and the lookup returns the key itself when it finds no entry. They are now in `en`, `de`, `es`, `fr` and `ru`. A new test fails when any literal `i18n.T`/`i18n.MustT` key under `server/` is missing from `en.json`; it found no other missing key.

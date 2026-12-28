@@ -189,6 +189,16 @@
         "one": "Secret deleted successfully",
         "other": "Secret deleted successfully"
     },
+    "SuccessSecretShared": {
+        "description": "Success message for creating a share of a secret",
+        "one": "Secret shared successfully",
+        "other": "Secret shared successfully"
+    },
+    "SuccessShareUpdated": {
+        "description": "Success message for updating a share of a secret",
+        "one": "Share updated successfully",
+        "other": "Share updated successfully"
+    },
     "SuccessUserCreated": {
         "description": "Success message for user creation",
         "one": "User created successfully",
