@@ -115,6 +115,7 @@ internal/mcp	9	4	baseline 2026-12-27 measured 7 files, 1 dependents
 internal/metricsdoc	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
 internal/mountguard	3	6	baseline 2026-12-27 measured 1 files, 3 dependents
 internal/netutil	11	62	raised 2026-12-28 to 62 dependents (was 42): CORE-ARCH-B7-1 made netutil.IsLoopbackHost the single source and moved the local loopback copies in siem, config, evidencesink, k8ssync, notary, notifychan, oidcverify, servercert and server onto it; a leaf helper package cannot be split further without re-adding the copies a guard forbids
+internal/netutil	11	62	raised 42 to measured 62 dependents (PR #6180, CORE-ARCH-B7-1): IsLoopbackHost became the single source and about a dozen packages (siem, config, evidencesink, k8ssync, notary, notifychan, oidcverify, servercert, server, fuzzutil/resguard) dropped their local loopback copies to import it, which lifted the transitive count from 39 (INV-NETUTIL-loopback-host-single-source); a leaf utility collecting importers is the intended shape; baseline 2026-12-27 was 9 files, 39 dependents
 internal/notary	5	18	baseline 2026-12-27 measured 3 files, 15 dependents
 internal/notifychan	9	3	baseline 2026-12-27 measured 7 files, 0 dependents
 internal/oidcverify	6	22	baseline 2026-12-27 measured 4 files, 19 dependents
@@ -185,6 +186,7 @@ server/grpc/interceptors	14	5	baseline 2026-12-27 measured 12 files, 2 dependent
 server/grpc/services	21	4	baseline 2026-12-27 measured 19 files, 1 dependents
 server/http	7	3	baseline 2026-12-27 measured 5 files, 0 dependents
 server/http/handlers	147	4	raised 2026-12-28 to 147 files (was 146): the per-project MFA policy on secret lists added list_project_mfa.go, shared by the folders, secrets list, usage, shares and rotation-policy handlers in this package; it is a 28-line generic helper (refuseRowsProjectMFA) that wraps middleware.RefuseProjectsMFA for those list handlers and is kept beside them, the fix is a security fix that must not wait for a package split; no file headroom (40 or more files: the packages the ratchet is for)
+server/http/handlers	147	4	raised 146 to measured 147 files (PR #6178, MFA-LIST-REST-1): list_project_mfa.go adds the shared per-project MFA refusal for thirteen REST lists next to the handlers that call it, a 28-line file that could be folded into an existing file; no file headroom (40 or more files: the packages the ratchet is for); baseline 2026-12-27 was 146 files, 1 dependents
 server/http/handlers/contracttest	8	3	baseline 2026-12-27 measured 6 files, 0 dependents
 server/http/handlers/httpx	8	6	baseline 2026-12-27 measured 6 files, 3 dependents
 server/http/handlers/reports	6	4	baseline 2026-12-27 measured 4 files, 1 dependents
