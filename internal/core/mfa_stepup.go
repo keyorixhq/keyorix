@@ -214,6 +214,21 @@ func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFASt
 	})
 }
 
+// refusedWriteUndoWait bounds the undo of a refused step-up write: the
+// grant's consume, the stamp's clear, and the unresolved rows when those fail.
+const refusedWriteUndoWait = 10 * time.Second
+
+// undoContext is the context the undo of a refused step-up write runs on: the
+// request's values without its cancellation, bounded by refusedWriteUndoWait.
+// The undo follows an ambiguous commit, and a client that went away between
+// the commit and its acknowledgement is exactly what cancels the request
+// context; an undo on that context fails at its first statement and leaves the
+// landed grant and stamp in place. audit_owed.go detaches its owed rows the
+// same way. Guard: TestStepUpUndo_ClientGoneAfterCommitLeavesNoGrantOrStamp.
+func undoContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), refusedWriteUndoWait)
+}
+
 // revokeUndeliveredStepUpGrant consumes the user's live restricted-secret-read
 // grants (the only purpose VerifyMFAStepUp writes) when one of them is the
 // grant this failed write created: it carries
@@ -221,11 +236,13 @@ func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFASt
 // started. There is no delete-by-ID, so ConsumeMFAStepUpGrant also ends any
 // older live grant of the same purpose; that only happens when ours landed,
 // and it fails closed (the user steps up again). A grant from an earlier,
-// delivered step-up is left alone when nothing of ours landed. Best-effort
-// and panic-safe: the step-up is already being denied. The consume is a
+// delivered step-up is left alone when nothing of ours landed. Runs on
+// undoContext. Best-effort and panic-safe: the step-up is already being denied. The consume is a
 // revocation, so its row is owed (#4718, withOwedAuditMutation): the audit log
 // never keeps the undelivered grant live.
 func (c *KeyorixCore) revokeUndeliveredStepUpGrant(ctx context.Context, grant *models.MFAStepUpGrant, started time.Time) {
+	ctx, cancel := undoContext(ctx)
+	defer cancel()
 	uid := grant.UserID
 	besteffort.Run(ctx, "core.revokeUndeliveredStepUpGrant", func() error {
 		// Pinned to the one purpose VerifyMFAStepUp writes: this must never
@@ -267,10 +284,12 @@ func (c *KeyorixCore) revokeUndeliveredStepUpGrant(ctx context.Context, grant *m
 // so known whenever the grant landed); when no ID came back, by its created_at
 // at or after started, which also takes a grant of a concurrent
 // re-authentication that committed in between (fail closed: that user
-// re-authenticates again). Best-effort and panic-safe; the consume is a
+// re-authenticates again). Runs on undoContext. Best-effort and panic-safe; the consume is a
 // revocation, so its row is owed (#4718), and a failed check or consume
 // leaves an unresolved row instead.
 func (c *KeyorixCore) revokeUndeliveredReauthGrant(ctx context.Context, grant *models.MFAStepUpGrant, started time.Time) {
+	ctx, cancel := undoContext(ctx)
+	defer cancel()
 	uid := grant.UserID
 	unresolved := func(what string, err error) error {
 		log.Printf("SECURITY: the passkey re-authentication grant write for user %d failed, and a grant it may have left %s: %v", uid, what, err)

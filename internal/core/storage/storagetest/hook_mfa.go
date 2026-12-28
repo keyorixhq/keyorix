@@ -35,6 +35,13 @@ func (hs *HookStore) ConsumeUndeliveredMFAStepUpGrants(ctx context.Context, user
 	return hs.Storage.ConsumeUndeliveredMFAStepUpGrants(ctx, userID, purpose, grantID, createdSince, now)
 }
 
+func (hs *HookStore) GetActiveMFAStepUpGrant(ctx context.Context, userID uint, purpose models.MFAStepUpPurpose, now time.Time) (*models.MFAStepUpGrant, error) {
+	if hk := hs.h.GetActiveMFAStepUpGrant; hk != nil {
+		return hk(hs.Storage, ctx, userID, purpose, now)
+	}
+	return hs.Storage.GetActiveMFAStepUpGrant(ctx, userID, purpose, now)
+}
+
 func (hs *HookStore) CreateMFARecoveryCodes(ctx context.Context, userID uint, codeHashes []string) error {
 	if hk := hs.h.CreateMFARecoveryCodes; hk != nil {
 		return hk(hs.Storage, ctx, userID, codeHashes)

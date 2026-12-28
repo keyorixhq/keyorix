@@ -47,6 +47,7 @@ type StoreHooks struct {
 	CreateEnvironment                         func(next storage.Storage, ctx context.Context, env *models.Environment) (*models.Environment, error)
 	CreateMFARecoveryCodes                    func(next storage.Storage, ctx context.Context, userID uint, codeHashes []string) error
 	CreateMFAStepUpGrant                      func(next storage.Storage, ctx context.Context, grant *models.MFAStepUpGrant) error
+	GetActiveMFAStepUpGrant                   func(next storage.Storage, ctx context.Context, userID uint, purpose models.MFAStepUpPurpose, now time.Time) (*models.MFAStepUpGrant, error)
 	CreateNotification                        func(next storage.Storage, ctx context.Context, n *models.Notification) (*models.Notification, error)
 	CreateOrUpdateSecretACL                   func(next storage.Storage, ctx context.Context, acl *models.SecretACL) error
 	CreatePendingAuditEvent                   func(next storage.Storage, ctx context.Context, p *models.PendingAuditEvent) error
