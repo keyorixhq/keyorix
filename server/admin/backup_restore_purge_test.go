@@ -288,11 +288,11 @@ func runRestoreAfterProjectPurgeWithReviewCampaign(t *testing.T, backend string)
 	n, err := ls.PurgeDeletedProjectsBefore(ctx, cutoff)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n, "the soft-deleted project must be purged")
+	_, err = ls.PurgeDeletedSecretsBefore(ctx, cutoff) // core.PurgeExpiredSoftDeletes order: secrets, then environments
+	require.NoError(t, err)
 	n, err = ls.PurgeDeletedEnvironmentsBefore(ctx, cutoff)
 	require.NoError(t, err)
 	require.Positive(t, n, "the purged project's environments must be purged")
-	_, err = ls.PurgeDeletedSecretsBefore(ctx, cutoff)
-	require.NoError(t, err)
 	var envLeft int64
 	require.NoError(t, gdbS.Unscoped().Model(&models.Environment{}).Where("id = ?", reviewed.ID).Count(&envLeft).Error)
 	require.Zero(t, envLeft, "the reviewed environment is gone from the source before the backup")

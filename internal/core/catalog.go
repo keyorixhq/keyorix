@@ -683,8 +683,19 @@ func (c *KeyorixCore) requireAuthorityToReinstateProjectRoles(ctx context.Contex
 // transaction under withEnvironmentSecretGuard/RestoreSecret does: a create on
 // another replica (this lock lost) either commits first and is counted, or
 // waits and then finds the environment gone.
+//
+// ENV-PURGE-REFS-1 item 2: after the commit, the environment's live dynamic-secret
+// leases are revoked on their target (revokeEnvironmentDynamicSecretLeases), as
+// DeleteProject revokes a project's. Issue and renew already refuse in a deleted
+// environment; without this a credential issued before the delete stayed valid on
+// the target database until its TTL. The configs are not disabled: they belong to
+// the environment and work again if it is restored.
 func (c *KeyorixCore) DeleteEnvironment(ctx context.Context, id uint) error {
 	actor, tagged := mutationAuditActorFromContext(ctx)
+	var projectID uint
+	if env, err := c.storage.GetEnvironment(ctx, id); err == nil && env != nil {
+		projectID = env.ProjectID
+	}
 	fence := func(ctx context.Context, tx storage.Storage) error {
 		return lockNamedKeysInTxOn(ctx, tx, storage.EnvironmentSecretGuardLockKey(id))
 	}
@@ -718,7 +729,50 @@ func (c *KeyorixCore) DeleteEnvironment(ctx context.Context, id uint) error {
 	if settle != nil {
 		settle()
 	}
+	if projectID != 0 {
+		c.revokeEnvironmentDynamicSecretLeases(ctx, projectID, id)
+	}
 	return nil
+}
+
+// revokeEnvironmentDynamicSecretLeases revokes every active or revoke_failed lease
+// of a deleted environment's dynamic-secret configs, after the delete committed.
+// It mirrors revokeProjectDynamicSecretLeases: a failure never fails the delete, a
+// lease whose target drop fails stays revoke_failed for the sweep to retry (and
+// holds the environment back from the purge), and a panic is recovered and audited.
+func (c *KeyorixCore) revokeEnvironmentDynamicSecretLeases(ctx context.Context, projectID, environmentID uint) {
+	failedEvent := func(msg string) {
+		c.writeAuditEventFailedFull(ctx, "dynamic_secret.environment_cascade_failed", nil, nil, &projectID, "", msg)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			failedEvent(fmt.Sprintf("panic revoking dynamic-secret leases after environment %d deletion — revoke them manually", environmentID))
+			log.Printf("environment %d dynamic-secret lease revocation cascade panicked: %v\n%s", environmentID, panicText(r), debug.Stack())
+		}
+	}()
+	configs, err := c.storage.ListDynamicSecretConfigs(ctx, projectID, environmentID)
+	if err != nil {
+		log.Printf("environment %d dynamic-secret lease revocation cascade: listing configs failed: %v", environmentID, err)
+		failedEvent(fmt.Sprintf("failed to list dynamic-secret configs to revoke after environment %d deletion — revoke them manually", environmentID))
+		return
+	}
+	if len(configs) == 0 {
+		return
+	}
+	var revokedTotal, failedTotal int
+	for _, cfg := range configs {
+		revoked, failed, rerr := c.revokeLeasesForConfig(ctx, cfg.ID, 0, "environment deleted")
+		if rerr != nil {
+			failedTotal++
+			continue
+		}
+		revokedTotal += revoked
+		failedTotal += failed
+	}
+	// audit-best-effort: cascade summary; each revoked credential carries its own audited revoke
+	c.writeAuditEventFull(ctx, "dynamic_secret.environment_cascade_revoke", nil, nil, &projectID, "",
+		fmt.Sprintf("environment %d delete revoked %d active lease(s) of %d dynamic-secret config(s) (%d failed — see per-lease audit)",
+			environmentID, revokedTotal, len(configs), failedTotal))
 }
 
 // EventEnvironmentCreated/EventEnvironmentDeleted are audited on every
