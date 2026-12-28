@@ -3,7 +3,6 @@ package backupfmt
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"fmt"
 	"math"
 	"math/big"
@@ -14,7 +13,8 @@ import (
 
 // Arithmetic oracle for the archive reader's size caps (ARITH-1).
 //
-// DrainGzip and readCapped bound a stream with io.LimitReader(r, limit+1): the
+// DrainGzip (now internal/backupfmt/gzipdrain, which carries its own oracle and fuzz
+// target) and readCapped bound a stream with io.LimitReader(r, limit+1): the
 // extra byte is how they tell "exactly limit" from "more than limit". The
 // limit comes from the --max-entry-bytes / --max-total-bytes flags, an int64,
 // so limit+1 is arithmetic on a caller-chosen value. The oracle recomputes the
@@ -34,46 +34,6 @@ import (
 // arithCapSeeds are the limits where limit+1, maxTotal-totalRead or a 32-bit
 // narrowing first misbehaves.
 func arithCapSeeds() []int64 { return arithcheck.Values[int64]() }
-
-// gzipOf returns a gzip stream of n bytes; with damage set the CRC in the
-// trailer is wrong.
-func gzipOf(n int, damage bool) []byte {
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(bytes.Repeat([]byte{0xA5}, n)); err != nil {
-		panic(err)
-	}
-	if err := zw.Close(); err != nil {
-		panic(err)
-	}
-	b := buf.Bytes()
-	if damage {
-		b[len(b)-8] ^= 0xFF // first byte of the CRC-32 trailer
-	}
-	return b
-}
-
-// drainGzipViolation is the DrainGzip oracle; the function under test is a
-// parameter so a unit test can run it against a planted wrapping variant.
-func drainGzipViolation(drain func(*gzip.Reader, int64) error, limit int64, n int, damage bool) error {
-	zr, err := gzip.NewReader(bytes.NewReader(gzipOf(n, damage)))
-	if err != nil {
-		return err
-	}
-	over := big.NewInt(int64(n)).Cmp(arithcheck.Big(limit)) > 0
-	// A stream longer than the limit is refused for its size, a damaged one
-	// for its checksum; either is a refusal.
-	wantRefuse := over || damage
-	err = drain(zr, limit)
-	if wantRefuse && err == nil {
-		return capViolationf("limit %d, stream of %d bytes, damaged=%v: accepted (limit+1 fits in int64: %v)",
-			limit, n, damage, arithcheck.AddFits(limit, 1))
-	}
-	if !wantRefuse && err != nil {
-		return capViolationf("limit %d, stream of %d bytes: refused a clean stream within the limit: %v", limit, n, err)
-	}
-	return nil
-}
 
 func tarEntryOf(n int) *tar.Reader {
 	var buf bytes.Buffer
@@ -137,21 +97,6 @@ func (e capViolation) Error() string { return string(e) }
 
 func capViolationf(format string, args ...any) error {
 	return capViolation(fmt.Sprintf(format, args...))
-}
-
-// FuzzDrainGzipLimitArithmetic drives DrainGzip's limit+1 with boundary limits.
-func FuzzDrainGzipLimitArithmetic(f *testing.F) {
-	for _, limit := range arithCapSeeds() {
-		for _, n := range []uint16{0, 5} {
-			f.Add(limit, n, false)
-			f.Add(limit, n, true)
-		}
-	}
-	f.Fuzz(func(t *testing.T, limit int64, n uint16, damage bool) {
-		if err := drainGzipViolation(DrainGzip, limit, int(n%4096), damage); err != nil {
-			t.Fatal(err)
-		}
-	})
 }
 
 // FuzzReadCappedArithmetic drives readCapped's maxTotal-totalRead and

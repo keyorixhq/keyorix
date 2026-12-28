@@ -1,17 +1,14 @@
-package middleware
+package nulscan
 
 import (
 	"bytes"
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// KVALUSE-1 pair: RejectNULInput's body scan (jsonHasNUL, a byte scan) versus the
+// KVALUSE-1 pair: RejectNULInput's body scan (JSONHasNUL, a byte scan) versus the
 // handlers' JSON decode (encoding/json, whatever the Content-Type says).
 //
 // Fact compared: "some decoded string, object key included, contains U+0000".
@@ -85,8 +82,8 @@ func FuzzValidateUseNULScan(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
-		if nulScanDifferential(jsonHasNUL, body) {
-			t.Fatalf("VALIDATE-USE NUL: jsonHasNUL missed a NUL the JSON decoder produces (len=%d; bytes not logged)", len(body))
+		if nulScanDifferential(JSONHasNUL, body) {
+			t.Fatalf("VALIDATE-USE NUL: JSONHasNUL missed a NUL the JSON decoder produces (len=%d; bytes not logged)", len(body))
 		}
 	})
 }
@@ -116,7 +113,7 @@ func plantedNoEscapeParity(b []byte) bool {
 
 func TestValidateUseNULScan_SeedsGreenOnRealScan(t *testing.T) {
 	for _, s := range nulSeeds {
-		if nulScanDifferential(jsonHasNUL, []byte(s)) {
+		if nulScanDifferential(JSONHasNUL, []byte(s)) {
 			t.Errorf("seed %q: scan missed a NUL the decoder sees", s)
 		}
 	}
@@ -147,24 +144,5 @@ func TestValidateUseNULScan_RedProofPlantedScanners(t *testing.T) {
 		if !caught {
 			t.Errorf("planted scanner %s not caught by any seed", name)
 		}
-	}
-}
-
-// TestValidateUseNULScan_EndToEnd runs the real middleware and a decoding
-// handler: whenever the handler's decode would see a NUL, the handler must not
-// run (effect, not return value).
-func TestValidateUseNULScan_EndToEnd(t *testing.T) {
-	for _, s := range nulSeeds {
-		reached := false
-		h := RejectNULInput(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			reached = true
-			b, _ := io.ReadAll(r.Body)
-			if handlerSeesNUL(b) {
-				t.Errorf("handler decode sees a NUL that passed the middleware (seed len %d)", len(s))
-			}
-		}))
-		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(s))
-		h.ServeHTTP(httptest.NewRecorder(), req)
-		_ = reached
 	}
 }

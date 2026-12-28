@@ -30,7 +30,7 @@ harness already exists (file named), **-** = no round-trip harness found.
 | --- | --- | --- |
 | Audit cursor encode/decode | `internal/core/audit_page.go` | W (`audit_cursor_roundtrip_oracle_test.go`); H `audit_cursor_fuzz_test.go` |
 | Audit high-water mark `EncodeHighWater`/`ParseHighWater` (v1/v2/v3) | `internal/auditverify/checkpoint.go` | W (`highwater_roundtrip_oracle_test.go`); H `highwater_roundtrip_fuzz_test.go` |
-| Anchor bundle JSON `MarshalAnchorBundle`/`ParseExternalAnchorBundle` | `internal/auditverify` | W (`anchor_bundle_roundtrip_oracle_test.go`); no earlier harness |
+| Anchor bundle JSON `MarshalAnchorBundle`/`ParseExternalAnchorBundle` | `internal/auditverify` | W (`internal/auditverify/anchorbundle/roundtrip_oracle_test.go`); no earlier harness |
 | Secret export/import: dotenv, JSON, vault YAML | `cli/cmd/secret_export.go`, `secret_import_parsers.go` | H `secret_import_parsers_fuzz_test.go`; not wired under `cli/` in this change (separate module, owned by another session) |
 | Encrypted-data envelope JSON | `internal/encryption/aead` | H `deserialize_fuzz_test.go` (parse side); round-trip law not wired |
 | Server config save/load | `internal/config` | unit test `config_save_test.go`; no fuzz harness |
@@ -66,7 +66,7 @@ tag matching; path-like names.
 
 | Surface | Edge values covered | Where |
 | --- | --- | --- |
-| anchor bundle JSON | `int64` min/max, `uint64` max, `2^53+1`, `1e3`, `1.0`, `-0`, `00` as written text | `anchor_bundle_roundtrip_oracle_test.go` |
+| anchor bundle JSON | `int64` min/max, `uint64` max, `2^53+1`, `1e3`, `1.0`, `-0`, `00` as written text | `internal/auditverify/anchorbundle/roundtrip_oracle_test.go` |
 | high-water mark | `int64` max, negative count, `uint64` max head id | `highwater_roundtrip_oracle_test.go` |
 | audit cursor | nanosecond extremes of `UnixNano`, 32-bit id bound, base64 spelling | `audit_cursor_roundtrip_oracle_test.go` |
 | NaN, `-0.0` as floats | no first-party codec carries a float | - |
