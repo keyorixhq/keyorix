@@ -1,0 +1,1 @@
+scripts/dast/nuclei/scan_nuclei_test.go	scripts/dast/scan-nuclei.sh,scripts/dast/lib-alert.sh,scripts/dast/lib-http.sh,scripts/dast/nuclei/**	runs tests/scan-nuclei-test.sh, which copies scan-nuclei.sh, its two sourced libs and scripts/dast/nuclei/* (lib, awk, control server) and drives them with fakes
