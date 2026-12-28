@@ -118,7 +118,7 @@ Three scans run on a fixed cron schedule (`/etc/cron.d/keyorix-dast`,
 |---------|--------|----------|---------------|
 | ZAP API scan | `scan-zap.sh` | Mon, Wed, Fri — 04:00 | Every endpoint declared in `/openapi.yaml` (active scan driven by the live spec) |
 | ZAP full scan | `scan-zap-full.sh` | Sunday — 04:00 | Entire app surface — spider-crawls the web UI, static assets, and any routes not in the OpenAPI spec |
-| Nuclei | `scan-nuclei.sh` | Daily — 06:00 | Template-based checks (auth, JWT, token exposure, SQLi, XSS, SSRF, misconfig) against all OpenAPI paths |
+| Nuclei | `scan-nuclei.sh` | Daily — 06:00 (pass B Sundays only) | Pass A, unauthenticated: root, UI and the operations `openapi.yaml` marks public. Pass B, authenticated as the test user: every bearer GET operation with real ids, `-dast` fuzzing plus exposure/token/misconfig templates. See **Nuclei scan** below |
 
 All three scripts use a shared **`flock` lock** (`dast.lock`) so scans never
 overlap. A later-scheduled scan waits until the running one finishes before
@@ -130,10 +130,88 @@ acquiring the lock.
 |---------|--------|-----------------|
 | ZAP API scan | HTML + JSON | `results/zap-<timestamp>.html` / `.json` |
 | ZAP full scan | HTML + JSON | `results/zap-full-<timestamp>.html` / `.json` |
-| Nuclei | SARIF | `results/nuclei-<timestamp>.sarif` |
+| Nuclei | SARIF | `results/nuclei-<timestamp>-<sha>.sarif` (per-run numbers in `results/nuclei-<timestamp>-<sha>-run/summary.txt`) |
 
-Nuclei emits a minimal valid fallback SARIF if it finds nothing, so
-`create-issues.sh` always has a parseable file to read.
+The Nuclei SARIF is written only by a completed scan whose control was
+found (see below); with no findings it is a valid SARIF with zero results. A
+failed Nuclei scan writes no SARIF at all, so `create-issues.sh` and the intake
+never read one.
+
+## Nuclei scan
+
+`scan-nuclei.sh [--pass a|b|all]` runs up to four nuclei runs, each with its
+own target list and verdict:
+
+| Run | Targets | Templates | Control |
+|-----|---------|-----------|---------|
+| `a-root` | `/`, `/swagger/` | all HTTP templates, low and above, no `dos` | `git-config` on the control's `/.git/config` |
+| `a-api` | every operation `openapi.yaml` marks public (`security: []`), derived by `nuclei/openapi-ops.awk`, never listed by hand | tags `auth,token,jwt,exposure,misconfig,sqli,xss,ssrf` | same |
+| `b-dast` | every bearer **GET** operation outside `/auth/` and `/system/`, path ids filled from real objects, declared query parameters set to `1` | `-dast -t dast/vulnerabilities/` | `sqli-error-based` on `/b/items?q=` |
+| `b-tpl` | the same URLs without the query | `http/exposures/tokens/` (secrets in each response, every severity) except `generic-tokens`, which matches field names such as `secret_id` | `git-config` on `/b/.git/config` |
+
+**Pass B runs on Sundays** (`NUCLEI_PASS_B=weekly`, `NUCLEI_PASS_B_WEEKDAY=7`;
+`always` / `never` override). `scan-zap-auth.sh` already drives every
+operation of the spec, all methods, as viewer and as admin; pass B adds the
+nuclei `-dast` fuzzers and the secret-pattern templates on every response,
+which is worth a weekly run, not a daily one. Path-probing templates are not
+run per operation: on one origin they repeat what `a-root` already does
+(about 870k requests for `b-tpl` on the 10.5.x templates, over the limit).
+
+**Ids and destructive operations.** Before pass A the script mints an admin
+and a test-user token (logins come first so pass A's auth templates cannot
+trip the login rate limit first). The admin token creates cheap fixtures
+(`dast-nuclei-fixture` project, a secret in its first environment, a group)
+and reads the first id of each collection; it is then dropped. Nuclei itself
+holds only the test user's token and sends only GET requests: the `-dast`
+fuzzers rewrite parameter values, never the method, so no operation that
+creates, changes or deletes anything is sent. An operation whose path id
+cannot be resolved is skipped and listed in `b-skipped-ops.txt`.
+
+**Why not `-im openapi`.** Nuclei's OpenAPI input mode refuses this spec until
+every required parameter has a value, and with `-skip-format-validation` it
+builds requests for every method: on nuclei 3.11 with one `-dast` template it
+generated about 2,700 DELETE, POST, PUT and PATCH requests next to 2,550 GETs,
+with ids such as `string` and `0` that name no real object. That is
+destructive against the target and shallow at once (most requests stop at a
+404 for the placeholder id). The script derives the GET list from the same
+spec with `nuclei/openapi-ops.awk` and fills real ids instead.
+
+**The token** reaches nuclei only as a secret file (`-sf`, mode 0600 in a
+0700 directory, read-only mount; ACL for the scanner uid, or
+`NUCLEI_AUTH_ALLOW_WORLD_READ=1`), never on a command line. `-rd Authorization`
+redacts it from the curl commands nuclei writes into its JSONL, and pass B
+fails (its files deleted) if the token still appears in any file the run
+wrote. Response bodies are counted, never logged (`-debug-resp` is filtered
+down to the status line). The token is probed on `/api/v1/auth/profile`
+before pass B, every `NUCLEI_LIVENESS_INTERVAL` seconds during it and after
+it; any non-200 probe fails the pass, as does a share of 401 answers above
+`NUCLEI_MAX_401_PCT` (20).
+
+**The control** (`nuclei/control-server.py`) is a throwaway container on the
+scan network with a planted weakness per run. Its pass A answer exists only
+while the target's `/health` answers 200, its pass B answers only while the
+request's token works on the target. A run that does not report its control
+is a failed run, so an empty template set, a wrong or expired token, or a
+target that is down cannot pass as clean. Control results go to
+`results/control/nuclei-control-<timestamp>-<sha>.jsonl` and never into the
+SARIF.
+
+**A failure is a failure.** A run fails on: nuclei's non-zero exit, the
+wall-clock limit (`NUCLEI_PASS_TIMEOUT`, default `45m`, per pass), no stats
+line, no templates loaded, no requests sent, an error share above
+`NUCLEI_MAX_ERROR_PCT` (10), a missing control, and for pass B the 401 share
+or a failed token probe. Any failed run (or an abort anywhere in the script)
+raises a `DAST-ALERT` (and the ntfy push), exits 1, moves everything to
+`results/failed/` and publishes no SARIF, so `create-issues.sh` runs only after
+a good scan. The lock is released as soon as the last run ends, before
+results are published and issues filed.
+
+**Knobs:** `NUCLEI_RATE` (150 req/s), `NUCLEI_CONCURRENCY` (25),
+`NUCLEI_REQUEST_TIMEOUT` (10 s), plus the ones above. `summary.txt` records per
+run: duration, requests, errors, templates, matches, control, and for pass B
+the target's 2xx/401/403/other counts. Interactsh is off (`-ni`): its
+out-of-band payloads would carry target URLs to public servers, at the cost of
+the OOB-only templates.
 
 ## GitHub issue creation
 
@@ -193,8 +271,8 @@ bash /opt/keyorix-dast/scan-zap.sh
 # ZAP full scan (spider)
 bash /opt/keyorix-dast/scan-zap-full.sh
 
-# Nuclei
-bash /opt/keyorix-dast/scan-nuclei.sh
+# Nuclei (pass B only on Sundays unless NUCLEI_PASS_B=always)
+bash /opt/keyorix-dast/scan-nuclei.sh            # --pass a | b | all
 
 # File issues from the most recent reports without re-scanning
 bash /opt/keyorix-dast/create-issues.sh
