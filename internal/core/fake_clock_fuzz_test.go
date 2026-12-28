@@ -193,7 +193,11 @@ func buildFkcWorldWithEncryption(t testing.TB, start time.Time, enc *encryption.
 	// Registered after the database's Close, so it runs before it: the last-used
 	// coalescer re-arms its timer after every failed flush, so one left running
 	// against the closed database keeps the whole world reachable for good.
-	t.Cleanup(func() { c.StopLastUsed(context.Background()) })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c.StopLastUsed(ctx)
+	})
 	c.SetClockForTesting(clock.now)
 	c.SetAuthEncryptor(enc)
 	fake := &dynamictest.FakeEngine{NativeExpiry: true}
