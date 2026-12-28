@@ -11,7 +11,10 @@
   the children of those rows through `UserPurgeIndirectCascades`, set to 0 in the
   same transaction through `UserPurgeNullifies` (`secret_nodes.owner_id`, live and
   soft-deleted, `sod_policies.created_by`, `project_memberships.invited_by`: each
-  gives the user it names something a reused id would inherit), or kept
+  gives the user it names something a reused id would inherit; every core
+  check that compares one of these columns with the caller refuses 0, because
+  machine identities act as user id 0: `secretOwnedBy`, `DeleteSoDPolicy`'s
+  creator branch, `notifyMembershipActivated`), or kept
   as `backupfmt.HistoricalReferences` with Parent `users` and a reason (audit
   events, API call log, break-glass activations, approval sign-offs, version
   comments), which restore's dangling-reference check skips. Every actor column
@@ -34,6 +37,8 @@
   `internal/storage/store` `TestPurgeDeletedUsersBefore_ClearsSecretOwnershipBeforeIDReuse`,
   `TestPurgeDeletedUsersBefore_RemovesEveryUserPurgeCascade`,
   `TestPurgeDeletedUsersBefore_ClearsColumnsAReusedIDWouldInherit`,
+  `internal/core` `TestDeleteSoDPolicy_ZeroCreatorNotMatchedByMachineActor`
+  (the 0 refusal for `sod_policies.created_by`),
   `TestPurgeDeletedUsersBefore_ConcurrentRestoreWaitsAndFindsNoUser_Postgres`
   and `TestPurgeDeletedUsersBefore_CascadeFailureRollsBackThePurge` (SQLite, and
   PostgreSQL when `KEYORIX_TEST_PG_DSN` is set).

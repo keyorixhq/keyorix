@@ -71,7 +71,10 @@ type UserPurgeNullification struct {
 //
 // sod_policies.created_by: the creator may delete the policy without being
 // admin-tier (core DeleteSoDPolicy), and deleting a policy loosens a preventive
-// control. 0 leaves deletion to admin-tier principals only.
+// control. Machine identities reach core with actor id 0, so 0 is not "nobody"
+// by itself: core DeleteSoDPolicy refuses the creator branch when CreatedBy is
+// 0, which leaves deletion to admin-tier principals only. Every column listed
+// here needs such a 0 refusal at each place that compares it with the caller.
 //
 // project_memberships.invited_by: the inviter is notified when the invitee
 // becomes active (core notifyMembershipActivated), so a reused id would receive
@@ -121,7 +124,10 @@ func UserPurgeAttributions() []UserPurgeAttribution {
 		{"mfa_reset_requests", "requested_by", "who asked; only used to refuse the requester approving the same " +
 			"request (core mfa_reset.go), and the request is cascaded when its TARGET is purged"},
 		{"mfa_reset_requests", "decided_by", decision},
-		{"project_invitations", "invited_by", "who sent the invitation; the row is keyed by e-mail and goes with its project"},
+		{"project_invitations", "invited_by", "the inviter's authority makes the grants when the invitation is accepted " +
+			"(core applyInvitationGrants, requireInviterActive), so it is not attribution only; kept because 0 would " +
+			"skip requireInviterActive and fail open; a purged inviter is not found, so a pending invitation is " +
+			"refused at accept unless the id is reused first, and it expires after 14 days"},
 		{"rejection_reason_templates", "created_by", creator},
 		{"risk_exceptions", "created_by", "the creator may revoke the exception (tightens, never loosens) and may not " +
 			"approve it; clearing it to 0 would let anyone approve a pending exception nobody answers for (#1529)"},

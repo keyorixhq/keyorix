@@ -262,6 +262,35 @@ func TestDeleteSoDPolicy_DeniesNonCreatorNonAdmin(t *testing.T) {
 	require.Len(t, list, 1, "the denied delete must not have removed the policy")
 }
 
+// REVIEW-6206-DEEP-1 F1: the user purge clears a purged creator's
+// sod_policies.created_by to 0, and every machine-identity request reaches core
+// with actorID 0. The creator branch must not match 0, or any machine caller
+// holding system.write could delete the policy (a preventive control).
+func TestDeleteSoDPolicy_ZeroCreatorNotMatchedByMachineActor(t *testing.T) {
+	t.Parallel()
+	h := testhelper.NewRBACTestHelper(t)
+	defer h.Cleanup()
+	require.NoError(t, h.DB.AutoMigrate(&models.SoDPolicy{}, &models.AuditEvent{}))
+	ctx := context.Background()
+
+	h.AssignUserRole(t, 1, 1, nil) // actor 1: admin-tier, creates the policy
+	p, err := h.CoreService.CreateSoDPolicy(ctx, 1, "no-write-and-audit", "", "secrets.write", "audit.read")
+	require.NoError(t, err)
+
+	// What UserPurgeNullifies leaves after the creator is purged.
+	h.ExecuteRawSQL(t, "UPDATE sod_policies SET created_by = 0 WHERE id = ?", p.ID)
+
+	err = h.CoreService.DeleteSoDPolicy(ctx, 0, p.ID)
+	require.Error(t, err, "a machine actor (id 0) must not match a cleared creator")
+	assert.True(t, errors.Is(err, core.ErrSoDPermissionDenied), "want the permission denial, got %v", err)
+
+	list, err := h.CoreService.ListSoDPolicies(ctx)
+	require.NoError(t, err)
+	require.Len(t, list, 1, "the denied delete must not have removed the policy")
+
+	require.NoError(t, h.CoreService.DeleteSoDPolicy(ctx, 1, p.ID), "an admin-tier principal may still delete it")
+}
+
 // #1529: the creator of a policy can still delete it even after losing
 // admin-tier status -- proves the creator branch of the creator-OR-admin
 // gate is sufficient on its own, not merely redundant with the admin check.
