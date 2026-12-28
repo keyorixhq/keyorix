@@ -9,7 +9,7 @@ import { apiClient } from './client';
 // (ID, ProjectID, …). The normalizer also tolerates snake_case/camelCase so the
 // UI keeps working if tags are added later.
 
-export type MachineIdentityType = 'ci' | 'k8s' | 'service' | 'automation' | 'other' | 'agent';
+export type MachineIdentityType = 'ci' | 'k8s' | 'service' | 'automation' | 'other' | 'node' | 'agent';
 
 export interface MachineRole {
     id: number;
@@ -33,7 +33,15 @@ export interface MachineIdentity {
     revokedAt?: string;
 }
 
-export const MACHINE_IDENTITY_TYPES: MachineIdentityType[] = ['ci', 'k8s', 'service', 'automation', 'other', 'agent'];
+export const MACHINE_IDENTITY_TYPES: MachineIdentityType[] = [
+    'ci',
+    'k8s',
+    'service',
+    'automation',
+    'other',
+    'node',
+    'agent',
+];
 
 // MACHINE_IDENTITY_TYPE_DESCRIPTIONS is the one-line description shown next to a type in the
 // create form, for a type that needs one. The agent wording is that of docs/howto-enable-mcp.md.
