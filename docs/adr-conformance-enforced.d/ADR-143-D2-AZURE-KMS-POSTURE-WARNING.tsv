@@ -1,0 +1,1 @@
+ADR-143-D2-AZURE-KMS-POSTURE-WARNING	./server/admin	TestPQKEKWrapPosture	default-ci	pending	-	ADR-143 D2 (pq-key-wrapping Q4): admin validate --posture warns when encryption is on and azure-kms is the primary or a fallback key provider (RSA-OAEP-256 KEK wrap, not quantum-resistant); never a deviation; aws-kms, gcp-kms and other providers do not warn

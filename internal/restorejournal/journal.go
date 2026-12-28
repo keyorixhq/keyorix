@@ -71,6 +71,16 @@ type Journal struct {
 	RollbackOverrideEvent string `json:"rollback_override_event,omitempty"`
 	WitnessPath           string `json:"witness_path,omitempty"`
 	WitnessValue          string `json:"witness_value,omitempty"`
+	// The opt-outs --keep-credentials and --forensic-keyless-verify, each
+	// recorded after the commit like RollbackOverrideEvent. (Ending the
+	// credentials, the default, is told in CompletedEvent.)
+	CredentialsKeptEvent string `json:"credentials_kept_event,omitempty"`
+	ForensicKeylessEvent string `json:"forensic_keyless_event,omitempty"`
+	// VerifiedBeforeInstall: the load transaction verified the archive's
+	// audit chain before it committed, so a roll-forward has nothing left to
+	// verify. False in a journal an older binary wrote: --recover then runs
+	// the post-install verification that binary would have run.
+	VerifiedBeforeInstall bool `json:"verified_before_install,omitempty"`
 }
 
 // IsPostgres reports whether cfg's storage backend is PostgreSQL.

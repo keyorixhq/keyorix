@@ -1014,6 +1014,25 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: ./scripts/ci/check-guard-rollout-body.sh "origin/${BASE_REF}" HEAD
 
+  # CORE-ARCH-B2-1: per-package growth ceilings, report-only first (continue-on-error), ~10 s: one go list.
+  growth-ceilings:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Per-package growth ceilings (ratchet)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: bash scripts/ci/check-growth-guards.sh --ratchet "origin/${BASE_REF}"
+
   # Not gated by docs_only: docs/adr-*.md files ARE classified as docs, but
   # this check is a single find|sed|sort pass, cheap enough to always run
   # regardless of what this specific PR touches, matching

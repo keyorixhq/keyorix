@@ -1,12 +1,14 @@
 // restore_broken_chain_keeps_previous_db_test.go pins INFOSEC-VERIFY-1 row 39
-// (AUDIT-TEST-TAILS-1 item 2): `admin restore` of an archive whose audit chain
-// is BROKEN installs it, then its own post-install verify-audit fails the
-// command with exit code 1, and the database it replaced is kept beside it,
-// byte-identical, as <db>.pre-restore-<ts> (the operator's way back). The
-// VALID leg is the control: the same fixture without the modified row exits 0,
-// so the exit code comes from the verdict and nothing else. Driven through
-// Execute, as the binary runs. SQLite (the kept file is SQLite's). Not
-// t.Parallel(): package-level cobra flag vars and chdir.
+// (AUDIT-TEST-TAILS-1 item 2), as AUDIT D3 changed it: `admin restore
+// --overwrite-existing --replace-existing-data` of an archive whose audit
+// chain is BROKEN is refused before install, exit 1: the working deployment it
+// would have replaced stays in place with its own key files, its only change
+// the admin.restore_refused (audit-chain) row, and nothing is moved aside. Until AUDIT D3 the archive was installed first
+// and the operator had to move <db>.pre-restore-<ts> back. The VALID leg is
+// the control: the same fixture without the modified row is installed (exit
+// 0), so the refusal comes from the verdict and nothing else. Driven through
+// Execute, as the binary runs. SQLite. Not t.Parallel(): package-level cobra
+// flag vars and chdir.
 package admin
 
 import (
@@ -17,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage"
@@ -41,7 +44,7 @@ func runRestoreWithArgs(t *testing.T, archive string, extra ...string) (code int
 	return code, stdout, stderr
 }
 
-func TestAdminRestore_BrokenChainAfterInstall_ExitsOneAndKeepsPreviousDB_SQLite(t *testing.T) {
+func TestAdminRestore_BrokenChainRefusedBeforeInstall_KeepsLiveDB_SQLite(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		tamper   bool
@@ -88,21 +91,33 @@ func TestAdminRestore_BrokenChainAfterInstall_ExitsOneAndKeepsPreviousDB_SQLite(
 			code, stdout, stderr = runRestoreWithArgs(t, archive, "--overwrite-existing", "--replace-existing-data")
 			require.Equal(t, tc.wantCode, code, "stdout:\n%s\nstderr:\n%s", stdout, stderr)
 			require.Contains(t, stdout, "verify-audit on the restored database: "+tc.verdict, "stdout:\n%s", stdout)
+			kept, err := filepath.Glob(filepath.Join(dstDir, "*.pre-restore-*"))
+			require.NoError(t, err)
+
 			if tc.tamper {
-				require.Contains(t, stderr, "do not trust this restore", "stderr:\n%s", stderr)
-			} else {
-				require.NotContains(t, stderr, "do not trust this restore", "stderr:\n%s", stderr)
+				require.Contains(t, stderr, "refusing to restore: the archive's audit chain is BROKEN", "stderr:\n%s", stderr)
+				// Nothing installed, nothing moved aside: the live pair is untouched.
+				require.Empty(t, kept, "a refused restore moves nothing aside")
+				// The live database's one change is the refusal it records.
+				withConfigDB(t, dstCfg, func(db *gorm.DB) {
+					rows := refusalRows(t, db)
+					require.Len(t, rows, 1, "the refusal must be recorded in the live audit chain")
+					require.Contains(t, rows[0].Description, "("+restoreRefusalAuditChain+")")
+				})
+				for name, want := range oldKeys {
+					got, rerr := os.ReadFile(filepath.Join(dstDir, name)) // #nosec G304 -- test temp dir
+					require.NoError(t, rerr)
+					require.Equal(t, want, got, "the live key file %s must be untouched", name)
+				}
+				requireTargetUsable(t, dstCfg, tgt, "dst")
+				return
 			}
 
-			// The replaced database is kept, byte-identical, and still pairs with
-			// the replaced key files kept beside it.
-			// (The restore's own read of the target leaves -wal/-shm beside it;
-			// they are moved aside with the file.)
-			kept, err := filepath.Glob(dbPath + ".pre-restore-*")
-			require.NoError(t, err)
+			// The control installs, and keeps the replaced pair beside it.
+			require.NotContains(t, stderr, "refusing to restore", "stderr:\n%s", stderr)
 			var keptDB []string
 			for _, k := range kept {
-				if !strings.HasSuffix(k, "-wal") && !strings.HasSuffix(k, "-shm") {
+				if strings.HasPrefix(k, dbPath+".pre-restore-") && !strings.HasSuffix(k, "-wal") && !strings.HasSuffix(k, "-shm") {
 					keptDB = append(keptDB, k)
 				}
 			}
@@ -110,11 +125,6 @@ func TestAdminRestore_BrokenChainAfterInstall_ExitsOneAndKeepsPreviousDB_SQLite(
 			require.Equal(t, oldDBSum, fileSHA256(t, keptDB[0]), "the kept database must be byte-identical to the one the restore replaced")
 			require.NotEqual(t, oldDBSum, fileSHA256(t, dbPath), "test premise: the archive's database was installed")
 			ts := keptDB[0][len(dbPath+".pre-restore-"):]
-			for name, want := range oldKeys {
-				got, rerr := os.ReadFile(filepath.Join(dstDir, name+".pre-restore-"+ts)) // #nosec G304 -- test temp dir
-				require.NoError(t, rerr, "the replaced key file %s must be kept with the same timestamp", name)
-				require.Equal(t, want, got)
-			}
 			restoreKeptPair(t, dstDir, dbPath, keptDB[0], ts, oldKeys)
 			requireTargetUsable(t, dstCfg, tgt, "dst")
 		})

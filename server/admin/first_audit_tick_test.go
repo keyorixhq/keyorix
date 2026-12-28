@@ -49,10 +49,10 @@ func serveFirstAuditTickWith(t testing.TB, cfg *config.Config, passphrase master
 	require.NoError(t, err)
 }
 
-// restoredWithoutSignedTrace is the automatic verify-audit line for a restored
-// database holding n audit events and nothing signed: an archive of a database
-// no keyed server ever served (the frozen testdata archives were made by admin
-// code only), plus the restore's own event. Exact verdict and count, so it is
+// restoredWithoutSignedTrace is the restore's verify-audit line (run on the
+// loaded archive before install, so without the restore's own event) for n
+// audit events and nothing signed: an archive of a database no keyed server
+// ever served (the frozen testdata archives were made by admin code only). Exact verdict and count, so it is
 // not a looser "VALID or INDETERMINATE".
 func restoredWithoutSignedTrace(n int) string {
 	return fmt.Sprintf("verify-audit on the restored database: INDETERMINATE (the checkpoint key was supplied, "+
