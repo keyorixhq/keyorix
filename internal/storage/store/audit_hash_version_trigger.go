@@ -18,7 +18,7 @@
 // appended, and the request fails as an audit outage until the replica is
 // replaced. A v0.96.x binary audits a change only after committing it, so
 // there the change stands and its event is lost and logged
-// (docs/upgrading.d/audit-hash-version-3.md; scripts/e2e/mixed_version_test.go
+// (docs/UPGRADING.md §6zzo; scripts/e2e/mixed_version_test.go
 // drives a v0.96.3 replica through both).
 //
 // Why not refuse every NULL row: rows written before the upgrade keep
