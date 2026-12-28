@@ -121,6 +121,7 @@ func TestRemoveRoleFromGroup_RefusesLastProjectAdmin(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -152,6 +153,7 @@ func TestRemoveRoleFromGroup_AllowsWhenAnotherProjectAdminExists(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	seedLiveProjects(t, st.DB(), proj) // a scoped grant needs a live projects row (INFOSEC-LIVENESS-RECHECK-1)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
@@ -179,6 +181,7 @@ func TestRemoveRoleFromGroup_AllowsNonAdminRole(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 
@@ -204,6 +207,7 @@ func TestReconcileSSOGroups_RefusesStrandingLastProjectAdmin(t *testing.T) {
 	c, st := newBootstrappedCore(t)
 	ctx := context.Background()
 	const proj = uint(7)
+	seedLiveProjects(t, st.DB(), proj) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	const actor = uint(55)
 	grantGlobalAdmin(t, st, actor)
 

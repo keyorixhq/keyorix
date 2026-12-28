@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/keyorixhq/keyorix/server/middleware/csrfguard"
 )
 
 // SessionCookieName and CSRFCookieName are the two cookies issued alongside a
@@ -14,9 +16,9 @@ import (
 // echoed back as CSRFHeaderName on state-changing requests (double-submit
 // pattern) — see RequireCSRF in csrf.go.
 const (
-	SessionCookieName = "kx_session"
-	CSRFCookieName    = "csrf_token"
-	CSRFHeaderName    = "X-CSRF-Token"
+	SessionCookieName = csrfguard.SessionCookieName
+	CSRFCookieName    = csrfguard.CSRFCookieName
+	CSRFHeaderName    = csrfguard.CSRFHeaderName
 
 	// AdminSessionCookieName stashes an admin's own session token, plaintext,
 	// while they're impersonating another user — set alongside the swap to the

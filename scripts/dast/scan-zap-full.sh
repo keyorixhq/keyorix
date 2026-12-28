@@ -11,6 +11,15 @@ HB_LOG="$WORKDIR/results/heartbeat.log"
 START_TS="$(date -u +%FT%TZ)"
 SCAN_SHA=""
 
+if [ -f "$WORKDIR/.env" ]; then
+    # shellcheck source=/dev/null
+    set -a; . "$WORKDIR/.env"; set +a
+fi
+# shellcheck source=/dev/null
+. "$WORKDIR/lib-alert.sh"
+# shellcheck source=/dev/null
+. "$WORKDIR/lib-zap.sh"
+
 record_heartbeat() {
     local rc=$?
     echo "$(date -u +%FT%TZ) scan=zap-full start=$START_TS end=$(date -u +%FT%TZ) exit=$rc sha=${SCAN_SHA:-unknown}" >> "$HB_LOG"
@@ -31,7 +40,11 @@ REPORT="$WORKDIR/results/zap-full-$TIMESTAMP-$SCAN_SHA.html"
 echo "[$(date -u +%FT%TZ)] Starting ZAP full scan (spider, sha=$SCAN_SHA) → $REPORT"
 # zap-full-scan.py spiders the entire app, not just OpenAPI-declared endpoints.
 # -I  treat informational findings as pass (don't fail the script).
-docker run --rm \
+# zap_pass (lib-zap.sh): heap via -z, container memory limit, wall-clock limit.
+# Findings (ZAP exit 0, 1, 2) go on to create-issues; a timeout, OOM kill or ZAP
+# error (exit 3) fails the run.
+rc=0
+zap_pass "zap-full-$TIMESTAMP" \
   --pull never \
   --network keyorix-dast_default \
   -v "$WORKDIR/results:/zap/wrk" \
@@ -40,7 +53,12 @@ docker run --rm \
   -t http://keyorix:8080 \
   -r "$(basename "$REPORT")" \
   -J "zap-full-$TIMESTAMP-$SCAN_SHA.json" \
-  -I || true
+  -z "-Xmx$ZAP_HEAP" \
+  -I || rc=$?
+if [ "$rc" != 0 ]; then
+    zap_pass_failed "full" "$rc"
+    exit 1
+fi
 
 echo "[$(date -u +%FT%TZ)] ZAP full scan done (sha=$SCAN_SHA) — $REPORT"
 if [ -x "$WORKDIR/create-issues.sh" ]; then

@@ -459,7 +459,7 @@ server/faultops	TestOwedAuditOracle_SweepEveryScopedOp	330.4
 server/faultops	TestCanaryLeakAcrossSecretOperations	204.8
 server/faultops	TestMFAResetOpsFaultSweep	187.9
 server/faultops	TestOwedAuditOracle_EveryOwingCatalogOpIsScoped	178.1
-server/faultops	FuzzAuditCompleteness	176.7
+server/faultops	TestAuditCompleteness	176.7
 server/faultops	FuzzMixedPrincipalAuthority	161.3
 server/faultops	TestOpCatalog_SucceedsWithNoFaultArmed	129.1
 server/faultops	TestOracleAByDesign_RowsAreLoadBearing	111.1

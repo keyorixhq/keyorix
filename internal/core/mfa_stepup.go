@@ -40,23 +40,21 @@ func (c *KeyorixCore) VerifyMFAStepUpForSession(ctx context.Context, userID uint
 	if err != nil {
 		return false, err
 	}
-	var stampSession *uint
-	if sessionID != nil && isTOTPShaped(code) {
-		stampSession = sessionID
-	}
-	if err := c.verifyMFAStepUp(ctx, userID, stampSession, code); err != nil {
+	stamp := sessionID != nil && isTOTPShaped(code)
+	if err := c.verifyMFAStepUp(ctx, userID, sessionID, stamp, code); err != nil {
 		return false, err
 	}
-	if stampSession == nil {
+	if !stamp {
 		return false, nil
 	}
 	c.evictStampedSession(tokenHash)
 	return true, nil
 }
 
-// verifyMFAStepUp is the step-up itself; stampSession, when set, is stamped in
-// the grant's transaction (createStepUpGrant).
-func (c *KeyorixCore) verifyMFAStepUp(ctx context.Context, userID uint, stampSession *uint, code string) error {
+// verifyMFAStepUp is the step-up itself. sessionID is the presenting session (nil
+// for a PAT or machine principal); the grant's transaction requires it live and,
+// when stamp is set, stamps it (createStepUpGrant).
+func (c *KeyorixCore) verifyMFAStepUp(ctx context.Context, userID uint, sessionID *uint, stamp bool, code string) error {
 	user, err := c.storage.GetUser(ctx, userID)
 	if err != nil {
 		// Pre-verdict: no code has been evaluated, and the account is the caller's
@@ -148,7 +146,7 @@ func (c *KeyorixCore) verifyMFAStepUp(ctx context.Context, userID uint, stampSes
 		Purpose:   models.MFAStepUpPurposeRestrictedSecretRead,
 		ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 	}
-	if err := c.createStepUpGrant(ctx, grant, stampSession); err != nil {
+	if err := c.createStepUpGrant(ctx, grant, sessionID, stamp); err != nil {
 		log.Printf("SECURITY: MFA step-up for user %d: code verified but the grant could not be recorded (reported to the caller as an invalid code): %v", userID, err)
 		// #2894: the code already verified, so count this post-verdict storage
 		// fault exactly as a wrong code would be counted (recordFailedLogin above).
@@ -182,10 +180,13 @@ const EventUndeliveredStepUpGrantUnresolved = "mfa.undelivered_stepup_grant_unre
 //   - on an error OR a panic the grant may still have landed (a lost
 //     acknowledgement, a panic after the commit). A denied step-up must leave
 //     no elevation behind, so revokeUndeliveredStepUpGrant consumes it;
-//   - stampSession, when set, is stamped SecondFactor in the same transaction
-//     with its auth.session_second_factor_confirmed row (ADR-135 D2), so a
-//     refused row or a failed stamp issues neither the grant nor the stamp.
-func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFAStepUpGrant, stampSession *uint) (err error) {
+//   - the presenting session sessionID, when set, must still be live in the same
+//     transaction (bindStepUpGrantToSessionOn), so a logout or force-logout that
+//     committed while the code was checked leaves no grant (ADR-135 D3); with
+//     stamp it is stamped SecondFactor there with its
+//     auth.session_second_factor_confirmed row (ADR-135 D2), so a refused row or a
+//     failed stamp issues neither the grant nor the stamp.
+func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFAStepUpGrant, sessionID *uint, stamp bool) (err error) {
 	// gorm stamps CreatedAt app-side; the margin covers the store truncating it.
 	started := time.Now().Add(-time.Second)
 	defer func() {
@@ -205,12 +206,48 @@ func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFASt
 		}
 		c.writeAuditEventFullOn(ctx, tgt, "mfa.stepup_verified", &uid, nil, nil, "",
 			fmt.Sprintf("user %d completed MFA step-up for restricted secret access", uid))
-		if stampSession != nil {
-			return c.stampSessionOn(ctx, tx, tgt, uid, *stampSession, sessionFactorTOTP)
+		factor := ""
+		if stamp {
+			factor = sessionFactorTOTP
 		}
-		return nil
+		return c.bindStepUpGrantToSessionOn(ctx, tx, tgt, uid, sessionID, factor)
 	})
 }
+
+// bindStepUpGrantToSessionOn ties a step-up grant just inserted on tx to the
+// session that presented the factor (ADR-135 D3: a grant never outlives the logout
+// of its session). Call it after the insert, inside the grant's transaction:
+//   - sessionID nil (a PAT or machine principal): nothing to tie, nil;
+//   - stampFactor set: stampSessionOn, whose conditional UPDATE matches only a live
+//     session and row-locks it;
+//   - otherwise (a recovery code, the passkey login's grant): LockLiveSession, FOR
+//     SHARE on Postgres. Not both: a share lock upgraded by the stamp UPDATE would
+//     let two step-ups of one session deadlock.
+//
+// Either way a logout or force-logout of the session, which deletes the session row
+// before the grants, is serialized with this transaction: it committed first and
+// the grant is refused here, or it waits for this commit and then deletes the
+// grant. A refusal fails the transaction; the caller denies it like any grant write.
+func (c *KeyorixCore) bindStepUpGrantToSessionOn(ctx context.Context, tx storage.Storage, tgt auditTarget, userID uint, sessionID *uint, stampFactor string) error {
+	if sessionID == nil {
+		return nil
+	}
+	if stampFactor != "" {
+		return c.stampSessionOn(ctx, tx, tgt, userID, *sessionID, stampFactor)
+	}
+	live, err := tx.LockLiveSession(ctx, *sessionID, userID)
+	if err != nil {
+		return err
+	}
+	if !live {
+		return fmt.Errorf("%w: session %d of user %d ended before the step-up grant was written", errStepUpSessionEnded, *sessionID, userID)
+	}
+	return nil
+}
+
+// errStepUpSessionEnded refuses a step-up grant whose presenting session was
+// logged out, revoked or rotated away while the factor was checked.
+var errStepUpSessionEnded = errors.New("the session that presented the second factor has ended")
 
 // revokeUndeliveredStepUpGrant consumes the user's live restricted-secret-read
 // grants (the only purpose VerifyMFAStepUp writes) when one of them is the

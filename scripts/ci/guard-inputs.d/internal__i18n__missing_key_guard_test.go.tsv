@@ -1,0 +1,1 @@
+internal/i18n/missing_key_guard_test.go	server/**/*.go,internal/**/*.go,!operator/**,!**	walks only server/ and internal/ for non-test Go files that import the i18n package and checks each literal T("Key") exists in locales/en.json (the locale file lives in its own package dir); not operator/, cli/ or the rest of the repository root

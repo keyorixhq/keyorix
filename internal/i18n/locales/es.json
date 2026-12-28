@@ -144,6 +144,26 @@
         "one": "Campo requerido",
         "other": "Campo requerido"
     },
+    "ErrorGroupNotFound": {
+        "description": "Error message when a group is not found",
+        "one": "Grupo no encontrado",
+        "other": "Grupo no encontrado"
+    },
+    "ErrorInternal": {
+        "description": "Error message prefix for an internal fault inside the server",
+        "one": "Error interno",
+        "other": "Error interno"
+    },
+    "ErrorNotAuthorized": {
+        "description": "Error message prefix when the caller is not authorized for the operation",
+        "one": "No autorizado",
+        "other": "No autorizado"
+    },
+    "ErrorDatabaseOperation": {
+        "description": "Error message prefix when a database operation fails",
+        "one": "Error en la operación de base de datos",
+        "other": "Error en la operación de base de datos"
+    },
     "SuccessSecretCreated": {
         "description": "Success message for secret creation",
         "one": "Secreto creado con éxito",
@@ -160,14 +180,14 @@
         "other": "Secreto eliminado con éxito"
     },
     "SuccessSecretShared": {
-        "description": "Success message for creating a share of a secret",
+        "description": "Success message for sharing a secret",
         "one": "Secreto compartido con éxito",
         "other": "Secreto compartido con éxito"
     },
     "SuccessShareUpdated": {
-        "description": "Success message for updating a share of a secret",
-        "one": "Recurso compartido actualizado con éxito",
-        "other": "Recurso compartido actualizado con éxito"
+        "description": "Success message for updating a share",
+        "one": "Permiso del recurso compartido actualizado con éxito",
+        "other": "Permiso del recurso compartido actualizado con éxito"
     },
     "SuccessUserCreated": {
         "description": "Success message for user creation",

@@ -1,8 +1,7 @@
-diff --git a/internal/backupfmt/reader.go b/internal/backupfmt/reader.go
-index c0bb92e19..0d8380e06 100644
---- a/internal/backupfmt/reader.go
-+++ b/internal/backupfmt/reader.go
-@@ -158,7 +158,7 @@ func drainGzip(gz *gzip.Reader, limit int64) error {
+diff --git a/internal/backupfmt/gzipdrain/gzipdrain.go b/internal/backupfmt/gzipdrain/gzipdrain.go
+--- a/internal/backupfmt/gzipdrain/gzipdrain.go
++++ b/internal/backupfmt/gzipdrain/gzipdrain.go
+@@ -31,7 +31,7 @@
  		return fmt.Errorf("archive gzip checksum mismatch -- the archive is corrupted or has been tampered with: %w", err)
  	case err != nil:
  		return fmt.Errorf("archive gzip stream is damaged after the last tar entry: %w", err)

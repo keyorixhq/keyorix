@@ -144,6 +144,26 @@
         "one": "Champ requis",
         "other": "Champ requis"
     },
+    "ErrorGroupNotFound": {
+        "description": "Error message when a group is not found",
+        "one": "Groupe introuvable",
+        "other": "Groupe introuvable"
+    },
+    "ErrorInternal": {
+        "description": "Error message prefix for an internal fault inside the server",
+        "one": "Erreur interne",
+        "other": "Erreur interne"
+    },
+    "ErrorNotAuthorized": {
+        "description": "Error message prefix when the caller is not authorized for the operation",
+        "one": "Non autorisé",
+        "other": "Non autorisé"
+    },
+    "ErrorDatabaseOperation": {
+        "description": "Error message prefix when a database operation fails",
+        "one": "Échec de l'opération sur la base de données",
+        "other": "Échec de l'opération sur la base de données"
+    },
     "SuccessSecretCreated": {
         "description": "Success message for secret creation",
         "one": "Secret créé avec succès",
@@ -160,14 +180,14 @@
         "other": "Secret supprimé avec succès"
     },
     "SuccessSecretShared": {
-        "description": "Success message for creating a share of a secret",
+        "description": "Success message for sharing a secret",
         "one": "Secret partagé avec succès",
         "other": "Secret partagé avec succès"
     },
     "SuccessShareUpdated": {
-        "description": "Success message for updating a share of a secret",
-        "one": "Partage mis à jour avec succès",
-        "other": "Partage mis à jour avec succès"
+        "description": "Success message for updating a share",
+        "one": "Permission de partage mise à jour avec succès",
+        "other": "Permission de partage mise à jour avec succès"
     },
     "SuccessUserCreated": {
         "description": "Success message for user creation",

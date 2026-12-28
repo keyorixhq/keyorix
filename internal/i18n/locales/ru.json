@@ -144,6 +144,26 @@
         "one": "Обязательное поле",
         "other": "Обязательное поле"
     },
+    "ErrorGroupNotFound": {
+        "description": "Error message when a group is not found",
+        "one": "Группа не найдена",
+        "other": "Группа не найдена"
+    },
+    "ErrorInternal": {
+        "description": "Error message prefix for an internal fault inside the server",
+        "one": "Внутренняя ошибка",
+        "other": "Внутренняя ошибка"
+    },
+    "ErrorNotAuthorized": {
+        "description": "Error message prefix when the caller is not authorized for the operation",
+        "one": "Нет прав",
+        "other": "Нет прав"
+    },
+    "ErrorDatabaseOperation": {
+        "description": "Error message prefix when a database operation fails",
+        "one": "Сбой операции с базой данных",
+        "other": "Сбой операции с базой данных"
+    },
     "SuccessSecretCreated": {
         "description": "Success message for secret creation",
         "one": "Секрет успешно создан",
@@ -160,14 +180,14 @@
         "other": "Секрет успешно удален"
     },
     "SuccessSecretShared": {
-        "description": "Success message for creating a share of a secret",
-        "one": "Секрет успешно передан в общий доступ",
-        "other": "Секрет успешно передан в общий доступ"
+        "description": "Success message for sharing a secret",
+        "one": "Доступ к секрету успешно предоставлен",
+        "other": "Доступ к секрету успешно предоставлен"
     },
     "SuccessShareUpdated": {
-        "description": "Success message for updating a share of a secret",
-        "one": "Общий доступ успешно обновлен",
-        "other": "Общий доступ успешно обновлен"
+        "description": "Success message for updating a share",
+        "one": "Права общего доступа успешно обновлены",
+        "other": "Права общего доступа успешно обновлены"
     },
     "SuccessUserCreated": {
         "description": "Success message for user creation",

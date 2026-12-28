@@ -7452,7 +7452,24 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
-            503: components["responses"]["AuditUnavailable"];
+            /** @description Retryable, with a `Retry-After` header (seconds); the body's `error` says which. `audit_unavailable`: the auth.password_changed row could not be recorded, so nothing was changed (see the AuditUnavailable response). `storage_unavailable`: the database could not be read, or did not confirm the commit, so the password may or may not have changed. Retry the same request: a 200 means it changed now; a 401 "Current password is incorrect" means the first request had already changed it, so sign in with the new password. Branch on `error`, not on `message`. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        /** @description Always 503. */
+                        code?: number;
+                        /** @enum {string} */
+                        error?: "audit_unavailable" | "storage_unavailable";
+                        message?: string;
+                    };
+                };
+            };
         };
     };
     listSessions: {
