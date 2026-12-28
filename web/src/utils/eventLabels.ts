@@ -20,8 +20,6 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'auth.sso_unlinked': 'SSO identity unlinked from account',
     'auth.sso_bound_elsewhere_refused': 'SSO login refused: account belongs to another SSO identity',
     'auth.sso_link_admin_refused': 'SSO link refused: administrator account',
-    'auth.sso_unlinked': 'SSO account unlinked',
-    'auth.sso_bound_elsewhere_refused': 'SSO login refused: account is bound to another identity',
     'auth.sso_reconcile_refused': 'SSO login refused: group or role sync incomplete',
     'auth.sso_reconcile_last_admin_removal_refused': 'SSO login refused: last administrator would be removed',
     'auth.session_reuse_detected': 'Session reuse detected',
