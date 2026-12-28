@@ -757,6 +757,10 @@ after the break is not notarised: decide soon.
      `--resume-seal`, even with `--confirm` (it exits 1 with "nothing was written"), so a
      habitual re-run cannot complete a record you did not read. A resume of a seal you did not
      just run is a rollback of the database until proven otherwise (section 8).
+     A resume binds to the chain its plan read: if an audit row is appended between the plan
+     and `--confirm` (a running server writes them), the apply refuses with "the audit chain
+     changed since the plan was made: audit event #N was appended after #M" and writes
+     nothing. Run the plan again (it now reads the new rows) and confirm that one.
    - `--reason` and `--operator` are stored in the audit chain. Put no secrets in them.
    - On SQLite the plan also reads the host's `.audit-highwater-witness`. A witness that
      authenticates under the current seals counts in "certified before the loss" (it is the one
