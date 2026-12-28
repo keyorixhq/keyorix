@@ -11,6 +11,12 @@
 // stored rows and 5-minute ceremony rows are byte-compatible with what core
 // wrote before this package existed. Every decision about what a result means
 // (clone detection, lockout, audit) is core's.
+//
+// Every ceremony that verifies a response (registration, and the assertion of
+// login, re-authentication and passwordless login) ends with checkOrigin: the
+// client data origin must be one of the configured origins exactly (origin.go).
+// A refusal is an ordinary verification error to core, returned before core
+// writes a credential, a counter or a session.
 package webauthnrp
 
 import (
@@ -29,33 +35,57 @@ type Config struct {
 	RPOrigins     []string
 }
 
-// New builds the relying party. A bad config (no origins, invalid RP ID) is an
-// error, so the server fails loud instead of silently disabling passkeys. It
-// returns the interface: never a typed nil pointer, which core would take for
-// an enabled relying party.
+// New builds the relying party. A bad config (no origins, invalid RP ID, an
+// rp_origin that cannot be an origin) is an error, so the server fails loud
+// instead of silently disabling passkeys. Each configured origin is first
+// brought into the form a client sends it in (normalizeConfiguredOrigin), so a
+// trailing "/", an upper-case host or a default port in the configuration keeps
+// matching. It returns the interface: never a typed nil pointer, which core
+// would take for an enabled relying party.
 func New(cfg Config) (ports.WebAuthnRelyingParty, error) {
+	origins := make([]string, 0, len(cfg.RPOrigins))
+	for _, o := range cfg.RPOrigins {
+		n, err := normalizeConfiguredOrigin(o)
+		if err != nil {
+			return nil, fmt.Errorf("webauthn rp_origin %s is not an origin: %w (expected scheme://host[:port], e.g. https://app.example.com)", quoteCut(o), err)
+		}
+		origins = append(origins, n)
+	}
 	rp, err := webauthn.New(&webauthn.Config{
 		RPID:          cfg.RPID,
 		RPDisplayName: cfg.RPDisplayName,
-		RPOrigins:     cfg.RPOrigins,
+		RPOrigins:     origins,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &relyingParty{rp: rp}, nil
+	return &relyingParty{rp: rp, origins: origins}, nil
 }
 
 // Wrap adapts an already-built library relying party. Wrap(nil) is a nil
-// interface (passkeys disabled), never a non-nil interface around nil.
+// interface (passkeys disabled), never a non-nil interface around nil. The
+// strict origin check uses the library config's RPOrigins, normalized as New
+// does; one that cannot be an origin is left out, so it matches nothing.
 func Wrap(rp *webauthn.WebAuthn) ports.WebAuthnRelyingParty {
 	if rp == nil {
 		return nil
 	}
-	return &relyingParty{rp: rp}
+	var origins []string
+	if rp.Config != nil {
+		for _, o := range rp.Config.RPOrigins {
+			if n, err := normalizeConfiguredOrigin(o); err == nil {
+				origins = append(origins, n)
+			}
+		}
+	}
+	return &relyingParty{rp: rp, origins: origins}
 }
 
 type relyingParty struct {
 	rp *webauthn.WebAuthn
+	// origins are the configured origins in the form a client sends them; every
+	// ceremony's client data origin must be one of them (checkOrigin).
+	origins []string
 }
 
 var _ ports.WebAuthnRelyingParty = (*relyingParty)(nil)
@@ -177,6 +207,9 @@ func (r *relyingParty) FinishRegistration(u ports.WebAuthnUser, session ports.We
 	if err != nil {
 		return ports.WebAuthnVerified{}, err
 	}
+	if err := checkOrigin(p.Response.CollectedClientData.Origin, r.origins); err != nil {
+		return ports.WebAuthnVerified{}, err
+	}
 	// #4545: the library does not bind the statement's alg to the attestation
 	// key's curve; refuse a mismatch the library accepted.
 	if err := checkAttestationKeyAlg(&p.Response.AttestationObject); err != nil {
@@ -218,6 +251,9 @@ func (r *relyingParty) ValidateLogin(u ports.WebAuthnUser, session ports.WebAuth
 	if err != nil {
 		return ports.WebAuthnVerified{}, err
 	}
+	if err := checkOrigin(p.Response.CollectedClientData.Origin, r.origins); err != nil {
+		return ports.WebAuthnVerified{}, err
+	}
 	return verified(cred), nil
 }
 
@@ -257,6 +293,9 @@ func (r *relyingParty) ValidatePasskeyLogin(resolve func(rawID, userHandle []byt
 	}
 	_, cred, err := r.rp.ValidatePasskeyLogin(handler, sd, p)
 	if err != nil {
+		return ports.WebAuthnVerified{}, err
+	}
+	if err := checkOrigin(p.Response.CollectedClientData.Origin, r.origins); err != nil {
 		return ports.WebAuthnVerified{}, err
 	}
 	return verified(cred), nil
