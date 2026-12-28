@@ -99,6 +99,20 @@ func TestStart_OtherDatabaseKeepsCommittedRotationPendingDEK(t *testing.T) {
 	// start on the right database finishes the rotation.
 	noEpoch := map[string]func(t *testing.T) *gorm.DB{
 		"empty migrated database": newTestDB,
+		// The rows a real boot writes before initializeEncryption (#6101):
+		// CreateStorage's migration markers and, with key_dir_lock: database,
+		// the lock mode. They are not key material, so they must not make the
+		// database count as used. server/pending_dek_wrong_db_boot_test.go
+		// runs the same case through the real CreateStorage.
+		"migrated database with the boot's metadata rows": func(t *testing.T) *gorm.DB {
+			db := newTestDB(t)
+			for _, k := range []string{"schema_epoch", "schema_min_compatible_epoch", "service_accounts_purge_v1", config.KeyDirLockModeMetadataKey} {
+				if err := db.Create(&models.SystemMetadata{Key: k, Value: "1"}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			return db
+		},
 		"database without schema": func(t *testing.T) *gorm.DB {
 			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
 			if err != nil {
