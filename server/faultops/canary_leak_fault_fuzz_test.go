@@ -659,7 +659,7 @@ func FuzzCanaryLeakUnderFault(f *testing.F) {
 	// the input is skipped past the last one). The fuzzer is seeded with the first call of
 	// every op once per seed kind: the other calls are swept by
 	// TestCanaryLeakEveryCallEveryKind, because a seed past an op's last call costs a
-	// dry-run lookup and was 90% of the old 3,168 seeds, so a short run never mutated.
+	// dry-run lookup (1,700 of the old 3,168 seeds), so a short run never mutated.
 	// A nonzero methodHi wraps instead, so mutated inputs always reach a call.
 	// kindSel indexes canaryLeakFaultKinds, not the FaultKind enum: seeding the enum
 	// value KindError (1) selected KindPanic, so no seed injected the row-data error.
