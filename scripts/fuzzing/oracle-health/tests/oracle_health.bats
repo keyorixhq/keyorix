@@ -533,7 +533,7 @@ mk_export_in_repo() {
 	mkdir -p "$T/outer/export/pkg"
 	printf 'one\ntwo\nthree\n' >"$T/outer/export/pkg/a.txt"
 	printf 'one\ntwo\nthree\n' >"$T/a.orig"
-	printf -- '--- a/pkg/a.txt\n+++ b/pkg/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n' >"$T/plant.patch"
+	printf -- 'diff --git a/pkg/a.txt b/pkg/a.txt\nindex 1111111..2222222 100644\n--- a/pkg/a.txt\n+++ b/pkg/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n' >"$T/plant.patch"
 }
 
 @test "apply_plant: an export inside another repository is patched and the change is verified" {
