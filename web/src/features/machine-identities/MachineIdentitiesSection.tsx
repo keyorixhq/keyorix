@@ -250,7 +250,7 @@ export const MachineIdentitiesSection: React.FC<{ projectId: number }> = ({ proj
                         </div>
                         {expanded === m.id && (
                             <>
-                                <MachineTokensPanel projectId={projectId} machineId={m.id} canManage={isAdmin} />
+                                <MachineTokensPanel projectId={projectId} machineId={m.id} canManage={isAdmin} identityType={m.identityType} />
                                 <MachineRolesPanel
                                     projectId={projectId}
                                     machineId={m.id}

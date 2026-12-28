@@ -4,7 +4,7 @@ import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { Alert } from '../../components/ui/Alert';
 import { useConfirm } from '../../components/ui/useConfirm';
-import { IssuedMachineToken } from '../../services/machineIdentities';
+import { IssuedMachineToken, MachineIdentityType } from '../../services/machineIdentities';
 import { classificationMeta, CLASSIFICATION_LEVELS } from '../secrets/classification';
 import { useMachineTokens, useIssueMachineToken, useRevokeMachineToken, useClassifyMachineToken } from './api';
 import { useAutoClearOnIdle } from '../../hooks/useAutoClearOnIdle';
@@ -19,6 +19,16 @@ const LIFETIME_OPTIONS: { value: string; label: string }[] = [
     { value: 'never', label: 'Never expires' },
 ];
 
+// An agent token cannot be never-expiring and lives at most this long (INFOSEC-MCP-AUDIT-1:
+// the server refuses never_expires or more than 90 days for an agent with a 400, so
+// the form offers only lifetimes up to it). Equal to the server's default lifetime.
+export const AGENT_TOKEN_MAX_DAYS = 90;
+
+const lifetimeOptionsFor = (identityType?: MachineIdentityType) =>
+    identityType === 'agent'
+        ? LIFETIME_OPTIONS.filter((o) => o.value !== 'never' && (o.value === '' || Number(o.value) <= AGENT_TOKEN_MAX_DAYS))
+        : LIFETIME_OPTIONS;
+
 const lifetimeRequest = (lifetime: string): { expiresInDays?: number; neverExpires?: boolean } =>
     lifetime === 'never' ? { neverExpires: true } : lifetime ? { expiresInDays: Number(lifetime) } : {};
 
@@ -32,7 +42,8 @@ export const MachineTokensPanel: React.FC<{
     projectId: number;
     machineId: number;
     canManage: boolean;
-}> = ({ projectId, machineId, canManage }) => {
+    identityType?: MachineIdentityType;
+}> = ({ projectId, machineId, canManage, identityType }) => {
     const { data: tokens = [], isLoading } = useMachineTokens(projectId, machineId);
     const issue = useIssueMachineToken(projectId, machineId);
     const revoke = useRevokeMachineToken(projectId, machineId);
@@ -188,12 +199,17 @@ export const MachineTokensPanel: React.FC<{
                         className="rounded-lg px-2 py-1.5 text-sm outline-hidden"
                         style={selectStyle}
                     >
-                        {LIFETIME_OPTIONS.map((o) => (
+                        {lifetimeOptionsFor(identityType).map((o) => (
                             <option key={o.value || 'default'} value={o.value}>
                                 {o.label}
                             </option>
                         ))}
                     </select>
+                    {identityType === 'agent' && (
+                        <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                            Agent tokens last at most {AGENT_TOKEN_MAX_DAYS} days.
+                        </span>
+                    )}
                     <Button size="sm" onClick={handleIssue} disabled={!name.trim() || issue.isPending}>
                         <KeyIcon className="size-4" />
                         Issue token
