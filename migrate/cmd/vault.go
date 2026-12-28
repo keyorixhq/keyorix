@@ -240,11 +240,17 @@ func runVault(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("write report: %w", err)
 		}
 	}
-	printSummary(items, allResults)
-	// An apply that left items unwritten must not exit 0: a script chaining it with the next
-	// migration step would carry on as if everything had landed. List each failure (source path and
-	// reason, never a value) and end the output on the count, like the dry run does.
-	if failed, written := applyOutcome(allResults); len(failed) > 0 {
+	return finishApply(items, allResults)
+}
+
+// finishApply is the end of every --apply run (vault, aws, gcp, azure): the summary counted from
+// the write results, not the plan (#6118), then the failures. An apply that left items unwritten
+// must not exit 0: a script chaining it with the next migration step would carry on as if
+// everything had landed. List each failure (source path and reason, never a value) and end the
+// output on the count, like the dry run does.
+func finishApply(items []plan.Item, results []plan.Result) error {
+	printSummary(items, results)
+	if failed, written := applyOutcome(results); len(failed) > 0 {
 		_, _ = fmt.Fprintln(os.Stdout, "\nFailed items:")
 		for _, res := range failed {
 			_, _ = fmt.Fprintf(os.Stdout, "  %s: %s\n", res.Item.Entry.Path, failureReason(res))
