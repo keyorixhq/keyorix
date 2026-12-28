@@ -1,11 +1,14 @@
 package backupfmt
 
 import (
+	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/guardrules"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
@@ -124,9 +127,12 @@ func TestUserReferencesAreClassified(t *testing.T) {
 			ambiguous = append(ambiguous, k.Table+"."+k.Column)
 		}
 	}
+	actor := discoverUserActorColumns(t)
 	for _, set := range []map[tableColumn]bool{cascade, nullified, historical, userPurgedDirectly} {
 		for k := range set {
-			if !found[k] {
+			// A nullified actor column (sod_policies.created_by) is found by
+			// discoverUserActorColumns, not by the reference discovery above.
+			if !found[k] && !(actor[k] && nullified[k]) {
 				stale = append(stale, k.Table+"."+k.Column)
 			}
 		}
@@ -165,5 +171,135 @@ func TestUserReferencesAreClassified(t *testing.T) {
 		"store.UserPurgeIndirectCascades: the purge would orphan them")
 	for k := range indirect {
 		require.True(t, seen[k], "UserPurgeIndirectCascades entry %s.%s no longer references a deleted table", k.Table, k.Column)
+	}
+}
+
+// userPurgedByExtraPredicate are actor-shaped columns PurgeDeletedUsersBefore
+// deletes with its own statements: sessions a purged admin opened while
+// impersonating someone, and shares the purged user RECEIVED (recipient_id is
+// polymorphic, the statement adds is_group = false).
+var userPurgedByExtraPredicate = map[tableColumn]bool{
+	{"sessions", "impersonated_by"}:   true,
+	{"share_records", "recipient_id"}: true,
+}
+
+// discoverUserActorColumns returns the columns that can hold a users.id but that
+// discoverUserRefColumns cannot see, because classifyAll only looks at fields named
+// *ID and records polymorphic ones as not-a-reference:
+//
+//  1. every unsigned or signed integer column whose name ends in "_by" or contains
+//     "_by_user" (created_by, decided_by, impersonated_by, issued_by_user_id, ...).
+//     The *_by_machine_identity_id / *_by_credential_id siblings name machine
+//     principals, not users, and are not collected;
+//  2. every *ID field classifyAll records as not-a-reference whose name says it
+//     names a principal or a recipient (polymorphic user-or-group columns).
+//
+// What it does NOT see: an actor column named some other way (owner, approver
+// without _by) that is also not a *ID field. Every such column found when this
+// guard was written is a *ID field that the reference discovery classifies.
+func discoverUserActorColumns(t *testing.T) map[tableColumn]bool {
+	t.Helper()
+	found := map[tableColumn]bool{}
+	for _, m := range storage.AllModels() {
+		s, err := parseSchema(m)
+		require.NoError(t, err)
+		for _, f := range s.Fields {
+			if f.DBName == "" {
+				continue
+			}
+			k := f.FieldType.Kind()
+			if k == reflect.Pointer {
+				k = f.FieldType.Elem().Kind()
+			}
+			if k < reflect.Int || k > reflect.Uint64 {
+				continue
+			}
+			if strings.HasSuffix(f.DBName, "_by") || strings.Contains(f.DBName, "_by_user") {
+				found[tableColumn{s.Table, f.DBName}] = true
+			}
+		}
+	}
+	classified, unresolved := ClassifiedFields()
+	require.Empty(t, unresolved)
+	byName := modelsByTypeName()
+	for _, c := range classified {
+		if !c.NotReference || !(strings.Contains(c.Field, "Principal") || strings.Contains(c.Field, "Recipient")) {
+			continue
+		}
+		s, err := parseSchema(byName[c.Model])
+		require.NoError(t, err)
+		f := s.LookUpField(c.Field)
+		require.NotNil(t, f, "%s.%s", c.Model, c.Field)
+		found[tableColumn{s.Table, f.DBName}] = true
+	}
+	return found
+}
+
+// TestUserActorColumnsAreClassified extends TestUserReferencesAreClassified to the
+// actor columns (created_by, decided_by, polymorphic principal ids): each one is
+// purged with the user, cleared to 0 by the purge because some code reads it as
+// authority (store.UserPurgeNullifies), kept as a historical reference, or kept
+// as attribution with a reason (store.UserPurgeAttributions). A new actor column
+// fails here until someone decides whether the user it names gains anything from
+// it, so a creator-only permission cannot pass to whoever reuses a purged id.
+func TestUserActorColumnsAreClassified(t *testing.T) {
+	g := guardrules.Rollout(t)
+	actor := discoverUserActorColumns(t)
+	require.NotEmpty(t, actor)
+
+	classified := map[tableColumn]int{}
+	for k := range userPurgedByExtraPredicate {
+		classified[k]++
+	}
+	for _, n := range store.UserPurgeNullifies() {
+		ns, err := parseSchema(n.Model)
+		require.NoError(t, err)
+		classified[tableColumn{ns.Table, n.Column}]++
+	}
+	for _, h := range HistoricalReferences() {
+		if h.Parent == "users" && actor[tableColumn{h.Table, h.Column}] {
+			classified[tableColumn{h.Table, h.Column}]++
+		}
+	}
+	attributed := map[tableColumn]bool{}
+	for _, a := range store.UserPurgeAttributions() {
+		k := tableColumn{a.Table, a.Column}
+		if a.Why == "" {
+			g.Errorf("%s.%s is kept as attribution with no stated reason", a.Table, a.Column)
+		}
+		if attributed[k] {
+			g.Errorf("%s.%s is listed twice in UserPurgeAttributions", a.Table, a.Column)
+		}
+		attributed[k] = true
+		classified[k]++
+		if !actor[k] {
+			g.Errorf("UserPurgeAttributions entry %s.%s is not an actor column any more (renamed or removed?)", a.Table, a.Column)
+		}
+	}
+	for k := range userPurgedByExtraPredicate {
+		if !actor[k] {
+			g.Errorf("userPurgedByExtraPredicate entry %s.%s is not an actor column any more", k.Table, k.Column)
+		}
+	}
+
+	var unclassified, ambiguous []string
+	for k := range actor {
+		switch classified[k] {
+		case 0:
+			unclassified = append(unclassified, k.Table+"."+k.Column)
+		case 1:
+		default:
+			ambiguous = append(ambiguous, k.Table+"."+k.Column)
+		}
+	}
+	sort.Strings(unclassified)
+	sort.Strings(ambiguous)
+	if len(unclassified) > 0 {
+		g.Errorf("these actor columns may hold a user id but are not classified: add each to store.UserPurgeNullifies "+
+			"(some code path lets the named user do more than others), store.UserPurgeAttributions (a record, with a "+
+			"reason) or historical_refs.go: %v", unclassified)
+	}
+	if len(ambiguous) > 0 {
+		g.Errorf("these actor columns are classified more than once: %v", ambiguous)
 	}
 }
