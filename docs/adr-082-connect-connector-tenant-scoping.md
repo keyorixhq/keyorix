@@ -139,7 +139,9 @@ either read-path transport. See (D).
 
 **Every call site checking `connect.read`** — four total, all global, none
 project-scoped: HTTP `GET /connect/connectors` (`router.go:424`), HTTP
-`GET /connect/{name}/secret` (`router.go:425`), gRPC `ListConnectors`
+`POST /connect/{name}/secret:read` (**corrected 2026-12-28**: written as
+`GET /connect/{name}/secret`; the route is a POST, see
+`server/http/router.go`), gRPC `ListConnectors`
 (`connect_service.go:36`), gRPC `ReadSecret` (`connect_service.go:48`). Not
 exposed via CLI or MCP. `ReadFederatedSecret`
 (`internal/core/connect.go:56`) — the only call site of
@@ -489,6 +491,17 @@ receives the wildcard — the same, pre-existing exposure
 admin-*named* role globally (unaffected by this ADR either way), now
 extended consistently to Connect ownership specifically.
 
+**Corrected 2026-12-28**: that last sentence describes a state that can no
+longer exist. ADR-091 refuses a machine identity a role at global scope
+(`TestAssignMachineRole_GlobalScopeRejected`, `internal/core`), so no machine
+identity ever receives the `{0,0}` wildcard; a machine's reach is always bounded
+by its project-scoped `{ProjectID, 0}` entries. The test
+`TestConnectOwnership_MachineIdentityGlobalRoleGetsWildcard` still builds a
+global machine role by writing the row directly, which the grant path no longer
+allows. It pins how the ownership comparison treats a `{0,0}` entry, not a
+reachable state. The user-side wildcard is pinned by
+`TestConnectOwnership_ZeroScopeEntryMustSurvive`.
+
 ```
 connect.read granted?                                    → no:  deny (reason: connect_disabled / unknown_connector)
 connector.scope == platform?
@@ -520,9 +533,12 @@ Two independent reasons, both load-bearing:
    not be narrowing access — it would be granting it.** `ConnectRefGrant`
    is keyed on role + connector name + ref-prefix alone; it has no concept
    of the connector's `scope`, and nothing in `CreateConnectRefGrant`
-   currently rejects creating one against a platform connector (a known,
-   separately-tracked gap — see the issue filed alongside this branch: such
-   a grant is dead configuration under this design, consulted by nothing).
+   currently rejects creating one against a platform connector (**Corrected
+   2026-12-28**: this was a known gap when written; since `dc1c4162e`
+   `CreateConnectRefGrant` refuses a grant against a platform connector,
+   `TestCreateConnectRefGrant_RefusesAgainstPlatformConnector`
+   (`internal/core/connect_rbac_test.go`). Before that, such a grant was dead
+   configuration under this design, consulted by nothing).
    If a platform-scope ownership miss fell through to the SAME delegation
    check a project-scope miss does, then any principal able to create a
    `ConnectRefGrant` (an ordinary RBAC-gated management action, not itself
