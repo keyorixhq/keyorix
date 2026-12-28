@@ -3887,6 +3887,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{id}/unlink-sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unlink the SSO identity that owns an account (INFOSEC-SSO-BINDING-1)
+         * @description Remove the SSO owner (provider and subject) recorded on an account, so the next SSO login with the account's verified email binds it again. The step an IdP migration that changes subjects needs: a bound account is entered only by its owner, and any other identity is refused. Requires users.write and the admin-rank ceiling over the target. A SCIM-provisioned account keeps its SCIM externalId; an account bound before schema epoch 19 (external_id sso:<provider>:<subject>) has that external_id cleared. Sessions are not ended. Audited as auth.sso_unlinked (actor, target and provider, never the subject), in the same transaction as the change; if the audit log refuses the row nothing changes (503). 409 when the account has no SSO owner.
+         */
+        post: operations["unlinkUserSSO"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{id}/revoke-sessions": {
         parameters: {
             query?: never;
@@ -8067,6 +8089,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     createProject: {
@@ -11819,6 +11842,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     createFolder: {
@@ -12423,6 +12447,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     getUnusedSecrets: {
@@ -12446,6 +12471,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     listSecretShares: {
@@ -13256,6 +13282,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     createRotationPolicy: {
@@ -13326,6 +13353,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     getRotationStatus: {
@@ -13348,6 +13376,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     getRotationPolicy: {
@@ -13877,6 +13906,32 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Envelope `data` is {user_id, one_time_password: {email, one_time_password, expires_at}}. The response is not cacheable. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    unlinkUserSSO: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Envelope `data` is null; `message` is "SSO identity unlinked". */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -28,6 +28,18 @@ func rawColumnName(s string) string {
 	return s
 }
 
+// isSQLiteRowidAlias reports the names SQLite reserves for the implicit rowid
+// of every table. The engine refuses ALTER TABLE ... ADD COLUMN for them (for
+// any column type), so a refusal is the engine's rule, not a defect of
+// ensureRawColumn; the registry never names such a column.
+func isSQLiteRowidAlias(column string) bool {
+	switch strings.ToLower(column) {
+	case "rowid", "oid", "_rowid_":
+		return true
+	}
+	return false
+}
+
 func rawTableColumns(t *testing.T, db *gorm.DB, table string) []string {
 	t.Helper()
 	var names []string
@@ -44,7 +56,9 @@ func rawTableColumns(t *testing.T, db *gorm.DB, table string) []string {
 // Oracle: for any identifier-shaped column name that is not already present, one
 // call leaves the table with exactly its old columns plus the requested name,
 // leaves an unrelated table and the table count untouched, and a second call
-// changes nothing. A refusal of a well-formed name is also a failure.
+// changes nothing. A refusal of a well-formed name is also a failure, except for
+// SQLite's reserved rowid aliases (rowid, oid, _rowid_), which the engine refuses
+// and which must then leave the table unchanged.
 //
 // Not proven: other dialects, and names outside the registry's identifier shape.
 func FuzzEnsureRawColumnShape(f *testing.F) {
@@ -55,6 +69,9 @@ func FuzzEnsureRawColumnShape(f *testing.F) {
 	f.Add("a-b", byte(1))        // hyphen
 	f.Add("col_1", byte(2))      // digit and underscore
 	f.Add("x TEXT", byte(0))     // name that reads like a type clause
+	f.Add("oid", byte(2))        // SQLite rowid alias: the engine refuses it, table must stay unchanged
+	f.Add("RowID", byte(1))      // rowid alias, case-insensitive
+	f.Add("_rowid_", byte(0))    // rowid alias
 
 	types := []string{"TEXT", "INTEGER", "BLOB"}
 	f.Fuzz(func(t *testing.T, column string, ty byte) {
@@ -83,6 +100,13 @@ func FuzzEnsureRawColumnShape(f *testing.F) {
 
 		sqlType := types[int(ty)%len(types)]
 		if err := ensureRawColumn(db, "legacy_t", column, sqlType); err != nil {
+			if isSQLiteRowidAlias(column) {
+				// The engine's reserved name: the refusal must fail closed, leaving the table as it was.
+				if got := rawTableColumns(t, db, "legacy_t"); !slices.Equal(got, []string{"id", "payload"}) {
+					t.Fatalf("ensureRawColumn refused rowid alias %q but changed columns to %q", column, got)
+				}
+				return
+			}
 			t.Fatalf("ensureRawColumn refused a well-formed column name (len %d): %v", len(column), err)
 		}
 		want := []string{"id", "payload", column}
