@@ -31,6 +31,38 @@ revoking dynamic-secret leases against their external targets.
 | Connector project bindings | unchanged | unchanged | kept (historical reference); a connector pinned to a project that no longer exists fails closed at boot (`server/wire_connect.go`) | `TestPurgeDeletedProjectsBefore_ProjectReferences` |
 | Personal access tokens scoped to the project or one of its environments | not changed by the delete | not changed | the token row stays and keeps naming the purged ids; a restore keeps those ids vacant | `TestRaiseHistoricalIDFloors_EveryParent` |
 
+## An environment deleted on its own (project kept)
+
+`DELETE /api/v1/environments/{id}` soft-deletes one environment; the delete is refused
+while it holds an active secret. `POST /api/v1/projects/{projectId}/environments/{id}/restore`
+(`core.RestoreEnvironment`) brings it back until the
+retention window ends, and then `PurgeDeletedEnvironmentsBefore` hard-deletes it in one
+transaction with every row that names it (ENV-PURGE-REFS-1). The rule for each table is in
+`internal/storage/store/local_purge_environment_refs.go`, and
+`TestEnvironmentReferencesAreClassified` fails on any column that references an environment
+and has no rule.
+
+| Child | On soft-delete | On restore | On purge | Guard |
+|-------|----------------|------------|----------|-------|
+| Environment row | `deleted_at` set | `deleted_at` cleared | hard-deleted, unless held back (rows below) | `TestPurgeDeletedEnvironmentsBefore_EnvironmentReferences` |
+| User, group and machine-identity role grants scoped to the environment (also the legacy shape with no project) | kept; they stop applying while the environment is deleted | apply again (the restoring admin must be able to grant every admin-tier role of the project, #161) | hard-deleted, so no grant comes to life on a later environment given the same id | `TestPurgeDeletedEnvironmentsBefore_EnvironmentReferences`, `TestAdminBackupRestore_AfterEnvironmentPurge` |
+| Dynamic-secret configs | stay enabled; issue and renew are refused in the deleted environment; active leases are revoked against their targets after commit | work again | hard-deleted | `TestDeleteEnvironment_RevokesItsDynamicSecretLeases`, `TestPurgeDeletedEnvironmentsBefore_EnvironmentReferences` |
+| Dynamic-secret leases (of the environment or of its configs) | `active` ones revoked after commit; one whose target drop fails stays `revoke_failed` for the sweep | stay revoked | hard-deleted. While any of them is `active` or `revoke_failed` the environment is **held back**; the first run after the last one finishes takes it | `TestPurgeDeletedEnvironmentsBefore_HeldBack` |
+| Rotation policies scoped to the environment | unchanged | unchanged | hard-deleted | `TestPurgeDeletedEnvironmentsBefore_EnvironmentReferences` |
+| Secrets and folders of the environment | (the delete is refused while an active secret exists; folders and secrets already in the recycle bin stay) | unchanged | the environment is **held back** while any secret node names it; the secret purge runs first in the same retention run, so it is taken once its last secret is purged | `TestPurgeDeletedEnvironmentsBefore_HeldBack`, `TestEnvironmentPurge_LeavesNoDanglingReference` |
+| Access-review items naming the environment | unchanged | unchanged | kept as review evidence (historical reference); the campaign's own retention removes them | `TestEnvironmentReferencesAreClassified` |
+| Access requests | unchanged | unchanged | not touched by an environment purge: requests are removed with their project, and the decisions stay in the audit log | `TestPurgeDeletedProjectsBefore_ProjectReferences` |
+
+Every environment purge also deletes the rows above that name an environment id with no
+environment row: earlier versions deleted only the environment row. A lease that is still
+`active` or `revoke_failed`, and the config it names, wait for the expired-lease sweep
+(`TestPurgeDeletedEnvironmentsBefore_SweepsOrphansOfEarlierPurges`).
+
+A backup taken after an environment purge restores on SQLite and PostgreSQL
+(`TestAdminBackupRestore_AfterEnvironmentPurge`). Nothing names the purged id any more, so a
+restored host may give it to the next environment it creates; no grant, config, lease or
+rotation policy comes with it.
+
 A backup taken after a project purge restores: every row the purge keeps is classified historical,
 and restore's mandatory dangling-reference check skips exactly those columns. The restore raises the
 `projects`, `environments` (and other parents') id counters past every id such a row or a token

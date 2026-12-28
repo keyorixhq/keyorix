@@ -80,8 +80,11 @@ func (c *KeyorixCore) PurgeExpiredSoftDeletes(ctx context.Context, before time.T
 		}
 		res.Users = step("users", func(st storage.Storage) (int64, error) { return st.PurgeDeletedUsersBefore(ctx, before) })
 		res.Projects = step("projects", func(st storage.Storage) (int64, error) { return st.PurgeDeletedProjectsBefore(ctx, before) })
-		res.Environments = step("environments", func(st storage.Storage) (int64, error) { return st.PurgeDeletedEnvironmentsBefore(ctx, before) })
+		// Secrets before environments (ENV-PURGE-REFS-1): any secret node holds its
+		// environment back from the purge, so the secrets that reached their date in
+		// this run must be gone first for their environment to go in the same run.
 		res.Secrets = step("secrets", func(st storage.Storage) (int64, error) { return st.PurgeDeletedSecretsBefore(ctx, before) })
+		res.Environments = step("environments", func(st storage.Storage) (int64, error) { return st.PurgeDeletedEnvironmentsBefore(ctx, before) })
 		if res.Total() == 0 {
 			return errNothingRemoved
 		}

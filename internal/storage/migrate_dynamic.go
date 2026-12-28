@@ -53,8 +53,13 @@ func createDynamicSecretTables(db *gorm.DB, exec func(string) error, dynConfigEx
 		if err := db.AutoMigrate(&models.DynamicSecretLease{}); err != nil {
 			return fmt.Errorf("failed to migrate dynamic_secret_leases table: %w", err)
 		}
-	} else if err := addDynamicLeaseIssuerColumns(db, exec); err != nil {
-		return err
+	} else {
+		if err := addDynamicLeaseIssuerColumns(db, exec); err != nil {
+			return err
+		}
+		if err := clearRevokedLeaseCredentials(exec); err != nil {
+			return err
+		}
 	}
 	// At most one dynamic-secret config may exist per (project, environment, name)
 	// (#462), matching DynamicSecretConfig's own doc comment. The struct carries no
@@ -90,4 +95,26 @@ func addDynamicLeaseIssuerColumns(db *gorm.DB, exec func(string) error) error {
 	}
 	// Schema epoch 18: the offboarding view lists a user's live leases.
 	return exec("CREATE INDEX IF NOT EXISTS idx_dynamic_secret_leases_issued_by_user_id ON dynamic_secret_leases (issued_by_user_id)")
+}
+
+// clearRevokedLeaseCredentials empties credential_enc and credential_meta of every
+// lease already in status "revoked" (ENV-PURGE-REFS-1 item 3, REGRESS-1 F-1).
+// RecordDynamicSecretLeaseRevocation clears both in the revoking statement (F6,
+// FABLE-INFOSEC-DATA-1), but a lease revoked by an older binary kept its issued
+// password, and backups and key sweeps carried it. Nothing reads the credential of
+// a revoked lease (a retry revokes by role_name), so the step only removes data.
+//
+// Idempotent: the WHERE clause matches nothing once the rows are clean, so every
+// later boot is a no-op. Safe during a rolling upgrade: it touches only rows whose
+// status is already terminal, a node on the older binary never reads them, and a
+// lease that an older node revokes after this step keeps its credential until the
+// next boot of an upgraded node runs the step again. revoke_failed leases are left
+// as they are (outside this item's scope; the runtime clears them when it records
+// the status).
+func clearRevokedLeaseCredentials(exec func(string) error) error {
+	if err := exec("UPDATE dynamic_secret_leases SET credential_enc = NULL, credential_meta = NULL " +
+		"WHERE status = 'revoked' AND (credential_enc IS NOT NULL OR credential_meta IS NOT NULL)"); err != nil {
+		return fmt.Errorf("failed to clear credentials of revoked dynamic_secret_leases: %w", err)
+	}
+	return nil
 }

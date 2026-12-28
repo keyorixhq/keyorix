@@ -31,6 +31,7 @@ export const INTENTIONALLY_UNLABELLED = {
     'auth.undelivered_session_unresolved': DIAG,
     'break_glass.notify_panicked': DIAG,
     'data.login_attempts_pruned': SYS,
+    'dynamic_secret.environment_cascade_failed': DIAG,
     'dynamic_secret.project_cascade_failed': DIAG,
     'license.evaluated': SYS,
     'mfa.undelivered_stepup_grant_revoked': SYS,

@@ -123,3 +123,33 @@ Consequences of this note: a value is destroyed only when the last archive taken
 is destroyed; a value that leaked is rotated at its source, not deleted. The customer-facing text
 and the remaining detail (database free pages, WAL, old versions, personal data in audit rows)
 are in [data-lifecycle.md](data-lifecycle.md).
+
+## Decision note 2026-12-28 (ENV-PURGE-REFS-1): an environment waits for the rows that still name it
+
+Brief decided by Andrei on 2026-12-25; the hold on secret nodes below is the session's choice,
+put to him for review in the PR.
+
+The environment purge now deletes, in one transaction, every row that names the environment and
+has no life of its own: role grants scoped to it, its dynamic-secret configs and their leases, and
+its rotation policies. Before, it deleted only the environment row, and restore's mandatory
+dangling-reference check refused every later backup. Access-review items keep naming it as
+review evidence (`backupfmt.HistoricalReferences`).
+
+Two kinds of row hold an environment back instead of being deleted with it:
+
+- a dynamic-secret lease that is still `active` or `revoke_failed` (it may hold a credential on
+  the target; the expired-lease sweep finishes it);
+- any secret node (secret or folder) that names it, soft-deleted or not. A secret has its own
+  `deleted_at` and retention override, so the environment purge must not take it; and purging
+  the environment under it would leave `secret_nodes.environment_id` dangling, and a later
+  environment given the same id would show the secret.
+
+The retention run now purges secrets before environments, so an environment whose secrets were
+deleted with it goes in the same run.
+
+This narrows the independence rule of the Decision above (INV-CORE-29) in one case: an
+environment past its window is still purged on its own `deleted_at`, never because its project
+was, but it now waits while one of these rows names it. No purge cascades into an entity that has
+its own `deleted_at`. Guards: `internal/core` `TestPurgeExpiredSoftDeletes_EntitiesPurgedIndependently`;
+`internal/storage/store` `TestPurgeDeletedEnvironmentsBefore_HeldBack`;
+`internal/backupfmt` `TestEnvironmentReferencesAreClassified`.
