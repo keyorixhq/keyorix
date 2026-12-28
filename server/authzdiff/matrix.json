@@ -1439,7 +1439,8 @@
       "secret_reading": false,
       "core_entries": [
         "DeleteEnvironment"
-      ]
+      ],
+      "decrypts_internally": true
     },
     {
       "key": "REST GET /api/v1/folders",

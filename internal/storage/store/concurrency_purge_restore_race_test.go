@@ -4,10 +4,9 @@
 // PurgeDeletedSecretsBefore (the original #276), PurgeDeletedUsersBefore, and
 // PurgeDeletedProjectsBefore — the other Purge*Before functions that share the same
 // stale-Pluck-then-delete-by-ID-list shape and have a genuine Restore* counterpart.
-// PurgeDeletedEnvironmentsBefore is deliberately NOT covered here: it purges via a
-// single DELETE ... WHERE deleted_at ... statement with no separate SELECT/ID-list step,
-// so it was never exposed to this race in the first place (see its doc comment in
-// local_purge.go).
+// PurgeDeletedEnvironmentsBefore took the same shape in ENV-PURGE-REFS-1; its case is
+// TestConcurrency_PurgeDeletedEnvironmentsBefore_RestoreWinsRace in
+// local_purge_environment_refs_test.go.
 package store
 
 import (

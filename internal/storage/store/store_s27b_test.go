@@ -5,8 +5,7 @@
 // failure-mode branches to push the remaining functions above 90%:
 //
 //	local_purge.go
-//	  purgeDeletedBefore (75%)        — exercises the shared helper via
-//	                                    PurgeDeletedEnvironmentsBefore happy path
+//	  PurgeDeletedEnvironmentsBefore  — happy path
 //	  PurgeDeletedUsersBefore (77.8%) — zero-users no-op + actual purge
 //	  PurgeDeletedProjectsBefore (85.7%) — zero-projects no-op + actual purge
 //	  DeleteAnomalyAlertsBefore (85.7%) — both-zero no-op + acked branch + unacked branch
@@ -71,15 +70,14 @@ func newS27bStore(t *testing.T, mods ...any) *LocalStorage {
 }
 
 // ---------------------------------------------------------------------------
-// local_purge.go — purgeDeletedBefore (via PurgeDeletedEnvironmentsBefore)
+// local_purge.go — PurgeDeletedEnvironmentsBefore
 // ---------------------------------------------------------------------------
 
-// TestPurgeDeletedEnvironmentsBefore_S27b_HappyPath exercises the shared
-// purgeDeletedBefore helper via the environment purge path: one soft-deleted
-// environment whose deleted_at predates the cutoff is hard-deleted; a live
-// one is left untouched.
+// TestPurgeDeletedEnvironmentsBefore_S27b_HappyPath exercises the environment
+// purge path: one soft-deleted environment whose deleted_at predates the cutoff
+// is hard-deleted; a live one is left untouched.
 func TestPurgeDeletedEnvironmentsBefore_S27b_HappyPath(t *testing.T) {
-	ls := newS27bStore(t, &models.Environment{})
+	ls := newS27bStore(t, envPurgeModels()...)
 	ctx := context.Background()
 	past := time.Now().Add(-48 * time.Hour)
 
