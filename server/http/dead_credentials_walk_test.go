@@ -59,6 +59,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	customMiddleware "github.com/keyorixhq/keyorix/server/middleware"
 )
 
 // awDeadCred is one minted credential and the way to end it.
@@ -346,6 +347,12 @@ func awDeadWalk(t *testing.T, backend string, group int) {
 				if public && rt.Method == http.MethodGet {
 					continue
 				}
+				// The failed-token budget is per client address (burst 10, refill 1/s) and every
+				// request here comes from one. This walk is about what a dead credential may
+				// reach, not about that budget: a fresh budget per call keeps a 429 from
+				// standing in for the 401 under test however fast the walk runs. (The digests
+				// used to pace it by accident.)
+				customMiddleware.ResetTokenAuthFailureLimiterForTest()
 				before := awTakeDigest(t, b.db, tables)
 				code, resp := awDo(b, rt.Method, cred.token, path, reqBody)
 				if rt.key() == "POST /auth/logout" && code == http.StatusOK {

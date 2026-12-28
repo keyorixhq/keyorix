@@ -503,7 +503,9 @@ func awTables(t *testing.T, db *gorm.DB) []string {
 	return out
 }
 
-func awTakeDigest(t *testing.T, db *gorm.DB, tables []string) *awDigest {
+// awTakeDigestFull reads every table; awTakeDigest (authz_walk_digest_cache_test.go) skips the
+// read when nothing has committed since the last one.
+func awTakeDigestFull(t *testing.T, db *gorm.DB, tables []string) *awDigest {
 	t.Helper()
 	d := &awDigest{tables: map[string][]awRow{}, audit: map[uint]models.AuditEvent{}}
 	for _, tb := range tables {
