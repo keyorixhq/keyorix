@@ -148,7 +148,7 @@ internal/storage/auditsync	3	19	baseline 2026-12-27 measured 1 files, 16 depende
 internal/storage/models	14	43	baseline 2026-12-27 measured 12 files, 40 dependents
 internal/storage/sqlitedialect	9	19	baseline 2026-12-27 measured 7 files, 16 dependents
 internal/storage/sqllogicfuzz	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
-internal/storage/store	115	18	baseline 2026-12-27 measured 115 files, 15 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+internal/storage/store	116	18	raised 115 to measured 116 files (PR #6198, env-purge-refs-1): local_purge_environment_refs.go holds the environment-purge reference sweep next to the purge code that calls it, and folding it into an existing file would mix two purge paths (INV-STORE-environment-purge-leaves-no-orphans); no file headroom (40 or more files: the packages the ratchet is for); baseline 2026-12-27 was 115 files, 15 dependents
 internal/storage/tableprobe	3	24	baseline 2026-12-27 measured 1 files, 21 dependents
 internal/tamperbind	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/testhelper	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
@@ -176,7 +176,7 @@ internal/wycheproof	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/wycheproof/wvec	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/yamlsafe	3	5	baseline 2026-12-27 measured 1 files, 2 dependents
 server	78	3	baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
-server/admin	86	3	baseline 2026-12-27 measured 86 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+server/admin	89	3	raised 86 to measured 89 files (PR #6200 pqc-minimum-1: posture_pq_kek.go; PR #6203 infosec-restore-creds-1: restore_end_credentials.go and restore_verify_before_install.go): each file is one self-contained admin restore or posture check with its own invariant (INV-ADMIN-restore-ends-archived-credentials) and sits next to the handlers that call it; no file headroom (40 or more files: the packages the ratchet is for); baseline 2026-12-27 was 86 files, 0 dependents
 server/authzdiff	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
 server/errclass	3	7	baseline 2026-12-27 measured 1 files, 4 dependents
 server/faultops	2	3	baseline 2026-12-27 measured 0 files, 0 dependents

@@ -1,0 +1,2 @@
+### Internal
+- **`make check-growth` is green on main again.** Two rows of `scripts/ci/growth-ceilings.tsv` were raised to their measured values, each with the PRs that caused the growth in its reason: `internal/storage/store` 115 to 116 files (#6198, environment-purge reference sweep) and `server/admin` 86 to 89 files (#6200 PQ KEK posture check, #6203 restore credential and chain checks). No other row, guard or ledger changed.
