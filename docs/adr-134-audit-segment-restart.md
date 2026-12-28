@@ -183,6 +183,19 @@ keyorix-server admin audit restart-chain \
   [--confirm --plan <digest>] [--resume-seal <digest>] --config <keyorix.yaml>
 ```
 
+> **As built (2026-12-28).** The command has these flags and no others besides the global ones
+> (`server/admin/audit_restart_chain.go:100-112`, `server/admin/admin.go:64`):
+> `--expect-first-broken-id`, `--operator`, `--approver`, `--reason`, `--evidence-sha256`,
+> `--recovery-key` (must be `-`), `--no-anchor-dir-acknowledged`, `--confirm`, `--plan`,
+> `--resume-seal`, `--config`, and the passphrase flags `--passphrase-file` and
+> `--passphrase-fd` (`--passphrase-stdin` and the global `--force` exist but this command refuses
+> them: stdin carries the recovery key, and it takes the exclusive database lock;
+> `server/admin/audit_restart_chain.go:125-126,187`).
+> `--anchor`, `--anchor-sha256`, `--anchor-dir` and `--no-original-available` in the block above
+> are not built: the command refuses them as unknown flags. Exit codes: 0 restarted or resumed;
+> 1 refused, plan printed with nothing written, or a write that stopped part way
+> (`server/admin/audit_restart_chain.go:95-96`).
+
 - `--expect-first-broken-id` is the id the operator read in the break report. A different
   first broken id refuses ("the chain breaks at #N, not #M: read the current report"). It
   stops a segment restart planned on an old report.
