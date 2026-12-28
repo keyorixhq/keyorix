@@ -162,7 +162,8 @@ ok "restored chain has exactly the $AUDIT_AT_BACKUP events the source had at bac
 step "boot the restored instance and verify the data"
 srv_start "$DST" "$PDST"
 export DRILL_SEED_DIR="$SRC" DRILL_MFA_FROM="$SRC"
-verify_seed "$DST" "$PDST"
+# A restore ends the credentials the archive carried (no --keep-credentials here).
+DRILL_CREDENTIALS_ENDED=1 verify_seed "$DST" "$PDST"
 if cli "$DST" "$PDST" secret get --id 4 --show-value >/dev/null 2>&1; then
     fail "the post-backup secret exists in the restore (recovery point is later than the backup?)"
 fi

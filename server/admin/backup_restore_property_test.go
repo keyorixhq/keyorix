@@ -176,6 +176,11 @@ func runPropertyRoundTrip(t *testing.T, srcBackend, dstBackend string) {
 	restoreOverwriteExisting = false
 	restoreMaxEntryBytes = 0
 	restoreMaxTotalBytes = 0
+	// The property is that a restore preserves every row, so the seeded
+	// credentials are kept; ending them by default is pinned by
+	// TestAdminRestore_EndsRestoredCredentials_*.
+	restoreKeepCredentials = true
+	t.Cleanup(func() { restoreKeepCredentials = false })
 	out, err = captureStdout(t, func() error { return runAdminRestore(nil, nil) })
 	require.NoError(t, err, "restore output:\n%s", out)
 	require.Contains(t, out, "verify-audit on the restored database: VALID",
@@ -217,11 +222,12 @@ func runPropertyRoundTrip(t *testing.T, srcBackend, dstBackend string) {
 				len(withoutMigrationMetadata(normalizedNDJSONRows(t, filepath.Join(stage2, te2.TarName)))),
 				"table %q: row count differs after restore(backup(state))", name)
 		case "audit_events":
-			// The restore records itself: admin.restore_completed is appended to
+			// The restore records itself: admin.restore_completed and, with
+			// --keep-credentials, admin.restore_credentials_kept are appended to
 			// the restored chain (dropOperationSelfEvents), compared below
-			// without it. Until #4720 that write failed silently here (the
+			// without them. Until #4720 that write failed silently here (the
 			// seeded names failed the migration on open), hiding the row.
-			require.Equal(t, te1.RowCount+1, te2.RowCount, "table %q: row count after restore(backup(state)) is not the source's plus the restore's own event", name)
+			require.Equal(t, te1.RowCount+2, te2.RowCount, "table %q: row count after restore(backup(state)) is not the source's plus the restore's own events", name)
 		default:
 			require.Equal(t, te1.RowCount, te2.RowCount, "table %q: row count differs after restore(backup(state))", name)
 		}
