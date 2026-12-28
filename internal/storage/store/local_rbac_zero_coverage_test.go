@@ -85,6 +85,7 @@ func TestIsGroupProjectScoped(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, scoped)
 
+	seedLiveProjects(t, ls, 7) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	require.NoError(t, ls.AssignRoleToGroup(ctx, group.ID, role.ID, storage.Scope{ProjectID: 7}))
 
 	scoped, err = ls.IsGroupProjectScoped(ctx, group.ID, 7)
@@ -109,6 +110,7 @@ func TestIsGroupProjectScoped_ExpiredGrantExcluded(t *testing.T) {
 	group, err := ls.CreateGroup(ctx, &models.Group{Name: "scoped-group-2", NameFolded: "scoped-group-2"})
 	require.NoError(t, err)
 
+	seedLiveProjects(t, ls, 9) // a scoped group grant needs a live projects row (REVIEW-6166 LOW-3)
 	require.NoError(t, ls.AssignRoleToGroupWithExpiry(ctx, group.ID, role.ID, storage.Scope{ProjectID: 9}, time.Now().Add(-time.Hour)))
 
 	scoped, err := ls.IsGroupProjectScoped(ctx, group.ID, 9)
@@ -130,6 +132,7 @@ func TestListAllGroupRoleGrants(t *testing.T) {
 	require.NoError(t, err)
 	group, err := ls.CreateGroup(ctx, &models.Group{Name: "gr-group", NameFolded: "gr-group"})
 	require.NoError(t, err)
+	seedLiveProjects(t, ls, 1) // a scoped group grant needs a live projects row too (REVIEW-6166 LOW-3)
 	require.NoError(t, ls.AssignRoleToGroup(ctx, group.ID, role.ID, storage.Scope{ProjectID: 1}))
 
 	grants, err = ls.ListAllGroupRoleGrants(ctx)
