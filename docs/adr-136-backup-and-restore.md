@@ -77,6 +77,8 @@ None.
 
 Not decided by this ADR. Each needs Andrei's decision.
 
+> 2026-12-28: decisions 1 and 2 taken as (b): restore verifies the archive's chain before install and refuses BROKEN, and ends the archive's credentials unless `--keep-credentials` (see [restore-failure-modes.md](operator/restore-failure-modes.md)).
+
 1. **Order of install and audit verification.** Today restore installs, then verifies, then exits non-zero on BROKEN.
    - Options: (a) keep it as is; (b) verify the staged data before install and refuse on BROKEN; (c) keep (a) and add a test that pins the exit status.
    - Recommendation: (b). The staged journal already lets verification run before commit.

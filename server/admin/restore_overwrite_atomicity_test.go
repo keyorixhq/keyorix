@@ -472,7 +472,9 @@ func TestAdminRestore_Overwrite_KillPoints(t *testing.T) {
 
 			if tc.forward {
 				require.Contains(t, out, "Rolled forward")
-				require.Contains(t, out, "verify-audit on the restored database: VALID")
+				// The chain was verified before the commit; the journal says so
+				// and the roll-forward does not walk it again.
+				require.NotContains(t, out, "verify-audit on the restored database")
 				require.Equal(t, f.archiveKeys, readOverwriteKeys(t, f.dir))
 				f.requireManifestRecordsArchiveKeys(t)
 				require.Equal(t, []string{"in-backup"}, f.projectNames(t))

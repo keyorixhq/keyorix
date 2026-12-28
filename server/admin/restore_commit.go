@@ -402,6 +402,18 @@ func recordRestoreEvents(cfg *config.Config, journalPath string, j restorejourna
 			return restoreAuditError(journalPath, err)
 		}
 	}
+	// The opt-outs and the credential step, recorded the same way.
+	for _, ev := range []struct{ typ, text string }{
+		{restoreForensicKeylessEvent, j.ForensicKeylessEvent},
+		{restoreCredentialsKeptEvent, j.CredentialsKeptEvent},
+	} {
+		if ev.text == "" {
+			continue
+		}
+		if err := auditAdminAction(cfg, ev.typ, ev.text); err != nil {
+			return restoreAuditError(journalPath, err)
+		}
+	}
 	return nil
 }
 
@@ -571,6 +583,9 @@ func runAdminRestoreRecover(cfg *config.Config) error {
 		return err
 	}
 	fmt.Println("Rolled forward: the restore's data was committed; its key files are now installed (originals kept as *.pre-restore-" + j.Timestamp + ").")
+	if j.VerifiedBeforeInstall {
+		return nil // its audit chain was verified inside the load that committed
+	}
 	if j.Backend == "postgres" {
 		return verifyRestoredAuditPostgres(cfg)
 	}

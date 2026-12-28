@@ -40,6 +40,8 @@ package core
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -50,6 +52,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/fuzzworld"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -66,6 +69,8 @@ func (b *clockBox) now() time.Time { return b.t }
 // and dynamic-secret lease, all minted at the SAME issue instant T0.
 type clockFuzzWorld struct {
 	core          *KeyorixCore
+	db            *gorm.DB
+	enc           *encryption.Service
 	clock         *clockBox
 	t0            time.Time
 	sessionToken  string
@@ -78,7 +83,7 @@ type clockFuzzWorld struct {
 
 const clockFuzzCredentialTTL = 60 * time.Second
 
-func buildClockFuzzWorld(t *testing.T) *clockFuzzWorld {
+func buildClockFuzzWorld(t testing.TB) *clockFuzzWorld {
 	t.Helper()
 	if err := i18n.InitializeForTesting(); err != nil {
 		t.Fatalf("i18n.InitializeForTesting: %v", err)
@@ -149,7 +154,7 @@ func buildClockFuzzWorld(t *testing.T) *clockFuzzWorld {
 	}
 
 	return &clockFuzzWorld{
-		core: c, clock: clock, t0: t0,
+		core: c, db: db, enc: enc, clock: clock, t0: t0,
 		sessionToken: session.SessionToken, sessionExpiry: *session.ExpiresAt,
 		patToken: patResult.PlainToken, patExpiry: patExpiresAt,
 		leaseID: lease.LeaseID, leaseExpiry: lease.ExpiresAt,
@@ -240,12 +245,90 @@ func FuzzClockJumpNeverAuthorizesExpired(f *testing.F) {
 	f.Add([]byte{0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // session, exactly at expiry-1ns (must still authorize)
 	f.Add([]byte{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) // PAT, exactly at expiry (must be expired: ExpiresAt is inclusive-denied)
 
+	tpl := newClockFuzzTemplate(f)
 	f.Fuzz(func(t *testing.T, data []byte) {
-		credSel, boundaryMode, arbitraryDelta, doStepBack, stepBackDelta, tzSel, ok := decodeClockFuzzInput(data)
-		if !ok {
+		if _, _, _, _, _, _, ok := decodeClockFuzzInput(data); !ok {
 			t.Skip("input too short")
 		}
-		w := buildClockFuzzWorld(t)
+		runClockFuzzInput(t, tpl.newWorld(t), data)
+	})
+}
+
+// clockFuzzTemplate is the world buildClockFuzzWorld makes, built ONCE per
+// fuzz worker and kept as a SQLite image plus the one shared, read-only
+// encryption service. newWorld restores a private in-memory database from the
+// image and wraps it in a FRESH KeyorixCore, so every iteration still gets its
+// own database, its own core and its own clock; what is not repeated is the
+// schema migration, the bootstrap/login (bcrypt), the encryption key
+// derivation and the PAT/lease minting. The two in-memory clock watermarks the
+// build leaves on the core are copied over, because they are core state, not
+// database state.
+type clockFuzzTemplate struct {
+	image   []byte
+	enc     *encryption.Service
+	proto   clockFuzzWorld
+	authWM  time.Time
+	leaseWM time.Time
+}
+
+func newClockFuzzTemplate(tb testing.TB) *clockFuzzTemplate {
+	tb.Helper()
+	return newClockFuzzTemplateFrom(tb, buildClockFuzzWorld)
+}
+
+// newClockFuzzTemplateFrom takes the builder as a parameter so the gate can
+// plant a build that leaves core state behind (see the gate's watermark test).
+func newClockFuzzTemplateFrom(tb testing.TB, build func(testing.TB) *clockFuzzWorld) *clockFuzzTemplate {
+	tb.Helper()
+	w := build(tb)
+	path := filepath.Join(tb.TempDir(), "clock-template.db")
+	if err := w.db.Exec("VACUUM INTO ?", path).Error; err != nil {
+		tb.Fatalf("VACUUM INTO: %v", err)
+	}
+	image, err := os.ReadFile(path)
+	if err != nil {
+		tb.Fatalf("read template image: %v", err)
+	}
+	tpl := &clockFuzzTemplate{image: image, enc: w.enc, proto: *w}
+	tpl.proto.core, tpl.proto.db, tpl.proto.clock = nil, nil, nil
+	w.core.authTokenClockWatermarkMu.Lock()
+	tpl.authWM = w.core.authTokenClockWatermark
+	w.core.authTokenClockWatermarkMu.Unlock()
+	w.core.dynamicSecretsClockWatermarkMu.Lock()
+	tpl.leaseWM = w.core.dynamicSecretsClockWatermark
+	w.core.dynamicSecretsClockWatermarkMu.Unlock()
+	return tpl
+}
+
+func (tp *clockFuzzTemplate) newWorld(tb testing.TB) *clockFuzzWorld {
+	tb.Helper()
+	db := fuzzworld.OpenSQLiteFromImage(tb, tp.image)
+	tb.Cleanup(func() {
+		if sqlDB, e := db.DB(); e == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	clock := &clockBox{t: tp.proto.t0}
+	c := NewKeyorixCore(store.NewLocalStorage(db))
+	c.SetClockForTesting(clock.now)
+	c.SetAuthEncryptor(tp.enc)
+	fake := &dynamictest.FakeEngine{NativeExpiry: true}
+	c.SetDynamicEngineFactory(func(string) (dynamic.CredentialEngine, error) { return fake, nil })
+	c.SetBootstrapToken("clock-fuzz-bootstrap")
+	c.authTokenClockWatermark = tp.authWM
+	c.dynamicSecretsClockWatermark = tp.leaseWM
+	w := tp.proto
+	w.core, w.db, w.clock = c, db, clock
+	return &w
+}
+
+// runClockFuzzInput is the per-input body of FuzzClockJumpNeverAuthorizesExpired,
+// run against whatever world the caller hands it (a fresh build, a template
+// restore, or the equivalence gate's recording TB).
+func runClockFuzzInput(t testing.TB, w *clockFuzzWorld, data []byte) {
+	t.Helper()
+	{
+		credSel, boundaryMode, arbitraryDelta, doStepBack, stepBackDelta, tzSel, _ := decodeClockFuzzInput(data)
 		ctx := context.Background()
 		expiry := expiryFor(w, credSel)
 
@@ -331,7 +414,7 @@ func FuzzClockJumpNeverAuthorizesExpired(f *testing.F) {
 				"having already been correctly observed expired at %v -- the anti-rollback watermark failed",
 				credSel, stepBackTo, expiry, checkTime)
 		}
-	})
+	}
 }
 
 // TestDynamicSecretLeaseRenewal_ClockRollbackWatermark is the regression test

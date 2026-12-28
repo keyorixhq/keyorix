@@ -44,6 +44,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -58,6 +60,7 @@ import (
 	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	sqlite "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/fuzzworld"
 )
 
 // ---------------------------------------------------------------------------
@@ -434,7 +437,7 @@ func updateVal(arg int) string { return fmt.Sprintf("u%d", arg%4) }
 // ops[split:] start — a real happens-before edge. A 10s watchdog converts a
 // hang into a test failure (oracle 4: no deadlock). Panics in op goroutines are
 // captured and re-raised on the main goroutine (oracle 4: no panic).
-func runSchedule(t *testing.T, w *schedWorld, prog schedProgram) []opResult {
+func runSchedule(t testing.TB, w *schedWorld, prog schedProgram) []opResult {
 	ctx := context.Background()
 	n := len(prog.ops)
 	results := make([]opResult, n)
@@ -837,7 +840,7 @@ func checkPostReturnVisibility(prog schedProgram, observed []opResult) error {
 // drainAudit polls the chain until its chained-event count is stable across two
 // reads (the audit flusher is asynchronous for some paths), bounded by the
 // caller's watchdog budget. Returns the stable (chained, unchained, valid).
-func (w *schedWorld) drainAudit(t *testing.T) (chained, unchained int64, valid bool) {
+func (w *schedWorld) drainAudit(t testing.TB) (chained, unchained int64, valid bool) {
 	ctx := context.Background()
 	deadline := time.Now().Add(8 * time.Second)
 	var last int64 = -1
@@ -869,7 +872,7 @@ func (w *schedWorld) drainAudit(t *testing.T) (chained, unchained int64, valid b
 // count oracle reads the chain alone, so it must first settle what the
 // contract says is owed, or a correct slow append reads as a lost event.
 // Bounded by the same budget as drainAudit.
-func (w *schedWorld) settleOwedAudit(t *testing.T) {
+func (w *schedWorld) settleOwedAudit(t testing.TB) {
 	t.Helper()
 	ctx := context.Background()
 	deadline := time.Now().Add(8 * time.Second)
@@ -897,7 +900,7 @@ func (w *schedWorld) settleOwedAudit(t *testing.T) {
 //
 // Does NOT verify: the CONTENT of audit rows, actor attribution, or ordering
 // relative to wall-clock — only that the SHA-256 prev/entry chain is intact.
-func checkAuditChain(t *testing.T, w *schedWorld, baselineUnchained int64) (chainedNow int64, err error) {
+func checkAuditChain(t testing.TB, w *schedWorld, baselineUnchained int64) (chainedNow int64, err error) {
 	chained, unchained, valid := w.drainAudit(t)
 	if !valid {
 		return chained, fmt.Errorf("ORACLE3 VIOLATION: audit chain does not verify after concurrent appends")
@@ -943,7 +946,7 @@ func expectedSyncAudits(prog schedProgram, observed []opResult) (count int64, co
 // asserts exactly one new chained event per successful synchronously-audited
 // operation. For the secret domain only the integrity half runs (see
 // expectedSyncAudits).
-func checkAuditCountAndChain(t *testing.T, w *schedWorld, prog schedProgram, observed []opResult, baselineChained, baselineUnchained int64) error {
+func checkAuditCountAndChain(t testing.TB, w *schedWorld, prog schedProgram, observed []opResult, baselineChained, baselineUnchained int64) error {
 	w.settleOwedAudit(t)
 	chainedNow, err := checkAuditChain(t, w, baselineUnchained)
 	if err != nil {
@@ -965,22 +968,26 @@ func checkAuditCountAndChain(t *testing.T, w *schedWorld, prog schedProgram, obs
 // Fuzz target
 // ---------------------------------------------------------------------------
 
+// schedSeeds is the seed corpus, in a variable so the template equivalence gate
+// replays the very same programs.
+//
+// A spread of domains, op counts, HB on/off. The decoder is total, so any
+// bytes are valid; these just prime coverage.
+var schedSeeds = [][]byte{
+	{dmPAT, 1, 1, 0, 0, 1, 2, 0},           // validate || revoke (RACE)
+	{dmPAT, 1, 0, 1, 0, 0, 1, 0},           // revoke -> validate (HB)
+	{dmSecret, 2, 1, 1, 1, 2, 2, 0, 1, 0},  // update(1) || delete (RACE)
+	{dmSecret, 2, 0, 4, 0, 1, 0, 0, 2},     // delete -> read (HB)
+	{dmSecret, 1, 1, 1, 1, 1, 2},           // update || update
+	{dmRole, 1, 1, 2, 0, 0, 1, 0},          // authorize || revoke (RACE)
+	{dmRole, 1, 0, 2, 0, 0, 0, 0},          // revoke -> authorize (HB)
+	{dmRole, 2, 1, 1, 0, 2, 0, 0, 0, 0, 0}, // grant || revoke
+	{dmAudit, 2, 0, 0, 0, 0, 0, 0, 0},      // 4 concurrent audited revokes
+	{dmAudit, 1, 0, 0, 0, 0, 0},            // 3 concurrent audited revokes
+}
+
 func seedCorpus(f *testing.F) {
-	// A spread of domains, op counts, HB on/off. The decoder is total, so any
-	// bytes are valid; these just prime coverage.
-	seeds := [][]byte{
-		{dmPAT, 1, 1, 0, 0, 1, 2, 0},           // validate || revoke (RACE)
-		{dmPAT, 1, 0, 1, 0, 0, 1, 0},           // revoke -> validate (HB)
-		{dmSecret, 2, 1, 1, 1, 2, 2, 0, 1, 0},  // update(1) || delete (RACE)
-		{dmSecret, 2, 0, 4, 0, 1, 0, 0, 2},     // delete -> read (HB)
-		{dmSecret, 1, 1, 1, 1, 1, 2},           // update || update
-		{dmRole, 1, 1, 2, 0, 0, 1, 0},          // authorize || revoke (RACE)
-		{dmRole, 1, 0, 2, 0, 0, 0, 0},          // revoke -> authorize (HB)
-		{dmRole, 2, 1, 1, 0, 2, 0, 0, 0, 0, 0}, // grant || revoke
-		{dmAudit, 2, 0, 0, 0, 0, 0, 0, 0},      // 4 concurrent audited revokes
-		{dmAudit, 1, 0, 0, 0, 0, 0},            // 3 concurrent audited revokes
-	}
-	for _, s := range seeds {
+	for _, s := range schedSeeds {
 		f.Add(s)
 	}
 }
@@ -992,21 +999,71 @@ func FuzzScheduleInterleavings(f *testing.F) {
 		runtime.GOMAXPROCS(2)
 	}
 	seedCorpus(f)
+	var tpl *schedTemplate // built on the first input, once per fuzz worker
 	f.Fuzz(func(t *testing.T, data []byte) {
 		prog := decodeProgram(data)
-		w := newSQLiteWorld(t)
+		if tpl == nil {
+			tpl = newSchedTemplate(t)
+		}
+		w := tpl.newWorld(t)
+		// Close stops the world's background jobs (audit flusher, WAL sync) and
+		// its database, so nothing of this input keeps running into the next.
 		defer func() { _ = w.st.Close() }()
 		runAndCheck(t, w, prog)
 	})
+}
+
+// schedTemplate is the world every input starts from, built ONCE per fuzz
+// worker: the bootstrapped database as the bytes of a SQLite image plus the ids
+// the bootstrap handed out. newWorld restores a private database from the image
+// and wraps it in a NEW storage and core, so what bootstrapping costs (password
+// hashing, the permission and role catalog) is not repeated per input while no
+// in-process state (audit head cache, flusher, auth caches, named locks) is
+// shared between inputs. The core keeps no state of its own from bootstrap
+// except the single-use bootstrap token, which a fresh core also lacks.
+type schedTemplate struct {
+	image                      []byte
+	adminID, projID, envID, vw uint
+}
+
+func newSchedTemplate(tb testing.TB) *schedTemplate {
+	tb.Helper()
+	w := newSQLiteWorld(tb)
+	defer func() { _ = w.st.Close() }()
+	path := filepath.Join(tb.TempDir(), "sched-template.db")
+	if err := w.db.Exec("VACUUM INTO ?", path).Error; err != nil {
+		tb.Fatalf("VACUUM INTO: %v", err)
+	}
+	image, err := os.ReadFile(path) // #nosec G304 -- path is under tb.TempDir()
+	if err != nil {
+		tb.Fatalf("read template image: %v", err)
+	}
+	return &schedTemplate{image: image, adminID: w.adminID, projID: w.projID, envID: w.envID, vw: w.viewer}
+}
+
+func (tp *schedTemplate) newWorld(tb testing.TB) *schedWorld {
+	tb.Helper()
+	db := fuzzworld.OpenSQLiteFromImage(tb, tp.image)
+	st := store.NewLocalStorage(db)
+	return &schedWorld{
+		c: NewKeyorixCore(st), st: st, db: db, backend: "sqlite",
+		adminID: tp.adminID, projID: tp.projID, envID: tp.envID, viewer: tp.vw,
+	}
 }
 
 // runAndCheck seeds the per-domain fixture (single-threaded), runs the
 // concurrent schedule, then applies all four oracles. Shared by the SQLite fuzz
 // loop and the Postgres replay test. The caller sets w.uniq when reusing one
 // store across reps.
-func runAndCheck(t *testing.T, w *schedWorld, prog schedProgram) {
+func runAndCheck(t testing.TB, w *schedWorld, prog schedProgram) {
+	w.seedFixture(context.Background(), prog)
+	runChecked(t, w, prog)
+}
+
+// runChecked is runAndCheck after the fixture is seeded; the equivalence gate
+// splits there to snapshot the seeded world.
+func runChecked(t testing.TB, w *schedWorld, prog schedProgram) {
 	ctx := context.Background()
-	w.seedFixture(ctx, prog)
 	// Baseline audit counts AFTER the (single-threaded, deterministic) fixture,
 	// so only the concurrent schedule's own events are counted.
 	w.settleOwedAudit(t)

@@ -1,24 +1,26 @@
 package admin
 
-// INFOSEC-AUDIT-VERIFY-1 row 39: `admin restore` fails its automatic
-// post-install verify-audit (runVerifyRestoredAudit) only on BROKEN; VALID,
-// REPAIRED, SEALED, RESTARTED and INDETERMINATE are reported and pass. Each
-// verdict is produced by the real write path and read by the real verifier
-// under the KEK-derived checkpoint key, derived the way the restore derives
-// it (KEYORIX_MASTER_PASSWORD, key files in the working directory), so a
-// widened check (any non-VALID verdict fails) or a narrowed one (BROKEN
-// passes) goes red. SQLite and, with KEYORIX_TEST_PG_DSN, PostgreSQL through
-// verifyRestoredAuditPostgres; RESTARTED on SQLite only (the restart-chain
-// fixture is SQLite-only; its PostgreSQL leg is internal/auditverify
-// restart_test.go). Not t.Parallel(): chdir, process env and package flags.
+// INFOSEC-AUDIT-VERIFY-1 row 39, AUDIT D3 and ASBUILT-1 decision 2(a): the
+// verification `admin restore` runs on the archive's audit chain inside its
+// load transaction, before install (verifyArchiveChainBeforeInstall), refuses
+// only BROKEN; VALID, REPAIRED, SEALED, RESTARTED and INDETERMINATE are
+// reported and pass. A check without the checkpoint key is refused unless
+// --forensic-keyless-verify, which still refuses BROKEN. Each verdict is
+// produced by the real write path and read through a transaction on the
+// database, as the load reads it, under the KEK-derived checkpoint key, so a
+// widened check (any non-VALID verdict refuses) or a narrowed one (BROKEN or
+// keyless passes) goes red. SQLite and, with KEYORIX_TEST_PG_DSN, PostgreSQL;
+// RESTARTED on SQLite only (the restart-chain fixture is SQLite-only; its
+// PostgreSQL leg is internal/auditverify restart_test.go). Not t.Parallel():
+// chdir, process env and package flags.
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -26,10 +28,10 @@ import (
 	"github.com/keyorixhq/keyorix/internal/encryption"
 )
 
-// restoreVerdictKey sets up the key files and passphrase the restore's
-// automatic verify-audit unlocks with, and returns its config. The derived
-// checkpoint key replaces acceptLossTestKey for the test, so the shared
-// repair-row and restart-chain fixtures sign under the key the restore holds.
+// restoreVerdictKey sets up the key files and passphrase the restore unlocks
+// with, and returns its config. The derived checkpoint key replaces
+// acceptLossTestKey for the test, so the shared repair-row and restart-chain
+// fixtures sign under the key the restore holds.
 func restoreVerdictKey(t *testing.T) *config.Config {
 	t.Helper()
 	const pass = "test-passphrase-1234"
@@ -53,35 +55,40 @@ func restoreVerdictKey(t *testing.T) *config.Config {
 	return cfg
 }
 
-// verifyRestored runs the restore's automatic verify-audit on db as restore
-// does for its backend.
-func verifyRestored(t *testing.T, cfg *config.Config, typ, dbPath, dsn string) (string, error) {
+// verifyBeforeInstall runs the restore's pre-install verification on db
+// inside a transaction, as the load does, with key as the checkpoint key
+// (nil: not derived) and --forensic-keyless-verify set to forensic.
+func verifyBeforeInstall(t *testing.T, cfg *config.Config, typ string, db *gorm.DB, key []byte, forensic bool) (string, error) {
 	t.Helper()
+	orig := restoreForensicKeylessVerify
+	restoreForensicKeylessVerify = forensic
+	t.Cleanup(func() { restoreForensicKeylessVerify = orig })
+	backend := auditverify.BackendSQLite
 	if typ == "postgres" {
-		pg := *cfg
-		pg.Storage.Type = "postgres"
-		pg.Storage.Database.DSN = dsn
-		return captureStdout(t, func() error { return verifyRestoredAuditPostgres(&pg) })
+		backend = auditverify.BackendPostgres
 	}
-	return captureStdout(t, func() error { return verifyRestoredAudit(cfg, dbPath) })
+	return captureStdout(t, func() error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			_, err := verifyArchiveChainInTx(tx, backend, cfg, key)
+			return err
+		})
+	})
 }
 
 func requireRestoreVerdict(t *testing.T, want auditverify.Verdict, out string, err error) {
 	t.Helper()
-	assert.NotContains(t, out, "could not derive the audit-checkpoint key", "test premise: the key was derived")
 	assert.Contains(t, out, "verify-audit on the restored database: "+string(want))
 	if want != auditverify.VerdictBroken {
-		require.NoError(t, err, "a %s restore must pass: %s", want, out)
+		require.NoError(t, err, "a %s archive must be restored: %s", want, out)
 		return
 	}
-	require.Error(t, err, "a BROKEN restore must fail")
-	var ec *exitCodeError
-	require.True(t, errors.As(err, &ec), "BROKEN must carry an exit code: %v", err)
-	assert.Equal(t, 1, ec.code)
-	assert.Contains(t, err.Error(), "the restored database failed automatic audit-chain verification (BROKEN) -- do not trust this restore")
+	require.Error(t, err, "a BROKEN archive must be refused")
+	assert.True(t, isRestoreChainRefusal(err), "BROKEN must be a chain refusal (recorded as audit-chain): %v", err)
+	assert.Contains(t, err.Error(), "refusing to restore: the archive's audit chain is BROKEN")
+	assert.Contains(t, err.Error(), "nothing was installed")
 }
 
-func TestAdminRestore_VerifyFailsOnlyOnBroken(t *testing.T) {
+func TestAdminRestore_PreInstallVerifyRefusesOnlyBroken(t *testing.T) {
 	cfg := restoreVerdictKey(t)
 	// Each case turns the repair-row fixture (rows 1..10 checkpointed, 11
 	// and 12 after it) into one verdict.
@@ -110,7 +117,8 @@ func TestAdminRestore_VerifyFailsOnlyOnBroken(t *testing.T) {
 			require.NoError(t, err)
 		}},
 		{"indeterminate", auditverify.VerdictIndeterminate, func(t *testing.T, e *repairRowEnv) {
-			// Nothing signed is left: the key is supplied but authenticates nothing.
+			// No signed checkpoint at all: a property of the archive, printed,
+			// not refused (ASBUILT-1 2(a)).
 			require.NoError(t, e.db.Exec("DELETE FROM audit_checkpoints").Error)
 			require.NoError(t, e.db.Exec("DELETE FROM system_metadata WHERE key = 'audit_checkpoint_highwater'").Error)
 		}},
@@ -119,7 +127,7 @@ func TestAdminRestore_VerifyFailsOnlyOnBroken(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repairRowBackends(t, func(t *testing.T, e *repairRowEnv) {
 				tc.build(t, e)
-				out, err := verifyRestored(t, cfg, e.typ, e.dbPath, e.dsn)
+				out, err := verifyBeforeInstall(t, cfg, e.typ, e.db, acceptLossTestKey, false)
 				requireRestoreVerdict(t, tc.want, out, err)
 			})
 		})
@@ -130,7 +138,34 @@ func TestAdminRestore_VerifyFailsOnlyOnBroken(t *testing.T) {
 		e.forge(t, 5)
 		_, err := e.confirm(t, 5)
 		require.NoError(t, err)
-		out, err := verifyRestored(t, cfg, "local", e.dbPath, "")
+		out, err := verifyBeforeInstall(t, cfg, "local", e.db, acceptLossTestKey, false)
 		requireRestoreVerdict(t, auditverify.VerdictRestarted, out, err)
+	})
+
+	// Keyless: the checkpoint key could not be derived.
+	t.Run("keyless refused without the flag", func(t *testing.T) {
+		repairRowBackends(t, func(t *testing.T, e *repairRowEnv) {
+			out, err := verifyBeforeInstall(t, cfg, e.typ, e.db, nil, false)
+			require.Error(t, err, "a keyless check must be refused: %s", out)
+			assert.True(t, isRestoreChainRefusal(err), "%v", err)
+			assert.Contains(t, err.Error(), "the audit-checkpoint key could not be derived")
+			assert.Contains(t, err.Error(), "--forensic-keyless-verify")
+			assert.NotContains(t, out, "verify-audit on the restored database:", "refused before the walk")
+		})
+	})
+	t.Run("keyless with --forensic-keyless-verify passes a clean chain", func(t *testing.T) {
+		repairRowBackends(t, func(t *testing.T, e *repairRowEnv) {
+			out, err := verifyBeforeInstall(t, cfg, e.typ, e.db, nil, true)
+			require.NoError(t, err, out)
+			assert.Contains(t, out, "--forensic-keyless-verify is in effect")
+			assert.Contains(t, out, "[keyless]")
+		})
+	})
+	t.Run("keyless with --forensic-keyless-verify still refuses BROKEN", func(t *testing.T) {
+		repairRowBackends(t, func(t *testing.T, e *repairRowEnv) {
+			e.modify(t, 5) // the row no longer hashes to its stored hash, key or not
+			out, err := verifyBeforeInstall(t, cfg, e.typ, e.db, nil, true)
+			requireRestoreVerdict(t, auditverify.VerdictBroken, out, err)
+		})
 	})
 }

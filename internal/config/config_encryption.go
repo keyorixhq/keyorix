@@ -9,6 +9,10 @@ type EncryptionConfig struct {
 	Enabled  bool   `yaml:"enabled"`
 	DEKPath  string `yaml:"dek_path"`
 	SaltPath string `yaml:"salt_path"`
+	// InsecureDisableEncryptionAtRest is the explicit opt-out a server needs to
+	// start with Enabled false (CheckAtRestOptOut). It changes nothing else:
+	// the registry entry of the same name stays in effect, warned and audited.
+	InsecureDisableEncryptionAtRest bool `yaml:"insecure_disable_encryption_at_rest"`
 	// KeyProvider selects where the KEK comes from (ADR-038). Absent/zero value =
 	// the default passphrase derivation (KEYORIX_MASTER_PASSWORD + on-disk salt),
 	// byte-identical to the historical behaviour.
@@ -28,6 +32,27 @@ type EncryptionConfig struct {
 	// resolves against (#4249, key_paths.go). Set by Load; "" for a config
 	// built in code, which CheckRelativeKeyPathBase then does not judge.
 	KeyPathBase string `yaml:"-"`
+}
+
+// EncryptionAtRestOptOutKey is the YAML path of InsecureDisableEncryptionAtRest
+// and the Name of its insecure-settings registry entry.
+const EncryptionAtRestOptOutKey = "storage.encryption.insecure_disable_encryption_at_rest"
+
+// CheckAtRestOptOut is the server's start-up refusal for encryption off
+// (REDTEAM D-6, DATA F17): with Enabled false the database holds secret
+// values, dynamic-secret admin DSNs, lease credentials and notification
+// channel URLs in clear, so any copy of it gives them away. nil when
+// encryption is on, or off with InsecureDisableEncryptionAtRest set. Not a
+// Validate step: admin commands must still load such a config.
+func (e *EncryptionConfig) CheckAtRestOptOut() error {
+	if e.Enabled || e.InsecureDisableEncryptionAtRest {
+		return nil
+	}
+	return fmt.Errorf("storage.encryption.enabled is false or not set: the database would store secret values, "+
+		"dynamic-secret admin DSNs, dynamic-secret lease credentials and notification channel URLs in clear "+
+		"(MFA enrolment is refused). For a new install set storage.encryption.enabled: true and run "+
+		"`keyorix-server admin encryption init`. To run without encryption knowingly (development, tests, or an "+
+		"existing unencrypted database, see docs/UPGRADING.md), set %s: true", EncryptionAtRestOptOutKey)
 }
 
 // Key-directory lock modes (EncryptionConfig.KeyDirLock).
