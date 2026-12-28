@@ -46,7 +46,7 @@ func mfaResetSweepInputs(t *testing.T, w *faultWorld, key string) [][]byte {
 		n := min(counts[name], 5)
 		for nth := 1; nth <= n; nth++ {
 			for kind := range 3 {
-				inputs = append(inputs, []byte{byte(opIdx), byte(mi >> 8), byte(mi), byte(nth - 1), byte(kind)})
+				inputs = append(inputs, encodeLegacyFuzzOp(opIdx, mi, nth, byte(kind)))
 			}
 		}
 	}

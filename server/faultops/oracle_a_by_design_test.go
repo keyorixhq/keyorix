@@ -844,7 +844,7 @@ func driveFaultCaseIn(t *testing.T, ref, w *faultWorld, op, method string, nth i
 	if nth < 1 {
 		nth = 1
 	}
-	data := []byte{byte(opIdx), byte(methodIdx >> 8), byte(methodIdx), byte(nth - 1), fuzzKindSelector(kind)}
+	data := encodeLegacyFuzzOp(opIdx, methodIdx, nth, fuzzKindSelector(kind))
 
 	var seen oracleInput
 	got := false

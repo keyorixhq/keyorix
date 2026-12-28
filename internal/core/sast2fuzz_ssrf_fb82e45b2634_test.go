@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -101,6 +102,7 @@ func FuzzSASTSsrf_fb82e45b2634(f *testing.F) {
 	f.Add([]byte("https://100.100.100.200/"))          // Alibaba-style CGNAT IMDS
 	f.Add([]byte("https://[64:ff9b::a9fe:a9fe]/"))     // NAT64-encoded 169.254.169.254
 	f.Add([]byte("https://[::ffff:169.254.169.254]/")) // IPv4-mapped IPv6
+	f.Add([]byte("https://[fe80::1%25eth0]/"))         // zoned link-local (REVIEW-6160 LOW)
 	f.Add([]byte("https://0.0.0.0/"))
 	f.Add([]byte("http://169.254.169.254/"))         // non-https + private: two reasons to reject
 	f.Add([]byte("https://u@evil@169.254.169.254/")) // userinfo trick, still an IP-literal host
@@ -117,11 +119,17 @@ func FuzzSASTSsrf_fb82e45b2634(f *testing.F) {
 		}
 
 		isDisallowedLiteral := false
-		if ip := net.ParseIP(u.Hostname()); ip != nil {
+		// The zone of an RFC 4007 literal ("fe80::1%eth0", "[fe80::1%25eth0]" in a
+		// URL) is cut by hand here, not through netutil, so the oracle stays
+		// independent of the guard's own parser (REVIEW-6160 LOW).
+		host := u.Hostname()
+		if addr, zone, ok := strings.Cut(host, "%"); ok && zone != "" && strings.Contains(addr, ":") {
+			host = addr
+		}
+		if ip := net.ParseIP(host); ip != nil {
 			// Checked against the in-file table above, which does not call
 			// netutil, so a regression inside the guard's own predicate shows up
-			// as a disagreement. The literal is parsed with net.ParseIP like the
-			// guard does, so a zoned IPv6 literal is not covered here.
+			// as a disagreement.
 			isDisallowedLiteral = sast2fuzzRefIsDisallowed(ip)
 		}
 		nonHTTPSScheme := u.Scheme != "https"

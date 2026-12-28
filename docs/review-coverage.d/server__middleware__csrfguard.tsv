@@ -1,0 +1,1 @@
+server/middleware/csrfguard	none	-	FUZZ-MAP-LEAF-3: the double-submit CSRF decision moved verbatim out of server/middleware (reviewed under that package); stdlib-only leaf, RequireCSRF calls it; self-tested by csrfguard_fuzz_test.go and csrf_test.go	pending

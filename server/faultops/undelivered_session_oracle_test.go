@@ -285,7 +285,7 @@ func TestUndeliveredSessionSweep(t *testing.T) {
 			}
 			for nth := 1; nth <= counts[m] && nth <= 3; nth++ {
 				for _, k := range kinds {
-					data := []byte{byte(opIdx), byte(mi >> 8), byte(mi), byte(nth - 1), fuzzKindSelector(k)}
+					data := encodeLegacyFuzzOp(opIdx, mi, nth, fuzzKindSelector(k))
 					sink := &driveSink{t: t}
 					var seen *oracleInput
 					func() {

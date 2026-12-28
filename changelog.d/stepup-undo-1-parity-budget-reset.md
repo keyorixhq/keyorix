@@ -1,0 +1,2 @@
+### Testing
+- **The gRPC/REST secret-read parity fuzzer no longer reports a false divergence after many wrong-token reads.** `FuzzGRPCRESTSecretReadAuthzParity` reset the failed-token budgets once per input, so an input with more wrong-token reads than the budget allows made gRPC refuse a later valid token (`ResourceExhausted`) while REST served it from its identity cache. The budgets are now reset before every parity read. A seed input that spends the budget and then reads with a valid token pins the fix. The oracle is unchanged: a refusal on one transport only still fails.

@@ -115,6 +115,11 @@ func (m *MockStorage) MarkSessionSecondFactor(ctx context.Context, sessionID, us
 	return args.Bool(0), args.Error(1)
 }
 
+// LockLiveSession answers live, like LockLiveProject: a mock cannot model the row
+// lock, so the proof for the step-up grant's session re-check runs against real
+// storage (step_up_grant_needs_live_session_test.go in internal/core).
+func (m *MockStorage) LockLiveSession(_ context.Context, _, _ uint) (bool, error) { return true, nil }
+
 func (m *MockStorage) ListSessionTokenHashesForUser(ctx context.Context, userID uint) ([]string, error) {
 	args := m.Called(ctx, userID)
 	if args.Get(0) == nil {

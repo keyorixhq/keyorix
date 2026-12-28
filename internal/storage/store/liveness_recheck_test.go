@@ -26,7 +26,7 @@ import (
 
 var livenessRecheckModels = []any{
 	&models.Project{}, &models.Environment{}, &models.User{}, &models.Role{},
-	&models.UserRole{}, &models.DynamicSecretConfig{},
+	&models.UserRole{}, &models.DynamicSecretConfig{}, &models.Group{}, &models.GroupRole{},
 }
 
 // forEachLivenessRecheckDialect runs fn on a fresh SQLite store and, when
@@ -106,6 +106,34 @@ func TestAssignRole_RefusesDeletedOrMissingScopeParent(t *testing.T) {
 			require.True(t, errors.Is(err, storage.ErrParentDeleted), "%s (with expiry): got %v", tc.name, err)
 		}
 		require.Zero(t, countUserRoles(t, ls), "every refused grant is rolled back")
+	})
+}
+
+// The group grant applies the same refusal as the user grant (REVIEW-6166 LOW-3).
+func TestAssignRoleToGroup_RefusesDeletedOrMissingScopeParent(t *testing.T) {
+	forEachLivenessRecheckDialect(t, func(t *testing.T, ls *LocalStorage) {
+		ctx := context.Background()
+		require.NoError(t, ls.db.Create(&models.Group{ID: 1, Name: "g1", NameFolded: "g1"}).Error)
+		require.NoError(t, ls.db.Delete(&models.Project{}, 1).Error)
+
+		cases := []struct {
+			name  string
+			scope storage.Scope
+		}{
+			{"soft-deleted project", storage.Scope{ProjectID: 1}},
+			{"environment under a soft-deleted project", storage.Scope{ProjectID: 1, EnvironmentID: 1}},
+			{"project that never existed", storage.Scope{ProjectID: 77}},
+		}
+		for _, tc := range cases {
+			err := ls.AssignRoleToGroup(ctx, 1, 1, tc.scope)
+			require.Error(t, err, tc.name)
+			require.True(t, errors.Is(err, storage.ErrParentDeleted), "%s: got %v", tc.name, err)
+			err = ls.AssignRoleToGroupWithExpiry(ctx, 1, 1, tc.scope, time.Now().Add(time.Hour))
+			require.True(t, errors.Is(err, storage.ErrParentDeleted), "%s (with expiry): got %v", tc.name, err)
+		}
+		var n int64
+		require.NoError(t, ls.db.Model(&models.GroupRole{}).Where("group_id = ?", 1).Count(&n).Error)
+		require.Zero(t, n, "every refused group grant is rolled back")
 	})
 }
 
