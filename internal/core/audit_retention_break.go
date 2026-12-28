@@ -36,10 +36,12 @@ func purgedBreakReason(rowID uint, b storage.AuditPurgedBreak) string {
 }
 
 // applyPurgedBreak marks a valid verdict broken when the authenticated anchor
-// it was walked from carries a purged break. A verdict already broken keeps
-// its own (more specific) reason.
-func applyPurgedBreak(v *storage.AuditChainVerification, anchor *storage.AuditChainAnchor) {
-	if v == nil || !v.Valid || anchor == nil || anchor.PurgedBreak == nil {
+// it was walked from carries a purged break that is still in force (see
+// purgedBreakInForce; closedTail is the newest restart record's closed tail,
+// 0 without one). A verdict already broken keeps its own (more specific)
+// reason.
+func applyPurgedBreak(v *storage.AuditChainVerification, anchor *storage.AuditChainAnchor, closedTail uint) {
+	if v == nil || !v.Valid || anchor == nil || !purgedBreakInForce(anchor.PurgedBreak, closedTail) {
 		return
 	}
 	id := anchor.PurgedBreak.FirstBrokenID
@@ -47,18 +49,33 @@ func applyPurgedBreak(v *storage.AuditChainVerification, anchor *storage.AuditCh
 	v.Reason = purgedBreakReason(anchor.RowID, *anchor.PurgedBreak)
 }
 
-// purgeWalkSeals is the seal list walkPurgedPrefix steps over (gaps) and the
-// stored seal row it was read from (row). The seal readers go through
-// c.storage, which on SQLite would wait for the connection the purge
-// transaction holds, so the list is authenticated before the transaction
-// opens and the transaction re-reads only the row (purgeWalkSealsMoved): a
-// seal or restart accepted in between changes the row, and the purge starts
-// over instead of walking with a list that lacks it (signing a purged break
-// for a sealed gap or a restart's genesis row). An untrusted list steps over
-// nothing.
+// purgedBreakInForce is the one rule both verifiers apply to an
+// authenticated anchor's purged break (#6099; the offline verifier's copy is
+// auditverify.purgedBreakInForce): it is in force unless a segment restart
+// took it up, which is when its first broken id is at or before the tail the
+// newest restart record closed (closedTail, 0 without a restart). A break
+// there was purged before that restart, which closed the chain from the
+// first surviving row, or lies in a closed segment, which its record
+// commits to; a purge on a restarted chain never records one there
+// (planAuditPurge walks only the current segment, and the purge never
+// removes a closed segment that does not verify). A break in the current
+// segment stays in force until a later restart closes it.
+func purgedBreakInForce(b *storage.AuditPurgedBreak, closedTail uint) bool {
+	return b != nil && b.FirstBrokenID > closedTail
+}
+
+// purgeWalkSeals is the seal list the purge plan reads (set: its gaps and
+// restart records, nil when untrusted) and the stored seal row it was read
+// from (row). The seal readers go through c.storage, which on SQLite would
+// wait for the connection the purge transaction holds, so the list is
+// authenticated before the transaction opens and the transaction re-reads
+// only the row (purgeWalkSealsMoved): a seal or restart accepted in between
+// changes the row, and the purge starts over instead of walking with a list
+// that lacks it (signing a purged break for a sealed gap or a restart's
+// genesis row). An untrusted list steps over nothing.
 type purgeWalkSeals struct {
 	keyed   bool // false without a checkpoint key: nothing is walked
-	gaps    []sealedGap
+	set     *auditSealSet
 	row     string
 	present bool
 }
@@ -80,7 +97,7 @@ func (c *KeyorixCore) purgeWalkGaps(ctx context.Context) (purgeWalkSeals, error)
 		return purgeWalkSeals{}, err
 	}
 	if set.problem == "" {
-		s.gaps = set.gaps()
+		s.set = set
 	}
 	return s, nil
 }

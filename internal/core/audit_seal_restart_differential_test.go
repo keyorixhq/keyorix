@@ -57,6 +57,9 @@ type restartDiff struct {
 	// pgDSN, when set, is the PostgreSQL database the offline verifier reads
 	// instead of the SQLite file at path.
 	pgDSN string
+	// at, when set, is the event_time of the events written next (default
+	// 2026-12-20 09:00 UTC).
+	at time.Time
 }
 
 // newRestartDiff binds a trail to restartDiffDep: ids 1..3 events, #4 the
@@ -81,8 +84,12 @@ func newRestartDiff(t *testing.T, n int) *restartDiff {
 func (f *restartDiff) event(typ, desc string) {
 	f.t.Helper()
 	tr := true
+	at := f.at
+	if at.IsZero() {
+		at = time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	}
 	require.NoError(f.t, f.c.storage.LogAuditEvent(f.ctx, &models.AuditEvent{EventType: typ, Description: desc, Success: &tr,
-		EventTime: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC), ActorType: "user"}))
+		EventTime: at, ActorType: "user"}))
 }
 
 func (f *restartDiff) events(n int) {
