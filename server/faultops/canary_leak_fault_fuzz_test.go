@@ -490,18 +490,12 @@ func distinctCallMethodsIn(t *testing.T, w *faultWorld, op operation) []string {
 	return out
 }
 
-// runCanaryLeakCheck builds one fresh world, runs op's Setup unfaulted, arms
-// fault (nil for the baseline run), executes, and scans every channel for
-// every knownSecretValueLiterals needle (plus any extraNeedles the caller
-// folds in).
-func runCanaryLeakCheck(t *testing.T, op operation, fault *faultstorage.FaultSpec, logBuf *lockedLogBuffer, extraNeedles ...string) {
-	t.Helper()
-	runCanaryLeakCheckIn(t, newFaultWorld(t, nil), op, fault, logBuf, extraNeedles...)
-}
-
-// runCanaryLeakCheckIn is runCanaryLeakCheck on a world the caller provides:
-// the exhaustive sweep passes one reusable world, reset per cell, instead of
-// paying a fresh schema migration and key derivation for every cell.
+// runCanaryLeakCheckIn runs op's Setup unfaulted on the world the caller
+// provides, arms fault (nil for the baseline run), executes, and scans every
+// channel for every knownSecretValueLiterals needle (plus any extraNeedles the
+// caller folds in). The exhaustive sweep passes one reusable world, reset per
+// cell, instead of paying a fresh schema migration and key derivation for every
+// cell.
 func runCanaryLeakCheckIn(t *testing.T, w *faultWorld, op operation, fault *faultstorage.FaultSpec, logBuf *lockedLogBuffer, extraNeedles ...string) {
 	t.Helper()
 	ctx := context.Background()
