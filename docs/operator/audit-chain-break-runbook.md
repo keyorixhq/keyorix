@@ -506,9 +506,10 @@ its digest without `--confirm`; `--confirm --plan <digest>` writes the restart, 
 `--resume-seal <digest>` completes one that stopped part way. Built with it: the `RESTARTED`
 verdict and exit code 7 in `keyorix-server admin verify-audit`, the online status `restarted`, the
 `kind="restart"` metric label and the notice below. **`keyorix audit verify` prints `RESTARTED` but
-exits 1, not 7** (the CLI's exit codes stop at 6). The server now mints the audit
-deployment id on its first start (#6065), so the plan step no longer refuses a server-written
-trail. The drill `scripts/drills/restart-chain.sh` exists; no passing run of it is recorded here
+exits 1, not 7** (the CLI's exit codes stop at 6). The server mints the audit
+deployment id on the first start at which the trail verifies (#6065), so the plan step accepts a
+trail bound at such a start; a trail that was never bound is still refused (section 7, option 5,
+"Prerequisite"). The drill `scripts/drills/restart-chain.sh` exists; no passing run of it is recorded here
 yet. A binary without
 these reads a restarted chain `BROKEN`: keep the evidence
 (section 6) and upgrade every replica and CLI first.
@@ -957,6 +958,33 @@ after the break is not notarised: decide soon.
    a first broken row other than `--expect-first-broken-id`, a break that is not at a row, only
    lost rows (use `accept-loss`) and rows written by a newer binary. It does not stand in for a
    repair that is still possible: use `repair-row` when an original exists.
+
+   **Prerequisite: the trail must already be bound to a deployment id.** The record and the genesis
+   row are bound to one, and the plan reads it from the trail; it never creates it. The id is minted
+   in one place only: the start of `keyorix-server` on a release with #6065, once, when the trail
+   verifies at that start (`internal/core/audit_deployment_mint.go:3-9`,
+   `server/wire_audit_deployment.go:18-27`). A new install gets it at its first start. Every later
+   start, every replica and every offline admin command, `restart-chain` included, only reads it.
+   When the trail does not verify at a start (a broken chain, a tampered high-water mark, an
+   untrusted seal record), the mint is refused, the server still starts unbound, logs `SECURITY: the
+   audit trail was not bound to a deployment id; ...` with the reason, and tries again at every
+   start (`internal/core/audit_deployment_mint.go:32-36,173-175`, `internal/core/audit_checkpoint.go:324-326`).
+   On a trail that was never bound, the plan stops with this message and writes nothing
+   (`internal/auditverify/restart_plan.go:25-29,155-157`):
+
+   ```
+   segment restart refused: the trail is not bound to a deployment id: the restart record and its genesis row are bound to one
+   ```
+
+   What to do when it appears: look in the server log for `audit trail bound to deployment
+   sha256:<12 hex>` (bound; then this is not your message) and for the
+   `SECURITY: the audit trail was not bound` line (refused, with the reason). Because `restart-chain`
+   only plans a chain that reads BROKEN, and the mint refuses a chain that does not verify, a start of
+   the server now will not bind this trail. The code has no command and no setting that creates or
+   sets the id, and this runbook does not offer a workaround. What remains is the rest of this
+   section: options 1 to 4 where they apply, otherwise a restore of a backup whose trail verifies
+   (keep the evidence first, section 6). A trail that was already broken before its first start on
+   a release with #6065 therefore cannot be restarted with `restart-chain` today.
 
    **Unfinished restart and `--resume-seal`.** `--confirm --plan <digest>` writes the record and
    the genesis row in one transaction, then the checkpoint, the high-water mark and the witness,
