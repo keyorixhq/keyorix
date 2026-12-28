@@ -13,7 +13,35 @@ import (
 // complete key set with no manifest — every install that predates it, on its
 // first start after the upgrade — or an unparseable one boots: the current
 // files are recorded once, with a WARN (and, from Service.ReconcileKeySet, an
-// audit event). Only a set that is also partial is refused.
+// audit event). Only a set that is also partial is refused. The recording
+// happens only after the set has opened (AdoptProvenKeySet after Initialize):
+// ReconcileKeySet defers it and writes nothing (KEYS-VERIFY-FIX-1, S1).
+
+// reconcileThenAdopt is a boot that opens the set: ReconcileKeySet must defer
+// the adoption without touching the manifest file, then AdoptProvenKeySet
+// (what Service.Initialize runs after a successful unwrap) records it.
+func reconcileThenAdopt(t *testing.T, enc *config.EncryptionConfig, dir string) *ReconcileResult {
+	t.Helper()
+	mpath := filepath.Join(dir, ManifestFileName)
+	before, beforeErr := os.ReadFile(mpath)
+	res, err := ReconcileKeySet(enc, dir, ManifestFS{})
+	if err != nil {
+		t.Fatalf("ReconcileKeySet: %v", err)
+	}
+	if !res.AdoptionDeferred || len(res.Adopted) != 0 {
+		t.Fatalf("ReconcileKeySet result = %+v, want the adoption deferred and nothing adopted", res)
+	}
+	after, afterErr := os.ReadFile(mpath)
+	if (beforeErr == nil) != (afterErr == nil) || string(before) != string(after) {
+		t.Fatalf("ReconcileKeySet changed %s before the set was opened (before %q/%v, after %q/%v)",
+			mpath, before, beforeErr, after, afterErr)
+	}
+	adopted, err := AdoptProvenKeySet(enc, dir, ManifestFS{})
+	if err != nil {
+		t.Fatalf("AdoptProvenKeySet: %v", err)
+	}
+	return adopted
+}
 
 func writeSetWithoutManifest(t *testing.T, dir string, enc *config.EncryptionConfig) {
 	t.Helper()
@@ -31,10 +59,7 @@ func TestReconcile_PreManifestCompleteSet_IsAdoptedOnce(t *testing.T) {
 	if err := VerifyKeySetConsistency(enc, dir); err != nil {
 		t.Fatalf("a complete pre-manifest set must pass the boot refusal: %v", err)
 	}
-	res, err := ReconcileKeySet(enc, dir, ManifestFS{})
-	if err != nil {
-		t.Fatalf("ReconcileKeySet: %v", err)
-	}
+	res := reconcileThenAdopt(t, enc, dir)
 	if len(res.Adopted) != 2 || !strings.Contains(res.AdoptReason, "predates") {
 		t.Fatalf("result = %+v, want both files adopted because the install predates the manifest", res)
 	}
@@ -47,7 +72,7 @@ func TestReconcile_PreManifestCompleteSet_IsAdoptedOnce(t *testing.T) {
 	}
 
 	again, err := ReconcileKeySet(enc, dir, ManifestFS{})
-	if err != nil || len(again.Adopted) != 0 {
+	if err != nil || len(again.Adopted) != 0 || again.AdoptionDeferred {
 		t.Fatalf("the second start must not adopt again: %+v, %v", again, err)
 	}
 }
@@ -58,9 +83,7 @@ func TestReconcile_AfterAdoption_MixedSetIsRefused(t *testing.T) {
 	dir, other := t.TempDir(), t.TempDir()
 	enc := passwordSetConfig()
 	writeSetWithoutManifest(t, dir, enc)
-	if _, err := ReconcileKeySet(enc, dir, ManifestFS{}); err != nil {
-		t.Fatal(err)
-	}
+	reconcileThenAdopt(t, enc, dir)
 	provisionGeneration(t, other, enc)
 	cpFile(t, filepath.Join(other, "dek.key"), filepath.Join(dir, "dek.key"))
 	if err := VerifyKeySetConsistency(enc, dir); err == nil {
@@ -78,10 +101,7 @@ func TestReconcile_UnparseableManifest_IsMovedAsideAndAdopted(t *testing.T) {
 	if err := VerifyKeySetConsistency(enc, dir); err != nil {
 		t.Fatalf("an unparseable manifest on a complete set must not refuse boot: %v", err)
 	}
-	res, err := ReconcileKeySet(enc, dir, ManifestFS{})
-	if err != nil {
-		t.Fatalf("ReconcileKeySet: %v", err)
-	}
+	res := reconcileThenAdopt(t, enc, dir)
 	if !strings.Contains(res.AdoptReason, "unparseable") || len(res.Adopted) != 2 {
 		t.Fatalf("result = %+v, want the set adopted because the manifest was unparseable", res)
 	}
@@ -153,9 +173,12 @@ func TestReconcile_PreManifestSetOnReadOnlyKeyDir_WarnsAndBoots(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	res, err := ReconcileKeySet(enc, dir, ManifestFS{})
-	if err != nil {
+	if _, err := ReconcileKeySet(enc, dir, ManifestFS{}); err != nil {
 		t.Fatalf("a read-only key directory must not refuse boot on the first start after the upgrade: %v", err)
+	}
+	res, err := AdoptProvenKeySet(enc, dir, ManifestFS{})
+	if err != nil {
+		t.Fatalf("a read-only key directory must not fail the adoption after the set opened: %v", err)
 	}
 	if len(res.Adopted) != 0 {
 		t.Errorf("nothing can be adopted into a read-only directory, got %v", res.Adopted)

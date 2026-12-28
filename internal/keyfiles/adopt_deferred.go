@@ -1,7 +1,14 @@
 package keyfiles
 
 // adopt_deferred.go — warn-and-adopt (#2900 criterion 4) for a set that has no
-// manifest AND a rotation staging file ("<key file>.pending"), #2424.
+// manifest (or an unparseable one), adopted only once the key manager has
+// opened it.
+//
+// A start refused at unwrap (a wrong passphrase, a wrong kek.salt restored, a
+// wrong file/exec KEK) must not record the files that did not open: the next
+// start would refuse the right file the operator put back as one from another
+// generation (KEYS-VERIFY-FIX-1, S1). And with a rotation staging file
+// ("<key file>.pending", #2424) the deferral is needed for the reason below.
 //
 // Without a manifest nothing records what an interrupted rotation was about to
 // write, so a staging file is the only sign of it, and two states look alike:
@@ -23,9 +30,15 @@ import (
 )
 
 // deferAdoption records in res that the manifest-less set st was not adopted
-// because of its staging files, with the warning that says what to do.
+// yet, with the warning that says what to do when staging files are present.
 func deferAdoption(st *KeySetState, enc *config.EncryptionConfig, baseDir string, res *ReconcileResult) {
 	res.AdoptionDeferred = true
+	if len(st.Leftovers) == 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf(
+			"no usable key-set manifest at %s: the current key files are recorded in a new manifest only once this "+
+				"start has opened them", st.ManifestPath))
+		return
+	}
 	saltPending := ""
 	if salt := enc.EffectiveSaltPath(); salt != "" {
 		if clean, err := SafePath("KEK salt", salt); err == nil {
@@ -48,8 +61,7 @@ func deferAdoption(st *KeySetState, enc *config.EncryptionConfig, baseDir string
 }
 
 // AdoptProvenKeySet adopts a complete set that has no manifest (or an
-// unparseable one) as generation 1, like ReconcileKeySet does for a set
-// without staging files. Call it only after the active set has been proved to
+// unparseable one) as generation 1. Call it only after the active set has been proved to
 // open (a successful Initialize) and while holding the exclusive key lock;
 // ReconcileKeySet's AdoptionDeferred says when. A set that has gained a
 // manifest in between (DEK-rotation recovery committed one), a fresh set, or a
