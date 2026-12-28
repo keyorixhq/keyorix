@@ -57,6 +57,9 @@ templates already use.
   principal's bucket, even from the same address.
 - **Never limited.** `/health`, `/readyz`, `/api/v1/version`, `/status` and `/metrics` are
   outside the budget, so probes and scrapes keep working under load.
+- **Readiness does not reflect load today.** `/readyz` reports only whether the database
+  answers, so a replica that is saturated still answers `200` and keeps receiving traffic;
+  [ADR-142](../adr-142-overload-shedding.md) (Proposed) describes the planned change.
 - **gRPC streams.** Opening a stream spends from its own bucket, separate from the unary
   one, with the same numbers.
 - Idle buckets are dropped after ten minutes.
