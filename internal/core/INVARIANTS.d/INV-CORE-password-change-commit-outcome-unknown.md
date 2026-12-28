@@ -9,7 +9,11 @@
   is forwarded for a change not known to have committed. Why: CHANGEPW-OUTCOME-1 item 1.
   Guard: `TestChangePassword_CommitAckLost_UnconfirmedIs503`,
   `TestChangePassword_CommitAckLost_ConfirmedIsDelivered` (`internal/core`, SQLite),
-  `TestChangePassword_CommitAckLost_503` (`server/http/handlers`). An unconfirmed outcome
+  `TestChangePassword_CommitAckLost_503` (`server/http/handlers`); a commit that rolled back
+  and one that landed, each followed by the retry, on SQLite and PostgreSQL:
+  `TestChangePassword_CommitOutcomeUnknown_503ThenRetry_BothBackends` (`internal/core`); both
+  503 bodies against openapi.yaml, then the retry:
+  `TestChangePassword_503MatchesSpecAndRetryChangesOnce` (`server/http/handlers`). An unconfirmed outcome
   still revokes fail-closed (`revokeOnUnknownPasswordChange`, CHANGEPW-UNKNOWN-REVOKE-1): the
   other sessions listed in the transaction are evicted from the auth cache, and every PAT of
   the user is revoked with an owed `user.credentials_revoked` row and evicted, whether or not
