@@ -289,7 +289,7 @@ func TestConsumeMFAChallenge_DBError_S35(t *testing.T) {
 // ── local_purge.go ────────────────────────────────────────────────────────────
 
 func TestPurgeDeletedEnvironmentsBefore_DBError_S35(t *testing.T) {
-	// Exercises purgeDeletedBefore's result.Error branch.
+	// Exercises PurgeDeletedEnvironmentsBefore's error branch.
 	t.Parallel()
 	ls := newBrokenDB(t)
 	_, err := ls.PurgeDeletedEnvironmentsBefore(context.Background(), time.Now().UTC())

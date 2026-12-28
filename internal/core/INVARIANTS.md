@@ -237,7 +237,10 @@ Format: `INV-CORE-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
   #2497) — runs `PurgeExpiredSoftDeletes` against real `LocalStorage` (SQLite) and asserts from
   the table rows, in both directions, that an expired parent's live or in-window children
   survive and expired children of a live or in-window parent are purged. The mock-based
-  `purge_test.go` only implies this.
+  `purge_test.go` only implies this. One narrowing (ENV-PURGE-REFS-1, ADR-032 decision note
+  2026-12-28): an expired environment that a secret node, or an `active`/`revoke_failed`
+  dynamic-secret lease, still names is held back until that row is gone; it is never purged
+  because its project was, and the purge never cascades into an entity with its own `deleted_at`.
 - **INV-CORE-30** `SecretNode.DeletedAt` soft-delete is respected by every raw/Table/Joins
   query touching `secret_nodes` — GORM auto-scopes model-based queries but not raw SQL. Why:
   ADR-033 (names six specific call sites). Guard:

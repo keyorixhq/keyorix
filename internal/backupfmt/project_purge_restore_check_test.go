@@ -118,9 +118,9 @@ func TestProjectPurge_LeavesNoDanglingReference(t *testing.T) {
 	n, err := ls.PurgeDeletedProjectsBefore(ctx, cutoff)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
-	_, err = ls.PurgeDeletedEnvironmentsBefore(ctx, cutoff)
+	_, err = ls.PurgeDeletedSecretsBefore(ctx, cutoff) // core.PurgeExpiredSoftDeletes order: secrets, then environments
 	require.NoError(t, err)
-	_, err = ls.PurgeDeletedSecretsBefore(ctx, cutoff)
+	_, err = ls.PurgeDeletedEnvironmentsBefore(ctx, cutoff)
 	require.NoError(t, err)
 
 	dangling, err := CheckDanglingReferences(db, all)

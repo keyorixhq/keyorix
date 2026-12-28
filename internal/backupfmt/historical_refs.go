@@ -56,8 +56,10 @@ var historicalReferences = []HistoricalReference{
 		Why: "same snapshot as access_review_items.secret_id: the item records the environment an environment-scoped " +
 			"grant covered when the campaign opened. A project purge keeps the campaign as history " +
 			"(access_review_campaigns.project_id) and purges the project's environments in the same retention run; the " +
-			"item has no project_id, so it outlives them until DeleteClosedAccessReviewsBefore removes it. A restore " +
-			"never issues the purged id to a new environment (server/admin restore_historical_id_floor.go)",
+			"item has no project_id, so it outlives them until DeleteClosedAccessReviewsBefore removes it. The same holds " +
+			"when an environment is deleted and purged on its own (ENV-PURGE-REFS-1): the campaign is a record of " +
+			"what was reviewed, so the environment purge keeps its items. A restore never issues the purged id to a " +
+			"new environment (server/admin restore_historical_id_floor.go)",
 	},
 	// Columns that keep naming a user after PurgeDeletedUsersBefore removed it.
 	// Every other users reference is deleted with the user

@@ -36,6 +36,7 @@ func TestPurgeDeletedEnvironmentsBeforeBindsCutoffAsUTC(t *testing.T) {
 		t.Run(tc.zone+"/"+tc.cutoff.Format(time.RFC3339), func(t *testing.T) {
 			ctx := context.Background()
 			ls := newRestoreTestStore(t)
+			require.NoError(t, ls.db.AutoMigrate(envPurgeModels()...))
 			proj, err := ls.CreateProject(ctx, &models.Project{Name: "app"})
 			require.NoError(t, err)
 			env, err := ls.CreateEnvironment(ctx, &models.Environment{Name: "prod", ProjectID: proj.ID})

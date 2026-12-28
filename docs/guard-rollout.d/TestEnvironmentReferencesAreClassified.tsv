@@ -1,0 +1,1 @@
+TestEnvironmentReferencesAreClassified	internal/backupfmt	#6198	new guard over storage.AllModels() and restore reference edges: a column referencing an environment with no purge rule (ENV-PURGE-REFS-1); report-only until its first green nightly on main

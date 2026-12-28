@@ -23,6 +23,11 @@
 // TestPurgeDeleted*_Cascades* tests in internal/storage/store/local_purge_test.go.
 // Per-secret retention overrides are covered by
 // TestPurgeDeletedSecretsBefore_RespectsRetentionOverride.
+//
+// One deliberate exception (ENV-PURGE-REFS-1, ADR-032 decision note 2026-12-28):
+// an expired environment that a secret node still names waits for it instead of
+// leaving secret_nodes.environment_id dangling. The secret is never purged with
+// it; the environment goes in the first run after its last secret node does.
 package core
 
 import (
@@ -103,7 +108,8 @@ func TestPurgeExpiredSoftDeletes_EntitiesPurgedIndependently(t *testing.T) {
 	softDelete(t, db, "environments", eOldRecent.ID, recent)
 	softDelete(t, db, "secret_nodes", sOldRecent.ID, recent)
 
-	// An expired environment's live secret must survive too (env -> secret).
+	// An expired environment's live secret must survive too (env -> secret), and
+	// the environment waits for it (ENV-PURGE-REFS-1 hold).
 	pLive := mkProject("p-live")
 	eExpired := mkEnv(pLive, "expired")
 	sUnderExpiredEnv := mkSecret(pLive, eExpired, "s-under-expired-env", 0)
@@ -129,13 +135,12 @@ func TestPurgeExpiredSoftDeletes_EntitiesPurgedIndependently(t *testing.T) {
 	// Each count reflects only that entity's own expired rows.
 	assert.Equal(t, int64(1), res.Users, "users: only u-old")
 	assert.Equal(t, int64(1), res.Projects, "projects: only p-old")
-	assert.Equal(t, int64(2), res.Environments, "environments: only the two whose OWN deleted_at expired")
+	assert.Equal(t, int64(1), res.Environments, "environments: only one whose OWN deleted_at expired and no secret node still names")
 	assert.Equal(t, int64(2), res.Secrets, "secrets: only the two whose OWN deleted_at expired")
 
 	// Purged on their own deleted_at.
 	assert.False(t, rowExists(t, db, "users", uOld.ID))
 	assert.False(t, rowExists(t, db, "projects", pOld.ID))
-	assert.False(t, rowExists(t, db, "environments", eExpired.ID))
 	assert.False(t, rowExists(t, db, "environments", eUnderRecent.ID), "up: expired env purged although its project is not expired")
 	assert.False(t, rowExists(t, db, "secret_nodes", sUnderRecent.ID), "up: expired secret purged although its project is not expired")
 	assert.False(t, rowExists(t, db, "secret_nodes", sExpiredUnderLive.ID), "up: expired secret purged although its environment is live")
@@ -145,7 +150,8 @@ func TestPurgeExpiredSoftDeletes_EntitiesPurgedIndependently(t *testing.T) {
 	assert.True(t, rowExists(t, db, "environments", eOldRecent.ID), "down: purging a project must not purge its in-window environment")
 	assert.True(t, rowExists(t, db, "secret_nodes", sOldLive.ID), "down: purging a project must not purge its live secret")
 	assert.True(t, rowExists(t, db, "secret_nodes", sOldRecent.ID), "down: purging a project must not purge its in-window secret")
-	assert.True(t, rowExists(t, db, "secret_nodes", sUnderExpiredEnv.ID), "down: purging an environment must not purge its live secret")
+	assert.True(t, rowExists(t, db, "secret_nodes", sUnderExpiredEnv.ID), "down: an environment purge must not purge its live secret")
+	assert.True(t, rowExists(t, db, "environments", eExpired.ID), "hold: an expired environment waits while a live secret names it")
 
 	// Parents of purged children survive.
 	assert.True(t, rowExists(t, db, "projects", pRecent.ID), "up: an in-window project survives its children's purge")
@@ -176,7 +182,11 @@ func TestPurgeExpiredSoftDeletes_EachEntityTypePurgedAlone(t *testing.T) {
 			require.NoError(t, db.Create(p).Error)
 			e := &models.Environment{ProjectID: p.ID, Name: "e"}
 			require.NoError(t, db.Create(e).Error)
-			s := &models.SecretNode{ProjectID: p.ID, EnvironmentID: e.ID, Name: "s", OwnerID: u.ID}
+			// The secret lives in another environment: a secret node naming e would
+			// hold it back (ENV-PURGE-REFS-1), and this test is about the orchestration.
+			eS := &models.Environment{ProjectID: p.ID, Name: "e-secret"}
+			require.NoError(t, db.Create(eS).Error)
+			s := &models.SecretNode{ProjectID: p.ID, EnvironmentID: eS.ID, Name: "s", OwnerID: u.ID}
 			require.NoError(t, db.Create(s).Error)
 			ids := map[string]uint{"users": u.ID, "projects": p.ID, "environments": e.ID, "secret_nodes": s.ID}
 
