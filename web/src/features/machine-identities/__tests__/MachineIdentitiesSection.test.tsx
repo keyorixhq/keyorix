@@ -126,7 +126,7 @@ describe('MachineIdentitiesSection', () => {
 
         const select = screen.getByDisplayValue('CI') as HTMLSelectElement;
         const options = Array.from(select.options);
-        expect(options.map((o) => o.value)).toEqual(['ci', 'k8s', 'service', 'automation', 'other', 'agent']);
+        expect(options.map((o) => o.value)).toEqual(['ci', 'k8s', 'service', 'automation', 'other', 'node', 'agent']);
 
         const agent = options.find((o) => o.value === 'agent')!;
         // The visible text stays short so the select cannot widen past a 390 px viewport.

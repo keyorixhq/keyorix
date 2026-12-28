@@ -110,10 +110,21 @@ refusal in "Check that it works" below. As a project administrator:
 keyorix machine grant-role assistant --project default --role project_agent_static_values
 ```
 
-This releases **every** static secret in the project that the identity may read, not one. It is
-the smallest grant there is today: a per-secret release does not exist, and the CLI grants at
-project scope only. Keep the assistant's project small, and set `KEYORIX_MCP_ALLOWED_REFS` to
-bound what the assistant may ask for.
+This releases **every** static secret in the project that the identity may read, not one. To
+narrow it to one environment, add `--environment`:
+
+```bash
+keyorix machine grant-role assistant --project default --role project_agent_static_values \
+  --environment development
+```
+
+An environment-scoped grant releases only the static secrets in that environment. A per-secret
+release does not exist, so an environment is the smallest grant there is today. Revoke an
+environment-scoped grant with the same `--environment` on `keyorix machine revoke-role`; without
+it the command targets the project-wide grant and answers "role not assigned" while the
+environment-scoped grant stays live. `keyorix machine roles` does not show the scope. Keep the
+assistant's project small, and set `KEYORIX_MCP_ALLOWED_REFS` to bound what the assistant may ask
+for.
 
 ## Check that it works
 
