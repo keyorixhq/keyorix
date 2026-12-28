@@ -652,8 +652,9 @@ break marker for that case is [ADR-134](../adr-134-audit-segment-restart.md) (ac
 <digest>` completes one that stopped part way), the `RESTARTED` verdict (`verify-audit` exit 7), the
 online status `restarted`, the `kind="restart"` seal-record metric label and the D7 notice (next
 paragraph). `keyorix audit verify` prints `RESTARTED` but exits 1, not 7 (the CLI's codes stop at 6).
-The server mints the audit deployment id on its first start (#6065), so the plan step accepts a
-server-written trail. The drill `scripts/drills/restart-chain.sh` exists; no passing run of it is
+The server mints the audit deployment id on the first start at which the trail verifies (#6065), so
+the plan step accepts a trail bound at such a start; a trail that was broken before it was ever
+bound is refused ("the trail is not bound to a deployment id", runbook section 7, option 5). The drill `scripts/drills/restart-chain.sh` exists; no passing run of it is
 recorded here yet.** So in a release without these,
 such a chain still reads `BROKEN`. Once a restart exists: the deployment is never valid
 again and cannot run an older binary (it reads the chain `BROKEN`); the two names in the record
