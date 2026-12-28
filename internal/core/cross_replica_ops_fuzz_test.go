@@ -129,6 +129,7 @@ import (
 	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/fuzzworld"
 	"github.com/keyorixhq/keyorix/internal/testutil/pgdsn"
 )
 
@@ -203,11 +204,15 @@ type crWorld struct {
 	dynConfigID uint // config the lease register issues/revokes leases against
 
 	cfgNames [2]string // the 2-name alphabet oracle (a) races
+
+	enc    *encryption.Service
+	snap   *fuzzworld.PGSnapshot // the world as built; every iteration starts from it
+	serial bool                  // reset gates only: run the goroutines one after another
 }
 
 const crAdminDSNPlain = "postgres://admin:s3cr3t@db.internal:5432/app"
 
-func buildCrossReplicaWorld(f *testing.F) *crWorld {
+func buildCrossReplicaWorld(f testing.TB) *crWorld {
 	f.Helper()
 	require.NoError(f, i18n.InitializeForTesting())
 
@@ -250,7 +255,7 @@ func buildCrossReplicaWorld(f *testing.F) *crWorld {
 		f.Fatalf("admin lookup: %v", err)
 	}
 
-	w := &crWorld{db0: db0, db1: db1, c0: c0, c1: c1, fake: fake, adminID: admin.ID}
+	w := &crWorld{db0: db0, db1: db1, c0: c0, c1: c1, fake: fake, adminID: admin.ID, enc: enc}
 
 	proj, err := c0.CreateProject(ctx, "cr-fuzz-project", "")
 	if err != nil {
@@ -318,7 +323,51 @@ func buildCrossReplicaWorld(f *testing.F) *crWorld {
 	w.dynConfigID = cfg.ID
 	w.cfgNames = [2]string{"cr-fuzz-race-a", "cr-fuzz-race-b"}
 
+	// A core's last-used coalescer flushes up to 30s after a use, on its own
+	// timer: stop the build's cores so no stamp lands after the snapshot, and
+	// stop whichever cores are live when the world goes away.
+	w.stopCores()
+	w.snap = fuzzworld.SnapshotPostgres(f, db0)
+	f.Cleanup(w.stopCores)
 	return w
+}
+
+// stopCores stops both cores' last-used coalescers: a final flush now, and no
+// timer that re-arms afterwards. A core dropped without it can flush stamps
+// into the next input's restored world and stays reachable from its timer.
+func (w *crWorld) stopCores() {
+	w.c0.StopLastUsed(context.Background())
+	w.c1.StopLastUsed(context.Background())
+}
+
+// crResetIteration puts the world back to the state buildCrossReplicaWorld
+// left (FUZZ-DECAY-1). It used to undo by hand only what the registers need
+// (the principal's role rows, the suspended user, the two race config names),
+// so every iteration's baseline rotate, session, PAT, machine token, lease and
+// their audit rows stayed: about 8 audit rows and 2 secret versions per input,
+// and assertRotateCommitOrder decrypts every version of the secret, so an
+// aged world ran 1.37x slower than a fresh one after 3000 inputs. The snapshot
+// restore puts back every table, derived from the catalog. The oracles still
+// run in full over what is left, which is the baseline plus this input's
+// writes; earlier inputs' versions are no longer re-read because they no
+// longer exist. The cores and the fake engine are rebuilt so no in-memory
+// state (caches, the fake's issue log) carries over either; the old cores are
+// stopped first so their last-used flush lands before the restore, not in it.
+func crResetIteration(t testing.TB, w *crWorld) {
+	t.Helper()
+	w.stopCores()
+	if _, err := w.snap.Restore(); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	fake := &dynamictest.FakeEngine{NativeExpiry: true}
+	engineFactory := func(string) (dynamic.CredentialEngine, error) { return fake, nil }
+	w.fake = fake
+	w.c0 = NewKeyorixCore(localstore.NewLocalStorage(w.db0))
+	w.c0.SetAuthEncryptor(w.enc)
+	w.c0.SetDynamicEngineFactory(engineFactory)
+	w.c1 = NewKeyorixCore(localstore.NewLocalStorage(w.db1))
+	w.c1.SetAuthEncryptor(w.enc)
+	w.c1.SetDynamicEngineFactory(engineFactory)
 }
 
 func crReplica(w *crWorld, pick byte) *KeyorixCore {
@@ -702,16 +751,7 @@ func runCrossReplicaIteration(t *testing.T, w *crWorld, goroutines [][]crOp) {
 	ctx := context.Background()
 
 	// --- per-iteration fixture reset (synchronous, before any goroutine starts) ---
-	if err := w.db0.Exec("DELETE FROM user_roles WHERE user_id = ?", w.principalID).Error; err != nil {
-		t.Fatalf("reset role grants: %v", err)
-	}
-	if err := w.c0.ReactivateUser(ctx, w.adminID, w.suspendUserID); err != nil {
-		t.Logf("reactivate suspenduser (probably already active): %v", err)
-	}
-	if err := w.db0.Exec("DELETE FROM dynamic_secret_configs WHERE project_id = ? AND environment_id = ? AND name IN (?, ?)",
-		w.projID, w.envID, w.cfgNames[0], w.cfgNames[1]).Error; err != nil {
-		t.Fatalf("reset config-name race rows: %v", err)
-	}
+	crResetIteration(t, w)
 
 	rotateBaseline := fmt.Sprintf("cr-base-%d", crRotateSeq.Add(1))
 	if _, err := w.c0.RotateSecret(ctx, w.secretID, []byte(rotateBaseline), w.adminID, "cr-fuzz-init"); err != nil {
@@ -757,21 +797,28 @@ func runCrossReplicaIteration(t *testing.T, w *crWorld, goroutines [][]crOp) {
 	hist := &crHistories{}
 	start := time.Now()
 
+	run := func(gi int, ops []crOp) {
+		for _, op := range ops {
+			if op.misc%3 == 0 {
+				runtime.Gosched()
+			}
+			runCrossReplicaOp(t, w, ctx, hist, start, gi, op,
+				sessionToken, sessionValid,
+				patToken, patValid, patID,
+				machToken, machValid, machCredID,
+				leaseID, leaseValid)
+		}
+	}
 	var wg sync.WaitGroup
 	for gi, ops := range goroutines {
+		if w.serial {
+			run(gi, ops)
+			continue
+		}
 		wg.Add(1)
 		go func(gi int, ops []crOp) {
 			defer wg.Done()
-			for _, op := range ops {
-				if op.misc%3 == 0 {
-					runtime.Gosched()
-				}
-				runCrossReplicaOp(t, w, ctx, hist, start, gi, op,
-					sessionToken, sessionValid,
-					patToken, patValid, patID,
-					machToken, machValid, machCredID,
-					leaseID, leaseValid)
-			}
+			run(gi, ops)
 		}(gi, ops)
 	}
 	wg.Wait()
