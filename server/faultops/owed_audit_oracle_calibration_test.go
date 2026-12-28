@@ -740,17 +740,19 @@ func owedCalSweepOp(t *testing.T, op string, kinds []faultstorage.FaultKind, nth
 // record of an owed row) must be in owedAuditScopedOps. An owing op outside the scope is
 // judged by the unscoped oracle (a), which reports its by-design owed outcome as a partial
 // commit: CI input 7800103230 on the plain secret suspend (MERGE-FIX-3482J) was one, and
-// the whole-catalog sweep found four more. One world per op, in its own subtest (a
-// Postgres world holds a pool until its test ends).
+// the whole-catalog sweep found four more. One reusable world, reset per op.
 func TestOwedAuditOracle_EveryOwingCatalogOpIsScoped(t *testing.T) {
 	if testing.Short() {
 		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
 	}
 	ctx := t.Context()
+	// One reusable world, reset per op (the pattern of the other owed-audit sweeps),
+	// instead of a fresh schema migration and key derivation for every op.
+	w := buildReusableFaultWorld(t, nil)
 	for i := range opCatalog {
 		op := &opCatalog[i]
 		t.Run(op.Key, func(t *testing.T) {
-			w := newFaultWorld(t, nil)
+			w.resetForReuse(t, nil)
 			var state any
 			if op.Setup != nil {
 				var err error
