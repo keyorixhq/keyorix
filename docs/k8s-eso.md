@@ -59,9 +59,11 @@ not contain needed label 'external-secrets.io/type: webhook'` — confirmed live
 `secrets[]` entries):
 
 ```sh
-kubectl -n external-secrets create secret generic keyorix-machine-token \
-  --from-literal=token="$KEYORIX_MACHINE_TOKEN"
+umask 077
+printf '%s' "$KEYORIX_MACHINE_TOKEN" > ./machine.token   # builtin: the token is in no argument list (`ps`)
+kubectl -n external-secrets create secret generic keyorix-machine-token --from-file=token=./machine.token
 kubectl -n external-secrets label secret keyorix-machine-token external-secrets.io/type=webhook
+rm ./machine.token
 
 # Only if Keyorix uses a private CA:
 kubectl -n external-secrets create secret generic keyorix-ca \

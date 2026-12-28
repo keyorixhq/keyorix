@@ -79,11 +79,14 @@ func TestUpgrade_PreManifestInstallWithOldFallback_AdoptsThenSurvivesRotateKEK(t
 	if err := boot.ReconcileKeySet(); err != nil {
 		t.Fatalf("ReconcileKeySet on a pre-manifest install: %v", err)
 	}
+	if got := takeEvents(); len(got) != 0 {
+		t.Fatalf("audit events before the set opened = %v, want none (adoption waits for Initialize)", got)
+	}
+	if err := boot.Initialize("old-pass"); err != nil {
+		t.Fatalf("Initialize on a pre-manifest install: %v", err)
+	}
 	if got := takeEvents(); len(got) != 1 || got[0] != EventKeySetManifestAdopted {
 		t.Fatalf("audit events on the first start = %v, want one %s", got, EventKeySetManifestAdopted)
-	}
-	if err := boot.keyManager.Initialize("old-pass"); err != nil {
-		t.Fatalf("Initialize after adoption: %v", err)
 	}
 
 	// rotate-kek: salt and DEK only.

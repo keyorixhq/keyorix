@@ -320,10 +320,15 @@ only.
    namespace — give the identity `secrets.read` only for the secrets it will sync:
 
    ```sh
-   kubectl -n app create secret generic keyorix-token \
-     --from-literal=token="$KEYORIX_MACHINE_TOKEN"
+   umask 077                      # the token file below: owner-only
+   printf '%s' "$KEYORIX_MACHINE_TOKEN" > ./operator.token   # builtin: no newline, token in no argument list
+   kubectl -n app create secret generic keyorix-token --from-file=token=./operator.token
    kubectl -n app label secret keyorix-token secrets.keyorix.io/token-secret=true
+   rm ./operator.token
    ```
+
+   Do not use `--from-literal=token=…`: the token would be in `kubectl`'s argument list,
+   which every local user can read (`ps`) while it runs.
 
    The label is required: the operator refuses to use a Secret without it as
    `tokenSecretRef` (the `KeyorixSecret` stays `Ready=False`, reason `SyncError`, "token
@@ -428,11 +433,16 @@ and renew before then:
 
 2. Replace the value in the token Secret. A merge patch keeps the
    `secrets.keyorix.io/token-secret=true` label, which the operator requires; `$(cat …)`
-   strips the trailing newline the file ends with, which the operator does not trim:
+   strips the trailing newline the file ends with, which the operator does not trim. The
+   patch goes in a file, not in `-p "…"`: `printf` is a shell builtin, so the token is in
+   no process's argument list, where another user of this machine could read it with `ps`
+   while `kubectl` runs. `umask 077` makes the patch file owner-only, because it holds the
+   token in clear text:
 
    ```sh
-   kubectl -n app patch secret keyorix-token --type merge \
-     -p "{\"stringData\":{\"token\":\"$(cat ./operator.token)\"}}"
+   umask 077
+   printf '{"stringData":{"token":"%s"}}' "$(cat ./operator.token)" > ./operator.patch.json
+   kubectl -n app patch secret keyorix-token --type merge --patch-file ./operator.patch.json
    ```
 
    The operator reads the token Secret on every reconcile, so no restart is needed; a
@@ -440,10 +450,11 @@ and renew before then:
    retry. Check that `kubectl get keyorixsecret -n app` shows `READY=True`.
 
 3. Revoke the old token (`keyorix machine token list <identity> --project <project>` shows
-   the ids) and delete `./operator.token`:
+   the ids) and delete `./operator.token` together with `./operator.patch.json`:
 
    ```sh
    keyorix machine token revoke <identity> <old-token-id> --project <project>
+   rm ./operator.token ./operator.patch.json
    ```
 
 ## Security

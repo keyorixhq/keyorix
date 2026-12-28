@@ -137,8 +137,9 @@ printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\n' > san.ext
 openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out server.crt -days 2 -extfile san.ext
 chmod 644 server.crt server.key ca.pem && cd ..
 
+export POSTGRES_PASSWORD="$(cat secrets/db_password)"   # `-e POSTGRES_PASSWORD` below reads it from the environment: the password is not in docker's argument list
 docker run -d --name pg -p 127.0.0.1:5432:5432 \
-  -e POSTGRES_USER=keyorix -e POSTGRES_PASSWORD="$(cat secrets/db_password)" -e POSTGRES_DB=keyorix \
+  -e POSTGRES_USER=keyorix -e POSTGRES_PASSWORD -e POSTGRES_DB=keyorix \
   -v "$PWD/pgtls:/certs:ro" --entrypoint sh postgres:15-alpine -c \
   'cp /certs/server.crt /certs/server.key /var/lib/postgresql/ \
    && chown postgres:postgres /var/lib/postgresql/server.* && chmod 600 /var/lib/postgresql/server.key \

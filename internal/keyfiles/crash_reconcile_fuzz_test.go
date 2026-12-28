@@ -264,13 +264,16 @@ func FuzzKeySetCrashReconcile(f *testing.F) {
 			// TORN manifest — the manifest file itself is garbage (a crash mid
 			// write that a non-atomic writer could leave; the real writer is
 			// atomic, so this models external corruption). Boot must not crash;
-			// it moves the unparseable manifest aside and re-adopts the present
-			// set (warn-and-adopt), ending coherent.
+			// once the set has opened it moves the unparseable manifest aside
+			// and re-adopts the present set (warn-and-adopt), ending coherent.
 			ksWrite(t, mpath, []byte("}{ this is not json "))
 			if _, err := LoadManifest(mpath); err == nil {
 				t.Fatalf("harness: expected the torn manifest to be unparseable")
 			}
 			reconcileOK(t, enc, dir, "torn-manifest")
+			if _, err := AdoptProvenKeySet(enc, dir, ManifestFS{}); err != nil {
+				t.Fatalf("[torn-manifest] AdoptProvenKeySet after the set opened: %v", err)
+			}
 			verifyCoherent(t, enc, dir, "torn-manifest/after")
 		}
 	})
