@@ -401,7 +401,29 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
-        '503': {$ref: '#/components/responses/AuditUnavailable'}
+        '503':
+          description: >-
+            Retryable, with a `Retry-After` header (seconds); the body's `error` says
+            which. `audit_unavailable`: the auth.password_changed row could not be
+            recorded, so nothing was changed (see the AuditUnavailable response).
+            `storage_unavailable`: the change asked to commit and the database did not
+            confirm it, so the password may or may not have changed. Retry the same
+            request: a 200 means it changed now; a 401 "Current password is incorrect"
+            means the first request had already changed it, so sign in with the new
+            password. Branch on `error`, not on `message`.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema: {type: integer}
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: {type: boolean}
+                  code: {type: integer, description: 'Always 503.'}
+                  error: {type: string, enum: [audit_unavailable, storage_unavailable]}
+                  message: {type: string}
   /api/v1/auth/sessions:
     get:
       tags: [Auth]
