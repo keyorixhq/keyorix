@@ -28,6 +28,13 @@ func (hs *HookStore) ConsumeMFARecoveryCode(ctx context.Context, userID uint, co
 	return hs.Storage.ConsumeMFARecoveryCode(ctx, userID, codeHash, now)
 }
 
+func (hs *HookStore) ConsumeUndeliveredMFAStepUpGrants(ctx context.Context, userID uint, purpose models.MFAStepUpPurpose, grantID uint, createdSince, now time.Time) ([]uint, error) {
+	if hk := hs.h.ConsumeUndeliveredMFAStepUpGrants; hk != nil {
+		return hk(hs.Storage, ctx, userID, purpose, grantID, createdSince, now)
+	}
+	return hs.Storage.ConsumeUndeliveredMFAStepUpGrants(ctx, userID, purpose, grantID, createdSince, now)
+}
+
 func (hs *HookStore) CreateMFARecoveryCodes(ctx context.Context, userID uint, codeHashes []string) error {
 	if hk := hs.h.CreateMFARecoveryCodes; hk != nil {
 		return hk(hs.Storage, ctx, userID, codeHashes)
