@@ -33,6 +33,8 @@ set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+# shellcheck source=apply-plant.sh
+. "$here/apply-plant.sh"
 # Opt-in run telemetry (RUN_TELEMETRY_DIR); every tm_* call is a no-op while it is unset
 # or while the library is not next to this directory (a copy of only this directory).
 if [ -r "$here/../lib/telemetry.sh" ]; then
@@ -211,9 +213,9 @@ for id in "${ids[@]}"; do
 				[ "$control" = SKIP ] && why=$(grep -m1 -E '^\s+\S+\.go:[0-9]+: ' "$clog" | cut -c1-120)
 			else
 				patch="$entries/${OH_PATCH:-$id.patch}"
-				if [ ! -f "$patch" ] || ! (cd "$tree" && git apply --whitespace=nowarn "$patch") 2>"$plog"; then
-					planted=NOAPPLY; why="patch does not apply to $sha"
-					log "$id: $why"
+				if [ ! -f "$patch" ] || ! oh_apply_plant "$tree" "$patch" >"$plog" 2>&1; then
+					planted=NOAPPLY; why="patch does not apply to $sha (or changed no file)"
+					log "$id: $why: $(head -n 1 "$plog" 2>/dev/null | cut -c1-200)"
 				else
 					log "$id: planted defect applied ($(basename "$patch"))"
 					run_go "$tree" "$plog"; rc=$?
