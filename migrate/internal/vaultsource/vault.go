@@ -509,14 +509,18 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 	if err != nil {
 		return readResult{}, err
 	}
-	if !withinTokenLimit(raw, maxSecretTokens) {
+	if kvVersion == 1 && status == http.StatusNotFound {
+		return readResult{}, nil // KV v1 has no version history; 404 always means absent.
+	}
+	ok, err := withinTokenLimit(raw, maxSecretTokens)
+	if err != nil {
+		return readResult{}, decodeError("decode vault read response", err)
+	}
+	if !ok {
 		return readResult{skipReason: tooManyTokensSkipReason}, nil
 	}
 
 	if kvVersion == 1 {
-		if status == http.StatusNotFound {
-			return readResult{}, nil // KV v1 has no version history; 404 always means absent.
-		}
 		var v1 struct {
 			Data map[string]any `json:"data"`
 		}
@@ -619,19 +623,31 @@ func (c *Client) doRawRead(ctx context.Context, url string) (int, []byte, error)
 // reports the leaf as Skipped with responseTooLargeSkipReason instead of aborting the Walk.
 var errResponseTooLarge = errors.New("vault read response exceeds the read limit")
 
+// errInvalidReadJSON is withinTokenLimit's error for an answer it cannot read to the end of one
+// complete JSON value. It carries no server bytes: jsontext's own error names the offending
+// character and the JSON path, which are the server's field names.
+var errInvalidReadJSON = errors.New("answer is not one complete JSON value")
+
 // withinTokenLimit reports whether the JSON in raw holds at most limit tokens. It streams the
-// tokens and stops at the limit, so its own cost stays bounded whatever raw holds. Invalid JSON
-// within the limit passes: the decode that follows reports it.
-func withinTokenLimit(raw []byte, limit int) bool {
+// tokens and stops at the limit, so its own cost stays bounded whatever raw holds. It fails
+// closed: true only once one complete value has been read to its end, errInvalidReadJSON for
+// any answer it cannot read that far, so nothing it did not count is ever decoded.
+func withinTokenLimit(raw []byte, limit int) (bool, error) {
 	// jsontext reads a *bytes.Buffer in place and its tokens do not copy strings, so a large
-	// legitimate string value costs no extra allocation here.
-	dec := jsontext.NewDecoder(bytes.NewBuffer(raw))
+	// legitimate string value costs no extra allocation here. The two options match the syntax
+	// encoding/json accepts; without them a duplicate name or an invalid UTF-8 byte would stop
+	// the count while the decode that follows still reads the whole answer.
+	dec := jsontext.NewDecoder(bytes.NewBuffer(raw),
+		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 	for n := 0; ; n++ {
 		if _, err := dec.ReadToken(); err != nil {
-			return true
+			if err == io.EOF && n > 0 {
+				return true, nil
+			}
+			return false, errInvalidReadJSON
 		}
 		if n >= limit {
-			return false
+			return false, nil
 		}
 	}
 }

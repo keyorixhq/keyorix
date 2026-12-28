@@ -89,8 +89,14 @@ func TestWalk_NestedSecretValueDecodeBounded(t *testing.T) {
 // TestWalk_ManyFieldsSecretDecodeBounded: the same amplification through breadth, a 7.5MB answer
 // of about 540,000 tiny fields (each a map entry and an Entry), which allocated about 400MB.
 func TestWalk_ManyFieldsSecretDecodeBounded(t *testing.T) {
+	boundedSkip(t, kvV2Read(manyFields("")), "JSON tokens", 64<<20)
+}
+
+// manyFields returns a 7.5MB KV data object of about 540,000 tiny fields whose first members are
+// prefix (empty, or members ending in a comma).
+func manyFields(prefix string) string {
 	var b strings.Builder
-	b.WriteString("{")
+	b.WriteString("{" + prefix)
 	for i := 0; b.Len() < 7_500_000; i++ {
 		if i > 0 {
 			b.WriteString(",")
@@ -98,7 +104,44 @@ func TestWalk_ManyFieldsSecretDecodeBounded(t *testing.T) {
 		b.WriteString(`"k` + strconv.Itoa(i) + `":"v"`)
 	}
 	b.WriteString("}")
-	boundedSkip(t, kvV2Read(b.String()), "JSON tokens", 64<<20)
+	return b.String()
+}
+
+// TestWalk_SyntaxDivergenceDoesNotLiftTokenBound: encoding/json accepts duplicate object names
+// and invalid UTF-8, so the token count must read them too. When it stopped at either one and
+// let the answer through, a one-member prefix in front of the breadth or nested payload imported
+// all of it (about 377MB for the breadth form). Both must be Skipped like the plain payloads.
+func TestWalk_SyntaxDivergenceDoesNotLiftTokenBound(t *testing.T) {
+	elem := strings.Repeat(`{"a":`, 16) + `"kx-canary"` + strings.Repeat("}", 16)
+	nested := "[" + strings.TrimSuffix(strings.Repeat(elem+",", 60000), ",") + "]"
+	for _, tc := range []struct{ name, data string }{
+		{"duplicate-name-many-fields", manyFields(`"a":"x","a":"y",`)},
+		{"invalid-utf8-many-fields", manyFields("\"a\":\"\xff\",")},
+		{"duplicate-name-nested", `{"a":"x","a":"y","password":` + nested + `}`},
+		{"invalid-utf8-nested", "{\"a\":\"\xff\",\"password\":" + nested + "}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			boundedSkip(t, kvV2Read(tc.data), "JSON tokens", 64<<20)
+		})
+	}
+}
+
+// TestWalk_InvalidJSONReadIsAnError: an answer the token count cannot read to its end is not
+// decoded. The walk fails with an error that carries no server bytes, and nothing is imported.
+func TestWalk_InvalidJSONReadIsAnError(t *testing.T) {
+	for _, body := range []string{
+		`{"data":{"data":{"password":"kx-canary"`, // truncated
+		`{"data":{"data":{"password":"kx-canary"}}}kx-canary`,
+		``,
+	} {
+		entries, _, _, err := walkOneLeaf(t, []byte(body))
+		if err == nil || len(entries) != 0 {
+			t.Fatalf("Walk(%.30q) = %d entries, err %v; want an error and nothing imported", body, len(entries), err)
+		}
+		if strings.Contains(err.Error(), "kx-canary") {
+			t.Fatalf("Walk(%.30q) error repeats server bytes: %v", body, err)
+		}
+	}
 }
 
 // TestWalk_OversizedReadIsSkippedNamingLimit: an answer past the 10 MiB read cap used to be cut
