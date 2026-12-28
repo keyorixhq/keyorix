@@ -145,10 +145,16 @@ func FuzzAuditCompleteness(f *testing.F) {
 		f.Add(uint8(i))
 	}
 
+	// One reusable world per fuzz worker, reset per input (the pattern of
+	// FuzzStorageFaultOperations), instead of a fresh schema migration and key
+	// derivation for every seed and mutated input.
+	rw := buildReusableFaultWorld(f, nil)
+
 	f.Fuzz(func(t *testing.T, sel uint8) {
 		op := opCatalog[int(sel)%len(opCatalog)]
 		ctx := context.Background()
-		w := newFaultWorld(t, nil) // no fault armed -- this item is about audit completeness, not fault injection
+		rw.resetForReuse(t, nil) // no fault armed -- this item is about audit completeness, not fault injection
+		w := rw
 
 		var state any
 		var err error
