@@ -50,13 +50,25 @@ nuclei_bearer_get_ops() {
 # only mutate parameters that exist on the URL, so every declared query
 # parameter is put there with a harmless value.
 nuclei_query_string() {
-    local q="$1" out="" n
+    local q="$1" out="" n rest
     [ "$q" = "-" ] && return 0
-    local IFS=,
-    for n in $q; do
+    rest="$q"
+    while [ -n "$rest" ]; do
+        n="${rest%%,*}"
+        if [ "$n" = "$rest" ]; then rest=""; else rest="${rest#*,}"; fi
         out="${out:+$out&}$n=1"
     done
     printf '?%s' "$out"
+}
+
+# nuclei_join SEP ITEM...: the ITEMs joined by the string SEP, no trailing SEP.
+nuclei_join() {
+    local sep="$1" out="" first=1 item
+    shift
+    for item in "$@"; do
+        if [ "$first" = 1 ]; then out="$item"; first=0; else out="$out$sep$item"; fi
+    done
+    printf '%s' "$out"
 }
 
 # nuclei_fill_path PATH RESOLVER: replace each {param} with a real id. RESOLVER

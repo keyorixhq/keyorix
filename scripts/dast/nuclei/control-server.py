@@ -32,13 +32,13 @@ Usage: control-server.py   (env CONTROL_PORT, default 8099; CONTROL_UPSTREAM,
 default http://keyorix:8080)
 """
 
+import http.client
 import os
-import urllib.error
 import urllib.parse
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 UPSTREAM = os.environ.get("CONTROL_UPSTREAM", "http://keyorix:8080").rstrip("/")
+_UP = urllib.parse.urlsplit(UPSTREAM)
 PORT = int(os.environ.get("CONTROL_PORT", "8099"))
 
 GIT_CONFIG = b"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n"
@@ -50,16 +50,16 @@ SQL_ERROR = (
 
 def upstream_status(path, authorization=None):
     """Status of GET UPSTREAM+path, 0 when the upstream cannot be reached."""
-    req = urllib.request.Request(UPSTREAM + path, method="GET")
-    if authorization:
-        req.add_header("Authorization", authorization)
+    conn_cls = http.client.HTTPSConnection if _UP.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(_UP.hostname, _UP.port, timeout=5)
+    headers = {"Authorization": authorization} if authorization else {}
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            return resp.status
-    except urllib.error.HTTPError as e:
-        return e.code
-    except (urllib.error.URLError, OSError):
+        conn.request("GET", _UP.path + path, headers=headers)
+        return conn.getresponse().status
+    except (http.client.HTTPException, OSError):
         return 0
+    finally:
+        conn.close()
 
 
 class Handler(BaseHTTPRequestHandler):

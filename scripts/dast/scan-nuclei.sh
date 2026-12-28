@@ -169,7 +169,7 @@ finish() {
     if [ "${#FAILURES[@]}" -gt 0 ]; then
         printf '# FAILED: %s\n' "${FAILURES[@]}" >> "$SUMMARY"
         mv "$STAGE" "$RESULTS/failed/$base"
-        dast_alert "nuclei scan FAILED (sha=$SCAN_SHA): $(IFS=';'; echo "${FAILURES[*]}") -- nothing published, see results/failed/$base/summary.txt"
+        dast_alert "nuclei scan FAILED (sha=$SCAN_SHA): $(nuclei_join ';' "${FAILURES[@]}") -- nothing published, see results/failed/$base/summary.txt"
         exit 1
     fi
     shopt -s nullglob
@@ -327,9 +327,9 @@ run_nuclei() {
     local verdict="ok"
     if [ "${#reasons[@]}" -gt 0 ]; then
         verdict="FAILED"
-        FAILURES+=("$label: $(IFS=','; echo "${reasons[*]}")")
+        FAILURES+=("$label: $(nuclei_join ',' "${reasons[@]}")")
     fi
-    echo "run=$label verdict=$verdict rc=$rc duration_s=$duration targets=$targets templates=$templates requests=$requests errors=$errors error_pct=$err_pct matched=$matched control=$control $status_note${reasons[*]:+ reasons=\"$(IFS=','; echo "${reasons[*]}")\"}" >> "$SUMMARY"
+    echo "run=$label verdict=$verdict rc=$rc duration_s=$duration targets=$targets templates=$templates requests=$requests errors=$errors error_pct=$err_pct matched=$matched control=$control $status_note${reasons[*]:+ reasons=\"$(nuclei_join ',' "${reasons[@]}")\"}" >> "$SUMMARY"
     log "nuclei run $label: $verdict (${duration}s, $requests requests, control $control)"
 }
 
