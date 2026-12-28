@@ -1,0 +1,2 @@
+### Internal
+- **CI reports per-package growth ceilings on pull requests (report-only).** The new `growth-ceilings` job in `ci.yml` runs `scripts/ci/check-growth-guards.sh --ratchet origin/<base>` with `continue-on-error: true`, so a package over its row in `scripts/ci/growth-ceilings.tsv`, or a raised row with an unchanged reason, shows as a red non-blocking check. It is not a required check; deleting `continue-on-error` makes it blocking.
