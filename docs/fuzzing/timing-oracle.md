@@ -32,7 +32,7 @@ Line numbers are for `main` at the time of writing.
 | Metrics bearer | `server/http/router.go` `metricsHandlerFor` | CT | `len(auth) < 8` and `auth[:7] != "Bearer "` (public constant); CT returns at once on a length mismatch |
 | Operator / k8ssync health bearer | `operator/cmd/main.go:214`, `internal/k8ssync/health.go:139` | CT | same two branches |
 | SCIM bearer | `server/middleware/scim.go:28` | CT | empty configured token denies before the compare; length mismatch |
-| CSRF double submit | `server/middleware/csrf.go:54` | CT | missing cookie or header return earlier; length mismatch |
+| CSRF double submit | `server/middleware/csrfguard/csrfguard.go:57` | CT | missing cookie or header return earlier; length mismatch |
 | Bootstrap token | `internal/core/auth_bootstrap.go:288` | CT | length mismatch |
 | MFA TOTP | `internal/core/mfa.go:1033` `validateTOTPStep` | CT over the three allowed steps | returns on the first matching step, so the number of steps tried depends on the delta of a correct code |
 | MFA recovery code | `internal/core/mfa.go` `VerifyMFALogin` | SHA-256, then `ConsumeMFARecoveryCode` lookup by hash | none on bytes; DB lookup by hash |

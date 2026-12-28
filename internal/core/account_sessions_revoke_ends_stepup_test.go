@@ -15,22 +15,13 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
-// TestAdminRevokeUserSessions_DoesNotEndStepUpGrants_UndecidedADR135 pins an
-// UNDECIDED behaviour, not a settled one.
-//
-// ADR-135 (session lifetime and step-up) leaves open whether an ADMIN force-logout
-// (RevokeUserSessions) should also end the target's MFA step-up grants. Today it
-// does not: the sessions are deleted, the step-up grants stay and keep satisfying
-// GetActiveMFAStepUpGrant until their own expiry. Grants are keyed on the USER,
-// not on a session, so a fresh login by that user inherits a still-open grant.
-// This is a product decision (see NEEDS ADMIN in the STEPUP-CLEANUP-1 report),
-// not a bug fix: this test exists so the decision is visible and so a later
-// change to RevokeUserSessions cannot flip the behaviour silently.
-//
-// If the decision is "an admin force-logout ends the user's step-up grants",
-// flip the final assertion in this test (and rename it) in the same change that
-// makes RevokeUserSessions call DeleteMFAStepUpGrantsFor in its transaction.
-func TestAdminRevokeUserSessions_DoesNotEndStepUpGrants_UndecidedADR135(t *testing.T) {
+// TestAdminRevokeUserSessions_EndsStepUpGrants: an admin force-logout ends every MFA
+// step-up grant of the target, both purposes, with the sessions (ADR-135 D3 carried to
+// RevokeUserSessions, FABLE-INFOSEC-RACE-1 D-4 (a), gap G-4). Grants are keyed on the
+// user, not a session, so a grant left behind kept satisfying GetActiveMFAStepUpGrant
+// for a PAT of the user, or a fresh login, until its own expiry. Until D-4 this test
+// pinned the opposite as undecided (TestAdminRevokeUserSessions_DoesNotEndStepUpGrants_UndecidedADR135).
+func TestAdminRevokeUserSessions_EndsStepUpGrants(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, i18n.InitializeForTesting())
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -60,11 +51,12 @@ func TestAdminRevokeUserSessions_DoesNotEndStepUpGrants_UndecidedADR135(t *testi
 	require.NoError(t, err)
 	require.Empty(t, left, "premise: no session left")
 
-	// TODAY'S BEHAVIOUR (ADR-135, undecided): the grants outlive the force-logout.
 	for _, p := range purposes {
 		g, err := c.storage.GetActiveMFAStepUpGrant(ctx, 2, p, time.Now())
 		require.NoError(t, err)
-		assert.NotNil(t, g, "ADR-135 is undecided: an admin RevokeUserSessions currently leaves the %q step-up grant active; "+
-			"if the decision changed, flip this assertion and rename the test", p)
+		assert.Nil(t, g, "an admin RevokeUserSessions must end the %q step-up grant with the sessions", p)
 	}
+	var ev models.AuditEvent
+	require.NoError(t, db.Where("event_type = ?", EventUserSessionsRevoked).First(&ev).Error)
+	assert.Contains(t, ev.Description, "step-up grants were ended", "the account.sessions_revoked row records that the grants ended")
 }

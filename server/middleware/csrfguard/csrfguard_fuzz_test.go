@@ -1,4 +1,4 @@
-package middleware
+package csrfguard
 
 import (
 	"net/http"
@@ -19,14 +19,17 @@ func csrfTokenSafe(s string) string {
 	}, s)
 }
 
-// FuzzRequireCSRFDecision pins RequireCSRF to a model of the double-submit rule.
-// Refined by hand from sast-emit tuple se5eb90cad (crypto-compare).
+// FuzzRequireCSRFDecision pins the rule RequireCSRF applies (Check) to a model of
+// the double-submit rule. Refined by hand from sast-emit tuple se5eb90cad
+// (crypto-compare).
 //
 // Model: a request passes when its method is not state-changing, or it carries no
 // session cookie, or the csrf cookie and the header are both non-empty and equal.
-// Anything else is refused with 403 and the next handler does not run.
+// Anything else is refused.
 //
-// Not proven: timing, and that the cookie is issued with the right attributes.
+// Not proven: timing, that the cookie is issued with the right attributes, and that
+// RequireCSRF answers a refusal with 403 without calling the next handler (that
+// wiring lives in server/middleware and is covered by csrf_test.go).
 func FuzzRequireCSRFDecision(f *testing.F) {
 	f.Add("tok", "tok", true, byte(0))    // matching: allowed (positive control)
 	f.Add("tok", "tok", false, byte(0))   // bearer only: not subject to CSRF
@@ -45,8 +48,6 @@ func FuzzRequireCSRFDecision(f *testing.F) {
 		protected := method != http.MethodGet && method != http.MethodHead
 		want := !protected || !session || (cookie != "" && header != "" && cookie == header)
 
-		called := false
-		h := RequireCSRF(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 		req := httptest.NewRequest(method, "/x", nil)
 		if session {
 			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "s"})
@@ -57,14 +58,10 @@ func FuzzRequireCSRFDecision(f *testing.F) {
 		if header != "" {
 			req.Header.Set(CSRFHeaderName, header)
 		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
 
-		if called != want {
-			t.Fatalf("CSRF decision differs from the model: %s session=%v cookie=%q header=%q: next called=%v, model says %v", method, session, cookie, header, called, want)
-		}
-		if !called && rec.Code != http.StatusForbidden {
-			t.Fatalf("CSRF refusal answered %d, want 403", rec.Code)
+		allowed := Check(req) == ""
+		if allowed != want {
+			t.Fatalf("CSRF decision differs from the model: %s session=%v cookie=%q header=%q: allowed=%v, model says %v", method, session, cookie, header, allowed, want)
 		}
 	})
 }

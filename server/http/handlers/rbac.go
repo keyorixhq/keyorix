@@ -823,6 +823,10 @@ func (h *RBACHandler) AssignRoleToGroup(w http.ResponseWriter, r *http.Request) 
 			sendError(w, "NotFound", err.Error(), http.StatusNotFound, nil)
 		} else if errors.Is(err, storage.ErrRoleAlreadyAssigned) {
 			sendError(w, "ConflictError", "Role already assigned to group", http.StatusConflict, nil)
+		} else if errors.Is(err, storage.ErrParentDeleted) {
+			// As AddProjectMember: the store refuses a grant at a missing or
+			// soft-deleted project or environment (REVIEW-6166 LOW-3).
+			sendError(w, "Error", errGrantScopeGone, http.StatusConflict, nil)
 		} else if sendGrantCeilingRefusal(w, err) {
 			return
 		} else {

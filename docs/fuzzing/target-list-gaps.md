@@ -152,7 +152,7 @@ Does NOT verify: compilation, the rig passing the tags, files excluded on linux/
 | internal/audit/siem | `FuzzSIEMEventJSONForging` | - | yes | blocked |
 | internal/audit/siem | `FuzzSIEMForwarderHostileEndpoint` | - | yes | blocked |
 | internal/auditverify/anchorbundle | `FuzzParseExternalAnchorBundle` | - | yes | yes |
-| internal/auditverify | `FuzzAnchorBundleCodecOracle` | - | yes | yes |
+| internal/auditverify/anchorbundle | `FuzzAnchorBundleCodecOracle` | - | yes | yes |
 | internal/auditverify | `FuzzAuditChainMetamorphicTamper` | - | yes | yes |
 | internal/auditverify | `FuzzAuditChainOpSequence` | - | yes | yes |
 | internal/auditverify | `FuzzAuditChainRowDecode` | - | yes | yes |

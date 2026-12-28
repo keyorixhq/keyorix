@@ -91,6 +91,7 @@ func TestAssignRole_SucceedsAfterPriorTimeBoundGrantExpired(t *testing.T) {
 // A permanent (non-expiring) group grant still blocks a duplicate AssignRoleToGroup.
 func TestAssignRoleToGroup_BlocksDuplicateOfLiveGrant(t *testing.T) {
 	ls := newRBACScopeTestStore(t)
+	seedLiveProjects(t, ls, 5) // a scoped grant needs a live projects row (REVIEW-6166 LOW-3)
 	ctx := context.Background()
 	require.NoError(t, ls.db.Create(&models.Group{ID: 200, Name: "g200"}).Error)
 
@@ -103,6 +104,7 @@ func TestAssignRoleToGroup_BlocksDuplicateOfLiveGrant(t *testing.T) {
 // AssignRoleToGroupWithExpiry.
 func TestAssignRoleToGroupWithExpiry_BlocksDuplicateOfLiveGrant(t *testing.T) {
 	ls := newRBACScopeTestStore(t)
+	seedLiveProjects(t, ls, 5) // a scoped grant needs a live projects row (REVIEW-6166 LOW-3)
 	ctx := context.Background()
 	require.NoError(t, ls.db.Create(&models.Group{ID: 201, Name: "g201"}).Error)
 
