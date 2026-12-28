@@ -51,7 +51,8 @@ echo "[$(date -u +%FT%TZ)] Starting ZAP API scan (OpenAPI-driven, anonymous, sha
 # unsuppressed; create-issues.sh is what decides not to file it.
 #
 # zap_pass (lib-zap.sh): heap via -z, container memory limit, wall-clock limit.
-# ZAP's own exit code (findings) is ignored as before; a timeout or OOM kill is not.
+# Findings (ZAP exit 0, 1, 2) go on to create-issues; a timeout, OOM kill or ZAP
+# error (exit 3) fails the run.
 rc=0
 zap_pass "zap-api-$TIMESTAMP" \
   --pull never \

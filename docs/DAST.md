@@ -135,7 +135,10 @@ A pass that hits the timeout is killed by container name (stopping only the
 that hits the timeout or is OOM-killed sends a `DAST-ALERT` naming the pass and
 the limit, files no issues for that pass, and ends the script with exit 1, so
 `heartbeat.log` records `exit=1` and `check-heartbeat.sh` does not count it as a
-success. ZAP's own exit code for findings stays ignored (`-I`), as before.
+success. The same holds when ZAP itself reports an error (its exit 3) or
+docker cannot start the scan. ZAP's findings codes (0 pass, 1 FAIL-level
+alerts, 2 warnings only) are a finished scan: its alerts are filed as issues
+as before, and the run counts as a success.
 
 ## Scan types and schedule
 

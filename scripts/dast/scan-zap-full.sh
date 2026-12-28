@@ -41,7 +41,8 @@ echo "[$(date -u +%FT%TZ)] Starting ZAP full scan (spider, sha=$SCAN_SHA) → $R
 # zap-full-scan.py spiders the entire app, not just OpenAPI-declared endpoints.
 # -I  treat informational findings as pass (don't fail the script).
 # zap_pass (lib-zap.sh): heap via -z, container memory limit, wall-clock limit.
-# ZAP's own exit code (findings) is ignored as before; a timeout or OOM kill is not.
+# Findings (ZAP exit 0, 1, 2) go on to create-issues; a timeout, OOM kill or ZAP
+# error (exit 3) fails the run.
 rc=0
 zap_pass "zap-full-$TIMESTAMP" \
   --pull never \

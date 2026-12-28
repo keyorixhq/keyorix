@@ -148,7 +148,8 @@ run_authenticated_pass() {
     # The bearer token lives only in $AUTH_TMP/zap-auth.prop, mounted read-only;
     # -z carries just the heap size and the file path, so no argv or `docker
     # inspect` field has it. zap_pass (lib-zap.sh) adds the container memory
-    # limit and the wall-clock limit; a timeout or OOM kill fails the run.
+    # limit and the wall-clock limit; a timeout, OOM kill or ZAP error
+    # (exit 3) fails the run, findings (exit 0, 1, 2) do not.
     local rc=0
     zap_pass "zap-$label-$TIMESTAMP" \
       --pull never \

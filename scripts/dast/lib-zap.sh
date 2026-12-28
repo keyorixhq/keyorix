@@ -21,9 +21,12 @@ ZAP_MEMORY="${ZAP_MEMORY:-4g}"              # docker run --memory (and --memory-
 ZAP_PASS_TIMEOUT="${ZAP_PASS_TIMEOUT:-3h}"  # wall clock per pass, timeout(1) syntax
 
 # zap_pass <name> <docker run args...>: run one ZAP container named <name> with
-# the memory limit, killed after ZAP_PASS_TIMEOUT. Returns 0 when ZAP finished
-# (whatever its findings: callers pass -I and ignore ZAP's own exit code, as
-# before), 124 when the pass timed out, 137 when the container was OOM-killed.
+# the memory limit, killed after ZAP_PASS_TIMEOUT. ZAP's scan scripts exit 0
+# (pass), 1 (at least one FAIL-level alert), 2 (WARN alerts only) or 3 (any
+# other failure). 0, 1 and 2 are a finished scan whose findings the caller
+# files as issues, so zap_pass returns 0 for them. 124 means the pass timed
+# out, 137 that it was killed (OOM or the --kill-after escalation); any other
+# code (ZAP's 3, docker's 125-127) is returned as is: the pass did not finish.
 zap_pass() {
     local name="$1" rc=0
     shift
@@ -39,17 +42,18 @@ zap_pass() {
             # --kill-after escalation of a pass that ignored SIGTERM.
             return 137
             ;;
+        0 | 1 | 2) return 0 ;;
     esac
-    return 0
+    return "$rc"
 }
 
 # zap_pass_failed <label> <rc>: DAST-ALERT for a pass that did not finish.
 # Needs lib-alert.sh.
 zap_pass_failed() {
     local label="$1" rc="$2"
-    if [ "$rc" = 124 ]; then
-        dast_alert "ZAP $label pass hit its wall-clock limit ($ZAP_PASS_TIMEOUT) and was killed; no report from this pass"
-    else
-        dast_alert "ZAP $label pass was killed (exit $rc: out of memory at --memory $ZAP_MEMORY with -Xmx$ZAP_HEAP, or did not stop after the timeout); no report from this pass"
-    fi
+    case "$rc" in
+        124) dast_alert "ZAP $label pass hit its wall-clock limit ($ZAP_PASS_TIMEOUT) and was killed; no report from this pass" ;;
+        137) dast_alert "ZAP $label pass was killed (exit 137: out of memory at --memory $ZAP_MEMORY with -Xmx$ZAP_HEAP, or did not stop after the timeout); no report from this pass" ;;
+        *) dast_alert "ZAP $label pass failed (exit $rc: ZAP error or docker could not run the scan); no report from this pass" ;;
+    esac
 }
