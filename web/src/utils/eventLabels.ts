@@ -17,8 +17,6 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'auth.sso_groups_synced': 'SSO groups synced',
     'auth.sso_roles_synced': 'SSO roles synced',
     'auth.sso_linked': 'SSO account linked',
-    'auth.sso_unlinked': 'SSO identity unlinked from account',
-    'auth.sso_bound_elsewhere_refused': 'SSO login refused: account belongs to another SSO identity',
     'auth.sso_link_admin_refused': 'SSO link refused: administrator account',
     'auth.sso_bound_elsewhere_refused': 'SSO login refused: account owned by another SSO identity',
     'auth.sso_unlinked': 'SSO account unlinked',
