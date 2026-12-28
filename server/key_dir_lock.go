@@ -176,7 +176,10 @@ const keyGenerationRefusedFix = "This server is reading the wrong key directory,
 	"copying it from a running replica or restoring it from backup (docs/multi-replica-keys.md)"
 
 // refuseKeyGenerationOverEncryptedDataIn is refuseKeyGenerationOverEncryptedData
-// on an open database. A database it cannot read refuses too (#5095).
+// on an open database. A database it cannot read refuses too (#5095), but stays
+// retryable (exit 1); the two refusals are operatorFix (exit 78): restarting
+// with the same empty key directory refuses the same way, so the shipped unit
+// must stop rather than restart-loop.
 func refuseKeyGenerationOverEncryptedDataIn(db *gorm.DB, dekPath string) error {
 	// A recorded DEK epoch means a replica already generated this deployment's
 	// DEK (before any secret exists too). A replica with its own empty key
@@ -192,8 +195,8 @@ func refuseKeyGenerationOverEncryptedDataIn(db *gorm.DB, dekPath string) error {
 			return fmt.Errorf("failed to check for an existing DEK epoch: %w", err)
 		}
 		if epoch {
-			return fmt.Errorf("no wrapped DEK at %q, but the database already records a DEK epoch (an earlier start or another replica generated the deployment's DEK): refusing to generate a new DEK. "+
-				"%s", dekPath, keyGenerationRefusedFix)
+			return operatorFix(fmt.Errorf("no wrapped DEK at %q, but the database already records a DEK epoch (an earlier start or another replica generated the deployment's DEK): refusing to generate a new DEK. "+
+				"%s", dekPath, keyGenerationRefusedFix))
 		}
 	}
 	hasVersions, err := tableprobe.Exists(db, &models.SecretVersion{})
@@ -210,8 +213,8 @@ func refuseKeyGenerationOverEncryptedDataIn(db *gorm.DB, dekPath string) error {
 		return fmt.Errorf("failed to check for existing encrypted data: %w", err)
 	}
 	if exists {
-		return fmt.Errorf("no wrapped DEK at %q, but the database already holds encrypted secret versions: refusing to generate a new DEK. "+
-			"%s", dekPath, keyGenerationRefusedFix)
+		return operatorFix(fmt.Errorf("no wrapped DEK at %q, but the database already holds encrypted secret versions: refusing to generate a new DEK. "+
+			"%s", dekPath, keyGenerationRefusedFix))
 	}
 	return nil
 }
