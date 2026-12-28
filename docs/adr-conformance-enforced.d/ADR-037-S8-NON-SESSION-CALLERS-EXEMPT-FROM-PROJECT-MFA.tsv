@@ -1,0 +1,1 @@
+ADR-037-S8-NON-SESSION-CALLERS-EXEMPT-FROM-PROJECT-MFA	./server/http/handlers	TestS8_ProjectMFAGateAppliesToSessionsOnly	default-ci	pending	-	PAT and machine-token callers pass the project MFA gate while a session without a second factor is refused

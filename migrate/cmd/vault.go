@@ -240,11 +240,17 @@ func runVault(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("write report: %w", err)
 		}
 	}
-	printSummary(items, allResults)
-	// An apply that left items unwritten must not exit 0: a script chaining it with the next
-	// migration step would carry on as if everything had landed. List each failure (source path and
-	// reason, never a value) and end the output on the count, like the dry run does.
-	if failed, written := applyOutcome(allResults); len(failed) > 0 {
+	return finishApply(items, allResults)
+}
+
+// finishApply is the end of every --apply run (vault, aws, gcp, azure): the summary counted from
+// the write results, not the plan (#6118), then the failures. An apply that left items unwritten
+// must not exit 0: a script chaining it with the next migration step would carry on as if
+// everything had landed. List each failure (source path and reason, never a value) and end the
+// output on the count, like the dry run does.
+func finishApply(items []plan.Item, results []plan.Result) error {
+	printSummary(items, results)
+	if failed, written := applyOutcome(results); len(failed) > 0 {
 		_, _ = fmt.Fprintln(os.Stdout, "\nFailed items:")
 		for _, res := range failed {
 			_, _ = fmt.Fprintf(os.Stdout, "  %s: %s\n", res.Item.Entry.Path, failureReason(res))
@@ -298,8 +304,13 @@ func countNoun(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
+// printSummary ends the run with the outcome counts. A dry run (nil results) counts the plan; an
+// --apply run counts the write results, so a failed write is an error, not the create/update planned.
 func printSummary(items []plan.Item, results []plan.Result) {
 	counts := report.Summary(items)
+	if results != nil {
+		counts = report.ResultSummary(results)
+	}
 	_, _ = fmt.Fprintf(os.Stdout, "\n%d create, %d update, %d skip, %d conflict, %d error\n",
 		counts[plan.Create], counts[plan.Update], counts[plan.Skip], counts[plan.Conflict], counts[plan.Error])
 	if notice := report.ValueTooLargeNotice(items, results); notice != "" {

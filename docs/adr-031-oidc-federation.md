@@ -40,8 +40,12 @@ trusts an arbitrary issuer.
 A binding maps `(issuer, subject)` → a machine identity (unique on
 `(issuer, subject)`, so one cluster SA maps to exactly one machine). An operator
 creates it (`POST …/machine-identities/{id}/oidc-bindings` with `{issuer,
-subject}`), gated by `roles.assign` at the machine's project, with the same
-cross-project guard as ADR-030's token endpoints.
+subject}`), with the same cross-project guard as ADR-030's token endpoints.
+**Corrected 2026-12-28**: creating a binding needs global admin authority, not
+`roles.assign` at the machine's project. `(issuer, subject)` is a global
+namespace, so a project-scoped admin could otherwise pre-claim another team's
+subject; `TestCreateOIDCBinding_RequiresGlobalAdminAuthority`
+(`internal/core/coretests/oidc_binding_test.go`) pins the refusal.
 
 ### Verification
 

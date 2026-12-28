@@ -108,7 +108,9 @@ func splitIntraBatchNameCollisions(entries []plan.Entry) (unique []plan.Entry, c
 // cmd/gcp.go — identical to cmd/vault.go's runVault tail from "print or apply the plan" onward,
 // factored out once the three cloud commands needed the exact same sequence: print the plan and
 // stop (default), or re-preflight immediately before executing (the plan may have been shown
-// minutes earlier) and apply it, always finishing with the outcome summary.
+// minutes earlier) and apply it, always finishing with the outcome summary
+// (finishApply, shared with cmd/vault.go: counted from the write results, non-nil error when a
+// write failed).
 func runCloudPlan(ctx context.Context, tgt *target.Client, keyorixTok string, items []plan.Item, built []plan.Item, apply, force bool, reportPath string) error {
 	var reportFile *os.File
 	jsonOut := io.Discard
@@ -129,7 +131,13 @@ func runCloudPlan(ctx context.Context, tgt *target.Client, keyorixTok string, it
 				return fmt.Errorf("write report: %w", err)
 			}
 		}
-		printCloudSummary(items, nil)
+		printSummary(items, nil)
+		// Same rule as vault's dry run: a plan with errors exits non-zero so a chained
+		// `... && ... --apply` does not run past it.
+		if n := report.Summary(items)[plan.Error]; n > 0 {
+			_, _ = fmt.Fprintf(os.Stdout, "\n%s\n", dryRunErrorsLine(n))
+			return fmt.Errorf("dry run found %s; fix them and run again before --apply", countNoun(n, "error"))
+		}
 		_, _ = fmt.Fprintln(os.Stdout, "\nDry run only — pass --apply to execute this plan.")
 		return nil
 	}
@@ -159,15 +167,5 @@ func runCloudPlan(ctx context.Context, tgt *target.Client, keyorixTok string, it
 			return fmt.Errorf("write report: %w", err)
 		}
 	}
-	printCloudSummary(items, allResults)
-	return nil
-}
-
-func printCloudSummary(items []plan.Item, results []plan.Result) {
-	counts := report.Summary(items)
-	_, _ = fmt.Fprintf(os.Stdout, "\n%d create, %d update, %d skip, %d conflict, %d error\n",
-		counts[plan.Create], counts[plan.Update], counts[plan.Skip], counts[plan.Conflict], counts[plan.Error])
-	if notice := report.ValueTooLargeNotice(items, results); notice != "" {
-		_, _ = fmt.Fprintln(os.Stdout, notice)
-	}
+	return finishApply(items, allResults)
 }

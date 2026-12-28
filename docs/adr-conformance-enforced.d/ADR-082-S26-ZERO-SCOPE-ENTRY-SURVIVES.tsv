@@ -1,0 +1,1 @@
+ADR-082-S26-ZERO-SCOPE-ENTRY-SURVIVES	./internal/core	TestConnectOwnership_ZeroScopeEntryMustSurvive	default-ci	pre-existing	-	the {0,0} scope entry is pinned by a named invariant test
