@@ -398,23 +398,30 @@ func (c *KeyorixCore) persistAuditRetentionAnchor(ctx context.Context, tx storag
 		log.Printf("audit retention: purge reached into the chained region but no checkpoint signing key is configured — no retention anchor is written, so the audit chain will not verify past this purge; a later purge does not re-anchor it but records a purged chain break (#5926), which only a segment restart (ADR-134) clears")
 		return nil
 	}
+	return tx.SetSystemMetadata(ctx, auditRetentionAnchorKey, c.signedAuditRetentionAnchorValue(rowID, prevHash, entryHash, purged, brk, pubSince))
+}
+
+// signedAuditRetentionAnchorValue is the stored form of a retention anchor
+// signed under the current key and seal binding (v4p with pubSince, else v4
+// with brk, else v3 when bound, else v2). The caller has checked
+// AuditCheckpointsAvailable.
+func (c *KeyorixCore) signedAuditRetentionAnchorValue(rowID uint, prevHash, entryHash string, purged int64, brk *storage.AuditPurgedBreak, pubSince uint) string {
 	dep := c.sealBinding().DeploymentID
 	if pubSince != 0 {
 		b := purgedBreakOrNone(brk)
 		sig := c.signRetentionAnchorV4PWithVersion(dep, rowID, prevHash, entryHash, purged, b, pubSince, c.auditCkptKeyVersion)
-		return tx.SetSystemMetadata(ctx, auditRetentionAnchorKey, auditRetentionAnchorValueV4P(dep, rowID, prevHash, entryHash, purged, b, pubSince, c.auditCkptKeyVersion, sig))
+		return auditRetentionAnchorValueV4P(dep, rowID, prevHash, entryHash, purged, b, pubSince, c.auditCkptKeyVersion, sig)
 	}
 	if brk != nil {
 		sig := c.signRetentionAnchorV4WithVersion(dep, rowID, prevHash, entryHash, purged, *brk, c.auditCkptKeyVersion)
-		return tx.SetSystemMetadata(ctx, auditRetentionAnchorKey, auditRetentionAnchorValueV4(dep, rowID, prevHash, entryHash, purged, *brk, c.auditCkptKeyVersion, sig))
+		return auditRetentionAnchorValueV4(dep, rowID, prevHash, entryHash, purged, *brk, c.auditCkptKeyVersion, sig)
 	}
 	if dep != "" {
 		sig := c.signRetentionAnchorV3WithVersion(dep, rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion)
-		return tx.SetSystemMetadata(ctx, auditRetentionAnchorKey, auditRetentionAnchorValueV3(dep, rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion, sig))
+		return auditRetentionAnchorValueV3(dep, rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion, sig)
 	}
 	sig := c.signRetentionAnchorV2(rowID, prevHash, entryHash, purged)
-	val := auditRetentionAnchorValueV2(rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion, sig)
-	return tx.SetSystemMetadata(ctx, auditRetentionAnchorKey, val)
+	return auditRetentionAnchorValueV2(rowID, prevHash, entryHash, purged, c.auditCkptKeyVersion, sig)
 }
 
 // loadAuditRetentionAnchor reads and authenticates the current retention

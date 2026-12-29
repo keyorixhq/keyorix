@@ -810,14 +810,15 @@ func machineVisibleBackupRefusal(err error) error {
 	return newExitCodeError(backupRefusedExitCode, err)
 }
 
-// readKeyFilesForBackup reads every file internal/keyfiles.Registry
-// enumerates and computes its checksum -- unchanged from v1 (design §1: no
-// new subcommands or UX for key-material handling).
+// readKeyFilesForBackup reads every file internal/keyfiles.BackupRegistry
+// enumerates and computes its checksum. That is keyfiles.Registry without the
+// Shamir share files: an archive must not carry the shares, or it alone would
+// rebuild the KEK (FABLE-INFOSEC-CLAIMS-1 D-A).
 func readKeyFilesForBackup(cfg *config.Config) ([]backupfmt.KeyFileEntry, [][]byte, error) {
 	if err := refusePendingKeyRotation(cfg); err != nil {
 		return nil, nil, err
 	}
-	specs, err := keyfiles.Registry(&cfg.Storage.Encryption, ".")
+	specs, err := keyfiles.BackupRegistry(&cfg.Storage.Encryption, ".")
 	if err != nil {
 		return nil, nil, fmt.Errorf("build key-file registry: %w", err)
 	}
@@ -912,11 +913,13 @@ func stagedKeyPath(stagingDir, p string) string {
 	return filepath.Join(stagingDir, filepath.Clean(p))
 }
 
-// stagedEncryptionConfig rewrites every key-file path keyfiles.Registry
-// enumerates (salt, DEK, write-capable providers' wrapped KEK, Shamir share
-// files -- across the primary provider and its fallbacks) to its staged
-// mirror. Relative paths already resolve under the staged baseDir and are
-// left as-is; absolute ones are re-rooted, matching stagedKeyPath. Any other
+// stagedEncryptionConfig rewrites every key-file path keyfiles.BackupRegistry
+// enumerates (salt, DEK, write-capable providers' wrapped KEK -- across the
+// primary provider and its fallbacks) to its staged mirror. Relative paths
+// already resolve under the staged baseDir and are left as-is; absolute ones
+// are re-rooted, matching stagedKeyPath. Shamir share files are not staged
+// (they are never archived): they keep naming the live files, made absolute
+// so nothing resolves a relative one under the staged baseDir. Any other
 // provider input (an env var, a KEK file, a KMS key ID) is only ever READ by
 // KEK derivation and is left pointing where it is.
 func stagedEncryptionConfig(enc config.EncryptionConfig, stagingDir string) config.EncryptionConfig {
@@ -932,7 +935,10 @@ func stagedEncryptionConfig(enc config.EncryptionConfig, stagingDir string) conf
 		if kp.ShamirShareFiles != nil {
 			shares := make([]string, len(kp.ShamirShareFiles))
 			for i, sh := range kp.ShamirShareFiles {
-				shares[i] = reroot(sh)
+				shares[i] = sh
+				if abs, err := filepath.Abs(sh); sh != "" && err == nil {
+					shares[i] = abs
+				}
 			}
 			kp.ShamirShareFiles = shares
 		}
