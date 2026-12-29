@@ -8,7 +8,6 @@ package core
 // exactly once when the audit log recovers.
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -47,9 +46,9 @@ func (w *projectSuspendWorld) pending(t *testing.T) []models.PendingAuditEvent {
 }
 
 // captureOwedAuditLog returns everything the standard logger writes until the test ends.
-func captureOwedAuditLog(t *testing.T) *bytes.Buffer {
+func captureOwedAuditLog(t *testing.T) *lockedBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	return &buf

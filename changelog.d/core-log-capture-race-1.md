@@ -1,0 +1,2 @@
+### Testing
+- **No data race when an `internal/core` test reads the captured log.** Thirteen test helpers pointed the global logger at a plain `bytes.Buffer` and read it with `String()`, while a leftover last-used coalescer timer from an earlier test could still log into it; `-race` reported that as a failure of `TestDynamicSecrets_CreateConfig_RefusesUnparsableNoSQLDSN` and `TestSuspendSecret_PlainSuspendAuditIsOwed` in merge_group. The helpers now use the existing mutex-guarded `lockedBuffer`.

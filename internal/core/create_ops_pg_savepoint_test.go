@@ -18,7 +18,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"log"
 	"sync"
@@ -43,7 +42,7 @@ func withCapturedLog(t *testing.T, fn func()) string {
 	t.Helper()
 	capturedLogMu.Lock()
 	defer capturedLogMu.Unlock()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(orig)
