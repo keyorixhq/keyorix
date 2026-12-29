@@ -73,6 +73,7 @@ var auditUnavailableMappingExempt = map[string]string{
 	// that calls each maps the outage on the error it returns.
 	"mfa.go:verifyMFALoginReleasingOnPanic":           "transparent panic wrapper: its caller VerifyMFA maps the outage (sendAuditUnavailable)",
 	"webauthn.go:finishWebAuthnLoginReleasingOnPanic": "transparent panic wrapper: its caller FinishWebAuthnLogin maps the outage (sendAuditUnavailable)",
+	"auth.go:loginReleasingOnPanic":                   "transparent panic wrapper: its caller Login answers the outage like a wrong password (see auth.go:Login)",
 	// MSG-ACCURACY-1 (#3912): core.BulkDeleteSecrets never returns the sentinel as a request
 	// error; bulkDeleteFailureMessage turns it into a per-item entry with
 	// core.MutationAuditUnavailableMessage and the code audit_unavailable. The handler tags

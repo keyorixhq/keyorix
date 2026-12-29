@@ -287,10 +287,11 @@ Format: `INV-CORE-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
 - **INV-CORE-34** A panic in a best-effort, post-commit step is recovered and logged, never
   allowed to propagate and misreport an already-committed write as a failure. Recurring
   defect class, 6+ confirmed live instances (`CreateUser`'s password-history/system_viewer
-  auto-assign, `CreateProject`/`CreateProjectWithEnvs`'s environment seeding, break-glass
+  auto-assign, break-glass
   revoke's cache eviction, `TransitionMachineIdentity`'s auth-cache eviction, `mintSession`'s
   `EnforceSessionLimit` call, `emitAudit`'s own `LogAuditEvent` call). Why: security-closures
-  `createuser-best-effort-panic-002`, `createproject-environment-seed-panic-003`,
+  `createuser-best-effort-panic-002`, `createproject-environment-seed-panic-003` (seeding
+  is no longer best-effort: INV-CORE-project-create-includes-its-environments),
   `breakglass-revoke-cache-evict-panic-001`, `machine-identity-evict-panic-fail-closed-001`.
   Guard: `mint_session_enforce_limit_panic_test.go:TestLogin_EnforceSessionLimitPanic_StillSucceeds`;
   `recover()` confirmed at `account.go:161,196`, `audit_context.go:197`, `auth.go:200`,

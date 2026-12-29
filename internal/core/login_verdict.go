@@ -5,9 +5,9 @@ import (
 	"sync/atomic"
 )
 
-// LoginVerdict records whether a second-factor login has reached a verdict on
-// the submitted credential: the TOTP code or recovery code was compared, or
-// the WebAuthn assertion was validated, whatever the result.
+// LoginVerdict records whether a login has reached a verdict on the submitted
+// credential: the password, TOTP code or recovery code was compared, or the
+// WebAuthn assertion was validated, whatever the result.
 //
 // It exists for a transport that has to act on a PANIC, where no error value
 // says how far the call got (#3048). The HTTP handlers reserve the per-IP
