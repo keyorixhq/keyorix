@@ -184,7 +184,7 @@ const schemaEpochMetadataKey = "schema_epoch"
 // legacy owner. So for the length of the rollout it accepts what it always accepted,
 // never more; the subject-is-the-identity rule (a SCIM account bound once, a
 // same-provider other subject refused) applies once every replica runs epoch 19
-// (docs/upgrading.d/sso-subject-binding.md).
+// (docs/UPGRADING.md, "SSO account binding: the SSO subject is the identity").
 const minCompatibleSchemaEpoch = 16
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's
