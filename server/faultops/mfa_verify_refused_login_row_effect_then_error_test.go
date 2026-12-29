@@ -2,6 +2,7 @@ package faultops
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,43 @@ import (
 )
 
 const mfaVerifyOp = "REST POST /auth/mfa/verify"
+
+// auditRowSequenceID matches the serial id of a canonical AuditEvent row.
+var auditRowSequenceID = regexp.MustCompile(`,"ID":[0-9]+,`)
+
+// diffTablesIgnoringAuditSequenceID is diffTables with one column of one table
+// left out of the comparison: AuditEvent.ID. On Postgres a sequence value is never
+// given back, so an effect-then-error LogAuditEvent (the insert ran, then the
+// transaction rolled back) burns a value and the next audit row is stored under
+// the following id; the plain error never ran the insert. SQLite re-uses the value,
+// which is why only a Postgres run shows it. Every other column of every audit row,
+// and every other table, stays byte-compared, so a missing, extra or different row
+// still differs.
+func diffTablesIgnoringAuditSequenceID(a, b dbSnapshot) []string {
+	var diffs []string
+	for name, ta := range a.Tables {
+		tb := b.Tables[name]
+		if name == "AuditEvent" {
+			if !slices.Equal(auditRowsWithoutID(ta.Rows), auditRowsWithoutID(tb.Rows)) {
+				diffs = append(diffs, name)
+			}
+			continue
+		}
+		if ta.Hash != tb.Hash {
+			diffs = append(diffs, name)
+		}
+	}
+	return diffs
+}
+
+func auditRowsWithoutID(rows []string) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = auditRowSequenceID.ReplaceAllString(r, ",")
+	}
+	slices.Sort(out)
+	return out
+}
 
 // TestMFAVerifyRefusedLoginRow_EffectThenError_IsThePostVerdictDenial proves the
 // effect_then_error_exclusion row post_auth_mfa_verify_logauditevent: an
@@ -58,7 +96,7 @@ func TestMFAVerifyRefusedLoginRow_EffectThenError_IsThePostVerdictDenial(t *test
 				if other.result.Detail != in.result.Detail {
 					t.Errorf("%s#1/%s answers %q, the effect-then-error case %q", c.method, c.kind, other.result.Detail, in.result.Detail)
 				}
-				if d := diffTables(other.after, in.after); len(d) > 0 {
+				if d := diffTablesIgnoringAuditSequenceID(other.after, in.after); len(d) > 0 {
 					t.Errorf("%s#1/%s ends in a different state: tables %v differ", c.method, c.kind, d)
 				}
 			})
