@@ -22,10 +22,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	customMiddleware "github.com/keyorixhq/keyorix/server/middleware"
 )
+
+var spentTokenSeq atomic.Uint64
 
 func invalidTokenProbe(h http.Handler, token string) int {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/tokens", nil)
@@ -37,11 +42,14 @@ func invalidTokenProbe(h http.Handler, token string) int {
 
 // spendInvalidTokenBudget presents distinct dead tokens until httptest's
 // address is answered 429. A repeated dead token is negative-cached and only
-// its first refusal is charged, hence the distinct tokens.
+// its first refusal is charged, hence the distinct tokens: distinct across calls
+// too (spentTokenSeq), because a fuzz worker calls this once per input and a token
+// cached by an earlier call is answered 401 from the cache without charging the
+// budget, so the budget would never run out.
 func spendInvalidTokenBudget(t testing.TB, h http.Handler) {
 	t.Helper()
-	for i := range 100 {
-		code := invalidTokenProbe(h, fmt.Sprintf("not-a-credential-%d", i))
+	for range 100 {
+		code := invalidTokenProbe(h, fmt.Sprintf("not-a-credential-%d", spentTokenSeq.Add(1)))
 		if code == http.StatusTooManyRequests {
 			return
 		}
@@ -56,4 +64,16 @@ func TestRVWorldStartsWithAFreshInvalidTokenBudget(t *testing.T) {
 	second := newRVWorld(t)
 	require.Equal(t, http.StatusUnauthorized, invalidTokenProbe(second.router, "not-a-credential-second-world"),
 		"a new revocation world must not inherit the previous world's spent budget")
+}
+
+// A fuzz worker spends the budget once per input. Each call caches the dead tokens
+// it presented (about burst+1 of them), and a cached token is answered 401 without
+// charging the budget; with the same token names every call, the 100 names were all
+// cached after about ten calls and the budget never ran out. Twenty calls cover it.
+func TestSpendInvalidTokenBudgetWorksOnEveryCall(t *testing.T) {
+	h := newRVWorld(t).router
+	for range 20 {
+		customMiddleware.ResetTokenAuthFailureLimiterForTest()
+		spendInvalidTokenBudget(t, h)
+	}
 }
