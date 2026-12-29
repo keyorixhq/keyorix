@@ -69,10 +69,9 @@ point from the input (`persist.Decode`). It is listed in
 
 ## Contracts the oracle models (not violations)
 
-- **Default-environment seeding** in `CreateProject` is non-fatal by contract.
-  The project snapshot counts the environments as complete either when all the
-  defaults exist or when a `project.environment_seed_failed` audit records the
-  shortfall. That event type is left out of the histogram.
+- **Default-environment seeding** is part of `CreateProject`'s unit: the
+  project snapshot counts the environments as complete only when all the
+  defaults exist.
 - **Access-request notification** is best-effort. A failed notify is recorded
   as `notification.failed`, which is left out of the histogram.
 - **Session revocation** owes its audit through `pending_audit_events`, so the

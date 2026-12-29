@@ -1,0 +1,2 @@
+### Fixed
+- **`keyorix-migrate vault` no longer corrupts a Vault field that is not a string.** A KV field holding an object, array, number or bool was migrated as Go text such as `map[a:b]` (a large integer as `1.2345678901234567e+19`) with no warning. It is now stored as its compact JSON text (`{"a":"b"}`), the same rule `--split-json` uses for the cloud sources; plain strings are unchanged. The dry run and `--apply` print a `note:` line with the number of fields stored as JSON text. This applies to KV v1 and v2 and to a namespace (OpenBao or Vault Enterprise).

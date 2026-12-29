@@ -207,6 +207,7 @@ func runVault(cmd *cobra.Command, _ []string) error {
 				return fmt.Errorf("write report: %w", err)
 			}
 		}
+		printJSONEncodedNote(entries)
 		printSummary(items, nil)
 		// A dry run that found errors must not look like a clean one to a script chaining it
 		// with --apply (`migrate ... && migrate ... --apply`): exit non-zero, and end the output
@@ -240,7 +241,27 @@ func runVault(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("write report: %w", err)
 		}
 	}
+	printJSONEncodedNote(entries)
 	return finishApply(items, allResults)
+}
+
+// printJSONEncodedNote tells the operator, once, how many Vault fields were not strings and are
+// therefore planned and stored as their compact JSON text. It prints nothing when there are none.
+func printJSONEncodedNote(entries []vaultsource.Entry) {
+	n := 0
+	for _, e := range entries {
+		if e.JSONEncoded {
+			n++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	verb := "are"
+	if n == 1 {
+		verb = "is"
+	}
+	_, _ = fmt.Fprintf(os.Stdout, "\nnote: %s %s not a string (object, array, number or bool) and will be stored as JSON text\n", countNoun(n, "Vault field"), verb)
 }
 
 // finishApply is the end of every --apply run (vault, aws, gcp, azure): the summary counted from

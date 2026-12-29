@@ -18,6 +18,7 @@ internal/acmecert/source.go	E20	source acme: the autocert.Manager and acme.Clien
 internal/audit/siem/forwarder.go	E04	Splunk HEC / Datadog Logs / generic webhook forwarder, audit.siem.enabled
 internal/auditverify/db.go	E01	Opens the operator's database (SQLite file or PostgreSQL) to verify the audit chain
 internal/awstransport/awstransport.go	E10	Builds the shared HTTP client and transport for every AWS SDK client (Secrets Manager connector E10, aws-kms E11, aws-iam rotation E12, aws-sts dynamic E13, S3 evidence sink E06); imports aws-sdk-go-v2/config only to hand LoadDefaultConfig that client and opens no connection itself; the destinations stay each caller's own row (build tag !noaws for the SDK users)
+internal/awstransport/awstransport.go	E10	Shared AWS SDK HTTP client builder (the SDK's default client with Go's TLS key-exchange defaults restored) for the AWS clients of E10 (Secrets Manager), E11 (KMS), E12 (IAM), E13 (STS) and E06 (S3 evidence sink); builds the client only, the destination is each caller's own configured AWS endpoint (build tag !noaws for those callers)
 internal/connect/awssm.go	E10	AWS Secrets Manager connector (build tag !noaws)
 internal/connect/azurekv.go	E10	Azure Key Vault connector (build tag !noazure)
 internal/connect/gcpsm.go	E10	GCP Secret Manager connector (build tag !nogcp)
