@@ -20,6 +20,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -63,21 +64,64 @@ func purgedBreakInForce(b *storage.AuditPurgedBreak, closedTail uint) bool {
 	return b != nil && b.FirstBrokenID > closedTail
 }
 
-// purgeSealSet is the seal list the purge plan reads (its gaps and restart
-// records; nil when unavailable or untrusted), read before
-// the purge transaction opens: the seal readers go through c.storage, which
-// on SQLite would wait for the connection the transaction holds. Reading it
-// early fails closed — a seal accepted in between only makes the walk
-// stricter (a gap read as a break), and an untrusted list steps over nothing.
-func (c *KeyorixCore) purgeSealSet(ctx context.Context) (*auditSealSet, error) {
+// purgeWalkSeals is the seal list the purge plan reads (set: its gaps and
+// restart records; nil when untrusted) and the stored seal row it was read
+// from (row). The seal readers go through
+// c.storage, which on SQLite would wait for the connection the purge
+// transaction holds, so the list is authenticated before the transaction
+// opens and the transaction re-reads only the row (purgeWalkSealsMoved): a
+// seal or restart accepted in between changes the row, and the purge starts
+// over instead of walking with a list that lacks it (signing a purged break
+// for a sealed gap or a restart's genesis row). An untrusted list steps over
+// nothing.
+type purgeWalkSeals struct {
+	keyed   bool // false without a checkpoint key: nothing is walked
+	set     *auditSealSet
+	row     string
+	present bool
+}
+
+// purgeWalkGaps loads the purge walk's seal list. The row is read before the
+// list is authenticated, so a seal accepted between the two reads makes the
+// transaction see a different row and retry, never a stale list pass.
+func (c *KeyorixCore) purgeWalkGaps(ctx context.Context) (purgeWalkSeals, error) {
 	if !c.AuditCheckpointsAvailable() {
-		return nil, nil
+		return purgeWalkSeals{}, nil
 	}
+	row, present, err := c.storage.GetSystemMetadata(ctx, auditSealsKey)
+	if err != nil {
+		return purgeWalkSeals{}, err
+	}
+	s := purgeWalkSeals{keyed: true, row: row, present: present}
 	set, err := c.loadAuditSeals(ctx)
-	if err != nil || set.problem != "" {
-		return nil, err
+	if err != nil {
+		return purgeWalkSeals{}, err
 	}
-	return set, nil
+	if set.problem == "" {
+		s.set = set
+	}
+	return s, nil
+}
+
+// errPurgeWalkSealsMoved stops a purge transaction whose seal row changed
+// after purgeWalkGaps read it; PurgeAuditLogs rolls back and starts over.
+var errPurgeWalkSealsMoved = errors.New("the audit seal list changed while the purge was starting")
+
+// purgeWalkSealsMoved re-reads the seal row through tx (under the lock the
+// legal-hold check took) and reports errPurgeWalkSealsMoved when it is not
+// the row s was authenticated from.
+func purgeWalkSealsMoved(ctx context.Context, tx storage.Storage, s purgeWalkSeals) error {
+	if !s.keyed {
+		return nil
+	}
+	row, present, err := tx.GetSystemMetadata(ctx, auditSealsKey)
+	if err != nil {
+		return fmt.Errorf("failed to re-read the audit seals: %w", err)
+	}
+	if row != s.row || present != s.present {
+		return errPurgeWalkSealsMoved
+	}
+	return nil
 }
 
 // walkPurgedPrefix walks, through tx, the chain from the previous

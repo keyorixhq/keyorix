@@ -1,7 +1,7 @@
 diff --git a/migrate/internal/vaultsource/vault.go b/migrate/internal/vaultsource/vault.go
 --- a/migrate/internal/vaultsource/vault.go
 +++ b/migrate/internal/vaultsource/vault.go
-@@ -37,7 +37,7 @@
+@@ -38,7 +38,7 @@
  // maxResponseBytes caps how much of a Vault HTTP response body this client reads into memory,
  // matching source_vault.go's maxVaultResponseBytes precedent -- generous enough for large KV
  // trees/secrets, still bounded against a malicious or misbehaving Vault response.
@@ -9,4 +9,4 @@ diff --git a/migrate/internal/vaultsource/vault.go b/migrate/internal/vaultsourc
 +const maxResponseBytes = 1 << 40 // 1 TiB: cap lifted (oracle-health plant)
 
  // maxSecretTokens bounds how many JSON tokens (delimiters, keys and values) one secret READ
- // response may hold before read decodes it. A secret's fields decode into map[string]any and each
+ // response may hold before read decodes it. A secret's fields decode into a map of raw values and each

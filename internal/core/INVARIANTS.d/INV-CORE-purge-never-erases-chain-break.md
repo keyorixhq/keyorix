@@ -15,7 +15,10 @@
   pre-v4 binary's purge on SQLite, or after a rollback, or while a restarted pre-v4 replica
   has put back the older trigger body, erases the break (only the schema-epoch floor stops
   that binary from starting). The seal list the purge walk
-  steps over is read before the transaction (`purgeSealSet`); this fails closed. On a
+  steps over is authenticated before the transaction (`purgeWalkGaps`) and its stored row is
+  re-read inside it, under the legal-hold lock (`purgeWalkSealsMoved`): a seal or restart
+  accepted in between rolls the attempt back and the purge starts over with the new list, and
+  after `purgeWalkSealAttempts` tries it gives up without deleting anything. On a
   restarted chain (ADR-134 §10.1 rules 1, 2, 7; #6099; `planAuditPurge`) the purge removes a
   closed segment whole or not at all (a cutoff inside one is lowered to its first row, and a
   first survivor inside one rolls the purge back), removes nothing while a closed segment or
@@ -27,4 +30,6 @@
   `TestPurgedBreak_*` (PostgreSQL with the production trigger),
   `TestAuditRetentionAnchor_PreV4PurgeCannotDropThePurgedBreak_Postgres`,
   `TestAuditRetentionAnchor_OlderLayoutCannotReplaceV2_Postgres`, `TestNextPurgedBreak`, `TestAuditRetentionAnchorV4_*`,
-  `TestAuditRetentionAnchorCanonicalV4_ExactByteFormat`.
+  `TestAuditRetentionAnchorCanonicalV4_ExactByteFormat`,
+  `TestPurgeAuditLogs_SealAcceptedBeforeTransaction_NoPurgedBreak`,
+  `TestPurgeAuditLogs_SealListKeepsMoving_DeletesNothing`.
