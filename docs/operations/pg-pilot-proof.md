@@ -766,14 +766,27 @@ Every row ran; the database URL came from a file outside the repository.
 | R-6 | key rotation, server stopped: `encryption status`, `validate`, `rotate --dry-run`, `rotate --confirm`, `rotate-kek --confirm`, then `validate`, `verify-audit`, `rotate --dry-run` | works; the new passphrase file must be mode `0600`, as the runbook says |
 | R-7 | key-rotation-runbook section 5 on the rotated database: `verify-audit` with the pre-rotation anchor and old key; with the new anchor, new key and `--previous-checkpoint-key-file` | BROKEN with the documented key-mismatch reason; VALID with `old-key signatures checked: 1`, anchor authenticated |
 | R-8 | `scripts/drills/restart-chain.sh` on PostgreSQL (plan, wrong plan digest refused, `--confirm --plan`, integrity notice on REST, CLI and gRPC, crash path, `--resume-seal`) | `RESTART-CHAIN DRILL PASSED` |
+| R-9 | `scripts/drills/backup-restore.sh` on PostgreSQL (disaster restore on a replacement host, post-backup write absent, archived machine token revoked, chain VALID) | `BACKUP/RESTORE DRILL PASSED` |
+| R-10 | `scripts/drills/key-rotation.sh` on PostgreSQL (kill-9 rotations, `rotate-kek`, pre-rotation archive restored with the old passphrase, provider migrations, DEK epoch fence and stale host) | `KEY ROTATION DRILL PASSED` after one script fix (below); the older-admin-binary leg is skipped without `DRILL_OLD_SERVER_BIN` (a v0.96.x binary) |
+| R-11 | `scripts/drills/kek-archive.sh` on PostgreSQL (archives before and after `rotate-kek`, refused restores, restore under the new passphrase) | `KEK ARCHIVE DRILL PASSED` after one script fix (below) |
 
 Corrections this walk made to this page: 1.7 (a terminal, or `--recovery-key-file`), 1.12 (the project
 roles a share needs), 2.12 (the machine token does not survive a restore). The same restore note was
-added to [SELF_HOSTING.md](../SELF_HOSTING.md#5-backup-and-restore). The migration drill asserted that
-`keys/` was empty after `admin restore --recover`, but `dek.lock` is in every install: the check ignores
-that file now, and still fails on a key file, a staged `*.restoring-*` file or the journal.
+added to [SELF_HOSTING.md](../SELF_HOSTING.md#5-backup-and-restore). Three drill scripts had drifted from
+the product, and each was fixed in its own commit:
 
-Not run here, and unchanged under "Still pending": the container and kind legs (pending e2e VM).
+- The migration drill asserted that `keys/` was empty after `admin restore --recover`, but `dek.lock` is
+  in every install: the check ignores that file now, and still fails on a key file, a staged
+  `*.restoring-*` file or the journal.
+- `kek-archive.sh` asserted that a refused restore leaves the audit chain unchanged. A refused restore
+  records one `admin.restore_refused` event, so the drill now asserts exactly one new event per refusal.
+- `key-rotation.sh` step E pinned `dek.rotation_protocol` to 2, but the binary records its current
+  protocol. The drill reads the recorded value and derives the older-binary check and the "newer
+  protocol" stand-in from it. That stand-in sits in the older-binary leg, which was skipped here, so it
+  has not run.
+
+Not run here, and unchanged under "Still pending": the container and kind legs (pending e2e VM), and
+the key-rotation older-admin-binary leg (needs a v0.96.x `keyorix-server`).
 
 ## Existing drills, run on PostgreSQL in the same session
 
