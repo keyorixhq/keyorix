@@ -20,8 +20,11 @@
   `TestSQLiteWALSync_CloseRunsAFinalSync`, `TestSQLiteWALSync_RepeatedFailureFailsClosedToStrict`,
   `TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline`,
   `TestSQLiteWALSync_StalledFsyncReturningLate`, `TestSQLiteWALSync_CloseDoesNotWaitForAHungFsync`,
-  `TestSQLiteWALSync_PowerCutUnderSustainedLoadLosesAtMostOneInterval` (a read audit every 10ms,
-  a simulated cut every 50ms: the oldest lost row is younger than the interval + 100ms),
+  `TestSQLiteWALSync_PowerCutUnderSustainedLoadLosesAtMostOneInterval` (logical clock: a read
+  audit every 10ms, the task ticked by hand every interval, a simulated cut every 50ms and before
+  every tick: the oldest lost row is no older than the interval, no slack; its control
+  `TestSQLiteWALSync_PowerCutLossBoundFailsWhenTheTaskTicksLate` ticks every two intervals and must
+  break that bound; wall-clock scheduling delay is covered by the three-interval stall deadline),
   `TestSQLiteWALSync_KillMinus9LosesNothingAcknowledged`; `internal/storage/store`
   `TestSQLiteWALSyncTracker_PendingAndMarks`. **Not covered**: a real power cut (pending e2e VM,
   dm-flakey), a disk or controller that acknowledges an fsync it did not perform, and non-audit
