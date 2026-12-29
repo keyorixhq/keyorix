@@ -45,7 +45,10 @@ const (
 
 // postVerdictLoginWriteMethods are the storage writes every login op in
 // opCatalog makes after the credential matched and before it is delivered.
-var postVerdictLoginWriteMethods = []string{"MarkTOTPStepUsed", "CreateSession"}
+// WithTransaction#1 and LogAuditEvent#1 are the session transaction and its
+// auth.login row (mintAuditedLoginSessionFor); the faultops world runs with
+// lockout off, so no lock-recheck transaction comes first.
+var postVerdictLoginWriteMethods = []string{"MarkTOTPStepUsed", "CreateSession", "WithTransaction", "LogAuditEvent"}
 
 // postVerdictLoginOps are the opCatalog login ops whose post-verdict writes
 // this family covers.
@@ -78,11 +81,11 @@ func TestPostVerdictWritePanic_AnsweredLikeItsError(t *testing.T) {
 			population = append(population, e)
 		}
 	}
-	// Calibration: CreateSession on all three login ops, MarkTOTPStepUsed on
-	// /auth/mfa/verify. Fewer means a row went missing and this test would
-	// quietly check less.
-	if len(population) < 4 {
-		t.Fatalf("only %d post-verdict write KindError rows registered, want at least 4", len(population))
+	// Calibration: CreateSession, WithTransaction and LogAuditEvent on all
+	// three login ops, MarkTOTPStepUsed on /auth/mfa/verify. Fewer means a row
+	// went missing and this test would quietly check less.
+	if len(population) < 10 {
+		t.Fatalf("only %d post-verdict write KindError rows registered, want at least 10", len(population))
 	}
 	for _, e := range population {
 		t.Run(fmt.Sprintf("%s/%s", e.op, e.method), func(t *testing.T) {
