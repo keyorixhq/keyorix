@@ -16,8 +16,6 @@ package core
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -86,8 +84,14 @@ func TestNamedLockOverlap_SecretDependency_ConcurrentWriteTransactions_Postgres(
 }
 
 // The race itself: two replicas whose named locks are both lost add the two
-// opposite edges at the same instant, on a fresh empty graph each trial. No
-// trial may end with a cycle.
+// opposite edges on a fresh empty graph. RACE-INTERLEAVE-1: forced rather than
+// the 40 blind trials this used to run. Replica A is parked at its
+// secret_dependencies INSERT (cycle check passed on the empty graph,
+// transaction open) before replica B starts. Without the in-transaction graph
+// key, B's FOR UPDATE read locks nothing (no edge exists yet), B's check also
+// passes, B reaches its INSERT, and both commit: a cycle. With it, B waits on
+// A's key and never reaches its INSERT while A is parked (Degraded); after A
+// commits, B's check sees x->y and refuses.
 func TestNamedLockOverlap_SecretDependency_LostLocksRace_Postgres(t *testing.T) {
 	t.Parallel()
 	dsn := newDependencyPGSchema(t)
@@ -100,25 +104,21 @@ func TestNamedLockOverlap_SecretDependency_LostLocksRace_Postgres(t *testing.T) 
 	}
 	dbA, dbB, setupDB := pgOpen(t, dsn), pgOpen(t, dsn), pgOpen(t, dsn)
 	replicaA, replicaB := lost(dbA), lost(dbB)
-	const trials = 40
-	cycles := 0
-	for i := range trials {
-		proj, x, y := seedDependencyGraphPG(t, setupDB, fmt.Sprintf("dep-race-%d", i))
-		res := raceReplicas(t, func() error {
-			_, err := replicaA.LockedCreateSecretDependencyExclusive(context.Background(), &models.SecretDependency{ProjectID: proj, DependentSecretID: x, DependsOnSecretID: y})
-			return err
-		}, func() error {
-			_, err := replicaB.LockedCreateSecretDependencyExclusive(context.Background(), &models.SecretDependency{ProjectID: proj, DependentSecretID: y, DependsOnSecretID: x})
-			return err
-		})
-		for _, err := range []error{res.ErrA, res.ErrB} {
-			if err != nil && !errors.Is(err, storage.ErrSecretDependencyCycle) {
-				t.Fatalf("trial %d: unexpected error (not a cycle refusal): %v", i, err)
-			}
-		}
-		if edgesBetween(t, setupDB, x, y) == 2 {
-			cycles++
-		}
-	}
-	require.Zero(t, cycles, "%d/%d trials committed both opposite edges: a dependency cycle", cycles, trials)
+	proj, x, y := seedDependencyGraphPG(t, setupDB, "dep-race")
+
+	spA := newSyncPoint(t, dbA, "CreateSecretDependencyExclusive", "create", "secret_dependencies")
+	spB := newSyncPoint(t, dbB, "CreateSecretDependencyExclusive", "create", "secret_dependencies")
+	res := runInterleavingTimeout(t, orderABAcAa, spA, spB, func() error {
+		_, err := replicaA.LockedCreateSecretDependencyExclusive(context.Background(), &models.SecretDependency{ProjectID: proj, DependentSecretID: x, DependsOnSecretID: y})
+		return err
+	}, func() error {
+		_, err := replicaB.LockedCreateSecretDependencyExclusive(context.Background(), &models.SecretDependency{ProjectID: proj, DependentSecretID: y, DependsOnSecretID: x})
+		return err
+	}, raceInterleaveArrival)
+	t.Logf("%s", res)
+
+	require.True(t, spA.fired(), "replica A must be parked between its cycle check and its insert, or B never raced inside the window")
+	require.Equal(t, int64(1), edgesBetween(t, setupDB, x, y), "both opposite edges committed: a dependency cycle (A: %v, B: %v)", res.ErrA, res.ErrB)
+	require.NoError(t, res.ErrA, "replica A checked first on the empty graph and must win")
+	require.ErrorIs(t, res.ErrB, storage.ErrSecretDependencyCycle, "replica B is refused by its cycle check, run after A's commit")
 }

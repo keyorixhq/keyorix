@@ -1,0 +1,3 @@
+### Fixed
+
+- `POST /auth/login` no longer charges the client's per-IP login-attempt budget for a server fault that PANICS before the password is compared (the user lookup, or the role reads of an SSO-linked admin). The same fault returned as an error already handed the slot back; the panic skipped that branch and left one used attempt behind. The handler now releases the slot on a panic only while core has not reached a verdict on the password, as `/auth/mfa/verify` and `/auth/webauthn/login/finish` already do. A panic after the password was compared, right or wrong, still keeps the slot. The response is unchanged (500).

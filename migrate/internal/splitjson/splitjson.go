@@ -44,6 +44,10 @@ func Object(value string) (fields []Field, ok bool) {
 	return fields, true
 }
 
+// Text renders one raw JSON value as a secret string, by the same rule Object applies to each
+// field (see rawToString), for sources that decode their own JSON.
+func Text(raw json.RawMessage) string { return rawToString(raw) }
+
 // rawToString renders one JSON value as a secret string: a JSON string decodes to its own
 // content (so {"user":"alice"} imports as the plain value "alice", not the quoted JSON literal
 // "\"alice\""); every other JSON type (number, bool, object, array) is kept as its compact JSON
