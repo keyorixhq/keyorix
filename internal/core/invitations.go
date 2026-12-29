@@ -1261,7 +1261,14 @@ func (c *KeyorixCore) approveAccessRequestWithExpiryLocked(ctx context.Context, 
 	if hasAlreadyApproved(approvals, approverID, approverMachineID) {
 		return nil, fmt.Errorf("you have already approved this request")
 	}
-	received := len(approvals) + 1
+	// Only approvers who may still approve count (RACE-DUALCONTROL-1,
+	// access_request_approver_eligibility.go): a revoked, suspended or deleted
+	// approver's row stays, but no longer moves the request toward its grant.
+	eligible, err := countEligibleApprovalsOn(ctx, c.storage, approvals, roleModel.ID, Scope{ProjectID: req.ProjectID})
+	if err != nil {
+		return nil, err
+	}
+	received := eligible + 1
 	// Below the threshold: record the approval, stay pending, notify, return progress.
 	if received < required {
 		return c.recordPartialApproval(ctx, req, requestID, approverID, approverMachineID, received, required)
@@ -1406,6 +1413,12 @@ func (c *KeyorixCore) finalizeAccessRequestApproval(ctx context.Context, req *mo
 				RequestID: req.ID, ApproverID: approverID, ApproverMachineIdentityID: approverMachineID, CreatedAt: now,
 			}); err != nil {
 				return fmt.Errorf("failed to record approval: %w", err)
+			}
+			// The last read before the request is marked approved: an approver
+			// revoked after the count above is seen here and the grant rolls
+			// back (RACE-DUALCONTROL-1).
+			if err := requireApprovalThresholdStillMetOn(ctx, tx, req.ID, roleModel.ID, scope, required, approverID, approverMachineID); err != nil {
+				return err
 			}
 			req.State = AccessRequestApproved
 			req.GrantedRole = roleModel.Name

@@ -1,6 +1,7 @@
 # kernel: identity, authentication, authorization, secrets core, sessions, setup, service wiring and the shared
 # kernel seam. ADR-121: the kernel is not split. Exact file names only (no globs), so a new kernel file is a
 # reviewed one-line addition here. One name per line (README.md).
+access_request_approver_eligibility.go
 account.go
 account_sessions.go
 account_setup.go
