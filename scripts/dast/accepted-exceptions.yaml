@@ -56,3 +56,10 @@
   url_regex: .*
   reason: csrf_token is deliberately non-HttpOnly -- the SPA reads it and echoes it back as X-CSRF-Token for the double-submit CSRF pattern; the security property comes from CORS/origin restriction, not cookie secrecy. Scoped to param csrf_token specifically, NOT the bare 10010 rule, so the same rule firing on kx_session or kx_admin_session (which would be a real bug) still files. Not URL-scoped: csrf_token is set on every session-establishing endpoint (login, impersonation begin/end), not just logout.
   reference: server/middleware/session_cookie.go SetCSRFCookie doc comment; server/http/integration_test.go TestSessionCookieAttrs_AcrossAuthFlows; issue #1972
+
+- scanner: nuclei
+  plugin_id: prometheus-metrics
+  expected_risk: Medium
+  url_regex: ^https?://[^/]+/metrics/?$
+  reason: /metrics is unauthenticated by design while server.http.metrics_token (or metrics_token_file) is unset, which is the DAST instance's configuration; it serves HTTP request and Go runtime counters, and an operator who exposes it sets the token. Only this path is accepted, so the same rule on any other URL still files.
+  reference: server/http/router.go Prometheus metrics; docs/DAST.md Known accepted exceptions
