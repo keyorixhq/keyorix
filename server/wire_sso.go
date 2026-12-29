@@ -271,6 +271,12 @@ func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core
 			log.Printf("SSO provider with no name; skipping")
 			continue
 		}
+		// config.Validate refuses this at load; a config that skipped it must
+		// not register a name that collides on the SSO owner key.
+		if strings.Contains(pc.Name, config.SSOProviderNameSeparator) {
+			log.Printf("SSO provider %q: the name contains %q, which separates the provider from the subject in the SSO account owner key; skipping", pc.Name, config.SSOProviderNameSeparator)
+			continue
+		}
 		// SAML providers are built from their own block (no OIDC discovery).
 		if strings.EqualFold(pc.Type, "saml") {
 			sp, err := buildSAMLProvider(pc)

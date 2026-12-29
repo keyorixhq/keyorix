@@ -172,8 +172,35 @@ func validateSSOAudienceIsolation(c *Config) error {
 	return nil
 }
 
-// validateSSOSection checks sso: IdP-initiated login and audience isolation (Validate step).
+// SSOProviderNameSeparator may not appear in an SSO provider name. The provider
+// name is the middle part of the account owner key "sso:<provider>:<subject>"
+// (internal/core ssoExternalID, matched by its "sso:<provider>:" prefix in
+// ssoOwnerOf), so a provider "a:b" with subject "x" and a provider "a" with
+// subject "b:x" write the same key: provider "a" would read accounts bound
+// through "a:b" as its own.
+const SSOProviderNameSeparator = ":"
+
+// validateSSOProviderNames refuses a provider name containing
+// SSOProviderNameSeparator. server/wire_sso.go buildSSOProviders skips such a
+// provider as well, for a config that never went through Validate.
+func validateSSOProviderNames(sso SSOConfig) error {
+	var offending []string
+	for _, p := range sso.Providers {
+		if strings.Contains(p.Name, SSOProviderNameSeparator) {
+			offending = append(offending, fmt.Sprintf("%q", p.Name))
+		}
+	}
+	if len(offending) > 0 {
+		return fmt.Errorf("sso: provider name(s) contain %q, which separates the provider from the subject in the SSO account owner key, so two providers could claim the same accounts; rename them (letters, digits, '-' or '_'): %s", SSOProviderNameSeparator, strings.Join(offending, ", "))
+	}
+	return nil
+}
+
+// validateSSOSection checks sso: provider names, IdP-initiated login and audience isolation (Validate step).
 func validateSSOSection(c *Config) error {
+	if err := validateSSOProviderNames(c.SSO); err != nil {
+		return err
+	}
 	if err := validateSSOIDPInitiated(c.SSO); err != nil {
 		return err
 	}

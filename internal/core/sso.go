@@ -594,7 +594,8 @@ func (c *KeyorixCore) auditSSOLoginSessionFailed(ctx context.Context, kind, prov
 const ssoExternalIDScheme = "sso:"
 
 // ssoExternalID builds the provider-scoped external_id for an SSO identity. Provider
-// names are configuration keys (no ':'), so the scheme + provider form a stable prefix.
+// names are configuration keys without ':' (config.Validate and buildSSOProviders refuse
+// one), so the scheme + provider form a stable prefix.
 func ssoExternalID(provider, subject string) string {
 	return ssoExternalIDScheme + provider + ":" + subject
 }
