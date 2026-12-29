@@ -22,7 +22,7 @@ replayed old schema, cloning real rows so columns the harness has never heard of
 keep the old release's values.
 
 The snapshots carry no key material. They were written under the test key already
-committed for `FuzzUpgradeMigration`,
+committed for `TestUpgradeMigration`,
 `internal/core/testdata/upgrade-fixtures/v095/{dek.key,kek.salt}`, passphrase in
 the manifest. Regenerating a snapshot must keep that key.
 

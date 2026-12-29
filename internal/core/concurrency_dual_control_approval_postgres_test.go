@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"sync"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/i18n"
@@ -59,6 +58,18 @@ var dualControlModels = kxstorage.AllModels()
 // commits), and (2) whether there is a live window where the target holds the granted
 // role TWICE over (both AssignUserRole calls having landed before the loser's revert
 // completes) rather than exactly once.
+//
+// RACE-INTERLEAVE-1, what this test proves today (measured with each guard removed
+// in a throwaway copy): the threshold-crossing pair is now refused by layers, in
+// this order. (a) The per-request dualControlLockKey: B re-reads the request only
+// after A committed and is told it is no longer pending. (b) Without (a), B's
+// finalize still waits on sodGrantLockKey("user", target) and the in-transaction
+// existing-grant check refuses its grant, rolling its approval back with it. (c)
+// Without both, the UserRole primary key above rejects the second INSERT. The
+// effect (two approvals, one grant, approved) holds under (b) or (c) alone, so the
+// effect assertions guard the outcome and the loser's error text is what pins (a).
+// The interleaving is forced (A parked inside its grant transaction while B runs),
+// not a blind start.
 func TestConcurrency_ApproveAccessRequestWithExpiry_CrossReplicaPostgres_ThresholdRace(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, i18n.InitializeForTesting())
@@ -128,25 +139,22 @@ func TestConcurrency_ApproveAccessRequestWithExpiry_CrossReplicaPostgres_Thresho
 	coreB := NewKeyorixCore(localstore.NewLocalStorage(dbB))
 	coreB.SetDualControlPolicy(2)
 
-	var wg sync.WaitGroup
-	start := make(chan struct{})
-	var errA, errB error
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		<-start
-		_, errA = coreA.ApproveAccessRequestWithExpiry(ctx, projectID, req.ID, approverA.ID, 0, "", 0)
-	}()
-	go func() {
-		defer wg.Done()
-		<-start
-		_, errB = coreB.ApproveAccessRequestWithExpiry(ctx, projectID, req.ID, approverB.ID, 0, "", 0)
-	}()
-	close(start)
-	wg.Wait()
-
-	t.Logf("approver A result: %v", errA)
-	t.Logf("approver B result: %v", errB)
+	// RACE-INTERLEAVE-1: forced, not a blind WaitGroup start. Approver A is
+	// parked at its user_roles INSERT (request read as pending, threshold
+	// crossed, transaction open) before approver B starts, so B's whole
+	// approval runs while A's is in flight.
+	spA := newSyncPoint(t, dbA, "finalizeAccessRequestApproval", "create", "user_roles")
+	spB := newSyncPoint(t, dbB, "finalizeAccessRequestApproval", "create", "user_roles")
+	res := runInterleavingTimeout(t, orderABAcAa, spA, spB, func() error {
+		_, err := coreA.ApproveAccessRequestWithExpiry(ctx, projectID, req.ID, approverA.ID, 0, "", 0)
+		return err
+	}, func() error {
+		_, err := coreB.ApproveAccessRequestWithExpiry(ctx, projectID, req.ID, approverB.ID, 0, "", 0)
+		return err
+	}, raceInterleaveArrival)
+	t.Logf("%s", res)
+	errA, errB := res.ErrA, res.ErrB
+	require.True(t, spA.fired(), "approver A must be parked at its grant, or B never approved inside A's window")
 
 	// Verify from a fresh connection, independent of either racing replica.
 	verifierDB := pgOpen(t, dsn)
@@ -175,6 +183,21 @@ func TestConcurrency_ApproveAccessRequestWithExpiry_CrossReplicaPostgres_Thresho
 	// never twice, once the race has fully resolved (including any compensating
 	// revert).
 	assert.LessOrEqual(t, grantCount, 1, "THRESHOLD RACE: the target holds the granted role more than once -- both racers' AssignUserRole calls landed live at the same time")
+
+	// RACE-INTERLEAVE-1: the exact outcome, not only the upper bounds above
+	// (mirrors the SQLite sibling, concurrency_g04_threshold_race_test.go).
+	// A crossed the threshold first and wins; the request is approved with
+	// exactly C's and A's approvals and one grant.
+	require.NoError(t, errA, "approver A crossed the threshold first and must win")
+	assert.Equal(t, AccessRequestApproved, finalReq.State, "the request must end approved")
+	assert.Len(t, approvals, 2, "exactly the two approvals that crossed the threshold (C, then A)")
+	assert.Equal(t, 1, grantCount, "exactly one live grant of the requested role")
+	// Which guard answered B: the per-request dualControlLockKey makes B re-read
+	// the request only after A committed, so B is told the request is no longer
+	// pending. Without that lock the effect above still holds (finalize's
+	// sod-grant lock and the existing-grant check refuse B's grant), but B is
+	// answered with a grant failure instead; this line is what pins the lock.
+	assert.ErrorContains(t, errB, "only a pending request can be approved", "approver B must be refused on the request's state, read under the per-request lock")
 }
 
 // countUserRoleGrants queries user_roles directly (bypassing GetUserRoleIDsAt's

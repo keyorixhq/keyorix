@@ -9,7 +9,7 @@
 // git history / PR description, not committed -- these are OUTPUT
 // fixtures, not a live generator).
 //
-// Per iteration: copy one fixture into a scratch dir, run HEAD's REAL
+// Per fixture (one subtest each): copy it into a scratch dir, run HEAD's REAL
 // production migration path (storage.NewStorageFactory().CreateStorage,
 // the exact same createLocalStorage -> migrateDatabase call server
 // startup makes -- not AutoMigrate called directly, which would test a
@@ -31,17 +31,22 @@
 // SQLite file's bytes directly would produce corruption unrelated to
 // migration-specific bugs (a decrypt failure from a flipped ciphertext
 // byte is not a migration defect), which would be an unsound oracle for
-// this specific claim. The fuzz input selects which of the 3 real
-// fixtures to run -- small input space, but every value is a real,
-// independently-generated historical database, not a synthetic case.
+// this specific claim. Every fixture is a real, independently-generated
+// historical database, not a synthetic case.
+//
+// It was the fuzz target FuzzUpgradeMigration, whose only input picked one of
+// the 3 fixtures (sel % 3): its 3 seeds already ran every fixture, so fuzzing
+// added no case and cost a 1h rotation slot. The sweep runs the same cases
+// on every test run (FUZZ-DB-CLOSE-2).
 //
 // This file covers SQLite. See upgrade_migration_pg_replay_test.go
-// (FuzzUpgradeMigrationPostgres, E4) for the Postgres path: it replays each
+// (TestUpgradeMigrationPostgres, E4) for the Postgres path: it replays each
 // fixture's own pre-migration schema and row data into an isolated Postgres
 // schema, then runs the exact same 4 oracles (runUpgradeOracles) there too.
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -99,64 +104,72 @@ func loadUpgradeFuzzManifest(t *testing.T, path string) upgradeFuzzManifest {
 	return m
 }
 
-// FuzzUpgradeMigration is FUZZ-MECH M3. See the package doc comment above.
-func FuzzUpgradeMigration(f *testing.F) {
-	for i := range upgradeFuzzFixtures {
-		f.Add(uint8(i))
+// TestUpgradeMigration is FUZZ-MECH M3, one subtest per fixture. See the
+// package doc comment above.
+func TestUpgradeMigration(t *testing.T) {
+	for _, name := range upgradeFuzzFixtures {
+		t.Run(name, func(t *testing.T) { runUpgradeMigrationSQLite(t, name) })
+	}
+}
+
+func runUpgradeMigrationSQLite(t *testing.T, name string) {
+	srcDir := filepath.Join("testdata", "upgrade-fixtures", name)
+	if _, err := os.Stat(srcDir); err != nil {
+		t.Skipf("fixture %s not present: %v", name, err)
+	}
+	manifest := loadUpgradeFuzzManifest(t, filepath.Join(srcDir, "manifest.json"))
+
+	workDir := t.TempDir()
+	dbPath := filepath.Join(workDir, "fixture.db")
+	copyFileT(t, filepath.Join(srcDir, "fixture.db"), dbPath)
+	copyFileT(t, filepath.Join(srcDir, "dek.key"), filepath.Join(workDir, "dek.key"))
+	copyFileT(t, filepath.Join(srcDir, "kek.salt"), filepath.Join(workDir, "kek.salt"))
+
+	cfg := &config.Config{
+		Storage: config.StorageConfig{
+			Type:     "local",
+			Database: config.DatabaseConfig{Path: dbPath},
+			Encryption: config.EncryptionConfig{
+				Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt",
+			},
+		},
 	}
 
-	f.Fuzz(func(t *testing.T, sel uint8) {
-		name := upgradeFuzzFixtures[int(sel)%len(upgradeFuzzFixtures)]
-		srcDir := filepath.Join("testdata", "upgrade-fixtures", name)
-		if _, err := os.Stat(srcDir); err != nil {
-			t.Skipf("fixture %s not present: %v", name, err)
-		}
-		manifest := loadUpgradeFuzzManifest(t, filepath.Join(srcDir, "manifest.json"))
+	// The real production migration path -- exactly what server startup
+	// calls (createLocalStorage -> migrateDatabase), not AutoMigrate
+	// called directly, which would test a weaker claim than "the actual
+	// upgrade path this server ships".
+	st, err := appstorage.NewStorageFactory().CreateStorage(cfg)
+	if err != nil {
+		t.Fatalf("CreateStorage (real migration path) failed on a %s-vintage database: %v", manifest.SourceTag, err)
+	}
+	// Close releases every pool the factory opened; registered before the
+	// core's stop below, so it runs after it (cleanups are last-in first-out).
+	if closer, ok := st.(interface{ Close() error }); ok {
+		t.Cleanup(func() { _ = closer.Close() })
+	}
 
-		workDir := t.TempDir()
-		dbPath := filepath.Join(workDir, "fixture.db")
-		copyFileT(t, filepath.Join(srcDir, "fixture.db"), dbPath)
-		copyFileT(t, filepath.Join(srcDir, "dek.key"), filepath.Join(workDir, "dek.key"))
-		copyFileT(t, filepath.Join(srcDir, "kek.salt"), filepath.Join(workDir, "kek.salt"))
+	enc := encryption.NewService(&cfg.Storage.Encryption, workDir)
+	if err := enc.Initialize(manifest.Passphrase); err != nil {
+		t.Fatalf("re-opening the encryption service with the fixture's own passphrase: %v", err)
+	}
 
-		cfg := &config.Config{
-			Storage: config.StorageConfig{
-				Type:     "local",
-				Database: config.DatabaseConfig{Path: dbPath},
-				Encryption: config.EncryptionConfig{
-					Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt",
-				},
-			},
-		}
+	c := NewKeyorixCore(st)
+	// The last-used coalescer re-arms its timer after every failed flush, so one
+	// left running against the closed storage keeps the whole core reachable.
+	t.Cleanup(func() { c.StopLastUsed(context.Background()) })
+	c.SetAuthEncryptor(enc)
+	c.SetSecretValueEncryptor(enc)
 
-		// The real production migration path -- exactly what server startup
-		// calls (createLocalStorage -> migrateDatabase), not AutoMigrate
-		// called directly, which would test a weaker claim than "the actual
-		// upgrade path this server ships".
-		st, err := appstorage.NewStorageFactory().CreateStorage(cfg)
-		if err != nil {
-			t.Fatalf("CreateStorage (real migration path) failed on a %s-vintage database: %v", manifest.SourceTag, err)
-		}
-
-		enc := encryption.NewService(&cfg.Storage.Encryption, workDir)
-		if err := enc.Initialize(manifest.Passphrase); err != nil {
-			t.Fatalf("re-opening the encryption service with the fixture's own passphrase: %v", err)
-		}
-
-		c := NewKeyorixCore(st)
-		c.SetAuthEncryptor(enc)
-		c.SetSecretValueEncryptor(enc)
-
-		// Oracles 1-4: shared with FuzzUpgradeMigrationPostgres (E4) via
-		// runUpgradeOracles, so the two backends can never silently diverge
-		// in what they check -- see upgrade_migration_pg_replay_test.go.
-		orphanDB, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{Logger: logger.Discard})
-		if err != nil {
-			t.Fatalf("reopening %s for orphan check: %v", dbPath, err)
-		}
-		if sqlDB, e := orphanDB.DB(); e == nil {
-			defer func() { _ = sqlDB.Close() }()
-		}
-		runUpgradeOracles(t, c, orphanDB, manifest)
-	})
+	// Oracles 1-4: shared with TestUpgradeMigrationPostgres (E4) via
+	// runUpgradeOracles, so the two backends can never silently diverge
+	// in what they check -- see upgrade_migration_pg_replay_test.go.
+	orphanDB, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("reopening %s for orphan check: %v", dbPath, err)
+	}
+	if sqlDB, e := orphanDB.DB(); e == nil {
+		defer func() { _ = sqlDB.Close() }()
+	}
+	runUpgradeOracles(t, c, orphanDB, manifest)
 }
