@@ -126,6 +126,18 @@ cleanup() {
     if [ "$FINISHED" != 1 ]; then
         [ "$rc" -ne 0 ] || rc=1
         if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then
+            # The abort may have skipped pass B's leak check. AUTH_TMP is set from
+            # the moment the token is written until that check has run, so the
+            # token may be in the stage: check here, and drop the pass B files
+            # unless grep read everything and found nothing.
+            if [ -n "$AUTH_TMP" ] && [ -n "$VIEWER_TOKEN" ]; then
+                leak_rc=0
+                stage_token_grep || leak_rc=$?
+                if [ "$leak_rc" != 1 ]; then
+                    find "$STAGE" -type f -name 'run-b-*' -delete
+                    echo "# pass B files deleted: the viewer token appeared in the stage or the leak check could not read it all (grep exit $leak_rc)" >> "$STAGE/summary.txt"
+                fi
+            fi
             echo "# FAILED: aborted (exit $rc) outside the verdict logic" >> "$STAGE/summary.txt"
             mv "$STAGE" "$RESULTS/failed/$(basename "$STAGE" | sed 's/^\.//')" 2>/dev/null || true
         fi

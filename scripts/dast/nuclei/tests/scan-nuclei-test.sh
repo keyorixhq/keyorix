@@ -17,6 +17,7 @@
 #   token-expired   token dies during pass B          -> exit 1
 #   token-leak      token in nuclei's output          -> exit 1, pass B files deleted
 #   unreadable      a stage file grep cannot open     -> exit 1, pass B files deleted (grep exit 2 is not "clean")
+#   abort-after-b   set -e abort after the b-tpl run   -> exit 1, the leak check still ran, token not under results/
 #   no-spec         openapi.yaml unreachable          -> exit 1 before any scan
 #
 # plus: no password or token on the argv of any process the script starts
@@ -132,12 +133,18 @@ ctl_tpl=git-config
 [ "$label" = b-dast ] && ctl_tpl=sqli-error-based
 templates=40 requests=200 errors=0
 case "${FAKE_NUCLEI:-ok}" in
-    ok | findings | mostly-401 | token-leak | unreadable)
+    ok | findings | mostly-401 | token-leak | unreadable | abort-after-b)
         echo "{\"template-id\":\"$ctl_tpl\",\"host\":\"dast-nuclei-control\",\"matched-at\":\"http://dast-nuclei-control:8099/x\",\"info\":{\"name\":\"ctl\",\"severity\":\"medium\"}}" >> "$jsonl" ;;
 esac
 case "${FAKE_NUCLEI:-ok}" in
     findings) [ "$label" = a-api ] && echo '{"template-id":"planted-finding","host":"keyorix","matched-at":"http://keyorix:8080/api/v1/version","info":{"name":"Planted","severity":"high"}}' >> "$jsonl" ;;
     token-leak) [ "$label" = b-tpl ] && echo "{\"template-id\":\"x\",\"matched-at\":\"http://keyorix:8080/\",\"curl-command\":\"Bearer $FAKE_TOKEN\"}" >> "$jsonl" ;;
+    # token in b-tpl's output, then a directory where the script appends its
+    # post-run liveness probe: that write fails and set -e aborts the script
+    # between the b-tpl run and the leak check
+    abort-after-b) [ "$label" = b-tpl ] && {
+        echo "{\"template-id\":\"x\",\"matched-at\":\"http://keyorix:8080/\",\"curl-command\":\"Bearer $FAKE_TOKEN\"}" >> "$jsonl"
+        rm -f "$stage/b-liveness.txt"; mkdir "$stage/b-liveness.txt"; } ;;
     # a file the container uid wrote 0600: the script's grep cannot open it
     unreadable) [ "$label" = b-tpl ] && { printf '%s\n' "$FAKE_TOKEN" > "$stage/run-b-tpl.dump"; chmod 000 "$stage/run-b-tpl.dump"; } ;;
     empty-templates) templates=0; requests=0 ;;
@@ -335,6 +342,11 @@ if [ "$my_uid" != 0 ]; then # root reads a mode-000 file, so the case cannot exi
 else
     echo "SKIP: unreadable-file case (running as root)"
 fi
+run_case abort-after-b b FAKE_NUCLEI=abort-after-b
+expect_failed abort-after-b 'aborted (exit 1)'
+check "abort-after-b: token in no results file (abort path ran the leak check)" not grep -rqF "$TOKEN" "$work/abort-after-b/dast/results"
+check "abort-after-b: pass B files deleted" test -z "$(find "$work/abort-after-b/dast/results" -name 'run-b-*' -type f)"
+check "abort-after-b: summary says why the files are gone" summary_has abort-after-b 'viewer token appeared'
 run_case no-spec a FAKE_SPEC=down
 expect_failed no-spec 'could not fetch'
 check "no-spec: no nuclei run started" not grep -q ' nuclei ' "$work/no-spec/fake/log"
