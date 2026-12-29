@@ -20,10 +20,11 @@ import (
 // What it reads: the comments of every *.go and *.sh file in the tree (Go: from `//` to
 // the end of the line; shell: from a `#` that starts the line or follows whitespace).
 // Each docs markdown path in a comment is normalised exactly as the docs test does
-// (normalizePathRef) and must exist (pathExists). Exceptions use the format
-// and loader of TestDocsCitedRepoPathsExist (loadPathExceptionsFrom) but their own file,
-// testdata/comment_doc_refs_exceptions.txt: the docs test calls a row no document cites
-// stale, which every code-only row would be. A row no comment needs is an error here too.
+// (normalizePathRef) and must exist (pathExists). Exceptions use the row format of
+// TestDocsCitedRepoPathsExist but live one per file in
+// testdata/comment_doc_refs_exceptions.d/ (see its README): the docs test calls a row no
+// document cites stale, which every code-only row would be. A row no comment needs is an
+// error here too.
 // Words holding `NNN` or `...` are placeholders (adr-NNN-*, adr-101-...floor) and skipped.
 //
 // What it does NOT read: string literals (an error message that names a note is not a
@@ -32,7 +33,38 @@ import (
 //
 // Report-only on the first day (docs/guard-rollout.d/TestCommentCitedDocsExist.tsv).
 
-const commentDocExceptions = "testdata/comment_doc_refs_exceptions.txt"
+const commentDocExceptions = "testdata/comment_doc_refs_exceptions.d"
+
+// loadCommentDocExceptions reads one `path<TAB>reason` row per file in dir. The file name
+// is the path with `/` as `__` and `*` as `STAR` plus `.tsv`, so a name that does not
+// match its row is rejected and no two exceptions share a file.
+func loadCommentDocExceptions(t testing.TB, dir string) map[string]bool {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	out := map[string]bool{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tsv") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name())) //nolint:gosec // fixed testdata dir
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		row := strings.TrimRight(string(b), "\n")
+		f := strings.Split(row, "\t")
+		if len(f) != 2 || strings.TrimSpace(f[0]) == "" || strings.TrimSpace(f[1]) == "" {
+			t.Fatalf("%s/%s: want one path<TAB>reason row with a non-empty reason, got %q", dir, e.Name(), row)
+		}
+		if want := strings.NewReplacer("/", "__", "*", "STAR").Replace(f[0]) + ".tsv"; e.Name() != want {
+			t.Fatalf("%s/%s: file name must match its path, want %s", dir, e.Name(), want)
+		}
+		out[f[0]] = false // flips to true when a comment needs it
+	}
+	return out
+}
 
 // commentDocRe is a docs/ markdown path as written in a comment.
 var commentDocRe = regexp.MustCompile(`docs/[A-Za-z0-9_./<>{}*,-]*\.md`)
@@ -125,7 +157,7 @@ func TestCommentCitedDocsExist(t *testing.T) {
 	if len(files) < 500 {
 		g.Fatalf("only %d .go/.sh files found to scan: the scan root moved", len(files))
 	}
-	exempt := loadPathExceptionsFrom(t, commentDocExceptions)
+	exempt := loadCommentDocExceptions(t, commentDocExceptions)
 
 	checked := 0
 	for _, rel := range files {
