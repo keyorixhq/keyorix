@@ -28,7 +28,6 @@ import (
 
 const (
 	adminName    = "persist-admin"
-	seedFailed   = "project.environment_seed_failed"
 	notifyFailed = "notification.failed"
 )
 
@@ -76,11 +75,10 @@ func coreConfig(t testing.TB) persist.Config {
 			return nil
 		},
 		Snapshot: func(_ context.Context, s *persist.Session) (string, error) {
-			// A seed failure is accounted for by create-project's own rule; a failed
-			// best-effort notification is recorded after the operation committed
-			// (core notifications.go) and is not part of any operation's unit.
-			return query(s, `SELECT event_type || ' ' || COUNT(*) FROM audit_events WHERE event_type NOT IN (?, ?)
-				GROUP BY event_type ORDER BY event_type`, seedFailed, notifyFailed)
+			// A failed best-effort notification is recorded after the operation
+			// committed (core notifications.go) and is not part of any operation's unit.
+			return query(s, `SELECT event_type || ' ' || COUNT(*) FROM audit_events WHERE event_type <> ?
+				GROUP BY event_type ORDER BY event_type`, notifyFailed)
 		},
 	}
 }
@@ -198,16 +196,13 @@ func targets() []persist.Target {
 				_, err := app(s).CreateProject(actorCtx(ctx, fx), name(fx, "proj"), "")
 				return err
 			},
-			// Default-environment seeding is non-fatal by contract (CreateProject):
-			// the project commits and a seed failure is audited. So the unit is the
-			// project row plus "every default environment exists, or a seed failure
-			// is on record".
+			// The default environments are part of the create (CreateProject,
+			// seedProjectEnvironment): the unit is the project row with every one of them.
 			Snapshot: func(_ context.Context, s *persist.Session, fx persist.Fixture) (string, error) {
 				return query(s, `SELECT p.name || CASE
 					WHEN (SELECT COUNT(*) FROM environments e WHERE e.project_id = p.id) = ? THEN ' envs complete'
-					WHEN EXISTS (SELECT 1 FROM audit_events a WHERE a.event_type = ?) THEN ' envs complete'
 					ELSE ' envs=' || (SELECT COUNT(*) FROM environments e WHERE e.project_id = p.id) END
-					FROM projects p WHERE p.name = ? ORDER BY p.id`, fx["envs"], seedFailed, name(fx, "proj"))
+					FROM projects p WHERE p.name = ? ORDER BY p.id`, fx["envs"], name(fx, "proj"))
 			},
 		},
 		{
