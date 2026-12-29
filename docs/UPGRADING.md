@@ -4748,7 +4748,7 @@ without `email_verified`, or any SAML assertion from a provider without
 another person's address. Before, it stored the asserted address. If your IdP sends no
 `email_verified` claim but users cannot change their own address there, set
 `sso.providers[].insecure_idp_administers_email: true` for that provider to keep the old
-behaviour (see `docs/configuration.d/sso__providers__insecure_idp_administers_email.md`).
+behaviour (see the `sso` section of `docs/CONFIGURATION.md`).
 Accounts created before the upgrade keep their address.
 
 **Rolling upgrade and downgrade.** The compatibility floor stays 16: an epoch-16, 17 or 18 replica

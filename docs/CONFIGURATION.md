@@ -3449,7 +3449,7 @@ existed. Turn it on only when users cannot choose or change their own address at
 
 The key never lets an unverified address find or bind an existing account; only a
 verified email does that, once, for an account with no SSO owner (see "SSO account
-binding" in the upgrade note `docs/upgrading.d/sso-subject-binding.md`). With the key on,
+binding" in the upgrade note `docs/UPGRADING.md` section 6zzzzzz). With the key on,
 the server logs a `SECURITY:` line at start-up naming the setting, and it is reported
 among the insecure settings in effect.
 
