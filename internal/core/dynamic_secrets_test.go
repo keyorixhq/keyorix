@@ -47,6 +47,13 @@ func newDynamicTestCore(t *testing.T) (*KeyorixCore, *gorm.DB, *dynamictest.Fake
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	// Close the database when the test ends, after every other cleanup (LIFO):
+	// an in-memory SQLite held open leaks its cgo memory for the process lifetime.
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	require.NoError(t, db.AutoMigrate(
 		&models.DynamicSecretConfig{}, &models.DynamicSecretLease{}, &models.AuditEvent{},
 		// A lease revoke owes its row through pending_audit_events (FIX-AUDIT-OUTAGE-NARROWING-1).

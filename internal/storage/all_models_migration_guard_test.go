@@ -37,10 +37,10 @@
 //  2. TestMigrateDatabase_EveryModelGetsATable_*: runs the REAL production
 //     migration path (DefaultStorageFactory.migrateDatabase -- the same
 //     function createLocalStorage/createPostgresStorage call, and the same
-//     one FuzzUpgradeMigration and TestCreateStorage_Postgres_Success drive;
+//     one TestUpgradeMigration and TestCreateStorage_Postgres_Success drive;
 //     never a hand-picked AutoMigrate subset) against (a) a brand-new empty
 //     database and (b) a database first migrated by an older schema (reusing
-//     the v0.95.0 real fixture FuzzUpgradeMigration already carries in
+//     the v0.95.0 real fixture TestUpgradeMigration already carries in
 //     testdata/upgrade-fixtures/v095 -- no
 //     TestMigrateDatabase_SessionI_SixMissingTables_UpgradedInstall exists in
 //     this tree to reuse instead), then asserts db.Migrator().HasTable AND
@@ -230,7 +230,7 @@ func TestMigrateDatabase_EveryModelGetsATable_Fresh(t *testing.T) {
 
 // TestMigrateDatabase_EveryModelGetsATable_UpgradedInstall runs the real
 // production migration path against a database first migrated by an older
-// schema -- reusing the same real v0.95.0 fixture FuzzUpgradeMigration
+// schema -- reusing the same real v0.95.0 fixture TestUpgradeMigration
 // carries in internal/core/testdata/upgrade-fixtures/v095 (the closest
 // vintage to HEAD of the three) -- and asserts the same per-model coverage
 // as the fresh-DB case, matching the "upgrade" shape

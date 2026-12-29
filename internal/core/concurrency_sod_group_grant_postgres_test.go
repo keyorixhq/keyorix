@@ -1,12 +1,16 @@
 package core
 
 import (
+	"cmp"
 	"context"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/core/storage/storagetest"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/identity"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -160,10 +164,23 @@ func TestConcurrency_GroupRoleGrant_CrossReplicaPostgres_SoDBypass(t *testing.T)
 // every member's sodGrantLockKey("user", ...) lock, sorted ascending, so that
 // two concurrent group-role grants locking an OVERLAPPING member set always
 // acquire in the same relative order and can only ever contend, never cycle.
-// Two groups sharing a member, each granted a non-toxic role concurrently,
-// must both complete -- this test hangs (caught by go test's own timeout, not
-// a custom one, so a real deadlock fails loudly rather than silently) if the
-// lock-ordering discipline is ever broken.
+// Two groups sharing members, each granted a non-toxic role concurrently,
+// must both complete.
+//
+// RACE-INTERLEAVE-1: what this proves is deadlock freedom by lock ORDER, and
+// it used to prove nothing. With no SoD policy in the fixture the grants never
+// took a member lock at all (groupGrantSoDContext: nothing to check). The
+// groups also shared ONE member, and a single shared
+// lock can never form a cycle, so removing the sort left it green; and
+// ListGroupMembers has no ORDER BY, so "listed in an order that would visit
+// M1 second" was never in the test's control. Now the groups share TWO
+// members and storage is hooked to hand replica A its members ascending and
+// replica B descending, so without the sort the two replicas take the shared
+// keys in opposite orders. Each replica's sod-grant:user acquisitions are
+// recorded and must be ascending; the in-process C-GUARD-3 order check
+// (named_lock_order_enable_test.go) also panics on the descending one. Both
+// grants must then be live (the effect). The 15s select still catches a real
+// hang.
 func TestConcurrency_TwoGroupGrants_SharedMember_NoDeadlock(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, i18n.InitializeForTesting())
@@ -193,8 +210,12 @@ func TestConcurrency_TwoGroupGrants_SharedMember_NoDeadlock(t *testing.T) {
 	}
 	require.NotZero(t, secretsReadID, "secrets.read must be seeded")
 
-	// No SoD policy at all -- this test is purely about lock ordering, not
-	// about the SoD check's own outcome.
+	// One SoD policy the granted role cannot violate (secrets.read is in neither
+	// half). It must exist: with no policy at all groupGrantSoDContext reports
+	// nothing to check and the grant never takes the member locks, which is how
+	// this test used to pass without ever acquiring one.
+	_, err = setupCore.CreateSoDPolicy(ctx, bootRes.User.ID, "deadlock-policy", "roles.assign + secrets.delete is toxic", "roles.assign", "secrets.delete")
+	require.NoError(t, err)
 	roleName, err := identity.NewFoldedName("sod-deadlock-role")
 	require.NoError(t, err)
 	role, err := setupCore.Storage().CreateRole(ctx, roleName, "grants secrets.read")
@@ -202,11 +223,10 @@ func TestConcurrency_TwoGroupGrants_SharedMember_NoDeadlock(t *testing.T) {
 	require.NoError(t, setupCore.Storage().SetRoleAssignableScope(ctx, role.ID, models.RoleAssignableAny)) // granted at Scope{} below (#3546)
 	require.NoError(t, setupCore.AssignPermissionToRole(ctx, 0, role.ID, secretsReadID, false))
 
-	// Two users, M1 (the shared member) and M2/M3. Group1 = {M1, M2}, sorted
-	// ascending would visit M1 before M2 if M1.ID < M2.ID. Group2 = {M3, M1} --
-	// deliberately listed in an order that would visit M1 SECOND if this
-	// function didn't sort, to actually exercise the sort rather than
-	// coincidentally pass because storage happens to return members in ID order.
+	// Three users. Group1 = {M1, M2}, group2 = {M3, M1, M2}: M1 and M2 are
+	// shared, so two replicas taking them in opposite orders can each hold one
+	// and wait for the other. The member order each replica sees is set by the
+	// ListGroupMembers hooks below, not by Postgres.
 	m1, err := setupCore.CreateUser(ctx, &CreateUserRequest{Username: "shared-member", Email: "shared@example.com", Password: "Qr7#Kp2$Lm5@Vn9!"})
 	require.NoError(t, err)
 	m2, err := setupCore.CreateUser(ctx, &CreateUserRequest{Username: "group1-only", Email: "g1only@example.com", Password: "Qr7#Kp2$Lm5@Vn9!"})
@@ -223,11 +243,38 @@ func TestConcurrency_TwoGroupGrants_SharedMember_NoDeadlock(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, setupCore.AddUserToGroup(ctx, bootRes.User.ID, false, m3.ID, group2.ID, 0))
 	require.NoError(t, setupCore.AddUserToGroup(ctx, bootRes.User.ID, false, m1.ID, group2.ID, 0))
+	require.NoError(t, setupCore.AddUserToGroup(ctx, bootRes.User.ID, false, m2.ID, group2.ID, 0))
 
-	dbA := pgOpen(t, dsn)
-	coreA := NewKeyorixCore(localstore.NewLocalStorage(dbA))
-	dbB := pgOpen(t, dsn)
-	coreB := NewKeyorixCore(localstore.NewLocalStorage(dbB))
+	// orderedReplica hooks one replica's storage: ListGroupMembers returns the
+	// members ascending or descending by ID, and every sod-grant:user key the
+	// replica takes through WithNamedLock is recorded in acquisition order.
+	var mu sync.Mutex
+	orderedReplica := func(descending bool, taken *[]uint) *KeyorixCore {
+		return NewKeyorixCore(storagetest.Hooked(localstore.NewLocalStorage(pgOpen(t, dsn)), &storagetest.StoreHooks{
+			ListGroupMembers: func(next storage.Storage, ctx context.Context, groupID uint) ([]*models.User, error) {
+				members, err := next.ListGroupMembers(ctx, groupID)
+				slices.SortFunc(members, func(a, b *models.User) int {
+					if descending {
+						return cmp.Compare(b.ID, a.ID)
+					}
+					return cmp.Compare(a.ID, b.ID)
+				})
+				return members, err
+			},
+			WithNamedLock: func(next storage.Storage, ctx context.Context, key string, fn func(context.Context) error) error {
+				var id uint
+				if _, err := fmt.Sscanf(key, "sod-grant:user:%d", &id); err == nil {
+					mu.Lock()
+					*taken = append(*taken, id)
+					mu.Unlock()
+				}
+				return next.WithNamedLock(ctx, key, fn)
+			},
+		}))
+	}
+	var takenA, takenB []uint
+	coreA := orderedReplica(false, &takenA)
+	coreB := orderedReplica(true, &takenB)
 
 	done := make(chan struct{})
 	var errA, errB error
@@ -252,10 +299,26 @@ func TestConcurrency_TwoGroupGrants_SharedMember_NoDeadlock(t *testing.T) {
 
 	select {
 	case <-done:
-		require.NoError(t, errA, "group1 grant must succeed -- no SoD policy exists to block it")
-		require.NoError(t, errB, "group2 grant must succeed -- no SoD policy exists to block it")
+		require.NoError(t, errA, "group1 grant must succeed -- secrets.read completes no SoD policy")
+		require.NoError(t, errB, "group2 grant must succeed -- secrets.read completes no SoD policy")
 	case <-time.After(15 * time.Second):
-		t.Fatal("DEADLOCK: two group-role grants sharing member M1 never completed within 15s -- " +
+		t.Fatal("DEADLOCK: two group-role grants sharing members M1 and M2 never completed within 15s -- " +
 			"withGroupMemberSoDLocks's lock-ordering discipline is broken")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	t.Logf("sod-grant:user keys taken: A=%v B=%v", takenA, takenB)
+	require.True(t, slices.Contains(takenA, m1.ID) && slices.Contains(takenA, m2.ID), "replica A must lock both shared members, or the order was never exercised: %v", takenA)
+	require.True(t, slices.Contains(takenB, m1.ID) && slices.Contains(takenB, m2.ID), "replica B must lock both shared members, or the order was never exercised: %v", takenB)
+	assert.True(t, slices.IsSorted(takenA), "replica A took its member locks out of ascending order: %v", takenA)
+	assert.True(t, slices.IsSorted(takenB), "replica B (members listed descending) took its member locks out of ascending order: %v", takenB)
+
+	// Effect, from a fresh connection: both group grants are live.
+	verifier := localstore.NewLocalStorage(pgOpen(t, dsn))
+	for _, g := range []uint{group1.ID, group2.ID} {
+		roles, err := verifier.GetGroupRoles(ctx, g)
+		require.NoError(t, err)
+		require.True(t, slices.ContainsFunc(roles, func(r *models.Role) bool { return r.ID == role.ID }), "group %d must hold the granted role", g)
 	}
 }

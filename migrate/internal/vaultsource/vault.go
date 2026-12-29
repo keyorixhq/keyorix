@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/migrate/internal/httpsafe"
+	"github.com/keyorixhq/keyorix/migrate/internal/splitjson"
 )
 
 // clientTimeout bounds every request this client makes to a configured Vault server, matching
@@ -40,7 +41,7 @@ const clientTimeout = 30 * time.Second
 const maxResponseBytes = 10 << 20 // 10MB
 
 // maxSecretTokens bounds how many JSON tokens (delimiters, keys and values) one secret READ
-// response may hold before read decodes it. A secret's fields decode into map[string]any and each
+// response may hold before read decodes it. A secret's fields decode into a map of raw values and each
 // becomes an Entry, so the decode cost follows the token count, not the byte count: a 7.5MB
 // answer of 60,000 values nested 16 objects deep allocated about 520MB (462MB live at once), and
 // one of 540,000 tiny fields about 400MB, while a 7.5MB plain string value costs about 46MB.
@@ -297,6 +298,9 @@ type Entry struct {
 	Metadata  map[string]string
 	Version   int
 	CreatedAt string
+	// JSONEncoded is true when the Vault field was not a JSON string (an object, array, number or
+	// bool) and Value is its compact JSON text, as splitjson renders it for the cloud sources.
+	JSONEncoded bool
 }
 
 // Skipped is one KV leaf (or, for a multi-field leaf, one "path#field") Walk found but did not
@@ -402,7 +406,7 @@ func (c *Client) readLeaf(ctx context.Context, st *walkState, path string, out *
 				*skipped = append(*skipped, Skipped{Path: path, Reason: emptyValueSkipReason})
 				return nil
 			}
-			*out = append(*out, Entry{Path: path, Field: "", Value: fmt.Sprintf("%v", v), Metadata: r.metadata, Version: r.version, CreatedAt: r.createdAt})
+			*out = append(*out, Entry{Path: path, Field: "", Value: splitjson.Text(v), JSONEncoded: !isJSONString(v), Metadata: r.metadata, Version: r.version, CreatedAt: r.createdAt})
 			return nil
 		}
 	}
@@ -415,7 +419,7 @@ func (c *Client) readLeaf(ctx context.Context, st *walkState, path string, out *
 			*skipped = append(*skipped, Skipped{Path: path + "#" + k, Reason: emptyValueSkipReason})
 			continue
 		}
-		*out = append(*out, Entry{Path: path, Field: k, Value: fmt.Sprintf("%v", v), Metadata: r.metadata, Version: r.version, CreatedAt: r.createdAt})
+		*out = append(*out, Entry{Path: path, Field: k, Value: splitjson.Text(v), JSONEncoded: !isJSONString(v), Metadata: r.metadata, Version: r.version, CreatedAt: r.createdAt})
 	}
 	return nil
 }
@@ -439,15 +443,20 @@ var (
 	tooManyTokensSkipReason    = fmt.Sprintf("secret has more than %d JSON tokens (field names, values, nesting) — not imported", maxSecretTokens)
 )
 
-// isEmptyFieldValue reports whether a decoded KV field value carries no data: the empty string
-// or a JSON null. A null is treated as empty rather than stringified, since fmt's "%v" would
-// otherwise import it as the literal text "<nil>".
-func isEmptyFieldValue(v any) bool {
-	if v == nil {
+// isEmptyFieldValue reports whether a raw KV field value carries no data: the empty string or a
+// JSON null. A null is treated as empty rather than rendered as text.
+func isEmptyFieldValue(v json.RawMessage) bool {
+	if string(v) == "null" {
 		return true
 	}
-	s, ok := v.(string)
-	return ok && s == ""
+	var s string
+	return json.Unmarshal(v, &s) == nil && s == ""
+}
+
+// isJSONString reports whether a raw KV field value is a JSON string (stored as its own content);
+// anything else is stored as its JSON text.
+func isJSONString(v json.RawMessage) bool {
+	return len(v) > 0 && v[0] == '"'
 }
 
 // list returns the child keys at path (sub-paths end in "/"); a 404 means path is not a
@@ -475,7 +484,7 @@ func (c *Client) list(ctx context.Context, path string) ([]string, error) {
 
 // readResult is what read() found at one KV leaf path.
 type readResult struct {
-	fields    map[string]any
+	fields    map[string]json.RawMessage
 	metadata  map[string]string
 	version   int
 	createdAt string
@@ -522,7 +531,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 
 	if kvVersion == 1 {
 		var v1 struct {
-			Data map[string]any `json:"data"`
+			Data map[string]json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(raw, &v1); err != nil {
 			return readResult{}, decodeError("decode vault read response", err)
@@ -566,7 +575,7 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 		}
 		return readResult{skipReason: reason}, nil
 	}
-	var fields map[string]any
+	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(v2.Data.Data, &fields); err != nil {
 		return readResult{}, decodeError("decode vault KV v2 fields", err)
 	}

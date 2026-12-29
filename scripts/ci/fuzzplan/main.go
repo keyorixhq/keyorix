@@ -73,7 +73,6 @@ var compileSeconds = map[string]int{
 var skippedOnRunner = map[string]bool{
 	"FuzzCrossReplicaOps":              true,
 	"FuzzCrossReplicaInvariants":       true,
-	"FuzzUpgradeMigrationPostgres":     true,
 	"FuzzStorageBackendDifferential":   true,
 	"FuzzStorageBackendDifferentialV2": true,
 }
