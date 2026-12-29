@@ -75,6 +75,11 @@ type SessionStore interface {
 	// nothing for another user's session, an impersonation or setup-only session,
 	// or a rotated one. marked=false (no error) when no row matched.
 	MarkSessionSecondFactor(ctx context.Context, sessionID, userID uint) (marked bool, err error)
+	// ClearSessionSecondFactor undoes a stamp whose confirm was refused after
+	// its write landed (a lost commit acknowledgement): it sets SecondFactor=false
+	// on session sessionID of userID only while it is true. cleared=false (no
+	// error) when no row matched (already false, gone, or another user's).
+	ClearSessionSecondFactor(ctx context.Context, sessionID, userID uint) (cleared bool, err error)
 	// LockLiveSession re-reads session sessionID of userID and reports whether it
 	// is still live (present and not rotated away). On Postgres it takes SELECT ...
 	// FOR SHARE on the row, so it serializes against a logout or force-logout,

@@ -73,6 +73,7 @@ type StoreHooks struct {
 	DisableWebAuthnCredential                 func(next storage.Storage, ctx context.Context, id uint) (bool, error)
 	EnforceSessionLimit                       func(next storage.Storage, ctx context.Context, userID uint, keep int) error
 	MarkSessionSecondFactor                   func(next storage.Storage, ctx context.Context, sessionID uint, userID uint) (bool, error)
+	ClearSessionSecondFactor                  func(next storage.Storage, ctx context.Context, sessionID uint, userID uint) (bool, error)
 	GetActiveLegalHold                        func(next storage.Storage, ctx context.Context) (*models.LegalHold, error)
 	GetAuditLogs                              func(next storage.Storage, ctx context.Context, filter *storage.AuditFilter) ([]*models.AuditEvent, int64, error)
 	GetDynamicSecretConfig                    func(next storage.Storage, ctx context.Context, id uint) (*models.DynamicSecretConfig, error)

@@ -602,21 +602,21 @@ func (c *KeyorixCore) FinishWebAuthnReauth(ctx context.Context, userID uint, ses
 // in the grant's audited transaction. An impersonation or setup-only session is
 // refused before the ceremony is consumed (ErrSessionCannotConfirmSecondFactor).
 func (c *KeyorixCore) FinishWebAuthnReauthForSession(ctx context.Context, userID uint, sessionID *uint, sessionToken string, parsed ports.WebAuthnParsed) (stamped bool, err error) {
-	tokenHash, err := c.checkSessionMayConfirm(ctx, userID, sessionID)
+	stamp, err := c.checkSessionMayConfirm(ctx, userID, sessionID)
 	if err != nil {
 		return false, err
 	}
-	if err := c.finishWebAuthnReauth(ctx, userID, sessionID, sessionToken, parsed); err != nil {
+	if err := c.finishWebAuthnReauth(ctx, userID, stamp, sessionToken, parsed); err != nil {
 		return false, err
 	}
-	if sessionID == nil {
+	if stamp == nil {
 		return false, nil
 	}
-	c.evictStampedSession(tokenHash)
+	c.evictStampedSession(stamp.tokenHash)
 	return true, nil
 }
 
-func (c *KeyorixCore) finishWebAuthnReauth(ctx context.Context, userID uint, sessionID *uint, sessionToken string, parsed ports.WebAuthnParsed) error {
+func (c *KeyorixCore) finishWebAuthnReauth(ctx context.Context, userID uint, stamp *sessionStamp, sessionToken string, parsed ports.WebAuthnParsed) error {
 	if c.webauthnRP == nil {
 		return ErrWebAuthnDisabled
 	}
@@ -668,8 +668,13 @@ func (c *KeyorixCore) finishWebAuthnReauth(ctx context.Context, userID uint, ses
 		ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 	}
 	uid := userID
+	var sessionID *uint
+	if stamp != nil {
+		sessionID = &stamp.sessionID
+	}
 	// The grant and its mfa.reauth_verified row commit together (#4718): a grant
-	// that cannot be audited is not issued.
+	// that cannot be audited is not issued. A write that lands and then fails
+	// keeps both the grant and the stamp (no undo on this path yet).
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := tx.CreateMFAStepUpGrant(ctx, grant); err != nil {
 			return err
