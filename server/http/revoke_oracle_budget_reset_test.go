@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -35,13 +36,18 @@ func invalidTokenProbe(h http.Handler, token string) int {
 	return rec.Code
 }
 
+// deadTokenSeq numbers the dead tokens across calls and workers in this process.
+var deadTokenSeq atomic.Uint64
+
 // spendInvalidTokenBudget presents distinct dead tokens until httptest's
 // address is answered 429. A repeated dead token is negative-cached and only
-// its first refusal is charged, hence the distinct tokens.
+// its first refusal is charged, hence the distinct tokens: distinct across
+// calls too, because a fuzz worker calls this once per input and a token an
+// earlier input used is still cached.
 func spendInvalidTokenBudget(t testing.TB, h http.Handler) {
 	t.Helper()
-	for i := range 100 {
-		code := invalidTokenProbe(h, fmt.Sprintf("not-a-credential-%d", i))
+	for range 100 {
+		code := invalidTokenProbe(h, fmt.Sprintf("not-a-credential-%d", deadTokenSeq.Add(1)))
 		if code == http.StatusTooManyRequests {
 			return
 		}

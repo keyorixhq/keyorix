@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/server/middleware/csrfguard"
 )
 
@@ -63,8 +64,17 @@ func (p *CSRFProtection) keyring(ctx context.Context) *csrfguard.Keyring {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), csrfKeyringLoadTimeout)
 	defer cancel()
-	ring, err := LoadCSRFKeyring(ctx, p.store)
-	if err != nil {
+	// IssueCookie loads the ring after a login handler has created the session,
+	// so a panic in the storage read must not escape as a 500 that leaves a live
+	// session the client never received (#2844): it counts as "not loaded", as
+	// an error does.
+	var ring *csrfguard.Keyring
+	var err error
+	besteffort.Run(ctx, "middleware.CSRFProtection.keyring", func() error {
+		ring, err = LoadCSRFKeyring(ctx, p.store)
+		return nil
+	})
+	if err != nil || ring == nil {
 		return nil
 	}
 	p.ring.Store(ring)

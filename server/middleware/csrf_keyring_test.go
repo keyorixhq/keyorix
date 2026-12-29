@@ -241,6 +241,39 @@ func TestIssueCookie_NewSessionGetsBoundToken(t *testing.T) {
 	}
 }
 
+// panickingKeyStore panics in every storage read, as a fault-injected store does.
+type panickingKeyStore struct{}
+
+func (panickingKeyStore) GetSystemMetadata(context.Context, string) (string, bool, error) {
+	panic("injected storage panic")
+}
+
+func (panickingKeyStore) CompareAndSetSystemMetadata(context.Context, string, string, bool, string) (bool, error) {
+	panic("injected storage panic")
+}
+
+// TestIssueCookie_PanickingRingLoadAfterLoginDoesNotEscape: IssueCookie loads
+// the ring after the handler created the session, so a panic in that read must
+// leave the handler's response (200 and the session cookie) intact, with no
+// token handed out, as an error does. Escaping, it became a 500 over a live
+// session the client never received (#2844, TestUndeliveredSessionSweep).
+func TestIssueCookie_PanickingRingLoadAfterLoginDoesNotEscape(t *testing.T) {
+	p := NewCSRFProtection(panickingKeyStore{}, false)
+	h := p.IssueCookie(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		exp := time.Now().Add(time.Hour)
+		SetSessionCookie(w, "new-session", &exp, false)
+		SetCSRFCookie(w, "random-handler-value", false)
+		w.WriteHeader(http.StatusOK)
+	}))
+	rr := httptest.NewRecorder()
+	require.NotPanics(t, func() {
+		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/auth/login", nil))
+	})
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Empty(t, csrfCookiesIn(rr), "no ring, no token: the handler's random value is dropped")
+	assert.Nil(t, p.ring.Load())
+}
+
 // TestIssueCookie_ClearedSessionKeepsHandlerCookies: logout clears both
 // cookies and IssueCookie must not put a token back.
 func TestIssueCookie_ClearedSessionKeepsHandlerCookies(t *testing.T) {
