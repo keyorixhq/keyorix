@@ -9,4 +9,4 @@
   in as that administrator without the IdP signing key and without its local MFA. Accounts
   already linked by external id are unchanged. Guarded by
   `internal/core/sso_email_link_admin_refused_test.go` (SAML and OIDC). Upgrade note:
-  `docs/upgrading.d/sso-email-link-refuses-admin.md`.
+  section "SSO no longer links a local administrator by its email" in `docs/UPGRADING.md`.
