@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,11 +13,11 @@ import (
 	"github.com/keyorixhq/keyorix/internal/cryptoinventory"
 )
 
-// Review finding (#3754): `admin backup` archives the Shamir provider's share
-// files (keyfiles.Registry), which are plaintext shares. With threshold-many of
-// them in the archive the KEK can be rebuilt from the archive alone, so the
-// backup asset must not be credited as AES-256-GCM; it fails closed and warns.
-func TestCryptoInventoryHandler_BackupWithShamirShareFilesFailsClosed(t *testing.T) {
+// FABLE-INFOSEC-CLAIMS-1 D-A: `admin backup` leaves the Shamir share files out
+// of the archive (keyfiles.BackupRegistry), so a shamir install's backup asset
+// is credited like any other and carries no plaintext-shares warning. Before,
+// the archive held the shares (#3754) and the asset failed closed.
+func TestCryptoInventoryHandler_BackupWithShamirShareFilesNotArchived(t *testing.T) {
 	f := newCryptoInvFixture(t)
 	dir := t.TempDir()
 	f.cfg.Storage.Encryption.KeyProvider = config.KeyProviderConfig{Type: "tpm",
@@ -38,11 +37,8 @@ func TestCryptoInventoryHandler_BackupWithShamirShareFilesFailsClosed(t *testing
 		}
 	}
 	require.NotNil(t, backup, "backup asset missing")
-	assert.NotEqual(t, "AES-256-GCM", backup.Algorithm, "plaintext share files in the archive: its encryption cannot be credited")
-	assert.NotEqual(t, cryptoinventory.LevelLow, backup.Risk.Level, "fail closed")
-	warned := false
+	assert.NotContains(t, backup.Notes, "Shamir", "the archive no longer carries share files")
 	for _, w := range env.Data.Warnings {
-		warned = warned || strings.Contains(w, "Shamir KEK share file")
+		assert.NotContains(t, w, "Shamir KEK share file", "no share files are archived: %v", env.Data.Warnings)
 	}
-	assert.True(t, warned, "the plaintext shares in backups must be warned about: %v", env.Data.Warnings)
 }

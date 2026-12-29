@@ -223,9 +223,16 @@ func dirOrFileExists(root, p string) bool {
 
 func loadPathRefExceptions(t testing.TB) map[string]bool {
 	t.Helper()
-	b, err := os.ReadFile(codePathExceptions)
+	return loadPathExceptionsFrom(t, codePathExceptions)
+}
+
+// loadPathExceptionsFrom reads one `path<TAB>reason` exceptions file (same format for the
+// document guard and the comment guard).
+func loadPathExceptionsFrom(t testing.TB, file string) map[string]bool {
+	t.Helper()
+	b, err := os.ReadFile(file)
 	if err != nil {
-		t.Fatalf("read %s: %v", codePathExceptions, err)
+		t.Fatalf("read %s: %v", file, err)
 	}
 	out := map[string]bool{}
 	for n, line := range strings.Split(string(b), "\n") {
@@ -234,10 +241,10 @@ func loadPathRefExceptions(t testing.TB) map[string]bool {
 		}
 		f := strings.Split(line, "\t")
 		if len(f) != 2 || strings.TrimSpace(f[0]) == "" || strings.TrimSpace(f[1]) == "" {
-			t.Fatalf("%s:%d: want path<TAB>reason with a non-empty reason, got %q", codePathExceptions, n+1, line)
+			t.Fatalf("%s:%d: want path<TAB>reason with a non-empty reason, got %q", file, n+1, line)
 		}
 		if _, dup := out[f[0]]; dup {
-			t.Fatalf("%s:%d: duplicate exception %q", codePathExceptions, n+1, f[0])
+			t.Fatalf("%s:%d: duplicate exception %q", file, n+1, f[0])
 		}
 		out[f[0]] = false // flips to true when a document needs it
 	}

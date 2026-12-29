@@ -16,7 +16,9 @@ package core
 //  2. the in-chain marker system.audit_deployment_bound naming the id;
 //  3. with a checkpoint key: a fresh checkpoint and high-water mark signed
 //     under the id (the same checks as every checkpoint write), the
-//     authenticated retention anchor re-signed under the id, and the stored
+//     authenticated retention anchor re-signed under the id (a compare-and-set
+//     against the value read before; a purge that moved it meanwhile makes the
+//     mint retry, errAuditDeploymentAnchorMoved), and the stored
 //     verification state re-saved under the id and the new checkpoint.
 //
 // After step 2 the offline verifier holds every newest artifact to its v3 form
@@ -42,6 +44,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -50,6 +53,16 @@ import (
 // errAuditDeploymentMintLost: another replica stored an id first; this
 // transaction wrote nothing.
 var errAuditDeploymentMintLost = errors.New("another replica minted the audit deployment id first")
+
+// errAuditDeploymentAnchorMoved: a retention purge stored a new retention
+// anchor after the mint read it; the transaction wrote nothing and the mint
+// is retried (auditDeploymentMintAttempts) over the new anchor.
+var errAuditDeploymentAnchorMoved = errors.New("a retention purge moved the retention anchor during the binding")
+
+// auditDeploymentMintAttempts bounds the retries of a mint that lost its
+// retention anchor to a purge; past it the mint refuses and the next start
+// tries again.
+const auditDeploymentMintAttempts = 3
 
 // AuditDeploymentBinding reports what BindAuditDeployment found or did.
 type AuditDeploymentBinding struct {
@@ -74,8 +87,11 @@ func newAuditDeploymentID() (string, error) {
 // adoptAuditDeploymentID reads the audit_deployment_id row and binds this
 // process to it. It returns a problem (the seal binding is then untrusted)
 // for a malformed row or one naming another id than the process is bound to.
-// A missing row never unbinds a bound process: the offline verifier reports
-// the missing row of a bound trail.
+// An unbound process first holds the row to the newest in-chain binding
+// marker (auditDeploymentMarkerProblem), so a row replaced before this
+// process's first adoption is caught as well. A missing row never unbinds a
+// bound process: the offline verifier reports the missing row of a bound
+// trail.
 func (c *KeyorixCore) adoptAuditDeploymentID(ctx context.Context) (string, error) {
 	row, found, err := c.storage.GetSystemMetadata(ctx, auditDeploymentIDKey)
 	if err != nil || !found {
@@ -83,6 +99,14 @@ func (c *KeyorixCore) adoptAuditDeploymentID(ctx context.Context) (string, error
 	}
 	if !validAuditDeploymentID(row) {
 		return "the audit_deployment_id row is malformed", nil
+	}
+	c.auditSealMu.Lock()
+	unbound := c.auditDeploymentID == ""
+	c.auditSealMu.Unlock()
+	if unbound {
+		if problem, err := c.auditDeploymentMarkerProblem(ctx, row); err != nil || problem != "" {
+			return problem, err
+		}
 	}
 	c.auditSealMu.Lock()
 	defer c.auditSealMu.Unlock()
@@ -95,6 +119,58 @@ func (c *KeyorixCore) adoptAuditDeploymentID(ctx context.Context) (string, error
 			auditDeploymentFingerprint(row), auditDeploymentFingerprint(c.auditDeploymentID)), nil
 	}
 	return "", nil
+}
+
+// auditDeploymentMarkerReadLimit bounds the marker read; an install writes one
+// marker per mint, so a page this size holds every marker of a real trail.
+const auditDeploymentMarkerReadLimit = 100
+
+// auditDeploymentMarkerProblem compares row with the id the newest in-chain
+// binding marker (the highest event id, as the offline verifier reads it)
+// names. It returns a problem when the marker names another id or none. No
+// marker (a retention purge removed it, or a row written outside the mint)
+// leaves nothing to compare: the row is adopted as before, and the offline
+// verifier holds the artifacts to it.
+func (c *KeyorixCore) auditDeploymentMarkerProblem(ctx context.Context, row string) (string, error) {
+	evt := auditDeploymentBoundEvent
+	markers, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{Action: &evt, PageSize: auditDeploymentMarkerReadLimit, Count: storage.AuditCountNone})
+	if err != nil {
+		return "", fmt.Errorf("read the deployment binding marker: %w", err)
+	}
+	var newest *models.AuditEvent
+	for _, m := range markers {
+		if newest == nil || m.ID > newest.ID {
+			newest = m
+		}
+	}
+	if newest == nil {
+		return "", nil
+	}
+	named, ok := auditDeploymentFromMarker(newest.Description)
+	if !ok {
+		return fmt.Sprintf("audit event #%d, the deployment binding marker, names no readable deployment id", newest.ID), nil
+	}
+	if named != row {
+		return fmt.Sprintf("the audit_deployment_id row names deployment %s, but the binding marker (audit event #%d) names %s (the row was replaced)",
+			auditDeploymentFingerprint(row), newest.ID, auditDeploymentFingerprint(named)), nil
+	}
+	return "", nil
+}
+
+// auditDeploymentFromMarker reads the id back from a marker description
+// (auditDeploymentBoundText), as internal/auditverify.deploymentFromMarker
+// does: the last "(deployment <id>)" at the end of the text.
+func auditDeploymentFromMarker(desc string) (string, bool) {
+	const open = "(deployment "
+	rest, ok := strings.CutSuffix(desc, ")")
+	if !ok {
+		return "", false
+	}
+	_, id, ok := strings.CutLast(rest, open)
+	if !ok {
+		return "", false
+	}
+	return id, validAuditDeploymentID(id)
 }
 
 // adoptAuditDeploymentIDInto adopts the stored id, recording its problem as
@@ -156,6 +232,14 @@ func (c *KeyorixCore) BindAuditDeployment(ctx context.Context) (*AuditDeployment
 			return nil
 		}
 		refused, err := c.mintAuditDeploymentLocked(ctx, res)
+		for attempt := 1; errors.Is(err, errAuditDeploymentAnchorMoved); attempt++ {
+			if attempt == auditDeploymentMintAttempts {
+				refused, err = fmt.Sprintf("%v in each of %d attempts", errAuditDeploymentAnchorMoved, attempt), nil
+				break
+			}
+			log.Printf("audit deployment binding: %v; binding again over the new anchor", errAuditDeploymentAnchorMoved)
+			refused, err = c.mintAuditDeploymentLocked(ctx, res)
+		}
 		if res.Fingerprint == "" {
 			// Another replica may have stored an id meanwhile (on SQLite the
 			// lock is per process): adopt it rather than fail.
@@ -196,7 +280,16 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 	var cp *models.AuditCheckpoint
 	var anchor *storage.AuditChainAnchor
 	var st *auditVerifyState
+	// The stored anchor as read before the candidate authenticates it: the
+	// re-signed anchor replaces exactly this value (a compare-and-set), so a
+	// retention purge that stores a newer one meanwhile (it does not take the
+	// checkpoint lock) is never overwritten with the older anchor.
+	var anchorRaw string
+	var anchorFound bool
 	if keyed {
+		if anchorRaw, anchorFound, err = c.storage.GetSystemMetadata(ctx, auditRetentionAnchorKey); err != nil {
+			return "", err
+		}
 		// Everything is authenticated under the unbound (v2) binding first.
 		if cp, anchor, err = c.auditCheckpointCandidate(ctx); err != nil {
 			if errors.Is(err, ErrAuditCheckpointRefused) {
@@ -220,6 +313,11 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 		}
 	}
 
+	// Tests interleave a retention purge here, between the reads above and
+	// the transaction below.
+	if err := c.deploymentMintHook("read"); err != nil {
+		return "", err
+	}
 	id, err := newAuditDeploymentID()
 	if err != nil {
 		return "", err
@@ -259,9 +357,27 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 		if err := c.deploymentMintHook("marker"); err != nil {
 			return err
 		}
+		if keyed && anchor == nil {
+			// No anchor to re-sign: the row must still be as read, or a first
+			// purge stored an unbound anchor meanwhile and the mint binds again
+			// over it. On PostgreSQL the marker append above holds the lock the
+			// purge takes, so this read is ordered against it.
+			cur, found, err := tx.GetSystemMetadata(ctx, auditRetentionAnchorKey)
+			if err != nil {
+				return fmt.Errorf("re-read the retention anchor: %w", err)
+			}
+			if found != anchorFound || cur != anchorRaw {
+				return errAuditDeploymentAnchorMoved
+			}
+		}
 		if anchor != nil {
-			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak); err != nil {
+			val := c.signedAuditRetentionAnchorValue(anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak)
+			swapped, err := tx.CompareAndSetSystemMetadata(ctx, auditRetentionAnchorKey, anchorRaw, anchorFound, val)
+			if err != nil {
 				return fmt.Errorf("re-sign the retention anchor: %w", err)
+			}
+			if !swapped {
+				return errAuditDeploymentAnchorMoved
 			}
 			if err := c.deploymentMintHook("anchor"); err != nil {
 				return err
