@@ -80,7 +80,6 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'project.updated': 'Project updated',
     'project.deleted': 'Project deleted',
     'project.restored': 'Project restored',
-    'project.environment_seed_failed': 'Project created, environments could not be created',
     'user.created': 'User created',
     'user.updated': 'User updated',
     'user.deleted': 'User deleted',

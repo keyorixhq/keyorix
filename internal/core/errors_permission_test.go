@@ -181,7 +181,7 @@ func TestEverySoDBlockedRefusalIsTyped(t *testing.T) {
 	const src = `package p
 func a() error { return fmt.Errorf("cannot x: a separation-of-duties violation with %q", p) }
 func b() error { return wrapSoDPermissionDenied(fmt.Errorf("cannot x: a separation-of-duties violation with %q", p)) }`
-	cal, err := parser.ParseFile(fset, "cal.go", src, 0)
+	cal, err := parser.ParseFile(fset, "calibration", src, 0)
 	require.NoError(t, err)
 	require.Len(t, untypedSoDRefusals(fset, cal), 1)
 }
