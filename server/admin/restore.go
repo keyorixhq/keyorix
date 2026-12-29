@@ -1884,8 +1884,7 @@ func withoutArchivedShamirShares(cfg *config.Config, keyFiles []backupfmt.KeyFil
 	}
 	liveHashes := map[string]bool{}
 	for _, p := range shares {
-		// #nosec G304 -- a share path from the operator's own config, SafePath-checked by ShamirSharePaths
-		if data, rerr := os.ReadFile(p); rerr == nil && len(data) > 0 {
+		if data, rerr := secretenv.ReadRegularFile("Shamir share", p); rerr == nil && len(data) > 0 {
 			sum := sha256.Sum256(data)
 			liveHashes[hex.EncodeToString(sum[:])] = true
 		}
