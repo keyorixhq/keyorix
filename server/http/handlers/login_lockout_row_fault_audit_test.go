@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"bytes"
+	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"testing"
@@ -83,4 +86,32 @@ func TestLogin_PreVerdictPanicIsAuditedAsNotEvaluated(t *testing.T) {
 	assert.Zero(t, pSlots, "the slot is returned before the verdict (#6246)")
 	assert.Equal(t, eTypes, pTypes, "the panic must leave the audit record its error kind leaves")
 	assert.Equal(t, eMsgs, pMsgs)
+}
+
+// TestLogin_PreVerdictPanicValueIsLoggedOnOneLine: the pre-verdict audit above
+// carries the recovered panic value into LogAuthNotEvaluated's SECURITY log
+// line. The value is attacker-influenced storage text, so a newline in it must
+// not start a forged log line of its own (CWE-117, SEC-LOG-PANIC-1): it is
+// rendered through besteffort.OneLine, never with a raw %v.
+func TestLogin_PreVerdictPanicValueIsLoggedOnOneLine(t *testing.T) {
+	var buf bytes.Buffer
+	prevOut, prevFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(prevOut)
+		log.SetFlags(prevFlags)
+	})
+
+	env := newLockoutOracleEnv(t)
+	env.fs.Arm(&faultstorage.FaultSpec{Method: "GetUserByUsername", NthCall: 1, Kind: faultstorage.KindPanic, Err: errors.New("x\nSECURITY: forged")})
+	w := env.postLogin(t, lockoutOracleTestPassword)
+	httpx.DrainBackgroundGoroutines()
+	require.True(t, env.fs.Fired())
+	require.Equal(t, http.StatusInternalServerError, w.Code, "calibration: a pre-verdict panic keeps the Recovery 500")
+	require.Contains(t, buf.String(), "storage panic before the password was compared", "calibration: the pre-verdict audit log line was written")
+
+	for line := range strings.SplitSeq(buf.String(), "\n") {
+		assert.False(t, strings.HasPrefix(line, "SECURITY: forged"), "a newline in the recovered value forged a log line: %q", line)
+	}
 }

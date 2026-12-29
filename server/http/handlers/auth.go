@@ -149,7 +149,7 @@ func (h *AuthHandler) loginReleasingOnPanic(ctx context.Context, req *core.Login
 		if rec := recover(); rec != nil {
 			if !verdict.Reached() {
 				h.returnLoginSlot(ctx, slot)
-				cause := fmt.Errorf("storage panic before the password was compared: %v", rec)
+				cause := fmt.Errorf("storage panic before the password was compared: %s", besteffort.OneLine(rec))
 				goSafe(func() { h.coreService.LogAuthNotEvaluated(context.Background(), req.Username, req.IPAddress, cause) }) // #nosec G118
 			}
 			panic(rec)
