@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -144,7 +145,7 @@ func (w *crashWorld) server(dir, pass string) *soakServer {
 func observe(api *soakAPI, ids []uint) map[uint]string {
 	o := map[uint]string{}
 	for _, id := range ids {
-		code, data, err := api.do(http.MethodGet, fmt.Sprintf("/api/v1/secrets/%d?include_value=true", id), nil)
+		code, data, err := api.doRetryTimeout(http.MethodGet, fmt.Sprintf("/api/v1/secrets/%d?include_value=true", id), nil)
 		switch {
 		case err != nil:
 			o[id] = "<transport-error>"
@@ -240,12 +241,32 @@ func (w *crashWorld) bootAndObserve(dir, pass string, ids []uint) (obs map[uint]
 		return nil, false, srv.logTail()
 	}
 	api := newSoakAPI(srv.baseURL())
-	code, _, err := api.do(http.MethodPost, "/auth/login", map[string]string{"username": soakAdminUser, "password": soakAdminPassword})
+	code, data, err := api.doRetryTimeout(http.MethodPost, "/auth/login", map[string]string{"username": soakAdminUser, "password": soakAdminPassword})
 	if err != nil || code != http.StatusOK {
 		return nil, false, fmt.Sprintf("login failed code=%d err=%v", code, err)
 	}
-	api.login(w.t)
+	var d struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(data, &d); err != nil || d.Token == "" {
+		return nil, false, fmt.Sprintf("login returned no token: %s", data)
+	}
+	api.token = d.Token
 	return observe(api, ids), true, ""
+}
+
+// doRetryTimeout is do, repeated once when the first attempt hit the client
+// timeout (a loaded host answering slower than soakAPI's 5 s). Only that class is
+// retried: a transport failure that is not a timeout (refused, reset) and every
+// HTTP status come back from the first attempt, so a wrong verdict is never
+// given a second chance and a server that really hangs still times out twice.
+func (a *soakAPI) doRetryTimeout(method, path string, body any) (int, json.RawMessage, error) {
+	code, data, err := a.do(method, path, body)
+	var ne net.Error
+	if err != nil && errors.As(err, &ne) && ne.Timeout() {
+		return a.do(method, path, body)
+	}
+	return code, data, err
 }
 
 func copyTree2(t *testing.T, src, dst string) {

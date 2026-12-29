@@ -221,7 +221,7 @@ func (a *soakAPI) do(method, path string, body any) (int, json.RawMessage, error
 
 func (a *soakAPI) login(t *testing.T) {
 	t.Helper()
-	code, data, err := a.do(http.MethodPost, "/auth/login", map[string]string{"username": soakAdminUser, "password": soakAdminPassword})
+	code, data, err := a.doRetryTimeout(http.MethodPost, "/auth/login", map[string]string{"username": soakAdminUser, "password": soakAdminPassword})
 	if err != nil || code != http.StatusOK {
 		t.Fatalf("login after restart failed (code=%d err=%v): the admin account must survive a kill -9", code, err)
 	}
