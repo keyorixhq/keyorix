@@ -136,6 +136,11 @@ func (fx *requestEchoPGFixture) newPGRun(t testing.TB, seed []byte, allow *canar
 	}
 	t.Cleanup(drainAllBackgroundGoroutines)
 	c := newEchoPGCore(fx.world, fx.enc)
+	// The database is shared and stays open, so a running last-used timer keeps
+	// this run's core and router alive until it fires, and its flush would write
+	// into the next run's reset database. Stop it (final flush) while the run
+	// still owns the database.
+	t.Cleanup(func() { c.StopLastUsed(context.Background()) })
 	if !c.SecretValueEncryptionActive() {
 		t.Fatalf("INVALID RUN: encryption inactive")
 	}

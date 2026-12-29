@@ -8,7 +8,6 @@ package core
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -115,8 +114,16 @@ func TestNamedLockOverlap_EnvironmentSecretGuard_ConcurrentWriteTransactions_Pos
 
 // The race itself, for the restore: both replicas' named locks are lost (each
 // takes its lock sessions in its own other database), and a restore of a
-// soft-deleted secret races the deletion of its environment, many trials. No
-// trial may leave the secret active in the deleted environment.
+// soft-deleted secret races the deletion of its environment. RACE-INTERLEAVE-1:
+// forced rather than the 150 blind trials this used to run (1 in 40 hit the
+// window on the pre-fix tree). Replica A's restore is parked at its
+// secret_nodes UPDATE (environment checked live, transaction open) before
+// replica B's delete starts. Without the restore's in-transaction environment
+// key, B row-locks the environment, counts no active secret (A has not
+// written), and parks at its environments DELETE; A then restores and B
+// deletes on its stale count: an active secret in a deleted environment. With
+// it, B waits on A's key and never reaches its DELETE while A is parked
+// (Degraded); after A commits, B counts the restored secret and refuses.
 func TestNamedLockOverlap_RestoreSecretVsDeleteEnvironment_LostLocksRace_Postgres(t *testing.T) {
 	t.Parallel()
 	base := pgTestDSN(t)
@@ -130,28 +137,32 @@ func TestNamedLockOverlap_RestoreSecretVsDeleteEnvironment_LostLocksRace_Postgre
 	dsn := pgMigratedDatabaseDSN(t, base)
 	admin := pgOpen(t, dsn)
 	setup := NewKeyorixCore(localstore.NewLocalStorage(admin))
-	replicaA, replicaB := lostLockCore(pgOpen(t, dsn)), lostLockCore(pgOpen(t, dsn))
-	const trials = 150 // the restore's window is a few statements wide: 1 in 40 hit it on the pre-fix tree
-	orphans := 0
-	for i := range trials {
-		proj := &models.Project{Name: fmt.Sprintf("race-%d", i)}
-		require.NoError(t, admin.Create(proj).Error)
-		env := &models.Environment{Name: "prod", ProjectID: proj.ID}
-		require.NoError(t, admin.Create(env).Error)
-		s, err := setup.CreateSecret(context.Background(), &CreateSecretRequest{Name: "s", Value: []byte("v"), ProjectID: proj.ID, EnvironmentID: env.ID, Type: "generic", CreatedBy: "test"})
-		require.NoError(t, err)
-		require.NoError(t, setup.DeleteSecret(context.Background(), s.ID))
-		raceReplicas(t, func() error {
-			return replicaA.RestoreSecret(context.Background(), 0, s.ID)
-		}, func() error {
-			return replicaB.DeleteEnvironment(context.Background(), env.ID)
-		})
-		var envs, active int64
-		require.NoError(t, admin.Model(&models.Environment{}).Where("id = ?", env.ID).Count(&envs).Error)
-		require.NoError(t, admin.Model(&models.SecretNode{}).Where("environment_id = ? AND status = 'active'", env.ID).Count(&active).Error)
-		if envs == 0 && active > 0 {
-			orphans++
-		}
-	}
-	require.Zero(t, orphans, "%d/%d trials left a restored secret active in a deleted environment", orphans, trials)
+	dbA, dbB := pgOpen(t, dsn), pgOpen(t, dsn)
+	replicaA, replicaB := lostLockCore(dbA), lostLockCore(dbB)
+	proj := &models.Project{Name: "race"}
+	require.NoError(t, admin.Create(proj).Error)
+	env := &models.Environment{Name: "prod", ProjectID: proj.ID}
+	require.NoError(t, admin.Create(env).Error)
+	s, err := setup.CreateSecret(context.Background(), &CreateSecretRequest{Name: "s", Value: []byte("v"), ProjectID: proj.ID, EnvironmentID: env.ID, Type: "generic", CreatedBy: "test"})
+	require.NoError(t, err)
+	require.NoError(t, setup.DeleteSecret(context.Background(), s.ID))
+
+	spA := newSyncPoint(t, dbA, "RestoreSecret", "update", "secret_nodes")
+	spB := newSyncPoint(t, dbB, "DeleteEnvironment", "delete", "environments")
+	res := runInterleavingTimeout(t, orderABAcAa, spA, spB, func() error {
+		return replicaA.RestoreSecret(context.Background(), 0, s.ID)
+	}, func() error {
+		return replicaB.DeleteEnvironment(context.Background(), env.ID)
+	}, raceInterleaveArrival)
+	t.Logf("%s", res)
+
+	require.True(t, spA.fired(), "replica A must be parked between its environment check and its restore, or B never raced inside the window")
+	var envs, active int64
+	require.NoError(t, admin.Model(&models.Environment{}).Where("id = ?", env.ID).Count(&envs).Error)
+	require.NoError(t, admin.Model(&models.SecretNode{}).Where("environment_id = ? AND status = 'active'", env.ID).Count(&active).Error)
+	envLive := envs == 1
+	require.False(t, !envLive && active > 0, "a restored secret was left active in a deleted environment (A: %v, B: %v)", res.ErrA, res.ErrB)
+	require.NoError(t, res.ErrA, "replica A checked first on a live environment and must win")
+	require.True(t, envLive, "the environment must survive: B's delete counts the secret A restored")
+	require.ErrorContains(t, res.ErrB, "active secret", "replica B's delete counts the secret A made active")
 }

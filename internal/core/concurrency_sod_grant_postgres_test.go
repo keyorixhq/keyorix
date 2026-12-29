@@ -96,13 +96,26 @@ func TestConcurrency_AssignUserRole_CrossReplicaPostgres_SoDBypass(t *testing.T)
 	dbB := pgOpen(t, dsn)
 	coreB := NewKeyorixCore(localstore.NewLocalStorage(dbB))
 
-	res := raceReplicas(t,
+	// RACE-INTERLEAVE-1: forced, not a blind barrier (whose verdict depended on
+	// the scheduler putting both replicas inside the window). Replica A is
+	// parked at its user_roles INSERT -- its SoD check passed, its transaction
+	// is open -- before replica
+	// B starts. Unserialized, B checks a target that still lacks roleA, reaches
+	// its own INSERT, and both commit. Serialized (the named lock, or the
+	// in-transaction row lock plus re-check of sodUserGrantFence), B cannot
+	// reach its INSERT while A is parked: the driver reports Degraded, releases
+	// A, and B's re-check then sees roleA and refuses.
+	spA := newSyncPoint(t, dbA, "AssignUserRole", "create", "user_roles")
+	spB := newSyncPoint(t, dbB, "AssignUserRole", "create", "user_roles")
+	res := runInterleavingTimeout(t, orderABAcAa, spA, spB,
 		func() error { return coreA.AssignUserRole(ctx, bootRes.User.ID, target.ID, roleA.ID, Scope{}, false) },
 		func() error { return coreB.AssignUserRole(ctx, bootRes.User.ID, target.ID, roleB.ID, Scope{}, false) },
+		raceInterleaveArrival,
 	)
-
-	t.Logf("grant A (roles.assign) result: %v", res.ErrA)
-	t.Logf("grant B (secrets.delete) result: %v", res.ErrB)
+	t.Logf("%s", res)
+	require.True(t, spA.fired(), "replica A must be parked between its check and its write, or B never raced inside the window")
+	require.NoError(t, res.ErrA, "replica A checked first on a clean target and must win")
+	assert.ErrorContains(t, res.ErrB, "separation-of-duties violation", "replica B must be refused by the SoD check, run after A's grant committed")
 
 	// Verify from a fresh connection, independent of either racing replica.
 	verifierDB := pgOpen(t, dsn)
