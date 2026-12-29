@@ -4336,6 +4336,457 @@ with `--trusted-root` and `--tag`: the exit code is then 0 only when the signatu
 `checksums.txt` was verified, 1 when it is missing or bad, and 2 when `--trusted-root` is not
 given. See [verifying releases](operator/verifying-releases.md#requiring-the-signature).
 
+## 6zzzzzn. ACME certificates are served (`server.certificates.source: acme`, schema epoch 12, DEK rotation protocol 4)
+
+**What changes.** With `server.certificates.source: acme` the single-binary server obtains and
+renews its own certificate from an ACME CA (ADR-126 §2.6): Let's Encrypt when
+`server.certificates.acme.directory_url` is empty, or an internal ACME CA such as step-ca. Both
+listeners serve it (one identity; gRPC with TLS serves the same certificate). For Docker the
+documented path stays Caddy (the `tls` profile). Configs without the block, or with another
+source, are unchanged.
+
+- **Names.** The certificate covers exactly `server.certificates.names`: DNS names with a domain.
+  An IP address, `localhost` or a single-label name is refused at start, and so is a legacy
+  `server.http.tls.domains` entry that is not in `names`. `server.http.tls.auto_cert` must be off
+  (source acme replaces it).
+- **Challenge.** With `server.http.port: 443` the CA validates TLS-ALPN-01 on the HTTPS listener.
+  On any other port the server binds an HTTP-01 helper on port 80 of `server.http.host`; it
+  answers only `/.well-known/acme-challenge/` and redirects the rest to HTTPS. If it cannot bind
+  port 80 the server refuses to start and says how to fix it. The start-up log names the active
+  challenge.
+- **Account binding.** For a CA that requires external account binding, set
+  `KEYORIX_ACME_EAB_KEY_ID` and `KEYORIX_ACME_EAB_HMAC_KEY` (or their `_FILE` forms), or
+  `server.certificates.acme.eab_key_id_file` and `eab_hmac_key_file`, never half in each place.
+  The HMAC key file must be 0600 or 0400 and owned by the server user. Neither value is logged.
+- **Air-gapped build.** An empty `directory_url` (Let's Encrypt) and the public ACME CAs (Let's
+  Encrypt, ZeroSSL, Google Trust Services, Buypass, SSL.com, DigiCert, Sectigo) are refused at
+  start; an internal `directory_url` is accepted. The internal CA's root must be trusted by the
+  host's system store, because the server checks the directory's TLS certificate against it.
+- **Failure behaviour.** The server never serves a self-signed certificate in place of the ACME
+  one. Until the first certificate is obtained, HTTPS handshakes for the name fail, and the log
+  says why on every retry (1 minute, backing off to 30). A failed renewal keeps the cached
+  certificate (renewal starts a third of the certificate's lifetime before expiry, at most 30
+  days: 30 days for a 90-day certificate, 8 hours for step-ca's default 24-hour one), and the log
+  reports `RENEWAL OVERDUE` every hour until it succeeds. Each obtained certificate writes a `tls.acme_certificate_obtained`
+  audit record (domain, notAfter, directory host) before it is stored or served.
+- **Replicas.** The ACME account and certificates are kept in the database (new `acme_cache`
+  table), encrypted under the DEK, so every replica serves the one certificate. Replicas take
+  turns: one orders or renews and the others wait for its result, serving the still-valid cached
+  certificate meanwhile (a replica started during another's renewal serves it at once). Source
+  acme therefore needs encryption enabled.
+- **`admin init`** answers "From the internet at a public domain" (option 3, or
+  `--certificates acme --name <domain> [--acme-email] [--acme-directory-url]`) with this source,
+  bound to `0.0.0.0:443`. **`admin tls status`** shows the directory host, the challenge and each
+  certificate's expiry.
+
+**Schema epoch 12.** The `acme_cache` table is additive. The compatibility floor stays at 3, so an
+epoch-11 binary still starts against the database. It ignores the table and does not serve
+source acme.
+
+**DEK rotation protocol 4.** `admin encryption rotate` now also re-encrypts `acme_cache`. A
+database served by this release records protocol 4, so an older admin binary (protocol 3) refuses
+to rotate it rather than wiping the key the ACME entries are sealed under. Rotate with an admin
+binary at least as new as the servers.
+
+**Example: `demo.keyorix.com` on the public internet.** Point the DNS record of the domain at the
+host and open port 443 to the internet. Then:
+
+```
+keyorix-server admin init --certificates acme --name demo.keyorix.com --acme-email ops@keyorix.com
+sudo setcap cap_net_bind_service=+ep "$(command -v keyorix-server)"   # or run it as a service allowed to bind 443
+keyorix-server
+keyorix-server admin tls status
+```
+
+The written config contains:
+
+```yaml
+server:
+  certificates:
+    source: acme
+    names:
+      - "demo.keyorix.com"
+    acme:
+      email: "ops@keyorix.com"
+  http:
+    host: "0.0.0.0"
+    port: "443"
+```
+
+To try it without Let's Encrypt's production rate limits, set
+`directory_url: "https://acme-staging-v02.api.letsencrypt.org/directory"` first; browsers do not
+trust staging certificates. Switching `directory_url` back to production obtains a new
+certificate: cache entries are kept per directory.
+
+## 6zzzzzo. Audit trail deployment binding: v3 formats (dormant)
+
+This release teaches the server and `keyorix-server admin verify-audit` the deployment-bound (v3) forms of
+the audit checkpoint signature, the high-water mark, the retention anchor, the verification state row
+and the exported anchor (`deployment_id`), for #5291: two deployments that share key files (a copied
+KEK, an archive restored on a second host) could authenticate each other's checkpoints and anchors.
+
+The format is dormant until a later release mints a deployment id (DEPLOYBIND-2). Until then nothing
+writes a v3 artifact, every existing checkpoint, anchor and state row verifies exactly as before, and
+no operator action is needed. What changes now:
+
+- `verify-audit` adds a not_proven line: the audit trail is not bound to a deployment, so the
+  checkpoints and anchors of another deployment that shares these key files would authenticate.
+- `verify-audit --deployment-id <id>` pins the expected deployment. Given for a trail that is not bound
+  (every trail today), the verdict is BROKEN; do not pass it until your deployment has an id.
+- Once an id is minted, a trail that carries the binding marker reads BROKEN for any checkpoint,
+  high-water mark, state row or anchor of another deployment, or one from before the binding put back.
+  Anchors exported before the binding (no `deployment_id`) are still cross-checked, with a warning.
+
+## 6zzzzzp. The server refuses to start with encryption off
+
+**What changes.** `keyorix-server` no longer starts with `storage.encryption.enabled: false`,
+or with no `storage.encryption.enabled` at all (false is its default), unless the config also
+sets `storage.encryption.insecure_disable_encryption_at_rest: true`. Before, it started with
+one start-up warning (`Encryption is disabled`) and stored secret values, dynamic-secret
+admin DSNs, dynamic-secret lease credentials and notification channel URLs in clear
+(REDTEAM D-6).
+
+**What you see.** Exit status 78, and on stderr:
+
+```
+encryption at rest: storage.encryption.enabled is false or not set: the database would store secret values, dynamic-secret admin DSNs, dynamic-secret lease credentials and notification channel URLs in clear ...
+```
+
+`keyorix-server admin diagnose --config <path>` reports the same as
+`[FAIL] encryption at rest`.
+
+**Who is affected.** Only installs that run with encryption off. A config written by
+`keyorix-server admin init`, the Helm chart, and the shipped Docker and dev configs all set
+`enabled: true` and are not affected. Check yours with
+`grep -A3 'encryption:' keyorix.yaml`.
+
+**What to do.**
+
+- **An existing install whose database was created with encryption off:** add the key and
+  start again; nothing else changes.
+
+  ```yaml
+  storage:
+    encryption:
+      enabled: false
+      insecure_disable_encryption_at_rest: true
+  ```
+
+  Do **not** switch such an install to `enabled: true`. There is no in-place conversion:
+  secret versions written in clear are refused as unreadable once encryption is on
+  (`secret version <id> is not encrypted; encryption is enabled`). To move to encryption, set
+  up a new install with `enabled: true` and `keyorix-server admin encryption init`, then
+  create the secrets in it again.
+- **A development or test setup:** add the key, or turn encryption on (`enabled: true`, then
+  `keyorix-server admin encryption init`).
+- **A config that already sets `enabled: true`:** nothing to do.
+
+With the key set, the server still logs
+`WARNING: storage.encryption.insecure_disable_encryption_at_rest is in effect` at every start
+and records it in the audited security posture, as before.
+
+## 6zzzzzq. Environment purge removes the environment's grants, configs and leases; revoked leases lose their stored credential
+
+**What changes.**
+
+- **Environment delete.** Deleting an environment revokes the `active` dynamic-secret leases of
+  its configs against their target databases right after the delete, and writes one
+  `dynamic_secret.environment_cascade_revoke` audit event. A lease whose target drop fails stays
+  `revoke_failed`, and the expired-lease sweep retries it. The configs are not disabled.
+- **Environment purge.** When the retention run purges an environment that was deleted on its
+  own, it now also deletes the role grants scoped to it (users, groups, machine identities, the
+  legacy grants with no project included), its dynamic-secret configs, the leases of the
+  environment or of those configs, and its rotation policies, in one transaction. Access-review
+  items keep naming the environment. An environment is held back while any of its leases is
+  `active` or `revoke_failed`, or while any secret or folder still names it; a later run takes it
+  once they are gone. The retention run now purges secrets before environments.
+- **Upgrade step.** At start the migration empties `credential_enc` and `credential_meta` of every
+  lease whose status is `revoked`. Nothing reads them; earlier versions kept the issued password
+  there, and backups and key sweeps carried it.
+
+**What to do.** Nothing. The upgrade step is safe during a rolling upgrade: it touches only
+revoked leases, which no version reads. A lease that a node still on the older version revokes
+during the rollout keeps its credential until an upgraded node starts again. Restart one
+upgraded node after the rollout to clear those too.
+
+**Rows left by earlier environment purges.** Earlier versions deleted only the environment row,
+so a server that has purged an environment still holds its grants, configs, leases and rotation
+policies, and restore refuses its backups. Every environment purge now also deletes the rows that
+name an environment id with no environment row, so the first retention run after the upgrade
+cleans them. A lease that is still `active` or `revoke_failed`, and the config it names, are kept
+until the expired-lease sweep revokes the lease; the next run takes both.
+
+**Backups.** A backup taken after an environment purge now restores. A backup taken before the
+upgrade, on a server that had already purged an environment, is still refused by restore's
+dangling-reference check: take a new backup after the first retention run on the new version.
+
+## 6zzzzzr. Admin force-logout ends MFA step-up grants; a step-up needs its session live
+
+Two behaviour changes, both under ADR-135 D3:
+
+- `POST /api/v1/users/{id}/revoke-sessions` (admin force-logout) now also deletes every MFA
+  step-up grant of the user, the restricted-secret read grant and the re-authentication grant.
+  Before, the grants survived for the rest of their window (15 minutes by default) and a
+  personal access token of the user could still read restricted secrets. After a force-logout
+  the user, or a token of the user, needs a new step-up before the next restricted read. If the
+  grant delete fails, the sessions are kept and the request answers 500; retry it. The
+  `account.sessions_revoked` audit description now ends with "their step-up grants were ended".
+- A step-up with a recovery code presented through a session (`POST /api/v1/auth/mfa/stepup`)
+  is refused when that session was logged out or force-logged-out while the code was being
+  checked. A TOTP code or a passkey presented this way was already refused (the session stamp
+  failed). The client sees the same answer as for a wrong code, the attempt counts toward the
+  step-up lockout like one, the recovery code is spent, and the denial is audited as
+  `mfa.error` with the cause in the server log. Step-ups by a personal access token or API key
+  carry no session and are unchanged.
+
+No configuration is involved and nothing has to be done on upgrade. Scripts that read the
+`account.sessions_revoked` description verbatim need the new wording.
+
+## 6zzzzzs. Schema epoch 18: machine tokens record the user who issued them, and an offboarding view lists what a principal issued
+
+**Who is affected.** Every install, at the schema level. Administrators who
+offboard users or retire machine identities get a new read-only view.
+
+**What changes.**
+
+- The upgrade adds one nullable column, `issued_by_user_id`, to the machine-token
+  table (`machine_identity_credentials`), and indexes it. It also adds an index on
+  the lease table's existing `issued_by_user_id` column.
+- The schema epoch moves to 18. The compatibility floor stays at 16, so a binary
+  of the previous release still starts against an upgraded database. That binary
+  ignores the new column, and the tokens it issues record no issuer.
+- **There is no backfill.** Machine tokens issued before the upgrade have no
+  recorded issuer, and neither do leases issued before schema epoch 17. The new
+  view attributes such items to nobody and never lists them. They stay revocable
+  through the existing routes.
+- `GET /api/v1/users/{id}/issued-credentials` (optional `?project_id=`),
+  `GET /api/v1/projects/{id}/members/{userId}/issued-credentials` and
+  `GET /api/v1/projects/{id}/machine-identities/{machineId}/issued-credentials`
+  list the live leases and the unrevoked, unexpired machine tokens a principal
+  issued. Each item names the existing route that revokes it. An item is listed
+  only if the caller could already see it through the existing routes.
+- Suspending, deleting or removing a user from a project still revokes none of
+  these items automatically.
+
+**What to do.** Nothing at upgrade time. Add the view to your leaver process; see
+[docs/operator/offboarding.md](operator/offboarding.md). For items created
+before the upgrade, use the per-config lease list, the per-machine token list and
+the audit log, as described there.
+
+## 6zzzzzt. A machine token issued without a lifetime expires after 90 days
+
+**What changes.** `POST /api/v1/projects/{id}/machine-identities/{mid}/tokens` (and the gRPC
+`IssueMachineToken`, `keyorix machine token issue`, and the web form) with no lifetime, or
+`expires_in_days: 0`, now issues a token that expires **90 days** after issuance. Before, it
+issued a token that never expired (ADR-030, Amendment 2026-12-24).
+
+- **A token that never expires** must be asked for: JSON `"never_expires": true`, gRPC
+  `never_expires = true`, CLI `--never-expires`, or "Never expires" in the web form's lifetime
+  select.
+- **`never_expires` with `expires_in_days` > 0** is refused with 400 (gRPC `InvalidArgument`); the
+  CLI refuses `--never-expires --expires-in-days N` before sending anything.
+- **Tokens already issued do not change.** A never-expiring token issued before the upgrade stays
+  never-expiring until it is rotated or revoked.
+
+**What to do.** Automation that issues machine tokens and relies on them never expiring must send
+`never_expires: true` (or `--never-expires`), or better, rotate before the expiry the answer
+returns in `expires_at`. To find existing never-expiring tokens, list a machine's tokens: the
+ones without `expires_at` never expire.
+
+## 6zzzzzu. AWS connections in FIPS mode now offer the hybrid post-quantum key exchange
+
+**What changes.** Only when Keyorix runs with Go's FIPS 140-3 mode on (`GODEBUG=fips140=on` or
+`fips140=only`): connections to AWS (Secrets Manager, IAM, KMS, STS, S3 and the credential
+endpoints) now offer X25519MLKEM768 first, as every other outbound connection already did, instead of
+only P-256, P-384 and P-521. All of these groups are FIPS-approved; plain X25519 is still not offered.
+Without FIPS mode nothing changes.
+
+**Who should check.** Deployments in FIPS mode that send AWS traffic through a TLS-inspecting proxy or
+firewall which rejects ML-KEM key shares. Such a device would already break every other outbound
+connection; if it does, the connection fails at the handshake. See docs/post-quantum-transport.md.
+
+## 6zzzzzv. `admin validate --posture` warns about the Azure Key Vault KEK wrap
+
+**What changes.** With encryption on and `azure-kms` as the key provider or one of its fallbacks,
+`keyorix-server admin validate --posture` prints one more line under
+`WARN (not counted toward the exit code)`, saying the KEK is wrapped with RSA-OAEP-256 and is not
+quantum-resistant. Deviations, informational lines and the exit code are unchanged. Other key
+providers print nothing new.
+
+**Who should check.** Scripts that compare the posture output line by line. To remove the warning,
+use a key provider with a symmetric wrap (`aws-kms`, `gcp-kms`, `tpm`, `password`, `shamir`);
+support for an Azure Managed HSM symmetric key is deferred (ADR-143).
+
+## 6zzzzzw. Encrypted secret exports print a not-quantum-resistant note; the inventory lists them
+
+**What changes.** `keyorix secret export --format encrypted-json` (also selected by `--encrypt-for`)
+prints one more line on stderr:
+
+    NOTE: this encrypted export protects its key with RSA only and is not quantum-resistant: ...
+
+Standard output, the file and the exit code are unchanged. The crypto inventory and its CBOM gain one
+always-present asset, `secret-export` (class `export-encryption`, RSA-OAEP-256), scored
+quantum-vulnerable, so `summary.total` and `summary.quantum_vulnerable` each grow by one.
+
+**Who should check.** Scripts that treat any stderr output of `secret export` as a failure, and
+dashboards or alerts keyed to the inventory's asset or quantum-vulnerable counts.
+
+## 6zzzzzx. `admin restore` ends archived credentials and refuses a BROKEN archive before install
+
+**What changes.**
+
+- **Credentials.** After a restore every user signs in again (TOTP and WebAuthn enrolments
+  stay), and every personal access token, machine credential and service-account token the
+  archive carried is revoked. Unused MFA recovery codes are marked used and unused setup links
+  expire. Dynamic-secret leases are not touched. `--keep-credentials` restores them as
+  archived (for a move from SQLite to PostgreSQL, say) and records
+  `admin.restore_credentials_kept`.
+- **Audit chain.** The archive's chain is verified before install. BROKEN is refused (exit 1,
+  nothing installed, the target left as it was); before, the archive was installed and the
+  command exited 1 afterwards. The line reads `verify-audit on the restored database:
+  <VERDICT> -- checked before install`.
+- **No checkpoint key.** A restore that cannot derive the audit-checkpoint key is refused.
+  `--forensic-keyless-verify` restores with a keyless check and records
+  `admin.restore_forensic_keyless_verify`.
+- **`--recover`** after a crash no longer re-runs the verification (it ran before install). A
+  journal left by an older binary still gets the after-install check.
+
+**What to do.** Plan to reissue machine credentials and tokens after a disaster-recovery
+restore, or pass `--keep-credentials` when the move must keep them. Scripts that grepped
+`do not trust this restore` should grep `refusing to restore: the archive's audit chain is
+BROKEN` instead. See [restore-failure-modes.md](operator/restore-failure-modes.md).
+
+## 6zzzzzy. SCIM manages only the groups it created
+
+SCIM group endpoints (`/scim/v2/Groups`) now act only on groups that the SCIM create path (`POST /scim/v2/Groups`) made. Every other group is native. A SCIM token gets `404` on any native group, exactly as for an id that does not exist, and `GET /scim/v2/Groups` does not list native groups. This applies to reads, rename (`PUT`/`PATCH`), member changes and `DELETE`. Before this change, a SCIM token could rename or delete any group and read its name (#5370, #5363).
+
+**Every existing group becomes native.** The upgrade adds `groups.scim_managed` (default `false`) and backfills nothing. It does not guess from the audit log, because rows there can be missing. That includes groups your IdP created before the upgrade. Restoring a backup taken before this release has the same effect: every group in it is native. After the upgrade, the IdP gets `404` when it updates one of those groups. If it then tries to re-create the group, it gets `409` because the name is taken. Nothing is renamed or deleted in either case.
+
+**Adopting a group the IdP should manage.** Decide which groups the IdP owns. To find candidates, look for groups that have a `scim.group_provisioned` audit event:
+
+```sql
+SELECT id, event_time, description FROM audit_events
+WHERE event_type = 'scim.group_provisioned' ORDER BY event_time;
+```
+
+A row there is a hint, not proof: the group may since have been taken over by hand. With the server stopped, mark each adopted group:
+
+```sql
+UPDATE groups SET scim_managed = true WHERE id = <group id>;
+```
+
+Then restart the server. On the next sync the IdP manages that group again: its name, members that SCIM provisioned, and deletion. Members added natively are still never touched by SCIM. Adopting a group gives the IdP the power to rename and delete it, so adopt only groups the IdP should own. To hand a group back, set `scim_managed = false` the same way.
+
+**Schema epoch 14.** One defaulted column is added (`groups.scim_managed`). A rolling upgrade is safe, but until every replica runs this release, older replicas still let SCIM act on native groups, and groups they create through SCIM are native.
+
+## 6zzzzzz. SSO account binding: the SSO subject is the identity (schema epoch 19)
+
+**What changed.** An account now records the SSO identity that owns it, the provider and
+the subject (new columns `users.sso_provider` and `users.sso_subject`, schema epoch 19).
+An SSO login finds its account by that owner first. A verified email (OIDC
+`email_verified: true`, SAML `insecure_trust_saml_asserted_email`) is used **once**: to
+bind an account that has no SSO owner yet, a local account or one SCIM provisioned. After
+that only the bound provider and subject enter the account.
+
+Before, two cases let a different identity in:
+
+- an account SCIM provisioned (its `externalId` is the IdP's, not `sso:...`) was never
+  bound, so every trusted provider that asserted its address signed in to it;
+- an account bound to one subject was entered by another subject of the same provider that
+  asserted the same address.
+
+Both are now refused. The browser gets the same text as an unknown identity ("no Keyorix
+account matches this SSO identity"), so the refusal does not reveal that the account
+exists. The audit log gets an `auth.sso_bound_elsewhere_refused` row (failed), and the
+server log a line naming the account id, the provider and the reason, never the address
+or the subject:
+
+```
+SECURITY: SSO login via provider <name> refused for existing user <id>: the account is bound to another SSO provider; an administrator unlink (POST /api/v1/users/<id>/unlink-sso) is required before another identity can bind it
+```
+
+The SCIM `externalId` is kept: binding a SCIM account writes only the owner columns, so SCIM
+goes on managing it. Accounts bound before this release (their `external_id` is
+`sso:<provider>:<subject>`) are read as bound to that identity; nothing is backfilled.
+
+**Unlink.** An administrator removes an account's SSO owner with
+
+```
+curl -X POST -H "Authorization: Bearer $TOKEN" https://keyorix.example.com/api/v1/users/<id>/unlink-sso
+```
+
+It needs `users.write` and the admin-rank ceiling (an administrator cannot unlink an account
+that holds a role above their own), writes an `auth.sso_unlinked` row with the administrator
+as actor, and answers `409` when the account has no SSO owner. The next SSO login with the
+account's verified email binds it again. Unlink does not end the account's sessions; suspend
+the account as well if the old identity must lose access now. An account whose `external_id`
+is in the `sso:` scheme (every account bound by SSO and every JIT-created account) keeps a
+placeholder `sso::unlinked:<id>` there: it stays SSO-managed, with no local-password sign-in
+and no administrator password reissue, until an SSO login binds it again. Unlink never turns
+an account into a local one.
+
+**An IdP migration that changes subjects needs an unlink.** When you move to a new IdP, or
+the IdP reissues subjects (a new tenant, a NameID format change), every bound account is
+bound to the old subject, and the new one is refused. Unlink each affected account before
+its users sign in through the new provider (`GET /api/v1/users` lists them; the owner is
+not in the list output, so unlink every SSO user of the old provider).
+
+**SCIM accounts with an administrator-tier role are not bound by email.** The
+administrator rule of the earlier release (an IdP may not take over an account that holds
+an administrator-tier role through an email match) now covers SCIM-provisioned accounts
+too, because signing a SCIM account in by email is now a binding. A SCIM-provisioned
+administrator who signed in through SSO before this release has no SSO owner recorded,
+so their next SSO login is refused with an `auth.sso_link_admin_refused` row. To let such an
+administrator sign in by SSO, either remove the administrator-tier role, let them sign in
+once (this binds the account), and grant the role again; or give them a separate,
+non-administrator SSO account and keep the administrator account for administration.
+
+**Unverified email on new accounts (`insecure_idp_administers_email`).** An account
+`auto_provision` creates from an assertion whose email is not verified (an OIDC id_token
+without `email_verified`, or any SAML assertion from a provider without
+`insecure_trust_saml_asserted_email`) now gets no email of record, so it can no longer hold
+another person's address. Before, it stored the asserted address. If your IdP sends no
+`email_verified` claim but users cannot change their own address there, set
+`sso.providers[].insecure_idp_administers_email: true` for that provider to keep the old
+behaviour (see `docs/configuration.d/sso__providers__insecure_idp_administers_email.md`).
+Accounts created before the upgrade keep their address.
+
+**Rolling upgrade and downgrade.** The compatibility floor stays 16: an epoch-16, 17 or 18 replica
+ignores the new columns and applies the old rule for as long as it runs, so the new rule
+holds once every replica runs this release. A downgrade to epoch 16 or 17 keeps working; accounts
+bound while on epoch 19 then behave as before (a SCIM account bound only in the new columns
+is again unbound for the older binary).
+
+## 6zzzzzza. Passkeys: the origin must match a configured `rp_origins` entry exactly
+
+**What changed.** Every passkey ceremony (registration, second-factor login, step-up
+re-authentication, passwordless login) now accepts the origin in the browser's client data
+only when it is exactly one of `webauthn.rp_origins`, as WebAuthn asks (§7.1 step 9, §7.2
+step 13). Only the ASCII letters of scheme and host compare without case. A ceremony whose
+origin differs in any other way (a path, user info, a query or fragment, a trailing dot, an
+explicit default port such as `:443`, another port or scheme, a non-ASCII character) is
+refused like any failed ceremony: the same answer to the browser, a `webauthn.failed` audit
+row, no passkey written and no session created. A browser never sends any of these forms for
+a page it shows, so passkey users are not affected.
+
+**Configured origins are normalised at start.** Each `rp_origins` entry is brought into the
+form a browser sends: scheme and host lower-cased, one trailing `/` removed, the default port
+(`:443` for https, `:80` for http) removed, an IPv6 host written in its short form. So
+`https://Keyorix.Example.com/` and `https://keyorix.example.com:443` keep working as
+`https://keyorix.example.com`.
+
+**A value that is not an origin now refuses start.** An `rp_origins` entry with a path
+(`https://keyorix.example.com/app`), user info, a query or fragment, a trailing dot in the
+host, a non-ASCII character (write an internationalised name in its `xn--` form), an empty or
+out-of-range port, or a scheme other than http or https stops the server at start with:
+
+```
+failed to init WebAuthn: webauthn rp_origin "https://keyorix.example.com/app" is not an origin: must hold only scheme://host[:port], found "/app" after the host (expected scheme://host[:port], e.g. https://app.example.com)
+```
+
+Before the upgrade, check the list and remove any path from it: an origin is only
+`scheme://host[:port]`, also when Keyorix is served under a path prefix.
+
 ## 7. Rollback
 
 The step-by-step version, with the commands verified on v0.96.1 → v0.96.3 (Docker

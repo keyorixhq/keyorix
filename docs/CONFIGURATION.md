@@ -1009,6 +1009,34 @@ line `Schema compatibility floor: re-checked every …` states the effective val
 The check cannot be turned off: the maximum bounds how long an old replica can
 keep serving after a newer one declared the schema unsafe for it.
 
+### `storage.encryption.insecure_disable_encryption_at_rest`
+
+`storage.encryption.insecure_disable_encryption_at_rest` (bool, default `false`) lets
+`keyorix-server` start with `storage.encryption.enabled` false or not set. Without it the
+server refuses to start (exit 78, `encryption at rest: ...`) and
+`keyorix-server admin diagnose` prints `[FAIL] encryption at rest`.
+
+```yaml
+storage:
+  encryption:
+    enabled: false
+    insecure_disable_encryption_at_rest: true
+```
+
+With encryption off, the database stores these in clear: secret values, dynamic-secret admin
+DSNs, dynamic-secret lease credentials and notification channel URLs. MFA enrolment is
+refused. Anyone who can read the database file or a backup of it can read all of them.
+
+Set the key only for development and tests, or for an existing install whose database was
+created without encryption (see the upgrade note *The server refuses to start with encryption
+off*). Setting it changes nothing else: the server still logs
+`WARNING: storage.encryption.insecure_disable_encryption_at_rest is in effect` at every start
+and records the setting in the audited security posture. With `enabled: true` the key has no
+effect, and the server logs a warning asking you to remove it.
+
+`admin` commands (`admin encryption init`, `admin migrate`, `admin validate`, ...) load a
+config with encryption off whether or not the key is set; only the server start refuses.
+
 ## Encryption & KEK providers
 
 Envelope encryption (ADR-004): a per-process **DEK** encrypts secrets/tokens and
@@ -3392,6 +3420,38 @@ provider whose name contains `:` or is another provider's name followed by `:`.
 Turn it on when your IdP pushes SCIM deactivations and you want them to offboard SSO
 users. Keep it off when the SCIM token is less trusted than the IdP itself: with it on,
 whoever holds the token can disable these accounts.
+
+### `sso.providers.insecure_idp_administers_email`
+
+`sso.providers[].insecure_idp_administers_email` (bool, default `false`) says that this
+identity provider administers the email addresses it asserts, so an address it sends
+without proof of verification may still be stored on an account it creates just in time.
+
+```yaml
+sso:
+  providers:
+    - name: okta
+      auto_provision: true
+      insecure_idp_administers_email: true
+```
+
+With the key off (the default), an account that `auto_provision` creates from an
+assertion whose email is not verified gets **no email of record**: the provider and
+subject alone identify it. "Not verified" means an OIDC id_token without
+`email_verified: true` (several enterprise IdPs omit the claim), or any SAML assertion
+from a provider without `insecure_trust_saml_asserted_email`. An administrator can set
+the address later (`keyorix user update`). Without this rule, an IdP user whose token
+carried a colleague's address held that address in Keyorix, and its real owner could no
+longer get an account or bind one by it.
+
+With the key on, the asserted address is stored on the new account, as before this key
+existed. Turn it on only when users cannot choose or change their own address at the IdP.
+
+The key never lets an unverified address find or bind an existing account; only a
+verified email does that, once, for an account with no SSO owner (see "SSO account
+binding" in the upgrade note `docs/upgrading.d/sso-subject-binding.md`). With the key on,
+the server logs a `SECURITY:` line at start-up naming the setting, and it is reported
+among the insecure settings in effect.
 
 ## membership
 
