@@ -15,13 +15,13 @@
 # raise the row in the PR that causes it and say why. Refresh the measured values
 # with `scripts/edge/footprint.sh --print`.
 darwin/arm64	full	85200000	66700
-darwin/arm64	airgap	63800000	-
+darwin/arm64	airgap	67500000	-
 linux/amd64	full	90500000	-
-linux/amd64	airgap	67300000	-
+linux/amd64	airgap	71100000	-
 linux/arm64	full	82500000	-
-linux/arm64	airgap	62100000	-
+linux/arm64	airgap	65700000	-
 linux/arm	full	84800000	-
-linux/arm	airgap	63800000	-
+linux/arm	airgap	67500000	-
 # 2026-12-07: linux/amd64 airgap raised 63,200,000 -> 66,000,000. CI measured 63,799,456 on main (the web UI is embedded in the CI build) and
 # 63,852,704 with go-sql-driver/mysql v1.11.0, so the old row was already about 600 KB short; only PRs touching go.mod run release-dry-run, which is
 # why nobody saw it. About 3% headroom. The planned BINARY-SIZE work (BACKLOG) is where this number should go back down.
@@ -39,4 +39,4 @@ linux/arm	airgap	63800000	-
 # 2026-12-26: linux/arm airgap raised 61,000,000 -> 61,500,000. merge_group runs of #6076, #6149 and #6162 failed edge-builds at 61,014,176 (14 KB over the row; the 2026-12-24 row was set at 60,555,424). Ordinary growth across several merges while edge-builds was skipped (it only runs on go.mod PRs), not an accidental link-in and not caused by one PR. About 0.8% headroom.
 # 2026-12-26: linux/amd64 airgap raised 66,000,000 -> 66,600,000. CI measured 66,044,064 on the INFOSEC-SIGN-FORMAT-1 PR (44 KB over the row). The PR itself adds 12,288 bytes (local linux/amd64 airgap build: 64,303,264 with the PR vs 64,290,976 on main), so main was already about 32 KB over: ordinary growth across several merges while edge-builds was skipped (it only runs on go.mod PRs). Not an accidental link-in. About 0.8% headroom.
 # 2026-12-29: darwin/arm64 airgap raised 61,300,000 -> 61,800,000 and linux/arm64 airgap 59,600,000 -> 60,100,000. merge_group edge-builds of #6213, #6216 and #6227 measured 61,323,202 and 59,637,920 (23 KB and 38 KB over; #6216 is the pgx v5.14.1 bump, intended dependency growth) on top of ordinary growth across several merges while edge-builds was skipped (it only runs on go.mod PRs). Not an accidental link-in. About 0.8% headroom.
-# 2026-12-29: all four airgap rows raised to the CI-measured value plus about 4% (rounded up to 100 KB): darwin/arm64 61,800,000 -> 63,800,000 (measured 61,323,394), linux/amd64 66,600,000 -> 67,300,000 (64,626,848), linux/arm64 60,100,000 -> 62,100,000 (59,637,920), linux/arm 61,500,000 -> 63,800,000 (61,341,856). Reason: the airgap rows were raised six times between 12-24 and 12-29 with about 0.8% headroom and burned it in 2-4 days each time (main grows about 114 KB/day on darwin/arm64 airgap, 0.19%/day); 26 merge_group runs failed on 12-28/29 until #6251 landed. About 4% still catches a real link-in (the cloud SDKs are 19-25 MB, the full rows keep 5.7-6.5%), but not a small accidental one; revisit if the rows move again within two weeks.
+# 2026-12-29: all four airgap rows raised to the CI-measured value plus about 10% (rounded up to 100 KB): darwin/arm64 61,800,000 -> 67,500,000 (measured 61,323,394), linux/amd64 66,600,000 -> 71,100,000 (64,626,848), linux/arm64 60,100,000 -> 65,700,000 (59,637,920), linux/arm 61,500,000 -> 67,500,000 (61,341,856). Reason: the airgap rows were raised six times between 12-24 and 12-29 with about 0.8% headroom and burned it in 2-4 days each time (main grows about 114 KB/day on darwin/arm64 airgap, 0.19%/day); 26 merge_group runs failed on 12-28/29 until #6251 landed. This guard is a tripwire for an accidental link-in (the cloud SDKs are 19-25 MB, the full rows keep 5.7-6.5%), not a size target; 10% (about 6 MB) still catches that and leaves ordinary growth about 7 weeks at today's rate. The edge size claim itself is not measured yet (idle RSS on linux/arm64 is the number that matters: see the edge footprint plan).
