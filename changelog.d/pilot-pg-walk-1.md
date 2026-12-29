@@ -5,3 +5,5 @@
 ### Fixed
 
 - `scripts/migrate/sqlite-to-pg-check.sh`: the kill -9 leg no longer fails after a correct `admin restore --recover` because the key directory's `dek.lock` is present.
+- `scripts/drills/kek-archive.sh`: a refused restore is expected to add exactly one `admin.restore_refused` audit event, not to leave the chain unchanged.
+- `scripts/drills/key-rotation.sh`: step E reads the recorded `dek.rotation_protocol` instead of pinning 2.
