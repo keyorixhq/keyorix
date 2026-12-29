@@ -10,6 +10,12 @@ describe('eventLabel', () => {
         expect(eventLabel('invitation.accept_signed_in')).toBe('Invitation accepted by a signed-in user');
     });
 
+    it('labels project.environment_seed_failed as a project that came out short of environments', () => {
+        expect(eventLabel('project.environment_seed_failed')).toBe(
+            'Project created, environments could not be created'
+        );
+    });
+
     it('falls back to a humanized name, never a raw identifier', () => {
         expect(eventLabel('widget.frobnicated')).toBe('Widget frobnicated');
     });
