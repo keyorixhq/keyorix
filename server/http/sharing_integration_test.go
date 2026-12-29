@@ -325,7 +325,7 @@ func TestSharingHTTPIntegration(t *testing.T) {
 			data := response["data"].(map[string]any)
 			assert.Equal(t, "write", data["permission"])
 			// #6125: the translated text, not the raw catalog key
-			assert.Equal(t, "Share updated successfully", response["message"])
+			assert.Equal(t, "Share permission updated successfully", response["message"])
 		})
 
 		// Step 6: List all shares for current user
