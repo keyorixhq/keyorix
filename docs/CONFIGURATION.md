@@ -3165,20 +3165,27 @@ Two SAML-only opt-outs, both off by default:
 
 ### Offboarding an SSO / JIT account
 
-**Disabling a user at the IdP, or deactivating them over SCIM, does not offboard a JIT or
-SSO-claimed account.** Do not tell a customer that SSO or SCIM "handles offboarding" for
-these accounts. What is true today:
+**Disabling a user at the IdP does not offboard a JIT or SSO-claimed account, and a SCIM
+deactivation does not either unless the provider has opted in** (`sso.providers[].scim_offboarding`,
+default `false`, see [below](#ssoprovidersscim_offboarding)). Do not tell a customer that SSO
+or SCIM "handles offboarding" for these accounts without that key. What is true today:
 
 - **SCIM-managed accounts are offboarded.** For an account SCIM provisioned, a SCIM
   `active=false` or `DELETE` revokes every session and every PAT in the same transaction
   (SCIM-3 and SCIM-4 in the threat model, pinned by `TestUpdateSCIMUser_DeactivateRevokesPATs`
   and `TestDeprovisionSCIMUser_RevokesSessionAndPAT`). Nothing below applies to them.
-- **Group 1: `sso:` accounts are not SCIM-managed.** An account created just-in-time by an
-  SSO sign-in, or a native account claimed by one, carries `external_id`
-  `sso:<provider>:<sub>`. Every SCIM entry point refuses it (decision #3493), so a SCIM
-  deactivation or `DELETE` for it changes nothing and revokes nothing. This includes users
-  at a customer that runs SCIM, if they signed in through SSO before the SCIM push reached
-  them.
+- **Group 1: `sso:` accounts are not SCIM-managed, unless the provider opts in.** An
+  account created just-in-time by an SSO sign-in, or a native account claimed by one,
+  carries `external_id` `sso:<provider>:<sub>`. By default every SCIM entry point refuses it
+  (decision #3493), so a SCIM deactivation or `DELETE` for it changes nothing and revokes
+  nothing. This includes users at a customer that runs SCIM, if they signed in through SSO
+  before the SCIM push reached them. With `sso.providers[].scim_offboarding: true` on the
+  provider that owns the account, SCIM `active=false` (`PUT` or `PATCH`) and `DELETE` do
+  deactivate or delete it and revoke its sessions, step-up grants and PATs; nothing else
+  about it is writable over SCIM (no email or `displayName` change, no reactivation, no
+  group membership, and the last administrator is never deactivated). The key is per
+  provider and off by default, so an upgraded install behaves as before until an operator
+  sets it. Details: [`sso.providers.scim_offboarding`](#ssoprovidersscim_offboarding).
 - **Group 2: an SSO-only install gets no IdP-driven offboarding at all.** Nothing at the IdP
   reaches Keyorix: there is no SCIM push, no back-channel logout, no single logout and no
   scheduled re-check of the IdP account. Disabling the user at the IdP only stops their
@@ -3198,7 +3205,8 @@ these accounts. What is true today:
   user logging out at the IdP, or an administrator killing their IdP session, does not end
   the Keyorix session.
 
-For groups 1 to 3, the credentials stay valid until one of these happens:
+For groups 1 to 3 (for group 1, when the provider has not set `scim_offboarding`), the
+credentials stay valid until one of these happens:
 
 - a Keyorix administrator suspends, deactivates or deletes the user (below). This is the only
   complete step: it blocks the local login of an SSO-linked administrator too, and revokes
@@ -3209,12 +3217,17 @@ For groups 1 to 3, the credentials stay valid until one of these happens:
   as a weakened setting; see [session](#session)). It is the existing install-wide key and caps
   every session, native and SSO alike; there is no SSO-only key yet
   (`sso.session_absolute_ttl` is only proposed, see below). It bounds sessions only, not PATs
-  and not the local password.
+  and not the local password;
+- for group 1 only, the IdP pushes a SCIM deactivation or `DELETE` and the provider has
+  `scim_offboarding: true`.
 
 What an operator must do today:
 
 1. Make "disable the account in Keyorix" a step of the leaver process, for every `sso:`
-   account (commands below). Do not rely on the IdP, or on SCIM, for these accounts.
+   account (commands below). Do not rely on the IdP for these accounts, nor on SCIM unless
+   the provider sets `scim_offboarding: true` and the IdP actually pushes the deactivation
+   (an SSO-only install has no SCIM push, and an SSO-linked global administrator keeps local
+   sign-in either way).
 2. For an SSO-linked global administrator, whose local sign-in stays open, there is no
    setting or command that removes it while the user stays active: `keyorix user
    force-password-reset` is **not** a mitigation (the user still authenticates and then sets
@@ -3222,12 +3235,16 @@ What an operator must do today:
 3. Keep `session.absolute_ttl` at its 12h default or lower (do not set it to `"0"`), and give
    PATs of SSO users short expiries.
 
-What is planned, none of it implemented yet (design:
-[jit-offboarding.md](design/jit-offboarding.md), follow-ups F1 to F4): a per-provider opt-in
-for SCIM to deactivate `sso:` accounts, an SSO session and PAT bound measured from the last
-IdP sign-in (`sso.session_absolute_ttl`, `sso.pat_max_idp_age`), refusing local login for
-`sso:` accounts, and OIDC back-channel logout. Each needs a product decision recorded in the
-design note (NA-1 to NA-3) before it is built.
+Of the four follow-ups in [jit-offboarding.md](design/jit-offboarding.md), two are built and
+two are not:
+
+- built: the per-provider opt-in for SCIM to deactivate and delete `sso:` accounts (F2,
+  `sso.providers[].scim_offboarding`), and refusing local sign-in for `sso:` accounts that
+  hold no global administrator role (F3, group 3 above);
+- not built, nothing in the server reads or implements them: a bound on an SSO session and
+  PAT measured from the last IdP sign-in (F1: `sso.session_absolute_ttl`,
+  `sso.pat_max_idp_age`) and OIDC back-channel logout (F4). Do not plan a leaver process
+  around either.
 
 The inactivity sweep (`keyorix user suspend-inactive --days N`, `SuspendInactiveUsers`) is
 **not scheduled**: nothing in the server runs it (its only caller is the on-demand
