@@ -304,6 +304,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'environment.secrets_copy_started': 'Environment secrets copy started',
     'machine_identity.classified': 'Machine identity reclassified',
     'machine_identity.token_classified': 'Machine token reclassified',
+    'machine_identity.token_lifetime_capped': 'Agent token expiry lowered to the 90-day limit',
     'machine_identity.migrated_from_user': 'User migrated to a machine identity',
     'pat.created': 'Personal access token created',
     'pat.revoked': 'Personal access token revoked',
