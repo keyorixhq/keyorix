@@ -32,7 +32,7 @@ const maxResponseBytes = 16 << 20
 // Auth: POST /auth/login returns {"data":{"token": "..."}} AND sets the
 // kx_session/csrf_token cookies (server/http/handlers/auth.go's Login). This
 // client deliberately uses ONLY the bearer token, on a cookie jar-free
-// http.Client, never the cookies -- server/middleware/csrf.go's RequireCSRF
+// http.Client, never the cookies -- server/middleware/csrf.go's CSRFProtection.Require
 // only checks the X-CSRF-Token header when the SESSION COOKIE is present on
 // the request ("a pure-Bearer caller ... is immune to CSRF by construction");
 // carrying no cookie at all sidesteps CSRF entirely, exactly like a
