@@ -2,7 +2,7 @@
 // FuzzUpgradeInterrupted: skip-version upgrades from a database a released binary
 // wrote, migrated by this tree's code.
 //
-// FuzzUpgradeMigration (internal/core) replays three fixed databases. These two
+// TestUpgradeMigration (internal/core) replays three fixed databases. These two
 // targets add what that one cannot: generated state on top of a real old
 // schema (versions, renames in the folding-backfill shapes, grants, audit rows),
 // the releases either side of its three, an idempotence check over the whole

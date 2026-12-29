@@ -46,7 +46,7 @@ func legacyFuzzInputFor(t *testing.T, opKey, method string, nth int, kind faults
 			kindIdx = i
 		}
 	}
-	data := []byte{byte(opIdx), byte(methodIdx >> 8), byte(methodIdx), byte(nth - 1), byte(kindIdx)}
+	data := encodeLegacyFuzzOp(opIdx, methodIdx, nth, byte(kindIdx))
 	// Self-check: the bytes must decode back to the tuple we meant (opIdx and
 	// methodIdx are taken modulo the catalog/method counts).
 	d, ok := decodeFuzzOp(data)

@@ -433,7 +433,7 @@ func validateWebhookURL(raw string) error {
 	if err != nil {
 		return err
 	}
-	if net.ParseIP(u.Hostname()) != nil {
+	if netutil.ParseHostIP(u.Hostname()) != nil {
 		return nil // literal already vetted by parseWebhookURLLiteral
 	}
 	addrs, err := channelLookupIPAddr(context.Background(), u.Hostname())
@@ -473,7 +473,9 @@ func parseWebhookURLLiteral(raw string) (*url.URL, error) {
 	if u.Scheme != "https" {
 		return nil, fmt.Errorf("notification channel: URL must use https (got %q)", u.Scheme)
 	}
-	if ip := net.ParseIP(u.Hostname()); ip != nil && isChannelDisallowedIP(ip) {
+	// ParseHostIP, not net.ParseIP: the latter does not accept a zoned literal
+	// ([fe80::1%25eth0]), which would then pass this send-time check as a hostname.
+	if ip := netutil.ParseHostIP(u.Hostname()); ip != nil && isChannelDisallowedIP(ip) {
 		return nil, fmt.Errorf("notification channel: URL targets a private/link-local address; refusing internal destination")
 	}
 	return u, nil

@@ -38,7 +38,7 @@ require (
 	github.com/google/go-tpm-tools v0.4.11
 	github.com/google/uuid v1.6.0
 	github.com/googleapis/gax-go/v2 v2.27.0
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/keyorixhq/keyorix-sdks/go v0.3.0
 	github.com/klauspost/compress v1.20.5
 	github.com/mattermost/xml-roundtrip-validator v0.1.0

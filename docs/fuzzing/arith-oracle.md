@@ -97,7 +97,7 @@ The limits that are variables:
 
 | Site | Limit source | Harness |
 | --- | --- | --- |
-| `internal/backupfmt/reader.go:158` (`DrainGzip`) | `--max-entry-bytes` flag of `restore` (`server/admin/restore.go:167`) | `FuzzDrainGzipLimitArithmetic` (this PR) |
+| `internal/backupfmt/gzipdrain/gzipdrain.go` (`DrainGzip`) | `--max-entry-bytes` flag of `restore` (`server/admin/restore.go:167`) | `FuzzDrainGzipLimitArithmetic` (this PR) |
 | `internal/backupfmt/reader.go:194,259` (`readCapped`, streaming copy) | `--max-entry-bytes` and `--max-total-bytes` flags of `restore` | `FuzzReadCappedArithmetic` (this PR) covers `readCapped`; the line-259 copy shares the arithmetic but is not driven separately |
 | `pkg/bundleverify/bundleverify.go:756` (`streamComponent`) | manifest `size` field | `FuzzComponentSizeArithmetic` (this PR) |
 | `cli/internal/sigverify/sigverify.go:198` | parameter; every caller passes a constant | none needed |
@@ -106,7 +106,7 @@ The limits that are variables:
 
 | Kind | Target | Reference | Planted variant that the boundary seeds kill |
 | --- | --- | --- | --- |
-| stream size cap | `internal/backupfmt` `FuzzDrainGzipLimitArithmetic`, `FuzzReadCappedArithmetic` | accept/refuse from big-integer comparison | cap narrowed to `uint32` |
+| stream size cap | `internal/backupfmt/gzipdrain` `FuzzDrainGzipLimitArithmetic`, `internal/backupfmt` `FuzzReadCappedArithmetic` | accept/refuse from big-integer comparison | cap narrowed to `uint32` |
 | duration / TTL | `internal/core` `FuzzDynamicTTLArithmetic` | `seconds * 1e9` and the clamps in big integers | override ceiling removed |
 | pagination | `internal/core` `FuzzPageSecretsArithmetic` | window and page count in big integers | offset narrowed to `int32` |
 | manifest length field | `pkg/bundleverify` `FuzzComponentSizeArithmetic` | accepted iff declared size equals the entry length | declared size compared as `uint32` |

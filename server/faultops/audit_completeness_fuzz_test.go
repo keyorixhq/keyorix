@@ -135,79 +135,87 @@ func maxAuditEventID(w *faultWorld) uint {
 	return maxID
 }
 
-// FuzzAuditCompleteness is FUZZ-MECH M6. See the package doc comment above
-// for the exact properties asserted and why "exactly one" is not one of them.
-func FuzzAuditCompleteness(f *testing.F) {
+// TestAuditCompleteness is FUZZ-MECH M6, one subtest per opCatalog operation.
+// See the package doc comment above for the exact properties asserted and why
+// "exactly one" is not one of them.
+//
+// It was FuzzAuditCompleteness, whose only input was a uint8 selecting the
+// operation: the seeds already covered every operation, so fuzzing added no
+// cases, and from the 257th operation on the selector could not reach new
+// operations while the uint8 seed loop wrapped without failing. A sweep runs
+// every operation, at any catalogue size (OPIDX-WIDE-1).
+func TestAuditCompleteness(t *testing.T) {
 	if testing.Short() {
-		f.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
+		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
 	}
-	for i := range opCatalog {
-		f.Add(uint8(i))
-	}
+	// One reusable world for the whole sweep, reset per operation (the pattern
+	// of TestOpCatalog_SucceedsWithNoFaultArmed), instead of a fresh schema
+	// migration and key derivation for every operation.
+	w := buildReusableFaultWorld(t, nil)
+	for _, op := range opCatalog {
+		t.Run(op.Key, func(t *testing.T) {
+			ctx := context.Background()
+			w.resetForReuse(t, nil) // no fault armed -- this item is about audit completeness, not fault injection
 
-	f.Fuzz(func(t *testing.T, sel uint8) {
-		op := opCatalog[int(sel)%len(opCatalog)]
-		ctx := context.Background()
-		w := newFaultWorld(t, nil) // no fault armed -- this item is about audit completeness, not fault injection
+			var state any
+			var err error
+			if op.Setup != nil {
+				state, err = op.Setup(ctx, w)
+				if err != nil {
+					t.Skipf("op setup itself errored — not an audit-completeness finding: %v", err)
+				}
+			}
 
-		var state any
-		var err error
-		if op.Setup != nil {
-			state, err = op.Setup(ctx, w)
+			drainAllBackgroundGoroutines()
+			beforeMaxID := maxAuditEventID(w)
+			beforeCount := auditEventCount(w)
+
+			result, err := op.Execute(ctx, w, state)
 			if err != nil {
-				t.Skipf("op setup itself errored — not an audit-completeness finding: %v", err)
+				t.Skipf("execute returned a transport error (not an application error) for %s: %v", op.Key, err)
 			}
-		}
 
-		drainAllBackgroundGoroutines()
-		beforeMaxID := maxAuditEventID(w)
-		beforeCount := auditEventCount(w)
+			drainAllBackgroundGoroutines()
+			afterCount := auditEventCount(w)
 
-		result, err := op.Execute(ctx, w, state)
-		if err != nil {
-			t.Skipf("execute returned a transport error (not an application error) for %s: %v", op.Key, err)
-		}
-
-		drainAllBackgroundGoroutines()
-		afterCount := auditEventCount(w)
-
-		// Oracle 1: a successful call never writes zero audit events --
-		// except the reviewed, tracked entries in knownUnauditedOperations
-		// (see its own doc comment). A key NOT in that map is asserted on
-		// unconditionally, so any operation FAULTOPS-SPEED wires into
-		// opCatalog in the future that turns out unaudited fails this
-		// harness immediately, rather than silently joining an
-		// ever-growing, unreviewed gap.
-		if result.Success && afterCount == beforeCount {
-			if _, known := knownUnauditedOperations[op.Key]; !known {
-				t.Errorf("AUDIT-COMPLETENESS VIOLATION — %s succeeded (result=%+v) but wrote NO new AuditEvent row",
-					op.Key, result)
+			// Oracle 1: a successful call never writes zero audit events --
+			// except the reviewed, tracked entries in knownUnauditedOperations
+			// (see its own doc comment). A key NOT in that map is asserted on
+			// unconditionally, so any operation FAULTOPS-SPEED wires into
+			// opCatalog in the future that turns out unaudited fails this
+			// harness immediately, rather than silently joining an
+			// ever-growing, unreviewed gap.
+			if result.Success && afterCount == beforeCount {
+				if _, known := knownUnauditedOperations[op.Key]; !known {
+					t.Errorf("AUDIT-COMPLETENESS VIOLATION — %s succeeded (result=%+v) but wrote NO new AuditEvent row",
+						op.Key, result)
+				}
 			}
-		}
 
-		// Oracle 2: every new row's Success field agrees with what actually
-		// happened -- an audit trail that certifies the wrong outcome is
-		// worse than a missing one (oracle 1 already covers "missing").
-		for i, success := range newestAuditEventsSuccessField(w, beforeMaxID) {
-			if success == nil {
-				continue // Success defaults to true at the DB level (gorm:"default:true") but a nil pointer here just means "not set on this row" -- not itself a finding this oracle is sound to assert on, since some event types are documented as attribution-only, not outcome-carrying.
+			// Oracle 2: every new row's Success field agrees with what actually
+			// happened -- an audit trail that certifies the wrong outcome is
+			// worse than a missing one (oracle 1 already covers "missing").
+			for i, success := range newestAuditEventsSuccessField(w, beforeMaxID) {
+				if success == nil {
+					continue // Success defaults to true at the DB level (gorm:"default:true") but a nil pointer here just means "not set on this row" -- not itself a finding this oracle is sound to assert on, since some event types are documented as attribution-only, not outcome-carrying.
+				}
+				if *success != result.Success {
+					t.Errorf("AUDIT-COMPLETENESS VIOLATION — %s actually %s (result=%+v), but new AuditEvent row #%d recorded Success=%v",
+						op.Key, map[bool]string{true: "succeeded", false: "failed"}[result.Success], result, i, *success)
+				}
 			}
-			if *success != result.Success {
-				t.Errorf("AUDIT-COMPLETENESS VIOLATION — %s actually %s (result=%+v), but new AuditEvent row #%d recorded Success=%v",
-					op.Key, map[bool]string{true: "succeeded", false: "failed"}[result.Success], result, i, *success)
-			}
-		}
 
-		// Oracle 3: the audit hash chain always verifies, success or failure.
-		verification, err := w.core.VerifyAuditChain(ctx)
-		if err != nil {
-			t.Fatalf("VerifyAuditChain after %s: %v", op.Key, err)
-		}
-		if !verification.Valid {
-			t.Errorf("AUDIT-COMPLETENESS VIOLATION — audit chain failed to verify after %s: first broken id=%v (chained=%d, unchained=%d)",
-				op.Key, verification.FirstBrokenID, verification.ChainedEvents, verification.UnchainedEvents)
-		}
-	})
+			// Oracle 3: the audit hash chain always verifies, success or failure.
+			verification, err := w.core.VerifyAuditChain(ctx)
+			if err != nil {
+				t.Fatalf("VerifyAuditChain after %s: %v", op.Key, err)
+			}
+			if !verification.Valid {
+				t.Errorf("AUDIT-COMPLETENESS VIOLATION — audit chain failed to verify after %s: first broken id=%v (chained=%d, unchained=%d)",
+					op.Key, verification.FirstBrokenID, verification.ChainedEvents, verification.UnchainedEvents)
+			}
+		})
+	}
 }
 
 // TestKnownUnauditedOperationsAreRealCatalogKeys fails if
@@ -232,7 +240,7 @@ func TestKnownUnauditedOperationsAreRealCatalogKeys(t *testing.T) {
 
 // TestKnownUnauditedOperationsAreStillUnaudited is the reverse ratchet for
 // knownUnauditedOperations: it runs each listed operation once, exactly as
-// FuzzAuditCompleteness does, and fails if the operation succeeds AND writes
+// TestAuditCompleteness does, and fails if the operation succeeds AND writes
 // an audit event. Such an entry is stale (someone wired audit logging for it
 // without shrinking this map), and a stale entry silently switches oracle 1
 // off for that operation, so a later regression that drops its audit event
@@ -265,7 +273,7 @@ func TestKnownUnauditedOperationsAreStillUnaudited(t *testing.T) {
 				var types []string
 				w.db.Table("audit_events").Where("id > ?", beforeMaxID).Order("id asc").Pluck("event_type", &types)
 				guardrules.KnownFindingClosed(t, "knownUnauditedOperations/"+op.Key,
-					fmt.Sprintf("succeeded AND wrote audit event(s) %v -- stale entry, remove it so FuzzAuditCompleteness asserts on it again", types))
+					fmt.Sprintf("succeeded AND wrote audit event(s) %v -- stale entry, remove it so TestAuditCompleteness asserts on it again", types))
 			}
 		})
 	}

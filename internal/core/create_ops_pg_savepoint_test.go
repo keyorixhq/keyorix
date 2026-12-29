@@ -1,34 +1,20 @@
-// create_ops_pg_savepoint_test.go — PostgreSQL-only: proves the SAVEPOINT
-// mechanism (see catalog.go's CreateProject/CreateProjectWithEnvs and
-// users.go's CreateUser) through the REAL production code path, not the
-// synthetic raw-SQL harness in
-// internal/storage/store/local_transaction_pg_savepoint_test.go.
+// create_ops_pg_savepoint_test.go — PostgreSQL-only: proves, through the REAL production
+// code path (not the synthetic raw-SQL harness in
+// internal/storage/store/local_transaction_pg_savepoint_test.go), how a genuinely failing
+// SQL statement inside a create's transaction ends on PostgreSQL.
 //
-// Both tests here force a genuinely failing SQL statement (a CHECK
-// constraint that always evaluates false) directly on the table the
-// intentionally-non-fatal step writes to — not faultstorage's synthetic fault
-// injection, which never reaches the database at all (KindError) or lets the
-// real call genuinely succeed (KindEffectThenError). Neither can reproduce
-// PostgreSQL's "a failed statement poisons the whole transaction" behavior,
-// which is exactly what these tests need.
+// Both tests force a real statement failure (a CHECK constraint that always evaluates
+// false) on the table the step writes to — not faultstorage's synthetic fault injection,
+// which never reaches the database at all (KindError) or lets the real call genuinely
+// succeed (KindEffectThenError). Neither can reproduce PostgreSQL's "a failed statement
+// poisons the whole transaction" behavior.
 //
-// Each proves three things about the SAME call:
-//  1. The outer create SUCCEEDS (the non-fatal step's failure does not
-//     propagate as the caller's error).
-//  2. A warning is logged — the failure is observable, not silently
-//     swallowed.
-//  3. The outer transaction actually COMMITTED (re-read from a fresh query)
-//     with the non-fatal step's effect absent — proving PostgreSQL did not
-//     poison the whole transaction and did not downgrade COMMIT to ROLLBACK
-//     (pgx's ErrTxCommitRollback).
-//
-// Red-proofed manually against this same code (not committed): temporarily
-// replacing the nested tx.WithTransaction(savepoint) call in catalog.go /
-// users.go with a direct, unwrapped call reproduces exactly the failure mode
-// these tests exist to rule out — CreateProject/CreateUser returns a non-nil
-// error whose chain contains pgx's "commit unexpectedly resulted in
-// rollback", and the outer transaction's own otherwise-successful row
-// (the project itself, in CreateProject's case) does not survive either.
+//   - CreateUser's baseline role grant is non-fatal and runs in a SAVEPOINT (users.go): the
+//     create succeeds, the failure is logged, and the user row commits without the grant.
+//   - CreateProject's environment seeding is part of the create (catalog.go,
+//     seedProjectEnvironment, FAULT-TRIAGE-1): the create fails and the project row rolls
+//     back with the environment, so no project is left without the environments it was
+//     created with.
 package core
 
 import (
@@ -65,9 +51,9 @@ func withCapturedLog(t *testing.T, fn func()) string {
 	return buf.String()
 }
 
-// TestCreateProject_PostgresSavepoint_EnvSeedFailureIsNonFatal is the GREEN
-// case for CreateProject's default-environment seeding loop (catalog.go).
-func TestCreateProject_PostgresSavepoint_EnvSeedFailureIsNonFatal(t *testing.T) {
+// TestCreateProject_Postgres_EnvSeedFailureRollsBackTheProject: a real failing environment
+// insert fails the whole create on PostgreSQL and leaves no project row behind.
+func TestCreateProject_Postgres_EnvSeedFailureRollsBackTheProject(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, i18n.InitializeForTesting())
 	base := pgTestDSN(t)
@@ -76,33 +62,22 @@ func TestCreateProject_PostgresSavepoint_EnvSeedFailureIsNonFatal(t *testing.T) 
 	db := pgOpen(t, dsn)
 	require.NoError(t, db.AutoMigrate(&models.Project{}, &models.Environment{}))
 	// Force EVERY insert into environments to fail for real — a genuine
-	// PostgreSQL statement failure (SQLSTATE 23514, check_violation), not a
-	// synthetic fault. CreateProject's env-seeding loop tries 3 default
-	// names (development/staging/production); all 3 must fail identically.
+	// PostgreSQL statement failure (SQLSTATE 23514, check_violation).
 	require.NoError(t, db.Exec("ALTER TABLE environments ADD CONSTRAINT force_env_fail CHECK (1=0)").Error)
 
 	c := NewKeyorixCore(localstore.NewLocalStorage(db))
 
-	var project *models.Project
-	logOutput := withCapturedLog(t, func() {
-		var err error
-		project, err = c.CreateProject(context.Background(), "pg-savepoint-env-proof", "")
-		require.NoError(t, err, "CreateProject must succeed even though every default-environment insert fails")
-	})
-	require.NotZero(t, project.ID)
-	require.Contains(t, logOutput, "Warning: project", "the swallowed per-environment failure must be logged, not silent")
+	project, err := c.CreateProject(context.Background(), "pg-env-seed-rollback", "")
+	require.Error(t, err, "CreateProject must fail when a default environment cannot be created")
+	require.Nil(t, project)
 
-	// The project row itself must have genuinely committed — re-read via a
-	// fresh query, not the same in-flight transaction.
+	// Re-read via a fresh query, not the rolled-back transaction.
 	var projectCount int64
-	require.NoError(t, db.Model(&models.Project{}).Where("id = ?", project.ID).Count(&projectCount).Error)
-	require.Equal(t, int64(1), projectCount, "the project row must have survived — the savepoint must have contained the failure, not the whole transaction")
-
-	// It must have NONE of its default environments — the failure was real,
-	// not silently treated as a no-op success.
+	require.NoError(t, db.Model(&models.Project{}).Where("name = ?", "pg-env-seed-rollback").Count(&projectCount).Error)
+	require.Zero(t, projectCount, "the project row must have rolled back with the failed environment insert")
 	var envCount int64
-	require.NoError(t, db.Model(&models.Environment{}).Where("project_id = ?", project.ID).Count(&envCount).Error)
-	require.Zero(t, envCount, "every default-environment insert was sabotaged; none should have landed")
+	require.NoError(t, db.Model(&models.Environment{}).Count(&envCount).Error)
+	require.Zero(t, envCount)
 }
 
 // TestCreateUser_PostgresSavepoint_RoleAssignFailureIsNonFatal is the GREEN

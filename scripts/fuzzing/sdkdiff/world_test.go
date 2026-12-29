@@ -88,6 +88,11 @@ func newWorld(t testing.TB) *world {
 		t.Fatalf("migrate test models: %v", err)
 	}
 	c := core.NewKeyorixCore(store.NewLocalStorage(db))
+	// Runs before the database's Close (registered in OpenSQLite, cleanups are
+	// last-in first-out) and after the server's: the last-used coalescer
+	// re-arms its timer after every failed flush, so one left running against
+	// the closed database keeps the whole world reachable for good.
+	t.Cleanup(func() { c.StopLastUsed(context.Background()) })
 	c.SetTokenCacheInvalidator(customMiddleware.InvalidateTokenCacheByHash)
 	ls := store.NewLocalStorage(db)
 	ctx := context.Background()

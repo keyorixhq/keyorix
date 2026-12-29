@@ -51,6 +51,22 @@ func endSessionAndStepUpGrantsInTx(ctx context.Context, tx storage.Storage, user
 	return nil
 }
 
+// endAllSessionsAndStepUpGrantsInTx deletes every session of userID (owned or
+// started as an impersonator) and every MFA step-up grant of userID, on tx: the
+// admin force-logout (RevokeUserSessions). The sessions go first, so a step-up
+// grant transaction holding a session FOR SHARE (LockLiveSession) makes this wait
+// and the grant delete then sees that grant. Either delete failing fails the
+// transaction: nothing is revoked and the caller reports the failure.
+func endAllSessionsAndStepUpGrantsInTx(ctx context.Context, tx storage.Storage, userID uint) error {
+	if err := tx.DeleteSessionsForUserExcept(ctx, userID, 0); err != nil {
+		return err
+	}
+	if err := tx.DeleteMFAStepUpGrantsFor(ctx, userID); err != nil {
+		return fmt.Errorf("end the account's step-up grants: %w", err)
+	}
+	return nil
+}
+
 // retryablePurgeFault answers a failed in-transaction purge of a factor change as the
 // retryable storage fault (503 + Retry-After on the MFA and WebAuthn routes, which
 // would otherwise answer a misleading 400): nothing changed, retry. nil stays nil.

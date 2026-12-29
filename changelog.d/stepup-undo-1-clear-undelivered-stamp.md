@@ -1,0 +1,2 @@
+### Security
+- **A refused MFA step-up no longer leaves the session confirmed.** When the write of an MFA step-up landed but was reported as failed, for example after a lost commit acknowledgement, the caller was refused but the session stayed marked as second-factor confirmed. The refusal now clears the mark it set, audits `auth.undelivered_session_second_factor_cleared` (or `auth.undelivered_session_second_factor_unresolved` when that cannot be done), and drops the session from the auth cache. A session confirmed before the attempt keeps its mark.

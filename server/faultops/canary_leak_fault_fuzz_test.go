@@ -20,7 +20,7 @@
 //  2. TestCanaryLeakAcrossSecretOperations is the broad sweep: every
 //     opCatalog operation whose key names a secret-shaped resource (secrets,
 //     ACLs, shares, dynamic secrets, secret templates) — read-only reuse of
-//     opCatalog, exactly like FuzzAuditCompleteness in
+//     opCatalog, exactly like TestAuditCompleteness in
 //     audit_completeness_fuzz_test.go, no changes to opcatalog_test.go — run
 //     with no fault, then faulted at the first and last distinct
 //     storage.Storage method its own unfaulted dry run actually calls
@@ -458,8 +458,14 @@ func secretTouchingOps() []operation {
 // a new wiring batch changes an op's call shape underneath it.
 func distinctCallMethods(t *testing.T, op operation) []string {
 	t.Helper()
+	return distinctCallMethodsIn(t, newFaultWorld(t, nil), op)
+}
+
+// distinctCallMethodsIn is distinctCallMethods on a world the caller provides
+// (fresh, or a reusable world reset by the caller).
+func distinctCallMethodsIn(t *testing.T, w *faultWorld, op operation) []string {
+	t.Helper()
 	ctx := context.Background()
-	w := newFaultWorld(t, nil)
 	var state any
 	var err error
 	if op.Setup != nil {
@@ -484,14 +490,15 @@ func distinctCallMethods(t *testing.T, op operation) []string {
 	return out
 }
 
-// runCanaryLeakCheck builds one fresh world, runs op's Setup unfaulted, arms
-// fault (nil for the baseline run), executes, and scans every channel for
-// every knownSecretValueLiterals needle (plus any extraNeedles the caller
-// folds in).
-func runCanaryLeakCheck(t *testing.T, op operation, fault *faultstorage.FaultSpec, logBuf *lockedLogBuffer, extraNeedles ...string) {
+// runCanaryLeakCheckIn runs op's Setup unfaulted on the world the caller
+// provides, arms fault (nil for the baseline run), executes, and scans every
+// channel for every knownSecretValueLiterals needle (plus any extraNeedles the
+// caller folds in). The exhaustive sweep passes one reusable world, reset per
+// cell, instead of paying a fresh schema migration and key derivation for every
+// cell.
+func runCanaryLeakCheckIn(t *testing.T, w *faultWorld, op operation, fault *faultstorage.FaultSpec, logBuf *lockedLogBuffer, extraNeedles ...string) {
 	t.Helper()
 	ctx := context.Background()
-	w := newFaultWorld(t, nil)
 
 	var state any
 	var err error
@@ -543,14 +550,20 @@ func TestCanaryLeakAcrossSecretOperations(t *testing.T) {
 		t.Fatal("no secret-touching operations found in opCatalog — has the catalog's naming convention changed?")
 	}
 	logBuf := redirectLog(t)
+	// One reusable world for every cell of the sweep (reset per cell), not a
+	// fresh world per cell: the same mechanism TestOwedAuditOracle_SweepEveryScopedOp
+	// and TestMFAResetOpsFaultSweep use, proven sound by TestWorldReuseSoundness.
+	rw := buildReusableFaultWorld(t, nil)
 
 	for _, op := range ops {
 		t.Run(strings.ReplaceAll(op.Key, " ", "_"), func(t *testing.T) {
 			t.Run("no-fault", func(t *testing.T) {
-				runCanaryLeakCheck(t, op, nil, logBuf)
+				rw.resetForReuse(t, nil)
+				runCanaryLeakCheckIn(t, rw, op, nil, logBuf)
 			})
 
-			methods := distinctCallMethods(t, op)
+			rw.resetForReuse(t, nil)
+			methods := distinctCallMethodsIn(t, rw, op)
 			if len(methods) == 0 {
 				t.Skip("no storage.Storage calls observed on an unfaulted dry run — nothing to fault")
 			}
@@ -562,7 +575,8 @@ func TestCanaryLeakAcrossSecretOperations(t *testing.T) {
 				for _, kind := range []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic} {
 					method, kind := method, kind
 					t.Run(fmt.Sprintf("%s_%s", method, kind), func(t *testing.T) {
-						runCanaryLeakCheck(t, op, &faultstorage.FaultSpec{
+						rw.resetForReuse(t, nil)
+						runCanaryLeakCheckIn(t, rw, op, &faultstorage.FaultSpec{
 							Method: method, NthCall: 1, Kind: kind, Err: errFaultRowData,
 						}, logBuf)
 					})
@@ -656,35 +670,47 @@ func FuzzCanaryLeakUnderFault(f *testing.F) {
 	// a method almost no op calls, so the seeds used to arm a fault that never fired
 	// and the replay checked nothing under a fault.
 	// methodHi 0 names the call exactly (methodLo is its index among the op's calls,
-	// the input is skipped past the last one), so the seeds arm every call of every op
-	// once per seed kind. A nonzero methodHi wraps instead, so mutated inputs always
-	// reach a call.
+	// the input is skipped past the last one). The fuzzer is seeded with the first call of
+	// every op once per seed kind: the other calls are swept by
+	// TestCanaryLeakEveryCallEveryKind, because a seed past an op's last call costs a
+	// dry-run lookup (1,700 of the old 3,168 seeds), so a short run never mutated.
+	// A nonzero methodHi wraps instead, so mutated inputs always reach a call.
 	// kindSel indexes canaryLeakFaultKinds, not the FaultKind enum: seeding the enum
 	// value KindError (1) selected KindPanic, so no seed injected the row-data error.
 	for i := range ops {
-		for lo := range maxCallsPerOp {
-			for _, k := range canaryLeakSeedKinds {
-				f.Add(uint8(i), uint8(0), uint8(lo), k)
-			}
+		for _, k := range canaryLeakSeedKinds {
+			f.Add(uint8(i), uint8(0), uint8(0), k)
 		}
 	}
 	logBuf := redirectLog(f)
+	// One reusable world per fuzz worker, reset per input (the pattern of
+	// FuzzStorageFaultOperations and FuzzIOFaultOperations), instead of a fresh
+	// schema migration and key derivation for every seed and every mutated input.
+	rw := buildReusableFaultWorld(f, nil)
 
-	kinds := canaryLeakFaultKinds
 	f.Fuzz(func(t *testing.T, opSel, methodHi, methodLo, kindSel uint8) {
-		op := ops[int(opSel)%len(ops)]
-		opMethods := cachedCallMethods(t, op)
-		if len(opMethods) == 0 {
-			t.Skip("no storage calls observed on an unfaulted dry run — nothing to fault")
-		}
-		idx := int(methodHi)<<8 | int(methodLo)
-		if methodHi == 0 && idx >= len(opMethods) {
-			t.Skip("seed index past this op's last storage call")
-		}
-		method := opMethods[idx%len(opMethods)]
-		kind := kinds[int(kindSel)%len(kinds)]
-		runCanaryLeakCheck(t, op, &faultstorage.FaultSpec{
-			Method: method, NthCall: 1, Kind: kind, Err: errFaultRowData,
-		}, logBuf)
+		runCanaryLeakInput(t, rw, ops, logBuf, opSel, methodHi, methodLo, kindSel)
 	})
+}
+
+// runCanaryLeakInput is the body of FuzzCanaryLeakUnderFault: the sweep test replays
+// exactly it, so a seed and a sweep step cannot differ in verdict. It resets the
+// reusable world w before the check, so callers share one world across inputs.
+func runCanaryLeakInput(t *testing.T, w *faultWorld, ops []operation, logBuf *lockedLogBuffer, opSel, methodHi, methodLo, kindSel uint8) {
+	t.Helper()
+	op := ops[int(opSel)%len(ops)]
+	opMethods := cachedCallMethods(t, op)
+	if len(opMethods) == 0 {
+		t.Skip("no storage calls observed on an unfaulted dry run — nothing to fault")
+	}
+	idx := int(methodHi)<<8 | int(methodLo)
+	if methodHi == 0 && idx >= len(opMethods) {
+		t.Skip("seed index past this op's last storage call")
+	}
+	method := opMethods[idx%len(opMethods)]
+	kind := canaryLeakFaultKinds[int(kindSel)%len(canaryLeakFaultKinds)]
+	w.resetForReuse(t, nil)
+	runCanaryLeakCheckIn(t, w, op, &faultstorage.FaultSpec{
+		Method: method, NthCall: 1, Kind: kind, Err: errFaultRowData,
+	}, logBuf)
 }

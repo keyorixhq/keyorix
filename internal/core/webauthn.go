@@ -602,21 +602,21 @@ func (c *KeyorixCore) FinishWebAuthnReauth(ctx context.Context, userID uint, ses
 // in the grant's audited transaction. An impersonation or setup-only session is
 // refused before the ceremony is consumed (ErrSessionCannotConfirmSecondFactor).
 func (c *KeyorixCore) FinishWebAuthnReauthForSession(ctx context.Context, userID uint, sessionID *uint, sessionToken string, parsed ports.WebAuthnParsed) (stamped bool, err error) {
-	tokenHash, err := c.checkSessionMayConfirm(ctx, userID, sessionID)
+	stamp, err := c.checkSessionMayConfirm(ctx, userID, sessionID)
 	if err != nil {
 		return false, err
 	}
-	if err := c.finishWebAuthnReauth(ctx, userID, sessionID, sessionToken, parsed); err != nil {
+	if err := c.finishWebAuthnReauth(ctx, userID, stamp, sessionToken, parsed); err != nil {
 		return false, err
 	}
-	if sessionID == nil {
+	if stamp == nil {
 		return false, nil
 	}
-	c.evictStampedSession(tokenHash)
+	c.evictStampedSession(stamp.tokenHash)
 	return true, nil
 }
 
-func (c *KeyorixCore) finishWebAuthnReauth(ctx context.Context, userID uint, sessionID *uint, sessionToken string, parsed ports.WebAuthnParsed) error {
+func (c *KeyorixCore) finishWebAuthnReauth(ctx context.Context, userID uint, stamp *sessionStamp, sessionToken string, parsed ports.WebAuthnParsed) error {
 	if c.webauthnRP == nil {
 		return ErrWebAuthnDisabled
 	}
@@ -668,18 +668,20 @@ func (c *KeyorixCore) finishWebAuthnReauth(ctx context.Context, userID uint, ses
 		ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 	}
 	uid := userID
+	var sessionID *uint
+	if stamp != nil {
+		sessionID = &stamp.sessionID
+	}
 	// The grant and its mfa.reauth_verified row commit together (#4718): a grant
-	// that cannot be audited is not issued.
+	// that cannot be audited is not issued. A write that lands and then fails
+	// keeps both the grant and the stamp (no undo on this path yet).
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := tx.CreateMFAStepUpGrant(ctx, grant); err != nil {
 			return err
 		}
 		c.writeAuditEventFullOn(ctx, tgt, "mfa.reauth_verified", &uid, nil, nil, "",
 			fmt.Sprintf("user %s completed WebAuthn re-authentication", user.Username))
-		if sessionID != nil {
-			return c.stampSessionOn(ctx, tx, tgt, uid, *sessionID, sessionFactorPasskey)
-		}
-		return nil
+		return c.bindStepUpGrantToSessionOn(ctx, tx, tgt, uid, sessionID, sessionFactorPasskey)
 	}); err != nil {
 		// #2894: the assertion already verified, so this is a post-verdict storage
 		// fault (a refused audit row included). Count it exactly as a failed
@@ -924,11 +926,19 @@ func (c *KeyorixCore) FinishWebAuthnLoginPending(ctx context.Context, challenge,
 	// Panic-safe as well as error-tolerant: this runs after the session is
 	// written, and a panic escaping here reported the login as failed while
 	// the session stayed live (#2844, CreateMFAStepUpGrant#1/panic).
+	//
+	// The grant is tied to the session just minted (ADR-135 D3): a force-logout that
+	// commits before it leaves no grant behind.
 	besteffort.Run(ctx, "webauthn.FinishWebAuthnLogin.CreateMFAStepUpGrant", func() error {
-		return c.storage.CreateMFAStepUpGrant(ctx, &models.MFAStepUpGrant{
-			UserID:    ch.UserID,
-			Purpose:   models.MFAStepUpPurposeRestrictedSecretRead,
-			ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
+		return c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+			if err := tx.CreateMFAStepUpGrant(ctx, &models.MFAStepUpGrant{
+				UserID:    ch.UserID,
+				Purpose:   models.MFAStepUpPurposeRestrictedSecretRead,
+				ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
+			}); err != nil {
+				return err
+			}
+			return c.bindStepUpGrantToSessionOn(ctx, tx, auditTarget{}, ch.UserID, &session.ID, "")
 		})
 	})
 	return session, wu.user, identity, lc, nil
@@ -1121,11 +1131,19 @@ func (c *KeyorixCore) FinishWebAuthnPasswordlessLoginPending(ctx context.Context
 	// Panic-safe as well as error-tolerant: this runs after the session is
 	// written, and a panic escaping here reported the login as failed while
 	// the session stayed live (#2844, CreateMFAStepUpGrant#1/panic).
+	//
+	// The grant is tied to the session just minted (ADR-135 D3), as in
+	// FinishWebAuthnLogin.
 	besteffort.Run(ctx, "webauthn.FinishWebAuthnPasswordlessLogin.CreateMFAStepUpGrant", func() error {
-		return c.storage.CreateMFAStepUpGrant(ctx, &models.MFAStepUpGrant{
-			UserID:    resolved.ID,
-			Purpose:   models.MFAStepUpPurposeRestrictedSecretRead,
-			ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
+		return c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+			if err := tx.CreateMFAStepUpGrant(ctx, &models.MFAStepUpGrant{
+				UserID:    resolved.ID,
+				Purpose:   models.MFAStepUpPurposeRestrictedSecretRead,
+				ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
+			}); err != nil {
+				return err
+			}
+			return c.bindStepUpGrantToSessionOn(ctx, tx, auditTarget{}, resolved.ID, &session.ID, "")
 		})
 	})
 	return session, resolved, identity, lc, nil

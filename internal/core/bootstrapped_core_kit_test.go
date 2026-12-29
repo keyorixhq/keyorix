@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +25,15 @@ func newBootstrappedCore(t *testing.T) (*KeyorixCore, *store.LocalStorage) {
 	t.Helper()
 	st := kit.MigratedSQLite(t, sqlite.Open(":memory:"))
 	c := NewKeyorixCore(st)
+	// Registered after the database's Close, so it runs before it: a stamp recorded
+	// by ValidateSession/ValidatePAT arms the last-used coalescer, which re-arms its
+	// timer after every flush that fails on the closed database and so keeps the
+	// whole world reachable for good.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c.StopLastUsed(ctx)
+	})
 	c.SetBootstrapToken(kit.BootstrapToken)
 	_, err := c.BootstrapSystem(context.Background(), &BootstrapRequest{
 		Username: kit.BootstrapAdminUsername, Email: kit.BootstrapAdminEmail, Password: kit.BootstrapAdminPassword,

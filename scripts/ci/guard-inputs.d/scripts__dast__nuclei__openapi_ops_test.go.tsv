@@ -1,0 +1,1 @@
+scripts/dast/nuclei/openapi_ops_test.go	scripts/dast/nuclei/openapi-ops.awk,server/http/handlers/openapi.yaml	runs openapi-ops.awk on the shipped OpenAPI spec and on a synthetic spec

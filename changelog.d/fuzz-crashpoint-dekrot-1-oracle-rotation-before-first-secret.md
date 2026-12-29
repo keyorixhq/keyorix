@@ -1,0 +1,2 @@
+### Testing
+- **`FuzzCrashpoint` fuzzes a DEK rotation before the first secret again.** A skip added in #6142 dropped that schedule as a state the product cannot reach, which also made the `rotation-on-unserved-empty-db-cut-before-commit` seed a no-op. It is the real `init` then `admin encryption rotate` path, and since #6170 a cut there recovers, so the schedule is fuzzed and the seed fails again without the #6170 fix.

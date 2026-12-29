@@ -3,7 +3,7 @@
 package core
 
 // upgrade_migration_pg_replay_test.go -- E4: PostgreSQL path for
-// FuzzUpgradeMigration (see upgrade_migration_fuzz_test.go's package doc for
+// TestUpgradeMigration (see upgrade_migration_fuzz_test.go's package doc for
 // the harness's own scope note: "PostgreSQL is explicitly NOT implemented
 // here -- a real Postgres replay-and-migrate mechanism would need to be
 // built and verified against a live instance, and no local PostgreSQL was
@@ -19,7 +19,7 @@ package core
 // real migration path against that replayed pre-migration state, exactly as
 // the SQLite side already does against the fixture file directly. The same
 // 4 oracles from upgrade_migration_fuzz_test.go are reused unchanged -- see
-// runUpgradeOracles, factored out of FuzzUpgradeMigration for this purpose --
+// runUpgradeOracles, factored out of TestUpgradeMigration for this purpose --
 // so there is no separate, potentially-diverging copy of the oracle logic
 // for each backend.
 //
@@ -34,6 +34,7 @@ package core
 // Postgres boolean, converting the underlying 0/1 integer storage value
 // explicitly rather than relying on an implicit driver cast.
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -58,7 +59,7 @@ import (
 
 var upgradePGSchemaSeq atomic.Int64
 
-// runUpgradeOracles asserts the same 4 invariants FuzzUpgradeMigration checks
+// runUpgradeOracles asserts the same 4 invariants TestUpgradeMigration checks
 // on SQLite, against an already-migrated backend (st/c) plus a raw *gorm.DB
 // (orphanDB) opened on the SAME migrated database for oracle 4's raw-SQL
 // orphan check. Factored out so SQLite and Postgres share one oracle
@@ -459,83 +460,90 @@ func replayTableRows(t *testing.T, sqliteDB, pgDB *sql.DB, table string, cols ma
 	_ = insertedAny
 }
 
-// FuzzUpgradeMigrationPostgres is E4: the same FuzzUpgradeMigration oracles
+// TestUpgradeMigrationPostgres is E4: the same TestUpgradeMigration oracles
 // (see runUpgradeOracles), run against a Postgres database mechanically
-// replayed from the same 3 real historical fixtures FuzzUpgradeMigration
-// uses for SQLite. Skips cleanly without KEYORIX_TEST_PG_DSN, matching every
-// other PG-gated harness in this repo (e.g.
+// replayed from the same 3 real historical fixtures TestUpgradeMigration
+// uses for SQLite, one subtest per fixture. Skips cleanly without
+// KEYORIX_TEST_PG_DSN, matching every other PG-gated harness in this repo (e.g.
 // internal/storage/store/backend_differential_fuzz_test.go).
-func FuzzUpgradeMigrationPostgres(f *testing.F) {
+//
+// It was the fuzz target FuzzUpgradeMigrationPostgres, whose only input picked
+// one of the 3 fixtures (sel % 3): its 3 seeds already ran every fixture. The
+// test-suite job sets KEYORIX_TEST_PG_DSN, so CI runs every fixture against
+// Postgres on each full run (FUZZ-DB-CLOSE-2).
+func TestUpgradeMigrationPostgres(t *testing.T) {
 	pgDSN := os.Getenv("KEYORIX_TEST_PG_DSN")
 	if pgDSN == "" {
-		f.Skip("KEYORIX_TEST_PG_DSN not set -- Postgres upgrade-migration fuzzing needs a real Postgres (rig-only)")
+		t.Skip("KEYORIX_TEST_PG_DSN not set -- the Postgres upgrade-migration test needs a real Postgres")
 	}
-	for i := range upgradeFuzzFixtures {
-		f.Add(uint8(i))
+	for _, name := range upgradeFuzzFixtures {
+		t.Run(name, func(t *testing.T) { runUpgradeMigrationPostgres(t, pgDSN, name) })
 	}
+}
 
-	f.Fuzz(func(t *testing.T, sel uint8) {
-		name := upgradeFuzzFixtures[int(sel)%len(upgradeFuzzFixtures)]
-		srcDir := filepath.Join("testdata", "upgrade-fixtures", name)
-		if _, err := os.Stat(srcDir); err != nil {
-			t.Skipf("fixture %s not present: %v", name, err)
-		}
-		manifest := loadUpgradeFuzzManifest(t, filepath.Join(srcDir, "manifest.json"))
+func runUpgradeMigrationPostgres(t *testing.T, pgDSN, name string) {
+	srcDir := filepath.Join("testdata", "upgrade-fixtures", name)
+	if _, err := os.Stat(srcDir); err != nil {
+		t.Skipf("fixture %s not present: %v", name, err)
+	}
+	manifest := loadUpgradeFuzzManifest(t, filepath.Join(srcDir, "manifest.json"))
 
-		pgTargetDSN := replayFixtureIntoPostgres(t, filepath.Join(srcDir, "fixture.db"), pgDSN)
+	pgTargetDSN := replayFixtureIntoPostgres(t, filepath.Join(srcDir, "fixture.db"), pgDSN)
 
-		workDir := t.TempDir()
-		copyFileT(t, filepath.Join(srcDir, "dek.key"), filepath.Join(workDir, "dek.key"))
-		copyFileT(t, filepath.Join(srcDir, "kek.salt"), filepath.Join(workDir, "kek.salt"))
+	workDir := t.TempDir()
+	copyFileT(t, filepath.Join(srcDir, "dek.key"), filepath.Join(workDir, "dek.key"))
+	copyFileT(t, filepath.Join(srcDir, "kek.salt"), filepath.Join(workDir, "kek.salt"))
 
-		cfg := &config.Config{
-			Storage: config.StorageConfig{
-				Type:     "postgres",
-				Database: config.DatabaseConfig{DSN: pgTargetDSN},
-				Encryption: config.EncryptionConfig{
-					Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt",
-				},
+	cfg := &config.Config{
+		Storage: config.StorageConfig{
+			Type:     "postgres",
+			Database: config.DatabaseConfig{DSN: pgTargetDSN},
+			Encryption: config.EncryptionConfig{
+				Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt",
 			},
-		}
+		},
+	}
 
-		// The real production migration path, targeting the replayed
-		// pre-migration Postgres schema -- exactly what
-		// FuzzUpgradeMigration does for the SQLite fixture file directly.
-		st, err := appstorage.NewStorageFactory().CreateStorage(cfg)
-		if err != nil {
-			t.Fatalf("CreateStorage (real migration path, postgres) failed on a %s-vintage database: %v", manifest.SourceTag, err)
-		}
-		// CreateStorage opens its OWN *sql.DB connection pool, separate from
-		// orphanDB's below -- unlike the SQLite path (a file, closed by the OS
-		// when the process/temp dir goes away), a Postgres connection is a
-		// live server-side resource that outlives this function unless closed
-		// explicitly. Confirmed by reproducing it: a fresh 60s/-parallel=2
-		// burst without this close hit "sorry, too many clients already"
-		// (Postgres' max_connections) after ~99 iterations -- one leaked
-		// connection per iteration, never released.
-		// Close releases every pool the factory opened (request, lock and
-		// native read pools), not only the request pool.
-		if closer, ok := st.(interface{ Close() error }); ok {
-			defer func() { _ = closer.Close() }()
-		}
+	// The real production migration path, targeting the replayed
+	// pre-migration Postgres schema -- exactly what
+	// TestUpgradeMigration does for the SQLite fixture file directly.
+	st, err := appstorage.NewStorageFactory().CreateStorage(cfg)
+	if err != nil {
+		t.Fatalf("CreateStorage (real migration path, postgres) failed on a %s-vintage database: %v", manifest.SourceTag, err)
+	}
+	// CreateStorage opens its OWN *sql.DB connection pool, separate from
+	// orphanDB's below -- unlike the SQLite path (a file, closed by the OS
+	// when the process/temp dir goes away), a Postgres connection is a
+	// live server-side resource that outlives this function unless closed
+	// explicitly. Confirmed by reproducing it: a fresh 60s/-parallel=2
+	// burst without this close hit "sorry, too many clients already"
+	// (Postgres' max_connections) after ~99 iterations -- one leaked
+	// connection per iteration, never released.
+	// Close releases every pool the factory opened (request, lock and
+	// native read pools), not only the request pool.
+	if closer, ok := st.(interface{ Close() error }); ok {
+		t.Cleanup(func() { _ = closer.Close() })
+	}
 
-		enc := encryption.NewService(&cfg.Storage.Encryption, workDir)
-		if err := enc.Initialize(manifest.Passphrase); err != nil {
-			t.Fatalf("re-opening the encryption service with the fixture's own passphrase: %v", err)
-		}
+	enc := encryption.NewService(&cfg.Storage.Encryption, workDir)
+	if err := enc.Initialize(manifest.Passphrase); err != nil {
+		t.Fatalf("re-opening the encryption service with the fixture's own passphrase: %v", err)
+	}
 
-		c := NewKeyorixCore(st)
-		c.SetAuthEncryptor(enc)
-		c.SetSecretValueEncryptor(enc)
+	c := NewKeyorixCore(st)
+	// Registered after the storage close, so it runs first (last-in first-out):
+	// a running last-used timer would flush into the closed pools and re-arm.
+	t.Cleanup(func() { c.StopLastUsed(context.Background()) })
+	c.SetAuthEncryptor(enc)
+	c.SetSecretValueEncryptor(enc)
 
-		orphanDB, err := gorm.Open(postgres.Open(pgTargetDSN), &gorm.Config{Logger: logger.Discard})
-		if err != nil {
-			t.Fatalf("reopening postgres target for orphan check: %v", err)
-		}
-		if sqlDB, e := orphanDB.DB(); e == nil {
-			defer func() { _ = sqlDB.Close() }()
-		}
+	orphanDB, err := gorm.Open(postgres.Open(pgTargetDSN), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("reopening postgres target for orphan check: %v", err)
+	}
+	if sqlDB, e := orphanDB.DB(); e == nil {
+		defer func() { _ = sqlDB.Close() }()
+	}
 
-		runUpgradeOracles(t, c, orphanDB, manifest)
-	})
+	runUpgradeOracles(t, c, orphanDB, manifest)
 }

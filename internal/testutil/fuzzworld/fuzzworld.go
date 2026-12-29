@@ -11,7 +11,7 @@
 //
 //   - OpenSQLite: open a SQLite DB with a caller-chosen DSN / pool size —
 //     callers differ deliberately (plain ":memory:" vs shared-cache WAL vs a
-//     file DSN), so the DSN stays the caller's decision.
+//     file DSN), so the DSN stays the caller's decision. Closed on tb's cleanup.
 //   - OpenPostgres: schema-per-call isolation on the shared server, dropped
 //     on cleanup; nil when KEYORIX_TEST_PG_DSN is unset.
 //   - Bootstrap: build the schema through the PRODUCTION migration
@@ -79,16 +79,30 @@ var pgSchemaSeq atomic.Int64
 // pool (a plain ":memory:" DSN without cache=shared gives every pooled
 // connection its own separate database, so callers relying on one shared DB
 // pass 1); 0 leaves the pool at its default. Fails tb on error.
+//
+// The database is closed when tb ends, after every cleanup registered after
+// this call (cleanups run last-in first-out), so a server or core built on it
+// and stopped in a later-registered cleanup still has it while it shuts down.
+// A caller may close it earlier; closing twice is harmless. An in-memory
+// database left open keeps its memory for the life of the process: SQLite's
+// memory is not Go heap, so neither the garbage collector nor GOMEMLIMIT
+// returns it, and a fuzz worker that opens one per input grows without bound.
 func OpenSQLite(tb testing.TB, dsn string, maxOpenConns int) *gorm.DB {
 	tb.Helper()
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
 		tb.Fatalf("open sqlite: %v", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		tb.Fatalf("open sqlite: %v", err)
+	}
+	// The cleanup holds the *sql.DB only, not db: a caller that closes early
+	// (one database per case inside a long test) lets db and its parsed gorm
+	// schemas be collected before tb ends.
+	tb.Cleanup(func() { _ = sqlDB.Close() })
 	if maxOpenConns > 0 {
-		if sqlDB, e := db.DB(); e == nil {
-			sqlDB.SetMaxOpenConns(maxOpenConns)
-		}
+		sqlDB.SetMaxOpenConns(maxOpenConns)
 	}
 	return db
 }

@@ -62,7 +62,7 @@ func driveSAMLACSFindings(t *testing.T, method string, nth int) (oracleInput, []
 	if opIdx < 0 || methodIdx < 0 {
 		t.Fatalf("op %q index %d, method %q index %d", samlACSOpKey, opIdx, method, methodIdx)
 	}
-	data := []byte{byte(opIdx), byte(methodIdx >> 8), byte(methodIdx), byte(nth - 1), fuzzKindSelector(faultstorage.KindError)}
+	data := encodeLegacyFuzzOp(opIdx, methodIdx, nth, fuzzKindSelector(faultstorage.KindError))
 	var seen oracleInput
 	got := false
 	sink := &driveSink{t: t}
