@@ -4,7 +4,9 @@
   checkpoint and high-water mark signed under the id, the retention anchor re-signed under it and
   the verification state re-saved under it: a failure at any step leaves the install fully unbound,
   and the next start mints again. Every later start, every replica and every offline admin command
-  only adopts the stored id. The row insert is `INSERT ... ON CONFLICT DO NOTHING` under
+  only adopts the stored id, and a process that has not adopted one yet first holds the row to the
+  id the newest in-chain marker names: a row that differs leaves the seal binding untrusted
+  (`auditDeploymentMarkerProblem`). The row insert is `INSERT ... ON CONFLICT DO NOTHING` under
   `WithAuditCheckpointLock`, so two replicas mint one id and the loser reads it back; a unique
   violation is never caught. A mint refuses (logs, stays unbound) when an artifact it would
   re-sign does not authenticate now, so a tamper is never laundered into v3. Every historic binding
@@ -14,6 +16,7 @@
   server-written trail as not bound. Guard: `TestBindAuditDeployment_MintsOnceAndVerifies`,
   `TestBindAuditDeployment_PreBindStateRowResaved`, `TestBindAuditDeployment_CrashBetweenSteps`,
   `TestBindAuditDeployment_ReplicasMintOneID` (two independent connections),
-  `TestBindAuditDeployment_RefusesTamperedArtifacts` (audit_deployment_mint_test.go) and
+  `TestBindAuditDeployment_RefusesTamperedArtifacts`,
+  `TestBindAuditDeployment_RowReplacedBeforeFirstAdoption` (audit_deployment_mint_test.go) and
   `TestHistoricBinding_*` (audit_deployment_historic_binding_test.go), each on SQLite and Postgres;
   `scripts/drills/restart-chain.sh` with the real binaries.

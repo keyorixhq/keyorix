@@ -42,6 +42,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -74,8 +75,11 @@ func newAuditDeploymentID() (string, error) {
 // adoptAuditDeploymentID reads the audit_deployment_id row and binds this
 // process to it. It returns a problem (the seal binding is then untrusted)
 // for a malformed row or one naming another id than the process is bound to.
-// A missing row never unbinds a bound process: the offline verifier reports
-// the missing row of a bound trail.
+// An unbound process first holds the row to the newest in-chain binding
+// marker (auditDeploymentMarkerProblem), so a row replaced before this
+// process's first adoption is caught as well. A missing row never unbinds a
+// bound process: the offline verifier reports the missing row of a bound
+// trail.
 func (c *KeyorixCore) adoptAuditDeploymentID(ctx context.Context) (string, error) {
 	row, found, err := c.storage.GetSystemMetadata(ctx, auditDeploymentIDKey)
 	if err != nil || !found {
@@ -83,6 +87,14 @@ func (c *KeyorixCore) adoptAuditDeploymentID(ctx context.Context) (string, error
 	}
 	if !validAuditDeploymentID(row) {
 		return "the audit_deployment_id row is malformed", nil
+	}
+	c.auditSealMu.Lock()
+	unbound := c.auditDeploymentID == ""
+	c.auditSealMu.Unlock()
+	if unbound {
+		if problem, err := c.auditDeploymentMarkerProblem(ctx, row); err != nil || problem != "" {
+			return problem, err
+		}
 	}
 	c.auditSealMu.Lock()
 	defer c.auditSealMu.Unlock()
@@ -95,6 +107,58 @@ func (c *KeyorixCore) adoptAuditDeploymentID(ctx context.Context) (string, error
 			auditDeploymentFingerprint(row), auditDeploymentFingerprint(c.auditDeploymentID)), nil
 	}
 	return "", nil
+}
+
+// auditDeploymentMarkerReadLimit bounds the marker read; an install writes one
+// marker per mint, so a page this size holds every marker of a real trail.
+const auditDeploymentMarkerReadLimit = 100
+
+// auditDeploymentMarkerProblem compares row with the id the newest in-chain
+// binding marker (the highest event id, as the offline verifier reads it)
+// names. It returns a problem when the marker names another id or none. No
+// marker (a retention purge removed it, or a row written outside the mint)
+// leaves nothing to compare: the row is adopted as before, and the offline
+// verifier holds the artifacts to it.
+func (c *KeyorixCore) auditDeploymentMarkerProblem(ctx context.Context, row string) (string, error) {
+	evt := auditDeploymentBoundEvent
+	markers, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{Action: &evt, PageSize: auditDeploymentMarkerReadLimit, Count: storage.AuditCountNone})
+	if err != nil {
+		return "", fmt.Errorf("read the deployment binding marker: %w", err)
+	}
+	var newest *models.AuditEvent
+	for _, m := range markers {
+		if newest == nil || m.ID > newest.ID {
+			newest = m
+		}
+	}
+	if newest == nil {
+		return "", nil
+	}
+	named, ok := auditDeploymentFromMarker(newest.Description)
+	if !ok {
+		return fmt.Sprintf("audit event #%d, the deployment binding marker, names no readable deployment id", newest.ID), nil
+	}
+	if named != row {
+		return fmt.Sprintf("the audit_deployment_id row names deployment %s, but the binding marker (audit event #%d) names %s (the row was replaced)",
+			auditDeploymentFingerprint(row), newest.ID, auditDeploymentFingerprint(named)), nil
+	}
+	return "", nil
+}
+
+// auditDeploymentFromMarker reads the id back from a marker description
+// (auditDeploymentBoundText), as internal/auditverify.deploymentFromMarker
+// does: the last "(deployment <id>)" at the end of the text.
+func auditDeploymentFromMarker(desc string) (string, bool) {
+	const open = "(deployment "
+	rest, ok := strings.CutSuffix(desc, ")")
+	if !ok {
+		return "", false
+	}
+	_, id, ok := strings.CutLast(rest, open)
+	if !ok {
+		return "", false
+	}
+	return id, validAuditDeploymentID(id)
 }
 
 // adoptAuditDeploymentIDInto adopts the stored id, recording its problem as

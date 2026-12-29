@@ -362,3 +362,34 @@ func TestBindAuditDeployment_RefusesTamperedArtifacts(t *testing.T) {
 		}
 	})
 }
+
+// TestBindAuditDeployment_RowReplacedBeforeFirstAdoption: a process that has
+// not adopted an id yet holds the audit_deployment_id row to the id the
+// in-chain binding marker names, so a row replaced before its first adoption
+// leaves the seal binding untrusted instead of binding it to the new id.
+func TestBindAuditDeployment_RowReplacedBeforeFirstAdoption(t *testing.T) {
+	mintBackends(t, func(t *testing.T, newWorld func(t *testing.T) *mintWorld) {
+		ctx := context.Background()
+		w := newWorld(t)
+		w.v2Install()
+		b, err := w.core(true).BindAuditDeployment(ctx)
+		require.NoError(t, err)
+		require.True(t, b.Minted)
+
+		const replaced = "0123456789abcdef0123456789abcdef"
+		require.NoError(t, w.open().Model(&models.SystemMetadata{}).Where("key = ?", auditDeploymentIDKey).Update("value", replaced).Error)
+
+		c := w.core(true)
+		set, err := c.loadAuditSeals(ctx)
+		require.NoError(t, err)
+		assert.Contains(t, set.problem, "the binding marker")
+		assert.Empty(t, c.AuditDeploymentFingerprint(), "the replaced row must not be adopted")
+
+		b2, err := w.core(true).BindAuditDeployment(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, b2.Fingerprint)
+		assert.False(t, b2.Minted)
+		assert.Contains(t, b2.Refused, "the binding marker")
+		assert.Equal(t, replaced, w.state().row, "a refused bind writes nothing")
+	})
+}
