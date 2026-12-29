@@ -41,6 +41,7 @@ var adminCommandKeyClass = map[string]string{
 	"admin encryption auth-encryption enable":   keyClassWriter + "enables auth encryption and creates the keys when missing",
 	"admin encryption auth-encryption migrate":  keyClassWriter + "re-encrypts auth rows through openAuthKeyWriter",
 	"admin encryption auth-encryption rotate":   keyClassWriter + "rotates through openAuthKeyWriter",
+	"admin encryption cleanup-old-keys":         keyClassWriter + "shreds leftover key copies after WrappedDEKExists and Initialize under the exclusive key lock",
 	"admin encryption clear-stale-salt-pending": keyClassWriter + "removes a stale salt after StaleSaltPendingCandidate and WrappedDEKExists",
 	"admin encryption fix-perms":                keyClassReader + "InitLocalKeyOpService(createKeys=false), as encryption status",
 	"admin encryption init":                     keyClassWriter + "creates the key set of a new install",

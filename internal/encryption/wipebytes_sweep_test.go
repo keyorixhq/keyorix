@@ -118,6 +118,8 @@ var notKeyMaterialCallees = map[string]string{
 	"NewKeyProviderFromConfig": "provider object, not key bytes",
 	"newKeyProviderFromConfig": "provider object, not key bytes",
 	"NewKeyManager":            "KeyManager object",
+	"NewPasswordKeyProvider":   "provider object, not key bytes (its KEK() result is the key-material source)",
+	"kekEpochTableSeeded":      "whether system_metadata exists (a bool), not key bytes",
 	"ReconcileKeySet":          "key-set manifest result (warnings, renamed paths), not key bytes",
 	"AdoptProvenKeySet":        "key-set manifest result (warnings, adopted paths), not key bytes",
 	"CheckRelativeKeyPathBase": "a key-path configuration error (#4249), not key bytes",

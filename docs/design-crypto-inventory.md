@@ -66,8 +66,8 @@ into the output. Pinned by INV-HTTP-crypto-inventory-metadata-only.
    and inside the rotation sweep transaction that makes a new DEK current, and used only when its fingerprint
    is the settled epoch's (a lifted rotation fence never re-dates the old DEK). Without a matching row it
    falls back to the key file's mtime marked `created_at_estimated`; that mtime also moves on KEK rewrap.
-   Backup archive encryption scores unknown (medium) when encryption is disabled or Shamir share files (which
-   `admin backup` archives) are configured. CA bundles are capped at 16 certificates and IdP signing
+   Backup archive encryption scores unknown (medium) when encryption is disabled or the archive would carry
+   Shamir share files (`admin backup` leaves them out, `keyfiles.BackupRegistry`, so today only the former). CA bundles are capped at 16 certificates and IdP signing
    certificates at 8, each with a warning past the cap; with `sslmode=disable` no database TLS file is listed.
    Still open: a client certificate supplied by `PGSSLCERT` or libpq's default path is not discovered; for a
    deployment that predates the epoch, `dek.created_at` dates the upgrade (the seed), not the DEK's creation;

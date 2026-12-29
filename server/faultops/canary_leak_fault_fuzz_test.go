@@ -132,14 +132,24 @@ func (b *lockedLogBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
+// since copies only what was written after offset. Copying the whole buffer first
+// made every input pay for the log of all inputs before it.
 func (b *lockedLogBuffer) since(offset int) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s := b.buf.String()
+	s := b.buf.Bytes()
 	if offset > len(s) {
 		return ""
 	}
-	return s[offset:]
+	return string(s[offset:])
+}
+
+// reset forgets the captured log. A fuzz process calls it before each input, so the
+// buffer holds one input's log and not the whole run's.
+func (b *lockedLogBuffer) reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
 }
 
 func (b *lockedLogBuffer) len() int {
@@ -689,6 +699,7 @@ func FuzzCanaryLeakUnderFault(f *testing.F) {
 	rw := buildReusableFaultWorld(f, nil)
 
 	f.Fuzz(func(t *testing.T, opSel, methodHi, methodLo, kindSel uint8) {
+		logBuf.reset()
 		runCanaryLeakInput(t, rw, ops, logBuf, opSel, methodHi, methodLo, kindSel)
 	})
 }
