@@ -1,0 +1,1 @@
+TestRawStorageHandleUsesAreAllowlisted	server/http	#6184	new raw-storage-handle allowlist guard (AUTHZ-RAW-STORAGE-AUDIT-1, #6184): report-only until the first green nightly on main. Introduced by this PR for issue #6184.

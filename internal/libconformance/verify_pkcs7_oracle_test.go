@@ -19,7 +19,9 @@ package libconformance
 //     this file computes with its own OID table, the signing time is inside the
 //     certificate validity, and the signature checks with crypto/x509 using an
 //     algorithm chosen from the certificate key type, not from the token's
-//     signature OID. Signatures this file cannot model (ML-DSA) are not
+//     signature OID (only the hash of an ECDSA signature follows its
+//     ecdsa-with-SHAn OID, see oracleSignatureHash; the digestAlgorithm hashes
+//     the content, not the signature). Signatures this file cannot model (ML-DSA) are not
 //     re-checked; that is stated, not hidden.
 //  4. Trust-store acceptance implies the signer chains to the harness root at
 //     the verification time (crypto/x509).
@@ -208,11 +210,35 @@ func verifyAcceptedFacts(p7 *pkcs7.PKCS7) string {
 			signed = set
 		}
 		pss := s.DigestEncryptionAlgorithm.Algorithm.Equal(pkcs7.OIDEncryptionAlgorithmRSAPSS)
-		if msg := oracleCheckSignature(cert, h, hashKnown, pss, signed, s.EncryptedDigest); msg != "" {
+		sigHash, sigHashKnown := oracleSignatureHash(cert, s.DigestEncryptionAlgorithm.Algorithm, h, hashKnown)
+		if msg := oracleCheckSignature(cert, sigHash, sigHashKnown, pss, signed, s.EncryptedDigest); msg != "" {
 			return fmt.Sprintf("signer %d: %s", i, msg)
 		}
 	}
 	return ""
+}
+
+// oracleSignatureHash returns the hash the signature itself is computed with.
+// The SignerInfo digestAlgorithm only hashes the content for the message-digest
+// attribute; for an ECDSA key an ecdsa-with-SHAn signature OID names the hash of
+// the signature (RFC 5753), so a token whose digestAlgorithm differs from it is
+// still a valid signature over the same bytes. Every other signature OID (RSA,
+// id-ecPublicKey, unknown) defers to the digestAlgorithm hash.
+func oracleSignatureHash(cert *x509.Certificate, sigOID asn1.ObjectIdentifier, digestHash crypto.Hash, digestKnown bool) (crypto.Hash, bool) {
+	if _, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok {
+		return digestHash, digestKnown
+	}
+	switch sigOID.String() {
+	case "1.2.840.10045.4.1": // ecdsa-with-SHA1
+		return crypto.SHA1, true
+	case "1.2.840.10045.4.3.2": // ecdsa-with-SHA256
+		return crypto.SHA256, true
+	case "1.2.840.10045.4.3.3": // ecdsa-with-SHA384
+		return crypto.SHA384, true
+	case "1.2.840.10045.4.3.4": // ecdsa-with-SHA512
+		return crypto.SHA512, true
+	}
+	return digestHash, digestKnown
 }
 
 // oracleCheckSignature verifies sig over signed with an algorithm taken from

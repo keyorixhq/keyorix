@@ -25,6 +25,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/backupfmt"
+	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -36,6 +37,12 @@ import (
 // check.
 func backupAndRestore(t *testing.T, src *gorm.DB) *gorm.DB {
 	t.Helper()
+	// A login handler answers before its detached audit / last-login writes land
+	// (goSafe). WriteBackup reads each table twice (hash, then write) from the
+	// live database, so a late write between the passes shows up as a checksum
+	// mismatch. Wait for them first, as the real `admin backup` holds a lock.
+	DrainBackgroundGoroutines()
+	core.DrainBackgroundGoroutines()
 	require.NoError(t, src.AutoMigrate(storage.AllModels()...))
 
 	key := bytes.Repeat([]byte{0x5a}, 32)

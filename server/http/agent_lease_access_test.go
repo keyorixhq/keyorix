@@ -63,7 +63,7 @@ func buildAgentLeaseWorld(t *testing.T) (*denialWorld, *dynamictest.FakeEngine) 
 		m, err := w.c.CreateMachineIdentity(ctx, w.projID, name, core.MachineTypeAgent, "", "", w.adminID, 0)
 		require.NoError(t, err)
 		require.NoError(t, w.db.Create(&models.MachineIdentityRole{MachineIdentityID: m.ID, RoleID: leaser.ID, ProjectID: w.projID}).Error)
-		tok, err := w.c.IssueMachineToken(ctx, w.projID, m.ID, w.adminID, core.IssueMachineTokenParams{Name: name})
+		tok, err := w.c.IssueMachineToken(ctx, w.projID, m.ID, w.adminID, core.IssueMachineTokenParams{Name: name, ExpiresAt: agentTokenExpiry()})
 		require.NoError(t, err)
 		w.tokens[name] = tok.PlainToken
 	}

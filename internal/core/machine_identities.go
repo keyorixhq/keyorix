@@ -547,6 +547,8 @@ func machineEventDescription(eventType string, m *models.MachineIdentity) string
 		what = "suspended machine identity"
 	case "machine_identity.revoked":
 		what = "revoked machine identity"
+	case EventMachineTokenLifetimeCapped:
+		what = "lowered a stored token's expiry to the agent ceiling for machine identity"
 	}
 	return fmt.Sprintf("%s %q (%s) in project %d (state: %s)", what, m.Name, m.IdentityType, m.ProjectID, m.State)
 }

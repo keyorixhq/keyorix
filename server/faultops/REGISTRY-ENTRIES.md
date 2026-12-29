@@ -19,6 +19,7 @@ touch two different files, so they never conflict. Full explanation:
 | `userCreateLostAckSites` | `user_create_lost_ack_entry_<func>_test.go` | `registerUserCreateLostAckSite` |
 | `errorClassKnownOpen` (open rows) | `error_class_known_open_entry_<slug>_test.go` | `registerErrorClassKnownOpen` |
 | `errorClassKnownOpen` (reviewed answers) | `error_class_by_design_entry_<slug>_test.go` | `registerErrorClassByDesign` |
+| `adRefusedRecords` | `auditdiff_refused_record_entry_<slug>_test.go` | `registerAuditDiffRefusedRecord` |
 
 Put the row's reasoning comment above the `register…` call, in that file. Do not
 add a row to the table's declaration (those literals are empty on purpose). A

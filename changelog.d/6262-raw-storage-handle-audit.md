@@ -1,0 +1,2 @@
+### Security
+- **Every production use of the raw storage handle is now audited and allowlisted.** The 59 uses of `(*KeyorixCore).Storage()` in 41 files, which skip the core's authorization, are classified in `docs/raw-storage-handle-callsites.md` (27 background or boot-time, 32 behind an authorizer, each with its refusal test). No gap was found. A new test proves the 14 HTTP routes that reach the handle refuse a caller whose permission is in another project, and a new guard (report-only for its first day) fails a PR that adds a use outside the allowlist. No behaviour change.
