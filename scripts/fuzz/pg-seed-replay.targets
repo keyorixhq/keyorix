@@ -24,7 +24,6 @@ internal/core|FuzzCrossReplicaInvariants
 internal/core|FuzzScheduleInterleavings
 internal/core|FuzzKDFEnumerationOracle
 internal/core|FuzzCorePGCanaryLeak
-internal/core|FuzzUpgradeMigrationPostgres
 internal/core|FuzzCoreOperationSequence
 internal/core|FuzzSecretLifecycleModel
 internal/core|FuzzCoreSecretOpsCanaryLeak

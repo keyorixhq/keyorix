@@ -57,6 +57,14 @@ func MigratedSQLite(t testing.TB, memDialector gorm.Dialector) *store.LocalStora
 
 	db, err := gorm.Open(memDialector, &gorm.Config{})
 	require.NoError(t, err)
+	// Close the database when the test ends: an in-memory SQLite held open
+	// leaks its cgo memory for the process lifetime (a fuzz worker builds one
+	// world per input). Registered first, so it runs after every later cleanup.
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	// A plain ":memory:" DSN gives every pooled connection its own separate,
 	// empty database -- cap the pool at 1 so migration and every later query
 	// share the single connection that actually has the schema (see

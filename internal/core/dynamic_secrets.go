@@ -1080,10 +1080,19 @@ func (c *KeyorixCore) revokeLeasesForConfig(ctx context.Context, configID, userI
 	if userID != 0 {
 		uidPtr = &userID
 	}
+	// The project only labels the summary row, and every revoke above has already
+	// committed: a failed or panicking read must not turn a finished kill switch
+	// into an error that names no lease (FAULT-TRIAGE-1). The row is written
+	// without the project instead.
 	pid := uint(0)
-	if cfg, gerr := c.storage.GetDynamicSecretConfig(ctx, configID); gerr == nil {
+	besteffort.Run(ctx, "dynamicSecrets.bulkRevoke.configProject", func() error {
+		cfg, gerr := c.storage.GetDynamicSecretConfig(ctx, configID)
+		if gerr != nil {
+			return gerr
+		}
 		pid = cfg.ProjectID
-	}
+		return nil
+	})
 	var pidPtr *uint
 	if pid != 0 {
 		pidPtr = &pid

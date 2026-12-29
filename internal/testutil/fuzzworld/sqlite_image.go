@@ -22,8 +22,10 @@ type sqliteImageLoader interface {
 // the whole template for every case when they copy a file.
 //
 // The database lives and dies with its single pooled connection, so the pool
-// is pinned to one connection that is never recycled; close the handle
-// (db.DB().Close()) to release the memory. image is copied, not retained.
+// is pinned to one connection that is never recycled. It is closed when tb
+// ends (see OpenSQLite); a caller that opens many inside one test closes each
+// (db.DB().Close()) as soon as it is done, to release the memory earlier.
+// image is copied, not retained.
 //
 // OpenSQLite is unchanged and remains the choice for file-backed databases.
 func OpenSQLiteFromImage(tb testing.TB, image []byte) *gorm.DB {

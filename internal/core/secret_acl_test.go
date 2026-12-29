@@ -20,6 +20,13 @@ func newACLCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	// Close the database when the test ends, after every other cleanup (LIFO):
+	// an in-memory SQLite held open leaks its cgo memory for the process lifetime.
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	require.NoError(t, db.AutoMigrate(
 		&models.SecretNode{}, &models.SecretACL{}, &models.AuditEvent{},
 		&models.Project{}, &models.Environment{}, &models.ShareRecord{}, &models.AccessRequest{}, &models.SecretACL{},
