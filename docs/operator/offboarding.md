@@ -84,5 +84,5 @@ never listed. To find such items:
   `GET .../machine-identities/{machineId}/tokens`, then match them against the
   `machine_identity.token_issued` audit events.
 
-See also [upgrade note](../upgrading.d/issued-credentials-offboarding-view.md) and
+See also [upgrade note](../UPGRADING.md) (section 6zzzzzs) and
 [known-limitations.md](known-limitations.md#sign-in-and-sessions).

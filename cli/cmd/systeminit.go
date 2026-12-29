@@ -53,9 +53,10 @@ This is the network-bootstrap half only. Local host setup (config file, encrypti
 keys, database) is "keyorix-server admin init", a separate host-filesystem tool this
 network-only CLI does not run.
 
-The admin password is read from KEYORIX_ADMIN_PASSWORD, or prompted for (hidden,
-and asked twice on a terminal: a mismatch stops before anything is sent) when that
-is unset. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN, or from the
+The admin password is read from KEYORIX_ADMIN_PASSWORD, or from the file named by
+KEYORIX_ADMIN_PASSWORD_FILE (a file only you can read, mode 0600), or prompted for
+(hidden, and asked twice on a terminal: a mismatch stops before anything is sent)
+when neither is set. The bootstrap token is read from KEYORIX_BOOTSTRAP_TOKEN, or from the
 file named by KEYORIX_BOOTSTRAP_TOKEN_FILE (a file only you can read, mode 0600:
 the token never appears on a command line). Do not pass either on the command
 line: arguments are visible via ps/proc and saved in shell history.
@@ -75,7 +76,7 @@ func init() {
 	// with a well-known credential pair, and this command's only feedback is the
 	// trailing success banner, printed AFTER the account already exists -- see G76.
 	systemInitCmd.Flags().StringVar(&systemInitAdminPassword, "admin-password", "",
-		"Admin password (required; INSECURE on the command line -- prefer KEYORIX_ADMIN_PASSWORD, or omit to be prompted)")
+		"Admin password (required; INSECURE on the command line -- prefer KEYORIX_ADMIN_PASSWORD or KEYORIX_ADMIN_PASSWORD_FILE, or omit to be prompted)")
 	// A default that passes the server's email rule: the old "admin@localhost" has no
 	// dot-domain and was refused, so a bare `system init` always failed (#4216). Kept as
 	// a default (not a required flag) so every quick-start that omits the flag works.
@@ -298,7 +299,7 @@ func systemInitValidationHint(field string) string {
 	case "display_name":
 		return " Next step: the display name is fixed by this command; report this to the server operator."
 	case "password":
-		return " Next step: set KEYORIX_ADMIN_PASSWORD (or enter one at the prompt) and run again."
+		return " Next step: set KEYORIX_ADMIN_PASSWORD or KEYORIX_ADMIN_PASSWORD_FILE (or enter one at the prompt) and run again."
 	}
 	return " Next step: check --admin-username, --admin-email and the admin password, then run again."
 }

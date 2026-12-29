@@ -461,6 +461,23 @@ func (w *FaultyStorage) ConsumeSSOLoginState(ctx context.Context, state string) 
 	return w.real.ConsumeSSOLoginState(ctx, state)
 }
 
+func (w *FaultyStorage) ConsumeUndeliveredMFAStepUpGrants(ctx context.Context, userID uint, purpose models.MFAStepUpPurpose, grantID uint, createdSince time.Time, now time.Time) ([]uint, error) {
+	fire, kind, injected := w.check("ConsumeUndeliveredMFAStepUpGrants")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 []uint
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.ConsumeUndeliveredMFAStepUpGrants(ctx, userID, purpose, grantID, createdSince, now)
+			return rv1, injected
+		}
+	}
+	return w.real.ConsumeUndeliveredMFAStepUpGrants(ctx, userID, purpose, grantID, createdSince, now)
+}
+
 func (w *FaultyStorage) ConsumeWebAuthnSession(ctx context.Context, tokenHash string, now time.Time) (*models.WebAuthnSession, error) {
 	fire, kind, injected := w.check("ConsumeWebAuthnSession")
 	if fire {

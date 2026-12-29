@@ -99,6 +99,9 @@ func verifyStateMACValid(payload []byte, sig string, key []byte) bool {
 // checkVerifyState applies the state-row rules after a clean walk. Without a
 // key only the "deleted" rule runs (it reads the chain, not the row).
 func checkVerifyState(ctx context.Context, db *DB, opts Options, result *Result) error {
+	if err := checkRestartUnfinished(ctx, db, opts, result); err != nil {
+		return err
+	}
 	if result.Verdict == VerdictBroken {
 		return nil
 	}

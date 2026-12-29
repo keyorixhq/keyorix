@@ -84,7 +84,7 @@ the ACME account key and the certificate keys as plaintext PEM under the `certs/
 `tls.key_file`: protection is the file system and the account that owns it. The promise that
 the certificate keys are sealed under the data-encryption key (DEK) applies to
 `server.certificates.source: acme` only
-([UPGRADING note](../upgrading.d/acme-certificates-served.md)). Prefer `source: acme` over
+([UPGRADING note, section 6zzzzzn](../UPGRADING.md)). Prefer `source: acme` over
 `auto_cert`.
 
 **`cert_file` and a CA file are on different sides.** `server.*.tls.cert_file` (with `key_file`)
