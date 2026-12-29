@@ -259,6 +259,23 @@ func (w *FaultyStorage) BulkRevokeExpiredPATsByUser(ctx context.Context, userID 
 	return w.real.BulkRevokeExpiredPATsByUser(ctx, userID, now)
 }
 
+func (w *FaultyStorage) CapMachineIdentityCredentialExpiry(ctx context.Context, credentialID uint, capAt time.Time) (bool, error) {
+	fire, kind, injected := w.check("CapMachineIdentityCredentialExpiry")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 bool
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.CapMachineIdentityCredentialExpiry(ctx, credentialID, capAt)
+			return rv1, injected
+		}
+	}
+	return w.real.CapMachineIdentityCredentialExpiry(ctx, credentialID, capAt)
+}
+
 func (w *FaultyStorage) CheckSharePermission(ctx context.Context, secretID uint, userID uint, now time.Time) (string, error) {
 	fire, kind, injected := w.check("CheckSharePermission")
 	if fire {
