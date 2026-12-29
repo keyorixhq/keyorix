@@ -4589,6 +4589,30 @@ Flags:
 .TP
 \fB\-\-id\fR \fIint\fR
 Secret ID (required)
+.SS keyorix secret purge\-old\-versions
+Remove every version of a secret except the current one
+.PP
+Remove every version of a secret except the current one, for example after a value leaked. Rotating a secret stores a new version and keeps the old one, so the leaked value stays in the database until it is removed with this command.
+.PP
+The removal cannot be undone and needs \-\-confirm. It requires the permission to rotate the secret, and is recorded in the audit log (secret.old_versions_purged) with the number of versions removed, never a value.
+.PP
+Backups and database archives taken before the command still hold the removed versions. This command does not reach them: retire or re\-encrypt those copies by your own backup policy.
+.PP
+Usage: \fBkeyorix secret purge\-old\-versions [flags]\fR
+.PP
+Examples:
+.PP
+.nf
+keyorix secret purge\-old\-versions \-\-id 42 \-\-confirm
+.fi
+.PP
+Flags:
+.TP
+\fB\-\-confirm\fR
+Confirm the removal, which cannot be undone (required)
+.TP
+\fB\-\-id\fR \fIint\fR
+Secret ID (required)
 .SS keyorix secret quota\-report
 Show secrets approaching or at their MaxReads quota
 .PP

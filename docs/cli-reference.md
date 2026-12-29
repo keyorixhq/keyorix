@@ -4238,6 +4238,7 @@ Create, read, update, delete, and manage secrets and their metadata; bulk operat
 - [`keyorix secret name-conformance`](#keyorix-secret-name-conformance) — List secrets whose names violate the current naming policy
 - [`keyorix secret orphaned`](#keyorix-secret-orphaned) — List secrets whose owner is no longer a live user
 - [`keyorix secret ownership-history`](#keyorix-secret-ownership-history) — Show a secret's ownership-transfer chain
+- [`keyorix secret purge-old-versions`](#keyorix-secret-purge-old-versions) — Remove every version of a secret except the current one
 - [`keyorix secret quota-report`](#keyorix-secret-quota-report) — Show secrets approaching or at their MaxReads quota
 - [`keyorix secret reassign-owner`](#keyorix-secret-reassign-owner) — Re-home all of a departed user's secrets to a new owner
 - [`keyorix secret render`](#keyorix-secret-render) — Render a template, expanding ${secret:\<environment\>/\<name\>} references
@@ -5301,6 +5302,37 @@ keyorix secret ownership-history --id 42
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--id` | `int` | — | Secret ID (required) |
+
+## `keyorix secret purge-old-versions`
+
+Remove every version of a secret except the current one
+
+Remove every version of a secret except the current one, for example after a
+value leaked. Rotating a secret stores a new version and keeps the old one, so the
+leaked value stays in the database until it is removed with this command.
+
+The removal cannot be undone and needs --confirm. It requires the permission to
+rotate the secret, and is recorded in the audit log (secret.old_versions_purged)
+with the number of versions removed, never a value.
+
+Backups and database archives taken before the command still hold the removed
+versions. This command does not reach them: retire or re-encrypt those copies by
+your own backup policy.
+
+**Usage:** `keyorix secret purge-old-versions [flags]`
+
+**Examples:**
+
+```sh
+keyorix secret purge-old-versions --id 42 --confirm
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--confirm` | — | — | Confirm the removal, which cannot be undone (required) |
 | `--id` | `int` | — | Secret ID (required) |
 
 ## `keyorix secret quota-report`
