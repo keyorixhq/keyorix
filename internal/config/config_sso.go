@@ -106,6 +106,25 @@ type SAMLProviderConfig struct {
 	GroupsAttribute string `yaml:"groups_attribute"`
 }
 
+// validateSSOProviderNames refuses a provider name that contains ':'. An SSO
+// account's binding is stored as "sso:<provider>:<subject>" (core ssoExternalID)
+// and SCIM offboarding matches accounts by the "sso:<provider>:" prefix, so a name
+// with ':' in it ("corp:x") can make one provider's accounts look like another's
+// ("corp"). buildSSOProviders (server/wire_sso.go) skips such a provider as well.
+// Aggregates every offending provider into one error.
+func validateSSOProviderNames(sso SSOConfig) error {
+	var offending []string
+	for _, p := range sso.Providers {
+		if strings.Contains(p.Name, ":") {
+			offending = append(offending, fmt.Sprintf("%q", p.Name))
+		}
+	}
+	if len(offending) > 0 {
+		return fmt.Errorf("sso: provider name(s) contain ':', which separates provider and subject in an SSO account binding (sso:<provider>:<subject>), so such a name could match another provider's accounts; rename the provider (for example replace ':' with '-'), together with the /auth/sso/<name>/ path in its redirect_url or acs_url: %s", strings.Join(offending, ", "))
+	}
+	return nil
+}
+
 // validateSSOIDPInitiated (F3, adversarial-review 2026-09-14) refuses any SAML
 // provider that sets allow_idp_initiated. keyorix's SAML replay protection rests
 // entirely on the single-use RelayState row CompleteSAML consumes on the ACS;
@@ -168,30 +187,6 @@ func validateSSOAudienceIsolation(c *Config) error {
 	}
 	if len(collisions) > 0 {
 		return fmt.Errorf("cross-seam audience collision — a human-SSO id_token would also authenticate as a machine identity: %s; use a distinct client_id per trust seam and remove the sso client_id from the machine-federation issuer's audiences", strings.Join(collisions, "; "))
-	}
-	return nil
-}
-
-// SSOProviderNameSeparator may not appear in an SSO provider name. The provider
-// name is the middle part of the account owner key "sso:<provider>:<subject>"
-// (internal/core ssoExternalID, matched by its "sso:<provider>:" prefix in
-// ssoOwnerOf), so a provider "a:b" with subject "x" and a provider "a" with
-// subject "b:x" write the same key: provider "a" would read accounts bound
-// through "a:b" as its own.
-const SSOProviderNameSeparator = ":"
-
-// validateSSOProviderNames refuses a provider name containing
-// SSOProviderNameSeparator. server/wire_sso.go buildSSOProviders skips such a
-// provider as well, for a config that never went through Validate.
-func validateSSOProviderNames(sso SSOConfig) error {
-	var offending []string
-	for _, p := range sso.Providers {
-		if strings.Contains(p.Name, SSOProviderNameSeparator) {
-			offending = append(offending, fmt.Sprintf("%q", p.Name))
-		}
-	}
-	if len(offending) > 0 {
-		return fmt.Errorf("sso: provider name(s) contain %q, which separates the provider from the subject in the SSO account owner key, so two providers could claim the same accounts; rename them (letters, digits, '-' or '_'): %s", SSOProviderNameSeparator, strings.Join(offending, ", "))
 	}
 	return nil
 }
