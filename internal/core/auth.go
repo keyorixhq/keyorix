@@ -83,7 +83,12 @@ func (c *KeyorixCore) VerifyPasswordCredentials(ctx context.Context, username, p
 		_ = kdfmeter.CompareHashAndPassword(*dummyBcryptHash.Load(), []byte(password))
 		return nil, &loginNotEvaluatedError{}
 	}
-	if err := kdfmeter.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+	pwErr := kdfmeter.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password))
+	// The password is evaluated: from here a panic is a real attempt and keeps
+	// the login-attempt slot (LoginVerdict, #3048). Before recordFailedLogin,
+	// so a panic while counting a wrong password keeps it too.
+	markLoginVerdict(ctx)
+	if pwErr != nil {
 		c.recordFailedLogin(ctx, user) // increment + lock at the threshold
 		return nil, fmt.Errorf("invalid credentials")
 	}

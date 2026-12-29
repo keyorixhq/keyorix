@@ -166,7 +166,7 @@ func unscannableSQLiteTimestampType(declared string) bool {
 // TestTimestampAlters_SupportedUpgradeSources_NoUnscannableColumn pins the
 // reachability claim in sqlTimestampType's comment: a SQLite database from each
 // supported upgrade source (docs/UPGRADING.md: v0.93.x and later; the real
-// v093/v094/v095 fixtures FuzzUpgradeMigration uses), upgraded by this binary,
+// v093/v094/v095 fixtures TestUpgradeMigration uses), upgraded by this binary,
 // has no column declared with a type the driver cannot scan into time.Time.
 // It would fail if one of those databases already carried such a column, or if
 // an upgrade step introduced one.
