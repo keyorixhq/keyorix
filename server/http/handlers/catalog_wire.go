@@ -18,23 +18,27 @@ import (
 )
 
 type projectWire struct {
-	ID          uint       `json:"id"`
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	RequireMFA  bool       `json:"require_mfa"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
+	ID          uint   `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	RequireMFA  bool   `json:"require_mfa"`
+	// KeepVersions is the project's version limit; null when the project follows
+	// secrets.keep_versions (INFOSEC-VERSION-RETENTION-1).
+	KeepVersions *int       `json:"keep_versions"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	DeletedAt    *time.Time `json:"deleted_at,omitempty"`
 }
 
 func newProjectWire(p *models.Project) projectWire {
 	w := projectWire{
-		ID:          p.ID,
-		Name:        p.Name,
-		Description: p.Description,
-		RequireMFA:  p.RequireMFA,
-		CreatedAt:   p.CreatedAt,
-		UpdatedAt:   p.UpdatedAt,
+		ID:           p.ID,
+		Name:         p.Name,
+		Description:  p.Description,
+		RequireMFA:   p.RequireMFA,
+		KeepVersions: p.KeepVersions,
+		CreatedAt:    p.CreatedAt,
+		UpdatedAt:    p.UpdatedAt,
 	}
 	if p.DeletedAt.Valid {
 		t := p.DeletedAt.Time

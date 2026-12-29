@@ -2621,6 +2621,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/secrets/{id}/versions/purge-old": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove every version of a secret except the current one
+         * @description For a leaked value: rotation stores a new version and keeps the old one, so the old value stays in the database until it is removed here. Hard-deletes all versions but the current one (and their comments), cannot be undone, and records secret.old_versions_purged with the count removed (never a value). Requires secrets.write with the permission to rotate this secret. Backups and archives taken earlier still hold the removed versions.
+         */
+        post: operations["purgeOldSecretVersions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/secrets/{id}/restore": {
         parameters: {
             query?: never;
@@ -6477,6 +6497,8 @@ export interface components {
             name?: string;
             description?: string;
             require_mfa?: boolean;
+            /** @description Version limit of the project (most recent versions kept per secret); null when the project follows the server's secrets.keep_versions. */
+            keep_versions?: number | null;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
@@ -8187,6 +8209,8 @@ export interface operations {
                     description?: string;
                     /** @description ADR-037 per-project security-policy control. Omit (or null) to leave unchanged. Changing it additionally requires roles.assign at the project, not just secrets.write. */
                     require_mfa?: boolean | null;
+                    /** @description Version limit: the number of most recent versions kept per secret of this project. Omit to leave unchanged; null makes the project follow the server's secrets.keep_versions (unset there: every version is kept). 0 and 1 are refused (400): the previous version is needed for a rollback. Older versions are removed at each secret's next version write. Backups and archives keep the versions they hold. Changing it additionally requires roles.assign at the project. */
+                    keep_versions?: number | null;
                 };
             };
         };
@@ -11718,6 +11742,46 @@ export interface operations {
                 content: {
                     "application/json": {
                         data?: Record<string, never>;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["AuthorizeUnavailable"];
+        };
+    };
+    purgeOldSecretVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Must be true; anything else answers 400. */
+                    confirm: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Envelope `{data, message}`. `data` is `{removed, current_version}`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: {
+                            /** Format: int64 */
+                            removed: number;
+                            current_version: number;
+                        };
                     };
                 };
             };

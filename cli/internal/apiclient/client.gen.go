@@ -903,6 +903,11 @@ type ClientInterface interface {
 	// GetSecretVersions request
 	GetSecretVersions(ctx context.Context, id int, params *GetSecretVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PurgeOldSecretVersionsWithBody request with any body
+	PurgeOldSecretVersionsWithBody(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	PurgeOldSecretVersions(ctx context.Context, id int, body PurgeOldSecretVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DiffSecretVersions request
 	DiffSecretVersions(ctx context.Context, id int, from int, to int, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -4585,6 +4590,30 @@ func (c *Client) SetSecretTags(ctx context.Context, id int, body SetSecretTagsJS
 
 func (c *Client) GetSecretVersions(ctx context.Context, id int, params *GetSecretVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSecretVersionsRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PurgeOldSecretVersionsWithBody(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPurgeOldSecretVersionsRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PurgeOldSecretVersions(ctx context.Context, id int, body PurgeOldSecretVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPurgeOldSecretVersionsRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -14902,6 +14931,53 @@ func NewGetSecretVersionsRequest(server string, id int, params *GetSecretVersion
 	return req, nil
 }
 
+// NewPurgeOldSecretVersionsRequest calls the generic PurgeOldSecretVersions builder with application/json body
+func NewPurgeOldSecretVersionsRequest(server string, id int, body PurgeOldSecretVersionsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPurgeOldSecretVersionsRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewPurgeOldSecretVersionsRequestWithBody generates requests for PurgeOldSecretVersions with any type of body
+func NewPurgeOldSecretVersionsRequestWithBody(server string, id int, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "id", runtime.ParamLocationPath, id)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/secrets/%s/versions/purge-old", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDiffSecretVersionsRequest generates requests for DiffSecretVersions
 func NewDiffSecretVersionsRequest(server string, id int, from int, to int) (*http.Request, error) {
 	var err error
@@ -17172,6 +17248,11 @@ type ClientWithResponsesInterface interface {
 
 	// GetSecretVersionsWithResponse request
 	GetSecretVersionsWithResponse(ctx context.Context, id int, params *GetSecretVersionsParams, reqEditors ...RequestEditorFn) (*GetSecretVersionsResponse, error)
+
+	// PurgeOldSecretVersionsWithBodyWithResponse request with any body
+	PurgeOldSecretVersionsWithBodyWithResponse(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PurgeOldSecretVersionsResponse, error)
+
+	PurgeOldSecretVersionsWithResponse(ctx context.Context, id int, body PurgeOldSecretVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*PurgeOldSecretVersionsResponse, error)
 
 	// DiffSecretVersionsWithResponse request
 	DiffSecretVersionsWithResponse(ctx context.Context, id int, from int, to int, reqEditors ...RequestEditorFn) (*DiffSecretVersionsResponse, error)
@@ -23314,6 +23395,38 @@ func (r GetSecretVersionsResponse) StatusCode() int {
 	return 0
 }
 
+type PurgeOldSecretVersionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *struct {
+		Data *struct {
+			CurrentVersion int   `json:"current_version"`
+			Removed        int64 `json:"removed"`
+		} `json:"data,omitempty"`
+	}
+	JSON400 *Error
+	JSON401 *Error
+	JSON403 *Error
+	JSON404 *Error
+	JSON503 *AuthorizeUnavailable
+}
+
+// Status returns HTTPResponse.Status
+func (r PurgeOldSecretVersionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PurgeOldSecretVersionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type DiffSecretVersionsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -26830,6 +26943,23 @@ func (c *ClientWithResponses) GetSecretVersionsWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseGetSecretVersionsResponse(rsp)
+}
+
+// PurgeOldSecretVersionsWithBodyWithResponse request with arbitrary body returning *PurgeOldSecretVersionsResponse
+func (c *ClientWithResponses) PurgeOldSecretVersionsWithBodyWithResponse(ctx context.Context, id int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PurgeOldSecretVersionsResponse, error) {
+	rsp, err := c.PurgeOldSecretVersionsWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePurgeOldSecretVersionsResponse(rsp)
+}
+
+func (c *ClientWithResponses) PurgeOldSecretVersionsWithResponse(ctx context.Context, id int, body PurgeOldSecretVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*PurgeOldSecretVersionsResponse, error) {
+	rsp, err := c.PurgeOldSecretVersions(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePurgeOldSecretVersionsResponse(rsp)
 }
 
 // DiffSecretVersionsWithResponse request returning *DiffSecretVersionsResponse
@@ -37910,6 +38040,72 @@ func ParseGetSecretVersionsResponse(rsp *http.Response) (*GetSecretVersionsRespo
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePurgeOldSecretVersionsResponse parses an HTTP response from a PurgeOldSecretVersionsWithResponse call
+func ParsePurgeOldSecretVersionsResponse(rsp *http.Response) (*PurgeOldSecretVersionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PurgeOldSecretVersionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Data *struct {
+				CurrentVersion int   `json:"current_version"`
+				Removed        int64 `json:"removed"`
+			} `json:"data,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AuthorizeUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

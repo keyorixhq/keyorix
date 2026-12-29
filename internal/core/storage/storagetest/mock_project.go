@@ -41,6 +41,10 @@ func (m *MockStorage) UpdateProjectFields(_ context.Context, _ uint, _ string, _
 	return true, nil
 }
 
+func (m *MockStorage) UpdateProjectKeepVersions(_ context.Context, _ uint, _ *int, _ time.Time) (bool, error) {
+	return true, nil
+}
+
 func (m *MockStorage) DeleteProject(_ context.Context, _ uint) error {
 	return nil
 }

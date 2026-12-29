@@ -48,6 +48,8 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'secret.restored': 'Restored',
     'secret.rotated': 'Rotated',
     'secret.rolled_back': 'Rolled back',
+    'secret.versions_pruned': 'Old versions removed (version limit)',
+    'secret.old_versions_purged': 'Old versions removed',
     'secret.moved': 'Moved',
     'secret.suspended': 'Suspended',
     'secret.resumed': 'Resumed',
@@ -78,6 +80,7 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     // Projects, users, invitations
     'project.created': 'Project created',
     'project.updated': 'Project updated',
+    'project.keep_versions_changed': 'Project version limit changed',
     'project.deleted': 'Project deleted',
     'project.restored': 'Project restored',
     'user.created': 'User created',

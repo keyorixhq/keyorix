@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 19
+const currentSchemaEpoch = 20
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -185,6 +185,11 @@ const schemaEpochMetadataKey = "schema_epoch"
 // never more; the subject-is-the-identity rule (a SCIM account bound once, a
 // same-provider other subject refused) applies once every replica runs epoch 19
 // (docs/upgrading.d/sso-subject-binding.md).
+//
+// Epoch 20 (projects.keep_versions, INFOSEC-VERSION-RETENTION-1) leaves it at 16: an
+// older replica never reads the column, so it prunes no versions and keeps every one,
+// which is the default anyway; the next write through an epoch-20 replica applies the
+// limit. Keeping more versions than asked is the safe direction.
 const minCompatibleSchemaEpoch = 16
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's

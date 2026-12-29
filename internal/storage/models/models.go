@@ -29,9 +29,14 @@ type Project struct {
 	// the deployment-wide security.require_mfa policy is off (ADR-037). Non-
 	// interactive credentials (PAT / machine / OIDC) are exempt, like the global policy.
 	RequireMFA bool `gorm:"default:false"`
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	DeletedAt  gorm.DeletedAt `gorm:"index"` // soft delete
+	// KeepVersions is the project's version limit (INFOSEC-VERSION-RETENTION-1): the
+	// number of most recent versions kept per secret. nil means the project follows
+	// secrets.keep_versions, and with that unset every version is kept. Never below
+	// core.MinKeepVersions (2); core refuses a smaller value at project edit.
+	KeepVersions *int
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	DeletedAt    gorm.DeletedAt `gorm:"index"` // soft delete
 }
 
 // BeforeSave keeps NameFolded in step with Name for every create and Save.

@@ -149,10 +149,13 @@ type KeyorixCore struct {
 	// secret_size_policy.go) — unlike secretValuePolicy, this is on by default
 	// (NewKeyorixCore sets it to DefaultMaxSecretSize) rather than requiring
 	// an explicit opt-in.
-	maxSecretSize    int
-	secretNamePolicy SecretNamePolicy   // optional naming convention for secrets (off by default)
-	secretNameRe     *regexp.Regexp     // compiled secretNamePolicy.Pattern (nil = no regex check)
-	loginLockout     LoginLockoutPolicy // per-account login lockout (disabled by default)
+	maxSecretSize int
+	// defaultKeepVersions is secrets.keep_versions (secret_version_retention.go): the
+	// version limit for projects without their own; 0 keeps every version.
+	defaultKeepVersions int
+	secretNamePolicy    SecretNamePolicy   // optional naming convention for secrets (off by default)
+	secretNameRe        *regexp.Regexp     // compiled secretNamePolicy.Pattern (nil = no regex check)
+	loginLockout        LoginLockoutPolicy // per-account login lockout (disabled by default)
 	// recordFailedLogin (and the pre-session-mint recheck in
 	// checkLockAndClearLoginFailures) so concurrent failures can't lose an increment.
 	// Combined with the row lock LockUserForUpdate takes on Postgres, the lockout
