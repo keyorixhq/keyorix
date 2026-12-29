@@ -108,6 +108,7 @@ import (
 	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/fuzzworld"
 )
 
 // --- world ------------------------------------------------------------------
@@ -120,6 +121,11 @@ type g4World struct {
 	// callbacks attach to a *gorm.DB, which is exactly what keeps replica A's
 	// pause from perturbing replica B) — see interleave_sync_points_test.go.
 	db0, db1 *gorm.DB
+	// snap is the world as buildG4World left it; newCore builds a replica
+	// core on one of the pools. g4ResetIteration restores the first and
+	// rebuilds c0/c1 with the second for every top-level input.
+	snap     *fuzzworld.PGSnapshot
+	newCore  func(*gorm.DB) *KeyorixCore
 	adminID  uint
 	admin2ID uint
 
@@ -225,13 +231,17 @@ func buildG4World(f testing.TB) *g4World {
 	setup.SetBootstrapToken("")
 
 	db0, db1 := crPgOpen(f, dsn), crPgOpen(f, dsn)
-	w := &g4World{setupDB: setupDB, c0: newCore(db0), c1: newCore(db1), db0: db0, db1: db1, adminID: boot.User.ID}
-	// Open validation mode: InviteMember commits the membership as `active`
-	// straight away (see InviteMemberOpenMode's doc in
-	// concurrency_check_then_act_exempt_review_postgres_test.go) — the shape
-	// #2659 names, reachable on both replicas.
-	w.c0.SetMembershipValidationMode(ValidationModeOpen)
-	w.c1.SetMembershipValidationMode(ValidationModeOpen)
+	w := &g4World{setupDB: setupDB, db0: db0, db1: db1, adminID: boot.User.ID}
+	w.newCore = func(db *gorm.DB) *KeyorixCore {
+		c := newCore(db)
+		// Open validation mode: InviteMember commits the membership as `active`
+		// straight away (see InviteMemberOpenMode's doc in
+		// concurrency_check_then_act_exempt_review_postgres_test.go) — the shape
+		// #2659 names, reachable on both replicas.
+		c.SetMembershipValidationMode(ValidationModeOpen)
+		return c
+	}
+	w.newReplicas()
 
 	globalAdminRole, err := setup.Storage().GetRoleByName(ctx, "admin")
 	require.NoError(f, err)
@@ -314,11 +324,7 @@ func buildG4World(f testing.TB) *g4World {
 	require.NoError(f, err)
 	w.machineID = m.ID
 
-	fake := &dynamictest.FakeEngine{NativeExpiry: true}
-	engineFactory := func(string) (dynamic.CredentialEngine, error) { return fake, nil }
-	w.c0.SetDynamicEngineFactory(engineFactory)
-	w.c1.SetDynamicEngineFactory(engineFactory)
-	setup.SetDynamicEngineFactory(engineFactory)
+	setup.SetDynamicEngineFactory(g4EngineFactory())
 
 	cfg, err := setup.CreateDynamicSecretConfig(ctx, &CreateDynamicSecretConfigRequest{
 		Name: "g4-dyn-cfg", ProjectID: w.projID, EnvironmentID: w.envID, BackendType: "postgres",
@@ -335,56 +341,80 @@ func buildG4World(f testing.TB) *g4World {
 	// project role at scope{ProjectID} needs no further setup here.
 	require.NoError(f, setup.Storage().AssignRole(ctx, w.arTargetID, w.arRoleID, Scope{ProjectID: w.projID}))
 
+	// A core's last-used coalescer flushes up to 30s after a use, on its own
+	// timer. Stop the setup cores first so no stamp of theirs lands after the
+	// snapshot, and stop whatever replicas are live when the world goes away.
+	setup.StopLastUsed(context.Background())
+	w.stopReplicas()
+	w.snap = fuzzworld.SnapshotPostgres(f, setupDB)
+	f.Cleanup(w.stopReplicas)
 	return w
 }
 
-// g4ResetIteration restores every mutable piece of world state to its
-// baseline, synchronously, before any goroutine starts for this top-level
-// fuzz input. Pairs WITHIN one iteration are deliberately NOT reset against
-// each other — state evolves pair-to-pair the way a running system would;
-// only a fresh top-level fuzz input gets a clean baseline.
+// g4EngineFactory returns a dynamic-engine factory backed by a new fake
+// engine, so no issued/revoked list survives from one input to the next.
+func g4EngineFactory() func(string) (dynamic.CredentialEngine, error) {
+	fake := &dynamictest.FakeEngine{NativeExpiry: true}
+	return func(string) (dynamic.CredentialEngine, error) { return fake, nil }
+}
+
+// newReplicas replaces c0 and c1 with new cores on the same two pools. A core
+// keeps state of its own between calls (the audit high-water mark
+// auditMaxCertified, auth-fallback limiters, rotation locks), which a world
+// restored underneath it would contradict: a core that certified a longer
+// audit chain reports the restored, shorter one as truncated.
+// stopReplicas stops both replicas' last-used coalescers: a final flush now,
+// and no timer that re-arms afterwards. A replica dropped without it can flush
+// stamps into the next input's restored world and stays reachable from its
+// timer.
+func (w *g4World) stopReplicas() {
+	for _, c := range []*KeyorixCore{w.c0, w.c1} {
+		if c != nil {
+			c.StopLastUsed(context.Background())
+		}
+	}
+}
+
+func (w *g4World) newReplicas() {
+	factory := g4EngineFactory()
+	w.c0, w.c1 = w.newCore(w.db0), w.newCore(w.db1)
+	w.c0.SetDynamicEngineFactory(factory)
+	w.c1.SetDynamicEngineFactory(factory)
+}
+
+// g4ResetIteration puts the world back to the state buildG4World left,
+// synchronously, before any goroutine starts for this top-level fuzz input,
+// and opens this input's access-review campaign. Pairs WITHIN one iteration
+// are deliberately NOT reset against each other — state evolves pair-to-pair
+// the way a running system would; only a fresh top-level fuzz input gets a
+// clean baseline.
+//
+// The restore covers every table and sequence of the schema (fuzzworld.
+// PGSnapshot, derived from the catalog), not a hand list. The hand list it
+// replaced (FUZZ-DECAY-1) left audit_events, access_review_campaigns and
+// access_review_items growing for the life of the world: invariant 13
+// re-hashed every audit row ever written after each pair, so the time per
+// input grew with the number of inputs run before it. The chain walk still
+// covers every row, from the baseline's first row through this input's last;
+// what it no longer re-reads is earlier inputs' rows, which no longer exist.
+// The replicas are rebuilt too (see newReplicas); the model registers below
+// live in the test, not in the database.
 func g4ResetIteration(t testing.TB, w *g4World) uint {
 	t.Helper()
-	ctx := context.Background()
+	id, err := g4Reset(w)
+	if err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	return id
+}
 
-	// Admins first. Every restore below acts as w.adminID, so an adminID left without
-	// its global role by a previous input's op 36 (and a project left deleted by op 2)
-	// made RestoreProject/RestoreEnvironment fail with "insufficient permissions"; the
-	// grant that fixes that sat further down, after them. The project then stayed deleted,
-	// the dependency secrets could not be restored, and the baseline-edge re-seed failed
-	// with a Fatalf that does not reproduce on replay (the state that caused it is gone).
-	// Both seeded admins: re-grant the global admin role if a previous
-	// iteration's op 36/37 (remove each admin's global role) actually
-	// removed it — every reset op below acts as w.adminID, so that actor
-	// losing admin privileges must not leak into the next iteration.
-	for _, id := range []uint{w.adminID, w.admin2ID} {
-		if isAdmin, _ := w.c0.IsGlobalAdmin(ctx, id); !isAdmin {
-			if err := w.c0.Storage().AssignRole(ctx, id, w.globalAdminRoleID, Scope{}); err != nil {
-				t.Fatalf("reset: re-grant global admin role to user %d: %v", id, err)
-			}
-		}
+// g4Reset is g4ResetIteration returning its error, for the reset gates.
+func g4Reset(w *g4World) (uint, error) {
+	w.stopReplicas()
+	if _, err := w.snap.Restore(); err != nil {
+		return 0, err
 	}
-
-	// secret/project/environment: live again.
-	_ = w.c0.RestoreSecret(ctx, w.adminID, w.shareSecretID)
-	if err := w.c0.RestoreProject(ctx, w.adminID, w.projID); err != nil {
-		t.Logf("reset: restore project (probably already live): %v", err)
-	}
-	if err := w.c0.RestoreEnvironment(ctx, w.adminID, w.projID, w.envID); err != nil {
-		t.Logf("reset: restore environment (probably already live): %v", err)
-	}
-	// DeleteProject(force=true) cascades to every secret in the project, not
-	// just shareSecretID — the dependency-graph secrets live in the same
-	// project, so they need restoring too before the dependency edge below
-	// can be re-seeded.
-	for _, id := range []uint{w.depSecret1, w.depSecret2, w.depSecret3} {
-		if err := w.c0.RestoreSecret(ctx, w.adminID, id); err != nil {
-			t.Logf("reset: restore dep secret %d (probably already live): %v", id, err)
-		}
-	}
-
-	// victim: back to active, model register reset.
-	_ = w.c0.ReactivateUser(ctx, w.adminID, w.victimID)
+	w.newReplicas()
 	w.mu.Lock()
 	w.suspendExpected = false
 	w.shareSecretDeletedExpected = false
@@ -393,61 +423,14 @@ func g4ResetIteration(t testing.TB, w *g4World) uint {
 	w.mfaActivated = false
 	w.mu.Unlock()
 
-	// GUARD-5: project memberships and the member's project grants, back to
-	// "no membership at all". Without this, op 12 (InviteMember) was dead
-	// after its FIRST success in the whole fuzzer run — inviteMemberWithMode
-	// refuses with "user already has a <state> membership in this project"
-	// (membership_lifecycle.go's one-active-onboarding-per-(project,user)
-	// rule), and nothing ever removed the row. So invariant 6, the only oracle
-	// for the #2657/#2659 classes, was reachable in at most one iteration per
-	// world. The user_roles cleanup goes with it: a membership deleted while
-	// its grant survives would make invariant 6 fire on fixture residue
-	// rather than on anything the fuzzed pair did.
-	if err := w.setupDB.Exec("DELETE FROM project_memberships WHERE project_id = ? AND user_id = ?",
-		w.projID, w.memberUserID).Error; err != nil {
-		t.Fatalf("reset: clear project memberships: %v", err)
-	}
-	if err := w.setupDB.Exec("DELETE FROM user_roles WHERE project_id = ? AND user_id = ?",
-		w.projID, w.memberUserID).Error; err != nil {
-		t.Fatalf("reset: clear member project grants: %v", err)
-	}
-
-	// GUARD-5: MFA back to not-enrolled, so a later ActivateMFA op can
-	// actually run (it refuses when MFA is already active) and so no stale
-	// active secret from a previous iteration can satisfy or break invariant
-	// 13 by itself.
-	if err := w.setupDB.Exec("DELETE FROM mfa_secrets WHERE user_id = ?", w.mfaUserID).Error; err != nil {
-		t.Fatalf("reset: clear MFA secrets: %v", err)
-	}
-	if err := w.setupDB.Exec("UPDATE users SET mfa_enabled = false WHERE id = ?", w.mfaUserID).Error; err != nil {
-		t.Fatalf("reset: clear MFA enabled flag: %v", err)
-	}
-
-	// dynamic-secret config: enabled again.
-	_, _ = w.c0.SetDynamicSecretConfigEnabled(ctx, w.adminID, w.dynConfigID, true)
-
-	// dependency edges among the three dep secrets: back to the one baseline
-	// edge (dep3 -> dep1), clearing anything a previous iteration's cycle
-	// race left behind.
-	if err := w.setupDB.Exec(
-		"DELETE FROM secret_dependencies WHERE dependent_secret_id IN (?, ?, ?) OR depends_on_secret_id IN (?, ?, ?)",
-		w.depSecret1, w.depSecret2, w.depSecret3, w.depSecret1, w.depSecret2, w.depSecret3).Error; err != nil {
-		t.Fatalf("reset: clear dependency edges: %v", err)
-	}
-	if _, err := w.c0.AddSecretDependency(ctx, ActorTypeUser, w.adminID, w.depSecret3, w.depSecret1, "", 0); err != nil {
-		t.Fatalf("reset: re-seed baseline dependency edge: %v", err)
-	}
-
-	// access-review: fresh campaign (previous one, if any, stays closed/open
-	// as it was — a new campaign's snapshot is what matters).
-	cwp, err := w.c0.OpenAccessReviewCampaign(ctx, w.adminID, 0, w.projID, "g4-fuzz-campaign")
+	cwp, err := w.c0.OpenAccessReviewCampaign(context.Background(), w.adminID, 0, w.projID, "g4-fuzz-campaign")
 	if err != nil {
-		t.Fatalf("reset: open access-review campaign: %v", err)
+		return 0, fmt.Errorf("open access-review campaign: %w", err)
 	}
 	w.mu.Lock()
 	w.campaignID = cwp.Campaign.ID
 	w.mu.Unlock()
-	return cwp.Campaign.ID
+	return cwp.Campaign.ID, nil
 }
 
 // --- op dispatcher -----------------------------------------------------------
