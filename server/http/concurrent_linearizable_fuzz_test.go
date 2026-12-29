@@ -285,6 +285,15 @@ func buildLinearizabilityWorld(f testing.TB, backend string, db *gorm.DB) *clWor
 	w.router = r
 	_ = adminSess
 	w.c.SetBootstrapToken("") // no longer needed
+	// A world can be replaced mid-run (clRebuildEvery): stop its core, drop its
+	// pair fixture and close its pool, so nothing keeps a retired world reachable.
+	f.Cleanup(func() {
+		quiesceFuzzCore(c)
+		cpFixtures.Delete(w)
+		if sqlDB, e := db.DB(); e == nil {
+			_ = sqlDB.Close()
+		}
+	})
 	return w
 }
 
@@ -535,14 +544,33 @@ const (
 	clMaxOpsPerGoroutine = 6
 )
 
+// clRebuildEvery bounds each world's carryover. Within one world the history
+// is part of the check: assertContiguousVersions wants versions 1..N over a
+// secret's whole life, which a new world restarts at 1. Across worlds nothing
+// is needed. Per input a world gains audit_events +6, secret_access_logs +3,
+// secret_versions +2, and +1 each for users, user_roles and password_histories,
+// and an aged world ran 1.17x a fresh one after 600 inputs (about 0.065 ms more
+// per input of age). A rebuild of both backends costs about 7.6 s (the
+// production migration twice, bcrypt logins). K=500 is near the K that
+// minimises rebuild cost per input (7.6 s / K) plus mean drag (0.065 ms x K/2):
+// about 15 ms per input on rebuilds, and the oldest world about 33 ms (13%)
+// slower than a fresh one, where an unbounded world gains about 0.9 s per input
+// over an hour of fuzzing. FUZZ-DECAY-1.
+const clRebuildEvery = 500
+
 func FuzzConcurrentOpsLinearizable(f *testing.F) {
-	sqliteWorld := buildLinearizabilityWorldSQLite(f)
-	worlds := []*clWorld{sqliteWorld}
-	if pg := buildLinearizabilityWorldPostgres(f); pg != nil {
-		worlds = append(worlds, pg)
-	} else {
+	worlds := &rebuiltWorld[[]*clWorld]{every: clRebuildEvery, build: func(tb testing.TB) []*clWorld {
+		ws := []*clWorld{buildLinearizabilityWorldSQLite(tb)}
+		if pg := buildLinearizabilityWorldPostgres(tb); pg != nil {
+			ws = append(ws, pg)
+		}
+		return ws
+	}}
+	if len(worlds.get(f)) == 1 {
 		f.Logf("KEYORIX_TEST_PG_DSN not set — PostgreSQL backend skipped, SQLite only")
 	}
+	worlds.used = 0
+	f.Cleanup(func() { worlds.close(f) })
 
 	reachcheck.Declare("concurrent-linearizable",
 		"linearizable.concurrent-goroutines",
@@ -565,7 +593,7 @@ func FuzzConcurrentOpsLinearizable(f *testing.F) {
 		runSessionRegister := len(program) > 0 && program[0]%3 == 0
 
 		pair := pairRegisterFor(program) // concurrent_pairs_linearizable_test.go
-		for _, w := range worlds {
+		for _, w := range worlds.get(t) {
 			runLinearizabilityIteration(t, w, goroutines, runSessionRegister)
 			runPairIteration(t, w, pair, goroutines)
 		}
