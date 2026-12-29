@@ -259,6 +259,20 @@ func ssoCompleteURL(redirectURL string) (string, error) {
 	return u.Scheme + "://" + u.Host + "/auth/sso/complete", nil
 }
 
+// ssoProviderNameProblem says why name cannot name an SSO provider, or "" when it
+// can. A name with ':' could match another provider's "sso:<provider>:<subject>"
+// accounts; config validation (validateSSOProviderNames) already refuses it at boot,
+// this keeps it out of the provider map for any other caller.
+func ssoProviderNameProblem(name string) string {
+	switch {
+	case name == "":
+		return "SSO provider with no name"
+	case strings.Contains(name, ":"):
+		return fmt.Sprintf("SECURITY: SSO provider %q: the name contains ':', which separates provider and subject in an SSO account binding; rename it", name)
+	}
+	return ""
+}
+
 // buildSSOProviders discovers each configured provider and builds the resolved
 // providers + a JWKS resolver over their issuers. A provider that is misconfigured
 // or whose discovery fails is skipped with a warning (it must not block startup).
@@ -267,8 +281,8 @@ func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core
 	jwksURIs := map[string]string{}
 	for i := range sso.Providers {
 		pc := sso.Providers[i]
-		if pc.Name == "" {
-			log.Printf("SSO provider with no name; skipping")
+		if problem := ssoProviderNameProblem(pc.Name); problem != "" {
+			log.Printf("%s; skipping", problem)
 			continue
 		}
 		// SAML providers are built from their own block (no OIDC discovery).

@@ -64,6 +64,10 @@ func (m *MockStorage) ConsumeMFAStepUpGrant(_ context.Context, _ uint, _ models.
 	return false, nil
 }
 
+func (m *MockStorage) ConsumeUndeliveredMFAStepUpGrants(_ context.Context, _ uint, _ models.MFAStepUpPurpose, _ uint, _, _ time.Time) ([]uint, error) {
+	return nil, nil
+}
+
 func (m *MockStorage) DeleteMFAStepUpGrantsFor(_ context.Context, _ uint) error {
 	return nil
 }

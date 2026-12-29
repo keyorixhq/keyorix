@@ -98,6 +98,12 @@ func (a *auditKeyChange) complete(newSvc *encryption.Service) {
 		return
 	}
 	fmt.Println("Audit verification state, high-water mark and retention anchor carried over to the new key (a fresh checkpoint is signed under it when the chain verified; a recorded break stays recorded).")
+	// The completion mirrors the re-signed mark into the host witness best
+	// effort; this retries a write that failed and says so if the witness
+	// still claims the old key (#6114).
+	if _, err := a.core.MirrorAuditWitnessAfterKeyChange(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "WARNING: %v\n", err)
+	}
 	a.publishAnchor()
 }
 
