@@ -70,20 +70,20 @@ func TestCleanupOldKeys_DryRunListsAndRemovesNothing(t *testing.T) {
 	require.Empty(t, auditEventsNamed(t, cleanupOldKeysEventType))
 }
 
-// (3)+(5) --confirm shreds them; afterwards the old passphrase opens nothing in
+// (3)+(5) --confirm with the old passphrase (the proof that they yield the
+// current DEK) shreds them; afterwards the old passphrase opens nothing in
 // the key directory, the current one still opens the live set, and a second
 // run has nothing to do.
 func TestCleanupOldKeys_ConfirmRemovesThemAndTheOldPassphraseOpensNothing(t *testing.T) {
-	rotatedWithLeftovers(t)
+	oldFile := rotatedWithLeftovers(t)
 	live := keyFilesSnapshot(t, nil)
 
-	code, out, stderr := runCleanupOldKeys(t, "--confirm")
+	code, out, stderr := runCleanupOldKeys(t, "--confirm", "--old-passphrase-file", oldFile)
 	require.Zero(t, code, "stdout:\n%s\nstderr:\n%s", out, stderr)
 	for _, name := range cleanupPlanted {
 		require.Contains(t, out, "shredded "+name)
 		require.NoFileExists(t, name)
 	}
-	require.Contains(t, out, "not tested (no --old-passphrase-* given)")
 	requireFilesUnchanged(t, live, "cleanup-old-keys --confirm")
 	require.Empty(t, opensWithOldPassphrase(t), "the old passphrase still opens a file the command covers")
 	svc := encryption.NewService(&config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}, ".")
@@ -95,7 +95,7 @@ func TestCleanupOldKeys_ConfirmRemovesThemAndTheOldPassphraseOpensNothing(t *tes
 	require.True(t, *evs[0].Success)
 	require.Contains(t, evs[0].Description, "shredded 4 copy(ies)")
 
-	code, out, stderr = runCleanupOldKeys(t, "--confirm")
+	code, out, stderr = runCleanupOldKeys(t, "--confirm", "--old-passphrase-file", oldFile)
 	require.Zero(t, code, "stdout:\n%s\nstderr:\n%s", out, stderr)
 	require.Contains(t, out, "No leftover key copies")
 	require.Len(t, auditEventsNamed(t, cleanupOldKeysEventType), 2, "every run is recorded")
@@ -117,7 +117,7 @@ func TestCleanupOldKeys_MovedAsidePendingDEKKeptUnlessShownCurrent(t *testing.T)
 	code, out, stderr := runCleanupOldKeys(t, "--confirm", "--old-passphrase-file", oldFile)
 	require.Zero(t, code, "stdout:\n%s\nstderr:\n%s", out, stderr)
 	require.FileExists(t, unknown, "a moved-aside pending DEK not shown to hold the current DEK was removed")
-	require.Contains(t, out, "KEPT: not shown to hold the current DEK")
+	require.Contains(t, out, "KEPT: not shown to yield the current DEK")
 	require.NoFileExists(t, current)
 	require.Contains(t, out, "shredded "+current)
 }
@@ -206,14 +206,14 @@ func setCleanupKEKEpoch(t *testing.T, v string) {
 // An audit outage: --confirm records the removal before it happens, so it is
 // refused with every copy in place; a dry run reports and exits non-zero.
 func TestCleanupOldKeys_AuditOutage_RemovesNothing(t *testing.T) {
-	rotatedWithLeftovers(t)
+	oldFile := rotatedWithLeftovers(t)
 	cfg, err := loadConfig()
 	require.NoError(t, err)
 	before := filesIn(t)
 	withConfigDB(t, cfg, func(db *gorm.DB) { setAuditOutage(t, db, "") })
 
 	for _, mode := range [][]string{nil, {"--confirm"}} {
-		code, out, stderr := runCleanupOldKeys(t, mode...)
+		code, out, stderr := runCleanupOldKeys(t, append([]string{"--old-passphrase-file", oldFile}, mode...)...)
 		require.NotZero(t, code, "%v\nstdout:\n%s\nstderr:\n%s", mode, out, stderr)
 		require.Contains(t, stderr, "audit")
 		require.NotContains(t, out, "shredded ")
@@ -221,7 +221,7 @@ func TestCleanupOldKeys_AuditOutage_RemovesNothing(t *testing.T) {
 	}
 
 	withConfigDB(t, cfg, func(db *gorm.DB) { clearAuditOutage(t, db) })
-	code, out, stderr := runCleanupOldKeys(t, "--confirm")
+	code, out, stderr := runCleanupOldKeys(t, "--confirm", "--old-passphrase-file", oldFile)
 	require.Zero(t, code, "stdout:\n%s\nstderr:\n%s", out, stderr)
 	for _, name := range cleanupPlanted {
 		require.NoFileExists(t, name)

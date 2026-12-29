@@ -55,7 +55,11 @@ after a rotate-kek they open with the OLD passphrase and yield the current DEK:
 
 By default this command only reports: each copy, where it is, and, given the old
 passphrase (--old-passphrase-file, -fd or -stdin), whether it still opens with it
-and yields the current DEK. With --confirm it shreds them. Every run is recorded
+and yields the current DEK. With --confirm it shreds the wrapped-DEK copies
+shown to yield the current DEK (they open with the current key set, or with
+the old passphrase given), and the salt and provider file copies once no
+wrapped-DEK copy is kept. Every other copy is KEPT: it may hold another DEK
+something is still under. Every run is recorded
 in the audit chain (` + cleanupOldKeysPreviewEventType + `, ` + cleanupOldKeysEventType + `), without key material.
 
 It refuses, for a dry run and --confirm alike, and removes nothing when:
@@ -203,21 +207,39 @@ func cleanupOldKeys(cfg *config.Config, confirm bool) error {
 				salts = append(salts, c.Path)
 			}
 		}
+		var others []encryption.LeftoverKeyCopy
 		for _, c := range copies {
 			fmt.Printf("  %s\n      %s of %s, left by %s\n", c.Path, c.Kind, c.Of, c.Origin)
-			current := false
-			switch {
-			case c.Kind != encryption.LeftoverWrappedDEK:
-			case oldPassphrase == nil:
+			if c.Kind != encryption.LeftoverWrappedDEK {
+				others = append(others, c)
+				continue
+			}
+			// A wrapped-DEK copy is removed only once it is shown to yield the
+			// current DEK: the live dek.key then holds the same key. Otherwise it
+			// may hold another DEK something is still under (a legacy backup's
+			// pre-rotation DEK, the DEK of a database a restore moved aside, a
+			// moved-aside pending DEK), and shredding it could lose the only copy.
+			o, err := svc.OpenLeftoverWithCurrentKEK(c)
+			if err == nil && !o.Opens && passphrase != "" {
+				o, err = cleanupOldKeysOpenWith(svc, c, passphrase, salts)
+			}
+			if err != nil {
+				return cleanupOldKeysRefused(cfg, lock != nil, "%v", err)
+			}
+			proven := o.Opens && o.CurrentDEK
+			if proven {
+				fmt.Println("      opens with the CURRENT key set and yields the CURRENT DEK (a stale copy of dek.key)")
+			}
+			if oldPassphrase == nil {
 				fmt.Println("      opens with the old passphrase: not tested (no --old-passphrase-* given)")
-			default:
+			} else {
 				o, err := svc.OpenLeftoverWithPassphrase(c, oldPassphrase, salts)
 				if err != nil {
 					return cleanupOldKeysRefused(cfg, lock != nil, "%v", err)
 				}
-				current = o.Opens && o.CurrentDEK
+				proven = proven || (o.Opens && o.CurrentDEK)
 				switch {
-				case current:
+				case o.Opens && o.CurrentDEK:
 					opensWithOld++
 					fmt.Printf("      OPENS with the old passphrase (salt %s) and yields the CURRENT DEK\n", o.Salt)
 				case o.Opens:
@@ -227,12 +249,20 @@ func cleanupOldKeys(cfg *config.Config, confirm bool) error {
 					fmt.Println("      does not open with the old passphrase and any salt on this host (whoever kept its salt can still open it)")
 				}
 			}
-			if c.MovedAside && !current {
-				// It may hold the DEK the rows are under (a DEK rotation's new
-				// one): kept until it is shown to hold the current DEK.
+			if !proven {
 				kept = append(kept, c)
-				fmt.Println("      KEPT: not shown to hold the current DEK, and it may hold another DEK the data is under; " +
-					"give the old passphrase it opens with, or settle it from its SECURITY log line")
+				fmt.Println("      KEPT: not shown to yield the current DEK, so it may hold another DEK something is still under; " +
+					"give the old passphrase it opens with (--old-passphrase-*), or settle it yourself (a moved-aside pending DEK: from its SECURITY log line)")
+				continue
+			}
+			remove = append(remove, c)
+		}
+		// A salt or provider file copy is what opens a kept DEK copy: it stays
+		// while any DEK copy stays.
+		for _, c := range others {
+			if len(kept) > 0 {
+				fmt.Printf("  %s\n      KEPT: a wrapped-DEK copy is kept, and this %s may be what opens it\n", c.Path, c.Kind)
+				kept = append(kept, c)
 				continue
 			}
 			remove = append(remove, c)
@@ -270,6 +300,14 @@ func cleanupOldKeys(cfg *config.Config, confirm bool) error {
 		return err
 	}
 	return nil
+}
+
+// cleanupOldKeysOpenWith tries the current passphrase with every salt on this
+// host: a copy wrapped under it with a salt copy is a stale copy too.
+func cleanupOldKeysOpenWith(svc *encryption.Service, c encryption.LeftoverKeyCopy, passphrase string, salts []string) (encryption.LeftoverOpening, error) {
+	b := []byte(passphrase)
+	defer crypto.WipeBytes(b)
+	return svc.OpenLeftoverWithPassphrase(c, b, salts)
 }
 
 // cleanupOldKeysEpochSettled reads the database's KEK epoch: it must be this

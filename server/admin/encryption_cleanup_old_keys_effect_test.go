@@ -141,7 +141,8 @@ func TestCleanupOldKeys_OldPassphraseOpensNothingAfterConfirm(t *testing.T) {
 	var code int
 	stderr := captureStderr(t, func() {
 		_, _ = captureStdout(t, func() error {
-			code = Execute([]string{"encryption", "cleanup-old-keys", "--config", configPathFlag, "--confirm"})
+			code = Execute([]string{"encryption", "cleanup-old-keys", "--config", configPathFlag, "--confirm",
+				"--old-passphrase-file", oldPassphraseFile(t)})
 			return nil
 		})
 	})

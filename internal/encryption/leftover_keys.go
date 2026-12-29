@@ -8,8 +8,12 @@
 // DEK an interrupted key change left, moved aside) and `<file>.pre-restore-*`
 // (the files `admin restore --overwrite-existing` replaced). Each wrapped-DEK
 // copy still opens with the passphrase and salt it was wrapped under, and
-// after a rotate-kek it yields the CURRENT DEK. FindLeftoverKeyCopies lists
-// them; `admin encryption cleanup-old-keys` reports and removes them.
+// after a rotate-kek it usually yields the CURRENT DEK. Not always: a legacy
+// backup holds the DEK before a DEK rotation, and a pre-restore copy the DEK
+// the database restore moved aside is under. FindLeftoverKeyCopies lists
+// them; `admin encryption cleanup-old-keys` reports them and removes only the
+// copies shown to yield the current DEK (OpenLeftoverWithPassphrase,
+// OpenLeftoverWithCurrentKEK).
 //
 // Never listed: the live key files, every rotation staging file
 // (`*.pending`, the only copy of a new key until boot promotes it), the
@@ -47,8 +51,9 @@ type LeftoverKeyCopy struct {
 	Kind   string // LeftoverWrappedDEK, LeftoverKEKSalt or LeftoverKeyFile
 	Origin string // the command that leaves this name
 	// MovedAside: a pending DEK an interrupted key change left, moved aside
-	// because boot could not tell what it is. It may hold a DEK other than the
-	// current one, so it is removed only once shown to hold the current DEK.
+	// because boot could not tell what it is. Like every wrapped-DEK copy it
+	// may hold a DEK other than the current one, so it is removed only once
+	// shown to hold the current DEK.
 	MovedAside bool
 }
 
@@ -175,6 +180,38 @@ func (s *Service) OpenLeftoverWithPassphrase(c LeftoverKeyCopy, passphrase []byt
 		return LeftoverOpening{Opens: true, Salt: salt, CurrentDEK: current}, nil
 	}
 	return LeftoverOpening{}, nil
+}
+
+// OpenLeftoverWithCurrentKEK says whether the wrapped-DEK copy c opens under
+// the KEK this service's key provider yields now and whether it yields the
+// current DEK: the proof a copy needs under a provider without a passphrase
+// (KMS, TPM, file). The KEK and the unwrapped key are wiped. The service must
+// be initialized.
+func (s *Service) OpenLeftoverWithCurrentKEK(c LeftoverKeyCopy) (LeftoverOpening, error) {
+	if c.Kind != LeftoverWrappedDEK {
+		return LeftoverOpening{}, fmt.Errorf("%s is a %s, not a wrapped DEK", c.Path, c.Kind)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if !s.initialized {
+		return LeftoverOpening{}, fmt.Errorf("encryption service not initialized")
+	}
+	wrapped, err := secretenv.ReadRegularFile("leftover key copy", c.Path)
+	if err != nil {
+		return LeftoverOpening{}, fmt.Errorf("read %s: %w", c.Path, err)
+	}
+	kek, err := s.keyManager.deriveKEK("")
+	if err != nil {
+		return LeftoverOpening{}, fmt.Errorf("obtain the current KEK: %w", err)
+	}
+	key, uerr := unwrapKey(wrapped, kek)
+	wipeBytes(kek)
+	defer wipeBytes(key)
+	if uerr != nil {
+		return LeftoverOpening{}, nil
+	}
+	current := subtle.ConstantTimeCompare(key, s.keyManager.published().dek) == 1
+	return LeftoverOpening{Opens: true, CurrentDEK: current}, nil
 }
 
 // KEKChangeSettled reports whether the database records that its last KEK

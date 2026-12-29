@@ -52,7 +52,7 @@ func TestCleanupOldKeys_Postgres_DryRunThenConfirm(t *testing.T) {
 	requireFilesUnchanged(t, before, "dry run")
 	require.Len(t, auditEventsNamed(t, cleanupOldKeysPreviewEventType), 1)
 
-	code, out, stderr = runCleanupOldKeys(t, "--confirm")
+	code, out, stderr = runCleanupOldKeys(t, "--confirm", "--old-passphrase-file", oldFile)
 	require.Zero(t, code, "stdout:\n%s\nstderr:\n%s", out, stderr)
 	for _, name := range cleanupPlanted {
 		require.NoFileExists(t, name)
