@@ -504,8 +504,9 @@ type KeyorixCore struct {
 	// BindAuditDeployment mints or loadAuditSeals adopts the stored id
 	// (audit_deployment_mint.go), which keeps every artifact v1/v2.
 	auditDeploymentID string
-	// auditDeploymentMintHook, when set (tests only), runs after each write
-	// step inside BindAuditDeployment's transaction; an error rolls it back.
+	// auditDeploymentMintHook, when set (tests only), runs after the mint's
+	// reads ("read", before its transaction) and after each write step inside
+	// BindAuditDeployment's transaction; an error rolls it back.
 	auditDeploymentMintHook func(step string) error
 	// auditSealHook, when set (tests only), runs after each write step of
 	// AcceptAuditLoss; an error stops it there, as a crash would.
