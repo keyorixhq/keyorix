@@ -1,6 +1,13 @@
 # JIT / SSO account offboarding: closing SCIM-7
 
-Status: **PROPOSED** (design only, no code and no behaviour change). Session
+Status: **PARTLY IMPLEMENTED** (checked against `origin/main` on 2026-12-29; the
+sections below are the original design text, written when nothing was built).
+F2 is built (`sso.providers[].scim_offboarding`: `internal/core/scim.go`
+`scimMayOffboard`, `server/wire_sso.go` `wireSCIMOffboarding`) and F3 is built
+for non-administrators (`internal/core/sso_local_login.go`
+`ssoLocalLoginRefused`, NA-3 answered "b"). F1 (`sso.session_absolute_ttl`,
+`sso.pat_max_idp_age`, `last_idp_login_at`) and F4 (OIDC back-channel logout)
+are NOT implemented: no Go, YAML, SQL or web file mentions them. Design session
 JIT-OFFBOARDING-DESIGN-1, 2026-12-08, against `origin/main` at `c59ff9918`.
 Closes nothing by itself. It answers BACKLOG `JIT-OFFBOARDING-GAP` and the
 **GAP accepted** residual of SCIM-7 in
