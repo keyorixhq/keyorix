@@ -50,11 +50,11 @@ func auditRowsWithoutID(rows []string) []string {
 }
 
 // TestMFAVerifyRefusedLoginRow_EffectThenError_IsThePostVerdictDenial proves the
-// effect_then_error_exclusion row post_auth_mfa_verify_logauditevent: an
-// effect-then-error fault on the MFA login's mfa.login_verified row (LogAuditEvent#1)
-// ends exactly like the plain error at the same call and like the accepted
-// CreateSession#1 error, oracle (d) accepts it only through the row, and a session
-// left behind, or an unspent code with a success audit row, still fails it.
+// oracle (a) row post_auth_mfa_verify_logauditevent_ete: an effect-then-error fault
+// on the MFA login's mfa.login_verified row (LogAuditEvent#1) ends exactly like the
+// plain error at the same call and like the accepted CreateSession#1 error, oracle
+// (d) accepts it through that row, and a session left behind, or an unspent code
+// with a success audit row, still fails it.
 func TestMFAVerifyRefusedLoginRow_EffectThenError_IsThePostVerdictDenial(t *testing.T) {
 	in, outcome, reason := driveFaultCase(t, mfaVerifyOp, "LogAuditEvent", 1, faultstorage.KindEffectThenError)
 	if outcome != driveObserved {
@@ -63,16 +63,10 @@ func TestMFAVerifyRefusedLoginRow_EffectThenError_IsThePostVerdictDenial(t *test
 	if in.result.Success || !strings.HasPrefix(in.result.Detail, "HTTP 401") {
 		t.Fatalf("want the wrong-code 401, got success=%v %s", in.result.Success, in.result.Detail)
 	}
-	rowIdx := slices.IndexFunc(effectThenErrorExtraExclusions, func(e effectThenErrorExclusion) bool {
-		return e.op == mfaVerifyOp && e.method == "LogAuditEvent"
-	})
-	if rowIdx < 0 {
-		t.Fatal("the post_auth_mfa_verify_logauditevent row is not registered")
-	}
 	noop := func() func() { return func() {} }
 
 	t.Run("green: the oracle accepts the post-verdict denial", func(t *testing.T) {
-		if r := mfaVerifyPostVerdictDenialState(in.before, in.after); r != "" {
+		if r := mfaVerifyStepReleasedDenialState(in.before, in.after); r != "" {
 			t.Fatalf("acceptState rejects the real end state: %s", r)
 		}
 		if f := oracleFindingsWithout(t, in, noop); len(f) > 0 {
@@ -116,9 +110,12 @@ func TestMFAVerifyRefusedLoginRow_EffectThenError_IsThePostVerdictDenial(t *test
 		}
 	})
 
-	t.Run("red: without the row", func(t *testing.T) {
-		if f := oracleDFindings(oracleFindingsWithout(t, in, func() func() { return withoutEffectThenErrorRow(rowIdx) })); len(f) == 0 {
-			t.Fatal("oracle (d) accepts the case without the row: the row is not load-bearing")
+	// The row itself is proven load-bearing by TestOracleAByDesign_RowsAreLoadBearing
+	// and its acceptState by TestSessionTxPostVerdictRows_AcceptOnlyTheDecidedState.
+	t.Run("the oracle (a) row is what accepts it", func(t *testing.T) {
+		got := oracleAErrorByDesign(in, diffTables(in.before, in.after))
+		if got == nil || got.op != mfaVerifyOp || got.method != "LogAuditEvent" || got.kind != faultstorage.KindEffectThenError || got.nth != 1 {
+			t.Fatalf("no post_auth_mfa_verify_logauditevent_ete row matches the real end state: %+v", got)
 		}
 	})
 
