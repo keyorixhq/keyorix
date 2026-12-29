@@ -84,6 +84,9 @@ func newRVWorld(t *testing.T) *rvWorld {
 		t.Fatal(err)
 	}
 	t.Cleanup(i18n.ResetForTesting)
+	// The probes present revoked credentials from httptest's one address; a
+	// budget spent by an earlier input would turn a live probe into a 429.
+	resetTokenAuthFailureBudgets()
 	cfg := &config.Config{Server: config.ServerConfig{HTTP: config.ServerInstanceConfig{Enabled: true, Port: "8080"}}}
 	c := newTestCore(t)
 	// Wired as server startup wires them (server/bootstrap_token.go); NewRouter does not.
