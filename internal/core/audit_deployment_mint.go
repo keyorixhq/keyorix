@@ -190,6 +190,19 @@ func (c *KeyorixCore) setAuditDeploymentID(id string) {
 	c.auditSealMu.Unlock()
 }
 
+// sealBindingUnder is sealBinding carrying deployment id dep instead of this
+// process's: the mint signs under the id it has not committed yet, which no
+// other signer may see before the commit.
+func (c *KeyorixCore) sealBindingUnder(dep string) auditSealBinding {
+	c.auditSealMu.Lock()
+	defer c.auditSealMu.Unlock()
+	b := c.auditSealBind
+	if b.N >= 0 {
+		b.DeploymentID = dep
+	}
+	return b
+}
+
 // AuditDeploymentFingerprint names the id this process is bound to
 // (auditDeploymentFingerprint), "" when unbound.
 func (c *KeyorixCore) AuditDeploymentFingerprint() string {
@@ -322,19 +335,38 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 	if err != nil {
 		return "", err
 	}
-	// From here every signature is v3 under id; on a failure the process goes
-	// back to unbound, unless the commit happened (a lost acknowledgement).
-	c.setAuditDeploymentID(id)
-	bound := false
-	defer func() {
-		if !bound {
-			c.setAuditDeploymentID("")
+	// Every artifact the mint writes is v3 under id, signed under it
+	// explicitly: the process takes id only once the transaction committed (or
+	// a lost acknowledgement is proven to have hidden a commit). Until then
+	// every other signer in this process (a retention purge, which does not
+	// take the checkpoint lock) still signs unbound, so nothing is ever signed
+	// under an id that rolls back. auditSealMu is held from the transaction's
+	// last statement until the process takes id or stays unbound, so a reader
+	// or signer of the binding (sealBinding) that runs while the commit is in
+	// flight waits for its outcome: a purge the marker append held back on
+	// PostgreSQL authenticates and signs the anchor under the id that
+	// committed, never the binding before it.
+	bind := c.sealBindingUnder(id)
+	holding := false
+	settle := func(committed bool) {
+		if !holding {
+			if committed {
+				c.setAuditDeploymentID(id)
+			}
+			return
 		}
-	}()
+		if committed {
+			c.auditDeploymentID = id
+		}
+		holding = false
+		c.auditSealMu.Unlock()
+	}
+	defer settle(false)
 	if st != nil {
 		if err := c.prepareAuditVerifyStateSave(ctx, st); err != nil {
 			return "", err
 		}
+		st.DeploymentID = id
 	}
 	marker := buildAuditEvent(ctx, auditDeploymentBoundEvent, nil, nil, nil, "", auditDeploymentBoundText(id), "")
 	marker.EventTime = c.now()
@@ -371,7 +403,7 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 			}
 		}
 		if anchor != nil {
-			val := c.signedAuditRetentionAnchorValue(anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak)
+			val := c.signedAuditRetentionAnchorValueUnder(id, anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak)
 			swapped, err := tx.CompareAndSetSystemMetadata(ctx, auditRetentionAnchorKey, anchorRaw, anchorFound, val)
 			if err != nil {
 				return fmt.Errorf("re-sign the retention anchor: %w", err)
@@ -393,15 +425,25 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 				return err
 			}
 		}
+		if !holding {
+			c.auditSealMu.Lock()
+			holding = true
+		}
 		return nil
 	}
 	if keyed {
-		if cp.Signature, err = c.signCheckpoint(cp); err != nil {
+		if cp.Signature, err = c.signCheckpointUnder(cp, bind); err != nil {
 			return "", err
 		}
-		err = c.commitAuditCheckpointWith(ctx, cp, write)
-	} else {
-		err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return write(tx) })
+		err = c.commitAuditCheckpointWith(ctx, cp, bind, write, func() {
+			// Tests run a retention purge here, after the commit and before
+			// the process takes id; the transaction has committed, so the
+			// hook's error is ignored.
+			_ = c.deploymentMintHook("committed")
+			settle(true)
+		})
+	} else if err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return write(tx) }); err == nil {
+		settle(true)
 	}
 	if err != nil {
 		// A lost acknowledgement may hide a commit: the row decides.
@@ -412,9 +454,9 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 		if !found || row != id {
 			return "", fmt.Errorf("bind the audit trail to a deployment id: %w", err)
 		}
+		settle(true)
 		log.Printf("audit trail bound to deployment %s (the commit's acknowledgement was lost: %v)", auditDeploymentFingerprint(id), err)
 	}
-	bound = true
 	if st != nil {
 		c.bumpAuditVerifyGen(st.Gen)
 		c.observeAuditVerifyState(st)
