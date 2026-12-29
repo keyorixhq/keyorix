@@ -249,6 +249,18 @@ func secretPhase5Ops() []opSpec {
 			},
 		},
 		{
+			// INFOSEC-VERSION-RETENTION-1: needs what rotate needs (secrets.write).
+			name: "secret.purge_old_versions", row: "PurgeOldSecretVersions", targets: projTargets,
+			req: atP("secrets.write"),
+			core: func(ctx context.Context, lg *leg, p *principal, t tgt, _ byte) error {
+				_, _, err := lg.c.PurgeOldSecretVersions(ctx, sxOf(lg.fx, t).multiVerID, p.userID, p.username)
+				return err
+			},
+			rest: func(fx *fixtures, t tgt, _ byte) restReq {
+				return restReq{http.MethodPost, fmt.Sprintf("/api/v1/secrets/%d/versions/purge-old", sxOf(fx, t).multiVerID), map[string]any{"confirm": true}}
+			},
+		},
+		{
 			name: "secret.rotate", row: "RotateSecretOnDemand", targets: projTargets,
 			req: atP("secrets.write"),
 			core: func(ctx context.Context, lg *leg, p *principal, t tgt, _ byte) error {
