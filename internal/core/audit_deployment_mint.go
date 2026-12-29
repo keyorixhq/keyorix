@@ -16,7 +16,9 @@ package core
 //  2. the in-chain marker system.audit_deployment_bound naming the id;
 //  3. with a checkpoint key: a fresh checkpoint and high-water mark signed
 //     under the id (the same checks as every checkpoint write), the
-//     authenticated retention anchor re-signed under the id, and the stored
+//     authenticated retention anchor re-signed under the id (a compare-and-set
+//     against the value read before; a purge that moved it meanwhile makes the
+//     mint retry, errAuditDeploymentAnchorMoved), and the stored
 //     verification state re-saved under the id and the new checkpoint.
 //
 // After step 2 the offline verifier holds every newest artifact to its v3 form
@@ -51,6 +53,16 @@ import (
 // errAuditDeploymentMintLost: another replica stored an id first; this
 // transaction wrote nothing.
 var errAuditDeploymentMintLost = errors.New("another replica minted the audit deployment id first")
+
+// errAuditDeploymentAnchorMoved: a retention purge stored a new retention
+// anchor after the mint read it; the transaction wrote nothing and the mint
+// is retried (auditDeploymentMintAttempts) over the new anchor.
+var errAuditDeploymentAnchorMoved = errors.New("a retention purge moved the retention anchor during the binding")
+
+// auditDeploymentMintAttempts bounds the retries of a mint that lost its
+// retention anchor to a purge; past it the mint refuses and the next start
+// tries again.
+const auditDeploymentMintAttempts = 3
 
 // AuditDeploymentBinding reports what BindAuditDeployment found or did.
 type AuditDeploymentBinding struct {
@@ -220,6 +232,14 @@ func (c *KeyorixCore) BindAuditDeployment(ctx context.Context) (*AuditDeployment
 			return nil
 		}
 		refused, err := c.mintAuditDeploymentLocked(ctx, res)
+		for attempt := 1; errors.Is(err, errAuditDeploymentAnchorMoved); attempt++ {
+			if attempt == auditDeploymentMintAttempts {
+				refused, err = fmt.Sprintf("%v in each of %d attempts", errAuditDeploymentAnchorMoved, attempt), nil
+				break
+			}
+			log.Printf("audit deployment binding: %v; binding again over the new anchor", errAuditDeploymentAnchorMoved)
+			refused, err = c.mintAuditDeploymentLocked(ctx, res)
+		}
 		if res.Fingerprint == "" {
 			// Another replica may have stored an id meanwhile (on SQLite the
 			// lock is per process): adopt it rather than fail.
@@ -260,7 +280,16 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 	var cp *models.AuditCheckpoint
 	var anchor *storage.AuditChainAnchor
 	var st *auditVerifyState
+	// The stored anchor as read before the candidate authenticates it: the
+	// re-signed anchor replaces exactly this value (a compare-and-set), so a
+	// retention purge that stores a newer one meanwhile (it does not take the
+	// checkpoint lock) is never overwritten with the older anchor.
+	var anchorRaw string
+	var anchorFound bool
 	if keyed {
+		if anchorRaw, anchorFound, err = c.storage.GetSystemMetadata(ctx, auditRetentionAnchorKey); err != nil {
+			return "", err
+		}
 		// Everything is authenticated under the unbound (v2) binding first.
 		if cp, anchor, err = c.auditCheckpointCandidate(ctx); err != nil {
 			if errors.Is(err, ErrAuditCheckpointRefused) {
@@ -284,6 +313,11 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 		}
 	}
 
+	// Tests interleave a retention purge here, between the reads above and
+	// the transaction below.
+	if err := c.deploymentMintHook("read"); err != nil {
+		return "", err
+	}
 	id, err := newAuditDeploymentID()
 	if err != nil {
 		return "", err
@@ -324,8 +358,13 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 			return err
 		}
 		if anchor != nil {
-			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak); err != nil {
+			val := c.signedAuditRetentionAnchorValue(anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak)
+			swapped, err := tx.CompareAndSetSystemMetadata(ctx, auditRetentionAnchorKey, anchorRaw, anchorFound, val)
+			if err != nil {
 				return fmt.Errorf("re-sign the retention anchor: %w", err)
+			}
+			if !swapped {
+				return errAuditDeploymentAnchorMoved
 			}
 			if err := c.deploymentMintHook("anchor"); err != nil {
 				return err

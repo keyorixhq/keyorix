@@ -2,7 +2,9 @@
   server's first start after the upgrade (`BindAuditDeployment`, wired by `wireAuditDeployment`),
   in ONE transaction with the in-chain `system.audit_deployment_bound` marker and, when keyed, a
   checkpoint and high-water mark signed under the id, the retention anchor re-signed under it and
-  the verification state re-saved under it: a failure at any step leaves the install fully unbound,
+  the verification state re-saved under it (the anchor by a compare-and-set against the value read
+  before the mint, so a retention purge that stores a newer anchor meanwhile makes the mint retry,
+  never lose the purge's anchor): a failure at any step leaves the install fully unbound,
   and the next start mints again. Every later start, every replica and every offline admin command
   only adopts the stored id, and a process that has not adopted one yet first holds the row to the
   id the newest in-chain marker names: a row that differs leaves the seal binding untrusted
@@ -17,6 +19,8 @@
   `TestBindAuditDeployment_PreBindStateRowResaved`, `TestBindAuditDeployment_CrashBetweenSteps`,
   `TestBindAuditDeployment_ReplicasMintOneID` (two independent connections),
   `TestBindAuditDeployment_RefusesTamperedArtifacts`,
-  `TestBindAuditDeployment_RowReplacedBeforeFirstAdoption` (audit_deployment_mint_test.go) and
+  `TestBindAuditDeployment_RowReplacedBeforeFirstAdoption`,
+  `TestBindAuditDeployment_AnchorMovedEveryAttemptRefuses` (audit_deployment_mint_test.go),
+  `TestBindAuditDeployment_PurgeMovesAnchorDuringMint` (audit_deployment_mint_purge_test.go) and
   `TestHistoricBinding_*` (audit_deployment_historic_binding_test.go), each on SQLite and Postgres;
   `scripts/drills/restart-chain.sh` with the real binaries.

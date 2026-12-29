@@ -268,7 +268,9 @@ func TestBindAuditDeployment_CrashBetweenSteps(t *testing.T) {
 		require.Contains(t, seen, "CompareAndSetSystemMetadata")
 		require.Contains(t, seen, "LogAuditEvent")
 		require.Contains(t, seen, "CreateAuditCheckpoint")
-		require.Contains(t, seen, "SetSystemMetadata")
+		// The id row, the high-water mark, the retention anchor and the
+		// verification state are each a compare-and-set.
+		require.GreaterOrEqual(t, seen["CompareAndSetSystemMetadata"], 4)
 		t.Logf("%d calls, %d faults", len(probe.Calls()), len(specs))
 
 		for _, spec := range specs {
@@ -429,5 +431,39 @@ func TestBindAuditDeployment_RowReplacedBeforeFirstAdoption(t *testing.T) {
 		assert.False(t, b2.Minted)
 		assert.Contains(t, b2.Refused, "the binding marker")
 		assert.Equal(t, replaced, w.state().row, "a refused bind writes nothing")
+	})
+}
+
+// TestBindAuditDeployment_AnchorMovedEveryAttemptRefuses: a mint that loses
+// its retention anchor on every attempt stops after
+// auditDeploymentMintAttempts, refuses (the server starts unbound and binds
+// on the next start) and writes nothing.
+func TestBindAuditDeployment_AnchorMovedEveryAttemptRefuses(t *testing.T) {
+	mintBackends(t, func(t *testing.T, newWorld func(t *testing.T) *mintWorld) {
+		ctx := context.Background()
+		w := newWorld(t)
+		w.v2Install()
+		c := w.core(true)
+		attempts := 0
+		c.auditDeploymentMintHook = func(s string) error {
+			if s != "row" {
+				return nil
+			}
+			attempts++
+			return errAuditDeploymentAnchorMoved
+		}
+		b, err := c.BindAuditDeployment(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, auditDeploymentMintAttempts, attempts)
+		assert.False(t, b.Minted)
+		assert.Empty(t, b.Fingerprint)
+		assert.Contains(t, b.Refused, "moved the retention anchor")
+		assert.Equal(t, mintState{}, w.state())
+		w.verify(true, false)
+
+		b, err = w.core(true).BindAuditDeployment(ctx)
+		require.NoError(t, err)
+		assert.True(t, b.Minted)
+		w.verify(true, true)
 	})
 }
