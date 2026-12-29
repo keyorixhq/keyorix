@@ -124,7 +124,8 @@ func (c *KeyorixCore) stampSessionOn(ctx context.Context, tx storage.Storage, tg
 // (withOwedAuditMutation's split, runOwedAuditMutation) and the trail of a
 // refused confirm never ends with auth.session_second_factor_confirmed. The
 // auth cache is evicted after the clear commits and before the row settles, so
-// no cached stamp outlives it. Best-effort and panic-safe: the confirm is
+// no cached stamp outlives it. Runs on undoContext, so a client that went
+// away after the commit does not stop it. Best-effort and panic-safe: the confirm is
 // already being refused. A read or clear that fails or panics is logged and
 // audited as EventUndeliveredSessionStampUnresolved.
 //
@@ -136,6 +137,8 @@ func (c *KeyorixCore) clearUndeliveredStamp(ctx context.Context, userID uint, st
 	if stamp == nil || stamp.stampedBefore {
 		return
 	}
+	ctx, cancel := undoContext(ctx)
+	defer cancel()
 	uid, sid := userID, stamp.sessionID
 	unresolved := func(what string, err error) error {
 		log.Printf("SECURITY: a refused second-factor confirm (factor=%s) of user %d on session_id=%d %s: %v", factor, userID, sid, what, err)
