@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/cryptoinventory"
 	"github.com/keyorixhq/keyorix/internal/encryption"
+	"github.com/keyorixhq/keyorix/internal/keyfiles"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/servercert"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -301,19 +303,28 @@ func samlInput(p config.SSOProviderConfig) cryptoinventory.SAMLInput {
 }
 
 // backedUpShamirShareFiles counts the Shamir share files `admin backup` writes
-// into the archive: keyfiles.Registry backs up shamir_share_files of the primary
-// key provider and of each fallback (one level). Kept equal to the registry by
+// into the archive: those of keyfiles.ShamirSharePaths that keyfiles.BackupRegistry
+// (the set backup archives) includes. Backups leave the shares out, so this is
+// 0 unless that changes; an unreadable config counts every configured share
+// (fail closed: the inventory then warns). Kept equal to the registry by
 // TestBackedUpShamirShareFiles_MatchesKeyfilesRegistry.
 func backedUpShamirShareFiles(kp config.KeyProviderConfig) int {
-	n := 0
-	for _, p := range append([]config.KeyProviderConfig{kp}, kp.Fallbacks...) {
-		if p.Type != "shamir" {
-			continue
-		}
-		for _, f := range p.ShamirShareFiles {
-			if f != "" {
-				n++
+	enc := &config.EncryptionConfig{Enabled: true, KeyProvider: kp}
+	shares, serr := keyfiles.ShamirSharePaths(enc, ".")
+	specs, rerr := keyfiles.BackupRegistry(enc, ".")
+	if serr != nil || rerr != nil {
+		n := 0
+		for _, p := range append([]config.KeyProviderConfig{kp}, kp.Fallbacks...) {
+			if p.Type == "shamir" {
+				n += len(p.ShamirShareFiles)
 			}
+		}
+		return n
+	}
+	n := 0
+	for _, s := range specs {
+		if slices.Contains(shares, s.Path) {
+			n++
 		}
 	}
 	return n
