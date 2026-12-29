@@ -179,8 +179,13 @@ var typeScopedPresenceOnlyFields = map[string]map[string]string{
 // the Value is presence-only for these keys alone. Every other SystemMetadata row
 // stays byte-compared: a type-wide exemption of Value would hide e.g. a wrong
 // role_permissions_generation.
+//
+// csrf_hmac_keyring is the session-bound CSRF key ring (middleware.LoadCSRFKeyring):
+// random key material minted on the first cookie-authenticated change, so the
+// reference and fault worlds never mint the same bytes. Its presence is still compared.
 var checkpointKeyDerivedMetadataKeys = map[string]struct{}{
 	"audit_checkpoint_highwater": {},
+	"csrf_hmac_keyring":          {},
 }
 
 // tableSnapshot is one table's canonical dump: Hash over every row's
