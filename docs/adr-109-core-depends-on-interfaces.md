@@ -425,7 +425,7 @@ That leaves the 13 targets whose package really is `internal/core`:
 | `FuzzPATValidateLifecycle` | `NewKeyorixCore`, real storage-backed PAT lifecycle | **Stays** — real core state, by its own doc comment |
 | `FuzzVerifyIDToken` | `c.verifyIDToken(...)`, a `*KeyorixCore` method | **Stays** — real core method |
 | `FuzzVerifyIDTokenClaims` | `c.verifyIDToken(...)` | **Stays** — real core method |
-| `FuzzUpgradeMigration` | `storage.NewStorageFactory().CreateStorage` + `NewKeyorixCore`, the real production migration path | **Stays** — by design, exercises the real startup path |
+| `TestUpgradeMigration` (was `FuzzUpgradeMigration`) | `storage.NewStorageFactory().CreateStorage` + `NewKeyorixCore`, the real production migration path | **Stays** — by design, exercises the real startup path |
 | `FuzzOIDCIDTokenSingleConstraintViolation` | `c.SetClockForTesting` + core verify path | **Stays** — real core state |
 | `FuzzSSOIDTokenSingleConstraintViolation` | same file, core clock | **Stays** — real core state |
 | `FuzzOIDCVerifierVerify` | `core.NewOIDCVerifier(...)` — a standalone struct with no `KeyorixCore` reference, but declared in `internal/core/oidc.go` (`package core`) | **HANDOFF** — architecturally pure, but its own type is still physically resident in `core`; this item's own instruction is "move only those whose code is ALREADY outside core," and `oidc.go`'s `package core` line means it isn't, yet |
