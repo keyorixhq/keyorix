@@ -100,7 +100,7 @@ func buildWorld(t *testing.T, bin string, rng *rand.Rand) *crashRun {
 	if !srv.tryHealthy(soakHealthTimeout) {
 		t.Fatalf("base install did not start:\n%s", srv.logTail())
 	}
-	api := newSoakAPI(srv.baseURL())
+	api := newWorldAPI(srv.baseURL())
 	body, _ := json.Marshal(map[string]string{"username": soakAdminUser, "email": soakAdminEmail, "password": soakAdminPassword, "display_name": soakAdminUser})
 	req, _ := http.NewRequest(http.MethodPost, srv.baseURL()+"/system/init", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -177,7 +177,7 @@ func buildWorld(t *testing.T, bin string, rng *rand.Rand) *crashRun {
 	if !srv.tryHealthy(soakHealthTimeout) {
 		t.Fatalf("base restart: %s", srv.logTail())
 	}
-	api = newSoakAPI(srv.baseURL())
+	api = newWorldAPI(srv.baseURL())
 	api.login(t)
 	mk(3)
 	for _, id := range slices.Sorted(maps.Keys(led)) {
