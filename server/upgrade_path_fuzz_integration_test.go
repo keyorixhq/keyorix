@@ -156,7 +156,7 @@ func upgPopulate(t *testing.T, bin, dir, port string, env []string, rng *rand.Ra
 		return nil, 0, 0, fmt.Sprintf("old bootstrap failed: err=%v", err)
 	}
 	_ = resp.Body.Close()
-	code, data, err := api.do(http.MethodPost, "/auth/login", map[string]string{"username": soakAdminUser, "password": soakAdminPassword})
+	code, data, err := api.doRetryTimeout(http.MethodPost, "/auth/login", map[string]string{"username": soakAdminUser, "password": soakAdminPassword})
 	var lg struct {
 		Token string `json:"token"`
 	}
