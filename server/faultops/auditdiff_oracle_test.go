@@ -333,7 +333,9 @@ func adRunSequence(t *testing.T, data []byte) (all, unknown []adFinding) {
 // the sequence gets no PHANTOM-AUDIT: the earlier run already stored the value, so an
 // unchanged state on the repeat says nothing about the audit row (enrolling MFA twice
 // leaves the presence-only TOTP column unchanged). Its other classes still apply, and
-// the first run of every key is checked in full.
+// the first run of every key is checked in full. A finding is unknown unless it is a
+// surveyed catalog hit (adKnown) or a registered gate record of a refused step
+// (adRefusedRecordKnown).
 func adRunSteps(ctx context.Context, t *testing.T, w *faultWorld, steps []adStep) (all, unknown []adFinding) {
 	t.Helper()
 	ran := map[string]bool{}
@@ -358,7 +360,7 @@ func adRunSteps(ctx context.Context, t *testing.T, w *faultWorld, steps []adStep
 				continue
 			}
 			all = append(all, f)
-			if !adKnown(f, s.Gen) {
+			if !adKnown(f, s.Gen) && !adRefusedRecordKnown(f, o.Result.Success) {
 				unknown = append(unknown, f)
 			}
 		}
