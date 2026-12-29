@@ -104,6 +104,16 @@ fi
 root=$(git -C "${root_arg:-$here}" rev-parse --show-toplevel 2>/dev/null) || { echo "oracle-health: not inside a git checkout" >&2; exit 2; }
 sha=$(git -C "$root" rev-parse --short=12 "$ref") || { echo "oracle-health: unknown ref $ref" >&2; exit 2; }
 if [ -z "$workdir" ]; then workdir=$(mktemp -d) || exit 2; fi
+# A workdir inside a git checkout makes `git apply` in the plain-export trees skip paths
+# outside the cwd subtree without failing: the plant is never applied and the entry
+# reads MISSED, a false blind-oracle verdict. Look at the nearest existing ancestor so a
+# not-yet-created path under a checkout is refused too, before anything is created.
+probe=$workdir
+while [ ! -d "$probe" ]; do probe=$(dirname "$probe"); done
+if outer=$(env -u GIT_CEILING_DIRECTORIES git -C "$probe" rev-parse --show-toplevel 2>/dev/null); then
+	echo "oracle-health: --workdir $workdir is inside the git checkout $outer: git apply would skip the plants and every entry would read MISSED; use a directory outside any checkout (default: a fresh mktemp -d)" >&2
+	exit 2
+fi
 if ! mkdir -p "$workdir" || ! workdir=$(cd "$workdir" && pwd); then
 	echo "oracle-health: cannot use workdir $workdir" >&2
 	exit 2

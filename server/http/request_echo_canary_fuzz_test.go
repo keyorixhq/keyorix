@@ -165,6 +165,11 @@ func (fx *requestEchoFixture) newRun(t testing.TB, dir string, seed []byte, allo
 		_ = sqlDB.Close()
 	})
 	c := core.NewKeyorixCore(store.NewLocalStorage(db))
+	// Runs before the database's Close (cleanups are last-in first-out): the
+	// last-used coalescer, armed by the run's authenticated requests, re-arms its
+	// timer after every failed flush, so one left running against the closed
+	// database keeps the whole run (core, router, storage) reachable for good.
+	t.Cleanup(func() { c.StopLastUsed(context.Background()) })
 	c.SetSecretValueEncryptor(fx.enc)
 	if !c.SecretValueEncryptionActive() {
 		t.Fatalf("INVALID RUN: encryption inactive")
