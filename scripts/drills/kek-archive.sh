@@ -87,13 +87,18 @@ verify_audit "$I"
 AUDIT_ROTATED="$AUDIT_COUNT"
 ok "B0 under the OLD passphrase, rotate-kek, a marker write, B1 under the NEW one"
 
-# unchanged <label>: after a refused restore the host is exactly as it was.
+# unchanged <label>: after a refused restore the host is as it was, except for the one
+# admin.restore_refused event the refusal records.
 unchanged() {
     [ "$(keyhash)" = "$KEYS_NEW" ] || fail "$1: the key files changed"
     KEYORIX_MASTER_PASSWORD="$NEW_PW" inst_admin "$I" encryption validate >"$DRILL_DIR/validate.log" 2>&1 \
         || { cat "$DRILL_DIR/validate.log" >&2; fail "$1: encryption validate fails under the NEW passphrase afterwards"; }
     KEYORIX_MASTER_PASSWORD="$NEW_PW" verify_audit "$I"
-    [ "$AUDIT_COUNT" = "$AUDIT_ROTATED" ] || fail "$1: the audit chain changed ($AUDIT_ROTATED -> $AUDIT_COUNT events)"
+    # A refused restore records itself: exactly one admin.restore_refused event (#5332,
+    # INV-ADMIN-restore-refusal-recorded), and nothing else.
+    [ "$AUDIT_COUNT" = "$((AUDIT_ROTATED + 1))" ] \
+        || fail "$1: a refused restore must add exactly one audit event ($AUDIT_ROTATED -> $AUDIT_COUNT events)"
+    AUDIT_ROTATED="$AUDIT_COUNT"
 }
 
 # ---- A / B. refusals --------------------------------------------------------------------------
@@ -102,7 +107,7 @@ try_restore "$NEW_PW" "$EXT/pre-kek.tar.gz"
 [ "$RESTORE_RC" -ne 0 ] || fail "restoring the pre-rotation archive with the NEW passphrase succeeded"
 grep -q 'failed to unwrap DEK' <<<"$RESTORE_OUT" || { echo "$RESTORE_OUT" >&2; fail "the refusal did not say the DEK could not be unwrapped"; }
 unchanged "A"
-ok "refused: $(grep -m1 'failed to unwrap DEK' <<<"$RESTORE_OUT" | cut -c1-150); key files, audit chain untouched"
+ok "refused: $(grep -m1 'failed to unwrap DEK' <<<"$RESTORE_OUT" | cut -c1-150); key files untouched, one admin.restore_refused event recorded"
 
 step "B. B0 with the OLD passphrase, no --allow-rollback: refused as a rollback"
 try_restore "$OLD_PW" "$EXT/pre-kek.tar.gz"

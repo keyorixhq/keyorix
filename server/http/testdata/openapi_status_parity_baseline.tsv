@@ -44,7 +44,6 @@ undeclared-4xx	deleteSoDPolicy	400
 undeclared-4xx	deleteUser	403
 undeclared-4xx	disableMFA	429
 undeclared-4xx	endImpersonation	400
-undeclared-4xx	evaluateRotationPolicies	403
 undeclared-4xx	exportAccessReviewCampaignCSV	400
 undeclared-4xx	exportSecretAccessLog	403
 undeclared-4xx	getAuthProfile	404
@@ -56,7 +55,6 @@ undeclared-4xx	getGroupMembers	400
 undeclared-4xx	getGroupMembers	403
 undeclared-4xx	getGroupRoles	400
 undeclared-4xx	getGroupRoles	403
-undeclared-4xx	getMostAccessedSecrets	403
 undeclared-4xx	getNotificationChannel	400
 undeclared-4xx	getPermission	400
 undeclared-4xx	getPermission	403
@@ -72,7 +70,6 @@ undeclared-4xx	getRoleByName	403
 undeclared-4xx	getRolePermissions	400
 undeclared-4xx	getRolePermissions	403
 undeclared-4xx	getRotationPolicy	403
-undeclared-4xx	getRotationStatus	403
 undeclared-4xx	getSecretAccessLog	400
 undeclared-4xx	getSecretAccessRequest	400
 undeclared-4xx	getSecretAuditTrail	403
@@ -85,7 +82,6 @@ undeclared-4xx	getSecretOwnershipHistory	404
 undeclared-4xx	getSecretRisk	403
 undeclared-4xx	getSecretSchedule	400
 undeclared-4xx	getSecretTags	400
-undeclared-4xx	getUnusedSecrets	403
 undeclared-4xx	getUser	400
 undeclared-4xx	getUser	403
 undeclared-4xx	getUserByEmail	400
@@ -100,7 +96,6 @@ undeclared-4xx	listAccessors	400
 undeclared-4xx	listDeletedSecrets	400
 undeclared-4xx	listDynamicSecretLeases	400
 undeclared-4xx	listExpiringSecrets	403
-undeclared-4xx	listFolders	403
 undeclared-4xx	listGroupSharedSecrets	400
 undeclared-4xx	listGroupShares	400
 undeclared-4xx	listGroups	403
@@ -112,7 +107,6 @@ undeclared-4xx	listProjectEnvironments	403
 undeclared-4xx	listProjectMembers	403
 undeclared-4xx	listProjectMemberships	403
 undeclared-4xx	listRoles	403
-undeclared-4xx	listRotationPolicies	403
 undeclared-4xx	listSecretACLs	400
 undeclared-4xx	listSecretDependencies	400
 undeclared-4xx	listSecretTemplates	403
