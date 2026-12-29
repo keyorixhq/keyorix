@@ -65,7 +65,7 @@ func buildAgentReleaseWorld(t *testing.T, skipReads bool) *denialWorld {
 		for _, f := range extra {
 			f(m)
 		}
-		tok, err := w.c.IssueMachineToken(ctx, w.projID, m.ID, w.adminID, core.IssueMachineTokenParams{Name: name})
+		tok, err := w.c.IssueMachineToken(ctx, w.projID, m.ID, w.adminID, core.IssueMachineTokenParams{Name: name, ExpiresAt: agentTokenExpiry()})
 		require.NoError(t, err)
 		w.tokens[name] = tok.PlainToken
 	}
