@@ -96,11 +96,18 @@ Two limits are built in on purpose. A stream that ends in an error may yield
 fewer or more items before the error depending on chunking, because a decoder
 validates the window it has read before it hands out the first item; the shorter
 list must be a prefix of the longer. A stream that ends cleanly must yield
-identical items. An entry may declare (`inStreamBOMUndefined`) that input with a
-byte-order mark after the stream start is outside the chunk and item-count checks,
-because a BOM has a defined meaning only at the start; the midstream check still
-runs on that input, and only the yaml decoder declares it
-(`TestStreamOracles_InStreamBOMExemptionIsNarrow`). And the silent short-count writer is only an oracle for entry
+identical items. An entry may declare (`doubledLeadingBOMChunkDependent`) that a
+stream starting with two byte-order marks in the same encoding is outside the
+chunk and item-count checks. go.yaml.in/yaml/v4 v4.0.0 decodes that one shape
+differently by read size: on a whole-buffer read, the read mode the Keyorix call
+sites use, it drops the first byte after the first line break (`server` becomes
+`erver`); on a one-byte read it keeps it. A byte-order mark anywhere else, or a
+third one, is chunk-invariant and is still compared. The midstream check still
+runs on the exempt input, and only the yaml decoder declares it
+(`TestStreamOracles_DoubledLeadingBOMExemptionIsNarrow`);
+`TestYAMLV4DoubledLeadingBOMDropsByte` pins the upstream behaviour and goes red
+when it is fixed, which is the signal to delete the exemption. Tracking:
+fuzz-corpus#515. And the silent short-count writer is only an oracle for entry
 points that use `bufio` or check the count themselves.
 
 ## errlogcheck

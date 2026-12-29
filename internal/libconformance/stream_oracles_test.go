@@ -189,44 +189,40 @@ type parserEntry struct {
 	parse streamcheck.Parser
 	open  itemOpener // non-nil for multi-item streams: adds the item-count check
 	seeds []string
-	// inStreamBOMUndefined marks an entry whose chunk and item-count checks do
-	// not apply to input with a byte-order mark after the stream start: a BOM
-	// has a defined meaning only at the start, so how a decoder treats a second
-	// one is not part of the contract the oracle enforces. The midstream check
-	// still runs, and every other input is still compared.
-	inStreamBOMUndefined bool
+	// doubledLeadingBOMChunkDependent marks an entry whose chunk and item-count
+	// checks do not apply to a stream that starts with two byte-order marks in
+	// the same encoding. go.yaml.in/yaml/v4 v4.0.0 decodes such a stream
+	// differently by read size: on a whole-buffer read it drops the first byte
+	// after the first line break, on a one-byte read it keeps it. The midstream
+	// check still runs, and every other input is still compared. Tracking:
+	// fuzz-corpus#515 (intake #516). Delete this field when
+	// TestYAMLV4DoubledLeadingBOMDropsByte goes red after an upstream fix.
+	doubledLeadingBOMChunkDependent bool
 }
 
-// hasInStreamBOM reports whether data holds a byte-order mark (U+FEFF) after the
-// one a decoder may take as the stream start: a leading UTF-8, UTF-16LE or
-// UTF-16BE mark is skipped, then the rest is searched in the matching encoding
-// (UTF-16 marks only at code-unit boundaries).
-func hasInStreamBOM(data []byte) bool {
-	utf8BOM := []byte{0xEF, 0xBB, 0xBF}
-	utf16At := func(rest []byte, hi, lo byte) bool {
-		for i := 0; i+1 < len(rest); i += 2 {
-			if rest[i] == hi && rest[i+1] == lo {
-				return true
-			}
+// hasDoubledLeadingBOM reports whether data starts with exactly two byte-order
+// marks (U+FEFF) in the same encoding: UTF-8 EF BB BF EF BB BF, UTF-16LE
+// FF FE FF FE or UTF-16BE FE FF FE FF. A mark anywhere else, or a third one
+// right after the two, is not this shape (measured chunk-invariant) and is still
+// compared for every chunking.
+func hasDoubledLeadingBOM(data []byte) bool {
+	for _, bom := range [][]byte{
+		{0xEF, 0xBB, 0xBF},
+		{0xFF, 0xFE},
+		{0xFE, 0xFF},
+	} {
+		two := append(bytes.Clone(bom), bom...)
+		if bytes.HasPrefix(data, two) {
+			return !bytes.HasPrefix(data[len(two):], bom)
 		}
-		return false
 	}
-	switch {
-	case bytes.HasPrefix(data, []byte{0xFF, 0xFE}):
-		return utf16At(data[2:], 0xFF, 0xFE)
-	case bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
-		return utf16At(data[2:], 0xFE, 0xFF)
-	case bytes.HasPrefix(data, utf8BOM):
-		return bytes.Contains(data[3:], utf8BOM)
-	default:
-		return bytes.Contains(data, utf8BOM)
-	}
+	return false
 }
 
 var streamParsers = []parserEntry{
 	{
 		name: "yaml/v4 Decoder.Decode", parse: yamlStream, open: yamlOpen,
-		inStreamBOMUndefined: true,
+		doubledLeadingBOMChunkDependent: true,
 		seeds: []string{
 			"a: 1\nb: [x, y]\n",
 			"---\na: 1\n---\n- 2\n- 3\n---\n\"three\"\n",
@@ -484,7 +480,7 @@ func (f filterReporter) Errorf(format string, args ...any) {
 func runParserEntry(t *testing.T, e parserEntry, data []byte, allow map[string]string) {
 	t.Helper()
 	rep := func(check string) filterReporter { return filterReporter{t, e.name, check, allow, new(bool)} }
-	skipChunk := e.inStreamBOMUndefined && hasInStreamBOM(data)
+	skipChunk := e.doubledLeadingBOMChunkDependent && hasDoubledLeadingBOM(data)
 	if !skipChunk {
 		streamcheck.CheckChunkInvariance(rep("chunk"), e.name, data, e.parse, streamcheck.Options{})
 	}

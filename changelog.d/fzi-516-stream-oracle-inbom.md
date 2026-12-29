@@ -1,2 +1,2 @@
 ### Testing
-- The stream oracles for the yaml decoder entry no longer compare chunkings of input that holds a byte-order mark after the stream start (a BOM is only defined at the start); the midstream check still runs on it and all other input is still compared.
+- The stream oracles for the yaml decoder entry no longer compare chunkings of a stream that starts with two byte-order marks: yaml/v4 v4.0.0 drops the first byte after the first line break on a whole-buffer read but not on a one-byte read (fuzz-corpus#515). A pin test fails when upstream fixes it; the midstream check and all other input are still compared.
