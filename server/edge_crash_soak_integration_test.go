@@ -171,6 +171,19 @@ func newSoakAPI(base string) *soakAPI {
 	return &soakAPI{base: base, http: &http.Client{Timeout: 5 * time.Second}}
 }
 
+// worldAPITimeout is the client timeout of the clients that build a world (the
+// data a later crash or upgrade is judged against). A timeout there detects a
+// hang; it does not enforce speed, and a loaded machine can take more than the
+// 5 s a kill-time caller wants (CI run 49002718245: "update secret 7 ... Client.Timeout
+// exceeded while awaiting headers", package server at 277 s that night).
+const worldAPITimeout = 30 * time.Second
+
+// newWorldAPI is newSoakAPI for world-building calls: same client, a timeout that
+// only catches a hang.
+func newWorldAPI(base string) *soakAPI {
+	return &soakAPI{base: base, http: &http.Client{Timeout: worldAPITimeout}}
+}
+
 func (a *soakAPI) do(method, path string, body any) (int, json.RawMessage, error) {
 	var rdr io.Reader
 	if body != nil {
