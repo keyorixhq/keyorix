@@ -156,14 +156,33 @@ nuclei_control_found() {
         'any(.[]; ((."matched-at" // "") + "/" | startswith($u)) and ."template-id" == $t)' "$1" >/dev/null 2>&1
 }
 
+# nuclei_strip_extracted FILE...: drop `extracted-results` from nuclei JSONL
+# files, in place. -or hides nothing there: the field holds the value a
+# template's extractor took out of the response, which in pass B is the viewer's
+# own response, so a secret-pattern template leaves the secret in the file. A
+# file that cannot be rewritten (unreadable, not JSON) is deleted instead.
+nuclei_strip_extracted() {
+    local f
+    for f in "$@"; do
+        [ -e "$f" ] || continue
+        if jq -c 'del(."extracted-results")' "$f" >"$f.strip" 2>/dev/null && mv -f "$f.strip" "$f"; then
+            continue
+        fi
+        rm -f "$f" "$f.strip"
+    done
+}
+
 # nuclei_split_control CONTROL_URL OUT_CONTROL JSONL...: results against the
-# control go to OUT_CONTROL (and nowhere else); the rest to stdout.
+# control go to OUT_CONTROL (and nowhere else); the rest to stdout. Pass B files
+# (run-b-*) lose their extracted-results first, in place and so also in the
+# OUT_CONTROL and stdout copies.
 nuclei_split_control() {
     local url="$1/" out="$2"
     shift 2
     : >"$out"
     local f
     for f in "$@"; do
+        case "${f##*/}" in run-b-*) nuclei_strip_extracted "$f" ;; esac
         [ -s "$f" ] || continue
         jq -c --arg u "$url" 'select((."matched-at" // "") + "/" | startswith($u))' "$f" >>"$out"
         jq -c --arg u "$url" 'select((."matched-at" // "") + "/" | startswith($u) | not)' "$f"

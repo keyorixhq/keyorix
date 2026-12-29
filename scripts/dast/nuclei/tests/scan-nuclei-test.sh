@@ -18,6 +18,8 @@
 #   token-leak      token in nuclei's output          -> exit 1, pass B files deleted
 #   unreadable      a stage file grep cannot open     -> exit 1, pass B files deleted (grep exit 2 is not "clean")
 #   abort-after-b   set -e abort after the b-tpl run   -> exit 1, the leak check still ran, token not under results/
+#   extracted       b-tpl matched a secret value      -> exit 0, the value in no file under results/ (also on a
+#                                                        failed and an aborted run), run directory 0700
 #   no-spec         openapi.yaml unreachable          -> exit 1 before any scan
 #
 # plus: no password or token on the argv of any process the script starts
@@ -143,13 +145,18 @@ case "${FAKE_NUCLEI:-ok}" in
     # post-run liveness probe: that write fails and set -e aborts the script
     # between the b-tpl run and the leak check
     abort-after-b) [ "$label" = b-tpl ] && {
-        echo "{\"template-id\":\"x\",\"matched-at\":\"http://keyorix:8080/\",\"curl-command\":\"Bearer $FAKE_TOKEN\"}" >> "$jsonl"
+        [ -n "${FAKE_NO_TOKEN:-}" ] || echo "{\"template-id\":\"x\",\"matched-at\":\"http://keyorix:8080/\",\"curl-command\":\"Bearer $FAKE_TOKEN\"}" >> "$jsonl"
         rm -f "$stage/b-liveness.txt"; mkdir "$stage/b-liveness.txt"; } ;;
     # a file the container uid wrote 0600: the script's grep cannot open it
     unreadable) [ "$label" = b-tpl ] && { printf '%s\n' "$FAKE_TOKEN" > "$stage/run-b-tpl.dump"; chmod 000 "$stage/run-b-tpl.dump"; } ;;
     empty-templates) templates=0; requests=0 ;;
     errors) errors=150 ;;
 esac
+# FAKE_EXTRACTED=VALUE: each pass B run reports a finding whose extracted-results
+# hold VALUE (a secret a template matched in the viewer's response)
+if [ -n "${FAKE_EXTRACTED:-}" ] && [ "${label#b-}" != "$label" ]; then
+    echo "{\"template-id\":\"leaky-$label\",\"host\":\"keyorix\",\"matched-at\":\"http://keyorix:8080/api/v1/projects/5\",\"info\":{\"name\":\"Leaky\",\"severity\":\"high\"},\"extracted-results\":[\"$FAKE_EXTRACTED\"]}" >> "$jsonl"
+fi
 echo "[INF] Templates loaded for current scan: $templates"
 if [ "$auth" = 1 ]; then
     st=200
@@ -347,6 +354,26 @@ expect_failed abort-after-b 'aborted (exit 1)'
 check "abort-after-b: token in no results file (abort path ran the leak check)" not grep -rqF "$TOKEN" "$work/abort-after-b/dast/results"
 check "abort-after-b: pass B files deleted" test -z "$(find "$work/abort-after-b/dast/results" -name 'run-b-*' -type f)"
 check "abort-after-b: summary says why the files are gone" summary_has abort-after-b 'viewer token appeared'
+# A value a secret-pattern template matched in a viewer response stays out of
+# every file under results/, on a published run, a failed run and an aborted
+# run alike, and the run directory is closed to other users.
+EXTRACTED="EXTRACTED-SECRET-VALUE-9d41"
+mode700() { test -n "$(find "$1" -maxdepth 0 -perm 700)"; }
+run_case extracted b FAKE_EXTRACTED="$EXTRACTED"
+n=extracted
+check "$n: exit 0 (got $(rc_of $n))" test "$(rc_of $n)" = 0
+check "$n: extracted value in no file under results/" not grep -rqF "$EXTRACTED" "$work/$n/dast/results"
+check "$n: both findings still published" test "$(jq '.runs[0].results | length' "$work/$n/dast/results/"nuclei-*.sarif)" = 2
+check "$n: run-b-tpl.jsonl kept, minus the value" grep -q 'leaky-b-tpl' "$work/$n/dast/results/"nuclei-*-run/run-b-tpl.jsonl
+check "$n: run directory is 0700" mode700 "$(compgen -G "$work/$n/dast/results/nuclei-*-run")"
+run_case extracted-failed b FAKE_NUCLEI=mostly-401 FAKE_EXTRACTED="$EXTRACTED"
+expect_failed extracted-failed 'mostly 401'
+check "extracted-failed: extracted value in no file under results/" not grep -rqF "$EXTRACTED" "$work/extracted-failed/dast/results"
+check "extracted-failed: failed run directory is 0700" mode700 "$(compgen -G "$work/extracted-failed/dast/results/failed/nuclei-*")"
+run_case extracted-abort b FAKE_NUCLEI=abort-after-b FAKE_NO_TOKEN=1 FAKE_EXTRACTED="$EXTRACTED"
+expect_failed extracted-abort 'aborted (exit 1)'
+check "extracted-abort: extracted value in no file under results/" not grep -rqF "$EXTRACTED" "$work/extracted-abort/dast/results"
+check "extracted-abort: failed run directory is 0700" mode700 "$(compgen -G "$work/extracted-abort/dast/results/failed/nuclei-*")"
 run_case no-spec a FAKE_SPEC=down
 expect_failed no-spec 'could not fetch'
 check "no-spec: no nuclei run started" not grep -q ' nuclei ' "$work/no-spec/fake/log"

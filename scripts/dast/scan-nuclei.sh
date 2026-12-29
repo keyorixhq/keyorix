@@ -33,7 +33,16 @@
 # secret file (-sf) in a mktemp -d directory mounted read-only into the
 # container. It is never on an argv, in the container env, in a log line or in
 # results/; responses are dumped only into an in-memory status counter
-# (nuclei_filter_output), requests never (no -debug-req).
+# (nuclei_filter_output), requests never (no -debug-req). A grep for the token
+# over the stage backs this up, on the normal path and on an abort, and fails
+# the pass unless it read every file and found nothing.
+#
+# The token is not the only secret pass B can write down. A template that
+# matches a secret pattern in the viewer's response keeps the matched value in
+# the JSONL's `extracted-results` (-or does not touch it), so that field is
+# stripped from every run-b-* file (nuclei_strip_extracted) and the run
+# directory is closed to 0700 once the scan is over, published or failed. What
+# stays on disk is the finding itself: template id, URL, severity.
 set -euo pipefail
 WORKDIR="$(cd "$(dirname "$0")" && pwd)"
 NUCLEI_DIR="$WORKDIR/nuclei"
@@ -111,6 +120,18 @@ FAILURES=()
 
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
 
+# close_stage: before the stage leaves its working place, strip the values pass
+# B's templates extracted from the viewer's responses out of its JSONL and close
+# the directory to every other user (it was 0777 for the scanner uid).
+close_stage() {
+    local f
+    for f in "$STAGE"/run-b-*.jsonl; do
+        [ -e "$f" ] || continue
+        nuclei_strip_extracted "$f"
+    done
+    chmod 0700 "$STAGE"
+}
+
 # stage_token_grep: grep's exit status for the viewer token in $STAGE (0 found,
 # 1 not found, 2 unreadable file or other error). The pattern goes to grep on a
 # pipe, never on its argv.
@@ -139,6 +160,7 @@ cleanup() {
                 fi
             fi
             echo "# FAILED: aborted (exit $rc) outside the verdict logic" >> "$STAGE/summary.txt"
+            close_stage || true
             mv "$STAGE" "$RESULTS/failed/$(basename "$STAGE" | sed 's/^\.//')" 2>/dev/null || true
         fi
         dast_alert "nuclei scan FAILED (sha=${SCAN_SHA:-unknown}): aborted (exit $rc) -- nothing published"
@@ -187,6 +209,7 @@ finish() {
     local base="nuclei-$TIMESTAMP-$SCAN_SHA"
     if [ "${#FAILURES[@]}" -gt 0 ]; then
         printf '# FAILED: %s\n' "${FAILURES[@]}" >> "$SUMMARY"
+        close_stage
         mv "$STAGE" "$RESULTS/failed/$base"
         dast_alert "nuclei scan FAILED (sha=$SCAN_SHA): $(nuclei_join ';' "${FAILURES[@]}") -- nothing published, see results/failed/$base/summary.txt"
         exit 1
@@ -201,6 +224,7 @@ finish() {
     findings="$(jq '.runs[0].results | length' "$STAGE/nuclei.sarif")"
     echo "# OK: findings=$findings (control results in results/control/)" >> "$SUMMARY"
     mv "$STAGE/nuclei.sarif" "$sarif.part"
+    close_stage
     mv "$STAGE" "$RESULTS/$base-run"
     # Last: the only step that creates a name create-issues.sh and the intake read.
     mv "$sarif.part" "$sarif"
