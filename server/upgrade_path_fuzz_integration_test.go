@@ -146,7 +146,7 @@ func upgPopulate(t *testing.T, bin, dir, port string, env []string, rng *rand.Ra
 		return nil, 0, 0, "old server did not start: " + tail(srv.logTail(), 400)
 	}
 	defer srv.stopGraceful()
-	api := newSoakAPI(srv.baseURL())
+	api := newWorldAPI(srv.baseURL())
 	body, _ := json.Marshal(map[string]string{"username": soakAdminUser, "email": soakAdminEmail, "password": soakAdminPassword, "display_name": soakAdminUser})
 	req, _ := http.NewRequest(http.MethodPost, srv.baseURL()+"/system/init", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")

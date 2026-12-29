@@ -1,0 +1,1 @@
+docs/fuzz/DEP-FUZZ-MATRIX.md	scripts/fuzzing/depmatrix/report.go names the file the generator writes; it is built by that generator and absent from a clean checkout by design (docs/fuzz/DEP-FUZZ-MATRIX-README.md)
