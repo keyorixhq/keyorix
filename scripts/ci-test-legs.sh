@@ -422,6 +422,13 @@ http_pkg() {
 # Same session, core 4 -> 5: with admin and encryption split, core-4 (1121-1525 s
 # on the full rounds, core-1..3 860-1379 s) is the next slowest leg of a full
 # round. Per-shard weight 1319 -> 1055; timeouts stay 3300.
+# ADMIN-LEG-1 (2026-12-29): admin 4 -> 5. Over merge_group runs of 2026-12-29 the
+# four admin shards took 1010-1948 s of `go test` step (limit 1800 s); admin-4
+# timed out at 1803 s on runs 52540581961 and 52544742210, in the fuzz-seed phase
+# after ~27 min of ordinary tests (not a hang), and admin-2 failed at 1948 s on
+# run 52534294602. The package is ~5600 s of -race test time in total (many
+# restore/backup tests of 5-350 s), so 5 shards put ~1120 s on each, under 70 %
+# of the timeout at the mean.
 # This table, ci.yml's matrix and assert_matrix_consistent move together.
 sharded_legs() {
   cat <<'EOF'
@@ -431,7 +438,7 @@ http|http_pkg|6|-
 handlers|handlers_pkg|2|-
 encryption|encryption_pkgs|3|-
 faultops|faultops_pkgs|5|-
-admin|admin_pkg|4|-
+admin|admin_pkg|5|-
 grpc|grpc_pkg|3|-
 authzdiff|authzdiff_pkg|2|-
 storage-store|storage_store_pkgs|1|-
