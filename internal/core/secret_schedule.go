@@ -28,7 +28,7 @@ import (
 
 // ErrAccessOutsideSchedule is returned when a permission-checked secret read
 // occurs outside the secret's configured temporal access window.
-var ErrAccessOutsideSchedule = errors.New("secret access is not permitted outside the configured time window")
+var ErrAccessOutsideSchedule = newPermissionSentinel("secret access is not permitted outside the configured time window")
 
 // ErrScheduleUnenforceable is the refusal for a stored schedule that cannot be
 // evaluated (see the file comment). It wraps ErrAccessOutsideSchedule, so every

@@ -8440,7 +8440,7 @@
       "guards": [
         "guardLastProjectAdmin"
       ],
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "CompleteSSO",
@@ -8455,7 +8455,7 @@
       "guards": [
         "guardLastProjectAdmin"
       ],
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "CompleteSetupHoldingLoginSlot",
