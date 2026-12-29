@@ -98,6 +98,14 @@ type MFAStore interface {
 	// passed here; they stay multi-use for the window's duration via the
 	// non-consuming GetActiveMFAStepUpGrant/HasActiveMFAStepUp.
 	ConsumeMFAStepUpGrant(ctx context.Context, userID uint, purpose models.MFAStepUpPurpose, now time.Time) (bool, error)
+	// ConsumeUndeliveredMFAStepUpGrants consumes the live grants of (userID,
+	// purpose) that a refused grant write may have left behind, and returns the
+	// IDs it consumed: only the grant grantID when the store assigned one
+	// (non-zero), otherwise every live one created at or after createdSince. A
+	// live grant of the same user and purpose from an earlier, delivered write
+	// keeps working, unlike with ConsumeMFAStepUpGrant. The undo of a refused
+	// passkey re-authentication is the intended caller.
+	ConsumeUndeliveredMFAStepUpGrants(ctx context.Context, userID uint, purpose models.MFAStepUpPurpose, grantID uint, createdSince, now time.Time) ([]uint, error)
 	// DeleteMFAStepUpGrantsFor removes all step-up grants for userID (used on
 	// session revocation or security-incident response).
 	DeleteMFAStepUpGrantsFor(ctx context.Context, userID uint) error

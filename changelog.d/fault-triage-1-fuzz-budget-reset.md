@@ -1,0 +1,3 @@
+### Testing
+
+- `FuzzRevokeOracleSequence` no longer reports a false revocation, and the operation laws no longer hold vacuously, after a fuzz worker has run many inputs. Every world dials from httptest's one address and shares the process-wide failed-token budget; inputs that present dead credentials on purpose spent it, so a later input's live requests were answered 429 (read as "refused" by the revocation oracle, and equal on both sides of a law). `newRVWorld` and `runLawInstance` now empty the budgets, as the authz walk worlds already do. `TestRVWorldStartsWithAFreshInvalidTokenBudget` and `FuzzKeyorixOperationLawsPlanted` (which now spends the budget before every input) are red without the resets.

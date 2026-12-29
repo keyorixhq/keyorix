@@ -72,6 +72,47 @@ func (ls *LocalStorage) ConsumeMFAStepUpGrant(ctx context.Context, userID uint, 
 	return res.RowsAffected > 0, nil
 }
 
+// ConsumeUndeliveredMFAStepUpGrants consumes only the grant(s) a refused write
+// left behind: grantID when known, otherwise the live ones created at or after
+// createdSince. created_at is compared in Go, not in SQL: it is stamped by the
+// caller's clock (UTC under the server's NowFunc, host-local elsewhere), and
+// SQLite compares the stored text, so an SQL bound in another zone would pick
+// the wrong rows. Each UPDATE re-checks consumed_at, so a concurrent consume
+// wins once and the returned IDs are exactly the rows this call consumed.
+func (ls *LocalStorage) ConsumeUndeliveredMFAStepUpGrants(ctx context.Context, userID uint, purpose models.MFAStepUpPurpose, grantID uint, createdSince, now time.Time) ([]uint, error) {
+	var consumed []uint
+	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&models.MFAStepUpGrant{}).
+			Where("user_id = ? AND purpose = ? AND consumed_at IS NULL AND expires_at > ?", userID, purpose, now.UTC())
+		if grantID != 0 {
+			q = q.Where("id = ?", grantID)
+		}
+		var live []models.MFAStepUpGrant
+		if err := q.Find(&live).Error; err != nil {
+			return err
+		}
+		for _, g := range live {
+			if grantID == 0 && g.CreatedAt.Before(createdSince) {
+				continue
+			}
+			res := tx.Model(&models.MFAStepUpGrant{}).
+				Where("id = ? AND consumed_at IS NULL", g.ID).
+				Update("consumed_at", now.UTC())
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected > 0 {
+				consumed = append(consumed, g.ID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return consumed, nil
+}
+
 func (ls *LocalStorage) DeleteMFAStepUpGrantsFor(ctx context.Context, userID uint) error {
 	return ls.db.WithContext(ctx).
 		Where("user_id = ?", userID).

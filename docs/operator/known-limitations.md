@@ -465,7 +465,7 @@ The status of every runbook gap, with the command or test that proves it, is in
     added natively are never touched by SCIM. Adopting hands the IdP the power to rename and delete
     the group, so adopt only groups the IdP should own; `scim_managed = false` hands one back.
     There is no CLI or API command for this; the SQL in
-    [upgrading.d/scim-manages-only-its-groups.md](../upgrading.d/scim-manages-only-its-groups.md)
+    [UPGRADING.md section 6zzzzzy](../UPGRADING.md)
     is the supported path.
   - Rolling upgrade: the floor stays 3 by design (`minCompatibleSchemaEpoch`,
     `internal/storage/factory_schema_epoch.go:138-143`). Until every replica runs epoch 14, a
