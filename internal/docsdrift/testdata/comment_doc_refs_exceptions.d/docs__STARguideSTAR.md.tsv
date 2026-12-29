@@ -1,0 +1,1 @@
+docs/*guide*.md	scripts/metrics/complexity.sh describes the file-name pattern its doc-page counter matches (case-sensitive, so it matches no file today); a glob, not a citation
