@@ -261,6 +261,18 @@ var consumeFirstExemptions = []consumeFirstExemption{
 		consumedStepUpGrantRows: 1,
 		why:                     "verifyMFAStepUpCode burned the matched TOTP time-step before the step-up grant write; it must stay burned so the same code cannot be replayed for a second grant",
 	},
+	// The passkey re-authentication's grant write (createReauthGrant) refused after
+	// it landed: the undo consumed this attempt's grant
+	// (mfa.undelivered_stepup_grant_revoked) and cleared the session stamp it set,
+	// so Session reads as before. The ceremony row's UsedAt is a time column, which
+	// the snapshot drops; it is declared so the entry names what was consumed.
+	{
+		op:                      restWebAuthnReauthFinishKey,
+		fn:                      "(*KeyorixCore).FinishWebAuthnReauth",
+		consumedColumns:         map[string][]string{"WebAuthnSession": {"UsedAt"}},
+		consumedStepUpGrantRows: 1,
+		why:                     "FinishWebAuthnReauth consumed the ceremony before the grant write; it stays consumed so the same assertion cannot be replayed for a second grant, and the landed grant is consumed by the undo",
+	},
 	// #4410 (INVITE-ACCEPT-NOV-1 item 4). completeInvitationAccept is a class-S
 	// saga; its link spend (consumeInspectedToken, after CreateUser, before the
 	// grants) is the class-B part, keyed CONSUME: in the ledger. A step that fails

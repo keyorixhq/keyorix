@@ -1,0 +1,1 @@
+docs/adr-999-x.md	scripts/ci/guardinputs/adrfast_test.go uses it as a made-up ADR file name in a fixture comment

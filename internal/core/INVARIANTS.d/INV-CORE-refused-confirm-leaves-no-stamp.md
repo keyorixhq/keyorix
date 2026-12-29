@@ -20,5 +20,5 @@
   **Not covered**: a concurrent confirm of the same session that commits between
   this attempt's pre-read and its undo is cleared too (fail-closed: that session
   confirms again; the trail ends with the undo row, matching the state).
-  Passkey re-authentication (`FinishWebAuthnReauthForSession`) has no undo yet:
-  a write that lands and then fails keeps both its reauth grant and the stamp.
+  Passkey re-authentication (`FinishWebAuthnReauthForSession`) clears its stamp
+  the same way: see INV-CORE-refused-reauth-leaves-no-proof.
