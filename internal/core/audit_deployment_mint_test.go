@@ -9,8 +9,10 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -340,27 +342,63 @@ func TestBindAuditDeployment_ReplicasMintOneID(t *testing.T) {
 }
 
 // TestBindAuditDeployment_RefusesTamperedArtifacts: a mint re-signs, so it
-// must not run over an artifact that does not authenticate.
+// must not run over an artifact that does not authenticate. Each case names
+// the refusal it must produce where that pins the check it relies on: the
+// seal record case is told apart from the same record with a genuine MAC,
+// which passes the MAC check and is refused later for another reason, so the
+// case goes red when the MAC check is lost even though the mint still
+// refuses.
 func TestBindAuditDeployment_RefusesTamperedArtifacts(t *testing.T) {
 	mintBackends(t, func(t *testing.T, newWorld func(t *testing.T) *mintWorld) {
 		ctx := context.Background()
-		for name, tamper := range map[string]string{
-			"high-water": "UPDATE system_metadata SET value = value || 'x' WHERE key = '" + auditHighWaterKey + "'",
-			"state":      "UPDATE system_metadata SET value = value || 'x' WHERE key = '" + auditVerifyStateKey + "'",
-			"chain":      "UPDATE audit_events SET description = 'forged' WHERE id = (SELECT MAX(id) FROM audit_events)",
+		sqlTamper := func(stmt string) func(*mintWorld) {
+			return func(w *mintWorld) { require.NoError(w.t, w.open().Exec(stmt).Error) }
+		}
+		for name, tc := range map[string]struct {
+			tamper    func(*mintWorld)
+			reason    string
+			notReason string
+		}{
+			"high-water":  {tamper: sqlTamper("UPDATE system_metadata SET value = value || 'x' WHERE key = '" + auditHighWaterKey + "'")},
+			"state":       {tamper: sqlTamper("UPDATE system_metadata SET value = value || 'x' WHERE key = '" + auditVerifyStateKey + "'")},
+			"chain":       {tamper: sqlTamper("UPDATE audit_events SET description = 'forged' WHERE id = (SELECT MAX(id) FROM audit_events)")},
+			"seal-record": {tamper: func(w *mintWorld) { w.putSealRecord(true) }, reason: "seal #1 fails its signature under the current key"},
+			// Control for seal-record: the same record, authentic, passes the
+			// MAC check (and is refused for another reason).
+			"seal-record-authentic": {tamper: func(w *mintWorld) { w.putSealRecord(false) }, notReason: "seal #1 fails its signature"},
 		} {
 			t.Run(name, func(t *testing.T) {
 				w := newWorld(t)
 				w.v2Install()
-				require.NoError(t, w.open().Exec(tamper).Error)
+				tc.tamper(w)
 				b, err := w.core(true).BindAuditDeployment(ctx)
 				require.NoError(t, err)
 				assert.NotEmpty(t, b.Refused)
+				assert.Contains(t, b.Refused, tc.reason)
+				if tc.notReason != "" {
+					assert.NotContains(t, b.Refused, tc.notReason)
+				}
 				assert.False(t, b.Minted)
 				assert.Equal(t, mintState{}, w.state())
 			})
 		}
 	})
+}
+
+// putSealRecord stores a well-formed one-record audit_seals row MACed under
+// the test key, its MAC altered when tampered.
+func (w *mintWorld) putSealRecord(tampered bool) {
+	r := &auditSeal{V: 1, Seq: 1, At: time.Now().UTC(), Operator: "op", Reason: "test",
+		Gaps: []AuditSealGap{{LastGoodID: 1, LastGoodHash: "a", ResumeID: 3, ResumeHash: "b"}}}
+	var err error
+	r.payload, err = json.Marshal(r)
+	require.NoError(w.t, err)
+	r.kid = "v1"
+	r.mac = auditSealMAC(mintTestKey, r.kid, r.payload)
+	if tampered {
+		r.mac = strings.Repeat("0", len(r.mac))
+	}
+	require.NoError(w.t, w.open().Create(&models.SystemMetadata{Key: auditSealsKey, Value: encodeAuditSeals([]*auditSeal{r})}).Error)
 }
 
 // TestBindAuditDeployment_RowReplacedBeforeFirstAdoption: a process that has
