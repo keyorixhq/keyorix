@@ -134,7 +134,10 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if c.auditPurgeHook != nil {
 			c.auditPurgeHook("seals-loaded")
 		}
-		err = c.storage.WithTransaction(ctx, purge)
+		// A literal, not the bare name: the tx-closure guard cannot inspect a
+		// closure passed by name (OPAQUE); purge itself is inspected as a
+		// func(tx storage.Storage) literal.
+		err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return purge(tx) })
 		if err == nil {
 			break
 		}
