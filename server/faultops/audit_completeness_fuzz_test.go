@@ -148,10 +148,14 @@ func TestAuditCompleteness(t *testing.T) {
 	if testing.Short() {
 		t.Skip("security sweep skipped under -short; the full run (CI legs, guard preflight) is the proof")
 	}
+	// One reusable world for the whole sweep, reset per operation (the pattern
+	// of TestOpCatalog_SucceedsWithNoFaultArmed), instead of a fresh schema
+	// migration and key derivation for every operation.
+	w := buildReusableFaultWorld(t, nil)
 	for _, op := range opCatalog {
 		t.Run(op.Key, func(t *testing.T) {
 			ctx := context.Background()
-			w := newFaultWorld(t, nil) // no fault armed -- this item is about audit completeness, not fault injection
+			w.resetForReuse(t, nil) // no fault armed -- this item is about audit completeness, not fault injection
 
 			var state any
 			var err error

@@ -23,14 +23,16 @@ func TestCanaryLeakEveryCallEveryKind(t *testing.T) {
 		t.Fatal("no secret-touching operations found in opCatalog — has the catalog's naming convention changed?")
 	}
 	logBuf := redirectLog(t)
+	// One reusable world for every case (reset per case) instead of a fresh world per case.
+	rw := buildReusableFaultWorld(t, nil)
 	for i, op := range ops {
-		// One subtest per op, so the dry-run world and each case's world close with it.
+		// One subtest per op, so the dry-run world closes with it.
 		t.Run(strings.ReplaceAll(op.Key, " ", "_"), func(t *testing.T) {
 			n := len(cachedCallMethods(t, op))
 			for lo := range min(n, maxCallsPerOp) {
 				for _, k := range canaryLeakSeedKinds {
 					t.Run(fmt.Sprintf("call%d/kind%d", lo, k), func(t *testing.T) {
-						runCanaryLeakInput(t, ops, logBuf, uint8(i), 0, uint8(lo), k)
+						runCanaryLeakInput(t, rw, ops, logBuf, uint8(i), 0, uint8(lo), k)
 					})
 				}
 			}

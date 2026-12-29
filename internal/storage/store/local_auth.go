@@ -160,6 +160,19 @@ func (ls *LocalStorage) MarkSessionSecondFactor(ctx context.Context, sessionID, 
 	return res.RowsAffected > 0, nil
 }
 
+// ClearSessionSecondFactor sets SecondFactor=false on session sessionID of
+// userID while it is true: the undo of a stamp whose confirm was refused after
+// it landed. Rotated rows match too: the undo targets the row that was stamped.
+func (ls *LocalStorage) ClearSessionSecondFactor(ctx context.Context, sessionID, userID uint) (bool, error) {
+	res := ls.db.WithContext(ctx).Model(&models.Session{}).
+		Where("id = ? AND user_id = ? AND second_factor = ?", sessionID, userID, true).
+		Update("second_factor", false)
+	if res.Error != nil {
+		return false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // LockLiveSession reports whether session sessionID of userID is still live (not
 // deleted, not rotated away), under lockLiveParent: FOR SHARE on Postgres, the
 // transaction alone on SQLite. A logout or force-logout deletes the session row

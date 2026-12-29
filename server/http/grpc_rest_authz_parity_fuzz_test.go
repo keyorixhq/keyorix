@@ -138,7 +138,7 @@ type parityWorld struct {
 	principals    []parityPrincipal
 }
 
-func buildParityWorld(f *testing.F) *parityWorld {
+func buildParityWorld(f testing.TB) *parityWorld {
 	f.Helper()
 	if err := i18n.InitializeForTesting(); err != nil {
 		f.Fatalf("i18n: %v", err)
@@ -310,6 +310,8 @@ func buildParityWorld(f *testing.F) *parityWorld {
 	}
 	f.Cleanup(func() { _ = conn.Close() })
 
+	f.Cleanup(func() { quiesceFuzzCore(c) })
+
 	return &parityWorld{
 		router: r, grpc: pb.NewSecretServiceClient(conn), roles: pb.NewRoleServiceClient(conn), db: db, c: c,
 		readerRole: role.ID, writerRole: writeRole.ID, assignRole: assignRole.ID,
@@ -322,8 +324,23 @@ func buildParityWorld(f *testing.F) *parityWorld {
 	}
 }
 
+// parityRebuildEvery bounds the world's carryover. The oracles need no history:
+// user_roles are reset per input and every probe makes its own rows. What
+// carries over is append-only rows (audit_events +34, secret_access_logs +28,
+// secret_versions +20 per input), and every audit write and reveal gets slower
+// with them: one world ran 1.42x a fresh one after 1500 inputs, about 0.04 ms
+// more per input of age. A rebuild (bootstrap, five users, three logins, two
+// secrets, both servers, then closing the old world) costs about 125 ms, near
+// one input. K=50 spends about 2.5 ms per input on rebuilds, keeps the oldest
+// world within about 2 ms of a fresh one, and bounds how far back an input's
+// verdict can reach. FUZZ-DECAY-1.
+const parityRebuildEvery = 50
+
 func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
-	w := buildParityWorld(f)
+	worlds := &rebuiltWorld[*parityWorld]{every: parityRebuildEvery, build: buildParityWorld}
+	worlds.get(f) // build up front, so a broken world fails before fuzzing
+	worlds.used = 0
+	f.Cleanup(func() { worlds.close(f) })
 	f.Cleanup(i18n.ResetForTesting)
 
 	f.Add([]byte{0, 0, 0, 2, 0, 3, 2, 2, 3})
@@ -348,6 +365,7 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, program []byte) {
 		ctx := context.Background()
+		w := worlds.get(t)
 
 		// Every request here comes from one address. Wrong tokens spend the
 		// failed-token budget, which is asked before the lookup, so a spent budget

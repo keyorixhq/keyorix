@@ -10,10 +10,12 @@
 package vaultsource
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +38,18 @@ const clientTimeout = 30 * time.Second
 // matching source_vault.go's maxVaultResponseBytes precedent -- generous enough for large KV
 // trees/secrets, still bounded against a malicious or misbehaving Vault response.
 const maxResponseBytes = 10 << 20 // 10MB
+
+// maxSecretTokens bounds how many JSON tokens (delimiters, keys and values) one secret READ
+// response may hold before read decodes it. A secret's fields decode into map[string]any and each
+// becomes an Entry, so the decode cost follows the token count, not the byte count: a 7.5MB
+// answer of 60,000 values nested 16 objects deep allocated about 520MB (462MB live at once), and
+// one of 540,000 tiny fields about 400MB, while a 7.5MB plain string value costs about 46MB.
+// 100,000 tokens is about 50,000 fields, far above any real secret (Vault's default integrated
+// storage caps one entry at 1MiB, and KV v2 custom_metadata at 64 keys), and caps the decode at
+// tens of MB. A plain string value counts as one token whatever its length, so large legitimate
+// secrets are not affected. Past the limit the leaf is reported as Skipped, never decoded. See
+// INV-VAULTSOURCE-read-decode-bounded.
+const maxSecretTokens = 100_000
 
 // maxWalkDepth bounds how deep Walk recurses into a KV tree. A hostile or misconfigured Vault
 // that returns a folder key at every level (LIST /a -> ["b/"], LIST /a/b -> ["b/"], ...) would
@@ -417,6 +431,14 @@ const (
 	emptyLeafSkipReason      = "secret has no fields (nothing to import)"
 )
 
+// responseTooLargeSkipReason / tooManyTokensSkipReason are the Skipped reasons for a READ answer
+// this tool refuses to decode (see maxResponseBytes and maxSecretTokens). They name the limit and
+// never the server's bytes; the leaf's path is in Skipped.Path.
+var (
+	responseTooLargeSkipReason = fmt.Sprintf("Vault answer is larger than the %d MiB read limit — not imported", maxResponseBytes>>20)
+	tooManyTokensSkipReason    = fmt.Sprintf("secret has more than %d JSON tokens (field names, values, nesting) — not imported", maxSecretTokens)
+)
+
 // isEmptyFieldValue reports whether a decoded KV field value carries no data: the empty string
 // or a JSON null. A null is treated as empty rather than stringified, since fmt's "%v" would
 // otherwise import it as the literal text "<nil>".
@@ -481,14 +503,24 @@ func (c *Client) read(ctx context.Context, path string) (readResult, error) {
 	// decoded metadata (not the status code) decide what happened. A genuinely nonexistent
 	// path is also a 404, but with an {"errors":[]} body carrying no "data" key at all.
 	status, raw, err := c.doRawRead(ctx, c.dataURL(path, kvVersion))
+	if errors.Is(err, errResponseTooLarge) {
+		return readResult{skipReason: responseTooLargeSkipReason}, nil
+	}
 	if err != nil {
 		return readResult{}, err
 	}
+	if kvVersion == 1 && status == http.StatusNotFound {
+		return readResult{}, nil // KV v1 has no version history; 404 always means absent.
+	}
+	ok, err := withinTokenLimit(raw, maxSecretTokens)
+	if err != nil {
+		return readResult{}, decodeError("decode vault read response", err)
+	}
+	if !ok {
+		return readResult{skipReason: tooManyTokensSkipReason}, nil
+	}
 
 	if kvVersion == 1 {
-		if status == http.StatusNotFound {
-			return readResult{}, nil // KV v1 has no version history; 404 always means absent.
-		}
 		var v1 struct {
 			Data map[string]any `json:"data"`
 		}
@@ -575,11 +607,49 @@ func (c *Client) doRawRead(ctx context.Context, url string) (int, []byte, error)
 	default:
 		return resp.StatusCode, nil, fmt.Errorf("vault returned HTTP %d for %s (only 200 and 404 are accepted; a 3xx redirect is never followed and its body is never read as a secret)", resp.StatusCode, url)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	// Read one byte past the limit so an oversized answer is told apart from a complete one; a
+	// silently truncated body would only fail later as an unexplained JSON decode error.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return resp.StatusCode, nil, fmt.Errorf("read response: %w", err)
 	}
+	if len(body) > maxResponseBytes {
+		return resp.StatusCode, nil, errResponseTooLarge
+	}
 	return resp.StatusCode, body, nil
+}
+
+// errResponseTooLarge is doRawRead's error for a READ answer longer than maxResponseBytes; read
+// reports the leaf as Skipped with responseTooLargeSkipReason instead of aborting the Walk.
+var errResponseTooLarge = errors.New("vault read response exceeds the read limit")
+
+// errInvalidReadJSON is withinTokenLimit's error for an answer it cannot read to the end of one
+// complete JSON value. It carries no server bytes: jsontext's own error names the offending
+// character and the JSON path, which are the server's field names.
+var errInvalidReadJSON = errors.New("answer is not one complete JSON value")
+
+// withinTokenLimit reports whether the JSON in raw holds at most limit tokens. It streams the
+// tokens and stops at the limit, so its own cost stays bounded whatever raw holds. It fails
+// closed: true only once one complete value has been read to its end, errInvalidReadJSON for
+// any answer it cannot read that far, so nothing it did not count is ever decoded.
+func withinTokenLimit(raw []byte, limit int) (bool, error) {
+	// jsontext reads a *bytes.Buffer in place and its tokens do not copy strings, so a large
+	// legitimate string value costs no extra allocation here. The two options match the syntax
+	// encoding/json accepts; without them a duplicate name or an invalid UTF-8 byte would stop
+	// the count while the decode that follows still reads the whole answer.
+	dec := jsontext.NewDecoder(bytes.NewBuffer(raw),
+		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	for n := 0; ; n++ {
+		if _, err := dec.ReadToken(); err != nil {
+			if err == io.EOF && n > 0 {
+				return true, nil
+			}
+			return false, errInvalidReadJSON
+		}
+		if n >= limit {
+			return false, nil
+		}
+	}
 }
 
 // resolveKVMountVersion determines whether the mount serving path is KV v1 or v2 by querying
