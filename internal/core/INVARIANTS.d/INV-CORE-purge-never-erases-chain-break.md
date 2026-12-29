@@ -15,9 +15,14 @@
   pre-v4 binary's purge on SQLite, or after a rollback, or while a restarted pre-v4 replica
   has put back the older trigger body, erases the break (only the schema-epoch floor stops
   that binary from starting). The seal list the purge walk
-  steps over is read before the transaction (`purgeWalkGaps`); this fails closed. Why:
+  steps over is authenticated before the transaction (`purgeWalkGaps`) and its stored row is
+  re-read inside it, under the legal-hold lock (`purgeWalkSealsMoved`): a seal or restart
+  accepted in between rolls the attempt back and the purge starts over with the new list, and
+  after `purgeWalkSealAttempts` tries it gives up without deleting anything. Why:
   #5926. Guard: `TestPurgeAfterBreak_*` (`internal/auditverify`, SQLite and Postgres),
   `TestPurgedBreak_*` (PostgreSQL with the production trigger),
   `TestAuditRetentionAnchor_PreV4PurgeCannotDropThePurgedBreak_Postgres`,
   `TestAuditRetentionAnchor_OlderLayoutCannotReplaceV2_Postgres`, `TestNextPurgedBreak`, `TestAuditRetentionAnchorV4_*`,
-  `TestAuditRetentionAnchorCanonicalV4_ExactByteFormat`.
+  `TestAuditRetentionAnchorCanonicalV4_ExactByteFormat`,
+  `TestPurgeAuditLogs_SealAcceptedBeforeTransaction_NoPurgedBreak`,
+  `TestPurgeAuditLogs_SealListKeepsMoving_DeletesNothing`.
