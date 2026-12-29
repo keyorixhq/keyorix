@@ -17,7 +17,7 @@
 #   5. the crash path: a second modified row, a restart whose write stops after the record and the
 #      genesis row (a database trigger refuses the fresh checkpoint): the command exits non-zero,
 #      the error of the failed command names `--resume-seal <digest>`, the chain reads BROKEN offline and
-#      online (the online status names the same digest; the offline verifier does not), a run on
+#      online, both naming the same digest (#6169), a run on
 #      --confirm alone writes nothing, and `--resume-seal <digest>` completes it: RESTARTED again.
 #
 # Exit codes: 0 = RESTART-CHAIN DRILL PASSED; 1 = a step failed. A plan refused as "not bound to a
@@ -283,14 +283,11 @@ if ! [[ "$(cat "$DRILL_DIR/rc2-crash.log")" =~ $CRASH_RE ]]; then
 fi
 RSEAL="${BASH_REMATCH[1]}"
 ok "stopped part way: exit non-zero, the error names --resume-seal"
-# Known gap #6169: ADR-134 §4.4 says the offline verifier names `--resume-seal <digest>` here, but
-# internal/auditverify has no unfinished-restart diagnosis (it reads BROKEN with the high-water-mark
-# reason). Until it is fixed the drill checks only the BROKEN verdict and takes the digest from the
-# failed command's error above; the online status must name the same one. When #6169 is fixed, remove
-# this relaxation and assert that the offline log names --resume-seal $RSEAL again.
+# ADR-134 §4.4: the offline verifier names the digest the failed command printed (#6169).
 offline 1 "$DRILL_DIR/offline-unfinished.log"
 grep -q '^Verdict: BROKEN' "$DRILL_DIR/offline-unfinished.log" || { cat "$DRILL_DIR/offline-unfinished.log" >&2; fail "verify-audit after the stopped restart does not read Verdict: BROKEN"; }
-ok "verify-audit BROKEN after the stopped restart; digest from the failed command ${RSEAL:0:16}..."
+grep -q -- "--resume-seal $RSEAL" "$DRILL_DIR/offline-unfinished.log" || { cat "$DRILL_DIR/offline-unfinished.log" >&2; fail "verify-audit after the stopped restart does not name --resume-seal $RSEAL"; }
+ok "verify-audit BROKEN after the stopped restart, naming --resume-seal ${RSEAL:0:16}..."
 srv_start "$I" "$P"
 login_admin "$I" "$P"
 wait_status broken 60
