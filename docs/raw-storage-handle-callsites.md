@@ -34,3 +34,106 @@ is a comment, not a call (a grep false positive), and `server/` holds 26
 scheduler/boot/shutdown uses, not "21+". A plain `rg '\.Storage\(\)'` over non-test
 files finds 63 matches because it also counts that comment, other types' `Storage()`
 methods and a comment in `scripts/analysis`.
+
+## 2. Classification
+
+Authorizer = the check that refuses before the raw read runs (route gate from
+`server/http/router.go`, or the gRPC/handler check). Test = the test that proves a
+caller without the permission, or with the permission in another project, is refused.
+The HTTP routes are all covered by `TestRawStorageHandleRoutesRefuseOtherProjectCallers`
+(`server/http/raw_storage_handle_refusal_test.go`, new in this PR): a project_admin of
+another project and the admin's PAT confined to another project get a 403 with no canary
+data, and write routes leave their target unchanged. Callers with no grant at all are
+covered by the existing walks `TestEveryGETRouteWithholdsDataFromZeroGrantCredentials`
+and `TestEveryWriteRouteRefusesAndChangesNothing_*` (`server/http`), and on gRPC by
+`TestEveryGRPCMethodRejectsLowPrivilegeCaller` (`server/grpc`), which also uses a viewer
+and a restricted PAT in a decoy project.
+
+**Result: every REQUEST-PATH use sits behind an authorizer, and each has a refusal test.
+No gap was found, so no fix and no security-closures row.**
+
+### INFRA (27): no request caller
+
+| Site | Class | Authorizer | Test |
+|---|---|---|---|
+| `internal/encryptionops/audit_transition.go:64` (`auditKeyChange.close`, `io.Closer` close) | INFRA | n/a: CLI key change, closes the DB it opened | n/a |
+| `server/scheduler_anomaly_detection.go:24` (`NewAnomalyDetector`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_anomaly_detection.go:68` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_audit_checkpoint.go:51` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_audit_owed_backfill.go:28` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_auto_rotation.go:27` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_break_glass_review_reminder.go:33` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_certificate_expiry.go:27` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_compliance_digest.go:27` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_data_retention.go:42` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_dynamic_secret_sweep.go:29` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_evidence_delivery.go:33` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_expiry_reminder.go:27` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_jit_access_expiry.go:34` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_license_expiry.go:28` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_login_attempt_prune.go:26` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_mfa_stepup_grant_prune.go:42` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_read_quota_alerts.go:26` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_recertification.go:31` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_recover_admin_alert.go:30` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_retention_purge.go:30` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/scheduler_rotation_reminder.go:27` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/schema_floor_watch.go:64` (DB handle) | INFRA | n/a: boot/background watcher | n/a |
+| `server/schema_floor_watch.go:66` (log of the storage type) | INFRA | n/a: boot/background watcher | n/a |
+| `server/shutdown.go:113` (`closeStorageOnShutdown`) | INFRA | n/a: process exit | n/a |
+| `server/wire_connect.go:330` (`resolveConnectorOwnership`) | INFRA | n/a: boot-time wiring | n/a |
+| `server/wire_connect.go:365` (`warnConnectConfigDrift`) | INFRA | n/a: boot-time wiring | n/a |
+
+`lockedRun` (`server/scheduler_run.go`) uses the handle only for `WithSchedulerLock`.
+
+### REQUEST-PATH, gRPC (10)
+
+| Site | Class | Authorizer | Test |
+|---|---|---|---|
+| `server/grpc/services/audit_service.go:159` (`reauthorizeAuditStream`, account state) | REQUEST-PATH | `authorizeGlobal(audit.read)`, `audit_service.go:535`; this read is the mid-stream re-check itself | `TestReauthorizeAuditStream_PermissionDeniedNoGrant` (`coverage_s18_test.go`) |
+| `server/grpc/services/audit_service.go:165` (same) | REQUEST-PATH | same | same |
+| `server/grpc/services/audit_service.go:590` (`StreamAuditLogs` drain) | REQUEST-PATH | `authorizeGlobal(audit.read)`, `audit_service.go:535` | `TestAuditService_StreamAuditLogs_PermissionDenied` (`audit_stream_test.go`), `TestEveryGRPCMethodRejectsLowPrivilegeCaller` |
+| `server/grpc/services/audit_service.go:663` (`latestAuditID`) | REQUEST-PATH | same | same |
+| `server/grpc/services/role_service.go:337` (`resolvePermissionIDs`) | REQUEST-PATH | `authorizeGlobalMutation(roles.read, roles.write)` in `CreateRole` (`role_service.go:57`, call at `:69`) and `UpdateRole` (`:116`, call at `:149`), plus a per-permission `core.Authorize` | `TestRoleService_CreateRole_PermissionDenied`, `TestRoleService_CreateRole_RolesWriteHolderCannotBundleSystemWrite` (`role_service_test.go`) |
+| `server/grpc/services/secret_service.go:704` (scope resolution in `authorizeSecretScoped`) | REQUEST-PATH | the authorizer's own input: `AuthorizeSecretPrincipalForSecret` runs on the row it reads | `TestSecretService_PerSecretOps_ScopedToOtherProjectDenied` (`secret_service_test.go`), `TestEveryGRPCMethodRejectsLowPrivilegeCaller` |
+| `server/grpc/services/share_service.go:159` (`shareProjectIDs`, MFA projects) | REQUEST-PATH | `authorizeGlobal(secrets.read)`, `share_service.go:110`; the read can only add an MFA refusal | `TestShareService_ListUserShares_DeniesGlobalScopeMFABypass` |
+| `server/grpc/services/share_service.go:274` (scope resolution in `authorizeShareScoped`) | REQUEST-PATH | the authorizer's own input: `AuthorizePrincipal` on the resolved project | `TestShareService_ShareSecret_ScopedToOtherProjectDenied`, `TestShareService_AuthorizeShareScoped_RealMissingIsNotFound` |
+| `server/grpc/services/share_service.go:278` (same) | REQUEST-PATH | same | same |
+| `server/grpc/services/system_service.go:177` (`dbLatencyMs`, HealthCheck) | REQUEST-PATH | `authorizeGlobal(system.read)`, `system_service.go:96`; returns a latency only | `TestGetMetrics_PermissionDenied_S21b` (`coverage_s21b_test.go`) |
+
+### REQUEST-PATH, HTTP handlers (15)
+
+| Site | Class | Authorizer | Test |
+|---|---|---|---|
+| `server/http/handlers/access_review_campaign_export_csv.go:51` (decider names) | REQUEST-PATH | `RequireScopedPermission(roles.read, projectScope)`, `router.go:537`; the campaign itself is loaded scoped to the route's project | `TestRawStorageHandleRoutesRefuseOtherProjectCallers` |
+| `server/http/handlers/audit.go:324` (`ExportAuditLogs`) | REQUEST-PATH | `RequirePermission(system.read)` (global), `router.go:1168`, inside the `audit.read` group (`:1156`) | `TestAuditExportRequiresSystemRead`, `TestRawStorageHandleRoutesRefuseOtherProjectCallers` |
+| `server/http/handlers/audit_export_csv.go:50` | REQUEST-PATH | `RequirePermission(system.read)`, `router.go:1169` | same |
+| `server/http/handlers/audit_anomaly.go:34` (`ListAnomalyAlerts`) | REQUEST-PATH | `RequirePermission(system.read)`, `router.go:1185` | `TestListAnomalyAlertsRequiresSystemRead`, `TestRawStorageHandleRoutesRefuseOtherProjectCallers` |
+| `server/http/handlers/catalog.go:476` (`CreateProjectEnvironment`, project exists) | REQUEST-PATH | `RequireScopedPermission(secrets.write, projectScope)`, `router.go:690` | `TestRawStorageHandleRoutesRefuseOtherProjectCallers` (asserts no environment created) |
+| `server/http/handlers/crypto_inventory.go:185` (`cryptoInventoryInputs`) | REQUEST-PATH | `RequirePermission(audit.read)`, `router.go:1247` | `TestCryptoInventory_OnlyAdminAndAuditorMayRead`, `TestRawStorageHandleRoutesRefuseOtherProjectCallers` |
+| `server/http/handlers/crypto_inventory.go:232` | REQUEST-PATH | same | same |
+| `server/http/handlers/crypto_inventory.go:251` | REQUEST-PATH | same | same |
+| `server/http/handlers/rbac.go:280` (`GetRoleByName`) | REQUEST-PATH | `/roles` group `RequirePermission(roles.read)`, `router.go:1089` | `TestRawStorageHandleRoutesRefuseOtherProjectCallers`, zero-grant GET walk |
+| `server/http/handlers/rbac.go:316` (`UpdateRole`) | REQUEST-PATH | `RequirePermission(roles.write)`, `router.go:1103` | `TestRawStorageHandleRoutesRefuseOtherProjectCallers` (asserts the role is unchanged), write walks |
+| `server/http/handlers/rbac.go:633` (`GetPermission`) | REQUEST-PATH | `/permissions` group `RequirePermission(roles.read)`, `router.go:1118` | `TestRawStorageHandleRoutesRefuseOtherProjectCallers`, zero-grant GET walk |
+| `server/http/handlers/secret_update_diff.go:332` (`updateSecretViaDiff`) | REQUEST-PATH | `EnforceSecretWritePermission` (`secret_update_diff.go:327`) and `RequireScopedSecretPermission(secrets.write, "id", update)`, `router.go:821` | `TestRawStorageHandleRoutesRefuseOtherProjectCallers` (asserts the name is unchanged) |
+| `server/http/handlers/secrets_usage.go:144` (`refuseUsageRowsMFA`) | REQUEST-PATH | `RequireScopedPermission(secrets.read, ScopeFromQuery)`, `router.go:722`/`:723`; the read can only refuse | `TestRawStorageHandleRoutesRefuseOtherProjectCallers` (most-accessed and unused) |
+| `server/http/handlers/shares_query.go:214` (`secretsProjectIDs`, MFA projects) | REQUEST-PATH | `RequirePermission(secrets.read)` on `/shares` (`router.go:855`) and `/groups/{id}/shares` (`:1069`); the read can only refuse | `TestRawStorageHandleRoutesRefuseOtherProjectCallers` |
+| `server/http/handlers/users_roles.go:299` (`UpdateUserRoles`, role-id validation) | REQUEST-PATH | `RequirePermission(roles.assign)`, `router.go:1026` | `TestUpdateUserRolesRequiresRolesAssign`, `TestRawStorageHandleRoutesRefuseOtherProjectCallers` (asserts the roles are unchanged) |
+
+### REQUEST-PATH, middleware (7): classified, not changed (OPT-READPATH-2)
+
+These are the scope resolvers of the authorization middleware: they read the target row
+to find its project and environment, and the decision runs on what they return. They
+are the authorizer's input, not a read after it. Resolution errors go through
+`handleScopeResolutionError`.
+
+| Site | Class | Authorizer | Test |
+|---|---|---|---|
+| `server/middleware/auth.go:969` (`handleScopedSecretPermissionRequest`, `GetSecret`) | REQUEST-PATH (authorizer input) | itself: `RequireScopedSecretPermission` | `TestRawStorageHandleRoutesRefuseOtherProjectCallers` (secret PUT), write walks |
+| `server/middleware/auth.go:1511` (`ScopeFromEnvParam`, `GetEnvironment`) | REQUEST-PATH (authorizer input) | itself: `RequireScopedPermission` | `scope_resolver_read_fault_test.go`, zero-grant and write walks |
+| `server/middleware/auth.go:1532` (`ScopeFromSecretParam`, `GetSecret`) | REQUEST-PATH (authorizer input) | itself | same |
+| `server/middleware/auth.go:1553` (`ScopeFromDeletedSecretParam`, `GetSecretIncludingDeleted`) | REQUEST-PATH (authorizer input) | itself | same |
+| `server/middleware/auth.go:1573` (`ScopeFromShareParam`, `GetShareRecord`) | REQUEST-PATH (authorizer input) | itself | same |
+| `server/middleware/auth.go:1581` (`ScopeFromShareParam`, `GetSecret`) | REQUEST-PATH (authorizer input) | itself | same |
+| `server/middleware/auth.go:1600` (`ScopeFromRotationPolicyParam`, `GetRotationPolicy`) | REQUEST-PATH (authorizer input) | itself | same |
