@@ -12,6 +12,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -118,24 +120,43 @@ func (p LoginLockoutPolicy) cooldownFor(lockoutCount int) time.Duration {
 // mutex is released, so an audit log that is slow or down never holds up the next
 // attempt's accounting for the account.
 func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User) {
+	_ = c.recordFailedLoginReporting(ctx, user)
+}
+
+// recordFailedLoginReporting is recordFailedLogin that also returns the storage
+// fault that kept the count out of the user row, or nil when it was stored (or
+// lockout is off). The failure is counted either way: a fault, or a PANIC in the
+// transaction (LOGIN-LOCK-PANIC-1), falls back to the in-memory budget, so a
+// panic here no longer reaches the transport as a 500 that a correct password,
+// which never counts a failure, would not get. The password login reads the
+// result to answer and audit the fault exactly like a failed lock re-check
+// (ErrLoginLockoutUnavailable).
+func (c *KeyorixCore) recordFailedLoginReporting(ctx context.Context, user *models.User) error {
 	if !c.loginLockout.Enabled {
-		return
+		return nil
 	}
 	uid := user.ID
 
 	// The shard is released by a defer so a panic in the transaction cannot leave it
 	// held (it also serialises recheckLoginLockFailClosed for every account in the
 	// shard), and released before settle, which may wait on the audit log.
-	settle, persisted, err := func() (func(), *models.User, error) {
+	settle, persisted, err := func() (settle func(), persisted *models.User, err error) {
 		mu := c.loginFailureLock(uid)
 		mu.Lock()
 		defer mu.Unlock()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("SECURITY: counting a failed login for user %d panicked; counting it in memory instead: %v\n%s",
+					uid, panicText(r), debug.Stack())
+				settle, persisted, err = nil, nil, fmt.Errorf("%w: failed-login count for user %d: %v", ErrLoginWritePanicked, uid, panicText(r))
+			}
+		}()
 		return c.recordFailedLoginTx(ctx, uid, c.now())
 	}()
 	if err != nil {
 		// The caller's outcome is unchanged, but the failure still counts.
 		c.budgetRecordFallback(ctx, c.accountBudget(), accountBudgetKey(uid), &uid, err)
-		return
+		return err
 	}
 	if persisted != nil {
 		// Reflect the persisted lockout fields back onto the caller's struct (it was
@@ -148,6 +169,7 @@ func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User) 
 		user.LoginLockoutCount = persisted.LoginLockoutCount
 	}
 	settle()
+	return nil
 }
 
 // recordFailedLoginTx is recordFailedLogin's transaction, run with the user's
@@ -252,7 +274,36 @@ func (c *KeyorixCore) recheckLoginLockFailClosed(ctx context.Context, user *mode
 	defer mu.Unlock()
 
 	var lockErr error
-	err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	err := c.recheckLoginLockTx(ctx, user, &lockErr)
+	if err != nil {
+		// Unable to verify the current lock state — fail closed. Silently falling
+		// back to "not locked" here would reopen exactly the snapshot-trust gap
+		// this function exists to close. Every caller has already matched the
+		// credential, so this is a post-verdict fault: callers go through
+		// recheckLockAfterCredentialMatched, which settles the lockout for it.
+		return fmt.Errorf("%w: %w", errLoginLockRecheckUnavailable, err)
+	}
+	return lockErr
+}
+
+// recheckLoginLockTx is recheckLoginLockFailClosed's transaction, run with the
+// account's shard held. A PANIC in it (the transaction or LockUserForUpdate) is
+// returned as an error wrapping ErrLoginWritePanicked, so it takes the same
+// fail-closed branch as the storage error (LOGIN-LOCK-PANIC-1). Every caller
+// has matched the credential, and a wrong credential never re-checks, so a
+// panic that reached the transport answered the Recovery 500 to a correct
+// credential only: the status code was the credential oracle.
+func (c *KeyorixCore) recheckLoginLockTx(ctx context.Context, user *models.User, lockErr *error) (err error) {
+	uid := user.ID
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("SECURITY: login lock re-check for user %d panicked after the credential matched; "+
+				"denying it as a post-verdict fault: %v\n%s", uid, panicText(r), debug.Stack())
+			*lockErr = nil
+			err = fmt.Errorf("%w: lock re-check for user %d: %v", ErrLoginWritePanicked, uid, panicText(r))
+		}
+	}()
+	return c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 		u, err := tx.LockUserForUpdate(ctx, uid)
 		if err != nil {
 			return err
@@ -263,26 +314,17 @@ func (c *KeyorixCore) recheckLoginLockFailClosed(ctx context.Context, user *mode
 			// back onto the caller's struct and refuse.
 			user.LoginLockedUntil = u.LoginLockedUntil
 			user.LoginLockoutCount = u.LoginLockoutCount
-			lockErr = fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
+			*lockErr = fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
 			return nil
 		}
 		if c.accountFailuresSpent(u) {
 			// MaxAttempts failures between the stored count (read fresh under
 			// the row lock) and the in-memory one, counted while the lockout
 			// columns could not be written (auth_budget.go).
-			lockErr = fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
+			*lockErr = fmt.Errorf("account temporarily locked due to repeated failed logins; try again later")
 		}
 		return nil
 	})
-	if err != nil {
-		// Unable to verify the current lock state — fail closed. Silently falling
-		// back to "not locked" here would reopen exactly the snapshot-trust gap
-		// this function exists to close. Every caller has already matched the
-		// credential, so this is a post-verdict fault: callers go through
-		// recheckLockAfterCredentialMatched, which settles the lockout for it.
-		return fmt.Errorf("%w: %w", errLoginLockRecheckUnavailable, err)
-	}
-	return lockErr
 }
 
 // errLoginLockRecheckUnavailable marks recheckLoginLockFailClosed's storage-fault
@@ -313,8 +355,20 @@ func (c *KeyorixCore) recheckLockAfterCredentialMatched(ctx context.Context, use
 	if counted {
 		c.recordFailedLogin(ctx, user)
 	}
-	return fmt.Errorf("%w: %w", ErrLoginPostVerdict, err)
+	return fmt.Errorf("%w: %w: %w", ErrLoginPostVerdict, ErrLoginLockoutUnavailable, err)
 }
+
+// ErrLoginLockoutUnavailable marks a login denied because the account's lockout
+// state could not be read or written after the credential was evaluated: the
+// post-match lock re-check failed (a correct credential), or counting a wrong
+// password failed (recordFailedLoginReporting). Both are the same storage
+// calls on the same row, so a fault there must not depend on which side of the
+// verdict the request was on (LOGIN-LOCK-PANIC-1): the password login answers
+// both with the wrong-password 401, keeps the slot, and audits both with one
+// auth.login_error detail that names no verdict (LogAuthLockoutUnavailable).
+// Always wrapped together with ErrLoginPostVerdict, so a transport that only
+// knows that sentinel denies it as before.
+var ErrLoginLockoutUnavailable = errors.New("login lockout state unavailable")
 
 // LoginCompletion is the deferred half of a login's lockout accounting (#2894).
 //

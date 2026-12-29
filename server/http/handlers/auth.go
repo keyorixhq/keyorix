@@ -327,6 +327,12 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			// as for a wrong password or an unknown username.
 			h.returnLoginSlot(r.Context(), slot)
 			goSafe(func() { h.coreService.LogAuthNotEvaluated(context.Background(), body.Username, ip, err) }) // #nosec G118
+		} else if errors.Is(err, core.ErrLoginLockoutUnavailable) {
+			// LOGIN-LOCK-PANIC-1: the lockout state could not be read (the lock
+			// re-check of a correct password) or written (counting a wrong one).
+			// Same storage calls on the same row either way, so one record that
+			// names no verdict, and the slot stays counted for both.
+			goSafe(func() { h.coreService.LogAuthLockoutUnavailable(context.Background(), body.Username, ip, err) }) // #nosec G118
 		} else if errors.Is(err, core.ErrLoginPostVerdict) {
 			goSafe(func() { h.coreService.LogAuthError(context.Background(), body.Username, ip, err) }) // #nosec G118
 		} else {
