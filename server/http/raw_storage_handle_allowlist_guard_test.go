@@ -37,6 +37,7 @@ import (
 	"go/token"
 	"go/types"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -145,10 +146,8 @@ func rawStorageUseKey(stack []ast.Node) string {
 			return "type-assert " + types.ExprString(p.Type)
 		}
 	case *ast.CallExpr:
-		for _, a := range p.Args {
-			if a == ast.Expr(call) {
-				return "passed to " + types.ExprString(p.Fun)
-			}
+		if slices.Contains(p.Args, ast.Expr(call)) {
+			return "passed to " + types.ExprString(p.Fun)
 		}
 	}
 	return fmt.Sprintf("other %T", at(2))
@@ -396,7 +395,7 @@ func TestRawStorageUseKey_Shapes(t *testing.T) {
 			}
 			src += "}\n"
 			fset := token.NewFileSet()
-			f, err := parser.ParseFile(fset, "p.go", src, 0)
+			f, err := parser.ParseFile(fset, "snippet", src, 0)
 			if err != nil {
 				t.Fatalf("parse %q: %v", src, err)
 			}
