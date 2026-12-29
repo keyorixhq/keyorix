@@ -266,6 +266,21 @@ EOF
 	[[ "$output" == *"PLANT-STALE"* ]]
 }
 
+@test "runner: a --workdir inside a git checkout is refused loudly, before any tree is made" {
+	make_repo
+	run env PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$R/scratch-trees"
+	[ "$status" -eq 2 ]
+	[[ "$output" == *"is inside the git checkout"* ]]
+	[[ "$output" == *"MISSED"* ]]
+	[ ! -e "$R/scratch-trees" ]
+	[ -z "$(git -C "$R" status --porcelain)" ]
+	mkdir -p "$R/existing"
+	run env PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$R/existing/deeper/still"
+	[ "$status" -eq 2 ]
+	[[ "$output" == *"is inside the git checkout"* ]]
+	[ ! -e "$R/existing/deeper" ]
+}
+
 @test "runner: --root and --entries test another repository with its own registry" {
 	make_repo
 	O="$T/other"
