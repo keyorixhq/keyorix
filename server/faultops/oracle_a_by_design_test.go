@@ -144,6 +144,14 @@ type oracleAByDesignError struct {
 	// must read B in the ledger (TestOracleAByDesign_WrongCredentialOutcomesAreReal).
 	consumedBy      string
 	consumedColumns map[string][]string
+	// acceptState, when set, is the decided end state of the run, checked per
+	// run on top of the table set: it returns "" when the before/after
+	// snapshots show that state and a reason otherwise, and the row then does
+	// not match. The table set says WHICH tables may move; this says what the
+	// rows in them must be (for example: the one added AuditEvent is an
+	// auth.login_error failure row, never a success row). Same shape as the
+	// effectThenErrorExclusion end-state predicates. Optional.
+	acceptState func(before, after dbSnapshot) string
 	// pureReadEffectThenError (FUZZ-RULES-2, #3091) lets oracle (d) consult this
 	// KindError row for an effect-then-error fault on the same (op, method, nth):
 	// the method is a pure read (pureReadMethods), so effect-then-error leaves
@@ -235,6 +243,9 @@ func oracleAErrorByDesign(in oracleInput, diff []string) *oracleAByDesignError {
 			continue
 		}
 		if e.wrongCredentialResponse != "" && !postVerdictOutcomeHolds(e, in, diff, allowed) {
+			continue
+		}
+		if e.acceptState != nil && e.acceptState(in.before, in.after) != "" {
 			continue
 		}
 		return e
