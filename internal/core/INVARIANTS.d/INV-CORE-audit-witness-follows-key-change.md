@@ -12,7 +12,7 @@
   `internal/encryptionops/kek_rotate_witness_test.go:TestRotateKEK_HostWitnessVerifiesUnderNewKeyAlone`
   (red before the fix). The witness write is best effort after the commit, as for every
   checkpoint, so a lost write is retried: `MirrorAuditWitnessAfterKeyChange`
-  (`audit_key_transition_witness.go`), run by the command after the completion and by the server
+  (`audit_key_transition.go`), run by the command after the completion and by the server
   at every start once the witness path is wired (`server/wire_audit.go`), mirrors the mark again
   while the witness claims the latest transition's old key version (same refusal of a witness
   above the database); the command prints a WARNING if the witness still claims the old key.
