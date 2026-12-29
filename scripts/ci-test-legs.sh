@@ -907,6 +907,10 @@ assert_matrix_consistent() {
   fi
   # coverage_merged.out is the merge line's own OUTPUT (`>> coverage_merged.out`).
   files=$(echo "$tail_line" | grep -oE 'coverage_[a-z0-9_]+\.out' | grep -vxF coverage_merged.out | LC_ALL=C sort)
+  for f in $(uniq -d <<<"$files"); do
+    echo "MATRIX: coverage merge line names $f twice"
+    failed=1
+  done
   while read -r leg cov; do
     [ -n "$leg" ] || continue
     case "$leg" in core-*) continue ;; esac
