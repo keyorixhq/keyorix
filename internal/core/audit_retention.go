@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +12,10 @@ import (
 // minRetentionDays is the minimum allowed retention window for a purge.
 // Enforced to prevent accidental mass-deletion of recent audit events.
 const minRetentionDays = 7
+
+// purgeWalkSealAttempts bounds how often a purge starts over because the seal
+// list changed under it (errPurgeWalkSealsMoved).
+const purgeWalkSealAttempts = 3
 
 // AuditLogRetentionConfig controls how old an audit event must be before it
 // can be purged. RetentionDays of 0 means "keep forever" (no purge).
@@ -33,9 +38,6 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		return nil, fmt.Errorf("%w: retention_days must be at least %d (got %d)",
 			ErrInvalidAuditRetentionDays, minRetentionDays, cfg.RetentionDays)
 	}
-	if err := c.refuseWhileAuditRestartUnfinished(ctx, "audit log purge"); err != nil {
-		return nil, err
-	}
 	// #G21: the legal-hold check and the delete run inside ONE transaction — not
 	// a plain re-check immediately before an otherwise-separate delete call. A
 	// bare "check, then separately delete" still leaves a real (if narrow)
@@ -47,13 +49,10 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 	// before this transaction started (the check sees it and aborts) or blocks
 	// until this transaction finishes.
 	var cutoff time.Time
-	gaps, err := c.purgeWalkGaps(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load the audit seals: %w", err)
-	}
+	var seals purgeWalkSeals
 	var n int64
 	var brk *storage.AuditPurgedBreak
-	txErr := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	purge := func(tx storage.Storage) error {
 		// AUDIT-OUTAGE-LEGALHOLD-1: on PostgreSQL the transaction above serializes
 		// nothing, and DeleteAuditLogsBefore's audit-chain lock is taken after the
 		// check (an owed placement does not take it at all), so a hold committed
@@ -61,6 +60,11 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		// lock before its insert: either it commits first and the read below sees the
 		// hold, or it waits until this purge has committed.
 		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+			return err
+		}
+		// The walk below steps over the seal list read before this
+		// transaction: it must still be the stored one (audit_retention_break.go).
+		if err := purgeWalkSealsMoved(ctx, tx, seals); err != nil {
 			return err
 		}
 		// FABLE-INFOSEC-HA-1 F2: the cutoff comes from the database's clock on
@@ -78,7 +82,7 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err != nil {
 			return fmt.Errorf("failed to load the previous audit chain re-anchor: %w", err)
 		}
-		walk, err := c.walkPurgedPrefix(ctx, tx, prev, cutoff, gaps)
+		walk, err := c.walkPurgedPrefix(ctx, tx, prev, cutoff, seals.gaps)
 		if err != nil {
 			return fmt.Errorf("failed to verify the audit rows the purge removes: %w", err)
 		}
@@ -114,9 +118,29 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 			}
 		}
 		return nil
-	})
-	if txErr != nil {
-		return nil, txErr
+	}
+	// A seal or restart accepted between the seal load and the transaction
+	// (purgeWalkSealsMoved) rolls the attempt back whole; the purge starts
+	// over with the new list, and gives up without deleting anything when the
+	// list keeps moving.
+	for attempt := 1; ; attempt++ {
+		if err := c.refuseWhileAuditRestartUnfinished(ctx, "audit log purge"); err != nil {
+			return nil, err
+		}
+		var err error
+		if seals, err = c.purgeWalkGaps(ctx); err != nil {
+			return nil, fmt.Errorf("failed to load the audit seals: %w", err)
+		}
+		if c.auditPurgeHook != nil {
+			c.auditPurgeHook("seals-loaded")
+		}
+		err = c.storage.WithTransaction(ctx, purge)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errPurgeWalkSealsMoved) || attempt == purgeWalkSealAttempts {
+			return nil, err
+		}
 	}
 
 	// AUD-004: attribute the purge to the triggering user when one is present,
