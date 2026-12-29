@@ -106,6 +106,25 @@ type SAMLProviderConfig struct {
 	GroupsAttribute string `yaml:"groups_attribute"`
 }
 
+// validateSSOProviderNames refuses a provider name that contains ':'. An SSO
+// account's binding is stored as "sso:<provider>:<subject>" (core ssoExternalID)
+// and SCIM offboarding matches accounts by the "sso:<provider>:" prefix, so a name
+// with ':' in it ("corp:x") can make one provider's accounts look like another's
+// ("corp"). buildSSOProviders (server/wire_sso.go) skips such a provider as well.
+// Aggregates every offending provider into one error.
+func validateSSOProviderNames(sso SSOConfig) error {
+	var offending []string
+	for _, p := range sso.Providers {
+		if strings.Contains(p.Name, ":") {
+			offending = append(offending, fmt.Sprintf("%q", p.Name))
+		}
+	}
+	if len(offending) > 0 {
+		return fmt.Errorf("sso: provider name(s) contain ':', which separates provider and subject in an SSO account binding (sso:<provider>:<subject>), so such a name could match another provider's accounts; rename the provider (for example replace ':' with '-'), together with the /auth/sso/<name>/ path in its redirect_url or acs_url: %s", strings.Join(offending, ", "))
+	}
+	return nil
+}
+
 // validateSSOIDPInitiated (F3, adversarial-review 2026-09-14) refuses any SAML
 // provider that sets allow_idp_initiated. keyorix's SAML replay protection rests
 // entirely on the single-use RelayState row CompleteSAML consumes on the ACS;
@@ -172,8 +191,11 @@ func validateSSOAudienceIsolation(c *Config) error {
 	return nil
 }
 
-// validateSSOSection checks sso: IdP-initiated login and audience isolation (Validate step).
+// validateSSOSection checks sso: provider names, IdP-initiated login and audience isolation (Validate step).
 func validateSSOSection(c *Config) error {
+	if err := validateSSOProviderNames(c.SSO); err != nil {
+		return err
+	}
 	if err := validateSSOIDPInitiated(c.SSO); err != nil {
 		return err
 	}
