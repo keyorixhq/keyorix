@@ -143,8 +143,9 @@ func (c *KeyorixCore) CompleteSetupHoldingLoginSlot(ctx context.Context, raw, ne
 // caller the token was valid.
 //
 // Commit-aware the same way the error kinds are: a session written before the
-// panic is deleted by createSession and its token never returned
-// (mintLoginSession). Nothing that runs after the session is minted can panic
+// panic rolls back with the transaction it is inserted in (the password
+// consume's, or mintAuditedLoginSession's with the invitation accept's
+// invitation.accept_signed_in row) and its token is never returned. Nothing that runs after the session is minted can panic
 // out (the session eviction and the audit writes recover their own),
 // so a recovered panic never follows a minted session. Whatever else committed
 // before the panic (the consumed token, the new password) is what the same
