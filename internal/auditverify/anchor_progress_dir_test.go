@@ -33,6 +33,10 @@ type progressAnchorDir struct {
 	steps   int // reports before the hang (0: hangs at once); progressUntilCtx: no hang
 	hang    time.Duration
 	release chan struct{}
+
+	// stallTimerLate makes the reader run ahead of the bound's stall timer
+	// (fakeAnchorClock.holdSecond), as it can on a loaded machine.
+	stallTimerLate bool
 }
 
 // progressUntilCtx as progressAnchorDir.steps: report progress until ctx ends.
@@ -49,6 +53,10 @@ func (p *progressAnchorDir) AnchorPublished(ctx context.Context, a ports.AuditAn
 }
 
 func (p *progressAnchorDir) ReadAuditAnchors(ctx context.Context) ([]ports.AuditAnchorFile, error) {
+	// The bound's goroutine starts this read before it arms its stall timer:
+	// move fake time only once the ceiling and the stall timer are both armed
+	// (a hang before the first report otherwise races the timer's creation).
+	p.clk.waitArmed(ctx, 2)
 	for i := 0; p.steps == progressUntilCtx || i < p.steps; i++ {
 		if p.steps == progressUntilCtx && ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -76,6 +84,9 @@ func progressDirVerification(t *testing.T, e *truncEnv, bound time.Duration, p *
 	require.NoError(t, err)
 	p.real = auditanchor.New(t.TempDir())
 	p.clk = newFakeAnchorClock()
+	if p.stallTimerLate {
+		p.clk.holdSecond = make(chan struct{})
+	}
 	p.release = make(chan struct{})
 	t.Cleanup(func() { close(p.release) })
 	e.core.SetAuditAnchorPublisher(p)
@@ -107,6 +118,21 @@ func TestAnchorRead_StallsBeforeFirstProgress_FullVerificationNotProven(t *testi
 		rep := progressDirVerification(t, e, bound, p)
 		require.Equal(t, core.AuditVerifyStatusNotProven, rep.Status, "%s", rep.Reason)
 		require.Contains(t, rep.NotProvenReason, "cannot be read")
+		require.Contains(t, rep.NotProvenReason, "within 200ms without progress", "cut off at the lowered stall bound, not the ceiling")
+		require.Equal(t, bound, p.clk.elapsed(), "test premise: exactly one bound passed, all of it without progress")
+	})
+}
+
+// The same, with the reader forced to run before the bound has armed its stall
+// timer (#6247: on a loaded machine the bound's goroutine got there second,
+// the timer was armed a bound too late, and the verification hung until the
+// test's own 30s limit). Fails without the waitArmed in ReadAuditAnchors.
+func TestAnchorRead_StallsBeforeFirstProgress_ReaderRunsBeforeStallTimer(t *testing.T) {
+	onEachBackend(t, func(t *testing.T, e *truncEnv) {
+		const bound = 200 * time.Millisecond
+		p := &progressAnchorDir{hang: bound, stallTimerLate: true}
+		rep := progressDirVerification(t, e, bound, p)
+		require.Equal(t, core.AuditVerifyStatusNotProven, rep.Status, "%s", rep.Reason)
 		require.Contains(t, rep.NotProvenReason, "within 200ms without progress", "cut off at the lowered stall bound, not the ceiling")
 		require.Equal(t, bound, p.clk.elapsed(), "test premise: exactly one bound passed, all of it without progress")
 	})

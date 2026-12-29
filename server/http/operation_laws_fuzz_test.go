@@ -484,6 +484,10 @@ func lawStates() []string {
 }
 
 func runLawInstance(t testing.TB, w *apiFuzzWorld, bug lawBug, idx int, p laws.Params, base, tail []laws.Op) (*laws.Failure, bool) {
+	// Both sides of a law dial from httptest's one address. A budget spent by an
+	// earlier input answers every op 429 on both sides, and the law then holds
+	// without anything having been checked.
+	resetTokenAuthFailureBudgets()
 	sys := newLawSystem(t, w, bug)
 	defer sys.reset()
 	e := lawTable[idx]

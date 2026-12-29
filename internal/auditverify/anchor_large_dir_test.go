@@ -93,16 +93,65 @@ func (r *clockedAnchorReader) ReadAuditAnchors(ctx context.Context) ([]ports.Aud
 // a timer fires once its deadline is reached. Every timer Reset (the bound
 // re-arming its stall timer on a progress report) sends on resets.
 type fakeAnchorClock struct {
-	mu     sync.Mutex
-	start  time.Time
-	now    time.Time
-	timers []*fakeAnchorTimer
-	resets chan struct{}
+	mu      sync.Mutex
+	start   time.Time
+	now     time.Time
+	timers  []*fakeAnchorTimer
+	resets  chan struct{}
+	created chan struct{} // a token for every NewTimer, for waitArmed
+
+	// holdSecond, when set before the read starts, delays the creation of the
+	// second timer (the bound's stall timer) until the reader has first
+	// touched the clock (advance or waitArmed): the interleaving in which the
+	// reader runs ahead of the bound, made deterministic.
+	holdSecond chan struct{}
+	holdOnce   sync.Once
+}
+
+// readerStarted releases holdSecond; the reader's first touch of the clock.
+func (c *fakeAnchorClock) readerStarted() {
+	c.holdOnce.Do(func() {
+		if c.holdSecond != nil {
+			close(c.holdSecond)
+		}
+	})
 }
 
 func newFakeAnchorClock() *fakeAnchorClock {
 	t0 := time.Unix(0, 0)
-	return &fakeAnchorClock{start: t0, now: t0, resets: make(chan struct{}, 1)}
+	return &fakeAnchorClock{start: t0, now: t0, resets: make(chan struct{}, 1), created: make(chan struct{}, 1)}
+}
+
+// waitArmed returns once n timers are armed. The bound starts the read in a
+// goroutine before it creates its stall timer, so a reader that moves fake
+// time at once (a listing that hangs before any progress report) can run
+// ahead of that timer: the timer is then armed a whole bound too late and
+// never fires, or fires at an elapsed time of two bounds. A reader that
+// calls waitArmed(ctx, 2) (the ceiling timer and the stall timer) first
+// moves time only against a bound that is fully armed.
+func (c *fakeAnchorClock) waitArmed(ctx context.Context, n int) {
+	c.readerStarted()
+	for c.armed() < n {
+		select {
+		case <-c.created:
+		case <-ctx.Done():
+			return
+		case <-time.After(hungDirWait):
+			return
+		}
+	}
+}
+
+func (c *fakeAnchorClock) armed() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, tm := range c.timers {
+		if tm.armed {
+			n++
+		}
+	}
+	return n
 }
 
 func (c *fakeAnchorClock) Now() time.Time {
@@ -119,13 +168,27 @@ func (c *fakeAnchorClock) elapsed() time.Duration {
 
 func (c *fakeAnchorClock) NewTimer(d time.Duration) core.AuditAnchorTimer {
 	c.mu.Lock()
+	hold, second := c.holdSecond, len(c.timers) == 1
+	c.mu.Unlock()
+	if hold != nil && second {
+		select {
+		case <-hold:
+		case <-time.After(hungDirWait):
+		}
+	}
+	c.mu.Lock()
 	defer c.mu.Unlock()
 	tm := &fakeAnchorTimer{clk: c, c: make(chan time.Time, 1), at: c.now.Add(d), armed: true}
 	c.timers = append(c.timers, tm)
+	select {
+	case c.created <- struct{}{}:
+	default:
+	}
 	return tm
 }
 
 func (c *fakeAnchorClock) advance(d time.Duration) {
+	c.readerStarted()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
