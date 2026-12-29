@@ -30,6 +30,7 @@ type StoreHooks struct {
 	ClearProjectSecretOwnership               func(next storage.Storage, ctx context.Context, userID uint, projectID uint) error
 	ConsumeMFAChallenge                       func(next storage.Storage, ctx context.Context, tokenHash string, now time.Time) (*models.MFAChallenge, error)
 	ConsumeMFARecoveryCode                    func(next storage.Storage, ctx context.Context, userID uint, codeHash string, now time.Time) (bool, error)
+	ConsumeUndeliveredMFAStepUpGrants         func(next storage.Storage, ctx context.Context, userID uint, purpose models.MFAStepUpPurpose, grantID uint, createdSince, now time.Time) ([]uint, error)
 	ConsumeWebAuthnSession                    func(next storage.Storage, ctx context.Context, tokenHash string, now time.Time) (*models.WebAuthnSession, error)
 	CountPendingAuditEvents                   func(next storage.Storage, ctx context.Context) (int64, error)
 	DecideMFAResetRequestIfPending            func(next storage.Storage, ctx context.Context, id uint, status string, decidedBy uint, now time.Time) (bool, error)
@@ -46,6 +47,7 @@ type StoreHooks struct {
 	CreateEnvironment                         func(next storage.Storage, ctx context.Context, env *models.Environment) (*models.Environment, error)
 	CreateMFARecoveryCodes                    func(next storage.Storage, ctx context.Context, userID uint, codeHashes []string) error
 	CreateMFAStepUpGrant                      func(next storage.Storage, ctx context.Context, grant *models.MFAStepUpGrant) error
+	GetActiveMFAStepUpGrant                   func(next storage.Storage, ctx context.Context, userID uint, purpose models.MFAStepUpPurpose, now time.Time) (*models.MFAStepUpGrant, error)
 	CreateNotification                        func(next storage.Storage, ctx context.Context, n *models.Notification) (*models.Notification, error)
 	CreateOrUpdateSecretACL                   func(next storage.Storage, ctx context.Context, acl *models.SecretACL) error
 	CreatePendingAuditEvent                   func(next storage.Storage, ctx context.Context, p *models.PendingAuditEvent) error

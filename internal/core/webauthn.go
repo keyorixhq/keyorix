@@ -667,22 +667,7 @@ func (c *KeyorixCore) finishWebAuthnReauth(ctx context.Context, userID uint, sta
 		Purpose:   models.MFAStepUpPurposeReauth,
 		ExpiresAt: c.now().Add(c.mfaStepUpWindow()),
 	}
-	uid := userID
-	var sessionID *uint
-	if stamp != nil {
-		sessionID = &stamp.sessionID
-	}
-	// The grant and its mfa.reauth_verified row commit together (#4718): a grant
-	// that cannot be audited is not issued. A write that lands and then fails
-	// keeps both the grant and the stamp (no undo on this path yet).
-	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		if err := tx.CreateMFAStepUpGrant(ctx, grant); err != nil {
-			return err
-		}
-		c.writeAuditEventFullOn(ctx, tgt, "mfa.reauth_verified", &uid, nil, nil, "",
-			fmt.Sprintf("user %s completed WebAuthn re-authentication", user.Username))
-		return c.bindStepUpGrantToSessionOn(ctx, tx, tgt, uid, sessionID, sessionFactorPasskey)
-	}); err != nil {
+	if err := c.createReauthGrant(ctx, grant, stamp, user.Username); err != nil {
 		// #2894: the assertion already verified, so this is a post-verdict storage
 		// fault (a refused audit row included). Count it exactly as a failed
 		// assertion would be counted (the recordFailedLogin two branches up), or a
@@ -691,6 +676,48 @@ func (c *KeyorixCore) finishWebAuthnReauth(ctx context.Context, userID uint, sta
 	}
 	c.clearLoginFailures(ctx, user)
 	return nil
+}
+
+// createReauthGrant writes the reauth grant of a verified passkey assertion,
+// the createStepUpGrant of this path:
+//   - the grant and its mfa.reauth_verified row commit together (#4718): a
+//     grant that cannot be audited is not issued;
+//   - stamp, when set, is stamped SecondFactor in the same transaction
+//     (ADR-135 D2);
+//   - a PANIC comes back as an error wrapping ErrLoginWritePanicked, so the
+//     caller denies it through the post-verdict branch like any write fault;
+//   - on an error OR a panic the write may still have landed (a lost commit
+//     acknowledgement, a panic after the commit). A refused re-authentication
+//     leaves no proof behind: revokeUndeliveredReauthGrant consumes this
+//     attempt's grant (and only it) and clearUndeliveredStamp clears the stamp
+//     it set, evicting the cached session.
+func (c *KeyorixCore) createReauthGrant(ctx context.Context, grant *models.MFAStepUpGrant, stamp *sessionStamp, username string) (err error) {
+	// gorm stamps CreatedAt app-side; the margin covers the store truncating it.
+	started := time.Now().Add(-time.Second)
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("SECURITY: passkey re-authentication grant write for user %d panicked after the assertion verified; "+
+				"denying it as a post-verdict fault: %v\n%s", grant.UserID, panicText(r), debug.Stack())
+			err = fmt.Errorf("%w: reauth grant write for user %d: %v", ErrLoginWritePanicked, grant.UserID, panicText(r))
+		}
+		if err != nil {
+			c.revokeUndeliveredReauthGrant(ctx, grant, started)
+			c.clearUndeliveredStamp(ctx, grant.UserID, stamp, sessionFactorPasskey)
+		}
+	}()
+	uid := grant.UserID
+	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := tx.CreateMFAStepUpGrant(ctx, grant); err != nil {
+			return err
+		}
+		c.writeAuditEventFullOn(ctx, tgt, "mfa.reauth_verified", &uid, nil, nil, "",
+			fmt.Sprintf("user %s completed WebAuthn re-authentication", username))
+		var sessionID *uint
+		if stamp != nil {
+			sessionID = &stamp.sessionID
+		}
+		return c.bindStepUpGrantToSessionOn(ctx, tx, tgt, uid, sessionID, sessionFactorPasskey)
+	})
 }
 
 // BeginWebAuthnLogin starts the assertion ceremony for the second login step. It

@@ -48,6 +48,10 @@ func FuzzKeyorixOperationLawsPlanted(f *testing.F) {
 		}
 		pl := plants[int(sel)%len(plants)]
 		idx := lawIndex(pl.law)
+		// Start where a long fuzz worker would: httptest's address has no budget
+		// left. runLawInstance must restore it, or both sides answer 429 and the
+		// plant goes unseen.
+		spendInvalidTokenBudget(t, w.router)
 
 		if fail, applied := runLawInstance(t, w, lawBugNone, idx, pl.p, pl.base, pl.tail); fail != nil || !applied {
 			t.Fatalf("green control failed for %s (applied=%v): %v", pl.name, applied, fail)
