@@ -11,9 +11,9 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | invitations | 4 | 4 | 0 | 0 |
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
-| secrets | 43 | 43 | 10 | 10 |
+| secrets | 44 | 44 | 10 | 10 |
 | other | 131 | 43 | 22 | 13 |
-| **total** | **215** | **127** | **47** | **38** |
+| **total** | **216** | **128** | **47** | **38** |
 
 ## groups
 
@@ -138,6 +138,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [x] `REST POST /api/v1/secrets/{id}/share` — secret.share
 - [x] `REST POST /api/v1/secrets/{id}/suspend` — secret.suspend
 - [x] `REST POST /api/v1/secrets/{id}/transfer-ownership` — secret.transfer_ownership
+- [x] `REST POST /api/v1/secrets/{id}/versions/purge-old` — secret.purge_old_versions
 - [x] `REST POST /api/v1/secrets/{id}/versions/{versionId}/comments` — secret.comment.add
 - [x] `REST PUT /api/v1/secret-access-requests/{requestId}` — secretaccess.approve, secretaccess.reject
 - [x] `REST PUT /api/v1/secrets/{id}` — secret.update

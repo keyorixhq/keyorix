@@ -299,6 +299,7 @@ var exercisingTests = map[string][]string{
 	"resumeSecret":              {"TestContractPR4_ResumeSecret"},
 	"revokeSecretACL":           {"TestContractPR4_RevokeSecretACL"},
 	"rollbackSecret":            {"TestContractPR4_RollbackSecret"},
+	"purgeOldSecretVersions":    {"TestContract_PurgeOldSecretVersions"},
 	"setSecretSchedule":         {"TestContractPR4_SetSecretSchedule"},
 	"setSecretTags":             {"TestContractPR4_SetSecretTags"},
 	"suspendSecret":             {"TestContractPR4_SuspendSecret"},
