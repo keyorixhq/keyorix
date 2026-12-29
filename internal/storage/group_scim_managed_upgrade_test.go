@@ -20,7 +20,8 @@ import (
 // A group the IdP created before the upgrade carries a scim.group_provisioned row;
 // it stays native too: the upgrade does not infer ownership from audit rows (rows
 // may have been purged, and an ambiguous group must never be one SCIM can rename or
-// delete). docs/upgrading.d/scim-manages-only-its-groups.md is the operator's path.
+// delete). The docs/UPGRADING.md section "SCIM manages only the groups it created" is the
+// operator's path.
 func TestGroupSCIMManaged_UpgradeLeavesEveryGroupNative(t *testing.T) {
 	db, err := gormOpenForTest(t, filepath.Join(t.TempDir(), "scimgroups.db"))
 	require.NoError(t, err)
