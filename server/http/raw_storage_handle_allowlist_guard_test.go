@@ -196,18 +196,18 @@ func TestRawStorageHandleUsesAreAllowlisted(t *testing.T) {
 func TestRawStorageHandleViolations_Cases(t *testing.T) {
 	t.Parallel()
 	allow := map[string]rawStorageHandleAllow{
-		"a.go": {file: "a.go", sites: 2, class: rawStorageClassInfra, reason: "r"},
-		"b.go": {file: "b.go", sites: 1, class: rawStorageClassRequestPath, reason: "r"},
+		"fake/a": {file: "fake/a", sites: 2, class: rawStorageClassInfra, reason: "r"},
+		"fake/b": {file: "fake/b", sites: 1, class: rawStorageClassRequestPath, reason: "r"},
 	}
 	cases := []struct {
 		name string
 		uses map[string][]string
 		want []string // substrings, one per expected violation, in sorted order
 	}{
-		{"exact match", map[string][]string{"a.go": {"a.go:1", "a.go:2"}, "b.go": {"b.go:3"}}, nil},
-		{"new file", map[string][]string{"a.go": {"a.go:1", "a.go:2"}, "b.go": {"b.go:3"}, "c.go": {"c.go:9"}}, []string{"c.go: 1 use(s)"}},
-		{"extra use in an allowlisted file", map[string][]string{"a.go": {"a.go:1", "a.go:2", "a.go:7"}, "b.go": {"b.go:3"}}, []string{"a.go: allowlisted for 2 use(s), found 3"}},
-		{"stale entry", map[string][]string{"a.go": {"a.go:1", "a.go:2"}}, []string{"b.go: allowlisted but no longer uses"}},
+		{"exact match", map[string][]string{"fake/a": {"fake/a:1", "fake/a:2"}, "fake/b": {"fake/b:3"}}, nil},
+		{"new file", map[string][]string{"fake/a": {"fake/a:1", "fake/a:2"}, "fake/b": {"fake/b:3"}, "fake/c": {"fake/c:9"}}, []string{"fake/c: 1 use(s)"}},
+		{"extra use in an allowlisted file", map[string][]string{"fake/a": {"fake/a:1", "fake/a:2", "fake/a:7"}, "fake/b": {"fake/b:3"}}, []string{"fake/a: allowlisted for 2 use(s), found 3"}},
+		{"stale entry", map[string][]string{"fake/a": {"fake/a:1", "fake/a:2"}}, []string{"fake/b: allowlisted but no longer uses"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
