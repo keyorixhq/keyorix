@@ -146,7 +146,9 @@ case "${FAKE_NUCLEI:-ok}" in
     # between the b-tpl run and the leak check
     abort-after-b) [ "$label" = b-tpl ] && {
         [ -n "${FAKE_NO_TOKEN:-}" ] || echo "{\"template-id\":\"x\",\"matched-at\":\"http://keyorix:8080/\",\"curl-command\":\"Bearer $FAKE_TOKEN\"}" >> "$jsonl"
-        rm -f "$stage/b-liveness.txt"; mkdir "$stage/b-liveness.txt"; } ;;
+        # the liveness loop (1 s interval) can recreate the file between the rm
+        # and the mkdir: retry until the path is a directory
+        until [ -d "$stage/b-liveness.txt" ]; do rm -f "$stage/b-liveness.txt"; mkdir "$stage/b-liveness.txt" 2>/dev/null; done; } ;;
     # a file the container uid wrote 0600: the script's grep cannot open it
     unreadable) [ "$label" = b-tpl ] && { printf '%s\n' "$FAKE_TOKEN" > "$stage/run-b-tpl.dump"; chmod 000 "$stage/run-b-tpl.dump"; } ;;
     empty-templates) templates=0; requests=0 ;;
