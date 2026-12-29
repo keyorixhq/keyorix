@@ -315,7 +315,7 @@ no longer be ignored when it certifies more than the database:
 Limit: the restore compares head ids only, not the archive's row hashes, so an archive rolled back
 across a key change and then written past the anchor's head again is not caught at restore; the
 servers' online check catches it after the restore (another hash at that id). Evidence:
-`internal/core/audit_anchor_foreign.go`; `TestAnchorRead_ForeignEpochAnchor_*`
+`internal/core/audit_anchor_read.go`; `TestAnchorRead_ForeignEpochAnchor_*`
 (`internal/auditverify/anchor_foreign_epoch_test.go`) and
 `TestAdminRestore_AnchorDir_ForeignEpochAhead_Indeterminate` (`server/admin/restore_anchor_dir_test.go`),
 red on main at `db4e96917`, green with the change, SQLite and PostgreSQL.
