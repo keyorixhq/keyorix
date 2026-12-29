@@ -111,6 +111,13 @@ FAILURES=()
 
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
 
+# stage_token_grep: grep's exit status for the viewer token in $STAGE (0 found,
+# 1 not found, 2 unreadable file or other error). The pattern goes to grep on a
+# pipe, never on its argv.
+stage_token_grep() {
+    grep -rqF -f <(printf '%s\n' "$VIEWER_TOKEN") "$STAGE"
+}
+
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
     local rc=$?
@@ -466,11 +473,18 @@ if [[ " $PASSES " == *" b "* ]]; then
     kill "$LIVENESS_PID" 2>/dev/null || true
     LIVENESS_PID=""
     echo "$(date -u +%FT%TZ) $(viewer_status)" >> "$STAGE/b-liveness.txt"
-    # Backstop for -rd: the token must not be in any file this run wrote. The
-    # pattern goes to grep on a pipe, never on its argv.
-    if grep -rqF -f <(printf '%s\n' "$VIEWER_TOKEN") "$STAGE"; then
+    # Backstop for -rd: the token must not be in any file this run wrote. Only
+    # grep's exit 1 ("read everything, no match") is clean: 0 is a leak, and 2
+    # (a file it could not open, say one the container uid wrote 0600) means
+    # the check did not cover the stage, so it is a failure too.
+    leak_rc=0
+    stage_token_grep || leak_rc=$?
+    if [ "$leak_rc" = 0 ]; then
         find "$STAGE" -type f -name 'run-b-*' -delete
         FAILURES+=("b: the viewer token appeared in nuclei's output; pass B files deleted")
+    elif [ "$leak_rc" != 1 ]; then
+        find "$STAGE" -type f -name 'run-b-*' -delete
+        FAILURES+=("b: the token leak check could not read every file in the stage (grep exit $leak_rc); pass B files deleted")
     fi
     bad_probe="$(awk '$2 != "200" { print; exit }' "$STAGE/b-liveness.txt")"
     if [ -n "$bad_probe" ]; then

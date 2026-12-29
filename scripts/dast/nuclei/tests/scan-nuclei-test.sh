@@ -16,6 +16,7 @@
 #   mostly-401      pass B answered mostly 401        -> exit 1
 #   token-expired   token dies during pass B          -> exit 1
 #   token-leak      token in nuclei's output          -> exit 1, pass B files deleted
+#   unreadable      a stage file grep cannot open     -> exit 1, pass B files deleted (grep exit 2 is not "clean")
 #   no-spec         openapi.yaml unreachable          -> exit 1 before any scan
 #
 # plus: no password or token on the argv of any process the script starts
@@ -131,12 +132,14 @@ ctl_tpl=git-config
 [ "$label" = b-dast ] && ctl_tpl=sqli-error-based
 templates=40 requests=200 errors=0
 case "${FAKE_NUCLEI:-ok}" in
-    ok | findings | mostly-401 | token-leak)
+    ok | findings | mostly-401 | token-leak | unreadable)
         echo "{\"template-id\":\"$ctl_tpl\",\"host\":\"dast-nuclei-control\",\"matched-at\":\"http://dast-nuclei-control:8099/x\",\"info\":{\"name\":\"ctl\",\"severity\":\"medium\"}}" >> "$jsonl" ;;
 esac
 case "${FAKE_NUCLEI:-ok}" in
     findings) [ "$label" = a-api ] && echo '{"template-id":"planted-finding","host":"keyorix","matched-at":"http://keyorix:8080/api/v1/version","info":{"name":"Planted","severity":"high"}}' >> "$jsonl" ;;
     token-leak) [ "$label" = b-tpl ] && echo "{\"template-id\":\"x\",\"matched-at\":\"http://keyorix:8080/\",\"curl-command\":\"Bearer $FAKE_TOKEN\"}" >> "$jsonl" ;;
+    # a file the container uid wrote 0600: the script's grep cannot open it
+    unreadable) [ "$label" = b-tpl ] && { printf '%s\n' "$FAKE_TOKEN" > "$stage/run-b-tpl.dump"; chmod 000 "$stage/run-b-tpl.dump"; } ;;
     empty-templates) templates=0; requests=0 ;;
     errors) errors=150 ;;
 esac
@@ -325,6 +328,13 @@ expect_failed token-expired 'viewer token stopped working during the pass'
 run_case token-leak b FAKE_NUCLEI=token-leak
 expect_failed token-leak 'viewer token appeared in nuclei'
 check "token-leak: pass B files deleted" not grep -rqF "$TOKEN" "$work/token-leak/dast/results"
+if [ "$my_uid" != 0 ]; then # root reads a mode-000 file, so the case cannot exist
+    run_case unreadable b FAKE_NUCLEI=unreadable
+    expect_failed unreadable 'could not read every file'
+    check "unreadable: pass B files deleted, the unreadable one too" test -z "$(find "$work/unreadable/dast/results" -name 'run-b-*' -type f)"
+else
+    echo "SKIP: unreadable-file case (running as root)"
+fi
 run_case no-spec a FAKE_SPEC=down
 expect_failed no-spec 'could not fetch'
 check "no-spec: no nuclei run started" not grep -q ' nuclei ' "$work/no-spec/fake/log"
