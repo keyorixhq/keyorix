@@ -10,6 +10,13 @@
   the witness kept the old key version, and `verify-audit --checkpoint-key-file <new key>` read
   INDETERMINATE although the key-rotation runbook says VALID. Guard:
   `internal/encryptionops/kek_rotate_witness_test.go:TestRotateKEK_HostWitnessVerifiesUnderNewKeyAlone`
-  (red before the fix). Not covered: a deployment rotated by an earlier build keeps the old-key
-  witness until the next checkpoint that advances the mark; the witness write is best effort
-  after the commit (a failed write is logged, not returned), as for every checkpoint.
+  (red before the fix). The witness write is best effort after the commit, as for every
+  checkpoint, so a lost write is retried: `MirrorAuditWitnessAfterKeyChange`
+  (`audit_key_transition.go`), run by the command after the completion and by the server
+  at every start once the witness path is wired (`server/wire_audit.go`), mirrors the mark again
+  while the witness claims the latest transition's old key version (same refusal of a witness
+  above the database); the command prints a WARNING if the witness still claims the old key.
+  Guard: `internal/encryptionops/kek_rotate_witness_resume_test.go:TestRotateKEK_LostWitnessWriteIsMirroredAtNextStart`
+  (AUDIT-KEK-WITNESS-1). Not covered: a witness under a key older than the latest transition's
+  old key (two rotations with the witness lost both times) is left to the next checkpoint that
+  advances the mark.
