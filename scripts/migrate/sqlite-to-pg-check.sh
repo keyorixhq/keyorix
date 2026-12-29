@@ -564,7 +564,8 @@ failure_leg() {
         || { cat "$DRILL_DIR/recover-$inst.log" >&2; fail "--recover did not roll back a restore killed before its commit"; }
     keys=""
     for f in "$DRILL_DIR/$inst/keys"/* "$DRILL_DIR/$inst/keys"/.keyorix-restore-journal.json; do
-        [ -e "$f" ] && keys="$keys$(basename "$f") "
+        # dek.lock is the key directory's lock file, present in every install; it is not a key file.
+        [ -e "$f" ] && [ "$(basename "$f")" != "dek.lock" ] && keys="$keys$(basename "$f") "
     done
     [ -z "$keys" ] || fail "--recover left files in keys/: $keys"
     ok "--recover rolled back: journal and staged files removed, still no key file"
