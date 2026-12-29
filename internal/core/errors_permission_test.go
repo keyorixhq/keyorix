@@ -21,6 +21,7 @@ func TestErrPermissionDenied_SpecificSentinelsMatchIt(t *testing.T) {
 		ErrSoDPermissionDenied, ErrRiskExceptionPermissionDenied, ErrMachinePrivilegeCeilingDenied,
 		ErrShareActionNotElevated, ErrShareNotOwner, ErrShareOwnerNotMember, ErrShareRecipientNotMember,
 		ErrShareGroupNotInProject, ErrOwnedShareListDenied, ErrShareRecipientSearchDenied,
+		ErrBreakGlassListForbidden, ErrAccessOutsideSchedule, ErrConnectRefNotPermitted,
 	}
 	for i, s := range specific {
 		require.ErrorIs(t, fmt.Errorf("outer: %w", s), ErrPermissionDenied, "%v", s)
@@ -38,6 +39,21 @@ func TestErrPermissionDenied_SpecificSentinelsMatchIt(t *testing.T) {
 	risk := wrapRiskExceptionPermissionDenied(errors.New("x"))
 	require.ErrorIs(t, risk, ErrRiskExceptionPermissionDenied)
 	require.ErrorIs(t, risk, ErrPermissionDenied)
+
+	// The refusal text is unchanged by the typing, and the forms the callers build
+	// (a wrapped cause, a ref spliced into the text, the unenforceable-schedule
+	// refusal) keep matching both their own sentinel and the generic one.
+	require.Equal(t, "break-glass: listing not permitted", ErrBreakGlassListForbidden.Error())
+	require.Equal(t, "secret access is not permitted outside the configured time window", ErrAccessOutsideSchedule.Error())
+	require.Equal(t, "is not permitted for your roles on connector", ErrConnectRefNotPermitted.Error())
+	for _, tc := range []struct{ err, kind error }{
+		{fmt.Errorf("%w: %w", ErrBreakGlassListForbidden, errors.New("cause")), ErrBreakGlassListForbidden},
+		{fmt.Errorf("ref %q %w %q", "a/b", ErrConnectRefNotPermitted, "vault"), ErrConnectRefNotPermitted},
+		{ErrScheduleUnenforceable, ErrAccessOutsideSchedule},
+	} {
+		require.ErrorIs(t, tc.err, tc.kind, "%v", tc.err)
+		require.ErrorIs(t, tc.err, ErrPermissionDenied, "%v", tc.err)
+	}
 }
 
 func TestPermissionDeniedf_TextUnchangedAndOnlyRefusalsMatch(t *testing.T) {

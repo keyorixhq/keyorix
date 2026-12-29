@@ -92,7 +92,9 @@ func (c *KeyorixCore) CopySecret(ctx context.Context, sourceID, targetEnvID uint
 		// permission was granted, so it is no existence oracle, and its reason
 		// (missing restricted-read permission, approval or step-up) is what the
 		// reader must act on: returned as is, 403 by kind (#3804).
-		if errors.Is(err, ErrClassificationGateDenied) {
+		// The access schedule is checked after the read permission was granted too,
+		// so an outside-schedule refusal keeps its own 403 reason the same way.
+		if errors.Is(err, ErrClassificationGateDenied) || errors.Is(err, ErrAccessOutsideSchedule) {
 			return nil, err
 		}
 		if errors.Is(err, ErrPermissionDenied) {
