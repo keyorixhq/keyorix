@@ -137,3 +137,21 @@ are the authorizer's input, not a read after it. Resolution errors go through
 | `server/middleware/auth.go:1573` (`ScopeFromShareParam`, `GetShareRecord`) | REQUEST-PATH (authorizer input) | itself | same |
 | `server/middleware/auth.go:1581` (`ScopeFromShareParam`, `GetSecret`) | REQUEST-PATH (authorizer input) | itself | same |
 | `server/middleware/auth.go:1600` (`ScopeFromRotationPolicyParam`, `GetRotationPolicy`) | REQUEST-PATH (authorizer input) | itself | same |
+
+## 3. NEEDS DECISION: narrowing the capability
+
+Nothing below is implemented. Each option shrinks what a new caller can get from
+`Storage()`; the guard keeps the current set from growing in the meantime. Test files
+use `Storage()` 532 times in 211 files (`rg`, approximate), which is what makes the
+last option expensive.
+
+| # | Option | Sites removed from the allowlist | Effort | Risk |
+|---|---|---|---|---|
+| A | Keep the status quo plus the guard (this PR). | 0 | none | Low: nothing grows without review, but the 59 stay a raw capability and the guard only counts per file, so swapping one read for another inside an allowlisted file passes. |
+| B | Give the schedulers a narrow accessor (`core.SchedulerLocker()` returning only `WithSchedulerLock`; the anomaly detector gets its own constructor). `lockedRun` already needs nothing else. | 21 (all `server/scheduler_*.go`) | about half a day | Low: mechanical, scheduler tests cover it, no authorization behaviour changes. |
+| C | Move the 15 HTTP handler reads into core methods that authorize (role/permission lookup, role-id validation, project-of-secrets for the MFA check, decider names). | 15 | 2 to 3 days | Medium: error codes and messages can drift. Needs the zero-grant and write walks, this PR's refusal test and an authzdiff run. |
+| D | A typed, read-only scope-resolver interface (secret, environment, share, rotation policy lookups only) for the middleware resolvers and the gRPC `authorizeSecretScoped`/`authorizeShareScoped`. | 10 (7 middleware, 3 gRPC) | 1 to 2 days | Medium: touches `server/middleware`, owned by OPT-READPATH-2; must be coordinated with it. |
+| E | After B to D, rename `Storage()` to `UnsafeStorage()` (or unexport it), leaving only lifecycle uses (shutdown, schema watch, boot wiring, encryptionops) behind a `core.Lifecycle()` accessor; tests move to `StorageForTesting()`. | all but about 6 | 3 to 5 days, mostly test churn | Medium: wide diff across 211 test files, so merge conflicts with every open PR touching tests. |
+
+Recommendation: B now (cheap, removes 21 of 41 entries), C next, D together with
+OPT-READPATH-2, E only once B to D have landed.
