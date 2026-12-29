@@ -390,8 +390,10 @@ airgap_probe() {
   # always run in the background: exec, so that kill reaches the server itself and not a wrapper subshell
   probe_env() { exec env -i PATH="$PATH" HOME="$dir" LC_ALL=C KEYORIX_MASTER_PASSWORD=rc-gate-airgap-probe-not-a-key "$@"; }
   mkdir -p "$dir/data"
-  write_airgap_configs "$dir/data" "$port" boot false "" "" >"$dir/boot.yaml"
-  write_airgap_configs "$dir/data" "$port" autocert false "" '    tls:
+  write_airgap_configs "$dir/data" "$port" boot false '    insecure_disable_encryption_at_rest: true
+' "" >"$dir/boot.yaml"
+  write_airgap_configs "$dir/data" "$port" autocert false '    insecure_disable_encryption_at_rest: true
+' '    tls:
       enabled: true
       auto_cert: true
       domains: ["gate.invalid"]
