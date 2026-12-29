@@ -116,8 +116,10 @@ func auditAnchorMarkerIDIn(ctx context.Context, st storage.Storage) (uint, error
 //     on (B4 of FABLE-INFOSEC-AUDIT-1, like an emptied directory), unless one
 //     authenticates under a prefix of the seal list, the seal record is
 //     untrusted, or one is signed under the key version the completed key
-//     transition to the current key replaced (the window before the newest
-//     checkpoint is re-published): not_proven, as when publication was never on;
+//     transition to the current key replaced while no anchor under the
+//     current key has been recorded since (the window before the newest
+//     checkpoint is re-published, auditAnchorRepublished): not_proven, as
+//     when publication was never on;
 //   - the directory has no anchor while publication has been on (the trail
 //     holds the marker event, or the signed retention anchor carries its id
 //     after a purge removed it): BROKEN (the anchors were removed, or the
@@ -394,9 +396,12 @@ func auditSealsExplainLoss(recs []*auditSeal, id uint) bool {
 
 // auditReplacedKeyVersion returns the key version the completed key
 // transition to the current key replaced when foreign holds an anchor under
-// it, else "". The transition record authenticates under the current key; the
-// file's key version does not (it is only a name in the file), so a planted
-// file under that name turns B4's BROKEN into not_proven, never valid.
+// it and no anchor under the current key has been published since that
+// transition (auditAnchorRepublished), else "". The transition record
+// authenticates under the current key; the file's key version does not (it
+// is only a name in the file), so a planted file under that name turns B4's
+// BROKEN into not_proven, and only inside that window: once the first anchor
+// under the new key is recorded, the exception is gone for good.
 func (c *KeyorixCore) auditReplacedKeyVersion(ctx context.Context, foreign map[string]ports.AuditAnchorFile) (string, error) {
 	tr, err := c.activeAuditKeyTransition(ctx)
 	if err != nil || tr == nil {
@@ -404,6 +409,9 @@ func (c *KeyorixCore) auditReplacedKeyVersion(ctx context.Context, foreign map[s
 	}
 	if _, ok := foreign[tr.OldKID]; !ok {
 		return "", nil
+	}
+	if done, err := c.auditAnchorRepublished(ctx, tr); err != nil || done {
+		return "", err
 	}
 	return tr.OldKID, nil
 }

@@ -58,6 +58,10 @@ type auditAnchorPublication struct {
 	// once the trail is known to hold the marker event (audit_anchor_enable.go).
 	published     bool
 	markerWritten bool
+	// republishedFor is the digest of the key transition this process has
+	// recorded the first anchor under the new key for
+	// (audit_anchor_republished.go).
+	republishedFor string
 }
 
 // SetAuditAnchorPublisher turns publication on (server wiring, from

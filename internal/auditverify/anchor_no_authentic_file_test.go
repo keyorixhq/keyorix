@@ -153,3 +153,58 @@ func TestAnchorRead_OnlyPreSealAnchor_NotBroken(t *testing.T) {
 		require.Contains(t, r.NotProvenReason, "none of the 1 anchor files")
 	})
 }
+
+// plantOnlyReplacedKeyFile empties dir and leaves one file named under the
+// replaced key version "v1" with a junk signature: the name is public (every
+// anchor file the attacker deletes carries it).
+func plantOnlyReplacedKeyFile(t *testing.T, e *truncEnv, dir string) {
+	t.Helper()
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, f := range files {
+		require.NoError(t, os.Remove(filepath.Join(dir, f.Name())))
+	}
+	b := *e.anchorBundle()
+	b.KeyVersion = "v1"
+	b.Signature = strings.Repeat("0", 64)
+	_, err = auditverify.PublishAnchorFile(dir, &b)
+	require.NoError(t, err)
+}
+
+const republishedRowSQL = "SELECT COUNT(*) FROM system_metadata WHERE key = 'audit_anchor_republished'"
+const republishedEventSQL = "SELECT COUNT(*) FROM audit_events WHERE event_type = 'system.audit_anchor_republished'"
+
+// The replaced-key exception lasts only until the first anchor under the new
+// key is published (M1 of REVIEW-6278-DEEP-1). After that, deleting every
+// file and planting one under the replaced key version reads BROKEN, and the
+// start publishes nothing into the directory (a not_proven read would let the
+// catch-up launder a rolled-back head into a fresh authentic anchor).
+func TestAnchorRead_AfterKeyChange_WindowClosed_PlantedReplacedKeyFile_Broken(t *testing.T) {
+	onEachBackend(t, func(t *testing.T, e *truncEnv) {
+		dir := keyChangedUnderAnchors(t, e)
+		e.v2CoreWithAnchors(dir) // the catch-up publishes under v2: the window closes
+		plantOnlyReplacedKeyFile(t, e, dir)
+		r := incremental(t, e, e.v2CoreWithAnchors(dir))
+		require.Equal(t, core.AuditVerifyStatusBroken, r.Status, "%s %s", r.Reason, r.NotProvenReason)
+		require.Contains(t, r.Reason, "anchor publication has been on since audit event #")
+		files, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.Len(t, files, 1, "nothing was published into the directory")
+		require.EqualValues(t, 1, e.count(republishedRowSQL), "the re-publication is recorded once")
+		require.EqualValues(t, 1, e.count(republishedEventSQL), "the re-publication event is in the trail once")
+	})
+}
+
+// Deleting the MACed row does not reopen the window: the in-chain event still
+// records the re-publication (removing the event breaks the chain).
+func TestAnchorRead_AfterKeyChange_WindowClosed_RecordRowDeleted_Broken(t *testing.T) {
+	onEachBackend(t, func(t *testing.T, e *truncEnv) {
+		dir := keyChangedUnderAnchors(t, e)
+		e.v2CoreWithAnchors(dir)
+		plantOnlyReplacedKeyFile(t, e, dir)
+		e.exec("DELETE FROM system_metadata WHERE key = 'audit_anchor_republished'")
+		r := incremental(t, e, e.v2CoreWithAnchors(dir))
+		require.Equal(t, core.AuditVerifyStatusBroken, r.Status, "%s %s", r.Reason, r.NotProvenReason)
+		require.Contains(t, r.Reason, "anchor publication has been on since audit event #")
+	})
+}
