@@ -214,7 +214,11 @@ func discoverSecretFileVars(t *testing.T) []string {
 				}
 			}
 			if name, ok := constName(call.Args[idx]); ok {
-				names[name] = true
+				// "" names no variable: the caller reads an explicit source only
+				// (admin encryption cleanup-old-keys, --old-passphrase-*).
+				if name != "" {
+					names[name] = true
+				}
 				return true
 			}
 			if _, ok := dynamicSecretNameSites[f.rel]; !ok {

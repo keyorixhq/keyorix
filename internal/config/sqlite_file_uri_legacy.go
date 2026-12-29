@@ -29,6 +29,6 @@ func refuseLegacyAnchoredFileURI(baseDir, dbPath, file string) error {
 	}
 	return fmt.Errorf("database.path %q names %s, but earlier releases read this setting as %s and a database exists there. "+
 		"Stop the server and move that file (with its -wal, -shm and .audit-highwater-witness siblings) to %s, "+
-		"or set storage.database.path to %q to keep using it (docs/upgrading.d/sqlite-file-uri-database-path.md)",
+		"or set storage.database.path to %q to keep using it (docs/UPGRADING.md, section \"SQLite storage.database.path written as an absolute file: URI\")",
 		dbPath, file, legacy, file, legacy)
 }
