@@ -1983,8 +1983,11 @@ keyorix invite send --project payments --email bob@example.com --role project_de
 Deployment-wide legal hold — block purges to preserve records (A.5.34)
 
 Place or lift a litigation/investigation hold. While a hold is active, the
-retention-purge, JIT-expiry, and login-prune jobs are blocked from hard-deleting
-any records, so data subject to legal hold is preserved.
+audit-log retention purge, the soft-delete retention purge, the data-retention
+purge (compliance records) and the JIT-expiry sweep (expired shares and role
+grants) are blocked from hard-deleting records, so data subject to legal hold is
+preserved. Operational state is not held: login-attempt (rate-limit) rows and MFA
+step-up grants are still pruned.
 
 **Usage:** `keyorix legal-hold [command]`
 
