@@ -438,6 +438,13 @@ and the `up -d` that follows generates them. If you kept your own copies of the
 before the first `up -d`, as above (a stack that has already booted holds a non-empty database and keys,
 which restore refuses without `--overwrite-existing --replace-existing-data`).
 
+A restore ends the credentials the archive carried: sessions, personal access tokens,
+machine credentials, MFA recovery codes and setup links. After it, log in again
+(password and authenticator code), and issue new machine tokens (`keyorix machine token
+issue`); a machine token from before the restore is refused with HTTP 401. Pass
+`--keep-credentials` to keep them. Details:
+[restore-failure-modes.md](operator/restore-failure-modes.md).
+
 Restore refuses a non-empty target by default — the normal flow is restoring
 into a fresh database, not overwriting a live one. `--overwrite-existing` lets it
 proceed past that check, and on its own it is for re-running an interrupted restore

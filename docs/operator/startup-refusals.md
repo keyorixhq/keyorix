@@ -340,7 +340,7 @@ keyorix-server: exit 78 (operator action required): ...
 the start-up warnings and before any listener opens. **Fix.** New install: set
 `enabled: true` and run `keyorix-server admin encryption init`. An existing install whose
 database was created with encryption off: set
-[`storage.encryption.insecure_disable_encryption_at_rest: true`](../configuration.d/storage__encryption__insecure_disable_encryption_at_rest.md)
+[`storage.encryption.insecure_disable_encryption_at_rest: true`](../CONFIGURATION.md#storage)
 and do **not** switch to `enabled: true`, because secrets written in clear become
 unreadable (no in-place conversion; see the upgrade note "The server refuses to start with
 encryption off"). With the opt-out the server starts and logs

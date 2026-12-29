@@ -64,11 +64,13 @@ import (
 // follow-up to #1775) is the atomic-consume sibling of GetActiveMFAStepUpGrant
 // / HasActiveMFAStepUp -- it makes exactly the same purpose-confusion mistake
 // possible if a future call site passed the wrong purpose constant, so it must
-// be swept identically.
+// be swept identically. ConsumeUndeliveredMFAStepUpGrants (the undo of a
+// refused passkey re-authentication) has the same shape and the same risk.
 var mfaStepUpGuardedFuncs = map[string]bool{
-	"HasActiveMFAStepUp":      true,
-	"GetActiveMFAStepUpGrant": true,
-	"ConsumeMFAStepUpGrant":   true,
+	"HasActiveMFAStepUp":                true,
+	"GetActiveMFAStepUpGrant":           true,
+	"ConsumeMFAStepUpGrant":             true,
+	"ConsumeUndeliveredMFAStepUpGrants": true,
 }
 
 // mfaPurposeArgIndex is the zero-based index of the purpose argument shared
