@@ -112,21 +112,46 @@ var documentedRetargets = map[string]string{
 	"e114805b46ad75ba": "STORE-UPDATESECRET-RETIRE-1 deleted the full-row UpdateSecret; the PUT op's secret write is UpdateSecretFields (same call position)",
 }
 
+// nativeV2Seed is the operation a seed that was never legacy was written for.
+type nativeV2Seed struct {
+	op, method string
+	nth        int
+	kind       faultstorage.FaultKind
+}
+
+// nativeV2Seeds are the seeds first committed in the v2 encoding: they have no
+// legacy bytes, so no history row, and their target is recorded here instead.
+var nativeV2Seeds = map[string]nativeV2Seed{
+	"mfa-verify-audit-effect-then-error": {mfaVerifyOp, "LogAuditEvent", 1, faultstorage.KindEffectThenError},
+}
+
 // TestSeedMigration_V2TargetsSameOperationAsLegacyUnderOriginalLists: for every
-// committed seed, decoding its ORIGINAL v1 bytes under the op catalog / method
+// committed seed that was ever legacy, decoding its ORIGINAL v1 bytes under the op catalog / method
 // list that existed when it was written must give the same operation as
 // decoding the committed v2 seed under today's lists.
 func TestSeedMigration_V2TargetsSameOperationAsLegacyUnderOriginalLists(t *testing.T) {
 	history := loadSeedV1History(t)
 	files := committedSeedFiles(t)
-	if len(history) != len(files) {
-		t.Errorf("%d committed seeds but %d history rows: every seed needs exactly one row (new seeds must be written as v2, with a row only if they were ever legacy)", len(files), len(history))
+	if len(history)+len(nativeV2Seeds) != len(files) {
+		t.Errorf("%d committed seeds but %d history rows and %d nativeV2Seeds entries: a seed that was ever legacy needs one history row, a seed written as v2 needs one nativeV2Seeds entry", len(files), len(history), len(nativeV2Seeds))
 	}
 	for _, f := range files {
 		name := filepath.Base(f)
 		h, ok := history[name]
+		if want, native := nativeV2Seeds[name]; native {
+			if ok {
+				t.Errorf("%s has a legacy history row and a nativeV2Seeds entry: keep one", name)
+			}
+			d, resolves := decodeFuzzOpV2(readFuzzCorpusFile(t, f))
+			if !resolves {
+				t.Errorf("%s is not a resolvable v2 seed", name)
+			} else if got := (nativeV2Seed{opCatalog[d.opIndex].Key, d.methodName, d.nthCall, d.kind}); got != want {
+				t.Errorf("%s decodes to %+v, but it was written for %+v", name, got, want)
+			}
+			continue
+		}
 		if !ok {
-			t.Errorf("%s has no row in %s/golden.tsv", name, seedV1HistoryDir)
+			t.Errorf("%s has no row in %s/golden.tsv and no nativeV2Seeds entry", name, seedV1HistoryDir)
 			continue
 		}
 		// 1. the recorded target really is what the legacy bytes meant under the original lists.
