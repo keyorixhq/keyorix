@@ -21,7 +21,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,12 +28,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
-	sqlitedialect "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
@@ -66,14 +63,21 @@ type restartDiff struct {
 // marker, then n more events.
 func newRestartDiff(t *testing.T, n int) *restartDiff {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "audit.db")
-	db, err := gorm.Open(sqlitedialect.Open("file:"+path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	require.NoError(t, err)
+	return newRestartDiffOn(t, olderReplicaBackends[0], n)
+}
+
+// newRestartDiffOn is newRestartDiff on backend b (olderReplicaBackends: the
+// SQLite file, or an isolated PostgreSQL database, skipped without
+// KEYORIX_TEST_PG_DSN). The offline verifier reads the same database.
+func newRestartDiffOn(t *testing.T, b olderReplicaBackend, n int) *restartDiff {
+	t.Helper()
+	path, pgDSN, open := b.setup(t)
+	db := open()
 	require.NoError(t, db.AutoMigrate(&models.AuditEvent{}, &models.AuditCheckpoint{}, &models.SystemMetadata{}, &models.LegalHold{}))
 	c := NewKeyorixCore(store.NewLocalStorage(db))
 	c.SetAuditCheckpointKey(restartDiffKey, "v1")
 	setAuditDeployment(c, restartDiffDep)
-	f := &restartDiff{t: t, ctx: context.Background(), path: path, db: db, c: c}
+	f := &restartDiff{t: t, ctx: context.Background(), path: path, pgDSN: pgDSN, db: db, c: c}
 	f.events(3)
 	f.event(auditDeploymentBoundEvent, "audit trail bound to this deployment (deployment "+restartDiffDep+")")
 	f.events(n)

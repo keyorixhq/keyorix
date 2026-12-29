@@ -22,7 +22,13 @@ import (
 // this: that reads "completed, then put back", never "is unfinished".
 func unfinishedRestart(t *testing.T) (*restartDiff, string) {
 	t.Helper()
-	f := brokenAtFive(t)
+	return unfinishedRestartOn(t, olderReplicaBackends[0])
+}
+
+// unfinishedRestartOn is unfinishedRestart on backend b.
+func unfinishedRestartOn(t *testing.T, b olderReplicaBackend) (*restartDiff, string) {
+	t.Helper()
+	f := brokenAtFiveOn(t, b)
 	line, digest := f.signedRestart(5)
 	f.c.auditSealHook = func(s string) error {
 		if s == "verify-state" {
