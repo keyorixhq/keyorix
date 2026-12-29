@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/guardrules"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/testutil/srcpath"
 )
 
@@ -34,6 +35,13 @@ func TestErrPermissionDenied_SpecificSentinelsMatchIt(t *testing.T) {
 	require.ErrorIs(t, sod, ErrSoDPermissionDenied)
 	require.ErrorIs(t, sod, ErrPermissionDenied)
 	require.NotErrorIs(t, sod, ErrSoDValidation)
+	// CORE-AUTHZ-LOWS-1: the preventive SoD gate's refusal (grant, assign, join) is the same
+	// refusal, with its policy text unchanged.
+	blocked := sodBlockedErr(&models.SoDPolicy{Name: "p", PermissionA: "a.x", PermissionB: "b.y"}, "grant this role")
+	require.ErrorIs(t, blocked, ErrSoDPermissionDenied)
+	require.ErrorIs(t, blocked, ErrPermissionDenied)
+	require.NotErrorIs(t, blocked, ErrSoDValidation)
+	require.Equal(t, `cannot grant this role: it would create a separation-of-duties violation with policy "p" (a.x + b.y)`, blocked.Error())
 	risk := wrapRiskExceptionPermissionDenied(errors.New("x"))
 	require.ErrorIs(t, risk, ErrRiskExceptionPermissionDenied)
 	require.ErrorIs(t, risk, ErrPermissionDenied)

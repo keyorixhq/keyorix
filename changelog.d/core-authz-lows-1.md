@@ -1,0 +1,2 @@
+### Fixed
+- **A role grant, role assignment or group join refused by a separation-of-duties policy is now answered as a refusal, not an internal error.** `POST /api/v1/user-roles` answered HTTP 500 "Failed to assign role" (and logged an error) and the gRPC `AssignRole` answered `Internal`; they now answer 403 with the policy reason and `PermissionDenied`. The refusal text is unchanged, and the SoD policy logic is not touched.
