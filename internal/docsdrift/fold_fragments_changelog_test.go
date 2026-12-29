@@ -90,7 +90,7 @@ func TestFoldFragmentsRepointsChangelogCitations(t *testing.T) {
 	anchors := map[string]map[string]bool{}
 	for _, doc := range []string{cfgDoc, upDoc} {
 		anchors[doc] = map[string]bool{}
-		for _, line := range strings.Split(read(doc), "\n") {
+		for line := range strings.SplitSeq(read(doc), "\n") {
 			if strings.HasPrefix(line, "#") {
 				anchors[doc][slug(line)] = true
 			}
