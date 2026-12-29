@@ -167,6 +167,20 @@ func (ls *LocalStorage) SetMachineIdentityCredentialClassification(ctx context.C
 	return res.RowsAffected == 1, nil
 }
 
+// CapMachineIdentityCredentialExpiry: see the storage.Storage interface doc.
+// capAt is normalised to UTC like every stored expires_at (G81), so the
+// comparison is like for like on SQLite's text timestamps too.
+func (ls *LocalStorage) CapMachineIdentityCredentialExpiry(ctx context.Context, credentialID uint, capAt time.Time) (bool, error) {
+	capAt = capAt.UTC()
+	res := ls.db.WithContext(ctx).Model(&models.MachineIdentityCredential{}).
+		Where("id = ? AND (expires_at IS NULL OR expires_at > ?)", credentialID, capAt).
+		Updates(map[string]any{"expires_at": capAt})
+	if res.Error != nil {
+		return false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
+	}
+	return res.RowsAffected == 1, nil
+}
+
 func (ls *LocalStorage) CountMachineIdentityCredentialsByClassification(ctx context.Context) (map[string]int, error) {
 	return countByClassification(ctx, ls.db, &models.MachineIdentityCredential{})
 }

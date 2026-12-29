@@ -118,6 +118,13 @@ type MachineStore interface {
 	// method is deliberately the ONLY one left: a full-row writer for this
 	// model would reintroduce that for whatever the next caller forgets.
 	SetMachineIdentityCredentialClassification(ctx context.Context, credentialID uint, fromClassification, toClassification string) (matched bool, err error)
+	// CapMachineIdentityCredentialExpiry sets credentialID's expires_at to capAt
+	// (UTC), but only while the row's CURRENT expires_at is NULL or later than
+	// capAt: "UPDATE ... SET expires_at WHERE id = ? AND (expires_at IS NULL OR
+	// expires_at > ?)". capped=false (no error) means the row already expires
+	// at or before capAt, e.g. another replica capped it first. It never moves
+	// an expiry later and touches no other column (AGENT-TOKEN-CLAMP-1).
+	CapMachineIdentityCredentialExpiry(ctx context.Context, credentialID uint, capAt time.Time) (capped bool, err error)
 	// RevokeMachineIdentityCredential revokes credentialID, but only if it
 	// belongs to a machine identity owned by projectID (#1551) — the same
 	// ownership check core.machineInProject already applies for every other
