@@ -5,13 +5,16 @@
   mirror, excluded), and when those reach the limit release the own reservation and refuse. The
   request whose insert committed last sees every other admitted row, so at most the limit is
   admitted however many arrive at once; a refused request leaves nothing counted. Storage errors
-  fall back exactly as `budgetReserve` and `budgetLimited` do (never open). The key is
+  fall back as `budgetReserve` and `budgetLimited` do (never open), except that the fallback
+  reservation is taken with `reserveBelow`, which records nothing once the key is at its fallback
+  limit, so refused requests never fill the 4x-limit window and evict admitted attempts. The key is
   `budgetKey`: the IPv4 address, an IPv4-mapped address as its IPv4 address, an IPv6 address as
   its /64; the fallback audit event still names the full client address. Why:
   AUTH-BUDGET-EXACT-1 (report F1, count-then-insert; F3, per-address IPv6 keying). Guard:
   `TestBudgetAdmit_ConcurrentBurstAdmitsAtMostTheLimit`,
   `TestBudgetAdmit_SequentialAdmitsExactlyTheLimit`,
-  `TestBudgetAdmit_StorageDownStillAdmitsAtMostTheLimit`, `TestAuthBudgets_IPv6CountsBySlash64`,
+  `TestBudgetAdmit_StorageDownStillAdmitsAtMostTheLimit`,
+  `TestBudgetAdmit_StorageDownBurstKeepsAdmittedAttemptsCounted`, `TestAuthBudgets_IPv6CountsBySlash64`,
   `TestAuthBudgets_FallbackAuditKeepsFullAddress` (SQLite and PostgreSQL). Not covered:
   `RecordLoginAttemptRelay` (no production caller) still keys an IPv6 address by the full
   address and refuses the `/64` form.

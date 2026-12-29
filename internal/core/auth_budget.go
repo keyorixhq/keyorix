@@ -281,6 +281,22 @@ func (c *KeyorixCore) budgetReserve(ctx context.Context, b authBudget, key strin
 	return id
 }
 
+// budgetReserveAdmit is budgetReserve for budgetAdmit. A write that fails both
+// times falls back to memory through reserveBelow, which refuses without
+// recording anything once key has spent its fallback limit: a refused request
+// then never sits in the bounded window beside the admitted ones, where a
+// concurrent burst would push the admitted attempts out of it (the window keeps
+// 4*limit entries per key) and let the budget be spent again.
+func (c *KeyorixCore) budgetReserveAdmit(ctx context.Context, b authBudget, key string) (uint, bool) {
+	id, err := c.budgetWriteKeyed(ctx, b, key)
+	if err != nil {
+		c.noteAuthBudgetFallback(ctx, b, "reserve", key, nil, err)
+		return c.authBudgetFallback(b).reserveBelow(key, c.now(), b.window, 4*b.limit, c.fallbackLimit(b))
+	}
+	c.budgetMirrorIfDegraded(b, key, id)
+	return id, true
+}
+
 // budgetAdmit is the reservation that is also the check (AUTH-BUDGET-EXACT-1,
 // F1): it reserves one attempt for key FIRST, then counts the attempts of
 // everybody else inside the window, and when they have spent b already it
@@ -297,7 +313,11 @@ func (c *KeyorixCore) budgetReserve(ctx context.Context, b authBudget, key strin
 // releases; that errs on the strict side. A storage error falls back exactly
 // as budgetReserve and budgetLimited do.
 func (c *KeyorixCore) budgetAdmit(ctx context.Context, b authBudget, key string) (uint, bool) {
-	id := c.budgetReserve(ctx, b, key)
+	id, ok := c.budgetReserveAdmit(ctx, b, key)
+	if !ok {
+		authBudgetRejectionsTotal.WithLabelValues(b.name).Inc()
+		return 0, false
+	}
 	admitted := false
 	defer func() {
 		// Refused, or the count panicked: either way the request gets no
@@ -566,6 +586,28 @@ func (f *authFallbackLimiter) tryReserve(key string, now time.Time, window time.
 	}
 	f.add(e, now, maxPerKey)
 	return true
+}
+
+// reserveBelow is reserve, but only while key has fewer than limit unmirrored
+// attempts inside window (the count budgetOthersSpent starts with); otherwise it
+// records nothing and reports false. The check and the record happen under one
+// lock.
+func (f *authFallbackLimiter) reserveBelow(key string, now time.Time, window time.Duration, maxPerKey, limit int) (uint, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.touch(key)
+	f.prune(e, now.Add(-window))
+	n := 0
+	for _, a := range e.attempts {
+		if !a.mirrored {
+			n++
+		}
+	}
+	if n >= limit {
+		return 0, false
+	}
+	f.add(e, now, maxPerKey)
+	return e.attempts[len(e.attempts)-1].id, true
 }
 
 // add appends one attempt to e (it becomes e's last), dropping the oldest
