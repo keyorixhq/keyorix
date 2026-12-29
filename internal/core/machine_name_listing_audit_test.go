@@ -102,6 +102,49 @@ func assertMachineNameListingAudit(t *testing.T, c *KeyorixCore, st *store.Local
 	require.NotNil(t, e.MachineIdentityID)
 	assert.Equal(t, agent.ID, *e.MachineIdentityID)
 	noNames(e)
+
+	// Dynamic-secret config names (REST GET /api/v1/dynamic-secrets/configs, gRPC
+	// ListConfigs): a user's listing writes no row, the machine's writes one.
+	_, err = c.ListDynamicSecretConfigs(ctx, w.project.ID, w.env.ID)
+	require.NoError(t, err)
+	require.Len(t, rows(), 3, "a user's config listing is not a machine listing")
+	cfgs, err := c.ListDynamicSecretConfigs(mctx, w.project.ID, w.env.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, cfgs)
+	got = rows()
+	require.Len(t, got, 4, "one config listing call, one row")
+	e = got[3]
+	require.NotNil(t, e.MachineIdentityID)
+	assert.Equal(t, agent.ID, *e.MachineIdentityID)
+	assert.Nil(t, e.UserID)
+	assert.Equal(t, map[string]any{
+		"action": "list_dynamic_configs", "identity_type": MachineTypeAgent, "project_id": float64(w.project.ID),
+		"environment_id": float64(w.env.ID), "names_returned": float64(len(cfgs)), "truncated": false, "client": "keyorix-mcp/test",
+	}, detail(e))
+	noNames(e)
+
+	// Drifted secret key names (REST GET /api/v1/projects/{id}/drift). A second
+	// environment without the sentinels makes both of them drift.
+	_, err = st.CreateEnvironment(ctx, &models.Environment{Name: "listing-audit-staging", ProjectID: w.project.ID})
+	require.NoError(t, err)
+	_, err = c.DetectProjectDrift(ctx, w.project.ID)
+	require.NoError(t, err)
+	require.Len(t, rows(), 4, "a user's drift report is not a machine listing")
+	drift, err := c.DetectProjectDrift(mctx, w.project.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, drift.DriftedKeys)
+	got = rows()
+	require.Len(t, got, 5, "one drift call, one row")
+	e = got[4]
+	require.NotNil(t, e.MachineIdentityID)
+	assert.Equal(t, agent.ID, *e.MachineIdentityID)
+	require.NotNil(t, e.ProjectID)
+	assert.Equal(t, w.project.ID, *e.ProjectID)
+	assert.Equal(t, map[string]any{
+		"action": "project_drift", "identity_type": MachineTypeAgent, "project_id": float64(w.project.ID),
+		"names_returned": float64(len(drift.DriftedKeys)), "truncated": false, "client": "keyorix-mcp/test",
+	}, detail(e))
+	noNames(e)
 }
 
 // forEachListingAuditBackend runs fn against a bootstrapped core on SQLite and,

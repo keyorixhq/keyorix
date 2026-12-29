@@ -225,8 +225,10 @@ const EventMachineNamesListed = "machine_identity.names_listed"
 
 // Actions a machine_identity.names_listed row names.
 const (
-	machineNamesListedSecrets     = "list_secrets"
-	machineNamesListedAgentAccess = "agent_access"
+	machineNamesListedSecrets        = "list_secrets"
+	machineNamesListedAgentAccess    = "agent_access"
+	machineNamesListedDynamicConfigs = "list_dynamic_configs"
+	machineNamesListedProjectDrift   = "project_drift"
 )
 
 // machineNamesListedDetail is the row's structured payload. Counts and ids only.

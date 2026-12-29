@@ -370,7 +370,14 @@ func (c *KeyorixCore) GetDynamicSecretConfig(ctx context.Context, id uint) (*mod
 }
 
 func (c *KeyorixCore) ListDynamicSecretConfigs(ctx context.Context, projectID, environmentID uint) ([]*models.DynamicSecretConfig, error) {
-	return c.storage.ListDynamicSecretConfigs(ctx, projectID, environmentID)
+	cfgs, err := c.storage.ListDynamicSecretConfigs(ctx, projectID, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	c.auditMachineNameListing(ctx, machineNamesListedDetail{ // D-C: one row per machine listing call
+		Action: machineNamesListedDynamicConfigs, ProjectID: projectID, EnvironmentID: environmentID, NamesReturned: len(cfgs),
+	})
+	return cfgs, nil
 }
 
 // ClassifyDynamicSecretConfig sets (or clears, with "") the data-classification

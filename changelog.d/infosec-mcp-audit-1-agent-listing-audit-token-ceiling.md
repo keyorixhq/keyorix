@@ -1,7 +1,8 @@
 ### Security
 
 - Every secret-name listing by a machine identity (REST `GET /api/v1/secrets`, gRPC
-  `ListSecrets`, `GET /api/v1/agent/access`) now writes one `machine_identity.names_listed`
+  `ListSecrets`, `GET /api/v1/agent/access`, `GET /api/v1/dynamic-secrets/configs`, gRPC
+  `DynamicSecretService.ListConfigs`, `GET /api/v1/projects/{id}/drift`) now writes one `machine_identity.names_listed`
   audit row with the identity, the scope, the number of names returned and the client claim.
   The row carries no names.
 
