@@ -12,11 +12,15 @@ package storage
 // acknowledgement times with the wall-clock end of each fsync, allowing
 // interval + 100ms; on a host with no spare CPU the sync goroutine went
 // 260ms without a tick (the fsyncs themselves took 1-5ms) and the bound failed
-// in the merge queue (issue #6291) although no row was ever at risk beyond what
-// the stall deadline already covers (TestSQLiteWALSync_HungFsyncFailsClosed
-// WithinTheDeadline). Here the test is the clock: it writes a row, advances
-// logical time by 10ms, and calls the task's own syncIfPending at each tick, so
-// the bound is asserted with no slack and cannot depend on the scheduler. What
+// in the merge queue (issue #6291). That scheduler delay is real and no guard
+// covers it: the stall deadline bounds one fsync (TestSQLiteWALSync_HungFsyncFails
+// ClosedWithinTheDeadline), not a tick that never arrives, and nothing measures
+// or fails closed on tick lateness (a declared Not-covered gap in
+// INV-STORAGE-sqlite-wal-sync-bounds-normal-tail). This test deliberately leaves
+// it out because it depends on the host. Here the test is the clock: it writes a
+// row, advances logical time by 10ms, and calls the task's own syncIfPending at
+// each tick, so the bound, which assumes the task ticks on time, is asserted
+// with no slack and cannot depend on the scheduler. What
 // stays physical is everything the bound rests on: the factory-built store, the
 // real -wal file, the real fsync, the tracker and WAL recovery of the crash
 // image.
@@ -135,7 +139,10 @@ func TestSQLiteWALSync_PowerCutUnderSustainedLoadLosesAtMostOneInterval(t *testi
 		t.Run(interval.String(), func(t *testing.T) {
 			res := powerCutLossRun(t, interval, interval)
 			require.NotZero(t, res.maxLost, "no cut found a lost row: the run does not exercise the window")
-			require.LessOrEqual(t, res.maxAge, interval,
+			// Deterministic on the logical clock: the cut before a tick sees the
+			// oldest unsynced row one step short of a full interval. A sync that
+			// leaves out the newest commit would give exactly the interval.
+			require.Equal(t, interval-walLossStep, res.maxAge,
 				"the oldest lost read audit had been acknowledged %s at a cut (interval %s)", res.maxAge, interval)
 			t.Logf("interval=%s acked=%d task_fsyncs=%d max_lost_rows=%d max_age_of_oldest_lost=%s cuts(ms:lost)=%s",
 				interval, res.acked, res.taskSyncs, res.maxLost, res.maxAge, res.cutsLogged)

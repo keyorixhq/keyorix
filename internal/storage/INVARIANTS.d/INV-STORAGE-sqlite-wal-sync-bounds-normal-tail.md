@@ -24,9 +24,11 @@
   audit every 10ms, the task ticked by hand every interval, a simulated cut every 50ms and before
   every tick: the oldest lost row is no older than the interval, no slack; its control
   `TestSQLiteWALSync_PowerCutLossBoundFailsWhenTheTaskTicksLate` ticks every two intervals and must
-  break that bound; wall-clock scheduling delay is covered by the three-interval stall deadline),
+  break that bound; the bound assumes the task ticks on time),
   `TestSQLiteWALSync_KillMinus9LosesNothingAcknowledged`; `internal/storage/store`
   `TestSQLiteWALSyncTracker_PendingAndMarks`. **Not covered**: a real power cut (pending e2e VM,
-  dm-flakey), a disk or controller that acknowledges an fsync it did not perform, and non-audit
-  FULL commits clearing the pending state (they do make the frames durable; the task then issues
-  one redundant fsync).
+  dm-flakey), a disk or controller that acknowledges an fsync it did not perform, a sync goroutine
+  the host scheduler delays (tick lateness is neither bounded nor detected: #6291 observed 260ms
+  without a tick on a CPU-starved CI host; the stall deadline bounds one fsync, not a missing
+  tick), and non-audit FULL commits clearing the pending state (they do make the frames durable;
+  the task then issues one redundant fsync).
