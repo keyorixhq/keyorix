@@ -71,6 +71,8 @@ allow: with it the dry run stops with `vault denied access (HTTP 403) for .../v1
 Add `read` on `secret/data/<path>/*` and `read` plus `list` on `secret/metadata/<path>/*`
 (for a KV v1 mount, `read` and `list` on `<mount>/*`) to the token, or use a second one.
 
+A Vault field that is a string is stored as it is; a field that is an object, array, number or bool is stored as its compact JSON text (for example `{"a":"b"}`), and the plan prints a `note:` line counting those fields.
+
 Read the plan (`create`, `update`, `skip`, `conflict`) and the summary line: it must say
 `0 error`. A dry run that found errors ends its output with `N errors, nothing written` and then
 an `Error: dry run found N errors; ...` line on stderr, and exits non-zero (1), so a script can

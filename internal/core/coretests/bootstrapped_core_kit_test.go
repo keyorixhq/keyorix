@@ -3,6 +3,7 @@ package coretests
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +25,13 @@ func newBootstrappedCore(t *testing.T) (*core.KeyorixCore, *store.LocalStorage) 
 	t.Helper()
 	st := kit.MigratedSQLite(t, sqlite.Open(":memory:"))
 	c := core.NewKeyorixCore(st)
+	// Registered after the database's Close, so it runs before it (see the same
+	// fixture in internal/core).
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c.StopLastUsed(ctx)
+	})
 	c.SetBootstrapToken(kit.BootstrapToken)
 	_, err := c.BootstrapSystem(context.Background(), &core.BootstrapRequest{
 		Username: kit.BootstrapAdminUsername, Email: kit.BootstrapAdminEmail, Password: kit.BootstrapAdminPassword,

@@ -6054,6 +6054,23 @@ func (w *FaultyStorage) LockLiveProject(ctx context.Context, projectID uint) (bo
 	return w.real.LockLiveProject(ctx, projectID)
 }
 
+func (w *FaultyStorage) LockLiveSession(ctx context.Context, sessionID uint, userID uint) (bool, error) {
+	fire, kind, injected := w.check("LockLiveSession")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 bool
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.LockLiveSession(ctx, sessionID, userID)
+			return rv1, injected
+		}
+	}
+	return w.real.LockLiveSession(ctx, sessionID, userID)
+}
+
 func (w *FaultyStorage) LockMachineIdentityCredentialForShare(ctx context.Context, id uint) (*models.MachineIdentityCredential, error) {
 	fire, kind, injected := w.check("LockMachineIdentityCredentialForShare")
 	if fire {

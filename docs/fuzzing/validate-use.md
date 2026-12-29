@@ -26,11 +26,11 @@ on "not present".
 | 5 | Config key-material path -> `SafePath` -> `resolve` | no `..`, containment for relative paths | `FuzzSafePathConfinement` (`internal/keyfiles`) | built before; seed run green |
 | 6 | `return_to`: `rules.SanitizeReturnTo` -> `http.Redirect` Location writer (`AuthHandler.redirectFragment`) | Location scheme/host/path, fragment key set, `return_to` value | `FuzzReturnToOpenRedirectDifferential` (resolves against the origin; built before) and **new** `FuzzValidateUseReturnToLocation` (drives the real writer, reads the facts out of the emitted header) | new target added |
 | 7 | Body scope for `POST/DELETE /api/v1/user-roles`: `middleware.ScopeFromRoleAssignmentBody` -> `RBACHandler.AssignRole` / `RemoveRole` decode | `(project_id, environment_id)` | **new** `FuzzValidateUseRoleScope` | new target added |
-| 8 | NUL refusal: `RejectNULInput` body scan (`jsonHasNUL`) -> handlers' JSON decode | "a decoded key or string holds U+0000" | **new** `FuzzValidateUseNULScan` | new target added |
+| 8 | NUL refusal: `RejectNULInput` body scan (`nulscan.JSONHasNUL`) -> handlers' JSON decode | "a decoded key or string holds U+0000" | **new** `FuzzValidateUseNULScan` | new target added |
 
 New files: `server/http/handlers/validate_use_role_scope_fuzz_test.go`,
 `server/http/handlers/validate_use_return_to_location_fuzz_test.go`,
-`server/middleware/validate_use_nul_fuzz_test.go`; fuzz-rig entries under
+`server/middleware/nulscan/nulscan_fuzz_test.go` (the scan and its target moved into the leaf `server/middleware/nulscan`, so the fuzz binary no longer carries the middleware package's coverage map); fuzz-rig entries under
 `scripts/fuzzing/targets.d/`.
 
 ## Pairs not covered, with reasons

@@ -36,6 +36,9 @@ func SetTestRevokeUserSessionsPreInvalidateHook(fn func()) {
 
 // RevokeUserSessions terminates every active session belonging to userID, returning
 // the number revoked. The account state is left unchanged — the user can log back in.
+// Every MFA step-up grant of the user ends in the same transaction (ADR-135 D3,
+// carried to the admin force-logout by FABLE-INFOSEC-RACE-1 D-4): a PAT of the user
+// reads a restricted secret again only after a new step-up.
 // adminID is the actor (for the audit trail); a non-zero, non-self adminID must
 // also hold the admin-rank ceiling requireAdminRankCeilingForTarget enforces (S1
 // sweep, CLI-split inventory #2012) -- force-logging-out a HIGHER-privileged
@@ -73,11 +76,11 @@ func (c *KeyorixCore) RevokeUserSessions(ctx context.Context, adminID, userID ui
 	// after the eviction below, so the audit log never delays the force-logout.
 	aid := adminID
 	settle, err := c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-		if err := tx.DeleteSessionsForUserExcept(ctx, userID, 0); err != nil {
+		if err := endAllSessionsAndStepUpGrantsInTx(ctx, tx, userID); err != nil {
 			return fmt.Errorf("failed to revoke sessions: %w", err)
 		}
 		c.writeAuditEventFullOn(ctx, tgt, EventUserSessionsRevoked, &aid, nil, nil, "",
-			fmt.Sprintf("revoked %d active session(s) for user %d", n, userID))
+			fmt.Sprintf("revoked %d active session(s) for user %d; their step-up grants were ended", n, userID))
 		return nil
 	})
 	if err != nil {

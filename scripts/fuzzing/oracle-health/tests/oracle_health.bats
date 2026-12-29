@@ -266,6 +266,21 @@ EOF
 	[[ "$output" == *"PLANT-STALE"* ]]
 }
 
+@test "runner: a --workdir inside a git checkout is refused loudly, before any tree is made" {
+	make_repo
+	run env PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$R/scratch-trees"
+	[ "$status" -eq 2 ]
+	[[ "$output" == *"is inside the git checkout"* ]]
+	[[ "$output" == *"MISSED"* ]]
+	[ ! -e "$R/scratch-trees" ]
+	[ -z "$(git -C "$R" status --porcelain)" ]
+	mkdir -p "$R/existing"
+	run env PATH="$T/bin:$PATH" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --workdir "$R/existing/deeper/still"
+	[ "$status" -eq 2 ]
+	[[ "$output" == *"is inside the git checkout"* ]]
+	[ ! -e "$R/existing/deeper" ]
+}
+
 @test "runner: --root and --entries test another repository with its own registry" {
 	make_repo
 	O="$T/other"
@@ -522,4 +537,42 @@ norm() {
 	run env RUN_TELEMETRY_DIR="$T/tel" bash "$R/scripts/fuzzing/oracle-health/oracle-health.sh" --bogus
 	[ "$status" -eq 2 ]
 	[ ! -e "$T/tel" ]
+}
+
+# ---- oh_apply_plant ---------------------------------------------------------
+
+# A plain export (no .git of its own) inside another repository: the layout of a --workdir
+# under a checkout, where a bare `git apply` ran against the outer repository.
+mk_export_in_repo() {
+	git init -q "$T/outer"
+	mkdir -p "$T/outer/export/pkg"
+	printf 'one\ntwo\nthree\n' >"$T/outer/export/pkg/a.txt"
+	printf 'one\ntwo\nthree\n' >"$T/a.orig"
+	printf -- 'diff --git a/pkg/a.txt b/pkg/a.txt\nindex 1111111..2222222 100644\n--- a/pkg/a.txt\n+++ b/pkg/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n' >"$T/plant.patch"
+}
+
+@test "apply_plant: an export inside another repository is patched and the change is verified" {
+	. "$HERE/apply-plant.sh"
+	mk_export_in_repo
+	run oh_apply_plant "$T/outer/export" "$T/plant.patch"
+	[ "$status" -eq 0 ]
+	grep -q '^TWO$' "$T/outer/export/pkg/a.txt"
+}
+
+@test "apply_plant: a patch that no longer applies fails and says why" {
+	. "$HERE/apply-plant.sh"
+	mk_export_in_repo
+	printf 'one\nchanged\nthree\n' >"$T/outer/export/pkg/a.txt"
+	run oh_apply_plant "$T/outer/export" "$T/plant.patch"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"patch failed"* ]]
+}
+
+@test "apply_plant: a patch that names no file fails loudly" {
+	. "$HERE/apply-plant.sh"
+	mk_export_in_repo
+	: >"$T/empty.patch"
+	run oh_apply_plant "$T/outer/export" "$T/empty.patch"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"names no file"* ]]
 }

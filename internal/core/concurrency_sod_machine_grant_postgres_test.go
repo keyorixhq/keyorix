@@ -25,9 +25,8 @@ var sodMachineGrantModels = append(append([]any{}, sodGrantModels...),
 // individually SoD-clean role grants — each carrying one half of a toxic
 // permission pair — against the SAME target machine identity, mirroring
 // TestConcurrency_AssignUserRole_CrossReplicaPostgres_SoDBypass (#1646)
-// exactly, substituting a machine identity for a user principal. Uses the
-// GUARD-2 raceReplicas harness (concurrency_race_harness_test.go) instead of
-// hand-rolling its own barrier.
+// exactly, substituting a machine identity for a user principal. The
+// interleaving is forced with GUARD-5 sync points (interleave_sync_points_test.go).
 func TestConcurrency_AssignMachineRole_CrossReplicaPostgres_SoDBypass(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, i18n.InitializeForTesting())
@@ -84,21 +83,32 @@ func TestConcurrency_AssignMachineRole_CrossReplicaPostgres_SoDBypass(t *testing
 	require.NoError(t, err)
 
 	// Two independent replicas, own connections into the SAME schema.
-	coreA := NewKeyorixCore(localstore.NewLocalStorage(pgOpen(t, dsn)))
-	coreB := NewKeyorixCore(localstore.NewLocalStorage(pgOpen(t, dsn)))
+	dbA, dbB := pgOpen(t, dsn), pgOpen(t, dsn)
+	coreA := NewKeyorixCore(localstore.NewLocalStorage(dbA))
+	coreB := NewKeyorixCore(localstore.NewLocalStorage(dbB))
 	scope := Scope{ProjectID: proj.ID}
 
-	res := raceReplicas(t,
+	// RACE-INTERLEAVE-1: forced, not a blind barrier. Replica A is parked at
+	// its machine_identity_roles INSERT (check passed, transaction open) before
+	// replica B starts. Unserialized, B checks a machine that still lacks roleA,
+	// reaches its own INSERT, and both commit. Serialized (the named lock, or the
+	// machine row lock plus the re-check through tx), B cannot reach its INSERT
+	// while A is parked: Degraded, A is released, and B's re-check refuses.
+	spA := newSyncPoint(t, dbA, "AssignMachineRole", "create", "machine_identity_roles")
+	spB := newSyncPoint(t, dbB, "AssignMachineRole", "create", "machine_identity_roles")
+	res := runInterleavingTimeout(t, orderABAcAa, spA, spB,
 		func() error {
 			return coreA.AssignMachineRole(ctx, machine.ID, roleA.ID, scope, bootRes.User.ID, false)
 		},
 		func() error {
 			return coreB.AssignMachineRole(ctx, machine.ID, roleB.ID, scope, bootRes.User.ID, false)
 		},
+		raceInterleaveArrival,
 	)
-
-	t.Logf("grant A (roles.assign) result: %v", res.ErrA)
-	t.Logf("grant B (secrets.delete) result: %v", res.ErrB)
+	t.Logf("%s", res)
+	require.True(t, spA.fired(), "replica A must be parked between its check and its write, or B never raced inside the window")
+	require.NoError(t, res.ErrA, "replica A checked first on a clean machine and must win")
+	assert.ErrorContains(t, res.ErrB, "separation-of-duties violation", "replica B must be refused by the SoD check, run after A's grant committed")
 
 	// Verify from a fresh connection, independent of either racing replica.
 	verifierDB := pgOpen(t, dsn)

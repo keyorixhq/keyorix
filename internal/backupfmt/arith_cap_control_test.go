@@ -2,19 +2,15 @@ package backupfmt
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"math"
 	"testing"
 )
 
-// Red proof for the size-cap arithmetic oracle (arith_cap_fuzz_test.go).
+// Red proof for the readCapped size-cap arithmetic oracle (arith_cap_fuzz_test.go).
+// The DrainGzip half moved to internal/backupfmt/gzipdrain with the function.
 
-// The planted variants narrow the cap to 32 bits before use, the defect the
-// oracle is meant to find. They only differ from production for caps >= 1<<32.
-
-func drainGzipPlantedNarrow(gz *gzip.Reader, limit int64) error {
-	return DrainGzip(gz, int64(uint32(limit))) // #nosec G115 -- planted defect
-}
+// The planted variant narrows the cap to 32 bits before use, the defect the
+// oracle is meant to find. It only differs from production for caps >= 1<<32.
 
 func readCappedPlantedNarrow(tr *tar.Reader, limit, maxTotal int64, totalRead *int64, name string) ([]byte, error) {
 	return readCapped(tr, int64(uint32(limit)), maxTotal, totalRead, name) // #nosec G115 -- planted defect
@@ -31,28 +27,22 @@ var oldHarnessCaps = []int64{1 << 12, 1 << 14, 64 << 10, 1 << 20, 1 << 23, 1 << 
 func TestArithCapOracleKillsPlantedNarrowing(t *testing.T) {
 	for _, limit := range oldHarnessCaps {
 		for _, n := range []int{0, 5} {
-			if err := drainGzipViolation(drainGzipPlantedNarrow, limit, n, true); err != nil {
-				t.Errorf("old-harness cap %d: planted DrainGzip already reported: %v", limit, err)
-			}
 			if err := readCappedViolation(readCappedPlantedNarrow, limit, 1<<62, 0, n); err != nil {
 				t.Errorf("old-harness cap %d: planted readCapped already reported: %v", limit, err)
 			}
 		}
 	}
-	var drainKills, readKills int
+	var readKills int
 	for _, limit := range arithCapSeeds() {
-		if drainGzipViolation(drainGzipPlantedNarrow, limit, 5, false) != nil {
-			drainKills++
-		}
 		if readCappedViolation(readCappedPlantedNarrow, limit, math.MaxInt64-1, 0, 5) != nil {
 			readKills++
 		}
 	}
-	if drainKills == 0 || readKills == 0 {
-		t.Fatalf("boundary seeds did not expose the planted narrowing: DrainGzip %d, readCapped %d", drainKills, readKills)
+	if readKills == 0 {
+		t.Fatalf("boundary seeds did not expose the planted narrowing in readCapped")
 	}
-	t.Logf("planted 32-bit cap narrowing: caught by %d DrainGzip and %d readCapped boundary seeds, by none of the %d old-harness caps",
-		drainKills, readKills, len(oldHarnessCaps))
+	t.Logf("planted 32-bit cap narrowing: caught by %d readCapped boundary seeds, by none of the %d old-harness caps",
+		readKills, len(oldHarnessCaps))
 }
 
 // TestArithCapOracleQuietOnProduction: every boundary seed outside the gate is
@@ -61,11 +51,6 @@ func TestArithCapOracleKillsPlantedNarrowing(t *testing.T) {
 // by name.)
 func TestArithCapOracleQuietOnProduction(t *testing.T) {
 	for _, limit := range arithCapSeeds() {
-		for _, damage := range []bool{false, true} {
-			if err := drainGzipViolation(DrainGzip, limit, 5, damage); err != nil {
-				t.Error(err)
-			}
-		}
 		for _, maxTotal := range []int64{math.MaxInt64 - 1, math.MaxInt64} {
 			if err := readCappedViolation(readCapped, limit, maxTotal, 0, 5); err != nil {
 				t.Error(err)

@@ -125,6 +125,28 @@ func (h *AuthHandler) returnLoginSlot(ctx context.Context, s loginSlot) {
 	}
 }
 
+// loginReleasingOnPanic calls core.LoginWithIdentityPending, releasing the
+// reserved login-attempt slot and re-panicking unchanged if the call panics
+// before the password was compared (core.LoginVerdict). A storage fault there
+// checked no credential: its error comes back as ErrLoginNotEvaluated and
+// Login returns the slot, and the panic must not cost the IP more (#2745,
+// #2936). After the compare the slot stays counted, as for the same fault
+// returned as an error, or a faulted correct password would be cheaper than a
+// wrong one (#2880, #3048). The password twin of verifyMFALoginReleasingOnPanic
+// (mfa.go) and finishWebAuthnLoginReleasingOnPanic (webauthn.go).
+func (h *AuthHandler) loginReleasingOnPanic(ctx context.Context, req *core.LoginRequest, slot loginSlot) (session *models.Session, user *models.User, identity core.UserIdentity, lc *core.LoginCompletion, err error) {
+	ctx, verdict := core.WithLoginVerdict(ctx)
+	defer func() {
+		if rec := recover(); rec != nil {
+			if !verdict.Reached() {
+				h.returnLoginSlot(ctx, slot)
+			}
+			panic(rec)
+		}
+	}()
+	return h.coreService.LoginWithIdentityPending(ctx, req)
+}
+
 // AuthHandler handles authentication HTTP requests.
 type AuthHandler struct {
 	coreService *core.KeyorixCore
@@ -242,12 +264,12 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// accounting stays open until the response is built (#2894), so a fault after
 	// the password matched costs the attacker the same lockout progress a wrong
 	// password does. See core.LoginCompletion.
-	session, user, identity, lc, err := h.coreService.LoginWithIdentityPending(r.Context(), &core.LoginRequest{
+	session, user, identity, lc, err := h.loginReleasingOnPanic(r.Context(), &core.LoginRequest{
 		Username:  body.Username,
 		Password:  body.Password,
 		UserAgent: r.Header.Get(hdrUserAgent),
 		IPAddress: ip,
-	})
+	}, slot)
 	if err != nil {
 		// MFA-enabled account: the password was correct but a second factor is
 		// required. Issue a short-lived challenge instead of a session.

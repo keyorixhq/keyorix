@@ -1,0 +1,2 @@
+### Documentation
+- **`POST /api/v1/auth/change-password` declares both of its retryable 503s.** The OpenAPI spec listed only `audit_unavailable` ("nothing was changed"); it now also declares `storage_unavailable` (the database did not confirm the commit, so the password may have changed) and says how to read the retry: 200 means it changed now, 401 means the first request had already changed it. Guarded by `TestChangePassword_503MatchesSpecAndRetryChangesOnce` and, on SQLite and PostgreSQL, `TestChangePassword_CommitOutcomeUnknown_503ThenRetry_BothBackends`.

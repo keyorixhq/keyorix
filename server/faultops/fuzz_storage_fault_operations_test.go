@@ -216,52 +216,21 @@ var multiStepAmbiguousCommitExceptions = []nonLoadBearingException{}
 // entry cannot mask a fault on a load-bearing GetRoleByName call the way a
 // method-only bestEffortTables entry would risk.
 //
-// REST POST /api/v1/projects, WithTransaction: CreateProject
-// (internal/core/catalog.go) wraps the project-row create and its default-
-// environment seeding in one outer WithTransaction, with EACH environment
-// seeded via its own NESTED tx.WithTransaction (a SAVEPOINT) — deliberately,
-// per that function's own extensive comment: a per-environment seeding
-// failure is caught, logged ("created without its environment ...:
-// %v"), and non-fatal by design, so the project itself still commits. Found
-// live: FuzzStorageFaultOperations op="REST POST /api/v1/projects"
-// fault=WithTransaction#4/error (CI, PR #2252) — NthCall=4 lands on one of
-// the per-environment SAVEPOINT calls (call #1 is the outer wrap; #2+ are
-// one per defaultEnvironmentNames entry), producing exactly the documented
-// "committed project, missing one environment" state and nothing else. Not a
-// blanket suppression of WithTransaction faults for this op: a fault on call
-// #1 (the OUTER transaction) rolls back the whole create and the op reports
-// FAILURE, never reaching this success-branch check at all — only an INNER,
-// per-environment SAVEPOINT fault can produce a reported SUCCESS with an
-// Environment-only diff, and that is precisely the case this function's own
-// comment already documents as accepted. minNthCall: 2 makes this explicit
-// rather than relying only on the implicit "call #1 always fails the op"
-// argument above (coordinator review, PR #2252 split-out): a fault on call #1
-// is asserted to report FAILURE elsewhere in this function (the `in.result.
-// Success` branch above never reaches this check on that path), but pinning
-// the restriction here too means a regression in that assumption gets caught
-// by TestOpScopedAcceptableByDesign_ProjectWithTransaction_RequiresNthCallTwo
-// directly, not silently masked by this exemption.
-//
-// AuditEvent joined this entry's tables (item 4 of the UX-fixes batch,
-// alongside CreateEnvironment's identical addition above): the per-
-// environment seed failure this entry already accepted now also writes an
-// EventProjectEnvironmentSeedFailed row, closing the "no caller-visible
-// signal" half of the original gap — the missing environment is still
-// non-fatal by design, but it is now DISCOVERABLE via the audit trail
-// instead of only a server log line.
+// REST POST /api/v1/projects, WithTransaction (#2252) was a row here until
+// FAULT-TRIAGE-1: a per-environment seed failure used to be non-fatal, so the
+// project committed without that environment and the op reported success. The
+// environments are now part of the create (core seedProjectEnvironment), so a
+// seed fault fails the create and leaves nothing behind, on REST and gRPC alike
+// (TestCreateProjectSeedFault_FailsTheCreateAndLeavesNothing).
 //
 // requireLogSubstring (session-M follow-up, inbox/CORE.md's "2026-09-30
-// session-m" entry): minNthCall alone rules out the OUTER transaction fault,
-// but says nothing about WHETHER the per-environment seeding actually hit the
-// documented best-effort path — a diff of exactly [Environment] with
-// NthCall>=2 is also the shape a SILENT bug (env seeding skipped with no
-// warning logged) would produce, and that shape must not be waved through
-// just because it resembles the accepted tradeoff. Requiring the warning
-// substring to actually appear in the op's own captured log output (see
-// execLog on oracleInput, populated from stdlib log output captured around
-// op.Execute) ties the exemption to evidence the known, reviewed code path
-// fired, not to the table-diff shape alone. Silent missing envs stay a
-// violation.
+// session-m" entry): a table-diff shape alone is also the shape a SILENT bug
+// (the reviewed fallback skipped with no warning logged) would produce, and
+// that shape must not be waved through just because it resembles the accepted
+// tradeoff. Requiring the warning substring to actually appear in the op's own
+// captured log output (see execLog on oracleInput, populated from stdlib log
+// output captured around op.Execute) ties the exemption to evidence the known,
+// reviewed code path fired, not to the table-diff shape alone.
 //
 // #2406: unlike every other entry here, these 4 are consulted from the
 // default: (plain-error) branch of checkOracles' oracle (a), not just the
@@ -439,11 +408,14 @@ type decodedFuzzOp struct {
 }
 
 func decodeFuzzOp(data []byte) (decodedFuzzOp, bool) {
-	if len(opCatalog) == 0 {
-		return decodedFuzzOp{}, false
-	}
-	methods := storageInterfaceMethodNames()
-	if len(methods) == 0 {
+	return decodeFuzzOpWith(data, len(opCatalog), storageInterfaceMethodNames())
+}
+
+// decodeFuzzOpWith is decodeFuzzOp for a catalogue of nOps ops and an explicit
+// method list, so a test can decode against a catalogue larger than today's.
+// The op index is legacyOpIndex(data[0], data[5]) (op_selector_test.go).
+func decodeFuzzOpWith(data []byte, nOps int, methods []string) (decodedFuzzOp, bool) {
+	if nOps == 0 || len(methods) == 0 {
 		return decodedFuzzOp{}, false
 	}
 	b := func(i int) byte {
@@ -452,7 +424,7 @@ func decodeFuzzOp(data []byte) (decodedFuzzOp, bool) {
 		}
 		return 0
 	}
-	opIdx := int(b(0)) % len(opCatalog)
+	opIdx := legacyOpIndex(b(0), b(legacyOpPageByte), nOps)
 	methodIdx := (int(b(1))<<8 | int(b(2))) % len(methods)
 	nthCall := 1 + int(b(3))%5
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
@@ -467,7 +439,8 @@ func decodeFuzzOp(data []byte) (decodedFuzzOp, bool) {
 
 func FuzzStorageFaultOperations(f *testing.F) {
 	// Seeds: one per known bug class, plus one clean seed per oracle. Byte
-	// layout: [opIndex, methodIdxHi, methodIdxLo, nthCall-1..4, kindSelector].
+	// layout: [opIndex, methodIdxHi, methodIdxLo, nthCall-1..4, kindSelector,
+	// opPage] (opPage only for op 256 on; see op_selector_test.go).
 	seedFor := func(opKey, method string, nth int, kind byte) []byte {
 		opIdx := -1
 		for i, op := range opCatalog {
@@ -490,7 +463,7 @@ func FuzzStorageFaultOperations(f *testing.F) {
 		if methodIdx < 0 {
 			return nil
 		}
-		return []byte{byte(opIdx), byte(methodIdx >> 8), byte(methodIdx), byte(nth - 1), kind}
+		return encodeLegacyFuzzOp(opIdx, methodIdx, nth, kind)
 	}
 
 	// F3: fault RemovePermissionFromRole inside UpdateRole's replaceRolePermissions.
@@ -1626,46 +1599,18 @@ func rowsHashExcludingColumns(rows []string, columns []string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// TestOpScopedAcceptableByDesign_ProjectWithTransaction_RequiresNthCallTwo is
-// the coordinator-requested split-out check (PR #2252 review) for the
-// "REST POST /api/v1/projects"/WithTransaction/[Environment] exemption above:
-// it must not accept a fault on WithTransaction call #1 (the OUTER
-// transaction wrapping the whole CreateProject) as this well-understood
-// per-environment-SAVEPOINT tradeoff — only call #2+ (a per-environment
-// SAVEPOINT) is the documented, accepted case. Red without minNthCall (or
-// with it reverted to 0): NthCall=1 would also return true here, silently
-// widening the exemption to the outer transaction fault this entry's own doc
-// comment says never even reaches this success-branch check in practice —
-// this test pins that assumption as an explicit, checked invariant rather
-// than an implicit one.
-//
-// Extended for the session-M follow-up (inbox/CORE.md's "2026-09-30
-// session-m" entry) with the requireLogSubstring cases: an Environment-only
-// diff at a qualifying NthCall must ALSO have the warning log actually
-// present — a planted bug that silently skips env seeding with no warning
-// (e.g. a swallowed error that never reaches catalog.go's log.Printf) must
-// stay a violation, not get waved through just because the diff shape
-// matches. Red without the requireLogSubstring check: the "no log" and
-// "unrelated log" cases below would both wrongly return true.
-func TestOpScopedAcceptableByDesign_ProjectWithTransaction_RequiresNthCallTwo(t *testing.T) {
-	const op = "REST POST /api/v1/projects"
-	const method = "WithTransaction"
-	const warningLog = `2026/10/02 14:13:33 Warning: project 2 (fuzz-project) created without its environment "production": fault-fuzz injected failure` + "\n"
-
-	assert.False(t, opScopedAcceptableByDesign(op, method, 1, []string{"Environment"}, warningLog),
-		"NthCall=1 (the OUTER transaction) must NOT be exempted -- only an inner per-environment SAVEPOINT fault (NthCall>=2) is the documented, accepted tradeoff")
-	assert.True(t, opScopedAcceptableByDesign(op, method, 2, []string{"Environment"}, warningLog),
-		"NthCall=2 (the first per-environment SAVEPOINT) with an Environment-only diff AND the warning log present must be exempted")
-	assert.True(t, opScopedAcceptableByDesign(op, method, 5, []string{"Environment"}, warningLog),
-		"a later per-environment SAVEPOINT (NthCall=5) must be exempted the same way as NthCall=2")
-	assert.False(t, opScopedAcceptableByDesign(op, method, 2, []string{"Environment", "Project"}, warningLog),
-		"a diff touching a table OUTSIDE the allowed set must never be exempted, regardless of NthCall or log evidence")
-	assert.False(t, opScopedAcceptableByDesign("REST POST /api/v1/other", method, 2, []string{"Environment"}, warningLog),
-		"an unrelated op must never match this op-scoped entry")
-	assert.False(t, opScopedAcceptableByDesign(op, method, 2, []string{"Environment"}, ""),
-		"EVIDENCE REQUIRED: an Environment-only diff with NO captured log output must NOT be exempted -- a silent env-seed skip (no warning logged) stays an oracle (a) violation")
-	assert.False(t, opScopedAcceptableByDesign(op, method, 2, []string{"Environment"}, "some unrelated log line\n"),
-		"EVIDENCE REQUIRED: log output present but not containing the specific warning substring must NOT be exempted")
+// TestOpScopedAcceptableByDesign_MinNthCallIsEnforced: a row with minNthCall
+// never exempts an earlier call of its method. Pinned on the invitation accept's
+// WithTransaction row (call #1 is the create transaction itself, #2 the
+// best-effort grant's savepoint). Red without the minNthCall check: the first
+// assertion would return true.
+func TestOpScopedAcceptableByDesign_MinNthCallIsEnforced(t *testing.T) {
+	assert.False(t, opScopedAcceptableByDesign(setupInvitationOpKey, "WithTransaction", 1, []string{"UserRole"}, ""),
+		"NthCall=1 is the create transaction itself and must NOT be exempted")
+	assert.True(t, opScopedAcceptableByDesign(setupInvitationOpKey, "WithTransaction", 2, []string{"UserRole"}, ""),
+		"NthCall=2 (the best-effort grant's savepoint) with a UserRole-only diff is the reviewed tradeoff")
+	assert.False(t, opScopedAcceptableByDesign(setupInvitationOpKey, "WithTransaction", 2, []string{"UserRole", "User"}, ""),
+		"a diff touching a table OUTSIDE the allowed set must never be exempted")
 }
 
 // TestOpScopedAcceptableByDesign_UnrestrictedEntriesIgnoreNthCall proves the
@@ -1682,10 +1627,10 @@ func TestOpScopedAcceptableByDesign_UnrestrictedEntriesIgnoreNthCall(t *testing.
 // TestOpScopedAcceptableByDesign_KeepSessionLookupFailure_RequiresLogEvidence
 // (#2835) proves the 3 GetSession entries (mfa/activate, mfa/disable,
 // change-password) and the 2 DeleteSessionsForUserExcept entries (mfa/disable,
-// webauthn/register/finish) all require their new log evidence, exactly like
-// the WithTransaction entry above -- a [Session, AuditEvent] diff alone must
-// not be waved through without proof the REVIEWED fallback (not some other,
-// unreviewed cause) actually produced it. Red without requireLogSubstring:
+// webauthn/register/finish) all require their new log evidence -- a
+// [Session, AuditEvent] diff alone must not be waved through without proof the
+// REVIEWED fallback (not some other, unreviewed cause) actually produced it.
+// Red without requireLogSubstring:
 // every "no log"/"unrelated log" case below would wrongly return true.
 func TestOpScopedAcceptableByDesign_KeepSessionLookupFailure_RequiresLogEvidence(t *testing.T) {
 	const keepSessionLog = "2026/10/09 17:00:00 SECURITY: change_password: could not resolve the caller's own session (fault-fuzz injected failure) -- purging ALL sessions for user 1 instead of sparing the caller's\n"

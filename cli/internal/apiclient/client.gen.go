@@ -17867,8 +17867,15 @@ type ChangePasswordResponse struct {
 	JSON400 *Error
 	JSON401 *Error
 	JSON403 *Error
-	JSON503 *AuditUnavailable
+	JSON503 *struct {
+		// Code Always 503.
+		Code    *int                    `json:"code,omitempty"`
+		Error   *ChangePassword503Error `json:"error,omitempty"`
+		Message *string                 `json:"message,omitempty"`
+		Success *bool                   `json:"success,omitempty"`
+	}
 }
+type ChangePassword503Error string
 
 // Status returns HTTPResponse.Status
 func (r ChangePasswordResponse) Status() string {
@@ -28150,7 +28157,13 @@ func ParseChangePasswordResponse(rsp *http.Response) (*ChangePasswordResponse, e
 		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
-		var dest AuditUnavailable
+		var dest struct {
+			// Code Always 503.
+			Code    *int                    `json:"code,omitempty"`
+			Error   *ChangePassword503Error `json:"error,omitempty"`
+			Message *string                 `json:"message,omitempty"`
+			Success *bool                   `json:"success,omitempty"`
+		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

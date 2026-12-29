@@ -33,6 +33,8 @@ set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+# shellcheck source=apply-plant.sh
+. "$here/apply-plant.sh"
 # Opt-in run telemetry (RUN_TELEMETRY_DIR); every tm_* call is a no-op while it is unset
 # or while the library is not next to this directory (a copy of only this directory).
 if [ -r "$here/../lib/telemetry.sh" ]; then
@@ -102,6 +104,16 @@ fi
 root=$(git -C "${root_arg:-$here}" rev-parse --show-toplevel 2>/dev/null) || { echo "oracle-health: not inside a git checkout" >&2; exit 2; }
 sha=$(git -C "$root" rev-parse --short=12 "$ref") || { echo "oracle-health: unknown ref $ref" >&2; exit 2; }
 if [ -z "$workdir" ]; then workdir=$(mktemp -d) || exit 2; fi
+# A workdir inside a git checkout makes `git apply` in the plain-export trees skip paths
+# outside the cwd subtree without failing: the plant is never applied and the entry
+# reads MISSED, a false blind-oracle verdict. Look at the nearest existing ancestor so a
+# not-yet-created path under a checkout is refused too, before anything is created.
+probe=$workdir
+while [ ! -d "$probe" ]; do probe=$(dirname "$probe"); done
+if outer=$(env -u GIT_CEILING_DIRECTORIES git -C "$probe" rev-parse --show-toplevel 2>/dev/null); then
+	echo "oracle-health: --workdir $workdir is inside the git checkout $outer: git apply would skip the plants and every entry would read MISSED; use a directory outside any checkout (default: a fresh mktemp -d)" >&2
+	exit 2
+fi
 if ! mkdir -p "$workdir" || ! workdir=$(cd "$workdir" && pwd); then
 	echo "oracle-health: cannot use workdir $workdir" >&2
 	exit 2
@@ -211,9 +223,9 @@ for id in "${ids[@]}"; do
 				[ "$control" = SKIP ] && why=$(grep -m1 -E '^\s+\S+\.go:[0-9]+: ' "$clog" | cut -c1-120)
 			else
 				patch="$entries/${OH_PATCH:-$id.patch}"
-				if [ ! -f "$patch" ] || ! (cd "$tree" && git apply --whitespace=nowarn "$patch") 2>"$plog"; then
-					planted=NOAPPLY; why="patch does not apply to $sha"
-					log "$id: $why"
+				if [ ! -f "$patch" ] || ! oh_apply_plant "$tree" "$patch" >"$plog" 2>&1; then
+					planted=NOAPPLY; why="patch does not apply to $sha (or changed no file)"
+					log "$id: $why: $(head -n 1 "$plog" 2>/dev/null | cut -c1-200)"
 				else
 					log "$id: planted defect applied ($(basename "$patch"))"
 					run_go "$tree" "$plog"; rc=$?

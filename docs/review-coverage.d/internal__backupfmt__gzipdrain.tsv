@@ -1,0 +1,1 @@
+internal/backupfmt/gzipdrain	none	-	FUZZ-MAP-LEAF-3: CapPlusOne and DrainGzip moved verbatim out of internal/backupfmt (reviewed under that package); stdlib-only leaf, backupfmt delegates to it; self-tested by gzipdrain_fuzz_test.go and its planted-narrowing test	pending
