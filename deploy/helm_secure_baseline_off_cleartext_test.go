@@ -41,7 +41,7 @@ func TestHelmSecureBaselineOffIsRefusedByTheCleartextRule(t *testing.T) {
 	}
 	err := verdict("secureBaseline.enabled=false")
 	if err == nil {
-		t.Fatal("secureBaseline.enabled=false is no longer refused by the cleartext rule: the chart now renders a listener the rule lets through, so update values.yaml, the chart README and docs/upgrading.d/helm-secure-baseline-off-refused.md")
+		t.Fatal("secureBaseline.enabled=false is no longer refused by the cleartext rule: the chart now renders a listener the rule lets through, so update values.yaml, the chart README and the docs/UPGRADING.md section \"Helm: secureBaseline.enabled=false is refused by a server image from v0.98.0\"")
 	}
 	if !strings.Contains(err.Error(), "serves cleartext") {
 		t.Errorf("secureBaseline.enabled=false is refused for another reason than cleartext: %v", err)

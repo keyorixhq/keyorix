@@ -104,8 +104,8 @@ func TestCryptoInventoryHandler_BadDatabaseTLSIsAWarning(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "database TLS settings could not be read")
 }
 
-// backedUpShamirShareFiles mirrors which share files keyfiles.Registry (the list
-// `admin backup` archives) includes; this keeps the two from drifting apart.
+// backedUpShamirShareFiles mirrors which share files keyfiles.BackupRegistry (the
+// list `admin backup` archives) includes; this keeps the two from drifting apart.
 func TestBackedUpShamirShareFiles_MatchesKeyfilesRegistry(t *testing.T) {
 	dir := t.TempDir()
 	share := func(n string) string { return filepath.Join(dir, n) }
@@ -118,7 +118,7 @@ func TestBackedUpShamirShareFiles_MatchesKeyfilesRegistry(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			enc := &config.EncryptionConfig{Enabled: true, KeyProvider: kp}
-			specs, err := keyfiles.Registry(enc, dir)
+			specs, err := keyfiles.BackupRegistry(enc, ".")
 			require.NoError(t, err)
 			// every configured share path, whatever its provider's type
 			configured := map[string]bool{}
@@ -134,6 +134,7 @@ func TestBackedUpShamirShareFiles_MatchesKeyfilesRegistry(t *testing.T) {
 				}
 			}
 			assert.Equal(t, inRegistry, backedUpShamirShareFiles(kp))
+			assert.Zero(t, backedUpShamirShareFiles(kp), "backups leave the Shamir share files out")
 		})
 	}
 }

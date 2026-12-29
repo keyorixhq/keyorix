@@ -54,7 +54,7 @@ passphrase from `generate-secrets` (`KEYORIX_MASTER_PASSWORD_FILE`).
 | 1.4 | `keyorix-server admin encryption init --config ./keyorix.yaml` | DEK generated and wrapped | `Generated and wrapped new DEK`, `Key version: v1`; exit 0 | PASS |
 | 1.5 | `keyorix-server admin migrate --config ./keyorix.yaml` | schema created | `database migrated successfully`; exit 0 | PASS |
 | 1.6 | `keyorix-server admin validate --posture --config ./keyorix.yaml` | page says "No deviations found" | `1 deviation(s) ... storage.database.insecure_disable_database_tls`, exit 1. This is the `sslmode=disable` of the test database, which the page's own error table names; with `sslmode=require` or `verify-full` it is the clean result (6.1.4 on the e2e VM) | PASS (expected deviation) |
-| 1.7 | `keyorix-server admin recovery-key rotate --config ./keyorix.yaml` | key shown once | `Recovery key generated (generation 1).` plus the banner; exit 0 | PASS |
+| 1.7 | `keyorix-server admin recovery-key rotate --config ./keyorix.yaml` (on a terminal; without one it refuses, because the key would land in a log or a pipe: add `--recovery-key-file <path>`) | key shown once | `Recovery key generated (generation 1).` plus the banner; exit 0 | PASS |
 | 1.8 | start `keyorix-server`, `curl --cacert certs/server.crt https://127.0.0.1:<port>/health` | healthy | `{"auth_rate_limit":"ok","status":"healthy",...}` | PASS |
 
 Journeys on the running server (the CLI as an operator would use it):
@@ -64,7 +64,7 @@ Journeys on the running server (the CLI as an operator would use it):
 | 1.9 | `keyorix system init` (first admin, bootstrap token), `keyorix login` | PASS |
 | 1.10 | `keyorix mfa enroll`, `keyorix mfa activate` (TOTP), then login with password and code | PASS |
 | 1.11 | `keyorix project create` x2, `keyorix secret create` x3, `keyorix secret update` x2 (three versions of secret 1) | PASS |
-| 1.12 | `keyorix user create --one-time-password` (second user), `keyorix rbac assign-role` x2, `keyorix share create --secret-id 1 --recipient-id 2 --permission read` | PASS |
+| 1.12 | `keyorix user create --one-time-password` (second user), `keyorix rbac assign-role` x2 (`--role project_admin` for the admin and `--role project_viewer` for the second user, both `--project default`: a share needs its owner to be a member of the secret's project, else HTTP 403), `keyorix share create --secret-id 1 --recipient-id 2 --permission read` | PASS |
 | 1.13 | `keyorix machine create`, `machine token issue`, `machine grant-role`; the token reads secret 1 over the API | PASS |
 | 1.14 | `keyorix project list`, `secret list`, `user list`, `share list --secret-id 1` list what was created (3 projects incl. `default`, 3 secrets, 2 users, 1 share); every secret decrypts to the value that was written | PASS |
 
@@ -112,7 +112,7 @@ Same instance as item 1 (server stopped for the anchor, key and verdicts). The d
 | 2.9 | `admin restore ... --overwrite-existing` again | refused, nothing changed | `Error: the restore target database holds data (tables with rows: ...) ... pass --replace-existing-data as well`; exit 1 | PASS |
 | 2.10 | `verify-audit` on the restored database | VALID, 44 events | `chained events: 44` | PASS |
 | 2.11 | `verify-audit --anchor ./checkpoint-export.json --checkpoint-key-file ./checkpoint.key` | VALID, anchor authenticated | exit 0 | PASS |
-| 2.12 | start the server on the restored database; admin login with password and TOTP; all three secrets decrypt to the written values (secret 1 at its latest version, three versions); share intact; machine token reads secret 1 | all work | all work | PASS |
+| 2.12 | start the server on the restored database; admin login with password and TOTP; all three secrets decrypt to the written values (secret 1 at its latest version, three versions); share intact; machine token reads secret 1 | all work | all work, except the machine token: since the restore ends the credentials it carried (sessions, tokens, machine credentials, MFA recovery codes; `--keep-credentials` keeps them) the token is refused with HTTP 401 and a new one is issued with `machine token issue`. Re-walked 2026-12-29 on `main` `9115f8a0a` ([re-walk](#7-re-walk-2026-12-29-on-main-9115f8a0a)) | PASS (token: reissue) |
 | 2.13 | `keyorix secret create` after the restore, then `keyorix audit verify --full` and `admin verify-audit` | new events chain onto the restored head | `chained events: 44 -> 54`, VALID online and offline | PASS |
 
 A restore onto a replacement host (no key files, a second empty database), a one-byte-flipped archive
@@ -746,6 +746,47 @@ The run that produced the last four rows used a copy of the script without the r
 step that could not connect) and with step 6 replaced by `keyorix audit verify --full` through a replica (step 6's
 host-side `admin verify-audit` hits the same #5994 path); the committed script still contains both, so it stops at
 the rotation step on the VM. Repeat on a host where the admin CLI can reach the chart's PostgreSQL ([#5994](https://github.com/keyorixhq/keyorix/issues/5994)).
+
+## 7. Re-walk 2026-12-29 on `main` `9115f8a0a`
+
+Session PILOT-PG-WALK-1: the pages of sections 1 to 3 and the runbooks they name, walked again from a
+clean directory on `main` at `9115f8a0a` (native `keyorix-server` and `keyorix`, PostgreSQL on loopback,
+`sslmode=disable`, no container). What changed since 2.12-2.13 was written: the audit deployment-id
+binding (#6065), the segment restart (ADR-134), `restore` of a sealed host's own backup (#5226), the
+KEK epoch and `rotate-kek`'s audit key transition, and `admin restore` ending archived credentials.
+Every row ran; the database URL came from a file outside the repository.
+
+| # | Step | Result |
+|---|---|---|
+| R-1 | `generate-secrets`, `init --storage-type postgres`, `encryption init`, `migrate`, `validate --posture`, `recovery-key rotate --recovery-key-file`, start, `/health` | works; `validate --posture` has the one expected `sslmode=disable` deviation |
+| R-2 | `system init`, login, MFA enrol and activate, 3 secrets (3 versions of one), user with one-time password, roles, share, machine token read, `audit verify --full` | works; the share needs `project_admin` for the owner (1.12 corrected) |
+| R-3 | `admin backup` beside the live server, `export-checkpoint`, `export-checkpoint-key`, offline `verify-audit` (plain, and with anchor and key) | works, VALID |
+| R-4 | `admin restore` on a replacement host into a second empty database, offline `verify-audit --anchor`, start, login, read, `audit verify --full` | works, VALID; the restore ended the sessions, the machine credential and the MFA recovery codes (2.12 corrected) |
+| R-5 | `scripts/migrate/sqlite-to-pg-check.sh`: SQLite to PostgreSQL by backup and restore, the chain, the old anchor, rollback, the kill -9 legs, and back | works after one script fix (below): `SQLITE -> POSTGRESQL MIGRATION CHECK PASSED` |
+| R-6 | key rotation, server stopped: `encryption status`, `validate`, `rotate --dry-run`, `rotate --confirm`, `rotate-kek --confirm`, then `validate`, `verify-audit`, `rotate --dry-run` | works; the new passphrase file must be mode `0600`, as the runbook says |
+| R-7 | key-rotation-runbook section 5 on the rotated database: `verify-audit` with the pre-rotation anchor and old key; with the new anchor, new key and `--previous-checkpoint-key-file` | BROKEN with the documented key-mismatch reason; VALID with `old-key signatures checked: 1`, anchor authenticated |
+| R-8 | `scripts/drills/restart-chain.sh` on PostgreSQL (plan, wrong plan digest refused, `--confirm --plan`, integrity notice on REST, CLI and gRPC, crash path, `--resume-seal`) | `RESTART-CHAIN DRILL PASSED` |
+| R-9 | `scripts/drills/backup-restore.sh` on PostgreSQL (disaster restore on a replacement host, post-backup write absent, archived machine token revoked, chain VALID) | `BACKUP/RESTORE DRILL PASSED` |
+| R-10 | `scripts/drills/key-rotation.sh` on PostgreSQL (kill-9 rotations, `rotate-kek`, pre-rotation archive restored with the old passphrase, provider migrations, DEK epoch fence and stale host) | `KEY ROTATION DRILL PASSED` after one script fix (below); the older-admin-binary leg is skipped without `DRILL_OLD_SERVER_BIN` (a v0.96.x binary) |
+| R-11 | `scripts/drills/kek-archive.sh` on PostgreSQL (archives before and after `rotate-kek`, refused restores, restore under the new passphrase) | `KEK ARCHIVE DRILL PASSED` after one script fix (below) |
+
+Corrections this walk made to this page: 1.7 (a terminal, or `--recovery-key-file`), 1.12 (the project
+roles a share needs), 2.12 (the machine token does not survive a restore). The same restore note was
+added to [SELF_HOSTING.md](../SELF_HOSTING.md#5-backup-and-restore). Three drill scripts had drifted from
+the product, and each was fixed in its own commit:
+
+- The migration drill asserted that `keys/` was empty after `admin restore --recover`, but `dek.lock` is
+  in every install: the check ignores that file now, and still fails on a key file, a staged
+  `*.restoring-*` file or the journal.
+- `kek-archive.sh` asserted that a refused restore leaves the audit chain unchanged. A refused restore
+  records one `admin.restore_refused` event, so the drill now asserts exactly one new event per refusal.
+- `key-rotation.sh` step E pinned `dek.rotation_protocol` to 2, but the binary records its current
+  protocol. The drill reads the recorded value and derives the older-binary check and the "newer
+  protocol" stand-in from it. That stand-in sits in the older-binary leg, which was skipped here, so it
+  has not run.
+
+Not run here, and unchanged under "Still pending": the container and kind legs (pending e2e VM), and
+the key-rotation older-admin-binary leg (needs a v0.96.x `keyorix-server`).
 
 ## Existing drills, run on PostgreSQL in the same session
 

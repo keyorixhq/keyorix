@@ -3,7 +3,7 @@
 // and deterministic: SARIF in, Go source and TSV out, no network, no model
 // calls, no timestamps. Generated harnesses are UNTRUSTED leads: each one
 // starts with f.Skip and stays inert until a human fills the fixture and the
-// oracle and deletes that line. See docs/sast2fuzz-design.md.
+// oracle and deletes that line. See docs/fuzzing/sast2fuzz.md.
 package sast2fuzz
 
 import (

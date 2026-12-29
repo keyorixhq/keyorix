@@ -1009,6 +1009,39 @@ line `Schema compatibility floor: re-checked every …` states the effective val
 The check cannot be turned off: the maximum bounds how long an old replica can
 keep serving after a newer one declared the schema unsafe for it.
 
+### `storage.encryption.insecure_disable_encryption_at_rest`
+
+`storage.encryption.insecure_disable_encryption_at_rest` (bool, default `false`) lets
+`keyorix-server` start with `storage.encryption.enabled` false or not set. Without it the
+server refuses to start (exit 78, `encryption at rest: ...`) and
+`keyorix-server admin diagnose` prints `[FAIL] encryption at rest`.
+
+```yaml
+storage:
+  encryption:
+    enabled: false
+    insecure_disable_encryption_at_rest: true
+```
+
+With encryption off, the database stores these in clear: secret values, dynamic-secret admin
+DSNs, dynamic-secret lease credentials and notification channel URLs. MFA enrolment is
+refused. Anyone who can read the database file or a backup of it can read all of them.
+
+Set the key only for development and tests, or for an existing install whose database was
+created without encryption (see the upgrade note *The server refuses to start with encryption
+off*). Setting it changes nothing else: the server still logs
+`WARNING: storage.encryption.insecure_disable_encryption_at_rest is in effect` at every start
+and records the setting in the audited security posture. With `enabled: true` the key has no
+effect, and the server logs a warning asking you to remove it.
+
+With `storage.encryption.enabled` false, secrets and tokens are stored in plaintext, and the
+server starts only with this key set. Use that state for local development, tests, or an
+existing unencrypted database you have not yet migrated, not for data you need to protect: for a
+new install set `storage.encryption.enabled: true` and run `keyorix-server admin encryption init`.
+
+`admin` commands (`admin encryption init`, `admin migrate`, `admin validate`, ...) load a
+config with encryption off whether or not the key is set; only the server start refuses.
+
 ## Encryption & KEK providers
 
 Envelope encryption (ADR-004): a per-process **DEK** encrypts secrets/tokens and
@@ -3137,20 +3170,27 @@ Two SAML-only opt-outs, both off by default:
 
 ### Offboarding an SSO / JIT account
 
-**Disabling a user at the IdP, or deactivating them over SCIM, does not offboard a JIT or
-SSO-claimed account.** Do not tell a customer that SSO or SCIM "handles offboarding" for
-these accounts. What is true today:
+**Disabling a user at the IdP does not offboard a JIT or SSO-claimed account, and a SCIM
+deactivation does not either unless the provider has opted in** (`sso.providers[].scim_offboarding`,
+default `false`, see [below](#ssoprovidersscim_offboarding)). Do not tell a customer that SSO
+or SCIM "handles offboarding" for these accounts without that key. What is true today:
 
 - **SCIM-managed accounts are offboarded.** For an account SCIM provisioned, a SCIM
   `active=false` or `DELETE` revokes every session and every PAT in the same transaction
   (SCIM-3 and SCIM-4 in the threat model, pinned by `TestUpdateSCIMUser_DeactivateRevokesPATs`
   and `TestDeprovisionSCIMUser_RevokesSessionAndPAT`). Nothing below applies to them.
-- **Group 1: `sso:` accounts are not SCIM-managed.** An account created just-in-time by an
-  SSO sign-in, or a native account claimed by one, carries `external_id`
-  `sso:<provider>:<sub>`. Every SCIM entry point refuses it (decision #3493), so a SCIM
-  deactivation or `DELETE` for it changes nothing and revokes nothing. This includes users
-  at a customer that runs SCIM, if they signed in through SSO before the SCIM push reached
-  them.
+- **Group 1: `sso:` accounts are not SCIM-managed, unless the provider opts in.** An
+  account created just-in-time by an SSO sign-in, or a native account claimed by one,
+  carries `external_id` `sso:<provider>:<sub>`. By default every SCIM entry point refuses it
+  (decision #3493), so a SCIM deactivation or `DELETE` for it changes nothing and revokes
+  nothing. This includes users at a customer that runs SCIM, if they signed in through SSO
+  before the SCIM push reached them. With `sso.providers[].scim_offboarding: true` on the
+  provider that owns the account, SCIM `active=false` (`PUT` or `PATCH`) and `DELETE` do
+  deactivate or delete it and revoke its sessions, step-up grants and PATs; nothing else
+  about it is writable over SCIM (no email or `displayName` change, no reactivation, no
+  group membership, and the last administrator is never deactivated). The key is per
+  provider and off by default, so an upgraded install behaves as before until an operator
+  sets it. Details: [`sso.providers.scim_offboarding`](#ssoprovidersscim_offboarding).
 - **Group 2: an SSO-only install gets no IdP-driven offboarding at all.** Nothing at the IdP
   reaches Keyorix: there is no SCIM push, no back-channel logout, no single logout and no
   scheduled re-check of the IdP account. Disabling the user at the IdP only stops their
@@ -3170,7 +3210,8 @@ these accounts. What is true today:
   user logging out at the IdP, or an administrator killing their IdP session, does not end
   the Keyorix session.
 
-For groups 1 to 3, the credentials stay valid until one of these happens:
+For groups 1 to 3 (for group 1, when the provider has not set `scim_offboarding`), the
+credentials stay valid until one of these happens:
 
 - a Keyorix administrator suspends, deactivates or deletes the user (below). This is the only
   complete step: it blocks the local login of an SSO-linked administrator too, and revokes
@@ -3181,12 +3222,17 @@ For groups 1 to 3, the credentials stay valid until one of these happens:
   as a weakened setting; see [session](#session)). It is the existing install-wide key and caps
   every session, native and SSO alike; there is no SSO-only key yet
   (`sso.session_absolute_ttl` is only proposed, see below). It bounds sessions only, not PATs
-  and not the local password.
+  and not the local password;
+- for group 1 only, the IdP pushes a SCIM deactivation or `DELETE` and the provider has
+  `scim_offboarding: true`.
 
 What an operator must do today:
 
 1. Make "disable the account in Keyorix" a step of the leaver process, for every `sso:`
-   account (commands below). Do not rely on the IdP, or on SCIM, for these accounts.
+   account (commands below). Do not rely on the IdP for these accounts, nor on SCIM unless
+   the provider sets `scim_offboarding: true` and the IdP actually pushes the deactivation
+   (an SSO-only install has no SCIM push, and an SSO-linked global administrator keeps local
+   sign-in either way).
 2. For an SSO-linked global administrator, whose local sign-in stays open, there is no
    setting or command that removes it while the user stays active: `keyorix user
    force-password-reset` is **not** a mitigation (the user still authenticates and then sets
@@ -3194,12 +3240,16 @@ What an operator must do today:
 3. Keep `session.absolute_ttl` at its 12h default or lower (do not set it to `"0"`), and give
    PATs of SSO users short expiries.
 
-What is planned, none of it implemented yet (design:
-[jit-offboarding.md](design/jit-offboarding.md), follow-ups F1 to F4): a per-provider opt-in
-for SCIM to deactivate `sso:` accounts, an SSO session and PAT bound measured from the last
-IdP sign-in (`sso.session_absolute_ttl`, `sso.pat_max_idp_age`), refusing local login for
-`sso:` accounts, and OIDC back-channel logout. Each needs a product decision recorded in the
-design note (NA-1 to NA-3) before it is built.
+Of the four follow-ups in [jit-offboarding.md](design/jit-offboarding.md), two are built and
+two are not:
+
+- built: the per-provider opt-in for SCIM to deactivate and delete `sso:` accounts (F2,
+  `sso.providers[].scim_offboarding`), and refusing local sign-in for `sso:` accounts that
+  hold no global administrator role (F3, group 3 above);
+- not built, nothing in the server reads or implements them: a bound on an SSO session and
+  PAT measured from the last IdP sign-in (F1: `sso.session_absolute_ttl`,
+  `sso.pat_max_idp_age`) and OIDC back-channel logout (F4). Do not plan a leaver process
+  around either.
 
 The inactivity sweep (`keyorix user suspend-inactive --days N`, `SuspendInactiveUsers`) is
 **not scheduled**: nothing in the server runs it (its only caller is the on-demand
@@ -3392,6 +3442,38 @@ provider whose name contains `:` or is another provider's name followed by `:`.
 Turn it on when your IdP pushes SCIM deactivations and you want them to offboard SSO
 users. Keep it off when the SCIM token is less trusted than the IdP itself: with it on,
 whoever holds the token can disable these accounts.
+
+### `sso.providers.insecure_idp_administers_email`
+
+`sso.providers[].insecure_idp_administers_email` (bool, default `false`) says that this
+identity provider administers the email addresses it asserts, so an address it sends
+without proof of verification may still be stored on an account it creates just in time.
+
+```yaml
+sso:
+  providers:
+    - name: okta
+      auto_provision: true
+      insecure_idp_administers_email: true
+```
+
+With the key off (the default), an account that `auto_provision` creates from an
+assertion whose email is not verified gets **no email of record**: the provider and
+subject alone identify it. "Not verified" means an OIDC id_token without
+`email_verified: true` (several enterprise IdPs omit the claim), or any SAML assertion
+from a provider without `insecure_trust_saml_asserted_email`. An administrator can set
+the address later (`keyorix user update`). Without this rule, an IdP user whose token
+carried a colleague's address held that address in Keyorix, and its real owner could no
+longer get an account or bind one by it.
+
+With the key on, the asserted address is stored on the new account, as before this key
+existed. Turn it on only when users cannot choose or change their own address at the IdP.
+
+The key never lets an unverified address find or bind an existing account; only a
+verified email does that, once, for an account with no SSO owner (see "SSO account
+binding" in the upgrade note `docs/UPGRADING.md` section 6zzzzzz). With the key on,
+the server logs a `SECURITY:` line at start-up naming the setting, and it is reported
+among the insecure settings in effect.
 
 ## membership
 

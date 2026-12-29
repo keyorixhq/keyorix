@@ -377,6 +377,10 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 	// difference since the previous start.
 	coreService.ReconcileSecurityPostureSnapshot(ctx, securityPostureSnapshot(cfg))
 
+	// AGENT-TOKEN-CLAMP-1: lower agent tokens stored before the 90-day ceiling to it
+	// (idempotent, replica-safe; a failure is logged and retried at the next start).
+	coreService.ReconcileAgentTokenLifetimes(ctx)
+
 	// Start every background scheduler exactly once, regardless of which of
 	// HTTP/gRPC is enabled (#G12) — see startSchedulers' doc comment.
 	// ADR-126 private-ca: open (first start: create) the CA before anything is served.

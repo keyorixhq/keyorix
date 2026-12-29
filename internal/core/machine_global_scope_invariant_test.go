@@ -1,6 +1,6 @@
 // machine_global_scope_invariant_test.go — guards a structural invariant that
 // #1573's investigation leaned on to classify ten attribution fields as
-// unreachable by any machine identity (see docs/adr-091-machine-global-scope-attribution.md):
+// unreachable by any machine identity (see docs/adr-091-machine-createdby-attribution-classification.md):
 // a machine identity can never hold a role grant at global scope (ProjectID 0).
 //
 // The invariant holds because AssignMachineRole's machineInProject check

@@ -1,0 +1,1 @@
+internal/docsdrift/code_comment_doc_refs_test.go	**/*.go,**/*.sh,docs/**/*.md,internal/docsdrift/testdata/comment_doc_refs_exceptions.d/*.tsv,!**	comments of every Go and shell file in the tree, checked for docs/*.md paths that must exist, plus its exception files

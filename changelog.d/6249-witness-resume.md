@@ -1,0 +1,3 @@
+### Fixed
+
+- `admin encryption rotate-kek` and `migrate-provider` on SQLite: when the host witness `.audit-highwater-witness` could not be rewritten under the new checkpoint key right after the key change (a failed write, or a crash between the database step and the file write), it stayed under the old key and `verify-audit --checkpoint-key-file <new key>` read INDETERMINATE until a later checkpoint advanced the mark. The command now retries the write after the key change and prints a WARNING if the witness still claims the old key, and the server rewrites such a witness at its next start (#6114).

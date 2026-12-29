@@ -135,6 +135,59 @@ func resolve(baseDir, path string) string {
 //     permission self-check callable at signing time, or in `trust-keygen`
 //     itself), not silently accepted as equivalent to the exclusions above.
 func Registry(enc *config.EncryptionConfig, baseDir string) ([]securefiles.FilePermSpec, error) {
+	return registry(enc, baseDir, true)
+}
+
+// BackupRegistry is Registry without the Shamir share files: the key-file set
+// `admin backup` archives and `admin restore` installs, in the same order.
+// Shares are never archived (FABLE-INFOSEC-CLAIMS-1 D-A): split custody is the
+// reason to choose the shamir provider, and an archive holding threshold-many
+// shares would rebuild the KEK on its own. Restore therefore needs the shares
+// already present on the target (ShamirSharePaths), as a KMS key must be.
+//
+// What the rest of the set is, per provider, and why archiving it is safe:
+// the wrapped DEK opens only with the KEK; the password provider's salt is
+// public input to an Argon2id derivation that still needs the passphrase; a
+// tpm/aws-kms/gcp-kms/azure-kms wrapped-KEK blob opens only with that TPM or
+// KMS key, which is never in the archive. The file, env and exec providers
+// put nothing in the set (see Registry), so their KEK is never archived.
+func BackupRegistry(enc *config.EncryptionConfig, baseDir string) ([]securefiles.FilePermSpec, error) {
+	return registry(enc, baseDir, false)
+}
+
+// ShamirSharePaths returns the full path of every configured Shamir share file
+// of the primary key provider and its fallbacks (only those of type "shamir",
+// as Registry), deduplicated, in Registry order.
+func ShamirSharePaths(enc *config.EncryptionConfig, baseDir string) ([]string, error) {
+	if enc == nil {
+		return nil, nil
+	}
+	var paths []string
+	seen := make(map[string]bool)
+	providers := append([]config.KeyProviderConfig{enc.KeyProvider}, enc.KeyProvider.Fallbacks...)
+	for i := range providers {
+		if providers[i].Type != "shamir" {
+			continue
+		}
+		for j, share := range providers[i].ShamirShareFiles {
+			if share == "" {
+				continue
+			}
+			clean, err := SafePath(fmt.Sprintf("shamir share file [%d]", j), share)
+			if err != nil {
+				return nil, err
+			}
+			full := resolve(baseDir, clean)
+			if !seen[full] {
+				seen[full] = true
+				paths = append(paths, full)
+			}
+		}
+	}
+	return paths, nil
+}
+
+func registry(enc *config.EncryptionConfig, baseDir string, withShares bool) ([]securefiles.FilePermSpec, error) {
 	if enc == nil {
 		return nil, nil
 	}
@@ -190,7 +243,7 @@ func Registry(enc *config.EncryptionConfig, baseDir string) ([]securefiles.FileP
 				return nil, err
 			}
 		}
-		if kp.Type == "shamir" {
+		if withShares && kp.Type == "shamir" {
 			for j, share := range kp.ShamirShareFiles {
 				label := fmt.Sprintf("shamir share file [%d]", j)
 				if err := add(label, share, true); err != nil {

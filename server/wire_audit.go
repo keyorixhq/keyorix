@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 
@@ -78,6 +79,11 @@ func wireAuditHighWaterWitness(cw *coreWiring) error {
 	// into it and reads it back (wire_audit_anchor.go, #5249).
 	if cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite" {
 		coreService.SetAuditHighWaterWitnessPath(auditHighWaterWitnessPathFor(cfg.Storage.Database.Path))
+		// CompleteAuditKeyTransition ran before the path was set: a witness a
+		// key change left under the old key is mirrored now (#6114).
+		if _, err := coreService.MirrorAuditWitnessAfterKeyChange(context.Background()); err != nil {
+			log.Printf("audit high-water: %v", err)
+		}
 	}
 	return nil
 }
