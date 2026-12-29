@@ -12,3 +12,6 @@
   as the state's seal discontinuity (#6098).
 - Audit integrity notice: a malformed seal line gives the "cannot be authenticated"
   notice, and `GET /api/v1/audit/verify` sets `reason` for a `restarted` chain (#6100).
+- `rotate-kek`: the audit key change resolves `storage.database.path` (a `file:` URI or a
+  DSN suffix) to the file the server opens before it derives the host witness path, as
+  the server does; the guard allowance that covered the raw call site is removed (#6165).
