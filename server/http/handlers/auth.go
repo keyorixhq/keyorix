@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -134,12 +135,22 @@ func (h *AuthHandler) returnLoginSlot(ctx context.Context, s loginSlot) {
 // returned as an error, or a faulted correct password would be cheaper than a
 // wrong one (#2880, #3048). The password twin of verifyMFALoginReleasingOnPanic
 // (mfa.go) and finishWebAuthnLoginReleasingOnPanic (webauthn.go).
+//
+// A pre-verdict panic is also audited (LOGIN-LOCK-PANIC-1): the same
+// auth.login_error record the error kind writes (LogAuthNotEvaluated), so an
+// operator sees the attempt the Recovery 500 answered. The answer itself stays
+// that generic 500: it says nothing about the credential, which was never
+// compared. Core denies every post-verdict password-login panic as its error
+// (the lock re-check and the failure count since LOGIN-LOCK-PANIC-1), so one
+// reaching here is a new, unreviewed call and is re-raised unchanged.
 func (h *AuthHandler) loginReleasingOnPanic(ctx context.Context, req *core.LoginRequest, slot loginSlot) (session *models.Session, user *models.User, identity core.UserIdentity, lc *core.LoginCompletion, err error) {
 	ctx, verdict := core.WithLoginVerdict(ctx)
 	defer func() {
 		if rec := recover(); rec != nil {
 			if !verdict.Reached() {
 				h.returnLoginSlot(ctx, slot)
+				cause := fmt.Errorf("storage panic before the password was compared: %v", rec)
+				goSafe(func() { h.coreService.LogAuthNotEvaluated(context.Background(), req.Username, req.IPAddress, cause) }) // #nosec G118
 			}
 			panic(rec)
 		}

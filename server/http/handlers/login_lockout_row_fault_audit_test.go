@@ -16,7 +16,8 @@ import (
 // LOGIN-LOCK-PANIC-1. A fault on the account's lockout row during a password
 // login (the lock re-check after a correct password, the failure count after a
 // wrong one: the same WithTransaction and LockUserForUpdate) must be audited
-// the same either way.
+// the same either way, and a panic before the password is compared, still
+// answered with the Recovery 500, must leave an audit record of the attempt.
 
 // loginAuditRows returns the event type and message of every auth.login* audit
 // row in env, oldest first.
@@ -57,4 +58,29 @@ func TestLogin_LockoutRowFaultIsAuditedTheSameForBothPasswords(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestLogin_PreVerdictPanicIsAuditedAsNotEvaluated: GetUserByUsername panics
+// before any password is compared. The answer stays the generic Recovery 500
+// (no credential was checked, so it says nothing about one) and the slot is
+// returned (#6246), and the attempt now leaves the auth.login_error record its
+// error kind leaves, not nothing.
+func TestLogin_PreVerdictPanicIsAuditedAsNotEvaluated(t *testing.T) {
+	audit := func(kind faultstorage.FaultKind) (code int, types, messages []string, slots int64) {
+		env := newLockoutOracleEnv(t)
+		env.fs.Arm(&faultstorage.FaultSpec{Method: "GetUserByUsername", NthCall: 1, Kind: kind, Err: errArmedPanicValue})
+		w := env.postLogin(t, lockoutOracleTestPassword)
+		httpx.DrainBackgroundGoroutines()
+		require.True(t, env.fs.Fired())
+		types, messages = loginAuditRows(t, env)
+		return w.Code, types, messages, loginAttemptRows(t, env.db)
+	}
+	eCode, eTypes, eMsgs, eSlots := audit(faultstorage.KindError)
+	pCode, pTypes, pMsgs, pSlots := audit(faultstorage.KindPanic)
+	require.Equal(t, http.StatusUnauthorized, eCode, "calibration: the error kind is ErrLoginNotEvaluated")
+	assert.Equal(t, http.StatusInternalServerError, pCode, "a pre-verdict panic keeps the generic Recovery 500")
+	assert.Zero(t, eSlots)
+	assert.Zero(t, pSlots, "the slot is returned before the verdict (#6246)")
+	assert.Equal(t, eTypes, pTypes, "the panic must leave the audit record its error kind leaves")
+	assert.Equal(t, eMsgs, pMsgs)
 }
