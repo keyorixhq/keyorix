@@ -223,8 +223,12 @@ else
     srv_stop "$E"
     epoch_old="$(epoch_now)"
     [ -n "$epoch_old" ] && [ "${epoch_old#rotating:}" = "$epoch_old" ] || fail "no settled DEK epoch after the first server run (read '$epoch_old')"
-    [ "$(pg_sql query "SELECT value FROM system_metadata WHERE key='dek.rotation_protocol'")" = 2 ] \
-        || fail "the first server run did not record dek.rotation_protocol 2"
+    # The marker holds the binary's DEK rotation protocol (it moves with the code: read it, never pin it).
+    proto="$(pg_sql query "SELECT value FROM system_metadata WHERE key='dek.rotation_protocol'")"
+    case "$proto" in
+        ''|*[!0-9]*) fail "the first server run did not record dek.rotation_protocol (read '$proto')" ;;
+    esac
+    [ "$proto" -ge 2 ] || fail "the first server run recorded dek.rotation_protocol $proto (want >= 2)"
 
     step "E. a second host holding a COPY of the pre-rotation key set"
     cp -R "$dE" "$DRILL_DIR/$F"
@@ -286,7 +290,7 @@ else
             || { cat "$DRILL_DIR/old-rotate.log" >&2; fail "the older admin binary was refused (the runbook says it is not)"; }
         grep -qF 'DEK rotated successfully' "$DRILL_DIR/old-rotate.log" || { cat "$DRILL_DIR/old-rotate.log" >&2; fail "the older binary did not report a rotation"; }
         [ "$(epoch_now)" = "$epoch_pre" ] || fail "the older binary moved the DEK epoch (the runbook says it leaves it on the old DEK)"
-        [ "$(pg_sql query "SELECT value FROM system_metadata WHERE key='dek.rotation_protocol'")" = 2 ] \
+        [ "$(pg_sql query "SELECT value FROM system_metadata WHERE key='dek.rotation_protocol'")" = "$proto" ] \
             || fail "the older binary changed dek.rotation_protocol"
         ok "older binary rotated without a refusal and left the epoch (and the protocol marker) as they were"
 
@@ -317,8 +321,8 @@ else
         srv_stop "$E"
         ok "epoch recorded again ($(epoch_now)); data, logins and tokens intact"
 
-        step "E. a recorded rotation protocol newer than the binary's (stand-in: the drill writes 3 by SQL)"
-        pg_sql exec "UPDATE system_metadata SET value = '3' WHERE key = 'dek.rotation_protocol'"
+        step "E. a recorded rotation protocol newer than the binary's (stand-in: the drill writes $((proto + 1)) by SQL)"
+        pg_sql exec "UPDATE system_metadata SET value = '$((proto + 1))' WHERE key = 'dek.rotation_protocol'"
         epoch_pre="$(epoch_now)"
         if inst_admin "$E" encryption rotate --confirm >"$DRILL_DIR/proto-rotate.log" 2>&1; then
             fail "the current binary rotated a database recording a newer rotation protocol"
@@ -328,7 +332,7 @@ else
         grep -qF '(nothing was changed)' "$DRILL_DIR/proto-rotate.log" || fail "the protocol refusal does not say nothing was changed"
         [ "$(epoch_now)" = "$epoch_pre" ] || fail "the refused rotation changed the DEK epoch"
         out="$(inst_admin "$E" encryption rotate --dry-run 2>&1)" || { echo "$out" >&2; fail "the dry run did not complete with a newer protocol recorded"; }
-        pg_sql exec "UPDATE system_metadata SET value = '2' WHERE key = 'dek.rotation_protocol'"
+        pg_sql exec "UPDATE system_metadata SET value = '$proto' WHERE key = 'dek.rotation_protocol'"
         ok "rotate refused on the recorded protocol, nothing changed; dry run completes"
     fi
 fi

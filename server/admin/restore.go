@@ -17,7 +17,9 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -218,6 +220,14 @@ func runAdminRestore(cmd *cobra.Command, args []string) error {
 	// --anchor-dir equal to the database directory must be refused first.
 	if !restoreRecover {
 		if err := refuseRestoreIntoAnchorDirs(cfg); err != nil {
+			return err
+		}
+	}
+
+	// Before anything is created or removed: the Shamir shares are not in the
+	// archive, so the KEK can only be rebuilt from the ones on this host.
+	if !restoreRecover {
+		if err := refuseMissingShamirShares(cfg); err != nil {
 			return err
 		}
 	}
@@ -462,6 +472,9 @@ func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) 
 	keyFiles := manifest.KeyFiles
 	if i := unusedArchivedSaltIndex(cfg, len(keyFiles), func(i int) string { return keyFiles[i].OriginalPath }); i >= 0 {
 		keyFiles = slices.Delete(slices.Clone(keyFiles), i, i+1)
+	}
+	if keyFiles, err = withoutArchivedShamirShares(cfg, keyFiles, targetKeyPaths); err != nil {
+		return err
 	}
 	if err := validateKeyFileSetV2(keyFiles, targetKeyPaths); err != nil {
 		return err
@@ -1612,12 +1625,14 @@ func missingDirs(dir string) []string {
 }
 
 // expectedKeyFilePaths re-derives the CURRENT (restore-target) config's
-// key-material paths via the same registry `admin audit`/`admin backup` use.
-// keyfiles.Registry's required entries (salt, DEK, provider wrapped-key,
-// shamir shares) are included unconditionally regardless of whether the file
-// currently exists on disk -- exactly what a fresh/empty data dir needs.
+// key-material paths via the same registry `admin backup` archives from.
+// keyfiles.BackupRegistry's required entries (salt, DEK, provider wrapped-key)
+// are included unconditionally regardless of whether the file currently
+// exists on disk -- exactly what a fresh/empty data dir needs. Shamir share
+// files are not among them: restore never writes them and needs them present
+// (refuseMissingShamirShares).
 func expectedKeyFilePaths(cfg *config.Config) ([]string, error) {
-	specs, err := keyfiles.Registry(&cfg.Storage.Encryption, ".")
+	specs, err := keyfiles.BackupRegistry(&cfg.Storage.Encryption, ".")
 	if err != nil {
 		return nil, fmt.Errorf("build key-file registry: %w", err)
 	}
@@ -1825,4 +1840,64 @@ func fsyncDir(dir string) error {
 	}
 	defer d.Close() //nolint:errcheck
 	return d.Sync()
+}
+
+// refuseMissingShamirShares refuses a restore whose config names Shamir share
+// files that are missing (or empty, or not regular files) on this host.
+// `admin backup` never archives the shares (keyfiles.BackupRegistry), so the
+// restored DEK can only be unwrapped with shares the holders put in place,
+// as a KMS key must exist for a KMS-wrapped install. Checked before restore
+// takes its locks, so a refusal leaves the target as it was.
+func refuseMissingShamirShares(cfg *config.Config) error {
+	shares, err := keyfiles.ShamirSharePaths(&cfg.Storage.Encryption, ".")
+	if err != nil {
+		return fmt.Errorf("admin restore: %w", err)
+	}
+	var missing []string
+	for _, p := range shares {
+		if fi, serr := os.Stat(p); serr != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("admin restore: %d of the %d Shamir share file(s) this config names (storage.encryption.key_provider "+
+		"shamir_share_files) are missing or empty on this host: %s. Backup archives do not carry the shares, so the "+
+		"restored keys open only with shares already in place (nothing was changed). Have the share holders put each "+
+		"share at its configured path, then run the restore again", len(missing), len(shares), strings.Join(missing, ", "))
+}
+
+// withoutArchivedShamirShares drops the key files an archive written before
+// shares were left out of backups carries for this config's Shamir shares:
+// an entry at one of the configured share paths, or one the target does not
+// expect (not in target) whose SHA-256 matches a share file on this host (the
+// holders may keep the shares at other paths than the source host did). They
+// are not installed: restore uses the shares on this host
+// (refuseMissingShamirShares has checked them), and installing archived ones
+// would put them back together on one disk. Each skip is logged. The signed
+// manifest stays as archived. Errors only on an unsafe configured share path.
+func withoutArchivedShamirShares(cfg *config.Config, keyFiles []backupfmt.KeyFileEntry, target []string) ([]backupfmt.KeyFileEntry, error) {
+	shares, err := keyfiles.ShamirSharePaths(&cfg.Storage.Encryption, ".")
+	if err != nil || len(shares) == 0 {
+		return keyFiles, err
+	}
+	liveHashes := map[string]bool{}
+	for _, p := range shares {
+		if data, rerr := secretenv.ReadRegularFile("Shamir share", p); rerr == nil && len(data) > 0 {
+			sum := sha256.Sum256(data)
+			liveHashes[hex.EncodeToString(sum[:])] = true
+		}
+	}
+	out := make([]backupfmt.KeyFileEntry, 0, len(keyFiles))
+	for _, kf := range keyFiles {
+		if slices.Contains(shares, kf.OriginalPath) ||
+			(!slices.Contains(target, kf.OriginalPath) && liveHashes[strings.ToLower(kf.SHA256)]) {
+			fmt.Fprintf(os.Stderr, "restore: not installing the archived Shamir share file %s: this archive predates backups "+
+				"leaving shares out; the share on this host is used. Treat this archive as key material\n", kf.OriginalPath)
+			continue
+		}
+		out = append(out, kf)
+	}
+	return out, nil
 }
