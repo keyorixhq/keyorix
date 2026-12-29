@@ -55,6 +55,13 @@ import (
 //	8 prune with a zero before     9 prune with before = one of 4 offsets (x%4)
 //	10 relay: key = relayKeys[arg%len], at = now / now-5m / now+1s by (arg/len)%3
 //	11 check only
+//	12 admit login attempt        13 admit password reset      14 admit SSO begin
+//
+// An admit (AUTH-BUDGET-EXACT-1) is the exact-budget path every handler takes. The oracle's
+// rule: it is admitted iff the source is not limited at that instant (an empty source is
+// always admitted and stores nothing); an admitted attempt is one more counted row (a login
+// admit is a reservation op 4 can release); a refused one leaves NO row behind, so the
+// stored-row count and key set after it equal the ledger's.
 //
 // No bcrypt / KDF; the world is one in-memory SQLite per process, emptied per
 // input. Not covered: the in-memory fallback used while storage is failing
@@ -88,6 +95,32 @@ func FuzzAuthBudgetLedger(f *testing.F) {
 	}
 	f.Add(append(sso19, 11, 0))                                       // 19: still open
 	f.Add([]byte{10, 0, 10, 4, 10, 8, 10, 12, 10, 20, 10, 24, 11, 0}) // relay variants
+	// Admit (CORE-AUTHZ-LOWS-1): the exact-budget path. 12 admits of one source across its
+	// spellings: 10 admitted, 2 refused with nothing left behind, then limited.
+	adm := make([]byte, 0, 26)
+	for a := range 12 {
+		adm = append(adm, 12, byte(a%4))
+	}
+	f.Add(append(adm, 11, 0))
+	// A refused admit must not spend the budget again: a slot released after the refusals
+	// reopens exactly one place.
+	rel := make([]byte, 0, 40)
+	for range 11 {
+		rel = append(rel, 12, 0)
+	}
+	f.Add(append(rel, 4, 0, 12, 0, 12, 0, 11, 0))
+	adm5 := make([]byte, 0, 24)
+	for range 6 {
+		adm5 = append(adm5, 13, 0) // password reset: 5 admitted, the 6th refused
+	}
+	f.Add(append(adm5, 5, 5, 13, 0, 11, 0)) // the window passes: admitted again
+	adm20 := make([]byte, 0, 48)
+	for range 21 {
+		adm20 = append(adm20, 14, 4) // SSO: 20 admitted, the 21st refused
+	}
+	f.Add(append(adm20, 11, 0))
+	f.Add([]byte{12, 12, 13, 12, 14, 12, 12, 10, 11, 0})                                                // empty source and a non-IP source
+	f.Add([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 7, 0, 12, 0, 11, 0}) // admit at the instant the oldest leaves the window
 
 	w := authBudgetWorldInit(f)
 	f.Fuzz(func(t *testing.T, prog []byte) { authBudgetProgram(t, w, prog) })
@@ -280,7 +313,7 @@ func authBudgetProgram(t *testing.T, w *authBudgetWorldT, prog []byte) {
 	}
 
 	for i := 0; i+1 < len(prog) && i/2 < authBudgetMaxOps; i += 2 {
-		op, arg := prog[i]%12, int(prog[i+1])
+		op, arg := prog[i]%15, int(prog[i+1])
 		src := authBudgetSources[arg%len(authBudgetSources)]
 		x := arg / len(authBudgetSources)
 		step := i / 2
@@ -374,6 +407,39 @@ func authBudgetProgram(t *testing.T, w *authBudgetWorldT, prog []byte) {
 				add(rk.budget, rk.bucket, at)
 			}
 		case 11:
+		case 12, 13, 14:
+			budget := [...]string{"login", "pwreset", "sso"}[op-12]
+			want := src.bucket == "" || !limited(budget, src.bucket)
+			var (
+				got bool
+				id  uint
+			)
+			switch op {
+			case 12:
+				var reserved bool
+				id, reserved, got = c.AdmitLoginAttempt(ctx, src.text)
+				if reserved != (got && src.bucket != "") {
+					t.Fatalf("step %d (%s): admit reserved=%v admitted=%v for source %q", step, what, reserved, got, src.text)
+				}
+			case 13:
+				got = c.AdmitPasswordResetAttempt(ctx, src.text)
+			case 14:
+				got = c.AdmitSSOBeginAttempt(ctx, src.text)
+			}
+			if got != want {
+				t.Fatalf("step %d (%s): %s admit(%q)=%v, ledger=%v (now %s)", step, what, budget, src.text, got, want, clock.Format(time.RFC3339Nano))
+			}
+			if got && src.bucket != "" {
+				r := add(budget, src.bucket, clock)
+				if op == 12 {
+					if id == 0 {
+						t.Fatalf("step %d (%s): admit returned a zero handle", step, what)
+					}
+					r.handle = len(handles) + 1
+					handles = append(handles, r)
+					ids[r] = id
+				}
+			}
 		}
 		check(step, what)
 	}
