@@ -286,14 +286,23 @@ func (c *KeyorixCore) budgetReserve(ctx context.Context, b authBudget, key strin
 // recording anything once key has spent its fallback limit: a refused request
 // then never sits in the bounded window beside the admitted ones, where a
 // concurrent burst would push the admitted attempts out of it (the window keeps
-// 4*limit entries per key) and let the budget be spent again.
+// 4*limit entries per key) and let the budget be spent again. The same holds
+// when the write lands and only the count fails: while the budget is degraded
+// the stored row is mirrored through mirrorBelow, which refuses at the fallback
+// limit (counting mirrors) and then refunds the row.
 func (c *KeyorixCore) budgetReserveAdmit(ctx context.Context, b authBudget, key string) (uint, bool) {
 	id, err := c.budgetWriteKeyed(ctx, b, key)
 	if err != nil {
 		c.noteAuthBudgetFallback(ctx, b, "reserve", key, nil, err)
 		return c.authBudgetFallback(b).reserveBelow(key, c.now(), b.window, 4*b.limit, c.fallbackLimit(b))
 	}
-	c.budgetMirrorIfDegraded(b, key, id)
+	if c.budgetDegraded(b) && !c.authBudgetFallback(b).mirrorBelow(key, c.now(), b.window, 4*b.limit, c.fallbackLimit(b), id) {
+		// The write landed but the fallback already holds the limit for key:
+		// refuse without mirroring, so a refused request never sits in the
+		// bounded window beside the admitted ones. The stored row is refunded.
+		c.budgetRelease(ctx, b, id)
+		return 0, false
+	}
 	return id, true
 }
 
@@ -585,6 +594,29 @@ func (f *authFallbackLimiter) tryReserve(key string, now time.Time, window time.
 		return false
 	}
 	f.add(e, now, maxPerKey)
+	return true
+}
+
+// mirrorBelow is mirror, but only while key has fewer than limit attempts of any
+// kind (mirrored included) inside window; otherwise it records nothing and
+// reports false. The count and the record happen under one lock. Mirrors exist
+// only for stored rows, so refusing here is never looser than the stored
+// decision budgetOthersSpent makes from the same entries when the count fails.
+func (f *authFallbackLimiter) mirrorBelow(key string, now time.Time, window time.Duration, maxPerKey, limit int, storedID uint) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.touch(key)
+	f.prune(e, now.Add(-window))
+	if len(e.attempts) >= limit {
+		return false
+	}
+	f.add(e, now, maxPerKey)
+	last := &e.attempts[len(e.attempts)-1]
+	last.mirrored = true
+	if storedID != 0 {
+		last.storedID = storedID
+		f.byStored[storedID] = last.id
+	}
 	return true
 }
 
