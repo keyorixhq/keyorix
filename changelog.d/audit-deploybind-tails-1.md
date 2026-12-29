@@ -8,7 +8,8 @@
 
 - Audit deployment binding: the mint re-signs the retention anchor by compare-and-set, so a
   retention purge that runs during the first start's binding no longer has its new anchor
-  overwritten (which made the trail read BROKEN); the mint binds again over the new anchor.
+  overwritten (which made the trail read BROKEN); the mint binds again over the new anchor. This
+  also holds for the first purge on an install that has no retention anchor yet.
 
 ### Documentation
 

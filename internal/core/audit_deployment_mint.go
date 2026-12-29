@@ -357,6 +357,19 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 		if err := c.deploymentMintHook("marker"); err != nil {
 			return err
 		}
+		if keyed && anchor == nil {
+			// No anchor to re-sign: the row must still be as read, or a first
+			// purge stored an unbound anchor meanwhile and the mint binds again
+			// over it. On PostgreSQL the marker append above holds the lock the
+			// purge takes, so this read is ordered against it.
+			cur, found, err := tx.GetSystemMetadata(ctx, auditRetentionAnchorKey)
+			if err != nil {
+				return fmt.Errorf("re-read the retention anchor: %w", err)
+			}
+			if found != anchorFound || cur != anchorRaw {
+				return errAuditDeploymentAnchorMoved
+			}
+		}
 		if anchor != nil {
 			val := c.signedAuditRetentionAnchorValue(anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak)
 			swapped, err := tx.CompareAndSetSystemMetadata(ctx, auditRetentionAnchorKey, anchorRaw, anchorFound, val)
