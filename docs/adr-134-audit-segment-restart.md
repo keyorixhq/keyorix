@@ -12,9 +12,9 @@ minting the deployment id on the first start at which the trail verifies (#6065)
 passing run is recorded here), and the schema-epoch floor 16, which makes an epoch-15
 binary refuse to start once an epoch-16 binary has opened the database
 (`internal/storage/factory_schema_epoch.go`; checked 2026-12-25). Not built: exit 7 in `keyorix audit verify` (it exits 1).
-Known limits as built: offline `verify-audit` does not name `--resume-seal` for an unfinished
-restart (section 4.4, #6169), and a trail that was broken before it was ever bound cannot be
-planned (runbook section 7, option 5).
+Known limits as built: offline `verify-audit` names `--resume-seal` for an unfinished restart
+only from a present, authentic verification state row (section 4.4, #6169), and a trail that was
+broken before it was ever bound cannot be planned (runbook section 7, option 5).
 **Date:** 2026-12-18, revised 2026-12-22
 **Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
 version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),
@@ -314,14 +314,16 @@ admin audit restart-chain --resume-seal <digest>". Every operation that refuses 
 refuses, so a server started in this state takes no checkpoint. It may append rows. They
 link to the genesis row or to later rows, as for any head.
 
-> **As built, known limit (2026-12-28, #6169).** Offline `verify-audit` reads an unfinished
-> restart BROKEN but does not name `--resume-seal <digest>`, and it does not read the
-> verification state (step 4) for that diagnosis: `internal/auditverify` re-implements only six
-> of the state row's rules (`internal/auditverify/verifystate.go:14-21`) and has no
-> unfinished-restart diagnosis (no "unfinished" or "resume-seal" in the package). The error of
-> the failed `restart-chain --confirm` and the online `GET /api/v1/audit/verify` name the digest
-> (`scripts/drills/restart-chain.sh:286-299`). Binding the trail to a deployment id (#6065)
-> does not change this.
+> **As built (2026-12-29, #6169).** Offline `verify-audit --checkpoint-key-file <key>` reads an
+> unfinished restart BROKEN with the online text (`internal/auditverify/restart_unfinished.go`,
+> held equal to `auditRestartMissingProblem` by
+> `internal/core/audit_restart_unfinished_offline_test.go`), naming `--resume-seal <digest>`, or
+> "completed at audit event #N" for a completed restart whose state row was put back. Known
+> limit: it makes that diagnosis only from a verification state row that is present,
+> authenticates under the key and records no discontinuity. A missing or garbled row keeps its
+> own BROKEN reason; a deployment that never saved a row reads RESTARTED offline while the online
+> walk reads it unfinished. The drill asserts the digest offline and online
+> (`scripts/drills/restart-chain.sh`, step 5).
 
 `--resume-seal <digest>` completes it. It checks that:
 - the record authenticates;
