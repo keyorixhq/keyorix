@@ -96,7 +96,11 @@ Two limits are built in on purpose. A stream that ends in an error may yield
 fewer or more items before the error depending on chunking, because a decoder
 validates the window it has read before it hands out the first item; the shorter
 list must be a prefix of the longer. A stream that ends cleanly must yield
-identical items. And the silent short-count writer is only an oracle for entry
+identical items. An entry may declare (`inStreamBOMUndefined`) that input with a
+byte-order mark after the stream start is outside the chunk and item-count checks,
+because a BOM has a defined meaning only at the start; the midstream check still
+runs on that input, and only the yaml decoder declares it
+(`TestStreamOracles_InStreamBOMExemptionIsNarrow`). And the silent short-count writer is only an oracle for entry
 points that use `bufio` or check the count themselves.
 
 ## errlogcheck
