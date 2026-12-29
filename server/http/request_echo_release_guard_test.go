@@ -30,10 +30,23 @@ import (
 
 const (
 	echoReleaseRuns = 4
-	// A finished run's cleanups and connection goroutines let go of it shortly
-	// after it ends; a leaked run is never collected, so the wait costs nothing
-	// when the guard is green.
-	echoReleaseWait = 20 * time.Second
+	// A finished run is let go of in one of two ways, and the wait covers the slower.
+	// Its cleanups and connection goroutines drop it within milliseconds. But every
+	// request the router served also armed chi's middleware.Timeout, a
+	// context.WithTimeout of RequestTimeout whose cancel func stops the timer on
+	// return; the Go runtime does not remove a stopped timer from its heap until
+	// the timer's own deadline passes (or the heap is next compacted, which is
+	// per-P and does not run on an idle P). That timer's closure holds the request
+	// context, whose chi route context holds the router, core, storage and
+	// *gorm.DB. So a healthy run can stay reachable for up to RequestTimeout after
+	// its last request, however fast the cleanups were: 20 s was not enough, and
+	// releases of 43 to 58 s were measured under CPU load (heap dump: timer heap
+	// -> timer closure -> timerCtx -> chi route context -> handler -> core ->
+	// store -> *gorm.DB). The margin covers a loaded runner running that timer late.
+	//
+	// A run that really leaks is never collected, so a longer wait costs nothing
+	// when the guard is green and only delays the failure when it is red.
+	echoReleaseWait = RequestTimeout + 30*time.Second
 )
 
 func TestRequestEchoRunsAreReleased(t *testing.T) {
@@ -75,6 +88,6 @@ func TestRequestEchoRunsAreReleased(t *testing.T) {
 	}
 	if live > 0 {
 		t.Fatalf("%d of %d finished echo runs are still reachable %v after they ended: something a run starts outlives it "+
-			"(the core's last-used timer: stop it with StopLastUsed in t.Cleanup in newRun)", live, len(older), echoReleaseWait)
+			"(more than RequestTimeout plus margin, so not chi's request timer; likely the core's last-used timer: stop it with StopLastUsed in t.Cleanup in newRun)", live, len(older), echoReleaseWait)
 	}
 }
