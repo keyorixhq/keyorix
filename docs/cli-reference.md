@@ -2546,7 +2546,7 @@ Issue, list, and revoke bearer tokens for a machine identity.
 
 Issue a new bearer token for a machine identity
 
-Issue a new bearer token for a machine identity. The token expires after 90 days unless --expires-in-days sets another lifetime; --never-expires issues a token that never expires. The expiry date is printed with the token.
+Issue a new bearer token for a machine identity. The token expires after 90 days unless --expires-in-days sets another lifetime; --never-expires issues a token that never expires. A token for an agent identity must expire within at most 90 days: --never-expires is refused for an agent identity (HTTP 400) and --expires-in-days above 90 is refused. The expiry date is printed with the token.
 
 **Usage:** `keyorix machine token issue <name|id> [flags]`
 
@@ -2568,9 +2568,9 @@ keyorix machine token issue ci-deployer --project payments --name legacy-cron --
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--classification` | `string` | — | Data classification: public \| internal \| confidential \| restricted |
-| `--expires-in-days` | `int` | — | Token lifetime in days, 1-36500 (default: 90 days) |
+| `--expires-in-days` | `int` | — | Token lifetime in days, 1-36500 (default: 90 days); an agent identity's token is capped at 90 days |
 | `--name` | `string` | — | Token label (required) |
-| `--never-expires` | — | — | Issue a token that never expires (cannot be combined with --expires-in-days) |
+| `--never-expires` | — | — | Issue a token that never expires (cannot be combined with --expires-in-days; refused for an agent identity, whose token is capped at 90 days) |
 | `--output-file` | `string` | — | Write the token to this new file (mode 0600, refuses to overwrite) instead of printing it, so it never passes through terminal scrollback or shell history |
 | `--project` | `string` | — | Project name or numeric ID |
 
