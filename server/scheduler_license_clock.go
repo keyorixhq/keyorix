@@ -27,6 +27,7 @@ const licenseClockStopTimeout = 3 * time.Second
 // compare-and-set, so replicas cannot lower the mark, and each replica must refresh its own
 // in-memory copy anyway.
 func startLicenseClockScheduler(ctx context.Context, _ *config.Config, _ *core.KeyorixCore) {
+	startLicenseFileScheduler(ctx)
 	mark := licenseClockMark.Load()
 	if mark == nil {
 		return
@@ -61,4 +62,18 @@ func recordLicenseClockOnStop(ctx context.Context, mark *license.ClockMark) {
 		defer cancel()
 		_ = mark.Observe(stopCtx)
 	}()
+}
+
+// startLicenseFileScheduler starts the "license_file" background job on every replica: every
+// license.ClockMarkInterval it re-reads the licence file (licenseFileReloader, F6). It changes
+// nothing but the licence the gate judges.
+func startLicenseFileScheduler(ctx context.Context) {
+	reloader := licenseFile.Load()
+	if reloader == nil {
+		return
+	}
+	runSchedulerAfter(ctx, "license_file", license.ClockMarkInterval, license.ClockMarkInterval, func() middleware.SchedulerOutcome {
+		reloader.reload()
+		return middleware.SchedulerSuccess
+	})
 }
