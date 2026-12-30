@@ -16,7 +16,8 @@ import (
 // (secrets.write with SecretActionRotate, re-checked here as for RollbackSecret). The
 // removal and its secret.old_versions_purged row (with the count, never a value)
 // commit together. Returns how many versions were removed and the version kept.
-// Backups and archives taken earlier still hold the removed versions.
+// Backups and archives taken earlier still hold the removed versions. Under a
+// deployment-wide legal hold it removes nothing and returns ErrLegalHoldActive.
 func (c *KeyorixCore) PurgeOldSecretVersions(ctx context.Context, secretID uint, actorID uint, actorName string) (removed int64, current int, err error) {
 	if err := c.requireActorActive(ctx, actorID); err != nil {
 		return 0, 0, err
@@ -30,6 +31,12 @@ func (c *KeyorixCore) PurgeOldSecretVersions(ctx context.Context, secretID uint,
 	}
 	sink := &auditForwardSink{}
 	if err := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		// A purge is a hard delete: refused under a deployment-wide legal hold
+		// (core.ErrLegalHoldActive, 409 at the handler), checked under the shared
+		// legal-hold lock before anything is read or removed.
+		if herr := refuseUnderLegalHoldInTx(ctx, tx); herr != nil {
+			return herr
+		}
 		latest, lerr := tx.GetLatestSecretVersion(ctx, secretID)
 		if lerr != nil {
 			return lerr

@@ -127,6 +127,15 @@ func TestPurgeOldSecretVersions_Handler(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, post("999999", `{"confirm":true}`).Code)
 	assert.Equal(t, http.StatusBadRequest, post("abc", `{"confirm":true}`).Code)
+
+	// A deployment-wide legal hold refuses the purge: 409, nothing removed.
+	require.NoError(t, db.AutoMigrate(&models.LegalHold{}))
+	require.NoError(t, db.Create(&models.LegalHold{Reason: "litigation", PlacedBy: 1, PlacedAt: time.Now()}).Error)
+	held := seed("purge-old-held", 3)
+	w = post(itoa(held.ID), `{"confirm":true}`)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "legal hold is active")
+	assert.Equal(t, int64(3), count(held.ID), "a purge under a legal hold removes nothing")
 }
 
 func TestContract_PurgeOldSecretVersions(t *testing.T) {

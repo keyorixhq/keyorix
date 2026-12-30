@@ -28,7 +28,8 @@ type purgeOldVersionsWire struct {
 // body must be {"confirm": true}: the removal cannot be undone. Route-gated on
 // secrets.write with SecretActionRotate (what rotating the secret needs); core
 // re-checks the gate and writes secret.old_versions_purged with the count in the
-// removal's transaction.
+// removal's transaction. Under a deployment-wide legal hold nothing is removed and
+// the answer is 409.
 func (h *SecretHandler) PurgeOldSecretVersions(w http.ResponseWriter, r *http.Request) {
 	userCtx := middleware.GetUserFromContext(r.Context())
 	if userCtx == nil {
@@ -61,6 +62,8 @@ func (h *SecretHandler) PurgeOldSecretVersions(w http.ResponseWriter, r *http.Re
 			h.sendError(w, "NotFound", err.Error(), http.StatusNotFound, nil)
 		case errors.Is(err, core.ErrPermissionDenied):
 			h.sendError(w, "Forbidden", "Insufficient permissions", http.StatusForbidden, nil)
+		case errors.Is(err, core.ErrLegalHoldActive): // a hard delete under a legal hold: nothing removed (409)
+			h.sendError(w, "ConflictError", "refusing to purge: a deployment-wide legal hold is active", http.StatusConflict, nil)
 		default:
 			log.Printf("purge old versions of secret %d: unexpected error: %v", uint(id), err)
 			h.sendError(w, "InternalError", "Failed to remove old versions", http.StatusInternalServerError, nil)

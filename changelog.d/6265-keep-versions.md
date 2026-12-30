@@ -10,4 +10,8 @@
   secret except the current one, after a leaked value. Needs the permission to rotate the secret;
   audited as `secret.old_versions_purged` with the count. Rotation alone keeps the old value, and
   backups and archives taken earlier keep the removed versions.
+- Under a deployment-wide legal hold neither removes anything: the purge command answers 409, and a
+  write still stores its new version while the version limit's trim is skipped until the hold is
+  lifted. Every hard-delete now takes the legal-hold lock in shared mode, so they do not wait for
+  each other; only placing a hold takes it exclusive.
   See `docs/operator/secret-version-retention.md`.

@@ -7,11 +7,15 @@
   version, and writes `secret.versions_pruned` with the count through that transaction
   (`pruneVersionsOverLimitTx`), never a value. A failed removal or audit write stores no
   version and removes nothing. The limit is read before the transaction
-  (`versionLimitFor`); a read fault removes nothing on that write. Why:
+  (`versionLimitFor`); a read fault removes nothing on that write. Under a deployment-wide legal
+  hold the removal is skipped (`refuseUnderLegalHoldInTx` under the shared legal-hold lock): the
+  write still commits with its new version and no old version is removed; a hold status that
+  cannot be confirmed fails the write. Why:
   INFOSEC-VERSION-RETENTION-1 (decision DATA F14). Guard:
   `TestVersionLimit_DefaultKeepsEveryVersion`, `TestVersionLimit_GlobalPrunesExactlyTheOlderVersions`,
   `TestVersionLimit_ProjectValueWinsOverGlobal`, `TestVersionLimit_BelowTwoIsRefused`,
   `TestVersionLimit_FaultLeavesTheSecretAsItWas` (`internal/core`, SQLite and PostgreSQL),
   `TestValidate_KeepVersions_RefusesBelowTwoWithAReason` (`internal/config`),
-  `TestPruneSecretVersions` (`internal/storage/store`, SQLite and PostgreSQL). Not covered:
+  `TestPruneSecretVersions` (`internal/storage/store`, SQLite and PostgreSQL),
+  `TestVersionLimitTrim_*` (`internal/core`, the hold ordering). Not covered:
   backups and archives taken earlier keep the versions they hold.

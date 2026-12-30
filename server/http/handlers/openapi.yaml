@@ -4347,7 +4347,8 @@ paths:
         cannot be undone, and records secret.old_versions_purged with the count
         removed (never a value). Requires secrets.write with the permission to
         rotate this secret. Backups and archives taken earlier still hold the
-        removed versions.
+        removed versions. Refused with 409 while a deployment-wide legal hold
+        is active.
       operationId: purgeOldSecretVersions
       security: [{bearerAuth: []}]
       parameters:
@@ -4379,6 +4380,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/restore:
     post:

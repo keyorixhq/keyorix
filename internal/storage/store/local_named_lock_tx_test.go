@@ -32,6 +32,24 @@ func TestLockNamedKeyInTx_SQLite_OutsideTransactionIsRefused(t *testing.T) {
 	require.ErrorIs(t, ls.LockNamedKeyInTx(context.Background(), "k"), errNamedKeyOutsideTx)
 }
 
+// The shared form keeps the same contract: inside a transaction it succeeds (and is
+// re-entrant, also after the exclusive form on the same key), outside one it is
+// refused.
+func TestLockNamedKeyInTxShared_SQLite_InsideTransactionAndOutsideRefused(t *testing.T) {
+	ls := newNamedLockTestStore(t)
+	err := ls.WithTransaction(context.Background(), func(tx storage.Storage) error {
+		if err := tx.LockNamedKeyInTxShared(context.Background(), "k"); err != nil {
+			return err
+		}
+		if err := tx.LockNamedKeyInTx(context.Background(), "k"); err != nil {
+			return err
+		}
+		return tx.LockNamedKeyInTxShared(context.Background(), "k")
+	})
+	require.NoError(t, err)
+	require.ErrorIs(t, ls.LockNamedKeyInTxShared(context.Background(), "k"), errNamedKeyOutsideTx)
+}
+
 func TestLockNamedKeyInTx_SQLite_InsideOwnNamedLock(t *testing.T) {
 	ls := newNamedLockTestStore(t)
 	done := make(chan error, 1)

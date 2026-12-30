@@ -123,6 +123,20 @@ type LockingStore interface {
 	// already serialized (BEGIN IMMEDIATE, one process).
 	LockNamedKeyInTx(ctx context.Context, lockKey string) error
 
+	// LockNamedKeyInTxShared is LockNamedKeyInTx in shared mode: many transactions
+	// may hold lockKey shared at once, and none of them while another holds it
+	// exclusive (LockNamedKeyInTx). On PostgreSQL it is
+	// pg_advisory_xact_lock_shared on the same key as the exclusive form, released
+	// when the transaction ends; on SQLite it takes nothing, as the exclusive form.
+	// The same transaction-handle check applies. A transaction that already holds
+	// the key exclusive keeps it (PostgreSQL does not downgrade).
+	//
+	// Use it where the transaction only needs a writer of lockKey to be ordered
+	// against it, and writers of the same kind must not wait for each other (the
+	// legal-hold check of every hard-delete: only a placement takes the key
+	// exclusive).
+	LockNamedKeyInTxShared(ctx context.Context, lockKey string) error
+
 	// WithTransaction runs fn inside a single storage transaction: every mutation fn
 	// performs through the provided Storage commits together, or rolls back together if
 	// fn returns an error. LocalStorage opens a real DB transaction and hands fn a

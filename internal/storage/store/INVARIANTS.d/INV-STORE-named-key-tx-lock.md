@@ -10,12 +10,17 @@
   because an autocommit statement would release the lock at once and fence nothing.
   On SQLite it takes nothing (BEGIN IMMEDIATE, one process: write transactions are already
   serialized) but rule (2) still applies.
+  `LockNamedKeyInTxShared` is the same lock in shared mode (`pg_advisory_xact_lock_shared`, same
+  key, same two rules): shared holders run together, an exclusive holder waits for all of them and
+  excludes them in turn. It is for a key whose writers must not queue behind each other and only
+  one kind of writer needs to exclude the rest (the legal-hold key).
   Why: NAMEDLOCK-OVERLAP-2. Option E of docs/design/pooler-lock-loss.md applied to the write
   half of each named-lock section (docs/design/named-lock-overlap.md).
   Guard: pg-gated, `local_named_lock_tx_postgres_test.go`
   (`TestLockNamedKeyInTx_Postgres_SameKeyWaitsForFirstTransaction`,
   `_DifferentKeyDoesNotWait`, `_InsideOwnNamedLockDoesNotSelfDeadlock`,
-  `_WaiterHonoursContext`, `_OutsideTransactionIsRefused`, and the premise test
+  `_WaiterHonoursContext`, `_OutsideTransactionIsRefused`,
+  `TestLockNamedKeyInTxShared_Postgres_SharedTogetherExclusiveApart`, and the premise test
   `TestNamedLockXactKey_Postgres_SharedBigintKeyWouldSelfDeadlock`); default-ci,
   `local_named_lock_tx_test.go` (`TestLockNamedKeyInTx_SQLite_*`,
   `TestNamedLockXactKey_IsTheSessionKeyHashSplit`).

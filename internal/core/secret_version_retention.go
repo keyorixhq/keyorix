@@ -16,6 +16,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 
@@ -96,9 +97,23 @@ func (c *KeyorixCore) versionLimitFor(ctx context.Context, secret *models.Secret
 // than the newest keep go, and secret.versions_pruned is written through tx with the
 // count, so the removal never commits unrecorded and a failed audit write removes
 // nothing and stores no version. keep 0, or nothing over it, writes nothing.
+//
+// A version removal is a hard delete, so under a deployment-wide legal hold it does
+// not happen: refuseUnderLegalHoldInTx (shared legal-hold lock, then the hold read
+// through tx) runs before the delete, and an active hold makes this a no-op. The
+// write itself is never refused for a hold: the new version commits and the old
+// ones stay until a write after the hold is lifted trims them. Any other failure of
+// the check (the hold's status cannot be confirmed) is returned and fails the
+// write, as every hold check fails safe.
 func (c *KeyorixCore) pruneVersionsOverLimitTx(ctx context.Context, tx storage.Storage, secret *models.SecretNode, keep int, sink *auditForwardSink) error {
 	if keep == 0 {
 		return nil
+	}
+	if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
+		if errors.Is(err, ErrLegalHoldActive) {
+			return nil
+		}
+		return err
 	}
 	removed, err := tx.PruneSecretVersions(ctx, secret.ID, keep)
 	if err != nil || removed == 0 {

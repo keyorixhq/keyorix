@@ -6138,6 +6138,22 @@ func (w *FaultyStorage) LockNamedKeyInTx(ctx context.Context, lockKey string) er
 	return w.real.LockNamedKeyInTx(ctx, lockKey)
 }
 
+func (w *FaultyStorage) LockNamedKeyInTxShared(ctx context.Context, lockKey string) error {
+	fire, kind, injected := w.check("LockNamedKeyInTxShared")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			return injected
+		case KindEffectThenError:
+			_ = w.real.LockNamedKeyInTxShared(ctx, lockKey)
+			return injected
+		}
+	}
+	return w.real.LockNamedKeyInTxShared(ctx, lockKey)
+}
+
 func (w *FaultyStorage) LockPersonalAccessTokenForShare(ctx context.Context, id uint) (*models.PersonalAccessToken, error) {
 	fire, kind, injected := w.check("LockPersonalAccessTokenForShare")
 	if fire {

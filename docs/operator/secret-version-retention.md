@@ -74,6 +74,12 @@ secret, with the rotate action). It records `secret.old_versions_purged` with th
 removed, in the same transaction; if the audit write fails nothing is removed (503). It cannot be
 undone, and a rollback to a removed version is no longer possible.
 
+While a deployment-wide legal hold is active, versions are not removed: the purge command answers 409
+(`refusing to purge: a deployment-wide legal hold is active`) and removes nothing, and the version
+limit's trim is skipped, so a write still stores its new version and the older versions stay. The
+first write after the hold is lifted trims them. Lift the hold (`keyorix legal-hold lift`) first when
+a leak requires the purge.
+
 The order after a leaked value:
 
 1. Rotate the secret at its source and in Keyorix (`keyorix secret rotate`).
