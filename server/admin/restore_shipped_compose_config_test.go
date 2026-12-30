@@ -52,14 +52,11 @@ func TestLoadConfigForRestore_ShippedComposeConfigOnWipedVolumes(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfgPath, []byte(body), 0o600))
 	configPathFlag = cfgPath
 
-	cfg, err := loadConfigForRestore()
+	cfg, err := loadConfig()
 	require.NoError(t, err, "restore must load the shipped compose config with /app/tls empty")
 	require.Equal(t, filepath.Join(dir, "tls", "metrics_token"), cfg.Server.HTTP.MetricsTokenFile)
 	_, statErr := os.Stat(filepath.Join(dir, "tls"))
 	require.ErrorIs(t, statErr, os.ErrNotExist, "loading the config must not create the TLS dir")
-
-	_, err = loadConfig()
-	require.Error(t, err, "every other admin command keeps refusing the missing token file")
 }
 
 func selfSignedCertPEM(t *testing.T) []byte {

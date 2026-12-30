@@ -11,7 +11,7 @@
 //	go run ./scripts/airgap-proof/airgapkit bundle-build --src DIR --version v0.97.1 \
 //	    --key-id update-test --sign-key update-test.private.pem [--min-upgrade-from v0.97.0] --out FILE
 //	go run ./scripts/airgap-proof/airgapkit license-issue --licensee NAME --plan PLAN \
-//	    --features airgap_updates --days 90 --key-id license-test --sign-key license-test.private.pem --out FILE
+//	    --features airgap_updates --unbound --days 90 --key-id license-test --sign-key license-test.private.pem --out FILE
 package main
 
 import (
