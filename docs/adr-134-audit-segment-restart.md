@@ -14,7 +14,9 @@ binary refuse to start once an epoch-16 binary has opened the database
 (`internal/storage/factory_schema_epoch.go`; checked 2026-12-25). Not built: exit 7 in `keyorix audit verify` (it exits 1).
 Known limits as built: offline `verify-audit` names `--resume-seal` for an unfinished restart
 only from a present, authentic verification state row (section 4.4, #6169), and a trail that was
-broken before it was ever bound cannot be planned (runbook section 7, option 5).
+broken before it was ever bound cannot be planned (runbook section 7, option 5). Open limits of the
+deployment id mint (L1 cross-replica reverse race; L3 no marker to compare, decision pending):
+section 11, "the deployment id mint and its open limits".
 **Date:** 2026-12-18, revised 2026-12-22
 **Related:** ADR-029 and its accepted hash-v3 amendment (the row `hash_version` and the
 version registry this ADR uses), ADR-092, ADR-112 Amendment 9, ADR-127 (published anchors),
@@ -258,6 +260,16 @@ keyorix-server admin audit restart-chain \
 > "repairable" notice (F7), and the refusal of rows written by a newer binary (F12). Without
 > them, a wide scope could record changes made after the operator read the plan, replace a
 > possible repair, or freeze valid rows of a newer version.
+>
+> **As built (#6302).** `--resume-seal` never completes over a verification-state
+> discontinuity: a state row that is missing although the chain records one, that does not
+> decode or authenticate, or that carries a discontinuity other than the restart's own does
+> not read as unfinished (`auditRestartStepsMissing`,
+> `internal/core/audit_seal_restart_apply.go:205-227`), and the resume refuses it
+> (`:480-482`). It never completes below a checkpoint or high-water mark that authenticates
+> under the current seal list: every checkpoint page and the mark are compared, not only the
+> newest row (`auditRestartResumeLowerProblem`, `:240`, refusal at `:501-505`). Such a loss
+> is recorded only by a new segment restart record that names it and its reason.
 
 4. The plan is printed, and nothing is written without `--confirm --plan <digest>`:
 
@@ -307,6 +319,17 @@ original is found. A segment restart keeps the changed content: pass
 4. The verification state, with the closed segment's breaks in its accepted list (kind
    `restart`). If this fails, the command fails, and the deployment is in the unfinished state.
 
+After step 4 the command appends an in-chain `system.audit_chain_restart_completed` event
+(`internal/core/audit_seal_restart_apply.go:106`, appended at `:571`, after step 4 saved). Its
+description names the record digest, the closed segment and the certifying checkpoint
+(`auditRestartCompletedText`, `:110-117`). A verification state that lacks the restart's
+accepted entry while this event exists reads as a state put back over the completed restart
+(a discontinuity), not as an unfinished restart: the verdict then says "completed at audit
+event #N, but the persisted verification state does not carry it"
+(`auditRestartMissingProblem`, `:338-343`; the event is found by `auditRestartCompletedAt`,
+`:318`). If the event cannot be appended, the restart stands and the result carries the
+problem (`CompletionProblem`, `:572`); the restart then has no completion event.
+
 **Unfinished** means the record and the genesis row are committed, but the newest checkpoint,
 the high-water mark, the witness or the verification state is still bound to a seal list
 without the record. Such a deployment reads BROKEN: "segment restart #k is unfinished: run
@@ -320,7 +343,9 @@ link to the genesis row or to later rows, as for any head.
 > `internal/core/audit_restart_unfinished_offline_test.go`), naming `--resume-seal <digest>`, or
 > "completed at audit event #N" for a completed restart whose state row was put back. Known
 > limit: it makes that diagnosis only from a verification state row that is present,
-> authenticates under the key and records no discontinuity. A missing or garbled row keeps its
+> authenticates under the key and records no discontinuity, or whose only discontinuity is this
+> restart's own seal record (a server saved it between the crash and the resume;
+> `internal/core/audit_seal_restart_apply.go:224`). A missing or garbled row keeps its
 > own BROKEN reason; a deployment that never saved a row reads RESTARTED offline while the online
 > walk reads it unfinished. The drill asserts the digest offline and online
 > (`scripts/drills/restart-chain.sh`, step 5).
@@ -987,6 +1012,34 @@ exit 77 (`BLOCKED`) because the plan step refused a server-written trail as "not
 deployment id"; since #6065 the server mints the id on its first start and the drill treats that
 refusal as a failure. No passing run of the drill is recorded in this document. The `kind="restart"` metric label exists
 (`internal/core/audit_verify_metrics.go:186`).
+
+**As built: the deployment id mint and its open limits (#6065, #6284, #6308).** The server mints
+the deployment id inside one transaction that writes the id row, the `system.audit_deployment_bound`
+marker and the re-signed checkpoint, high-water mark, retention anchor and verification state
+(`internal/core/audit_deployment_mint.go:16`, `mintAuditDeploymentLocked` at `:300`). The mint signs
+all of them under the candidate id explicitly, and the process takes that id only after the
+transaction commits, or after a lost acknowledgement is proven to have hidden a commit
+(`settle`, `:359-372`; `auditSealMu` is held from the transaction's last statement until `settle`,
+so a purge that the marker append held back on PostgreSQL waits and then signs under the committed
+id). Before #6308 the process took the id before the commit, and a retention purge in the same
+process in that window could sign the anchor under an id that rolled back (the trail read
+BROKEN). A process that has no id yet adopts the row only after comparing it with the newest
+binding marker (`adoptAuditDeploymentID` and `auditDeploymentMarkerProblem`, `:96` and `:135`).
+Two limits remain; both fail closed:
+
+- **L1, cross-replica reverse race (stated limitation).** A retention purge on a replica that is
+  still unbound writes a v2 retention anchor after another replica's mint has committed. The purge
+  does not take the checkpoint lock (`internal/core/audit_deployment_mint.go:307-308`) and signs
+  the anchor under the binding it holds (`persistAuditRetentionAnchor`,
+  `internal/core/audit_retention_anchor.go:401`). The trail then carries a v2 anchor while
+  bound and reads BROKEN until the next purge or checkpoint re-signs it. #6308 leaves it
+  unchanged ("cross-replica reverse race (L1)", PostgreSQL, "unchanged, out of scope").
+- **L3, no marker to compare (OPEN, decision pending).** When retention has purged the binding
+  marker, or a row was written outside the mint, `auditDeploymentMarkerProblem` has nothing to
+  compare the row with and the row is adopted as before
+  (`internal/core/audit_deployment_mint.go:130-134`); only the offline verifier then holds the
+  artifacts to the row. Keeping the marker id outside the purgeable chain would close it. That
+  is a decision on this ADR and has not been taken; this text does not take it.
 
 **As built: the refusals of session 4 (RESTART-UNFINISHED-GUARD-1, 2026-12-25).** While a restart
 is unfinished, the audit purge, `rotate-kek` and `migrate-provider` refuse before they write
