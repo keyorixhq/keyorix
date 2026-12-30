@@ -61,7 +61,9 @@ of the same 300 inputs 51 % of the bits were unstable in auto mode, 3.9 % in pol
 The cost: the fuzz target no longer reaches the streaming monitor (about 1.4k stable bits,
 mostly `topology.(*Server).update/check`, `net` dial and `driver.Operation.Execute` branches)
 and cannot trigger the known moreToCome heartbeat flood; `TestMoreToComeHeartbeatFloodStillReproduces`
-and the other `runInteraction` tests still cover that path in auto mode.
+and the other `runInteraction` tests still cover that path in auto mode. The moreToCome
+exemption from oracle (e) and the RESGUARD budget (`knownMoreToComeFlood`) applies only in auto
+mode: in poll mode every input is held to both, so a flood there is a new finding.
 
 ## Files
 
