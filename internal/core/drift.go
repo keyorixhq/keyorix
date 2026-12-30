@@ -132,6 +132,9 @@ func (c *KeyorixCore) DetectProjectDrift(ctx context.Context, projectID uint) (*
 		report.DriftedKeys = append(report.DriftedKeys, key)
 	}
 
+	c.auditMachineNameListing(ctx, machineNamesListedDetail{ // D-C: drifted keys are secret names
+		Action: machineNamesListedProjectDrift, ProjectID: projectID, NamesReturned: len(report.DriftedKeys),
+	})
 	return report, nil
 }
 

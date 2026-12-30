@@ -18,6 +18,7 @@ Full explanation: `registry_entries_test.go`.
 | `failOpenKnownOpen` (fail-open oracle findings on main, filed and not yet fixed; docs/fuzzing/failopen-oracle.md) | `failopen_known_open_entry_<slug>_test.go` | `registerFailOpenKnownOpen` |
 | `emptyValueKnownOpen` (empty-value oracle findings on main, not yet fixed; docs/fuzzing/failopen-oracle.md) | `failopen_known_open_entry_<slug>_test.go` | `registerEmptyValueKnownOpen` |
 | `nameTextEntryPoints` (core functions that store a free-charset name; TestEveryNameEntryPointChecksNameText) | `name_text_entry_point_<function>_test.go` | `registerNameTextEntryPoint` |
+| `grantRaceScenarios` (forced cross-replica grant races under every interleaving; TestGrantRace_CrossReplicaPostgres) | `grant_race_entry_<slug>_test.go` | `registerGrantRace` (a dual-control case as data: `registerDualControlRace`) |
 
 Put the row's reasoning comment above the `register…` call, in that file. Do not
 add a row to the table's declaration (those literals are empty on purpose). A

@@ -6,4 +6,4 @@
   `503 audit_unavailable` and leaves the old password and the other sessions as they were
   (`TestChangePassword_AuditRefused_PasswordUnchanged`, SQLite and PostgreSQL;
   `TestChangePassword_AuditOutage_503NothingChanged`). Upgrade note:
-  `docs/upgrading.d/change-password-fails-closed-on-audit-outage.md`.
+  section "A password change is refused while the audit log refuses its row" in `docs/UPGRADING.md`.

@@ -2,8 +2,10 @@ package core_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/testhelper"
@@ -205,6 +207,11 @@ func TestApprove_DualControl_TwoDistinctMachineApprovers(t *testing.T) {
 	// (its actual subject) from that separate baseline.
 	require.NoError(t, h.Storage.AssignMachineRole(ctx, 101, testhelper.RoleProjectAdmin /* bundles roles.assign */, storage.Scope{ProjectID: 2}))
 	require.NoError(t, h.Storage.AssignMachineRole(ctx, 202, 2, storage.Scope{ProjectID: 2}))
+	// RACE-DUALCONTROL-1: a recorded approval counts only while its approver may
+	// still approve, which for a machine includes an active identity.
+	for _, id := range []uint{101, 202} {
+		require.NoError(t, h.DB.Create(&models.MachineIdentity{ID: id, ProjectID: 2, Name: fmt.Sprintf("approver-%d", id), State: core.MachineActive}).Error)
+	}
 
 	// Machine 101 approves: still pending, no grant yet.
 	req, err := h.CoreService.ApproveAccessRequestWithExpiry(ctx, 2, reqID, 0, 101, "", 0)

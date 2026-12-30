@@ -812,9 +812,27 @@ func (c *KeyorixCore) LogAuthFailure(ctx context.Context, username, ip string) {
 // exists ONLY for an operator reading the audit trail -- it changes nothing
 // the caller can observe.
 func (c *KeyorixCore) LogAuthError(ctx context.Context, username, ip string, err error) {
-	log.Printf("SECURITY: auth.login_error: login for username %q denied by a storage error after the password matched: %v", username, err)
+	c.LogAuthErrorAfter(ctx, AuthCredentialPassword, username, ip, err)
+}
+
+// AuthCredential names the credential that had already matched when a storage
+// error denied a login, in the words the audit detail uses.
+type AuthCredential string
+
+const (
+	AuthCredentialPassword AuthCredential = "password"
+	AuthCredentialPasskey  AuthCredential = "passkey"
+)
+
+// LogAuthErrorAfter is LogAuthError for a login whose matched credential was not
+// the password (a passkey assertion): the audit detail names the credential that
+// matched instead of saying "password". Same event type and Success=false, so
+// nothing that counts or filters auth.login_error changes; the password wording
+// is byte-for-byte the one LogAuthError always wrote.
+func (c *KeyorixCore) LogAuthErrorAfter(ctx context.Context, credential AuthCredential, username, ip string, err error) {
+	log.Printf("SECURITY: auth.login_error: login for username %q denied by a storage error after the %s matched: %v", username, credential, err)
 	c.writeAuditEventFailed(ctx, "auth.login_error", nil, nil, ip,
-		fmt.Sprintf("Login for username %s denied by a storage error AFTER the password matched", username))
+		fmt.Sprintf("Login for username %s denied by a storage error AFTER the %s matched", username, credential))
 }
 
 // LogAuthNotEvaluated writes the same auth.login_error event as LogAuthError,
