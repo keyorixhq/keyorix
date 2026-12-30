@@ -27,7 +27,11 @@
 #   scripts/docs/fold-fragments.sh --self-test
 #       Run the script against a throw-away copy of its inputs (placement by parent
 #       heading, by map rule, by first segment, an unplaceable fragment that must fail,
-#       the next upgrading section number). Exit 1 on a mismatch.
+#       the next upgrading section number, the repointed changelog citations). Exit 1 on
+#       a mismatch.
+#
+#   scripts/docs/fold-fragments.sh --help
+#       Print this text.
 #
 # Config fragments (docs/configuration.d/<key with dots as __>.md), in file-name order.
 # The text is appended at the end of the first section that matches, first hit wins:
@@ -47,13 +51,23 @@
 # the first later "## " heading (## 7. Rollback ...). Cross-references inside the
 # fragment text are not rewritten: read the folded text once.
 #
-# It never edits anything else. The flat-file sections 6x and the renamed-settings table
+# Changelog citations: a changelog.d/ fragment that cites a folded note by its path
+# (`docs/upgrading.d/<slug>.md`, `docs/configuration.d/<key>.md`) would be left pointing at
+# a deleted file (TestChangelogCitedDocsExist). The fold repoints every such citation, in
+# every changelog.d/*.md, to `<flat file>#<anchor>`: the anchor is the GitHub slug of the
+# folded text's own first heading (for an upgrading note the heading with its new number,
+# "## 6zb. Title" -> #6zb-title), or of the section the text was appended to when it has
+# no heading of its own. --dry-run lists the citations it would repoint. Only the exact
+# path of a folded note is replaced; GitHub's "-1" suffix for two identical headings is not
+# computed, so give a note a heading that is unique in its flat file.
+#
+# Everything else is left alone. The flat-file sections 6x and the renamed-settings table
 # stay as they are; wording corrections of existing text are made by hand in the
 # dedicated documentation PR, not through a fragment (no reader accepts a fragment that
 # names no new key).
 #
 # Environment (self-test): FOLD_CONFIG_DOC, FOLD_UPGRADING_DOC, FOLD_CONFIG_DIR,
-# FOLD_UPGRADING_DIR, FOLD_MAP override the paths.
+# FOLD_UPGRADING_DIR, FOLD_MAP, FOLD_CHANGELOG_DIR override the paths.
 # shellcheck disable=SC2016  # awk programs and markdown samples are literal, not shell expansions
 set -euo pipefail
 # Byte-order glob expansion and string comparison: identical output on macOS and the
@@ -67,8 +81,18 @@ UPGRADING_DOC="${FOLD_UPGRADING_DOC:-docs/UPGRADING.md}"
 CONFIG_DIR="${FOLD_CONFIG_DIR:-docs/configuration.d}"
 UPGRADING_DIR="${FOLD_UPGRADING_DIR:-docs/upgrading.d}"
 MAP_FILE="${FOLD_MAP:-scripts/docs/fold-fragments.map}"
+CHANGELOG_DIR="${FOLD_CHANGELOG_DIR:-changelog.d}"
 
 die() { echo "fold-fragments: $*" >&2; exit 1; }
+
+# slugify <heading text>: GitHub's anchor for a heading (lower case, everything but
+# letters, digits, space, "_" and "-" dropped, each space a "-"). ASCII only under LC_ALL=C.
+slugify() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -d -c 'a-z0-9 _-' | tr ' ' '-'; }
+
+# first_heading <fragment>: text of the fragment's first line when it is a heading, else empty.
+first_heading() {
+  awk 'NF { if ($0 ~ /^#+ /) { sub(/^#+ +/, ""); print } exit }' "$1"
+}
 
 fragments() { # <dir>: fragment paths in file-name order, README.md excluded
   local f
@@ -191,10 +215,11 @@ config_strategies() {
 
 problems=()
 report=()
+moved=() # "<fragment path><TAB><flat file>#<anchor>" per placed fragment
 
 # fold_one <kind: config|upgrading> <fragment>: apply to the working copy; record problems.
 fold_one() {
-  local kind="$1" frag="$2" src out rc=0 rep key base
+  local kind="$1" frag="$2" src out rc=0 rep key base head
   rep="$work/report"
   : > "$rep"
   base="$(basename "$frag" .md)"
@@ -214,6 +239,9 @@ fold_one() {
     fi
     mv "$out" "$src"
     report+=("$frag -> $CONFIG_DOC, $(cat "$rep")")
+    head="$(first_heading "$frag")"
+    [ -n "$head" ] || { head="$(sed -e 's/^section line [0-9]*: #* *//' "$rep")"; }
+    moved+=("$frag"$'\t'"$CONFIG_DOC#$(slugify "$head")")
   else
     src="$work/upgrading.md"; out="$work/upgrading.next"
     FOLD_FRAGMENT="$frag" FOLD_REPORT="$rep" awk "$PLACE_UPGRADING_AWK" "$src" > "$out" || rc=$?
@@ -224,7 +252,43 @@ fold_one() {
     esac
     mv "$out" "$src"
     report+=("$frag -> $UPGRADING_DOC, $(cat "$rep")")
+    # The report reads "as section 6zb (after line N)"; the heading gets "6zb. " in front.
+    head="$(sed -e 's/^as section \([^ ]*\) .*/\1. /' "$rep")$(first_heading "$frag")"
+    moved+=("$frag"$'\t'"$UPGRADING_DOC#$(slugify "$head")")
   fi
+}
+
+# changelog_citers <fragment path>: changelog.d files that cite the path literally.
+changelog_citers() {
+  [ -d "$CHANGELOG_DIR" ] || return 0
+  grep -lF -- "$1" "$CHANGELOG_DIR"/*.md 2>/dev/null || true
+}
+
+# repoint <mode: fold|dry-run>: replace each folded note's path in changelog.d/*.md by
+# `<flat file>#<anchor>` (fold), or only list what would change (dry-run).
+repoint() {
+  local mode="$1" row old new f tmp
+  [ "${#moved[@]}" -gt 0 ] || return 0
+  for row in "${moved[@]}"; do
+    old="${row%%$'\t'*}"; new="${row#*$'\t'}"
+    for f in $(changelog_citers "$old"); do
+      if [ "$mode" = dry-run ]; then
+        echo "  $f: would repoint $old -> $new"
+        continue
+      fi
+      tmp="$f.fold-tmp"
+      OLD="$old" NEW="$new" awk '{
+        s = $0; out = ""
+        while ((i = index(s, ENVIRON["OLD"])) > 0) {
+          out = out substr(s, 1, i - 1) ENVIRON["NEW"]
+          s = substr(s, i + length(ENVIRON["OLD"]))
+        }
+        print out s
+      }' "$f" > "$tmp"
+      mv "$tmp" "$f"
+      echo "  $f: repointed $old -> $new"
+    done
+  done
 }
 
 # map_problems: every rule's heading must exist in the config doc.
@@ -257,13 +321,16 @@ run() { # <mode: fold|dry-run|check>
   if [ "${#report[@]}" -eq 0 ]; then echo "fold-fragments: no fragments to fold"; return 0; fi
   if [ "$mode" = dry-run ]; then
     echo "fold-fragments: dry run, nothing written; would fold:"
+    printf '  %s\n' "${report[@]}"
+    repoint dry-run
   else
     cp "$work/config.md" "$CONFIG_DOC"
     cp "$work/upgrading.md" "$UPGRADING_DOC"
     for f in $(fragments "$CONFIG_DIR") $(fragments "$UPGRADING_DIR"); do rm -- "$f"; done
     echo "fold-fragments: folded and deleted; now run: go test ./internal/docsdrift/"
+    printf '  %s\n' "${report[@]}"
+    repoint fold
   fi
-  printf '  %s\n' "${report[@]}"
 }
 
 self_test() {
@@ -324,8 +391,14 @@ EOF
   printf 'README\n' > "$t/c/README.md"
   printf 'x\n' > "$t/map"
   printf 'purge\tsoft_delete & purge\n' > "$t/map"
+  printf 'Body with no heading.\n' > "$t/c/server__http__tls.md"
+  mkdir -p "$t/cl"
+  printf '### Changed\n- see `%s` and `%s`, again `%s`.\n' "$t/u/new-thing.md" "$t/c/purge__schedule.md" "$t/u/new-thing.md" > "$t/cl/1-cites.md"
+  printf '### Changed\n- see `%s`.\n' "$t/c/server__http__tls.md" > "$t/cl/2-headingless.md"
+  printf '### Changed\n- no citation, `%s-other.md`.\n' "$t/u/new-thing" > "$t/cl/3-other.md"
+  cp "$t/cl/3-other.md" "$t/cl/3-other.md.want"
   export FOLD_CONFIG_DOC="$t/CONFIG.md" FOLD_UPGRADING_DOC="$t/UPGRADING.md" FOLD_CONFIG_DIR="$t/c" \
-    FOLD_UPGRADING_DIR="$t/u" FOLD_MAP="$t/map"
+    FOLD_UPGRADING_DIR="$t/u" FOLD_MAP="$t/map" FOLD_CHANGELOG_DIR="$t/cl"
   "${BASH_SOURCE[0]}" --check || { echo "self-test: --check failed on a placeable set" >&2; fail=1; }
   "${BASH_SOURCE[0]}" >/dev/null || { echo "self-test: fold failed" >&2; fail=1; }
   [ -z "$(fragments "$t/c")$(fragments "$t/u")" ] || { echo "self-test: fragments not deleted" >&2; fail=1; }
@@ -336,6 +409,11 @@ EOF
   grep -qF '[x](../keep.md)' "$t/UPGRADING.md" || { echo "self-test: link inside a code fence must stay" >&2; fail=1; }
   grep -qx '## 6zb. New thing' "$t/UPGRADING.md" || { echo "self-test: next upgrading id should be 6zb" >&2; fail=1; }
   awk '/^## 6zb/{a=1} /^## 7\./{if(!a)exit 1; ok=1} END{exit !ok}' "$t/UPGRADING.md" || { echo "self-test: 6zb must precede ## 7." >&2; fail=1; }
+  grep -qF "see \`$t/UPGRADING.md#6zb-new-thing\` and" "$t/cl/1-cites.md" || { echo "self-test: first upgrading citation not repointed to #6zb-new-thing" >&2; fail=1; }
+  grep -qF "again \`$t/UPGRADING.md#6zb-new-thing\`." "$t/cl/1-cites.md" || { echo "self-test: second citation on the same line not repointed" >&2; fail=1; }
+  grep -qF "$t/CONFIG.md#purgeschedule" "$t/cl/1-cites.md" || { echo "self-test: config citation not repointed to its own heading" >&2; fail=1; }
+  grep -qF "$t/CONFIG.md#server" "$t/cl/2-headingless.md" || { echo "self-test: headingless citation not repointed to its section" >&2; fail=1; }
+  cmp -s "$t/cl/3-other.md" "$t/cl/3-other.md.want" || { echo "self-test: a changelog fragment with no citation changed" >&2; fail=1; }
   printf '### `client.endpoint`\n\nURL.\n' > "$t/c/client__endpoint.md"
   if "${BASH_SOURCE[0]}" --check 2>/dev/null; then echo "self-test: an unplaceable fragment passed --check" >&2; fail=1; fi
   [ -f "$t/c/client__endpoint.md" ] || { echo "self-test: --check must not delete" >&2; fail=1; }
@@ -347,6 +425,7 @@ case "${1:-}" in
   --check) run check ;;
   --dry-run) run dry-run ;;
   --self-test) self_test ;;
+  -h|--help) sed -n '2,/^# shellcheck/p' "${BASH_SOURCE[0]}" | sed -e '/^# shellcheck/d' -e 's/^# \{0,1\}//' ;;
   "") run fold ;;
-  *) die "usage: $0 [--dry-run | --check | --self-test]" ;;
+  *) die "usage: $0 [--dry-run | --check | --self-test | --help]" ;;
 esac

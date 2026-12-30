@@ -902,7 +902,7 @@ after the break is not notarised: decide soon.
      recovery key nor the passphrase. So one person with a shell on the host and the passphrase can
      rotate the recovery key, receive a valid one, and run the repair alone with two typed names.
    - How to notice it afterwards: a rotation writes an `admin.recovery_key.rotated` event into the
-     audit chain ("rotated the recovery key (now generation N)") and tries to notify every admin.
+     audit chain ("rotated the recovery key (now generation N, key id RK-XXXXXXXX)") and tries to notify every admin.
      A rotation shortly before a repair is the sign. The repair record stores
      both names and the host user.
 

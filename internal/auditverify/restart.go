@@ -180,6 +180,24 @@ func commitmentShapeValid(rows int64, digest string, breaks []SegmentBreak, coun
 	return true
 }
 
+// purgedBreakInForce is internal/core's rule of the same name (#6099): an
+// authenticated anchor's purged break is in force unless its first broken id
+// is at or before the tail the newest authenticated restart record closed (a
+// restart took it up: it was purged before that restart, or lies in a closed
+// segment its record commits to).
+func purgedBreakInForce(b *PurgedBreak, seals *loadedSeals) bool {
+	if b == nil {
+		return false
+	}
+	var tail uint64
+	if seals != nil && seals.authenticated {
+		if r := restartRecs(seals.recs); len(r) > 0 {
+			tail = r[len(r)-1].Closed.Tail.ID
+		}
+	}
+	return b.FirstBrokenID > tail
+}
+
 // restartRecs are the restart records in seq order.
 func restartRecs(recs []*Seal) []*Seal {
 	var out []*Seal

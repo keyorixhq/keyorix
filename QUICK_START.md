@@ -86,6 +86,14 @@ starting the server:
 ```bash
 export KEYORIX_MASTER_PASSWORD='choose-a-strong-passphrase'
 ./bin/keyorix-server admin init --config ./keyorix.yaml
+```
+
+On a terminal, init ends with the admin recovery key screen (see
+[Generate the admin recovery key](#generate-the-admin-recovery-key) below);
+finish it before you paste the next lines, or they are read as answers to it.
+Then:
+
+```bash
 ./bin/keyorix-server admin encryption init --config ./keyorix.yaml
 ./bin/keyorix-server admin migrate --config ./keyorix.yaml
 ./bin/keyorix-server admin validate --posture --config ./keyorix.yaml   # "No deviations found."
@@ -132,8 +140,12 @@ path, by design.
 
 If every admin account is ever locked out (lost password, lost MFA device), the
 only way back in is `keyorix-server admin recover-admin` on this host — and by
-default it also requires an admin recovery key. No key exists until you
-generate one, so do it now, while the server is not running yet:
+default it also requires an admin recovery key. Run on a terminal, `admin init`
+already created it as its last step, with the key screen described below (on
+PostgreSQL `admin migrate` does, right after it creates the schema). A repeat run
+prints `Recovery key: configured (generation N, key id RK-...)` and never
+replaces it. Without a terminal neither creates a key, and the next steps say so;
+then generate one now, while the server is not running yet:
 
 ```bash
 ./bin/keyorix-server admin recovery-key rotate --config ./keyorix.yaml
