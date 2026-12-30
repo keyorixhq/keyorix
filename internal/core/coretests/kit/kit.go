@@ -32,7 +32,6 @@ import (
 	"github.com/keyorixhq/keyorix/internal/identity"
 	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
-	sqlite "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
@@ -91,9 +90,11 @@ func MigratedSQLite(t testing.TB, memDialector gorm.Dialector) *store.LocalStora
 // path, for the file-backed worlds (WAL, multi-connection) that cannot use an
 // in-memory copy. The caller opens path afterwards with its own DSN; the file
 // holds exactly what kxstorage.MigrateExisting leaves on an empty database.
-func WriteMigratedSQLiteFile(t testing.TB, path string) {
+// memDialector is built by the caller (sqlitedialect.Open(":memory:")), for the
+// same reason as in MigratedSQLite.
+func WriteMigratedSQLiteFile(t testing.TB, memDialector gorm.Dialector, path string) {
 	t.Helper()
-	image := schemaImage(t, sqlite.Open(":memory:"))
+	image := schemaImage(t, memDialector)
 	require.NoError(t, os.WriteFile(path, image, 0o600))
 }
 
