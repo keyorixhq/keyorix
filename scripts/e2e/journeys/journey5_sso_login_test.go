@@ -814,9 +814,9 @@ func ssoPost(t *testing.T, s *harness.Server, jar *cookiejar.Jar, path string, b
 		t.Fatalf("build request %s: %v", path, err)
 	}
 	// A cookie-authenticated (session, not bearer) state-changing request
-	// needs the double-submit CSRF header: server/middleware/csrf.go requires
-	// X-CSRF-Token to echo the csrf_token cookie's value whenever a session
-	// cookie is present -- confirmed live (a 403 without it).
+	// needs the CSRF header: server/middleware/csrf.go requires X-CSRF-Token to
+	// carry the session-bound token the csrf_token cookie hands out whenever a
+	// session cookie is present -- confirmed live (a 403 without it).
 	base, perr := url.Parse(s.BaseURL)
 	if perr != nil {
 		t.Fatalf("parse base URL: %v", perr)

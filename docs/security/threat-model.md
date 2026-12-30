@@ -141,9 +141,10 @@ Each row: **Threat → Mitigation → Evidence → Residual risk.**
   earlier localStorage-token design) → Residual: the accepted CSP
   `style-src unsafe-inline` finding (`#1273`/`#1302`), investigated and
   accepted as a documented tradeoff, not a regression.
-- **CSRF** → A JS-readable double-submit `csrf_token` cookie, correct by
-  design for that pattern (carries no authority on its own) →
-  `RequireCSRF`/`csrf.go` → Residual: none identified.
+- **CSRF** → A session-bound token (HMAC of the session cookie under a
+  server key, echoed by the web client as `X-CSRF-Token`) →
+  `CSRFProtection`/`csrf.go`, `csrfguard/`, `csrf_keyring.go` → Residual: no CSRF token on
+  the pre-session sign-in routes (login CSRF).
 - **Tampering with client-side state** → `zustand` `persist` in `localStorage`
   holds only non-credential bookkeeping (profile, expiry timestamps for UX) →
   verified by reading `web/src/store/authStore.ts` directly → Residual: none
