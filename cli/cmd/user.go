@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -254,6 +253,9 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+// userCreatePasswordAdvice is the advice half of the shared warnInsecureFlag warning for --password.
+const userCreatePasswordAdvice = "prefer the KEYORIX_INITIAL_PASSWORD environment variable, or omit it to be prompted."
+
 // errInitialPasswordEmpty stops promptConfirmed before it asks to confirm an empty answer.
 var errInitialPasswordEmpty = errors.New("initial password is empty")
 
@@ -261,9 +263,9 @@ var errInitialPasswordEmpty = errors.New("initial password is empty")
 // on argv: the (insecure, warned) --password flag if set, else KEYORIX_INITIAL_PASSWORD
 // or KEYORIX_INITIAL_PASSWORD_FILE, else an interactive no-echo prompt. Mirrors the old CLI's identical helper
 // (internal/cli/user/create.go).
-func resolveInitialPassword(_ *cobra.Command) (string, error) {
+func resolveInitialPassword(cmd *cobra.Command) (string, error) {
 	if userCreatePassword != "" {
-		fmt.Fprintln(os.Stderr, "⚠️  Passing --password on the command line is insecure (visible via ps/proc and saved in shell history); prefer the KEYORIX_INITIAL_PASSWORD environment variable, or omit it to be prompted.")
+		warnInsecureFlag(cmd, "password", userCreatePasswordAdvice)
 		return userCreatePassword, nil
 	}
 	// KEYORIX_INITIAL_PASSWORD_FILE too, as the refusal of --password promises

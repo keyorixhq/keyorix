@@ -47,6 +47,42 @@ func TestUserCreate_InitialPasswordEnvIsNeverPromptedTwice(t *testing.T) {
 	}
 }
 
+// The --password warning is the shared warnInsecureFlag text, not an inline copy, and
+// never carries the value.
+func TestUserCreate_PasswordFlagWarningIsTheSharedHelperText(t *testing.T) {
+	clearEnv(t, "KEYORIX_INITIAL_PASSWORD", "KEYORIX_INITIAL_PASSWORD_FILE")
+	const secret = "flag-initial-secret-1"
+	f := userCreateCmd.Flags().Lookup("password")
+	if err := userCreateCmd.Flags().Set("password", secret); err != nil {
+		t.Fatalf("set --password: %v", err)
+	}
+	t.Cleanup(func() {
+		userCreatePassword = ""
+		f.Changed = false
+		userCreateCmd.SetErr(nil)
+	})
+
+	var want strings.Builder
+	userCreateCmd.SetErr(&want)
+	warnInsecureFlag(userCreateCmd, "password", userCreatePasswordAdvice)
+	if want.Len() == 0 {
+		t.Fatal("helper printed nothing for a changed --password flag")
+	}
+
+	var got strings.Builder
+	userCreateCmd.SetErr(&got)
+	pw, err := resolveInitialPassword(userCreateCmd)
+	if err != nil || pw != secret {
+		t.Fatalf("resolveInitialPassword = %q, %v; the flag value must still be used", pw, err)
+	}
+	if got.String() != want.String() {
+		t.Fatalf("warning = %q, want the warnInsecureFlag text %q", got.String(), want.String())
+	}
+	if strings.Contains(got.String(), secret) {
+		t.Fatalf("warning leaks the flag value: %q", got.String())
+	}
+}
+
 func TestUserCreate_InitialPasswordPipedStdinIsReadOnce(t *testing.T) {
 	clearEnv(t, "KEYORIX_INITIAL_PASSWORD", "KEYORIX_INITIAL_PASSWORD_FILE")
 	userCreatePassword = ""
