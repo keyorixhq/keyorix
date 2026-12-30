@@ -763,6 +763,8 @@ check "--check-result refuses a result that has no cosign leg (an older gate)" "
 airgap_case() { # NAME MODE DETAIL-PATTERN
     local nm=$1 mode=$2 pat=$3
     airgap_mode "$mode"
+    # the stubs that accept a config they must refuse serve forever: bound the wait (the real gate waits 30 s)
+    export RC_GATE_AIRGAP_REFUSE_SECS=3
     gate "airgap-$nm" -- "$CAND" "$PREV"
     local r=0
     [ "$GRC" -eq 1 ] || r=1
@@ -771,6 +773,7 @@ airgap_case() { # NAME MODE DETAIL-PATTERN
     [ "$r" = 0 ] || echo "  mode=$mode exit=$GRC status=$(leg_status airgap.server)"
     grep -q '^RC GATE FAILED' "$GOUT" || r=1
     [ "$(leg_status upgrade.sqlite)" = PASS ] || r=1
+    unset RC_GATE_AIRGAP_REFUSE_SECS
     airgap_mode good
     return "$r"
 }

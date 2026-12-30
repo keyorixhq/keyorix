@@ -1,8 +1,11 @@
 package release_test
 
 import (
+	"context"
+	"errors"
 	"os/exec"
 	"testing"
+	"time"
 )
 
 // The shell release verifiers (verify-release.sh, install.sh, rc-gate.sh and
@@ -12,6 +15,19 @@ import (
 // regression guard; these subtests make `go test ./...` run them, so an edit
 // that re-reads the download directory's checksums.txt fails the PR that makes
 // it. No network: every self-test builds its own release fixture.
+//
+// The self-tests are independent (own temp dir; only rc-gate uses fixed ports), so the subtests run
+// in parallel and the slowest one (verify-release.sh, thousands of short subprocesses) sets the
+// wall time. Each one is bounded: a hang fails that subtest with its name and the time it was given,
+// instead of the whole package dying at go test's own -timeout with no subtest named.
+
+const (
+	selfTestBound         = 15 * time.Minute // every self-test but verify-release.sh
+	verifyReleaseSelfTest = 30 * time.Minute // verify-release.sh --self-test: slow on a machine with costly process spawns
+
+	// the go test -timeout that must remain for verify-release.sh --self-test to be started at all
+	minVerifyReleaseBudget = 20 * time.Minute
+)
 
 func requireTools(t *testing.T) {
 	t.Helper()
@@ -24,11 +40,22 @@ func requireTools(t *testing.T) {
 
 func runSelfTest(t *testing.T, script string, args ...string) {
 	t.Helper()
-	out, err := exec.Command("bash", append([]string{script}, args...)...).CombinedOutput()
+	runBoundedSelfTest(t, selfTestBound, script, args...)
+}
+
+func runBoundedSelfTest(t *testing.T, bound time.Duration, script string, args ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), bound)
+	defer cancel()
+	start := time.Now()
+	out, err := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...).CombinedOutput() //nolint:gosec // repo-local self-test scripts
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("%s %v did not finish within %s (it was stopped; this is a hang or a very slow machine, not a failed assertion). Output so far:\n%s", script, args, bound, out)
+	}
 	if err != nil {
 		t.Fatalf("%s %v: %v\n%s", script, args, err, out)
 	}
-	t.Logf("%s", out)
+	t.Logf("%s finished in %s\n%s", script, time.Since(start).Round(time.Second), out)
 }
 
 func TestShellVerifiersReadChecksumsOnce(t *testing.T) {
@@ -37,32 +64,43 @@ func TestShellVerifiersReadChecksumsOnce(t *testing.T) {
 	// case 4b: a swap after the signature check is refused, the control
 	// installs the byte-identical manifest.
 	t.Run("install.sh", func(t *testing.T) {
+		t.Parallel()
 		runSelfTest(t, "./install-sh-selftest.sh")
 	})
 
 	// case red-swap: a candidate checksums.txt that changes while
 	// verify-release.sh runs fails the gate.
 	t.Run("rc-gate.sh", func(t *testing.T) {
+		t.Parallel()
 		runSelfTest(t, "./rc-gate-selftest.sh")
 	})
 
 	// the verified list that step 6 carries is the signed copy, not a re-read.
 	t.Run("verify-signed-checksums.sh", func(t *testing.T) {
+		t.Parallel()
 		runSelfTest(t, "../airgap-proof/verify-signed-checksums-selftest.sh")
 	})
 
 	// the binaries are hashed as a private copy and only that copy is run, bundled and carried.
 	t.Run("prepare-connected.sh", func(t *testing.T) {
+		t.Parallel()
 		runSelfTest(t, "../airgap-proof/prepare-connected-copy-selftest.sh")
 	})
 
 	// case 19b (aba/abb swaps) and the source-count guard that
-	// $ASSETS_DIR/checksums.txt appears exactly once. About two minutes, so
-	// only the full `go test ./...` leg runs it.
+	// $ASSETS_DIR/checksums.txt appears exactly once. It is by far the slowest
+	// self-test (minutes, more on a machine with costly process spawns), so only
+	// the full `go test ./...` leg runs it; run it with -timeout 30m or more.
 	t.Run("verify-release.sh", func(t *testing.T) {
 		if testing.Short() {
-			t.Skip("verify-release.sh --self-test takes about two minutes; skipped in -short")
+			t.Skip("verify-release.sh --self-test takes minutes; skipped in -short")
 		}
-		runSelfTest(t, "./verify-release.sh", "--self-test")
+		// go test's default -timeout (10m) is shorter than this self-test: running it there would kill
+		// the whole package at the deadline with no subtest named. Say so and skip instead.
+		if d, ok := t.Deadline(); ok && time.Until(d) < minVerifyReleaseBudget {
+			t.Skipf("verify-release.sh --self-test needs a go test -timeout of at least %s (this run has %s left): run `go test -timeout 30m ./scripts/release`", minVerifyReleaseBudget, time.Until(d).Round(time.Second))
+		}
+		t.Parallel()
+		runBoundedSelfTest(t, verifyReleaseSelfTest, "./verify-release.sh", "--self-test")
 	})
 }
