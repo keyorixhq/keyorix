@@ -14,11 +14,11 @@ import (
 // ErrConnectRefNotPermitted), so a handler maps one sentinel to
 // 403/PermissionDenied.
 //
-// Not every refusal matches it yet. TestEveryErrorPermissionDeniedRefusalIsTyped
-// checks only literal i18n.T("ErrorPermissionDenied") calls under the i18n
-// import name. These refusals do not match ErrPermissionDenied: the SCIM i18n
-// "ErrorNotAuthorized" refusals (scim_groups.go). ClassifySecretReadDenial
-// (secret_read_denial.go) classifies by sentinel, not by text.
+// The SCIM i18n "ErrorNotAuthorized" refusals (scim_groups.go) match it too, next
+// to ErrSCIMMemberNotManaged / ErrSCIMGroupConfersAdmin.
+// TestEveryErrorPermissionDeniedRefusalIsTyped checks only literal
+// i18n.T("ErrorPermissionDenied") calls under the i18n import name.
+// ClassifySecretReadDenial (secret_read_denial.go) classifies by sentinel, not by text.
 //
 // Classify with errors.Is, never by message text: the text is translated, and an
 // unrelated error that happens to say "permission" (an OS "permission denied")
