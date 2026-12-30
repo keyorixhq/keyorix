@@ -222,6 +222,14 @@ func (c *KeyorixCore) deploymentMintHook(step string) error {
 	return c.auditDeploymentMintHook(step)
 }
 
+// deploymentMintCommittedHook is the post-commit step of the hook, kept apart
+// from deploymentMintHook (whose other steps run before the commit and must
+// fail the mint) so the INV-CORE-34 call-site guard sees only this one as a
+// best-effort post-commit function, called under besteffort.Run.
+func (c *KeyorixCore) deploymentMintCommittedHook() error {
+	return c.deploymentMintHook("committed")
+}
+
 // BindAuditDeployment binds this process to the install's deployment id,
 // minting it (see the file comment) when the install has none. Call it once at
 // start-up, after the checkpoint key is set and before the server serves. Only
@@ -441,7 +449,7 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 			// the process takes id; the transaction has committed, so the
 			// hook's error is only logged.
 			besteffort.Run(ctx, "audit-deployment-mint-committed-hook", func() error {
-				return c.deploymentMintHook("committed")
+				return c.deploymentMintCommittedHook()
 			})
 			settle(true)
 		})
