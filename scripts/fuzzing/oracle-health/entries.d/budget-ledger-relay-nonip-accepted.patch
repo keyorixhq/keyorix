@@ -1,13 +1,13 @@
 diff --git a/internal/core/rate_limit.go b/internal/core/rate_limit.go
-index 075be5128..7bd2f704a 100644
+index 2c7331a0d..27f8f8466 100644
 --- a/internal/core/rate_limit.go
 +++ b/internal/core/rate_limit.go
-@@ -191,7 +191,7 @@ func (c *KeyorixCore) RecordLoginAttemptRelay(ctx context.Context, key string, a
+@@ -237,7 +237,7 @@ func (c *KeyorixCore) RecordLoginAttemptRelay(ctx context.Context, key string, a
  		}
  	}
- 	canon := CanonicalIP(remainder)
--	if net.ParseIP(canon) == nil {
-+	if net.ParseIP(canon) == nil && false {
+ 	key, ok := relayBudgetKey(remainder)
+-	if !ok {
++	if !ok && false {
  		return ErrInvalidLoginAttemptKey
  	}
  	if at.After(c.now()) {

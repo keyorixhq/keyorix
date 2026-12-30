@@ -143,8 +143,9 @@ func (c *KeyorixCore) CompleteSetupHoldingLoginSlot(ctx context.Context, raw, ne
 // caller the token was valid.
 //
 // Commit-aware the same way the error kinds are: a session written before the
-// panic is deleted by createSession and its token never returned
-// (mintLoginSession). Nothing that runs after the session is minted can panic
+// panic rolls back with the transaction it is inserted in (the password
+// consume's, or mintAuditedLoginSession's with the invitation accept's
+// invitation.accept_signed_in row) and its token is never returned. Nothing that runs after the session is minted can panic
 // out (the session eviction and the audit writes recover their own),
 // so a recovered panic never follows a minted session. Whatever else committed
 // before the panic (the consumed token, the new password) is what the same
@@ -711,9 +712,16 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	}
 
 	// The token is spent: a panic in the insert is answered like its error
-	// (#3277 follow-up, mintLoginSession), never the Recovery 500 a dead token
-	// cannot get.
-	session, err := c.mintLoginSession(ctx, user.ID, userAgent, ip, false)
+	// (#3277 follow-up, mintAuditedLoginSession), never the Recovery 500 a dead
+	// token cannot get. The session commits with its invitation.accept_signed_in
+	// row (AUDIT-INVENTORY-REPRO-1), as the second-factor logins commit theirs:
+	// the transport's auth.login comes after delivery and is best effort, so a
+	// refused row rolls the session back and takes the sign-in-failed path below.
+	uid, pid := user.ID, inv.ProjectID
+	session, err := c.mintAuditedLoginSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, EventInvitationAcceptSignedIn, &uid, nil, &pid, ip,
+			fmt.Sprintf("user %s (user %d) signed in by accepting invitation %d", user.Username, uid, inv.ID))
+	})
 	if err != nil {
 		// Everything else committed: the account exists with its grants and the
 		// invitation is accepted. Only the automatic sign-in failed, so the
@@ -724,6 +732,10 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	}
 	return &SetupConsumeResult{Session: session, User: user}, nil
 }
+
+// EventInvitationAcceptSignedIn records the automatic sign-in of an invitation
+// accept; it commits with the session it records (completeInvitationAccept).
+const EventInvitationAcceptSignedIn = "invitation.accept_signed_in"
 
 // The steps of completeInvitationAccept that can fail after the account exists.
 const (

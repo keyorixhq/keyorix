@@ -5539,6 +5539,7 @@
         "IsLoginRateLimited",
         "LogAuthError",
         "LogAuthFailure",
+        "LogAuthLockoutUnavailable",
         "LogAuthNotEvaluated",
         "LoginWithIdentityPending",
         "MFAUpgradeGraceStatus",
@@ -9771,6 +9772,19 @@
     },
     {
       "core": "LogAuthFailure",
+      "rest": [
+        "POST /auth/login"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
+    },
+    {
+      "core": "LogAuthLockoutUnavailable",
       "rest": [
         "POST /auth/login"
       ],

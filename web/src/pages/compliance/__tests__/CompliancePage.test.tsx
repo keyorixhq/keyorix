@@ -327,6 +327,23 @@ describe('CompliancePage posture panel', () => {
         expect(await screen.findByText('Forbidden: system.write required')).toBeInTheDocument();
     });
 
+    it('shows the server reason, not its error code, when a legal-hold action is refused', async () => {
+        (complianceApi.getPosture as any).mockResolvedValue(posture);
+        (complianceApi.placeLegalHold as any).mockRejectedValue({
+            response: { data: { error: 'conflict', message: 'a legal hold is already active' } },
+        });
+        render(<CompliancePage />);
+
+        fireEvent.click(await screen.findByRole('button', { name: /place hold/i }));
+        fireEvent.change(screen.getByPlaceholderText(/reason \(e\.g\. litigation hold/i), {
+            target: { value: 'case-1' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: /confirm hold/i }));
+
+        expect(await screen.findByText('a legal hold is already active')).toBeInTheDocument();
+        expect(screen.queryByText('conflict')).not.toBeInTheDocument();
+    });
+
     it('lifts an active legal hold, sending the typed reason (DELETE requires a non-empty one)', async () => {
         (complianceApi.getPosture as any).mockResolvedValue({
             ...posture,

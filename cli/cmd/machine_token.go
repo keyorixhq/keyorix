@@ -42,6 +42,8 @@ var machineTokenIssueCmd = &cobra.Command{
 	Short: "Issue a new bearer token for a machine identity",
 	Long: "Issue a new bearer token for a machine identity. The token expires after 90 days unless " +
 		"--expires-in-days sets another lifetime; --never-expires issues a token that never expires. " +
+		"A token for an agent identity must expire within at most 90 days: --never-expires is refused " +
+		"for an agent identity (HTTP 400) and --expires-in-days above 90 is refused. " +
 		"The expiry date is printed with the token.",
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
@@ -77,8 +79,8 @@ func machineTokenRevokeArgs(_ *cobra.Command, args []string) error {
 func init() {
 	machineTokenIssueCmd.Flags().StringVar(&machineTokenProjectName, "project", "", "Project name or numeric ID")
 	machineTokenIssueCmd.Flags().StringVar(&machineTokenIssueName, "name", "", "Token label (required)")
-	machineTokenIssueCmd.Flags().IntVar(&machineTokenIssueExpiryDays, "expires-in-days", 0, "Token lifetime in days, 1-36500 (default: 90 days)")
-	machineTokenIssueCmd.Flags().BoolVar(&machineTokenIssueNeverExpiry, "never-expires", false, "Issue a token that never expires (cannot be combined with --expires-in-days)")
+	machineTokenIssueCmd.Flags().IntVar(&machineTokenIssueExpiryDays, "expires-in-days", 0, "Token lifetime in days, 1-36500 (default: 90 days); an agent identity's token is capped at 90 days")
+	machineTokenIssueCmd.Flags().BoolVar(&machineTokenIssueNeverExpiry, "never-expires", false, "Issue a token that never expires (cannot be combined with --expires-in-days; refused for an agent identity, whose token is capped at 90 days)")
 	machineTokenIssueCmd.Flags().StringVar(&machineTokenIssueClass, "classification", "", "Data classification: public | internal | confidential | restricted")
 
 	machineTokenIssueCmd.Flags().StringVar(&machineTokenIssueOutputFile, "output-file", "",
@@ -100,7 +102,7 @@ func runMachineTokenIssue(cmd *cobra.Command, args []string) error {
 	// Refused before anything is asked of the server: the server refuses both too, but
 	// a negative value is never sent (only > 0 is), so it would silently become 90 days.
 	if machineTokenIssueExpiryDays < 0 {
-		return usageErrorf("--expires-in-days must be between 1 and 36500 (omit it for the 90-day default, or use --never-expires)")
+		return usageErrorf("--expires-in-days must be between 1 and 36500 (omit it for the 90-day default, or use --never-expires); an agent identity's token is capped at 90 days and --never-expires is refused for it")
 	}
 	if machineTokenIssueNeverExpiry && machineTokenIssueExpiryDays > 0 {
 		return usageErrorf("--never-expires cannot be combined with --expires-in-days: choose one lifetime")

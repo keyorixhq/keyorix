@@ -1368,7 +1368,7 @@ Checks, in order:
   config      the server URL, token and CA file the CLI would use, and where each came from
   reachable   the server answers GET /health
   tls         the TLS chain verifies for the host (against --ca-file or the system roots), and when it expires
-  version     the server's API version and minimum CLI version against this CLI
+  version     the server's API version against the one this CLI was built for (advisory: a mismatch warns, it never blocks)
   clock       this machine's clock against the server's (a skewed clock breaks TOTP codes and sessions)
   auth        the stored token is accepted, and who it belongs to
   audit       the audit hash chain's integrity as the server last proved it
@@ -1983,8 +1983,11 @@ keyorix invite send --project payments --email bob@example.com --role project_de
 Deployment-wide legal hold — block purges to preserve records (A.5.34)
 
 Place or lift a litigation/investigation hold. While a hold is active, the
-retention-purge, JIT-expiry, and login-prune jobs are blocked from hard-deleting
-any records, so data subject to legal hold is preserved.
+audit-log retention purge, the soft-delete retention purge, the data-retention
+purge (compliance records) and the JIT-expiry sweep (expired shares and role
+grants) are blocked from hard-deleting records, so data subject to legal hold is
+preserved. Operational state is not held: login-attempt (rate-limit) rows and MFA
+step-up grants are still pruned.
 
 **Usage:** `keyorix legal-hold [command]`
 
@@ -2546,7 +2549,7 @@ Issue, list, and revoke bearer tokens for a machine identity.
 
 Issue a new bearer token for a machine identity
 
-Issue a new bearer token for a machine identity. The token expires after 90 days unless --expires-in-days sets another lifetime; --never-expires issues a token that never expires. The expiry date is printed with the token.
+Issue a new bearer token for a machine identity. The token expires after 90 days unless --expires-in-days sets another lifetime; --never-expires issues a token that never expires. A token for an agent identity must expire within at most 90 days: --never-expires is refused for an agent identity (HTTP 400) and --expires-in-days above 90 is refused. The expiry date is printed with the token.
 
 **Usage:** `keyorix machine token issue <name|id> [flags]`
 
@@ -2568,9 +2571,9 @@ keyorix machine token issue ci-deployer --project payments --name legacy-cron --
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--classification` | `string` | — | Data classification: public \| internal \| confidential \| restricted |
-| `--expires-in-days` | `int` | — | Token lifetime in days, 1-36500 (default: 90 days) |
+| `--expires-in-days` | `int` | — | Token lifetime in days, 1-36500 (default: 90 days); an agent identity's token is capped at 90 days |
 | `--name` | `string` | — | Token label (required) |
-| `--never-expires` | — | — | Issue a token that never expires (cannot be combined with --expires-in-days) |
+| `--never-expires` | — | — | Issue a token that never expires (cannot be combined with --expires-in-days; refused for an agent identity, whose token is capped at 90 days) |
 | `--output-file` | `string` | — | Write the token to this new file (mode 0600, refuses to overwrite) instead of printing it, so it never passes through terminal scrollback or shell history |
 | `--project` | `string` | — | Project name or numeric ID |
 
@@ -6381,7 +6384,7 @@ keyorix user delete --id 12
 Require a user to change their password at next login
 
 Force a user into a restricted session until they change their password.
-They can authenticate but every endpoint except change-password is blocked until then.
+They can authenticate but every endpoint except change-password (and reading their own profile) is blocked until then.
 
 **Usage:** `keyorix user force-password-reset [flags]`
 

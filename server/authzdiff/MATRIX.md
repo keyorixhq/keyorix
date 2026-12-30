@@ -160,6 +160,7 @@ Population: 394 REST routes (216 in scope), 89 gRPC methods (47 in scope).
 | `LogAuditCheckpointWritten` | Y |  | none |  | POST /api/v1/audit/checkpoint | keyorix.v1.AuditService.WriteAuditCheckpoint |  |
 | `LogAuthError` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `LogAuthFailure` | Y |  | none |  | POST /auth/login | — | no gRPC |
+| `LogAuthLockoutUnavailable` | Y |  | none |  | POST /auth/login | — | no gRPC |
 | `LogAuthLogin` | Y |  | none |  | POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `LogAuthLogout` | Y |  | none |  | POST /auth/logout | — | no gRPC |
 | `LogAuthNotEvaluated` | Y |  | none |  | POST /auth/login<br>POST /auth/setup/consume<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
