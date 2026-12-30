@@ -1304,6 +1304,19 @@ func checkOraclesReporting(t fuzzVerdict, in oracleInput) {
 		nonAuditBefore := hashExcludingColumns(in.before, excludedTables, excludedColumns)
 		nonAuditAfter := hashExcludingColumns(in.after, excludedTables, excludedColumns)
 		nonAuditRef := hashExcludingColumns(in.refAfter, excludedTables, excludedColumns)
+		// #6267: a refused grant-issuing op may not keep the reference run's grant
+		// and stamp; see refused_grant_undo_oracle_test.go.
+		if nonAuditAfter != nonAuditBefore && nonAuditAfter == nonAuditRef && refusalMustUndoGrant(in.op) {
+			if e, ok := consumeFirstAccountsForDiff(in); ok {
+				t.Logf("ACCEPTABLE-BY-DESIGN (consume-first, docs/atomicity-exempt.tsv class B, %s): %s: "+
+					"refused, the landed grant consumed by the undo -- %s", e.fn, label, e.why)
+				return
+			}
+			report("d", nil, "%s: ORACLE (d) VIOLATION — the request was REFUSED but its effect-then-error state is the "+
+				"fault-free run's (the grant or session stamp of a refused request survived; its undo did not run). "+
+				"Differing tables vs before: %v", label, diffTables(in.before, in.after))
+			return
+		}
 		if nonAuditAfter != nonAuditBefore && nonAuditAfter != nonAuditRef {
 			if multiStepFirstCallAmbiguousCommit(in.op, in.method, in.nth) {
 				t.Logf("FLAG FOR REVIEW (not auto-fixed, not silently accepted): %s: state matches neither "+
