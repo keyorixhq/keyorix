@@ -17,7 +17,11 @@
 package kit
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
+	"os"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,6 +59,11 @@ func MigratedSQLite(t testing.TB, memDialector gorm.Dialector) *store.LocalStora
 		Locale: config.LocaleConfig{Language: "en", FallbackLanguage: "en"},
 	}))
 
+	// The production migration costs far more than a database image copy, and it
+	// produces the same bytes every time: run it once per test binary and give each
+	// world its own private copy of the result (see schemaImage).
+	image := schemaImage(t, memDialector)
+
 	db, err := gorm.Open(memDialector, &gorm.Config{})
 	require.NoError(t, err)
 	// Close the database when the test ends: an in-memory SQLite held open
@@ -72,9 +81,103 @@ func MigratedSQLite(t testing.TB, memDialector gorm.Dialector) *store.LocalStora
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, kxstorage.MigrateExisting(db))
+	require.NoError(t, loadImage(sqlDB, image))
 
 	return store.NewLocalStorage(db)
+}
+
+// WriteMigratedSQLiteFile writes a private copy of the migrated schema image to
+// path, for the file-backed worlds (WAL, multi-connection) that cannot use an
+// in-memory copy. The caller opens path afterwards with its own DSN; the file
+// holds exactly what kxstorage.MigrateExisting leaves on an empty database.
+// memDialector is built by the caller (sqlitedialect.Open(":memory:")), for the
+// same reason as in MigratedSQLite.
+func WriteMigratedSQLiteFile(t testing.TB, memDialector gorm.Dialector, path string) {
+	t.Helper()
+	image := schemaImage(t, memDialector)
+	require.NoError(t, os.WriteFile(path, image, 0o600))
+}
+
+// schemaTemplate is the migrated database image of one dialector type. The
+// image is only ever read after the Once: every world deserializes it into its
+// own sqlite3 connection, so no two tests share a byte of database state.
+type schemaTemplate struct {
+	once  sync.Once
+	image []byte
+	err   error
+}
+
+var (
+	schemaTemplatesMu sync.Mutex
+	schemaTemplates   = map[string]*schemaTemplate{}
+)
+
+// schemaImage returns the serialized result of kxstorage.MigrateExisting on an
+// empty in-memory database, building it on first use. A failed build fails every
+// caller with the same error instead of falling back to a per-world migration:
+// the migration would fail in that world too, and a silent fallback would hide
+// a template that no longer matches what the worlds get.
+func schemaImage(t testing.TB, memDialector gorm.Dialector) []byte {
+	t.Helper()
+	key := fmt.Sprintf("%T/%s", memDialector, memDialector.Name())
+	schemaTemplatesMu.Lock()
+	tpl := schemaTemplates[key]
+	if tpl == nil {
+		tpl = &schemaTemplate{}
+		schemaTemplates[key] = tpl
+	}
+	schemaTemplatesMu.Unlock()
+	tpl.once.Do(func() { tpl.image, tpl.err = buildImage(memDialector) })
+	require.NoError(t, tpl.err, "build the migrated schema template")
+	return tpl.image
+}
+
+func buildImage(memDialector gorm.Dialector) ([]byte, error) {
+	db, err := gorm.Open(memDialector, &gorm.Config{})
+	if err != nil {
+		return nil, err
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = sqlDB.Close() }()
+	sqlDB.SetMaxOpenConns(1)
+	if err := kxstorage.MigrateExisting(db); err != nil {
+		return nil, err
+	}
+	var image []byte
+	err = rawConn(sqlDB, func(c any) error {
+		s, ok := c.(interface{ Serialize() ([]byte, error) })
+		if !ok {
+			return fmt.Errorf("kit: sqlite driver connection %T cannot Serialize", c)
+		}
+		image, err = s.Serialize()
+		return err
+	})
+	return image, err
+}
+
+// loadImage replaces the (empty) main database of sqlDB's single connection
+// with a private copy of image. The pool is capped at one connection, so every
+// later query runs on the connection that holds the copy.
+func loadImage(sqlDB *sql.DB, image []byte) error {
+	return rawConn(sqlDB, func(c any) error {
+		d, ok := c.(interface{ Deserialize([]byte) error })
+		if !ok {
+			return fmt.Errorf("kit: sqlite driver connection %T cannot Deserialize", c)
+		}
+		return d.Deserialize(image)
+	})
+}
+
+func rawConn(sqlDB *sql.DB, fn func(driverConn any) error) error {
+	conn, err := sqlDB.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	return conn.Raw(fn)
 }
 
 // SQLiteTableNames returns every user table name (sqlite_% internal tables
