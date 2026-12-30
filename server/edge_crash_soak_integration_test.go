@@ -571,7 +571,11 @@ func TestEdgeCrashSoak_SQLite(t *testing.T) {
 		}
 		healthy = append(healthy, srv.waitHealthy())
 
-		api = newSoakAPI(srv.baseURL())
+		// World client, not the 5 s kill-time client: the first login after a
+		// restart runs on a cold server and a loaded runner can answer slower than
+		// 5 s. The writers below share this client, but they only ever see a
+		// timeout as "not acknowledged", which the ledger already allows.
+		api = newWorldAPI(srv.baseURL())
 		api.login(t)
 		soakCheckLedger(t, api, led, cycle)
 
@@ -604,7 +608,8 @@ func TestEdgeCrashSoak_SQLite(t *testing.T) {
 	// Final unattended restart: everything acknowledged across all cycles is still there.
 	srv.start()
 	srv.waitHealthy()
-	api = newSoakAPI(srv.baseURL())
+	// World client for the same reason as in the loop: login after a restart.
+	api = newWorldAPI(srv.baseURL())
 	api.login(t)
 	soakCheckLedger(t, api, led, cycles+1)
 }
