@@ -951,6 +951,15 @@ func (h *AuthHandler) releaseCredentialSlotOnPanic(r *http.Request, att *credent
 	}
 }
 
+// accountBlockedCode is the stable error label (the envelope's "error" field) of a
+// ChangePassword refused because the caller's account became suspended, inactive or
+// deleted during the change (core.ErrUserAccountStateConflict). Clients branch on
+// it, never on the message.
+const (
+	accountBlockedCode    = "AccountBlocked"
+	accountBlockedMessage = "account is suspended or inactive; the password was not changed"
+)
+
 type changePasswordRequestBody struct {
 	CurrentPassword string `json:"current_password"`
 	NewPassword     string `json:"new_password"`
@@ -994,6 +1003,13 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, core.ErrIncorrectCurrentPassword) {
 			sendError(w, "Unauthorized", "Current password is incorrect", http.StatusUnauthorized, nil)
+			return
+		}
+		// ADR-139: a suspend, deactivation or delete of this account committed while
+		// the change was in flight and won; the change rolled back. A refusal of the
+		// caller's own account (403), never the 400 of a bad request.
+		if errors.Is(err, core.ErrUserAccountStateConflict) {
+			sendError(w, accountBlockedCode, accountBlockedMessage, http.StatusForbidden, nil)
 			return
 		}
 		if msg, refused := core.PolicyRefusalMessage(err); refused {
