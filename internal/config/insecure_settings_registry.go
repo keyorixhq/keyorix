@@ -101,8 +101,8 @@ type InsecureSetting struct {
 	Value func(*Config) string
 	// OptInMissing, optional, is for a weak state the server refuses to run in
 	// unless an explicit opt-out key is set (encryption at rest). It returns the
-	// operator-facing reason while the weak state is present and that key is not
-	// set, "" otherwise. Such a state is not "in effect": the server never runs
+	// operator-facing reason, a clause that follows Name ("<Name> is not set ..."),
+	// while the weak state is present and that key is not set, "" otherwise. Such a state is not "in effect": the server never runs
 	// that way, so the start-up warning and the posture line must not say it is
 	// (PILOT-STARTUP-OPS-1). The posture report still counts it as a deviation.
 	OptInMissing func(*Config) string
@@ -444,8 +444,7 @@ var InsecureSettingsRegistry = []InsecureSetting{
 			if c.Storage.Encryption.Enabled || c.Storage.Encryption.InsecureDisableEncryptionAtRest {
 				return ""
 			}
-			return "storage.encryption.enabled is false and " + EncryptionAtRestOptOutKey + " is not set: " +
-				"the server refuses to start in this state"
+			return "is not set while storage.encryption.enabled is false: the server refuses to start in this state"
 		},
 	},
 	// ADR-135 D1: not a boolean. An unset session.absolute_ttl is the 12h

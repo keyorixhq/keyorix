@@ -255,6 +255,11 @@ func collectInsecureSettingsPosture(cfg *config.Config, explicit map[string]bool
 		// The value says WHICH weak state, where an entry has more than one
 		// (#2908: insecure_skip_startup_validation is "off" or "grace-warn-only").
 		detail := fmt.Sprintf("%s is in effect (%s) — %s", s.Name, s.Value(cfg), s.Describe)
+		if reason := s.PendingOptIn(cfg); reason != "" {
+			// Not in effect: the server refuses this state. Still a deviation from
+			// the secure baseline, so it is reported, worded from what is configured.
+			detail = fmt.Sprintf("%s %s — %s", s.Name, reason, s.Describe)
+		}
 		if s.Name == allowUnsafeFilePermissionsSetting {
 			detail += secretFilesNamedIn(cfg, secretFilesOnAllowUnsafeLine)
 		}
