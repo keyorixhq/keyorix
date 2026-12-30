@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log"
@@ -26,9 +25,9 @@ const (
 
 // captureSecretLog redirects the std logger for the test and returns a reader of
 // everything logged.
-func captureSecretLog(t *testing.T) *bytes.Buffer {
+func captureSecretLog(t *testing.T) *lockedBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(orig) })

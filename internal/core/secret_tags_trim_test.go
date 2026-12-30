@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -139,7 +138,7 @@ func TestCreateSecret_TagWriteFailureLogsNoErrorText(t *testing.T) {
 	e, err := real.CreateEnvironment(ctx, &models.Environment{Name: "production", ProjectID: p.ID})
 	require.NoError(t, err)
 
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	prevOut, prevFlags := log.Writer(), log.Flags()
 	log.SetOutput(&buf)
 	log.SetFlags(0)

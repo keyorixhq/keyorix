@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -25,7 +24,7 @@ import (
 
 const dsnLeakPassword = "S3cr/et@Li:ve-Value"
 
-func realRedisDSNLeakCore(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time, *bytes.Buffer) {
+func realRedisDSNLeakCore(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time, *lockedBuffer) {
 	t.Helper()
 	c, db, fixed := rotationExecCore(t)
 	pid := uint(1)
@@ -36,7 +35,7 @@ func realRedisDSNLeakCore(t *testing.T) (*KeyorixCore, *gorm.DB, time.Time, *byt
 	c.SetRotationManager(rotation.NewManager([]rotation.Executor{e}))
 	seedBackendSecret(t, db, 1, "redis", "svc-app", fixed.Add(-60*24*time.Hour))
 
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	prev := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(prev) })
