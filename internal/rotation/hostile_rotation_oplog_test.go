@@ -87,7 +87,15 @@ func rotationProgram(in []byte, scenarios int) (int, hostile.Program) {
 // default, so a real hang is still caught fast. The largest oversized list drives the GCP
 // executor through ~60000 backend requests (about 7 s on a laptop, 45 s on the coverage
 // runner), so it gets a longer deadline than the gzip bomb.
+//
+// A wire fault (hostile.Program.Fault: reset, hang, garbage, slow-drip, ...) means the body
+// never arrives whole, so there is no allocation to wait for: such a program keeps the
+// default deadline. Without this a slow-drip of an oversized list (15 ms per byte) can only
+// end at the 120 s deadline, which stalls the fuzz worker for two minutes per input.
 func rotationCallTimeout(p hostile.Program) time.Duration {
+	if p.Fault > 0 {
+		return 0
+	}
 	if p.Enc == 2 {
 		return 30 * time.Second
 	}

@@ -105,11 +105,28 @@ func TestWithNamedLock_NestedDifferentKey_StillSerializesAgainstOtherHolder(t *t
 	// Give the nested call every opportunity to (wrongly) complete early if
 	// the reentrancy guard were still skipping on "any lock held" rather than
 	// "this exact key held" -- it must NOT have finished yet.
+	// The signal that the nested call reached the contended key is its ticket
+	// in holdKey's FIFO queue: once queued it is parked until release hands
+	// the key over, so an early return is already visible.
+	require.Eventually(t, func() bool {
+		if len(nestedDone) > 0 { // returned early: the check below reports it
+			return true
+		}
+		ls.namedLockMu.mu.Lock()
+		e := ls.namedLockMu.locks[holdKey]
+		ls.namedLockMu.mu.Unlock()
+		if e == nil {
+			return false
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return len(e.queue) == 1
+	}, 30*time.Second, time.Millisecond, "the nested call never queued behind the holder of %q", holdKey)
 	select {
 	case err := <-nestedDone:
 		t.Fatalf("nested WithNamedLock(key-B) returned (err=%v) before the other holder released it -- "+
 			"the different-key lock was skipped instead of actually acquired", err)
-	case <-time.After(200 * time.Millisecond):
+	default:
 	}
 
 	close(releaseHolder)
