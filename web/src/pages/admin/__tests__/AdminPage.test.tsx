@@ -1438,6 +1438,23 @@ describe('AdminPage — roles', () => {
         expect(await screen.findByText('Role update rejected')).toBeInTheDocument();
     });
 
+    it('shows the server reason, not its error code, when a role save is refused (separation of duties)', async () => {
+        useUserRoles.mockReturnValue({ data: [], isLoading: false });
+        updateRolesMutate.mockImplementation((_vars, opts) =>
+            opts.onError({
+                response: { data: { error: 'conflict', message: 'role refused: separation of duties policy' } },
+            })
+        );
+        render(<AdminPage />);
+        fireEvent.click(within(aliceRow()).getByTitle('Manage roles'));
+
+        fireEvent.click(await screen.findByRole('checkbox', { name: /admin/i }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save Roles' }));
+
+        expect(await screen.findByText('role refused: separation of duties policy')).toBeInTheDocument();
+        expect(screen.queryByText('conflict')).not.toBeInTheDocument();
+    });
+
     it('falls back to err.message when the role-save error has no response error field', async () => {
         useUserRoles.mockReturnValue({ data: [], isLoading: false });
         updateRolesMutate.mockImplementation((_vars, opts) => opts.onError({ message: 'Network Error' }));
