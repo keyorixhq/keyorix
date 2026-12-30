@@ -1,0 +1,7 @@
+### Testing
+
+- `TestChangelogCitedDocsExist` (`internal/docsdrift`) reads every `changelog.d/*.md` fragment and fails on a cited `docs/` file that does not exist, the sibling of `TestDocsCitedRepoPathsExist` and `TestCommentCitedDocsExist`. Report-only until its first green nightly (`docs/guard-rollout.d/TestChangelogCitedDocsExist.tsv`).
+
+### Documentation
+
+- Ten changelog fragments sent the reader to upgrade notes that `docs/UPGRADING.md` had folded in and deleted; each now names the `docs/UPGRADING.md` section that holds the note.
