@@ -13,7 +13,8 @@ import (
 )
 
 // LICENSE-HARDEN-1: `bundle import` judges its licence never below this CLI's build date or
-// the release date of the last verified import in --dest (F3, SUPPLY-1 F5).
+// the release date of the last verified import in --dest (F3, SUPPLY-1 F5), with the
+// server's grace period when --server-config names the server's config (F5).
 
 var floorT = time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 
@@ -118,9 +119,9 @@ func TestBundleImportLicence_LastVerifiedImportFloor(t *testing.T) {
 	}
 }
 
-// TestBundleImportHelp_NoLongerClaimsNoClockCheck: the help names the floor.
+// TestBundleImportHelp_NoLongerClaimsNoClockCheck: the help names the floor and the flag.
 func TestBundleImportHelp_NoLongerClaimsNoClockCheck(t *testing.T) {
-	for _, want := range []string{"build date", "release date of the last verified import"} {
+	for _, want := range []string{"build date", "release date of the last verified import", "--server-config", "license.grace_hours"} {
 		if !strings.Contains(bundleImportCmd.Long, want) {
 			t.Fatalf("bundle import help must mention %q", want)
 		}

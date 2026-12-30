@@ -758,6 +758,9 @@ this CLI or the release date of the last verified import recorded in --dest: a c
 back below either is judged at it, with a WARNING. This command reads no recorded server
 time, so a clock set back by less than that is not detected.
 
+The grace period after the license's end date is the server's: pass the server's config file
+with --server-config to use its license.grace_hours; without it, 14 days.
+
 **Usage:** `keyorix bundle import <bundle> [flags]`
 
 **Examples:**
@@ -777,6 +780,7 @@ keyorix bundle import update-1.4.0.bundle --dest /var/lib/keyorix/updates --serv
 | `--installed-version` | `string` | — | currently-installed version, to enforce no-downgrade / min-upgrade-from (required on a first import into --dest, unless --force) |
 | `--license` | `string` | — | path to the installed license token (bundle import is a commercial feature) |
 | `--reset-install-state` | — | — | acknowledge that --dest's install state was intentionally reset (e.g. --dest was deliberately cleared or recreated): required when the external install-state record disagrees with --dest itself, otherwise refused as a possible downgrade-reset attempt |
+| `--server-config` | `string` | — | the server's config file: the license is judged with its license.grace_hours, as the server judges it (default 14 days) |
 | `--server-variant` | `string` | — | the server build --dest is for: standard or airgap (required); a bundle signed for the other variant is refused |
 
 ## `keyorix bundle verify`

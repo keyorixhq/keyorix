@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/cliversion"
@@ -59,6 +60,7 @@ var (
 	bundleImportResetState bool
 	bundleImportAllowOlder bool
 	bundleImportVariant    string
+	bundleImportServerConf string
 
 	// bundleTrustRegistry loads the keys bundles and licenses are verified against: the ones
 	// embedded at build time. Tests substitute a registry holding their own keys.
@@ -89,7 +91,10 @@ Import is a commercial feature: the license passed with --license must grant it.
 license is judged by this host's clock, but never at a time earlier than the build date of
 this CLI or the release date of the last verified import recorded in --dest: a clock set
 back below either is judged at it, with a WARNING. This command reads no recorded server
-time, so a clock set back by less than that is not detected.`,
+time, so a clock set back by less than that is not detected.
+
+The grace period after the license's end date is the server's: pass the server's config file
+with --server-config to use its license.grace_hours; without it, 14 days.`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runBundleImport,
@@ -109,6 +114,8 @@ func init() {
 			"the replay floor still applies, see --allow-older-bundle)")
 	bundleImportCmd.Flags().StringVar(&bundleImportLicense, "license", "", "path to the installed license token (bundle import is a commercial feature)")
 	bundleImportCmd.Flags().StringVar(&bundleImportDeployment, "deployment-id", "", "this deployment's configured license.deployment_id, if the license is deployment-bound")
+	bundleImportCmd.Flags().StringVar(&bundleImportServerConf, "server-config", "",
+		"the server's config file: the license is judged with its license.grace_hours, as the server judges it (default 14 days)")
 	bundleImportCmd.Flags().BoolVar(&bundleImportResetState, "reset-install-state", false,
 		"acknowledge that --dest's install state was intentionally reset (e.g. --dest was deliberately "+
 			"cleared or recreated): required when the external install-state record disagrees with --dest "+
@@ -290,7 +297,10 @@ func requireAirgapUpdates(reg *trust.KeyRegistry) error {
 		}
 		token = strings.TrimSpace(string(b))
 	}
-	grace := licenseverify.DefaultGrace
+	grace, err := serverConfigGrace(bundleImportServerConf)
+	if err != nil {
+		return err
+	}
 	floor, source := bundleLicenseFloor(reg)
 	st := licenseverify.EvaluateWithClock(token, reg, bundleImportDeployment, grace,
 		licenseverify.Clock{Now: bundleLicenseNow(), Floor: floor, FloorSource: source})
@@ -321,6 +331,30 @@ func bundleLicenseFloor(reg *trust.KeyRegistry) (time.Time, string) {
 		floor, source = released.UTC(), "the release date of the last verified import in --dest"
 	}
 	return floor, source
+}
+
+// serverConfigGrace is the licence grace window of the server config file at path
+// (FABLE-INFOSEC-LICENSE-1 F5): its license.grace_hours through licenseverify.GraceFromHours,
+// the conversion the server uses, so the CLI and the server judge one licence alike. An empty
+// path is the default, 14 days. A file that was named but cannot be read or parsed is an
+// error: guessing the default could refuse an import the server would allow, or the reverse.
+func serverConfigGrace(path string) (time.Duration, error) {
+	if strings.TrimSpace(path) == "" {
+		return licenseverify.DefaultGrace, nil
+	}
+	b, err := regularfile.ReadFile("server config file", path)
+	if err != nil {
+		return 0, fmt.Errorf("read --server-config: %w", err)
+	}
+	var cfg struct {
+		License struct {
+			GraceHours int `yaml:"grace_hours"`
+		} `yaml:"license"`
+	}
+	if err := yaml.Unmarshal(b, &cfg); err != nil {
+		return 0, fmt.Errorf("parse --server-config %q: %w", path, err)
+	}
+	return licenseverify.GraceFromHours(cfg.License.GraceHours), nil
 }
 
 func requireBundleVerifyInstalledVersion() error {
