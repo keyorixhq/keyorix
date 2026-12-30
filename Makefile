@@ -469,6 +469,11 @@ lint:
 openapi-lint:
 	devtools/vacuum/install.sh
 	.cache/vacuum/vacuum lint -r .vacuum.yaml --no-update-check server/http/handlers/openapi.yaml
+# Shared credential rules of .gitleaks.toml against known positive and negative samples
+# (scripts/ci/testdata/gitleaks-samples.txt); the gitleaks job in ci.yml runs the same check.
+.PHONY: gitleaks-samples
+gitleaks-samples:
+	python3 scripts/ci/gitleaks-samples.py
 # Architecture-growth guard: files-per-package and dependents-per-package ceilings
 # (scripts/ci/check-growth-guards.sh, baseline in docs/design/architecture-growth-baseline.md).
 .PHONY: check-growth check-growth-selftest
