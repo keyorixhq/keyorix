@@ -295,16 +295,17 @@ func bearerKinds() []bearerKind {
 				return r.Status == http.StatusOK && digString(r.Body, "token") != "", r
 			},
 		},
-		csrfKind("csrf-header", false, "kindcsrfheader"),
-		csrfKind("csrf-cookie", true, "kindcsrfcookie"),
+		csrfKind("csrf-header", "kindcsrfheader"),
 	}
 }
 
-// csrfKind is the double-submit token: the value is mutated either in the
-// X-CSRF-Token header (cookie intact) or in the csrf_token cookie (header
-// intact). The side effect probed is POST /auth/logout, which revokes the
-// session: a refused copy must leave the session live.
-func csrfKind(name string, mutateCookie bool, user string) bearerKind {
+// csrfKind is the session-bound CSRF token (INFOSEC-WEB-CSRF-1): the value is
+// mutated in the X-CSRF-Token header, the cookie carrying the intact value. The
+// side effect probed is POST /auth/logout, which revokes the session: a refused
+// copy must leave the session live. There is no csrf_token cookie kind: the
+// server no longer reads that cookie (it only tells the browser its token), so a
+// mutated cookie with an intact header is the legitimate request, not a copy.
+func csrfKind(name string, user string) bearerKind {
 	return bearerKind{
 		name: name,
 		sample: func(e *bearerEnv) bearerSample {
@@ -314,32 +315,15 @@ func csrfKind(name string, mutateCookie bool, user string) bearerKind {
 		},
 		send: func(e *bearerEnv, s bearerSample, v *string) bearerSent {
 			h := http.Header{"Content-Type": {"application/json"}}
-			cookie := customMiddleware.SessionCookieName + "=" + s.aux["session"] + "; " + customMiddleware.CSRFCookieName + "=" + s.value
-			header := s.value
-			if mutateCookie {
-				if v != nil {
-					cookie = customMiddleware.SessionCookieName + "=" + s.aux["session"] + "; " + customMiddleware.CSRFCookieName + "=" + *v
-				} else {
-					cookie = customMiddleware.SessionCookieName + "=" + s.aux["session"]
-				}
-			} else if v != nil {
-				header = *v
-			} else {
-				header = ""
-			}
-			h.Set("Cookie", cookie)
-			if header != "" {
-				h.Set(customMiddleware.CSRFHeaderName, header)
+			h.Set("Cookie", customMiddleware.SessionCookieName+"="+s.aux["session"]+"; "+customMiddleware.CSRFCookieName+"="+s.value)
+			if v != nil && *v != "" {
+				h.Set(customMiddleware.CSRFHeaderName, *v)
 			}
 			r, req, ok := e.serve(http.MethodPost, "/auth/logout", h, []byte(`{}`))
 			if !ok {
 				return bearerSent{}
 			}
-			eff := req.Header.Get(customMiddleware.CSRFHeaderName)
-			if mutateCookie {
-				eff = cookieValue(req, customMiddleware.CSRFCookieName)
-			}
-			return bearerSent{resp: r, effective: eff, deliverable: true}
+			return bearerSent{resp: r, effective: req.Header.Get(customMiddleware.CSRFHeaderName), deliverable: true}
 		},
 		valid: func(e *bearerEnv, s bearerSample) bool { return profileOK(e, s.aux["session"]) },
 		final: func(e *bearerEnv, s bearerSample) (bool, bearerResp) {

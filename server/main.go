@@ -111,7 +111,11 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 		"Read the master passphrase from this file (refused if group- or world-readable, or owned by anyone but you or root)")
 	flag.BoolVar(&masterPassphraseSource.Stdin, "passphrase-stdin", false,
 		"Read the master passphrase from stdin")
+	flag.Usage = serverUsage
 	flag.Parse()
+	if code := rejectPositionalArgs(flag.Args(), flag.CommandLine.Output()); code != 0 {
+		os.Exit(code)
+	}
 
 	// Load configuration
 	cfg, err := config.LoadConfig()

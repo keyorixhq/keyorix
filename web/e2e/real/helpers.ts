@@ -102,11 +102,11 @@ export async function realLogin(page: Page, username: string, password: string) 
 
 // apiLogin returns a bearer token for `username`, via a context that is
 // discarded immediately after -- POST /auth/login's response sets both a
-// session cookie and a CSRF cookie (the normal double-submit pattern for a
+// session cookie and a CSRF cookie (its session-bound CSRF token, for a
 // real browser session), and Playwright's request contexts retain and
 // resend cookies set by earlier responses through that same context.
 // Reusing the login context for a later call would carry that session
-// cookie along, and server/middleware/csrf.go's RequireCSRF demands a
+// cookie along, and server/middleware/csrf.go's CSRFProtection.Require demands a
 // matching X-CSRF-Token header the moment ANY session cookie is present on a
 // state-changing request -- even one that also carries a perfectly valid
 // Bearer token. Confirmed live: a reused context 403'd with "Missing CSRF

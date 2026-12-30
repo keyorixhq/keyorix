@@ -39,7 +39,7 @@ Exit codes:
 - [`keyorix group`](#keyorix-group) — Manage groups
 - [`keyorix hygiene`](#keyorix-hygiene) — Deployment-wide secret-hygiene rollup across all projects (admin)
 - [`keyorix invite`](#keyorix-invite) — Manage project invitations
-- [`keyorix legal-hold`](#keyorix-legal-hold) — Deployment-wide legal hold — block purges to preserve records (A.5.34)
+- [`keyorix legal-hold`](#keyorix-legal-hold) — Deployment-wide legal hold — block retention purges and the JIT-expiry sweep (A.5.34)
 - [`keyorix license`](#keyorix-license) — Offline license: install and check status
 - [`keyorix login`](#keyorix-login) — Authenticate to a Keyorix server and store the resulting token
 - [`keyorix logout`](#keyorix-logout) — Revoke the stored session and forget it locally (keeps server URL and ca_file)
@@ -1980,26 +1980,41 @@ keyorix invite send --project payments --email bob@example.com --role project_de
 
 ## `keyorix legal-hold`
 
-Deployment-wide legal hold — block purges to preserve records (A.5.34)
+Deployment-wide legal hold — block retention purges and the JIT-expiry sweep (A.5.34)
 
-Place or lift a litigation/investigation hold. While a hold is active, the
-audit-log retention purge, the soft-delete retention purge, the data-retention
-purge (compliance records) and the JIT-expiry sweep (expired shares and role
-grants) are blocked from hard-deleting records, so data subject to legal hold is
-preserved. Operational state is not held: login-attempt (rate-limit) rows and MFA
-step-up grants are still pruned.
+Place or lift a litigation/investigation hold. While a hold is active, these
+jobs refuse to hard-delete records, so data subject to legal hold is preserved:
+- audit-log retention purge
+- soft-delete retention purge (users, projects, environments, secrets)
+- data-retention purge (compliance records)
+- JIT-expiry sweep (expired role grants and shares)
+
+Operational state is not held and is still cleaned up:
+- login-attempt (rate-limit) pruning
+- MFA step-up grant pruning
+- password-history trimming when a user changes their password
+
+Session expiry is not affected, and expired role grants and shares stop
+authorizing on expiry; the hold only keeps their rows.
 
 **Usage:** `keyorix legal-hold [command]`
 
 **Subcommands:**
 
-- [`keyorix legal-hold lift`](#keyorix-legal-hold-lift) — Lift the active legal hold (resume purges)
-- [`keyorix legal-hold place`](#keyorix-legal-hold-place) — Place a legal hold (block all purges until lifted)
+- [`keyorix legal-hold lift`](#keyorix-legal-hold-lift) — Lift the active legal hold (resume the held jobs)
+- [`keyorix legal-hold place`](#keyorix-legal-hold-place) — Place a legal hold (blocks retention purges and the JIT-expiry sweep until lifted)
 - [`keyorix legal-hold status`](#keyorix-legal-hold-status) — Show whether a legal hold is active
 
 ## `keyorix legal-hold lift`
 
-Lift the active legal hold (resume purges)
+Lift the active legal hold (resume the held jobs)
+
+Lift the active legal hold. These jobs resume on their next tick and may then
+hard-delete records that were past their retention while the hold was active:
+- audit-log retention purge
+- soft-delete retention purge (users, projects, environments, secrets)
+- data-retention purge (compliance records)
+- JIT-expiry sweep (expired role grants and shares)
 
 **Usage:** `keyorix legal-hold lift [flags]`
 
@@ -2018,7 +2033,19 @@ keyorix legal-hold lift --reason "case closed, matter 2026-17"
 
 ## `keyorix legal-hold place`
 
-Place a legal hold (block all purges until lifted)
+Place a legal hold (blocks retention purges and the JIT-expiry sweep until lifted)
+
+Place the deployment-wide legal hold. Until it is lifted these jobs refuse to
+hard-delete records:
+- audit-log retention purge
+- soft-delete retention purge (users, projects, environments, secrets)
+- data-retention purge (compliance records)
+- JIT-expiry sweep (expired role grants and shares)
+
+Not held, still cleaned up:
+- login-attempt (rate-limit) pruning
+- MFA step-up grant pruning
+- password-history trimming when a user changes their password
 
 **Usage:** `keyorix legal-hold place [flags]`
 
@@ -2037,6 +2064,13 @@ keyorix legal-hold place --reason "litigation hold, matter 2026-17"
 ## `keyorix legal-hold status`
 
 Show whether a legal hold is active
+
+Show whether the deployment-wide legal hold is active. While it is, these jobs
+refuse to hard-delete records:
+- audit-log retention purge
+- soft-delete retention purge (users, projects, environments, secrets)
+- data-retention purge (compliance records)
+- JIT-expiry sweep (expired role grants and shares)
 
 **Usage:** `keyorix legal-hold status`
 
