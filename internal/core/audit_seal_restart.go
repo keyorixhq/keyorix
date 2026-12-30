@@ -175,6 +175,20 @@ func (s *auditSealSet) restarts() []*auditSeal {
 	return out
 }
 
+// newestClosedTail is the tail the newest restart record closed, 0 without
+// one or when the seal list does not authenticate (the chain then reads
+// broken on its own).
+func (s *auditSealSet) newestClosedTail() uint {
+	if s == nil || s.problem != "" {
+		return 0
+	}
+	r := s.restarts()
+	if len(r) == 0 {
+		return 0
+	}
+	return r[len(r)-1].Closed.Tail.ID
+}
+
 // walkRestartedChain is walkAuditChain's walk of a chain with restart records
 // (ADR-134 §6.1). From the chain start (AfterID 0) every closed segment is
 // re-read and recommitted and every genesis row checked
@@ -207,7 +221,7 @@ func (c *KeyorixCore) walkRestartedChain(ctx context.Context, seg storage.AuditC
 		}
 		return c.walkAuditChainGaps(ctx, seg, gaps)
 	}
-	start, broken, err := c.checkAuditSegments(ctx, restarts, set.gaps(), seg.Anchor)
+	start, broken, err := c.checkAuditSegments(ctx, c.storage, restarts, set.gaps(), seg.Anchor)
 	if err != nil || broken != nil {
 		return broken, err
 	}
@@ -222,9 +236,8 @@ func (c *KeyorixCore) walkRestartedChain(ctx context.Context, seg storage.AuditC
 	if err != nil {
 		return nil, err
 	}
-	if start.genesisID == 0 {
-		applyPurgedBreak(out, seg.Anchor)
-	} else {
+	applyPurgedBreak(out, seg.Anchor, last.Closed.Tail.ID)
+	if start.genesisID != 0 {
 		out.ChainedEvents++ // the genesis row, pinned and checked, not counted by the walk
 	}
 	out.ChainedEvents += start.closedChained
@@ -241,9 +254,10 @@ type auditSegmentStart struct {
 }
 
 // checkAuditSegments applies ADR-134 §6.1 to the closed segments and genesis
-// rows of restarts (authenticated, in seq order): broken is set when the chain
+// rows of restarts (authenticated, in seq order), reading through st (the
+// store, or the retention purge's transaction): broken is set when the chain
 // reads broken. The rules and their order are auditverify.checkSegments'.
-func (c *KeyorixCore) checkAuditSegments(ctx context.Context, restarts []*auditSeal, gaps []sealedGap, anchor *storage.AuditChainAnchor) (*auditSegmentStart, *storage.AuditChainVerification, error) { // nosemgrep: keyorix-unbounded-bulk-slice-param -- restarts are authenticated seal records (checkpoint-key MAC, offline writes only), not request input
+func (c *KeyorixCore) checkAuditSegments(ctx context.Context, st storage.Storage, restarts []*auditSeal, gaps []sealedGap, anchor *storage.AuditChainAnchor) (*auditSegmentStart, *storage.AuditChainVerification, error) { // nosemgrep: keyorix-unbounded-bulk-slice-param -- restarts are authenticated seal records (checkpoint-key MAC, offline writes only), not request input
 	brokenAt := func(id uint, reason string) (*auditSegmentStart, *storage.AuditChainVerification, error) {
 		return nil, sealedWalkBroken(&storage.AuditChainVerification{}, id, reason), nil
 	}
@@ -281,7 +295,7 @@ func (c *KeyorixCore) checkAuditSegments(ctx context.Context, restarts []*auditS
 	// Rows before closed segment 1 were never committed: none may exist.
 	if first := restarts[0].Closed.From.ID; anchorRow <= first && first > 1 {
 		after, upTo := uint(0), first-1
-		below, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{AfterID: &after, UpToID: &upTo, Ascending: true, PageSize: 1})
+		below, _, err := st.GetAuditLogs(ctx, &storage.AuditFilter{AfterID: &after, UpToID: &upTo, Ascending: true, PageSize: 1})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -307,7 +321,7 @@ func (c *KeyorixCore) checkAuditSegments(ctx context.Context, restarts []*auditS
 			prev := restarts[k-1]
 			q.Own = &storage.AuditChainGenesis{AfterTailID: prev.Closed.Tail.ID, DeploymentID: prev.DeploymentID, Segment: seg, RecordDigest: prev.digest()}
 		}
-		found, err := c.storage.CommitAuditClosedSegment(ctx, q)
+		found, err := st.CommitAuditClosedSegment(ctx, q)
 		if err != nil {
 			return nil, nil, err
 		}
