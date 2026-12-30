@@ -1,0 +1,1 @@
+internal/docsdrift/fold_fragments_changelog_test.go	scripts/docs/fold-fragments.sh	runs scripts/docs/fold-fragments.sh on a throw-away fixture (FOLD_* paths in a temp dir) and reads no repository docs or changelog fragments
