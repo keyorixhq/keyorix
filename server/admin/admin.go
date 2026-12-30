@@ -107,6 +107,8 @@ func Execute(args []string) int {
 		return 1
 	}
 	rootCmd.SetArgs(args)
+	log.SetOutput(&auditIndexLogFilter{w: logOut})
+	defer log.SetOutput(logOut)
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		if ece, ok := errors.AsType[*exitCodeError](err); ok {
