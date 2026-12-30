@@ -1316,7 +1316,12 @@ export const AdminPage: React.FC = () => {
                     closeModal();
                 },
                 onError: (err: any) =>
-                    setFormError(err.response?.data?.error ?? err.message ?? 'Failed to update roles'),
+                    setFormError(
+                        err.response?.data?.message ??
+                            err.response?.data?.error ??
+                            err.message ??
+                            'Failed to update roles'
+                    ),
             }
         );
     }

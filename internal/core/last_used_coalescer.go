@@ -135,6 +135,7 @@ type lastUsedCoalescer struct {
 	mu           sync.Mutex
 	pending      map[lastUsedKey]time.Time
 	timer        *time.Timer        // armed while pending is non-empty and no flush is running
+	timerRef     *lastUsedTimerRef  // what every timer's func holds instead of the coalescer; Stop clears it
 	stopped      bool               // set by Stop(): forbids arming a timer or starting a flush
 	bgCancel     context.CancelFunc // cancels the running background flush; Stop calls it
 	failures     int                // consecutive failed flushes
@@ -142,6 +143,32 @@ type lastUsedCoalescer struct {
 	dropped      uint64             // stamps dropped over the cap, lifetime
 	dropLog      rateLimitedLog
 	failLog      rateLimitedLog
+}
+
+// lastUsedTimerRef is the only thing a flush timer's func holds. A stopped
+// time.Timer is not dropped by the runtime at once: it stays in its P's timer
+// heap, func and all, until that P reaps it, at the latest when its original
+// deadline passes (lastUsedFlushInterval after it was armed). A func bound to
+// the coalescer would keep the coalescer, its write hooks, the core and its
+// storage reachable that long after Stop. Stop clears a, so a stopped timer
+// keeps only this small struct.
+type lastUsedTimerRef struct {
+	a atomic.Pointer[lastUsedCoalescer]
+}
+
+// afterLocked arms a timer that runs onTimer after d. The caller holds a.mu
+// and has checked a.stopped.
+func (a *lastUsedCoalescer) afterLocked(d time.Duration) *time.Timer {
+	if a.timerRef == nil {
+		a.timerRef = &lastUsedTimerRef{}
+		a.timerRef.a.Store(a)
+	}
+	ref := a.timerRef
+	return time.AfterFunc(d, func() {
+		if a := ref.a.Load(); a != nil {
+			a.onTimer()
+		}
+	})
 }
 
 // lastUsedEntry is one observation to write.
@@ -290,7 +317,7 @@ func (a *lastUsedCoalescer) armTimerLocked() {
 	if wait := a.backoffUntil.Sub(a.clock()); wait > delay {
 		delay = wait
 	}
-	a.timer = time.AfterFunc(delay, a.onTimer)
+	a.timer = a.afterLocked(delay)
 }
 
 // onTimer is the periodic flush. It runs the flush on the timer's own
@@ -304,7 +331,7 @@ func (a *lastUsedCoalescer) onTimer() {
 	}
 	if wait := a.backoffUntil.Sub(a.clock()); wait > 0 {
 		if len(a.pending) > 0 {
-			a.timer = time.AfterFunc(wait, a.onTimer)
+			a.timer = a.afterLocked(wait)
 		}
 		a.mu.Unlock()
 		return
@@ -636,6 +663,11 @@ func (a *lastUsedCoalescer) Stop(ctx context.Context) {
 	if a.timer != nil {
 		a.timer.Stop()
 		a.timer = nil
+	}
+	if a.timerRef != nil {
+		// The stopped timer may stay in the runtime's timer heap until its
+		// deadline; it must not keep the coalescer (and the core) reachable.
+		a.timerRef.a.Store(nil)
 	}
 	if a.bgCancel != nil {
 		a.bgCancel()

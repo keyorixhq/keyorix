@@ -1,0 +1,2 @@
+### Testing
+- **Share create and update are checked end to end for message text ([#6125](https://github.com/keyorixhq/keyorix/issues/6125)).** `TestSharingHTTPIntegration` now asserts that `POST /api/v1/secrets/{id}/share` and `PUT /api/v1/shares/{id}` answer with "Secret shared successfully" and "Share permission updated successfully", not the catalog keys. `TestEveryLiteralServerKeyExistsInEnglish` (`internal/i18n`) also checks the literal `i18n.T`/`i18n.MustT` keys under `server/` against `en.json`.

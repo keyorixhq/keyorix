@@ -114,6 +114,18 @@ describe('MaintenanceSection', () => {
         expect(await screen.findByText('nope')).toBeInTheDocument();
     });
 
+    it('shows the server reason, not its error code, when a job is refused (legal hold)', async () => {
+        rotationMutate.mockImplementation((_v, opts) =>
+            opts.onError({
+                response: { data: { error: 'conflict', message: 'purge refused: a legal hold is active' } },
+            })
+        );
+        render(<MaintenanceSection />);
+        fireEvent.click(screen.getByRole('button', { name: 'Rotation reminders' }));
+        expect(await screen.findByText('purge refused: a legal hold is active')).toBeInTheDocument();
+        expect(screen.queryByText('conflict')).not.toBeInTheDocument();
+    });
+
     it('falls back to the error message when there is no server error payload', async () => {
         rotationMutate.mockImplementation((_v, opts) => opts.onError({ message: 'network down' }));
         render(<MaintenanceSection />);

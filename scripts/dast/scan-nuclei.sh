@@ -33,7 +33,16 @@
 # secret file (-sf) in a mktemp -d directory mounted read-only into the
 # container. It is never on an argv, in the container env, in a log line or in
 # results/; responses are dumped only into an in-memory status counter
-# (nuclei_filter_output), requests never (no -debug-req).
+# (nuclei_filter_output), requests never (no -debug-req). A grep for the token
+# over the stage backs this up, on the normal path and on an abort, and fails
+# the pass unless it read every file and found nothing.
+#
+# The token is not the only secret pass B can write down. A template that
+# matches a secret pattern in the viewer's response keeps the matched value in
+# the JSONL's `extracted-results` (-or does not touch it), so that field is
+# stripped from every run-b-* file (nuclei_strip_extracted) and the run
+# directory is closed to 0700 once the scan is over, published or failed. What
+# stays on disk is the finding itself: template id, URL, severity.
 set -euo pipefail
 WORKDIR="$(cd "$(dirname "$0")" && pwd)"
 NUCLEI_DIR="$WORKDIR/nuclei"
@@ -111,6 +120,25 @@ FAILURES=()
 
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
 
+# close_stage: before the stage leaves its working place, strip the values pass
+# B's templates extracted from the viewer's responses out of its JSONL and close
+# the directory to every other user (it was 0777 for the scanner uid).
+close_stage() {
+    local f
+    for f in "$STAGE"/run-b-*.jsonl; do
+        [ -e "$f" ] || continue
+        nuclei_strip_extracted "$f"
+    done
+    chmod 0700 "$STAGE"
+}
+
+# stage_token_grep: grep's exit status for the viewer token in $STAGE (0 found,
+# 1 not found, 2 unreadable file or other error). The pattern goes to grep on a
+# pipe, never on its argv.
+stage_token_grep() {
+    grep -rqF -f <(printf '%s\n' "$VIEWER_TOKEN") "$STAGE"
+}
+
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
     local rc=$?
@@ -119,7 +147,20 @@ cleanup() {
     if [ "$FINISHED" != 1 ]; then
         [ "$rc" -ne 0 ] || rc=1
         if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then
+            # The abort may have skipped pass B's leak check. AUTH_TMP is set from
+            # the moment the token is written until that check has run, so the
+            # token may be in the stage: check here, and drop the pass B files
+            # unless grep read everything and found nothing.
+            if [ -n "$AUTH_TMP" ] && [ -n "$VIEWER_TOKEN" ]; then
+                leak_rc=0
+                stage_token_grep || leak_rc=$?
+                if [ "$leak_rc" != 1 ]; then
+                    find "$STAGE" -type f -name 'run-b-*' -delete
+                    echo "# pass B files deleted: the viewer token appeared in the stage or the leak check could not read it all (grep exit $leak_rc)" >> "$STAGE/summary.txt"
+                fi
+            fi
             echo "# FAILED: aborted (exit $rc) outside the verdict logic" >> "$STAGE/summary.txt"
+            close_stage || true
             mv "$STAGE" "$RESULTS/failed/$(basename "$STAGE" | sed 's/^\.//')" 2>/dev/null || true
         fi
         dast_alert "nuclei scan FAILED (sha=${SCAN_SHA:-unknown}): aborted (exit $rc) -- nothing published"
@@ -168,6 +209,7 @@ finish() {
     local base="nuclei-$TIMESTAMP-$SCAN_SHA"
     if [ "${#FAILURES[@]}" -gt 0 ]; then
         printf '# FAILED: %s\n' "${FAILURES[@]}" >> "$SUMMARY"
+        close_stage
         mv "$STAGE" "$RESULTS/failed/$base"
         dast_alert "nuclei scan FAILED (sha=$SCAN_SHA): $(nuclei_join ';' "${FAILURES[@]}") -- nothing published, see results/failed/$base/summary.txt"
         exit 1
@@ -182,6 +224,7 @@ finish() {
     findings="$(jq '.runs[0].results | length' "$STAGE/nuclei.sarif")"
     echo "# OK: findings=$findings (control results in results/control/)" >> "$SUMMARY"
     mv "$STAGE/nuclei.sarif" "$sarif.part"
+    close_stage
     mv "$STAGE" "$RESULTS/$base-run"
     # Last: the only step that creates a name create-issues.sh and the intake read.
     mv "$sarif.part" "$sarif"
@@ -466,11 +509,18 @@ if [[ " $PASSES " == *" b "* ]]; then
     kill "$LIVENESS_PID" 2>/dev/null || true
     LIVENESS_PID=""
     echo "$(date -u +%FT%TZ) $(viewer_status)" >> "$STAGE/b-liveness.txt"
-    # Backstop for -rd: the token must not be in any file this run wrote. The
-    # pattern goes to grep on a pipe, never on its argv.
-    if grep -rqF -f <(printf '%s\n' "$VIEWER_TOKEN") "$STAGE"; then
+    # Backstop for -rd: the token must not be in any file this run wrote. Only
+    # grep's exit 1 ("read everything, no match") is clean: 0 is a leak, and 2
+    # (a file it could not open, say one the container uid wrote 0600) means
+    # the check did not cover the stage, so it is a failure too.
+    leak_rc=0
+    stage_token_grep || leak_rc=$?
+    if [ "$leak_rc" = 0 ]; then
         find "$STAGE" -type f -name 'run-b-*' -delete
         FAILURES+=("b: the viewer token appeared in nuclei's output; pass B files deleted")
+    elif [ "$leak_rc" != 1 ]; then
+        find "$STAGE" -type f -name 'run-b-*' -delete
+        FAILURES+=("b: the token leak check could not read every file in the stage (grep exit $leak_rc); pass B files deleted")
     fi
     bad_probe="$(awk '$2 != "200" { print; exit }' "$STAGE/b-liveness.txt")"
     if [ -n "$bad_probe" ]; then

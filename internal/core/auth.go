@@ -89,15 +89,14 @@ func (c *KeyorixCore) VerifyPasswordCredentials(ctx context.Context, username, p
 	// so a panic while counting a wrong password keeps it too.
 	markLoginVerdict(ctx)
 	if pwErr != nil {
-		c.recordFailedLogin(ctx, user) // increment + lock at the threshold
-		return nil, fmt.Errorf("invalid credentials")
+		// increment + lock at the threshold
+		return nil, c.refuseEvaluatedPassword(ctx, user, fmt.Errorf("invalid credentials"))
 	}
 	// The right password of a refused account is answered and counted exactly
 	// like a wrong one, so the refusal is no oracle for a password the leaver
 	// may reuse elsewhere.
 	if ssoRefused {
-		c.recordFailedLogin(ctx, user)
-		return nil, &localLoginSSOManagedError{}
+		return nil, c.refuseEvaluatedPassword(ctx, user, &localLoginSSOManagedError{})
 	}
 	// An expired one-time password is refused exactly like a wrong one: the same
 	// error (no new oracle: a caller cannot tell "right password, expired" from
@@ -345,6 +344,20 @@ func (c *KeyorixCore) mintPasswordLogin(ctx context.Context, req *LoginRequest, 
 func (c *KeyorixCore) denyAfterCredentialMatched(ctx context.Context, user *models.User, cause error) error {
 	c.recordFailedLogin(ctx, user)
 	return fmt.Errorf("%w: %w", ErrLoginPostVerdict, cause)
+}
+
+// refuseEvaluatedPassword counts a compared password the login refuses and
+// returns refusal. When the count could not be stored (a storage fault or a
+// panic in recordFailedLogin's transaction; it is counted in memory instead),
+// it returns the error a correct password gets when its lock re-check faults on
+// the same row (ErrLoginPostVerdict, ErrLoginLockoutUnavailable), so the answer
+// and the audit record of a lockout-store fault do not depend on whether the
+// password was right (LOGIN-LOCK-PANIC-1).
+func (c *KeyorixCore) refuseEvaluatedPassword(ctx context.Context, user *models.User, refusal error) error {
+	if err := c.recordFailedLoginReporting(ctx, user); err != nil {
+		return fmt.Errorf("%w: %w: %w", ErrLoginPostVerdict, ErrLoginLockoutUnavailable, err)
+	}
+	return refusal
 }
 
 // mintSession creates and persists a new session token for a user. The access

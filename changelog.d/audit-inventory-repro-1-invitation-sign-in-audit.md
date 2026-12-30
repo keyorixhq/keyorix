@@ -1,0 +1,2 @@
+### Security
+- **The automatic sign-in after accepting an invitation is now always audited.** The session it creates commits together with a new `invitation.accept_signed_in` audit row. Before, the only record of that sign-in was the best-effort `auth.login` row written after the response, so if the audit log refused it the invitee held a live session that no row recorded. If the audit log refuses the row now, no session is created: the invitation stays accepted, the account and its grant are kept, and the invitee sees the existing "log in with your new password" answer.

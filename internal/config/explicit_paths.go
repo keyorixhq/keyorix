@@ -41,6 +41,9 @@ func ExplicitlySetPaths(path string) (map[string]bool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file %q: %w", path, err)
 	}
+	if err := refuseRepeatedLeadingBOM(data); err != nil {
+		return nil, fmt.Errorf("config file %q: %w", path, err)
+	}
 	return explicitlySetPathsIn(data)
 }
 

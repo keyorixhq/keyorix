@@ -45,10 +45,15 @@ type restoreAnchorFile struct {
 // newest is the newest anchor under the archive's full seal list; unbound
 // is the first anchor that claims the archive's key version but
 // authenticates under none of its seal lists (exported after an accepted
-// loss the archive predates, or altered).
+// loss the archive predates, or altered). foreign is the anchor with the
+// highest head id among those signed under another key version (not
+// authenticated, cp.KeyVersion names its version): one past the archive's
+// head certifies more than the archive holds (D1, checkRollbackProtectionAnchored).
 type restoreAnchors struct {
 	newest       *restoreAnchorFile
 	unbound      *restoreAnchorFile
+	foreign      *restoreAnchorFile
+	keyVersion   string // the archive's checkpoint key version
 	archiveSeals int
 	lines        []string
 }
@@ -192,6 +197,21 @@ func sameDir(a, b string) bool {
 // its staged system_metadata rows (checksum-verified by ExtractArchive and
 // covered by the manifest signature the caller has checked). No row: none.
 func archiveSealRecords(stagingDir string, manifest backupfmt.Manifest) ([]*auditverify.Seal, error) {
+	val, found, err := archiveMetadataValue(stagingDir, manifest, auditSealsMetadataKey)
+	if err != nil || !found {
+		return nil, err
+	}
+	recs, err := auditverify.ParseSeals(val)
+	if err != nil {
+		return nil, fmt.Errorf("the archive's audit seal records: %w", err)
+	}
+	return recs, nil
+}
+
+// archiveMetadataValue returns the value of the archive's staged
+// system_metadata row key (checksum-verified by ExtractArchive and covered by
+// the manifest signature the caller has checked); found is false for none.
+func archiveMetadataValue(stagingDir string, manifest backupfmt.Manifest, key string) (val string, found bool, err error) {
 	var tarName string
 	for _, te := range manifest.Tables {
 		if te.Name == "system_metadata" {
@@ -200,15 +220,15 @@ func archiveSealRecords(stagingDir string, manifest backupfmt.Manifest) ([]*audi
 		}
 	}
 	if tarName == "" {
-		return nil, nil
+		return "", false, nil
 	}
 	path, err := backupfmt.StagedPath(stagingDir, tarName)
 	if err != nil {
-		return nil, err
+		return "", false, err
 	}
 	f, err := secretenv.OpenRegularNamed("staged system_metadata file", path)
 	if err != nil {
-		return nil, fmt.Errorf("open staged system_metadata file: %w", err)
+		return "", false, fmt.Errorf("open staged system_metadata file: %w", err)
 	}
 	defer f.Close() //nolint:errcheck
 	sc := bufio.NewScanner(f)
@@ -222,30 +242,28 @@ func archiveSealRecords(stagingDir string, manifest backupfmt.Manifest) ([]*audi
 			Value string
 		}
 		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
-			return nil, fmt.Errorf("decode staged system_metadata row: %w", err)
+			return "", false, fmt.Errorf("decode staged system_metadata row: %w", err)
 		}
-		if row.Key == auditSealsMetadataKey {
-			recs, err := auditverify.ParseSeals(row.Value)
-			if err != nil {
-				return nil, fmt.Errorf("the archive's audit seal records: %w", err)
-			}
-			return recs, nil
+		if row.Key == key {
+			return row.Value, true, nil
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read staged system_metadata file: %w", err)
+		return "", false, fmt.Errorf("read staged system_metadata file: %w", err)
 	}
-	return nil, nil
+	return "", false, nil
 }
 
 // refuseEmptyConfiguredAnchorDir refuses a restore whose configured anchor
-// directory holds no anchor file while the archive's audit trail carries the
-// publication marker: the trail was published, so an empty directory is
-// evidence (the anchors were removed, or the wrong directory is mounted), not
-// a fresh install (ADR-129 §5.3, §5.6; the server reads the same state BROKEN
-// at start). A configured directory that is not set, or that holds files, is
+// directory holds no anchor file while the archive shows publication was on:
+// its audit trail carries the publication marker, or its retention anchor,
+// authentic under ck, carries the marker's id because a purge removed the row
+// (D2 of FABLE-INFOSEC-AUDIT-1). An empty directory is then evidence (the
+// anchors were removed, or the wrong directory is mounted), not a fresh
+// install (ADR-129 §5.3, §5.6; the server reads the same state BROKEN at
+// start). A configured directory that is not set, or that holds files, is
 // classified as usual.
-func refuseEmptyConfiguredAnchorDir(configured *auditverify.AnchorDir, stagingDir string, manifest backupfmt.Manifest) error {
+func refuseEmptyConfiguredAnchorDir(configured *auditverify.AnchorDir, stagingDir string, manifest backupfmt.Manifest, ck auditCheckpointKey) error {
 	if configured == nil || len(configured.Files) > 0 {
 		return nil
 	}
@@ -255,6 +273,18 @@ func refuseEmptyConfiguredAnchorDir(configured *auditverify.AnchorDir, stagingDi
 	}
 	if marked {
 		return emptyConfiguredAnchorDirError(configured.Path, "this archive's audit trail")
+	}
+	val, found, err := archiveMetadataValue(stagingDir, manifest, auditRetentionAnchorMetadataKey)
+	if err != nil {
+		return fmt.Errorf("read the archive's retention anchor: %w", err)
+	}
+	if !found {
+		return nil
+	}
+	if a, ok := auditverify.ParseRetentionAnchorValue(val); ok && a.PublicationSince != 0 &&
+		a.KeyVersion == ck.version && a.SigMatches(ck.key) {
+		return emptyConfiguredAnchorDirError(configured.Path,
+			fmt.Sprintf("this archive's signed retention anchor (marker event #%d, since purged)", a.PublicationSince))
 	}
 	return nil
 }
@@ -316,7 +346,7 @@ const auditSealsMetadataKey = "audit_seals" // #nosec G101 -- metadata key name,
 func classifyRestoreAnchors(dirs []*auditverify.AnchorDir, ck auditCheckpointKey, seals []*auditverify.Seal) *restoreAnchors {
 	bindings := auditverify.AnchorBindings(seals)
 	n := len(seals)
-	out := &restoreAnchors{archiveSeals: n}
+	out := &restoreAnchors{archiveSeals: n, keyVersion: ck.version}
 	paths := make([]string, 0, len(dirs))
 	for _, d := range dirs {
 		paths = append(paths, d.Path)
@@ -327,15 +357,18 @@ func classifyRestoreAnchors(dirs []*auditverify.AnchorDir, ck auditCheckpointKey
 		var notAnchors []string
 		for _, f := range d.Files {
 			b := f.Bundle
-			switch {
-			case b == nil:
+			if b == nil {
 				notAnchors = append(notAnchors, fmt.Sprintf("%s: %s", f.Path, f.Problem))
-				continue
-			case b.KeyVersion != ck.version:
-				foreign++
 				continue
 			}
 			cp := &auditverify.Checkpoint{ChainedEvents: b.ChainedEvents, HeadID: b.HeadID, HeadHash: b.HeadHash, KeyVersion: b.KeyVersion}
+			if b.KeyVersion != ck.version {
+				foreign++
+				if out.foreign == nil || cp.HeadID > out.foreign.cp.HeadID {
+					out.foreign = &restoreAnchorFile{path: f.Path, dir: d.Path, cp: cp}
+				}
+				continue
+			}
 			_, k, ok := auditverify.AuthenticateAnchor(b, [][]byte{ck.key}, bindings)
 			if !ok {
 				unbound++
