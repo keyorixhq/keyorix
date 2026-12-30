@@ -24,7 +24,7 @@ open is [known-limitations.md](known-limitations.md).
 
 ## Filed for the rows marked missing
 
-ADR-129 and the two drafts below are Proposed and wait for the owner's decision; ADR-127 is Accepted. None of them is built.
+ADR-129 and the two drafts below are Proposed and wait for the owner's gate; ADR-127 is Accepted. Built on `main` ahead of that, none of it in a release yet: `admin audit repair-row` (5c), `admin audit restart-chain` (5c, the drill still open), `audit.anchor_publication.dir` and the `--anchor-dir` readers (5a and 5b). Not built: a command that reverses a DEK rotation (4b).
 
 - 4b, no command reverses a DEK rotation: #4823. Today the ways back are rotating forward again or
   restoring the archive taken before the rotation. Design: [decision paper, reversing a DEK

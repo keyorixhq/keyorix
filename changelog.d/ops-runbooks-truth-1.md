@@ -1,0 +1,3 @@
+### Documentation
+
+- **The key rotation runbook and the pilot gaps page now match the code.** Cut-off step 3 of `docs/operator/key-rotation-runbook.md` (and step 2 of the leaked-passphrase response, and the "do not delete" bullet) says `admin encryption cleanup-old-keys` removes the `dek.key.unbound-pending-*` and `*.pre-restore-*` key copies it shows to hold the current DEK; previous databases and backup archives are still deleted by hand. The runbook no longer calls audit-anchor publication (`audit.anchor_publication.dir`) "not built", and `docs/operator/pilot-runbook-gaps.md` no longer says none of the audit-witness and chain-restart commands are built. No command changed.

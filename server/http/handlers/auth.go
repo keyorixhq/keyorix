@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -134,12 +135,22 @@ func (h *AuthHandler) returnLoginSlot(ctx context.Context, s loginSlot) {
 // returned as an error, or a faulted correct password would be cheaper than a
 // wrong one (#2880, #3048). The password twin of verifyMFALoginReleasingOnPanic
 // (mfa.go) and finishWebAuthnLoginReleasingOnPanic (webauthn.go).
+//
+// A pre-verdict panic is also audited (LOGIN-LOCK-PANIC-1): the same
+// auth.login_error record the error kind writes (LogAuthNotEvaluated), so an
+// operator sees the attempt the Recovery 500 answered. The answer itself stays
+// that generic 500: it says nothing about the credential, which was never
+// compared. Core denies every post-verdict password-login panic as its error
+// (the lock re-check and the failure count since LOGIN-LOCK-PANIC-1), so one
+// reaching here is a new, unreviewed call and is re-raised unchanged.
 func (h *AuthHandler) loginReleasingOnPanic(ctx context.Context, req *core.LoginRequest, slot loginSlot) (session *models.Session, user *models.User, identity core.UserIdentity, lc *core.LoginCompletion, err error) {
 	ctx, verdict := core.WithLoginVerdict(ctx)
 	defer func() {
 		if rec := recover(); rec != nil {
 			if !verdict.Reached() {
 				h.returnLoginSlot(ctx, slot)
+				cause := fmt.Errorf("storage panic before the password was compared: %s", besteffort.OneLine(rec))
+				goSafe(func() { h.coreService.LogAuthNotEvaluated(context.Background(), req.Username, req.IPAddress, cause) }) // #nosec G118
 			}
 			panic(rec)
 		}
@@ -327,6 +338,12 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			// as for a wrong password or an unknown username.
 			h.returnLoginSlot(r.Context(), slot)
 			goSafe(func() { h.coreService.LogAuthNotEvaluated(context.Background(), body.Username, ip, err) }) // #nosec G118
+		} else if errors.Is(err, core.ErrLoginLockoutUnavailable) {
+			// LOGIN-LOCK-PANIC-1: the lockout state could not be read (the lock
+			// re-check of a correct password) or written (counting a wrong one).
+			// Same storage calls on the same row either way, so one record that
+			// names no verdict, and the slot stays counted for both.
+			goSafe(func() { h.coreService.LogAuthLockoutUnavailable(context.Background(), body.Username, ip, err) }) // #nosec G118
 		} else if errors.Is(err, core.ErrLoginPostVerdict) {
 			goSafe(func() { h.coreService.LogAuthError(context.Background(), body.Username, ip, err) }) // #nosec G118
 		} else {

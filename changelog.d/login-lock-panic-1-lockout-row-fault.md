@@ -1,0 +1,2 @@
+### Security
+- **A storage fault on the account's lockout state no longer tells a correct password from a wrong one.** With account lockout enabled, a storage panic while the login re-checked the lock (correct password) or counted the failure (wrong password) used to answer 500 to the correct password only. Both now get the usual "Invalid credentials" 401, count toward the lockout and write the same `auth.login_error` audit event. A storage panic before the password is checked still answers 500 and now also writes an `auth.login_error` audit event.

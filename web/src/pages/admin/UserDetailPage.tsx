@@ -561,7 +561,8 @@ export const UserDetailPage: React.FC = () => {
     const state = user.account_state || 'active';
     // login_locked_until is emitted by the API only while a lockout is active (ADR-040).
     const locked = !!user.login_locked_until;
-    const surface = (err: any, fallback: string) => setError(err?.response?.data?.error ?? err?.message ?? fallback);
+    const surface = (err: any, fallback: string) =>
+        setError(err?.response?.data?.message ?? err?.response?.data?.error ?? err?.message ?? fallback);
 
     const runAction = () => {
         if (!pending || userId === null) return;

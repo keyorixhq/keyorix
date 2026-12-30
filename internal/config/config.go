@@ -416,6 +416,9 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file %q: %w", path, err)
 	}
+	if err := refuseRepeatedLeadingBOM(data); err != nil {
+		return nil, fmt.Errorf("config file %q: %w", path, err)
+	}
 
 	// Keys deleted in 0.98.0 are refused by name before anything else reads the file.
 	if err := rejectRemovedSettings(data); err != nil {
