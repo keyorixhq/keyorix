@@ -559,12 +559,21 @@ func licenseTokenCanon(b []byte) string {
 	p, sg, _ := strings.Cut(s, ".")
 	pd, _ := base64.RawURLEncoding.DecodeString(p)
 	sd, _ := base64.RawURLEncoding.DecodeString(sg)
-	if set, err := trust.ParseSignatureSet(sd); err == nil {
-		if norm, err := trust.MarshalSignatureSet(set.Signatures...); err == nil {
-			sd = norm
-		}
+	return string(pd) + "|" + hex.EncodeToString(canonSignatureSet(sd))
+}
+
+// canonSignatureSet returns the bytes of a signature set with its JSON spelling
+// normalised (see licenseTokenCanon); bytes that are not a set come back as given.
+func canonSignatureSet(b []byte) []byte {
+	set, err := trust.ParseSignatureSet(b)
+	if err != nil {
+		return b
 	}
-	return string(pd) + "|" + hex.EncodeToString(sd)
+	norm, err := trust.MarshalSignatureSet(set.Signatures...)
+	if err != nil {
+		return b
+	}
+	return norm
 }
 
 func licenseTarget(t testing.TB) tgt {
