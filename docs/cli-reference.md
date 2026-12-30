@@ -753,8 +753,10 @@ Verify a bundle offline and stage its artifacts into a directory
 Verify a bundle offline and stage its artifacts into a directory.
 
 Import is a commercial feature: the license passed with --license must grant it. The
-license is judged by this host's clock alone; unlike the server, this command reads no
-recorded server time, so it does not detect a clock that was set back.
+license is judged by this host's clock, but never at a time earlier than the build date of
+this CLI or the release date of the last verified import recorded in --dest: a clock set
+back below either is judged at it, with a WARNING. This command reads no recorded server
+time, so a clock set back by less than that is not detected.
 
 **Usage:** `keyorix bundle import <bundle> [flags]`
 

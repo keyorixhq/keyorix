@@ -68,7 +68,7 @@ RELEASE_LDFLAGS=-ldflags "-s -w $(VERSION_LDFLAGS)"
 # in cliversion serves only plain `go build` developer builds. It also carries the pkg/trust keys:
 # `bundle verify|import` and `license install|status` verify offline through
 # trust.DefaultRegistry(), which is empty (everything refused) unless these -X flags embed keys.
-CLI_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/cli/internal/cliversion.Version=$(VERSION) -X github.com/keyorixhq/keyorix/cli/internal/cliversion.commit=$(GIT_COMMIT) $(TRUST_LDFLAGS)
+CLI_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/cli/internal/cliversion.Version=$(VERSION) -X github.com/keyorixhq/keyorix/cli/internal/cliversion.commit=$(GIT_COMMIT) -X github.com/keyorixhq/keyorix/cli/internal/cliversion.BuildDate=$(BUILD_DATE) $(TRUST_LDFLAGS)
 CLI_LDFLAGS=-ldflags "$(CLI_VERSION_LDFLAGS)"
 CLI_RELEASE_LDFLAGS=-ldflags "-s -w $(CLI_VERSION_LDFLAGS)"
 # migrate/ (keyorix-migrate) is likewise its own Go module (ADR-108) with its own build

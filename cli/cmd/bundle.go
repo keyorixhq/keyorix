@@ -65,6 +65,11 @@ var (
 	bundleTrustRegistry = trust.DefaultRegistry
 	// bundleNow is the clock the release-age line is computed against.
 	bundleNow = time.Now
+	// bundleLicenseNow is the host clock the licence is judged against (never below
+	// bundleLicenseFloor).
+	bundleLicenseNow = time.Now
+	// bundleBuildFloor is the build date compiled into this CLI (FABLE-INFOSEC-LICENSE-1 F3).
+	bundleBuildFloor = func() time.Time { return licenseverify.BuildTimeFloor(cliversion.BuildDate) }
 )
 
 var bundleVerifyCmd = &cobra.Command{
@@ -81,8 +86,10 @@ var bundleImportCmd = &cobra.Command{
 	Long: `Verify a bundle offline and stage its artifacts into a directory.
 
 Import is a commercial feature: the license passed with --license must grant it. The
-license is judged by this host's clock alone; unlike the server, this command reads no
-recorded server time, so it does not detect a clock that was set back.`,
+license is judged by this host's clock, but never at a time earlier than the build date of
+this CLI or the release date of the last verified import recorded in --dest: a clock set
+back below either is judged at it, with a WARNING. This command reads no recorded server
+time, so a clock set back by less than that is not detected.`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runBundleImport,
@@ -283,14 +290,37 @@ func requireAirgapUpdates(reg *trust.KeyRegistry) error {
 		}
 		token = strings.TrimSpace(string(b))
 	}
-	st := licenseverify.Evaluate(token, reg, bundleImportDeployment, time.Now(), 14*24*time.Hour)
+	grace := licenseverify.DefaultGrace
+	floor, source := bundleLicenseFloor(reg)
+	st := licenseverify.EvaluateWithClock(token, reg, bundleImportDeployment, grace,
+		licenseverify.Clock{Now: bundleLicenseNow(), Floor: floor, FloorSource: source})
 	if st.HasFeature(licenseverify.FeatureAirgapUpdates) {
+		if st.Reason != "" {
+			fmt.Fprintf(os.Stderr, "license: %s\n", cliout.SanitizeForTerminal(st.Reason))
+		}
 		return nil
 	}
-	return fmt.Errorf("`bundle import` is a commercial feature (%q) and %s. Install a license that grants it "+
+	why := ""
+	if st.Reason != "" {
+		why = " (" + cliout.SanitizeForTerminal(st.Reason) + ")"
+	}
+	return fmt.Errorf("`bundle import` is a commercial feature (%q) and %s%s. Install a license that grants it "+
 		"with `keyorix license install` and pass it via --license, or check `keyorix license status`. "+
 		"`bundle verify` remains available without a license",
-		licenseverify.FeatureAirgapUpdates, st.FeatureRefusal(licenseverify.FeatureAirgapUpdates))
+		licenseverify.FeatureAirgapUpdates, st.FeatureRefusal(licenseverify.FeatureAirgapUpdates), why)
+}
+
+// bundleLicenseFloor is the time the licence is never judged below (FABLE-INFOSEC-LICENSE-1
+// F3, SUPPLY-1 F5): the later of this CLI's build date and the signed released_at of the
+// last import recorded in --dest, when that record still verifies against reg. Neither is
+// stored where a restored backup or an edited database row could lower it. The bundle being
+// imported is not used: the licence is checked before it is verified.
+func bundleLicenseFloor(reg *trust.KeyRegistry) (time.Time, string) {
+	floor, source := bundleBuildFloor(), "the build date of this CLI"
+	if released, ok := bundleverify.VerifiedReleasedAt(bundleImportDest, reg); ok && released.After(floor) {
+		floor, source = released.UTC(), "the release date of the last verified import in --dest"
+	}
+	return floor, source
 }
 
 func requireBundleVerifyInstalledVersion() error {

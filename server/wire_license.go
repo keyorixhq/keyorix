@@ -7,8 +7,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/license"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
+	"github.com/keyorixhq/keyorix/internal/version"
+	"github.com/keyorixhq/keyorix/pkg/licenseverify"
 	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
@@ -29,6 +32,15 @@ func loadLicenseToken(path string) string {
 	return strings.TrimSpace(string(b))
 }
 
+// licenseTimeFloor is the time floor of the licence gate (FABLE-INFOSEC-LICENSE-1 F3): the
+// build date compiled into this binary, which is not stored in the database, so a restored
+// backup or a deleted clock mark plus a clock set back cannot judge the licence earlier than
+// the binary that runs it. A variable for tests.
+var licenseTimeFloor = func() time.Time { return licenseverify.BuildTimeFloor(version.BuildDate) }
+
+// licenseTimeFloorSource names the floor in the licence WARNING.
+const licenseTimeFloorSource = "the build date of this binary"
+
 // wireLicenseGate is a core wiring step (coreWiringSteps in main.go).
 func wireLicenseGate(cw *coreWiring) error {
 	cfg, coreService := cw.cfg, cw.core
@@ -44,7 +56,7 @@ func wireLicenseGate(cw *coreWiring) error {
 		reg = nil
 	}
 	token := loadLicenseToken(cfg.License.Path)
-	gate := license.NewGate(token, reg, cfg.License.DeploymentID, cfg.LicenseGrace())
+	gate := buildLicenseGate(cfg, token, reg)
 	if cw.store != nil {
 		// The clock high-water mark (#5820): a clock set back more than a day behind the
 		// latest recorded time degrades the licence, never the server.
@@ -55,6 +67,14 @@ func wireLicenseGate(cw *coreWiring) error {
 	coreService.SetLicenseGate(gate)
 	logLicenseStatus(gate.Status())
 	return nil
+}
+
+// buildLicenseGate is the gate wireLicenseGate installs: the configured licence, deployment
+// and grace, never judged below licenseTimeFloor.
+func buildLicenseGate(cfg *config.Config, token string, reg *trust.KeyRegistry) *license.Gate {
+	gate := license.NewGate(token, reg, cfg.License.DeploymentID, cfg.LicenseGrace())
+	gate.SetTimeFloor(licenseTimeFloor(), licenseTimeFloorSource)
+	return gate
 }
 
 // licenseClockMark is the keeper wireLicenseGate built; startLicenseClockScheduler records
@@ -84,6 +104,11 @@ func startLicenseClockMark(store license.ClockMarkStore) *license.ClockMark {
 // must not be extended with either. %q keeps an attacker-chosen key-id on one line.
 func logLicenseStatus(st license.Status) {
 	if st.Grants() {
+		if st.Reason != "" {
+			// expiring_soon, an unbound licence, or a clock judged at the mark or the floor.
+			log.Printf("License: %s (%s) — state %s reason=%q", st.Licensee, st.Plan, st.State, st.Reason)
+			return
+		}
 		log.Printf("License: %s (%s) — state %s", st.Licensee, st.Plan, st.State)
 		return
 	}
