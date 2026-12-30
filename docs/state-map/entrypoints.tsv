@@ -249,6 +249,7 @@ cli	keyorix risk add	cli/cmd/risk.go	<expr>	D	risk.go:92-136 makes exactly one m
 cli	keyorix risk approve	cli/cmd/risk.go	<expr>	D	risk.go:140-167 makes exactly one mutating call.
 cli	keyorix risk list	cli/cmd/risk.go	<expr>	D	risk.go:47-86 is fully read-only.
 cli	keyorix risk revoke	cli/cmd/risk.go	<expr>	D	risk.go:171-194 makes exactly one mutating call.
+cli	keyorix rotate-csrf-key	server/admin/csrf_rotate_key.go	runCSRFRotateKey	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix rotation	cli/cmd/rotation.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
 cli	keyorix rotation create	cli/cmd/rotation.go	runRotCreate	D	rotation.go:183-232: exactly one mutating API call, CreateRotationPolicyWithResponse -- project/environment only toggle fields on one body, not two sequential writes.
 cli	keyorix rotation delete	cli/cmd/rotation.go	runRotDelete	none	single/no write-shaped call found by a 1-hop scan of the handler body
