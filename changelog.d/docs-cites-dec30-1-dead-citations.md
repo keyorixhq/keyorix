@@ -1,0 +1,2 @@
+### Testing
+- **No changelog fragment or source comment cites a deleted `docs/upgrading.d/` note any more.** Six fragments now name the `docs/UPGRADING.md` section that holds the note, and two comments in `internal/docsdrift/changelog_doc_refs_test.go` no longer spell a path that does not exist. `TestChangelogCitedDocsExist` and `TestCommentCitedDocsExist` pass with `KEYORIX_GUARD_ROLLOUT=enforce`.
