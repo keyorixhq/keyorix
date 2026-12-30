@@ -107,11 +107,16 @@ func TestMemDBConnectionPool_SetMaxOpenConnsOneSerializesInsteadOfPhantoming(t *
 		queryDone <- sqlDB.QueryRow("SELECT COUNT(*) FROM projects").Scan(&count)
 	}()
 
+	// database/sql counts a caller in WaitCount the moment it queues for a
+	// connection, so this is a signal, not a sleep: once it reads 1 the query
+	// is parked on the pool and cannot have completed.
+	require.Eventually(t, func() bool { return sqlDB.Stats().WaitCount == 1 || len(queryDone) > 0 },
+		30*time.Second, time.Millisecond, "the concurrent query never queued for the pool's only connection")
 	select {
 	case err := <-queryDone:
 		t.Fatalf("concurrent query completed before the transaction released the pool's only "+
 			"connection (err=%v) -- SetMaxOpenConns(1) is not actually serializing access", err)
-	case <-time.After(100 * time.Millisecond):
+	default:
 		// Expected: the query is blocked waiting for the one connection.
 	}
 

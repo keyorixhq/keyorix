@@ -82,8 +82,11 @@ func TestSQLiteDeferredTransaction_UpgradeFailsBusyDespiteBusyTimeout(t *testing
 
 	require.Error(t, writeErr, "connA's write must fail: its read snapshot is now stale relative to connB's committed write")
 	require.True(t, deferredUpgradeBusyErr(writeErr), "expected a SQLITE_BUSY/'database is locked' error, got: %v", writeErr)
-	require.Less(t, elapsed, 2*time.Second,
-		"a busy_timeout-retried failure would take close to the full %dms window; finishing in %s proves the busy handler was never invoked for this lock-upgrade case", busyTimeoutMillis, elapsed)
+	// The bound is the DSN's own busy_timeout, not a literal: a retried failure
+	// can only return once that window has elapsed, so returning before it did
+	// proves the busy handler was never invoked for this lock-upgrade case.
+	require.Less(t, elapsed, busyTimeoutMillis*time.Millisecond,
+		"a busy_timeout-retried failure would take the full %dms window; finishing in %s proves the busy handler was never invoked for this lock-upgrade case", busyTimeoutMillis, elapsed)
 }
 
 // TestSQLiteImmediateTxlock_ClosesTheDeferredUpgradeBusyWindow is the GREEN
