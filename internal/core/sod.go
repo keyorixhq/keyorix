@@ -854,8 +854,8 @@ func requireGroupGrantNoSoDViolationOn(ctx context.Context, st storage.Storage, 
 			return fmt.Errorf("failed to evaluate separation-of-duties policy: %w", err)
 		}
 		if pol := sodPolicyNewlyCompletedBy(policies, held, adding); pol != nil {
-			return fmt.Errorf("cannot assign this role to the group: it would create a separation-of-duties violation for member %d with policy %q (%s + %s)",
-				m.ID, pol.Name, pol.PermissionA, pol.PermissionB)
+			return wrapSoDPermissionDenied(fmt.Errorf("cannot assign this role to the group: it would create a separation-of-duties violation for member %d with policy %q (%s + %s)",
+				m.ID, pol.Name, pol.PermissionA, pol.PermissionB))
 		}
 	}
 	return nil
@@ -946,8 +946,8 @@ func (c *KeyorixCore) requireGrantSetNoSoDViolation(ctx context.Context, roleIDs
 		}
 	}
 	if pol := sodPolicyNewlyCompletedBy(policies, map[string]bool{}, held); pol != nil {
-		return fmt.Errorf("cannot create user: the combined role assignments would create a separation-of-duties violation with policy %q (%s + %s)",
-			pol.Name, pol.PermissionA, pol.PermissionB)
+		return wrapSoDPermissionDenied(fmt.Errorf("cannot create user: the combined role assignments would create a separation-of-duties violation with policy %q (%s + %s)",
+			pol.Name, pol.PermissionA, pol.PermissionB))
 	}
 	return nil
 }

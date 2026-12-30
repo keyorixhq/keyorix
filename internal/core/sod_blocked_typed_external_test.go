@@ -66,3 +66,51 @@ func TestSoDBlockedGroupJoin_MatchesPermissionDenied(t *testing.T) {
 	err = h.CoreService.AddUserToGroup(ctx, 75, false, 74, 52, 0)
 	requireTypedSoDRefusal(t, err, "join this group")
 }
+
+// The two sibling refusals of the same class (REVIEW-6303-DEEP-1 MEDIUM-1): granting a role to a
+// group whose member would complete a policy, and creating a user whose combined grant set would.
+// Both were plain fmt.Errorf, so REST answered 500 for a policy refusal.
+func TestSoDBlockedGroupRoleGrant_MatchesPermissionDenied(t *testing.T) {
+	t.Parallel()
+	h := testhelper.NewRBACTestHelper(t)
+	defer h.Cleanup()
+	require.NoError(t, h.DB.AutoMigrate(&models.SoDPolicy{}, &models.AuditEvent{}))
+	ctx := context.Background()
+
+	seedIsolatedRole(t, h, "sodtyped_grp_read_only", "secrets.read", 74)
+	seedIsolatedRole(t, h, "sodtyped_grp_write_only", "secrets.write", 75)
+	h.CreateTestUser(t, "sodtyped-grpgrant", 74)
+	h.AssignUserRole(t, 74, 74, nil) // secrets.read held directly
+	h.CreateTestGroup(t, "sodtyped-grpgrant-group", "", 52)
+	h.AssignUserToGroup(t, 74, 52)
+
+	h.AssignUserRole(t, 1, 1, nil)
+	_, err := h.CoreService.CreateSoDPolicy(ctx, 1, "read-vs-write", "", "secrets.read", "secrets.write")
+	require.NoError(t, err)
+
+	err = h.CoreService.AssignRoleToGroup(ctx, 0, 52, 75, core.Scope{}, false)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, core.ErrSoDPermissionDenied)
+	assert.ErrorIs(t, err, core.ErrPermissionDenied)
+	assert.Contains(t, err.Error(), "cannot assign this role to the group: it would create a separation-of-duties violation for member 74 with policy")
+}
+
+func TestSoDBlockedCreateUserWithAssignments_MatchesPermissionDenied(t *testing.T) {
+	t.Parallel()
+	h := testhelper.NewRBACTestHelper(t)
+	defer h.Cleanup()
+	require.NoError(t, h.DB.AutoMigrate(&models.SoDPolicy{}, &models.AuditEvent{}))
+	ctx := context.Background()
+
+	h.AssignUserRole(t, 1, 1, nil)
+	_, err := h.CoreService.CreateSoDPolicy(ctx, 1, "read-vs-write", "", "secrets.read", "secrets.write")
+	require.NoError(t, err)
+
+	_, err = h.CoreService.CreateUserWithAssignments(ctx, &core.CreateUserRequest{
+		Username: "sodtyped-create", Email: "sodtyped-create@test.com", DisplayName: "SoD Typed", Password: "Sup3rS3cret!Pass",
+	}, "viewer", []core.ProjectAssignment{{ProjectID: 1, Role: "project_developer"}}, 0, false)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, core.ErrSoDPermissionDenied)
+	assert.ErrorIs(t, err, core.ErrPermissionDenied)
+	assert.Contains(t, err.Error(), "cannot create user: the combined role assignments would create a separation-of-duties violation with policy")
+}
