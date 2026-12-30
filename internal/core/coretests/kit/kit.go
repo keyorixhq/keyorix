@@ -58,13 +58,27 @@ func MigratedSQLite(t testing.TB, memDialector gorm.Dialector) *store.LocalStora
 	require.NoError(t, i18n.Initialize(&config.Config{
 		Locale: config.LocaleConfig{Language: "en", FallbackLanguage: "en"},
 	}))
+	return store.NewLocalStorage(MigratedSQLiteWith(t, memDialector, existingKey, kxstorage.MigrateExisting, &gorm.Config{}))
+}
 
-	// The production migration costs far more than a database image copy, and it
+// existingKey names the template of kxstorage.MigrateExisting.
+const existingKey = "migrate-existing"
+
+// MigratedSQLiteWith is MigratedSQLite for a world that migrates with something
+// other than kxstorage.MigrateExisting (AutoMigrate of one model set, plus any
+// triggers). key names the migration: the first call with a key runs migrate on an
+// empty in-memory database and keeps the image, every later call with the same key
+// copies it, so migrate must be the same function for the same key (a key is a
+// model set, not a test). cfg is the gorm.Config the returned database opens with.
+// It does not initialise i18n: the caller's world does that as it did before.
+func MigratedSQLiteWith(t testing.TB, memDialector gorm.Dialector, key string, migrate func(*gorm.DB) error, cfg *gorm.Config) *gorm.DB {
+	t.Helper()
+	// The migration costs far more than a database image copy, and it
 	// produces the same bytes every time: run it once per test binary and give each
 	// world its own private copy of the result (see schemaImage).
-	image := schemaImage(t, memDialector)
+	image := schemaImage(t, memDialector, key, migrate)
 
-	db, err := gorm.Open(memDialector, &gorm.Config{})
+	db, err := gorm.Open(memDialector, cfg)
 	require.NoError(t, err)
 	// Close the database when the test ends: an in-memory SQLite held open
 	// leaks its cgo memory for the process lifetime (a fuzz worker builds one
@@ -82,8 +96,7 @@ func MigratedSQLite(t testing.TB, memDialector gorm.Dialector) *store.LocalStora
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, loadImage(sqlDB, image))
-
-	return store.NewLocalStorage(db)
+	return db
 }
 
 // WriteMigratedSQLiteFile writes a private copy of the migrated schema image to
@@ -94,11 +107,18 @@ func MigratedSQLite(t testing.TB, memDialector gorm.Dialector) *store.LocalStora
 // same reason as in MigratedSQLite.
 func WriteMigratedSQLiteFile(t testing.TB, memDialector gorm.Dialector, path string) {
 	t.Helper()
-	image := schemaImage(t, memDialector)
+	WriteMigratedSQLiteFileWith(t, memDialector, existingKey, kxstorage.MigrateExisting, path)
+}
+
+// WriteMigratedSQLiteFileWith is WriteMigratedSQLiteFile for the keyed template of
+// MigratedSQLiteWith.
+func WriteMigratedSQLiteFileWith(t testing.TB, memDialector gorm.Dialector, key string, migrate func(*gorm.DB) error, path string) {
+	t.Helper()
+	image := schemaImage(t, memDialector, key, migrate)
 	require.NoError(t, os.WriteFile(path, image, 0o600))
 }
 
-// schemaTemplate is the migrated database image of one dialector type. The
+// schemaTemplate is the migrated database image of one dialector type and key. The
 // image is only ever read after the Once: every world deserializes it into its
 // own sqlite3 connection, so no two tests share a byte of database state.
 type schemaTemplate struct {
@@ -112,14 +132,14 @@ var (
 	schemaTemplates   = map[string]*schemaTemplate{}
 )
 
-// schemaImage returns the serialized result of kxstorage.MigrateExisting on an
-// empty in-memory database, building it on first use. A failed build fails every
+// schemaImage returns the serialized result of migrate on an empty in-memory
+// database, building it on first use for each (dialector, key). A failed build fails every
 // caller with the same error instead of falling back to a per-world migration:
 // the migration would fail in that world too, and a silent fallback would hide
 // a template that no longer matches what the worlds get.
-func schemaImage(t testing.TB, memDialector gorm.Dialector) []byte {
+func schemaImage(t testing.TB, memDialector gorm.Dialector, name string, migrate func(*gorm.DB) error) []byte {
 	t.Helper()
-	key := fmt.Sprintf("%T/%s", memDialector, memDialector.Name())
+	key := fmt.Sprintf("%T/%s/%s", memDialector, memDialector.Name(), name)
 	schemaTemplatesMu.Lock()
 	tpl := schemaTemplates[key]
 	if tpl == nil {
@@ -127,12 +147,12 @@ func schemaImage(t testing.TB, memDialector gorm.Dialector) []byte {
 		schemaTemplates[key] = tpl
 	}
 	schemaTemplatesMu.Unlock()
-	tpl.once.Do(func() { tpl.image, tpl.err = buildImage(memDialector) })
+	tpl.once.Do(func() { tpl.image, tpl.err = buildImage(memDialector, migrate) })
 	require.NoError(t, tpl.err, "build the migrated schema template")
 	return tpl.image
 }
 
-func buildImage(memDialector gorm.Dialector) ([]byte, error) {
+func buildImage(memDialector gorm.Dialector, migrate func(*gorm.DB) error) ([]byte, error) {
 	db, err := gorm.Open(memDialector, &gorm.Config{})
 	if err != nil {
 		return nil, err
@@ -143,7 +163,7 @@ func buildImage(memDialector gorm.Dialector) ([]byte, error) {
 	}
 	defer func() { _ = sqlDB.Close() }()
 	sqlDB.SetMaxOpenConns(1)
-	if err := kxstorage.MigrateExisting(db); err != nil {
+	if err := migrate(db); err != nil {
 		return nil, err
 	}
 	var image []byte

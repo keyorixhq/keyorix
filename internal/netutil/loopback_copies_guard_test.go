@@ -27,8 +27,8 @@ package netutil
 // review's job. The copy left in operator/internal/keyorix (a nested module) is
 // outside the scan by the rule above.
 //
-// Rollout: report-only on its first day (docs/guard-rollout-contract.md,
-// docs/guard-rollout.d/TestNoLocalLoopbackHostCopies.tsv).
+// Rollout: blocking; its report-only rollout row (docs/guard-rollout-contract.md)
+// was removed after a green nightly (#6355).
 
 import (
 	"go/ast"
