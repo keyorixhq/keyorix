@@ -40,7 +40,7 @@ func (c *KeyorixCore) nested() {
 	_ = c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return outer(tx) })
 }
 `
-	f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "runs_at_input", src, 0)
 	require.NoError(t, err)
 	refusedFirst := map[string]bool{}
 	for _, d := range f.Decls {
