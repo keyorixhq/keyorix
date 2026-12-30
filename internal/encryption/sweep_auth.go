@@ -1,26 +1,18 @@
-// sweep_auth.go — Re-encryption sweep for auth tables (API tokens, clients,
-// password resets, MFA secrets, dynamic-secret configs/leases).
+// sweep_auth.go — Re-encryption sweep for auth tables (password resets, MFA
+// secrets, dynamic-secret configs/leases, notification channels).
 //
-// sweepAPITokens/sweepAPIClients/sweepPasswordResets use per-row AAD, matching the
-// AAD helpers (APITokenAAD/APIClientSecretAAD/PasswordResetTokenAAD). Legacy rows (AADVersion == "") are
-// decrypted via the no-AAD fallback and re-encrypted WITH AAD, upgrading them in
-// place — same pattern as sweepMFASecrets. Re-encrypting without AAD would strip
-// transplant protection and widen any stolen ciphertext's scope.
+// sweepPasswordResets uses per-row AAD, matching PasswordResetTokenAAD. Legacy
+// rows (AADVersion == "") are decrypted via the no-AAD fallback and re-encrypted
+// WITH AAD, upgrading them in place — same pattern as sweepMFASecrets.
+// Re-encrypting without AAD would strip transplant protection and widen any
+// stolen ciphertext's scope.
 //
-// sweepAPITokens/sweepAPIClients re-encrypt legacy already-deployed rows only: no
-// live write path populates APIToken.EncryptedToken or APIClient.EncryptedClientSecret
-// today (server/http/router.go: the admin-managed API-client/API-token issuance
-// routes were removed per finding #131 — their tokens were never accepted by any
-// auth path). These two sweeps stay so a DEK rotation still re-encrypts any such row
-// surviving from before that removal, rather than stranding it permanently
-// undecryptable (#1641). Session had no equivalent legacy population ever (the live
-// write path always hashed session tokens, never encrypted them) — its now-dead
-// EncryptedSessionToken/SessionTokenMetadata columns and sweepSessions were deleted
-// outright, not kept for legacy data.
-//
-// sweepAPIClients binds each client secret to its row's ClientID
-// (APIClientSecretAAD). Before KEY-HYGIENE-1 (F9) it re-encrypted without AAD, so a
-// DB-write attacker could move one client's encrypted secret onto another row.
+// The retired service-account tables api_clients and api_tokens had their own
+// sweeps until #2541 (ADR-113) dropped both tables; a rotation now refuses on a
+// database that still has them (refuseLegacyServiceAccountTables). Session had
+// no equivalent legacy population ever (the live write path always hashed
+// session tokens, never encrypted them) — its now-dead EncryptedSessionToken/
+// SessionTokenMetadata columns and sweepSessions were deleted outright.
 //
 // sweepMFASecrets/sweepDynamicSecretConfigs/sweepDynamicSecretLeases (#94) ARE
 // live-path AAD-bound categories: they reconstruct each row's AAD from its own
@@ -40,122 +32,6 @@ import (
 const (
 	sqlWhereID = "id = ?"
 )
-
-// dryRun skips the final Updates() write only; every other step still runs.
-// Returns (rowsSwept, legacyRowsUpgraded, error).
-func sweepAPITokens(tx *gorm.DB, oldSvc *EncryptionService, newSvc *EncryptionService, newKeyVersion string, dryRun bool) (int, int, error) { // NOSONAR -- cognitive complexity 24, suppress go:S3776
-	var tokens []models.APIToken
-	if err := tx.Find(&tokens).Error; err != nil {
-		return 0, 0, fmt.Errorf("failed to fetch api_tokens: %w", err)
-	}
-	swept, legacyUpgraded := 0, 0
-	for _, token := range tokens {
-		if len(token.EncryptedToken) == 0 {
-			continue
-		}
-		encrypted, err := DeserializeEncryptedData(token.EncryptedToken)
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to deserialize api_token id=%d: %w", token.ID, err)
-		}
-		var tokenUserID uint
-		if token.UserID != nil {
-			tokenUserID = *token.UserID
-		}
-		aad := APITokenAAD(tokenUserID)
-		isLegacy := encrypted.Metadata.AADVersion == ""
-		var plaintext []byte
-		if isLegacy {
-			plaintext, err = oldSvc.Decrypt(encrypted)
-		} else {
-			plaintext, err = oldSvc.DecryptWithAAD(encrypted, aad)
-		}
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to decrypt api_token id=%d: %w", token.ID, err)
-		}
-		newEncrypted, err := newSvc.EncryptWithAAD(plaintext, newKeyVersion, aad)
-		wipeBytes(plaintext)
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to re-encrypt api_token id=%d: %w", token.ID, err)
-		}
-		newBytes, err := SerializeEncryptedData(newEncrypted)
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to serialize api_token id=%d: %w", token.ID, err)
-		}
-		metaBytes, err := json.Marshal(newEncrypted.Metadata)
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to marshal api_token metadata id=%d: %w", token.ID, err)
-		}
-		if !dryRun {
-			if err := tx.Model(&models.APIToken{}).Where(sqlWhereID, token.ID).Updates(map[string]any{
-				"encrypted_token": newBytes,
-				"token_metadata":  models.JSON(metaBytes),
-			}).Error; err != nil {
-				return swept, legacyUpgraded, fmt.Errorf("failed to update api_token id=%d: %w", token.ID, err)
-			}
-		}
-		swept++
-		if isLegacy {
-			legacyUpgraded++
-		}
-	}
-	return swept, legacyUpgraded, nil
-}
-
-// dryRun skips the final Updates() write only; every other step still runs.
-// Returns (rowsSwept, legacyRowsUpgraded, error).
-func sweepAPIClients(tx *gorm.DB, oldSvc *EncryptionService, newSvc *EncryptionService, newKeyVersion string, dryRun bool) (int, int, error) { // NOSONAR -- cognitive complexity 22, suppress go:S3776
-	var clients []models.APIClient
-	if err := tx.Find(&clients).Error; err != nil {
-		return 0, 0, fmt.Errorf("failed to fetch api_clients: %w", err)
-	}
-	swept, legacyUpgraded := 0, 0
-	for _, client := range clients {
-		if len(client.EncryptedClientSecret) == 0 {
-			continue
-		}
-		encrypted, err := DeserializeEncryptedData(client.EncryptedClientSecret)
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to deserialize api_client id=%d: %w", client.ID, err)
-		}
-		aad := APIClientSecretAAD(client.ClientID)
-		isLegacy := encrypted.Metadata.AADVersion == ""
-		var plaintext []byte
-		if isLegacy {
-			plaintext, err = oldSvc.Decrypt(encrypted)
-		} else {
-			plaintext, err = oldSvc.DecryptWithAAD(encrypted, aad)
-		}
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to decrypt api_client id=%d: %w", client.ID, err)
-		}
-		newEncrypted, err := newSvc.EncryptWithAAD(plaintext, newKeyVersion, aad)
-		wipeBytes(plaintext)
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to re-encrypt api_client id=%d: %w", client.ID, err)
-		}
-		newBytes, err := SerializeEncryptedData(newEncrypted)
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to serialize api_client id=%d: %w", client.ID, err)
-		}
-		metaBytes, err := json.Marshal(newEncrypted.Metadata)
-		if err != nil {
-			return swept, legacyUpgraded, fmt.Errorf("failed to marshal api_client metadata id=%d: %w", client.ID, err)
-		}
-		if !dryRun {
-			if err := tx.Model(&models.APIClient{}).Where(sqlWhereID, client.ID).Updates(map[string]any{
-				"encrypted_client_secret": newBytes,
-				"client_secret_metadata":  models.JSON(metaBytes),
-			}).Error; err != nil {
-				return swept, legacyUpgraded, fmt.Errorf("failed to update api_client id=%d: %w", client.ID, err)
-			}
-		}
-		swept++
-		if isLegacy {
-			legacyUpgraded++
-		}
-	}
-	return swept, legacyUpgraded, nil
-}
 
 // sweepMFASecrets re-encrypts TOTP secrets (mfa_secrets.secret_enc), bound to
 // MFASecretAAD(UserID) (#94). Legacy (pre-#94) rows are decrypted via the no-AAD

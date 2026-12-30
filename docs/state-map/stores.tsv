@@ -13,8 +13,6 @@
 # store	kind	owner	count
 ACMECacheEntry	db_table	internal/storage/models	1
 APICallLog	db_table	internal/storage/models	1
-APIClient	db_table	internal/storage/models	1
-APIToken	db_table	internal/storage/models	1
 AccessRequest	db_table	internal/storage/models	1
 AccessRequestApproval	db_table	internal/storage/models	1
 AccessReviewCampaign	db_table	internal/storage/models	1

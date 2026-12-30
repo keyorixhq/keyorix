@@ -291,6 +291,7 @@ callers (this package's own tests, `server/http`) keep working unchanged. `APITo
 `PasswordResetTokenAAD` (the same file's other two AAD helpers) are untouched — `internal/core`
 never called them; they exist for `server/http`'s PAT/password-reset flows, outside this ADR's
 scope.
+(`APITokenAAD` was later removed with the legacy service-account tables, #2541, ADR-113.)
 
 `internal/encryption`'s own wiring call site (`SetSecretValueEncryptor(encSvc)`/
 `SetAuthEncryptor(encSvc)`, `server/main.go`'s `initializeCoreService`) was deliberately **not**

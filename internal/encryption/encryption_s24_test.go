@@ -1,10 +1,9 @@
 // encryption_s24_test.go — coverage uplift for internal/encryption (s24 round).
 //
 // Focus areas (functions with <90% coverage not already exercised by s23):
-//   - sweepAPITokens decrypt-error path (missing variant)
 //   - sweepPasswordResets decrypt-error path
-//   - sweepAPITokens/sweepPasswordResets skip-empty path
-//   - SweepAllTables error-propagation paths (session, api_token, api_client, password_reset,
+//   - sweepPasswordResets skip-empty path
+//   - SweepAllTables error-propagation paths (session, password_reset,
 //     mfa_secrets, dynamic_secret_configs, dynamic_secret_leases inner-error paths)
 //   - deriveEvidenceSignKey and deriveAuditCheckpointKey: happy-path determinism
 //   - Service.EvidenceSignKey and Service.AuditCheckpointKey: disabled/uninitialized guards
@@ -55,8 +54,6 @@ func s24DB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&models.Session{},
-		&models.APIToken{},
-		&models.APIClient{},
 		&models.PasswordReset{},
 		&models.MFASecret{},
 		&models.DynamicSecretConfig{},
@@ -102,19 +99,6 @@ func otherKey(t *testing.T, seed byte) []byte {
 	return k
 }
 
-// ─── sweepAPITokens: skip row with empty EncryptedToken ──────────────────────
-
-func TestSweepAPITokens_SkipsEmptyToken(t *testing.T) {
-	db := s24DB(t)
-	es := s24ES(t)
-	row := &models.APIToken{Token: "h-empty"}
-	require.NoError(t, db.Create(row).Error)
-
-	swept, _, err := sweepAPITokens(db, es, es, "v1", false)
-	require.NoError(t, err)
-	assert.Equal(t, 0, swept)
-}
-
 // ─── sweepPasswordResets: decrypt error ──────────────────────────────────────
 
 func TestSweepPasswordResets_DecryptError(t *testing.T) {
@@ -149,68 +133,6 @@ func TestSweepPasswordResets_SkipsEmptyToken(t *testing.T) {
 	swept, _, err := sweepPasswordResets(db, es, es, "v1", false)
 	require.NoError(t, err)
 	assert.Equal(t, 0, swept)
-}
-
-// ─── sweepAPITokens: happy path (non-dryRun persists) ────────────────────────
-
-func TestSweepAPITokens_HappyPath_Persists(t *testing.T) {
-	db := s24DB(t)
-	es := s24ES(t)
-	enc, err := es.Encrypt([]byte("api-value"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-
-	row := &models.APIToken{
-		Token:          "hash-api",
-		EncryptedToken: encBytes,
-		TokenMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	swept, _, err := sweepAPITokens(db, es, es, "v2", false)
-	require.NoError(t, err)
-	assert.Equal(t, 1, swept)
-}
-
-// ─── SweepAllTables: api_token error propagates ──────────────────────────────
-
-func TestSweepAllTables_APITokenError_Propagates(t *testing.T) {
-	db := s24DB(t)
-	es := s24ES(t)
-
-	encBytes := encryptedWith(t, otherKey(t, 31), []byte("tok"))
-	row := &models.APIToken{Token: "h-err", EncryptedToken: encBytes}
-	require.NoError(t, db.Create(row).Error)
-
-	_, err := SweepAllTables(db, es, es, "v2", false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "api_tokens sweep failed")
-}
-
-// ─── SweepAllTables: api_client error propagates ─────────────────────────────
-
-func TestSweepAllTables_APIClientError_Propagates(t *testing.T) {
-	db := s24DB(t)
-	es := s24ES(t)
-
-	encBytes := encryptedWith(t, otherKey(t, 32), []byte("cred"))
-	metaBytes, err := json.Marshal(EncryptionMetadata{Algorithm: aesCipherSuite})
-	require.NoError(t, err)
-	row := &models.APIClient{
-		Name:                  "err-client",
-		ClientID:              "cid-err",
-		ClientSecret:          "h",
-		EncryptedClientSecret: encBytes,
-		ClientSecretMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	_, err = SweepAllTables(db, es, es, "v2", false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "api_clients sweep failed")
 }
 
 // ─── SweepAllTables: password_reset error propagates ─────────────────────────
@@ -724,12 +646,12 @@ func TestAuthEncryption_Disabled_Passthrough(t *testing.T) {
 	ae := NewAuthEncryption(cfg, dir, db)
 	require.NoError(t, ae.Initialize(""))
 
-	enc, meta, err := ae.EncryptClientSecret("plain-secret", "cid")
+	enc, meta, err := ae.EncryptPasswordResetToken("plain-secret", uint(1))
 	require.NoError(t, err)
 	assert.Equal(t, "plain-secret", string(enc))
 	assert.Nil(t, meta)
 
-	got, err := ae.DecryptClientSecret(enc, meta, "cid")
+	got, err := ae.DecryptPasswordResetToken(enc, meta, uint(1))
 	require.NoError(t, err)
 	assert.Equal(t, "plain-secret", got)
 }
@@ -762,24 +684,6 @@ func TestAuthEncryption_GetStatus_Initialized(t *testing.T) {
 	assert.NotEmpty(t, status["key_version"])
 }
 
-// ─── AuthEncryption: session token encrypt/decrypt roundtrip ─────────────────
-
-// ─── AuthEncryption: API token encrypt/decrypt roundtrip ─────────────────────
-
-func TestAuthEncryption_APIToken_RoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	cfg := &config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}
-	db := s24DB(t)
-	ae := NewAuthEncryption(cfg, dir, db)
-	require.NoError(t, ae.Initialize("test-pass"))
-
-	enc, meta, err := ae.EncryptAPIToken("my-api-tok", uint(1))
-	require.NoError(t, err)
-	got, err := ae.DecryptAPIToken(enc, meta, uint(1))
-	require.NoError(t, err)
-	assert.Equal(t, "my-api-tok", got)
-}
-
 // ─── AuthEncryption: password reset token encrypt/decrypt roundtrip ──────────
 
 func TestAuthEncryption_PasswordResetToken_RoundTrip(t *testing.T) {
@@ -796,20 +700,6 @@ func TestAuthEncryption_PasswordResetToken_RoundTrip(t *testing.T) {
 	assert.Equal(t, "reset-tok", got)
 }
 
-// ─── AuthEncryption: disabled API token passthrough ───────────────────────────
-
-func TestAuthEncryption_Disabled_APIToken_Passthrough(t *testing.T) {
-	dir := t.TempDir()
-	cfg := &config.EncryptionConfig{Enabled: false, DEKPath: "dek.key", SaltPath: "kek.salt"}
-	ae := NewAuthEncryption(cfg, dir, s24DB(t))
-	require.NoError(t, ae.Initialize(""))
-
-	enc, meta, err := ae.EncryptAPIToken("api-tok", uint(0))
-	require.NoError(t, err)
-	assert.Equal(t, "api-tok", string(enc))
-	assert.Nil(t, meta)
-}
-
 // ─── AuthEncryption: disabled password reset token passthrough ────────────────
 
 func TestAuthEncryption_Disabled_PasswordResetToken_Passthrough(t *testing.T) {
@@ -822,25 +712,6 @@ func TestAuthEncryption_Disabled_PasswordResetToken_Passthrough(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "r-tok", string(enc))
 	assert.Nil(t, meta)
-}
-
-// ─── AuthEncryption: disabled encrypt uses plaintext (no encrypt branch) ─────
-
-func TestAuthEncryption_Disabled_EncryptClientSecret_Plaintext(t *testing.T) {
-	dir := t.TempDir()
-	cfg := &config.EncryptionConfig{Enabled: false, DEKPath: "dek.key", SaltPath: "kek.salt"}
-	db := s24DB(t)
-	ae := NewAuthEncryption(cfg, dir, db)
-	require.NoError(t, ae.Initialize(""))
-
-	enc, meta, err := ae.EncryptClientSecret("secret", "cid")
-	require.NoError(t, err)
-	assert.Equal(t, "secret", string(enc))
-	assert.Nil(t, meta)
-
-	got, err := ae.DecryptClientSecret(enc, meta, "cid")
-	require.NoError(t, err)
-	assert.Equal(t, "secret", got)
 }
 
 // ─── Service.AcquireExclusiveKeyLock: works before Initialize ────────────────
@@ -954,33 +825,6 @@ func TestSweepMFASecrets_LegacyRow_ReEncrypted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, swept)
 	assert.Equal(t, 1, legacyUpgraded)
-}
-
-// ─── sweepAPIClients: happy path (non-dryRun persists) ───────────────────────
-
-func TestSweepAPIClients_HappyPath_Persists(t *testing.T) {
-	db := s24DB(t)
-	es := s24ES(t)
-
-	enc, err := es.Encrypt([]byte("client-val"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-
-	row := &models.APIClient{
-		Name:                  "good-client",
-		ClientID:              "cid-good",
-		ClientSecret:          "h",
-		EncryptedClientSecret: encBytes,
-		ClientSecretMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	swept, _, err := sweepAPIClients(db, es, es, "v2", false)
-	require.NoError(t, err)
-	assert.Equal(t, 1, swept)
 }
 
 // ─── sweepDynamicSecretConfigs: skip empty AdminDSNEnc ───────────────────────

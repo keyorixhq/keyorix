@@ -80,8 +80,6 @@ the column is the platform-scope sentinel (ADR-103 section 1b) and is never a ro
 | `secret_tags` | indirect | `secret_node_id` names `secret_nodes` (one join) |
 | `secret_versions` | indirect | `secret_node_id` names `secret_nodes` (one join) |
 | `projects` | global | D: the tenant itself, keyed by `id` |
-| `api_clients` | global | A: principal or credential record |
-| `api_tokens` | global | A: principal or credential record |
 | `external_identities` | global | A: principal or credential record |
 | `identity_providers` | global | A: principal or credential record |
 | `login_attempts` | global | A: principal or credential record |

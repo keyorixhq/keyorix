@@ -92,22 +92,12 @@ func createUnmigratedFeatureTables(db *gorm.DB, secretTemplateExists, alertEscal
 }
 
 // createU1Tables is one of migrateDatabase's ordered steps (factory.go).
-func createU1Tables(db *gorm.DB, apiClientExists, apiTokenExists, apiCallLogExists, externalIdentityExists, grpcServiceExists, identityProviderExists, passwordResetExists, rateLimitExists, secretAccessLogExists, secretMetadataHistoryExists, settingExists bool) error {
-	// SESSION-U guard U1: create these 11 tables unconditionally (not only on a
+func createU1Tables(db *gorm.DB, apiCallLogExists, externalIdentityExists, grpcServiceExists, identityProviderExists, passwordResetExists, rateLimitExists, secretAccessLogExists, secretMetadataHistoryExists, settingExists bool) error {
+	// SESSION-U guard U1: create these 9 tables unconditionally (not only on a
 	// fresh install) -- see the existence-flag block above for why. Each is a
 	// brand new table with no legacy columns to conditionally backfill, so a
 	// plain gated AutoMigrate is enough, matching MFAStepUpGrant/AuditCheckpoint
 	// above.
-	if !apiClientExists {
-		if err := db.AutoMigrate(&models.APIClient{}); err != nil {
-			return fmt.Errorf("failed to migrate api_clients table: %w", err)
-		}
-	}
-	if !apiTokenExists {
-		if err := db.AutoMigrate(&models.APIToken{}); err != nil {
-			return fmt.Errorf("failed to migrate api_tokens table: %w", err)
-		}
-	}
 	if !apiCallLogExists {
 		if err := db.AutoMigrate(&models.APICallLog{}); err != nil {
 			return fmt.Errorf("failed to migrate api_call_logs table: %w", err)

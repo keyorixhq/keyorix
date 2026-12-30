@@ -509,6 +509,7 @@ func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) 
 	if err := refuseNewerRotationProtocolInArchive(stagingDir, manifest); err != nil {
 		return err
 	}
+	printRetiredArchiveTables(manifest)
 	refusal = restoreRefusalRollback
 
 	// Rollback protection (§6.3) -- BEFORE any write to the real target,
@@ -714,12 +715,16 @@ func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) 
 		return err
 	}
 
+	retired := backupfmt.RetiredTablesIn(manifest)
 	var totalRows int64
 	for _, te := range manifest.Tables {
 		totalRows += te.RowCount
 	}
+	for _, te := range retired {
+		totalRows -= te.RowCount
+	}
 	fmt.Printf("Restored %d table(s), %d row(s), %d key file(s) from %s (backup created %s)\n",
-		len(manifest.Tables), totalRows, len(keyFiles), restoreInput, manifest.CreatedAt.Format(time.RFC3339))
+		len(manifest.Tables)-len(retired), totalRows, len(keyFiles), restoreInput, manifest.CreatedAt.Format(time.RFC3339))
 	if restoreOverwriteExisting {
 		fmt.Printf("The replaced key files and database were kept as <path>.pre-restore-%s.\n", restoreTS)
 	}
@@ -1949,4 +1954,17 @@ func withoutArchivedShamirShares(cfg *config.Config, keyFiles []backupfmt.KeyFil
 		out = append(out, kf)
 	}
 	return out, nil
+}
+
+// printRetiredArchiveTables names each archive table this release retired
+// (#2541, ADR-113) and its row count, before restore writes anything, so an
+// operator restoring an old backup sees what is left behind instead of finding
+// out from the final row count. The loader skips these tables
+// (backupfmt.RetiredTablesIn). Prints nothing for an archive without one.
+func printRetiredArchiveTables(manifest backupfmt.Manifest) {
+	for _, te := range backupfmt.RetiredTablesIn(manifest) {
+		fmt.Printf("Not restoring table %s (%d row(s)): this release removed it; "+
+			"the legacy service-account credentials it held have not authenticated anything since v0.87.0.\n",
+			te.Name, te.RowCount)
+	}
 }

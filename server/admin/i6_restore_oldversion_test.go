@@ -173,6 +173,10 @@ func runI6RestoreAndVerify(t *testing.T, tag string, storageBlock func(dir strin
 	require.Contains(t, out, "verify-audit on the restored database: VALID -- checked before install",
 		"an old-version archive with an empty trail restores, never BROKEN")
 	require.NotContains(t, out, "could not derive the audit-checkpoint key")
+	// #2541: the archive's api_tokens rows are named, with their count, and not
+	// restored; the table no longer exists in this release.
+	require.Contains(t, out, fmt.Sprintf("Not restoring table api_tokens (%d row(s))", exp.TokenCount),
+		"restore must say which retired table it leaves behind")
 
 	cfg, err := loadConfig()
 	require.NoError(t, err)
@@ -197,7 +201,6 @@ func i6AssertRestored(t *testing.T, gdb *gorm.DB, exp i6Expected) {
 	// --- Structural counts match the old code's record.
 	for table, want := range map[string]int64{
 		"users":              int64(exp.UserCount),
-		"api_tokens":         int64(exp.TokenCount),
 		"machine_identities": int64(exp.MachineIdentityCount),
 		"projects":           int64(exp.ProjectCount),
 		"roles":              int64(len(exp.Roles)),
@@ -207,6 +210,9 @@ func i6AssertRestored(t *testing.T, gdb *gorm.DB, exp i6Expected) {
 		var n int64
 		require.NoError(t, gdb.Table(table).Count(&n).Error)
 		require.Equal(t, want, n, "row count in %s after restore", table)
+	}
+	for _, retired := range []string{"api_clients", "api_tokens"} {
+		require.False(t, gdb.Migrator().HasTable(retired), "retired table %s exists after restore (#2541)", retired)
 	}
 
 	// --- Every secret version decrypts to its recorded plaintext, under the

@@ -143,7 +143,7 @@ var notEmptyMeansOpen = map[string]string{
 	"Notification": whyRecord, "AnomalyAlert": whyRecord, "StatsSnapshot": whyRecord, "DeploymentStatsSnapshot": whyRecord,
 	"CompliancePostureSnapshot": whyRecord, "HygieneTrendSnapshot": whyRecord, "SecretAccessLog": whyRecord,
 	"SecretMetadataHistory": whyRecord, "APICallLog": whyRecord,
-	"APIClient": whyLegacy, "APIToken": whyLegacy, "RateLimit": whyLegacy, "GRPCService": whyLegacy,
+	"RateLimit": whyLegacy, "GRPCService": whyLegacy,
 	"IdentityProvider": whyLegacy, "Setting": whyLegacy,
 }
 

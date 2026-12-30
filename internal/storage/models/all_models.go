@@ -82,8 +82,6 @@ func AllTestModels() []any {
 		// list, so SQLite-backed integration tests set up a schema that didn't
 		// match what a real install actually gets.
 		&AuditCheckpoint{},
-		&APIClient{},
-		&APIToken{},
 		&APICallLog{},
 		&ConnectorProjectBinding{},
 		&ExternalIdentity{},

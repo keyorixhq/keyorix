@@ -70,8 +70,6 @@ func migrateEncOpsTables(t *testing.T, dbPath string) *gorm.DB {
 	if err := db.AutoMigrate(
 		&models.SecretNode{},
 		&models.SecretVersion{},
-		&models.APIToken{},
-		&models.APIClient{},
 		&models.PasswordReset{},
 		&models.MFASecret{},
 		&models.DynamicSecretConfig{},

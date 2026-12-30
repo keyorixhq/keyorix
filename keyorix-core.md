@@ -75,7 +75,7 @@ ADR-010 lives in `docs/`. ADR-014 onward live in `keyorix-private/adrs/`.
 `Project`, `Environment`, `User`, `Role`, `Permission`, `RolePermission`, `UserRole`,
 `Group`, `UserGroup`, `GroupRole`, `SecretNode`, `SecretVersion`, `SecretAccessLog`,
 `SecretMetadataHistory`, `Session`, `PasswordReset`, `Tag`, `SecretTag`, `Notification`,
-`AuditEvent`, `Setting`, `SystemMetadata`, `StatsSnapshot`, `APIClient`, `APIToken`,
+`AuditEvent`, `Setting`, `SystemMetadata`, `StatsSnapshot`,
 `RateLimit`, `APICallLog`, `ShareRecord`, `GRPCService`, `IdentityProvider`,
 `ExternalIdentity`, `AnomalyAlert`, `RotationPolicy`
 
