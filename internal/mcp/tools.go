@@ -244,10 +244,13 @@ func (s *Server) toolListSecrets(ctx context.Context, args json.RawMessage) map[
 	// #G44: a per-process cap on how many keyorix_list_secrets calls this session
 	// serves, mirroring keyorix_get_secret's maxReads cap above for the same reason
 	// — a manipulated agent can be driven to repeat a read-only listing call just as
-	// easily as a value-reading one.
-	if s.maxListCalls > 0 && s.listCallCount.Load() >= s.maxListCalls {
+	// easily as a value-reading one. Every call that would reach the server takes a
+	// slot before it is sent (reserve, then compare: one atomic step, so concurrent
+	// calls cannot both pass on the last slot), whatever the server then answers.
+	if s.maxListCalls > 0 && s.listCallCount.Add(1) > s.maxListCalls {
 		log.Printf("keyorix_list_secrets: per-process call cap (%d) reached; refusing further listings this session", s.maxListCalls)
-		return errorResult(genericListError)
+		// ADR-061 A1 §3: says nothing about the server, so the model may know it.
+		return errorResult(fmt.Sprintf("session list limit reached (%d); start a new session or raise KEYORIX_MCP_MAX_LIST_CALLS", s.maxListCalls))
 	}
 	var a struct {
 		Project     string `json:"project"`

@@ -19,6 +19,16 @@ func newMembershipCore(store *MockStorage) *KeyorixCore {
 	return c
 }
 
+// undoContextArg matches the context revertFailedActivation runs on:
+// undoContext, detached from the request (so never the test's ctx itself) and
+// bounded by refusedWriteUndoWait.
+func undoContextArg() any {
+	return mock.MatchedBy(func(uc context.Context) bool {
+		_, bounded := uc.Deadline()
+		return bounded && uc.Err() == nil
+	})
+}
+
 func TestCanTransition(t *testing.T) {
 	t.Parallel()
 	valid := [][2]string{
@@ -275,7 +285,7 @@ func TestInviteMember_OpenActivationFailure_RevertsOrphanedActiveMembership(t *t
 	store.On("GetRole", ctx, uint(6)).Return(&models.Role{ID: 6, Name: "project_viewer"}, nil) // #3546 role-scope check
 	store.On("AssignRole", ctx, uint(2), uint(6), storage.Scope{ProjectID: 1}).
 		Return(fmt.Errorf("Role already assigned"))
-	store.On("TransitionProjectMembershipState", ctx, mock.MatchedBy(func(m *models.ProjectMembership) bool {
+	store.On("TransitionProjectMembershipState", undoContextArg(), mock.MatchedBy(func(m *models.ProjectMembership) bool {
 		return m.ID == 51 && m.State == MembershipRevoked && m.RevokedAt != nil
 	}), MembershipActive).Return(true, nil)
 	store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
@@ -328,7 +338,7 @@ func TestTransitionMembership_ActivationFailure_RevertsToPriorState(t *testing.T
 	store.On("AssignRole", ctx, uint(2), uint(6), storage.Scope{ProjectID: 1}).
 		Return(fmt.Errorf("Role already assigned"))
 	// Revert write: must go back to `provisioned`, not `revoked`.
-	store.On("TransitionProjectMembershipState", ctx, mock.MatchedBy(func(m *models.ProjectMembership) bool {
+	store.On("TransitionProjectMembershipState", undoContextArg(), mock.MatchedBy(func(m *models.ProjectMembership) bool {
 		return m.ID == 50 && m.State == MembershipProvisioned
 	}), MembershipActive).Return(true, nil).Once()
 	store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)
@@ -467,7 +477,7 @@ func TestTransitionMembership_RevokeRefusedForLastAdmin_RevertsAndReturnsError(t
 		{PrincipalType: "user", PrincipalID: 2, RoleID: 5, ProjectID: 1},
 	}, nil)
 	// Revert write: must go back to `active`, not stay revoked.
-	store.On("TransitionProjectMembershipState", ctx, mock.MatchedBy(func(x *models.ProjectMembership) bool {
+	store.On("TransitionProjectMembershipState", undoContextArg(), mock.MatchedBy(func(x *models.ProjectMembership) bool {
 		return x.State == MembershipActive
 	}), MembershipRevoked).Return(true, nil).Once()
 	store.On("LogAuditEvent", mock.Anything, mock.Anything).Return(nil)

@@ -632,7 +632,12 @@ func (c *KeyorixCore) logMembershipEventOn(ctx context.Context, tgt auditTarget,
 // revert is strictly better than silently leaving the active row standing.
 // It returns settle, which appends the owed row: callers holding membershipLockKey
 // call it after releasing the lock (F6), so the audit log never runs under it.
+// The revert runs on undoContext: a request cancelled after the transition
+// committed (often the very cause of the failed side effect) must not leave the
+// row disagreeing with the role grant. settle detaches its own context.
 func (c *KeyorixCore) revertFailedActivation(ctx context.Context, m *models.ProjectMembership, toState string, stamps membershipStamps) (settle func()) {
+	ctx, cancel := undoContext(ctx)
+	defer cancel()
 	// #G42: m.State is still MembershipActive here (TransitionMembership's own
 	// write above just committed it) — capture that as fromState so this
 	// revert's write only matches if nothing else has touched the row since,
