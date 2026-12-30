@@ -17,6 +17,7 @@ import (
 	_ "time/tzdata" // real zone rules regardless of the host's tzdata
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core/coretests/kit"
 	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/dynamic/dynamictest"
 	"github.com/keyorixhq/keyorix/internal/encryption"
@@ -176,18 +177,10 @@ func buildFkcWorldWithEncryption(t testing.TB, start time.Time, enc *encryption.
 	}
 	// Logger.Discard: the default logger prints every "record not found" the mint and
 	// check paths read (thousands of lines a run under CI) and asserts nothing.
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, e := db.DB(); e == nil {
-			_ = sqlDB.Close()
-		}
-	})
-	if err := db.AutoMigrate(models.AllTestModels()...); err != nil {
-		t.Fatal(err)
-	}
+	// AllTestModels is migrated once per test binary; each world gets a private copy.
+	db := kit.MigratedSQLiteWith(t, sqlite.Open(":memory:"), "all-test-models", func(db *gorm.DB) error {
+		return db.AutoMigrate(models.AllTestModels()...)
+	}, &gorm.Config{Logger: logger.Discard})
 	clock := &clockBox{t: start}
 	c := NewKeyorixCore(store.NewLocalStorage(db))
 	// Registered after the database's Close, so it runs before it: the last-used
