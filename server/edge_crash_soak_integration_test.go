@@ -532,7 +532,9 @@ func TestEdgeCrashSoak_SQLite(t *testing.T) {
 	// First boot: claim the admin and create the project/environment.
 	srv.start("KEYORIX_BOOTSTRAP_TOKEN=" + soakBootstrapTok)
 	srv.waitHealthy()
-	api := newSoakAPI(srv.baseURL())
+	// World client: the login and world-building calls right after a process
+	// start can exceed 5 s on a loaded runner; the timeout only has to catch a hang.
+	api := newWorldAPI(srv.baseURL())
 	body, _ := json.Marshal(map[string]string{"username": soakAdminUser, "email": soakAdminEmail, "password": soakAdminPassword, "display_name": soakAdminUser})
 	req, _ := http.NewRequest(http.MethodPost, srv.baseURL()+"/system/init", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
