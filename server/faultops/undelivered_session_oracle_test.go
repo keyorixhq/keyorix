@@ -131,6 +131,9 @@ var sessionIssuingOps = []string{
 	"REST POST /api/v1/admin/impersonate",
 	"REST POST /auth/refresh",
 	"REST POST /auth/setup/consume", // AUTH-2 item 1 (#3298): its session is inserted in the consume's transaction
+	// FAULTOPS-CANCEL-1 item 3: found by TestEverySessionIssuingOpIsCancelSwept.
+	"REST POST /auth/login#lockout_on",
+	"REST POST /auth/setup/consume#invitation_accept",
 }
 
 // undeliveredSessionPins are every tuple that left an undelivered session on
