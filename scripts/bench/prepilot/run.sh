@@ -103,8 +103,8 @@ build() {
   fi
   command -v go >/dev/null || die "go not found (apt-get install golang-go: any Go >= 1.21 fetches the toolchain go.mod pins)"
   log "building server and kxbench at $sha"
-  (cd "$REPO" && GOTOOLCHAIN=auto CGO_ENABLED=0 go build -trimpath -o "$OUT/bin/keyorix-server" ./server)
-  (cd "$REPO" && GOTOOLCHAIN=auto CGO_ENABLED=0 go build -trimpath -o "$OUT/bin/kxbench" ./scripts/bench/prepilot/kxbench)
+  (cd "$REPO" && GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" CGO_ENABLED=0 go build -trimpath -o "$OUT/bin/keyorix-server" ./server)
+  (cd "$REPO" && GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" CGO_ENABLED=0 go build -trimpath -o "$OUT/bin/kxbench" ./scripts/bench/prepilot/kxbench)
   echo "$sha" > "$OUT/bin/.sha"
 }
 
