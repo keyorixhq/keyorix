@@ -65,8 +65,7 @@ func TestRunBoundedSelfTestKillsDescendants(t *testing.T) {
 	if elapsed >= outer {
 		t.Fatalf("a 2s bound did not stop a script whose child keeps the output pipe open: still running after %s (killed from outside)\n%s", elapsed.Round(time.Second), out.String())
 	}
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) {
+	if _, ok := errors.AsType[*exec.ExitError](err); !ok {
 		t.Fatalf("the probe must fail on the bound, got err=%v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "did not finish within 2s") {
