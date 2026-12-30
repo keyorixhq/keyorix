@@ -53,9 +53,10 @@ build the cipher with `cipher.NewGCMWithRandomNonce` (FIPS-GCM-NONCE-1), which d
 hand-built `cipher.NewGCM` code produced. The "sessions" AAD helper named below no longer
 exists: session tokens are hashed, not encrypted (#1641; see ADR-010's correction note).
 The current domain-separated helpers are in `internal/encryption/encryption.go`
-(`SecretAAD`, `MFASecretAAD`, `APITokenAAD`, `APIClientSecretAAD`, `PasswordResetTokenAAD`,
+(`SecretAAD`, `MFASecretAAD`, `PasswordResetTokenAAD`,
 `DynamicSecretConfigAAD`, `DynamicSecretLeaseAAD`, `NotificationChannelURLAAD`) plus
-`TLSCAIssuerKeyAAD` and `ACMECacheAAD`.
+`TLSCAIssuerKeyAAD` and `ACMECacheAAD`. (`APITokenAAD` and `APIClientSecretAAD` were removed with
+the legacy service-account tables, #2541, ADR-113.)
 
 **Correction 2026-12-24 (INFOSEC-DOCS-TRUTH-1), to the DEK-wrapping bullet above (original text kept):** the
 quoted call `gcm.Seal(nonce, nonce, plainKey, nil)` no longer exists. `wrapKey`

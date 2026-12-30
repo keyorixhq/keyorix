@@ -29,6 +29,11 @@
 //	4: acme_cache swept (ADR-126 PR-11): the ACME account key and certificate
 //	   keys are re-encrypted with the other rows. A protocol-3 binary skips
 //	   them and wipes the DEK they are sealed under.
+//	5: api_clients and api_tokens no longer swept (#2541, ADR-113): this
+//	   release drops both tables at upgrade and refuses to rotate a database
+//	   that still has them. A protocol-4 binary on a protocol-5 database would
+//	   fail its sweep on the missing tables; the bump makes it refuse up front
+//	   with the "older admin binary" message instead.
 //
 // Changing the set of swept tables (sweptModels) always needs a bump: an older
 // binary would leave the new table's rows under the retired DEK. The table
@@ -59,7 +64,7 @@ const dekRotationProtocolKey = "dek.rotation_protocol"
 
 // dekRotationProtocol is the rotation protocol this binary implements. See the
 // file comment before changing it.
-const dekRotationProtocol = 4
+const dekRotationProtocol = 5
 
 // dekRotationSweptTables is, per rotation protocol, the set of tables its
 // sweep re-encrypts (sorted). Add an entry when you bump dekRotationProtocol;
@@ -70,6 +75,8 @@ var dekRotationSweptTables = map[int][]string{
 	3: {"api_clients", "api_tokens", "dynamic_secret_configs", "dynamic_secret_leases", "mfa_secrets",
 		"notification_channels", "password_resets", "secret_versions", "tls_ca"},
 	4: {"acme_cache", "api_clients", "api_tokens", "dynamic_secret_configs", "dynamic_secret_leases", "mfa_secrets",
+		"notification_channels", "password_resets", "secret_versions", "tls_ca"},
+	5: {"acme_cache", "dynamic_secret_configs", "dynamic_secret_leases", "mfa_secrets",
 		"notification_channels", "password_resets", "secret_versions", "tls_ca"},
 }
 

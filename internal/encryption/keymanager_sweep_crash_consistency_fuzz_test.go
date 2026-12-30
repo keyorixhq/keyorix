@@ -72,7 +72,7 @@ import (
 // its recovery oracle for the wrong reason.
 var sweepDBTables = []string{
 	"secret_versions", "secret_nodes",
-	"sessions", "api_tokens", "api_clients", "password_resets",
+	"sessions", "password_resets",
 	"mfa_secrets", "dynamic_secret_configs", "dynamic_secret_leases",
 	"system_metadata",
 }

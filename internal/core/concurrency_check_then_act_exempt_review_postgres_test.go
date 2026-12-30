@@ -39,11 +39,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core/ports"
 	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/dynamic/dynamictest"
-	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -112,8 +110,7 @@ func newCTAReviewOn(t *testing.T, open func() *gorm.DB) *ctaReview {
 
 	// One shared key set for every replica: replicas of one install share key
 	// material, and the MFA/dynamic-secret tests need B to encrypt what A decrypts.
-	enc := encryption.NewService(&config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}, t.TempDir())
-	require.NoError(t, enc.Initialize("cta-review-passphrase"))
+	enc := sharedTestEncryption(t, "cta-review-passphrase")
 
 	newCore := func(db *gorm.DB) *KeyorixCore {
 		c := NewKeyorixCore(localstore.NewLocalStorage(db))

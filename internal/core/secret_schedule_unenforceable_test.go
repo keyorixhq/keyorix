@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"log"
 	"os"
@@ -20,7 +19,7 @@ import (
 // counted; the log line names the secret node id and the cause, never a stored value,
 // and is written at most once a minute.
 func TestUnenforceableScheduleIsCountedAndLogged(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	scheduleUnenforceableLog.reset()

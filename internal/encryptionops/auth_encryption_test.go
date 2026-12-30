@@ -29,7 +29,7 @@ func TestAuthStatusWithConfig_EnabledReportsStats(t *testing.T) {
 	if !strings.Contains(stdout, "ENABLED") {
 		t.Fatalf("expected status output to report ENABLED, got:\n%s", stdout)
 	}
-	if !strings.Contains(stdout, "API Clients") {
+	if !strings.Contains(stdout, "Reset Tokens: 0 total (0 encrypted)") {
 		t.Fatalf("expected status output to include stats, got:\n%s", stdout)
 	}
 }

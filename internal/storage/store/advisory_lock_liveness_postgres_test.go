@@ -20,7 +20,10 @@ func shortPinnedLockPing(t *testing.T) {
 	t.Helper()
 	oldInterval, oldTimeout := config.PinnedLockPingInterval, config.PinnedLockPingTimeout
 	config.PinnedLockPingInterval = 100 * time.Millisecond
-	config.PinnedLockPingTimeout = 300 * time.Millisecond
+	// The timeout only bounds one ping's answer: a killed backend fails the ping
+	// at once, so it adds nothing to detection. It is generous so a loaded runner
+	// cannot make a healthy ping time out and report a loss that did not happen.
+	config.PinnedLockPingTimeout = 2 * time.Second
 	t.Cleanup(func() {
 		config.PinnedLockPingInterval, config.PinnedLockPingTimeout = oldInterval, oldTimeout
 	})
@@ -88,12 +91,18 @@ func TestWithSchedulerLock_TransactionPooling_KilledLockBackendIsReported(t *tes
 	ls.SetTransactionPooling(true)
 	const key int64 = 0x4B455953_4C495645 // "KEYSLIVE"
 
-	ran, err := ls.WithSchedulerLock(context.Background(), key, func(context.Context) error {
+	ran, err := ls.WithSchedulerLock(context.Background(), key, func(ctx context.Context) error {
 		if terminateLockBackend(t, context.Background(), base, key) != 1 {
 			return errors.New("no lock backend to terminate")
 		}
-		time.Sleep(600 * time.Millisecond) // several ping intervals
-		return nil
+		// The tick returns once the watcher has cancelled its context (state);
+		// the deadline only guards a hang, a slow runner cannot trip it.
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(30 * time.Second):
+			return errors.New("the tick's context was never cancelled after its lock backend was terminated")
+		}
 	})
 	require.True(t, ran)
 	require.ErrorIs(t, err, ErrAdvisoryLockLost)

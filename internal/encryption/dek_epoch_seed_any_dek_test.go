@@ -3,8 +3,8 @@ package encryption
 // dek_epoch_seed_any_dek_test.go (KEY-EPOCH-TAILS-1 item 1): a database with
 // no dek.epoch row and no encrypted secret version used to seed the epoch
 // under whatever DEK the first server loaded, because the seed probe read
-// secret_versions only. A database whose only encrypted rows are tokens (or
-// MFA secrets) then accepted a wrong DEK once and recorded it as the truth.
+// secret_versions only. A database whose only encrypted rows are reset tokens
+// (or MFA secrets) then accepted a wrong DEK once and recorded it as the truth.
 // The seed must now verify this DEK against a row of every swept table that
 // holds one, on SQLite and on PostgreSQL alike.
 
@@ -49,14 +49,14 @@ func seedAnyDEKBackends() []seedAnyDEKBackend {
 // seedAnyDEKRows writes the database's only encrypted rows, under owner's DEK.
 type seedAnyDEKRows func(t *testing.T, db *gorm.DB, owner *Service)
 
-func writeTokenOnly(t *testing.T, db *gorm.DB, owner *Service) {
+func writeResetTokenOnly(t *testing.T, db *gorm.DB, owner *Service) {
 	t.Helper()
 	uid := uint(7)
-	enc, meta, err := owner.EncryptSecretWithAAD([]byte("legacy token"), APITokenAAD(uid))
+	enc, meta, err := owner.EncryptSecretWithAAD([]byte("reset token"), PasswordResetTokenAAD(uid))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&models.APIToken{UserID: &uid, Token: "hash-seed-any-dek", EncryptedToken: enc, TokenMetadata: models.JSON(meta)}).Error; err != nil {
+	if err := db.Create(&models.PasswordReset{UserID: uid, Token: "hash-seed-any-dek", EncryptedToken: enc, TokenMetadata: models.JSON(meta)}).Error; err != nil {
 		t.Fatal(err)
 	}
 }
@@ -101,7 +101,7 @@ func TestDEKEpoch_SeedRefusesWrongDEKWithoutSecretVersions(t *testing.T) {
 			name  string
 			write seedAnyDEKRows
 		}{
-			{"tokens only", writeTokenOnly},
+			{"reset tokens only", writeResetTokenOnly},
 			{"mfa secrets only", writeMFAOnly},
 			{"encrypted version behind a page of plaintext versions", writeVersionBehindPlaintext},
 		} {
@@ -142,8 +142,7 @@ func TestDEKEpoch_SeedsWhenNoRowIsDEKEncrypted(t *testing.T) {
 		}{
 			{"fresh database", func(*testing.T, *gorm.DB) {}},
 			{"plaintext JSON credential only", func(t *testing.T, db *gorm.DB) {
-				uid := uint(3)
-				if err := db.Create(&models.APIToken{UserID: &uid, Token: "hash-plain", EncryptedToken: []byte(`{"username":"u","password":"p"}`)}).Error; err != nil {
+				if err := db.Create(&models.PasswordReset{UserID: 3, Token: "hash-plain", EncryptedToken: []byte(`{"username":"u","password":"p"}`)}).Error; err != nil {
 					t.Fatal(err)
 				}
 			}},

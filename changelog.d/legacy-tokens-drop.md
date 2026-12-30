@@ -1,0 +1,2 @@
+### Removed
+- **The legacy service-account tables `api_clients` and `api_tokens` are dropped at startup, with their models and the key-rotation sweep for them (#2541, ADR-113).** They have authenticated nothing since v0.87.0. A table that still holds rows refuses the start (exit 78) with both counts and the `DELETE` statements, and changes nothing; DEK rotation and the AAD upgrade refuse on a database not yet migrated; restoring an older backup skips both tables and says so. Schema epoch 20, floor 16. See `docs/upgrading.d/legacy-service-account-tables-dropped.md`.

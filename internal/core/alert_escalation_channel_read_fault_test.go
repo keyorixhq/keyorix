@@ -7,7 +7,6 @@ package core
 // still does not count the alert as escalated.
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -37,7 +36,7 @@ func TestRunAlertEscalation_ChannelReadFaultLogsCauseAndDoesNotEscalate(t *testi
 	c := NewKeyorixCore(store)
 	c.now = fixedNow(now)
 
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(orig) })

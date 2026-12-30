@@ -1,7 +1,7 @@
 // restore_end_credentials_test.go pins REDTEAM D-2, DATA F4 and ASBUILT-1
 // decision 3(b): `admin restore` ends every credential its archive carried
-// (sessions, personal access tokens, machine credentials, service-account
-// tokens, unused MFA recovery codes, password-reset rows, active setup links,
+// (sessions, personal access tokens, machine credentials, unused MFA
+// recovery codes, password-reset rows, active setup links,
 // in-flight step-up tokens) and leaves dynamic-secret leases alone, saying so
 // in admin.restore_completed; --keep-credentials keeps them all as the
 // archive had them and records admin.restore_credentials_kept after it. The archive is
@@ -45,7 +45,6 @@ func seedRestoreCredentials(t *testing.T, db *gorm.DB) credentialFixture {
 		&models.Session{UserID: user.ID, SessionToken: "asbuilt-session-hash", CreatedAt: now, ExpiresAt: &later},
 		&models.PersonalAccessToken{UserID: user.ID, Name: "asbuilt-pat", TokenHash: "asbuilt-pat-hash", CreatedAt: now},
 		&models.MachineIdentityCredential{MachineIdentityID: mi.ID, Name: "asbuilt-mc", TokenHash: "asbuilt-mc-hash", CreatedAt: now},
-		&models.APIToken{UserID: &user.ID, Token: "asbuilt-api-hash", CreatedAt: now},
 		&models.MFARecoveryCode{UserID: user.ID, CodeHash: "asbuilt-code-unused"},
 		&models.MFARecoveryCode{UserID: user.ID, CodeHash: "asbuilt-code-used", UsedAt: &usedAt},
 		&models.PasswordReset{UserID: user.ID, Token: "asbuilt-reset", ExpiresAt: &later, CreatedAt: now},
@@ -71,7 +70,6 @@ func requireCredentialsEnded(t *testing.T, db *gorm.DB, fx credentialFixture) {
 	require.Zero(t, count(&models.Session{}, "1 = 1"), "sessions must be deleted (asbuilt-session-hash)")
 	require.Equal(t, int64(1), count(&models.PersonalAccessToken{}, "revoked = ?", true), "the PAT must be revoked")
 	require.Equal(t, int64(1), count(&models.MachineIdentityCredential{}, "revoked = ?", true), "the machine credential must be revoked")
-	require.Equal(t, int64(1), count(&models.APIToken{}, "revoked = ?", true), "the service-account token must be revoked")
 	require.Zero(t, count(&models.MFARecoveryCode{}, "used_at IS NULL"), "every recovery code must be used")
 	var used models.MFARecoveryCode
 	require.NoError(t, db.Where("code_hash = ?", "asbuilt-code-used").First(&used).Error)
@@ -96,7 +94,6 @@ func requireCredentialsKept(t *testing.T, db *gorm.DB) {
 	require.Equal(t, int64(1), count(&models.Session{}, "session_token = ?", "asbuilt-session-hash"))
 	require.Equal(t, int64(1), count(&models.PersonalAccessToken{}, "revoked = ?", false))
 	require.Equal(t, int64(1), count(&models.MachineIdentityCredential{}, "revoked = ?", false))
-	require.Equal(t, int64(1), count(&models.APIToken{}, "revoked = ?", false))
 	require.Equal(t, int64(1), count(&models.MFARecoveryCode{}, "used_at IS NULL"))
 	require.Equal(t, int64(1), count(&models.PasswordReset{}, "1 = 1"))
 	require.Equal(t, int64(1), count(&models.SetupToken{}, "state = ?", "active"))
@@ -189,7 +186,7 @@ func testRestoreEndsCredentials(t *testing.T, srcDSN func() string, base string)
 		archive, fx := credentialArchive(t, srcDSN())
 		out, cfg := restoreCredentialArchive(t, archive, base, false)
 		require.Contains(t, out, "Ended the credentials the archive carried: 1 session(s), 1 personal access token(s), "+
-			"1 machine credential(s), 1 service-account token(s), 1 MFA recovery code(s), 1 password-reset row(s), 1 setup link(s), "+
+			"1 machine credential(s), 1 MFA recovery code(s), 1 password-reset row(s), 1 setup link(s), "+
 			"1 in-flight MFA/SSO step(s)")
 		withConfigDB(t, cfg, func(db *gorm.DB) {
 			requireCredentialsEnded(t, db, fx)

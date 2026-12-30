@@ -471,13 +471,11 @@ func dryRunRotation(cfg *config.Config, passphrase string) error {
 	return nil
 }
 
-// printSweepResult prints every field of a SweepResult — all 8 per-table "Swept"
-// counts plus LegacyAADUpgraded — so an operator sees the FULL sweep outcome
+// printSweepResult prints the per-table "Swept" counts plus LegacyAADUpgraded — so an operator sees the FULL sweep outcome
 // (real or previewed).
 func printSweepResult(result *encryption.SweepResult) {
-	fmt.Printf("📋 secret_versions: %d, api_tokens: %d, api_clients: %d, password_resets: %d, mfa_secrets: %d, dynamic_secret_configs: %d, dynamic_secret_leases: %d, notification_channels: %d (legacy AAD upgraded: %d)\n",
-		result.SecretVersionsSwept, result.APITokensSwept, result.APIClientsSwept,
-		result.AccountResetsSwept, result.MFASecretsSwept, result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept,
+	fmt.Printf("📋 secret_versions: %d, password_resets: %d, mfa_secrets: %d, dynamic_secret_configs: %d, dynamic_secret_leases: %d, notification_channels: %d (legacy AAD upgraded: %d)\n",
+		result.SecretVersionsSwept, result.AccountResetsSwept, result.MFASecretsSwept, result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept,
 		result.NotificationChannelsSwept, result.LegacyAADUpgraded)
 }
 
@@ -543,8 +541,8 @@ func UpgradeAADWithPassphrase(cfg *config.Config, passphraseBytes []byte, opts .
 	}
 
 	fmt.Println("✅ AAD upgrade complete")
-	fmt.Printf("📋 api_tokens: %d, api_clients: %d, password_resets: %d, mfa_secrets: %d, dynamic_secret_configs: %d, dynamic_secret_leases: %d (legacy rows upgraded: %d)\n",
-		result.APITokensSwept, result.APIClientsSwept, result.AccountResetsSwept,
+	fmt.Printf("📋 password_resets: %d, mfa_secrets: %d, dynamic_secret_configs: %d, dynamic_secret_leases: %d (legacy rows upgraded: %d)\n",
+		result.AccountResetsSwept,
 		result.MFASecretsSwept, result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept, result.LegacyAADUpgraded)
 	return nil
 }
