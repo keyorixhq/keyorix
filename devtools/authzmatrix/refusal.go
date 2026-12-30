@@ -17,8 +17,9 @@ import (
 //     TestEveryErrorPermissionDeniedRefusalIsTyped keeps wrapped.
 //   - untyped: core can return a refusal errors_permission.go's own doc lists
 //     as NOT matching ErrPermissionDenied (ErrBreakGlassListForbidden,
-//     ErrAccessOutsideSchedule, ErrConnectRefNotPermitted, the SCIM
-//     i18n "ErrorNotAuthorized"). errAdminAuthorityRequired is no longer here:
+//     ErrAccessOutsideSchedule, ErrConnectRefNotPermitted). The SCIM
+//     i18n "ErrorNotAuthorized" refusals are built with permissionDeniedf, so
+//     they count as typed. errAdminAuthorityRequired is no longer here:
 //     it is a newPermissionSentinel var (#5313), so it counts as typed.
 //   - neither: core performs no authorization refusal on this path; the
 //     transport gate (router middleware / gRPC service code) is the only one.
@@ -99,8 +100,6 @@ func (a *analyzer) refusalOf(fn *ssa.Function) refusal {
 								switch constant.StringVal(k.Value) {
 								case "ErrorPermissionDenied":
 									r.typed = true
-								case "ErrorNotAuthorized":
-									r.untyped = true
 								}
 							}
 						}
