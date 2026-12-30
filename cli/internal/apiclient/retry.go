@@ -27,7 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- non-crypto jitter for retry waits, not a security context
 	"net/http"
 	"os"
 	"strconv"
@@ -71,7 +71,7 @@ var retrySleep = func(ctx context.Context, d time.Duration) error {
 // retryJitter returns d plus up to a quarter of d, so many scripts released by the same
 // Retry-After do not come back in the same instant. It never returns less than d.
 var retryJitter = func(d time.Duration) time.Duration {
-	return d + time.Duration(rand.Int64N(int64(d)/4+1))
+	return d + time.Duration(rand.Int64N(int64(d)/4+1)) // #nosec G404 -- retry-wait jitter only, not security-sensitive
 }
 
 // retryNow is the clock Retry-After dates are measured against.
