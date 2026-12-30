@@ -178,11 +178,12 @@ func poolerStepError(err error) error {
 }
 
 // storageStepError classifies an error from creating the storage (connect,
-// migrate). Only three refusals that restarting cannot change are operator fixes:
+// migrate). Only four refusals that restarting cannot change are operator fixes:
 // a PostgreSQL session_replication_role other than origin, the
 // projects.name_folded backfill finding two live projects with the same folded
-// name, and a local SQLite database that cannot be written (read-only data
-// directory or mount). Everything else (a database that is down, any other migration failure,
+// name, a local SQLite database that cannot be written (read-only data
+// directory or mount), and the retired api_clients/api_tokens tables still
+// holding rows (#2541). Everything else (a database that is down, any other migration failure,
 // a collision in another table's backfill) stays unmarked as before.
 func storageStepError(err error) error {
 	if _, ok := errors.AsType[*appstorage.NonOriginReplicationRoleError](err); ok {
@@ -192,6 +193,9 @@ func storageStepError(err error) error {
 		return operatorFix(err)
 	}
 	if _, ok := errors.AsType[*appstorage.ReadOnlyDatabaseError](err); ok {
+		return operatorFix(err)
+	}
+	if _, ok := errors.AsType[*appstorage.LegacyServiceAccountRowsError](err); ok {
 		return operatorFix(err)
 	}
 	return err

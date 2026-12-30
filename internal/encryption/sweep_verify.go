@@ -98,8 +98,6 @@ func verifySweptRows(tx *gorm.DB, newSvc *EncryptionService) (int, error) {
 func sweptTableReaders(nodeProject map[uint]uint) []sweptTableReader {
 	return []sweptTableReader{
 		readSweptSecretVersions(nodeProject),
-		readSweptAPITokens,
-		readSweptAPIClients,
 		readSweptPasswordResets,
 		readSweptMFASecrets,
 		readSweptDynamicSecretConfigs,
@@ -167,44 +165,6 @@ func readSweptSecretVersions(nodeProject map[uint]uint) sweptTableReader {
 		}
 		return out, last, nil
 	}
-}
-
-func readSweptAPITokens(tx *gorm.DB, after uint, limit int) ([]sweptCiphertext, uint, error) {
-	var rows []models.APIToken
-	if err := tx.Select("id, user_id, encrypted_token").Where("id > ?", after).Order("id").Limit(limit).Find(&rows).Error; err != nil {
-		return nil, 0, fmt.Errorf("read api_tokens after id %d: %w", after, err)
-	}
-	out := make([]sweptCiphertext, 0, len(rows))
-	var last uint
-	for _, r := range rows {
-		last = r.ID
-		if len(r.EncryptedToken) == 0 {
-			continue
-		}
-		var uid uint
-		if r.UserID != nil {
-			uid = *r.UserID
-		}
-		out = append(out, sweptCiphertext{table: "api_tokens", id: r.ID, enc: r.EncryptedToken, aad: APITokenAAD(uid)})
-	}
-	return out, last, nil
-}
-
-func readSweptAPIClients(tx *gorm.DB, after uint, limit int) ([]sweptCiphertext, uint, error) {
-	var rows []models.APIClient
-	if err := tx.Select("id, client_id, encrypted_client_secret").Where("id > ?", after).Order("id").Limit(limit).Find(&rows).Error; err != nil {
-		return nil, 0, fmt.Errorf("read api_clients after id %d: %w", after, err)
-	}
-	out := make([]sweptCiphertext, 0, len(rows))
-	var last uint
-	for _, r := range rows {
-		last = r.ID
-		if len(r.EncryptedClientSecret) == 0 {
-			continue
-		}
-		out = append(out, sweptCiphertext{table: "api_clients", id: r.ID, enc: r.EncryptedClientSecret, aad: APIClientSecretAAD(r.ClientID)})
-	}
-	return out, last, nil
 }
 
 func readSweptPasswordResets(tx *gorm.DB, after uint, limit int) ([]sweptCiphertext, uint, error) {
@@ -305,7 +265,7 @@ func readSweptNotificationChannels(tx *gorm.DB, after uint, limit int) ([]sweptC
 // sweptRowCount is the number of ciphertexts the sweep rewrote, the count
 // verifySweptRows must open.
 func (r *SweepResult) sweptRowCount() int {
-	return r.SecretVersionsSwept + r.APITokensSwept + r.APIClientsSwept + r.AccountResetsSwept +
+	return r.SecretVersionsSwept + r.AccountResetsSwept +
 		r.MFASecretsSwept + r.DynamicSecretConfigsSwept + r.DynamicSecretLeasesSwept + r.NotificationChannelsSwept + r.TLSCAsSwept +
 		r.ACMECacheEntriesSwept
 }

@@ -91,7 +91,8 @@ func aadUpgradeCoverageProblems(rotationSweeps, upgradeSweeps []string, exempt m
 // item 3): every sweep of a DEK rotation that upgrades legacy no-AAD rows is
 // also one of upgrade-aad's, or exempted with the reason. upgrade-aad covered
 // three of the six such sweeps, so api_tokens, api_clients and password_resets
-// rows from v0.1.0-v0.91.0 stayed unbound until a full DEK rotation.
+// rows from v0.1.0-v0.91.0 stayed unbound until a full DEK rotation (#2541
+// later dropped api_tokens and api_clients and their sweeps).
 //
 // What it does not see: an encrypted column written outside SweepAllTables'
 // sweeps (TestSweptModels_MatchSweptFields and TestSweptTableReaders_CoverEverySweptModel own
@@ -107,13 +108,13 @@ func TestUpgradeAuthAAD_CoversEverySweepThatUpgradesLegacyRows(t *testing.T) {
 }
 
 // TestUpgradeAuthAAD_CoverageGuardReportsAMissingSweep watches the guard go
-// red: upgrade-aad's list without api_clients (one of the three sweeps it
-// lacked before this change) is reported, and nothing else is.
+// red: upgrade-aad's list without password_resets (one of the sweeps it
+// lacked before KEY-HYGIENE-TAILS-1) is reported, and nothing else is.
 func TestUpgradeAuthAAD_CoverageGuardReportsAMissingSweep(t *testing.T) {
-	upgrade := slices.DeleteFunc(upgradeAADSweepNames(), func(s string) bool { return s == "sweepAPIClients" })
+	upgrade := slices.DeleteFunc(upgradeAADSweepNames(), func(s string) bool { return s == "sweepPasswordResets" })
 	problems := aadUpgradeCoverageProblems(legacyUpgradingSweeps(t), upgrade, aadUpgradeExemptions)
 	require.Len(t, problems, 1)
-	require.Contains(t, problems[0], "sweepAPIClients upgrades legacy no-AAD rows")
+	require.Contains(t, problems[0], "sweepPasswordResets upgrades legacy no-AAD rows")
 }
 
 // TestPreviewAuthAADUpgrade_CountsPerTableAndWritesNothing: upgrade-aad's dry
@@ -122,16 +123,15 @@ func TestUpgradeAuthAAD_CoverageGuardReportsAMissingSweep(t *testing.T) {
 func TestPreviewAuthAADUpgrade_CountsPerTableAndWritesNothing(t *testing.T) {
 	db := newTestDB(t)
 	svc, _ := newTestService(t, "test-passphrase")
-	legacyEnc, legacyMeta, err := svc.EncryptSecret([]byte("legacy-client-secret"))
+	legacyEnc, legacyMeta, err := svc.EncryptSecret([]byte("legacy-reset-token"))
 	require.NoError(t, err)
-	require.NoError(t, db.Create(&models.APIClient{Name: "legacy", ClientID: "c-legacy", ClientSecret: "h1", EncryptedClientSecret: legacyEnc, ClientSecretMetadata: legacyMeta}).Error)
-	boundEnc, boundMeta, err := svc.EncryptSecretWithAAD([]byte("bound-client-secret"), APIClientSecretAAD("c-bound"))
+	require.NoError(t, db.Create(&models.PasswordReset{UserID: 5, Token: "h-legacy", EncryptedToken: legacyEnc, TokenMetadata: legacyMeta}).Error)
+	boundEnc, boundMeta, err := svc.EncryptSecretWithAAD([]byte("bound-reset-token"), PasswordResetTokenAAD(6))
 	require.NoError(t, err)
-	require.NoError(t, db.Create(&models.APIClient{Name: "bound", ClientID: "c-bound", ClientSecret: "h2", EncryptedClientSecret: boundEnc, ClientSecretMetadata: boundMeta}).Error)
-	owner := uint(3)
-	tokEnc, tokMeta, err := svc.EncryptSecret([]byte("legacy-token"))
+	require.NoError(t, db.Create(&models.PasswordReset{UserID: 6, Token: "h-bound", EncryptedToken: boundEnc, TokenMetadata: boundMeta}).Error)
+	mfaEnc, _, err := svc.EncryptSecret([]byte("JBSWY3DPEHPK3PXP"))
 	require.NoError(t, err)
-	require.NoError(t, db.Create(&models.APIToken{ClientID: 1, UserID: &owner, Token: "h3", EncryptedToken: tokEnc, TokenMetadata: tokMeta}).Error)
+	require.NoError(t, db.Create(&models.MFASecret{UserID: 3, SecretEnc: mfaEnc}).Error)
 
 	counts, err := svc.PreviewAuthAADUpgrade(db)
 	require.NoError(t, err)
@@ -140,14 +140,14 @@ func TestPreviewAuthAADUpgrade_CountsPerTableAndWritesNothing(t *testing.T) {
 		got[c.Table] = c
 	}
 	require.Len(t, counts, len(authAADUpgradeSweeps), "one line per covered table, empty ones included")
-	require.Equal(t, AADUpgradeCount{Table: "api_clients", Rows: 2, Legacy: 1}, got["api_clients"])
-	require.Equal(t, AADUpgradeCount{Table: "api_tokens", Rows: 1, Legacy: 1}, got["api_tokens"])
-	require.Equal(t, AADUpgradeCount{Table: "mfa_secrets"}, got["mfa_secrets"])
+	require.Equal(t, AADUpgradeCount{Table: "password_resets", Rows: 2, Legacy: 1}, got["password_resets"])
+	require.Equal(t, AADUpgradeCount{Table: "mfa_secrets", Rows: 1, Legacy: 1}, got["mfa_secrets"])
+	require.Equal(t, AADUpgradeCount{Table: "dynamic_secret_configs"}, got["dynamic_secret_configs"])
 
-	var c models.APIClient
-	require.NoError(t, db.First(&c, "client_id = ?", "c-legacy").Error)
-	require.True(t, bytes.Equal(c.EncryptedClientSecret, legacyEnc), "the dry run rewrote api_clients")
-	var tk models.APIToken
-	require.NoError(t, db.First(&tk, "token = ?", "h3").Error)
-	require.True(t, bytes.Equal(tk.EncryptedToken, tokEnc), "the dry run rewrote api_tokens")
+	var r models.PasswordReset
+	require.NoError(t, db.First(&r, "token = ?", "h-legacy").Error)
+	require.True(t, bytes.Equal(r.EncryptedToken, legacyEnc), "the dry run rewrote password_resets")
+	var m models.MFASecret
+	require.NoError(t, db.First(&m, "user_id = ?", 3).Error)
+	require.True(t, bytes.Equal(m.SecretEnc, mfaEnc), "the dry run rewrote mfa_secrets")
 }

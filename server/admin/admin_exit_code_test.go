@@ -21,6 +21,7 @@ func TestAdminExitCode(t *testing.T) {
 		{"replication role refusal", replica, 78},
 		{"wrapped as migrate wraps it", fmt.Errorf("migration failed: %w", replica), 78},
 		{"wrapped twice", fmt.Errorf("open the database: %w", fmt.Errorf("failed to initialize storage: %w", replica)), 78},
+		{"retired service-account rows (#2541)", fmt.Errorf("migration failed: %w", &storage.LegacyServiceAccountRowsError{APITokens: 1}), 78},
 		{"any other failure stays 1", errors.New("migration failed: disk full"), 1},
 		{"fold collision stays 1 here", fmt.Errorf("migration failed: %w", &storage.FoldCollisionError{Table: "projects", Column: "name_folded", Groups: 1}), 1},
 		// The text is %v-flattened: the type is gone and so is the mark. Only an

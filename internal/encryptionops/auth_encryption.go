@@ -83,33 +83,11 @@ func ShowAuthEncryptionStats(db *gorm.DB, encryptionEnabled bool) error {
 	fmt.Println("\n📊 Authentication Data Statistics")
 	fmt.Println("-" + string(make([]rune, 32)))
 
-	var apiClientCount, encryptedAPIClientCount int64
-	db.Model(&models.APIClient{}).Count(&apiClientCount)
-	if encryptionEnabled {
-		db.Model(&models.APIClient{}).Where("encrypted_client_secret IS NOT NULL").Count(&encryptedAPIClientCount)
-	}
-	fmt.Printf("🔑 API Clients: %d total", apiClientCount)
-	if encryptionEnabled {
-		fmt.Printf(" (%d encrypted)", encryptedAPIClientCount)
-	}
-	fmt.Println()
-
 	// Sessions have no encrypted-count: the live write path only ever hashes
 	// session tokens, never encrypts them, so there is nothing to report (#1641).
 	var sessionCount int64
 	db.Model(&models.Session{}).Count(&sessionCount)
 	fmt.Printf("🎫 Sessions: %d total\n", sessionCount)
-
-	var apiTokenCount, encryptedAPITokenCount int64
-	db.Model(&models.APIToken{}).Count(&apiTokenCount)
-	if encryptionEnabled {
-		db.Model(&models.APIToken{}).Where("encrypted_token IS NOT NULL").Count(&encryptedAPITokenCount)
-	}
-	fmt.Printf("🎟️  API Tokens: %d total", apiTokenCount)
-	if encryptionEnabled {
-		fmt.Printf(" (%d encrypted)", encryptedAPITokenCount)
-	}
-	fmt.Println()
 
 	var resetTokenCount, encryptedResetTokenCount int64
 	db.Model(&models.PasswordReset{}).Count(&resetTokenCount)
@@ -425,9 +403,10 @@ func MigrateAuthDataWithPassphrase(cfg *config.Config, dryRun bool, passphraseBy
 		fmt.Println("🔄 Migrating authentication data to encrypted storage...")
 	}
 
-	// Sessions, API clients, and API tokens are deliberately NOT run through
-	// this migration — their columns hold a SHA-256 hash, never plaintext (see
-	// models.Session/APIClient/APIToken), so there is no plaintext state for
+	// Sessions are deliberately NOT run through this migration — their column
+	// holds a SHA-256 hash, never plaintext (see models.Session; the retired
+	// api_clients/api_tokens were the same until #2541 dropped them), so there
+	// is no plaintext state for
 	// this migration to move out of them. A prior version of this file DID
 	// migrate them, treating the hash as if it were a real secret and then
 	// NULLing the column in the same update — for sessions that mass-

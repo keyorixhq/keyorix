@@ -1,0 +1,1 @@
+ADR-113-ROTATION-REFUSES-UNMIGRATED	./internal/encryption	TestRotation_RefusesUnmigratedLegacyServiceAccountTables	default-ci	pending-merge	2541	DEK rotation, its preview and the AAD upgrade refuse before writing a key file or a row on a database that still has api_clients or api_tokens (not yet migrated by this release)

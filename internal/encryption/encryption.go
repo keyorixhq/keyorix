@@ -110,20 +110,6 @@ func MFASecretAAD(userID uint) []byte {
 	return ports.MFASecretAAD(userID)
 }
 
-// APITokenAAD returns the AAD for a user's encrypted personal-access token
-// (AUTH-CRYPTO-002), binding the ciphertext to the issuing user.
-func APITokenAAD(userID uint) []byte {
-	return []byte(fmt.Sprintf("keyorix:apitoken:v1:%d", userID))
-}
-
-// APIClientSecretAAD returns the AAD for an API client's encrypted client secret
-// (api_clients.encrypted_client_secret), binding the ciphertext to the client's
-// ClientID (unique, never reassigned) so a DB-write attacker cannot move one
-// client's encrypted secret onto another client's row (KEY-HYGIENE-1 F9).
-func APIClientSecretAAD(clientID string) []byte {
-	return []byte("keyorix:apiclient:v1:" + clientID)
-}
-
 // PasswordResetTokenAAD returns the AAD for a user's encrypted password-reset token
 // (AUTH-CRYPTO-001), binding the ciphertext to the owning user.
 func PasswordResetTokenAAD(userID uint) []byte {

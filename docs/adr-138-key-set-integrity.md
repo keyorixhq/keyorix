@@ -40,7 +40,7 @@ Start-up handling of a pending DEK is being changed by the open PR [#6038](https
 
 | Rule | Where | Pinned by |
 |---|---|---|
-| The database records the newest rotation protocol that any binary serving or rotating it implements. The current value is 4. History: 1 implicit (no DEK epoch), 2 DEK epoch fence and compare-and-set, 3 `tls_ca` swept, 4 `acme_cache` swept. | `dekRotationProtocol` in `internal/encryption/rotation_protocol.go` | `internal/encryption/rotation_protocol_swept_tables_test.go:TestDEKRotationProtocol_SweptTablesPinned` |
+| The database records the newest rotation protocol that any binary serving or rotating it implements. The current value is 5. History: 1 implicit (no DEK epoch), 2 DEK epoch fence and compare-and-set, 3 `tls_ca` swept, 4 `acme_cache` swept, 5 `api_clients` and `api_tokens` no longer swept (dropped by #2541). | `dekRotationProtocol` in `internal/encryption/rotation_protocol.go` | `internal/encryption/rotation_protocol_swept_tables_test.go:TestDEKRotationProtocol_SweptTablesPinned` |
 | The value is only ever raised: at every server start (`StartDEKEpochGuard`) and in every rotation sweep. | `internal/encryption/rotation_protocol.go` | `internal/encryption/rotation_protocol_sqlite_start_test.go:TestStartDEKEpochGuard_SQLiteRecordsRotationProtocol` |
 | A DEK rotation refuses a recorded value newer than its own, or an unreadable one, before it writes a key file or a row. `admin restore` refuses the same way (ADR-136). | `RotateDEKWithSweep`, `CheckRecordedRotationProtocol` | `internal/encryption/rotation_protocol_test.go:TestRotateDEKWithSweep_RefusesNewerRecordedRotationProtocol` |
 | A binary built before the protocol value existed does not read it. | `internal/encryption/rotation_protocol.go` | No test found. |

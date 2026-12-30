@@ -2,7 +2,9 @@
 
 **Status:** Accepted (retroactive — the engineering decision was taken
 2026-07-03 in #552; this ADR records it and closes the last remaining piece,
-the dead web UI)
+the dead web UI). Implemented in full: #2541 stage 2 dropped the
+`api_clients`/`api_tokens` tables and the `APIClient`/`APIToken` models
+(2026-12-30, see "The deletion")
 **Date:** 2026-10-03
 **Related:** ADR-027 (Personal Access Tokens), ADR-030 (machine-token
 authentication), ADR-070 (web repo merge)
@@ -109,10 +111,12 @@ identity model going forward.
   instead of a verified-empty check would trade a loud, safe failure for a
   silent one on exactly the self-hosted, operator-upgraded deployments this
   ADR is trying to protect. The check now exists (see "The verified-empty
-  gate" below); the deletion itself is deferred (see "The deletion is
-  deferred").
+  gate" below), and the deletion followed (see "The deletion").
 
-## The verified-empty gate (#2541 stage 1, #4638)
+## The verified-empty gate (#2541 stage 1, #4638; removed by stage 2)
+
+This section describes stage 1 as it was; stage 2 removed the gate and the
+marker it wrote.
 
 `recordLegacyServiceAccountsState`
 (`internal/storage/migrate_legacy_service_accounts.go`) is the check the
@@ -144,7 +148,10 @@ authentication path has accepted these credentials since v0.87.0, #552), and
 the operator would have to delete rows by hand to get their server back. The
 cost of a warning is that nothing forces an operator to act on it; that is
 acceptable because the marker, not the operator, is what the deletion PR is
-gated on. The warning's counts are the operator's own evidence.
+gated on. The warning's counts are the operator's own evidence. (Stage 2
+refuses instead: once the step drops tables, the only way to keep rows the
+operator has not cleared is to stop, and the warning has named them since
+#4638.)
 
 **Where it runs.** From `migrateDatabase` (`internal/storage/factory.go`),
 immediately before `recordSchemaEpoch`, on both paths: the existing-install
@@ -154,18 +161,11 @@ loader skips it when loading `system_metadata`
 (`internal/backupfmt/loader.go:110`, skip at `loader.go:184`), because the
 restoring server recomputes it on its own boot.
 
-**Guards.** `TestLegacyServiceAccountsState_SQLiteUpgradePaths`,
-`TestLegacyServiceAccountsState_RowsClearMarkerAndAreKept` and
-`TestLegacyServiceAccountsState_PostgresUpgradePaths`
-(`internal/storage/legacy_service_accounts_state_test.go`: fresh install plus
-every release snapshot v0.91.0–v0.96.3) and
-`TestNoLiveWriterForLegacyServiceAccountTables`
-(`internal/storage/legacy_service_accounts_writer_guard_test.go:77`), which
-fails if any non-test code builds an `APIClient`/`APIToken` row or writes
-`INSERT INTO api_clients|api_tokens`. That guard does not see generic copies:
-backup restore (`internal/backupfmt` `LoadArchive`, reflecting over
-`storage.AllModels`) and the I6 old-release fixtures can still bring rows
-back.
+**Guards (stage 1, deleted by stage 2 with the gate).**
+`TestLegacyServiceAccountsState_*` (the gate on every release snapshot) and
+`TestNoLiveWriterForLegacyServiceAccountTables` (no non-test writer of either
+table). Both were removed with the code they guarded; stage 2's guards are
+listed under "The deletion".
 
 **What the marker proves and what it does not.** `empty` says the tables held
 no rows at that database's last migration. It says nothing about a database
@@ -174,31 +174,99 @@ of an old archive can reintroduce rows (the next boot then clears the
 marker). It is evidence for one install; it says nothing about installs the
 project cannot see.
 
-## The deletion is deferred
+## The deletion (#2541 stage 2)
 
-**Do not delete the `APIClient`/`APIToken` models, `sweepAPIClients`/
-`sweepAPITokens` or the tables yet.** Decision (Andrei, 2026-10-17, on #2541):
-they are dropped only **after the first pilot customer has upgraded** to a
-release carrying the gate, so the first real self-hosted upgrade runs against
-a binary that still understands the tables and the rows (if any) are
-reported by the warning. The gate (stage 1) is on `main`; the deletion (stage
-2, "PR 2") is **not for now**. #2541 stays open until stage 2 merges.
+**Decision (Andrei, 2026-12-30, on #2541): delete before the first pilot.**
+This replaces the 2026-10-17 decision, which deferred the deletion until the
+first pilot customer had upgraded to a release carrying the gate. There are
+no customers yet, so no install the project cannot see depends on the tables,
+and deleting now means the first pilot never runs a binary that knows them.
+The two-condition gate the earlier decision set (marker present, pilot
+upgraded) is retired with it.
 
-**Condition under which the deletion PR may go ahead — both must hold:**
+**What was removed.** The `APIClient`/`APIToken` models (and their entries in
+`AllModels`), `createU1Tables`' two blocks, the stage-1 gate
+(`recordLegacyServiceAccountsState`), the KEK/DEK sweep for both tables
+(`sweepAPIClients`, `sweepAPITokens`, their verifiers, the `SweepResult`
+fields and the counts in the rotation summaries), the auth-encryption stats
+for both, and the backup restore-order overrides that named `APIClient`.
+`APICallLog.ClientID` and `RateLimit.ClientID` are now classified as not
+references (the table they pointed at is gone).
 
-1. the `service_accounts_purge_v1 = empty` marker is present on the installs
-   in question (read `system_metadata` where `key = 'service_accounts_purge_v1'`
-   on each, after it has booted a gate-carrying binary; absent marker means
-   rows exist, or the install has not run the gate yet, and either way
-   deletion is not cleared for that install), **and**
-2. the first pilot customer has upgraded to a release carrying the gate.
+**The drop step.** `dropLegacyServiceAccountTables`
+(`internal/storage/migrate_legacy_service_accounts.go`) runs in
+`migrateDatabase` right after the schema-epoch and audit-sequence checks,
+before any step that writes. In one transaction it counts both tables, drops
+them and deletes the stage-1 `service_accounts_purge_v1` row.
 
-Neither alone is enough: the marker without the upgrade proves nothing about
-the customer who has not moved yet, and the upgrade without a clean marker
-means a real install holds rows that would be dropped. The calendar is not a
-condition.
+| Database state | Effect |
+|---|---|
+| tables absent (fresh install, second run) | nothing (idempotent) |
+| tables present, both empty | both dropped, marker row deleted |
+| any row in either table | refuses with `LegacyServiceAccountRowsError` naming both counts and the exact statements (`DELETE FROM api_tokens; DELETE FROM api_clients;`); nothing is changed; server boot and `keyorix-server admin` exit 78 |
+| run interrupted after the first `DROP` | the transaction rolls back: both tables are still there, the next run drops them |
 
-## Worklist for the deletion PR
+**Why refuse rather than drop with an audit record.** Every destructive
+migration step in this repository refuses and touches nothing when the data
+does not fit (`FoldCollisionError` for the `*_folded` backfills, the
+replication-role and audit-sequence refusals), and leaves the cleanup to the
+operator with the exact statement. Dropping rows, even with an audit event,
+would be the first migration that deletes data without the operator's say,
+and an audit row cannot bring back what was dropped. The rows are dead (no
+authentication path has accepted them since v0.87.0, #552), so the cost of
+refusing is one manual `DELETE` on an install that somehow still holds them;
+the stage-1 warning has told every such install since #4638.
+
+**Rotation on an old database.** DEK rotation, its preview and the AAD
+upgrade open the database without migrating it (`storage.OpenGormDB`). On a database that
+still has either table they refuse before writing a key file or a row
+(`refuseLegacyServiceAccountTables`, `internal/encryption/legacy_service_accounts.go`)
+and tell the operator to start the server (or run `keyorix-server admin migrate`)
+first. Otherwise a rotation would re-encrypt every other table and leave
+these two under the retired DEK.
+
+**Schema epoch 20, floor 16.** Dropping two tables is a schema change
+(ADR-097/101). The floor stays 16: an older replica that starts against an
+epoch-20 database only re-creates the two tables empty through `AutoMigrate`;
+the next epoch-20 start drops them again, and rotation refuses until then.
+
+**Backup restore.** An archive made before this change carries
+`api_clients`/`api_tokens` (the v0.96.3 I6 fixture holds one `api_tokens`
+row). The loader skips exactly these two names (`retiredArchiveTables`,
+`internal/backupfmt/loader.go`) and still refuses any other table it has no
+model for. `keyorix-server admin restore` prints each skipped table and its
+row count after signature verification and before any write, and the final
+row count excludes them.
+
+**Guards.**
+
+- `TestLegacyServiceAccountsDrop_{SQLite,Postgres}{UpgradePaths,RowsRefuse,Interrupted}`
+  (`internal/storage/legacy_service_accounts_drop_test.go`): fresh install
+  plus every release snapshot v0.91.0–v0.96.3, rows in either table (counts,
+  message, database unchanged), second run, interrupted run.
+- `TestRotation_RefusesUnmigratedLegacyServiceAccountTables`
+  (`internal/encryption`): rotation on an unmigrated old database refuses and
+  writes nothing; after the migration it succeeds.
+- `TestLoadArchive_SkipsRetiredServiceAccountTables` and
+  `TestLoadArchive_StillRefusesUnknownTable` (`internal/backupfmt`), and the
+  I6 old-version restore test (`server/admin`), which asserts the notice and
+  that neither table is created.
+- The exit-78 cases in `TestBootExitCode_StorageStep` (`server`) and
+  `TestAdminExitCode` (`server/admin`).
+
+**Left alone on purpose.** Machine tokens (ADR-030), personal access tokens
+(ADR-027), the CLI's `cli/internal/apiclient` package and the `newAPIClient`
+/ `*APIClient()` HTTP-client helpers are live features that share a name,
+not this model. The hand-run SQL in `migrations/` (nothing invokes it, see its
+README) stays as history.
+
+## Worklist for the deletion PR (done, kept as the record)
+
+Stage 2 worked through this list; line numbers refer to f04812fd3 and are
+not maintained. Where the PR decided an open question the outcome is in
+"The deletion" above (drop and refuse on rows; skip on restore;
+`APICallLog`/`RateLimit` kept with `ClientID` reclassified; `migrations/`
+left as history; the marker row deleted by the drop step).
 
 Every reference below was grepped on `main` at f04812fd3 (whole tree, whole-word
 `APIClient`, `APIToken`, `sweepAPIClients`, `sweepAPITokens`, plus the table
@@ -311,10 +379,9 @@ remain admin-managed, see `service_accounts_handler.go`)" — written before
   `TestServiceAccountRoutesRemoved` keeps it that way.
 - The web admin UI no longer has a page that always fails every action a
   user takes on it against a real backend (the defect issue #2486 reported).
-- `APIClient`/`APIToken` DB models and the KEK-rotation sweep remain as
-  dead-row-safe legacy support. The verified-empty check has landed (#4638),
-  but the deletion is deferred until the marker is `empty` on the installs in
-  question and the first pilot customer has upgraded (2026-10-17 decision on
-  #2541); the worklist above is its checklist.
+- The `APIClient`/`APIToken` models, their tables and their rotation sweep
+  are gone (#2541 stage 2, before the first pilot, 2026-12-30 decision). An
+  install whose tables still hold rows must delete them before this release
+  starts; the refusal says how.
 - Anyone who previously bookmarked `/admin/service-accounts` or
   `/admin/api-tokens` lands on Machine Identities instead of a 404.

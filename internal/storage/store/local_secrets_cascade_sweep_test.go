@@ -16,7 +16,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -28,59 +27,30 @@ import (
 	"gorm.io/gorm"
 )
 
-// dropTableBothHandles drops tableName via BOTH the callback's own tx handle
-// and the outer db handle. Which one actually shares the live connection that
-// matters depends on context in ways that aren't safe to assume either way:
-//   - Inside an active ls.db.Transaction(...), the transaction holds the
-//     pool's only real connection to this :memory: DB, so db.Exec from
-//     outside would silently operate on a different (separate, empty)
-//     connection — only tx.Exec reaches the real table.
-//   - Immediately after a not-found First() on the SAME session chain,
-//     re-using that tx handle for a later Exec can inherit/reuse the prior
-//     statement's state and silently no-op — only db.Exec reaches the real
-//     table there.
+// dropTableOnCallbackConn drops tableName on the connection the hooked GORM
+// statement itself runs on (tx.Statement.ConnPool): the *sql.Tx inside an
+// active ls.db.Transaction(...), the pool otherwise. Every :memory: DB
+// constructor in this package (including this file's own newPartialSecretsDB)
+// calls sqlDB.SetMaxOpenConns(1), closing the defect where an anonymous
+// ":memory:" DSN's unlimited pool could silently open a second, never-migrated
+// phantom connection (see TestMemDBConnectionPool_* in
+// local_memdb_pool_isolation_test.go and #1835/#1836). With the pool capped at
+// 1, the statement's own connection is the only one that reaches the real
+// table, so a drop through any other handle (a db.Exec from outside the
+// transaction) either blocks forever on the connection the transaction holds
+// (a first-run-observed deadlock: 10 tests stuck 25m) or lands on a phantom
+// connection. The drop therefore goes straight to tx's ConnPool, not through
+// tx.Exec: tx is the hooked statement's own *gorm.DB and carries its Error, so
+// after a First() that found nothing ("record not found") tx.Exec silently
+// did nothing.
 //
-// IF EXISTS makes firing both unconditionally safe: whichever handle doesn't
-// share the live connection just no-ops on an empty/already-gone table.
-//
-// db's own call is skipped inside a transaction and hang-guarded outside one: every
-// :memory: DB constructor in this package (including this file's own
-// newPartialSecretsDB) now calls sqlDB.SetMaxOpenConns(1), closing the
-// separate defect where an anonymous ":memory:" DSN's UNLIMITED pool could
-// silently open a second, never-migrated phantom connection under
-// concurrent access (see TestMemDBConnectionPool_* in
-// local_memdb_pool_isolation_test.go for the mechanism and #1835/#1836's
-// real CI failures this closes). With the pool capped at 1, if tx is
-// genuinely holding the only connection when this callback fires (the
-// normal case: fires mid-transaction), a plain, unbounded db.Exec would
-// block forever waiting for a connection tx will never release from inside
-// its own callback chain — a real, first-run-observed deadlock (10 tests
-// stuck 25m: TestRestoreProject_FinalProjectUpdateFails and 9 others using
-// this same helper family), not a theoretical one. The helper therefore
-// decides by state, not by a short deadline: when tx's ConnPool is a *sql.Tx
-// the transaction owns that connection and the db call is skipped (the drop
-// above already did the real work); otherwise the connection is free and the
-// db drop completes at once, under a 30 s deadline that only guards a hang.
-//
-// The tx-side drop goes straight to tx's connection (Statement.ConnPool: the
-// *sql.Tx inside a transaction, the pool otherwise), not through tx.Exec: tx is
-// the hooked statement's own *gorm.DB and carries its Error, so after a
-// First() that found nothing ("record not found") tx.Exec silently did
-// nothing, and only the second-handle drop below did the work, which it can
-// only do when no transaction holds the single connection.
-func dropTableBothHandles(tx, db *gorm.DB, tableName string) {
+// There used to be a second, db-handle drop for the non-transaction case. It
+// was redundant (outside a transaction ConnPool is that same capped pool, so
+// the first drop already ran on the one connection) and no caller needed it:
+// all four helpers below pass only hooks fired by statements whose ConnPool
+// is the transaction or the pool.
+func dropTableOnCallbackConn(tx *gorm.DB, tableName string) {
 	_, _ = tx.Statement.ConnPool.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+tableName)
-	if _, inTx := tx.Statement.ConnPool.(*sql.Tx); inTx {
-		// The transaction holds the pool's only connection, so db.Exec could
-		// never get one and the drop above already reached the real table:
-		// skip it by state instead of waiting out a short deadline.
-		return
-	}
-	// No transaction holds the connection here, so this returns at once; the
-	// deadline only guards against a hang, it does not time anything.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	db.WithContext(ctx).Exec("DROP TABLE IF EXISTS " + tableName)
 }
 
 // dropTableAfterQueries registers a one-shot callback on db that drops
@@ -97,7 +67,7 @@ func dropTableAfterQueries(t *testing.T, db *gorm.DB, n int, tableName string) {
 	err := db.Callback().Query().After("gorm:query").Register("drop-"+tableName+"-after-query", func(tx *gorm.DB) {
 		calls++
 		if calls == n {
-			dropTableBothHandles(tx, db, tableName)
+			dropTableOnCallbackConn(tx, tableName)
 		}
 	})
 	require.NoError(t, err)
@@ -112,7 +82,7 @@ func dropTableAfterUpdates(t *testing.T, db *gorm.DB, n int, tableName string) {
 	err := db.Callback().Update().After("gorm:update").Register("drop-"+tableName+"-after-update", func(tx *gorm.DB) {
 		calls++
 		if calls == n {
-			dropTableBothHandles(tx, db, tableName)
+			dropTableOnCallbackConn(tx, tableName)
 		}
 	})
 	require.NoError(t, err)
@@ -127,7 +97,7 @@ func dropTableAfterDeletes(t *testing.T, db *gorm.DB, n int, tableName string) {
 	err := db.Callback().Delete().After("gorm:delete").Register("drop-"+tableName+"-after-delete", func(tx *gorm.DB) {
 		calls++
 		if calls == n {
-			dropTableBothHandles(tx, db, tableName)
+			dropTableOnCallbackConn(tx, tableName)
 		}
 	})
 	require.NoError(t, err)
@@ -149,7 +119,7 @@ func dropTableAfterRows(t *testing.T, db *gorm.DB, n int, tableName string) {
 	err := db.Callback().Row().Before("gorm:row").Register("drop-"+tableName+"-before-row", func(tx *gorm.DB) {
 		calls++
 		if calls == n+1 {
-			dropTableBothHandles(tx, db, tableName)
+			dropTableOnCallbackConn(tx, tableName)
 		}
 	})
 	require.NoError(t, err)

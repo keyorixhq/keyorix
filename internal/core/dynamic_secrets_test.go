@@ -11,10 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/dynamic"
 	"github.com/keyorixhq/keyorix/internal/dynamic/dynamictest"
-	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
@@ -85,8 +83,7 @@ func newDynamicTestCore(t *testing.T) (*KeyorixCore, *gorm.DB, *dynamictest.Fake
 	require.NoError(t, db.Create(&models.Project{ID: 1, Name: "dyn-test-project"}).Error)
 	require.NoError(t, db.Create(&models.Environment{ID: 2, ProjectID: 1, Name: "dyn-test-env"}).Error)
 
-	enc := encryption.NewService(&config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}, t.TempDir())
-	require.NoError(t, enc.Initialize("test-passphrase"))
+	enc := sharedTestEncryption(t, "test-passphrase")
 
 	// The default config in these tests is a "postgres" target, so the fake mimics a
 	// backend with DB-level expiry (VALID UNTIL) — issuing does not require the

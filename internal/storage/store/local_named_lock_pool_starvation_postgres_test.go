@@ -44,6 +44,20 @@ func namedLockPoolDB(t *testing.T, maxConns int) *gorm.DB {
 	return db
 }
 
+// namedLockQueued reports how many callers are parked in key's in-process FIFO
+// behind its owner (0 when the key has no entry).
+func namedLockQueued(ls *LocalStorage, key string) int {
+	ls.namedLockMu.mu.Lock()
+	e := ls.namedLockMu.locks[key]
+	ls.namedLockMu.mu.Unlock()
+	if e == nil {
+		return 0
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.queue)
+}
+
 // probeQuery is the "ordinary work" every real WithNamedLock caller does inside
 // fn, and the thing the holder was starved of: a query that needs a connection
 // from the same pool.
@@ -76,9 +90,16 @@ func TestWithNamedLock_HolderCompletesUnderPoolSmallerThanWaiters(t *testing.T) 
 	wg.Go(func() {
 		holderErr = ls.WithNamedLock(ctx, key, func(ctx context.Context) error {
 			close(inside)
-			// Give the waiter time to arrive and (on an unfixed build) park a
-			// connection before we ask the pool for one.
-			time.Sleep(500 * time.Millisecond)
+			// The waiter must have arrived (queued in-process, and on an unfixed
+			// build parked a connection) before we ask the pool for one. Polled
+			// on the queue; the deadline only guards a hang.
+			hang := time.Now().Add(30 * time.Second)
+			for namedLockQueued(ls, key) < 1 {
+				if time.Now().After(hang) {
+					return errors.New("the waiter never queued behind the holder")
+				}
+				time.Sleep(time.Millisecond)
+			}
 			return probeQuery(ctx, db)
 		})
 	})
@@ -200,10 +221,14 @@ func TestWithNamedLock_CancelledWhileQueued_ReleasesAndTakesNoConnection(t *test
 		})
 	})
 
-	// Let both waiters reach the queue, then cancel the first.
-	time.Sleep(300 * time.Millisecond)
+	// Both waiters must be parked in the in-process FIFO before the first is
+	// cancelled, and the cancelled one must have left it before the holder
+	// finishes: observed on the queue itself, not by sleeping.
+	require.Eventually(t, func() bool { return namedLockQueued(ls, key) == 2 }, 30*time.Second, time.Millisecond,
+		"the two waiters never both queued behind the holder")
 	cancelWaiter()
-	time.Sleep(200 * time.Millisecond)
+	require.Eventually(t, func() bool { return namedLockQueued(ls, key) == 1 }, 30*time.Second, time.Millisecond,
+		"the cancelled waiter never left the queue")
 	close(holderMayFinish)
 
 	wg.Wait()
