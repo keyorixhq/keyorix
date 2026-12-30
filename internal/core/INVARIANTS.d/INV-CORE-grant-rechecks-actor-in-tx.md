@@ -7,6 +7,9 @@
   fail closed). Machine actors and actor 0 are not checked. Why: ACCOUNT-STATE-TAILS-1 (the
   pre-transaction read of #4159 left the window open; `ShareSecretWithGroup` and `RestoreUser` had
   no actor check at all). Guard: `internal/core/account_state_race_actor_grant_test.go`
-  (`TestActorGrantRace_vs_SuspendActor`, one forced-order case per site on SQLite and PostgreSQL).
-  **Not covered**: a new permitting write must add the re-check itself; no static guard finds a
-  `requireActorActive` caller without it.
+  (`TestActorGrantRace_vs_SuspendActor`, one forced-order case per site on SQLite and PostgreSQL);
+  for the class, `internal/core/guards/actor_liveness_fence_registry_guard_test.go`
+  (`TestActorLiveness_EveryPreReadIsFencedOrClassified`): every `requireActorActive` /
+  `requireInviterActive` caller calls the re-check itself, delegates to a function that does, or is
+  registered as restricting, no-grant or post-commit-checked with a reason. **Not covered**: whether
+  a registered reason is true, and whether the re-check is in the same transaction as the write.
