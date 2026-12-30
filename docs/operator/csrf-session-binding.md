@@ -72,32 +72,83 @@ reads keep working. The next request tries again.
 
 ## Replacing the key
 
-There is no command for this yet. To discard the current key (for example after
-a database copy was exposed), delete the row and restart every replica at the
-same time:
+Rotate the ring with the offline admin command (for example on a schedule, or
+after a database copy was exposed):
+
+```
+keyorix-server admin csrf rotate-keyring --dry-run     # shows the decision, changes nothing
+keyorix-server admin csrf rotate-keyring --confirm
+```
+
+Like the other `admin` commands it needs the database to itself: stop every
+replica first (or pass `--force` where the command's lock allows it, see
+below). It writes the audit event `admin.csrf_keyring_rotated` before it
+changes anything; if that write fails the ring is left as it was and the command
+exits non-zero. It prints the new current key id (the 8 hex characters that are
+also inside every token) and never key bytes; `--dry-run` writes no audit event.
+It refuses a stored row that does not parse and leaves it untouched (see
+Troubleshooting).
+
+The current key becomes the previous one and a new key becomes the current one.
+The ring holds two keys at most, so a second rotation drops the key that was
+already previous. Nobody is signed out. A browser holding a token under the
+previous key is still accepted and gets a token under the new key with its next
+response. A token under a key that was dropped is refused once; the refusal
+itself carries a fresh token, so the user retries (or reloads the page) once.
+Rotate twice in a row only when you want that: it retires every token minted
+before the first rotation.
+
+### Restart every replica after a rotation
+
+Each replica loads the ring on its first request and keeps it until it stops.
+**Every replica needs one restart after a rotation**, all N of them: the command
+changes the database row only, it cannot reach a running process. The standard
+sequence (stop all, rotate, start all) does this by itself. If you rotate with
+`--force` while replicas run, restart them straight afterwards; a rolling restart
+is fine, because a restarted replica accepts tokens of both keys.
+
+What happens to a replica that is not restarted:
+
+- It keeps minting and verifying under the old ring. It refuses a change whose
+  token was minted under the new key (by a restarted replica) with
+  `403 CSRF token mismatch`, and the refusal carries a token under its old key.
+- Behind a load balancer this shows up as intermittent single refusals: a token
+  refreshed by a restarted replica is refused by the stale one, and the other way
+  round, until the stale replica is restarted. The user retries and it works.
+  Nothing is lost and nobody is signed out.
+- A second rotation before the stale replica is restarted makes it worse: the
+  restarted replicas no longer accept the old key at all, so every token the stale
+  replica hands out is refused by them.
+
+To check a replica restarted after the rotation, compare its process start time
+with the time of the `admin.csrf_keyring_rotated` audit event.
+
+### Discarding the row instead
+
+If the row is damaged, or you want a ring with no trace of the old keys at all
+(rotation keeps one old key for a while), delete the row and restart every
+replica at the same time:
 
 ```sql
 DELETE FROM system_metadata WHERE key = 'csrf_hmac_keyring';
 ```
 
-The first request with a session cookie after the restart creates a new key.
-Each browser's next response carries a token under the new key; a change sent
-with the old token in the meantime is refused once and the refusal itself
-carries the new token, so the user retries (or reloads the page) once. Restart
-all replicas together: a replica still running with the old key in memory hands
-out tokens the others refuse, until it is restarted too.
+The first request with a session cookie after the restart creates a new key, and
+every token minted before it is refused once. A replica still running with the
+old key in memory hands out tokens the others refuse, until it is restarted too.
 
 ## Troubleshooting
 
 | Symptom | Cause | What to do |
 |---|---|---|
 | One `403 CSRF token mismatch` right after the upgrade, then fine | The browser still held the random pre-upgrade token; the refusal carried the new one | Nothing; the next try works. Reloading the page also fixes it. |
-| Every change from the web UI is refused, reads work | The server cannot read `csrf_hmac_keyring` (database unavailable, or the row is damaged) | Check database connectivity first. A damaged row is never overwritten automatically: delete it as in "Replacing the key" and restart every replica. |
-| Changes are refused on some requests and not others, behind a load balancer | Replicas hold different keys (a replica was not restarted after the row was deleted) | Restart every replica. |
+| Every change from the web UI is refused, reads work | The server cannot read `csrf_hmac_keyring` (database unavailable, or the row is damaged) | Check database connectivity first. A damaged row is never overwritten automatically (and `admin csrf rotate-keyring` refuses it): delete it as in "Discarding the row instead" and restart every replica. |
+| Changes are refused on some requests and not others, behind a load balancer | Replicas hold different keys (a replica was not restarted after `admin csrf rotate-keyring`, or after the row was deleted) | Restart every replica; see "Restart every replica after a rotation". |
 | A script that uses the session cookie gets 403 | The script echoes the cookie value as `X-CSRF-Token`, which still works, but sends a value it saved before the upgrade or from another session | Read `csrf_token` from the latest response, or switch the script to a Bearer token. |
 
 Code: `server/middleware/csrfguard/csrfguard.go` (the check),
 `server/middleware/csrfguard/keyring.go` (the token and its MAC),
 `server/middleware/csrf.go` (the cookie, loading the ring),
-`server/middleware/csrf_keyring.go` (the stored ring). Invariant:
+`server/middleware/csrf_keyring.go` (the stored ring),
+`server/admin/csrf_rotate_keyring.go` (the rotation command). Invariant:
 `server/middleware/INVARIANTS.d/INV-MW-csrf-token-bound-to-session.md`.

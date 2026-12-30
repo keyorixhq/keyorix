@@ -55,6 +55,7 @@ var adminCommandKeyClass = map[string]string{
 	"admin encryption upgrade-aad":              keyClassWriter + "re-encrypts rows through openKeyWriter",
 	"admin generate-secrets":                    keyClassNone + "writes install secret files, no Service",
 	"admin init":                                keyClassNone + "only creates the key directories (MkdirAll), then OpenGormDB",
+	"admin csrf rotate-keyring":                 keyClassNone + "lock + withUsableStorage only",
 	"admin license-clock-reset":                 keyClassNone + "lock + withUsableStorage only",
 	"admin migrate":                             keyClassNone + "storage factory CreateStorage, which never calls Initialize",
 	"admin recover-admin":                       keyClassNone + "lock + withUsableStorage only",

@@ -20,6 +20,8 @@
   `_LosesRaceAdoptsWinner`, `_StoreErrorFailsClosed`, `_MalformedRowRefusedWithoutKeyMaterial`,
   `TestRotateCSRFKeyring_OldTokensVerifyNewOnesUseNewKey`,
   `TestCSRFProtection_LoadsRingLazilyAndFailsClosed`, `TestIssueCookie_*`);
+  `server/admin/csrf_rotate_keyring_test.go` (`admin csrf rotate-keyring`: audit first, ring capped at two keys,
+  previous-key token refreshed, no key bytes in output or audit);
   `csrfguard/csrfguard_fuzz_test.go:FuzzRequireCSRFDecision` (plant
   `scripts/fuzzing/oracle-health/entries.d/csrf-mac-not-compared`); production router
   `server/http/csrf_session_binding_test.go` (`TestCSRF_TokenFromAnotherSessionRefused`,
