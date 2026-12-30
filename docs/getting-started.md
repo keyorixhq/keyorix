@@ -45,6 +45,12 @@ need v0.96.1 or later.
 export KEYORIX_MASTER_PASSWORD_FILE=$PWD/secrets/master_password
 export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
 ./keyorix-server admin init
+```
+
+On a terminal, `admin init` ends with the admin recovery key screen; finish it before
+you paste the next lines, or they are read as answers to it. Then:
+
+```bash
 ./keyorix-server admin encryption init
 ./keyorix-server admin migrate
 # Writes the recovery key to a new file (pick a path outside this directory, for example a USB
