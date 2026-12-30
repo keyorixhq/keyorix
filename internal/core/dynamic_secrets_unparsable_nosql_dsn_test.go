@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -42,9 +41,9 @@ func hasUnparsableHalf(s string) bool {
 
 // captureUnparsableLog sends the standard logger to a buffer for the test. Tests that use it
 // do not run in parallel: the logger is process-wide.
-func captureUnparsableLog(t *testing.T) *bytes.Buffer {
+func captureUnparsableLog(t *testing.T) *lockedBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	return &buf
