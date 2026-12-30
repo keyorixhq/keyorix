@@ -19,6 +19,9 @@
 #      render without a vendored schema is caught by kubeconform_test.go (it renders the chart and
 #      validates it with KUBECONFORM_OFFLINE=1), so the remote location is a safety net, not the path.
 #
+# Empty stdin (no file argument and nothing but whitespace piped in) is refused with exit 2, so a
+# failed render upstream of the pipe fails here instead of validating 0 resources.
+#
 # KUBECONFORM_OFFLINE=1  no remote location at all: a kind without a vendored schema FAILS (never
 #                        skipped). Used by the test, and for a machine without network.
 # KUBECONFORM_BIN        the kubeconform binary (default: ./kubeconform, then PATH).
@@ -54,5 +57,47 @@ if [ "${KUBECONFORM_OFFLINE:-}" = 1 ]; then
 else
   args+=(-schema-location default)
   log "schemas from $schemas first, then the default remote location"
+fi
+
+# No file argument means kubeconform reads stdin. An empty stdin there is "0 resources found", exit 0:
+# a `helm template ... | kubeconform.sh` whose render failed would pass. So stdin is buffered first
+# and input with nothing but whitespace is refused.
+reads_stdin=1
+skip_value=0
+end_of_flags=0
+for a in "$@"; do
+  if [ "$skip_value" = 1 ]; then skip_value=0; continue; fi
+  if [ "$end_of_flags" = 0 ]; then
+    case $a in
+      --) end_of_flags=1; continue ;;
+      -) continue ;;
+      -*=*) continue ;;
+      -cache|--cache|-ignore-filename-pattern|--ignore-filename-pattern|-kubernetes-version|--kubernetes-version|\
+      -n|--n|-output|--output|-reject|--reject|-schema-location|--schema-location|-skip|--skip)
+        skip_value=1; continue ;;
+      -*) continue ;;
+    esac
+  fi
+  [ "$a" = - ] && continue
+  reads_stdin=0
+  break
+done
+
+if [ "$reads_stdin" = 1 ]; then
+  tmp=$(mktemp "${TMPDIR:-/tmp}/kubeconform-stdin.XXXXXX") || { log "cannot create a temp file for stdin"; exit 2; }
+  if ! cat >"$tmp"; then
+    rm -f "$tmp"
+    log "reading stdin failed"
+    exit 2
+  fi
+  if ! grep -q '[^[:space:]]' "$tmp"; then
+    rm -f "$tmp"
+    log "empty input: nothing to validate (did the render fail?)"
+    exit 2
+  fi
+  log "validating $(wc -c <"$tmp" | tr -d ' ') bytes from stdin"
+  # keep the buffered copy open as stdin and unlink it, so nothing is left behind after exec
+  exec 0<"$tmp"
+  rm -f "$tmp"
 fi
 exec "$bin" "${args[@]}" "$@"

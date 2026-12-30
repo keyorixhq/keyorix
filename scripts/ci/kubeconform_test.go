@@ -3,6 +3,7 @@ package ci_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,6 +74,9 @@ func TestKubeconformSchemasUnchanged(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue // .DS_Store and other local dotfiles are not vendored schemas
+		}
 		want, ok := vendoredSchemas[e.Name()]
 		if !ok {
 			t.Errorf("%s/%s is not in vendoredSchemas: add its SHA-256 to this test", schemaDir, e.Name())
@@ -134,6 +138,7 @@ func TestKubeconformShPassesArgumentsAndOrder(t *testing.T) {
 	}
 	cmd := exec.Command("bash", "kubeconform.sh", "-strict", "-kubernetes-version", "1.29.0") //nolint:gosec // this repo's own script
 	cmd.Env = append(os.Environ(), "KUBECONFORM_BIN="+fake, "KUBECONFORM_OFFLINE=")
+	cmd.Stdin = strings.NewReader(validDeployment)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -146,6 +151,63 @@ func TestKubeconformShPassesArgumentsAndOrder(t *testing.T) {
 	if len(got) != 7 || got[0] != "-schema-location" || !strings.Contains(got[1], "kubeconform-schemas/{{ .NormalizedKubernetesVersion }}-standalone{{ .StrictSuffix }}/") ||
 		got[2] != "-schema-location" || got[3] != "default" || strings.Join(got[4:], " ") != "-strict -kubernetes-version 1.29.0" {
 		t.Fatalf("unexpected kubeconform arguments:\n%s", b)
+	}
+}
+
+// fakeKubeconform writes a stand-in kubeconform that prints its stdin and arguments and exits 0, so a
+// non-zero exit can only come from kubeconform.sh itself.
+func fakeKubeconform(t *testing.T) string {
+	t.Helper()
+	fake := filepath.Join(t.TempDir(), "kubeconform")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"fake-kubeconform args: $*\"\ncat\n"), 0o700); err != nil { //nolint:gosec // test-only fake, must be executable
+		t.Fatal(err)
+	}
+	return fake
+}
+
+// A failed `helm template ... | kubeconform.sh` pipes nothing. kubeconform alone reports "0 resource
+// found", exit 0, so the wrapper must refuse empty (or whitespace-only) stdin, and never run kubeconform.
+func TestKubeconformShEmptyInputFails(t *testing.T) {
+	fake := fakeKubeconform(t)
+	for name, stdin := range map[string]string{"empty": "", "whitespace": " \n\t\n"} {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.Command("bash", "kubeconform.sh", "-strict", "-summary", "-kubernetes-version", "1.29.0") //nolint:gosec // this repo's own script
+			cmd.Env = append(os.Environ(), "KUBECONFORM_OFFLINE=1", "KUBECONFORM_BIN="+fake)
+			cmd.Stdin = strings.NewReader(stdin)
+			out, err := cmd.CombinedOutput()
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) || ee.ExitCode() != 2 {
+				t.Fatalf("empty stdin must exit 2, got err=%v\n%s", err, out)
+			}
+			if !strings.Contains(string(out), "empty input: nothing to validate (did the render fail?)") {
+				t.Fatalf("missing the empty-input message:\n%s", out)
+			}
+			if strings.Contains(string(out), "fake-kubeconform") {
+				t.Fatalf("kubeconform ran on empty input:\n%s", out)
+			}
+		})
+	}
+
+	// non-empty stdin reaches kubeconform byte for byte.
+	cmd := exec.Command("bash", "kubeconform.sh", "-strict", "-kubernetes-version", "1.29.0") //nolint:gosec // this repo's own script
+	cmd.Env = append(os.Environ(), "KUBECONFORM_OFFLINE=1", "KUBECONFORM_BIN="+fake)
+	cmd.Stdin = strings.NewReader(validDeployment)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), validDeployment) {
+		t.Fatalf("stdin not passed through: %v\n%s", err, out)
+	}
+
+	// with a file argument kubeconform reads the file, not stdin: an empty stdin is not refused.
+	file := filepath.Join(t.TempDir(), "m.yaml")
+	if err := os.WriteFile(file, []byte(validDeployment), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command("bash", "kubeconform.sh", "-strict", "-kubernetes-version", "1.29.0", file) //nolint:gosec // this repo's own script
+	cmd.Env = append(os.Environ(), "KUBECONFORM_OFFLINE=1", "KUBECONFORM_BIN="+fake)
+	cmd.Stdin = strings.NewReader("")
+	out, err = cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "fake-kubeconform args:") || !strings.Contains(string(out), file) {
+		t.Fatalf("file argument with empty stdin: %v\n%s", err, out)
 	}
 }
 
