@@ -34,7 +34,7 @@ const LegalHoldBanner: React.FC = () => {
     const [reason, setReason] = useState('');
     const [error, setError] = useState('');
     const onError = (err: any) =>
-        setError(err?.response?.data?.error ?? err?.response?.data?.message ?? 'Action failed.');
+        setError(err?.response?.data?.message ?? err?.response?.data?.error ?? 'Action failed.');
 
     if (!p) return null;
     const active = p.legalHold.active;
@@ -941,7 +941,7 @@ const RiskRegisterPanel: React.FC = () => {
     const [adding, setAdding] = useState(false);
     const [form, setForm] = useState({ title: '', category: 'sod', reference: '', justification: '', expires: '' });
     const [error, setError] = useState('');
-    const onErr = (e: any) => setError(e?.response?.data?.error ?? e?.response?.data?.message ?? 'Action failed.');
+    const onErr = (e: any) => setError(e?.response?.data?.message ?? e?.response?.data?.error ?? 'Action failed.');
 
     if (isError || !exceptions) return null; // 403/unavailable — posture panel already notes admin-only
 
