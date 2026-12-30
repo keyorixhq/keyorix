@@ -548,6 +548,25 @@ func evidenceTarget(t testing.TB) tgt {
 	}
 }
 
+// licenseTokenCanon is the Canon of license-ed25519-token. The signed payload is
+// compared byte for byte. The signature set is JSON that no signature covers, so
+// it is compared as the set it decodes to (format, key-ids, algorithms, signature
+// values), re-marshalled: insignificant JSON whitespace and member order are not
+// a different token. Bytes that do not parse as a set fall back to their hex; the
+// verifier refuses those, so they never reach the accept comparison.
+func licenseTokenCanon(b []byte) string {
+	s := strings.TrimSpace(string(b))
+	p, sg, _ := strings.Cut(s, ".")
+	pd, _ := base64.RawURLEncoding.DecodeString(p)
+	sd, _ := base64.RawURLEncoding.DecodeString(sg)
+	if set, err := trust.ParseSignatureSet(sd); err == nil {
+		if norm, err := trust.MarshalSignatureSet(set.Signatures...); err == nil {
+			sd = norm
+		}
+	}
+	return string(pd) + "|" + hex.EncodeToString(sd)
+}
+
 func licenseTarget(t testing.TB) tgt {
 	pub, priv, _ := ed25519.GenerateKey(bytes.NewReader(bytes.Repeat([]byte{7}, 64)))
 	reg := trust.NewRegistry()
@@ -566,14 +585,8 @@ func licenseTarget(t testing.TB) tgt {
 	return tgt{
 		Name: "license-ed25519-token", Artifact: []byte(tok),
 		Verify: func(b []byte) bool { return eval(b).State == licenseverify.StateActive },
-		Canon: func(b []byte) string {
-			s := strings.TrimSpace(string(b))
-			p, sg, _ := strings.Cut(s, ".")
-			pd, _ := base64.RawURLEncoding.DecodeString(p)
-			sd, _ := base64.RawURLEncoding.DecodeString(sg)
-			return string(pd) + "|" + hex.EncodeToString(sd)
-		},
-		Seps: [][]byte{{'.'}},
+		Canon:  licenseTokenCanon,
+		Seps:   [][]byte{{'.'}},
 		Region: func(off int) string {
 			if off <= strings.IndexByte(tok, '.') {
 				return "payload"

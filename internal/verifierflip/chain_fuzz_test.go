@@ -26,6 +26,10 @@ func FuzzVerifierMutationChain(f *testing.F) {
 	for i := range ts {
 		f.Add(uint8(i), []byte{0, 0, 1})
 		f.Add(uint8(i), []byte{1, 5, 2, 3, 3, 7})
+		if ts[i].Name == "license-ed25519-token" {
+			// Two appends that spell a newline after the signature set's JSON.
+			f.Add(uint8(i), []byte{2, 'C', 2, 'g'})
+		}
 	}
 	f.Fuzz(func(t *testing.T, sel uint8, ops []byte) {
 		tg := ts[int(sel)%len(ts)]
