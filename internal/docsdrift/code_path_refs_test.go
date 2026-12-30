@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -212,13 +213,22 @@ func pathExists(root, p string) bool {
 }
 
 // prefixExists reports whether the directory part in front of a <placeholder> or
-// ** segment exists; a glob in it (`docs/*.d/<slug>.md`) must match something.
+// ** segment exists as a directory; a glob in it (`docs/*.d/<slug>.md`) must
+// match at least one directory.
 func prefixExists(root, p string) bool {
-	if strings.ContainsAny(p, "*?[") {
-		m, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(p)))
-		return err == nil && len(m) > 0
+	if p == "" {
+		return true
 	}
-	return dirOrFileExists(root, p)
+	if !strings.ContainsAny(p, "*?[") {
+		return dirExists(filepath.Join(root, filepath.FromSlash(p)))
+	}
+	m, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(p)))
+	return err == nil && slices.ContainsFunc(m, dirExists)
+}
+
+func dirExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 func dirOrFileExists(root, p string) bool {
@@ -328,6 +338,7 @@ func TestDocsCitedRepoPathsExtraction(t *testing.T) {
 		"internal/<pkg>/zzz.go": true, "nodir/<pkg>/zzz.go": false,
 		"*/<slug>.md": true, "nodir*/<slug>.md": false, "web/*/**/*.tsx": true, "web/x*/**/*.tsx": false,
 		"web/src/**/*.tsx": true, "web/nosuch/**/*.tsx": false,
+		"internal/a.go/<x>": false, "internal/a.g*/<x>": false, "docs/x.md/**/*.go": false,
 		"docs/x.md": true, "docs/y.md": false,
 		"internal/{a.go,gone.go}": false, "{internal,docs}/x": false, "scripts/x.{sh,go}": false,
 		"docs/{x.md,x.md}": true, "docs/vX.Y.Z.md": true, "nodir/vX.Y.Z.md": false,

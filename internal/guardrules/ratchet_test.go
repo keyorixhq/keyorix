@@ -61,8 +61,8 @@ func TestBoundRatchet_RegistryMatchesSource(t *testing.T) {
 }
 
 // TestBoundRatchet compares every bound with its value at the merge base with
-// origin/main (or $KEYORIX_RATCHET_BASE). Report-only first
-// (docs/guard-rollout.d/TestBoundRatchet.tsv). Without a resolvable base (a
+// origin/main (or $KEYORIX_RATCHET_BASE). Blocking: its report-only rollout row
+// was removed after a green nightly (#6355). Without a resolvable base (a
 // shallow clone, no origin remote) it logs why and skips: it never passes silently.
 func TestBoundRatchet(t *testing.T) {
 	g := Rollout(t)
