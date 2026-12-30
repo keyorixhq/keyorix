@@ -14,7 +14,8 @@ import (
 const minRetentionDays = 7
 
 // purgeWalkSealAttempts bounds how often a purge starts over because the seal
-// list changed under it (errPurgeWalkSealsMoved).
+// list or the deployment binding changed under it (errPurgeWalkSealsMoved,
+// errPurgeDeploymentBound).
 const purgeWalkSealAttempts = 3
 
 // AuditLogRetentionConfig controls how old an audit event must be before it
@@ -122,6 +123,9 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if anchor != nil {
 			purged := anchorPurgedEvents(prev) + anchor.PurgedEvents
 			brk = nextPurgedBreak(prev, walk, anchor.RowID)
+			if err := c.purgeAnchorBindingMoved(ctx, tx); err != nil {
+				return err
+			}
 			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, purged, brk, pub); err != nil {
 				return fmt.Errorf("failed to persist audit chain re-anchor: %w", err)
 			}
@@ -129,9 +133,10 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		return nil
 	}
 	// A seal or restart accepted between the seal load and the transaction
-	// (purgeWalkSealsMoved) rolls the attempt back whole; the purge starts
-	// over with the new list, and gives up without deleting anything when the
-	// list keeps moving.
+	// (purgeWalkSealsMoved), or a deployment id another replica bound meanwhile
+	// (purgeAnchorBindingMoved), rolls the attempt back whole; the purge starts
+	// over with the new list and binding, and gives up without deleting
+	// anything when they keep moving.
 	for attempt := 1; ; attempt++ {
 		if err := c.refuseWhileAuditRestartUnfinished(ctx, "audit log purge"); err != nil {
 			return nil, err
@@ -150,7 +155,7 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, errPurgeWalkSealsMoved) || attempt == purgeWalkSealAttempts {
+		if !errors.Is(err, errPurgeWalkSealsMoved) && !errors.Is(err, errPurgeDeploymentBound) || attempt == purgeWalkSealAttempts {
 			return nil, err
 		}
 	}
