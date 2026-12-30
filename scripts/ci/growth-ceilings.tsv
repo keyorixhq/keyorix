@@ -36,7 +36,7 @@ internal/clockcheck	3	47	baseline 2026-12-27 measured 1 files, 44 dependents
 internal/config	60	45	baseline 2026-12-27 measured 60 files, 42 dependents; no file headroom (40 or more files: the packages the ratchet is for)
 internal/connect	13	18	baseline 2026-12-27 measured 11 files, 15 dependents
 internal/connect/connecttypes	3	51	baseline 2026-12-27 measured 1 files, 48 dependents
-internal/core	299	21	raised to measured 299 files (old global ceiling 285), no headroom: 277 on 2026-12-11, 299 on 2026-12-27 (+22 in 16 days); splitting is a separate project, so new features stay out of the top level where they do not need it
+internal/core	300	21	raised 299 to 300 for audit_retention_restart.go (AUDIT-RESTART-UNFINISHED-1): purge planning is methods on KeyorixCore using the unexported auditSealSet, so it cannot be a sub-package; no headroom, splitting is a separate project and new features stay out of the top level where they do not need it
 internal/core/certparse	4	22	baseline 2026-12-27 measured 2 files, 19 dependents
 internal/core/coretests	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/core/dsn	10	60	baseline 2026-12-27 measured 8 files, 57 dependents

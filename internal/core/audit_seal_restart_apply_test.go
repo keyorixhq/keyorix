@@ -48,7 +48,13 @@ func (f *restartDiff) writer() AuditSegmentRestartWriter {
 // brokenAtFive is newRestartDiff(5) certified at #9, then row 5 changed with
 // no original: BROKEN, first break #5.
 func brokenAtFive(t *testing.T) *restartDiff {
-	f := newRestartDiff(t, 5)
+	t.Helper()
+	return brokenAtFiveOn(t, olderReplicaBackends[0])
+}
+
+// brokenAtFiveOn is brokenAtFive on backend b.
+func brokenAtFiveOn(t *testing.T, b olderReplicaBackend) *restartDiff {
+	f := newRestartDiffOn(t, b, 5)
 	_, _, err := f.c.WriteAuditCheckpoint(f.ctx)
 	require.NoError(t, err)
 	f.exec("UPDATE audit_events SET description = ? WHERE id = 5", "forged")
