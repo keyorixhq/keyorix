@@ -54,7 +54,9 @@ type Server struct {
 	// agent can be driven to call a read-only listing tool an unbounded number of
 	// times just as easily as a value-reading one. 0 = unlimited. Set via SetMaxListCalls.
 	maxListCalls int64
-	// listCallCount is incremented atomically per successful keyorix_list_secrets call.
+	// listCallCount is incremented atomically per keyorix_list_secrets call before
+	// the call reaches the server (toolListSecrets), so a refused or failed listing
+	// counts too.
 	listCallCount atomic.Int64
 	// maxMessageBytes caps a single inbound JSON-RPC message (see maxMessageReader).
 	// 0 (the default, i.e. never set by NewServer) means "use defaultMaxMessageBytes" —

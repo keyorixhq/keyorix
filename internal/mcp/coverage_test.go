@@ -327,17 +327,11 @@ func TestGetJSON_BuildRequestError(t *testing.T) {
 
 // -- toolListSecrets: maxListCalls cap branch --------------------------------
 
-// TestToolListSecrets_MaxListCallsCapReached covers the maxListCalls>0 &&
-// listCallCount>=maxListCalls branch in toolListSecrets (tools.go). As the
-// TestServe_SetMaxListCalls doc comment in server_test.go explains, nothing in
-// tools.go ever increments s.listCallCount, so this branch is unreachable
-// through the public tools/call JSON-RPC surface today (a pre-existing bug,
-// out of scope for a test-coverage task to fix). It IS reachable, and worth
-// covering, as a white-box call directly against the unexported method with
-// listCallCount pre-set to simulate the cap already being exhausted — this
-// asserts the real behavior the cap is supposed to have (refuse the call with
-// the generic error, and never touch the reader) once/if that increment bug
-// is fixed, without touching production code.
+// TestToolListSecrets_MaxListCallsCapReached covers the refusal branch in
+// toolListSecrets (tools.go) white-box, with listCallCount pre-set to simulate
+// the cap already being exhausted: the call is refused with the session-limit
+// text and the reader is never consulted. The path through tools/call is
+// TestServe_MaxListCallsCapEnforced (list_cap_test.go).
 func TestToolListSecrets_MaxListCallsCapReached(t *testing.T) {
 	fr := &fakeReader{list: []SecretInfo{{Ref: "app/prod/db"}}}
 	s := NewServer(fr, "")
@@ -348,7 +342,7 @@ func TestToolListSecrets_MaxListCallsCapReached(t *testing.T) {
 
 	assert.Equal(t, true, res["isError"], "the call must be refused once the cap is reached")
 	content := res["content"].([]map[string]any)
-	assert.Equal(t, genericListError, content[0]["text"], "must return the generic list error, not leak detail")
+	assert.Equal(t, "session list limit reached (1); start a new session or raise KEYORIX_MCP_MAX_LIST_CALLS", content[0]["text"], "must name the local limit, not the server")
 	assert.False(t, fr.listCalled, "the reader must never be consulted once the cap has refused the call")
 }
 
