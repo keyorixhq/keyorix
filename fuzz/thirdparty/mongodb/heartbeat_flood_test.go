@@ -3,6 +3,8 @@ package mongofuzz
 import (
 	"context"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // Oracle (e) and the moreToCome exemption. See knownMoreToComeFlood for the driver behaviour.
@@ -67,24 +69,29 @@ func TestHeartbeatNoFloodWithoutMoreToCome(t *testing.T) {
 // exemption does not cover fails, the same count under the exemption or below the bound does not.
 func TestHeartbeatFloodReport(t *testing.T) {
 	flood := int64(maxHeartbeatsPerInteraction + 1)
+	auto, poll := options.ServerMonitoringModeAuto, options.ServerMonitoringModePoll
 	cases := []struct {
 		name                string
+		monitoring          string
 		hb                  int64
 		mode, opSel, lenMod byte
 		body                []byte
 		wantFail            bool
 	}{
-		{"flood, no flag: red", flood, 0, 0, 0, []byte("00000"), true},
-		{"flood, flag, exempt shape: green", flood, 0, 0, 0, []byte("20000"), false},
-		{"flood, flag but odd mode (hello is canned): red", flood, 1, 0, 0, []byte("20000"), true},
-		{"flood, flag but OP_REPLY opcode: red", flood, 0, 1, 0, []byte("20000"), true},
-		{"flood, flag but dishonest length: red", flood, 0, 0, 1, []byte("20000"), true},
-		{"flood, empty body: red", flood, 0, 0, 0, nil, true},
-		{"at the bound, no flag: green", maxHeartbeatsPerInteraction, 0, 0, 0, []byte("00000"), false},
-		{"normal two heartbeats: green", 2, 0, 0, 0, []byte("00000"), false},
+		{"flood, no flag: red", auto, flood, 0, 0, 0, []byte("00000"), true},
+		{"flood, flag, exempt shape: green", auto, flood, 0, 0, 0, []byte("20000"), false},
+		{"flood, flag but odd mode (hello is canned): red", auto, flood, 1, 0, 0, []byte("20000"), true},
+		{"flood, flag but OP_REPLY opcode: red", auto, flood, 0, 1, 0, []byte("20000"), true},
+		{"flood, flag but dishonest length: red", auto, flood, 0, 0, 1, []byte("20000"), true},
+		{"flood, empty body: red", auto, flood, 0, 0, 0, nil, true},
+		{"at the bound, no flag: green", auto, maxHeartbeatsPerInteraction, 0, 0, 0, []byte("00000"), false},
+		{"normal two heartbeats: green", auto, 2, 0, 0, 0, []byte("00000"), false},
+		{"poll, flood, flag, shape that is exempt in auto: red", poll, flood, 0, 0, 0, []byte("20000"), true},
+		{"poll, flood, no flag: red", poll, flood, 0, 0, 0, []byte("00000"), true},
+		{"poll, normal two heartbeats, flag: green", poll, 2, 0, 0, 0, []byte("20000"), false},
 	}
 	for _, c := range cases {
-		msg := heartbeatFloodReport(c.hb, c.hb, c.mode, c.opSel, c.lenMod, c.body)
+		msg := heartbeatFloodReport(c.monitoring, c.hb, c.hb, c.mode, c.opSel, c.lenMod, c.body)
 		if (msg != "") != c.wantFail {
 			t.Errorf("%s: heartbeatFloodReport = %q, wantFail=%v", c.name, msg, c.wantFail)
 		}
