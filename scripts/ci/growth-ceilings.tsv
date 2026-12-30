@@ -176,7 +176,7 @@ internal/wycheproof	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/wycheproof/wvec	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/yamlsafe	3	5	baseline 2026-12-27 measured 1 files, 2 dependents
 server	78	3	baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
-server/admin	90	3	raised 89 to measured 90 files: encryption_cleanup_old_keys.go adds the cleanup-old-keys command beside encryption_clear_stale_salt.go and the other encryption subcommands; it uses the package's unexported admin command, key lock and audit helpers, so it cannot be a sub-package; no file headroom (previous: 86 to 89 for PRs #6203 and #6200)
+server/admin	91	3	raised 90 to measured 91 files: csrf_rotate_keyring.go adds the csrf rotate-keyring admin command (CSRF-KEYRING-ROTATE-1) beside the other admin subcommands; it uses the package's unexported admin command, key lock and audit helpers, so it cannot be a sub-package; no file headroom (previous: 89 to 90 for encryption_cleanup_old_keys.go, 86 to 89 for PRs #6203 and #6200)
 server/authzdiff	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
 server/errclass	3	7	baseline 2026-12-27 measured 1 files, 4 dependents
 server/faultops	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
