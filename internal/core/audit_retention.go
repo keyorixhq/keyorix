@@ -14,7 +14,8 @@ import (
 const minRetentionDays = 7
 
 // purgeWalkSealAttempts bounds how often a purge starts over because the seal
-// list changed under it (errPurgeWalkSealsMoved).
+// list or the deployment binding changed under it (errPurgeWalkSealsMoved,
+// errPurgeDeploymentBound).
 const purgeWalkSealAttempts = 3
 
 // AuditLogRetentionConfig controls how old an audit event must be before it
@@ -131,6 +132,9 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if anchor != nil {
 			purged := anchorPurgedEvents(prev) + anchor.PurgedEvents
 			brk = nextPurgedBreak(prev, walk, anchor.RowID)
+			if err := c.purgeAnchorBindingMoved(ctx, tx); err != nil {
+				return err
+			}
 			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, purged, brk, pub); err != nil {
 				return fmt.Errorf("failed to persist audit chain re-anchor: %w", err)
 			}
@@ -138,9 +142,10 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		return nil
 	}
 	// A seal or restart accepted between the seal load and the transaction
-	// (purgeWalkSealsMoved) rolls the attempt back whole; the purge starts
-	// over with the new list, and gives up without deleting anything when the
-	// list keeps moving.
+	// (purgeWalkSealsMoved), or a deployment id another replica bound meanwhile
+	// (purgeAnchorBindingMoved), rolls the attempt back whole; the purge starts
+	// over with the new list and binding, and gives up without deleting
+	// anything when they keep moving.
 	for attempt := 1; ; attempt++ {
 		if err := c.refuseWhileAuditRestartUnfinished(ctx, "audit log purge"); err != nil {
 			return nil, err
@@ -159,7 +164,7 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, errPurgeWalkSealsMoved) || attempt == purgeWalkSealAttempts {
+		if !errors.Is(err, errPurgeWalkSealsMoved) && !errors.Is(err, errPurgeDeploymentBound) || attempt == purgeWalkSealAttempts {
 			return nil, err
 		}
 	}
@@ -316,4 +321,44 @@ func (c *KeyorixCore) checkRestartAnchorBoundary(ctx context.Context, v *storage
 func restartAnchorBoundaryReason(id, rowID uint) string {
 	return fmt.Sprintf("audit event #%d is below #%d, the first id the signed retention anchor says survived a purge "+
 		"that removed every earlier row (rows put back, or the anchor belongs to another chain)", id, rowID)
+}
+
+// errPurgeDeploymentBound stops a purge transaction whose process is not bound
+// to the deployment id the database holds now: another replica's mint
+// (BindAuditDeployment) committed after this process last adopted the id.
+// PurgeAuditLogs rolls back and starts over; the next attempt's seal load
+// adopts the id, so the anchor is signed bound.
+var errPurgeDeploymentBound = errors.New("the audit trail was bound to a deployment id while the purge was starting")
+
+// purgeAnchorBindingMoved is the compare-and-set of a purge's retention anchor
+// against the bound state (AUDIT-PURGE-ANCHOR-CAS-1). It re-reads the
+// audit_deployment_id row through tx and reports errPurgeDeploymentBound when
+// the row names another id than the one this process signs under.
+//
+// The caller runs it after DeleteAuditLogsBefore, so the row is read under
+// the lock a mint's marker append takes (PostgreSQL's audit-chain lock;
+// SQLite's write lock, held from BEGIN IMMEDIATE): a mint either committed
+// before this read and is seen, or commits after this purge and then finds
+// the anchor moved and binds again over it (errAuditDeploymentAnchorMoved).
+// Without the check an unbound replica overwrote the minting replica's v3
+// anchor with an unbound one after the marker, and the trail read BROKEN
+// until the next re-sign.
+//
+// A missing row never refuses: a bound process with no row is the offline
+// verifier's finding, as in adoptAuditDeploymentID.
+func (c *KeyorixCore) purgeAnchorBindingMoved(ctx context.Context, tx storage.Storage) error {
+	if !c.AuditCheckpointsAvailable() {
+		return nil // no anchor is signed
+	}
+	row, found, err := tx.GetSystemMetadata(ctx, auditDeploymentIDKey)
+	if err != nil {
+		return fmt.Errorf("failed to re-read the audit deployment id: %w", err)
+	}
+	c.auditSealMu.Lock()
+	bound := c.auditDeploymentID
+	c.auditSealMu.Unlock()
+	if found && row != bound {
+		return errPurgeDeploymentBound
+	}
+	return nil
 }

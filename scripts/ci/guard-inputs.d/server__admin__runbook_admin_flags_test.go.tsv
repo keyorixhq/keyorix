@@ -1,0 +1,1 @@
+server/admin/runbook_admin_flags_test.go	docs/operator/*.md,docs/operations/*.md	PILOT-STARTUP-MSGS-1: TestRunbookAdminFlagsAreDefined reads the fenced blocks of docs/operator/*.md and docs/operations/*.md and checks every keyorix-server admin --flag against the admin cobra tree

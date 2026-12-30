@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/assert"
@@ -52,6 +53,13 @@ func loginAttemptRows(t *testing.T, db *gorm.DB) int64 {
 }
 
 func TestVerifyMFA_PanicKeepsTheSlotOnlyAfterTheVerdict(t *testing.T) {
+	verifyMFAPanicSlotCases(t, newIdentityFailClosedTestHandler)
+}
+
+// verifyMFAPanicSlotCases is the body of TestVerifyMFA_PanicKeepsTheSlotOnlyAfterTheVerdict
+// over the environment newEnv builds, so the PostgreSQL variant runs the same cases.
+func verifyMFAPanicSlotCases(t *testing.T, newEnv func(*testing.T) (*AuthHandler, *faultstorage.FaultyStorage, string, time.Time, *gorm.DB)) {
+	t.Helper()
 	for _, c := range []struct {
 		method      string
 		postVerdict bool
@@ -73,7 +81,7 @@ func TestVerifyMFA_PanicKeepsTheSlotOnlyAfterTheVerdict(t *testing.T) {
 		{"CreateSession", true, true},
 	} {
 		t.Run(c.method, func(t *testing.T) {
-			h, fs, secret, fixed, db := newIdentityFailClosedTestHandler(t)
+			h, fs, secret, fixed, db := newEnv(t)
 			ch, err := h.coreService.CreateMFAChallenge(context.Background(), 1)
 			require.NoError(t, err)
 			code, err := totp.GenerateCode(secret, fixed)
@@ -101,6 +109,13 @@ func TestVerifyMFA_PanicKeepsTheSlotOnlyAfterTheVerdict(t *testing.T) {
 }
 
 func TestFinishWebAuthnLogin_PanicKeepsTheSlotOnlyAfterTheVerdict(t *testing.T) {
+	finishWebAuthnPanicSlotCases(t, newWebAuthnCompletionEnv)
+}
+
+// finishWebAuthnPanicSlotCases is the body of TestFinishWebAuthnLogin_PanicKeepsTheSlotOnlyAfterTheVerdict
+// over the environment newEnv builds, so the PostgreSQL variant runs the same cases.
+func finishWebAuthnPanicSlotCases(t *testing.T, newEnv func(*testing.T) (*AuthHandler, *faultstorage.FaultyStorage, *gorm.DB)) {
+	t.Helper()
 	for _, c := range []struct {
 		method        string
 		postVerdict   bool
@@ -117,7 +132,7 @@ func TestFinishWebAuthnLogin_PanicKeepsTheSlotOnlyAfterTheVerdict(t *testing.T) 
 		{"CreateSession", true, true},
 	} {
 		t.Run(c.method, func(t *testing.T) {
-			h, fs, db := newWebAuthnCompletionEnv(t)
+			h, fs, db := newEnv(t)
 			ch, err := h.coreService.CreateMFAChallenge(context.Background(), 1)
 			require.NoError(t, err)
 			cred, challenge := wcAssertionJSON(t, false)

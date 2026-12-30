@@ -7,6 +7,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -14,15 +15,47 @@ import (
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 )
 
+// legalHoldBlockedJobs is the exact set of hard-delete jobs a hold stops. It is the set of
+// hold-ordered deleters in internal/core (refuseUnderLegalHoldInTx: PurgeAuditLogs,
+// PurgeExpiredSoftDeletes, PurgeExpiredComplianceRecords, RemoveExpiredRoleGrants,
+// RemoveExpiredShares). Every help text and printed message below is built from it, and
+// TestLegalHoldHelpListsExactlyTheBlockedJobs pins it, so the wording cannot drift.
+var legalHoldBlockedJobs = []string{
+	"audit-log retention purge",
+	"soft-delete retention purge (users, projects, environments, secrets)",
+	"data-retention purge (compliance records)",
+	"JIT-expiry sweep (expired role grants and shares)",
+}
+
+// legalHoldRunningJobs is what a hold does NOT stop: the registered exemptions of
+// internal/core/guards (legalHoldExemptDeleters), which are operational state or
+// compensating deletes rather than retained records.
+var legalHoldRunningJobs = []string{
+	"login-attempt (rate-limit) pruning",
+	"MFA step-up grant pruning",
+	"password-history trimming when a user changes their password",
+}
+
+func legalHoldBullets(items []string) string {
+	return "- " + strings.Join(items, "\n- ")
+}
+
+func legalHoldLongText() string {
+	return `Place or lift a litigation/investigation hold. While a hold is active, these
+jobs refuse to hard-delete records, so data subject to legal hold is preserved:
+` + legalHoldBullets(legalHoldBlockedJobs) + `
+
+Operational state is not held and is still cleaned up:
+` + legalHoldBullets(legalHoldRunningJobs) + `
+
+Session expiry is not affected, and expired role grants and shares stop
+authorizing on expiry; the hold only keeps their rows.`
+}
+
 var legalHoldCmd = &cobra.Command{
 	Use:   "legal-hold",
-	Short: "Deployment-wide legal hold — block purges to preserve records (A.5.34)",
-	Long: `Place or lift a litigation/investigation hold. While a hold is active, the
-audit-log retention purge, the soft-delete retention purge, the data-retention
-purge (compliance records) and the JIT-expiry sweep (expired shares and role
-grants) are blocked from hard-deleting records, so data subject to legal hold is
-preserved. Operational state is not held: login-attempt (rate-limit) rows and MFA
-step-up grants are still pruned.`,
+	Short: "Deployment-wide legal hold — block retention purges and the JIT-expiry sweep (A.5.34)",
+	Long:  legalHoldLongText(),
 }
 
 func init() {
@@ -38,8 +71,11 @@ type legalHoldView struct {
 }
 
 var legalHoldStatusCmd = &cobra.Command{
-	Use:          "status",
-	Short:        "Show whether a legal hold is active",
+	Use:   "status",
+	Short: "Show whether a legal hold is active",
+	Long: `Show whether the deployment-wide legal hold is active. While it is, these jobs
+refuse to hard-delete records:
+` + legalHoldBullets(legalHoldBlockedJobs),
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		ctx := context.Background()
@@ -62,11 +98,12 @@ var legalHoldStatusCmd = &cobra.Command{
 			return err
 		}
 		if !out.Active {
-			fmt.Println("No legal hold is active. Purge jobs run normally.")
+			fmt.Println("No legal hold is active. Retention purges and the JIT-expiry sweep run normally.")
 			return nil
 		}
-		fmt.Printf("LEGAL HOLD ACTIVE (id=%d) since %s — purges are blocked.\n  Reason: %s\n",
-			out.Hold.ID, cliout.SanitizeForTerminal(out.Hold.PlacedAt), cliout.SanitizeForTerminal(out.Hold.Reason))
+		fmt.Printf("LEGAL HOLD ACTIVE (id=%d) since %s — blocked: %s.\n  Reason: %s\n",
+			out.Hold.ID, cliout.SanitizeForTerminal(out.Hold.PlacedAt), strings.Join(legalHoldBlockedJobs, "; "),
+			cliout.SanitizeForTerminal(out.Hold.Reason))
 		return nil
 	},
 }
@@ -74,8 +111,14 @@ var legalHoldStatusCmd = &cobra.Command{
 var legalHoldPlaceReason string
 
 var legalHoldPlaceCmd = &cobra.Command{
-	Use:          "place",
-	Short:        "Place a legal hold (block all purges until lifted)",
+	Use:   "place",
+	Short: "Place a legal hold (blocks retention purges and the JIT-expiry sweep until lifted)",
+	Long: `Place the deployment-wide legal hold. Until it is lifted these jobs refuse to
+hard-delete records:
+` + legalHoldBullets(legalHoldBlockedJobs) + `
+
+Not held, still cleaned up:
+` + legalHoldBullets(legalHoldRunningJobs),
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
 		if legalHoldPlaceReason == "" {
@@ -99,7 +142,7 @@ var legalHoldPlaceCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Legal hold placed (id=%d). All purge jobs are now blocked until lifted.\n", out.Hold.ID)
+		fmt.Printf("Legal hold placed (id=%d). Blocked until lifted: %s.\n", out.Hold.ID, strings.Join(legalHoldBlockedJobs, "; "))
 		return nil
 	},
 }
@@ -108,8 +151,11 @@ var legalHoldLiftYes bool
 var legalHoldLiftReason string
 
 var legalHoldLiftCmd = &cobra.Command{
-	Use:          "lift",
-	Short:        "Lift the active legal hold (resume purges)",
+	Use:   "lift",
+	Short: "Lift the active legal hold (resume the held jobs)",
+	Long: `Lift the active legal hold. These jobs resume on their next tick and may then
+hard-delete records that were past their retention while the hold was active:
+` + legalHoldBullets(legalHoldBlockedJobs),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if legalHoldLiftReason == "" {
@@ -136,7 +182,7 @@ var legalHoldLiftCmd = &cobra.Command{
 		if resp.StatusCode() != 200 {
 			return apiError("lift legal hold", resp.StatusCode(), resp.Body)
 		}
-		fmt.Println("Legal hold lifted. Purge jobs will resume on their next tick.")
+		fmt.Printf("Legal hold lifted. These jobs resume on their next tick: %s.\n", strings.Join(legalHoldBlockedJobs, "; "))
 		return nil
 	},
 }

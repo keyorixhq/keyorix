@@ -17,10 +17,13 @@ const AUTH_STORAGE_KEY = 'auth-storage';
 const TOKEN_EXPIRY_KEY = 'tokenExpiresAt';
 const ABSOLUTE_EXPIRY_KEY = 'absoluteExpiresAt';
 
-// CSRF double-submit cookie (Phase 1 auth-cookie migration): the backend sets a
-// JS-readable csrf_token cookie alongside the HttpOnly session cookie; both
-// axios instances (services/client.ts, services/auth.ts) echo it back as
-// X-CSRF-Token on state-changing requests. Shared here rather than duplicated
+// CSRF token (Phase 1 auth-cookie migration; session-bound since
+// INFOSEC-WEB-CSRF-2): the backend sets a JS-readable csrf_token cookie
+// alongside the HttpOnly session cookie, holding a token derived from that
+// session (v1.<key id>.<HMAC>). Both axios instances (services/client.ts,
+// services/auth.ts) echo it back unchanged as X-CSRF-Token on state-changing
+// requests; the server checks the header against the session, not against the
+// cookie, and refreshes the cookie itself. Shared here rather than duplicated
 // in each — this has no dependency on authStore, so no circular-import
 // constraint applies (unlike the token-read logic those two files used to
 // duplicate for that reason).

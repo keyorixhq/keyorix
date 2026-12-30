@@ -13,7 +13,9 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -107,6 +109,8 @@ func Execute(args []string) int {
 		return 1
 	}
 	rootCmd.SetArgs(args)
+	log.SetOutput(&auditIndexLogFilter{w: logOut})
+	defer log.SetOutput(logOut)
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		if ece, ok := errors.AsType[*exitCodeError](err); ok {
@@ -392,7 +396,7 @@ func acquireDatabaseLock(cfg *config.Config) (*serverguard.Exclusive, error) {
 		if !isPostgresStorage(cfg) && errors.As(err, &lockFileErr) {
 			return nil, fmt.Errorf("cannot open the server lock file: %s: %v — admin commands must not run concurrently with a server, and this file is how they tell; make it readable and writable by the user running this command (the same user the server runs as), or pass --force if you are certain no server is running", lockFileErr.Path, lockFileErr.Err)
 		}
-		return nil, fmt.Errorf("cannot connect to the database to check for a running server: %v — admin commands must not run concurrently with a server, but this could not be verified; pass --force if you are certain this is safe", err)
+		return nil, fmt.Errorf("cannot connect to the database to check for a running server: %v — admin commands must not run concurrently with a server, but this could not be verified. Check storage.database (the DSN or host, port and credentials) and that the database is reachable from this host, then run the command again", err)
 	}
 	stopOnLostDatabaseLock(lock)
 	return lock, nil
@@ -476,4 +480,44 @@ func closeGormDB(db *gorm.DB) {
 	if sqlDB, err := db.DB(); err == nil {
 		_ = sqlDB.Close()
 	}
+}
+
+// auditIndexNote is the one line an admin command prints while the audit list
+// indexes are built (PILOT-WALK-6 F12). The storage open logs one
+// "creating <index> CONCURRENTLY" and one "done" line per index through the
+// std logger; read raw, they look like a failing DDL statement.
+const auditIndexNote = "note: building the audit index; this is expected, it does not block writes and may take time on a large audit log\n"
+
+var (
+	auditIndexCreatingLine = regexp.MustCompile(`audit index build: creating \S+ CONCURRENTLY`)
+	auditIndexDoneLine     = regexp.MustCompile(`audit index build: \S+ done in `)
+)
+
+// auditIndexLogFilter wraps the std logger's writer for an admin command. It
+// replaces the per-index "creating ... CONCURRENTLY" lines with auditIndexNote
+// (once) and drops the per-index "done" lines. Every other line, including a
+// failure or an INVALID-index rebuild line, passes through unchanged. Only the
+// CLI's printing changes; the build itself is untouched.
+type auditIndexLogFilter struct {
+	mu   sync.Mutex
+	w    io.Writer
+	told bool
+}
+
+func (f *auditIndexLogFilter) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case auditIndexCreatingLine.Match(p):
+		if !f.told {
+			f.told = true
+			if _, err := io.WriteString(f.w, auditIndexNote); err != nil {
+				return 0, err
+			}
+		}
+		return len(p), nil
+	case auditIndexDoneLine.Match(p):
+		return len(p), nil
+	}
+	return f.w.Write(p)
 }

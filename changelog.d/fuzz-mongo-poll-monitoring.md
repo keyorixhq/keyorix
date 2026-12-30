@@ -1,0 +1,2 @@
+### Testing
+- **FuzzMongoReply runs the driver in poll monitoring mode.** In the default auto mode the streaming monitor goroutines made 51 % of the coverage bits unstable over 6 replays of the same inputs (3.9 % in poll mode), which defeats corpus selection. The fuzz target no longer reaches the streaming monitor or the moreToCome heartbeat flood; the deterministic tests keep the driver default. See `fuzz/thirdparty/mongodb/README.md`.

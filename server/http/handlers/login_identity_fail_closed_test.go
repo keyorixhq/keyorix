@@ -44,7 +44,15 @@ const totpStepDuration = 30 * time.Second
 // *gorm.DB so a test can inspect what a request actually left behind in storage.
 func newIdentityFailClosedTestHandler(t *testing.T) (*AuthHandler, *faultstorage.FaultyStorage, string, time.Time, *gorm.DB) {
 	t.Helper()
-	db := sqlitetest.Open(t, "kxidentityfailclosed")
+	return newIdentityFailClosedTestHandlerOn(t, func(t *testing.T) *gorm.DB { return sqlitetest.Open(t, "kxidentityfailclosed") })
+}
+
+// newIdentityFailClosedTestHandlerOn is newIdentityFailClosedTestHandler over the empty
+// database openDB returns (SQLite above, a PostgreSQL schema in
+// login_post_verdict_panic_slot_pg_test.go).
+func newIdentityFailClosedTestHandlerOn(t *testing.T, openDB func(*testing.T) *gorm.DB) (*AuthHandler, *faultstorage.FaultyStorage, string, time.Time, *gorm.DB) {
+	t.Helper()
+	db := openDB(t)
 	require.NoError(t, db.AutoMigrate(
 		&models.User{}, &models.MFASecret{}, &models.MFARecoveryCode{}, &models.MFAChallenge{},
 		&models.Session{}, &models.AuditEvent{}, &models.MFAStepupToken{}, &models.MFAStepUpGrant{},

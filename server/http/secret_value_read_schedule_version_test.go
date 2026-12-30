@@ -237,6 +237,12 @@ func newSVWorldFromConfig(t *testing.T, backend string, replicas int, cfg *confi
 	}
 	w.envID = env.ID
 
+	// The CSRF key ring a running installation already holds (its first session
+	// request creates it, once): made here so the walks' per-request state digest
+	// does not attribute that one-time row to whichever request came first.
+	_, err = customMiddleware.LoadCSRFKeyring(ctx, c.Storage())
+	require.NoError(t, err)
+
 	var perm models.Permission
 	if e := db.Where("name = ?", "secrets.read").First(&perm).Error; e != nil {
 		perm = models.Permission{Name: "secrets.read", Resource: "secrets", Action: "read"}
