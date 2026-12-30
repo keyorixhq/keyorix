@@ -653,8 +653,10 @@ rc=0
     [ "${own% }" = none ] || { echo "  the host's own platform counted as a hook: $own"; exit 2; }
     net=$(RC_GATE_AIRGAP_NETNS=none hooks_in_use)
     case $net in *RC_GATE_AIRGAP_NETNS=none*) ;; *) echo "  RC_GATE_AIRGAP_NETNS not recorded: $net"; exit 3 ;; esac
+    refuse=$(RC_GATE_AIRGAP_REFUSE_SECS=3 hooks_in_use)
+    case $refuse in *RC_GATE_AIRGAP_REFUSE_SECS=3*) ;; *) echo "  RC_GATE_AIRGAP_REFUSE_SECS not recorded: $refuse"; exit 4 ;; esac
 ) || rc=$?
-check "RC_GATE_PLATFORM (other than the host's own) and RC_GATE_AIRGAP_NETNS are recorded as hooks (exit $rc)" "$rc"
+check "RC_GATE_PLATFORM (other than the host's own), RC_GATE_AIRGAP_NETNS and RC_GATE_AIRGAP_REFUSE_SECS are recorded as hooks (exit $rc)" "$rc"
 
 # 8c. --check-result: the commit
 rc=0
