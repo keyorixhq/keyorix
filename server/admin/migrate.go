@@ -28,10 +28,17 @@ failure (see the printed error message).`,
 	RunE: runAdminMigrate,
 }
 
+func init() { addRecoveryKeyFlags(migrateCmd, &migrateRecoveryKeyFlags) }
+
 func runAdminMigrate(cmd *cobra.Command, args []string) error {
 	fmt.Println("Keyorix Server Admin: migrate")
 	fmt.Println("==============================")
 
+	// Before the config is read: a refused flag changes nothing.
+	recipient, err := checkRecoveryKeyFlags("migrate", migrateRecoveryKeyFlags, cmd.OutOrStdout(), cmd.ErrOrStderr())
+	if err != nil {
+		return err
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
@@ -61,6 +68,15 @@ func runAdminMigrate(cmd *cobra.Command, args []string) error {
 	// migrations are idempotent, so re-running migrate retries the record.
 	if err := auditAdminAction(cfg, "admin.migrate", "ran `keyorix-server admin migrate` — database migrated successfully"); err != nil {
 		return fmt.Errorf("the migrations were applied, but they are not recorded in the audit chain; re-run `keyorix-server admin migrate` to record them (it is idempotent): %w", err)
+	}
+
+	// The schema exists now: the first recovery key (ADR-108 Amendment 1, T7).
+	rk, err := installRecoveryKey(cfg, cmd.InOrStdin(), cmd.OutOrStdout(), migrateRecoveryKeyFlags, recipient)
+	if err != nil {
+		return fmt.Errorf("the migrations were applied and recorded, but no recovery key was stored: %w", err)
+	}
+	if rk == recoveryKeyNoTerminal {
+		fmt.Println("Next: " + recoveryKeyNextStep(ceremonyInContainer()))
 	}
 	return nil
 }

@@ -18,8 +18,6 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
-
 	"github.com/keyorixhq/keyorix/internal/config"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -104,17 +102,9 @@ func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
 	out := cmd.OutOrStdout()
 	// Every refusal below comes before the config is read, the lock is taken
 	// or a key is generated: a refused run changes nothing.
-	if rotateRecoveryKeyFile != "" && (rotateRecoveryKeyRecipient != "" || rotateRecoveryKeyOutput != "") {
-		return errors.New("recovery-key rotate: --recovery-key-file writes the plaintext key to a sheet, " + //nolint:staticcheck // ST1005: sentences an operator reads; the wording is ADR-108 Amendment 1's
-			"--recipient and --output write it age-encrypted. Use one of them.")
-	}
-	if rotateRecoveryKeyOutput != "" && rotateRecoveryKeyRecipient == "" {
-		return errors.New("--output requires --recipient: --output never writes the plaintext key to a file; " +
-			"for a plaintext recovery sheet use --recovery-key-file <path>")
-	}
-	// In a container the file the operator names must outlive it, on a TTY too:
-	// the key is delivered only there (#5384).
-	if err := refuseContainerLocalDestination(rotateRecoveryKeyFile, rotateRecoveryKeyOutput); err != nil {
+	flags := recoveryKeyFlags{file: rotateRecoveryKeyFile, recipient: rotateRecoveryKeyRecipient, output: rotateRecoveryKeyOutput}
+	recipient, err := checkRecoveryKeyFlags("recovery-key rotate", flags, out, cmd.ErrOrStderr())
+	if err != nil {
 		return err
 	}
 	// Without a terminal on both stdin and stdout nobody can read the key off
@@ -122,29 +112,7 @@ func runRotateRecoveryKey(cmd *cobra.Command, args []string) error {
 	// operator said: a sheet file or an age recipient (ADR-108 Amendment 1).
 	ceremony := rotateRecoveryKeyFile == "" && rotateRecoveryKeyRecipient == ""
 	if ceremony && (!stdinIsTerminal() || !outputIsTerminal(out)) {
-		return errors.New("recovery-key rotate: no terminal, so the key would land in a log or a pipe. " + //nolint:staticcheck // ST1005: sentences an operator reads; the wording is ADR-108 Amendment 1's
-			"Run it on a terminal, or add --recovery-key-file <path> (a 0600 file outside the data directory) " +
-			"or --recipient <age1pq1...>.")
-	}
-
-	// --recipient without --output prints the encrypted key: refuse an output
-	// that swallows it. A closed stdout is this case too, the Go runtime reopens
-	// it on the null device.
-	if rotateRecoveryKeyRecipient != "" && rotateRecoveryKeyOutput == "" && outputDiscards(out) {
-		return errors.New("recovery-key rotate: stdout is closed or a device that discards what is written, " + //nolint:staticcheck // ST1005: sentences an operator reads, like the refusal above
-			"so the encrypted key would be lost. Add --output <file>, or send stdout to a file or a pipe.")
-	}
-
-	// Parse the recipient before touching any state: a bad --recipient fails
-	// with the old key still valid (F8).
-	var recipient age.Recipient
-	if rotateRecoveryKeyRecipient != "" {
-		var rerr error
-		recipient, rerr = parseRecoveryKeyRecipient(rotateRecoveryKeyRecipient)
-		if rerr != nil {
-			return fmt.Errorf("--recipient: %w", rerr)
-		}
-		warnIfClassicalRecoveryKeyRecipient(cmd.ErrOrStderr(), recipient)
+		return errors.New("recovery-key rotate: no terminal, so the key would land in a log or a pipe. " + recoveryKeyNoTerminalHint) //nolint:staticcheck // ST1005: sentences an operator reads; the wording is ADR-108 Amendment 1's
 	}
 
 	cfg, err := loadConfig()
