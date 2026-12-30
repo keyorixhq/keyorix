@@ -17,11 +17,11 @@ import (
 // gRPC answer such a refusal by errors.Is(err, ErrPermissionDenied); the text is not a contract.
 const sodRefusalPhrase = "separation-of-duties violation"
 
-// untypedSoDRefusals returns the position of every string literal containing sodRefusalPhrase
+// untypedSoDRefusalLiterals returns the position of every string literal containing sodRefusalPhrase
 // that is not inside a wrapSoDPermissionDenied call (the helper that makes the error match
 // ErrSoDPermissionDenied and ErrPermissionDenied). A bare fmt.Errorf or errors.New with that
 // text would be a policy refusal that every transport answers as an internal fault.
-func untypedSoDRefusals(fset *token.FileSet, file *ast.File) []string {
+func untypedSoDRefusalLiterals(fset *token.FileSet, file *ast.File) []string {
 	var (
 		stack []ast.Node
 		bad   []string
@@ -63,7 +63,7 @@ func TestEverySoDRefusalIsTyped(t *testing.T) {
 	for _, f := range files {
 		file, err := parser.ParseFile(fset, f, nil, 0)
 		require.NoError(g, err)
-		bad = append(bad, untypedSoDRefusals(fset, file)...)
+		bad = append(bad, untypedSoDRefusalLiterals(fset, file)...)
 	}
 	require.Empty(g, bad, "separation-of-duties refusals not built inside wrapSoDPermissionDenied")
 }
@@ -80,7 +80,7 @@ func unrelated() error     { return fmt.Errorf("cannot x: policy name is empty")
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "calibration", src, 0)
 	require.NoError(t, err)
-	bad := untypedSoDRefusals(fset, file)
+	bad := untypedSoDRefusalLiterals(fset, file)
 	require.Len(t, bad, 2, "only the fmt.Errorf and errors.New spellings are untyped: %v", bad)
 	require.Contains(t, bad[0], ":3:")
 	require.Contains(t, bad[1], ":4:")
