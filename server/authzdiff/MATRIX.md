@@ -158,7 +158,8 @@ Population: 394 REST routes (216 in scope), 89 gRPC methods (47 in scope).
 | `ListPermissions` | Y |  | none |  | POST /api/v1/roles<br>PUT /api/v1/roles/{id} | — | no gRPC |
 | `ListSecretACLs` | Y |  | none |  | — | keyorix.v1.SecretService.GrantSecretACL | no REST |
 | `LogAuditCheckpointWritten` | Y |  | none |  | POST /api/v1/audit/checkpoint | keyorix.v1.AuditService.WriteAuditCheckpoint |  |
-| `LogAuthError` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
+| `LogAuthError` | Y |  | none |  | POST /auth/login | — | no gRPC |
+| `LogAuthErrorAfter` | Y |  | none |  | POST /auth/mfa/verify<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `LogAuthFailure` | Y |  | none |  | POST /auth/login | — | no gRPC |
 | `LogAuthLockoutUnavailable` | Y |  | none |  | POST /auth/login | — | no gRPC |
 | `LogAuthLogin` | Y |  | none |  | POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
@@ -188,11 +189,11 @@ Population: 394 REST routes (216 in scope), 89 gRPC methods (47 in scope).
 | `MoveSecret` | Y |  | typed | Authorize | POST /api/v1/secrets/{id}/move | — | no gRPC |
 | `OpenAccessReviewCampaign` | Y |  | none |  | POST /api/v1/projects/{id}/access-review/campaigns | — | no gRPC |
 | `PasswordExpired` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
-| `PatchSCIMGroup` | Y |  | untyped |  | PATCH /scim/v2/Groups/{id} | — | no gRPC |
+| `PatchSCIMGroup` | Y |  | typed |  | PATCH /scim/v2/Groups/{id} | — | no gRPC |
 | `PendingSetupStepsFor` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `PlaceLegalHold` | Y |  | typed |  | POST /api/v1/legal-hold | — | no gRPC |
 | `ProjectMembershipCounts` | Y |  | none |  | — | keyorix.v1.UserService.CreateUser<br>keyorix.v1.UserService.UpdateUser | no REST |
-| `ProvisionSCIMGroup` | Y |  | untyped |  | POST /scim/v2/Groups | — | no gRPC |
+| `ProvisionSCIMGroup` | Y |  | typed |  | POST /scim/v2/Groups | — | no gRPC |
 | `ProvisionSCIMUser` | Y |  | none |  | POST /scim/v2/Users | — | no gRPC |
 | `PurgeAuditLogs` | Y |  | none |  | POST /api/v1/admin/jobs/purge-audit-logs | — | no gRPC |
 | `PurgeOldSecretVersions` | Y |  | typed | Authorize | POST /api/v1/secrets/{id}/versions/purge-old | — | no gRPC |
@@ -219,7 +220,7 @@ Population: 394 REST routes (216 in scope), 89 gRPC methods (47 in scope).
 | `RemoveUserRole` | Y |  | none | guardLastProjectAdmin | DELETE /api/v1/user-roles | keyorix.v1.RoleService.RemoveRole |  |
 | `RenderSecretTemplate` | Y | Y | typed+untyped | Authorize | POST /api/v1/projects/{id}/secrets/render | — | no gRPC |
 | `RenewLease` | Y |  | typed |  | POST /api/v1/dynamic-secrets/leases/{leaseID}/renew | keyorix.v1.DynamicSecretService.RenewLease |  |
-| `ReplaceSCIMGroup` | Y |  | untyped |  | PATCH /scim/v2/Groups/{id}<br>PUT /scim/v2/Groups/{id} | — | no gRPC |
+| `ReplaceSCIMGroup` | Y |  | typed |  | PATCH /scim/v2/Groups/{id}<br>PUT /scim/v2/Groups/{id} | — | no gRPC |
 | `RequestMFAReset` | Y |  | none | Authorize | POST /api/v1/mfa-reset-requests | — | no gRPC |
 | `RequestPasswordReset` | Y |  | none |  | POST /auth/password-reset | — | no gRPC |
 | `RequestProjectAccess` | Y |  | typed |  | POST /api/v1/projects/{id}/access-requests | — | no gRPC |

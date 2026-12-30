@@ -5573,7 +5573,7 @@
       "core_entries": [
         "AdmitLoginAttempt",
         "IsLoginRateLimited",
-        "LogAuthError",
+        "LogAuthErrorAfter",
         "LogAuthLogin",
         "LoginLockoutStatusFor",
         "MFAUpgradeGraceStatus",
@@ -5752,7 +5752,7 @@
         "AdmitLoginAttempt",
         "FinishWebAuthnLoginPending",
         "IsLoginRateLimited",
-        "LogAuthError",
+        "LogAuthErrorAfter",
         "LogAuthLogin",
         "MFAUpgradeGraceStatus",
         "PasswordExpired",
@@ -5785,7 +5785,7 @@
         "AdmitLoginAttempt",
         "FinishWebAuthnPasswordlessLoginPending",
         "IsLoginRateLimited",
-        "LogAuthError",
+        "LogAuthErrorAfter",
         "LogAuthLogin",
         "LogAuthNotEvaluated",
         "MFAUpgradeGraceStatus",
@@ -9757,7 +9757,19 @@
     {
       "core": "LogAuthError",
       "rest": [
-        "POST /auth/login",
+        "POST /auth/login"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
+    },
+    {
+      "core": "LogAuthErrorAfter",
+      "rest": [
         "POST /auth/mfa/verify",
         "POST /auth/webauthn/login/finish",
         "POST /auth/webauthn/passwordless/finish"
@@ -9765,7 +9777,7 @@
       "grpc": null,
       "mutating": true,
       "secret_reading": false,
-      "reached_by_all_ops": 4,
+      "reached_by_all_ops": 3,
       "infra": false,
       "guards": null,
       "core_refusal": "none"
@@ -10192,7 +10204,7 @@
       "reached_by_all_ops": 1,
       "infra": false,
       "guards": null,
-      "core_refusal": "untyped"
+      "core_refusal": "typed"
     },
     {
       "core": "PendingSetupStepsFor",
@@ -10314,7 +10326,7 @@
       "reached_by_all_ops": 1,
       "infra": false,
       "guards": null,
-      "core_refusal": "untyped"
+      "core_refusal": "typed"
     },
     {
       "core": "ProvisionSCIMUser",
@@ -10715,7 +10727,7 @@
       "reached_by_all_ops": 2,
       "infra": false,
       "guards": null,
-      "core_refusal": "untyped"
+      "core_refusal": "typed"
     },
     {
       "core": "RequestMFAReset",
