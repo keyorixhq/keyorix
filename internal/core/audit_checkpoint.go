@@ -863,16 +863,17 @@ func describeAuditCount(chained, purged int64, suffix string) string {
 // the external anchor and the anchor publication follow only after the commit,
 // still inside the caller's WithAuditCheckpointLock.
 func (c *KeyorixCore) commitAuditCheckpoint(ctx context.Context, cp *models.AuditCheckpoint) error {
-	return c.commitAuditCheckpointWith(ctx, cp, nil)
+	return c.commitAuditCheckpointWith(ctx, cp, c.sealBinding(), nil, nil)
 }
 
-// commitAuditCheckpointWith is commitAuditCheckpoint with extra run in the
-// same transaction after the mark (nil: nothing). extra must use tx only;
-// its error rolls the checkpoint and the mark back with it. The deployment
-// mint (audit_deployment_mint.go) writes its row, marker and re-signed
-// artifacts through it.
-func (c *KeyorixCore) commitAuditCheckpointWith(ctx context.Context, cp *models.AuditCheckpoint, extra func(tx storage.Storage) error) error {
-	bind := c.sealBinding()
+// commitAuditCheckpointWith is commitAuditCheckpoint signing the mark under
+// bind, with extra run in the same transaction after the mark (nil: nothing)
+// and committed run right after the commit, before anything that follows it
+// (nil: nothing). extra must use tx only; its error rolls the checkpoint and
+// the mark back with it. The deployment mint (audit_deployment_mint.go) writes
+// its row, marker and re-signed artifacts through it, under the id it has not
+// committed yet, and makes that id the process's in committed.
+func (c *KeyorixCore) commitAuditCheckpointWith(ctx context.Context, cp *models.AuditCheckpoint, bind auditSealBinding, extra func(tx storage.Storage) error, committed func()) error {
 	sig, err := c.signCheckpointUnder(cp, bind)
 	if err != nil {
 		return fmt.Errorf("%w: the high-water mark at %d events cannot be signed: %w", ErrAuditCheckpointRefused, cp.ChainedEvents, err)
@@ -892,6 +893,9 @@ func (c *KeyorixCore) commitAuditCheckpointWith(ctx context.Context, cp *models.
 		return nil
 	}); err != nil {
 		return err
+	}
+	if committed != nil {
+		committed()
 	}
 	c.settleAuditHighWater(ctx, cp, bind, val, bumpTo, wrote)
 	// Best-effort external anchor (RFC 3161) — never fails the checkpoint write.

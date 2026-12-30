@@ -337,7 +337,7 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// already-authorized principal hammering expensive endpoints (e.g. the
 		// deployment-wide compliance-posture/secrets-inventory-export handlers), not
 		// an authorization boundary. Runs right after Authentication so the
-		// principal is resolved. No-op unless server.http.ratelimit.enabled is set.
+		// principal is resolved. On by default (applyRateLimitDefaults); a no-op only if ratelimit.enabled is false.
 		r.Use(customMiddleware.PrincipalRateLimit(cfg.Server.HTTP.RateLimit))
 		// Double-submit CSRF check for cookie-authenticated state-changing requests
 		// (Phase 1 auth-cookie migration) — no-op for Bearer-only callers (PATs,

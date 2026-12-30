@@ -406,7 +406,12 @@ func (c *KeyorixCore) persistAuditRetentionAnchor(ctx context.Context, tx storag
 // with brk, else v3 when bound, else v2). The caller has checked
 // AuditCheckpointsAvailable.
 func (c *KeyorixCore) signedAuditRetentionAnchorValue(rowID uint, prevHash, entryHash string, purged int64, brk *storage.AuditPurgedBreak, pubSince uint) string {
-	dep := c.sealBinding().DeploymentID
+	return c.signedAuditRetentionAnchorValueUnder(c.sealBinding().DeploymentID, rowID, prevHash, entryHash, purged, brk, pubSince)
+}
+
+// signedAuditRetentionAnchorValueUnder is signedAuditRetentionAnchorValue
+// naming deployment dep ("" for unbound) instead of this process's id.
+func (c *KeyorixCore) signedAuditRetentionAnchorValueUnder(dep string, rowID uint, prevHash, entryHash string, purged int64, brk *storage.AuditPurgedBreak, pubSince uint) string {
 	if pubSince != 0 {
 		b := purgedBreakOrNone(brk)
 		sig := c.signRetentionAnchorV4PWithVersion(dep, rowID, prevHash, entryHash, purged, b, pubSince, c.auditCkptKeyVersion)
