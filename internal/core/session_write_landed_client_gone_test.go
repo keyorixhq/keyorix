@@ -111,9 +111,10 @@ func TestSessionWriteLanded_ClientGoneSetupConsumeLandedIsRevoked(t *testing.T) 
 		cancel()
 
 		session := &models.Session{UserID: 1, SessionToken: token}
-		landed := c.setupConsumeLanded(ctx, 1, "1.2.3.4", session, nil, errInjectedLostAck)
+		landing, delivered := c.setupConsumeLanded(ctx, 1, "1.2.3.4", session, nil, errInjectedLostAck)
 
-		assert.False(t, landed, "a session the gone client can never receive is not delivered")
+		assert.False(t, delivered, "a session the gone client can never receive is not delivered")
+		assert.Equal(t, writeLanded, landing, "but its transaction did commit (setup_consume_landing_test.go)")
 		assert.Equal(t, before, liveSessionsOf(t, st, 1), "and it is deleted")
 		assert.EqualValues(t, 1, auditCount(t, st.DB(), EventUndeliveredSessionRevoked))
 		assert.Zero(t, auditCount(t, st.DB(), EventUndeliveredSessionUnresolved))
