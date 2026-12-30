@@ -62,7 +62,7 @@ PG_CPUS="${PG_CPUS:-$SERVER_CPUS}"
 record_env() {
   {
     echo "date_utc=$(date -u +%FT%TZ)"
-    echo "repo_sha=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "repo_sha=${REPO_SHA:-$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)}"
     echo "repo_dirty=$(git -C "$REPO" status --porcelain 2>/dev/null | grep -c . || true)"
     echo "kernel=$(uname -r)"
     echo "cpus=$NCPU model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)"
@@ -94,7 +94,7 @@ export KXB_ADMIN_PASSWORD KXB_BOOTSTRAP_TOKEN
 
 # ------------------------------------------------------------------ build
 build() {
-  local sha; sha=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo nogit)
+  local sha; sha=${REPO_SHA:-$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo nogit)}
   if [ -x "$OUT/bin/keyorix-server" ] && [ "$(cat "$OUT/bin/.sha" 2>/dev/null)" = "$sha" ]; then
     return 0
   fi

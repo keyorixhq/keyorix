@@ -106,7 +106,7 @@ func (a *api) do(ctx context.Context, method, path string, body any, extra map[s
 	if err != nil {
 		return 0, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	return resp.StatusCode, b, err
 }
@@ -279,10 +279,8 @@ func createSecrets(a *api, pid, eid int64, n int) ([]int64, error) {
 	var wg sync.WaitGroup
 	prefix := "bench-" + randHex(3)
 	for i := range n {
-		wg.Add(1)
 		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
 			var s struct {
 				ID int64 `json:"id"`
@@ -296,7 +294,7 @@ func createSecrets(a *api, pid, eid int64, n int) ([]int64, error) {
 				return
 			}
 			ids[i] = s.ID
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)
@@ -400,9 +398,7 @@ func runLoad(args []string) error {
 	per := make([][]sample, *clients)
 	var wg sync.WaitGroup
 	for w := range *clients {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			rng := mrand.New(mrand.NewPCG(uint64(w)+1, uint64(start.UnixNano())))
 			// Disjoint write slice: secrets w, w+C, w+2C, ...
 			var mine []int64
@@ -438,7 +434,7 @@ func runLoad(args []string) error {
 				}
 			}
 			per[w] = buf
-		}()
+		})
 	}
 	wg.Wait()
 
