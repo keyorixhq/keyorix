@@ -3,7 +3,7 @@
 - **The refusal says what happened and what to do.** It names the key-id, the version and release date of the previous import, why nothing vouches for it (no install-state record, one written by an older CLI, tracking off, or a record that does not match), and the way out: a new, empty `--dest` (same path: `--reset-install-state --installed-version <running version>`).
 
 ### Changed
-- **Import one bundle with this release into each `--dest` before you retire an update key.** A `--dest` last imported by an older CLI has an install-state record without the pin. After the rotation its next import is still refused, as before, but now with the message above. See `docs/upgrading.d/bundle-import-after-key-rotation.md`.
+- **Import one bundle with this release into each `--dest` before you retire an update key.** A `--dest` last imported by an older CLI has an install-state record without the pin. After the rotation its next import is still refused, as before, but now with the message above. See the section "`bundle import` keeps working after the update signing key is rotated" in `docs/UPGRADING.md`.
 
 ### Added
 - `trust.KeyRegistry.AddValidUntil` adds a key with a last valid day, as an embedded `keyID=base64@YYYY-MM-DD` entry does.
