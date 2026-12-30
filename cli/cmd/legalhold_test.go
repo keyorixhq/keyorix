@@ -34,7 +34,8 @@ func TestRunLegalHoldStatus_Active_MatchesOldCLIOutputShape(t *testing.T) {
 			t.Fatalf("legal-hold status: %v", err)
 		}
 	})
-	if !containsAll(out, "LEGAL HOLD ACTIVE (id=2) since 2026-01-01T00:00:00Z", "Reason: litigation X") {
+	if !containsAll(out, "LEGAL HOLD ACTIVE (id=2) since 2026-01-01T00:00:00Z", "Reason: litigation X") ||
+		!containsAll(out, legalHoldBlockedJobs...) {
 		t.Fatalf("output missing expected fields: %q", out)
 	}
 }
@@ -52,7 +53,7 @@ func TestRunLegalHoldStatus_None_MatchesOldCLIOutputShape(t *testing.T) {
 			t.Fatalf("legal-hold status: %v", err)
 		}
 	})
-	if !containsAll(out, "No legal hold is active. Purge jobs run normally.") {
+	if !containsAll(out, "No legal hold is active. Retention purges and the JIT-expiry sweep run normally.") {
 		t.Fatalf("output = %q", out)
 	}
 }
@@ -75,7 +76,7 @@ func TestRunLegalHoldPlace_MatchesOldCLIOutputShape(t *testing.T) {
 			t.Fatalf("legal-hold place: %v", err)
 		}
 	})
-	if !containsAll(out, "Legal hold placed (id=9). All purge jobs are now blocked until lifted.") {
+	if !containsAll(out, "Legal hold placed (id=9). Blocked until lifted: ") || !containsAll(out, legalHoldBlockedJobs...) {
 		t.Fatalf("output = %q", out)
 	}
 }
@@ -104,7 +105,7 @@ func TestRunLegalHoldLift_MatchesOldCLIOutputShape(t *testing.T) {
 	if calledMethod != http.MethodDelete || calledPath != "/api/v1/legal-hold" {
 		t.Fatalf("called = %s %s", calledMethod, calledPath)
 	}
-	if !containsAll(out, "Legal hold lifted. Purge jobs will resume on their next tick.") {
+	if !containsAll(out, "Legal hold lifted. These jobs resume on their next tick: ") || !containsAll(out, legalHoldBlockedJobs...) {
 		t.Fatalf("output = %q", out)
 	}
 }
