@@ -822,6 +822,7 @@ type AuthCredential string
 const (
 	AuthCredentialPassword AuthCredential = "password"
 	AuthCredentialPasskey  AuthCredential = "passkey"
+	AuthCredentialMFA      AuthCredential = "MFA code"
 )
 
 // LogAuthErrorAfter is LogAuthError for a login whose matched credential was not

@@ -66,7 +66,6 @@ import (
 	"fmt"
 	"log"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -155,9 +154,12 @@ const (
 )
 
 // ClassifySecretReadDenial maps an error returned by a value read onto its
-// reason class. The secret-state refusals (ERRMAP-1) match by sentinel; the
-// rest by the fixed texts core's permission and lookup errors carry (the same
-// texts every transport already branches on).
+// reason class, by sentinel only (errors.Is): the secret-state refusals
+// (ERRMAP-1), the classification gate (ErrClassificationGateDenied), every other
+// authorization refusal (ErrPermissionDenied) and a positive not-found. The
+// message text decides nothing: an error that merely says "permission denied" is
+// an internal error, and so is a gate's "could not verify" storage failure,
+// which is not a refusal.
 func ClassifySecretReadDenial(err error) SecretReadDenialReason {
 	switch {
 	case errors.Is(err, ErrSecretValueNotReleasedToAgent):
@@ -179,13 +181,10 @@ func ClassifySecretReadDenial(err error) SecretReadDenialReason {
 	case IsStorageReadUnavailable(err):
 		// A read fault is a failed read, not a verdict on the secret.
 		return SecretReadDeniedInternalError
-	}
-	msg := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(msg, "is restricted:"):
+	case errors.Is(err, ErrClassificationGateDenied):
+		// Before ErrPermissionDenied: a gate refusal matches both.
 		return SecretReadDeniedClassificationGate
-	case strings.Contains(msg, "permission denied"), strings.Contains(msg, "insufficient permissions"),
-		strings.Contains(msg, "access denied"), strings.Contains(msg, "not authorized"):
+	case errors.Is(err, ErrPermissionDenied):
 		return SecretReadDeniedForbidden
 	case isPositiveNotFound(err):
 		return SecretReadDeniedNotFound
