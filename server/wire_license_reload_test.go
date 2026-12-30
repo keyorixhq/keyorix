@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/license"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
 	"github.com/keyorixhq/keyorix/pkg/trust"
+	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
 // LICENSE-HARDEN-1 F6: the licence file is re-read every license.ClockMarkInterval; a
@@ -153,4 +155,29 @@ func TestLicenseFileReload_ReadFaultKeepsLicence(t *testing.T) {
 	assert.False(t, r.reload())
 	assert.True(t, r.gate.HasFeature(licenseverify.FeatureBilling))
 	assert.Contains(t, (*logs)[0], "permission denied")
+}
+
+// TestLicenseFileTick_ReloadsThenRecordsFingerprint: one run of the license_file job picks up
+// a replaced licence and records the new licence's fingerprint (F6 then F7); a storage fault
+// is a job failure that leaves the reloaded licence in use.
+func TestLicenseFileTick_ReloadsThenRecordsFingerprint(t *testing.T) {
+	tok, reg := grantingLicence(t)
+	r, path, _ := reloaderOver(t, tok, reg)
+	renewed := secondLicence(t, reg)
+	require.NoError(t, os.WriteFile(path, []byte(renewed), 0o600))
+	store := &clockMarkStore{}
+	job := &licenseFingerprintJob{keeper: license.NewFingerprintKeeper(store), gate: r.gate}
+
+	var outcome middleware.SchedulerOutcome
+	captureLicenseLog(t, func() { outcome = licenseFileTick(context.Background(), r, job) })
+	assert.Equal(t, middleware.SchedulerSuccess, outcome)
+	assert.Equal(t, renewed, r.gate.Token())
+	want := license.FingerprintOf(renewed, r.gate.Status())
+	assert.Contains(t, store.val, want.TokenSHA256, "the fingerprint recorded is the reloaded licence's")
+	assert.NotContains(t, store.val, renewed, "never the token itself")
+
+	failing := &licenseFingerprintJob{keeper: license.NewFingerprintKeeper(&clockMarkStore{readErr: errors.New("database is down")}), gate: r.gate}
+	captureLicenseLog(t, func() { outcome = licenseFileTick(context.Background(), nil, failing) })
+	assert.Equal(t, middleware.SchedulerFailure, outcome)
+	assert.True(t, r.gate.HasFeature(licenseverify.FeatureBilling))
 }

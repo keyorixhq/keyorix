@@ -78,6 +78,13 @@ func wireLicenseGate(cw *coreWiring) error {
 	if p := strings.TrimSpace(cfg.License.Path); p != "" {
 		licenseFile.Store(&licenseFileReloader{path: p, gate: gate, reg: reg, content: token, read: readLicenseToken, logf: log.Printf})
 	}
+	if cw.store != nil {
+		fp := license.NewFingerprintKeeper(cw.store)
+		ctx, cancel := context.WithTimeout(context.Background(), licenseClockMarkStartTimeout)
+		_ = fp.Observe(ctx, license.FingerprintOf(gate.Token(), gate.Status())) // a fault is logged; the boot goes on
+		cancel()
+		licenseFingerprint.Store(&licenseFingerprintJob{keeper: fp, gate: gate})
+	}
 	return nil
 }
 
@@ -92,6 +99,19 @@ func buildLicenseGate(cfg *config.Config, token string, reg *trust.KeyRegistry) 
 // licenseFile is the reloader wireLicenseGate built when license.path is set;
 // startLicenseClockScheduler runs it every license.ClockMarkInterval.
 var licenseFile atomic.Pointer[licenseFileReloader]
+
+// licenseFingerprint is the replica-agreement check wireLicenseGate built when storage is
+// wired (F7); it runs on the same interval, after the reload.
+var licenseFingerprint atomic.Pointer[licenseFingerprintJob]
+
+type licenseFingerprintJob struct {
+	keeper *license.FingerprintKeeper
+	gate   *license.Gate
+}
+
+func (j *licenseFingerprintJob) observe(ctx context.Context) error {
+	return j.keeper.Observe(ctx, license.FingerprintOf(j.gate.Token(), j.gate.Status()))
+}
 
 // licenseFileReloader re-reads the licence file so a renewed or replaced licence is used
 // without a restart (FABLE-INFOSEC-LICENSE-1 F6). Rules, each enforced in reload:
