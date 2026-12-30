@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("path \"x\" { capabilities = [\"a\\\"b\", {zz} , \"c\"] }")
