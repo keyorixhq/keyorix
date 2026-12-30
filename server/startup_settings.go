@@ -69,7 +69,10 @@ func warnHTTPOnlySettingsUnderGRPC(cfg *config.Config) {
 // construction, with no per-entry call site that could forget to wire one in.
 func warnInsecureSettingsInEffect(cfg *config.Config) {
 	for _, s := range config.InsecureSettingsRegistry {
-		if s.InEffect(cfg) {
+		// A weak state the server refuses to start in (its opt-out key is unset) is
+		// not in effect: the refusal that follows says so, and a warning here would
+		// contradict it.
+		if s.InEffect(cfg) && s.PendingOptIn(cfg) == "" {
 			log.Print(insecureSettingWarning(s, cfg))
 		}
 	}
