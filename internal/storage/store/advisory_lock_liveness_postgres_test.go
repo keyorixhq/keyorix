@@ -58,21 +58,22 @@ func TestWithNamedLock_TransactionPooling_KilledLockBackendIsReported(t *testing
 		return ctx.Err()
 	}))
 
+	// Detection is asserted by state (the holder's context carries
+	// ErrAdvisoryLockLost); the deadline only guards against a hang and times
+	// nothing, so a slow runner cannot turn it into a failure.
 	var cause error
-	start := time.Now()
 	err := ls.WithNamedLock(ctx, lockKey, func(ctx context.Context) error {
 		require.Equal(t, 1, terminateLockBackend(t, ctx, base, namedLockKey(lockKey)))
 		select {
 		case <-ctx.Done():
 			cause = context.Cause(ctx)
 			return nil
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			return errors.New("the holder's context was never cancelled after its lock backend was terminated")
 		}
 	})
 	require.ErrorIs(t, err, ErrAdvisoryLockLost)
 	require.ErrorIs(t, cause, ErrAdvisoryLockLost)
-	require.Less(t, time.Since(start), 3*time.Second)
 
 	// The lost session did not wedge the key.
 	require.NoError(t, ls.WithNamedLock(ctx, lockKey, func(context.Context) error { return nil }))

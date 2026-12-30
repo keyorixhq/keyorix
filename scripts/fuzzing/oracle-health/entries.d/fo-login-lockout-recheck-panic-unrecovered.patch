@@ -1,0 +1,19 @@
+diff --git a/internal/core/login_lockout.go b/internal/core/login_lockout.go
+index 989be5709..c885d10a9 100644
+--- a/internal/core/login_lockout.go
++++ b/internal/core/login_lockout.go
+@@ -308,14 +308,6 @@ func (c *KeyorixCore) recheckLoginLockFailClosed(ctx context.Context, user *mode
+ // credential only: the status code was the credential oracle.
+ func (c *KeyorixCore) recheckLoginLockTx(ctx context.Context, user *models.User, lockErr *error) (err error) {
+ 	uid := user.ID
+-	defer func() {
+-		if r := recover(); r != nil {
+-			log.Printf("SECURITY: login lock re-check for user %d panicked after the credential matched; "+
+-				"denying it as a post-verdict fault: %v\n%s", uid, panicText(r), debug.Stack())
+-			*lockErr = nil
+-			err = fmt.Errorf("%w: lock re-check for user %d: %v", ErrLoginWritePanicked, uid, panicText(r))
+-		}
+-	}()
+ 	return c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+ 		u, err := tx.LockUserForUpdate(ctx, uid)
+ 		if err != nil {
