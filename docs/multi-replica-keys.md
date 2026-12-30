@@ -258,29 +258,124 @@ Secret and its key set is in your key backups.
 Every key-changing command needs every replica stopped: it takes the presence lock exclusively,
 `--force` cannot override that in `database` mode, and the command refuses while any replica runs.
 The replicas' key directory is read-only, so the command runs in a **workspace**: a writable
-directory on durable storage (the admin workstation's disk, or a PVC of a maintenance pod),
+directory on durable storage (a PVC of a maintenance pod, or the admin workstation's disk),
 **never an `emptyDir`**. After a DEK rotation commits, the workspace briefly holds the only copy of
 the new DEK. Each rotation ends in a **new** Secret with a new name; the Secret the replicas used
 is never edited, so it stays intact until the new key set is verified.
 
-DEK rotation (`admin encryption rotate`):
+**Run the admin command inside the cluster.** The command connects to the release's database.
+With the chart's bundled PostgreSQL, the chart's NetworkPolicy admits only the release's server
+pods (`app.kubernetes.io/instance: <release>`, `app.kubernetes.io/component: server`) on port
+5432, so a connection from anywhere else is dropped. That includes `kubectl port-forward` from a
+workstation and a NodePort (#5994). Do not delete or widen that policy, and do not lower
+`ssl_mode`, to get through. Run the command in a **maintenance pod** instead: the release's
+server image, the server's two labels, the release's auth Secret mounted as files, and the
+workspace on a PVC. Start it only while the Deployment is at 0, and delete it before any replica
+starts: with the server's labels it would otherwise join the server Service. An external
+database (`postgresql.enabled=false`) is reached from wherever your network allows; the steps are
+the same with that host in the workspace config.
 
-1. `kubectl get secret keyorix-keys-1 -n keyorix -o yaml > current.yaml` (0600; or use your
-   backup copy), then
-   `keyorix-server admin encryption key-secret unpack --in current.yaml --dir ws`.
-   `unpack` refuses a non-empty directory.
-2. Scale to 0: `kubectl scale deploy/<release>-keyorix-server -n keyorix --replicas=0` and wait
+The maintenance pod (`<release>` = `keyorix`, namespace `keyorix`; the image is the one the
+Deployment runs, `kubectl get deploy/keyorix-keyorix-server -n keyorix -o jsonpath='{..image}'`):
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: keyorix-rotation-ws, namespace: keyorix}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 64Mi}}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: keyorix-maint
+  namespace: keyorix
+  labels:
+    app.kubernetes.io/instance: keyorix
+    app.kubernetes.io/component: server
+    keyorix.io/role: maintenance
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: admin
+      image: <the Deployment's server image>
+      command: ["sleep", "3600"]
+      workingDir: /ws
+      env:
+        - {name: HOME, value: /ws}
+        - {name: KEYORIX_DB_PASSWORD_FILE, value: /run/secrets/keyorix/db-password}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      volumeMounts:
+        - {name: ws, mountPath: /ws}
+        - {name: auth, mountPath: /run/secrets/keyorix, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - name: ws
+      persistentVolumeClaim: {claimName: keyorix-rotation-ws}
+    - name: auth
+      secret:
+        secretName: <auth.existingSecret, or keyorix-keyorix>
+        defaultMode: 0440
+        items:
+          - {key: KEYORIX_MASTER_PASSWORD, path: master-password}
+          - {key: KEYORIX_DB_PASSWORD, path: db-password}
+    - name: tmp
+      emptyDir: {sizeLimit: 16Mi}
+```
+
+The workspace config, `keyorix.yaml`, holds the release's database settings (the chart's
+values: the PostgreSQL Service, `ssl_mode: require`) and relative key paths. Relative key paths
+resolve against the config file's directory, so it goes into the workspace `/ws/ws`, beside the
+key files, after the unpack (#4249):
+
+```yaml
+environment: production
+storage:
+  type: postgres
+  database: {host: keyorix-keyorix-postgresql, port: "5432", name: keyorix, user: keyorix, ssl_mode: require}
+  encryption: {enabled: true, dek_path: data.key, salt_path: kek.salt, key_dir_lock: database}
+```
+
+DEK rotation (`admin encryption rotate`), with `M='kubectl exec -i -n keyorix keyorix-maint --'`:
+
+1. Scale to 0: `kubectl scale deploy/keyorix-keyorix-server -n keyorix --replicas=0` and wait
    for the pods to be gone.
-3. In `ws`, with a config whose `dek_path`/`salt_path` are `data.key`/`kek.salt`, the database
-   settings of the release (reachable, for example via `kubectl port-forward`) and
-   `key_dir_lock: database`: `keyorix-server admin encryption rotate --confirm`.
-4. `keyorix-server admin encryption key-secret export --name keyorix-keys-2 --namespace keyorix --out keyorix-keys-2.yaml`,
-   then `kubectl create -f keyorix-keys-2.yaml`. Store it with your key backups now.
-5. `helm upgrade ... --reuse-values --set server.keysSecret.name=keyorix-keys-2`. The pod template
+2. `kubectl apply -f` the PVC and the pod above and wait for the pod to be Ready.
+3. Unpack the live Secret into the workspace; the key material goes through the pipe, never
+   through a file on the workstation:
+   `kubectl get secret keyorix-keys-1 -n keyorix -o yaml | $M /app/keyorix-server admin encryption key-secret unpack --in - --dir /ws/ws`.
+   `unpack` refuses a non-empty directory. Then write the workspace config beside the keys:
+   `$M sh -c 'umask 077 && cat >/ws/ws/keyorix.yaml' < keyorix.yaml`.
+4. Rotate: `$M sh -c 'cd /ws/ws && exec /app/keyorix-server admin encryption rotate --confirm --passphrase-file /run/secrets/keyorix/master-password --config keyorix.yaml'`.
+5. Export the new Secret into the workspace (inside a pod `--out -` is refused: stdout there is
+   the pod log), copy it to the workstation (0600) and create it:
+   `$M sh -c 'cd /ws/ws && exec /app/keyorix-server admin encryption key-secret export --passphrase-file /run/secrets/keyorix/master-password --name keyorix-keys-2 --namespace keyorix --out /ws/keyorix-keys-2.yaml --config keyorix.yaml'`,
+   `(umask 077 && $M cat /ws/keyorix-keys-2.yaml > keyorix-keys-2.yaml)`,
+   then `$M rm /ws/keyorix-keys-2.yaml` and `kubectl create -f keyorix-keys-2.yaml`. Its `keyorix.io/dek-fingerprint` must differ
+   from `keyorix-keys-1`'s. Store it with your key backups now.
+6. `kubectl delete pod keyorix-maint -n keyorix` (keep the PVC), then
+   `helm upgrade ... --reuse-values --set server.keysSecret.name=keyorix-keys-2`. The pod template
    changes, so the Deployment rolls out new pods at the release's replica count.
-6. Verify: pods Ready, a secret read, `keyorix-server admin verify-audit`. Then wipe `ws`. Keep
-   `keyorix-keys-1` (or its manifest) as long as you keep database backups taken before the
-   rotation: they need the old DEK.
+7. Verify: pods Ready, a secret read, and the audit chain: scale to 0 once more, start the
+   maintenance pod on a fresh workspace unpacked from `keyorix-keys-2` (`$M rm -rf /ws/ws` first,
+   then step 3 with `keyorix-keys-2`), and run
+   `admin audit export-checkpoint-key --output /ws/checkpoint.key` then
+   `admin verify-audit --checkpoint-key-file /ws/checkpoint.key` (both with
+   `--config keyorix.yaml` in `/ws/ws`): `Verdict: VALID`. Delete the pod, scale back up.
+8. Delete the PVC (`kubectl delete pvc keyorix-rotation-ws -n keyorix`). Keep `keyorix-keys-1`
+   (or its manifest) as long as you keep database backups taken before the rotation: they need
+   the old DEK.
+
+`scripts/k8s-e2e/multi-replica-secret.sh` runs exactly these steps on kind.
 
 No replica can write under a stale DEK during this: the rotation commits the new DEK epoch in the
 same transaction as the re-encryption (#3344, merged), a pod that starts with the old Secret
@@ -291,7 +386,8 @@ and its INSERT on a replica whose presence lock was bypassed or lost (STORAGE-3 
 binaries older than the DEK epoch. Upgrade every replica before the first rotation.
 
 Master password change (`admin encryption rotate-kek`): the same steps with
-`rotate-kek --confirm` and `--new-passphrase-file` in step 3. The DEK, and so the DEK epoch, is
+`rotate-kek --confirm` and `--new-passphrase-file` in step 4 (put the new password file in the
+workspace through `kubectl exec -i` stdin, 0600, and delete it afterwards). The DEK, and so the DEK epoch, is
 unchanged; `data.key` and `kek.salt` change. Create the new auth Secret as well (a new name, same
 keys, the new `KEYORIX_MASTER_PASSWORD`; `kubectl create secret generic --from-file=...`, never
 `--from-literal`) and switch both names in one `helm upgrade`
@@ -312,14 +408,14 @@ deployed through Helm yet.
 
 | Crash during | State | Recovery |
 |---|---|---|
-| 1–2 | nothing changed | start again; scale back up if needed |
-| 3, before the sweep commits | the database is under the old DEK (one transaction, rolled back); `ws` may hold `data.key.pending` | run a key writer in `ws` again (`upgrade-aad` changes nothing else; or `rotate --confirm`): its crash recovery discards the uncommitted pending file. Or start over. Replicas on `keyorix-keys-1` start normally. |
-| 3, after the sweep committed, before the rename | rows, epoch and redo marker under the **new** DEK; `ws/data.key.pending` is the **only copy** of it | do not delete `ws`, do not unpack over it (refused). Run `keyorix-server admin encryption upgrade-aad` in `ws`: its crash recovery promotes the pending DEK. Then step 4. Replicas started meanwhile with `keyorix-keys-1` are refused (epoch) and leave the rotation's redo marker alone (`INV-ENCRYPTION-redo-marker-kept-for-the-pending-keydir`; before HA-SECRET-KEYS-1 such a start removed it and the next recovery in `ws` discarded the new DEK). `keyorix-server admin backup` from any key directory that still holds the old key set is refused ("a DEK rotation committed its re-encryption sweep"), with no archive written and no key file changed: its archive would restore, but no server could start on it and nothing in it would decrypt (#4104). Finish the rotation in `ws`, distribute the new key set (steps 4–5), then back up. In `ws` itself the backup is refused on `data.key.pending`. |
-| 3, after the rename | `ws/data.key` is the new DEK | step 4 (`export` refuses while a `.pending` file is present) |
-| 4 | `ws` holds the new key set; the Secret may not exist yet | run `export` / `kubectl create` again (`--out` refuses an existing file: choose a new name) |
-| 5 | some pods on each Secret | pods on `keyorix-keys-1` are refused (epoch); finish the `helm upgrade`. A `helm rollback` to the old revision points at the old Secret and is refused the same way: never a stale write |
+| 1–3 | nothing changed | start again (delete the maintenance pod first); scale back up if needed |
+| 4, before the sweep commits | the database is under the old DEK (one transaction, rolled back); `ws` may hold `data.key.pending` | run a key writer in `ws` again (`upgrade-aad` changes nothing else; or `rotate --confirm`): its crash recovery discards the uncommitted pending file. Or start over. Replicas on `keyorix-keys-1` start normally. |
+| 4, after the sweep committed, before the rename | rows, epoch and redo marker under the **new** DEK; `ws/data.key.pending` is the **only copy** of it | do not delete `ws` (the PVC), do not unpack over it (refused). Run `keyorix-server admin encryption upgrade-aad` in `ws`: its crash recovery promotes the pending DEK. Then step 5. Replicas started meanwhile with `keyorix-keys-1` are refused (epoch) and leave the rotation's redo marker alone (`INV-ENCRYPTION-redo-marker-kept-for-the-pending-keydir`; before HA-SECRET-KEYS-1 such a start removed it and the next recovery in `ws` discarded the new DEK). `keyorix-server admin backup` from any key directory that still holds the old key set is refused ("a DEK rotation committed its re-encryption sweep"), with no archive written and no key file changed: its archive would restore, but no server could start on it and nothing in it would decrypt (#4104). Finish the rotation in `ws`, distribute the new key set (steps 5–6), then back up. In `ws` itself the backup is refused on `data.key.pending`. |
+| 4, after the rename | `ws/data.key` is the new DEK | step 5 (`export` refuses while a `.pending` file is present) |
+| 5 | `ws` holds the new key set; the Secret may not exist yet | run `export` / `kubectl create` again (`--out` refuses an existing file: choose a new name) |
+| 6 | some pods on each Secret | pods on `keyorix-keys-1` are refused (epoch); finish the `helm upgrade`. A `helm rollback` to the old revision points at the old Secret and is refused the same way: never a stale write |
 | `rotate-kek`, before its key files commit | the DEK is unchanged; the database holds the audit key transition and `kek.epoch.next` for the new KEK, but its KEK epoch is still the old one, so the old key Secret + old password still start | discard `ws` and start over from the current key Secret (the next `rotate-kek` replaces both records) |
-| `rotate-kek`, after its key files commit | `ws` holds the new pair; the KEK epoch may still be the old one if the command stopped before its last database step | finish steps 4–5 with the new pair: the first pod on it completes the KEK epoch, and from then on pods on the old pair are refused. A `helm rollback` to the old key and auth Secrets is refused the same way |
+| `rotate-kek`, after its key files commit | `ws` holds the new pair; the KEK epoch may still be the old one if the command stopped before its last database step | finish steps 5–6 with the new pair: the first pod on it completes the KEK epoch, and from then on pods on the old pair are refused. A `helm rollback` to the old key and auth Secrets is refused the same way |
 
 ### Backups: keys apart from data
 

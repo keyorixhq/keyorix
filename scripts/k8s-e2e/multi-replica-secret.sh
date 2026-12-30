@@ -6,8 +6,8 @@
 # MANUAL target (needs Docker + kind; run it on the e2e VM).
 #
 # Flow:
-#   0. Preflight; build the server binary (admin key-secret / rotate / verify-audit
-#      run from here, as an operator would) and the CLI.
+#   0. Preflight; build the server binary (`admin encryption key-secret generate`
+#      runs from here, as an operator would) and the CLI.
 #   1. kind cluster (one node); server + web images built from this checkout.
 #   2. First install: the auth Secret from 0600 files (--from-file, never on argv),
 #      the key Secret from `admin encryption key-secret generate` (immutable), then
@@ -15,14 +15,20 @@
 #      keys PVC, key_dir_lock: database, the key directory read-only in the pod, and
 #      the database's dek.epoch equal to the Secret's keyorix.io/dek-fingerprint.
 #   3. Bootstrap admin + MFA; a secret written through pod 1 reads back through pod 2.
-#   4. DEK rotation in Secret mode: unpack the live Secret into a workspace, scale
-#      to 0, `admin encryption rotate --confirm` in the workspace against the
-#      release's PostgreSQL (port-forward), `key-secret export` as a NEW Secret.
+#   4. DEK rotation in Secret mode: scale to 0, start a maintenance pod in the
+#      release namespace (release server image, the auth Secret, a PVC workspace),
+#      unpack the live Secret into it, `admin encryption rotate --confirm` there
+#      against the release's PostgreSQL Service, `key-secret export` as a NEW Secret.
+#      Not from the host through `kubectl port-forward`: the chart's PostgreSQL
+#      NetworkPolicy admits only the release's server pods (#5994).
 #      A pod started on the OLD Secret must be refused (DEK epoch); helm upgrade
-#      to the new Secret brings both replicas back and the secret still reads.
+#      to the new Secret brings both replicas back, the secret written before the
+#      rotation reads, and one written after it reads through the other replica.
+#      KEYORIX_KMRS_REDPROOF_SKIP_ROTATE=1 skips the rotate command: the run must
+#      then fail at the fingerprint check (red proof).
 #   5. Rolling restart: both Ready, the secret still reads.
-#   6. Scale to 0; `admin audit export-checkpoint-key` + `admin verify-audit`
-#      against the release's database: VALID.
+#   6. Scale to 0; in the maintenance pod `admin audit export-checkpoint-key` +
+#      `admin verify-audit` against the release's database: VALID.
 #   7. Cleanup: namespace, work dir (it holds key material), the cluster unless
 #      KEYORIX_KMRS_KEEP_CLUSTER=1.
 #
@@ -71,10 +77,10 @@ done
 docker info >/dev/null 2>&1 || fail "Docker daemon not reachable"
 
 log "Building the server binary and the CLI"
-SERVER_BIN="$WORK_DIR/keyorix-server"
-(cd "$REPO_ROOT" && go build -o "$SERVER_BIN" ./server)
-CLI_BIN="$WORK_DIR/keyorix"
-(cd "$REPO_ROOT/cli" && GOWORK=off go build -o "$CLI_BIN" .)
+SERVER_BIN="${KEYORIX_KMRS_SERVER_BIN:-$WORK_DIR/keyorix-server}"
+[ -n "${KEYORIX_KMRS_SERVER_BIN:-}" ] || (cd "$REPO_ROOT" && go build -o "$SERVER_BIN" ./server)
+CLI_BIN="${KEYORIX_KMRS_CLI_BIN:-$WORK_DIR/keyorix}"
+[ -n "${KEYORIX_KMRS_CLI_BIN:-}" ] || (cd "$REPO_ROOT/cli" && GOWORK=off go build -o "$CLI_BIN" .)
 CLI_HOME="$WORK_DIR/cli-home"
 mkdir -p "$CLI_HOME"
 kx() { HOME="$CLI_HOME" KEYORIX_CA_FILE="$WORK_DIR/server-ca.pem" "$CLI_BIN" "$@"; }
@@ -96,9 +102,16 @@ if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
     kind create cluster --name "$CLUSTER_NAME" --wait 120s
 fi
 kubectl config use-context "kind-${CLUSTER_NAME}" >/dev/null
-log "Building images (:$IMAGE_TAG)"
-docker build -q -t "keyorix-server:${IMAGE_TAG}" -f "$REPO_ROOT/server/Dockerfile" "$REPO_ROOT" >/dev/null
-docker build -q -t "keyorix-web:${IMAGE_TAG}" -f "$REPO_ROOT/web/Dockerfile" "$REPO_ROOT/web" >/dev/null
+if [ "${KEYORIX_KMRS_PREBUILT:-0}" = "1" ]; then
+    # Images built beforehand under this tag (a disk- or CPU-starved host); the server image must come from this checkout.
+    log "Using prebuilt images (:$IMAGE_TAG)"
+    docker image inspect "keyorix-server:${IMAGE_TAG}" "keyorix-web:${IMAGE_TAG}" >/dev/null 2>&1 \
+        || fail "KEYORIX_KMRS_PREBUILT=1 but keyorix-server:${IMAGE_TAG} or keyorix-web:${IMAGE_TAG} does not exist"
+else
+    log "Building images (:$IMAGE_TAG)"
+    docker build -q -t "keyorix-server:${IMAGE_TAG}" -f "$REPO_ROOT/server/Dockerfile" "$REPO_ROOT" >/dev/null
+    docker build -q -t "keyorix-web:${IMAGE_TAG}" -f "$REPO_ROOT/web/Dockerfile" "$REPO_ROOT/web" >/dev/null
+fi
 kind load docker-image "keyorix-server:${IMAGE_TAG}" "keyorix-web:${IMAGE_TAG}" --name "$CLUSTER_NAME" >/dev/null
 
 server_pods() {
@@ -146,6 +159,119 @@ scale_to_zero() {
     kubectl -n "$NS" wait --for=delete pod -l app.kubernetes.io/component=server --timeout 180s >/dev/null 2>&1 || true
     [ -z "$(server_pods)" ] || fail "server pods still present after scaling to 0"
 }
+
+# Maintenance pod (#5994): the admin commands that need every replica stopped (rotate,
+# export-checkpoint-key, verify-audit) run INSIDE the cluster, in a pod with the
+# release's server image, the release's auth Secret and a workspace on a PVC. The
+# chart's PostgreSQL NetworkPolicy admits only pods labelled as this release's server,
+# so the pod carries those labels; it exists only while the Deployment is at 0 and is
+# deleted before any replica starts (with no replica Ready it backs no Service
+# endpoint). The database settings are the chart's own: the Service name, ssl_mode
+# require. Key material enters through `kubectl exec -i` stdin and leaves through
+# stdout into the 0700 work dir; it is never on argv and never printed.
+MAINT="${REL}-maint"
+WS_PVC="${REL}-rotation-ws"
+maint_up() {
+    kubectl -n "$NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: $WS_PVC
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $MAINT
+  labels:
+    app.kubernetes.io/instance: $REL
+    app.kubernetes.io/component: server
+    keyorix.io/role: maintenance
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: admin
+      image: keyorix-server:${IMAGE_TAG}
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "3600"]
+      workingDir: /ws
+      env:
+        - name: HOME
+          value: /ws
+        - name: KEYORIX_DB_PASSWORD_FILE
+          value: /run/secrets/keyorix/db-password
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: ws
+          mountPath: /ws
+        - name: auth
+          mountPath: /run/secrets/keyorix
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: ws
+      persistentVolumeClaim:
+        claimName: $WS_PVC
+    - name: auth
+      secret:
+        secretName: kmrs-auth
+        defaultMode: 0440
+        items:
+          - key: KEYORIX_MASTER_PASSWORD
+            path: master-password
+          - key: KEYORIX_DB_PASSWORD
+            path: db-password
+    - name: tmp
+      emptyDir:
+        sizeLimit: 16Mi
+EOF
+    kubectl -n "$NS" wait --for=condition=Ready "pod/$MAINT" --timeout 180s >/dev/null \
+        || { kubectl -n "$NS" describe pod "$MAINT" | tail -15 >&2; fail "the maintenance pod did not start"; }
+}
+# ws_config: the workspace config, written into /ws/ws after the unpack (unpack wants an
+# empty directory). Relative key paths resolve against the config file's directory, so it
+# must sit beside the key files; the release's database; key_dir_lock: database.
+ws_config() {
+    mexec sh -c 'umask 077 && cat >/ws/ws/keyorix.yaml' <<EOF
+environment: production
+storage:
+  type: postgres
+  database:
+    host: ${REL}-keyorix-postgresql
+    port: "5432"
+    name: keyorix
+    user: keyorix
+    ssl_mode: require
+  encryption:
+    enabled: true
+    dek_path: data.key
+    salt_path: kek.salt
+    key_dir_lock: database
+EOF
+}
+maint_down() {
+    kubectl -n "$NS" delete pod "$MAINT" --wait=true --ignore-not-found >/dev/null
+}
+mexec() { kubectl -n "$NS" exec -i "$MAINT" -c admin -- "$@"; }
+# madmin <args>: keyorix-server admin <args> in the workspace /ws/ws, against the release's database.
+madmin() { mexec sh -c 'cd /ws/ws && exec /app/keyorix-server admin "$@" --config keyorix.yaml' admin "$@"; }
 
 # --- 2. first install ---
 log "First install: auth Secret, key Secret (key-secret generate), helm install (2 replicas, Secret mode)"
@@ -210,6 +336,7 @@ login() { # login <port>; each login uses the NEXT 30 s TOTP step and waits when
         kx login --server "https://localhost:$1" --username admin >/dev/null || fail "login on :$1 failed"
 }
 read_value() { kx secret get --id 1 --show-value | awk '/^Decrypted Value/{getline; getline; print}'; }
+read_named() { kx secret get --name "$1" --show-value | awk '/^Decrypted Value/{getline; getline; print}'; }
 port_forward "pod/$POD1" 18291:8080
 port_forward "pod/$POD2" 18292:8080
 KEYORIX_PASSWORD="$ADMIN_PASSWORD" kx login --server https://localhost:18291 --username admin >/dev/null || fail "login (pod 1) failed"
@@ -227,42 +354,33 @@ log "Written through $POD1, read back through $POD2"
 stop_port_forwards
 
 # --- 4. DEK rotation in Secret mode ---
-log "Rotation: unpack the live Secret into a workspace, scale to 0, rotate, export a new Secret"
-(umask 077 && kubectl -n "$NS" get secret kmrs-keys-1 -o yaml >"$WORK_DIR/current.yaml")
-WS="$WORK_DIR/ws"
-"$SERVER_BIN" admin encryption key-secret unpack --in "$WORK_DIR/current.yaml" --dir "$WS" >/dev/null 2>&1 \
-    || fail "key-secret unpack failed"
+log "Rotation: scale to 0, maintenance pod, unpack the live Secret into its workspace, rotate, export a new Secret"
 scale_to_zero
-port_forward "svc/${REL}-keyorix-postgresql" 15432:5432
-(umask 077 && cat >"$WS/keyorix.yaml" <<EOF
-environment: production
-storage:
-  type: postgres
-  database:
-    host: 127.0.0.1
-    port: "15432"
-    name: keyorix
-    user: keyorix
-    ssl_mode: require
-  encryption:
-    enabled: true
-    dek_path: data.key
-    salt_path: kek.salt
-    key_dir_lock: database
-EOF
-)
-admin() { (cd "$WS" && KEYORIX_DB_PASSWORD_FILE="$WORK_DIR/db-password" "$SERVER_BIN" admin "$@" --config keyorix.yaml); }
-admin encryption rotate --confirm --passphrase-file "$WORK_DIR/master-password" >"$WORK_DIR/rotate.log" 2>&1 \
-    || { tail -5 "$WORK_DIR/rotate.log" >&2; kubectl -n "$NS" logs "deploy/${REL}-keyorix-postgresql" --tail 15 >&2 || true
-         fail "admin encryption rotate in the workspace failed"; }
-admin encryption key-secret export --passphrase-file "$WORK_DIR/master-password" \
-    --name kmrs-keys-2 --namespace "$NS" --out "$WORK_DIR/keys-2.yaml" >/dev/null 2>&1 \
-    || fail "key-secret export after the rotation failed"
+maint_up
+kubectl -n "$NS" get secret kmrs-keys-1 -o yaml \
+    | mexec /app/keyorix-server admin encryption key-secret unpack --in - --dir /ws/ws >/dev/null 2>"$WORK_DIR/unpack.log" \
+    || { grep -v 'data.key:\|kek.salt:' "$WORK_DIR/unpack.log" >&2; fail "key-secret unpack in the maintenance pod failed"; }
+ws_config
+if [ "${KEYORIX_KMRS_REDPROOF_SKIP_ROTATE:-0}" = "1" ]; then
+    # Red proof only: everything below must fail when no rotation happened.
+    log "RED PROOF RUN: skipping admin encryption rotate"
+else
+    madmin encryption rotate --confirm --passphrase-file /run/secrets/keyorix/master-password </dev/null >"$WORK_DIR/rotate.log" 2>&1 \
+        || { tail -5 "$WORK_DIR/rotate.log" >&2; kubectl -n "$NS" logs "deploy/${REL}-keyorix-postgresql" --tail 15 >&2 || true
+             fail "admin encryption rotate in the maintenance pod failed"; }
+fi
+# Inside a pod `export --out -` is refused (stdout would be the pod log): write the
+# manifest to the workspace PVC (0600), then copy it out through exec stdout.
+madmin encryption key-secret export --passphrase-file /run/secrets/keyorix/master-password \
+    --name kmrs-keys-2 --namespace "$NS" --out /ws/keys-2.yaml </dev/null >/dev/null 2>"$WORK_DIR/export.log" \
+    || { tail -3 "$WORK_DIR/export.log" >&2; fail "key-secret export after the rotation failed"; }
+(umask 077 && mexec cat /ws/keys-2.yaml </dev/null >"$WORK_DIR/keys-2.yaml") || fail "copying the new manifest out of the maintenance pod failed"
+mexec rm -f /ws/keys-2.yaml
 FP2="$(annotation_fp "$WORK_DIR/keys-2.yaml")"
-[ -n "$FP2" ] && [ "$FP2" != "$FP1" ] || fail "the rotation did not produce a new DEK fingerprint"
+[ -n "$FP2" ] && [ "$FP2" != "$FP1" ] || fail "the rotation did not produce a new DEK fingerprint (before $FP1, after ${FP2:-none})"
 [ "$(db_epoch)" = "$FP2" ] || fail "the database's dek.epoch ($(db_epoch)) is not the new Secret's fingerprint ($FP2)"
 kubectl create -f "$WORK_DIR/keys-2.yaml" >/dev/null || fail "kubectl create of the new key Secret failed"
-stop_port_forwards
+maint_down
 log "Rotated: DEK fingerprint $FP1 -> $FP2, new Secret kmrs-keys-2"
 
 log "A pod started on the OLD key Secret must be refused (DEK epoch)"
@@ -290,11 +408,15 @@ read -r POD1 POD2 <<<"$(server_pods | tr '\n' ' ')"
 port_forward "pod/$POD1" 18293:8080
 port_forward "pod/$POD2" 18294:8080
 login 18293
-[ "$(read_value)" = "kmrs-cross-replica-value" ] || fail "the secret does not read after the rotation (pod 1)"
+[ "$(read_value)" = "kmrs-cross-replica-value" ] || fail "the secret written before the rotation does not read after it (pod 1)"
+(cd "$CLI_HOME" && umask 077 && printf '%s' 'kmrs-post-rotation-value' >./v2.txt \
+    && kx secret create --name kmrs-post-rotation --from-file ./v2.txt --project 1 --environment 1 >/dev/null) \
+    || fail "secret create through pod 1 after the rotation failed"
 login 18294
-[ "$(read_value)" = "kmrs-cross-replica-value" ] || fail "the secret does not read after the rotation (pod 2)"
+[ "$(read_value)" = "kmrs-cross-replica-value" ] || fail "the secret written before the rotation does not read after it (pod 2)"
+[ "$(read_named kmrs-post-rotation)" = "kmrs-post-rotation-value" ] || fail "pod 2 cannot read the secret pod 1 wrote after the rotation"
 stop_port_forwards
-log "Both replicas on kmrs-keys-2 read the secret"
+log "Both replicas on kmrs-keys-2 read the secret written before the rotation and the one written after it"
 
 # --- 5. rolling restart ---
 log "Rolling restart"
@@ -436,14 +558,28 @@ verify_acked "after helm upgrade with two replicas"
 # --- 6. verify-audit ---
 log "verify-audit against the release's database (replicas stopped)"
 scale_to_zero
-port_forward "svc/${REL}-keyorix-postgresql" 15432:5432
-admin audit export-checkpoint-key --passphrase-file "$WORK_DIR/master-password" --output "$WORK_DIR/checkpoint.key" >/dev/null 2>&1 \
-    || fail "admin audit export-checkpoint-key failed"
+maint_up
+# A fresh workspace from the Secret the replicas run on now (kmrs-keys-2).
+mexec rm -rf /ws/ws
+kubectl -n "$NS" get secret kmrs-keys-2 -o yaml \
+    | mexec /app/keyorix-server admin encryption key-secret unpack --in - --dir /ws/ws >/dev/null 2>&1 \
+    || fail "key-secret unpack of kmrs-keys-2 in the maintenance pod failed"
+ws_config
+madmin audit export-checkpoint-key --passphrase-file /run/secrets/keyorix/master-password --output /ws/checkpoint.key </dev/null >/dev/null 2>"$WORK_DIR/ckpt.log" \
+    || { tail -3 "$WORK_DIR/ckpt.log" >&2; fail "admin audit export-checkpoint-key failed"; }
 set +e
-admin verify-audit --checkpoint-key-file "$WORK_DIR/checkpoint.key" >"$WORK_DIR/verify-audit.txt" 2>&1
+madmin verify-audit --checkpoint-key-file /ws/checkpoint.key </dev/null >"$WORK_DIR/verify-audit.txt" 2>&1
 VERIFY_RC=$?
 set -e
 [ "$VERIFY_RC" = "0" ] || { tail -20 "$WORK_DIR/verify-audit.txt" >&2; fail "verify-audit exit $VERIFY_RC, want 0 (VALID)"; }
-stop_port_forwards
+grep -q '^Verdict: VALID$' "$WORK_DIR/verify-audit.txt" || { tail -5 "$WORK_DIR/verify-audit.txt" >&2; fail "verify-audit exited 0 without 'Verdict: VALID'"; }
+mexec rm -rf /ws/ws /ws/checkpoint.key
+maint_down
+kubectl -n "$NS" delete pvc "$WS_PVC" --wait=true >/dev/null
+log "verify-audit (maintenance pod): $(grep -m1 '^Verdict: ' "$WORK_DIR/verify-audit.txt")"
+
+if [ "${KEYORIX_KMRS_REDPROOF_SKIP_ROTATE:-0}" = "1" ]; then
+    fail "red proof run reached the end: the rotation checks did not notice that no rotation happened"
+fi
 
 log "MULTI-REPLICA SECRET-MODE E2E PASSED"
