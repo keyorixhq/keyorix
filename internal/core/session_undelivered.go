@@ -76,8 +76,11 @@ func (c *KeyorixCore) sessionWriteLanded(ctx context.Context, token string, user
 // if it exists. Best-effort and panic-safe: it runs on a path that is already
 // failing and must not replace that failure with its own. Not found is silent;
 // a deleted row is audited as EventUndeliveredSessionRevoked, a failure as
-// EventUndeliveredSessionUnresolved.
+// EventUndeliveredSessionUnresolved. It runs on undoContext, so a cancelled
+// request cannot leave the undelivered session live.
 func (c *KeyorixCore) revokeUndeliveredSession(ctx context.Context, token string, userID uint, ip, origin string) {
+	ctx, cancel := undoContext(ctx)
+	defer cancel()
 	uid := userID
 	besteffort.Run(ctx, "core.revokeUndeliveredSession", func() error {
 		row, err := c.storage.GetSession(ctx, token)

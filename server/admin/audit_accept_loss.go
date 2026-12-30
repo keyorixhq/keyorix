@@ -243,7 +243,7 @@ func withConfiguredAnchorDir(ctx context.Context, cfg *config.Config, c *core.Ke
 			cd.Path, config.AuditAnchorPublicationSettingName, core.AuditAnchorPublicationMarkerEvent, err)
 	}
 	if marker != 0 {
-		return nil, emptyConfiguredAnchorDirError(cd.Path, fmt.Sprintf("the audit trail (event #%d)", marker))
+		return nil, emptyConfiguredAnchorDirError(cd.Path, fmt.Sprintf("the audit trail or its signed retention anchor (marker event #%d)", marker))
 	}
 	return dirs, nil
 }

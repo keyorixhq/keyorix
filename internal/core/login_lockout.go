@@ -93,6 +93,10 @@ func (p LoginLockoutPolicy) cooldownFor(lockoutCount int) time.Duration {
 	return cd
 }
 
+// failedLoginRecordWait bounds recordFailedLogin's write, which runs detached
+// from the request's cancellation.
+const failedLoginRecordWait = 10 * time.Second
+
 // recordFailedLogin increments the user's failed-attempt counter (resetting it when
 // the previous failure is older than the window) and locks the account once it
 // reaches MaxAttempts. A storage error must not change the "invalid credentials"
@@ -117,10 +121,19 @@ func (p LoginLockoutPolicy) cooldownFor(lockoutCount int) time.Duration {
 // never a login-response or lockout signal. The owed row is settled after the shard
 // mutex is released, so an audit log that is slow or down never holds up the next
 // attempt's accounting for the account.
+//
+// The count runs on a context detached from the request's cancellation and
+// bounded by failedLoginRecordWait: the password has already been evaluated, and
+// a client that drops the connection after each guess must not cancel the write
+// that counts it (it fell back to the in-memory count of this replica alone,
+// which other replicas and a restart never see). Guard:
+// TestRecordFailedLogin_ClientGoneAfterEachGuessStillLocks.
 func (c *KeyorixCore) recordFailedLogin(ctx context.Context, user *models.User) {
 	if !c.loginLockout.Enabled {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedLoginRecordWait)
+	defer cancel()
 	uid := user.ID
 
 	// The shard is released by a defer so a panic in the transaction cannot leave it
