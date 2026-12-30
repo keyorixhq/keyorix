@@ -1402,6 +1402,11 @@ func (c *KeyorixCore) finalizeAccessRequestApproval(ctx context.Context, req *mo
 			if err := sodUserGrantFence(req.UserID, []uint{roleModel.ID}, Scope{})(ctx, tx); err != nil {
 				return err
 			}
+			// ADR-139: the finalizing approver's liveness again, on its locked row
+			// (actorActiveFence); the other approvers are re-checked below.
+			if err := requireActorActiveInTx(ctx, tx, humanActorID(approverID, approverMachineID != 0)); err != nil {
+				return err
+			}
 			if grantTTL > 0 {
 				if err := tx.AssignRoleWithExpiry(ctx, req.UserID, roleModel.ID, scope, expiresAt); err != nil {
 					return fmt.Errorf("failed to grant role: %w", err)

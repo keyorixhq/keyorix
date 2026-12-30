@@ -470,6 +470,10 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 					return err
 				}
 			}
+			// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+			if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorIsMachine)); err != nil {
+				return err
+			}
 			if err := addUserToGroupIfAbsentOn(ctx, tx, userID, groupID, projectID); err != nil {
 				return err
 			}
