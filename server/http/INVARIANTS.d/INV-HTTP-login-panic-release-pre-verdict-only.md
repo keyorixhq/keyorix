@@ -15,7 +15,7 @@
   (`TestVerifyMFA_PanicKeepsTheSlotOnlyAfterTheVerdict` and
   `TestFinishWebAuthnLogin_PanicKeepsTheSlotOnlyAfterTheVerdict`: both sides of the verdict per
   endpoint; `TestLoginPanic_AfterAWrongCredentialKeepsTheSlot`: a wrong credential, then a
-  panic while recording it) and `login_password_panic_slot_test.go`
+  panic while recording it, which core counts in memory and denies since LOGIN-LOCK-PANIC-1) and `login_password_panic_slot_test.go`
   (`TestLogin_PanicCostsTheSlotWhatItsErrorCosts`: for every storage call of a correct
   password login, native and SSO-linked admin, the panic leaves the slot where its error
   does; `TestLogin_PanicAfterAWrongPasswordKeepsTheSlot`). Password login had no wrapper
