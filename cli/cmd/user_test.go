@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -386,5 +387,57 @@ func TestRunUserCreate_RequiresUsernameAndEmail(t *testing.T) {
 	userCreateUsername, userCreateEmail = "", ""
 	if err := runUserCreate(userCreateCmd, nil); err == nil || !containsAll(err.Error(), "username is required") {
 		t.Fatalf("err = %v, want the missing-username error", err)
+	}
+}
+
+// A default install has no credential_delivery.base_url: `user create --setup-link` must
+// say so and name the next step instead of printing the bare server text, and the wording
+// is the one `invite send` uses.
+func TestRunUserCreate_SetupLinkWithoutBaseURLNextStep(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/users" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprint(w, `{"error":"ConfigError","message":"Validation error: credential_delivery.base_url is required to issue a setup link"}`)
+	}))
+	defer srv.Close()
+	setUserCreds(t, srv)
+	userCreateUsername = "setupuser"
+	userCreateEmail = "setup@example.com"
+	userCreateSetupLink = true
+	defer func() { userCreateUsername, userCreateSetupLink = "", false }()
+
+	err := runUserCreate(userCreateCmd, nil)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	got := err.Error()
+	for _, want := range []string{"The server has no credential_delivery.base_url (its public URL) in its keyorix.yaml", "No account was created", "Next step: set it, restart the server", "--one-time-password"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("error lacks %q: %q", want, got)
+		}
+	}
+}
+
+// Another 400 on the same path keeps the generic apiError text.
+func TestRunUserCreate_SetupLinkOtherBadRequestUnchanged(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprint(w, `{"error":"ValidationError","message":"email is invalid"}`)
+	}))
+	defer srv.Close()
+	setUserCreds(t, srv)
+	userCreateUsername = "setupuser"
+	userCreateEmail = "setup@example.com"
+	userCreateSetupLink = true
+	defer func() { userCreateUsername, userCreateSetupLink = "", false }()
+
+	err := runUserCreate(userCreateCmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "create user failed: email is invalid (HTTP 400)") {
+		t.Fatalf("err = %v", err)
 	}
 }

@@ -11,8 +11,10 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -198,6 +200,11 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if resp.StatusCode() != 200 && resp.StatusCode() != 201 {
+		if userCreateSetupLink {
+			if err := userCreateSetupLinkBaseURLError(resp.StatusCode(), resp.Body); err != nil {
+				return err
+			}
+		}
 		return apiError("create user", resp.StatusCode(), resp.Body)
 	}
 
@@ -693,6 +700,25 @@ func runAccountStateChange(userID uint, action, verbing, pastTense string) error
 	}
 	fmt.Printf("%s has been %s.\n", label, pastTense)
 	return nil
+}
+
+// userCreateSetupLinkBaseURLError turns the server's bare 400 for a default install (no
+// credential_delivery.base_url, core.ErrSetupBaseURLRequired) into the explanation and next
+// step `invite send` prints for the same condition. The server checks it before creating the
+// account, so nothing was created and the same command can simply be run again. Returns nil
+// for any other failure, which keeps the generic apiError text.
+func userCreateSetupLinkBaseURLError(status int, body []byte) error {
+	if status != http.StatusBadRequest {
+		return nil
+	}
+	var eb apiErrorBody
+	if err := json.Unmarshal(body, &eb); err != nil || !strings.Contains(eb.Message, "credential_delivery.base_url") {
+		return nil
+	}
+	return apiErrorWithHint("create user", status, body, "\n"+setupBaseURLMissingLead+
+		"\nNo account was created. Next step: set it, restart the server, then run this command again"+
+		" (see docs/CONFIGURATION.md#credential_delivery);"+
+		" or create the account without a link: keyorix user create --one-time-password.")
 }
 
 // ── user resend-setup-link ──────────────────────────────────────────────────
