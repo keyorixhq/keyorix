@@ -129,7 +129,7 @@ func TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline(t *testing.T) {
 	require.True(t, seen()[0].normal)
 	require.Eventually(t, func() bool { return calls.Load() == 1 }, 5*time.Second, time.Millisecond)
 	syncStarted := time.Now()
-	require.Eventually(t, tr.FailedClosed, 5*time.Second, time.Millisecond,
+	require.Eventually(t, tr.FailedClosedUntilRestart, 5*time.Second, time.Millisecond,
 		"a hung fsync must fail closed to strict")
 	// Deadline 30ms; the generous bound only catches a task that waits for
 	// the fsync (timeouts detect hangs, they do not enforce speed).
