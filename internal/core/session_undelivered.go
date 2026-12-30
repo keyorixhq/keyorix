@@ -49,14 +49,30 @@ const EventUndeliveredSessionUnresolved = "auth.undelivered_session_unresolved"
 
 // sessionWriteLanded reports whether the session whose plaintext token is token
 // exists, after the write that created it returned writeErr. It returns the
-// stored row when it does. A lookup that itself fails is audited as
-// EventUndeliveredSessionUnresolved and reported as not landed, so the caller
-// keeps failing closed. Panic-safe.
+// stored row when it does and the client can still receive it. A lookup that
+// itself fails is audited as EventUndeliveredSessionUnresolved and reported as
+// not landed, so the caller keeps failing closed. Panic-safe.
+//
+// The read-back runs on undoContext: a client that went away is often the very
+// cause of writeErr, and on the request context the read failed at once and
+// left a landed row live and undelivered. A row that landed while the request
+// context is already done is never delivered (nobody is left to receive its
+// token): it is deleted by revokeUndeliveredSession and reported as not landed,
+// so the caller keeps its error. Its audit rows did commit, so they are
+// forwarded off-box (flushDeliveredAudit) exactly as for a delivered row.
 func (c *KeyorixCore) sessionWriteLanded(ctx context.Context, token string, userID uint, ip, origin string, writeErr error) (row *models.Session) {
+	rctx, cancel := undoContext(ctx)
+	defer cancel()
 	uid := userID
-	besteffort.Run(ctx, "core.sessionWriteLanded", func() error {
-		got, err := c.storage.GetSession(ctx, token)
+	clientGone := false
+	besteffort.Run(rctx, "core.sessionWriteLanded", func() error {
+		got, err := c.storage.GetSession(rctx, token)
 		if err == nil {
+			if ctx.Err() != nil {
+				log.Printf("SECURITY: %s for user %d reported %v and its session %d is present, but the request is gone (%v); deleting the undelivered session", origin, userID, writeErr, got.ID, ctx.Err())
+				clientGone = true
+				return nil
+			}
 			log.Printf("%s: the session write for user %d reported %v but the row is present (session %d); it committed and is delivered", origin, userID, writeErr, got.ID)
 			row = got
 			return nil
@@ -65,10 +81,14 @@ func (c *KeyorixCore) sessionWriteLanded(ctx context.Context, token string, user
 			return nil
 		}
 		log.Printf("SECURITY: %s failed for user %d (%v), and whether its session was written could not be checked: %v", origin, userID, writeErr, err)
-		c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
+		c.writeAuditEventFailed(rctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
 			fmt.Sprintf("%s failed for user %d, and whether its session was written could not be checked; a live session the user never received may exist", origin, userID))
 		return err
 	})
+	if clientGone {
+		c.flushDeliveredAudit(writeErr)
+		c.revokeUndeliveredSession(ctx, token, userID, ip, origin)
+	}
 	return row
 }
 
