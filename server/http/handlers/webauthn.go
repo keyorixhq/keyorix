@@ -356,7 +356,9 @@ func (h *AuthHandler) FinishWebAuthnLogin(w http.ResponseWriter, r *http.Request
 		// evaluated (#2880).
 		if errors.Is(err, core.ErrLoginPostVerdict) && user != nil {
 			username := user.Username
-			goSafe(func() { h.coreService.LogAuthError(context.Background(), username, ip, err) }) // #nosec G118
+			goSafe(func() {
+				h.coreService.LogAuthErrorAfter(context.Background(), core.AuthCredentialPasskey, username, ip, err)
+			}) // #nosec G118
 		}
 		// The identity read (roles, permissions) failed after the assertion
 		// verified: 503 + Retry-After, the slot still counted. An assertion cannot
@@ -499,7 +501,9 @@ func (h *AuthHandler) FinishWebAuthnPasswordlessLogin(w http.ResponseWriter, r *
 			goSafe(func() { h.coreService.LogAuthNotEvaluated(context.Background(), "", ip, err) }) // #nosec G118
 		} else if errors.Is(err, core.ErrLoginPostVerdict) && user != nil {
 			username := user.Username
-			goSafe(func() { h.coreService.LogAuthError(context.Background(), username, ip, err) }) // #nosec G118
+			goSafe(func() {
+				h.coreService.LogAuthErrorAfter(context.Background(), core.AuthCredentialPasskey, username, ip, err)
+			}) // #nosec G118
 		}
 		sendError(w, "Unauthorized", "Passwordless login failed", http.StatusUnauthorized, nil)
 		return
