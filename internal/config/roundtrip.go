@@ -57,6 +57,9 @@ func SaveFields(path string, fields map[string]any) error {
 	data, err := securefiles.SafeReadFile(baseDir, rwPath)
 	switch {
 	case err == nil:
+		if berr := refuseRepeatedLeadingBOM(data); berr != nil {
+			return fmt.Errorf("config file %q: %w", path, berr)
+		}
 		if uerr := yaml.Unmarshal(data, &doc); uerr != nil {
 			return fmt.Errorf("failed to parse existing config file %q: %w", path, redactYAMLValues(uerr))
 		}
