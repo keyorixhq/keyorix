@@ -689,7 +689,10 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 		// Lost the race: the invitation was concurrently revoked (or lazily
 		// expired) after the grants above were applied. Best-effort revoke the
 		// membership/role(s) just granted so a revoked invitation can't leave a
-		// live grant behind, then fail closed — no session is minted below.
+		// live grant behind, then fail closed — no session is minted below. The
+		// undo runs on undoContext, like abandonInvitationAccept's.
+		ctx, cancel := undoContext(ctx)
+		defer cancel()
 		reverted := "reverted the grant(s) just made"
 		if !c.revertInvitationAcceptGrants(ctx, inv, user.ID) {
 			reverted = "could NOT revert every grant just made (MANUAL CLEANUP REQUIRED, see invitation.accept_race_revoke_failed)"
@@ -770,7 +773,10 @@ func (c *KeyorixCore) invitationAcceptLanded(ctx context.Context, invitationID u
 // revertInvitationAcceptGrants is revokeInvitationGrants for the undo paths of
 // completeInvitationAccept: a panic in it counts as a revert that did not
 // complete (reported MANUAL CLEANUP), so the account is still removed after it.
+// It runs on undoContext: a cancelled request must not leave the grants live.
 func (c *KeyorixCore) revertInvitationAcceptGrants(ctx context.Context, inv *models.ProjectInvitation, userID uint) (complete bool) {
+	ctx, cancel := undoContext(ctx)
+	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: invitation %d: reverting the grants of user %d panicked: %v\n%s", inv.ID, userID, panicText(r), debug.Stack())
@@ -801,8 +807,12 @@ var ErrInvitationAcceptedSignInFailed = errors.New("invitation accepted, but sig
 // revocations, never blocked by the audit log; a grant never made is skipped), then
 // the account is soft-deleted. The invitation itself is left pending, so the inviter
 // can resend it. The outcome, including whatever could NOT be undone, is in the
-// returned error and in an invitation.accept_failed audit row.
+// returned error and in an invitation.accept_failed audit row. The undo runs on
+// undoContext: a client gone after the account committed (often the cause of
+// the failed step) must not leave the account or a grant behind.
 func (c *KeyorixCore) abandonInvitationAccept(ctx context.Context, inv *models.ProjectInvitation, user *models.User, step string, cause error) error {
+	ctx, cancel := undoContext(ctx)
+	defer cancel()
 	reverted := true
 	if step != invitationAcceptStepConsume { // nothing is granted before the token is spent
 		reverted = c.revertInvitationAcceptGrants(ctx, inv, user.ID)

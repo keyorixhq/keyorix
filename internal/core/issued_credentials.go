@@ -14,16 +14,33 @@
 // permission lookup fault refuses the whole view (fail closed, never a short
 // list that looks complete).
 //
+// A principal with more live items than maxIssuedCredentialRows is refused
+// (ErrIssuedCredentialsOverCap), never shown the newest part: the storage fetch cuts
+// the list before the permission filter, so a cut list could hide the very leases
+// the offboarding reviewer needs to revoke.
+//
 // A lease or token issued before its issuer column existed (schema epoch 17 for
 // leases, 18 for machine tokens) records no issuer and is never listed here.
 package core
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
+
+// maxIssuedCredentialRows is the row cap of the two storage fetches behind the view
+// (maxUnboundedListRows in internal/storage/store, which fetch one row more so a cut
+// list shows as more than this). TestListIssuedCredentials_RefusesOverTheStorageCap
+// seeds more than the storage cap through real storage, so the two cannot drift apart.
+const maxIssuedCredentialRows = 10000
+
+// ErrIssuedCredentialsOverCap: the principal has more live leases or machine tokens
+// than the view can list. Transports answer 422; the items are revoked through their
+// own routes (per config, per machine identity) until the count is under the cap.
+var ErrIssuedCredentialsOverCap = fmt.Errorf("issued credentials are over the cap of %d leases or machine tokens per principal; revoke some through their own routes and retry", maxIssuedCredentialRows)
 
 // IssuerPrincipal names whose issued credentials to list: exactly one of the
 // two ids is non-zero.
@@ -94,6 +111,9 @@ func (c *KeyorixCore) ListIssuedCredentials(ctx context.Context, actorType strin
 	if err != nil {
 		return nil, classifyReadErrorAs(err, nil, "")
 	}
+	if len(leases) > maxIssuedCredentialRows {
+		return nil, ErrIssuedCredentialsOverCap // before the permission filter: see the file comment
+	}
 	for _, l := range leases {
 		ok, err := can(permSecretsRead, Scope{ProjectID: l.ProjectID, EnvironmentID: l.EnvironmentID})
 		if err != nil {
@@ -110,6 +130,9 @@ func (c *KeyorixCore) ListIssuedCredentials(ctx context.Context, actorType strin
 	creds, err := c.storage.ListLiveMachineCredentialsIssuedByUser(ctx, issuer.UserID, projectID, c.now())
 	if err != nil {
 		return nil, classifyReadErrorAs(err, nil, "")
+	}
+	if len(creds) > maxIssuedCredentialRows {
+		return nil, ErrIssuedCredentialsOverCap
 	}
 	machineProject := map[uint]uint{}
 	for _, cr := range creds {

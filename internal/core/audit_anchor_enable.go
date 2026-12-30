@@ -33,6 +33,9 @@ func (c *KeyorixCore) StartAuditAnchorPublication(ctx context.Context) error {
 	} else if published {
 		c.readAuditAnchorDir(ctx)
 	}
+	if err := c.recordAuditAnchorRepublished(ctx); err != nil {
+		log.Printf("SECURITY: audit anchor: %v (retried at the next checkpoint)", err)
+	}
 	return c.writeAuditAnchorMarker(ctx)
 }
 
@@ -77,6 +80,9 @@ func (c *KeyorixCore) writeAuditAnchorMarker(ctx context.Context) error {
 // seal repair leaves the marker to the next of these or to the next start.
 func (c *KeyorixCore) writeAuditAnchorMarkerAfterCheckpoint(ctx context.Context) {
 	if err := c.writeAuditAnchorMarker(ctx); err != nil {
+		log.Printf("SECURITY: audit anchor: %v (retried after the next checkpoint)", err)
+	}
+	if err := c.recordAuditAnchorRepublished(ctx); err != nil {
 		log.Printf("SECURITY: audit anchor: %v (retried after the next checkpoint)", err)
 	}
 }
