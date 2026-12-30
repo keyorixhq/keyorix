@@ -39,6 +39,9 @@ type actorGrantWorld struct {
 	dynCfg        *models.DynamicSecretConfig
 	newRole       *models.Role
 	perm          *models.Permission
+	newOwner      *models.User
+	project       *models.Project
+	env           *models.Environment
 }
 
 func newActorGrantWorld(t *testing.T, f *ctaReview) *actorGrantWorld {
@@ -82,6 +85,14 @@ func (w *actorGrantWorld) prepareCustomRole() {
 		}
 	}
 	require.NotNil(w.f.t, w.perm, "secrets.read must be seeded")
+}
+
+// ownedByNewOwner counts the fixture secret once its owner is newOwner.
+func (w *actorGrantWorld) ownedByNewOwner() int64 {
+	if w.newOwner == nil {
+		return 0
+	}
+	return w.count(&models.SecretNode{}, "id = ? AND owner_id = ?", w.secret.ID, w.newOwner.ID)
 }
 
 func (w *actorGrantWorld) rolePermCount() int64 {
@@ -327,6 +338,111 @@ var actorGrantCases = []struct {
 		},
 		landed: func(w *actorGrantWorld) int64 {
 			return w.count(&models.BreakGlassActivation{}, "user_id = ?", w.actor.ID)
+		},
+	},
+	{
+		name: "SetUserRoles",
+		grant: func(w *actorGrantWorld, c *KeyorixCore) error {
+			return c.SetUserRoles(w.f.ctx, w.actor.ID, w.target.ID, []uint{w.viewer.ID}, Scope{ProjectID: w.f.projectID, EnvironmentID: w.f.envID}, false)
+		},
+		landed: func(w *actorGrantWorld) int64 {
+			return w.count(&models.UserRole{}, "user_id = ? AND role_id = ? AND environment_id = ?", w.target.ID, w.viewer.ID, w.f.envID)
+		},
+	},
+	{
+		name: "SetProjectMemberRole",
+		grant: func(w *actorGrantWorld, c *KeyorixCore) error {
+			return c.SetProjectMemberRole(w.f.ctx, w.actor.ID, w.f.projectID, w.target.ID, "project_developer", false)
+		},
+		landed: func(w *actorGrantWorld) int64 {
+			return w.count(&models.UserRole{}, "user_id = ? AND role_id IN (SELECT id FROM roles WHERE name = ?)", w.target.ID, "project_developer")
+		},
+	},
+	{
+		name: "RestoreGroup",
+		prepare: func(w *actorGrantWorld) {
+			require.NoError(w.f.t, w.f.setupDB.Delete(w.group).Error)
+		},
+		grant: func(w *actorGrantWorld, c *KeyorixCore) error {
+			_, err := c.RestoreGroup(w.f.ctx, w.actor.ID, w.group.ID)
+			return err
+		},
+		landed: func(w *actorGrantWorld) int64 {
+			return w.count(&models.Group{}, "id = ?", w.group.ID) // the default scope hides a soft-deleted group
+		},
+	},
+	{
+		name:    "TransferSecretOwnership",
+		prepare: func(w *actorGrantWorld) { w.newOwner = w.f.user("agr-newowner", "project_admin") },
+		grant: func(w *actorGrantWorld, c *KeyorixCore) error {
+			_, err := c.TransferSecretOwnership(w.f.ctx, w.secret.ID, w.newOwner.ID, w.actor.ID, ActorTypeUser)
+			return err
+		},
+		landed: func(w *actorGrantWorld) int64 { return w.ownedByNewOwner() },
+	},
+	{
+		name:    "ReassignOwnedSecrets",
+		prepare: func(w *actorGrantWorld) { w.newOwner = w.f.user("agr-newowner", "project_admin") },
+		grant: func(w *actorGrantWorld, c *KeyorixCore) error {
+			_, err := c.ReassignOwnedSecrets(w.f.ctx, ActorTypeUser, w.actor.ID, w.f.projectID, w.actor.ID, w.newOwner.ID)
+			return err
+		},
+		landed: func(w *actorGrantWorld) int64 { return w.ownedByNewOwner() },
+	},
+	{
+		name: "ApproveSecretAccessRequest",
+		prepare: func(w *actorGrantWorld) {
+			var err error
+			w.accessReq, err = w.f.setup.Storage().CreateAccessRequest(w.f.ctx, &models.AccessRequest{
+				ProjectID: w.f.projectID, UserID: w.target.ID, SecretID: &w.secret.ID, State: AccessRequestPending,
+			})
+			require.NoError(w.f.t, err)
+		},
+		grant: func(w *actorGrantWorld, c *KeyorixCore) error {
+			_, err := c.ApproveSecretAccessRequest(w.f.ctx, w.accessReq.ID, w.actor.ID)
+			return err
+		},
+		landed: func(w *actorGrantWorld) int64 {
+			if w.accessReq == nil {
+				return 0
+			}
+			return w.count(&models.AccessRequest{}, "id = ? AND state = ?", w.accessReq.ID, AccessRequestApproved)
+		},
+	},
+	{
+		name: "RestoreProject",
+		prepare: func(w *actorGrantWorld) {
+			var err error
+			w.project, err = w.f.setup.CreateProject(w.f.ctx, "agr-restore-project", "")
+			require.NoError(w.f.t, err)
+			require.NoError(w.f.t, w.f.setupDB.Delete(w.project).Error)
+		},
+		grant: func(w *actorGrantWorld, c *KeyorixCore) error {
+			return c.RestoreProject(w.f.ctx, w.actor.ID, w.project.ID)
+		},
+		landed: func(w *actorGrantWorld) int64 {
+			if w.project == nil {
+				return 0
+			}
+			return w.count(&models.Project{}, "id = ?", w.project.ID) // the default scope hides a soft-deleted project
+		},
+	},
+	{
+		name: "RestoreEnvironment",
+		prepare: func(w *actorGrantWorld) {
+			var err error
+			w.env, err = w.f.setup.CreateEnvironment(w.f.ctx, w.f.projectID, "agr-restore-env")
+			require.NoError(w.f.t, err)
+			require.NoError(w.f.t, w.f.setupDB.Delete(w.env).Error)
+		},
+		grant: func(w *actorGrantWorld, c *KeyorixCore) error {
+			return c.RestoreEnvironment(w.f.ctx, w.actor.ID, w.f.projectID, w.env.ID)
+		},
+		landed: func(w *actorGrantWorld) int64 {
+			if w.env == nil {
+				return 0
+			}
+			return w.count(&models.Environment{}, "id = ?", w.env.ID)
 		},
 	},
 	{

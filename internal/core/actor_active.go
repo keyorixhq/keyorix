@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -83,10 +84,15 @@ func requireActorActiveInTx(ctx context.Context, tx storage.Storage, actorID uin
 		return fmt.Errorf("%s: resolving the acting account: %w", i18n.T("ErrorRetrievalFailed", nil), &storageReadFault{cause: err})
 	}
 	if err != nil || u == nil || !u.IsActive || AccountLoginBlocked(u.ID, u.AccountState) {
-		return permissionDeniedf("%s: the acting account is not active", i18n.T("ErrorPermissionDenied", nil))
+		return permissionDeniedf("%s: %w", i18n.T("ErrorPermissionDenied", nil), errActingAccountInactive)
 	}
 	return nil
 }
+
+// errActingAccountInactive marks requireActorActiveInTx's refusal, so a bulk
+// write that skips per-item failures (ReassignOwnedSecrets) stops on it instead
+// of reporting a refused actor as zero items done.
+var errActingAccountInactive = errors.New("the acting account is not active")
 
 // humanActorID is actorID for a human actor and 0 (not checked) for a call the
 // caller flagged as made by a machine, whose actorID is not a user ID.

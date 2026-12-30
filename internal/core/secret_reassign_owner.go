@@ -8,6 +8,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/keyorixhq/keyorix/internal/i18n"
@@ -66,12 +67,20 @@ func (c *KeyorixCore) ReassignOwnedSecrets(ctx context.Context, actorKind string
 	}
 
 	reassigned := 0
+	var refused error
 	for _, s := range secrets {
 		if s.OwnerID != fromOwnerID {
 			continue
 		}
 		// Use the primitive (no per-secret notification) — one summary is sent below.
 		if _, err := c.transferOwnership(ctx, s.ID, toOwnerID, actorID, actorKind); err != nil {
+			if errors.Is(err, errActingAccountInactive) {
+				// ADR-139: the actor was restricted mid-run; every later secret would
+				// be refused the same way, and a skip would read as "nothing to move".
+				// The summary and the attempted row below still cover what moved.
+				refused = err
+				break
+			}
 			continue // skip per-secret failures; keep going
 		}
 		reassigned++
@@ -88,5 +97,5 @@ func (c *KeyorixCore) ReassignOwnedSecrets(ctx context.Context, actorKind string
 	c.writeAuditEventFull(ctx, "secret.bulk_reassign_owner_attempted", actorPtr(actorID), nil, &pid, "",
 		fmt.Sprintf("project %d bulk-reassign-owner attempted: %d secret(s) reassigned from user %d to user %d",
 			projectID, reassigned, fromOwnerID, toOwnerID))
-	return reassigned, nil
+	return reassigned, refused
 }
