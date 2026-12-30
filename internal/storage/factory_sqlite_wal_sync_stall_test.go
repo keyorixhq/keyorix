@@ -86,6 +86,13 @@ func statusJSON(t *testing.T, st *auditsync.Status) map[string]any {
 	return m
 }
 
+// statusWithinBound is how long a status read may take while the fsync hangs.
+// The hung fsync blocks until the test releases it, so a status read that waits
+// for the disk never answers at all: the bound only has to separate "answers"
+// from "never answers", and a loaded hosted runner can delay a goroutine well
+// past the 300 ms this used to be (CI-PARITY-1: no wall-clock assertions).
+const statusWithinBound = 5 * time.Second
+
 // statusWithin calls auditsync.Current and fails if it does not answer within
 // d: it must never wait for the disk.
 func statusWithin(t *testing.T, d time.Duration) *auditsync.Status {
@@ -136,7 +143,7 @@ func TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline(t *testing.T) {
 	for i, c := range seen()[1:] {
 		require.False(t, c.normal, "read audit %d after the stall must commit on the FULL pool", i+1)
 	}
-	st := statusWithin(t, 300*time.Millisecond)
+	st := statusWithin(t, statusWithinBound)
 	require.True(t, st.FailedClosedToStrict)
 	require.EqualValues(t, 1, statusJSON(t, st)["stalls_total"], "one stall counted")
 	require.EqualValues(t, 1, st.FailuresTotal)
@@ -156,7 +163,7 @@ func TestSQLiteWALSync_HungFsyncFailsClosedWithinTheDeadline(t *testing.T) {
 		st := auditsync.Current()
 		return st.SyncsTotal == 1 && st.StalledSince == nil
 	}, 5*time.Second, time.Millisecond, "the late success is counted and the stall cleared")
-	st = statusWithin(t, 300*time.Millisecond)
+	st = statusWithin(t, statusWithinBound)
 	require.NotContains(t, statusJSON(t, st), "stalled_since")
 	require.Zero(t, st.ConsecutiveFailures)
 	require.True(t, st.FailedClosedToStrict, "a disk that stalled once keeps audit strict until restart")

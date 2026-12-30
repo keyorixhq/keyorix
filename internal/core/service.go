@@ -505,8 +505,10 @@ type KeyorixCore struct {
 	// (audit_deployment_mint.go), which keeps every artifact v1/v2.
 	auditDeploymentID string
 	// auditDeploymentMintHook, when set (tests only), runs after the mint's
-	// reads ("read", before its transaction) and after each write step inside
-	// BindAuditDeployment's transaction; an error rolls it back.
+	// reads ("read", before its transaction), after each write step inside
+	// BindAuditDeployment's transaction (an error rolls it back) and after
+	// the commit, before the process takes the id ("committed", error ignored;
+	// it runs with auditSealMu held, so it must not read the seal binding).
 	auditDeploymentMintHook func(step string) error
 	// auditSealHook, when set (tests only), runs after each write step of
 	// AcceptAuditLoss; an error stops it there, as a crash would.
@@ -514,6 +516,9 @@ type KeyorixCore struct {
 	// auditKeyTransitionHook, when set (tests only), runs after each step of
 	// CompleteAuditKeyTransition; an error stops it there, as a crash would.
 	auditKeyTransitionHook func(step string) error
+	// auditPurgeHook, when set (tests only), runs at PurgeAuditLogs' steps
+	// ("seals-loaded": between the seal load and the transaction).
+	auditPurgeHook func(step string)
 	// checkpointNotary, when set, anchors each freshly-written audit checkpoint to
 	// an external authority (RFC 3161 TSA) for a forge-proof proof-of-existence
 	// (ADR-029). nil = no external anchoring. Set at startup via SetCheckpointNotary.

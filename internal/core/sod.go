@@ -695,10 +695,11 @@ func rolePermissionNameSetOn(ctx context.Context, st storage.Storage, roleID uin
 }
 
 // sodBlockedErr formats the blocking error a preventive check returns when a
-// grant would newly complete pol.
+// grant would newly complete pol. It is an authorization refusal: it matches
+// ErrSoDPermissionDenied and ErrPermissionDenied, with the text unchanged.
 func sodBlockedErr(pol *models.SoDPolicy, detail string) error {
-	return fmt.Errorf("cannot %s: it would create a separation-of-duties violation with policy %q (%s + %s)",
-		detail, pol.Name, pol.PermissionA, pol.PermissionB)
+	return wrapSoDPermissionDenied(fmt.Errorf("cannot %s: it would create a separation-of-duties violation with policy %q (%s + %s)",
+		detail, pol.Name, pol.PermissionA, pol.PermissionB))
 }
 
 // requireNoSoDViolation is the preventive gate for a DIRECT user role grant: it
@@ -853,8 +854,8 @@ func requireGroupGrantNoSoDViolationOn(ctx context.Context, st storage.Storage, 
 			return fmt.Errorf("failed to evaluate separation-of-duties policy: %w", err)
 		}
 		if pol := sodPolicyNewlyCompletedBy(policies, held, adding); pol != nil {
-			return fmt.Errorf("cannot assign this role to the group: it would create a separation-of-duties violation for member %d with policy %q (%s + %s)",
-				m.ID, pol.Name, pol.PermissionA, pol.PermissionB)
+			return wrapSoDPermissionDenied(fmt.Errorf("cannot assign this role to the group: it would create a separation-of-duties violation for member %d with policy %q (%s + %s)",
+				m.ID, pol.Name, pol.PermissionA, pol.PermissionB))
 		}
 	}
 	return nil
@@ -945,8 +946,8 @@ func (c *KeyorixCore) requireGrantSetNoSoDViolation(ctx context.Context, roleIDs
 		}
 	}
 	if pol := sodPolicyNewlyCompletedBy(policies, map[string]bool{}, held); pol != nil {
-		return fmt.Errorf("cannot create user: the combined role assignments would create a separation-of-duties violation with policy %q (%s + %s)",
-			pol.Name, pol.PermissionA, pol.PermissionB)
+		return wrapSoDPermissionDenied(fmt.Errorf("cannot create user: the combined role assignments would create a separation-of-duties violation with policy %q (%s + %s)",
+			pol.Name, pol.PermissionA, pol.PermissionB))
 	}
 	return nil
 }

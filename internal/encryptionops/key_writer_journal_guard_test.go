@@ -269,6 +269,7 @@ func TestKeyWriters_ReachRestoreJournalRefusal(t *testing.T) {
 // files, so without that check a reader is a writer.
 var adminKeyHandleOpeners = map[string]string{
 	"clearStaleSaltPending":        "writer", // removes the KEK salt staging file (removeStaleSaltPending)
+	"cleanupOldKeys":               "writer", // `encryption cleanup-old-keys`: shreds leftover key copies; refuses on a journal before Initialize
 	"runAdminBackup":               "reader: AcquireKeyFileReadLock only (the live PostgreSQL backup path), no Initialize",
 	"unwrapManifestKeyFingerprint": "reader: unwraps the backup-manifest key from an existing set",
 	"unlockEncryptionService":      "reader: opens the existing set for the audit checkpoint key",
@@ -292,10 +293,11 @@ var adminKeyFileWriteExempt = map[string]string{
 	"generateAdminConfigFile": "writes the config template, not the key set",
 	"runAdminRestoreRecover": "`admin restore --recover`, the journal's own recovery: it rolls the interrupted restore " +
 		"forward from the journal",
-	"runAdminRestoreV2":     "helper: restore's run after runAdminRestore's refusal; it writes the journal it installs from",
-	"installJournalEntries": "helper: installs the journal runAdminRestoreV2 wrote or runAdminRestoreRecover read",
-	"installJournalEntry":   "helper: one entry of installJournalEntries",
-	"writeRestoredFile":     "helper: a single restored file (the database), not the key set",
+	"runAdminRestoreV2":       "helper: restore's run after runAdminRestore's refusal; it writes the journal it installs from",
+	"installJournalEntries":   "helper: installs the journal runAdminRestoreV2 wrote or runAdminRestoreRecover read",
+	"installJournalEntry":     "helper: one entry of installJournalEntries",
+	"writeRestoredFile":       "helper: a single restored file (the database), not the key set",
+	"removeLeftoverKeyCopies": "helper: shreds the leftover key copies cleanupOldKeys selected, after its journal refusal",
 }
 
 func TestServerAdminKeyWriters_ReachRestoreJournalRefusal(t *testing.T) {

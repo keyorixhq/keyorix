@@ -122,6 +122,7 @@ func (ls *LocalStorage) ListActiveMachineIdentityCredentials(ctx context.Context
 }
 
 // ListLiveMachineCredentialsIssuedByUser: see the storage.Storage interface doc.
+// It fetches maxUnboundedListRows+1 rows so the caller can tell a cut list from a full one (#6187).
 // now is normalised to UTC like every stored expires_at (G81).
 func (ls *LocalStorage) ListLiveMachineCredentialsIssuedByUser(ctx context.Context, userID, projectID uint, now time.Time) ([]*models.MachineIdentityCredential, error) {
 	if userID == 0 {
@@ -135,7 +136,7 @@ func (ls *LocalStorage) ListLiveMachineCredentialsIssuedByUser(ctx context.Conte
 			Where("machine_identities.project_id = ?", projectID)
 	}
 	var rows []*models.MachineIdentityCredential
-	if err := q.Order("machine_identity_credentials.created_at DESC").Limit(maxUnboundedListRows).Find(&rows).Error; err != nil {
+	if err := q.Order("machine_identity_credentials.created_at DESC").Limit(maxUnboundedListRows + 1).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
 	}
 	return rows, nil
@@ -160,6 +161,20 @@ func (ls *LocalStorage) SetMachineIdentityCredentialClassification(ctx context.C
 		// value, so clearing the label (level "") actually persists the empty
 		// string rather than being skipped as "unset".
 		Updates(map[string]any{"classification": toClassification})
+	if res.Error != nil {
+		return false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// CapMachineIdentityCredentialExpiry: see the storage.Storage interface doc.
+// capAt is normalised to UTC like every stored expires_at (G81), so the
+// comparison is like for like on SQLite's text timestamps too.
+func (ls *LocalStorage) CapMachineIdentityCredentialExpiry(ctx context.Context, credentialID uint, capAt time.Time) (bool, error) {
+	capAt = capAt.UTC()
+	res := ls.db.WithContext(ctx).Model(&models.MachineIdentityCredential{}).
+		Where("id = ? AND (expires_at IS NULL OR expires_at > ?)", credentialID, capAt).
+		Updates(map[string]any{"expires_at": capAt})
 	if res.Error != nil {
 		return false, fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), res.Error)
 	}

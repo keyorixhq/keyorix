@@ -5521,6 +5521,7 @@
         "IsLoginRateLimited",
         "LogAuthError",
         "LogAuthFailure",
+        "LogAuthLockoutUnavailable",
         "LogAuthNotEvaluated",
         "LoginWithIdentityPending",
         "MFAUpgradeGraceStatus",
@@ -8440,7 +8441,7 @@
       "guards": [
         "guardLastProjectAdmin"
       ],
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "CompleteSSO",
@@ -8455,7 +8456,7 @@
       "guards": [
         "guardLastProjectAdmin"
       ],
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "CompleteSetupHoldingLoginSlot",
@@ -9753,6 +9754,19 @@
     },
     {
       "core": "LogAuthFailure",
+      "rest": [
+        "POST /auth/login"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
+    },
+    {
+      "core": "LogAuthLockoutUnavailable",
       "rest": [
         "POST /auth/login"
       ],

@@ -41,7 +41,16 @@ func (c *KeyorixCore) ListSecretsInScope(ctx context.Context, filter *models.Sec
 	// branch (secrets_list.go), where ownership and shares do not apply to the
 	// principal at all; ListSecretsInScopeWithSharingInfo is the path that has the
 	// metadata and does apply them.
-	return c.pageScopedSecrets(ctx, rows, filter, clamped), nil
+	resp := c.pageScopedSecrets(ctx, rows, filter, clamped)
+	d := machineNamesListedDetail{Action: machineNamesListedSecrets, NamesReturned: len(resp.Secrets), Truncated: resp.Truncated}
+	if filter.ProjectID != nil {
+		d.ProjectID = *filter.ProjectID
+	}
+	if filter.EnvironmentID != nil {
+		d.EnvironmentID = *filter.EnvironmentID
+	}
+	c.auditMachineNameListing(ctx, d) // D-C: one row per machine listing call
+	return resp, nil
 }
 
 // listSecretsInScopeRows is the shared, UNPAGINATED body of ListSecretsInScope and

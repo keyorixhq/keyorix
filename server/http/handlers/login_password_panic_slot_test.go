@@ -127,14 +127,16 @@ func TestLogin_PanicCostsTheSlotWhatItsErrorCosts(t *testing.T) {
 // TestLogin_PanicAfterAWrongPasswordKeepsTheSlot: the password was compared and
 // found wrong, then recording the failure panicked (recordFailedLogin's
 // LockUserForUpdate). That request was a real failed attempt, so the verdict
-// mark must sit before recordFailedLogin and the slot stays counted.
+// mark must sit before recordFailedLogin and the slot stays counted. Since
+// LOGIN-LOCK-PANIC-1 core denies that panic as its error, with the same 401 a
+// correct password gets when its lock re-check panics on the same call.
 func TestLogin_PanicAfterAWrongPasswordKeepsTheSlot(t *testing.T) {
 	env := newLockoutOracleEnv(t)
 	env.fs.Arm(&faultstorage.FaultSpec{Method: "LockUserForUpdate", NthCall: 1, Kind: faultstorage.KindPanic, Err: errArmedPanicValue})
 	w := env.postLogin(t, "wrong-"+lockoutOracleTestPassword)
 	httpx.DrainBackgroundGoroutines()
 	require.True(t, env.fs.Fired(), "the wrong password must reach recordFailedLogin")
-	assert.Equal(t, http.StatusInternalServerError, w.Code, "the panic still reaches the Recovery middleware")
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "the panic is denied like its error, not answered with the Recovery 500")
 	assert.EqualValues(t, 1, loginAttemptRows(t, env.db),
 		"a wrong password was evaluated before the panic: the failed attempt keeps its slot (#3048)")
 }

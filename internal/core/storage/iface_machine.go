@@ -97,7 +97,9 @@ type MachineStore interface {
 	// ListLiveMachineCredentialsIssuedByUser returns the machine credentials userID
 	// issued (REDTEAM D-4) that are neither revoked nor expired at now. projectID
 	// != 0 narrows to credentials of machine identities in that project. Newest
-	// first, capped. The offboarding view (INFOSEC-LEASE-HOLDER-1).
+	// first, at most 10001 rows: one past the 10000 row cap, so a caller can tell a list
+	// that was cut from a full one and refuse it (#6187). The offboarding view
+	// (INFOSEC-LEASE-HOLDER-1).
 	ListLiveMachineCredentialsIssuedByUser(ctx context.Context, userID, projectID uint, now time.Time) ([]*models.MachineIdentityCredential, error)
 	// SetMachineIdentityCredentialClassification persists ONLY the
 	// classification column of credentialID, and only if the row's CURRENT
@@ -116,6 +118,13 @@ type MachineStore interface {
 	// method is deliberately the ONLY one left: a full-row writer for this
 	// model would reintroduce that for whatever the next caller forgets.
 	SetMachineIdentityCredentialClassification(ctx context.Context, credentialID uint, fromClassification, toClassification string) (matched bool, err error)
+	// CapMachineIdentityCredentialExpiry sets credentialID's expires_at to capAt
+	// (UTC), but only while the row's CURRENT expires_at is NULL or later than
+	// capAt: "UPDATE ... SET expires_at WHERE id = ? AND (expires_at IS NULL OR
+	// expires_at > ?)". capped=false (no error) means the row already expires
+	// at or before capAt, e.g. another replica capped it first. It never moves
+	// an expiry later and touches no other column (AGENT-TOKEN-CLAMP-1).
+	CapMachineIdentityCredentialExpiry(ctx context.Context, credentialID uint, capAt time.Time) (capped bool, err error)
 	// RevokeMachineIdentityCredential revokes credentialID, but only if it
 	// belongs to a machine identity owned by projectID (#1551) — the same
 	// ownership check core.machineInProject already applies for every other

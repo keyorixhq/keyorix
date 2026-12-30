@@ -15,4 +15,6 @@
   Amendment 1 §2 b, #5811.
   Guard: `internal/core` `TestAgentRoleWidening_AssignPermissionToRoleRefused`,
   `TestAgentRoleWidening_UpdateRoleRefused`, `TestAgentRoleWidening_UnaffectedEditsAllowed`,
-  `TestAgentRoleWidening_GrantRecheckedInTransaction`, `TestAgentRole_SecretsWriteRefused`.
+  `TestAgentRoleWidening_GrantRecheckedInTransaction`, `TestAgentRole_SecretsWriteRefused`,
+  and the forced two-replica Postgres interleaving through the real `AssignMachineRole` and
+  `AssignPermissionToRole`, `TestConcurrency_AgentRoleGrantVsWidening_CrossReplicaPostgres`.

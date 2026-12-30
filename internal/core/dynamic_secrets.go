@@ -370,7 +370,14 @@ func (c *KeyorixCore) GetDynamicSecretConfig(ctx context.Context, id uint) (*mod
 }
 
 func (c *KeyorixCore) ListDynamicSecretConfigs(ctx context.Context, projectID, environmentID uint) ([]*models.DynamicSecretConfig, error) {
-	return c.storage.ListDynamicSecretConfigs(ctx, projectID, environmentID)
+	cfgs, err := c.storage.ListDynamicSecretConfigs(ctx, projectID, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	c.auditMachineNameListing(ctx, machineNamesListedDetail{ // D-C: one row per machine listing call
+		Action: machineNamesListedDynamicConfigs, ProjectID: projectID, EnvironmentID: environmentID, NamesReturned: len(cfgs),
+	})
+	return cfgs, nil
 }
 
 // ClassifyDynamicSecretConfig sets (or clears, with "") the data-classification
@@ -838,6 +845,12 @@ func (c *KeyorixCore) revokeLoadedLease(ctx context.Context, lease *models.Dynam
 		if errors.Is(rerr, dsn.ErrRevokeUnconfirmed) {
 			lease.RevokeError = "revocation unconfirmed: the target answered that the credential is already gone, but that answer could not be confirmed; the credential may still be live and the revoke is retried"
 			refusedOption = ": revocation unconfirmed (the target's not-found answer could not be confirmed)"
+		}
+		// #6124: the target refused the admin role the privilege to drop the role (PostgreSQL 16+
+		// without INHERIT and SET on it). Fixed wording; the driver error is in the log line above.
+		if errors.Is(rerr, dsn.ErrRevokeAccessDenied) {
+			lease.RevokeError = "backend revoke refused: the admin role lacks the privilege to drop the role (PostgreSQL 16 or later: grant it INHERIT and SET on the role, see docs/dynamic-secrets-postgresql.md); the credential may still be live and the revoke is retried"
+			refusedOption = ": the admin role lacks the privilege to drop the role"
 		}
 		if fe, ok := errors.AsType[*dsn.ForbiddenOptionError](rerr); ok {
 			lease.RevokeError = fmt.Sprintf("backend revoke refused: admin_dsn option %q blocks the revoke; drop the lease's role by hand (the reason is in the server log)", fe.Option)

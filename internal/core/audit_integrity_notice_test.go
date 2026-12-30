@@ -145,7 +145,7 @@ func TestAuditIntegrityNotice_PurgedWholeSegmentIsNotNamed(t *testing.T) {
 			c, _ := newCheckpointCore(t)
 			seedRestartRecords(t, c, false, restartRec(1, 2, 1, through, 18))
 			if tc.anchorRow != 0 {
-				require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, tc.anchorRow, "prev", "entry", int64(tc.anchorRow-1), nil))
+				require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, tc.anchorRow, "prev", "entry", int64(tc.anchorRow-1), nil, 0))
 				a, err := c.loadAuditRetentionAnchor(ctx)
 				require.NoError(t, err)
 				require.NotNil(t, a, "the seeded anchor must authenticate, or the test would not exercise the skip")
@@ -174,7 +174,7 @@ func TestAuditIntegrityNotice_PurgedWholeSegmentLeavesTheLaterOneNamed(t *testin
 	ctx := context.Background()
 	c, _ := newCheckpointCore(t)
 	seedRestartRecords(t, c, false, restartRec(1, 2, 1, 1041, 18), restartRec(2, 3, 1042, 2000, 1500))
-	require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 1042, "prev", "entry", 1041, nil))
+	require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 1042, "prev", "entry", 1041, nil, 0))
 
 	n, err := c.AuditIntegrityNotice(ctx)
 	require.NoError(t, err)

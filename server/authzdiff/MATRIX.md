@@ -69,8 +69,8 @@ Population: 393 REST routes (215 in scope), 89 gRPC methods (47 in scope).
 | `ClassifySecret` | Y |  | none | Authorize | PATCH /api/v1/secrets/{id}/classification | — | no gRPC |
 | `CloneEnvironment` | Y | Y | typed+untyped | Authorize | POST /api/v1/projects/{id}/environments/{envId}/clone | — | no gRPC |
 | `CloseAccessReviewCampaign` | Y |  | typed |  | POST /api/v1/projects/{id}/access-review/campaigns/{campaignId}/close | — | no gRPC |
-| `CompleteSAML` | Y |  | none | guardLastProjectAdmin | POST /auth/saml/{provider}/acs | — | no gRPC |
-| `CompleteSSO` | Y |  | none | guardLastProjectAdmin | GET /auth/sso/{provider}/callback | — | no gRPC |
+| `CompleteSAML` | Y |  | typed | guardLastProjectAdmin | POST /auth/saml/{provider}/acs | — | no gRPC |
+| `CompleteSSO` | Y |  | typed | guardLastProjectAdmin | GET /auth/sso/{provider}/callback | — | no gRPC |
 | `CompleteSetupHoldingLoginSlot` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize, guardLastProjectAdmin | POST /auth/setup/consume | — | no gRPC |
 | `CopyEnvironmentSecrets` | Y | Y | typed+untyped | Authorize | POST /api/v1/projects/{id}/environments/{envId}/copy-secrets | — | no gRPC |
 | `CopySecret` | Y | Y | typed+untyped | Authorize | POST /api/v1/secrets/{id}/copy | — | no gRPC |
@@ -160,6 +160,7 @@ Population: 393 REST routes (215 in scope), 89 gRPC methods (47 in scope).
 | `LogAuditCheckpointWritten` | Y |  | none |  | POST /api/v1/audit/checkpoint | keyorix.v1.AuditService.WriteAuditCheckpoint |  |
 | `LogAuthError` | Y |  | none |  | POST /auth/login<br>POST /auth/mfa/verify<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `LogAuthFailure` | Y |  | none |  | POST /auth/login | — | no gRPC |
+| `LogAuthLockoutUnavailable` | Y |  | none |  | POST /auth/login | — | no gRPC |
 | `LogAuthLogin` | Y |  | none |  | POST /auth/mfa/verify<br>POST /auth/setup/consume<br>POST /auth/webauthn/login/finish<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |
 | `LogAuthLogout` | Y |  | none |  | POST /auth/logout | — | no gRPC |
 | `LogAuthNotEvaluated` | Y |  | none |  | POST /auth/login<br>POST /auth/setup/consume<br>POST /auth/webauthn/passwordless/finish | — | no gRPC |

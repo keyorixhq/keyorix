@@ -218,6 +218,10 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 	if err := c.requireMachinePrivilegeCeiling(ctx, ceilingType, ceilingID, projectID, machineID); err != nil {
 		return nil, err
 	}
+	// D-D: an agent identity's token expires within 90 days; covers issue and rotation.
+	if err := requireAgentTokenLifetime(m, params.ExpiresAt, c.now()); err != nil {
+		return nil, err
+	}
 	classification := params.Classification
 	if !IsValidClassification(classification) {
 		return nil, validationErrorf("classification must be one of public, internal, confidential, restricted (or empty)")

@@ -132,6 +132,11 @@ func (m *MockStorage) ListMachineIdentityCredentials(ctx context.Context, machin
 	return args.Get(0).([]*models.MachineIdentityCredential), args.Error(1)
 }
 
+func (m *MockStorage) CapMachineIdentityCredentialExpiry(ctx context.Context, credentialID uint, capAt time.Time) (bool, error) {
+	args := m.Called(ctx, credentialID, capAt)
+	return args.Bool(0), args.Error(1)
+}
+
 func (m *MockStorage) ListActiveMachineIdentityCredentials(ctx context.Context) ([]*models.MachineIdentityCredential, error) {
 	args := m.Called(ctx)
 	if args.Get(0) == nil {

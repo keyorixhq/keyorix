@@ -189,11 +189,40 @@ type parserEntry struct {
 	parse streamcheck.Parser
 	open  itemOpener // non-nil for multi-item streams: adds the item-count check
 	seeds []string
+	// doubledLeadingBOMChunkDependent marks an entry whose chunk and item-count
+	// checks do not apply to a stream that starts with two byte-order marks in
+	// the same encoding. go.yaml.in/yaml/v4 v4.0.0 decodes such a stream
+	// differently by read size: on a whole-buffer read it drops the first byte
+	// after the first line break, on a one-byte read it keeps it. The midstream
+	// check still runs, and every other input is still compared. Tracking:
+	// fuzz-corpus#515 (intake #516). Delete this field when
+	// TestYAMLV4DoubledLeadingBOMDropsByte goes red after an upstream fix.
+	doubledLeadingBOMChunkDependent bool
+}
+
+// hasDoubledLeadingBOM reports whether data starts with exactly two byte-order
+// marks (U+FEFF) in the same encoding: UTF-8 EF BB BF EF BB BF, UTF-16LE
+// FF FE FF FE or UTF-16BE FE FF FE FF. A mark anywhere else, or a third one
+// right after the two, is not this shape (measured chunk-invariant) and is still
+// compared for every chunking.
+func hasDoubledLeadingBOM(data []byte) bool {
+	for _, bom := range [][]byte{
+		{0xEF, 0xBB, 0xBF},
+		{0xFF, 0xFE},
+		{0xFE, 0xFF},
+	} {
+		two := append(bytes.Clone(bom), bom...)
+		if bytes.HasPrefix(data, two) {
+			return !bytes.HasPrefix(data[len(two):], bom)
+		}
+	}
+	return false
 }
 
 var streamParsers = []parserEntry{
 	{
 		name: "yaml/v4 Decoder.Decode", parse: yamlStream, open: yamlOpen,
+		doubledLeadingBOMChunkDependent: true,
 		seeds: []string{
 			"a: 1\nb: [x, y]\n",
 			"---\na: 1\n---\n- 2\n- 3\n---\n\"three\"\n",
@@ -451,9 +480,12 @@ func (f filterReporter) Errorf(format string, args ...any) {
 func runParserEntry(t *testing.T, e parserEntry, data []byte, allow map[string]string) {
 	t.Helper()
 	rep := func(check string) filterReporter { return filterReporter{t, e.name, check, allow, new(bool)} }
-	streamcheck.CheckChunkInvariance(rep("chunk"), e.name, data, e.parse, streamcheck.Options{})
+	skipChunk := e.doubledLeadingBOMChunkDependent && hasDoubledLeadingBOM(data)
+	if !skipChunk {
+		streamcheck.CheckChunkInvariance(rep("chunk"), e.name, data, e.parse, streamcheck.Options{})
+	}
 	streamcheck.CheckMidStreamError(rep("midstream"), e.name, data, e.parse, streamcheck.Options{})
-	if e.open != nil {
+	if e.open != nil && !skipChunk {
 		checkItemCount(rep("itemcount"), e.name, data, e.open)
 	}
 }
