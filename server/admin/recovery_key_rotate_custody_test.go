@@ -47,5 +47,5 @@ func TestRotateRecoveryKey_NeedsNeitherOldKeyNorPassphrase(t *testing.T) {
 	var audits []models.AuditEvent
 	require.NoError(t, db.Where("event_type = ?", "admin.recovery_key.rotated").Find(&audits).Error)
 	require.Len(t, audits, 1, "the rotation must be visible in the audit chain")
-	assert.Contains(t, audits[0].Description, "rotated the recovery key (now generation 2)")
+	assert.Contains(t, audits[0].Description, "rotated the recovery key (now generation 2, key id "+recoveryKeyID(rec.KeyHash)+")")
 }

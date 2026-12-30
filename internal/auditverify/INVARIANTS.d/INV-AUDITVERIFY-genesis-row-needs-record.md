@@ -7,5 +7,7 @@
   docs/adr-134-audit-segment-restart.md §4.3, §6.1 (F13, F15). Guard:
   `TestRestart_Version4RowWithoutRecord_Broken`, `TestRestart_GenesisRules_Broken`,
   `TestRestart_RowBetweenTailAndGenesis_Broken`, `TestRestart_GenesisIsLowestIDAfterTail_IDGap_Restarted`,
-  `TestRestart_PurgedGenesis_StaysRestarted`, `TestHashVersion_NullAfterGenesis_Broken`,
-  `TestHashVersion_Registry_UnknownAndReservedBroken` (restart_test.go).
+  `TestHashVersion_NullAfterGenesis_Broken`, `TestHashVersion_Registry_UnknownAndReservedBroken`
+  (restart_test.go); a genesis removed by a real retention purge:
+  `TestPurgeRestarted_ClosedSegmentAndGenesisPurged_StaysRestarted` (`internal/core`, SQLite and
+  PostgreSQL).

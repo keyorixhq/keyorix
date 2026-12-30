@@ -16,7 +16,6 @@ package http
 // the production limiter tests are untouched.
 
 import (
-	"fmt"
 	"net/http"
 	"testing"
 
@@ -26,11 +25,12 @@ import (
 func TestNewWorldStartsWithAFreshInvalidTokenBudget(t *testing.T) {
 	first := newSVWorld(t, "sqlite", 1)
 
-	// A distinct token per call: a repeated dead token is negative-cached for
-	// invalidTokenTTL and only its first refusal is charged to the IP.
+	// A token new to this process on every call: a dead token presented within
+	// invalidTokenTTL is negative-cached and not charged to the IP, so a fixed
+	// list would stop exhausting the budget when the test repeats (-count).
 	limited := false
-	for i := range 100 {
-		code, _ := awDo(first.a, http.MethodGet, fmt.Sprintf("not-a-credential-%d", i), "/api/v1/auth/profile", nil)
+	for range 100 {
+		code, _ := awDo(first.a, http.MethodGet, freshDeadToken(), "/api/v1/auth/profile", nil)
 		if code == http.StatusTooManyRequests {
 			limited = true
 			break
@@ -40,6 +40,6 @@ func TestNewWorldStartsWithAFreshInvalidTokenBudget(t *testing.T) {
 	require.True(t, limited, "non-vacuity: the shared per-IP budget must actually be exhausted before the second world is built")
 
 	second := newSVWorld(t, "sqlite", 1)
-	code, body := awDo(second.a, http.MethodGet, "not-a-credential-second-world", "/api/v1/auth/profile", nil)
+	code, body := awDo(second.a, http.MethodGet, freshDeadToken(), "/api/v1/auth/profile", nil)
 	require.Equal(t, http.StatusUnauthorized, code, "a new world must not inherit the previous world's spent budget: %s", body)
 }

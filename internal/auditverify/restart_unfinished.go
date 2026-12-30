@@ -10,12 +10,18 @@ package auditverify
 // `restart-chain --resume-seal <digest>` that completes it, so an operator who
 // lost the failed command's output gets the digest from `verify-audit` (#6169).
 //
-// Narrower than the online walk on purpose: the diagnosis is made only from a
+// The diagnosis is made only from a
 // verification state row that is present, authenticates under the supplied key
-// and records no discontinuity. A missing, garbled or discontinued row keeps
-// the reason checkVerifyState gives it (the online walk also reads a missing
-// row as unfinished, #6098): telling the operator to resume there would let a
-// database writer turn a removed row into a quiet re-certification.
+// and records no discontinuity other than the restart's own (a server that
+// saved the state after the crash records the unfinished restart as a seal
+// discontinuity naming its digest). A missing, garbled or otherwise
+// discontinued row keeps the reason checkVerifyState gives it (#6098, the same
+// rule as the online auditRestartStepsMissing): telling the operator to resume
+// there would let a database writer turn a removed row into a quiet
+// re-certification. One case stays narrower than online on purpose: with no
+// row at all and nothing showing that one ever existed, the online walk reads
+// the restart unfinished and this check does not (ADR-134 §4.4 known limit,
+// pinned by the differential test).
 
 import (
 	"context"
@@ -28,6 +34,11 @@ import (
 // auditRestartCompletedEvent is the in-chain event the restart command
 // appends when it finished (internal/core.auditRestartCompletedEvent).
 const auditRestartCompletedEvent = "system.audit_chain_restart_completed"
+
+// auditDiscSealKind is the discontinuity kind a server saves when the seal
+// record changed under the row (internal/core.auditDiscSeal): with the newest
+// restart's digest in its reason it is that unfinished restart itself.
+const auditDiscSealKind = "seal record"
 
 // restartUnfinishedProblem is internal/core's auditRestartMissingProblem: the
 // verdict on a verification state that lacks restart seq's step-4 entry. done
@@ -43,7 +54,10 @@ func restartUnfinishedProblem(seq int, digest string, done uint64) string {
 // restartStateRow is the part of the verification state row this check reads.
 type restartStateRow struct {
 	Accepted      []restartAccepted `json:"accepted"`
-	Discontinuity json.RawMessage   `json:"discontinuity"`
+	Discontinuity *struct {
+		Kind   string `json:"kind"`
+		Reason string `json:"reason"`
+	} `json:"discontinuity"`
 }
 
 // restartAccepted is one accepted entry (internal/core.AuditSealAccepted).
@@ -74,7 +88,10 @@ func checkRestartUnfinished(ctx context.Context, db *DB, opts Options, result *R
 	payload, sig, ok := decodeVerifyState(val)
 	authentic := ok && (verifyStateMACValid(payload, sig, opts.CheckpointKey) || carriedByKeyTransition(result, val))
 	var row restartStateRow
-	if !authentic || json.Unmarshal(payload, &row) != nil || (len(row.Discontinuity) > 0 && string(row.Discontinuity) != "null") {
+	if !authentic || json.Unmarshal(payload, &row) != nil {
+		return nil
+	}
+	if d := row.Discontinuity; d != nil && (d.Kind != auditDiscSealKind || !strings.Contains(d.Reason, digest)) {
 		return nil
 	}
 	if slices.ContainsFunc(row.Accepted, func(a restartAccepted) bool {
