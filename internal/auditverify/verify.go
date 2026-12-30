@@ -197,6 +197,10 @@ type Result struct {
 	stateEventID uint64
 	// discontinuityEventID is the newest in-chain discontinuity event; 0 = none.
 	discontinuityEventID uint64
+	// restartDoneEventID is the newest in-chain segment restart completion
+	// event naming a record digest; 0 = none. Its restart's last step saved a
+	// verification state row (#6098).
+	restartDoneEventID uint64
 	// retentionAnchorRowID is the retention anchor's RowID when the anchor
 	// authenticated under the checkpoint key; 0 otherwise.
 	retentionAnchorRowID uint64
@@ -777,6 +781,10 @@ func collectChainEvent(result *Result, e *AuditEventRow) {
 		result.stateEventID = e.ID
 	case auditVerifyStateDiscontinuityEvent:
 		result.stateEventID, result.discontinuityEventID = e.ID, e.ID
+	case auditRestartCompletedEvent:
+		if sealEventDigestRE.MatchString(e.Description) {
+			result.restartDoneEventID = e.ID
+		}
 	}
 }
 

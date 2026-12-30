@@ -128,8 +128,12 @@ type AuditSegmentRestartPending struct {
 	Reason           string
 	// CompletedAt is the auditRestartCompletedEvent recording that this
 	// restart did complete (0 = none): its verification state was put back
-	// or removed since, not left unfinished by the command.
+	// since, not left unfinished by the command.
 	CompletedAt uint
+	// events and head are what the walk found (checkpoint units: chained
+	// plus purged), the floor the resume compares the signed trail with.
+	events int64
+	head   uint
 }
 
 // AuditSegmentRestartUnfinished reports the unfinished segment restart, or
@@ -183,6 +187,10 @@ func (c *KeyorixCore) auditRestartPending(ctx context.Context, set *auditSealSet
 	if !v.Valid {
 		p.NewSegmentBroken, p.Reason = true, v.Reason
 	}
+	if v.Reanchored != nil {
+		anchor = v.Reanchored
+	}
+	p.events, p.head = v.ChainedEvents+anchorPurgedEvents(anchor), v.HeadID
 	return p, nil
 }
 
@@ -196,15 +204,44 @@ func (c *KeyorixCore) auditRestartPending(ctx context.Context, set *auditSealSet
 // is not consulted: a server signs its own under its binding, which carries
 // no deployment id until DEPLOYBIND-2.
 func (c *KeyorixCore) auditRestartStepsMissing(ctx context.Context, rec *auditSeal) (bool, error) {
+	missing, _, err := c.auditRestartStateJudged(ctx, rec)
+	return missing, err
+}
+
+// auditRestartStateJudged is auditRestartStepsMissing with the reason a state
+// row cannot judge rec at all (#6098): a row that was removed (it existed:
+// auditVerifyStateDeletedWhy), does not authenticate, or carries a
+// discontinuity is a discontinuity, never an unfinished restart (missing is
+// then false, discontinued says why). Reading it as unfinished would hide
+// the alarm behind a --resume-seal hint, and the resume would move the
+// discontinuity to the accepted list with no record naming it. Only a state
+// that never existed (the command stopped before step 4 on a trail no server
+// saved one for) or an authentic, continued one judges the restart.
+func (c *KeyorixCore) auditRestartStateJudged(ctx context.Context, rec *auditSeal) (missing bool, discontinued string, err error) {
 	val, found, err := c.storage.GetSystemMetadata(ctx, auditVerifyStateKey)
-	if err != nil || !found {
-		return !found, err
+	if err != nil {
+		return false, "", err
 	}
-	s, _, _, err := c.decodeAuditVerifyStateCarried(ctx, val)
-	if err != nil || s == nil {
-		return s == nil, err
+	if !found {
+		ev, err := c.scanAuditVerifyEvidence(ctx)
+		if err != nil {
+			return false, "", err
+		}
+		if why := auditVerifyStateDeletedWhy(c.auditVerifyGenSeen.Load(), ev); why != "" {
+			return false, why, nil
+		}
+		return true, "", nil
 	}
-	return !auditRestartAcceptedIn(s.Accepted, rec), nil
+	s, _, why, err := c.decodeAuditVerifyStateCarried(ctx, val)
+	switch {
+	case err != nil:
+		return false, "", err
+	case s == nil:
+		return false, "the persisted verification state cannot be trusted: " + why, nil
+	case s.Discontinuity != nil:
+		return false, fmt.Sprintf("the persisted verification state carries a discontinuity (%s): %s", s.Discontinuity.Kind, s.Discontinuity.Reason), nil
+	}
+	return !auditRestartAcceptedIn(s.Accepted, rec), "", nil
 }
 
 // auditRestartAcceptedIn reports whether accepted holds step 4's entry for rec.
@@ -234,15 +271,30 @@ func (c *KeyorixCore) auditRestartUnfinishedProblem(ctx context.Context, set *au
 		return "", nil
 	}
 	last := set.recs[n-1]
-	missing, err := c.auditRestartStepsMissing(ctx, last)
-	if err != nil || !missing {
+	missing, discontinued, err := c.auditRestartStateJudged(ctx, last)
+	if err != nil {
 		return "", err
+	}
+	if discontinued != "" {
+		// #6098: still broken (and still refusing a purge or key change), but
+		// as the discontinuity it is, without a --resume-seal hint.
+		return auditRestartDiscontinuedProblem(last, discontinued), nil
+	}
+	if !missing {
+		return "", nil
 	}
 	done, err := c.auditRestartCompletedAt(ctx, last)
 	if err != nil {
 		return "", err
 	}
 	return auditRestartMissingProblem(last, done), nil
+}
+
+// auditRestartDiscontinuedProblem is the verdict when the verification state
+// cannot judge restart rec (auditRestartStateJudged): a discontinuity, which
+// no resume clears.
+func auditRestartDiscontinuedProblem(rec *auditSeal, why string) string {
+	return fmt.Sprintf("audit verification state discontinuity under segment restart seal #%d (%s): it is not an unfinished restart and a resume does not clear it; resolve the discontinuity as a truncation (docs/operator/audit-chain-break-runbook.md)", rec.Seq, why)
 }
 
 // auditRestartCompletedAt is the newest auditRestartCompletedEvent naming
@@ -265,14 +317,14 @@ func (c *KeyorixCore) auditRestartCompletedAt(ctx context.Context, rec *auditSea
 
 // auditRestartMissingProblem is the verdict on a verification state that
 // lacks restart rec's step-4 entry. done is rec's completion event (0 = none):
-// with it the restart did complete and the state was put back or removed
-// since; without it the command stopped before step 4. Either way the chain
-// reads broken until --resume-seal saves the entry.
+// with it the restart did complete and an older state was put back (a removed
+// one is a discontinuity, #6098); without it the command stopped before step
+// 4. Either way the chain reads broken until --resume-seal saves the entry.
 func auditRestartMissingProblem(rec *auditSeal, done uint) string {
 	if done == 0 {
 		return fmt.Sprintf("segment restart #%d is unfinished: run admin audit restart-chain --resume-seal %s", rec.Seq, rec.digest())
 	}
-	return fmt.Sprintf("segment restart #%d (record %s) completed at audit event #%d, but the persisted verification state does not carry it (an older row put back over the completed restart, or the row removed): find out who restored it, then run admin audit restart-chain --resume-seal %s to certify it again",
+	return fmt.Sprintf("segment restart #%d (record %s) completed at audit event #%d, but the persisted verification state does not carry it (an older row put back over the completed restart): find out who restored it, then run admin audit restart-chain --resume-seal %s to certify it again",
 		rec.Seq, rec.digest(), done, rec.digest())
 }
 
@@ -409,13 +461,29 @@ func (c *KeyorixCore) ResumeAuditSegmentRestart(ctx context.Context, digest stri
 		if err != nil {
 			return err
 		}
-		switch {
-		case pending == nil:
+		if pending == nil {
+			if n := len(set.recs); n > 0 && set.recs[n-1].isRestart() {
+				// #6098: a state that cannot judge the restart is a
+				// discontinuity, which a resume would accept unrecorded.
+				last := set.recs[n-1]
+				if _, why, err := c.auditRestartStateJudged(ctx, last); err != nil {
+					return err
+				} else if why != "" {
+					return auditRestartRefused("segment restart seal #%d is not unfinished, the verification state is discontinued (%s): a resume does not clear a discontinuity, which stays sticky; treat it like a truncation and compare the trail against a backup, an external anchor or the high-water witness file (docs/operator/audit-chain-break-runbook.md)", last.Seq, why)
+				}
+			}
 			return auditRestartRefused("no segment restart is unfinished: nothing to resume")
+		}
+		switch {
 		case pending.Digest != digest:
 			return auditRestartRefused("the unfinished segment restart is seal #%d with record digest %s, not %s", pending.Seq, pending.Digest, digest)
 		case pending.NewSegmentBroken:
 			return auditRestartRefused("segment %d is broken (%s): it cannot be certified; run admin audit restart-chain to close it with a new record", pending.Segment, pending.Reason)
+		}
+		if why, err := c.auditRestartResumeFloorProblem(ctx, pending); err != nil {
+			return err
+		} else if why != "" {
+			return auditRestartRefused("%s", why)
 		}
 		if err := c.completeAuditSegmentRestart(ctx, digest, true, res); err != nil {
 			return &AuditSegmentRestartIncomplete{Seq: pending.Seq, Digest: digest, Err: err}
@@ -519,4 +587,52 @@ func auditRestartAcceptedReason(rec *auditSeal, first uint) string {
 		why += fmt.Sprintf(", first at #%d", first)
 	}
 	return why + "; it stays broken as recorded"
+}
+
+// auditRestartResumePage is the page size of the resume's checkpoint scan.
+const auditRestartResumePage = 500
+
+// auditRestartResumeFloorProblem says why a resume must not certify the chain
+// p walked ("" when it may, #6098): the high-water mark or a checkpoint that
+// authenticates under the current seal list (signed after this restart's
+// record) certifies more events, or a later head, than the walk found. Rows
+// certified after the restart are gone; a resume would sign the shorter
+// chain as the newest certification. The host witness is checked on its own
+// (auditWitnessLowerProblem); this catches the same truncation on
+// PostgreSQL and on SQLite without a witness file.
+func (c *KeyorixCore) auditRestartResumeFloorProblem(ctx context.Context, p *AuditSegmentRestartPending) (string, error) {
+	bind := c.sealBinding()
+	above := func(what string, cp *models.AuditCheckpoint, sig string) string {
+		if !c.checkpointSigMatchesUnder(cp, bind, sig) || (cp.ChainedEvents <= p.events && cp.HeadID <= p.head) {
+			return ""
+		}
+		return fmt.Sprintf("%s certifies %d events through #%d under the current seal list, but the chain now holds %d through #%d: rows certified after segment restart seal #%d are gone, and a resume would certify the shorter chain; investigate and restore a backup",
+			what, cp.ChainedEvents, cp.HeadID, p.events, p.head, p.Seq)
+	}
+	val, found, err := c.storage.GetSystemMetadata(ctx, auditHighWaterKey)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		if hw, b, sig, ok := parseAuditHighWaterSealed(val); ok && b == bind {
+			if why := above("the high-water mark", hw, sig); why != "" {
+				return why, nil
+			}
+		}
+	}
+	for after := uint(0); ; {
+		cps, err := c.storage.ListAuditCheckpoints(ctx, after, auditRestartResumePage)
+		if err != nil {
+			return "", fmt.Errorf("read the audit checkpoints: %w", err)
+		}
+		for _, cp := range cps {
+			if why := above(fmt.Sprintf("checkpoint #%d", cp.ID), cp, cp.Signature); why != "" {
+				return why, nil
+			}
+			after = cp.ID
+		}
+		if len(cps) < auditRestartResumePage {
+			return "", nil
+		}
+	}
 }

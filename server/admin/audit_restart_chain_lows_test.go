@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
+	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -45,6 +46,13 @@ func (e *raEnv) lowsRunRestartChain(t *testing.T) (string, error) {
 // leaves the flags set for --confirm --plan <the printed digest>.
 func (e *raEnv) lowsPlannedRestart(t *testing.T) {
 	t.Helper()
+	e.lowsPlannedRestartThen(t, nil)
+}
+
+// lowsPlannedRestartThen is lowsPlannedRestart running beforeForge after the
+// checkpoint, on the intact chain.
+func (e *raEnv) lowsPlannedRestartThen(t *testing.T, beforeForge func()) {
+	t.Helper()
 	ctx := context.Background()
 	ok := true
 	require.NoError(t, e.st.LogAuditEvent(ctx, &models.AuditEvent{EventType: "secret.read", Description: "event", Success: &ok,
@@ -56,6 +64,9 @@ func (e *raEnv) lowsPlannedRestart(t *testing.T) {
 	e.events(t, 5)
 	require.NoError(t, e.st.SetSystemMetadata(ctx, auditverify.DeploymentIDKey, lowsRestartDep))
 	e.checkpoint(t)
+	if beforeForge != nil {
+		beforeForge()
+	}
 
 	raw := e.srcDB(t)
 	var ids []uint
@@ -226,17 +237,27 @@ func TestRestartChain_Resume_Recorded(t *testing.T) {
 }
 
 // TestRestartChain_CompletedThenPutBack_NotUnfinished: after a completed
-// restart, its verification state row is removed (the core test also puts an
-// older row back). The command and the status name the completed restart and
-// its completion event, not an unfinished one, and --resume-seal certifies it
-// again.
+// restart, the verification state row a server saved before it is put back.
+// The command and the status name the completed restart and its completion
+// event, not an unfinished one, and --resume-seal certifies it again. (A
+// removed row is a discontinuity, never resumable: #6098, internal/core
+// TestRestartResume_StateDiscontinuity_NotUnfinished.)
 func TestRestartChain_CompletedThenPutBack_NotUnfinished(t *testing.T) {
 	raRun(t, func(t *testing.T, e *raEnv) {
-		e.lowsPlannedRestart(t)
+		var old string
+		e.lowsPlannedRestartThen(t, func() {
+			e.c.SetAuditIncrementalVerification(time.Hour, core.DefaultAuditFullVerificationSegments)
+			_, err := e.c.RunAuditVerificationTick(context.Background())
+			require.NoError(t, err)
+			var found bool
+			old, found, err = e.st.GetSystemMetadata(context.Background(), "audit_verification_state")
+			require.NoError(t, err)
+			require.True(t, found, "fixture: the tick saved a verification state before the restart")
+		})
 		out, err := e.lowsRunRestartChain(t)
 		require.NoError(t, err, out)
 		resetRestartChainFlags(t)
-		require.NoError(t, e.srcDB(t).Where("key = ?", "audit_verification_state").Delete(&models.SystemMetadata{}).Error)
+		require.NoError(t, e.st.SetSystemMetadata(context.Background(), "audit_verification_state", old))
 
 		p, err := e.c.AuditSegmentRestartUnfinished(context.Background())
 		require.NoError(t, err)

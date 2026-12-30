@@ -492,6 +492,27 @@ func (c *KeyorixCore) scanAuditVerifyEvidence(ctx context.Context) (auditVerifyE
 	return ev, nil
 }
 
+// auditVerifyStateDeletedWhy says why a missing state row was removed rather
+// than never saved ("" when nothing shows one existed): this process read a
+// generation, an in-chain marker or discontinuity records one, or a segment
+// restart completed (its last step saves the row before the completion event
+// is appended). seen is auditVerifyGenSeen.
+func auditVerifyStateDeletedWhy(seen uint64, ev auditVerifyEvidence) string {
+	var done uint
+	for _, id := range ev.restartDone {
+		done = max(done, id)
+	}
+	switch {
+	case seen > 0:
+		return fmt.Sprintf("the persisted verification state is missing although this server already read generation %d", seen)
+	case ev.marker > 0 || ev.discontinuity > 0:
+		return fmt.Sprintf("the persisted verification state is missing although audit event #%d records that one exists", max(ev.marker, ev.discontinuity))
+	case done > 0:
+		return fmt.Sprintf("the persisted verification state is missing although audit event #%d records a completed segment restart, which saves it", done)
+	}
+	return ""
+}
+
 // discontinuedAuditVerifyState is the state a load returns for a row that cannot
 // be continued. prev is the row when it authenticated (its generation, pin,
 // failure, job and an earlier discontinuity are kept: they only make the verdict
@@ -612,13 +633,8 @@ func (c *KeyorixCore) loadAuditVerifyStateUnobserved(ctx context.Context) (st *a
 	}
 	seen := c.auditVerifyGenSeen.Load()
 	if !ok {
-		switch {
-		case seen > 0:
-			return c.discontinuedAuditVerifyState(nil, auditDiscDeleted,
-				fmt.Sprintf("the persisted verification state is missing although this server already read generation %d", seen)), "", nil
-		case ev.marker > 0 || ev.discontinuity > 0:
-			return c.discontinuedAuditVerifyState(nil, auditDiscDeleted,
-				fmt.Sprintf("the persisted verification state is missing although audit event #%d records that one exists", max(ev.marker, ev.discontinuity))), "", nil
+		if why := auditVerifyStateDeletedWhy(seen, ev); why != "" {
+			return c.discontinuedAuditVerifyState(nil, auditDiscDeleted, why), "", nil
 		}
 		if why, err := c.auditCheckpointTrailUnauthenticated(ctx); err != nil {
 			return nil, "", err

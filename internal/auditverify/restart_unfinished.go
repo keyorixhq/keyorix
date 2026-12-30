@@ -36,7 +36,7 @@ func restartUnfinishedProblem(seq int, digest string, done uint64) string {
 	if done == 0 {
 		return fmt.Sprintf("segment restart #%d is unfinished: run admin audit restart-chain --resume-seal %s", seq, digest)
 	}
-	return fmt.Sprintf("segment restart #%d (record %s) completed at audit event #%d, but the persisted verification state does not carry it (an older row put back over the completed restart, or the row removed): find out who restored it, then run admin audit restart-chain --resume-seal %s to certify it again",
+	return fmt.Sprintf("segment restart #%d (record %s) completed at audit event #%d, but the persisted verification state does not carry it (an older row put back over the completed restart): find out who restored it, then run admin audit restart-chain --resume-seal %s to certify it again",
 		seq, digest, done, digest)
 }
 

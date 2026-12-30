@@ -130,11 +130,12 @@ func TestRestartChain_Completion_Recorded(t *testing.T) {
 
 // TestRestartChain_CompletedThenPutBack_NotUnfinished: a completed restart
 // whose verification state is later put back (an older row restored over it)
-// or removed is diagnosed as completed and put back, naming the completion
-// event, never as an unfinished restart. It still reads broken, and
-// --resume-seal certifies it again.
+// is diagnosed as completed and put back, naming the completion event, never
+// as an unfinished restart. It still reads broken, and --resume-seal
+// certifies it again. A removed row is a discontinuity instead (#6098):
+// TestRestartResume_StateDiscontinuity_NotUnfinished.
 func TestRestartChain_CompletedThenPutBack_NotUnfinished(t *testing.T) {
-	for _, how := range []string{"older row", "row removed"} {
+	for _, how := range []string{"older row"} {
 		t.Run(how, func(t *testing.T) {
 			f := brokenAtFive(t)
 			// A state row from before the restart, as a running server keeps one.
@@ -147,11 +148,7 @@ func TestRestartChain_CompletedThenPutBack_NotUnfinished(t *testing.T) {
 			_, err = f.c.ApplyAuditSegmentRestart(f.ctx, line, f.writer())
 			require.NoError(t, err)
 			f.agree(auditverify.VerdictRestarted)
-			if how == "older row" {
-				f.exec("UPDATE system_metadata SET value = ? WHERE key = ?", old, auditVerifyStateKey)
-			} else {
-				f.exec("DELETE FROM system_metadata WHERE key = ?", auditVerifyStateKey)
-			}
+			f.exec("UPDATE system_metadata SET value = ? WHERE key = ?", old, auditVerifyStateKey)
 
 			p, err := f.c.AuditSegmentRestartUnfinished(f.ctx)
 			require.NoError(t, err)

@@ -110,10 +110,15 @@ func checkVerifyState(ctx context.Context, db *DB, opts Options, result *Result)
 		return err
 	}
 	if !found {
-		if result.stateEventID != 0 {
+		switch {
+		case result.stateEventID != 0:
 			result.escalate(VerdictBroken, fmt.Sprintf(
 				"the server's audit verification state row is missing although audit event #%d records that one exists: "+
 					"it was deleted, and with it the record of what earlier verifications certified", result.stateEventID))
+		case result.restartDoneEventID != 0:
+			result.escalate(VerdictBroken, fmt.Sprintf(
+				"the server's audit verification state row is missing although audit event #%d records a completed segment restart, which saves it: "+
+					"it was deleted, and with it the record of what earlier verifications certified", result.restartDoneEventID))
 		}
 		return nil
 	}

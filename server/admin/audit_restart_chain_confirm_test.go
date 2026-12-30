@@ -113,17 +113,23 @@ func TestRestartChain_RecordsRecoveryKeyGeneration(t *testing.T) {
 }
 
 // TestRestartChain_UnfinishedThenResume: a restart stopped before its
-// verification state (simulated by removing it) reads BROKEN naming the
-// digest; a new restart is refused (§10.2 row 16), a wrong digest is
-// refused (row 13), --resume-seal completes it (row 12), certifying the rows
-// written in between (row 17).
+// verification state (the database refuses the step-4 write) reads BROKEN
+// naming the digest; a new restart is refused (§10.2 row 16), a wrong digest
+// is refused (row 13), --resume-seal completes it (row 12), certifying the
+// rows written in between (row 17). (Removing the state row of a completed
+// restart is a discontinuity instead, #6098.)
 func TestRestartChain_UnfinishedThenResume(t *testing.T) {
 	e := newRestartChainEnv(t)
 	e.forge(t, 5)
+	for _, op := range []string{"INSERT", "UPDATE"} {
+		require.NoError(t, e.db.Exec(`CREATE TRIGGER crash_`+op+` BEFORE `+op+` ON system_metadata WHEN NEW.key = 'audit_verification_state' BEGIN SELECT RAISE(ABORT, 'injected crash'); END`).Error)
+	}
 	_, err := e.confirm(t, 5)
-	require.NoError(t, err)
+	require.Error(t, err, "step 4 fails")
+	for _, op := range []string{"INSERT", "UPDATE"} {
+		require.NoError(t, e.db.Exec(`DROP TRIGGER crash_`+op).Error)
+	}
 	digest := e.seals(t)[0].Digest()
-	require.NoError(t, e.db.Where("key = ?", "audit_verification_state").Delete(&models.SystemMetadata{}).Error)
 	ok := true
 	require.NoError(t, storelib.NewLocalStorage(e.db).LogAuditEvent(context.Background(), &models.AuditEvent{EventType: "secret.read",
 		Description: "written while unfinished", Success: &ok, ActorType: "user"}))
@@ -131,11 +137,7 @@ func TestRestartChain_UnfinishedThenResume(t *testing.T) {
 	restartChainConfirm, restartChainPlanDigest = false, ""
 	_, err = e.run(t)
 	require.Error(t, err)
-	// The --confirm run completed (its completion event is #11): the removed
-	// row reads as put back over a completed restart, not as unfinished.
-	assert.Contains(t, err.Error(), "completed at audit event #11")
-	assert.Contains(t, err.Error(), "certify it again with --resume-seal "+digest)
-	assert.NotContains(t, err.Error(), "is unfinished")
+	assert.Contains(t, err.Error(), "is unfinished and its segment 2 walks cleanly; complete it with --resume-seal "+digest)
 
 	resetRestartChainFlags(t)
 	restartChainRecoveryKey, restartChainResumeSeal = "-", restartDiffWrongDigest
@@ -148,13 +150,13 @@ func TestRestartChain_UnfinishedThenResume(t *testing.T) {
 	out, err := e.run(t)
 	require.NoError(t, err)
 	assert.Contains(t, out, "Resumed: segment restart seal #1")
-	// #11 is the --confirm run's completion event, #12 the row written
-	// while unfinished, #13 the resume's completion event.
-	assert.Contains(t, out, "certifies 12 events through #12")
-	assert.Contains(t, out, "completion recorded: audit event #13")
+	// #10 is the genesis row, #11 the row written while unfinished, #12 the
+	// resume's completion event (the stopped --confirm run appended none).
+	assert.Contains(t, out, "certifies 11 events through #11")
+	assert.Contains(t, out, "completion recorded: audit event #12")
 	r := e.offline(t)
 	require.Equal(t, auditverify.VerdictRestarted, r.Verdict, r.Reason)
-	assert.Equal(t, int64(13), r.ChainedEvents)
+	assert.Equal(t, int64(12), r.ChainedEvents)
 
 	_, err = e.run(t)
 	require.Error(t, err)
