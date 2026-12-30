@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	setupInvitationSignInDesign = "internal/core/setup_consume.go completeInvitationAccept: mintLoginSession runs " +
-		"only after the account, its grants and the accepted invitation committed, and its failure (error, or a " +
-		"panic it recovers) returns ErrInvitationAcceptedSignInFailed with nothing undone; " +
+	setupInvitationSignInDesign = "internal/core/setup_consume.go completeInvitationAccept: mintAuditedLoginSession " +
+		"(the session with its invitation.accept_signed_in row, one transaction) runs only after the account, " +
+		"its grants and the accepted invitation committed, and its failure (error, a refused row, or a panic it " +
+		"recovers) rolls the session back and returns ErrInvitationAcceptedSignInFailed with nothing undone; " +
 		"server/http/handlers/auth.go ConsumeSetup answers it \"log in with your new password\", keeps the slot " +
 		"(no session delivered) and audits setup_token.consume_error"
 	setupInvitationSignInWhy = "Everything the accept is for committed: the account with the password just set, the " +

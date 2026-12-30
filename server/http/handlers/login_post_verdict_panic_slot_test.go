@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/pquerna/otp/totp"
@@ -165,16 +167,21 @@ func TestFinishWebAuthnLogin_PanicFixtureVerifiesWithoutAFault(t *testing.T) {
 // same call panicking with nothing evaluated (no fault until the wrong
 // credential is processed), so it covers both of core's markers:
 // VerifyMFACredentials' after-evaluation mark and FinishWebAuthnLoginPending's
-// post-ValidateLogin mark.
+// post-ValidateLogin mark. Since LOGIN-LOCK-PANIC-1 core counts that failure in
+// memory instead of re-raising the panic (recordFailedLoginReporting), so the
+// wrong credential gets its usual 401, as a correct one does when its lock
+// re-check panics on the same call; the slot rule is unchanged.
 func TestLoginPanic_AfterAWrongCredentialKeepsTheSlot(t *testing.T) {
 	t.Run("mfa/verify wrong code", func(t *testing.T) {
 		env := newLockoutOracleEnvWithMFA(t)
 		ch, err := env.h.coreService.CreateMFAChallenge(context.Background(), 1)
 		require.NoError(t, err)
 		env.fs.Arm(&faultstorage.FaultSpec{Method: "LockUserForUpdate", NthCall: 1, Kind: faultstorage.KindPanic, Err: errArmedPanicValue})
-		rec := recoverPanic(func() { env.postVerifyUnrecovered(t, ch, "000000") })
+		var w *httptest.ResponseRecorder
+		rec := recoverPanic(func() { w = env.postVerifyUnrecovered(t, ch, "000000") })
 		require.True(t, env.fs.Fired(), "the wrong code must reach recordFailedLogin")
-		assert.Equal(t, errArmedPanicValue, rec)
+		require.Nil(t, rec, "core counts the failure in memory; the panic no longer reaches the handler")
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
 		assert.EqualValues(t, 1, budgetSlots(t, env.db),
 			"a wrong code was evaluated before the panic: the failed attempt keeps its slot (#3048)")
 	})
@@ -185,9 +192,11 @@ func TestLoginPanic_AfterAWrongCredentialKeepsTheSlot(t *testing.T) {
 		cred, challenge := wcAssertionJSON(t, true)
 		token := wcSeedCeremony(t, db, challenge, 1, "login")
 		fs.Arm(&faultstorage.FaultSpec{Method: "LockUserForUpdate", NthCall: 1, Kind: faultstorage.KindPanic, Err: errArmedPanicValue})
-		rec := recoverPanic(func() { postFinishWebAuthnLogin(t, h, ch, token, cred) })
+		var w *httptest.ResponseRecorder
+		rec := recoverPanic(func() { w = postFinishWebAuthnLogin(t, h, ch, token, cred) })
 		require.True(t, fs.Fired(), "the failed assertion must reach recordFailedLogin")
-		assert.Equal(t, errArmedPanicValue, rec)
+		require.Nil(t, rec, "core counts the failure in memory; the panic no longer reaches the handler")
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
 		assert.EqualValues(t, 1, loginAttemptRows(t, db),
 			"a failed assertion was evaluated before the panic: the failed attempt keeps its slot (#3048)")
 	})
