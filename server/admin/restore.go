@@ -570,7 +570,7 @@ func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) 
 		for _, line := range anchors.lines {
 			fmt.Println(line)
 		}
-		if err := refuseEmptyConfiguredAnchorDir(configuredAnchorDir, stagingDir, manifest); err != nil {
+		if err := refuseEmptyConfiguredAnchorDir(configuredAnchorDir, stagingDir, manifest, ckptKey); err != nil {
 			return err
 		}
 	case isPG:
@@ -1230,6 +1230,26 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		printAnchorHints()
 		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideHead()}, nil
 	}
+	// D1: an anchor signed under another key version certifies a head past
+	// the archive's. It cannot be authenticated here, so it neither proves a
+	// rollback nor rules one out: INDETERMINATE, which a restore treats as a
+	// refusal unless --allow-rollback.
+	if anchors != nil && anchors.foreign != nil && headIDInt64(anchors.foreign.cp.HeadID) > archiveHead {
+		fa := anchors.foreign
+		if !restoreAllowRollback {
+			return rollbackCheckOutcome{}, fmt.Errorf(
+				"refusing to restore (INDETERMINATE): the anchor file %s, signed under the checkpoint key version %q (not this archive's %q, so it cannot be authenticated), "+
+					"certifies audit event #%d, past this archive's newest event #%d -- the archive may be a rollback across a key change. Nothing was written. "+
+					"Pass --allow-rollback if this is a genuine disaster-recovery restore of an intentionally older backup",
+				fa.path, fa.cp.KeyVersion, anchors.keyVersion, fa.cp.HeadID, archiveHead)
+		}
+		fmt.Printf("WARNING: --allow-rollback is in effect. The anchor file %s, signed under the earlier checkpoint key version %q, certifies audit event #%d, "+
+			"past this archive's newest event #%d. Recording this override to the audit trail. After the restore, servers read the trail not_proven while "+
+			"that file stays in the directory: once the rollback is accounted for, move it out of the anchor directory and keep it as evidence.\n",
+			fa.path, fa.cp.KeyVersion, fa.cp.HeadID, archiveHead)
+		printAnchorHints()
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideHead()}, nil
+	}
 	// Sealed marks (admin audit accept-loss): a mark written under more seals
 	// is newer whatever its count, because an accepted loss lowers the count.
 	// An archive from before a seal this host accepted is behind (it would
@@ -1306,7 +1326,7 @@ func newestKnownHeadID(archiveCP, witnessCP *auditverify.Checkpoint, witnessFoun
 		newest = max(newest, witnessCP.HeadID)
 	}
 	if anchors != nil {
-		for _, a := range []*restoreAnchorFile{anchors.newest, anchors.unbound} {
+		for _, a := range []*restoreAnchorFile{anchors.newest, anchors.unbound, anchors.foreign} {
 			if a != nil {
 				newest = max(newest, a.cp.HeadID)
 			}

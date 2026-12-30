@@ -348,7 +348,11 @@ counted, so without this one a server on the new key would find no anchor it can
 the publication fails, the command prints a `WARNING` and the key change stands; `admin
 validate` then reports "the newest audit checkpoint ... is not published in ..." until an
 anchor of it is in the directory. Fix the directory and start the server: its start
-publishes the newest checkpoint.
+publishes the newest checkpoint. Until then a server on the new key reads `not_proven` ("they
+are signed under the key version ... the completed key transition replaced"). Since
+2026-12-26 that exception covers only the replaced key version: a directory whose files all
+fail to authenticate under the current key, with none under the replaced version, reads
+`BROKEN` once publication has been on (ADR-127 §5.4, B4 note).
 
 - Online, `keyorix audit verify` reads `VALID` straight after an honest rotation. Check it:
 

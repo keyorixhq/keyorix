@@ -235,6 +235,42 @@ Evidence: `internal/core/audit_anchor_read.go`, `internal/auditverify/anchor_dir
 `TestRollbackProof_RestoredBeforeSeal_DetectedWithAnchorDir` (`internal/auditverify/rollback_anchor_seal_test.go`)
 passes on SQLite at this commit; its PostgreSQL leg skips without `KEYORIX_TEST_PG_DSN` and was not run.
 
+**Note 2026-12-26 (INFOSEC-AUDIT-ANCHOR-1, D2 of FABLE-INFOSEC-AUDIT-1):** the second row above
+keyed on the marker event alone, and the marker is an ordinary audit row: a retention purge
+removed it, after which an emptied directory read as a fresh install and a rollback of the whole
+trail went unnoticed. The fact "publication was on" is now also kept in signed state. A purge
+that removes rows signs the marker's id into the retention anchor (`audit_retention_anchor`,
+layout v4p: the stored `v4` tag with a twelfth field, signed under its own `retanchor-v4p`
+prefix), and later purges and key changes carry it. The row now reads: "no anchor in it, but
+the chain holds the marker event, or the authenticated retention anchor carries its id". The same
+holds for `admin restore` (the archive's retention anchor, authenticated with the checkpoint key)
+and `admin audit accept-loss`. An older binary cannot parse the new value and walks the chain
+from genesis, which reads BROKEN after a purge (it fails closed), and its next purge records a
+purged chain break that only an ADR-134 segment restart clears: a downgrade past this change after
+such a purge is unsupported (upgrade note). Evidence:
+`TestAnchorRead_MarkerPurgedThenDirEmptied_Broken` (`internal/auditverify/anchor_publication_fact_test.go`),
+`TestPublicationFact_SurvivesLaterPurgesAndKeyChange` (`internal/core/audit_retention_publication_test.go`)
+and `TestAdminRestore_ConfiguredAnchorDirEmpty_MarkerPurged_Refused` (`server/admin/`), red on main at
+`db4e96917`, green with the change, SQLite and PostgreSQL.
+
+**Note 2026-12-26 (INFOSEC-AUDIT-ANCHOR-1, B4 of FABLE-INFOSEC-AUDIT-1):** the third row above let
+anyone who can write into the directory turn the second row's BROKEN into `not_proven`: delete
+every authentic anchor and leave one file that does not authenticate (garbage, or an anchor under
+an invented key version). Once publication has been on (the second row's evidence, marker or
+signed retention anchor), the third row now reads BROKEN, with three exceptions that keep
+`not_proven`: a file authenticates under a prefix of the seal list (this deployment's anchor from
+before an accepted loss); the seal record itself is untrusted (reported on its own); or a file is
+signed under the key version that the completed key transition to the current key replaced (the
+transition record authenticates under the current key). The last is the fresh `rotate-kek` window
+this row was written for: the start's catch-up re-publishes the newest checkpoint under the new
+key, which a BROKEN read would block. The file's key version is only a name in the file, so a
+planted file under the replaced version still gets `not_proven`, never valid. Evidence:
+`TestAnchorRead_MarkerAndOnlyForeignEpochFile_Broken`, `TestAnchorRead_MarkerAndOnlyGarbageFile_Broken`
+(`internal/auditverify/anchor_marker_foreign_file_test.go`, red on main), and
+`TestAnchorRead_AfterKeyChange_CatchUpRepublishes_Valid`, `TestAnchorRead_AfterKeyChange_OnlyReplacedKeyAnchors_NotProven`,
+`TestAnchorRead_AfterKeyChange_OnlyUnrelatedKeyAnchor_Broken`, `TestAnchorRead_OnlyPreSealAnchor_NotBroken`
+(`internal/auditverify/anchor_no_authentic_file_test.go`), SQLite and PostgreSQL.
+
 ### 5.5 Key changes and stale replicas
 
 - `rotate-kek` and `migrate-provider` hold the old and the new key. After the key transition
@@ -254,8 +290,8 @@ passes on SQLite at this commit; its PostgreSQL leg skips without `KEYORIX_TEST_
 
 ### 5.6 What this proves, and what it does not
 
-- **Proves:** a rollback of the database to any point before the newest anchor still present in the
-  directory, on PostgreSQL and SQLite, online after a restart and offline, also when the server keeps
+- **Proves:** a rollback of the database to any point before the newest anchor under the same
+  checkpoint key still present in the directory, on PostgreSQL and SQLite, online after a restart and offline, also when the server keeps
   writing afterwards (the rewritten head).
 - **Does not prove:** events written after the newest published anchor (the checkpoint interval; a
   shorter `audit_checkpoints.schedule` narrows it). A rollback that also rolls back the directory: a
@@ -263,6 +299,26 @@ passes on SQLite at this commit; its PostgreSQL leg skips without `KEYORIX_TEST_
   to put it on another volume and to copy it to write-once media or an Object Lock bucket. A host
   administrator who holds the KEK can sign anchors (the key-on-host limit of ADR-116); only copies
   already off the host, and RFC 3161 tokens, bind them.
+
+**Note 2026-12-26 (INFOSEC-AUDIT-ANCHOR-1, D1 of FABLE-INFOSEC-AUDIT-1):** the "Proves" bullet
+above said "the newest anchor still present"; it now says "under the same checkpoint key", which is
+what was built. An anchor signed under another key version cannot be authenticated by a server or a
+restore that holds only the current key, so it proves nothing by itself. What changed is that it can
+no longer be ignored when it certifies more than the database:
+
+| Situation | Behaviour |
+|---|---|
+| Online: the newest anchor of another key version names a head row the database lacks (not removed by a signed retention purge or an accepted loss) or holds with another hash | `not_proven`, naming the file and its key version, also when an anchor under the current key authenticates. Not BROKEN: the file does not authenticate, and anyone who can write into the directory could have planted it. Checkpoints are not refused. |
+| `admin restore`: an anchor of another key version certifies a head id past the archive's newest event | INDETERMINATE, a refusal that writes nothing, unless `--allow-rollback`; the override is recorded like any other rollback override, and the warning says to move the file out of the directory (kept as evidence) once the rollback is accounted for. |
+| An anchor of another key version that agrees with the database (head row present, same hash), or certifies nothing past the archive | A note, as before; a routine key change stays quiet. |
+
+Limit: the restore compares head ids only, not the archive's row hashes, so an archive rolled back
+across a key change and then written past the anchor's head again is not caught at restore; the
+servers' online check catches it after the restore (another hash at that id). Evidence:
+`internal/core/audit_anchor_read.go`; `TestAnchorRead_ForeignEpochAnchor_*`
+(`internal/auditverify/anchor_foreign_epoch_test.go`) and
+`TestAdminRestore_AnchorDir_ForeignEpochAhead_Indeterminate` (`server/admin/restore_anchor_dir_test.go`),
+red on main at `db4e96917`, green with the change, SQLite and PostgreSQL.
 
 ## 6. Implementation plan (each step one PR, based on main)
 

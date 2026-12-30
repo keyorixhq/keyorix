@@ -270,7 +270,7 @@ func TestPurgedBreak_V4AnchorDeploymentBound(t *testing.T) {
 			return a
 		}
 		setAuditDeployment(c, "dep-A")
-		require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 5, "prev", "entry", 4, brk))
+		require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 5, "prev", "entry", 4, brk, 0))
 		a := load()
 		require.NotNil(t, a, "this deployment's anchor")
 		assert.Equal(t, brk, a.PurgedBreak)
@@ -279,7 +279,7 @@ func TestPurgedBreak_V4AnchorDeploymentBound(t *testing.T) {
 		setAuditDeployment(c, "")
 		assert.Nil(t, load(), "a bound v4 anchor on an unbound server")
 
-		require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 5, "prev", "entry", 4, brk))
+		require.NoError(t, c.persistAuditRetentionAnchor(ctx, c.storage, 5, "prev", "entry", 4, brk, 0))
 		a = load()
 		require.NotNil(t, a, "an unbound v4 anchor on an unbound server")
 		assert.Equal(t, brk, a.PurgedBreak)
