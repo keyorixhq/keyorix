@@ -445,6 +445,14 @@ e2e-journeys-containers:
 k8s-e2e:
 	@./scripts/k8s-e2e/run.sh
 
+# helm-schema-check: render the chart's default values and validate the result with
+# kubeconform through scripts/ci/kubeconform.sh, which reads the vendored schemas in
+# scripts/ci/kubeconform-schemas/ (no raw.githubusercontent.com). Needs helm and kubeconform
+# on PATH; KUBECONFORM_OFFLINE=1 makes a kind without a vendored schema fail.
+.PHONY: helm-schema-check
+helm-schema-check:
+	helm template kx deploy/helm/keyorix --set auth.masterPassword=ci --set postgresql.auth.password=ci --set auth.adminPassword=Ci-Render-Only-Pw1! | KUBECONFORM_OFFLINE=1 bash scripts/ci/kubeconform.sh -strict -summary -kubernetes-version 1.29.0
+
 
 clean:
 	rm -rf $(BUILD_DIR) dist/

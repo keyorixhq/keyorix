@@ -1,0 +1,1 @@
+scripts/ci/kubeconform_test.go	scripts/ci/kubeconform.sh,scripts/ci/kubeconform-schemas/**,deploy/helm/keyorix/**	kubeconform.sh wrapper, vendored schemas and the chart renders they validate
