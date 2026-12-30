@@ -67,11 +67,11 @@ func TestCompensation_ClientGoneAfterSessionCommitStillRevokesTheSession(t *test
 				panic("injected: the session committed, then the client went away")
 			},
 		})
-		session, err := c.mintLoginSession(ctx, 1, "ua", "1.2.3.4", false)
+		var session *models.Session
+		require.Panics(t, func() { session, _ = c.mintSessionWith(ctx, 1, "ua", "1.2.3.4", false) })
 		c.storage = st
 
 		require.True(t, committed, "the session must have committed before the client went away")
-		require.ErrorIs(t, err, ErrLoginWritePanicked)
 		assert.Nil(t, session)
 		var live int64
 		require.NoError(t, st.DB().Model(&models.Session{}).Where("user_id = ?", 1).Count(&live).Error)

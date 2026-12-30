@@ -99,19 +99,22 @@ func auditEventCount(t *testing.T, st *store.LocalStorage, eventType string) int
 	return n
 }
 
-// The four mintLoginSession cases below pin session_undelivered.go's rule for the
-// login that still inserts its session outside an audited transaction (the
-// invitation accept's automatic sign-in). The password login used to be that caller;
-// since LOGIN-OUTAGE-SALVAGE-1 item 3 it commits its session with its auth.login row
-// (TestLogin_PasswordLoginSessionWriteFault_RollsBackWithItsRow).
+// The four mintSessionWith cases below pin session_undelivered.go's rule for a
+// session inserted outside an audited transaction (createSession). No production
+// path does that any more: the password login commits its session with its
+// auth.login row since LOGIN-OUTAGE-SALVAGE-1 item 3
+// (TestLogin_PasswordLoginSessionWriteFault_RollsBackWithItsRow), the invitation
+// accept's sign-in with its row since AUDIT-INVENTORY-REPRO-1, and
+// guards/TestSessionInserts_AuditedOrUnreachable keeps it that way. The rule still
+// covers the read-back every audited insert shares (sessionWriteLanded).
 
-func TestMintLoginSession_WriteCommittedDespiteError_DeliversThatSession(t *testing.T) {
+func TestMintSessionWith_WriteCommittedDespiteError_DeliversThatSession(t *testing.T) {
 	t.Parallel()
 	c, st := newBootstrappedCore(t)
 	before := len(adminSessions(t, st))
 	c.storage = createSessionThenFail(st, false)
 
-	session, err := c.mintLoginSession(context.Background(), adminID(t, st), "ua", "192.0.2.1", false)
+	session, err := c.mintSessionWith(context.Background(), adminID(t, st), "ua", "192.0.2.1", false)
 	require.NoError(t, err, "the session row committed; reporting the login as failed leaves a live session the client never receives")
 	require.NotNil(t, session)
 
@@ -122,45 +125,43 @@ func TestMintLoginSession_WriteCommittedDespiteError_DeliversThatSession(t *test
 	assert.Equal(t, live.ID, session.ID)
 }
 
-func TestMintLoginSession_WriteFailedForReal_StillFailsAndWritesNothing(t *testing.T) {
+func TestMintSessionWith_WriteFailedForReal_StillFailsAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	c, st := newBootstrappedCore(t)
 	before := len(adminSessions(t, st))
 	c.storage = createSessionFailsBeforeWrite(st)
 
-	session, err := c.mintLoginSession(context.Background(), adminID(t, st), "ua", "192.0.2.1", false)
+	session, err := c.mintSessionWith(context.Background(), adminID(t, st), "ua", "192.0.2.1", false)
 	require.Error(t, err, "calibration: an insert that never landed is still a failed login")
 	assert.Nil(t, session)
 	assert.Len(t, adminSessions(t, st), before)
 }
 
-func TestMintLoginSession_WriteUnverifiable_FailsClosedAndAudits(t *testing.T) {
+func TestMintSessionWith_WriteUnverifiable_FailsClosedAndAudits(t *testing.T) {
 	t.Parallel()
 	c, st := newBootstrappedCore(t)
 	c.storage = createSessionThenFailUnverifiable(st)
 
-	session, err := c.mintLoginSession(context.Background(), adminID(t, st), "ua", "192.0.2.1", false)
+	session, err := c.mintSessionWith(context.Background(), adminID(t, st), "ua", "192.0.2.1", false)
 	require.Error(t, err, "when it cannot be confirmed that the row landed, the login must not be reported as successful")
 	assert.Nil(t, session)
 	assert.EqualValues(t, 1, auditEventCount(t, st, EventUndeliveredSessionUnresolved),
 		"a possibly-live undelivered session must be audited, not silent")
 }
 
-// #3277: the panic no longer propagates. createSession still deletes the committed
-// row first; mintLoginSession then returns the panic as an error, so the sign-in is
-// denied like the insert's error (and a panic is still never turned into a success).
-func TestMintLoginSession_WritePanicsAfterCommit_RevokesTheRowAndDenies(t *testing.T) {
+// A panic in the insert is never turned into a success: createSession deletes the
+// committed row, then the panic continues (the audited logins turn it into
+// ErrLoginWritePanicked one level up, TestLoginWritePanic_DeniedLikeItsError).
+func TestMintSessionWith_WritePanicsAfterCommit_RevokesTheRowAndRepanics(t *testing.T) {
 	t.Parallel()
 	c, st := newBootstrappedCore(t)
 	before := len(adminSessions(t, st))
 	c.storage = createSessionThenFail(st, true)
 
 	var session *models.Session
-	var err error
-	require.NotPanics(t, func() {
-		session, err = c.mintLoginSession(context.Background(), adminID(t, st), "ua", "192.0.2.1", false)
+	require.Panics(t, func() {
+		session, _ = c.mintSessionWith(context.Background(), adminID(t, st), "ua", "192.0.2.1", false)
 	})
-	require.ErrorIs(t, err, ErrLoginWritePanicked)
 	assert.Nil(t, session, "no token may be returned for a row that was deleted")
 
 	assert.Len(t, adminSessions(t, st), before, "the committed row must be deleted before the login is denied")
