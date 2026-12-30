@@ -104,9 +104,11 @@ commit, kernel, CPU, file system, disk type and pinning of each start.
 
 Default plan: 405 cells (PostgreSQL 6 arms × 3 workloads × 3 client counts × 5
 repetitions = 270; SQLite 3 arms × 3 × 3 × 5 = 135). One cell takes the warmup,
-the measured window and a server restart: about 55 s, so about **4 h 10 min for
-PostgreSQL and 2 h 5 min for SQLite, 6 h 15 min in total** plus about 10 minutes for
-build and bootstrap. `QUESTIONS=pg` runs the PostgreSQL question alone.
+the measured window and a server restart plus load-client start (measured at 3.7 s
+per cell in a one-core smoke run): about 54 s, so about **4 h 5 min for
+PostgreSQL and 2 h for SQLite, 6 h 5 min in total**, plus build, PostgreSQL setup
+and bootstrap (about 5 minutes on 8 cores; 20 minutes on one shared core).
+`QUESTIONS=pg` runs the PostgreSQL question alone.
 
 Machine: one dedicated Linux host with at least 8 cores (16 is better: 200
 clients plus the server plus PostgreSQL on 4 cores is CPU-bound, the problem of
