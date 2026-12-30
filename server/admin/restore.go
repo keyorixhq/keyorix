@@ -1103,7 +1103,9 @@ type rollbackCheckOutcome struct {
 	knownHead      int64
 	archiveEncoded string
 	// auditIDFloor is, on an override, the highest audit head id the
-	// archive, the witness, the anchors or the destination know: the
+	// archive, the witness, the authenticated anchors or the destination know
+	// (an anchor file not authenticated against the restored key is left out,
+	// #6329): the
 	// restored audit_events id is moved past it (restore_audit_id_floor.go)
 	// so the lost ids stay vacant and accept-loss can seal exactly them.
 	// Without an override it is the newer of the destination's and the
@@ -1206,6 +1208,13 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 	overrideHead := func() int64 {
 		return max(destinationFloor, knownHead, archiveHead, newestKnownHead(archiveCP, witnessCP, found, anchors))
 	}
+	// overrideFloor is the audit id floor an override records: the same
+	// without the anchors that are not authenticated against the restored key
+	// (foreign, unbound), which only a planted file could push to a head id
+	// that makes every later audited write fail (#6329).
+	overrideFloor := func() int64 {
+		return max(destinationFloor, knownHead, archiveHead, newestAuthenticatedHead(archiveCP, witnessCP, found, anchors))
+	}
 	// Raw: only events newer than the archive's own head that are NOT the
 	// backup tool's own bookkeeping count (admin backup writes
 	// admin.backup_created AFTER taking its snapshot, so the source database
@@ -1228,7 +1237,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. The anchor file %s was exported after an audit loss acceptance this backup predates. "+
 			"Recording this override to the audit trail.\n", u.path)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideHead()}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideFloor()}, nil
 	}
 	// D1: an anchor signed under another key version certifies a head past
 	// the archive's. It cannot be authenticated here, so it neither proves a
@@ -1248,7 +1257,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 			"that file stays in the directory: once the rollback is accounted for, move it out of the anchor directory and keep it as evidence.\n",
 			fa.path, fa.cp.KeyVersion, fa.cp.HeadID, archiveHead)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideHead()}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideFloor()}, nil
 	}
 	// Sealed marks (admin audit accept-loss): a mark written under more seals
 	// is newer whatever its count, because an accepted loss lowers the count.
@@ -1267,7 +1276,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		fmt.Printf("WARNING: --allow-rollback is in effect. This backup was taken before audit loss acceptance #%d recorded "+
 			"on this host. Recording this override to the audit trail.\n", archiveCP.Seals+1)
 		printAnchorHints()
-		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideHead()}, nil
+		return rollbackCheckOutcome{overrodeRollback: true, gapEvents: overrideGap(gap, archiveCP, witnessCP, found, anchors), archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideFloor()}, nil
 	case found && witnessCP.Seals < archiveCP.Seals:
 		// The archive is newer by seal order; only the raw comparison applies.
 	case found && witnessCP.ChainedEvents > archiveSigned && witnessCP.ChainedEvents-archiveSigned > gap:
@@ -1301,7 +1310,7 @@ func checkRollbackProtectionAnchored(highWaterEncoded, dbPath string, destinatio
 		"user/credential access revoked since this backup was taken. Recording this override to the audit trail.\n",
 		archiveEvents, gap, reference, source)
 	printAnchorHints()
-	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideHead()}, nil
+	return rollbackCheckOutcome{overrodeRollback: true, gapEvents: gap, archiveHead: archiveHead, knownHead: overrideHead(), archiveEncoded: highWaterEncoded, auditIDFloor: overrideFloor()}, nil
 }
 
 // rollbackOverrideEventText is the admin.restore_rollback_override audit event
@@ -1319,14 +1328,13 @@ func rollbackOverrideEventText(c rollbackCheckOutcome) string {
 }
 
 // newestKnownHeadID is the newest audit head id among the archive, the host's
-// witness and the anchors (an anchor under an unheld seal list included).
+// witness and the anchors (an anchor under an unheld seal list or another key
+// version included). It names the head in a refusal and in the override event;
+// it is not a floor, see newestAuthenticatedHeadID.
 func newestKnownHeadID(archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) uint64 {
-	newest := archiveCP.HeadID
-	if witnessFound && witnessCP != nil {
-		newest = max(newest, witnessCP.HeadID)
-	}
+	newest := newestAuthenticatedHeadID(archiveCP, witnessCP, witnessFound, anchors)
 	if anchors != nil {
-		for _, a := range []*restoreAnchorFile{anchors.newest, anchors.unbound, anchors.foreign} {
+		for _, a := range []*restoreAnchorFile{anchors.unbound, anchors.foreign} {
 			if a != nil {
 				newest = max(newest, a.cp.HeadID)
 			}
@@ -1335,8 +1343,29 @@ func newestKnownHeadID(archiveCP, witnessCP *auditverify.Checkpoint, witnessFoun
 	return newest
 }
 
+// newestAuthenticatedHeadID is the newest audit head id among the sources
+// that are authenticated against the restored key: the archive's checkpoint,
+// the host's witness and the newest anchor under the archive's key and seal
+// list. An anchor file under another key version (foreign) or under an unheld
+// seal list (unbound) is not authenticated and a planted one can carry any
+// head id, so it never sets the restored audit id floor (#6329).
+func newestAuthenticatedHeadID(archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) uint64 {
+	newest := archiveCP.HeadID
+	if witnessFound && witnessCP != nil {
+		newest = max(newest, witnessCP.HeadID)
+	}
+	if anchors != nil && anchors.newest != nil {
+		newest = max(newest, anchors.newest.cp.HeadID)
+	}
+	return newest
+}
+
 func newestKnownHead(archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) int64 {
 	return headIDInt64(newestKnownHeadID(archiveCP, witnessCP, witnessFound, anchors))
+}
+
+func newestAuthenticatedHead(archiveCP, witnessCP *auditverify.Checkpoint, witnessFound bool, anchors *restoreAnchors) int64 {
+	return headIDInt64(newestAuthenticatedHeadID(archiveCP, witnessCP, witnessFound, anchors))
 }
 
 // headIDInt64 is an audit head id as an int64, clamped at math.MaxInt64.
