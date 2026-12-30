@@ -33,12 +33,19 @@ Cut-off after a departure or an exposure, three steps, in this order (file KEK, 
    passphrase with an old wrapped DEK yields only the superseded DEK, which opens no current row.
    A committed rotation also deletes `dek.key.backup.*` and shreds `*.migrate-backup.*` in the key
    directory, so on this host those two need no further step.
-3. Delete the copies no command removes. `admin encryption migrate-provider cleanup --dry-run`,
-   then `--confirm`, covers only `*.migrate-backup.*` (and a leftover `<backup>.restoring`); it is
-   the fallback when the shred in step 2 logged a warning. `dek.key.unbound-pending-*` and
-   `*.pre-restore-*` (key files and whole previous databases) have no cleanup command: list them
-   in the key and data directories and delete them yourself once the restored instance is verified.
-   A command that removes them is not built yet.
+3. Remove the leftover key copies. With the server stopped and started once on the rotated key set,
+   run `admin encryption cleanup-old-keys` (add `--old-passphrase-file <file with the old
+   passphrase>` to see which copies the old passphrase opens): it lists `dek.key.migrate-backup.*`,
+   `dek.key.backup.*`, `dek.key.unbound-pending-*` and the `*.pre-restore-*` copies of key files,
+   and only reports. Run it again with `--confirm` to shred the wrapped-DEK copies it shows to
+   yield the current DEK. A copy it marks `KEPT` (it holds another DEK, for example the one
+   before step 2, or it does not open) is left in place, with the salt copies beside it: delete
+   those yourself once nothing needs them. It refuses while a `*.pending` staging file is
+   present. It never touches backup archives or previous databases (`<db>.pre-restore-*`): it
+   lists them, and you delete them yourself once the restored instance is verified. The
+   `admin encryption migrate-provider cleanup --dry-run`, then `--confirm`, covers only
+   `*.migrate-backup.*` (and a leftover `<backup>.restoring`); it is the fallback when the shred
+   in step 2 logged a warning.
 
 What stays valid after step 3: the data written or re-encrypted since step 2 is safe from the old
 passphrase. Anything an attacker already holds a copy of stays readable: an archive taken before
@@ -58,7 +65,8 @@ order; each one assumes the one before it.
 1. **Change the passphrase.** Cut-off step 1 above: `admin encryption rotate-kek --confirm`.
    It comes first so that the new DEK of step 2 is never wrapped under the leaked passphrase.
 2. **Rotate the DEK and remove the leftover key copies.** Cut-off steps 2 and 3 above:
-   `admin encryption rotate --confirm`, then delete the copies no command removes. Take a fresh
+   `admin encryption rotate --confirm`, then `admin encryption cleanup-old-keys` and delete by
+   hand what it keeps and the previous databases and archives it lists. Take a fresh
    backup right after (`admin backup`, as in the preflight, section 2) and rely on that one.
 3. **Treat every archive taken before step 2 as readable.** Each one holds the old wrapped DEK,
    opens with the passphrase that was current when it was taken (section 4, "An archive taken
@@ -75,14 +83,9 @@ order; each one assumes the one before it.
 With a KMS or any provider other than `password` there is no passphrase: a leaked credential for
 the KMS key or secret store is answered by ending that access, then steps 2 to 4.
 
-**Planned, not built.** Two things would shorten this and are not in the product today:
-
-- a command that removes the leftover key copies (`dek.key.unbound-pending-*`, `*.pre-restore-*`);
-  until it exists, list and delete them by hand as in cut-off step 3;
-- DEK rotation as part of `rotate-kek`, so that changing the passphrase also replaces the DEK;
-  until then they are two commands, steps 1 and 2 above.
-
-No release or issue is set for either yet.
+**Planned, not built.** One thing would shorten this and is not in the product today: DEK
+rotation as part of `rotate-kek`, so that changing the passphrase also replaces the DEK; until
+then they are two commands, steps 1 and 2 above. No release or issue is set for it yet.
 
 ## 2. Preflight (all of it, every time)
 
@@ -568,10 +571,11 @@ event count.
   6.3); it finds nothing else (`No migrate-backup files found — nothing to clean up.` while
   `dek.key.pre-restore-<timestamp>` sits next to it). It takes the key-directory lock
   (`dek.lock`) exclusively, so it refuses while a server or a `migrate-provider`/rotation
-  runs, `--force` or not: stop the server first. No command removes the `*.pre-restore-*`
-  files that `admin restore --overwrite-existing` leaves (the previous database, `-wal`/`-shm`
-  and key files, including a `dek.key` copy): delete them yourself once the restored instance
-  is verified and you hold the archive you still need.
+  runs, `--force` or not: stop the server first. `admin encryption cleanup-old-keys` (cut-off
+  step 3) removes the `*.pre-restore-*` key files that `admin restore --overwrite-existing`
+  leaves, including a `dek.key` copy, only once it shows they yield the current DEK. No command
+  removes the previous database and its `-wal`/`-shm`: delete them yourself once the restored
+  instance is verified and you hold the archive you still need.
 - **Do not put a passphrase on a command line, in shell history or in a shared log.** Use a
   `0600` file, a descriptor, or stdin; the new passphrase on a `migrate-provider` back to the
   password provider comes from `KEYORIX_NEW_MASTER_PASSWORD` or the `--new-passphrase-*` flags.
