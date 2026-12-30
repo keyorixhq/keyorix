@@ -1,9 +1,12 @@
+//go:build !windows
+
 package release_test
 
 import (
 	"context"
 	"errors"
 	"os/exec"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -19,7 +22,10 @@ import (
 // The self-tests are independent (own temp dir; only rc-gate uses fixed ports), so the subtests run
 // in parallel and the slowest one (verify-release.sh, thousands of short subprocesses) sets the
 // wall time. Each one is bounded: a hang fails that subtest with its name and the time it was given,
-// instead of the whole package dying at go test's own -timeout with no subtest named.
+// instead of the whole package dying at go test's own -timeout with no subtest named. The script runs
+// in its own process group and the whole group is killed at the bound: killing only bash would leave
+// a descendant (a stub server, a $(curl ...)) holding the output pipe, and the wait would last until it
+// exits on its own.
 
 const (
 	selfTestBound         = 15 * time.Minute // every self-test but verify-release.sh
@@ -27,6 +33,9 @@ const (
 
 	// the go test -timeout that must remain for verify-release.sh --self-test to be started at all
 	minVerifyReleaseBudget = 20 * time.Minute
+
+	// after the group is killed, how long to wait for the output pipe to close before giving up on it
+	selfTestWaitDelay = 10 * time.Second
 )
 
 func requireTools(t *testing.T) {
@@ -48,7 +57,11 @@ func runBoundedSelfTest(t *testing.T, bound time.Duration, script string, args .
 	ctx, cancel := context.WithTimeout(context.Background(), bound)
 	defer cancel()
 	start := time.Now()
-	out, err := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...).CombinedOutput() //nolint:gosec // repo-local self-test scripts
+	cmd := exec.CommandContext(ctx, "bash", append([]string{script}, args...)...) //nolint:gosec // repo-local self-test scripts
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = selfTestWaitDelay
+	out, err := cmd.CombinedOutput()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		t.Fatalf("%s %v did not finish within %s (it was stopped; this is a hang or a very slow machine, not a failed assertion). Output so far:\n%s", script, args, bound, out)
 	}
