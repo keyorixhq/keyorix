@@ -1,6 +1,6 @@
 ### Changed
 
-- **The FIPS 140-only boot self-test refusal exits 78.** `keyorix-server` under `GODEBUG=fips140=only` now exits 78 (operator action required) with the operator hint line when its boot self-test fails (`Refusing to start: fips140 self-test failed on ...`), like every other refusal only an operator can fix; it exited 1 before, so the shipped systemd unit retried it every 30 s. Breaking for automation that tests for status 1 (accepted before 1.0); see `docs/upgrading.d/fips-self-test-exit-78.md`.
+- **The FIPS 140-only boot self-test refusal exits 78.** `keyorix-server` under `GODEBUG=fips140=only` now exits 78 (operator action required) with the operator hint line when its boot self-test fails (`Refusing to start: fips140 self-test failed on ...`), like every other refusal only an operator can fix; it exited 1 before, so the shipped systemd unit retried it every 30 s. Breaking for automation that tests for status 1 (accepted before 1.0); see the section "FIPS 140-only boot self-test refusal exits 78" in `docs/UPGRADING.md`.
 
 ### Testing
 

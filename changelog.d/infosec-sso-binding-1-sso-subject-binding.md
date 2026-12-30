@@ -9,7 +9,7 @@
   with an administrator-tier role are no longer bound by email. New
   `POST /api/v1/users/{id}/unlink-sso` (users.write, admin-rank ceiling,
   `auth.sso_unlinked` row) removes a binding; an IdP migration that changes subjects needs
-  it. Breaking: see `docs/upgrading.d/sso-subject-binding.md`.
+  it. Breaking: see the section "SSO account binding: the SSO subject is the identity (schema epoch 19)" in `docs/UPGRADING.md`.
 - **SSO: an unverified email is not stored on a JIT account.** An account auto-provisioned
   from an id_token without `email_verified` (or a SAML assertion from a provider without
   `insecure_trust_saml_asserted_email`) gets no email of record, so it cannot hold another

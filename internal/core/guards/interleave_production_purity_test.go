@@ -64,6 +64,7 @@ var interleaveSyncPointIdents = []string{
 	"syncPoint",
 	"syncPointName",
 	"newSyncPoint",
+	"newSyncPointOnTables",
 	"interleaveOrder",
 	"orderSerialAB",
 	"orderSerialBA",
