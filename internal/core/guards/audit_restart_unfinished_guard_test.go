@@ -187,46 +187,72 @@ func TestAuditRestartUnfinished_CoreSinksRefuseFirst(t *testing.T) {
 // (purge := func(tx storage.Storage) error {...}, run later through
 // WithTransaction) runs where that name is first called, not where the literal
 // is written: PurgeAuditLogs declares its transaction body above the retry loop
-// that refuses before each attempt (#6263). A bound literal that is never
-// called by name keeps its own position, so it is checked as written.
+// that refuses before each attempt (#6263). The literal is followed only when a
+// direct call of its name is the only way it can run: the name is bound once in
+// the function and every other use of it is the callee of a direct call. A
+// literal that is never called by name, passed or copied as a value
+// (WithTransaction(ctx, purge), run := purge), rebound, or whose name is also
+// used by a shadowing binding keeps its own position, so it is checked as
+// written (#6355 review). The match is by name, not by object: it is stricter
+// than scope resolution and fails closed.
 func ruRunsAt(body *ast.BlockStmt, ce *ast.CallExpr) token.Pos {
-	bound := map[*ast.FuncLit]string{}
+	bound := map[*ast.FuncLit]*ast.Ident{} // literal -> the name it is bound to
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.AssignStmt:
 			for i, rhs := range s.Rhs {
 				if lit, ok := rhs.(*ast.FuncLit); ok && i < len(s.Lhs) {
 					if id, ok := s.Lhs[i].(*ast.Ident); ok {
-						bound[lit] = id.Name
+						bound[lit] = id
 					}
 				}
 			}
 		case *ast.ValueSpec:
 			for i, v := range s.Values {
 				if lit, ok := v.(*ast.FuncLit); ok && i < len(s.Names) {
-					bound[lit] = s.Names[i].Name
+					bound[lit] = s.Names[i]
 				}
+			}
+		}
+		return true
+	})
+	callee := map[*ast.Ident]bool{} // identifiers that are the callee of a direct call
+	ast.Inspect(body, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			if id, ok := c.Fun.(*ast.Ident); ok {
+				callee[id] = true
 			}
 		}
 		return true
 	})
 	pos := ce.Pos()
 	for range len(bound) + 1 {
-		var name string
+		var def *ast.Ident
 		var inner *ast.FuncLit // the innermost bound literal around pos
-		for lit, n := range bound {
+		for lit, id := range bound {
 			if lit.Pos() <= pos && pos < lit.End() && (inner == nil || lit.Pos() > inner.Pos()) {
-				inner, name = lit, n
+				inner, def = lit, id
 			}
 		}
-		if name == "" {
+		if def == nil {
 			return pos
 		}
-		call := lhFirstPos(body, func(c *ast.CallExpr) bool {
-			id, ok := c.Fun.(*ast.Ident)
-			return ok && id.Name == name
+		call, onlyCalled := token.NoPos, true
+		ast.Inspect(body, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok || id == def || id.Name != def.Name {
+				return true
+			}
+			if !callee[id] {
+				onlyCalled = false // passed, copied, rebound, a field, or a second binding
+				return true
+			}
+			if !call.IsValid() || id.Pos() < call {
+				call = id.Pos()
+			}
+			return true
 		})
-		if !call.IsValid() {
+		if !onlyCalled || !call.IsValid() {
 			return pos
 		}
 		pos = call

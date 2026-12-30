@@ -39,6 +39,36 @@ func (c *KeyorixCore) nested() {
 	_ = c.refuseWhileAuditRestartUnfinished(ctx, "p")
 	_ = c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return outer(tx) })
 }
+func (c *KeyorixCore) passedThenCalled() {
+	purge := func(tx storage.Storage) error { _, _, err := tx.DeleteAuditLogsBefore(ctx, cut); return err }
+	_ = c.storage.WithTransaction(ctx, purge)
+	_ = c.refuseWhileAuditRestartUnfinished(ctx, "p")
+	_ = purge(nil)
+}
+func (c *KeyorixCore) aliasedEarly() {
+	purge := func(tx storage.Storage) error { _, _, err := tx.DeleteAuditLogsBefore(ctx, cut); return err }
+	run := purge
+	_ = run(nil)
+	_ = c.refuseWhileAuditRestartUnfinished(ctx, "p")
+	_ = purge(nil)
+}
+func (c *KeyorixCore) shadowedLater() {
+	purge := func(tx storage.Storage) error { _, _, err := tx.DeleteAuditLogsBefore(ctx, cut); return err }
+	_ = c.storage.WithTransaction(ctx, purge)
+	_ = c.refuseWhileAuditRestartUnfinished(ctx, "p")
+	{
+		purge := func(tx storage.Storage) error { return nil }
+		_ = purge(nil)
+	}
+}
+func (c *KeyorixCore) shadowedOnly() {
+	purge := func(tx storage.Storage) error { _, _, err := tx.DeleteAuditLogsBefore(ctx, cut); return err }
+	_ = c.refuseWhileAuditRestartUnfinished(ctx, "p")
+	if true {
+		purge := func(tx storage.Storage) error { return nil }
+		_ = purge(nil)
+	}
+}
 `
 	f, err := parser.ParseFile(token.NewFileSet(), "runs_at_input", src, 0)
 	require.NoError(t, err)
@@ -62,5 +92,11 @@ func (c *KeyorixCore) nested() {
 		"earlierCall":  false, // the body runs before the refusal
 		"passedByName": false, // never called by name: checked where written
 		"nested":       true,  // inner runs through outer, after the refusal
+		// #6355 review: a bound literal that can run other than through a
+		// direct call of its own name is checked where written.
+		"passedThenCalled": false, // passed as a value before the refusal, called after
+		"aliasedEarly":     false, // copied and run before the refusal
+		"shadowedLater":    false, // a different, shadowing purge is the call after the refusal
+		"shadowedOnly":     false, // never called itself: the only call after the refusal is a shadow
 	}, refusedFirst)
 }
