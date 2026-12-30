@@ -127,6 +127,9 @@ only):
 printf '%s' "$RECOVERY_KEY" | keyorix-server admin recover-admin --user admin@example.com --recovery-key - --config ./keyorix.yaml
 ```
 
+`--user` takes a numeric user id or an email address; a username is not accepted here (unlike
+`reset-mfa` in section 4a, which also takes a username).
+
 It reactivates the account if needed, sets a one-time password (printed once, expires after
 `security.recovery_one_time_password_ttl`, default 24h), **clears MFA enrolment, recovery codes
 and every WebAuthn credential**, clears the login lockout and revokes every session of that
