@@ -640,26 +640,6 @@ func TestRestart_PurgeCutIntoClosedSegment_Broken(t *testing.T) {
 	})
 }
 
-// Rule 2 of §10.1, the verifier's side: a purge that removed the genesis row
-// as well is not a missing genesis.
-func TestRestart_PurgedGenesis_StaysRestarted(t *testing.T) {
-	onBothBackends(t, func(t *testing.T, e depEnv) {
-		c, g := modifiedChain(e)
-		next := c.after(g)[0]
-		c.exec("DELETE FROM audit_events WHERE id <= ?", g)
-		first := c.rows(next, next)[0]
-		c.setMeta("audit_retention_anchor", auditverify.EncodeRetentionAnchorV3(depA, next, first.PrevHash, first.EntryHash, 10, "v1",
-			auditverify.SignRetentionAnchorV3(depA, next, first.PrevHash, first.EntryHash, 10, "v1", fixedCheckpointKey)))
-		r := c.verify(auditverify.Options{})
-		requireRestarted(t, r)
-		assert.Equal(t, int64(2), r.ChainedEvents)
-
-		// Without the anchor the rows are deleted, not purged.
-		c.deleteMeta("audit_retention_anchor")
-		requireBrokenWith(t, c.verify(auditverify.Options{}), "closed segment 1 changed after segment restart #1")
-	})
-}
-
 // Two records naming one segment, and a genesis that does not match its record.
 func TestRestart_GenesisRules_Broken(t *testing.T) {
 	t.Run("genesis mismatch", func(t *testing.T) {

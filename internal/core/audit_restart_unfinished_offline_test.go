@@ -32,13 +32,13 @@ func (f *restartDiff) offlineAndOnline() (*auditverify.Result, string) {
 	return r, auditRestartMissingProblem(last, done)
 }
 
-// unfinishedRestartWithState is unfinishedRestart on a deployment whose
-// running server kept a verification state row before the restart (the drill's
-// and every real deployment's shape): the crash before step 4 leaves that row,
+// unfinishedRestartWithStateOn is unfinishedRestart on backend b, on a
+// deployment whose running server kept a verification state row before the
+// restart (the drill's and every real deployment's shape): the crash before step 4 leaves that row,
 // authentic and without the restart's accepted entry.
-func unfinishedRestartWithState(t *testing.T) (*restartDiff, string) {
+func unfinishedRestartWithStateOn(t *testing.T, b olderReplicaBackend) (*restartDiff, string) {
 	t.Helper()
-	f := brokenAtFive(t)
+	f := brokenAtFiveOn(t, b)
 	require.NoError(t, f.c.updateAuditVerifyState(f.ctx, func(*auditVerifyState) *auditVerifyFailure { return nil }))
 	line, digest := f.signedRestart(5)
 	f.c.auditSealHook = func(s string) error {
@@ -55,8 +55,16 @@ func unfinishedRestartWithState(t *testing.T) (*restartDiff, string) {
 }
 
 func TestRestartUnfinished_OfflineNamesResumeSeal(t *testing.T) {
+	for _, b := range olderReplicaBackends {
+		t.Run(b.name, func(t *testing.T) { restartUnfinishedOfflineCases(t, b) })
+	}
+}
+
+// restartUnfinishedOfflineCases runs the cases on backend b (#6098: the core
+// restart fixture on PostgreSQL as well as SQLite).
+func restartUnfinishedOfflineCases(t *testing.T, b olderReplicaBackend) {
 	t.Run("stopped before step 4", func(t *testing.T) {
-		f, digest := unfinishedRestartWithState(t)
+		f, digest := unfinishedRestartWithStateOn(t, b)
 		r, online := f.offlineAndOnline()
 		require.Contains(t, online, "is unfinished: run admin audit restart-chain --resume-seal "+digest)
 		v, err := f.c.VerifyAuditChain(f.ctx)
@@ -75,7 +83,7 @@ func TestRestartUnfinished_OfflineNamesResumeSeal(t *testing.T) {
 	})
 
 	t.Run("completed, an older state row put back", func(t *testing.T) {
-		f := brokenAtFive(t)
+		f := brokenAtFiveOn(t, b)
 		require.NoError(t, f.c.updateAuditVerifyState(f.ctx, func(*auditVerifyState) *auditVerifyFailure { return nil }))
 		old, found, err := f.c.storage.GetSystemMetadata(f.ctx, auditVerifyStateKey)
 		require.NoError(t, err)
@@ -97,7 +105,7 @@ func TestRestartUnfinished_OfflineNamesResumeSeal(t *testing.T) {
 	// existed (an in-chain event says so) and was removed keeps the offline
 	// "deleted" reason; resuming there would quietly re-certify the trail.
 	t.Run("completed, state row removed", func(t *testing.T) {
-		f := brokenAtFive(t)
+		f := brokenAtFiveOn(t, b)
 		require.NoError(t, f.c.updateAuditVerifyState(f.ctx, func(*auditVerifyState) *auditVerifyFailure { return nil }))
 		line, _ := f.signedRestart(5)
 		_, err := f.c.ApplyAuditSegmentRestart(f.ctx, line, f.writer())
@@ -115,14 +123,14 @@ func TestRestartUnfinished_OfflineNamesResumeSeal(t *testing.T) {
 	// reads RESTARTED; the online walk reads it unfinished. Pinned so a change
 	// to this reading updates the ADR.
 	t.Run("no state row ever", func(t *testing.T) {
-		f, _ := unfinishedRestart(t)
+		f, _ := unfinishedRestartOn(t, b)
 		r, _ := f.offlineAndOnline()
 		assert.Equal(t, auditverify.VerdictRestarted, r.Verdict, "%s", r.Reason)
 		assert.NotContains(t, r.Reason, "--resume-seal")
 	})
 
 	t.Run("garbled state row", func(t *testing.T) {
-		f, _ := unfinishedRestartWithState(t)
+		f, _ := unfinishedRestartWithStateOn(t, b)
 		f.setMeta(auditVerifyStateKey, "avs-v1.garbled")
 		r, _ := f.offlineAndOnline()
 		assert.Equal(t, auditverify.VerdictBroken, r.Verdict)
@@ -130,9 +138,32 @@ func TestRestartUnfinished_OfflineNamesResumeSeal(t *testing.T) {
 	})
 
 	t.Run("no key: no diagnosis", func(t *testing.T) {
-		f, _ := unfinishedRestartWithState(t)
+		f, _ := unfinishedRestartWithStateOn(t, b)
 		r, err := auditverify.Verify(f.ctx, f.offlineDB(), auditverify.Options{})
 		require.NoError(t, err)
 		assert.NotContains(t, r.Reason, "--resume-seal")
+	})
+
+	// A server tick between the crash and the resume saves the state with the
+	// unfinished restart as its seal discontinuity (the restart's own, naming
+	// its digest). Both verifiers still read it unfinished, and the resume
+	// completes it.
+	t.Run("stopped before step 4, a server ticked since", func(t *testing.T) {
+		f, digest := unfinishedRestartWithStateOn(t, b)
+		require.NoError(t, f.c.updateAuditVerifyState(f.ctx, func(*auditVerifyState) *auditVerifyFailure { return nil }))
+		val, _, err := f.c.storage.GetSystemMetadata(f.ctx, auditVerifyStateKey)
+		require.NoError(t, err)
+		s, _, _, err := f.c.decodeAuditVerifyStateCarried(f.ctx, val)
+		require.NoError(t, err)
+		require.NotNil(t, s.Discontinuity, "fixture: the tick saved the restart as the state's discontinuity")
+		require.Equal(t, auditDiscSeal, s.Discontinuity.Kind)
+		require.Contains(t, s.Discontinuity.Reason, digest)
+		f.requireUnfinished(digest)
+		r, online := f.offlineAndOnline()
+		assert.Equal(t, auditverify.VerdictBroken, r.Verdict)
+		assert.True(t, strings.HasPrefix(r.Reason, online), "offline reason must lead with the online text\n offline: %s\n online:  %s", r.Reason, online)
+		_, err = f.c.ResumeAuditSegmentRestart(f.ctx, digest)
+		require.NoError(t, err)
+		f.agree(auditverify.VerdictRestarted)
 	})
 }

@@ -195,16 +195,83 @@ func (c *KeyorixCore) auditRestartPending(ctx context.Context, set *auditSealSet
 // accepted list it loaded, so it never adds the entry. The newest checkpoint
 // is not consulted: a server signs its own under its binding, which carries
 // no deployment id until DEPLOYBIND-2.
+//
+// #6098: only a state that can be continued says that. A row that is missing
+// although the chain records that one exists, that does not decode or
+// authenticate, or that carries a discontinuity other than this restart's own
+// is a verification-state discontinuity, and reading it as an unfinished
+// restart hid that sticky alarm behind a --resume-seal that then accepted it
+// quietly. The state loader (loadAuditVerifyStateUnobserved) raises it.
 func (c *KeyorixCore) auditRestartStepsMissing(ctx context.Context, rec *auditSeal) (bool, error) {
 	val, found, err := c.storage.GetSystemMetadata(ctx, auditVerifyStateKey)
-	if err != nil || !found {
-		return !found, err
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		if c.auditVerifyGenSeen.Load() > 0 {
+			return false, nil
+		}
+		ev, err := c.scanAuditVerifyEvidence(ctx)
+		if err != nil {
+			return false, err
+		}
+		return ev.marker == 0 && ev.discontinuity == 0, nil
 	}
 	s, _, _, err := c.decodeAuditVerifyStateCarried(ctx, val)
 	if err != nil || s == nil {
-		return s == nil, err
+		return false, err
+	}
+	if d := s.Discontinuity; d != nil && !(d.Kind == auditDiscSeal && strings.Contains(d.Reason, rec.digest())) {
+		return false, nil
 	}
 	return !auditRestartAcceptedIn(s.Accepted, rec), nil
+}
+
+// auditRestartResumeLowerProblem says why a resume would certify less than
+// is already certified under the current seal list ("" when it would not):
+// a signed checkpoint row or the high-water mark that verifies under the
+// current binding counts more events, or a later head, than the walk v now
+// finds (#6098: a truncated tail of the current segment was re-certified at
+// the lower count; the witness file was the only check, and PostgreSQL never
+// has one). Every checkpoint row is read, not only the newest: a writer
+// without the key can insert a newer row that does not authenticate and
+// delete the high-water mark, and the authenticated row behind them still
+// certifies the removed tail.
+func (c *KeyorixCore) auditRestartResumeLowerProblem(ctx context.Context, v *storage.AuditChainVerification, anchor *storage.AuditChainAnchor) (string, error) {
+	events := v.ChainedEvents + anchorPurgedEvents(anchor)
+	lower := func(cert *models.AuditCheckpoint) string {
+		if cert.ChainedEvents <= events && cert.HeadID <= v.HeadID {
+			return ""
+		}
+		return fmt.Sprintf("%s certifies %d events through audit event #%d under the current seal list, but the chain now holds %d through #%d: rows it certified were removed",
+			auditBaseLabel(cert), cert.ChainedEvents, cert.HeadID, events, v.HeadID)
+	}
+	hw, err := c.authenticatedHighWaterBase(ctx)
+	if err != nil {
+		return "", err
+	}
+	if hw != nil {
+		if why := lower(hw); why != "" {
+			return why, nil
+		}
+	}
+	for after := uint(0); ; {
+		page, err := c.storage.ListAuditCheckpoints(ctx, after, auditLossCheckpointPage)
+		if err != nil {
+			return "", err
+		}
+		for _, cp := range page {
+			if c.checkpointSignatureValid(cp) {
+				if why := lower(cp); why != "" {
+					return why, nil
+				}
+			}
+		}
+		if len(page) < auditLossCheckpointPage {
+			return "", nil
+		}
+		after = page[len(page)-1].ID
+	}
 }
 
 // auditRestartAcceptedIn reports whether accepted holds step 4's entry for rec.
@@ -410,12 +477,31 @@ func (c *KeyorixCore) ResumeAuditSegmentRestart(ctx context.Context, digest stri
 			return err
 		}
 		switch {
+		case pending == nil && len(set.recs) > 0 && set.recs[len(set.recs)-1].isRestart():
+			return auditRestartRefused("segment restart seal #%d is not unfinished: either it is complete, or the verification state is missing, unreadable or carries a discontinuity, "+
+				"which is a sticky alarm a resume never accepts quietly; read admin audit verify, and record a discontinuity with a new segment restart record and its reason (ADR-134 D2)", set.recs[len(set.recs)-1].Seq)
 		case pending == nil:
 			return auditRestartRefused("no segment restart is unfinished: nothing to resume")
 		case pending.Digest != digest:
 			return auditRestartRefused("the unfinished segment restart is seal #%d with record digest %s, not %s", pending.Seq, pending.Digest, digest)
 		case pending.NewSegmentBroken:
 			return auditRestartRefused("segment %d is broken (%s): it cannot be certified; run admin audit restart-chain to close it with a new record", pending.Segment, pending.Reason)
+		}
+		anchor, err := c.loadAuditRetentionAnchor(ctx)
+		if err != nil {
+			return err
+		}
+		v, err := c.walkAuditChainRacingPurge(ctx, storage.AuditChainSegment{Anchor: anchor})
+		if err != nil {
+			return err
+		}
+		if v.Reanchored != nil {
+			anchor = v.Reanchored
+		}
+		if why, err := c.auditRestartResumeLowerProblem(ctx, v, anchor); err != nil {
+			return err
+		} else if why != "" {
+			return auditRestartRefused("%s; a resume never certifies fewer rows: record the loss with a new record (admin audit restart-chain) instead", why)
 		}
 		if err := c.completeAuditSegmentRestart(ctx, digest, true, res); err != nil {
 			return &AuditSegmentRestartIncomplete{Seq: pending.Seq, Digest: digest, Err: err}
