@@ -196,3 +196,22 @@ func TestPurgeRestarted_CurrentSegmentBreakPurged_StaysBroken(t *testing.T) {
 		})
 	}
 }
+
+// A closed segment that no longer verifies (a row in it edited after the
+// restart) stops the purge before it deletes anything: the purge removes
+// nothing and the chain stays BROKEN in both verifiers (planAuditPurge).
+func TestPurgeRestarted_TamperedClosedSegment_PurgeRemovesNothing(t *testing.T) {
+	for _, b := range olderReplicaBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := purgeRestartCase(t, b, 9, purgeRestartOld.Add(time.Hour), func(f *restartDiff) { f.events(2) })
+			f.agree(auditverify.VerdictRestarted)
+			f.exec("UPDATE audit_events SET description = ? WHERE id = 3", "tampered after restart")
+			f.agree(auditverify.VerdictBroken)
+			res := f.purge(30)
+			assert.Zero(t, res.DeletedCount)
+			assert.Equal(t, uint(1), f.lowestID())
+			assert.Contains(t, f.lastPurgeDescription(), "the purge removed nothing")
+			f.agree(auditverify.VerdictBroken)
+		})
+	}
+}

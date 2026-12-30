@@ -26,7 +26,8 @@
   verifiers apply one rule to an anchor's purged break (`purgedBreakInForce`, mirrored in
   `internal/auditverify`): in force unless its first broken id is at or before the tail the
   newest authenticated restart record closed. Why: #5926, #6099. Guard: `TestPurgeRestarted_*`
-  (`internal/core`, SQLite and PostgreSQL), `TestPurgeAfterBreak_*` (`internal/auditverify`, SQLite and Postgres),
+  (`internal/core`, SQLite and PostgreSQL; `TestPurgeRestarted_TamperedClosedSegment_PurgeRemovesNothing`
+  for the closed segment that does not verify), `TestPurgeAfterBreak_*` (`internal/auditverify`, SQLite and Postgres),
   `TestPurgedBreak_*` (PostgreSQL with the production trigger),
   `TestAuditRetentionAnchor_PreV4PurgeCannotDropThePurgedBreak_Postgres`,
   `TestAuditRetentionAnchor_OlderLayoutCannotReplaceV2_Postgres`, `TestNextPurgedBreak`, `TestAuditRetentionAnchorV4_*`,
