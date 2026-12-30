@@ -92,6 +92,12 @@ export KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password
 ./bin/keyorix-server admin init --config ./keyorix.yaml
 ./bin/keyorix-server admin encryption init --config ./keyorix.yaml
 ./bin/keyorix-server admin migrate --config ./keyorix.yaml
+```
+
+On a terminal, `admin migrate` ends with the admin recovery key screen; finish it
+before you paste the next line, or it is read as an answer to it. Then:
+
+```bash
 ./bin/keyorix-server admin validate --posture --config ./keyorix.yaml   # expect: No deviations found.
 ```
 

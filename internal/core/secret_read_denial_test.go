@@ -230,10 +230,10 @@ func TestClassifySecretReadDenial(t *testing.T) {
 		assert.NotEqual(t, SecretReadDeniedInternalError, got, "%s", refusal.Code)
 		assert.False(t, got.IsBeforeAuthorization(), "%s is a refusal past authorization", refusal.Code)
 	}
+	// The gate and permission refusals are classified by type, not by text:
+	// TestClassifySecretReadDenial_ByTypeNotByText.
 	cases := map[string]SecretReadDenialReason{
-		"secret \"x\" is restricted: a recent MFA verification is required": SecretReadDeniedClassificationGate,
-		"permission denied: insufficient permissions":                       SecretReadDeniedForbidden,
-		"decrypt: cipher: message authentication failed":                    SecretReadDeniedInternalError,
+		"decrypt: cipher: message authentication failed": SecretReadDeniedInternalError,
 		// Text alone is no longer a not-found verdict (ERR-FOLD-HANDLERS-1).
 		"Secret not found: record not found": SecretReadDeniedInternalError,
 	}
