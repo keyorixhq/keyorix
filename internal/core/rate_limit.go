@@ -173,9 +173,9 @@ func (c *KeyorixCore) ReleaseLoginAttempt(ctx context.Context, id uint) {
 }
 
 // ErrInvalidLoginAttemptKey is returned by RecordLoginAttemptRelay when the
-// caller-supplied key is neither a valid IP address nor a known namespace
+// caller-supplied key is neither a valid IP address (or IPv6 /64) nor a known namespace
 // prefix followed by one.
-var ErrInvalidLoginAttemptKey = errors.New("ip must be a valid IP address, optionally prefixed with a known rate-limit namespace")
+var ErrInvalidLoginAttemptKey = errors.New("ip must be a valid IP address or IPv6 /64, optionally prefixed with a known rate-limit namespace")
 
 // ErrFutureLoginAttemptTimestamp is returned by RecordLoginAttemptRelay when
 // the caller-supplied `at` is later than this server's own clock. See that
@@ -213,9 +213,10 @@ var loginAttemptRelayPrefixes = []string{passwordResetRateLimitPrefix, ssoRateLi
 //     PERMANENT, unrecoverable lockout of whatever key it targets, strictly
 //     worse than the bounded-window abuse case CORE-RATE-003 closed for prune.
 //
-// A KNOWN prefix is stripped if present and the remainder is canonicalized
-// via CanonicalIP and REQUIRED to parse as a real IP — an unprefixed,
-// non-IP key is rejected outright rather than persisted verbatim. `at` in
+// A KNOWN prefix is stripped if present and the remainder is REQUIRED to be
+// a real IP or an IPv6 /64 (relayBudgetKey) and is stored under the budget
+// key the limiter reads (the /64 for IPv6) — an unprefixed, non-IP key is
+// rejected outright rather than persisted verbatim. `at` in
 // the future is REJECTED outright (ErrFutureLoginAttemptTimestamp), not
 // silently clamped to now: a relay reports an event that already happened on
 // the downstream server's own clock, so a future `at` is either a clock
@@ -235,18 +236,36 @@ func (c *KeyorixCore) RecordLoginAttemptRelay(ctx context.Context, key string, a
 			break
 		}
 	}
-	canon := CanonicalIP(remainder)
-	if net.ParseIP(canon) == nil {
+	key, ok := relayBudgetKey(remainder)
+	if !ok {
 		return ErrInvalidLoginAttemptKey
 	}
 	if at.After(c.now()) {
 		return ErrFutureLoginAttemptTimestamp
 	}
-	// Stored under the budget key (the /64 for IPv6), the key the limiter reads.
-	if err := c.storage.RecordLoginAttempt(ctx, prefix+budgetKey(canon), at); err != nil {
+	if err := c.storage.RecordLoginAttempt(ctx, prefix+key, at); err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 	}
 	return nil
+}
+
+// relayBudgetKey is the budget key (budgetKey, addrbudget.Key) a relayed
+// attempt is stored under: an IP address (optionally with a port) keyed as
+// the live path keys it, or an IPv6 /64 network, the form a downstream
+// server's own budget key has for IPv6, keyed as that /64. Anything else,
+// including any other network, is not a key this codebase produces.
+func relayBudgetKey(remainder string) (string, bool) {
+	if net.ParseIP(CanonicalIP(remainder)) != nil {
+		return budgetKey(remainder), true
+	}
+	ip, network, err := net.ParseCIDR(remainder)
+	if err != nil || ip.To4() != nil {
+		return "", false
+	}
+	if ones, bits := network.Mask.Size(); ones != 64 || bits != 8*net.IPv6len {
+		return "", false
+	}
+	return budgetKey(ip.String()), true
 }
 
 // PruneLoginAttempts removes login/password-reset rate-limit rows older than
