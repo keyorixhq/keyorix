@@ -51,6 +51,18 @@ the dial count itself. It does not verify a planted allocation smaller than the 
 term's slack on an interaction that read a large reply. The uncapped pre-allocation
 behaviour is probed once by `TestWireLengthBound`.
 
+## Monitoring mode
+
+`FuzzMongoReply` runs the driver with `ServerMonitoringModePoll` (`fuzzMonitoringMode`);
+every other test keeps the driver default (auto). In auto mode a hello reply can switch the
+driver to streaming monitoring, whose awaitable-hello loop and RTT monitor goroutine run
+inside the coverage window and make the coverage bits depend on the scheduler: over 6 replays
+of the same 300 inputs 51 % of the bits were unstable in auto mode, 3.9 % in poll mode.
+The cost: the fuzz target no longer reaches the streaming monitor (about 1.4k stable bits,
+mostly `topology.(*Server).update/check`, `net` dial and `driver.Operation.Execute` branches)
+and cannot trigger the known moreToCome heartbeat flood; `TestMoreToComeHeartbeatFloodStillReproduces`
+and the other `runInteraction` tests still cover that path in auto mode.
+
 ## Files
 
 - `fuzz_mongo_test.go` — the fuzz target, hostile server, wire/BSON reply builders.

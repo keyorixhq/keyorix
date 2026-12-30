@@ -52,7 +52,10 @@
 //	    tolerates. The one known trigger, a hello reply with the OP_MSG moreToCome flag and an
 //	    unparseable body (see knownMoreToComeFlood), is exempt from (e) and from the flat
 //	    RESGUARD budget; TestMoreToComeHeartbeatFloodStillReproduces fails when the driver
-//	    stops flooding. Does NOT verify: the RTT monitor's own dials, the pool's dials, or a
+//	    stops flooding. FuzzMongoReply itself runs the driver in poll monitoring mode
+//	    (fuzzMonitoringMode), where that trigger, which needs streaming, cannot occur: the
+//	    exemption and the canary stay for the deterministic tests, which use the driver
+//	    default. Does NOT verify: the RTT monitor's own dials, the pool's dials, or a
 //	    flood that stays under the bound.
 package mongofuzz
 
@@ -363,8 +366,23 @@ func (d *lingerDialer) DialContext(ctx context.Context, network, addr string) (n
 	return &countingConn{Conn: c, n: &d.bytesRead}, nil
 }
 
+// fuzzMonitoringMode is the server-monitoring mode FuzzMongoReply runs the driver in. The
+// driver default (auto) switches to streaming monitoring when the hello reply allows it, which
+// starts the awaitable-hello loop and a separate RTT monitor goroutine. Their progress inside
+// the coverage window follows the scheduler, not the input: over 6 replays of the same 300
+// inputs 51 % of the coverage bits were unstable in auto mode and 3.9 % in poll mode (the
+// FeedCoverage meters made no difference). Poll mode does not reach the streaming monitor or the
+// moreToCome heartbeat flood (knownMoreToComeFlood); those stay covered by the deterministic
+// tests, which keep the driver default through newHostileClient.
+const fuzzMonitoringMode = options.ServerMonitoringModePoll
+
 func newHostileClient(addr string, d *lingerDialer) (*mongo.Client, error) {
+	return newHostileClientMode(addr, d, options.ServerMonitoringModeAuto)
+}
+
+func newHostileClientMode(addr string, d *lingerDialer, monitoring string) (*mongo.Client, error) {
 	opts := options.Client().
+		SetServerMonitoringMode(monitoring).
 		SetHosts([]string{addr}).
 		SetDirect(true).
 		SetDialer(d).
@@ -424,14 +442,20 @@ func drive(ctx context.Context, c *mongo.Client, mode byte) (string, error) {
 	}
 }
 
-// runInteraction performs one hostile exchange and runs oracles (a)+(b).
+// runInteraction performs one hostile exchange and runs oracles (a)+(b) with the driver's
+// default monitoring mode. FuzzMongoReply uses runInteractionMode with fuzzMonitoringMode.
 func runInteraction(t *testing.T, mode, opSel, lenMode, driveMode byte, body []byte) {
+	t.Helper()
+	runInteractionMode(t, options.ServerMonitoringModeAuto, mode, opSel, lenMode, driveMode, body)
+}
+
+func runInteractionMode(t *testing.T, monitoring string, mode, opSel, lenMode, driveMode byte, body []byte) {
 	t.Helper()
 	srv := newHostileServer(t, mode, opSel, lenMode, body)
 	defer srv.close()
 
 	dialer := &lingerDialer{}
-	client, err := newHostileClient(srv.addr(), dialer)
+	client, err := newHostileClientMode(srv.addr(), dialer, monitoring)
 	if err != nil {
 		// Connect only fails on invalid options, which are fixed here.
 		t.Fatalf("connect: %v", err)
@@ -533,7 +557,7 @@ func FuzzMongoReply(f *testing.F) {
 		// resguard meters alloc/CPU against a calibrated budget; the pre-existing
 		// inline 32 MiB bound + canary/echo oracles inside runInteraction are kept.
 		cost := probe.Measure(len(body), func() {
-			runInteraction(t, mode, opSel, lenMode, driveMode, body)
+			runInteractionMode(t, fuzzMonitoringMode, mode, opSel, lenMode, driveMode, body)
 		})
 		resguard.FeedCoverage(cost)
 		// The RESGUARD alloc/mallocs budget is calibrated on benign seeds and has no churn term,
