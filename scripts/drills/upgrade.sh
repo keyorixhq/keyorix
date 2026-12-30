@@ -12,6 +12,10 @@
 #     token all still work;
 #   - `admin verify-audit` is VALID before and after the upgrade;
 #   - the audit trail grew (the upgrade did not rewrite history);
+#   - the OLD binary is REFUSED on the upgraded database (schema-epoch message, non-zero exit, no
+#     healthy answer): this is what makes the backup the only way back. A pair of builds that
+#     share an epoch must say so with DRILL_OLD_MAY_START=1; the default is that the refusal is
+#     required, so a floor that stopped refusing turns the drill red;
 #   - rollback by restore (upgrade-rollback.md 4B): a backup taken with the OLD binary before
 #     the upgrade is restored into the OLD binary afterwards; login, a decrypted secret and
 #     `admin verify-audit` VALID work again, the restored audit chain starts with the pre-upgrade chain
@@ -21,17 +25,61 @@
 # Usage:
 #   DRILL_OLD_SERVER_BIN=/path/old/keyorix-server \
 #   [DRILL_BACKEND=postgres DRILL_PG_DSN_FILE=/path/dsn.txt] scripts/drills/upgrade.sh
+#   DRILL_OLD_RELEASE=latest|vX.Y.Z scripts/drills/upgrade.sh   # download the published server
+#       binary of that release (newest final release for "latest") and check it against the
+#       release's own checksums.txt before running it
 #
 # Exit 0 = every check passed; the last line is "UPGRADE DRILL PASSED".
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-: "${DRILL_OLD_SERVER_BIN:?set DRILL_OLD_SERVER_BIN to the previous release keyorix-server binary}"
-[ -x "$DRILL_OLD_SERVER_BIN" ] || fail "DRILL_OLD_SERVER_BIN is not executable"
+if [ -z "${DRILL_OLD_SERVER_BIN:-}" ] && [ -z "${DRILL_OLD_RELEASE:-}" ]; then
+    fail "set DRILL_OLD_SERVER_BIN to the previous release keyorix-server binary, or DRILL_OLD_RELEASE=latest|vX.Y.Z"
+fi
+[ -z "${DRILL_OLD_SERVER_BIN:-}" ] || [ -x "$DRILL_OLD_SERVER_BIN" ] || fail "DRILL_OLD_SERVER_BIN is not executable"
 
 drill_begin upgrade
 NEW_SERVER_BIN="$DRILL_SERVER_BIN"
+
+# fetch_old_release <latest|tag>: the published keyorix-server of a release, verified against the
+# release's own checksums.txt (docs/operator/upgrade-rollback.md, "Verifying a release candidate" 2).
+# Sets DRILL_OLD_SERVER_BIN. A download or checksum failure is a drill failure, never a skip.
+fetch_old_release() {
+    local want="$1" tag os arch asset base d sum got
+    if [ "$want" = "latest" ]; then
+        # /releases/latest answers with a redirect to the newest non-prerelease, non-draft tag
+        tag="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/keyorixhq/keyorix/releases/latest)" \
+            || fail "cannot resolve the latest release of keyorixhq/keyorix"
+        tag="${tag##*/}"
+    else
+        tag="$want"
+    fi
+    case "$tag" in v[0-9]*) ;; *) fail "release tag '$tag' does not look like vX.Y.Z" ;; esac
+    case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) fail "no release binary for $(uname -s)" ;; esac
+    case "$(uname -m)" in x86_64 | amd64) arch=amd64 ;; arm64 | aarch64) arch=arm64 ;; *) fail "no release binary for $(uname -m)" ;; esac
+    asset="keyorix-server_${os}_${arch}"
+    base="https://github.com/keyorixhq/keyorix/releases/download/$tag"
+    d="$DRILL_DIR/old-release"
+    mkdir -p "$d"
+    step "download the $tag server binary ($asset)"
+    curl -fsSL -o "$d/checksums.txt" "$base/checksums.txt" || fail "cannot download $base/checksums.txt"
+    curl -fsSL -o "$d/$asset" "$base/$asset" || fail "cannot download $base/$asset"
+    sum="$(grep " $asset\$" "$d/checksums.txt" | head -1 | awk '{print $1}')"
+    [ -n "$sum" ] || fail "$tag checksums.txt has no line for $asset"
+    if command -v sha256sum >/dev/null; then
+        got="$(sha256sum "$d/$asset" | awk '{print $1}')"
+    else
+        got="$(shasum -a 256 "$d/$asset" | awk '{print $1}')"
+    fi
+    [ "$got" = "$sum" ] || fail "$asset of $tag does not match its checksums.txt (want $sum, got $got)"
+    chmod +x "$d/$asset"
+    DRILL_OLD_SERVER_BIN="$d/$asset"
+    ok "$tag $asset matches checksums.txt ($sum)"
+}
+if [ -n "${DRILL_OLD_RELEASE:-}" ] && [ -z "${DRILL_OLD_SERVER_BIN:-}" ]; then
+    fetch_old_release "$DRILL_OLD_RELEASE"
+fi
 PORT="$(drill_port 1)"
 INST=inst
 
@@ -200,22 +248,30 @@ ok "anchor written: anchors/anchor-post-upgrade.json"
 # floor text ("database declares a minimum compatible schema epoch of N ...") or, when no
 # floor is recorded, the ADR-097 text ("database schema epoch N is newer than this
 # binary's schema epoch M"); both contain "schema epoch", which is what is matched below.
-# If the two versions share an epoch, or the recorded floor is at or below the old
-# binary's epoch, the old binary may legitimately start; either way it must not corrupt
-# anything, so report which happened.
+# The refusal is REQUIRED: it is the reason the pre-upgrade backup is the only way back
+# (upgrade-rollback.md section 1). A drill that let the old binary start and printed a note
+# stayed green on the day the floor stopped refusing. A pair of builds that really share an
+# epoch (a patch release) says so with DRILL_OLD_MAY_START=1; then the old binary starting is
+# reported, and a refusal without the schema-epoch text still fails.
 step "downgrade probe: the OLD binary on the migrated data"
-: >"$DRILL_DIR/$INST/server.log"
-if (srv_start "$INST" "$PORT" "$DRILL_OLD_SERVER_BIN") >"$DRILL_DIR/downgrade-probe.out" 2>&1; then
-    srv_stop "$INST"
-    echo "    NOTE: the old binary started on the migrated data (no schema-epoch advance between these versions)"
-else
-    rm -f "$DRILL_DIR/$INST/server.pid"
-    if grep -q 'schema epoch' "$DRILL_DIR/$INST/server.log"; then
-        ok "old binary refused the migrated database with the schema-epoch message"
+if [ "${DRILL_OLD_MAY_START:-}" = "1" ]; then
+    if (srv_start "$INST" "$PORT" "$DRILL_OLD_SERVER_BIN") >"$DRILL_DIR/downgrade-probe.out" 2>&1; then
+        srv_stop "$INST"
+        echo "    NOTE: the old binary started on the migrated data (DRILL_OLD_MAY_START=1: same schema epoch)"
     else
-        tail -5 "$DRILL_DIR/$INST/server.log" >&2
-        fail "old binary failed on the migrated data without the documented schema-epoch message"
+        rm -f "$DRILL_DIR/$INST/server.pid"
+        grep -q 'schema epoch' "$DRILL_DIR/$INST/server.log" \
+            || { tail -5 "$DRILL_DIR/$INST/server.log" >&2; fail "old binary failed on the migrated data without the documented schema-epoch message"; }
+        ok "old binary refused the migrated database with the schema-epoch message"
     fi
+else
+    # srv_refused fails the drill itself when the server becomes healthy or hangs; a process that
+    # exits is the refusal
+    echo "    (a 'became healthy where a startup refusal was expected' failure below means the old binary was NOT refused; DRILL_OLD_MAY_START=1 only if both builds share a schema epoch)"
+    srv_refused "$INST" "$PORT" "$DRILL_OLD_SERVER_BIN"
+    grep -q 'schema epoch' "$DRILL_DIR/$INST/server.log" \
+        || { tail -5 "$DRILL_DIR/$INST/server.log" >&2; fail "old binary exited on the migrated data without the documented schema-epoch message"; }
+    ok "old binary refused the migrated database with the schema-epoch message"
 fi
 
 # ---- 3. rollback by restore (docs/operator/upgrade-rollback.md 4B) ----------------
