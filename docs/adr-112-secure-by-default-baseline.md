@@ -1005,8 +1005,12 @@ now measured under load, not only after an idle interval.
   events), every row before the last fsync, and the chain over the survivors
   are kept. The oldest lost row is younger than one `audit_sync_interval` plus
   the time of one fsync. `TestSQLiteWALSync_PowerCutUnderSustainedLoadLosesAtMostOneInterval`
-  holds the bound "younger than the interval + 100 ms" as a permanent test: a
-  read audit every 10 ms for 1.3 s, a simulated power cut every 50 ms. Measured
+  holds the bound as a permanent test: a read audit every 10 ms for 1.3 s, a
+  simulated power cut every 50 ms. Since 2026-12-29 (issue #6291) it runs on a
+  logical clock, with the task ticked by hand and no slack: the oldest lost row
+  is no older than one interval; the fsync's own duration is bounded by the
+  three-interval stall deadline below. The first version compared wall-clock
+  times with "interval + 100 ms" and failed on a CPU-starved host. Measured
   on the developer machine (macOS, APFS) on 2026-12-26: at 100 ms at most 6 rows
   lost, the oldest 59 ms old (bound 200 ms); at 500 ms at most 41 rows, the oldest
   450 ms old (bound 600 ms). A real power cut is the separate
