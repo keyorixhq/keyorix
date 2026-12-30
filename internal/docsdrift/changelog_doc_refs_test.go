@@ -12,8 +12,8 @@ import (
 )
 
 // DOCS-DEADLINK-1: changelog.d/fips-exit-78-self-test-refusal.md sent an operator to
-// docs/upgrading.d/fips-self-test-exit-78.md, a note that docs/UPGRADING.md had folded in
-// and the fold deleted. TestDocsCitedRepoPathsExist reads docs/ and TestCommentCitedDocsExist
+// the fips-self-test-exit-78 note in the docs/upgrading.d directory, a note that
+// docs/UPGRADING.md had folded in and the fold deleted. TestDocsCitedRepoPathsExist reads docs/ and TestCommentCitedDocsExist
 // reads Go and shell comments; neither reads the changelog fragments, which are what an
 // operator reads first when upgrading.
 //
@@ -41,7 +41,7 @@ func changelogDocRefsIn(src string) []commentDocRef {
 			if strings.Contains(m, "NNN") || strings.Contains(m, "...") {
 				continue
 			}
-			// docs/ inside a longer path or a URL (web/docs/x.md, https://h/docs/x.md) is not ours.
+			// A docs/ that follows a path or URL character (a web/ prefix, a URL host) is not ours.
 			if loc[0] > 0 && strings.ContainsRune("/.-_", rune(line[loc[0]-1])) {
 				continue
 			}
