@@ -696,8 +696,15 @@ after the break is not notarised: decide soon.
    refuses an archive behind the newest one, naming the file. A missing or unreadable directory,
    one the restore writes into (the database's or a key file's directory), an empty
    `--anchor-dir`, or an empty configured directory while the archive's trail records
-   `system.audit_anchor_publication_enabled`, refuses; files
-   under another key version or that do not parse are listed and not counted. With
+   `system.audit_anchor_publication_enabled` (or, after a retention purge removed that event, its
+   signed retention anchor carries the event's id; since 2026-12-26), refuses; files
+   under another key version or that do not parse are listed and not counted, except that a file
+   under another key version whose head id is past the archive's newest event refuses as
+   INDETERMINATE (the archive may be a rollback across a key change; since 2026-12-26). If you
+   restore past it deliberately with `--allow-rollback`, move that file out of the anchor
+   directory once the rollback is accounted for and keep it as evidence: a server on the
+   restored database reads `not_proven` for as long as an earlier-key anchor names an event the
+   database does not hold (or holds with another hash). With
    `--allow-rollback` the restore never moves or deletes an anchor: the newer anchors stay, and
    the warning says `the anchors in <dir> certify N events beyond this archive: after the
    restore, accept the loss with admin audit accept-loss`. Do that next (option 3, naming the
@@ -781,7 +788,8 @@ after the break is not notarised: decide soon.
      (section 8).
    - On every backend, and the only witness on PostgreSQL: the configured
      `audit.anchor_publication.dir` is read whether or not a flag is given (empty while the trail
-     records `system.audit_anchor_publication_enabled`, or unreadable: refused); pass any other
+     records `system.audit_anchor_publication_enabled` or the signed retention anchor carries its
+     id after a purge, or unreadable: refused); pass any other
      directory your scheduled `admin audit export-checkpoint --output <dir>/<new name>.json` runs
      fill with `--anchor-dir <dir>` (repeat it for each replica's directory, copied to this
      host). The newest file that
