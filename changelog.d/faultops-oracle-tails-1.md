@@ -1,0 +1,2 @@
+### Testing
+- **faultops oracle tails.** The MFA login's CreateSession effect-then-error exclusion now carries an acceptState (no session, one auth.login_error row, MFASecret differing only in LastUsedStep), and the WebAuthn login-finish CreateSession panic row pins the failed-assertion answer. Tests only. Guarded by TestMFAVerifyCreateSessionEffectThenError_AcceptStateRefusesWorseEndStates and TestWebAuthnFinishCreateSessionPanic_RowPinsTheFailedAssertionAnswer.

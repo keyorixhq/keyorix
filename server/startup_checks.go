@@ -175,6 +175,11 @@ func runStartupValidation(cfg *config.Config) error {
 		}
 		return err
 	}
+	// The boot is about to be refused for encryption off without its opt-out
+	// (bootRefusals "encryption at rest"); announcing success first contradicts it.
+	if cfg.Storage.Encryption.CheckAtRestOptOut() != nil {
+		return nil
+	}
 	log.Printf("Startup validation passed (config, file permissions, encryption keys, database).")
 	return nil
 }

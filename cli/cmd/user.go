@@ -11,9 +11,10 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -198,6 +199,11 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if resp.StatusCode() != 200 && resp.StatusCode() != 201 {
+		if userCreateSetupLink {
+			if err := userCreateSetupLinkBaseURLError(resp.StatusCode(), resp.Body); err != nil {
+				return err
+			}
+		}
 		return apiError("create user", resp.StatusCode(), resp.Body)
 	}
 
@@ -261,9 +267,9 @@ var errInitialPasswordEmpty = errors.New("initial password is empty")
 // on argv: the (insecure, warned) --password flag if set, else KEYORIX_INITIAL_PASSWORD
 // or KEYORIX_INITIAL_PASSWORD_FILE, else an interactive no-echo prompt. Mirrors the old CLI's identical helper
 // (internal/cli/user/create.go).
-func resolveInitialPassword(_ *cobra.Command) (string, error) {
+func resolveInitialPassword(cmd *cobra.Command) (string, error) {
 	if userCreatePassword != "" {
-		fmt.Fprintln(os.Stderr, "⚠️  Passing --password on the command line is insecure (visible via ps/proc and saved in shell history); prefer the KEYORIX_INITIAL_PASSWORD environment variable, or omit it to be prompted.")
+		warnInsecureFlag(cmd, "password", "set KEYORIX_INITIAL_PASSWORD (or KEYORIX_INITIAL_PASSWORD_FILE), or omit it to be prompted instead.")
 		return userCreatePassword, nil
 	}
 	// KEYORIX_INITIAL_PASSWORD_FILE too, as the refusal of --password promises
@@ -581,7 +587,7 @@ var userForcePasswordResetCmd = &cobra.Command{
 	Use:   "force-password-reset",
 	Short: "Require a user to change their password at next login",
 	Long: "Force a user into a restricted session until they change their password.\n" +
-		"They can authenticate but every endpoint except change-password is blocked until then.",
+		"They can authenticate but every endpoint except change-password (and reading their own profile) is blocked until then.",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		if userForcePasswordResetID == 0 {
 			return usageErrorf("user id is required (use --id)")
@@ -693,6 +699,25 @@ func runAccountStateChange(userID uint, action, verbing, pastTense string) error
 	}
 	fmt.Printf("%s has been %s.\n", label, pastTense)
 	return nil
+}
+
+// userCreateSetupLinkBaseURLError turns the server's bare 400 for a default install (no
+// credential_delivery.base_url, core.ErrSetupBaseURLRequired) into the explanation and next
+// step `invite send` prints for the same condition. The server checks it before creating the
+// account, so nothing was created and the same command can simply be run again. Returns nil
+// for any other failure, which keeps the generic apiError text.
+func userCreateSetupLinkBaseURLError(status int, body []byte) error {
+	if status != http.StatusBadRequest {
+		return nil
+	}
+	var eb apiErrorBody
+	if err := json.Unmarshal(body, &eb); err != nil || !strings.Contains(eb.Message, "credential_delivery.base_url") {
+		return nil
+	}
+	return apiErrorWithHint("create user", status, body, "\n"+setupBaseURLMissingLead+
+		"\nNo account was created. Next step: set it, restart the server, then run this command again"+
+		" (see docs/CONFIGURATION.md#credential_delivery);"+
+		" or create the account without a link: keyorix user create --one-time-password.")
 }
 
 // ── user resend-setup-link ──────────────────────────────────────────────────

@@ -1169,7 +1169,7 @@ Checks, in order:
   config      the server URL, token and CA file the CLI would use, and where each came from
   reachable   the server answers GET /health
   tls         the TLS chain verifies for the host (against \-\-ca\-file or the system roots), and when it expires
-  version     the server's API version and minimum CLI version against this CLI
+  version     the server's API version against the one this CLI was built for (advisory: a mismatch warns, it never blocks)
   clock       this machine's clock against the server's (a skewed clock breaks TOTP codes and sessions)
   auth        the stored token is accepted, and who it belongs to
   audit       the audit hash chain's integrity as the server last proved it
@@ -1707,7 +1707,7 @@ Intended project role (required)
 .SS keyorix legal\-hold
 Deployment\-wide legal hold \(em block purges to preserve records (A.5.34)
 .PP
-Place or lift a litigation/investigation hold. While a hold is active, the retention\-purge, JIT\-expiry, and login\-prune jobs are blocked from hard\-deleting any records, so data subject to legal hold is preserved.
+Place or lift a litigation/investigation hold. While a hold is active, the audit\-log retention purge, the soft\-delete retention purge, the data\-retention purge (compliance records) and the JIT\-expiry sweep (expired shares and role grants) are blocked from hard\-deleting records, so data subject to legal hold is preserved. Operational state is not held: login\-attempt (rate\-limit) rows and MFA step\-up grants are still pruned.
 .PP
 Usage: \fBkeyorix legal\-hold [command]\fR
 .SS keyorix legal\-hold lift
@@ -2170,7 +2170,7 @@ Usage: \fBkeyorix machine token [command]\fR
 .SS keyorix machine token issue
 Issue a new bearer token for a machine identity
 .PP
-Issue a new bearer token for a machine identity. The token expires after 90 days unless \-\-expires\-in\-days sets another lifetime; \-\-never\-expires issues a token that never expires. The expiry date is printed with the token.
+Issue a new bearer token for a machine identity. The token expires after 90 days unless \-\-expires\-in\-days sets another lifetime; \-\-never\-expires issues a token that never expires. A token for an agent identity must expire within at most 90 days: \-\-never\-expires is refused for an agent identity (HTTP 400) and \-\-expires\-in\-days above 90 is refused. The expiry date is printed with the token.
 .PP
 Usage: \fBkeyorix machine token issue <name|id> [flags]\fR
 .PP
@@ -2193,13 +2193,13 @@ Flags:
 Data classification: public | internal | confidential | restricted
 .TP
 \fB\-\-expires\-in\-days\fR \fIint\fR
-Token lifetime in days, 1\-36500 (default: 90 days)
+Token lifetime in days, 1\-36500 (default: 90 days); an agent identity's token is capped at 90 days
 .TP
 \fB\-\-name\fR \fIstring\fR
 Token label (required)
 .TP
 \fB\-\-never\-expires\fR
-Issue a token that never expires (cannot be combined with \-\-expires\-in\-days)
+Issue a token that never expires (cannot be combined with \-\-expires\-in\-days; refused for an agent identity, whose token is capped at 90 days)
 .TP
 \fB\-\-output\-file\fR \fIstring\fR
 Write the token to this new file (mode 0600, refuses to overwrite) instead of printing it, so it never passes through terminal scrollback or shell history
@@ -2508,8 +2508,8 @@ Usage: \fBkeyorix pat create [flags]\fR
 Examples:
 .PP
 .nf
-# A read\-only token for one project, valid until the end of the year
-keyorix pat create \-\-name ci\-readonly \-\-scope secrets.read \-\-project\-id 3 \-\-expires 2026\-12\-31
+# A read\-only token for one project; replace <YYYY\-MM\-DD> with a date in the future
+keyorix pat create \-\-name ci\-readonly \-\-scope secrets.read \-\-project\-id 3 \-\-expires <YYYY\-MM\-DD>
 .fi
 .PP
 Flags:
@@ -3254,7 +3254,7 @@ Output format: table, json or yaml (default table)
 .SS keyorix request review
 Approve or reject a pending access request
 .PP
-Resolve a pending access request (admin\-driven). Approving grants the role at the project scope (\-\-role overrides the suggested role); rejecting records a \-\-reason.
+Resolve a pending access request (admin\-driven). Approving grants the role at the project scope (\-\-role overrides the suggested role and is required when the request suggested none); rejecting records a \-\-reason.
 .PP
 Usage: \fBkeyorix request review [flags]\fR
 .PP
@@ -3283,7 +3283,7 @@ Project ID \-\- use this instead of \-\-project when the caller holds no project
 Reason on reject
 .TP
 \fB\-\-role\fR \fIstring\fR
-Role to grant on approve (defaults to the suggested role)
+Role to grant on approve (defaults to the role suggested in the request; required when the request suggests none)
 .TP
 \fB\-\-ttl\fR \fIstring\fR
 Time\-bound the granted role on approve (Go duration, e.g. 4h); empty = permanent
@@ -5489,7 +5489,7 @@ User ID (required)
 .SS keyorix user force\-password\-reset
 Require a user to change their password at next login
 .PP
-Force a user into a restricted session until they change their password. They can authenticate but every endpoint except change\-password is blocked until then.
+Force a user into a restricted session until they change their password. They can authenticate but every endpoint except change\-password (and reading their own profile) is blocked until then.
 .PP
 Usage: \fBkeyorix user force\-password\-reset [flags]\fR
 .PP

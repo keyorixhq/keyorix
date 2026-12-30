@@ -125,7 +125,14 @@
   (`auth.password_reuse_refused`) and the post-commit history, eviction and PAT tail stay
   best-effort.
   **Not covered**: the rows the inventory's "Remaining" section lists with a
-  reason (the narrowing branch of the per-call updates, `SetUserRoles` as a
-  whole, MFA/WebAuthn credential lifecycle and step-up); a new grant path that does not use
+  reason (the invitation accept's automatic sign-in, whose `auth.login` the transport writes
+  after delivery; the bulk access-request approve/reject summaries; the operator-configured
+  startup settings; `user.deactivation_cleanup_failed`); a new grant path that does not use
   `withAuditedMutation` is detected only in the shape the post-commit discard guard
-  recognises (its doc comment lists what it does not see).
+  recognises (its doc comment lists what it does not see). `SetUserRoles` is not on that
+  list: the inventory splits it into owed removals (commit 1, `role.removed`) and in-transaction
+  additions that fail closed (commit 2, `role.assigned`; its "Mixed requests" table,
+  INV-CORE-mixed-request-split, `TestSetUserRoles_AuditOutage_NeverLosesARole`,
+  `TestSetUserRoles_RefusedAdditionChangesNothing`). Nor is the narrowing branch of a mixed
+  per-call update (owed, same table), nor the MFA/WebAuthn credential lifecycle and step-up
+  (fail closed since AUDIT-FAILCLOSED-MFA-1, above).

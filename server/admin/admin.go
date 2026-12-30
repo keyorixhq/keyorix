@@ -144,21 +144,13 @@ func adminExitCode(err error) int {
 // part of the SERVER binary and operates on the same on-prem, no-`storage:`-
 // block deployment shape the plain server boots against; a CLI command
 // reached through a *different* binary is not this caller.
+//
+// A metrics_token_file that does not exist is not refused here (see
+// withoutAbsentMetricsTokenFiles): no admin command serves /metrics, and a
+// replacement host (docs/SELF_HOSTING.md) or a one-off restore container has the
+// config before it has the secrets files. The server start path, `admin validate`
+// and `admin diagnose` keep refusing it.
 func loadConfig() (*config.Config, error) {
-	return loadConfigOpts(false)
-}
-
-// loadConfigForRestore is loadConfig for `admin restore`, which tolerates a
-// metrics_token_file that does not exist yet. The documented Compose restore
-// runs on a wiped host as a one-off container, which skips the entrypoint's
-// secure-files init, so the token file the shipped config names has not been
-// generated; restore never serves /metrics. A file that exists still has to pass
-// the permission check.
-func loadConfigForRestore() (*config.Config, error) {
-	return loadConfigOpts(true)
-}
-
-func loadConfigOpts(tolerateAbsentMetricsToken bool) (*config.Config, error) {
 	cfg, err := config.Load(configPathFlag)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
@@ -168,11 +160,7 @@ func loadConfigOpts(tolerateAbsentMetricsToken bool) (*config.Config, error) {
 	}
 	// The same *_FILE permission policy the server applies at boot, so an admin
 	// command fails early on a file the server would refuse to start with.
-	enforce := cfg.EnforceSecretFilePermissions
-	if tolerateAbsentMetricsToken {
-		enforce = func() (bool, error) { return enforceSkippingAbsentMetricsToken(cfg) }
-	}
-	if _, err := enforce(); err != nil {
+	if _, err := enforceSecretFilePermissionsOffline(cfg); err != nil {
 		return nil, fmt.Errorf("secret file security: %w", err)
 	}
 	// server/main.go's boot path always calls this before touching storage;
@@ -188,12 +176,14 @@ func loadConfigOpts(tolerateAbsentMetricsToken bool) (*config.Config, error) {
 	return cfg, nil
 }
 
-// enforceSkippingAbsentMetricsToken runs cfg.EnforceSecretFilePermissions with
-// each metrics_token_file that does not exist left out of the check, then puts
-// the configured path back unchanged. Only absence is tolerated: a token file
-// that exists is judged by the normal owner + mode rule, and every other secret
-// file is checked as before.
-func enforceSkippingAbsentMetricsToken(cfg *config.Config) (bool, error) {
+// withoutAbsentMetricsTokenFiles is the one decision point for "an offline admin
+// command ignores a metrics_token_file that does not exist". It blanks each
+// absent path on cfg and returns the function that puts the configured path back
+// unchanged. Only absence is tolerated: a token file that exists is judged by
+// the normal owner + mode rule, and every other secret file and config check is
+// untouched.
+func withoutAbsentMetricsTokenFiles(cfg *config.Config) (restore func()) {
+	var restores []func()
 	for _, inst := range []*config.ServerInstanceConfig{&cfg.Server.HTTP, &cfg.Server.GRPC} {
 		path := inst.MetricsTokenFile
 		if path == "" {
@@ -201,10 +191,28 @@ func enforceSkippingAbsentMetricsToken(cfg *config.Config) (bool, error) {
 		}
 		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 			inst.MetricsTokenFile = ""
-			defer func() { inst.MetricsTokenFile = path }()
+			restores = append(restores, func() { inst.MetricsTokenFile = path })
 		}
 	}
+	return func() {
+		for _, r := range restores {
+			r()
+		}
+	}
+}
+
+// enforceSecretFilePermissionsOffline is cfg.EnforceSecretFilePermissions for a
+// command that never serves /metrics.
+func enforceSecretFilePermissionsOffline(cfg *config.Config) (bool, error) {
+	defer withoutAbsentMetricsTokenFiles(cfg)()
 	return cfg.EnforceSecretFilePermissions()
+}
+
+// validateConfigOffline is cfg.Validate (the schema/sanity validation the server
+// runs at boot) for a command that never serves /metrics.
+func validateConfigOffline(cfg *config.Config) error {
+	defer withoutAbsentMetricsTokenFiles(cfg)()
+	return cfg.Validate()
 }
 
 // keyDirLockHoldersSQL lists the backends holding or waiting for the

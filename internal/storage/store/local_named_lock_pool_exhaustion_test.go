@@ -48,5 +48,8 @@ func TestWithNamedLock_NestedDifferentKey_DoesNotExhaustConnectionPool(t *testin
 	elapsed := time.Since(start)
 
 	require.NoError(t, err, "nested WithNamedLock under a different key must succeed, not deadlock waiting for a second pooled connection (took %s)", elapsed)
-	require.Less(t, elapsed, 2*time.Second, "must complete quickly, not hang until the context deadline")
+	// A deadlock runs into the 8 s context and fails NoError above; this bound
+	// only guards a slow-but-successful path and sits just under that deadline so
+	// a loaded runner does not turn a pass into a flake.
+	require.Less(t, elapsed, 6*time.Second, "must complete before the context deadline, not hang until it")
 }

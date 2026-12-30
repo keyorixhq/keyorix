@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sort"
 
 	"github.com/keyorixhq/keyorix/internal/core/ports"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
@@ -65,17 +66,40 @@ func auditAnchorNewer(a, b *ports.AuditAnchor) bool {
 // commands that read the configured directory offline (ADR-129 §5.6).
 const AuditAnchorPublicationMarkerEvent = auditAnchorPublicationMarkerEvent
 
-// AuditAnchorPublicationMarkerID is the id of the publication marker event in
-// the trail, 0 for none (offline admin commands: an empty configured
-// directory is evidence once the trail holds it).
+// AuditAnchorPublicationMarkerID is the id of the publication marker event,
+// 0 for none (offline admin commands: an empty configured directory is
+// evidence once publication has been on): the marker in the trail, or the one
+// a retention purge signed into the retention anchor (auditPublicationSince).
 func (c *KeyorixCore) AuditAnchorPublicationMarkerID(ctx context.Context) (uint, error) {
-	return c.auditAnchorMarkerID(ctx)
+	return c.auditPublicationSince(ctx)
+}
+
+// auditPublicationSince is the publication fact (D2 of FABLE-INFOSEC-AUDIT-1):
+// the marker event's id while the trail holds it, else the marker id the
+// authenticated retention anchor carries (a purge removed the row and signed
+// its id in), else 0.
+func (c *KeyorixCore) auditPublicationSince(ctx context.Context) (uint, error) {
+	id, err := c.auditAnchorMarkerID(ctx)
+	if err != nil || id != 0 {
+		return id, err
+	}
+	retention, err := c.loadAuditRetentionAnchor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return anchorPublicationSince(retention), nil
 }
 
 // auditAnchorMarkerID is the id of a marker event in the trail, 0 for none.
 func (c *KeyorixCore) auditAnchorMarkerID(ctx context.Context) (uint, error) {
+	return auditAnchorMarkerIDIn(ctx, c.storage)
+}
+
+// auditAnchorMarkerIDIn is auditAnchorMarkerID reading through st (the
+// purge's transaction).
+func auditAnchorMarkerIDIn(ctx context.Context, st storage.Storage) (uint, error) {
 	ev := auditAnchorPublicationMarkerEvent
-	evs, _, err := c.storage.GetAuditLogs(ctx, &storage.AuditFilter{Action: &ev, PageSize: 1, Count: storage.AuditCountNone})
+	evs, _, err := st.GetAuditLogs(ctx, &storage.AuditFilter{Action: &ev, PageSize: 1, Count: storage.AuditCountNone})
 	if err != nil || len(evs) == 0 {
 		return 0, err
 	}
@@ -88,9 +112,18 @@ func (c *KeyorixCore) auditAnchorMarkerID(ctx context.Context) (uint, error) {
 // not prove is kept for the reports (applyAuditAnchorToReport):
 //   - the directory cannot be read now: not_proven (at start a missing or
 //     unreadable directory has already refused the start, server wiring);
-//   - files exist but none authenticates: not_proven;
-//   - the directory has no anchor while the trail holds the marker event:
-//     BROKEN (the anchors were removed, or the wrong directory is mounted);
+//   - files exist but none authenticates: BROKEN once publication has been
+//     on (B4 of FABLE-INFOSEC-AUDIT-1, like an emptied directory), unless one
+//     authenticates under a prefix of the seal list, the seal record is
+//     untrusted, or one is signed under the key version the completed key
+//     transition to the current key replaced while no anchor under the
+//     current key has been recorded since (the window before the newest
+//     checkpoint is re-published, auditAnchorRepublished): not_proven, as
+//     when publication was never on;
+//   - the directory has no anchor while publication has been on (the trail
+//     holds the marker event, or the signed retention anchor carries its id
+//     after a purge removed it): BROKEN (the anchors were removed, or the
+//     wrong directory is mounted);
 //   - a file claims the current key version but authenticates under none of
 //     the seal lists the database holds (none, the first record, ..., all of
 //     them): BROKEN, whatever else the directory holds. The database, seal
@@ -100,7 +133,11 @@ func (c *KeyorixCore) auditAnchorMarkerID(ctx context.Context) (uint, error) {
 //     auditLossDirAnchors). Anchors from before a later seal authenticate
 //     under a prefix of the list: they are evidence of nothing here (the loss
 //     lowered the count), so they neither raise the watermark nor have their
-//     head row checked. Files under another key version stay not_proven.
+//     head row checked;
+//   - the newest file under another key version names a head row the
+//     database lacks or holds with another hash: not_proven, even next to an
+//     authentic anchor (auditForeignAnchorAhead). Files under another key
+//     version that agree with the trail are evidence of nothing.
 func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 	ap := c.auditAnchors
 	if ap == nil || !c.AuditCheckpointsAvailable() {
@@ -116,12 +153,20 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 		newestPath string
 		authentic  []ports.AuditAnchorFile
 		unheld     []string
+		preSeal    int
+		foreign    = map[string]ports.AuditAnchorFile{}
 	)
 	for _, f := range files {
 		if err != nil || serr != nil {
 			break
 		}
-		if f.Anchor == nil || f.Anchor.KeyVersion != c.auditCkptKeyVersion {
+		if f.Anchor == nil {
+			continue
+		}
+		if kid := f.Anchor.KeyVersion; kid != c.auditCkptKeyVersion {
+			if g, seen := foreign[kid]; !seen || f.Anchor.HeadID > g.Anchor.HeadID {
+				foreign[kid] = f
+			}
 			continue
 		}
 		switch k := c.auditAnchorSeals(f.Anchor, seals.recs); {
@@ -133,6 +178,7 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 			unheld = append(unheld, f.Path)
 			continue
 		case k < len(seals.recs):
+			preSeal++
 			continue
 		}
 		authentic = append(authentic, f)
@@ -141,8 +187,21 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 		}
 	}
 	marker, merr := uint(0), error(nil)
-	if err == nil && len(files) == 0 {
-		marker, merr = c.auditAnchorMarkerID(ctx)
+	if err == nil && serr == nil && newest == nil {
+		marker, merr = c.auditPublicationSince(ctx)
+	}
+	replaced, terr := "", error(nil)
+	if marker != 0 && newest == nil && len(foreign) > 0 {
+		replaced, terr = c.auditReplacedKeyVersion(ctx, foreign)
+	}
+	// B4: the files are evidence of this deployment only when one of them
+	// authenticates (under a seal list prefix too: an anchor from before an
+	// accepted loss), or sits under the key the completed transition to the
+	// current key replaced (not re-published yet). Junk never excuses.
+	noOwnAnchor := len(files) > 0 && newest == nil && preSeal == 0 && seals.problem == "" && replaced == "" && terr == nil
+	ahead, aerr := "", error(nil)
+	if err == nil && serr == nil {
+		ahead, aerr = c.auditForeignAnchorAhead(ctx, foreign, seals.recs)
 	}
 
 	ap.mu.Lock()
@@ -162,9 +221,25 @@ func (c *KeyorixCore) readAuditAnchorDir(ctx context.Context) {
 			ap.broken += fmt.Sprintf(" (%d such files)", len(unheld))
 		}
 		ap.rolledBack = ap.broken
+	case noOwnAnchor && marker != 0:
+		ap.broken = fmt.Sprintf("none of the %d files in the anchor directory %s authenticates under the current checkpoint key and seal list, but anchor publication has been on since audit event #%d (%s): this deployment's anchors were removed or replaced, or the wrong directory is mounted, and a rollback of the whole trail cannot be ruled out",
+			len(files), ap.pub.Dir(), marker, auditAnchorPublicationMarkerEvent)
+	case aerr != nil:
+		ap.readProblem = fmt.Sprintf("the anchors in %s under earlier key versions could not be checked against the audit trail (%v): a rollback across a key change would not be detected", ap.pub.Dir(), aerr)
+	case ahead != "":
+		ap.readProblem = ahead
 	case newest != nil:
 	case len(files) > 0:
 		ap.readProblem = fmt.Sprintf("none of the %d anchor files in %s authenticates under the current checkpoint key and seal list", len(files), ap.pub.Dir())
+		switch {
+		case merr != nil:
+			ap.readProblem += fmt.Sprintf(", and the audit trail could not be searched for %s (%v)", auditAnchorPublicationMarkerEvent, merr)
+		case terr != nil:
+			ap.readProblem += fmt.Sprintf(", and the audit key transition record could not be read (%v)", terr)
+		case replaced != "":
+			ap.readProblem += fmt.Sprintf(": they are signed under the key version %q the completed key transition replaced, and the newest checkpoint is not yet published under %q",
+				replaced, c.auditCkptKeyVersion)
+		}
 	case merr != nil:
 		ap.readProblem = fmt.Sprintf("the anchor directory %s is empty and the audit trail could not be searched for %s (%v)", ap.pub.Dir(), auditAnchorPublicationMarkerEvent, merr)
 	case marker != 0:
@@ -251,4 +326,92 @@ func (c *KeyorixCore) enforceAuditAnchor(ctx context.Context, v *storage.AuditCh
 		}
 	}
 	return nil
+}
+
+// Anchors under another key version (D1 of FABLE-INFOSEC-AUDIT-1, ADR-127
+// §5.4 note of 2026-12-26). This process holds only the current checkpoint
+// key, so a file signed under an earlier key version cannot be authenticated
+// and never raises the watermark. It is still checked against the database:
+// when the head row it names is missing (and no signed retention purge or
+// accepted loss explains that) or carries another hash, the anchor certifies
+// more than the database holds. The trail may have been rolled back across a
+// key change, so the verdict is not_proven, never valid. It is not BROKEN:
+// the file does not authenticate, and anyone who can write into the directory
+// could have planted it.
+
+// auditForeignAnchorAhead returns, for the newest anchor per foreign key
+// version (by head id), the first that certifies more than the database: its
+// reason, or "" when every one is consistent with the trail.
+func (c *KeyorixCore) auditForeignAnchorAhead(ctx context.Context, foreign map[string]ports.AuditAnchorFile, recs []*auditSeal) (string, error) {
+	if len(foreign) == 0 {
+		return "", nil
+	}
+	kids := make([]string, 0, len(foreign))
+	for kid := range foreign {
+		kids = append(kids, kid)
+	}
+	sort.Strings(kids)
+	retention, err := c.loadAuditRetentionAnchor(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, kid := range kids {
+		f := foreign[kid]
+		a := f.Anchor
+		hash, found, err := c.storage.AuditEntryHashByID(ctx, a.HeadID)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case found && hash == a.HeadHash:
+			continue
+		case found:
+			return fmt.Sprintf("anchor %s, signed under the earlier key version %q, names audit event #%d with another hash than the database holds: the trail may have been rolled back across a key change and written again",
+				f.Path, kid, a.HeadID), nil
+		case retention != nil && a.HeadID < retention.RowID, auditSealsExplainLoss(recs, a.HeadID):
+			continue
+		}
+		return fmt.Sprintf("anchor %s, signed under the earlier key version %q, certifies audit event #%d, which the database does not hold: the trail may have been rolled back across a key change",
+			f.Path, kid, a.HeadID), nil
+	}
+	return "", nil
+}
+
+// auditSealsExplainLoss reports whether an accepted loss in recs covers the
+// missing row id: inside a sealed gap, or between a sealed truncation's
+// surviving head and the certified head it lost.
+func auditSealsExplainLoss(recs []*auditSeal, id uint) bool {
+	for _, r := range recs {
+		for _, g := range r.Gaps {
+			if id > g.LastGoodID && id < g.ResumeID {
+				return true
+			}
+		}
+		if t := r.Truncation; t != nil && id > t.SurvivingHeadID && id <= t.CertifiedHeadID {
+			return true
+		}
+	}
+	return false
+}
+
+// auditReplacedKeyVersion returns the key version the completed key
+// transition to the current key replaced when foreign holds an anchor under
+// it and no anchor under the current key has been published since that
+// transition (auditAnchorRepublished), else "". The transition record
+// authenticates under the current key; the file's key version does not (it
+// is only a name in the file), so a planted file under that name turns B4's
+// BROKEN into not_proven, and only inside that window: once the first anchor
+// under the new key is recorded, the exception is gone for good.
+func (c *KeyorixCore) auditReplacedKeyVersion(ctx context.Context, foreign map[string]ports.AuditAnchorFile) (string, error) {
+	tr, err := c.activeAuditKeyTransition(ctx)
+	if err != nil || tr == nil {
+		return "", err
+	}
+	if _, ok := foreign[tr.OldKID]; !ok {
+		return "", nil
+	}
+	if done, err := c.auditAnchorRepublished(ctx, tr); err != nil || done {
+		return "", err
+	}
+	return tr.OldKID, nil
 }

@@ -18,7 +18,9 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -400,7 +402,8 @@ var requestReviewCmd = &cobra.Command{
 	Use:   "review",
 	Short: "Approve or reject a pending access request",
 	Long: "Resolve a pending access request (admin-driven).\n" +
-		"Approving grants the role at the project scope (--role overrides the suggested role);\n" +
+		"Approving grants the role at the project scope (--role overrides the suggested role and is\n" +
+		"required when the request suggested none);\n" +
 		"rejecting records a --reason.",
 	RunE: runRequestReview,
 }
@@ -408,7 +411,7 @@ var requestReviewCmd = &cobra.Command{
 func init() {
 	requestReviewCmd.Flags().UintVar(&requestReviewID, "id", 0, "Access request ID (required)")
 	requestReviewCmd.Flags().StringVar(&requestReviewAction, "action", "", "approve | reject (required)")
-	requestReviewCmd.Flags().StringVar(&requestReviewRole, "role", "", "Role to grant on approve (defaults to the suggested role)")
+	requestReviewCmd.Flags().StringVar(&requestReviewRole, "role", "", "Role to grant on approve (defaults to the role suggested in the request; required when the request suggests none)")
 	requestReviewCmd.Flags().StringVar(&requestReviewReason, "reason", "", "Reason on reject")
 	requestReviewCmd.Flags().StringVar(&requestReviewTTL, "ttl", "", "Time-bound the granted role on approve (Go duration, e.g. 4h); empty = permanent")
 	requestReviewCmd.Flags().StringVar(&requestReviewProject, "project", "", "Project name (or use --project-id / KEYORIX_PROJECT)")
@@ -447,8 +450,12 @@ func runRequestReview(_ *cobra.Command, _ []string) error { // NOSONAR -- cognit
 		return err
 	}
 	requesterLabel := requestUserLabel(ctx, client, existing.UserID)
-	fmt.Printf("Resolved access request %d in project %s: requester %s, state=%s.\n",
-		requestReviewID, requestProjectLabel(projectID, projectName), requesterLabel, cliout.SanitizeForTerminal(existing.State))
+	// printResolved reports the state AFTER the call: printing the pre-call state (pending)
+	// ahead of a refused approve read as if the request had been resolved.
+	printResolved := func(state string) {
+		fmt.Printf("Resolved access request %d in project %s: requester %s, state=%s.\n",
+			requestReviewID, requestProjectLabel(projectID, projectName), requesterLabel, cliout.SanitizeForTerminal(state))
+	}
 
 	if existing.SecretID != nil {
 		if requestReviewRole != "" || requestReviewTTL != "" {
@@ -465,8 +472,14 @@ func runRequestReview(_ *cobra.Command, _ []string) error { // NOSONAR -- cognit
 			return err
 		}
 		if resp.StatusCode() != 200 {
-			return apiError(fmt.Sprintf("%s secret access request", requestReviewAction), resp.StatusCode(), resp.Body)
+			return requestReviewAPIError(fmt.Sprintf("%s secret access request", requestReviewAction), resp.StatusCode(), resp.Body)
 		}
+		updated, err := fetchAccessRequest(ctx, client, projectID, requestReviewID)
+		if err != nil {
+			return fmt.Errorf("access request %d was %s, but re-fetching its state to confirm failed: %w",
+				requestReviewID, requestDecisionPastTense(requestReviewAction), err)
+		}
+		printResolved(updated.State)
 		switch requestReviewAction {
 		case "approve":
 			fmt.Printf("Secret access request %d approved for %s to read secret %d.\n", requestReviewID, requesterLabel, *existing.SecretID)
@@ -500,7 +513,7 @@ func runRequestReview(_ *cobra.Command, _ []string) error { // NOSONAR -- cognit
 		return err
 	}
 	if resp.StatusCode() != 200 {
-		return apiError(fmt.Sprintf("%s access request", requestReviewAction), resp.StatusCode(), resp.Body)
+		return requestReviewAPIError(fmt.Sprintf("%s access request", requestReviewAction), resp.StatusCode(), resp.Body)
 	}
 
 	// The PUT response carries no body -- re-fetch to report the ACTUAL resulting
@@ -510,6 +523,7 @@ func runRequestReview(_ *cobra.Command, _ []string) error { // NOSONAR -- cognit
 		return fmt.Errorf("access request %d was %s, but re-fetching its state to confirm failed: %w",
 			requestReviewID, requestDecisionPastTense(requestReviewAction), err)
 	}
+	printResolved(updated.State)
 	switch requestReviewAction {
 	case "approve":
 		if updated.State != "approved" {
@@ -527,6 +541,28 @@ func runRequestReview(_ *cobra.Command, _ []string) error { // NOSONAR -- cognit
 		fmt.Printf("Access request %d rejected.\n", updated.ID)
 	}
 	return nil
+}
+
+// requestReviewAPIError is apiError for the review PUT, with the two refusals whose generic
+// hint is wrong or missing: approving your own request (403: "ask a project admin" would send
+// the requester to the wrong person) and approving a request that suggested no role without
+// --role (409: no hint at all).
+func requestReviewAPIError(action string, status int, body []byte) error {
+	var eb apiErrorBody
+	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
+		msg := strings.ToLower(eb.Message)
+		hint := ""
+		switch {
+		case status == http.StatusForbidden && strings.Contains(msg, "cannot approve their own"):
+			hint = " Next step: a different reviewer must resolve this request; ask another project admin to run `keyorix request review`."
+		case status == http.StatusConflict && strings.Contains(msg, "role to grant is required"):
+			hint = " Next step: this request suggested no role; pass the role to grant with `--role <role>` (`keyorix rbac list-roles` shows the names)."
+		}
+		if hint != "" {
+			return apiErrorWithHint(action, status, body, hint)
+		}
+	}
+	return apiError(action, status, body)
 }
 
 // requestDecisionPastTense maps an accepted --action to its past tense.

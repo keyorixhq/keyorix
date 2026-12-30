@@ -175,7 +175,9 @@ func errText(err error) string {
 // must not leave the account's loginFailureMu shard held. The shard also serialises
 // recheckLoginLockFailClosed, so a leaked lock would hang every later login (failed or
 // successful) of every account in that shard until restart. Found by the
-// AUDIT-FAILCLOSED-LOGIN-1 review of the owed-lock change.
+// AUDIT-FAILCLOSED-LOGIN-1 review of the owed-lock change. Since
+// LOGIN-LOCK-PANIC-1 the panic no longer reaches the caller: it is recovered under
+// the shard, reported as ErrLoginWritePanicked and the failure is counted in memory.
 func TestRecordFailedLogin_PanicReleasesTheShard(t *testing.T) {
 	t.Parallel()
 	c, _, _ := newLockoutTestCore(t, true)
@@ -192,7 +194,9 @@ func TestRecordFailedLogin_PanicReleasesTheShard(t *testing.T) {
 		},
 	})
 	user := &models.User{ID: 1}
-	require.Panics(t, func() { c.recordFailedLogin(context.Background(), user) })
+	var reported error
+	require.NotPanics(t, func() { reported = c.recordFailedLoginReporting(context.Background(), user) })
+	require.ErrorIs(t, reported, ErrLoginWritePanicked)
 	require.True(t, fired)
 
 	done := make(chan struct{})

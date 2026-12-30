@@ -50,7 +50,7 @@ alone every item fails with `look up secret failed: Insufficient permissions (HT
 ```bash
 ./keyorix project list
 ./keyorix project environments 1
-./keyorix pat create --name vault-migration --project-id 1 --environment-id 1 --scope secrets.read --scope secrets.write --expires 2026-12-31
+./keyorix pat create --name vault-migration --project-id 1 --environment-id 1 --scope secrets.read --scope secrets.write --expires <YYYY-MM-DD>
 ```
 
 The token is shown once. Save it to `keyorix.token` (0600) with an editor, not on a command
@@ -212,7 +212,7 @@ keyorix pat create \
   --name "vault-migration-2026-09-25" \
   --project-id 7 --environment-id 3 \
   --scope secrets.read --scope secrets.write \
-  --expires 2026-09-26T00:00:00Z    # ~24h out is usually enough for one run
+  --expires <RFC3339 time about 24h ahead>    # ~24h out is usually enough for one run
 ```
 
 This prints the raw token once — save it somewhere your shell history won't

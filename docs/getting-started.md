@@ -47,13 +47,15 @@ export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
 ./keyorix-server admin init
 ./keyorix-server admin encryption init
 ./keyorix-server admin migrate
-./keyorix-server admin recovery-key rotate
+# Writes the recovery key to a new file (pick a path outside this directory, for example a USB
+# stick). Without --recovery-key-file the command needs a terminal and fails in a script or CI.
+./keyorix-server admin recovery-key rotate --recovery-key-file /media/usb/keyorix-recovery-key.txt
 ```
 
 `generate-secrets` writes the master passphrase, a bootstrap token and the admin password into
 `secrets/` as `0600` files; nothing is typed or printed. **Back up `secrets/master_password`
 offline: losing it makes every stored secret unreadable.** `rotate` shows the admin recovery
-key once, on the terminal: have somewhere offline to save it before you run it. Newer builds
+key once, on the terminal (with `--recovery-key-file` it writes the key to that file instead): have somewhere offline to save it before you run it. Newer builds
 than v0.97.0 then clear the screen and ask you to type one group of the key back from your
 saved copy, and refuse to print it without a terminal (add `--recovery-key-file <path>` or
 `--recipient <age1pq1...>` for a script; the file must be outside this directory, for example

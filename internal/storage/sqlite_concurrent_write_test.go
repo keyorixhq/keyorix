@@ -280,7 +280,10 @@ func TestSQLiteWriteGate_FailsFastWithClearError(t *testing.T) {
 
 	t0 := time.Now()
 	require.ErrorIs(t, insert(context.Background(), 1), ErrSQLiteWriteContention)
-	require.Less(t, time.Since(t0), time.Second, "must fail fast at the gate bound")
+	// The gate bound is 50 ms; an insert that did not fail at the gate would wait
+	// out SQLite's own 10 s busy_timeout. 5 s separates the two and does not
+	// enforce speed on a loaded runner (it was 1 s).
+	require.Less(t, time.Since(t0), 5*time.Second, "must fail fast at the gate bound")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(10*time.Millisecond, cancel)

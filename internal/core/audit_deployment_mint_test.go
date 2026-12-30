@@ -37,6 +37,7 @@ type mintWorld struct {
 	t       *testing.T
 	open    func() *gorm.DB
 	offline func() *auditverify.DB
+	dsn     string // the schema-scoped DSN, postgres only
 }
 
 func (w *mintWorld) core(keyed bool) *KeyorixCore {
@@ -76,7 +77,7 @@ func mintBackends(t *testing.T, fn func(t *testing.T, newWorld func(t *testing.T
 		base := pgTestDSN(t)
 		fn(t, func(t *testing.T) *mintWorld {
 			dsn := pgIsolatedSchemaDSN(t, base)
-			w := &mintWorld{t: t}
+			w := &mintWorld{t: t, dsn: dsn}
 			w.open = func() *gorm.DB { return pgOpen(t, dsn) }
 			w.offline = func() *auditverify.DB {
 				db, err := auditverify.OpenPostgres(dsn)

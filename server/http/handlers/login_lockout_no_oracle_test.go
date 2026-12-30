@@ -275,6 +275,9 @@ func TestLogin_PostVerdictFaultCostsTheSameAsAWrongPassword(t *testing.T) {
 		{"GetUserPermissions", faultstorage.KindPanic},
 		{"GetUserRoles", faultstorage.KindPanic},
 		{"CreateSession", faultstorage.KindPanic}, // #3277
+		// LOGIN-LOCK-PANIC-1: the lock re-check after the match.
+		{"WithTransaction", faultstorage.KindPanic},
+		{"LockUserForUpdate", faultstorage.KindPanic},
 	} {
 		method, kind := c.method, c.kind
 		t.Run(method+"/"+kind.String(), func(t *testing.T) {

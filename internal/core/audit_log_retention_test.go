@@ -110,6 +110,8 @@ func TestPurgeAuditLogs_StorageErrorPropagated(t *testing.T) {
 	storageErr := errors.New("db offline")
 	// legalHoldGuard → IsLegalHoldActive → storage.GetActiveLegalHold: no active hold.
 	ms.On("GetActiveLegalHold", mock.Anything).Return((*models.LegalHold)(nil), nil)
+	// The purge looks for the anchor publication marker among the rows it removes: none here.
+	ms.On("GetAuditLogs", mock.Anything, mock.Anything).Return([]*models.AuditEvent{}, int64(0), nil)
 	ms.On("DeleteAuditLogsBefore", mock.Anything, mock.Anything).Return(int64(0), (*storage.AuditChainAnchor)(nil), storageErr)
 	// LogAuditEvent is called for the system purge event — but only on success.
 	// On error the function returns early, so LogAuditEvent is never called.

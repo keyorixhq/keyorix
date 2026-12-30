@@ -116,9 +116,11 @@ func TestSessionTxPostVerdictRows_AcceptOnlyTheDecidedState(t *testing.T) {
 	// Calibration: WithTransaction#1 and LogAuditEvent#1 (error, panic) and
 	// LogAuditEvent#1 (effect-then-error) on /auth/login, /auth/mfa/verify and
 	// /auth/webauthn/login/finish. WithTransaction#1/effect-then-error commits
-	// the login and answers success, so it needs no row.
-	if len(population) != 15 {
-		t.Fatalf("%d rows use the post-verdict denial state, want 15", len(population))
+	// the login and answers success, so it needs no row. The WebAuthn finish
+	// panic rows for CreateSession, GetUserRoles and GetUserPermissions carry the
+	// state too (PASSKEY-REAUTH-UNDO-1, webauthn_login_panic_rows_pinned_test.go).
+	if len(population) != 18 {
+		t.Fatalf("%d rows use the post-verdict denial state, want 18", len(population))
 	}
 	for _, e := range population {
 		t.Run(fmt.Sprintf("%s/%s#%d/%s", e.op, e.method, e.nth, e.kind), func(t *testing.T) {

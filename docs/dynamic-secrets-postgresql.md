@@ -15,20 +15,14 @@ Keyorix needs one privileged connection, used only to create and drop the tempor
 Give it only that: for example `CREATEROLE`, plus the ability to grant the specific privileges
 you will hand out. Do not use a superuser.
 
-**PostgreSQL 16 or later: set `createrole_self_grant` for this role, or revoke fails.** Since
-version 16 a `CREATEROLE` role that creates a role gets admin rights over it but cannot use its
-privileges, so Keyorix cannot clean up what the template granted and `DROP ROLE` is refused. The
-symptom is `keyorix dynamic-secret revoke` answering `HTTP 502`, the lease turning to
-`revoke_failed`, and the credential still logging in until its expiry. Until
-[#6124](https://github.com/keyorixhq/keyorix/issues/6124) is fixed, run this once, before the first
-`issue`:
-
-```sql
-ALTER ROLE keyorix_admin SET createrole_self_grant = 'inherit, set';
-```
-
-It applies to the admin's next connection. A role issued earlier needs
-`GRANT <role> TO keyorix_admin WITH INHERIT TRUE, SET TRUE;` by hand before its revoke works.
+**PostgreSQL 16 or later: no extra setting is needed.** Since version 16 a `CREATEROLE` role that
+creates a role gets admin rights over it but cannot use its privileges, so it could not clean up what
+the template granted and `DROP ROLE` was refused
+([#6124](https://github.com/keyorixhq/keyorix/issues/6124)). Keyorix now runs
+`GRANT <role> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE` right after it creates each role. If that
+grant is refused, the issue fails and no credential is handed out, because it could not be revoked.
+The admin role needs no `createrole_self_grant` setting. Roles issued by an earlier version on
+PostgreSQL 16 or later need the same `GRANT` by hand before their revoke works.
 
 ## 2. Register the target (project admin)
 
@@ -109,12 +103,18 @@ connection after the role is dropped fails unless the application asks for a new
 
 This tests the whole path, not only that the feature exists.
 
+On PostgreSQL 16 or later, step 4 is the one that caught #6124: with a `CREATEROLE` admin that
+lacked `INHERIT` and `SET` on the roles it created, revoke answered `HTTP 502`, and the revoked
+credential still logged in. A revoke the target refuses for that reason now leaves the lease
+`revoke_failed` with a reason that names the missing privilege (the driver's own text is in the
+server log), and it is retried; check the lease reason and the server log if step 4 fails.
+
 ## Notes
 
 - Revoking a lease ends the role's open sessions and then drops it: a session that was running
   a query when its lease was revoked was cut off (`terminating connection due to administrator
-  command`). On PostgreSQL 16 or later this holds only with the `createrole_self_grant` setting
-  from section 1.
+  command`). On PostgreSQL 16 or later this relies on the `INHERIT` and `SET` grant Keyorix makes
+  on each role it issues (section 1).
 - Combine this with a workload identity (see
   [Kubernetes ServiceAccount authentication](./k8s-serviceaccount-auth.md)) so the application
   needs no stored Keyorix token either.

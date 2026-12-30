@@ -19,7 +19,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -386,9 +388,12 @@ func TestAdminRestore_AllowRollback_AnchorAfterSealPrintsAcceptLossHint(t *testi
 
 // The fail-closed rows of ADR-129 §5.6 for restore: a --anchor-dir that is
 // missing, not a directory or unreadable refuses naming the path; one that is
-// the directory restore writes into is refused; files under another key or
-// that do not parse are a note; an anchor that claims this archive's key but
-// authenticates under no seal list the archive holds refuses as a rollback.
+// the directory restore writes into is refused; files that do not parse, and
+// files under another key that certify no event past the archive's head, are a
+// note; an anchor that claims this archive's key but authenticates under no
+// seal list the archive holds refuses as a rollback; one under another key
+// that certifies past the archive's head refuses (see
+// TestAdminRestore_AnchorDir_ForeignEpochAhead_Indeterminate).
 func TestAdminRestore_AnchorDir_FailClosedCases(t *testing.T) {
 	raRun(t, func(t *testing.T, e *raEnv) {
 		e.events(t, 10)
@@ -437,17 +442,83 @@ func TestAdminRestore_AnchorDir_FailClosedCases(t *testing.T) {
 		e.requireNothingRestored(t)
 
 		notes := t.TempDir()
-		foreign := &auditverify.Checkpoint{ChainedEvents: 50, HeadID: 50, HeadHash: strings.Repeat("a", 64), KeyVersion: "v0"}
-		writeBundle(t, notes, "anchor-old-epoch.json", &auditverify.ExternalAnchorBundle{ChainedEvents: 50, HeadID: 50,
-			HeadHash: foreign.HeadHash, KeyVersion: "v0", Signature: auditverify.SignCheckpoint(foreign, bytes.Repeat([]byte{0x11}, 32))})
+		writeBundle(t, notes, "anchor-old-epoch.json", foreignEpochBundle(3))
 		require.NoError(t, os.WriteFile(filepath.Join(notes, "garbage.json"), []byte("{not json"), 0o600))
 		setRestoreAnchorDirs(t, notes)
 		out, err := e.restore(t, archive)
-		require.NoError(t, err, "anchors that do not authenticate are a note, never a refusal; output:\n%s", out)
+		require.NoError(t, err, "anchors that do not authenticate and certify nothing past the archive are a note, never a refusal; output:\n%s", out)
 		assert.Contains(t, out, "0 authenticate under this archive's key and seal list")
 		assert.Contains(t, out, "1 signed under another key version")
 		assert.Contains(t, out, "garbage.json")
 		assert.Contains(t, out, "no anchor in these directories authenticates under this archive's key and seal list")
+
+	})
+}
+
+// foreignEpochBundle is an anchor signed under key version "v0" with a key
+// the archive does not hold, certifying headID events through #headID.
+func foreignEpochBundle(headID uint64) *auditverify.ExternalAnchorBundle {
+	cp := &auditverify.Checkpoint{ChainedEvents: int64(headID), HeadID: headID, HeadHash: strings.Repeat("a", 64), KeyVersion: "v0"}
+	return &auditverify.ExternalAnchorBundle{ChainedEvents: cp.ChainedEvents, HeadID: cp.HeadID, HeadHash: cp.HeadHash, KeyVersion: cp.KeyVersion,
+		Signature: auditverify.SignCheckpoint(cp, bytes.Repeat([]byte{0x11}, 32))}
+}
+
+// D1 of FABLE-INFOSEC-AUDIT-1: an anchor under another checkpoint key version
+// that certifies an event past the archive's head cannot be authenticated, so
+// it neither proves nor rules out a rollback across a key change. The restore
+// reads that INDETERMINATE and refuses, writing nothing; --allow-rollback
+// overrides it, records the override and says what to do with the file.
+func TestAdminRestore_AnchorDir_ForeignEpochAhead_Indeterminate(t *testing.T) {
+	raRun(t, func(t *testing.T, e *raEnv) {
+		e.events(t, 10)
+		e.checkpoint(t)
+		archive := e.backup(t)
+
+		ahead := t.TempDir()
+		p := writeBundle(t, ahead, "anchor-old-epoch-ahead.json", foreignEpochBundle(500))
+		setRestoreAnchorDirs(t, ahead)
+		_, err := e.restore(t, archive)
+		require.Error(t, err, "an anchor under another key version past the archive's head is INDETERMINATE, a refusal")
+		assert.Contains(t, err.Error(), "INDETERMINATE")
+		assert.Contains(t, err.Error(), p)
+		assert.Contains(t, err.Error(), `key version "v0"`)
+		e.requireNothingRestored(t)
+
+		restoreAllowRollback = true
+		t.Cleanup(func() { restoreAllowRollback = false })
+		out, err := e.restore(t, archive)
+		require.NoError(t, err, "--allow-rollback overrides the INDETERMINATE refusal; output:\n%s", out)
+		assert.Contains(t, out, "WARNING: --allow-rollback is in effect. The anchor file "+p)
+		assert.Contains(t, out, "move it out of the anchor directory")
+	})
+}
+
+// The boundary of D1: an anchor under another key version whose head is the
+// archive's newest event certifies nothing the archive lacks, so it stays a
+// note and the restore proceeds without --allow-rollback. The archive's head
+// is read from the refusal a later head gets.
+func TestAdminRestore_AnchorDir_ForeignEpochAtArchiveHead_Note(t *testing.T) {
+	raRun(t, func(t *testing.T, e *raEnv) {
+		e.events(t, 10)
+		e.checkpoint(t)
+		archive := e.backup(t)
+
+		probe := t.TempDir()
+		writeBundle(t, probe, "anchor-old-epoch-ahead.json", foreignEpochBundle(500))
+		setRestoreAnchorDirs(t, probe)
+		_, err := e.restore(t, archive)
+		require.Error(t, err)
+		m := regexp.MustCompile(`past this archive's newest event #(\d+)`).FindStringSubmatch(err.Error())
+		require.Len(t, m, 2, "test premise: the refusal names the archive's head: %v", err)
+		head, err := strconv.ParseUint(m[1], 10, 64)
+		require.NoError(t, err)
+
+		at := t.TempDir()
+		writeBundle(t, at, "anchor-old-epoch-at-head.json", foreignEpochBundle(head))
+		setRestoreAnchorDirs(t, at)
+		out, err := e.restore(t, archive)
+		require.NoError(t, err, "an anchor under another key version at the archive's head is a note; output:\n%s", out)
+		assert.NotContains(t, out, "--allow-rollback is in effect")
 	})
 }
 

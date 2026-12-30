@@ -3,6 +3,7 @@ package dynamic
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -291,6 +292,13 @@ func (e *PostgresEngine) Issue(ctx context.Context, adminDSN, creationTemplate s
 		return Credential{}, "", fmt.Errorf("create role: %w", err)
 	}
 
+	// #6124: without INHERIT and SET on the role the admin cannot revoke it on PostgreSQL 16+.
+	// A credential that cannot be revoked is not handed out.
+	if err := grantAdminAccessToRole(ctx, conn, ident); err != nil {
+		_, _ = conn.Exec(ctx, fmt.Sprintf("DROP ROLE IF EXISTS %s", ident))
+		return Credential{}, "", fmt.Errorf("grant the admin role INHERIT and SET on the new role (needed to revoke it): %w", err)
+	}
+
 	if tmpl := strings.TrimSpace(creationTemplate); tmpl != "" {
 		grant := strings.ReplaceAll(tmpl, "{{name}}", ident)
 		if _, err := conn.Exec(ctx, grant); err != nil {
@@ -303,9 +311,10 @@ func (e *PostgresEngine) Issue(ctx context.Context, adminDSN, creationTemplate s
 }
 
 // Revoke terminates the role's sessions, reassigns/drops its owned objects, then
-// drops the role. Each step is best-effort except the final DROP ROLE, whose
-// failure is reported so the lease is marked revoke_failed rather than silently
-// left active.
+// drops the role. The final DROP ROLE decides: its failure is reported (with the
+// REASSIGN / DROP OWNED failures that led to it, and dsn.ErrRevokeAccessDenied when
+// the target refused the admin role the privilege) so the lease is marked
+// revoke_failed rather than silently left active.
 //
 // It connects through dialPostgresForRevoke: an admin_dsn option Issue refuses
 // for reading a server file is removed instead of refused (#3980), and an sslmode
@@ -321,10 +330,17 @@ func (e *PostgresEngine) Revoke(ctx context.Context, adminDSN, roleName string) 
 
 	ident := pgx.Identifier{roleName}.Sanitize()
 	_, _ = conn.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", roleName)
-	_, _ = conn.Exec(ctx, fmt.Sprintf("REASSIGN OWNED BY %s TO CURRENT_USER", ident))
-	_, _ = conn.Exec(ctx, fmt.Sprintf("DROP OWNED BY %s", ident))
+	// #6124: a failed REASSIGN/DROP OWNED is kept, not discarded: when DROP ROLE then fails
+	// it is the cause (the role still owns objects, or the admin may not touch them).
+	reassignErr := revokeCleanupStep(ctx, conn, fmt.Sprintf("REASSIGN OWNED BY %s TO CURRENT_USER", ident))
+	dropOwnedErr := revokeCleanupStep(ctx, conn, fmt.Sprintf("DROP OWNED BY %s", ident))
 	if _, err := conn.Exec(ctx, fmt.Sprintf("DROP ROLE IF EXISTS %s", ident)); err != nil {
-		return fmt.Errorf("drop role %s: %w", roleName, err)
+		cause := errors.Join(
+			wrapStep("reassign owned", reassignErr),
+			wrapStep("drop owned", dropOwnedErr),
+			wrapStep("drop role", err),
+		)
+		return wrapRevokeAccessDenied(fmt.Errorf("revoke role %s: %w", roleName, cause))
 	}
 	return nil
 }

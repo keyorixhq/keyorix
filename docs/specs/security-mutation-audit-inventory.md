@@ -240,19 +240,50 @@ its `user.updated` row to the owed record and adds
 
 ## Remaining, with the reason each is not in a fail-closed or owed transaction
 
-- **Invitation accept's automatic sign-in**: `mintLoginSession` writes no core row;
-  the transport writes `auth.login` after delivery.
-- **MFA and WebAuthn credential enrolment and removal, step-up grants, re-auth**:
-  MFA/WebAuthn credential lifecycle and step-up are AUDIT-FAILCLOSED-MFA-1's. The login
+- **MFA and WebAuthn credential enrolment and removal, step-up grants, re-auth** are no
+  longer remaining: AUDIT-FAILCLOSED-MFA-1 (#4718, #4963) moved them, and since then each
+  commits with its audit row or owes it. Fail-closed (a refused row rolls the change back and
+  REST answers 503 `audit_unavailable`, except where noted):
+  MFA enrolment start, activation, disable (also by recovery code, which stays unused) and
+  recovery-code regeneration (`TestMFAFactorAudit_BeginEnrollment_AuditOutageStoresNoSecret`,
+  `_Activate_AuditOutageLeavesMFAOff`, `_Disable_AuditOutageLeavesMFAOn`,
+  `_DisableWithRecoveryCode_AuditOutageLeavesMFAOnAndTheCodeUnused`,
+  `_RegenerateRecoveryCodes_AuditOutageKeepsTheOldSet`); passkey registration and removal of
+  the last passkey (`TestWebAuthnLifecycleAudit_Register_AuditOutageAddsNoPasskey`,
+  `_Delete_AuditOutageKeepsThePasskey`, `_DeleteLast_StaleNotLastReadStillFailsClosed`); the
+  WebAuthn re-auth grant, the restricted-read step-up grant and the TOTP/recovery-code re-auth
+  that licenses a factor change (no grant is issued and the caller is denied like a wrong code,
+  never 503: `TestStepUpGrantAudit_FinishWebAuthnReauth_AuditOutageIssuesNoGrant`,
+  `_VerifyMFAStepUp_AuditOutageIssuesNoGrant`,
+  `_RequireReauth_AuditOutageRefusesTheFactorChange`); the display record of an approved MFA
+  reset and of a reissued one-time password (`TestCredentialDisplay_ApproveMFAReset_AuditOutageResetsNothing`,
+  `_ReissueOTP_AuditOutageIssuesNoPassword`). Owed, never blocked, because they narrow access:
+  removal of one of several passkeys, a clone-detected passkey disable and the revoke of an
+  undelivered step-up grant
+  (`TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`,
+  `_CloneDisable_AuditOutageStillDisablesAndOwesTheRow`,
+  `TestStepUpGrantAudit_RevokeUndeliveredGrant_AuditOutageStillRevokesAndOwesTheRow`;
+  INV-CORE-revocation-audit-owed). The invariant is
+  INV-CORE-security-mutation-audit-same-tx (`internal/core/INVARIANTS.d/`); the closure rows
+  are `docs/security-closures.d/AUDIT-FAILCLOSED-MFA-1-*.tsv`. The login
   completions, sessions, impersonation and SSO moved with AUDIT-FAILCLOSED-LOGIN-1
   (below); the password-only login's `auth.login` moved with AUDIT-OUTAGE-FOLLOWUP-1
   item 3 (it commits with its session); `ChangePassword` and the setup-link issue
   (`setup_token.issued`) are fail-closed rows of the login table below since
   AUDIT-PWCHANGE-1.
 - **Bulk access request approve/reject summaries**
-  (`access_request.bulk_approve_attempted` / `bulk_reject_attempted`): a summary
-  record of per-request operations that are each audited in their own transaction
-  above; the summary itself changes nothing.
+  (`access_request.bulk_approve_attempted` / `bulk_reject_attempted`): best effort by
+  design. The summary changes nothing; every request in the batch goes through the
+  single-request path, an approval failing closed with `access_request.approved` and a
+  rejection owing `access_request.rejected`, each in its own transaction. A refused
+  summary hides no decision and a refused per-request row decides that request as the
+  single path does. The bulk functions commit nothing through storage themselves, so
+  the post-commit discard guard has no hit for them and no exemption file. Verified
+  (AUDIT-INVENTORY-REPRO-1): `internal/core/bulk_access_request_summary_audit_test.go`
+  (`TestBulkApprove_SummaryRowRefused_EveryApprovalKeepsItsOwnRow`,
+  `TestBulkApprove_PerRequestRowRefused_NothingGranted`,
+  `TestBulkReject_SummaryRowRefused_EveryRejectionKeepsItsOwnRow`,
+  `TestBulkReject_PerRequestRowRefused_RejectedAndRowOwed`, SQLite and Postgres).
 - **Access-review campaign proxy path**: the `/system` proxy path was deleted under
   ADR-108 (Phase 6), together with its `AuditCampaignCreated` helper; the human path
   above is covered and is the only campaign-open path.
@@ -260,13 +291,28 @@ its `user.updated` row to the owed record and adds
   process configuration read at start, not runtime mutations;
   `security.posture_setting_changed` records a change between starts, and since #4718
   the snapshot it diffs against is saved in the same transaction as those events, so a
-  refused event is reported again at the next start.
+  refused event is reported again at the next start. Verified (AUDIT-INVENTORY-REPRO-1):
+  `internal/core/TestGovernanceRetentionAuditRows_ChangeCommitsWithItsRowOrNothing`,
+  subtests `posture-snapshot/sqlite` and `posture-snapshot/postgres`
+  (`postureSnapshotOutage`).
 - **Lease revoke**: owed since FIX-AUDIT-OUTAGE-NARROWING-1 G18 (Revocations, above).
   Config create / classify / enable / disable and lease renew moved into fail-closed
   or owed transactions with #4718 (below).
 - **`user.deactivation_cleanup_failed`**: a diagnostic failure record written after
   the deactivation commits; losing it loses no security-relevant fact (the
   deactivation row itself is owed).
+
+Moved out of this list by AUDIT-INVENTORY-REPRO-1 (reproduced with a refused append):
+
+- **Invitation accept's automatic sign-in**: was a real gap. `mintLoginSession` wrote
+  no core row and the transport's `auth.login` comes after delivery and is best effort,
+  so with it refused the invitee held a live session no row recorded. The session now
+  commits with `invitation.accept_signed_in` (`mintAuditedLoginSession`, the shape of
+  the second-factor logins); a refused row leaves no session and the accept answers
+  "log in with your new password" (`ErrInvitationAcceptedSignInFailed`), the account,
+  grant and accepted invitation kept
+  (`internal/core/TestCompleteInvitationAccept_SignInRowRefused_NoSessionAcceptKept`,
+  `TestCompleteInvitationAccept_SignInRowCommitsWithSession`).
 
 ## #4718 governance rows (AUDIT-FAILCLOSED-GOVERN-2)
 
@@ -309,7 +355,7 @@ wrong factor (401, same body; `ErrLoginPostVerdict`), and a TOTP step goes back.
 | Undelivered session delete | `revokeUndeliveredSession` | `auth.undelivered_session_revoked` | owed |
 | Impersonation start / end | `StartImpersonation`, `EndImpersonation` | `impersonation.start` / `.end` | fail closed with the session / owed |
 | Setup-link expiry / spend | `expireSetupToken`, `consumeInspectedToken` | `setup_token.expired` / `.consumed` | owed / fail closed |
-| Invitation accept | `completeInvitationAccept` | `user.created`, `setup_token.consumed`, `invitation.accepted` | fail closed per step; a refused step is undone like a failed one |
+| Invitation accept | `completeInvitationAccept` | `user.created`, `setup_token.consumed`, `invitation.accepted`, then `invitation.accept_signed_in` with the session | fail closed per step; a refused step is undone like a failed one. The automatic sign-in commits with its row (AUDIT-INVENTORY-REPRO-1, `mintAuditedLoginSession`): a refused row leaves no session and the accept stands (`ErrInvitationAcceptedSignInFailed`) |
 | Setup-link password consume (AUDIT-FAILCLOSED-ACCOUNTS-1, ask `4718-setup-consume-split` (a)) | `completePasswordSetup` | `user.credentials_revoked`, then `setup_token.consumed` + `account.setup_completed` | split (INV-CORE-mixed-request-split): every PAT and session ended, owed; then the link spend, password, PAT/session re-sweep and session or MFA challenge, fail closed. A failed second commit leaves only the revocation and is answered like a dead link |
 | Setup-link issue (AUDIT-DISCLOSURE-NOV-1; no longer "Remaining" since AUDIT-PWCHANGE-1 re-checked it) | `IssueSetupToken`, `createInvitationWithSetupTokenAtomically` | `setup_token.issued` (with `invitation.created` on the invitation path) | fail closed with the minted token (`auditSetupTokenIssuedOn`): no link is delivered for an unrecorded issue |
 | Self-service password change (AUDIT-PWCHANGE-1) | `ChangePassword` (`applyNewPassword`) | `auth.password_changed` | fail closed with the new hash, the restriction clear and the end of the caller's other sessions: a refused row leaves the old password valid and every session alive (REST `503 audit_unavailable`). The reuse denial `auth.password_reuse_refused` and the post-commit history, eviction and PAT tail stay best-effort |

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -407,5 +408,81 @@ func TestParseSecretRef_RequiresThreeParts(t *testing.T) {
 	p, e, n, err := parseSecretRef("payments/production/db-pass")
 	if err != nil || p != "payments" || e != "production" || n != "db-pass" {
 		t.Fatalf("parseSecretRef = (%q, %q, %q, %v)", p, e, n, err)
+	}
+}
+
+// reviewRefusalServer serves one pending request (suggested role none) and answers the
+// resolve PUT with status/body, so a test can drive a refused approve.
+func reviewRefusalServer(t *testing.T, status int, body string) *httptest.Server {
+	t.Helper()
+	return newNoListingServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/projects/7/access-requests" && r.Method == http.MethodGet:
+			_, _ = fmt.Fprint(w, `{"data":{"access_requests":[{"ID":9,"ProjectID":7,"UserID":2,"State":"pending"}]}}`)
+		case r.URL.Path == "/api/v1/users/2" && r.Method == http.MethodGet:
+			_, _ = fmt.Fprint(w, `{"data":{"id":2,"username":"bob"}}`)
+		case r.URL.Path == "/api/v1/projects/7/access-requests/9" && r.Method == http.MethodPut:
+			w.WriteHeader(status)
+			_, _ = fmt.Fprint(w, body)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+func runRefusedReview(t *testing.T, status int, body string) (string, error) {
+	t.Helper()
+	srv := reviewRefusalServer(t, status, body)
+	defer srv.Close()
+	setRequestCreds(t, srv)
+	requestReviewID, requestReviewAction = 9, "approve"
+	requestReviewProject, requestReviewProjectID = "", 7
+	requestReviewRole, requestReviewTTL, requestReviewReason = "", "", ""
+	defer func() { requestReviewID, requestReviewAction, requestReviewProjectID = 0, "", 0 }()
+	var err error
+	out := captureStdout(t, func() { err = runRequestReview(requestReviewCmd, nil) })
+	return out, err
+}
+
+// A refused approve must not have printed "Resolved ... state=pending" first: that line
+// reads as if the request had been resolved.
+func TestRunRequestReview_RefusedApproveDoesNotPrintResolved(t *testing.T) {
+	out, err := runRefusedReview(t, http.StatusConflict, `{"error":"Error","message":"a role to grant is required"}`)
+	if err == nil {
+		t.Fatal("expected the refused approve to fail")
+	}
+	if strings.Contains(out, "Resolved access request") {
+		t.Fatalf("a refused approve printed a Resolved line: %q", out)
+	}
+}
+
+func TestRunRequestReview_SelfApproveNextStep(t *testing.T) {
+	_, err := runRefusedReview(t, http.StatusForbidden, `{"error":"Error","message":"a requester cannot approve their own access request"}`)
+	if err == nil {
+		t.Fatal("expected the self-approve to fail")
+	}
+	got := err.Error()
+	if !strings.Contains(got, "Next step: a different reviewer must resolve this request") {
+		t.Fatalf("self-approve error lacks the different-reviewer Next step: %q", got)
+	}
+	if strings.Contains(got, "request access with") {
+		t.Fatalf("self-approve error still points at `request access`: %q", got)
+	}
+}
+
+func TestRunRequestReview_ApproveWithoutRoleNextStep(t *testing.T) {
+	_, err := runRefusedReview(t, http.StatusConflict, `{"error":"Error","message":"a role to grant is required"}`)
+	if err == nil {
+		t.Fatal("expected the role-less approve to fail")
+	}
+	if got := err.Error(); !strings.Contains(got, "Next step: this request suggested no role; pass the role to grant with `--role <role>`") {
+		t.Fatalf("role-less approve error lacks the --role Next step: %q", got)
+	}
+}
+
+func TestRequestReviewRoleHelpIsTrue(t *testing.T) {
+	u := requestReviewCmd.Flags().Lookup("role").Usage
+	if !strings.Contains(u, "required when the request suggests none") {
+		t.Fatalf("--role help must say it is required when no role was suggested: %q", u)
 	}
 }

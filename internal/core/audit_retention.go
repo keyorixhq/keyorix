@@ -52,6 +52,7 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 	var seals purgeWalkSeals
 	var n int64
 	var brk *storage.AuditPurgedBreak
+	var capped string
 	purge := func(tx storage.Storage) error {
 		// AUDIT-OUTAGE-LEGALHOLD-1: on PostgreSQL the transaction above serializes
 		// nothing, and DeleteAuditLogsBefore's audit-chain lock is taken after the
@@ -82,14 +83,31 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err != nil {
 			return fmt.Errorf("failed to load the previous audit chain re-anchor: %w", err)
 		}
-		walk, err := c.walkPurgedPrefix(ctx, tx, prev, cutoff, seals.gaps)
+		// #6099: on a restarted chain the purge removes a closed segment whole
+		// or not at all and walks only the current segment
+		// (audit_retention_restart.go); the cutoff may come back earlier.
+		plan, err := c.planAuditPurge(ctx, tx, prev, cutoff, seals.set)
 		if err != nil {
 			return fmt.Errorf("failed to verify the audit rows the purge removes: %w", err)
 		}
+		walk := plan.walk
+		capped = plan.capped
+		// D2: the publication marker may be among the rows the purge
+		// removes; its id is signed into the anchor, so an empty anchor
+		// directory stays evidence after it is gone.
+		pub := anchorPublicationSince(prev)
+		if pub == 0 {
+			if pub, err = auditAnchorMarkerIDIn(ctx, tx); err != nil {
+				return fmt.Errorf("failed to look up the audit anchor publication marker: %w", err)
+			}
+		}
 		var anchor *storage.AuditChainAnchor
-		n, anchor, err = tx.DeleteAuditLogsBefore(ctx, cutoff)
+		n, anchor, err = tx.DeleteAuditLogsBefore(ctx, plan.cutoff)
 		if err != nil {
 			return fmt.Errorf("failed to purge audit logs: %w", err)
+		}
+		if err := plan.checkSurvivor(anchor); err != nil {
+			return err
 		}
 		// The purge reached into the chained (post-ADR-029) region: without a
 		// signed re-anchor recording the new earliest surviving row, the hash
@@ -113,7 +131,7 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if anchor != nil {
 			purged := anchorPurgedEvents(prev) + anchor.PurgedEvents
 			brk = nextPurgedBreak(prev, walk, anchor.RowID)
-			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, purged, brk); err != nil {
+			if err := c.persistAuditRetentionAnchor(ctx, tx, anchor.RowID, anchor.PrevHash, anchor.EntryHash, purged, brk, pub); err != nil {
 				return fmt.Errorf("failed to persist audit chain re-anchor: %w", err)
 			}
 		}
@@ -156,6 +174,9 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 	}
 	desc := fmt.Sprintf("audit log retention purge: removed %d event(s) older than %d days (cutoff %s)",
 		n, cfg.RetentionDays, cutoff.UTC().Format(time.RFC3339))
+	if capped != "" {
+		desc += "; " + capped
+	}
 	if brk != nil {
 		desc += fmt.Sprintf("; rows of a broken audit chain were removed (first broken #%d): the signed retention anchor keeps the break and the chain does not verify",
 			brk.FirstBrokenID)

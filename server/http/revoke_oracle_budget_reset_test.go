@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -35,13 +36,29 @@ func invalidTokenProbe(h http.Handler, token string) int {
 	return rec.Code
 }
 
-// spendInvalidTokenBudget presents distinct dead tokens until httptest's
-// address is answered 429. A repeated dead token is negative-cached and only
-// its first refusal is charged, hence the distinct tokens.
+// deadTokenSeq numbers the dead tokens of this process. The negative token cache
+// is process-wide and keeps a dead token for invalidTokenTTL (10 s); a cache hit
+// is answered before the failed-token budget is asked, so a token that was
+// presented within the last 10 s is never charged again.
+var deadTokenSeq atomic.Uint64
+
+// freshDeadToken returns a dead bearer token this process has never presented, so
+// its refusal is charged to the address's budget and not served from the cache.
+func freshDeadToken() string {
+	return fmt.Sprintf("not-a-credential-%d", deadTokenSeq.Add(1))
+}
+
+// spendInvalidTokenBudget presents dead tokens, each one new to this process,
+// until httptest's address is answered 429. Tokens must be new on every call:
+// a fixed list (not-a-credential-0..99) was negative-cached by the earlier
+// calls of a long fuzz worker, so after about nine inputs none of it was
+// charged and the budget never ran out. The bound of 100 is far above the
+// limiter's burst (middleware.tokenAuthFailureBurst, unexported, 10); a limiter
+// that stopped charging would still end in the Fatal.
 func spendInvalidTokenBudget(t testing.TB, h http.Handler) {
 	t.Helper()
-	for i := range 100 {
-		code := invalidTokenProbe(h, fmt.Sprintf("not-a-credential-%d", i))
+	for range 100 {
+		code := invalidTokenProbe(h, freshDeadToken())
 		if code == http.StatusTooManyRequests {
 			return
 		}
@@ -54,6 +71,6 @@ func TestRVWorldStartsWithAFreshInvalidTokenBudget(t *testing.T) {
 	spendInvalidTokenBudget(t, newRVWorld(t).router)
 
 	second := newRVWorld(t)
-	require.Equal(t, http.StatusUnauthorized, invalidTokenProbe(second.router, "not-a-credential-second-world"),
+	require.Equal(t, http.StatusUnauthorized, invalidTokenProbe(second.router, freshDeadToken()),
 		"a new revocation world must not inherit the previous world's spent budget")
 }

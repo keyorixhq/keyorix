@@ -35,7 +35,8 @@ export const MaintenanceSection: React.FC = () => {
                 if (warn) setWarning(warn);
                 else setNote(result(r));
             },
-            onError: (err: any) => setError(err?.response?.data?.error ?? err?.message ?? 'Job failed.'),
+            onError: (err: any) =>
+                setError(err?.response?.data?.message ?? err?.response?.data?.error ?? err?.message ?? 'Job failed.'),
         });
     };
 

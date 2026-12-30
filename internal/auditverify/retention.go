@@ -116,22 +116,49 @@ func EncodeRetentionAnchorV4(deploymentID string, rowID uint64, prevHash, entryH
 		keyVersion, sig}, auditRetentionAnchorSep)
 }
 
+// retentionAnchorCanonicalV4P is the signed byte string of a v4p anchor (the
+// v4 fields, the break possibly none, plus the publication marker id) —
+// byte-identical reimplementation of internal/core.auditRetentionAnchorCanonicalV4P.
+func retentionAnchorCanonicalV4P(deploymentID string, rowID uint64, prevHash, entryHash string, purged int64, b PurgedBreak, pubSince uint64, keyVersion string) string {
+	return fmt.Sprintf("retanchor-v4p\x00%s\x00%d\x00%s\x00%s\x00%d\x00%d\x00%s\x00%d\x00%d\x00%s",
+		deploymentID, rowID, prevHash, entryHash, purged, b.FirstBrokenID, b.Kind, b.Purges, pubSince, keyVersion)
+}
+
+// SignRetentionAnchorV4P computes the hex HMAC-SHA256 over a v4p anchor's
+// fields — mirrors internal/core.signRetentionAnchorV4PWithVersion. b is the
+// zero PurgedBreak when the anchor carries none.
+func SignRetentionAnchorV4P(deploymentID string, rowID uint64, prevHash, entryHash string, purged int64, b PurgedBreak, pubSince uint64, keyVersion string, key []byte) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(retentionAnchorCanonicalV4P(deploymentID, rowID, prevHash, entryHash, purged, b, pubSince, keyVersion)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// EncodeRetentionAnchorV4P serializes a v4p anchor value (internal/core.
+// auditRetentionAnchorValueV4P): the stored "v4" tag with twelve fields.
+func EncodeRetentionAnchorV4P(deploymentID string, rowID uint64, prevHash, entryHash string, purged int64, b PurgedBreak, pubSince uint64, keyVersion, sig string) string {
+	return strings.Join([]string{"v4", deploymentID, strconv.FormatUint(rowID, 10), prevHash, entryHash,
+		strconv.FormatInt(purged, 10), strconv.FormatUint(b.FirstBrokenID, 10), b.Kind, strconv.FormatInt(b.Purges, 10),
+		strconv.FormatUint(pubSince, 10), keyVersion, sig}, auditRetentionAnchorSep)
+}
+
 // StoredRetentionAnchor is a parsed, not yet authenticated retention anchor
 // value in any layout.
 type StoredRetentionAnchor struct {
-	Layout       string       // "v1", "v2", "v3" or "v4"
-	DeploymentID string       // v3 and v4 only (v4: empty when unbound)
-	PurgedBreak  *PurgedBreak // v4 only
-	RowID        uint64
-	PrevHash     string
-	EntryHash    string
-	PurgedEvents int64 // always 0 for v1
-	KeyVersion   string
-	Signature    string
+	Layout       string       // "v1", "v2", "v3", "v4" or "v4p"
+	DeploymentID string       // v3, v4 and v4p only (v4, v4p: empty when unbound)
+	PurgedBreak  *PurgedBreak // v4, and v4p when it carries one
+	// PublicationSince is the publication marker id a v4p anchor carries.
+	PublicationSince uint64
+	RowID            uint64
+	PrevHash         string
+	EntryHash        string
+	PurgedEvents     int64 // always 0 for v1
+	KeyVersion       string
+	Signature        string
 }
 
 // ParseRetentionAnchorValue parses a stored "audit_retention_anchor" value in
-// the v1 to v4 layout. ok is false on any malformed value (treated as "no
+// the v1 to v4p layout. ok is false on any malformed value (treated as "no
 // anchor"), including a negative purged count, an invalid deployment id or a
 // malformed purged break — same contract as
 // internal/core.parseAuditRetentionAnchor.
@@ -139,6 +166,9 @@ func ParseRetentionAnchorValue(val string) (StoredRetentionAnchor, bool) {
 	parts := strings.Split(val, auditRetentionAnchorSep)
 	if len(parts) == 11 && parts[0] == "v4" {
 		return parseRetentionAnchorV4(parts)
+	}
+	if len(parts) == 12 && parts[0] == "v4" {
+		return parseRetentionAnchorV4P(parts)
 	}
 	if len(parts) == 8 && parts[0] == "v3" {
 		if !ValidDeploymentID(parts[1]) {
@@ -196,6 +226,29 @@ func parseRetentionAnchorV4(parts []string) (StoredRetentionAnchor, bool) {
 	return a, true
 }
 
+// parseRetentionAnchorV4P parses the 12 fields of a v4p value (mirrors
+// internal/core.parseAuditRetentionAnchorV4P).
+func parseRetentionAnchorV4P(parts []string) (StoredRetentionAnchor, bool) {
+	pub, err := strconv.ParseUint(parts[9], 10, 32)
+	if err != nil || pub == 0 {
+		return StoredRetentionAnchor{}, false
+	}
+	brk := parts[6:9]
+	noBreak := brk[0] == "0" && brk[1] == "" && brk[2] == "0"
+	if noBreak {
+		brk = []string{"1", "link", "1"}
+	}
+	a, ok := parseRetentionAnchorV4(append(append(append([]string{}, parts[:6]...), brk...), parts[10], parts[11]))
+	if !ok {
+		return StoredRetentionAnchor{}, false
+	}
+	a.Layout, a.PublicationSince = "v4p", pub
+	if noBreak {
+		a.PurgedBreak = nil
+	}
+	return a, true
+}
+
 // SigMatches reports whether a's signature is the valid HMAC, under key, over
 // the canonical bytes of a's own layout.
 func (a StoredRetentionAnchor) SigMatches(key []byte) bool {
@@ -207,6 +260,13 @@ func (a StoredRetentionAnchor) SigMatches(key []byte) bool {
 		return hmac.Equal([]byte(computed), []byte(a.Signature))
 	case "v4":
 		computed := SignRetentionAnchorV4(a.DeploymentID, a.RowID, a.PrevHash, a.EntryHash, a.PurgedEvents, *a.PurgedBreak, a.KeyVersion, key)
+		return hmac.Equal([]byte(computed), []byte(a.Signature))
+	case "v4p":
+		var b PurgedBreak
+		if a.PurgedBreak != nil {
+			b = *a.PurgedBreak
+		}
+		computed := SignRetentionAnchorV4P(a.DeploymentID, a.RowID, a.PrevHash, a.EntryHash, a.PurgedEvents, b, a.PublicationSince, a.KeyVersion, key)
 		return hmac.Equal([]byte(computed), []byte(a.Signature))
 	}
 	computed := SignRetentionAnchorV2(a.RowID, a.PrevHash, a.EntryHash, a.PurgedEvents, a.KeyVersion, key)

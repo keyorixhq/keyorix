@@ -4,15 +4,19 @@ package faultops
 import "github.com/keyorixhq/keyorix/internal/faultstorage"
 
 func init() {
-	// #3277: the panic kind of the session insert on WebAuthn login finish.
-	// Like the error row it carries no wrongCredentialResponse (faultops has no
-	// failed-assertion request); TestPostVerdictWritePanic_AnsweredLikeItsError
+	// #3277: the panic kind of the session insert on WebAuthn login finish. It is
+	// answered exactly like a failed assertion: wrongCredentialResponse is the
+	// response wrongWebAuthnAssertionRequest gets (re-derived by
+	// TestOracleAByDesign_WrongCredentialOutcomesAreReal), and acceptState requires
+	// no session and one auth.login_error. TestPostVerdictWritePanic_AnsweredLikeItsError
 	// requires it to match the error kind, and internal/core's
 	// TestLoginWritePanic_DeniedLikeItsError compares it with a failed assertion.
 	registerOracleAByDesign("post_auth_webauthn_login_finish_createsession_panic", oracleAByDesignError{
 		op: "REST POST /auth/webauthn/login/finish", method: "CreateSession", kind: faultstorage.KindPanic, nth: 1,
 		tables: []string{"LoginAttempt"}, outcomeLogs: []string{"AuditEvent"},
-		designComment: writePanicDesign,
+		wrongCredentialResponse: wrongWebAuthnAssertionResponse,
+		acceptState:             postVerdictDenialState,
+		designComment:           writePanicDesign,
 		provingTest: "internal/core/TestLoginWritePanic_DeniedLikeItsError/FinishWebAuthnLogin; " +
 			"server/http/handlers/TestFinishWebAuthnLogin_PanicKeepsTheSlotOnlyAfterTheVerdict/CreateSession; " +
 			writePanicFamilyTest,
