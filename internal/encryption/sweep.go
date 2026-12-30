@@ -5,7 +5,7 @@
 //
 // sweepSecretVersions is here because it requires AAD reconstruction logic
 // (project lookup, SecretAAD, legacy-vs-bound path). The simpler auth-table
-// sweepers (API tokens, clients, password resets) live in sweep_auth.go.
+// sweepers (password resets, MFA, dynamic secrets, ...) live in sweep_auth.go.
 // Sessions have no sweeper: the live write path only ever hashes session
 // tokens, never encrypts them, so there is nothing to re-encrypt (#1641).
 //
@@ -45,8 +45,6 @@ var sweepBatchSize = 500
 // SweepResult holds statistics from a completed sweep.
 type SweepResult struct {
 	SecretVersionsSwept       int
-	APITokensSwept            int
-	APIClientsSwept           int
 	AccountResetsSwept        int
 	MFASecretsSwept           int
 	DynamicSecretConfigsSwept int
@@ -75,20 +73,6 @@ func SweepAllTables(tx *gorm.DB, oldSvc *EncryptionService, newSvc *EncryptionSe
 	}
 	result.SecretVersionsSwept = sweptVersions
 	result.LegacyAADUpgraded = legacyUpgraded
-
-	sweptAPITokens, legacyAPITokens, err := sweepAPITokens(tx, oldSvc, newSvc, newKeyVersion, dryRun)
-	if err != nil {
-		return nil, fmt.Errorf("api_tokens sweep failed: %w", err)
-	}
-	result.APITokensSwept = sweptAPITokens
-	result.LegacyAADUpgraded += legacyAPITokens
-
-	sweptClients, legacyClients, err := sweepAPIClients(tx, oldSvc, newSvc, newKeyVersion, dryRun)
-	if err != nil {
-		return nil, fmt.Errorf("api_clients sweep failed: %w", err)
-	}
-	result.APIClientsSwept = sweptClients
-	result.LegacyAADUpgraded += legacyClients
 
 	sweptResets, legacyResets, err := sweepPasswordResets(tx, oldSvc, newSvc, newKeyVersion, dryRun)
 	if err != nil {

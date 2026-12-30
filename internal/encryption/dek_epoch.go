@@ -554,7 +554,7 @@ func (s *Service) checkWriteEpoch() error {
 // TestSweptModels_MatchSweptFields keeps this in step with the sweep.
 func sweptModels() []any {
 	return []any{
-		&models.SecretVersion{}, &models.APIToken{}, &models.APIClient{}, &models.PasswordReset{},
+		&models.SecretVersion{}, &models.PasswordReset{},
 		&models.MFASecret{}, &models.DynamicSecretConfig{}, &models.DynamicSecretLease{},
 		&models.NotificationChannel{}, &models.TLSCA{}, &models.ACMECacheEntry{},
 	}

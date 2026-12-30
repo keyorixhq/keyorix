@@ -277,6 +277,31 @@ func LoadArchive(db *gorm.DB, manifest Manifest, stagingDir string) error {
 	return LoadArchiveWithProgress(db, manifest, stagingDir, nil)
 }
 
+// retiredArchiveTables are tables older releases backed up whose models this
+// binary removed on purpose, together with the table itself (the migration
+// drops it). An archive's copy of one is not loaded: there is nowhere to put it,
+// and nothing reads it. Any other table without a model is still refused.
+//
+// api_clients and api_tokens: the legacy service-account credentials, retired
+// by #2541 (ADR-113). No authentication path accepted them since v0.87.0.
+var retiredArchiveTables = map[string]bool{
+	"api_clients": true,
+	"api_tokens":  true,
+}
+
+// RetiredTablesIn returns the manifest's entries for tables LoadArchive skips
+// as retired (retiredArchiveTables), in manifest order, so restore can name
+// them and their row counts before it writes anything.
+func RetiredTablesIn(manifest Manifest) []TableEntry {
+	var out []TableEntry
+	for _, te := range manifest.Tables {
+		if retiredArchiveTables[te.Name] {
+			out = append(out, te)
+		}
+	}
+	return out
+}
+
 // LoadArchiveWithProgress is LoadArchive reporting to progress (nil = none).
 func LoadArchiveWithProgress(db *gorm.DB, manifest Manifest, stagingDir string, progress LoadProgressFunc) error {
 	order, err := RestoreOrder()
@@ -297,6 +322,7 @@ func LoadArchiveWithProgress(db *gorm.DB, manifest Manifest, stagingDir string, 
 
 	var loadedModels []any
 	tablesDone := 0
+	tablesTotal := len(manifest.Tables) - len(RetiredTablesIn(manifest))
 	for _, name := range order {
 		m := byName[name]
 		s, err := parseSchema(m)
@@ -316,7 +342,7 @@ func LoadArchiveWithProgress(db *gorm.DB, manifest Manifest, stagingDir string, 
 		if progress != nil {
 			notify = func(rows int64, start, finished bool) {
 				progress(LoadProgress{Table: entry.Name, TableRows: rows, TableTotal: entry.RowCount,
-					TablesDone: tablesDone, TablesTotal: len(manifest.Tables), Start: start, Finished: finished})
+					TablesDone: tablesDone, TablesTotal: tablesTotal, Start: start, Finished: finished})
 			}
 		}
 		if _, err := loadTable(db, m, entry, stagingDir, notify); err != nil {
@@ -330,7 +356,7 @@ func LoadArchiveWithProgress(db *gorm.DB, manifest Manifest, stagingDir string, 
 	}
 
 	for _, te := range manifest.Tables {
-		if !usedArchiveTables[te.Name] {
+		if !usedArchiveTables[te.Name] && !retiredArchiveTables[te.Name] {
 			return fmt.Errorf("archive contains table %q, which this binary's current model registry does not "+
 				"define -- refusing rather than silently drop an entire table's worth of data", te.Name)
 		}

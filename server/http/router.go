@@ -1133,9 +1133,9 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// unscannable credential type. Machine identities (ADR-030, kx_machine_
 		// tokens) are the actual wired, RBAC-integrated non-human-identity
 		// credential and are the intended replacement — see docs/adr-030 and
-		// docs/adr-027 (which documents this exact gap). The models/DB tables and
-		// KEK-rotation sweep code for APIClient/APIToken are left in place for any
-		// legacy rows in already-deployed databases.
+		// docs/adr-027 (which documents this exact gap). Their models, tables and
+		// DEK-rotation sweeps were removed later (#2541, ADR-113): the upgrade
+		// migration drops the empty tables and refuses while either holds a row.
 
 		// User roles endpoints
 		r.Route("/user-roles", func(r chi.Router) {

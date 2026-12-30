@@ -2,7 +2,7 @@
 //
 // Focus areas (functions not yet reaching 90%):
 //   - sweepSecretVersions: deserialize error, decrypt error, no-project-found error
-//   - sweepAPITokens / sweepAPIClients / sweepPasswordResets:
+//   - sweepPasswordResets:
 //     deserialize error (corrupt JSON in stored blob)
 //   - sweepMFASecrets / sweepDynamicSecretConfigs / sweepDynamicSecretLeases:
 //     deserialize error path
@@ -57,8 +57,6 @@ func s25DB(t *testing.T) *gorm.DB {
 	db := sqlitetest.Open(t, "s25_")
 	require.NoError(t, db.AutoMigrate(
 		&models.Session{},
-		&models.APIToken{},
-		&models.APIClient{},
 		&models.PasswordReset{},
 		&models.MFASecret{},
 		&models.DynamicSecretConfig{},
@@ -176,42 +174,6 @@ func TestSweepSecretVersions_DecryptError(t *testing.T) {
 	_, _, err = sweepSecretVersions(db, es, es, "v2", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to decrypt secret_version")
-}
-
-// ─── sweepAPITokens: deserialize error ───────────────────────────────────────
-
-func TestSweepAPITokens_DeserializeError(t *testing.T) {
-	db := s25DB(t)
-	es := s25ES(t)
-
-	row := &models.APIToken{
-		Token:          "hash-corrupt",
-		EncryptedToken: []byte(`{corrupt`),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	_, _, err := sweepAPITokens(db, es, es, "v2", false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to deserialize api_token")
-}
-
-// ─── sweepAPIClients: deserialize error ──────────────────────────────────────
-
-func TestSweepAPIClients_DeserializeError(t *testing.T) {
-	db := s25DB(t)
-	es := s25ES(t)
-
-	row := &models.APIClient{
-		Name:                  "corrupt-client",
-		ClientID:              "cid-corrupt-s25",
-		ClientSecret:          "h",
-		EncryptedClientSecret: []byte(`{corrupt`),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	_, _, err := sweepAPIClients(db, es, es, "v2", false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to deserialize api_client")
 }
 
 // ─── sweepPasswordResets: deserialize error ───────────────────────────────────
@@ -365,7 +327,7 @@ func TestService_PreviewRotationSweep_EmptyDB(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, result)
 	assert.Equal(t, 0, result.SecretVersionsSwept)
-	assert.Equal(t, 0, result.APITokensSwept)
+	assert.Equal(t, 0, result.AccountResetsSwept)
 	svc.Shutdown()
 }
 
@@ -880,8 +842,9 @@ func TestService_PreviewRotationSweep_SweepError(t *testing.T) {
 	svc := s25Svc(t)
 	db := s25DB(t)
 
-	// Insert an api_token with corrupt data that causes the sweep to fail.
-	row := &models.APIToken{
+	// Insert a password_resets row with corrupt data that causes the sweep to fail.
+	row := &models.PasswordReset{
+		UserID:         1,
 		Token:          "h-preview-err",
 		EncryptedToken: []byte(`{corrupt json`),
 	}
@@ -1020,66 +983,6 @@ func TestKeyManager_RotateDEKWithSweep_UnreadableDEKFile_Error(t *testing.T) {
 	svc.Shutdown()
 }
 
-// ─── sweepAPITokens: Updates() error (DB closed mid-sweep) ───────────────────
-
-func TestSweepAPITokens_UpdatesError(t *testing.T) {
-	es := s25ES(t)
-	enc, err := es.Encrypt([]byte("api-tok"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-
-	db := sqlitetest.Open(t, "s25_sweep_apitoken_close_")
-	require.NoError(t, db.AutoMigrate(&models.APIToken{}))
-
-	row := &models.APIToken{
-		Token:          "h-close-apitok",
-		EncryptedToken: encBytes,
-		TokenMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	require.NoError(t, sqlDB.Close())
-
-	_, _, err = sweepAPITokens(db, es, es, "v2", false)
-	require.Error(t, err)
-}
-
-// ─── sweepAPIClients: Updates() error (DB closed mid-sweep) ──────────────────
-
-func TestSweepAPIClients_UpdatesError(t *testing.T) {
-	es := s25ES(t)
-	enc, err := es.Encrypt([]byte("client-sec"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-
-	db := sqlitetest.Open(t, "s25_sweep_apiclient_close_")
-	require.NoError(t, db.AutoMigrate(&models.APIClient{}))
-
-	row := &models.APIClient{
-		Name:                  "close-client",
-		ClientID:              "cid-close-s25",
-		ClientSecret:          "h",
-		EncryptedClientSecret: encBytes,
-		ClientSecretMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	require.NoError(t, sqlDB.Close())
-
-	_, _, err = sweepAPIClients(db, es, es, "v2", false)
-	require.Error(t, err)
-}
-
 // ─── sweepPasswordResets: Updates() error (DB closed mid-sweep) ──────────────
 
 func TestSweepPasswordResets_UpdatesError(t *testing.T) {
@@ -1199,74 +1102,6 @@ func TestSweepDynamicSecretLeases_UpdatesError(t *testing.T) {
 	require.NoError(t, sqlDB.Close())
 
 	_, _, err = sweepDynamicSecretLeases(db, es, es, "v2", false)
-	require.Error(t, err)
-}
-
-// ─── sweepAPIClients: Updates() error via read-only view ─────────────────────
-
-func TestSweepAPIClients_UpdatesError_ReadOnly(t *testing.T) {
-	es := s25ES(t)
-	enc, err := es.Encrypt([]byte("client-val"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-
-	dbFile := filepath.Join(t.TempDir(), "apiclient_ro.db")
-	rwDB, err := gorm.Open(sqlite.Open(dbFile), &gorm.Config{Logger: logger.Discard})
-	require.NoError(t, err)
-	require.NoError(t, rwDB.AutoMigrate(&models.APIClient{}))
-
-	row := &models.APIClient{
-		Name:                  "ro-client",
-		ClientID:              "cid-ro-s25",
-		ClientSecret:          "h",
-		EncryptedClientSecret: encBytes,
-		ClientSecretMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, rwDB.Create(row).Error)
-
-	roDB, err := gorm.Open(
-		sqlite.Open("file:"+dbFile+"?mode=ro"),
-		&gorm.Config{Logger: logger.Discard},
-	)
-	require.NoError(t, err)
-
-	_, _, err = sweepAPIClients(roDB, es, es, "v2", false)
-	require.Error(t, err)
-}
-
-// ─── sweepAPITokens: Updates() error via read-only view ──────────────────────
-
-func TestSweepAPITokens_UpdatesError_ReadOnly(t *testing.T) {
-	es := s25ES(t)
-	enc, err := es.Encrypt([]byte("token-val"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-
-	dbFile := filepath.Join(t.TempDir(), "apitoken_ro.db")
-	rwDB, err := gorm.Open(sqlite.Open(dbFile), &gorm.Config{Logger: logger.Discard})
-	require.NoError(t, err)
-	require.NoError(t, rwDB.AutoMigrate(&models.APIToken{}))
-
-	row := &models.APIToken{
-		Token:          "h-ro-apitoken",
-		EncryptedToken: encBytes,
-		TokenMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, rwDB.Create(row).Error)
-
-	roDB, err := gorm.Open(
-		sqlite.Open("file:"+dbFile+"?mode=ro"),
-		&gorm.Config{Logger: logger.Discard},
-	)
-	require.NoError(t, err)
-
-	_, _, err = sweepAPITokens(roDB, es, es, "v2", false)
 	require.Error(t, err)
 }
 

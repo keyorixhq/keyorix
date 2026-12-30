@@ -36,9 +36,7 @@ func setupS2DB(t *testing.T) *gorm.DB {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: gormlogger.Discard})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
-		&models.APIClient{},
 		&models.Session{},
-		&models.APIToken{},
 		&models.PasswordReset{},
 		&models.SystemMetadata{}, // DEK-rotation redo marker
 	))
@@ -175,16 +173,6 @@ func TestAuthEncryption_Enabled_Suite(t *testing.T) {
 	db := setupS2DB(t)
 	ae := setupS2AuthEncEnabled(t, db)
 
-	t.Run("APITokenRoundTrip", func(t *testing.T) {
-		plain := "api-token-enabled-path"
-		enc, meta, err := ae.EncryptAPIToken(plain, uint(1))
-		require.NoError(t, err)
-		assert.NotEqual(t, plain, string(enc))
-		dec, err := ae.DecryptAPIToken(enc, meta, uint(1))
-		require.NoError(t, err)
-		assert.Equal(t, plain, dec)
-	})
-
 	t.Run("PasswordResetTokenRoundTrip", func(t *testing.T) {
 		plain := "reset-token-enabled-path"
 		enc, meta, err := ae.EncryptPasswordResetToken(plain, uint(1))
@@ -199,16 +187,6 @@ func TestAuthEncryption_Enabled_Suite(t *testing.T) {
 		assert.Equal(t, true, status["enabled"])
 		assert.Equal(t, true, status["initialized"])
 		assert.NotEmpty(t, status["key_version"])
-	})
-
-	t.Run("ClientSecretRoundTrip", func(t *testing.T) {
-		plain := "enabled-client-secret"
-		enc, meta, err := ae.EncryptClientSecret(plain, "cid")
-		require.NoError(t, err)
-		assert.NotEqual(t, plain, string(enc), "secret must be encrypted")
-		dec, err := ae.DecryptClientSecret(enc, meta, "cid")
-		require.NoError(t, err)
-		assert.Equal(t, plain, dec)
 	})
 }
 
@@ -777,8 +755,6 @@ func setupS2FullDB(t *testing.T) *gorm.DB {
 		&models.SecretNode{},
 		&models.SecretVersion{},
 		&models.Session{},
-		&models.APIToken{},
-		&models.APIClient{},
 		&models.PasswordReset{},
 		&models.MFASecret{},
 		&models.DynamicSecretConfig{},
@@ -806,9 +782,8 @@ func TestService_PreviewRotationSweep(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-// TestService_RotateDEKWithSweep_AuthTables verifies that sweepAPITokens and
-// sweepPasswordResets re-encrypt seeded rows correctly (exercising the inner
-// loop bodies that are at 17.9% coverage).
+// TestService_RotateDEKWithSweep_AuthTables verifies that sweepPasswordResets
+// re-encrypts a seeded legacy row correctly (exercising the inner loop body).
 // TestService_RotateDEKWithSweep_DeletesBackupFiles exercises deleteBackupFiles inner loop
 // by pre-creating a .backup.* file in the key dir before rotation.
 func TestService_RotateDEKWithSweep_DeletesBackupFiles(t *testing.T) {
@@ -884,44 +859,6 @@ func TestAuthEncryption_EncryptError_Suite(t *testing.T) {
 	db := setupS2DB(t)
 	ae := setupEnabledAuthEncBroken(t, db)
 
-	t.Run("EncryptClientSecret_Error", func(t *testing.T) {
-		_, _, err := ae.EncryptClientSecret("secret", "cid")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to encrypt client secret")
-	})
-
-	t.Run("DecryptClientSecret_Error", func(t *testing.T) {
-		// Re-enable initialized so IsEnabled+initialized==true, but pass bad bytes.
-		ae.service.mu.Lock()
-		ae.service.initialized = true
-		ae.service.mu.Unlock()
-		_, err := ae.DecryptClientSecret([]byte("not-valid-json"), nil, "cid")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to decrypt client secret")
-		// Break again for remaining subtests.
-		ae.service.mu.Lock()
-		ae.service.initialized = false
-		ae.service.mu.Unlock()
-	})
-
-	t.Run("EncryptAPIToken_Error", func(t *testing.T) {
-		_, _, err := ae.EncryptAPIToken("token", uint(1))
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to encrypt API token")
-	})
-
-	t.Run("DecryptAPIToken_Error", func(t *testing.T) {
-		ae.service.mu.Lock()
-		ae.service.initialized = true
-		ae.service.mu.Unlock()
-		_, err := ae.DecryptAPIToken([]byte("not-valid-json"), nil, uint(1))
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to decrypt API token")
-		ae.service.mu.Lock()
-		ae.service.initialized = false
-		ae.service.mu.Unlock()
-	})
-
 	t.Run("EncryptPasswordResetToken_Error", func(t *testing.T) {
 		_, _, err := ae.EncryptPasswordResetToken("token", uint(1))
 		require.Error(t, err)
@@ -969,18 +906,6 @@ func TestService_RotateDEKWithSweep_AuthTables(t *testing.T) {
 	svc := NewService(cfg, dir)
 	require.NoError(t, svc.Initialize("test-passphrase-sweep"))
 
-	// Seed an API token row.
-	tokEnc, tokMeta, err := svc.EncryptSecret([]byte("my-api-token"))
-	require.NoError(t, err)
-
-	apiTok := models.APIToken{
-		ClientID:       1,
-		EncryptedToken: tokEnc,
-		TokenMetadata:  models.JSON(tokMeta),
-		CreatedAt:      time.Now(),
-	}
-	require.NoError(t, db.Create(&apiTok).Error)
-
 	// Seed a password reset row.
 	resetEnc, resetMeta, err := svc.EncryptSecret([]byte("my-reset-token"))
 	require.NoError(t, err)
@@ -998,12 +923,12 @@ func TestService_RotateDEKWithSweep_AuthTables(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, result)
 
-	// After rotation the service must still decrypt the re-encrypted API token.
-	// sweepAPITokens now upgrades legacy rows to AAD-bound encryption, so use
-	// DecryptSecretWithAAD with the same per-user AAD the sweeper constructs.
-	var updatedTok models.APIToken
-	require.NoError(t, db.First(&updatedTok, apiTok.ID).Error)
-	plain, err := svc.DecryptSecretWithAAD(updatedTok.EncryptedToken, APITokenAAD(0))
+	// After rotation the service must still decrypt the re-encrypted reset
+	// token. sweepPasswordResets upgrades legacy rows to AAD-bound encryption,
+	// so use DecryptSecretWithAAD with the per-user AAD the sweeper constructs.
+	var updated models.PasswordReset
+	require.NoError(t, db.First(&updated, reset.ID).Error)
+	plain, err := svc.DecryptSecretWithAAD(updated.EncryptedToken, PasswordResetTokenAAD(1))
 	require.NoError(t, err)
-	assert.Equal(t, "my-api-token", string(plain))
+	assert.Equal(t, "my-reset-token", string(plain))
 }

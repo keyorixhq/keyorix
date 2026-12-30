@@ -60,8 +60,6 @@ func newSharingTestCore(t *testing.T) *core.KeyorixCore {
 		&models.AuditEvent{},
 		&models.Setting{},
 		&models.SystemMetadata{},
-		&models.APIClient{},
-		&models.APIToken{},
 		&models.RateLimit{},
 		&models.APICallLog{},
 		&models.GRPCService{},

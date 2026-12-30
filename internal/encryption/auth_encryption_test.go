@@ -26,9 +26,7 @@ func setupAuthEncryptionTest(t *testing.T) (*AuthEncryption, *gorm.DB, func()) {
 
 	// Auto-migrate tables
 	err = db.AutoMigrate(
-		&models.APIClient{},
 		&models.Session{},
-		&models.APIToken{},
 		&models.PasswordReset{},
 	)
 	require.NoError(t, err)
@@ -49,70 +47,6 @@ func setupAuthEncryptionTest(t *testing.T) (*AuthEncryption, *gorm.DB, func()) {
 	}
 
 	return authEnc, db, cleanup
-}
-
-func TestAuthEncryption_ClientSecret(t *testing.T) {
-	authEnc, _, cleanup := setupAuthEncryptionTest(t)
-	defer cleanup()
-
-	tests := []struct {
-		name         string
-		clientSecret string
-	}{
-		{
-			name:         "simple client secret",
-			clientSecret: "simple-client-secret-123",
-		},
-		{
-			name:         "complex client secret",
-			clientSecret: "complex-client-secret-with-special-chars!@#$%^&*()_+-={}[]|\\:;\"'<>?,./",
-		},
-		{
-			name:         "long client secret",
-			clientSecret: "very-long-client-secret-" + string(make([]byte, 1000)),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Encrypt client secret
-			encryptedData, metadata, err := authEnc.EncryptClientSecret(tt.clientSecret, "test-client")
-			require.NoError(t, err)
-			assert.NotEmpty(t, encryptedData)
-
-			// When encryption is disabled, metadata will be nil
-			if authEnc.service.IsEnabled() {
-				assert.NotEmpty(t, metadata)
-			}
-
-			// Decrypt client secret
-			decryptedSecret, err := authEnc.DecryptClientSecret(encryptedData, metadata, "test-client")
-			require.NoError(t, err)
-			assert.Equal(t, tt.clientSecret, decryptedSecret)
-		})
-	}
-}
-
-func TestAuthEncryption_APIToken(t *testing.T) {
-	authEnc, _, cleanup := setupAuthEncryptionTest(t)
-	defer cleanup()
-
-	apiToken := "api-token-xyz789uvw012"
-
-	// Encrypt API token
-	encryptedData, metadata, err := authEnc.EncryptAPIToken(apiToken, uint(1))
-	require.NoError(t, err)
-	assert.NotEmpty(t, encryptedData)
-
-	// When encryption is disabled, metadata will be nil
-	if authEnc.service.IsEnabled() {
-		assert.NotEmpty(t, metadata)
-	}
-
-	// Decrypt API token
-	decryptedToken, err := authEnc.DecryptAPIToken(encryptedData, metadata, uint(1))
-	require.NoError(t, err)
-	assert.Equal(t, apiToken, decryptedToken)
 }
 
 func TestAuthEncryption_PasswordResetToken(t *testing.T) {
@@ -148,7 +82,7 @@ func TestAuthEncryption_DisabledEncryption(t *testing.T) {
 	require.NoError(t, err)
 
 	// Auto-migrate tables
-	err = db.AutoMigrate(&models.APIClient{})
+	err = db.AutoMigrate(&models.PasswordReset{})
 	require.NoError(t, err)
 
 	// Create encryption config with encryption disabled
@@ -161,18 +95,18 @@ func TestAuthEncryption_DisabledEncryption(t *testing.T) {
 	err = authEnc.Initialize("test-passphrase-for-unit-tests")
 	require.NoError(t, err)
 
-	clientSecret := "plaintext-client-secret"
+	resetToken := "plaintext-reset-token"
 
-	// Encrypt client secret (should return plaintext)
-	encryptedData, metadata, err := authEnc.EncryptClientSecret(clientSecret, "test-client")
+	// Encrypt reset token (should return plaintext)
+	encryptedData, metadata, err := authEnc.EncryptPasswordResetToken(resetToken, uint(1))
 	require.NoError(t, err)
-	assert.Equal(t, []byte(clientSecret), encryptedData)
+	assert.Equal(t, []byte(resetToken), encryptedData)
 	assert.Nil(t, metadata)
 
-	// Decrypt client secret (should return as-is)
-	decryptedSecret, err := authEnc.DecryptClientSecret(encryptedData, metadata, "test-client")
+	// Decrypt reset token (should return as-is)
+	decryptedToken, err := authEnc.DecryptPasswordResetToken(encryptedData, metadata, uint(1))
 	require.NoError(t, err)
-	assert.Equal(t, clientSecret, decryptedSecret)
+	assert.Equal(t, resetToken, decryptedToken)
 }
 
 // TestAuthEncryption_KeyRotation exercises the REAL rotation path (#197): unlike the rest of
@@ -187,7 +121,7 @@ func TestAuthEncryption_KeyRotation(t *testing.T) {
 	// DEK-encrypted table (see SweepAllTables), not just the auth-specific ones.
 	require.NoError(t, db.AutoMigrate(
 		&models.SecretNode{}, &models.SecretVersion{},
-		&models.APIClient{}, &models.Session{}, &models.APIToken{}, &models.PasswordReset{},
+		&models.Session{}, &models.PasswordReset{},
 		&models.MFASecret{}, &models.DynamicSecretConfig{}, &models.DynamicSecretLease{},
 		&models.NotificationChannel{}, // #2433: now swept by SweepAllTables too
 		&models.SystemMetadata{},      // DEK-rotation redo marker
@@ -198,32 +132,28 @@ func TestAuthEncryption_KeyRotation(t *testing.T) {
 	authEnc := NewAuthEncryption(cfg, dir, db)
 	require.NoError(t, authEnc.Initialize(passphrase))
 
-	// Constructed directly (not via a Store*/Retrieve* convenience wrapper —
-	// #1641 deleted those; nothing else ever called them) to still exercise
-	// sweepAPIClients re-encrypting a legacy-shaped encrypted_client_secret row
-	// during rotation, the scenario those columns are kept for.
-	clientSecret := "secret-for-rotation"
-	encryptedSecret, metadata, err := authEnc.EncryptClientSecret(clientSecret, "test-client-rotation")
+	// A password_resets row stands in for any DEK-encrypted auth row the
+	// rotation's sweep must carry over to the new DEK.
+	resetToken := "reset-token-for-rotation"
+	encryptedToken, metadata, err := authEnc.EncryptPasswordResetToken(resetToken, uint(42))
 	require.NoError(t, err)
-	client := &models.APIClient{
-		Name:                  "Test Client",
-		ClientID:              "test-client-rotation",
-		Scopes:                "read",
-		IsActive:              true,
-		CreatedAt:             time.Now(),
-		EncryptedClientSecret: encryptedSecret,
-		ClientSecretMetadata:  models.JSON(metadata),
+	reset := &models.PasswordReset{
+		UserID:         42,
+		Token:          "hash-rotation",
+		CreatedAt:      time.Now(),
+		EncryptedToken: encryptedToken,
+		TokenMetadata:  models.JSON(metadata),
 	}
-	require.NoError(t, db.Create(client).Error)
+	require.NoError(t, db.Create(reset).Error)
 
-	retrieveSecret := func() string {
-		var stored models.APIClient
-		require.NoError(t, db.Where("client_id = ?", "test-client-rotation").First(&stored).Error)
-		plain, err := authEnc.DecryptClientSecret(stored.EncryptedClientSecret, []byte(stored.ClientSecretMetadata), stored.ClientID)
+	retrieveToken := func() string {
+		var stored models.PasswordReset
+		require.NoError(t, db.Where("token = ?", "hash-rotation").First(&stored).Error)
+		plain, err := authEnc.DecryptPasswordResetToken(stored.EncryptedToken, []byte(stored.TokenMetadata), stored.UserID)
 		require.NoError(t, err)
 		return plain
 	}
-	assert.Equal(t, clientSecret, retrieveSecret())
+	assert.Equal(t, resetToken, retrieveToken())
 
 	keyVersionBefore := authEnc.service.GetKeyVersion()
 
@@ -232,8 +162,8 @@ func TestAuthEncryption_KeyRotation(t *testing.T) {
 	// A real rotation must produce a NEW key version, not silently keep the old one.
 	assert.NotEqual(t, keyVersionBefore, authEnc.service.GetKeyVersion(), "RotateAuthEncryption must generate new key material, not just re-encrypt under the same key")
 
-	// The secret, re-encrypted under the new DEK by the sweep, must still decrypt correctly.
-	assert.Equal(t, clientSecret, retrieveSecret())
+	// The token, re-encrypted under the new DEK by the sweep, must still decrypt correctly.
+	assert.Equal(t, resetToken, retrieveToken())
 }
 
 func TestAuthEncryption_GetStatus(t *testing.T) {
@@ -252,40 +182,5 @@ func TestAuthEncryption_GetStatus(t *testing.T) {
 
 	if keyVersion, ok := status["key_version"]; ok && status["enabled"].(bool) {
 		assert.NotEmpty(t, keyVersion)
-	}
-}
-
-// Benchmark tests
-func BenchmarkAuthEncryption_EncryptClientSecret(b *testing.B) {
-	authEnc, _, cleanup := setupAuthEncryptionTest(&testing.T{})
-	defer cleanup()
-
-	clientSecret := "benchmark-client-secret-123456789"
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_, _, err := authEnc.EncryptClientSecret(clientSecret, "test-client")
-		if err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkAuthEncryption_DecryptClientSecret(b *testing.B) {
-	authEnc, _, cleanup := setupAuthEncryptionTest(&testing.T{})
-	defer cleanup()
-
-	clientSecret := "benchmark-client-secret-123456789"
-	encryptedData, metadata, err := authEnc.EncryptClientSecret(clientSecret, "test-client")
-	if err != nil {
-		b.Fatal(err)
-	}
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_, err := authEnc.DecryptClientSecret(encryptedData, metadata, "test-client")
-		if err != nil {
-			b.Fatal(err)
-		}
 	}
 }

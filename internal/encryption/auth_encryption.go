@@ -155,56 +155,6 @@ func (ae *AuthEncryption) GetAuthEncryptionStatus() map[string]any {
 	return status
 }
 
-// EncryptClientSecret encrypts an API client secret bound to the client's ClientID
-// (APIClientSecretAAD).
-func (ae *AuthEncryption) EncryptClientSecret(plainSecret, clientID string) ([]byte, []byte, error) {
-	if !ae.service.IsEnabled() {
-		return []byte(plainSecret), nil, nil
-	}
-	enc, meta, err := ae.service.EncryptSecretWithAAD([]byte(plainSecret), APIClientSecretAAD(clientID))
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to encrypt client secret: %w", err)
-	}
-	return enc, meta, nil
-}
-
-// DecryptClientSecret decrypts an API client secret. Legacy rows sealed without AAD
-// fall back via DecryptSecretWithAAD; the next DEK sweep re-seals them with AAD.
-func (ae *AuthEncryption) DecryptClientSecret(encryptedData, metadata []byte, clientID string) (string, error) {
-	if !ae.service.IsEnabled() {
-		return string(encryptedData), nil
-	}
-	plain, err := ae.service.DecryptSecretWithAAD(encryptedData, APIClientSecretAAD(clientID))
-	if err != nil {
-		return "", fmt.Errorf("failed to decrypt client secret: %w", err)
-	}
-	return string(plain), nil
-}
-
-// EncryptAPIToken encrypts an API token bound to the issuing user (AUTH-CRYPTO-002).
-func (ae *AuthEncryption) EncryptAPIToken(plainToken string, userID uint) ([]byte, []byte, error) {
-	if !ae.service.IsEnabled() {
-		return []byte(plainToken), nil, nil
-	}
-	enc, meta, err := ae.service.EncryptSecretWithAAD([]byte(plainToken), APITokenAAD(userID))
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to encrypt API token: %w", err)
-	}
-	return enc, meta, nil
-}
-
-// DecryptAPIToken decrypts an API token. Legacy rows fall back via DecryptSecretWithAAD.
-func (ae *AuthEncryption) DecryptAPIToken(encryptedData, metadata []byte, userID uint) (string, error) {
-	if !ae.service.IsEnabled() {
-		return string(encryptedData), nil
-	}
-	plain, err := ae.service.DecryptSecretWithAAD(encryptedData, APITokenAAD(userID))
-	if err != nil {
-		return "", fmt.Errorf("failed to decrypt API token: %w", err)
-	}
-	return string(plain), nil
-}
-
 // EncryptPasswordResetToken encrypts a password reset token bound to the owning user.
 func (ae *AuthEncryption) EncryptPasswordResetToken(plainToken string, userID uint) ([]byte, []byte, error) {
 	if !ae.service.IsEnabled() {

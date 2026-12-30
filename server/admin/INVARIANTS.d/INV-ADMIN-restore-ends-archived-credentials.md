@@ -1,8 +1,9 @@
 - **INV-ADMIN-restore-ends-archived-credentials** By default `admin restore` ends, in its load
   transaction after the pre-install verification and before the commit, every credential the
   archive carried: sessions, WebAuthn ceremonies, MFA challenges, step-up tokens and grants,
-  SSO login states and password-reset rows are deleted; personal access tokens, machine
-  credentials and service-account (`api_tokens`) tokens are marked revoked; unused MFA recovery
+  SSO login states and password-reset rows are deleted; personal access tokens and machine
+  credentials are marked revoked (the retired `api_tokens` table, revoked here until #2541,
+  no longer exists and is skipped when an old archive is loaded); unused MFA recovery
   codes are marked used (a code used before the backup keeps its `used_at`); active setup
   links are marked expired. Dynamic-secret leases are not touched. The restore says so in the
   `admin.restore_completed` text (no event of its own, so a default restore writes as many

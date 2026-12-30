@@ -81,6 +81,10 @@ Three tables carry DEK-encrypted data:
 | `api_clients` | `encrypted_client_secret` | `AuthEncryption` |
 | `password_resets` | `encrypted_token` | `AuthEncryption` |
 
+(2026-12-30: `api_tokens` and `api_clients` and their sweep were removed by
+#2541, ADR-113; the tables are dropped at upgrade. This ADR's design text and
+sample output below describe the sweep as it was.)
+
 `RotateAuthEncryption()` already exists and sweeps sessions, api_tokens, and api_clients. It re-encrypts using the current in-memory DEK — so it works correctly only if called while the old DEK is still in memory, before `currentDEK` is replaced.
 
 There is no equivalent sweep for `secret_versions`.

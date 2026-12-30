@@ -125,10 +125,14 @@ const ExitOperatorFix = 78
 // adminExitCode is the exit status for a failed admin command that carries no
 // exitCodeError. A PostgreSQL session_replication_role other than origin is
 // refused by the same storage open the server runs at boot and exits 78 there
-// too: waiting cannot help, only removing the setting does. Everything else
-// stays 1.
+// too: waiting cannot help, only removing the setting does. The same holds for
+// the retired api_clients/api_tokens tables still holding rows (#2541): the
+// migration refuses until the operator deletes them. Everything else stays 1.
 func adminExitCode(err error) int {
 	if _, ok := errors.AsType[*storage.NonOriginReplicationRoleError](err); ok {
+		return ExitOperatorFix
+	}
+	if _, ok := errors.AsType[*storage.LegacyServiceAccountRowsError](err); ok {
 		return ExitOperatorFix
 	}
 	return 1

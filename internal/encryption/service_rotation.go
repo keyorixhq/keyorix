@@ -110,6 +110,11 @@ func (s *Service) RotateDEKWithSweep(passphrase string, db *gorm.DB) (*SweepResu
 	if err := refuseNewerRotationProtocol(db); err != nil {
 		return nil, err
 	}
+	// A database the previous release last served still has api_clients and
+	// api_tokens, which this sweep no longer covers (#2541): migrate first.
+	if err := refuseLegacyServiceAccountTables(db, "rotate the DEK"); err != nil {
+		return nil, err
+	}
 	// The KEK epoch (#4992): a host whose key files are from before a
 	// rotate-kek / migrate-provider run elsewhere must not rotate the DEK, or
 	// the database is left on a DEK no key set can start with. Here, not only
@@ -274,9 +279,8 @@ func (s *Service) RotateDEKWithSweep(passphrase string, db *gorm.DB) (*SweepResu
 		// dynamic_secret_leases) are exactly the tables #422's sweep-gap fix added;
 		// silently under-reporting them left an operator with no visibility into
 		// whether that fix's own sweeps ran, even after the data itself was safe.
-		log.Printf("✅ Sweep committed: %d secret_versions, %d api_tokens, %d api_clients, %d password_resets, %d mfa_secrets, %d dynamic_secret_configs, %d dynamic_secret_leases, %d notification_channels, %d tls_ca, %d acme_cache re-encrypted (%d legacy AAD upgraded)",
-			result.SecretVersionsSwept, result.APITokensSwept,
-			result.APIClientsSwept, result.AccountResetsSwept, result.MFASecretsSwept,
+		log.Printf("✅ Sweep committed: %d secret_versions, %d password_resets, %d mfa_secrets, %d dynamic_secret_configs, %d dynamic_secret_leases, %d notification_channels, %d tls_ca, %d acme_cache re-encrypted (%d legacy AAD upgraded)",
+			result.SecretVersionsSwept, result.AccountResetsSwept, result.MFASecretsSwept,
 			result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept,
 			result.NotificationChannelsSwept, result.TLSCAsSwept, result.ACMECacheEntriesSwept, result.LegacyAADUpgraded)
 		sweepResult = result
@@ -333,6 +337,9 @@ func (s *Service) PreviewRotationSweep(db *gorm.DB) (*SweepResult, error) {
 	svc := s.encryptionService
 	keyVersion := s.keyManager.GetKeyVersion()
 	s.mu.RUnlock()
+	if err := refuseLegacyServiceAccountTables(db, "preview a DEK rotation"); err != nil {
+		return nil, err
+	}
 
 	tx := db.Begin()
 	if tx.Error != nil {
@@ -363,9 +370,9 @@ type AADUpgradeCount struct {
 }
 
 // authAADUpgradeSweeps are the tables upgrade-aad binds, in sweep order.
-// api_tokens, api_clients and password_resets hold rows the
-// `auth-encryption migrate` of v0.1.0-v0.91.0 wrote without AAD
-// (KEY-HYGIENE-TAILS-1 item 3).
+// password_resets holds rows the `auth-encryption migrate` of v0.1.0-v0.91.0
+// wrote without AAD (KEY-HYGIENE-TAILS-1 item 3; api_tokens and api_clients
+// were the other two until #2541 dropped them).
 // TestUpgradeAuthAAD_CoversEverySweepThatUpgradesLegacyRows fails when
 // SweepAllTables gains a sweep that upgrades legacy rows and is neither here
 // nor exempted there with the reason.
@@ -373,8 +380,6 @@ var authAADUpgradeSweeps = []struct {
 	table string
 	sweep func(tx *gorm.DB, oldSvc, newSvc *EncryptionService, newKeyVersion string, dryRun bool) (int, int, error)
 }{
-	{"api_tokens", sweepAPITokens},
-	{"api_clients", sweepAPIClients},
 	{"password_resets", sweepPasswordResets},
 	{"mfa_secrets", sweepMFASecrets},
 	{"dynamic_secret_configs", sweepDynamicSecretConfigs},
@@ -405,6 +410,9 @@ func (s *Service) beginAuthAAD(db *gorm.DB) (*gorm.DB, *EncryptionService, strin
 	svc := s.encryptionService
 	keyVersion := s.keyManager.GetKeyVersion()
 	s.mu.RUnlock()
+	if err := refuseLegacyServiceAccountTables(db, "upgrade AAD"); err != nil {
+		return nil, nil, "", err
+	}
 	tx := db.Begin()
 	if tx.Error != nil {
 		return nil, nil, "", fmt.Errorf("failed to begin transaction: %w", tx.Error)
@@ -426,7 +434,7 @@ func (s *Service) PreviewAuthAADUpgrade(db *gorm.DB) ([]AADUpgradeCount, error) 
 }
 
 // UpgradeAuthAAD re-encrypts every legacy, no-AAD row in the AAD-bound auth
-// tables (authAADUpgradeSweeps: api_tokens, api_clients, password_resets,
+// tables (authAADUpgradeSweeps: password_resets,
 // mfa_secrets, dynamic_secret_configs, dynamic_secret_leases) UNDER THE CURRENT DEK — no
 // key rotation involved. Rows already AAD-bound are re-encrypted too (a fresh
 // nonce, same AAD), so the sweep is idempotent and safe to re-run.
@@ -461,10 +469,6 @@ func (s *Service) UpgradeAuthAAD(db *gorm.DB) (*SweepResult, error) {
 	result := &SweepResult{}
 	for _, c := range counts {
 		switch c.Table {
-		case "api_tokens":
-			result.APITokensSwept = c.Rows
-		case "api_clients":
-			result.APIClientsSwept = c.Rows
 		case "password_resets":
 			result.AccountResetsSwept = c.Rows
 		case "mfa_secrets":
@@ -476,8 +480,8 @@ func (s *Service) UpgradeAuthAAD(db *gorm.DB) (*SweepResult, error) {
 		}
 		result.LegacyAADUpgraded += c.Legacy
 	}
-	log.Printf("✅ AAD upgrade committed: %d api_tokens, %d api_clients, %d password_resets, %d mfa_secrets, %d dynamic_secret_configs, %d dynamic_secret_leases re-encrypted (%d legacy AAD upgraded)",
-		result.APITokensSwept, result.APIClientsSwept, result.AccountResetsSwept, result.MFASecretsSwept, result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept, result.LegacyAADUpgraded)
+	log.Printf("✅ AAD upgrade committed: %d password_resets, %d mfa_secrets, %d dynamic_secret_configs, %d dynamic_secret_leases re-encrypted (%d legacy AAD upgraded)",
+		result.AccountResetsSwept, result.MFASecretsSwept, result.DynamicSecretConfigsSwept, result.DynamicSecretLeasesSwept, result.LegacyAADUpgraded)
 	return result, nil
 }
 
