@@ -65,7 +65,7 @@ fetch_old_release() {
     step "download the $tag server binary ($asset)"
     curl -fsSL -o "$d/checksums.txt" "$base/checksums.txt" || fail "cannot download $base/checksums.txt"
     curl -fsSL -o "$d/$asset" "$base/$asset" || fail "cannot download $base/$asset"
-    sum="$(grep " $asset\$" "$d/checksums.txt" | head -1 | awk '{print $1}')"
+    sum="$(grep " $asset\$" "$d/checksums.txt" | head -1 | awk '{print $1}' || true)"
     [ -n "$sum" ] || fail "$tag checksums.txt has no line for $asset"
     if command -v sha256sum >/dev/null; then
         got="$(sha256sum "$d/$asset" | awk '{print $1}')"
@@ -79,6 +79,8 @@ fetch_old_release() {
 }
 if [ -n "${DRILL_OLD_RELEASE:-}" ] && [ -z "${DRILL_OLD_SERVER_BIN:-}" ]; then
     fetch_old_release "$DRILL_OLD_RELEASE"
+elif [ -n "${DRILL_OLD_RELEASE:-}" ]; then
+    echo "    NOTE: DRILL_OLD_SERVER_BIN and DRILL_OLD_RELEASE are both set; using DRILL_OLD_SERVER_BIN ($DRILL_OLD_SERVER_BIN)"
 fi
 PORT="$(drill_port 1)"
 INST=inst
@@ -255,6 +257,9 @@ ok "anchor written: anchors/anchor-post-upgrade.json"
 # reported, and a refusal without the schema-epoch text still fails.
 step "downgrade probe: the OLD binary on the migrated data"
 if [ "${DRILL_OLD_MAY_START:-}" = "1" ]; then
+    # srv_start appends: without this the new binary's own "schema epoch" startup line (logged on
+    # every start) would satisfy the grep below, whatever the old binary died of
+    : >"$DRILL_DIR/$INST/server.log"
     if (srv_start "$INST" "$PORT" "$DRILL_OLD_SERVER_BIN") >"$DRILL_DIR/downgrade-probe.out" 2>&1; then
         srv_stop "$INST"
         echo "    NOTE: the old binary started on the migrated data (DRILL_OLD_MAY_START=1: same schema epoch)"
