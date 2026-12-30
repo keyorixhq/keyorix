@@ -1926,3 +1926,16 @@ func withoutArchivedShamirShares(cfg *config.Config, keyFiles []backupfmt.KeyFil
 	}
 	return out, nil
 }
+
+// printRetiredArchiveTables names each archive table this release retired
+// (#2541, ADR-113) and its row count, before restore writes anything, so an
+// operator restoring an old backup sees what is left behind instead of finding
+// out from the final row count. The loader skips these tables
+// (backupfmt.RetiredTablesIn). Prints nothing for an archive without one.
+func printRetiredArchiveTables(manifest backupfmt.Manifest) {
+	for _, te := range backupfmt.RetiredTablesIn(manifest) {
+		fmt.Printf("Not restoring table %s (%d row(s)): this release removed it (#2541, ADR-113); "+
+			"the legacy service-account credentials it held have not authenticated anything since v0.87.0.\n",
+			te.Name, te.RowCount)
+	}
+}
