@@ -99,6 +99,22 @@ type InsecureSetting struct {
 	// ("true"/"false") since this item is explicitly scoped to boolean
 	// settings; a future numeric/enum entry would still fit this shape.
 	Value func(*Config) string
+	// OptInMissing, optional, is for a weak state the server refuses to run in
+	// unless an explicit opt-out key is set (encryption at rest). It returns the
+	// operator-facing reason while the weak state is present and that key is not
+	// set, "" otherwise. Such a state is not "in effect": the server never runs
+	// that way, so the start-up warning and the posture line must not say it is
+	// (PILOT-STARTUP-OPS-1). The posture report still counts it as a deviation.
+	OptInMissing func(*Config) string
+}
+
+// PendingOptIn returns the reason s's weak state is present without its opt-out
+// (see OptInMissing), or "" when s has no such gate or the gate is satisfied.
+func (s InsecureSetting) PendingOptIn(c *Config) string {
+	if s.OptInMissing == nil {
+		return ""
+	}
+	return s.OptInMissing(c)
 }
 
 // boolStr renders a bool the same way for every registry entry's Value, so
@@ -424,6 +440,13 @@ var InsecureSettingsRegistry = []InsecureSetting{
 		Describe:    "secrets stored unencrypted at rest",
 		InEffect:    func(c *Config) bool { return !c.Storage.Encryption.Enabled },
 		Value:       func(c *Config) string { return boolStr(!c.Storage.Encryption.Enabled) },
+		OptInMissing: func(c *Config) string {
+			if c.Storage.Encryption.Enabled || c.Storage.Encryption.InsecureDisableEncryptionAtRest {
+				return ""
+			}
+			return "storage.encryption.enabled is false and " + EncryptionAtRestOptOutKey + " is not set: " +
+				"the server refuses to start in this state"
+		},
 	},
 	// ADR-135 D1: not a boolean. An unset session.absolute_ttl is the 12h
 	// ceiling; only an explicit "0" switches the ceiling off.
