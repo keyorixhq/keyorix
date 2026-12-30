@@ -17,8 +17,8 @@ import (
 // Not every refusal matches it yet. TestEveryErrorPermissionDeniedRefusalIsTyped
 // checks only literal i18n.T("ErrorPermissionDenied") calls under the i18n
 // import name. These refusals do not match ErrPermissionDenied: the SCIM i18n
-// "ErrorNotAuthorized" refusals (scim_groups.go), and ClassifySecretReadDenial
-// still classifies the remaining refusals by text (secret_read_denial.go).
+// "ErrorNotAuthorized" refusals (scim_groups.go). ClassifySecretReadDenial
+// (secret_read_denial.go) classifies by sentinel, not by text.
 //
 // Classify with errors.Is, never by message text: the text is translated, and an
 // unrelated error that happens to say "permission" (an OS "permission denied")
