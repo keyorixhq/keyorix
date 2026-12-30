@@ -337,9 +337,6 @@ func (s *Service) PreviewRotationSweep(db *gorm.DB) (*SweepResult, error) {
 	svc := s.encryptionService
 	keyVersion := s.keyManager.GetKeyVersion()
 	s.mu.RUnlock()
-	if err := refuseLegacyServiceAccountTables(db, "preview a DEK rotation"); err != nil {
-		return nil, err
-	}
 
 	tx := db.Begin()
 	if tx.Error != nil {
@@ -352,6 +349,10 @@ func (s *Service) PreviewRotationSweep(db *gorm.DB) (*SweepResult, error) {
 			tx.Rollback()
 		}
 	}()
+	// In the transaction the sweep reads, so the check and the sweep see the same tables.
+	if err := refuseLegacyServiceAccountTables(tx, "preview a DEK rotation"); err != nil {
+		return nil, err
+	}
 
 	result, err := SweepAllTables(tx, svc, svc, keyVersion, true)
 	if err != nil {
@@ -410,12 +411,14 @@ func (s *Service) beginAuthAAD(db *gorm.DB) (*gorm.DB, *EncryptionService, strin
 	svc := s.encryptionService
 	keyVersion := s.keyManager.GetKeyVersion()
 	s.mu.RUnlock()
-	if err := refuseLegacyServiceAccountTables(db, "upgrade AAD"); err != nil {
-		return nil, nil, "", err
-	}
 	tx := db.Begin()
 	if tx.Error != nil {
 		return nil, nil, "", fmt.Errorf("failed to begin transaction: %w", tx.Error)
+	}
+	// In the transaction the sweep reads, so the check and the sweep see the same tables.
+	if err := refuseLegacyServiceAccountTables(tx, "upgrade AAD"); err != nil {
+		tx.Rollback()
+		return nil, nil, "", err
 	}
 	return tx, svc, keyVersion, nil
 }
