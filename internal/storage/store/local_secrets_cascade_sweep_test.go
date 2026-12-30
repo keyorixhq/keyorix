@@ -16,6 +16,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ import (
 // IF EXISTS makes firing both unconditionally safe: whichever handle doesn't
 // share the live connection just no-ops on an empty/already-gone table.
 //
-// db's own call is bounded by a short timeout, not run unbounded: every
+// db's own call is skipped inside a transaction and hang-guarded outside one: every
 // :memory: DB constructor in this package (including this file's own
 // newPartialSecretsDB) now calls sqlDB.SetMaxOpenConns(1), closing the
 // separate defect where an anonymous ":memory:" DSN's UNLIMITED pool could
@@ -55,11 +56,11 @@ import (
 // block forever waiting for a connection tx will never release from inside
 // its own callback chain — a real, first-run-observed deadlock (10 tests
 // stuck 25m: TestRestoreProject_FinalProjectUpdateFails and 9 others using
-// this same helper family), not a theoretical one. The timeout preserves
-// this call's original purpose exactly: if db shares tx's connection, the
-// deadline fires and this is a correct no-op (tx.Exec above already did the
-// real drop); if db really is a distinct, already-free connection, the drop
-// still completes immediately, well inside the timeout.
+// this same helper family), not a theoretical one. The helper therefore
+// decides by state, not by a short deadline: when tx's ConnPool is a *sql.Tx
+// the transaction owns that connection and the db call is skipped (the drop
+// above already did the real work); otherwise the connection is free and the
+// db drop completes at once, under a 30 s deadline that only guards a hang.
 //
 // The tx-side drop goes straight to tx's connection (Statement.ConnPool: the
 // *sql.Tx inside a transaction, the pool otherwise), not through tx.Exec: tx is
@@ -69,7 +70,15 @@ import (
 // only do when no transaction holds the single connection.
 func dropTableBothHandles(tx, db *gorm.DB, tableName string) {
 	_, _ = tx.Statement.ConnPool.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+tableName)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	if _, inTx := tx.Statement.ConnPool.(*sql.Tx); inTx {
+		// The transaction holds the pool's only connection, so db.Exec could
+		// never get one and the drop above already reached the real table:
+		// skip it by state instead of waiting out a short deadline.
+		return
+	}
+	// No transaction holds the connection here, so this returns at once; the
+	// deadline only guards against a hang, it does not time anything.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	db.WithContext(ctx).Exec("DROP TABLE IF EXISTS " + tableName)
 }

@@ -107,27 +107,37 @@ func (c restartNoticeCommitment) firstRowBreak() uint64 {
 }
 
 // parseRestartNoticeRecords returns the restart records of the stored seal row
-// in stored order. A line another reader would refuse is skipped: the chain's
-// own verdict reports a malformed row; here only restart records matter.
-func parseRestartNoticeRecords(val string) []*restartNoticeRecord {
-	var out []*restartNoticeRecord
+// in stored order, and whether any non-empty line failed to parse (not the
+// aseal-v1 shape, its payload not base64 or not JSON). Records of other kinds
+// are skipped; a line that does not parse is reported, since it may have been
+// a restart record (#6100): the caller then names nothing and says so.
+func parseRestartNoticeRecords(val string) (out []*restartNoticeRecord, malformed bool) {
 	for line := range strings.SplitSeq(val, "\n") {
+		if line == "" {
+			continue
+		}
 		parts := strings.Split(line, auditVerifyStateSep)
 		if len(parts) != 4 || parts[0] != "aseal-v1" {
+			malformed = true
 			continue
 		}
 		payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 		if err != nil {
+			malformed = true
 			continue
 		}
 		r := &restartNoticeRecord{}
-		if json.Unmarshal(payload, r) != nil || r.V != auditSealVersionRestart || r.Kind != auditSealKindRestart {
+		if json.Unmarshal(payload, r) != nil {
+			malformed = true
+			continue
+		}
+		if r.V != auditSealVersionRestart || r.Kind != auditSealKindRestart {
 			continue
 		}
 		r.payload, r.kid, r.mac = payload, parts[2], parts[3]
 		out = append(out, r)
 	}
-	return out
+	return out, malformed
 }
 
 // AuditIntegrityNotice returns the notice for a response that returns audit
@@ -142,12 +152,12 @@ func (c *KeyorixCore) AuditIntegrityNotice(ctx context.Context) (*AuditIntegrity
 	if !ok {
 		return nil, nil
 	}
-	recs := parseRestartNoticeRecords(val)
-	if len(recs) == 0 {
+	recs, malformed := parseRestartNoticeRecords(val)
+	if len(recs) == 0 && !malformed {
 		return nil, nil
 	}
 	unauthenticated := &AuditIntegrityNotice{Message: auditUnauthenticatedNotice, Segments: []AuditClosedSegment{}, Unauthenticated: true}
-	if !c.AuditCheckpointsAvailable() {
+	if malformed || !c.AuditCheckpointsAvailable() {
 		return unauthenticated, nil
 	}
 	carried, err := c.auditSealsCarried(ctx, val)
