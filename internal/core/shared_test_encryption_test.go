@@ -37,7 +37,7 @@ func sharedTestEncryption(t testing.TB, passphrase string) *encryption.Service {
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	enc := encryption.NewService(&config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}, dir)
 	if err := enc.Initialize(passphrase); err != nil {
 		t.Fatalf("encryption.Initialize: %v", err)
