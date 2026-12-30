@@ -242,8 +242,32 @@ its `user.updated` row to the owed record and adds
 
 - **Invitation accept's automatic sign-in**: `mintLoginSession` writes no core row;
   the transport writes `auth.login` after delivery.
-- **MFA and WebAuthn credential enrolment and removal, step-up grants, re-auth**:
-  MFA/WebAuthn credential lifecycle and step-up are AUDIT-FAILCLOSED-MFA-1's. The login
+- **MFA and WebAuthn credential enrolment and removal, step-up grants, re-auth** are no
+  longer remaining: AUDIT-FAILCLOSED-MFA-1 (#4718, #4963) moved them, and since then each
+  commits with its audit row or owes it. Fail-closed (a refused row rolls the change back and
+  REST answers 503 `audit_unavailable`, except where noted):
+  MFA enrolment start, activation, disable (also by recovery code, which stays unused) and
+  recovery-code regeneration (`TestMFAFactorAudit_BeginEnrollment_AuditOutageStoresNoSecret`,
+  `_Activate_AuditOutageLeavesMFAOff`, `_Disable_AuditOutageLeavesMFAOn`,
+  `_DisableWithRecoveryCode_AuditOutageLeavesMFAOnAndTheCodeUnused`,
+  `_RegenerateRecoveryCodes_AuditOutageKeepsTheOldSet`); passkey registration and removal of
+  the last passkey (`TestWebAuthnLifecycleAudit_Register_AuditOutageAddsNoPasskey`,
+  `_Delete_AuditOutageKeepsThePasskey`, `_DeleteLast_StaleNotLastReadStillFailsClosed`); the
+  WebAuthn re-auth grant, the restricted-read step-up grant and the TOTP/recovery-code re-auth
+  that licenses a factor change (no grant is issued and the caller is denied like a wrong code,
+  never 503: `TestStepUpGrantAudit_FinishWebAuthnReauth_AuditOutageIssuesNoGrant`,
+  `_VerifyMFAStepUp_AuditOutageIssuesNoGrant`,
+  `_RequireReauth_AuditOutageRefusesTheFactorChange`); the display record of an approved MFA
+  reset and of a reissued one-time password (`TestCredentialDisplay_ApproveMFAReset_AuditOutageResetsNothing`,
+  `_ReissueOTP_AuditOutageIssuesNoPassword`). Owed, never blocked, because they narrow access:
+  removal of one of several passkeys, a clone-detected passkey disable and the revoke of an
+  undelivered step-up grant
+  (`TestWebAuthnLifecycleAudit_DeleteNotLast_AuditOutageRemovesAndOwesTheRow`,
+  `_CloneDisable_AuditOutageStillDisablesAndOwesTheRow`,
+  `TestStepUpGrantAudit_RevokeUndeliveredGrant_AuditOutageStillRevokesAndOwesTheRow`;
+  INV-CORE-revocation-audit-owed). The invariant is
+  INV-CORE-security-mutation-audit-same-tx (`internal/core/INVARIANTS.d/`); the closure rows
+  are `docs/security-closures.d/AUDIT-FAILCLOSED-MFA-1-*.tsv`. The login
   completions, sessions, impersonation and SSO moved with AUDIT-FAILCLOSED-LOGIN-1
   (below); the password-only login's `auth.login` moved with AUDIT-OUTAGE-FOLLOWUP-1
   item 3 (it commits with its session); `ChangePassword` and the setup-link issue
