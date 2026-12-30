@@ -138,6 +138,13 @@ func (c *KeyorixCore) PlaceLegalHold(ctx context.Context, actorID uint, reason s
 // is a no-op there.
 const legalHoldLockKey = "legal-hold"
 
+// auditRetentionPurgeLockKey serialises audit-log retention purges against each
+// other. Taken EXCLUSIVE by PurgeAuditLogs after refuseUnderLegalHoldInTx and
+// before it reads the retention anchor: the shared legal-hold lock lets two purges
+// pass that check together, and both would then sign a purged count built on the
+// same previous anchor (the second overwrites the first's).
+const auditRetentionPurgeLockKey = "audit-retention-purge"
+
 // lockNamedKeyInTxSharedOn takes key in shared mode with tx.LockNamedKeyInTxShared,
 // with the wrapping lockNamedKeysInTxOn gives a failure. A single key has no order
 // to check.

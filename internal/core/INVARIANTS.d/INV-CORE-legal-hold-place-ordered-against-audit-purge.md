@@ -53,3 +53,8 @@
   `completePasswordSetup`, `removeInvitationAcceptAccount`), which are part of a password change, not
   retention. Not covered: a bulk delete whose storage method is named outside those four shapes, or
   one issued outside package core (none today).
+  Because the deleters share the lock it no longer orders them against each other: `PurgeAuditLogs`
+  therefore takes `auditRetentionPurgeLockKey` EXCLUSIVE right after the hold check and before it
+  reads the retention anchor, so two purges cannot both build their cumulative purged count on the
+  same previous anchor. Guard: `TestPurgeAuditLogs_ConcurrentPurgesDoNotLoseThePurgedCount_Postgres`
+  (pg-gated, red without the key: expected 8 purged, got 3).
