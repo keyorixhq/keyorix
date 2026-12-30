@@ -709,7 +709,7 @@ func (c *KeyorixCore) walkAuditChain(ctx context.Context, seg storage.AuditChain
 	} else {
 		out, err = c.walkAuditChainGaps(ctx, seg, set.gaps())
 		if err == nil && seg.AfterID == 0 {
-			applyPurgedBreak(out, seg.Anchor) // #5926: walked from the anchor
+			applyPurgedBreak(out, seg.Anchor, 0) // #5926: walked from the anchor; no restart record
 		}
 	}
 	if err != nil {
