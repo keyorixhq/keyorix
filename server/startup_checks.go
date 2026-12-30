@@ -180,7 +180,9 @@ func runStartupValidation(cfg *config.Config) error {
 	if cfg.Storage.Encryption.CheckAtRestOptOut() != nil {
 		return nil
 	}
-	log.Printf("Startup validation passed (config, file permissions, encryption keys, database).")
+	if result != nil {
+		log.Print(result.PassSummary())
+	}
 	return nil
 }
 
