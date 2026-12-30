@@ -399,7 +399,7 @@ func runLoad(args []string) error {
 	var wg sync.WaitGroup
 	for w := range *clients {
 		wg.Go(func() {
-			rng := mrand.New(mrand.NewPCG(uint64(w)+1, uint64(start.UnixNano())))
+			rng := mrand.New(mrand.NewPCG(uint64(w)+1, uint64(start.UnixNano()))) // #nosec G404 G115 -- load-pattern choice (which secret to read), not security-sensitive; w and the clock are non-negative
 			// Disjoint write slice: secrets w, w+C, w+2C, ...
 			var mine []int64
 			for i := w; i < n; i += *clients {
