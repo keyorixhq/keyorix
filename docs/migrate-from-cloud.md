@@ -49,6 +49,25 @@ re-runs — see `docs/migrate-from-vault.md`'s "Re-running is safe"), and,
 when the provider has one, `migrate.source-version` and
 `migrate.source-created-at` for the specific version that was imported.
 
+## Reading the result of a run
+
+`aws`, `azure` and `gcp` end a run exactly as `vault` does
+(`docs/migrate-from-vault.md`, steps 4 and 5):
+
+- A dry run whose plan holds an error ends on `N errors, nothing written` and
+  exits non-zero, so `... && ... --apply` does not run past it. A clean dry
+  run exits 0.
+- The summary line of `--apply` counts what was **written**, not what was
+  planned. An item whose write failed (HTTP 429, a 5xx, a value the server
+  refuses as too large, a network error) is counted under `error`, not under
+  the `create` or `update` it was planned as, so `0 error` on that line means
+  every item was written.
+- If any item failed, `--apply` lists each one under `Failed items:` with its
+  source path and the reason (never a value), ends on `N items failed, M
+  written` and exits non-zero. Treat that as a partial migration: do not
+  decommission the source until a re-run (re-running is safe) ends with
+  `0 error` and exit 0.
+
 ## Two source items resolving to the same Keyorix name
 
 Because a source name gets sanitized (path separators, spaces, colons
