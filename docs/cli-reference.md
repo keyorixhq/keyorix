@@ -2966,8 +2966,8 @@ Create a personal access token (the raw token is shown once)
 **Examples:**
 
 ```sh
-# A read-only token for one project, valid until the end of the year
-keyorix pat create --name ci-readonly --scope secrets.read --project-id 3 --expires 2026-12-31
+# A read-only token for one project; replace <YYYY-MM-DD> with a date in the future
+keyorix pat create --name ci-readonly --scope secrets.read --project-id 3 --expires <YYYY-MM-DD>
 ```
 
 **Flags:**

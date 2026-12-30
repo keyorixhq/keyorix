@@ -2508,8 +2508,8 @@ Usage: \fBkeyorix pat create [flags]\fR
 Examples:
 .PP
 .nf
-# A read\-only token for one project, valid until the end of the year
-keyorix pat create \-\-name ci\-readonly \-\-scope secrets.read \-\-project\-id 3 \-\-expires 2026\-12\-31
+# A read\-only token for one project; replace <YYYY\-MM\-DD> with a date in the future
+keyorix pat create \-\-name ci\-readonly \-\-scope secrets.read \-\-project\-id 3 \-\-expires <YYYY\-MM\-DD>
 .fi
 .PP
 Flags:
