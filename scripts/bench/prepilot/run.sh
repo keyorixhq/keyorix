@@ -131,9 +131,10 @@ pg_up() {
         log "starting $PG_CONTAINER (postgres:16)"
         printf '%s' "$KXB_DB_PASSWORD" > "$OUT/state/pg_password"
         chmod 644 "$OUT/state/pg_password"   # read by the container's postgres user
+        echo "POSTGRES_PASSWORD_FILE=/run/pgpass" > "$OUT/state/pg.env"
         docker run -d --name "$PG_CONTAINER" --restart unless-stopped \
           --cpuset-cpus "$PG_CPUS" -p "127.0.0.1:$PG_PORT:5432" \
-          -v "$OUT/state/pg_password:/run/pgpass:ro" -e POSTGRES_PASSWORD_FILE=/run/pgpass \
+          -v "$OUT/state/pg_password:/run/pgpass:ro" --env-file "$OUT/state/pg.env" \
           postgres:16 >/dev/null
       else
         docker start "$PG_CONTAINER" >/dev/null
