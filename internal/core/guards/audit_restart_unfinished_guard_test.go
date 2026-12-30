@@ -154,7 +154,7 @@ func TestAuditRestartUnfinished_CoreSinksRefuseFirst(t *testing.T) {
 					}
 				}
 				checked++
-				if refuse.IsValid() && refuse < ce.Pos() {
+				if refuse.IsValid() && refuse < ruRunsAt(fd.Body, ce) {
 					guarded[fd.Name.Name] = true
 					return true
 				}
@@ -180,6 +180,58 @@ func TestAuditRestartUnfinished_CoreSinksRefuseFirst(t *testing.T) {
 	}
 	require.GreaterOrEqual(g, checked, 4, "fewer sink calls than at writing (4): the scanner broke")
 	ruRequireNoStaleExempt(g, "internal/core.", usedExempt)
+}
+
+// ruRunsAt is the source position at which the sink call ce runs, for the
+// source-order check. A call inside a func literal bound to a local name
+// (purge := func(tx storage.Storage) error {...}, run later through
+// WithTransaction) runs where that name is first called, not where the literal
+// is written: PurgeAuditLogs declares its transaction body above the retry loop
+// that refuses before each attempt (#6263). A bound literal that is never
+// called by name keeps its own position, so it is checked as written.
+func ruRunsAt(body *ast.BlockStmt, ce *ast.CallExpr) token.Pos {
+	bound := map[*ast.FuncLit]string{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			for i, rhs := range s.Rhs {
+				if lit, ok := rhs.(*ast.FuncLit); ok && i < len(s.Lhs) {
+					if id, ok := s.Lhs[i].(*ast.Ident); ok {
+						bound[lit] = id.Name
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for i, v := range s.Values {
+				if lit, ok := v.(*ast.FuncLit); ok && i < len(s.Names) {
+					bound[lit] = s.Names[i].Name
+				}
+			}
+		}
+		return true
+	})
+	pos := ce.Pos()
+	for range len(bound) + 1 {
+		var name string
+		var inner *ast.FuncLit // the innermost bound literal around pos
+		for lit, n := range bound {
+			if lit.Pos() <= pos && pos < lit.End() && (inner == nil || lit.Pos() > inner.Pos()) {
+				inner, name = lit, n
+			}
+		}
+		if name == "" {
+			return pos
+		}
+		call := lhFirstPos(body, func(c *ast.CallExpr) bool {
+			id, ok := c.Fun.(*ast.Ident)
+			return ok && id.Name == name
+		})
+		if !call.IsValid() {
+			return pos
+		}
+		pos = call
+	}
+	return pos
 }
 
 // ruFile is one parsed non-test Go file outside package core.
