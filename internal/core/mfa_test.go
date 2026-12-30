@@ -97,8 +97,7 @@ func newMFATestCoreOn(t *testing.T, db *gorm.DB) (*KeyorixCore, *gorm.DB, time.T
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "alice", UsernameFolded: "alice", Email: "a@b.com", EmailFolded: "a@b.com",
 		PasswordHash: string(hash), AccountState: "active", IsActive: true}).Error)
 
-	enc := encryption.NewService(&config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}, t.TempDir())
-	require.NoError(t, enc.Initialize("test-passphrase"))
+	enc := sharedTestEncryption(t, "test-passphrase")
 
 	fixed := time.Date(2026, 6, 12, 10, 0, 0, 0, time.UTC)
 	c := &KeyorixCore{storage: store.NewLocalStorage(db), now: func() time.Time { return fixed }, passwordPolicy: DefaultPasswordPolicy()}
