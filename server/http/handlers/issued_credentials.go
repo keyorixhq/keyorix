@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -76,6 +77,14 @@ func (h *CatalogHandler) sendIssuedCredentials(w http.ResponseWriter, r *http.Re
 	}
 	view, err := h.coreService.ListIssuedCredentials(r.Context(), userCtx.ActorKind(), userCtx.PrincipalID(), issuer, projectID)
 	if err != nil {
+		// #6187: a principal over the cap is a typed 422 with the sentinel's fixed text (never
+		// err.Error()), like ShareListOverCap on GET /shares, not a 500. Logged first so an
+		// operator can see which principal is stuck at the cap.
+		if errors.Is(err, core.ErrIssuedCredentialsOverCap) {
+			log.Printf("Error listing issued credentials (user %d, machine %d, project %d): %v", issuer.UserID, issuer.MachineIdentityID, projectID, err)
+			sendError(w, "IssuedCredentialsOverCap", core.ErrIssuedCredentialsOverCap.Error(), http.StatusUnprocessableEntity, nil)
+			return
+		}
 		if sendStorageUnavailable(w, err) || sendMachineRefusal(w, err) {
 			return
 		}

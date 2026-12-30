@@ -580,7 +580,7 @@ var userForcePasswordResetCmd = &cobra.Command{
 	Use:   "force-password-reset",
 	Short: "Require a user to change their password at next login",
 	Long: "Force a user into a restricted session until they change their password.\n" +
-		"They can authenticate but every endpoint except change-password is blocked until then.",
+		"They can authenticate but every endpoint except change-password (and reading their own profile) is blocked until then.",
 	RunE: func(_ *cobra.Command, _ []string) error {
 		if userForcePasswordResetID == 0 {
 			return usageErrorf("user id is required (use --id)")

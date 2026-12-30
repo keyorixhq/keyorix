@@ -42,8 +42,9 @@ func (w *govWorld) verifyChain() {
 
 // A sign-in whose session insert committed and then panicked deletes the undelivered
 // row even while the audit log refuses its auth.undelivered_session_revoked row. The
-// non-transactional insert is mintLoginSession's (the invitation accept's automatic
-// sign-in); the password login commits with its row since LOGIN-OUTAGE-SALVAGE-1.
+// non-transactional insert is mintSessionWith's (createSession); the password login
+// commits with its row since LOGIN-OUTAGE-SALVAGE-1 and the invitation accept's
+// automatic sign-in since AUDIT-INVENTORY-REPRO-1.
 func TestRevokeUndeliveredSession_DeleteTakesEffectAndRowIsOwedWhenAuditRefuses(t *testing.T) {
 	runSessionAuditRows(t, func(t *testing.T, w *govWorld) {
 		u := w.f.user("undelivered-owed", "")

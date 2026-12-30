@@ -88,7 +88,7 @@ Checks, in order:
   config      the server URL, token and CA file the CLI would use, and where each came from
   reachable   the server answers GET /health
   tls         the TLS chain verifies for the host (against --ca-file or the system roots), and when it expires
-  version     the server's API version and minimum CLI version against this CLI
+  version     the server's API version against the one this CLI was built for (advisory: a mismatch warns, it never blocks)
   clock       this machine's clock against the server's (a skewed clock breaks TOTP codes and sessions)
   auth        the stored token is accepted, and who it belongs to
   audit       the audit hash chain's integrity as the server last proved it

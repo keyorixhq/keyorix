@@ -11,7 +11,6 @@
   `TestStepUpUndo_ClientGoneAfterCommitLeavesNoGrantOrStamp` and
   `TestStepUpUndo_ClientGoneAfterCommitFailedUndoIsAuditedUnresolved` (SQLite
   and PostgreSQL). **Not covered**: an undo that needs longer than
-  `refusedWriteUndoWait` is cut off and audited unresolved; other
-  compensations after an ambiguous commit in this package (the undelivered
-  session's revocation, the membership activation revert, the invitation
-  accept revert) still run on the request context.
+  `refusedWriteUndoWait` is cut off and audited unresolved. The other
+  compensations after an ambiguous commit in this package run on
+  `undoContext` too: INV-CORE-compensation-outlives-the-request.

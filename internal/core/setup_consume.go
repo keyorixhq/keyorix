@@ -143,8 +143,9 @@ func (c *KeyorixCore) CompleteSetupHoldingLoginSlot(ctx context.Context, raw, ne
 // caller the token was valid.
 //
 // Commit-aware the same way the error kinds are: a session written before the
-// panic is deleted by createSession and its token never returned
-// (mintLoginSession). Nothing that runs after the session is minted can panic
+// panic rolls back with the transaction it is inserted in (the password
+// consume's, or mintAuditedLoginSession's with the invitation accept's
+// invitation.accept_signed_in row) and its token is never returned. Nothing that runs after the session is minted can panic
 // out (the session eviction and the audit writes recover their own),
 // so a recovered panic never follows a minted session. Whatever else committed
 // before the panic (the consumed token, the new password) is what the same
@@ -689,7 +690,10 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 		// Lost the race: the invitation was concurrently revoked (or lazily
 		// expired) after the grants above were applied. Best-effort revoke the
 		// membership/role(s) just granted so a revoked invitation can't leave a
-		// live grant behind, then fail closed — no session is minted below.
+		// live grant behind, then fail closed — no session is minted below. The
+		// undo runs on undoContext, like abandonInvitationAccept's.
+		ctx, cancel := undoContext(ctx)
+		defer cancel()
 		reverted := "reverted the grant(s) just made"
 		if !c.revertInvitationAcceptGrants(ctx, inv, user.ID) {
 			reverted = "could NOT revert every grant just made (MANUAL CLEANUP REQUIRED, see invitation.accept_race_revoke_failed)"
@@ -708,9 +712,16 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	}
 
 	// The token is spent: a panic in the insert is answered like its error
-	// (#3277 follow-up, mintLoginSession), never the Recovery 500 a dead token
-	// cannot get.
-	session, err := c.mintLoginSession(ctx, user.ID, userAgent, ip, false)
+	// (#3277 follow-up, mintAuditedLoginSession), never the Recovery 500 a dead
+	// token cannot get. The session commits with its invitation.accept_signed_in
+	// row (AUDIT-INVENTORY-REPRO-1), as the second-factor logins commit theirs:
+	// the transport's auth.login comes after delivery and is best effort, so a
+	// refused row rolls the session back and takes the sign-in-failed path below.
+	uid, pid := user.ID, inv.ProjectID
+	session, err := c.mintAuditedLoginSession(ctx, user.ID, userAgent, ip, func(tgt auditTarget) {
+		c.writeAuditEventFullOn(ctx, tgt, EventInvitationAcceptSignedIn, &uid, nil, &pid, ip,
+			fmt.Sprintf("user %s (user %d) signed in by accepting invitation %d", user.Username, uid, inv.ID))
+	})
 	if err != nil {
 		// Everything else committed: the account exists with its grants and the
 		// invitation is accepted. Only the automatic sign-in failed, so the
@@ -721,6 +732,10 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 	}
 	return &SetupConsumeResult{Session: session, User: user}, nil
 }
+
+// EventInvitationAcceptSignedIn records the automatic sign-in of an invitation
+// accept; it commits with the session it records (completeInvitationAccept).
+const EventInvitationAcceptSignedIn = "invitation.accept_signed_in"
 
 // The steps of completeInvitationAccept that can fail after the account exists.
 const (
@@ -770,7 +785,10 @@ func (c *KeyorixCore) invitationAcceptLanded(ctx context.Context, invitationID u
 // revertInvitationAcceptGrants is revokeInvitationGrants for the undo paths of
 // completeInvitationAccept: a panic in it counts as a revert that did not
 // complete (reported MANUAL CLEANUP), so the account is still removed after it.
+// It runs on undoContext: a cancelled request must not leave the grants live.
 func (c *KeyorixCore) revertInvitationAcceptGrants(ctx context.Context, inv *models.ProjectInvitation, userID uint) (complete bool) {
+	ctx, cancel := undoContext(ctx)
+	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SECURITY: invitation %d: reverting the grants of user %d panicked: %v\n%s", inv.ID, userID, panicText(r), debug.Stack())
@@ -801,8 +819,12 @@ var ErrInvitationAcceptedSignInFailed = errors.New("invitation accepted, but sig
 // revocations, never blocked by the audit log; a grant never made is skipped), then
 // the account is soft-deleted. The invitation itself is left pending, so the inviter
 // can resend it. The outcome, including whatever could NOT be undone, is in the
-// returned error and in an invitation.accept_failed audit row.
+// returned error and in an invitation.accept_failed audit row. The undo runs on
+// undoContext: a client gone after the account committed (often the cause of
+// the failed step) must not leave the account or a grant behind.
 func (c *KeyorixCore) abandonInvitationAccept(ctx context.Context, inv *models.ProjectInvitation, user *models.User, step string, cause error) error {
+	ctx, cancel := undoContext(ctx)
+	defer cancel()
 	reverted := true
 	if step != invitationAcceptStepConsume { // nothing is granted before the token is spent
 		reverted = c.revertInvitationAcceptGrants(ctx, inv, user.ID)

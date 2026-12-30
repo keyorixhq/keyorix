@@ -86,6 +86,12 @@ That leaves four things a PostgreSQL operator will meet and the ADR does not set
    command, naming the path (D2's rule, applied to the admin commands). An anchor that does not
    authenticate under the current key is reported, never trusted and never a refusal on its own
    (ADR-127 §5.4 row 3; a stale-epoch replica must not be able to block a recovery).
+   **Note 2026-12-26 (INFOSEC-AUDIT-ANCHOR-1, D1 of FABLE-INFOSEC-AUDIT-1):** one exception. An
+   anchor of another key version whose head id is past the archive's newest event makes
+   `admin restore` read INDETERMINATE and refuse unless `--allow-rollback`, because the archive may
+   be a rollback across a key change. A stale-epoch file at or below the archive's head stays a
+   note, so a stale replica still cannot block a recovery; `--allow-rollback` overrides the
+   refusal and is recorded (ADR-127 §5.6, note of the same date).
 6. Nothing in the audit write path changes (`internal/storage/store`, the flusher).
 
 ## 4. Options

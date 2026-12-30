@@ -27,6 +27,7 @@ import (
 	"time"
 	"weak"
 
+	httpserver "github.com/keyorixhq/keyorix/server/http"
 	"gorm.io/gorm"
 )
 
@@ -35,7 +36,22 @@ const (
 	// database), so a few show a leak; more only cost time.
 	worldReleaseRounds = 3
 	worldReleaseSlack  = 2 // goroutines allowed over the baseline: runtime and timer noise
-	worldReleaseWait   = 20 * time.Second
+	// A finished world is let go of in one of two ways, and the wait covers the
+	// slower. Its cleanups and connection goroutines drop it within milliseconds.
+	// But its request went through the router's middleware.Timeout, a
+	// context.WithTimeout of httpserver.RequestTimeout whose cancel stops the
+	// timer on return, and the Go runtime keeps a stopped timer in its per-P heap
+	// until it is reaped: at once if it is at the head or tail of the heap, else
+	// when its own deadline passes. That timer's closure holds the request
+	// context -> chi route context -> router -> core -> storage -> *gorm.DB, so a
+	// healthy world can stay reachable for up to RequestTimeout after its request.
+	// The 20 s this guard waited failed in CI (#6276, #6277); the same holder made
+	// TestRequestEchoRunsAreReleased (server/http) fail and was named there from a
+	// heap dump. The margin covers a loaded runner running that timer late.
+	//
+	// A world that really leaks is never collected, so a longer wait costs nothing
+	// when the guard is green and only delays the failure when it is red.
+	worldReleaseWait = httpserver.RequestTimeout + 30*time.Second
 )
 
 // settledGoroutines returns the goroutine count once it has stopped falling:
@@ -55,10 +71,8 @@ func settledGoroutines() int {
 }
 
 // stillLive returns the indexes in ps not yet collected, retrying GC until
-// none is left or worldReleaseWait passes (a finished subtest's cleanups and
-// the server's connection goroutines let go of the world shortly after it
-// ends; on a loaded machine that took over 3 seconds once). A leaked world is
-// never collected, so the wait costs nothing when the guard is green.
+// none is left or worldReleaseWait passes (see there for what holds a healthy
+// world that long).
 func stillLive(ps []weak.Pointer[gorm.DB]) []int {
 	var live []int
 	for deadline := time.Now().Add(worldReleaseWait); time.Now().Before(deadline); {
@@ -105,7 +119,8 @@ func TestSequenceWorldsAreReleased(t *testing.T) {
 	}
 	if live := stillLive(dbs[:len(dbs)-1]); len(live) > 0 { // the newest world: see the exemption above
 		t.Fatalf("worlds %v of %d are still reachable %v after their test ended: something they started "+
-			"outlives them (the core's last-used timer: stop it with StopLastUsed in t.Cleanup)",
+			"outlives them (longer than RequestTimeout plus margin, so not the router's request timer; likely the core's "+
+			"last-used timer: stop it with StopLastUsed in t.Cleanup)",
 			live, len(dbs), worldReleaseWait)
 	}
 }
