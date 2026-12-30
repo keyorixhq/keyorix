@@ -392,7 +392,7 @@ func acquireDatabaseLock(cfg *config.Config) (*serverguard.Exclusive, error) {
 		if !isPostgresStorage(cfg) && errors.As(err, &lockFileErr) {
 			return nil, fmt.Errorf("cannot open the server lock file: %s: %v — admin commands must not run concurrently with a server, and this file is how they tell; make it readable and writable by the user running this command (the same user the server runs as), or pass --force if you are certain no server is running", lockFileErr.Path, lockFileErr.Err)
 		}
-		return nil, fmt.Errorf("cannot connect to the database to check for a running server: %v — admin commands must not run concurrently with a server, but this could not be verified; pass --force if you are certain this is safe", err)
+		return nil, fmt.Errorf("cannot connect to the database to check for a running server: %v — admin commands must not run concurrently with a server, but this could not be verified. Check storage.database (the DSN or host, port and credentials) and that the database is reachable from this host, then run the command again", err)
 	}
 	stopOnLostDatabaseLock(lock)
 	return lock, nil
