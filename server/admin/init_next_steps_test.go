@@ -7,10 +7,33 @@ package admin
 import (
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPrintInitNextSteps_OrderAndRecoveryKey(t *testing.T) {
-	out, err := captureStdout(t, func() error { printInitNextSteps(); return nil })
+	for _, rk := range []recoveryKeyStep{recoveryKeyNotRun, recoveryKeyNoTerminal} {
+		checkInitNextSteps(t, rk)
+	}
+}
+
+// A key init stored, or found, is not a next step.
+func TestPrintInitNextSteps_NoRotateStepOnceAKeyExists(t *testing.T) {
+	for _, rk := range []recoveryKeyStep{recoveryKeyStored, recoveryKeyExists} {
+		out, err := captureStdout(t, func() error { printInitNextSteps(rk); return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "admin recovery-key rotate") {
+			t.Fatalf("step %d: next steps still name rotate:\n%s", rk, out)
+		}
+	}
+}
+
+func checkInitNextSteps(t *testing.T, rk recoveryKeyStep) {
+	t.Helper()
+	out, err := captureStdout(t, func() error { printInitNextSteps(rk); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,9 +53,22 @@ func TestPrintInitNextSteps_OrderAndRecoveryKey(t *testing.T) {
 		}
 		last = i
 	}
-	// admin init does not create the recovery key (it needs the database), so the
-	// text must say recover-admin is unusable until the key exists.
+	// When init did not create the recovery key, the text must say
+	// recover-admin is unusable until the key exists.
 	if !strings.Contains(out, "'admin recover-admin' cannot be used until then") {
 		t.Fatalf("next steps do not say recover-admin is unusable before the recovery key exists:\n%s", out)
 	}
+}
+
+// The step-4 line names rotate's own no-terminal refusal and, in a container,
+// the path rule refuseContainerLocalDestination enforces: a relative path is
+// what that rule refuses, and the example the hint gives is absolute.
+func TestRecoveryKeyNextStep_MatchesRotateRefusals(t *testing.T) {
+	assert.Contains(t, recoveryKeyNextStep(false), recoveryKeyNoTerminalHint)
+	assert.Contains(t, recoveryKeyNextStep(true), containerRecoveryKeyFileHint)
+	assert.Contains(t, containerRecoveryKeyFileHint, "--recovery-key-file /recovery/")
+	setInContainer(t, true)
+	err := refuseContainerLocalDestination("relative-sheet.txt", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is relative")
 }

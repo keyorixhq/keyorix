@@ -1130,9 +1130,11 @@ by planting a debug leak into `runSecretCreate`, confirming the test caught it, 
 `TestSecretGet_ShowValueOnlyReachesStdout` and `TestSecretGet_DefaultHidesValue` cover the
 `get`/`--show-value` value-hiding parity the old CLI has (value hidden by default,
 `include_value` never sent unless `--show-value`, decrypted value only ever reaches stdout).
-`TestWarnInsecureFlag_NeverPrintsTheValue` covers the shared `--value`-is-insecure warning path
-that every mutating secret command with a `--value` flag reuses — it names the flag, never
-prints the flag's value.
+`TestWarnInsecureFlag_NeverPrintsTheValue` covers the shared insecure-flag warning
+(`warnInsecureFlag`, `cli/cmd/secret.go`) that every command with a refused secret flag
+reuses — it names the flag, never prints the flag's value. By default `--value` is refused
+(usage error, exit 2); the warning is what `KEYORIX_ALLOW_INSECURE_SECRET_FLAGS=1` downgrades
+the refusal to (`cli/cmd/secretflags.go`, `TestRefusedSecretFlagsAreRefused`).
 
 Verified: `go build`/`go vet`/`go test ./...` clean for both `cli` (depguard green) and the main
 module's `server/http/handlers` + `.../contracttest` packages; `gosec -severity medium` and

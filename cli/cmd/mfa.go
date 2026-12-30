@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -110,9 +109,8 @@ func runMFAEnroll(cmd *cobra.Command, args []string) error {
 }
 
 func runMFAActivate(cmd *cobra.Command, args []string) error {
-	if cmd.Flags().Changed("code") || cmd.Flags().Changed("password") {
-		fmt.Fprintln(os.Stderr, "Warning: --code/--password are visible in your shell history and to other processes on this machine (ps/proc) -- prefer the interactive prompts.")
-	}
+	warnInsecureFlag(cmd, "code", "set KEYORIX_MFA_CODE (or KEYORIX_MFA_CODE_FILE), or omit it to be prompted instead.")
+	warnInsecureFlag(cmd, "password", "set KEYORIX_PASSWORD (or KEYORIX_PASSWORD_FILE), or omit it to be prompted instead.")
 
 	store, err := resolveCredStore()
 	if err != nil {
@@ -199,9 +197,7 @@ func promptMFAStepUpCode() (string, error) {
 }
 
 func runMFAStepUp(cmd *cobra.Command, args []string) error {
-	if cmd.Flags().Changed("code") {
-		fmt.Fprintln(os.Stderr, "Warning: --code is visible in your shell history and to other processes on this machine (ps/proc) -- prefer the interactive prompt.")
-	}
+	warnInsecureFlag(cmd, "code", "set KEYORIX_MFA_CODE (or KEYORIX_MFA_CODE_FILE), or omit it to be prompted instead.")
 
 	store, err := resolveCredStore()
 	if err != nil {

@@ -1,0 +1,2 @@
+### Documentation
+- **`docs/migrate-from-cloud.md` states what `aws|gcp|azure` report.** A new "Reading the result of a run" section says the `--apply` summary counts written items (a failed write is under `error`), that failed items are listed and the run ends on `N items failed, M written` with a non-zero exit, and that a dry run with plan errors exits non-zero; the source is not to be decommissioned until a re-run ends on `0 error`.

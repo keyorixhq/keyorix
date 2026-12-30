@@ -1,0 +1,3 @@
+### Testing
+- **The storage fault sweep now catches a refused passkey re-authentication or MFA step-up that keeps its grant.** Before, a run where such a request was refused but its re-authentication grant and session mark stayed in place looked like the fault-free run and passed. The sweep now fails it unless the grant was consumed.
+- **The passkey login fault rows now pin the decided outcome.** A storage panic while creating the session after a verified passkey must be answered exactly like a failed assertion. A panic while reading the user's roles or permissions must leave no session and exactly one failed `auth.login_error` audit record.

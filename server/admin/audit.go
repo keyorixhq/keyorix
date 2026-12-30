@@ -40,7 +40,7 @@ func runAdminAudit(cmd *cobra.Command, args []string) error {
 	if cfg.Storage.Type == "" {
 		cfg.Storage.Type = "local"
 	}
-	if _, err := cfg.EnforceSecretFilePermissions(); err != nil {
+	if _, err := enforceSecretFilePermissionsOffline(cfg); err != nil {
 		return fmt.Errorf("secret file security: %w", err)
 	}
 	lock, err := acquireDatabaseLock(cfg)

@@ -123,6 +123,7 @@ func init() {
 	f.StringVar(&initCerts.byoCA, "byo-ca-bundle-file", "", "byo: CA bundle the certificate must chain to (empty = this machine's system CAs)")
 	f.StringVar(&initCerts.acmeEmail, "acme-email", "", "acme: contact e-mail registered with the ACME CA")
 	f.StringVar(&initCerts.acmeDirectory, "acme-directory-url", "", "acme: directory URL of an internal ACME CA (empty = Let's Encrypt)")
+	addRecoveryKeyFlags(initCmd, &initRecoveryKeyFlags)
 }
 
 func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cognitive complexity 17, suppress go:S3776
@@ -147,6 +148,11 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 	}
 
 	if err := validateInitStorageType(initStorageType); err != nil {
+		return err
+	}
+	// Before anything is written, like rotate: a refused flag leaves no file behind.
+	recipient, err := checkRecoveryKeyFlags("init", initRecoveryKeyFlags, cmd.OutOrStdout(), cmd.ErrOrStderr())
+	if err != nil {
 		return err
 	}
 
@@ -229,6 +235,20 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 		return err
 	}
 
+	// The recovery key, last (ADR-108 Amendment 1, T7): on SQLite the write
+	// above created the schema. PostgreSQL is left alone until 'admin migrate',
+	// which runs this step after it creates the schema.
+	rk := recoveryKeyNotRun
+	if (setupAll || initDatabaseOnly) && (cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite") {
+		rk, err = installRecoveryKey(cfg, cmd.InOrStdin(), cmd.OutOrStdout(), initRecoveryKeyFlags, recipient)
+		if err != nil {
+			return fmt.Errorf("init completed, but no recovery key was stored: %w", err)
+		}
+	} else if initRecoveryKeyFlags.any() {
+		fmt.Println("note: --recovery-key-file, --recipient and --output were not used: init creates the recovery key only in its " +
+			"database step on SQLite. On PostgreSQL pass them to 'keyorix-server admin migrate', which creates the schema and then the key.")
+	}
+
 	fmt.Println("\nKeyorix system initialization completed successfully.")
 	fmt.Printf("Config file: %s\n", configPath)
 	if cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite" {
@@ -236,7 +256,7 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 			"and run 'keyorix-server admin init --storage-type postgres' in a fresh directory (or set storage.type: postgres and "+
 			"storage.database.dsn in the config BEFORE the steps below).\n", filepath.Base(cfg.Storage.Database.Path))
 	}
-	printInitNextSteps()
+	printInitNextSteps(rk)
 
 	return nil
 }
@@ -294,12 +314,19 @@ func databaseHasAuditSchema(cfg *config.Config) (bool, error) {
 // printInitNextSteps lists what to run after `admin init`, in the order that works:
 // the schema is created before the setup is validated, and the recovery key is
 // generated before the server's first start (it warns at every start until one exists).
-func printInitNextSteps() {
+// rk is what init's recovery-key step did: a stored or existing key is no step.
+func printInitNextSteps(rk recoveryKeyStep) {
 	fmt.Println("Next, in this order (add --config <path> to each if you did not use the default keyorix.yaml):")
 	fmt.Println("  1. 'keyorix-server admin encryption init'  generate encryption keys (required before the server can start)")
 	fmt.Println("  2. 'keyorix-server admin migrate'  create the database schema")
 	fmt.Println("  3. 'keyorix-server admin validate --posture'  check the setup")
-	fmt.Println("  4. 'keyorix-server admin recovery-key rotate'  create the admin recovery key (shown once; the server warns at every start until one exists, and 'admin recover-admin' cannot be used until then)")
+	switch rk {
+	case recoveryKeyStored, recoveryKeyExists:
+	case recoveryKeyNoTerminal:
+		fmt.Println("  4. " + recoveryKeyNextStep(ceremonyInContainer()) + " The server warns at every start until one exists, and 'admin recover-admin' cannot be used until then")
+	default:
+		fmt.Println("  4. 'keyorix-server admin recovery-key rotate'  create the admin recovery key unless 'admin migrate' created it on a terminal (shown once; the server warns at every start until one exists, and 'admin recover-admin' cannot be used until then)")
+	}
 	fmt.Println("Also available: 'keyorix-server admin audit' to check file permissions")
 }
 
