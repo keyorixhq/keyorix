@@ -75,8 +75,8 @@ func TestPurgeAuditLogs_ReplicaMintBetweenSealLoadAndAnchor(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, int64(3), r.DeletedCount)
 		assert.Equal(t, minted.Fingerprint, purger.AuditDeploymentFingerprint(), "the purge adopted the minted id")
-		requireBoundAnchor(t, w, minted.Fingerprint)
 		w.verify(true, true)
+		requireBoundAnchor(t, w, minted.Fingerprint)
 	})
 }
 
@@ -113,8 +113,8 @@ func TestPurgeAuditLogs_ReplicaMintInsidePurgeTransactionPostgres(t *testing.T) 
 		require.NoError(t, res.ErrB)
 		require.True(t, minted.Minted)
 		require.Equal(t, int64(3), purged.DeletedCount)
-		requireBoundAnchor(t, w, minted.Fingerprint)
 		w.verify(true, true)
+		requireBoundAnchor(t, w, minted.Fingerprint)
 	})
 }
 
@@ -179,7 +179,7 @@ func TestPurgeAuditLogs_ReplicaPurgeHeldBackByOtherReplicasMintPostgres(t *testi
 		require.NoError(t, purgeErr)
 		require.Equal(t, int64(3), purged.DeletedCount)
 		require.True(t, b.Minted)
-		requireBoundAnchor(t, w, b.Fingerprint)
 		w.verify(true, true)
+		requireBoundAnchor(t, w, b.Fingerprint)
 	})
 }
