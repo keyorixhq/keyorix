@@ -53,7 +53,7 @@ security:
 	if !strings.Contains(logged, "Database reachability check skipped") {
 		t.Fatalf("test premise broken: the skip warning is not in the log: %q", logged)
 	}
-	for _, line := range strings.Split(logged, "\n") {
+	for line := range strings.SplitSeq(logged, "\n") {
 		if !strings.Contains(line, "Startup validation passed") {
 			continue
 		}
