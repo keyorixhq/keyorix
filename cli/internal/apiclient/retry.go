@@ -163,7 +163,7 @@ func requestMayBeRepeated(req *http.Request) bool {
 		strings.Contains(p, "passkey") || strings.Contains(p, "stepup") || strings.Contains(p, "recovery-code") {
 		return false
 	}
-	for _, seg := range strings.Split(p, "/") {
+	for seg := range strings.SplitSeq(p, "/") {
 		switch seg {
 		case "login", "logout", "refresh", "setup", "sso", "oidc", "saml", "totp":
 			return false

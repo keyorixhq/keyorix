@@ -76,7 +76,7 @@ func do(t *testing.T, method, url, body string) (*http.Response, string) {
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, url, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp, string(b)
 }
@@ -315,7 +315,7 @@ func TestRetrySkipsBodyThatCannotBeReplayed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 429 || n.Load() != 1 {
 		t.Fatalf("status %d after %d requests: a body that cannot be sent again must not be retried", resp.StatusCode, n.Load())
 	}
@@ -334,7 +334,7 @@ func TestRetryWaitEndsWithTheContext(t *testing.T) {
 	start := time.Now()
 	resp, err := NewHardenedHTTPClient().Do(req)
 	if resp != nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v, want context canceled", err)
