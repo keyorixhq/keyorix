@@ -21,6 +21,48 @@ const (
 	statusPass = "✅"
 )
 
+// Names of the checks a ValidationResult can report as skipped.
+const (
+	checkEncryptionKeys       = "encryption keys"
+	checkDatabaseReachability = "database reachability"
+)
+
+// SkippedCheck is a validation check that did not run, and why.
+type SkippedCheck struct {
+	Check  string
+	Reason string
+}
+
+// skipped reports whether the named check is in result.Skipped.
+func (r *ValidationResult) skipped(check string) bool {
+	return slices.ContainsFunc(r.Skipped, func(s SkippedCheck) bool { return s.Check == check })
+}
+
+// PassSummary is the one line boot logs when validation found nothing to
+// refuse. It names only the checks that ran and lists the skipped ones with
+// their reason, so a skipped database check is never reported as passed.
+func (r *ValidationResult) PassSummary() string {
+	ran := []string{"config"}
+	if r.PermissionsChecked {
+		ran = append(ran, "file permissions")
+	}
+	if r.EncryptionChecked {
+		ran = append(ran, checkEncryptionKeys)
+	}
+	if r.DatabaseChecked && !r.skipped(checkDatabaseReachability) {
+		ran = append(ran, "database")
+	}
+	s := "Startup validation passed (" + strings.Join(ran, ", ") + ")."
+	if len(r.Skipped) > 0 {
+		parts := make([]string, 0, len(r.Skipped))
+		for _, sk := range r.Skipped {
+			parts = append(parts, sk.Check+" ("+sk.Reason+")")
+		}
+		s += " Not verified, skipped: " + strings.Join(parts, "; ") + "."
+	}
+	return s
+}
+
 // ValidationResult contains the results of startup validation
 type ValidationResult struct {
 	ConfigValid   bool
@@ -39,6 +81,12 @@ type ValidationResult struct {
 	PermissionsChecked bool
 	EncryptionChecked  bool
 	DatabaseChecked    bool
+	// Skipped lists the checks that were reached but could not run (the
+	// database is only reached over the network, there is no key file to read),
+	// each with the reason. Their *OK field is true by convention, so a summary
+	// that reports a pass must read this list: "passed" never covers a check
+	// that did not run. The Warnings carry the same facts as log lines.
+	Skipped []SkippedCheck
 	// PermissionsIssue is what the file-permission check found, whether it
 	// then failed validation or was tolerated by
 	// security.allow_unsafe_file_permissions (in which case validation carries
@@ -184,6 +232,7 @@ func validateStartup(configPath string, forceAutoFix, tolerateUnprovisionedKeys,
 	} else {
 		result.EncryptionOK = true
 		result.Warnings = append(result.Warnings, "Encryption is disabled")
+		result.Skipped = append(result.Skipped, SkippedCheck{checkEncryptionKeys, "storage.encryption.enabled is false"})
 	}
 
 	result.DatabaseChecked = true
@@ -638,9 +687,13 @@ func validateDatabase(cfg *config.Config, result *ValidationResult) error {
 	switch cfg.Storage.Type {
 	case "remote":
 		result.Warnings = append(result.Warnings, "Database reachability check skipped: storage.type is \"remote\" (network client, not a local file)")
+		result.Skipped = append(result.Skipped, SkippedCheck{checkDatabaseReachability,
+			"storage.type is remote: the remote server is not contacted by this check"})
 		return nil
 	case "postgres", "postgresql":
 		result.Warnings = append(result.Warnings, "Database reachability check skipped: storage.type is \"postgres\" (network connection, not a local file)")
+		result.Skipped = append(result.Skipped, SkippedCheck{checkDatabaseReachability,
+			"storage.type is postgres: the database is first reached when the server connects, and an unreachable one ends boot with exit 75"})
 		return nil
 	}
 
@@ -650,6 +703,7 @@ func validateDatabase(cfg *config.Config, result *ValidationResult) error {
 	dbFile, isRealFile := sqlitepath.DatabaseFile(rawPath)
 	if rawPath != "" && !isRealFile {
 		result.Warnings = append(result.Warnings, "Database reachability check skipped: storage.database.path names an in-memory database, not a file")
+		result.Skipped = append(result.Skipped, SkippedCheck{checkDatabaseReachability, "in-memory database: there is no file to reach"})
 		return nil
 	}
 	if isRealFile {
@@ -682,7 +736,9 @@ func PrintValidationResult(result *ValidationResult) {
 	fmt.Println("============================")
 
 	printStatus := func(name string, ok bool) {
-		if ok {
+		if ok && name == "Database" && result.skipped(checkDatabaseReachability) {
+			fmt.Printf("%-13s: SKIPPED (reachability not checked)\n", name)
+		} else if ok {
 			fmt.Printf("%-13s: %s\n", name, statusPass)
 		} else {
 			fmt.Printf("%-13s: %s\n", name, statusFail)
@@ -711,6 +767,14 @@ func PrintValidationResult(result *ValidationResult) {
 	}
 
 	if result.ConfigValid && result.PermissionsOK && result.EncryptionOK && result.DatabaseOK {
+		if len(result.Skipped) > 0 {
+			names := make([]string, 0, len(result.Skipped))
+			for _, sk := range result.Skipped {
+				names = append(names, sk.Check)
+			}
+			fmt.Printf("\n🎉 All validations that ran passed (skipped: %s).\n", strings.Join(names, ", "))
+			return
+		}
 		fmt.Println("\n🎉 All validations passed!")
 	} else {
 		fmt.Println("\n⚠️  Some validations failed. Please review the output above.")
