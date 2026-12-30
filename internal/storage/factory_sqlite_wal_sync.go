@@ -215,12 +215,19 @@ func (s *sqliteWALSyncer) deadline() time.Duration {
 // closed to strict at once. The task starts no further fsync while it hangs
 // (each call returns errSQLiteWALSyncStalled without a log line). If it
 // returns later, see finishStalled.
+//
+// A tick that finds nothing pending or whose fsync succeeds within the
+// deadline is reported to the tracker (TickCompleted): the commit path fails
+// closed to strict while a pending NORMAL commit waits longer than
+// store.SQLiteWALSyncTickStallIntervals intervals for a tick, and only an
+// on-time tick lifts that again.
 func (s *sqliteWALSyncer) syncIfPending() error {
 	if s.inFlightSince.Load() != 0 {
 		return errSQLiteWALSyncStalled
 	}
 	target, pending := s.tracker.Pending()
 	if !pending {
+		s.tracker.TickCompleted()
 		return nil
 	}
 	started := time.Now()
@@ -239,6 +246,7 @@ func (s *sqliteWALSyncer) syncIfPending() error {
 			return err
 		}
 		s.recordSuccess(target)
+		s.tracker.TickCompleted()
 		return nil
 	case <-timer.C:
 		s.recordStall(started)
@@ -265,7 +273,7 @@ func (s *sqliteWALSyncer) recordFailure(err error) {
 	n := s.countFailure()
 	log.Printf("ERROR: storage: audit_sync_interval: fsync of the SQLite -wal file failed (%d in a row): %v; "+
 		"read-audit rows committed since the last sync are not yet durable", n, err)
-	if n >= sqliteWALSyncFailClosedAfter && !s.tracker.FailedClosed() {
+	if n >= sqliteWALSyncFailClosedAfter && !s.tracker.FailedClosedUntilRestart() {
 		s.tracker.FailClosedToStrict()
 		log.Printf("ERROR: storage: audit_sync_interval: %d fsync failures in a row: audit durability fails closed "+
 			"to strict until restart (every audit commit now waits for its own disk sync; ADR-112 Amendment 8)", n)
@@ -398,6 +406,7 @@ func startSQLiteWALSync(ls *store.LocalStorage, readDB *gorm.DB, interval time.D
 		return fmt.Errorf("audit_sync_interval: cannot locate the SQLite -wal file: %w", err)
 	}
 	s := newSQLiteWALSyncer(walPath, interval, tracker)
+	tracker.ArmTickStall(interval)
 	unregister := auditsync.Register(s.status)
 	tracker.SetStop(func() error {
 		defer unregister()

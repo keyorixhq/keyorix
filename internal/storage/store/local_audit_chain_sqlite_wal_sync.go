@@ -6,9 +6,27 @@
 package store
 
 import (
+	"log"
 	"sync"
 	"sync/atomic"
+	"time"
 )
+
+// SQLiteWALSyncTickStallIntervals is how many audit_sync_interval periods the
+// oldest pending NORMAL commit may wait for the sync task before audit fails
+// closed to strict (ADR-112 Amendment 8, note of 2026-12-30): one interval
+// for its tick to come plus the three intervals one fsync may take
+// (sqliteWALSyncDeadlineIntervals in internal/storage, which pins the
+// relation). On time, no commit gets older than that, so only a tick that is
+// late or missing (a starved scheduler, a stuck task goroutine) reaches it.
+const SQLiteWALSyncTickStallIntervals = 4
+
+// pendingNormalCommit is one NORMAL commit not yet known to be durable: its
+// number in the committed count and when it was counted (sinceBase).
+type pendingNormalCommit struct {
+	n  uint64
+	at int64
+}
 
 // SQLiteWALSyncTracker counts the audit batches committed on the read-audit
 // connection (ls.sqliteReadAuditDB) and how many of them are known to be on
@@ -41,13 +59,36 @@ type SQLiteWALSyncTracker struct {
 	// audit at strict until it restarts (see FailClosedToStrict).
 	failedClosed atomic.Bool
 
+	// Tick-stall detection (ArmTickStall). The sync task cannot notice that
+	// its own tick is late, so the commit path checks it: FailedClosed reports
+	// true while the oldest pending NORMAL commit is older than tickStall,
+	// until a tick completes on time (TickCompleted). 0 = not armed.
+	tickStall  atomic.Int64 // nanoseconds
+	lastTickAt atomic.Int64 // sinceBase of the last completed tick
+	tickStuck  atomic.Bool
+	// now is the tracker's clock: time.Now, or a test's logical clock
+	// (SetClockForTest, set before the tracker is used). Times are kept as
+	// offsets from base (sinceBase), so time.Now's monotonic reading is used
+	// and a step of the wall clock neither hides nor fakes a stall.
+	now  func() time.Time
+	base time.Time
+	// pendMu guards pendAt: the NORMAL commits counted since arming and not
+	// yet known durable, oldest first. Never held across I/O.
+	pendMu sync.Mutex
+	pendAt []pendingNormalCommit
+
 	stopMu sync.Mutex
 	stop   func() error
 }
 
 // newSQLiteWALSyncTracker returns a tracker with nothing pending.
 func newSQLiteWALSyncTracker() *SQLiteWALSyncTracker {
-	return &SQLiteWALSyncTracker{}
+	return &SQLiteWALSyncTracker{now: time.Now, base: time.Now()}
+}
+
+// sinceBase is the tracker's clock as nanoseconds since base.
+func (t *SQLiteWALSyncTracker) sinceBase() int64 {
+	return int64(t.now().Sub(t.base))
 }
 
 // beforeAuditCommit returns the mark a FULL batch passes to afterAuditCommit:
@@ -67,12 +108,38 @@ func (t *SQLiteWALSyncTracker) afterAuditCommit(normal bool, mark uint64, err er
 		return
 	}
 	if normal {
-		t.committed.Add(1)
+		n := t.committed.Add(1)
+		if t.tickStall.Load() > 0 {
+			t.notePending(n)
+		}
 		return
 	}
 	if err == nil {
 		t.MarkSynced(mark)
 	}
+}
+
+// notePending records when NORMAL commit n was counted. A commit a fsync
+// already covered (MarkSynced ran between its count and this call) is not
+// recorded: MarkSynced trims under pendMu after it moves synced, so either
+// this call sees the new synced count or the trim runs after it.
+func (t *SQLiteWALSyncTracker) notePending(n uint64) {
+	t.pendMu.Lock()
+	defer t.pendMu.Unlock()
+	if n <= t.synced.Load() {
+		return
+	}
+	t.pendAt = append(t.pendAt, pendingNormalCommit{n: n, at: t.sinceBase()})
+}
+
+// trimPending drops the recorded commits up to synced. Caller holds pendMu.
+func (t *SQLiteWALSyncTracker) trimPending() {
+	synced := t.synced.Load()
+	i := 0
+	for i < len(t.pendAt) && t.pendAt[i].n <= synced {
+		i++
+	}
+	t.pendAt = t.pendAt[i:]
 }
 
 // Pending returns the committed count to pass to MarkSynced after a
@@ -88,10 +155,95 @@ func (t *SQLiteWALSyncTracker) Pending() (target uint64, pending bool) {
 func (t *SQLiteWALSyncTracker) MarkSynced(target uint64) {
 	for {
 		cur := t.synced.Load()
-		if target <= cur || t.synced.CompareAndSwap(cur, target) {
+		if target <= cur {
 			return
 		}
+		if t.synced.CompareAndSwap(cur, target) {
+			break
+		}
 	}
+	t.pendMu.Lock()
+	t.trimPending()
+	t.pendMu.Unlock()
+}
+
+// ArmTickStall starts tick-stall detection for a task that ticks every
+// interval: from now on, an audit batch that would commit on the NORMAL
+// connection while the oldest pending NORMAL commit is older than
+// SQLiteWALSyncTickStallIntervals intervals commits on the FULL pool instead
+// (FailedClosed). The sync task calls it once, before its first tick.
+func (t *SQLiteWALSyncTracker) ArmTickStall(interval time.Duration) {
+	if interval <= 0 {
+		return
+	}
+	t.lastTickAt.Store(t.sinceBase())
+	t.tickStall.Store(int64(SQLiteWALSyncTickStallIntervals * interval))
+}
+
+// TickCompleted records that the sync task finished a tick: nothing was
+// pending, or its fsync returned success within the fsync deadline. A tick
+// that follows the previous completed one within the stall deadline is on
+// time, and only an on-time tick lifts a tick stall: the first, late tick
+// after a stall does not, so NORMAL comes back one healthy tick later.
+func (t *SQLiteWALSyncTracker) TickCompleted() {
+	d := t.tickStall.Load()
+	if d == 0 {
+		return
+	}
+	now := t.sinceBase()
+	prev := t.lastTickAt.Swap(now)
+	if now-prev > d || !t.tickStuck.Load() {
+		return
+	}
+	if t.tickStuck.CompareAndSwap(true, false) {
+		log.Print("SECURITY: storage: audit_sync_interval: the -wal sync task ticked on time again; successful " +
+			"read audits commit on the synchronous=NORMAL connection again (ADR-112 Amendment 8)")
+	}
+}
+
+// tickStalled reports whether the sync task's tick is late: set when the
+// oldest pending NORMAL commit is older than the stall deadline, and kept
+// until TickCompleted sees an on-time tick. It logs one SECURITY line when it
+// becomes set.
+func (t *SQLiteWALSyncTracker) tickStalled() bool {
+	if t.tickStuck.Load() {
+		return true
+	}
+	d := t.tickStall.Load()
+	if d == 0 {
+		return false
+	}
+	t.pendMu.Lock()
+	t.trimPending()
+	havePending := len(t.pendAt) > 0
+	var oldest int64
+	if havePending {
+		oldest = t.pendAt[0].at
+	}
+	t.pendMu.Unlock()
+	if !havePending {
+		return false
+	}
+	age := t.sinceBase() - oldest
+	if age <= d {
+		return false
+	}
+	if t.tickStuck.CompareAndSwap(false, true) {
+		log.Printf("SECURITY: storage: audit_sync_interval: a read audit committed on the synchronous=NORMAL "+
+			"connection has waited %s for the -wal sync task (stall deadline %s, %d intervals): its tick is late "+
+			"or missing (a starved scheduler?); audit commits now wait for their own disk sync (strict) until the "+
+			"task ticks on time again (ADR-112 Amendment 8)",
+			time.Duration(age).Round(time.Millisecond), time.Duration(d), SQLiteWALSyncTickStallIntervals)
+	}
+	return true
+}
+
+// SetClockForTest replaces the tracker's clock with now (a logical clock).
+// Test-only, exported for internal/storage's factory-level tests; call it
+// before the tracker is used.
+func (t *SQLiteWALSyncTracker) SetClockForTest(now func() time.Time) {
+	t.now = now
+	t.base = now()
 }
 
 // Counts returns the NORMAL commits counted so far and how many of them are
@@ -101,15 +253,27 @@ func (t *SQLiteWALSyncTracker) Counts() (committed, synced uint64) {
 }
 
 // FailClosedToStrict stops every later audit batch from using the NORMAL
-// connection, until the process restarts. The sync task calls it after
+// connection, until the process restarts (FailedClosedUntilRestart). The sync task calls it after
 // repeated sync failures: if the -wal file cannot be synced, NORMAL commits
 // would have no bound at all, and a FULL commit fails loudly instead.
 func (t *SQLiteWALSyncTracker) FailClosedToStrict() {
 	t.failedClosed.Store(true)
 }
 
-// FailedClosed reports whether FailClosedToStrict has been called. nil-safe.
+// FailedClosed reports whether audit batches must not use the NORMAL
+// connection now: FailClosedToStrict has been called, or the sync task's tick
+// is stalled (tickStalled). auditBatchDB asks it before every batch. nil-safe.
 func (t *SQLiteWALSyncTracker) FailedClosed() bool {
+	if t == nil {
+		return false
+	}
+	return t.failedClosed.Load() || t.tickStalled()
+}
+
+// FailedClosedUntilRestart reports whether FailClosedToStrict has been
+// called; unlike FailedClosed it ignores a tick stall, which lifts on its own.
+// nil-safe.
+func (t *SQLiteWALSyncTracker) FailedClosedUntilRestart() bool {
 	return t != nil && t.failedClosed.Load()
 }
 
