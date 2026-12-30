@@ -147,7 +147,7 @@ func (c *KeyorixCore) scimRemovableMembers(ctx context.Context, ids []uint) ([]u
 
 // scimMembersRefused is the refusal for member ids the group sync may not add.
 func scimMembersRefused(rejected []uint) error {
-	return fmt.Errorf("%s: %w (rejected member id(s): %v)", i18n.T("ErrorNotAuthorized", nil), ErrSCIMMemberNotManaged, rejected)
+	return permissionDeniedf("%s: %w (rejected member id(s): %v)", i18n.T("ErrorNotAuthorized", nil), ErrSCIMMemberNotManaged, rejected)
 }
 
 // SCIMGroupState is a SCIM group as its own write left it: the group row and its
@@ -682,7 +682,7 @@ func (c *KeyorixCore) scimRemovesAMember(ctx context.Context, groupID uint, ids 
 func (c *KeyorixCore) refuseAddToAdminGroup(ctx context.Context, groupID uint) error {
 	confers, err := c.idpGroupConfersAdminVerdict(ctx, groupID)
 	if confers {
-		return fmt.Errorf("%s: %w", i18n.T("ErrorNotAuthorized", nil), ErrSCIMGroupConfersAdmin)
+		return permissionDeniedf("%s: %w", i18n.T("ErrorNotAuthorized", nil), ErrSCIMGroupConfersAdmin)
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)

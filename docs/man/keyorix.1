@@ -1705,13 +1705,19 @@ Project name (or set KEYORIX_PROJECT)
 \fB\-\-role\fR \fIstring\fR
 Intended project role (required)
 .SS keyorix legal\-hold
-Deployment\-wide legal hold \(em block purges to preserve records (A.5.34)
+Deployment\-wide legal hold \(em block retention purges and the JIT\-expiry sweep (A.5.34)
 .PP
-Place or lift a litigation/investigation hold. While a hold is active, the audit\-log retention purge, the soft\-delete retention purge, the data\-retention purge (compliance records) and the JIT\-expiry sweep (expired shares and role grants) are blocked from hard\-deleting records, so data subject to legal hold is preserved. Operational state is not held: login\-attempt (rate\-limit) rows and MFA step\-up grants are still pruned.
+Place or lift a litigation/investigation hold. While a hold is active, these jobs refuse to hard\-delete records, so data subject to legal hold is preserved: \- audit\-log retention purge \- soft\-delete retention purge (users, projects, environments, secrets) \- data\-retention purge (compliance records) \- JIT\-expiry sweep (expired role grants and shares)
+.PP
+Operational state is not held and is still cleaned up: \- login\-attempt (rate\-limit) pruning \- MFA step\-up grant pruning \- password\-history trimming when a user changes their password
+.PP
+Session expiry is not affected, and expired role grants and shares stop authorizing on expiry; the hold only keeps their rows.
 .PP
 Usage: \fBkeyorix legal\-hold [command]\fR
 .SS keyorix legal\-hold lift
-Lift the active legal hold (resume purges)
+Lift the active legal hold (resume the held jobs)
+.PP
+Lift the active legal hold. These jobs resume on their next tick and may then hard\-delete records that were past their retention while the hold was active: \- audit\-log retention purge \- soft\-delete retention purge (users, projects, environments, secrets) \- data\-retention purge (compliance records) \- JIT\-expiry sweep (expired role grants and shares)
 .PP
 Usage: \fBkeyorix legal\-hold lift [flags]\fR
 .PP
@@ -1729,7 +1735,11 @@ Why the hold is lifted (required, recorded for audit)
 \fB\-\-yes\fR
 Skip the confirmation prompt
 .SS keyorix legal\-hold place
-Place a legal hold (block all purges until lifted)
+Place a legal hold (blocks retention purges and the JIT\-expiry sweep until lifted)
+.PP
+Place the deployment\-wide legal hold. Until it is lifted these jobs refuse to hard\-delete records: \- audit\-log retention purge \- soft\-delete retention purge (users, projects, environments, secrets) \- data\-retention purge (compliance records) \- JIT\-expiry sweep (expired role grants and shares)
+.PP
+Not held, still cleaned up: \- login\-attempt (rate\-limit) pruning \- MFA step\-up grant pruning \- password\-history trimming when a user changes their password
 .PP
 Usage: \fBkeyorix legal\-hold place [flags]\fR
 .PP
@@ -1745,6 +1755,8 @@ Flags:
 Why the hold is placed (required, recorded for audit)
 .SS keyorix legal\-hold status
 Show whether a legal hold is active
+.PP
+Show whether the deployment\-wide legal hold is active. While it is, these jobs refuse to hard\-delete records: \- audit\-log retention purge \- soft\-delete retention purge (users, projects, environments, secrets) \- data\-retention purge (compliance records) \- JIT\-expiry sweep (expired role grants and shares)
 .PP
 Usage: \fBkeyorix legal\-hold status\fR
 .PP
@@ -2508,8 +2520,8 @@ Usage: \fBkeyorix pat create [flags]\fR
 Examples:
 .PP
 .nf
-# A read\-only token for one project, valid until the end of the year
-keyorix pat create \-\-name ci\-readonly \-\-scope secrets.read \-\-project\-id 3 \-\-expires 2026\-12\-31
+# A read\-only token for one project; replace <YYYY\-MM\-DD> with a date in the future
+keyorix pat create \-\-name ci\-readonly \-\-scope secrets.read \-\-project\-id 3 \-\-expires <YYYY\-MM\-DD>
 .fi
 .PP
 Flags:
@@ -3254,7 +3266,7 @@ Output format: table, json or yaml (default table)
 .SS keyorix request review
 Approve or reject a pending access request
 .PP
-Resolve a pending access request (admin\-driven). Approving grants the role at the project scope (\-\-role overrides the suggested role); rejecting records a \-\-reason.
+Resolve a pending access request (admin\-driven). Approving grants the role at the project scope (\-\-role overrides the suggested role and is required when the request suggested none); rejecting records a \-\-reason.
 .PP
 Usage: \fBkeyorix request review [flags]\fR
 .PP
@@ -3283,7 +3295,7 @@ Project ID \-\- use this instead of \-\-project when the caller holds no project
 Reason on reject
 .TP
 \fB\-\-role\fR \fIstring\fR
-Role to grant on approve (defaults to the suggested role)
+Role to grant on approve (defaults to the role suggested in the request; required when the request suggests none)
 .TP
 \fB\-\-ttl\fR \fIstring\fR
 Time\-bound the granted role on approve (Go duration, e.g. 4h); empty = permanent

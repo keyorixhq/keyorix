@@ -48,6 +48,12 @@ cannot be exported: keep using the file.
 export KEYORIX_MASTER_PASSWORD_FILE=$PWD/secrets/master_password
 export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
 ./keyorix-server admin init
+```
+
+On a terminal, `admin init` ends with the admin recovery key screen; finish it before
+you paste the next lines, or they are read as answers to it. Then:
+
+```bash
 ./keyorix-server admin encryption init
 ./keyorix-server admin migrate
 ./keyorix-server admin recovery-key rotate   # on a terminal: shows the recovery key ONCE: store it offline

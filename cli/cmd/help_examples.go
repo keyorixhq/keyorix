@@ -185,8 +185,8 @@ keyorix notification channel add secops-mail --type email --email secops@example
 keyorix notification channel update ops-slack --url-file -`,
 
 	"pat cleanup-expired": `keyorix pat cleanup-expired`,
-	"pat create": `# A read-only token for one project, valid until the end of the year
-keyorix pat create --name ci-readonly --scope secrets.read --project-id 3 --expires 2026-12-31`,
+	"pat create": `# A read-only token for one project; replace <YYYY-MM-DD> with a date in the future
+keyorix pat create --name ci-readonly --scope secrets.read --project-id 3 --expires <YYYY-MM-DD>`,
 	"pat hygiene":      `keyorix pat hygiene --days 60`,
 	"pat list":         `keyorix pat list`,
 	"pat list-expired": `keyorix pat list-expired`,

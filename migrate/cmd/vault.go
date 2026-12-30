@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -188,6 +189,11 @@ func runVault(cmd *cobra.Command, _ []string) error {
 	items = append(items, skippedItems...)
 	items = append(items, collided...)
 	items = append(items, built...)
+	// The three groups above arrive in no fixed order (a KV secret's fields come out of a map),
+	// so the plan lines and the report would reorder between runs on identical input. Sorting
+	// by the item's own key makes the output a property of the data. The apply order (built)
+	// is left as planned; only what is printed and reported is sorted.
+	sortItemsByKey(items)
 
 	var reportFile *os.File
 	jsonOut := io.Discard
@@ -236,6 +242,7 @@ func runVault(cmd *cobra.Command, _ []string) error {
 		allResults = append(allResults, plan.Result{Item: item, Ran: false})
 	}
 	allResults = append(allResults, results...)
+	sortResultsByKey(allResults)
 	for _, res := range allResults {
 		if err := w.ResultLine(res); err != nil {
 			return fmt.Errorf("write report: %w", err)
@@ -243,6 +250,28 @@ func runVault(cmd *cobra.Command, _ []string) error {
 	}
 	printJSONEncodedNote(entries)
 	return finishApply(items, allResults)
+}
+
+// sortItemsByKey orders plan items by their human-readable key (Entry.Path, which carries the
+// mount, the secret path and a "#field" suffix), then by the target name and source id so two
+// items sharing a path still order the same way every run. The sort is stable.
+func sortItemsByKey(items []plan.Item) {
+	sort.SliceStable(items, func(i, j int) bool { return itemKeyLess(items[i].Entry, items[j].Entry) })
+}
+
+// sortResultsByKey is sortItemsByKey for apply results (the JSONL report's result lines).
+func sortResultsByKey(results []plan.Result) {
+	sort.SliceStable(results, func(i, j int) bool { return itemKeyLess(results[i].Item.Entry, results[j].Item.Entry) })
+}
+
+func itemKeyLess(a, b plan.Entry) bool {
+	if a.Path != b.Path {
+		return a.Path < b.Path
+	}
+	if a.Name != b.Name {
+		return a.Name < b.Name
+	}
+	return a.SourceID < b.SourceID
 }
 
 // printJSONEncodedNote tells the operator, once, how many Vault fields were not strings and are
