@@ -46,6 +46,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/keyorixhq/keyorix/internal/besteffort"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
@@ -438,8 +439,10 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 		err = c.commitAuditCheckpointWith(ctx, cp, bind, write, func() {
 			// Tests run a retention purge here, after the commit and before
 			// the process takes id; the transaction has committed, so the
-			// hook's error is ignored.
-			_ = c.deploymentMintHook("committed")
+			// hook's error is only logged.
+			besteffort.Run(ctx, "audit-deployment-mint-committed-hook", func() error {
+				return c.deploymentMintHook("committed")
+			})
 			settle(true)
 		})
 	} else if err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error { return write(tx) }); err == nil {
