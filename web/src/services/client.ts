@@ -54,6 +54,11 @@ apiClient.interceptors.request.use(
             }
         }
 
+        // State-changing requests echo the csrf_token cookie as X-CSRF-Token. The
+        // cookie holds a token derived from this session (v1.<key id>.<HMAC of the
+        // session cookie>); the server checks the header against the session, not
+        // against the cookie, so a value that was not issued for this session is
+        // refused with 403. See utils/auth.ts and docs/operator/csrf-session-binding.md.
         const method = interceptorConfig.method?.toLowerCase();
         if (method && CSRF_PROTECTED_METHODS.has(method)) {
             const csrfToken = getCsrfToken();
