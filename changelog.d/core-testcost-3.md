@@ -1,0 +1,2 @@
+### Testing
+- **Fewer schema migrations in the `internal/core` tests.** The test worlds `newCurrentPasswordCore`, `buildFkcWorldWithEncryption`, `newC4World` (SQLite leg), the `core_test` `sqliteDB` and `newCTAReviewSQLite` now start from a per-test-binary migrated schema image instead of running the migration in every world. The kit gains `MigratedSQLiteWith` and `WriteMigratedSQLiteFileWith`, templates keyed by migration (model set), so `AutoMigrate` worlds get the same treatment as `MigrateExisting` worlds. Test code only.
