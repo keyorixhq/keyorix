@@ -2632,7 +2632,7 @@ export interface paths {
         put?: never;
         /**
          * Remove every version of a secret except the current one
-         * @description For a leaked value: rotation stores a new version and keeps the old one, so the old value stays in the database until it is removed here. Hard-deletes all versions but the current one (and their comments), cannot be undone, and records secret.old_versions_purged with the count removed (never a value). Requires secrets.write with the permission to rotate this secret. Backups and archives taken earlier still hold the removed versions.
+         * @description For a leaked value: rotation stores a new version and keeps the old one, so the old value stays in the database until it is removed here. Hard-deletes all versions but the current one (and their comments), cannot be undone, and records secret.old_versions_purged with the count removed (never a value). Requires secrets.write with the permission to rotate this secret. Backups and archives taken earlier still hold the removed versions. Refused with 409 while a deployment-wide legal hold is active.
          */
         post: operations["purgeOldSecretVersions"];
         delete?: never;
@@ -11791,6 +11791,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             503: components["responses"]["AuthorizeUnavailable"];
         };
     };
