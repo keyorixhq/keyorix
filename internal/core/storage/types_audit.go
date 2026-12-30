@@ -261,6 +261,12 @@ type AuditChainAnchor struct {
 	// covered by the anchor's HMAC and carried by every later purge and key
 	// change; while it is present the chain never verifies.
 	PurgedBreak *AuditPurgedBreak
+	// PublicationSince is the id of the anchor publication marker event
+	// (ADR-127) on an authenticated v4p anchor, 0 otherwise. A purge signs it
+	// in, so the fact that publication was on (an empty anchor directory is
+	// then evidence) outlives the marker row; later purges and key changes
+	// carry it (D2 of FABLE-INFOSEC-AUDIT-1).
+	PublicationSince uint
 }
 
 // AuditPurgedBreak records that a retention purge removed rows of a broken
