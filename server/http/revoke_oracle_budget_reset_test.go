@@ -22,10 +22,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+// spentTokenSeq numbers the dead tokens spendInvalidTokenBudget presents.
+var spentTokenSeq atomic.Uint64
 
 func invalidTokenProbe(h http.Handler, token string) int {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/tokens", nil)
@@ -40,8 +44,12 @@ func invalidTokenProbe(h http.Handler, token string) int {
 // its first refusal is charged, hence the distinct tokens.
 func spendInvalidTokenBudget(t testing.TB, h http.Handler) {
 	t.Helper()
-	for i := range 100 {
-		code := invalidTokenProbe(h, fmt.Sprintf("not-a-credential-%d", i))
+	for range 100 {
+		// Unique across calls, not just within one: a fuzz worker calls this
+		// before every input on one world, and a token an earlier call already
+		// presented is still negative-cached (invalidTokenTTL, 10s), so it is
+		// refused without being charged and the budget never runs out.
+		code := invalidTokenProbe(h, fmt.Sprintf("not-a-credential-%d", spentTokenSeq.Add(1)))
 		if code == http.StatusTooManyRequests {
 			return
 		}
