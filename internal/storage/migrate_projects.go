@@ -52,7 +52,7 @@ func alterProjectNameIndex(db *gorm.DB, projectsExists bool) error {
 
 // alterProjectKeepVersions is one of migrateDatabase's ordered steps (factory.go):
 // projects.keep_versions, the per-project version limit (INFOSEC-VERSION-RETENTION-1,
-// schema epoch 20). Nullable and NULL on every existing row, which core reads as
+// schema epoch 21). Nullable and NULL on every existing row, which core reads as
 // "follow secrets.keep_versions" (unset: keep every version). Added through the GORM
 // migrator so the upgraded column has a fresh install's definition. No-op until
 // projects exists (a fresh install gets the column from models.Project).

@@ -3,13 +3,6 @@ internal/storage/models:APICallLog.IPAddress	claims
 internal/storage/models:APICallLog.Method	system
 internal/storage/models:APICallLog.Path	claims
 internal/storage/models:APICallLog.UserAgent	claims
-internal/storage/models:APIClient.ClientID	claims
-internal/storage/models:APIClient.ClientSecret	values
-internal/storage/models:APIClient.Description	free-text
-internal/storage/models:APIClient.Name	names
-internal/storage/models:APIClient.Scopes	system
-internal/storage/models:APIToken.Scope	system
-internal/storage/models:APIToken.Token	values
 internal/storage/models:AccessRequest.GrantedRole	names
 internal/storage/models:AccessRequest.Reason	free-text
 internal/storage/models:AccessRequest.State	system

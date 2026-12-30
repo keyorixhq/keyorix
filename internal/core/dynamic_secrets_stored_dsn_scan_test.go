@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"log"
 	"os"
@@ -24,7 +23,7 @@ import (
 // LogStoredAdminDSNRefusals logs one SECURITY line per stored config issue would
 // refuse for an option, naming the config id only.
 func TestDynamicSecrets_LogStoredAdminDSNRefusals(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 

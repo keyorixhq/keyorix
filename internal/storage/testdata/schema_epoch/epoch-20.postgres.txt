@@ -105,26 +105,6 @@ column api_call_logs.path text nullable=YES default=<none>
 column api_call_logs.status_code bigint nullable=YES default=<none>
 column api_call_logs.user_agent text nullable=YES default=<none>
 column api_call_logs.user_id bigint nullable=YES default=<none>
-column api_clients.client_id text nullable=YES default=<none>
-column api_clients.client_secret text nullable=YES default=<none>
-column api_clients.client_secret_metadata bytea nullable=YES default=<none>
-column api_clients.created_at timestamp with time zone nullable=YES default=<none>
-column api_clients.description text nullable=YES default=<none>
-column api_clients.encrypted_client_secret bytea nullable=YES default=<none>
-column api_clients.id bigint nullable=NO default=nextval('api_clients_id_seq'::regclass)
-column api_clients.is_active boolean nullable=YES default=<none>
-column api_clients.name text nullable=YES default=<none>
-column api_clients.scopes text nullable=YES default=<none>
-column api_tokens.client_id bigint nullable=YES default=<none>
-column api_tokens.created_at timestamp with time zone nullable=YES default=<none>
-column api_tokens.encrypted_token bytea nullable=YES default=<none>
-column api_tokens.expires_at timestamp with time zone nullable=YES default=<none>
-column api_tokens.id bigint nullable=NO default=nextval('api_tokens_id_seq'::regclass)
-column api_tokens.revoked boolean nullable=YES default=<none>
-column api_tokens.scope text nullable=YES default=<none>
-column api_tokens.token text nullable=YES default=<none>
-column api_tokens.token_metadata bytea nullable=YES default=<none>
-column api_tokens.user_id bigint nullable=YES default=<none>
 column audit_checkpoints.anchor_provider text nullable=YES default=<none>
 column audit_checkpoints.anchor_token bytea nullable=YES default=<none>
 column audit_checkpoints.anchored_at timestamp with time zone nullable=YES default=<none>
@@ -456,7 +436,6 @@ column projects.created_at timestamp with time zone nullable=YES default=<none>
 column projects.deleted_at timestamp with time zone nullable=YES default=<none>
 column projects.description text nullable=YES default=<none>
 column projects.id bigint nullable=NO default=nextval('projects_id_seq'::regclass)
-column projects.keep_versions bigint nullable=YES default=<none>
 column projects.name text nullable=NO default=<none>
 column projects.name_folded text nullable=NO default=''::text
 column projects.require_mfa boolean nullable=YES default=false
@@ -751,8 +730,6 @@ index alert_escalation_policies_pkey on alert_escalation_policies: CREATE UNIQUE
 index anomaly_alerts_pkey on anomaly_alerts: CREATE UNIQUE INDEX anomaly_alerts_pkey ON anomaly_alerts USING btree (id)
 index anomaly_config_records_pkey on anomaly_config_records: CREATE UNIQUE INDEX anomaly_config_records_pkey ON anomaly_config_records USING btree (id)
 index api_call_logs_pkey on api_call_logs: CREATE UNIQUE INDEX api_call_logs_pkey ON api_call_logs USING btree (id)
-index api_clients_pkey on api_clients: CREATE UNIQUE INDEX api_clients_pkey ON api_clients USING btree (id)
-index api_tokens_pkey on api_tokens: CREATE UNIQUE INDEX api_tokens_pkey ON api_tokens USING btree (id)
 index audit_checkpoints_pkey on audit_checkpoints: CREATE UNIQUE INDEX audit_checkpoints_pkey ON audit_checkpoints USING btree (id)
 index audit_events_pkey on audit_events: CREATE UNIQUE INDEX audit_events_pkey ON audit_events USING btree (id)
 index break_glass_activations_pkey on break_glass_activations: CREATE UNIQUE INDEX break_glass_activations_pkey ON break_glass_activations USING btree (id)
@@ -934,8 +911,6 @@ index stats_snapshots_pkey on stats_snapshots: CREATE UNIQUE INDEX stats_snapsho
 index system_metadata_pkey on system_metadata: CREATE UNIQUE INDEX system_metadata_pkey ON system_metadata USING btree (key)
 index tags_pkey on tags: CREATE UNIQUE INDEX tags_pkey ON tags USING btree (id)
 index tls_ca_pkey on tls_ca: CREATE UNIQUE INDEX tls_ca_pkey ON tls_ca USING btree (id)
-index uni_api_clients_client_id on api_clients: CREATE UNIQUE INDEX uni_api_clients_client_id ON api_clients USING btree (client_id)
-index uni_api_tokens_token on api_tokens: CREATE UNIQUE INDEX uni_api_tokens_token ON api_tokens USING btree (token)
 index uni_identity_providers_name on identity_providers: CREATE UNIQUE INDEX uni_identity_providers_name ON identity_providers USING btree (name)
 index uni_password_resets_token on password_resets: CREATE UNIQUE INDEX uni_password_resets_token ON password_resets USING btree (token)
 index uni_permissions_name on permissions: CREATE UNIQUE INDEX uni_permissions_name ON permissions USING btree (name)
@@ -972,8 +947,6 @@ table alert_escalation_policies
 table anomaly_alerts
 table anomaly_config_records
 table api_call_logs
-table api_clients
-table api_tokens
 table audit_checkpoints
 table audit_events
 table break_glass_activations

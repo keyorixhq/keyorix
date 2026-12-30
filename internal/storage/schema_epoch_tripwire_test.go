@@ -72,16 +72,20 @@
 // 18 -> 19 for users.sso_provider/sso_subject (INFOSEC-SSO-BINDING-1). An older
 // binary never reads or writes them and resolves SSO by the sso: external_id, which
 // epoch 19 still writes and reads as the legacy owner. The floor stays 16.
-// 19 -> 20 for projects.keep_versions (INFOSEC-VERSION-RETENTION-1). An older binary
+// 19 -> 20 drops api_clients and api_tokens (#2541, ADR-113). No release since v0.87.0
+// reads or writes them; an older replica's migration only re-creates them empty, and
+// an epoch-20 rotation refuses until the next epoch-20 start drops them again. The
+// floor stays 16.
+// 20 -> 21 for projects.keep_versions (INFOSEC-VERSION-RETENTION-1). An older binary
 // never reads it and keeps every version, the default. The floor stays 16.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is20_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 20 {
+func TestCurrentSchemaEpoch_Is21_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 21 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 20) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 21) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+

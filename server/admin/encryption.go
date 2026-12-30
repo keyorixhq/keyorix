@@ -176,8 +176,7 @@ func runEncRotate(cmd *cobra.Command, args []string) error {
 var encUpgradeAADCmd = &cobra.Command{
 	Use:   "upgrade-aad",
 	Short: "Bind legacy auth-secret rows to per-row AAD, without rotating the DEK",
-	Long: `Re-encrypt every legacy no-AAD row in api_tokens, api_clients,
-password_resets, mfa_secrets, dynamic_secret_configs and dynamic_secret_leases
+	Long: `Re-encrypt every legacy no-AAD row in password_resets, mfa_secrets, dynamic_secret_configs and dynamic_secret_leases
 under the CURRENT DEK,
 binding each to Additional Authenticated Data derived from its own identity.
 Does NOT change the DEK — safe to run repeatedly, no --confirm required. Holds

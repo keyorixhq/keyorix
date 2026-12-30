@@ -54,26 +54,33 @@ docs/multi-replica-keys.md) on its own kind cluster (`ha-secret-keys-1-kmrs`):
   `key_dir_lock: database`, the pod's key directory read-only, the database's
   `dek.epoch` equal to the Secret's fingerprint;
 - a secret written through one pod reads back through the other;
-- a DEK rotation in a workspace (`key-secret unpack`, scale to 0,
-  `admin encryption rotate`, `key-secret export` as a new Secret): a pod on the old
-  Secret is refused (DEK epoch), `helm upgrade` to the new one brings both back and
-  the secret still reads;
+- a DEK rotation with the replicas stopped, run in a maintenance pod inside the
+  release namespace (the release's server image and auth Secret, the server's labels so
+  the chart's PostgreSQL NetworkPolicy admits it, a PVC workspace): `key-secret unpack`
+  of the live Secret through `kubectl exec -i`, `admin encryption rotate`,
+  `key-secret export` as a new Secret. A pod on the old Secret is refused (DEK epoch),
+  `helm upgrade` to the new one brings both back, the secret written before the
+  rotation reads, and one written after it reads through the other replica.
+  `KEYORIX_KMRS_REDPROOF_SKIP_ROTATE=1` skips only the rotate command: the run then
+  fails at the fingerprint check;
 - a rolling restart;
 - one replica killed (`kubectl delete pod --force`) during a stream of
   `secret create` calls, then a `helm upgrade` to a new image tag under the same
   stream: every write the CLI acknowledged is listed through both replicas
   (unacknowledged attempts are allowed to fail);
-- `admin verify-audit` with the checkpoint key: VALID.
+- `admin verify-audit` with the checkpoint key, in the maintenance pod: VALID.
 
-Status (2026-12-23, VM run, docs/operations/pg-pilot-proof.md 6.5): install,
-cross-replica write and read, rolling restart, kill and upgrade under writes pass on a
-kind cluster, and the audit chain is VALID by `keyorix audit verify --full` through a
-replica. Steps 4 (DEK rotation) and 6 (`admin verify-audit` from the host) both reach
-the chart's PostgreSQL through `kubectl port-forward` and could not connect
-([#5994](https://github.com/keyorixhq/keyorix/issues/5994)), so the committed script
-has not run past step 3 on the VM.
+Status (2026-12-30, VM run, docs/operations/pg-pilot-proof.md 6.5): the script passes
+end to end on a kind cluster, including the DEK rotation and `admin verify-audit`
+(`Verdict: VALID`) in the maintenance pod; with `KEYORIX_KMRS_REDPROOF_SKIP_ROTATE=1` it
+fails at the fingerprint check. The earlier host-side version could not reach the
+chart's PostgreSQL: the NetworkPolicy drops a NodePort, and `kubectl port-forward` ends
+the forward when the first TLS connection closes
+([#5994](https://github.com/keyorixhq/keyorix/issues/5994)).
 
 Key material stays in a 0700 work directory and is never printed. Knobs:
-`KEYORIX_KMRS_CLUSTER`, `KEYORIX_KMRS_KEEP_CLUSTER=1`, `KEYORIX_KMRS_IMAGE_TAG`.
+`KEYORIX_KMRS_CLUSTER`, `KEYORIX_KMRS_KEEP_CLUSTER=1`, `KEYORIX_KMRS_IMAGE_TAG`,
+`KEYORIX_KMRS_PREBUILT=1` (use `keyorix-server`/`keyorix-web` images already built under that tag),
+`KEYORIX_KMRS_SERVER_BIN`/`KEYORIX_KMRS_CLI_BIN` (host binaries built from this checkout beforehand).
 It replaces `multi-replica.sh` (two replicas on a ReadWriteMany keys volume), which
 the chart now refuses.

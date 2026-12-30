@@ -48,7 +48,7 @@ type modelField struct {
 func (f modelField) String() string { return f.Struct + "." + f.Field }
 
 // expectedSweptFields mirrors exactly what SweepAllTables (sweep.go's
-// sweepSecretVersions + sweep_auth.go's sweepAPITokens/sweepAPIClients/
+// sweepSecretVersions + sweep_auth.go's
 // sweepPasswordResets/sweepMFASecrets/sweepDynamicSecretConfigs/
 // sweepDynamicSecretLeases/sweepNotificationChannels) re-encrypts today. Keep this in lockstep with
 // SweepAllTables — that's the entire point of this test. Session has no entry:
@@ -57,8 +57,6 @@ func (f modelField) String() string { return f.Struct + "." + f.Field }
 // never encrypted them, so there was nothing for a sweep to re-encrypt.
 var expectedSweptFields = map[modelField]bool{
 	{"SecretVersion", "EncryptedValue"}:     true,
-	{"APIToken", "EncryptedToken"}:          true,
-	{"APIClient", "EncryptedClientSecret"}:  true,
 	{"PasswordReset", "EncryptedToken"}:     true,
 	{"MFASecret", "SecretEnc"}:              true,
 	{"DynamicSecretConfig", "AdminDSNEnc"}:  true,
@@ -231,9 +229,9 @@ func isByteSliceType(expr ast.Expr) bool {
 }
 
 // looksLikeEncryptedFieldName reports whether name follows the DEK-encrypted
-// column naming convention every one of today's 7 tracked fields uses:
-// EncryptedValue, EncryptedToken (x2), EncryptedClientSecret,
-// SecretEnc, AdminDSNEnc, CredentialEnc.
+// column naming convention every tracked field uses: EncryptedValue,
+// EncryptedToken, SecretEnc, AdminDSNEnc, CredentialEnc, URLEnc,
+// IssuerKeyEnc, DataEnc.
 func looksLikeEncryptedFieldName(name string) bool {
 	return strings.HasPrefix(name, "Encrypted") || strings.HasSuffix(name, "Enc")
 }

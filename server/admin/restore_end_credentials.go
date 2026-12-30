@@ -39,7 +39,7 @@ func init() {
 // The journal carries it, and on PostgreSQL the journal is written before the
 // load, so it names the kinds, not the counts (stdout prints those).
 const credentialsEndedEventText = "restore ended the credentials the archive carried: every session, personal access token, machine " +
-	"credential and service-account token, unused MFA recovery code, password-reset and setup link, and in-flight MFA or SSO step " +
+	"credential, unused MFA recovery code, password-reset and setup link, and in-flight MFA or SSO step " +
 	"is no longer valid; dynamic-secret leases were not touched"
 
 // credentialsKeptEventText is the admin.restore_credentials_kept text.
@@ -48,14 +48,14 @@ const credentialsKeptEventText = "--keep-credentials was used -- every session, 
 
 // endedCredentials counts what endRestoredCredentials ended, per kind.
 type endedCredentials struct {
-	sessions, pats, machineCredentials, serviceTokens   int64
+	sessions, pats, machineCredentials                  int64
 	recoveryCodes, passwordResets, setupLinks, inFlight int64
 }
 
 func (c endedCredentials) String() string {
-	return fmt.Sprintf("%d session(s), %d personal access token(s), %d machine credential(s), %d service-account token(s), "+
+	return fmt.Sprintf("%d session(s), %d personal access token(s), %d machine credential(s), "+
 		"%d MFA recovery code(s), %d password-reset row(s), %d setup link(s), %d in-flight MFA/SSO step(s)",
-		c.sessions, c.pats, c.machineCredentials, c.serviceTokens, c.recoveryCodes, c.passwordResets, c.setupLinks, c.inFlight)
+		c.sessions, c.pats, c.machineCredentials, c.recoveryCodes, c.passwordResets, c.setupLinks, c.inFlight)
 }
 
 // endRestoredCredentials ends, in tx, every credential the loaded archive
@@ -75,9 +75,6 @@ func endRestoredCredentials(tx *gorm.DB, now time.Time) (endedCredentials, error
 		}},
 		{"machine credentials", &c.machineCredentials, func() *gorm.DB {
 			return tx.Model(&models.MachineIdentityCredential{}).Where("revoked = ?", false).UpdateColumn("revoked", true)
-		}},
-		{"service-account tokens", &c.serviceTokens, func() *gorm.DB {
-			return tx.Model(&models.APIToken{}).Where("revoked = ?", false).UpdateColumn("revoked", true)
 		}},
 		{"MFA recovery codes", &c.recoveryCodes, func() *gorm.DB {
 			return tx.Model(&models.MFARecoveryCode{}).Where("used_at IS NULL").UpdateColumn("used_at", now)

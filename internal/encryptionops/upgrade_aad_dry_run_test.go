@@ -10,11 +10,12 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// TestUpgradeAAD_DryRunListsPerTableCountsThenTheRunBindsAPIRows
+// TestUpgradeAAD_DryRunListsPerTableCountsThenTheRunBindsLegacyRows
 // (KEY-HYGIENE-TAILS-1 item 3): `upgrade-aad --dry-run` prints one line per
 // table with its rows and legacy (no-AAD) rows and writes nothing; the real run
-// then binds the api_clients row, and a second dry run shows no legacy row.
-func TestUpgradeAAD_DryRunListsPerTableCountsThenTheRunBindsAPIRows(t *testing.T) {
+// then binds the legacy password_resets row, and a second dry run shows no
+// legacy row.
+func TestUpgradeAAD_DryRunListsPerTableCountsThenTheRunBindsLegacyRows(t *testing.T) {
 	chdirTemp(t)
 	cfg, _, _ := rotateFixture(t)
 	baseDir, err := os.Getwd()
@@ -27,12 +28,12 @@ func TestUpgradeAAD_DryRunListsPerTableCountsThenTheRunBindsAPIRows(t *testing.T
 		t.Fatal(err)
 	}
 	// The shape `auth-encryption migrate` of v0.1.0-v0.91.0 wrote: no AAD.
-	legacy, meta, err := svc.EncryptSecret([]byte("legacy-client-secret"))
+	legacy, meta, err := svc.EncryptSecret([]byte("legacy-reset-token"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.Shutdown()
-	if err := db.Create(&models.APIClient{Name: "legacy", ClientID: "c-legacy", ClientSecret: "h", EncryptedClientSecret: legacy, ClientSecretMetadata: meta}).Error; err != nil {
+	if err := db.Create(&models.PasswordReset{UserID: 5, Token: "h-legacy", EncryptedToken: legacy, TokenMetadata: meta}).Error; err != nil {
 		t.Fatal(err)
 	}
 	closeTestDB(db)
@@ -42,9 +43,7 @@ func TestUpgradeAAD_DryRunListsPerTableCountsThenTheRunBindsAPIRows(t *testing.T
 		t.Fatalf("dry run: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"api_tokens: 0 rows, 0 legacy (no AAD)",
-		"api_clients: 1 rows, 1 legacy (no AAD)",
-		"password_resets: 1 rows, 0 legacy (no AAD)",
+		"password_resets: 2 rows, 1 legacy (no AAD)",
 		"mfa_secrets: 0 rows, 0 legacy (no AAD)",
 		"dynamic_secret_configs: 0 rows",
 		"dynamic_secret_leases: 0 rows",
@@ -55,13 +54,13 @@ func TestUpgradeAAD_DryRunListsPerTableCountsThenTheRunBindsAPIRows(t *testing.T
 		}
 	}
 	db = migrateEncOpsTables(t, testDBFile)
-	var c models.APIClient
-	if err := db.First(&c, "client_id = ?", "c-legacy").Error; err != nil {
+	var r models.PasswordReset
+	if err := db.First(&r, "token = ?", "h-legacy").Error; err != nil {
 		t.Fatal(err)
 	}
 	closeTestDB(db)
-	if !bytes.Equal(c.EncryptedClientSecret, legacy) {
-		t.Fatal("the dry run rewrote api_clients")
+	if !bytes.Equal(r.EncryptedToken, legacy) {
+		t.Fatal("the dry run rewrote password_resets")
 	}
 
 	if out, err := captureOutput(t, func() error { return UpgradeAADWithConfig(cfg, zeroPassSrc()) }); err != nil {
@@ -71,7 +70,7 @@ func TestUpgradeAAD_DryRunListsPerTableCountsThenTheRunBindsAPIRows(t *testing.T
 	if err != nil {
 		t.Fatalf("second dry run: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "api_clients: 1 rows, 0 legacy (no AAD)") {
-		t.Errorf("the api_clients row is still legacy after upgrade-aad:\n%s", out)
+	if !strings.Contains(out, "password_resets: 2 rows, 0 legacy (no AAD)") {
+		t.Errorf("the password_resets row is still legacy after upgrade-aad:\n%s", out)
 	}
 }

@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 20
+const currentSchemaEpoch = 21
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -186,9 +186,15 @@ const schemaEpochMetadataKey = "schema_epoch"
 // same-provider other subject refused) applies once every replica runs epoch 19
 // (docs/UPGRADING.md, "SSO account binding: the SSO subject is the identity").
 //
-// Epoch 20 (projects.keep_versions, INFOSEC-VERSION-RETENTION-1) leaves it at 16: an
+// Epoch 20 (api_clients and api_tokens dropped, #2541, ADR-113) leaves it at 16: no
+// release since v0.87.0 reads or writes either table. An epoch-16 to 19 replica's
+// migration re-creates both empty; the next epoch-20 start drops them again, and until
+// then an epoch-20 DEK rotation or AAD upgrade refuses (encryption's
+// refuseLegacyServiceAccountTables), the safe direction.
+//
+// Epoch 21 (projects.keep_versions, INFOSEC-VERSION-RETENTION-1) leaves it at 16: an
 // older replica never reads the column, so it prunes no versions and keeps every one,
-// which is the default anyway; the next write through an epoch-20 replica applies the
+// which is the default anyway; the next write through an epoch-21 replica applies the
 // limit. Keeping more versions than asked is the safe direction.
 const minCompatibleSchemaEpoch = 16
 

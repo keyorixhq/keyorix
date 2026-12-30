@@ -36,12 +36,9 @@ var referenceOverrides = []refOverride{
 	{"AccessRequestApproval", "RequestID", "AccessRequest"},
 	{"AccessReviewItem", "CampaignID", "AccessReviewCampaign"},
 	{"AccessReviewItem", "SecretID", "SecretNode"}, // 0 unless the snapshotted grant is secret-scoped
-	{"APICallLog", "ClientID", "APIClient"},        // APIClient.ID, not APIClient.ClientID (a string public id)
-	{"APIToken", "ClientID", "APIClient"},
-	{"AuditCheckpoint", "HeadID", "AuditEvent"}, // the AuditEvent this checkpoint certifies (§3.4: checkpoint after the events it certifies)
+	{"AuditCheckpoint", "HeadID", "AuditEvent"},    // the AuditEvent this checkpoint certifies (§3.4: checkpoint after the events it certifies)
 	{"DynamicSecretLease", "ConfigID", "DynamicSecretConfig"},
 	{"ExternalIdentity", "ProviderID", "IdentityProvider"},
-	{"RateLimit", "ClientID", "APIClient"},
 	{"SecretACL", "SecretID", "SecretNode"},
 	{"SecretDependency", "DependentSecretID", "SecretNode"},
 	{"SecretDependency", "DependsOnSecretID", "SecretNode"},
@@ -82,6 +79,10 @@ var notReferences = []notReferenceField{
 	// (DR-FIX-1, TestBackupRestore_AfterDelivered* in server/http/handlers).
 	{"MFAChallenge", "LoginAttemptID"},
 	{"WebAuthnSession", "LoginAttemptID"},
+	// ClientID pointed at api_clients.id, a table #2541 (ADR-113) dropped:
+	// there is no target left to order after or to check against.
+	{"APICallLog", "ClientID"},
+	{"RateLimit", "ClientID"},
 }
 
 // selfReferenceFields lists (model, field) pairs that reference a row in the

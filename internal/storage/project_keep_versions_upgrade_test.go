@@ -13,7 +13,7 @@ import (
 )
 
 // TestProjectKeepVersions_UpgradeAddsTheColumn: an install that predates
-// projects.keep_versions (INFOSEC-VERSION-RETENTION-1, schema epoch 20) and holds
+// projects.keep_versions (INFOSEC-VERSION-RETENTION-1, schema epoch 21) and holds
 // projects gains the column on its next boot, every existing project reads NULL
 // (follow secrets.keep_versions: keep every version unless the server sets a limit),
 // a value written after the upgrade is stored, and a second boot changes nothing.

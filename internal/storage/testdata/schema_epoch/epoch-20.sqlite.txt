@@ -105,26 +105,6 @@ column api_call_logs.path TEXT notnull=0 default=<none> pk=0
 column api_call_logs.status_code INTEGER notnull=0 default=<none> pk=0
 column api_call_logs.user_agent TEXT notnull=0 default=<none> pk=0
 column api_call_logs.user_id INTEGER notnull=0 default=<none> pk=0
-column api_clients.client_id TEXT notnull=0 default=<none> pk=0
-column api_clients.client_secret TEXT notnull=0 default=<none> pk=0
-column api_clients.client_secret_metadata BLOB notnull=0 default=<none> pk=0
-column api_clients.created_at DATETIME notnull=0 default=<none> pk=0
-column api_clients.description TEXT notnull=0 default=<none> pk=0
-column api_clients.encrypted_client_secret BLOB notnull=0 default=<none> pk=0
-column api_clients.id INTEGER notnull=0 default=<none> pk=1
-column api_clients.is_active NUMERIC notnull=0 default=<none> pk=0
-column api_clients.name TEXT notnull=0 default=<none> pk=0
-column api_clients.scopes TEXT notnull=0 default=<none> pk=0
-column api_tokens.client_id INTEGER notnull=0 default=<none> pk=0
-column api_tokens.created_at DATETIME notnull=0 default=<none> pk=0
-column api_tokens.encrypted_token BLOB notnull=0 default=<none> pk=0
-column api_tokens.expires_at DATETIME notnull=0 default=<none> pk=0
-column api_tokens.id INTEGER notnull=0 default=<none> pk=1
-column api_tokens.revoked NUMERIC notnull=0 default=<none> pk=0
-column api_tokens.scope TEXT notnull=0 default=<none> pk=0
-column api_tokens.token TEXT notnull=0 default=<none> pk=0
-column api_tokens.token_metadata BLOB notnull=0 default=<none> pk=0
-column api_tokens.user_id INTEGER notnull=0 default=<none> pk=0
 column audit_checkpoints.anchor_provider TEXT notnull=0 default=<none> pk=0
 column audit_checkpoints.anchor_token BLOB notnull=0 default=<none> pk=0
 column audit_checkpoints.anchored_at DATETIME notnull=0 default=<none> pk=0
@@ -456,7 +436,6 @@ column projects.created_at DATETIME notnull=0 default=<none> pk=0
 column projects.deleted_at DATETIME notnull=0 default=<none> pk=0
 column projects.description TEXT notnull=0 default=<none> pk=0
 column projects.id INTEGER notnull=0 default=<none> pk=1
-column projects.keep_versions INTEGER notnull=0 default=<none> pk=0
 column projects.name TEXT notnull=1 default=<none> pk=0
 column projects.name_folded TEXT notnull=1 default="" pk=0
 column projects.require_mfa NUMERIC notnull=0 default=false pk=0
@@ -883,8 +862,6 @@ table alert_escalation_policies
 table anomaly_alerts
 table anomaly_config_records
 table api_call_logs
-table api_clients
-table api_tokens
 table audit_checkpoints
 table audit_events
 table break_glass_activations
