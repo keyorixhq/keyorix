@@ -206,7 +206,8 @@ var (
 	// caller-controlled and, if echoed back by an upstream connector's own error
 	// text, could otherwise spoof a substring match and let raw upstream error
 	// detail pass through unsanitized (backlog #116).
-	ErrConnectRefNotPermitted = errors.New("is not permitted for your roles on connector")
+	// It is an authorization refusal: it also matches ErrPermissionDenied.
+	ErrConnectRefNotPermitted = newPermissionSentinel("is not permitted for your roles on connector")
 
 	// ErrAuditCheckpointRefused is returned by WriteAuditCheckpoint (via
 	// writeAuditCheckpointLocked) whenever it declines to sign a checkpoint: the
