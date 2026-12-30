@@ -9,7 +9,9 @@ import (
 // fake docker, nuclei, curl, timeout and flock, one case per way a scan can
 // end (zero findings, findings, control missing, no templates, crash,
 // timeout, error share, mostly 401, token expired mid-run, token in nuclei's
-// output, spec unreachable). Each failure case must exit 1, alert, keep its
+// output, an unreadable stage file, an abort after the pass B runs, spec
+// unreachable), plus the cases where a value a template extracted from a viewer
+// response must stay out of every file under results/. Each failure case must exit 1, alert, keep its
 // files under results/failed/ and publish no SARIF nor call create-issues.sh.
 // The zero-findings case also logs the argv of every process the script
 // starts and fails if a login password or the token appears in one.

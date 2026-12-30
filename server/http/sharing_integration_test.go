@@ -242,6 +242,8 @@ func TestSharingHTTPIntegration(t *testing.T) {
 			assert.Equal(t, float64(secretID), data["secret_id"])
 			assert.Equal(t, float64(2), data["recipient_id"])
 			assert.Equal(t, "read", data["permission"])
+			// #6125: the translated text, not the raw catalog key
+			assert.Equal(t, "Secret shared successfully", response["message"])
 		})
 
 		// Step 3: List shares for the secret
@@ -322,6 +324,8 @@ func TestSharingHTTPIntegration(t *testing.T) {
 
 			data := response["data"].(map[string]any)
 			assert.Equal(t, "write", data["permission"])
+			// #6125: the translated text, not the raw catalog key
+			assert.Equal(t, "Share permission updated successfully", response["message"])
 		})
 
 		// Step 6: List all shares for current user
