@@ -1,0 +1,1 @@
+cli/cmd/sdks_page_commands_test.go	web/src/pages/integrations/SdksPage.tsx,web/src/pages/integrations/sdksContent.ts,!**	SDKS-PAGE-1: keyorix commands and flags in the SDKs & CLI page source resolve against the CLI command tree; nothing else is read
