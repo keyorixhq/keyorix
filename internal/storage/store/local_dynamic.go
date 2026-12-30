@@ -274,6 +274,7 @@ func (ls *LocalStorage) ListDynamicSecretLeases(ctx context.Context, configID ui
 }
 
 // ListLiveLeasesIssuedBy: see the storage.Storage interface doc.
+// It fetches maxUnboundedListRows+1 rows so the caller can tell a cut list from a full one (#6187).
 func (ls *LocalStorage) ListLiveLeasesIssuedBy(ctx context.Context, userID, machineIdentityID, projectID uint) ([]*models.DynamicSecretLease, error) {
 	q := ls.db.WithContext(ctx).Where("status IN ?", []string{"active", "revoke_failed"})
 	switch {
@@ -288,7 +289,9 @@ func (ls *LocalStorage) ListLiveLeasesIssuedBy(ctx context.Context, userID, mach
 		q = q.Where("project_id = ?", projectID)
 	}
 	var rows []*models.DynamicSecretLease
-	if err := q.Order("issued_at desc").Limit(maxUnboundedListRows).Find(&rows).Error; err != nil {
+	// One row past the cap: a caller that gets more than maxUnboundedListRows rows knows the
+	// list was cut (#6187) and refuses it instead of filtering a silently shortened one.
+	if err := q.Order("issued_at desc").Limit(maxUnboundedListRows + 1).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil

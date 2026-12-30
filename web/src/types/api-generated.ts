@@ -1725,7 +1725,7 @@ export interface paths {
         };
         /**
          * List the live leases a machine identity issued
-         * @description Offboarding view: the machine identity's dynamic-secret leases that may still be live (active or revoke_failed), each listed only if the caller holds secrets.read at its scope. `machine_tokens` is always empty (tokens a machine issues for peers are revoked with it). Read-only.
+         * @description Offboarding view: the machine identity's dynamic-secret leases that may still be live (active or revoke_failed), each listed only if the caller holds secrets.read at its scope. `machine_tokens` is always empty (tokens a machine issues for peers are revoked with it). Read-only. More than 10000 live leases is refused with 422 (`IssuedCredentialsOverCap`), never shown as a cut list.
          */
         get: operations["listMachineIssuedCredentials"];
         put?: never;
@@ -3782,7 +3782,7 @@ export interface paths {
         };
         /**
          * List the live leases and machine tokens a user issued
-         * @description Offboarding view: the user's dynamic-secret leases that may still be live (active or revoke_failed) and the unrevoked, unexpired machine tokens the user issued, for review after suspend or delete. Each item is listed only if the caller holds secrets.read at the lease's scope or users.read at the token's project. Read-only; nothing is revoked automatically.
+         * @description Offboarding view: the user's dynamic-secret leases that may still be live (active or revoke_failed) and the unrevoked, unexpired machine tokens the user issued, for review after suspend or delete. Each item is listed only if the caller holds secrets.read at the lease's scope or users.read at the token's project. Read-only; nothing is revoked automatically. A user with more than 10000 live items is refused with 422 (`IssuedCredentialsOverCap`), never shown a cut list: revoke some through their own routes and retry.
          */
         get: operations["listUserIssuedCredentials"];
         put?: never;
@@ -8953,6 +8953,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     updateProjectMember: {
@@ -9988,6 +9989,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     listMachineTokens: {
@@ -13878,6 +13880,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     reactivateUser: {

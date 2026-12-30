@@ -371,7 +371,7 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 			}
 		}
 		if anchor != nil {
-			val := c.signedAuditRetentionAnchorValue(anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak)
+			val := c.signedAuditRetentionAnchorValue(anchor.RowID, anchor.PrevHash, anchor.EntryHash, anchor.PurgedEvents, anchor.PurgedBreak, anchor.PublicationSince)
 			swapped, err := tx.CompareAndSetSystemMetadata(ctx, auditRetentionAnchorKey, anchorRaw, anchorFound, val)
 			if err != nil {
 				return fmt.Errorf("re-sign the retention anchor: %w", err)

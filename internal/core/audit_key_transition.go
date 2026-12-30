@@ -604,7 +604,7 @@ func (c *KeyorixCore) resignCarriedRetentionAnchor(ctx context.Context, t *audit
 	if !parsed || a.keyVersion != t.OldKID {
 		return false, nil
 	}
-	if err := c.persistAuditRetentionAnchor(ctx, c.storage, a.rowID, a.prevHash, a.entryHash, a.purged, a.brk); err != nil {
+	if err := c.persistAuditRetentionAnchor(ctx, c.storage, a.rowID, a.prevHash, a.entryHash, a.purged, a.brk, a.pubSince); err != nil {
 		return false, err
 	}
 	return true, nil

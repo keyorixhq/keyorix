@@ -99,7 +99,8 @@ type DynamicStore interface {
 	// ListLiveLeasesIssuedBy returns the leases whose credential may still be live
 	// on the target (status active or revoke_failed, as CountActiveLeases counts)
 	// that were issued by userID, or by machineIdentityID when userID is 0 (exactly
-	// one must be non-zero). projectID != 0 narrows to that project. Newest first,
-	// capped. The offboarding view (INFOSEC-LEASE-HOLDER-1).
+	// one must be non-zero). projectID != 0 narrows to that project. Newest first, at
+	// most 10001 rows: one past the 10000 row cap, so a caller can tell a list that was cut
+	// from a full one and refuse it (#6187). The offboarding view (INFOSEC-LEASE-HOLDER-1).
 	ListLiveLeasesIssuedBy(ctx context.Context, userID, machineIdentityID, projectID uint) ([]*models.DynamicSecretLease, error)
 }
