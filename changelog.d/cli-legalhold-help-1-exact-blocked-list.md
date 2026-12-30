@@ -1,0 +1,2 @@
+### Fixed
+- **`keyorix legal-hold place|lift|status` now name exactly the jobs a legal hold stops.** The help said a hold blocks "all purges" and the place message said "All purge jobs are now blocked"; a hold stops the audit-log retention purge, the soft-delete retention purge, the data-retention purge and the JIT-expiry sweep, and does not stop login-attempt pruning, MFA step-up grant pruning or password-history trimming on a password change. The help text and the printed messages list those jobs.
