@@ -30,6 +30,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/mountguard"
 	"github.com/keyorixhq/keyorix/internal/recoverykey"
@@ -243,10 +244,10 @@ func usesLocalKEKFile(cfg *config.Config) bool {
 }
 
 // recoveryKeyID is "RK-" and the first 8 hex characters of the verifier, upper
-// case: it names a key without revealing anything usable about it.
-func recoveryKeyID(verifier string) string {
-	return "RK-" + strings.ToUpper(verifier[:8])
-}
+// case: it names a key without revealing anything usable about it. One
+// definition (core.RecoveryKeyID), so diagnose, /system/info, the audit event
+// and the sheet name a key alike.
+func recoveryKeyID(verifier string) string { return core.RecoveryKeyID(verifier) }
 
 // runRecoveryKeyCeremony runs the ceremony and, after a passed check, stores
 // the verifier, notifies the admins and writes the audit event. The caller

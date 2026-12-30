@@ -531,10 +531,12 @@ func (h *AuditHandler) writeAuditVerifyReport(w http.ResponseWriter, r *http.Req
 
 // auditSealedFallbackReason is the `reason` of a sealed report whose state text is
 // empty (it should not be: state_reason carries the seal text);
-// auditRepairedFallbackReason the same for a repaired one.
+// auditRepairedFallbackReason and auditRestartedFallbackReason the same for a
+// repaired and a restarted one.
 const (
-	auditSealedFallbackReason   = "the audit chain is sealed: it is not whole, though the rows since each seal verify"
-	auditRepairedFallbackReason = "the audit chain is repaired: rows modified after they were written were restored to their certified originals; every row verifies, the chain is never reported valid again"
+	auditSealedFallbackReason    = "the audit chain is sealed: it is not whole, though the rows since each seal verify"
+	auditRepairedFallbackReason  = "the audit chain is repaired: rows modified after they were written were restored to their certified originals; every row verifies, the chain is never reported valid again"
+	auditRestartedFallbackReason = "the audit chain was restarted after a break: the closed segments verify against their segment restart records and the current segment walks cleanly; the chain is never reported valid again"
 )
 
 // auditVerifyResponse renders a verification report. The pre-incremental keys
@@ -565,6 +567,8 @@ func auditVerifyResponse(v *core.AuditVerifyReport) map[string]any {
 		resp["reason"] = cmp.Or(v.StateReason, auditSealedFallbackReason)
 	case core.AuditVerifyStatusRepaired:
 		resp["reason"] = cmp.Or(v.StateReason, auditRepairedFallbackReason)
+	case core.AuditVerifyStatusRestarted:
+		resp["reason"] = cmp.Or(v.StateReason, auditRestartedFallbackReason)
 	}
 	if v.NotProvenReason != "" {
 		resp["not_proven_reason"] = v.NotProvenReason

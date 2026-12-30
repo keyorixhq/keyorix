@@ -188,7 +188,11 @@ func diagnoseRecoveryKey(db *gorm.DB, cfg *config.Config) {
 	case err != nil:
 		fmt.Printf("[WARN] recovery key: could not check (%v)\n", err)
 	default:
-		fmt.Printf("[ OK ] recovery key configured (generation %d)\n", rec.KeyVersion)
+		if id := recoveryKeyID(rec.KeyHash); id != "" {
+			fmt.Printf("[ OK ] recovery key configured (generation %d, key id %s)\n", rec.KeyVersion, id)
+		} else {
+			fmt.Printf("[ OK ] recovery key configured (generation %d)\n", rec.KeyVersion)
+		}
 	}
 }
 

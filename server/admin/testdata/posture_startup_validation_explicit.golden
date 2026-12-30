@@ -1,7 +1,7 @@
 ADR-112 Secure Baseline Posture
 ===============================
 2 deviation(s) found (1 from shipped defaults, 1 explicitly configured) — all counted:
-  [insecure-setting/explicit] storage.encryption.insecure_disable_encryption_at_rest is in effect (true) — secrets stored unencrypted at rest
+  [insecure-setting/explicit] storage.encryption.insecure_disable_encryption_at_rest is not set while storage.encryption.enabled is false: the server refuses to start in this state — secrets stored unencrypted at rest
   [insecure-setting/shipped-default] server.insecure_allow_unauthenticated_metrics is in effect (true) — /metrics served fully unauthenticated
 
 Informational (not counted toward the exit code):
