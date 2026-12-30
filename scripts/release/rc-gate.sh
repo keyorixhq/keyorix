@@ -28,7 +28,9 @@
 #   5. four drill legs with DRILL_OLD_SERVER_BIN = previous release server, DRILL_SERVER_BIN and
 #      DRILL_CLI_BIN = the candidate's release binaries:
 #        upgrade.sqlite  upgrade.postgres        scripts/drills/upgrade.sh (downgrade probe and
-#                                                restore-as-rollback included)
+#                                                restore-as-rollback included; the old binary must be
+#                                                refused: for a patch release that shares the previous
+#                                                release's schema epoch export DRILL_OLD_MAY_START=1)
 #        backup-restore.sqlite  backup-restore.postgres   scripts/drills/backup-restore.sh
 #
 #   6. cosign       cosign >= 3 must be installed: without it the image and chart signatures cannot be
