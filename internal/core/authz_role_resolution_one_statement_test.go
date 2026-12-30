@@ -37,6 +37,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/keyorixhq/keyorix/internal/core/coretests/kit"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/identity"
 	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
@@ -53,13 +54,28 @@ type c4World struct {
 	replica func() (*KeyorixCore, *gorm.DB)
 }
 
+// c4Migrate is the c4 world's schema: every model, plus the role->permission
+// generation triggers the real migration installs (#3259): without them the cache
+// is bypassed and a warm decision costs a second statement.
+func c4Migrate(db *gorm.DB) error {
+	if err := db.AutoMigrate(kxstorage.AllModels()...); err != nil {
+		return err
+	}
+	return localstore.EnsureRolePermissionsGenerationTriggers(db)
+}
+
 func newC4World(t *testing.T, backend string) *c4World {
 	t.Helper()
 	require.NoError(t, i18n.InitializeForTesting())
 	var open func() *gorm.DB
+	// migrated: the database already holds the migration below (the SQLite file
+	// starts as a copy of the once-per-binary template).
+	migrated := false
 	switch backend {
 	case "sqlite":
 		path := filepath.Join(t.TempDir(), "c4.db")
+		kit.WriteMigratedSQLiteFileWith(t, sqlite.Open(":memory:"), "c4-all-models-rpg-triggers", c4Migrate, path)
+		migrated = true
 		open = func() *gorm.DB {
 			db, err := gorm.Open(sqlite.Open("file:"+path+sqliteProdPragmas), &gorm.Config{Logger: logger.Discard})
 			require.NoError(t, err)
@@ -77,11 +93,9 @@ func newC4World(t *testing.T, backend string) *c4World {
 		t.Fatalf("unknown backend %q", backend)
 	}
 	db := open()
-	require.NoError(t, db.AutoMigrate(kxstorage.AllModels()...))
-	// The role->permission generation triggers the real migration installs
-	// (#3259): without them the cache is bypassed and a warm decision costs a
-	// second statement.
-	require.NoError(t, localstore.EnsureRolePermissionsGenerationTriggers(db))
+	if !migrated {
+		require.NoError(t, c4Migrate(db))
+	}
 	w := &c4World{t: t, db: db, core: NewKeyorixCore(localstore.NewLocalStorage(db))}
 	w.replica = func() (*KeyorixCore, *gorm.DB) {
 		rdb := open()
