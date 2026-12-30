@@ -37,7 +37,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
+	"github.com/keyorixhq/keyorix/internal/core/coretests/kit"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	localstore "github.com/keyorixhq/keyorix/internal/storage/store"
 )
@@ -56,10 +56,12 @@ const deleteEnvironmentOrphanTrials = 200
 // transport layer, above core), so this fixture stays minimal.
 func newProjectEnvFixture(t *testing.T, dbFile string) (c *KeyorixCore, db *gorm.DB, projectID, envID uint) {
 	t.Helper()
+	// The file starts as a private copy of the once-per-binary migrated schema
+	// image (what kxstorage.MigrateExisting leaves on an empty database).
+	kit.WriteMigratedSQLiteFile(t, dbFile)
 	dsn := "file:" + dbFile + "?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, kxstorage.MigrateExisting(db))
 
 	proj := &models.Project{Name: "proj"}
 	require.NoError(t, db.Create(proj).Error)
