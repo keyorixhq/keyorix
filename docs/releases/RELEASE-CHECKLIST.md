@@ -425,3 +425,20 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
 - linux/arm (armv7) and linux/arm64 *running*: only compile-checked (`scripts/edge/cross-build.sh`).
 - `keyorix-operator` has no version stamp and no SBOM, and is not in `make release`
   (it ships only as an image built by `docker-publish.yml`).
+
+## 6. What the tag still needs that no native session can prove
+
+One list of the things a release tag depends on that a laptop or sandbox session cannot
+show. Each row names the script or file that checks it; `manual` means nothing checks it
+and a person has to do it and write the result into the release PR. Tick every row at the
+tag, not before: a result recorded against `main` or an older tag does not count. The
+rows were collected from RC-098-GATE-RERUN-2 (verdict NO-GO for v0.98.0-rc.1) and
+PILOT-PACK-VERIFY-1.
+
+| # | The tag needs | Checked by | How |
+|---|---|---|---|
+| 1 | Every `[main only]` claim of the customer pilot pack is true at the tag. The pack marks claims that hold on `main` but not on the last release; at the tag each one is either confirmed and the marker dropped, or the claim is cut. PILOT-PACK-VERIFY-1 found 13 such rows, 2 of them false and 2 partly true, so the re-check is not a formality. | nothing: the pack is not in this repository | manual |
+| 2 | The Compose restore into **wiped volumes** (SELF_HOSTING.md section 5) passes on the e2e VM against the tag's server image and CLI, on PostgreSQL 15 and 16. The last run is 2026-12-22 on `main` at `f29b6c1e0b`. | the drill record in [pg-pilot-proof.md](../operations/pg-pilot-proof.md) section 6.1a (steps and expected output); no script drives it | manual, pending e2e VM |
+| 3 | `deploy/trust/` holds `update.pub` and `license.pub` before `make release`. Today the directory holds only `README.md`, so `make release` stops at `trust-keys-check`. Custody and generation: [trust-key-custody.md](../operations/trust-key-custody.md). | `make trust-keys-check` runs `scripts/release/trust-keys.sh` (fails closed); `make trust-fingerprints-check` runs `scripts/release/trust-fingerprints.sh` against the out-of-band reference copy | script |
+| 4 | The release carries `checksums.txt.sigstore.json` among its assets (R2.2 SIGBUNDLE). `release.yml` signs it; v0.97.0 predates the step, so a verifier asked to use the bundle on that tag finds none. | before the tag: `scripts/release/release_workflows_test.go` (the workflow signs the bundle and `verify-release.sh` knows the name). After the tag: list the published assets, `gh release view vX.Y.Z --json assets -q '.assets[].name'`, and look for the name; no script does that | script before the tag, manual after |
+| 5 | The release blockers are closed and the numbers the release docs quote equal the code. | `scripts/release/check-release-blockers.sh` (no open `release-blocker` issue) and `scripts/release/check-release-numbers.sh` (schema epoch and SBOM counts), both exit 0 | script |
