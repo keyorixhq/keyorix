@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -226,5 +227,18 @@ func TestHelpExamples_RoleValuesAreBuiltinRoles(t *testing.T) {
 	}
 	if checked < 8 {
 		t.Fatalf("only %d --role examples found; the walk is broken (the CLI has at least 8)", checked)
+	}
+}
+
+// A literal --expires date in the pat create example goes stale: on 2026-12-01 the old
+// `--expires 2026-12-31` form already failed with "expires_at must be in the future" for
+// anyone who copied it after that date. The example must show a placeholder instead.
+func TestHelpExamples_PatCreateExpiresIsNotAFixedDate(t *testing.T) {
+	ex := helpExamples["pat create"]
+	if !strings.Contains(ex, "--expires") {
+		t.Fatalf("pat create example no longer shows --expires: %q", ex)
+	}
+	if m := regexp.MustCompile(`--expires\s+\d{4}-\d{2}-\d{2}`).FindString(ex); m != "" {
+		t.Fatalf("pat create example hard-codes a date that will go stale (%q); use a placeholder", m)
 	}
 }

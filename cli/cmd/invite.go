@@ -148,6 +148,11 @@ func runInviteSend(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// setupBaseURLMissingLead explains core.ErrSetupBaseURLRequired (a fresh install has no
+// credential_delivery.base_url); `invite send` and `user create --setup-link` both print it.
+const setupBaseURLMissingLead = "The server has no credential_delivery.base_url (its public URL) in its keyorix.yaml," +
+	" so it cannot build a setup link."
+
 // inviteDeliveryError is the error `invite send` ends with when the invitation exists
 // but the server could not produce or deliver its setup link. On a fresh install the
 // server has no credential_delivery.base_url, so the bare server text names a setting
@@ -157,8 +162,7 @@ func inviteDeliveryError(project string, invitationID int, deliveryErr string) e
 	var b strings.Builder
 	fmt.Fprintf(&b, "but the setup link could not be delivered: %s", deliveryErr)
 	if strings.Contains(deliveryErr, "credential_delivery.base_url") {
-		b.WriteString("\n\nThe server has no credential_delivery.base_url (its public URL) in its keyorix.yaml," +
-			" so it cannot build a setup link. Set it, restart the server, then reissue the link:\n" +
+		b.WriteString("\n\n" + setupBaseURLMissingLead + " Set it, restart the server, then reissue the link:\n" +
 			"  keyorix invite resend --project " + project + " --id " + strconv.Itoa(invitationID) + "\n" +
 			"With no mail relay configured the link is then printed for you to pass on instead of emailed" +
 			" (credential_delivery.mode defaults to auto). See docs/CONFIGURATION.md#credential_delivery.")
