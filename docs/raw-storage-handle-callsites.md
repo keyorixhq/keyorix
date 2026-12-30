@@ -8,8 +8,10 @@ that has already refused a caller without the permission (REQUEST-PATH).
 
 This table is kept true by `TestRawStorageHandleUsesAreAllowlisted`
 (`server/http/raw_storage_handle_allowlist_guard_test.go`): it fails when a production
-file outside the allowlist uses the method, when an allowlisted file's number of uses
-changes, and when an entry names a file that no longer uses it. The allowlist is one
+file outside the allowlist uses the method, when an allowlisted file's uses change
+(each use is recorded as the storage method called on the handle, or for a handle that
+is passed on, type-asserted or kept, the callee or shape; so swapping one read for
+another at the same count fails), and when an entry names a file that no longer uses it. The allowlist is one
 file per entry, `server/http/raw_storage_handle_allow_entry_<slug>_test.go`, each with
 its class and reason. **A new use needs a row here and an entry there.**
 
@@ -147,7 +149,7 @@ last option expensive.
 
 | # | Option | Sites removed from the allowlist | Effort | Risk |
 |---|---|---|---|---|
-| A | Keep the status quo plus the guard (this PR). | 0 | none | Low: nothing grows without review, but the 59 stay a raw capability and the guard only counts per file, so swapping one read for another inside an allowlisted file passes. |
+| A | Keep the status quo plus the guard (this PR). | 0 | none | Low: nothing grows without review, but the 59 stay a raw capability and the guard records each use by method (a handle passed to a callee is recorded as that callee, not followed into it). |
 | B | Give the schedulers a narrow accessor (`core.SchedulerLocker()` returning only `WithSchedulerLock`; the anomaly detector gets its own constructor). `lockedRun` already needs nothing else. | 21 (all `server/scheduler_*.go`) | about half a day | Low: mechanical, scheduler tests cover it, no authorization behaviour changes. |
 | C | Move the 15 HTTP handler reads into core methods that authorize (role/permission lookup, role-id validation, project-of-secrets for the MFA check, decider names). | 15 | 2 to 3 days | Medium: error codes and messages can drift. Needs the zero-grant and write walks, this PR's refusal test and an authzdiff run. |
 | D | A typed, read-only scope-resolver interface (secret, environment, share, rotation policy lookups only) for the middleware resolvers and the gRPC `authorizeSecretScoped`/`authorizeShareScoped`. | 10 (7 middleware, 3 gRPC) | 1 to 2 days | Medium: touches `server/middleware`, owned by OPT-READPATH-2; must be coordinated with it. |
