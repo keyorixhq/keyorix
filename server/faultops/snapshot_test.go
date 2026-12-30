@@ -179,13 +179,22 @@ var typeScopedPresenceOnlyFields = map[string]map[string]string{
 // the Value is presence-only for these keys alone. Every other SystemMetadata row
 // stays byte-compared: a type-wide exemption of Value would hide e.g. a wrong
 // role_permissions_generation.
-//
-// csrf_hmac_keyring is the session-bound CSRF key ring (middleware.LoadCSRFKeyring):
-// random key material minted on the first cookie-authenticated change, so the
-// reference and fault worlds never mint the same bytes. Its presence is still compared.
 var checkpointKeyDerivedMetadataKeys = map[string]struct{}{
 	"audit_checkpoint_highwater": {},
-	"csrf_hmac_keyring":          {},
+}
+
+// lazilyMintedMetadataKeys are the SystemMetadata rows that are left out of the
+// snapshot altogether: not the Value but the row itself is not a function of the
+// operation. csrf_hmac_keyring is the session-bound CSRF key ring
+// (middleware.LoadCSRFKeyring): random key material minted by whichever response
+// first needs it (every session-issuing op: login, MFA, SSO, impersonation, ...),
+// best-effort and fail closed. A lost mint (a fault at its compare-and-set) hands
+// the browser no token and the next request mints again, so the response is still
+// right while the row is absent, and the reference world (no fault) has it. Its
+// persistence and rotation are pinned by server/middleware/csrf_keyring_test.go,
+// not by this oracle. Every other SystemMetadata row stays compared.
+var lazilyMintedMetadataKeys = map[string]struct{}{
+	"csrf_hmac_keyring": {},
 }
 
 // tableSnapshot is one table's canonical dump: Hash over every row's
@@ -226,6 +235,11 @@ func snapshotDB(db *gorm.DB) (dbSnapshot, error) {
 
 		var canon []string
 		for i := 0; i < rows.Len(); i++ {
+			if mt.Name() == "SystemMetadata" {
+				if _, lazy := lazilyMintedMetadataKeys[rows.Index(i).Elem().FieldByName("Key").String()]; lazy {
+					continue
+				}
+			}
 			line, err := canonicalRow(rows.Index(i).Interface())
 			if err != nil {
 				return dbSnapshot{}, fmt.Errorf("canonicalizing %s row %d: %w", mt.Name(), i, err)
