@@ -276,7 +276,7 @@ while IFS=$'\t' read -r cell q arm wl clients rep; do
   ran=$(( ran + 1 ))
   done_n=$(find "$OUT/raw" -name '*.json' | wc -l)
   el=$(( $(date +%s) - t_start ))
-  log "cell $cell $q/$arm $wl c=$clients r$rep: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(f"{d[\"throughput_rps\"]:.1f} rps p99 {d[\"p99_ms\"]:.1f} ms err {d[\"errors\"]}")' "$res" 2>/dev/null || echo failed) [$done_n/$total, eta $(( el / ran * (total - done_n) / 60 )) min]"
+  log "cell $cell $q/$arm $wl c=$clients r$rep: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("%.1f rps p99 %.1f ms err %d" % (d["throughput_rps"], d["p99_ms"], d["errors"]))' "$res" 2>/dev/null || echo failed) [$done_n/$total, eta $(( el / ran * (total - done_n) / 60 )) min]"
 done < "$OUT/plan.tsv"
 
 fails=$(find "$OUT/raw" -name '*.failed' | wc -l)
