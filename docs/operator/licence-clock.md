@@ -138,7 +138,9 @@ refuses and changes nothing.
   operator who slows the kernel clock tick (`adjtimex`) also slows the monotonic clock, by up
   to about 10 %.
 - **What it does not stop.** Anyone who can write the database can delete or lower the mark;
-  after a restart that gives the behaviour before #5820. They can also raise it far ahead,
+  after a restart the licence is then judged at the later of the clock and the build date of
+  the server binary (the time floor, LICENSE-HARDEN-1), which no database write can lower, so
+  a licence that expired before the binary was built stays expired. They can also raise it far ahead,
   which can only make the licence read `expired` early (commercial features only) and is
   undone with `license-clock-reset`. Root on
   the host can change both the clock and the database. The mark makes rolling back the clock
