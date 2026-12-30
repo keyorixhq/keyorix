@@ -1934,7 +1934,7 @@ func withoutArchivedShamirShares(cfg *config.Config, keyFiles []backupfmt.KeyFil
 // (backupfmt.RetiredTablesIn). Prints nothing for an archive without one.
 func printRetiredArchiveTables(manifest backupfmt.Manifest) {
 	for _, te := range backupfmt.RetiredTablesIn(manifest) {
-		fmt.Printf("Not restoring table %s (%d row(s)): this release removed it (#2541, ADR-113); "+
+		fmt.Printf("Not restoring table %s (%d row(s)): this release removed it; "+
 			"the legacy service-account credentials it held have not authenticated anything since v0.87.0.\n",
 			te.Name, te.RowCount)
 	}

@@ -32,7 +32,7 @@ type LegacyServiceAccountRowsError struct {
 
 func (e *LegacyServiceAccountRowsError) Error() string {
 	return fmt.Sprintf("refusing to upgrade: the retired service-account tables still hold rows "+
-		"(api_clients: %d rows, api_tokens: %d rows). This release removes both tables (#2541, ADR-113). "+
+		"(api_clients: %d rows, api_tokens: %d rows). This release removes both tables. "+
 		"No authentication path has accepted these credentials since v0.87.0, but the rows hold hashed and "+
 		"encrypted secrets, so they are not dropped without your say. Nothing was changed. "+
 		"Take a backup with the previous release, then delete the rows on the database "+
