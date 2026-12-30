@@ -130,9 +130,9 @@ func TestRestartChain_Completion_Recorded(t *testing.T) {
 
 // TestRestartChain_CompletedThenPutBack_NotUnfinished: a completed restart
 // whose verification state is later put back (an older row restored over it)
-// or removed is diagnosed as completed and put back, naming the completion
-// event, never as an unfinished restart. It still reads broken, and
-// --resume-seal certifies it again.
+// is diagnosed as completed and put back, naming the completion event, never
+// as an unfinished restart. It still reads broken, and --resume-seal certifies
+// it again. A removed row is a state discontinuity instead (#6098): no resume.
 func TestRestartChain_CompletedThenPutBack_NotUnfinished(t *testing.T) {
 	for _, how := range []string{"older row", "row removed"} {
 		t.Run(how, func(t *testing.T) {
@@ -155,6 +155,15 @@ func TestRestartChain_CompletedThenPutBack_NotUnfinished(t *testing.T) {
 
 			p, err := f.c.AuditSegmentRestartUnfinished(f.ctx)
 			require.NoError(t, err)
+			if how == "row removed" {
+				// #6098: the chain records that a state existed, so a removed
+				// row is a discontinuity, not a restart to resume quietly.
+				require.Nil(t, p, "a removed state row is not an unfinished restart")
+				_, err = f.c.ResumeAuditSegmentRestart(f.ctx, digest)
+				require.ErrorIs(t, err, ErrAuditRestartRefused)
+				assert.Len(t, f.restartCompletions(), 1)
+				return
+			}
 			require.NotNil(t, p, "the state lacks the restart: --resume-seal can certify it again")
 			rep, err := f.c.AuditVerificationStatus(f.ctx)
 			require.NoError(t, err)

@@ -35,6 +35,12 @@ type recoveryKeyDelivery struct {
 // directory that outlives the container. It runs before the config is read and
 // before a key is generated, so a refusal changes nothing.
 func refuseContainerLocalDestination(sheetFile, outputFile string) error {
+	return refuseContainerLocalDestinationFor("recovery-key rotate", sheetFile, outputFile)
+}
+
+// refuseContainerLocalDestinationFor is refuseContainerLocalDestination for the
+// command name opens the message with (init and migrate take the same flags).
+func refuseContainerLocalDestinationFor(name, sheetFile, outputFile string) error {
 	flag, path := "--recovery-key-file", sheetFile
 	if path == "" {
 		flag, path = "--output", outputFile
@@ -43,7 +49,7 @@ func refuseContainerLocalDestination(sheetFile, outputFile string) error {
 		return nil
 	}
 	if err := containerSheetPathAllowed(path); err != nil {
-		return fmt.Errorf("recovery-key rotate %s: %s (nothing was changed: no key was generated)", flag, containerSheetRefusal(err))
+		return fmt.Errorf("%s %s: %s (nothing was changed: no key was generated)", name, flag, containerSheetRefusal(err))
 	}
 	return nil
 }

@@ -47,9 +47,20 @@ func openAuditKeyChange(cfg *config.Config, svc *encryption.Service) (*auditKeyC
 	c.SetAuditCheckpointKey(key, kid)
 	// The host witness beside a SQLite database, where the server keeps it
 	// (wireAuditHighWaterWitness): the mark re-signed under the new key is
-	// mirrored there, so the new key alone verifies it (#6114).
+	// mirrored there, so the new key alone verifies it (#6114). Resolved as
+	// server/wire_audit.go's auditHighWaterWitnessPathFor and server/admin's
+	// witnessPathForDatabase resolve it: a "file:" URI or a DSN suffix names the
+	// file the server opens, not the raw string (#6165). Resolved once: a
+	// decoded name may hold a "?" a second pass would cut.
 	if cfg.Storage.Type == "local" || cfg.Storage.Type == "sqlite" {
-		c.SetAuditHighWaterWitnessPath(sqliteWitnessPath(cfg.Storage.Database.Path))
+		dbPath := cfg.Storage.Database.Path
+		if dbPath == "" {
+			dbPath = "./secrets.db"
+		}
+		if file, isRealFile := sqlitepath.DatabaseFile(dbPath); isRealFile {
+			dbPath = file
+		}
+		c.SetAuditHighWaterWitnessPath(auditverify.WitnessPath(dbPath))
 	}
 	return &auditKeyChange{core: c, anchorDir: cfg.Audit.AnchorPublication.Dir}, nil
 }
@@ -127,18 +138,4 @@ func (a *auditKeyChange) publishAnchor() {
 		fmt.Println("Until an anchor of it is there, a server on the new key finds no anchor it can use and a rollback of the whole audit trail is not detected from that directory.")
 		fmt.Println("Fix the directory and start the server (its start publishes the newest checkpoint); `keyorix-server admin validate` reports this until then.")
 	}
-}
-
-// sqliteWitnessPath is the witness file beside the SQLite database at dbPath,
-// resolved as server/wire_audit.go's auditHighWaterWitnessPathFor and
-// server/admin's witnessPathForDatabase resolve it (the server writes it,
-// verify-audit reads it there).
-func sqliteWitnessPath(dbPath string) string {
-	if dbPath == "" {
-		dbPath = "./secrets.db"
-	}
-	if file, isRealFile := sqlitepath.DatabaseFile(dbPath); isRealFile {
-		dbPath = file
-	}
-	return auditverify.WitnessPath(dbPath)
 }

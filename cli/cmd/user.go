@@ -254,7 +254,7 @@ func runUserCreate(cmd *cobra.Command, _ []string) error {
 }
 
 // userCreatePasswordAdvice is the advice half of the shared warnInsecureFlag warning for --password.
-const userCreatePasswordAdvice = "prefer the KEYORIX_INITIAL_PASSWORD environment variable, or omit it to be prompted."
+const userCreatePasswordAdvice = "set KEYORIX_INITIAL_PASSWORD (or KEYORIX_INITIAL_PASSWORD_FILE), or omit it to be prompted instead."
 
 // errInitialPasswordEmpty stops promptConfirmed before it asks to confirm an empty answer.
 var errInitialPasswordEmpty = errors.New("initial password is empty")

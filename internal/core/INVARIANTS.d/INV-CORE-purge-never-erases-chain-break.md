@@ -18,8 +18,16 @@
   steps over is authenticated before the transaction (`purgeWalkGaps`) and its stored row is
   re-read inside it, under the legal-hold lock (`purgeWalkSealsMoved`): a seal or restart
   accepted in between rolls the attempt back and the purge starts over with the new list, and
-  after `purgeWalkSealAttempts` tries it gives up without deleting anything. Why:
-  #5926. Guard: `TestPurgeAfterBreak_*` (`internal/auditverify`, SQLite and Postgres),
+  after `purgeWalkSealAttempts` tries it gives up without deleting anything. On a
+  restarted chain (ADR-134 §10.1 rules 1, 2, 7; #6099; `planAuditPurge`) the purge removes a
+  closed segment whole or not at all (a cutoff inside one is lowered to its first row, and a
+  first survivor inside one rolls the purge back), removes nothing while a closed segment or
+  genesis row does not verify, and walks only the current segment for the purged break. Both
+  verifiers apply one rule to an anchor's purged break (`purgedBreakInForce`, mirrored in
+  `internal/auditverify`): in force unless its first broken id is at or before the tail the
+  newest authenticated restart record closed. Why: #5926, #6099. Guard: `TestPurgeRestarted_*`
+  (`internal/core`, SQLite and PostgreSQL; `TestPurgeRestarted_TamperedClosedSegment_PurgeRemovesNothing`
+  for the closed segment that does not verify), `TestPurgeAfterBreak_*` (`internal/auditverify`, SQLite and Postgres),
   `TestPurgedBreak_*` (PostgreSQL with the production trigger),
   `TestAuditRetentionAnchor_PreV4PurgeCannotDropThePurgedBreak_Postgres`,
   `TestAuditRetentionAnchor_OlderLayoutCannotReplaceV2_Postgres`, `TestNextPurgedBreak`, `TestAuditRetentionAnchorV4_*`,
