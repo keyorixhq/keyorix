@@ -91,7 +91,9 @@ in is `keyorix-server admin recover-admin` on the server host — and by
 default it also requires this key. Setting
 `security.recover_admin.insecure_keyless_admin_recovery: true` in the server config
 opts out; that is a less-secure choice documented in `configs/keyorix.yaml.tpl`, not the
-default. No key exists until you generate one. Like every `keyorix-server admin`
+default. No key exists until you generate one: `admin init` and `admin migrate`
+create it only on a terminal, and the compose entrypoint and the Helm hook have
+none. Like every `keyorix-server admin`
 command except a Postgres backup, it needs the database to itself — it holds
 the exclusive admin lock for the whole rotation, so a concurrent
 `recover-admin` can never see a half-rotated key, and it refuses while the
