@@ -515,6 +515,9 @@ type KeyorixCore struct {
 	// auditKeyTransitionHook, when set (tests only), runs after each step of
 	// CompleteAuditKeyTransition; an error stops it there, as a crash would.
 	auditKeyTransitionHook func(step string) error
+	// auditPurgeHook, when set (tests only), runs at PurgeAuditLogs' steps
+	// ("seals-loaded": between the seal load and the transaction).
+	auditPurgeHook func(step string)
 	// checkpointNotary, when set, anchors each freshly-written audit checkpoint to
 	// an external authority (RFC 3161 TSA) for a forge-proof proof-of-existence
 	// (ADR-029). nil = no external anchoring. Set at startup via SetCheckpointNotary.
