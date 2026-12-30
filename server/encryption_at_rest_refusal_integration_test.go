@@ -108,6 +108,42 @@ func TestEncryptionAtRest_StartupStates(t *testing.T) {
 		if strings.Contains(logText, "HTTP server listening") {
 			t.Errorf("a listener came up before the refusal; log:\n%s", logText)
 		}
+		// The key is unset, so the weakening is not in effect (the server never runs
+		// that way), and a pass that is about to refuse must not announce success.
+		for _, unwanted := range []string{"storage.encryption.insecure_disable_encryption_at_rest is in effect", "Startup validation passed"} {
+			if strings.Contains(logText, unwanted) {
+				t.Errorf("the refused boot printed %q, contradicting its own refusal; log:\n%s", unwanted, logText)
+			}
+		}
+	})
+
+	t.Run("encryption off with the opt-out false: refused, no in-effect line", func(t *testing.T) {
+		dir, env := initEncryptionStateInstall(t, bin, "  encryption:\n    enabled: false\n    insecure_disable_encryption_at_rest: false\n")
+		pinFreeHTTPPort(t, dir)
+		cmd, logPath := serverCmd(t, bin, dir, env)
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start server: %v", err)
+		}
+		exited := make(chan error, 1)
+		go func() { exited <- cmd.Wait() }()
+		var werr error
+		select {
+		case werr = <-exited:
+		case <-time.After(60 * time.Second):
+			_ = cmd.Process.Kill()
+			<-exited
+			t.Fatalf("the server did not refuse encryption off with the opt-out false; log:\n%s", readFileString(t, logPath))
+		}
+		logText := readFileString(t, logPath)
+		var exitErr *exec.ExitError
+		if !errors.As(werr, &exitErr) || exitErr.ExitCode() != exitOperatorFix {
+			t.Fatalf("want exit %d (operator fix), got %v; log:\n%s", exitOperatorFix, werr, logText)
+		}
+		for _, unwanted := range []string{"storage.encryption.insecure_disable_encryption_at_rest is in effect", "Startup validation passed"} {
+			if strings.Contains(logText, unwanted) {
+				t.Errorf("the refused boot printed %q; log:\n%s", unwanted, logText)
+			}
+		}
 	})
 
 	t.Run("encryption off with the opt-out: starts and reports it", func(t *testing.T) {

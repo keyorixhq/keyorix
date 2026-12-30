@@ -17,5 +17,5 @@
   `TestCompensation_ClientGoneOnAcceptRaceStillRevertsTheGrants` (SQLite and
   PostgreSQL). **Not covered**: a compensation that needs longer than
   `refusedWriteUndoWait` is cut off and reported as it would be on any other
-  failure (MANUAL CLEANUP audit rows); `sessionWriteLanded`, which reads back a
-  session write that returned an error, still runs on the request context.
+  failure (MANUAL CLEANUP audit rows). `sessionWriteLanded`'s read-back is
+  INV-CORE-session-readback-outlives-the-request.
