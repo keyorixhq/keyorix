@@ -110,6 +110,7 @@ internal/backupfmt/reader.go (os.OpenFile)	file_write	internal/backupfmt	1
 internal/backupfmt/reader.go (os.WriteFile)	file_write	internal/backupfmt	1
 internal/config/config.go (securefiles.SecureWriteFileSync)	file_write	internal/config	1
 internal/config/roundtrip.go (securefiles.SecureWriteFileSync)	file_write	internal/config	1
+internal/core/coretests/kit/kit.go (os.WriteFile)	file_write	internal/core/coretests/kit	1
 internal/core/evidence_export.go (securefiles.SecureWriteFileSync)	file_write	internal/core	2
 internal/crypto/key_file_write.go (securefiles.SecureWriteFileSync)	file_write	internal/crypto	1
 internal/encryption/fault_hooks.go (os.OpenFile)	file_write	internal/encryption	2
