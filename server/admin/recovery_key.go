@@ -167,7 +167,7 @@ func storeRecoveryKeyRecord(ctx context.Context, cfg *config.Config, found bool,
 	if !found {
 		action = "generated"
 	}
-	description = fmt.Sprintf("%s the recovery key (now generation %d)", action, generation)
+	description = fmt.Sprintf("%s the recovery key (now generation %d, key id %s)", action, generation, recoveryKeyID(verifier))
 	eventType := "admin.recovery_key." + action
 	err = withUsableStorage(cfg, func(store corestorage.Storage) error {
 		return store.WithTransaction(ctx, func(tx corestorage.Storage) error {
