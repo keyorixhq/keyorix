@@ -219,17 +219,20 @@ func (c *KeyorixCore) createStepUpGrant(ctx context.Context, grant *models.MFASt
 	})
 }
 
-// refusedWriteUndoWait bounds the undo of a refused step-up write: the
-// grant's consume, the stamp's clear, and the unresolved rows when those fail.
+// refusedWriteUndoWait bounds a compensation that follows an ambiguous commit:
+// the undo of a refused step-up write (the grant's consume, the stamp's clear,
+// and the unresolved rows when those fail) and the other undos on undoContext.
 const refusedWriteUndoWait = 10 * time.Second
 
-// undoContext is the context the undo of a refused step-up write runs on: the
-// request's values without its cancellation, bounded by refusedWriteUndoWait.
-// The undo follows an ambiguous commit, and a client that went away between
-// the commit and its acknowledgement is exactly what cancels the request
-// context; an undo on that context fails at its first statement and leaves the
-// landed grant and stamp in place. audit_owed.go detaches its owed rows the
-// same way. Guard: TestStepUpUndo_ClientGoneAfterCommitLeavesNoGrantOrStamp.
+// undoContext is the context a compensation after an ambiguous commit runs on:
+// the request's values without its cancellation, bounded by
+// refusedWriteUndoWait. A client that went away between the commit and its
+// acknowledgement is exactly what cancels the request context; an undo on that
+// context fails at its first statement and leaves what landed in place.
+// audit_owed.go detaches its owed rows the same way. Used by the step-up undo
+// (TestStepUpUndo_ClientGoneAfterCommitLeavesNoGrantOrStamp) and by
+// revokeUndeliveredSession, revertFailedActivation, revertInvitationAcceptGrants
+// and abandonInvitationAccept (TestCompensation_ClientGone*).
 func undoContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), refusedWriteUndoWait)
 }
