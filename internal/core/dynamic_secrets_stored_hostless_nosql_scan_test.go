@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"log"
 	"os"
@@ -19,7 +18,7 @@ import (
 // redis or mongodb config that names no host, the same way it lists postgres and
 // mysql ones (the save guard refuses them now). Config ids only.
 func TestDynamicSecrets_StartupScan_ListsStoredHostlessNoSQL(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 

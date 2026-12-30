@@ -146,7 +146,7 @@ func syncPointName(fn, kind, table string) string {
 // fixture can build its world, and the serial orderings can run, through the
 // same *gorm.DB without ever pausing.
 //
-// kind is "create", "update" or "delete" (GORM's own callback families). The
+// kind is "create", "update", "delete" or "query" (GORM's own callback families). The
 // returned sync point is unregistered automatically at the end of the test.
 func newSyncPoint(t *testing.T, db *gorm.DB, fn, kind, table string) *syncPoint {
 	t.Helper()
@@ -190,8 +190,15 @@ func newSyncPointOnTables(t *testing.T, db *gorm.DB, fn, kind string, tables ...
 	case "delete":
 		require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register(cbName, cb))
 		sp.removeFn = func() { _ = db.Callback().Delete().Remove(cbName) }
+	case "query":
+		// A read as the boundary: for an operation whose decisive write comes
+		// after a lock the other replica's act takes (a retention purge's
+		// anchor write behind the audit-chain lock), the last statement before
+		// that lock is a read.
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register(cbName, cb))
+		sp.removeFn = func() { _ = db.Callback().Query().Remove(cbName) }
 	default:
-		t.Fatalf("newSyncPoint: unknown kind %q (want create|update|delete)", kind)
+		t.Fatalf("newSyncPoint: unknown kind %q (want create|update|delete|query)", kind)
 	}
 	t.Cleanup(sp.remove)
 	return sp

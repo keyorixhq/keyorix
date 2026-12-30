@@ -13,9 +13,11 @@
   INV-CORE-session-readback-outlives-the-request), an absent one keeps the error, a lookup that fails keeps the error and is audited
   `auth.undelivered_session_unresolved`; a write that panics has its row deleted
   (`auth.undelivered_session_revoked`) before the panic continues; on the login paths
-  `mintAuditedLoginSessionFor` (whose transaction rolled the row back) then returns it as a
-  post-verdict error with no token, and StartImpersonation's `createImpersonationSession`
-  the same (#3277,
+  `mintAuditedLoginSessionFor` (`auth.go:438`: the password login calls it directly, the second
+  factors and SSO through `mintAuditedSecondFactorSession` and `mintAuditedLoginSession`; its
+  insert runs in one audited transaction that a panic rolls back) then returns it as a
+  post-verdict error with no token, and
+  StartImpersonation's `createImpersonationSession` the same (#3277,
   `TestLoginWritePanic_DeniedLikeItsError`,
   `TestStartImpersonation_SessionWritePanicIsRefusedLikeItsError`). Session inserts go through
   `insertAuditedSession` (the logins, StartImpersonation), which applies (3) to a lost

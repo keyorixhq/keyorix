@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"errors"
 	"log"
 	"os"
@@ -16,7 +15,7 @@ func TestSessionEviction_BothListingsFailing_AreNamedSeparately(t *testing.T) {
 	c := NewKeyorixCore(nil)
 	var swept []uint
 	c.SetUserTokenCacheEvictor(func(id uint) { swept = append(swept, id) })
-	logs := &bytes.Buffer{}
+	logs := &lockedBuffer{}
 	log.SetOutput(logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 

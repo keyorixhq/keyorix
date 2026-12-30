@@ -18,8 +18,8 @@
   panic subtests of the handler tests below, run through
   `middleware.Recovery`, and `internal/core/TestLoginIdentityReadPanic_DeniedLikeItsError`).
   The same holds for a PANIC in a post-verdict WRITE (#3277), commit-aware:
-  the session insert goes through `mintAuditedLoginSessionFor` (its
-  transaction rolled the row back; no token is returned) and the TOTP
+  the session insert goes through `mintAuditedLoginSessionFor` (`auth.go:438`: its
+  audited insert runs in one transaction that a panic rolls back, so no row lands and no token is returned) and the TOTP
   anti-replay mark through `markTOTPStepUsedAfterMatch` (never given back,
   so a mark that landed keeps the code burned); after a session-insert
   panic VerifyMFALoginPending does NOT release the consumed step, unlike

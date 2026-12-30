@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -105,7 +104,7 @@ func runEscalationAgainstRedirect(t *testing.T, redirectTarget string, client fu
 		c.httpClient = client(transport)
 	}
 
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	origOut := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(origOut)

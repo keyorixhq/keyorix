@@ -240,9 +240,9 @@ its `user.updated` row to the owed record and adds
 
 ## Remaining, with the reason each is not in a fail-closed or owed transaction
 
-- **MFA and WebAuthn credential enrolment and removal, step-up grants, re-auth** are no
-  longer remaining: AUDIT-FAILCLOSED-MFA-1 (#4718, #4963) moved them, and since then each
-  commits with its audit row or owes it. Fail-closed (a refused row rolls the change back and
+- **Not remaining, kept as a pointer: MFA and WebAuthn credential enrolment and removal,
+  step-up grants, re-auth.** AUDIT-FAILCLOSED-MFA-1 (#4718, #4963) moved them out of this
+  list, and since then each commits with its audit row or owes it. Fail-closed (a refused row rolls the change back and
   REST answers 503 `audit_unavailable`, except where noted):
   MFA enrolment start, activation, disable (also by recovery code, which stays unused) and
   recovery-code regeneration (`TestMFAFactorAudit_BeginEnrollment_AuditOutageStoresNoSecret`,
