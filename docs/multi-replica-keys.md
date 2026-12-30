@@ -279,7 +279,7 @@ database (`postgresql.enabled=false`) is reached from wherever your network allo
 the same with that host in the workspace config.
 
 The maintenance pod (`<release>` = `keyorix`, namespace `keyorix`; the image is the one the
-Deployment runs, `kubectl get deploy/keyorix-keyorix-server -n keyorix -o jsonpath='{..image}'`):
+Deployment runs, `kubectl get deployment/keyorix-keyorix-server -n keyorix -o jsonpath='{..image}'`):
 
 ```yaml
 apiVersion: v1
@@ -355,7 +355,7 @@ storage:
 
 DEK rotation (`admin encryption rotate`), with `M='kubectl exec -i -n keyorix keyorix-maint --'`:
 
-1. Scale to 0: `kubectl scale deploy/keyorix-keyorix-server -n keyorix --replicas=0` and wait
+1. Scale to 0: `kubectl scale deployment/keyorix-keyorix-server -n keyorix --replicas=0` and wait
    for the pods to be gone.
 2. `kubectl apply -f` the PVC and the pod above and wait for the pod to be Ready.
 3. Unpack the live Secret into the workspace; the key material goes through the pipe, never
