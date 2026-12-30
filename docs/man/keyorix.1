@@ -3254,7 +3254,7 @@ Output format: table, json or yaml (default table)
 .SS keyorix request review
 Approve or reject a pending access request
 .PP
-Resolve a pending access request (admin\-driven). Approving grants the role at the project scope (\-\-role overrides the suggested role); rejecting records a \-\-reason.
+Resolve a pending access request (admin\-driven). Approving grants the role at the project scope (\-\-role overrides the suggested role and is required when the request suggested none); rejecting records a \-\-reason.
 .PP
 Usage: \fBkeyorix request review [flags]\fR
 .PP
@@ -3283,7 +3283,7 @@ Project ID \-\- use this instead of \-\-project when the caller holds no project
 Reason on reject
 .TP
 \fB\-\-role\fR \fIstring\fR
-Role to grant on approve (defaults to the suggested role)
+Role to grant on approve (defaults to the role suggested in the request; required when the request suggests none)
 .TP
 \fB\-\-ttl\fR \fIstring\fR
 Time\-bound the granted role on approve (Go duration, e.g. 4h); empty = permanent

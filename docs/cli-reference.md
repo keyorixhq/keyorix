@@ -3829,7 +3829,8 @@ keyorix request rejection-templates list
 Approve or reject a pending access request
 
 Resolve a pending access request (admin-driven).
-Approving grants the role at the project scope (--role overrides the suggested role);
+Approving grants the role at the project scope (--role overrides the suggested role and is
+required when the request suggested none);
 rejecting records a --reason.
 
 **Usage:** `keyorix request review [flags]`
@@ -3850,7 +3851,7 @@ keyorix request review --project payments --id 5 --action reject --reason "ask y
 | `--project` | `string` | — | Project name (or use --project-id / KEYORIX_PROJECT) |
 | `--project-id` | `uint` | — | Project ID -- use this instead of --project when the caller holds no project grant yet (nothing to list, so a name cannot be resolved); the project-scoped access-request routes themselves do not require it |
 | `--reason` | `string` | — | Reason on reject |
-| `--role` | `string` | — | Role to grant on approve (defaults to the suggested role) |
+| `--role` | `string` | — | Role to grant on approve (defaults to the role suggested in the request; required when the request suggests none) |
 | `--ttl` | `string` | — | Time-bound the granted role on approve (Go duration, e.g. 4h); empty = permanent |
 
 ## `keyorix request secret-access`
