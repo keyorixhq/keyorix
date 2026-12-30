@@ -293,6 +293,24 @@ still restores: after `rotate-kek`, restore it with the passphrase that was curr
 when it was taken. Keep each old passphrase for as long as you keep the archives that
 need it.
 
+## Leftover key copies after `rotate-kek`
+
+`rotate-kek` does not touch the copies of the wrapped DEK that other commands left beside the live
+key files (`*.migrate-backup.*`, `*.backup.*`, `*.pre-restore-*`, `dek.key.unbound-pending-*`):
+the old passphrase still opens them, and they yield the current DEK. With the server stopped:
+
+```bash
+keyorix-server admin encryption cleanup-old-keys --old-passphrase-file ./old_master_password --config ./keyorix.yaml
+keyorix-server admin encryption cleanup-old-keys --old-passphrase-file ./old_master_password --confirm --config ./keyorix.yaml
+```
+
+The first run only lists (each copy, whether the old passphrase opens it and yields the CURRENT
+DEK) and ends `dry run: ... nothing was removed`; the second shreds the copies shown to hold the
+current DEK. Every other copy is `KEPT`. Backup archives and previous databases are listed, never
+touched. After a DEK rotation (`rotate --confirm`) the copies hold the superseded DEK and are all
+`KEPT`: run it between `rotate-kek` and `rotate` when you want them shredded. Cut-off order and
+details: [key-rotation-runbook.md](key-rotation-runbook.md), section 1.
+
 ## When `admin backup` stops after an interrupted rotation
 
 A `rotate-kek` that was interrupted before it changed any active key leaves
