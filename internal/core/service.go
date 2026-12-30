@@ -507,7 +507,8 @@ type KeyorixCore struct {
 	// auditDeploymentMintHook, when set (tests only), runs after the mint's
 	// reads ("read", before its transaction), after each write step inside
 	// BindAuditDeployment's transaction (an error rolls it back) and after
-	// the commit, before the process takes the id ("committed", error ignored).
+	// the commit, before the process takes the id ("committed", error ignored;
+	// it runs with auditSealMu held, so it must not read the seal binding).
 	auditDeploymentMintHook func(step string) error
 	// auditSealHook, when set (tests only), runs after each write step of
 	// AcceptAuditLoss; an error stops it there, as a crash would.

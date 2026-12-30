@@ -355,7 +355,6 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 	// flight waits for its outcome: a purge the marker append held back on
 	// PostgreSQL authenticates and signs the anchor under the id that
 	// committed, never the binding before it.
-	bind := c.sealBindingUnder(id)
 	holding := false
 	settle := func(committed bool) {
 		if !holding {
@@ -377,6 +376,11 @@ func (c *KeyorixCore) mintAuditDeploymentLocked(ctx context.Context, res *AuditD
 		}
 		st.DeploymentID = id
 	}
+	// Read the binding only after prepareAuditVerifyStateSave's loadAuditSeals:
+	// if that reload found the seal record untrusted, every signature below
+	// refuses (ErrAuditSealsUntrusted) instead of binding under the list
+	// authenticated before it.
+	bind := c.sealBindingUnder(id)
 	marker := buildAuditEvent(ctx, auditDeploymentBoundEvent, nil, nil, nil, "", auditDeploymentBoundText(id), "")
 	marker.EventTime = c.now()
 	write := func(tx storage.Storage) error {

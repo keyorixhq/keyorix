@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 	"github.com/keyorixhq/keyorix/internal/testutil/pgdsn"
 )
@@ -209,5 +210,29 @@ func TestBindAuditDeployment_PurgeHeldBackByMintCommit(t *testing.T) {
 		require.True(t, b.Minted)
 		assert.Equal(t, int64(1), w.state().markers)
 		w.verify(true, true)
+	})
+}
+
+// TestBindAuditDeployment_SealsUntrustedAfterReadRefuses: the seal record
+// turns untrusted between the mint's reads and its last seal load (the one
+// in prepareAuditVerifyStateSave). The mint must sign under the binding that
+// load produced and refuse, not sign and bind under the list authenticated
+// before it.
+func TestBindAuditDeployment_SealsUntrustedAfterReadRefuses(t *testing.T) {
+	mintBackends(t, func(t *testing.T, newWorld func(t *testing.T) *mintWorld) {
+		ctx := context.Background()
+		w := newWorld(t)
+		seedAnchoredUnboundTrail(t, w)
+		mint := w.core(true)
+		mint.auditDeploymentMintHook = func(s string) error {
+			if s == "read" {
+				require.NoError(t, w.open().WithContext(ctx).Save(&models.SystemMetadata{Key: auditSealsKey, Value: "garbage-not-a-seal-record"}).Error)
+			}
+			return nil
+		}
+		_, err := mint.BindAuditDeployment(ctx)
+		require.ErrorIs(t, err, ErrAuditSealsUntrusted)
+		assert.Empty(t, w.state().row)
+		assert.Empty(t, mint.AuditDeploymentFingerprint())
 	})
 }
