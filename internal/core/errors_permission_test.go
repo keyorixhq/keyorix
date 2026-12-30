@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,7 @@ func TestErrPermissionDenied_SpecificSentinelsMatchIt(t *testing.T) {
 		ErrSoDPermissionDenied, ErrRiskExceptionPermissionDenied, ErrMachinePrivilegeCeilingDenied,
 		ErrShareActionNotElevated, ErrShareNotOwner, ErrShareOwnerNotMember, ErrShareRecipientNotMember,
 		ErrShareGroupNotInProject, ErrOwnedShareListDenied, ErrShareRecipientSearchDenied,
+		ErrBreakGlassListForbidden, ErrAccessOutsideSchedule, ErrConnectRefNotPermitted,
 	}
 	for i, s := range specific {
 		require.ErrorIs(t, fmt.Errorf("outer: %w", s), ErrPermissionDenied, "%v", s)
@@ -45,6 +47,21 @@ func TestErrPermissionDenied_SpecificSentinelsMatchIt(t *testing.T) {
 	risk := wrapRiskExceptionPermissionDenied(errors.New("x"))
 	require.ErrorIs(t, risk, ErrRiskExceptionPermissionDenied)
 	require.ErrorIs(t, risk, ErrPermissionDenied)
+
+	// The refusal text is unchanged by the typing, and the forms the callers build
+	// (a wrapped cause, a ref spliced into the text, the unenforceable-schedule
+	// refusal) keep matching both their own sentinel and the generic one.
+	require.Equal(t, "break-glass: listing not permitted", ErrBreakGlassListForbidden.Error())
+	require.Equal(t, "secret access is not permitted outside the configured time window", ErrAccessOutsideSchedule.Error())
+	require.Equal(t, "is not permitted for your roles on connector", ErrConnectRefNotPermitted.Error())
+	for _, tc := range []struct{ err, kind error }{
+		{fmt.Errorf("%w: %w", ErrBreakGlassListForbidden, errors.New("cause")), ErrBreakGlassListForbidden},
+		{fmt.Errorf("ref %q %w %q", "a/b", ErrConnectRefNotPermitted, "vault"), ErrConnectRefNotPermitted},
+		{ErrScheduleUnenforceable, ErrAccessOutsideSchedule},
+	} {
+		require.ErrorIs(t, tc.err, tc.kind, "%v", tc.err)
+		require.ErrorIs(t, tc.err, ErrPermissionDenied, "%v", tc.err)
+	}
 }
 
 func TestPermissionDeniedf_TextUnchangedAndOnlyRefusalsMatch(t *testing.T) {
@@ -118,6 +135,63 @@ func TestEveryErrorPermissionDeniedRefusalIsTyped(t *testing.T) {
 		})
 	}
 	require.Empty(g, bad, "i18n ErrorPermissionDenied refusals not typed with ErrPermissionDenied")
+}
+
+// untypedSoDRefusals returns the positions of fmt.Errorf calls in src that
+// build the "separation-of-duties violation" refusal text outside
+// wrapSoDPermissionDenied.
+func untypedSoDRefusals(fset *token.FileSet, file *ast.File) []string {
+	var bad []string
+	var stack []ast.Node
+	ast.Inspect(file, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Errorf" {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || !strings.Contains(lit.Value, "separation-of-duties violation") {
+			return true
+		}
+		for _, anc := range stack[:len(stack)-1] {
+			if c, ok := anc.(*ast.CallExpr); ok {
+				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "wrapSoDPermissionDenied" {
+					return true
+				}
+			}
+		}
+		bad = append(bad, fset.Position(call.Pos()).String())
+		return true
+	})
+	return bad
+}
+
+// TestEverySoDBlockedRefusalIsTyped: each preventive SoD gate in sod.go (user
+// grant, machine grant, group join, group role grant, create-user grant set)
+// builds its refusal inside wrapSoDPermissionDenied, so it matches
+// ErrSoDPermissionDenied and ErrPermissionDenied. It checks the refusal texts
+// in sod.go only; the behaviour of each gate is TestSoDRefusalIsTyped_*.
+func TestEverySoDBlockedRefusalIsTyped(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "sod.go", nil, 0)
+	require.NoError(t, err)
+	require.Empty(t, untypedSoDRefusals(fset, file), "SoD refusals not wrapped in wrapSoDPermissionDenied")
+
+	// Calibration: the scan flags an untyped refusal and spares a typed one.
+	const src = `package p
+func a() error { return fmt.Errorf("cannot x: a separation-of-duties violation with %q", p) }
+func b() error { return wrapSoDPermissionDenied(fmt.Errorf("cannot x: a separation-of-duties violation with %q", p)) }`
+	cal, err := parser.ParseFile(fset, "calibration", src, 0)
+	require.NoError(t, err)
+	require.Len(t, untypedSoDRefusals(fset, cal), 1)
 }
 
 func isI18nT(call *ast.CallExpr, key string) bool {

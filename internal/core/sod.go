@@ -695,8 +695,8 @@ func rolePermissionNameSetOn(ctx context.Context, st storage.Storage, roleID uin
 }
 
 // sodBlockedErr formats the blocking error a preventive check returns when a
-// grant would newly complete pol. It is a refusal: it matches ErrSoDPermissionDenied and so
-// ErrPermissionDenied, with the text unchanged.
+// grant would newly complete pol. It is an authorization refusal: it matches
+// ErrSoDPermissionDenied and ErrPermissionDenied, with the text unchanged.
 func sodBlockedErr(pol *models.SoDPolicy, detail string) error {
 	return wrapSoDPermissionDenied(fmt.Errorf("cannot %s: it would create a separation-of-duties violation with policy %q (%s + %s)",
 		detail, pol.Name, pol.PermissionA, pol.PermissionB))
