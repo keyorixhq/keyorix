@@ -10,7 +10,7 @@
   opened a different database than the one named. It is kept as written; a relative `file:` URI
   is anchored as before. If a database still exists at the old `<config dir>/file:...` place,
   loading the config now fails and names both paths instead of starting on an empty database;
-  move the data or point the setting at the old path (`docs/upgrading.d/sqlite-file-uri-database-path.md`).
+  move the data or point the setting at the old path (`docs/UPGRADING.md`, section "6zzzzzf. SQLite `storage.database.path` written as an absolute `file:` URI").
 - **The interrupted-restore journal check and the rollback-protection witness follow the
   database file a `file:` URI names**, so the server, `admin verify-audit`, `admin audit
   accept-loss`, `admin audit repair-row` and `admin restore` look in the same directory. Before,
