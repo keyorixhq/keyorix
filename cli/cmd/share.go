@@ -109,7 +109,7 @@ func init() {
 	shareCreateCmd.Flags().IntVar(&shareCreateRecipientID, "recipient-id", 0, "Recipient ID (required)")
 	shareCreateCmd.Flags().BoolVar(&shareCreateIsGroup, "is-group", false, "Whether the recipient is a group")
 	shareCreateCmd.Flags().StringVar(&shareCreatePermission, "permission", "read", "Permission level: read, or write (read + update value/metadata + rotate; see --help)")
-	shareCreateCmd.Flags().StringVar(&shareCreateExpires, "expires", "", "Make the share time-bound: absolute expiry (RFC3339, e.g. 2026-07-01T15:00:00Z)")
+	shareCreateCmd.Flags().StringVar(&shareCreateExpires, "expires", "", "Make the share time-bound: absolute expiry (RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ)")
 	shareCreateCmd.Flags().StringVar(&shareCreateTTL, "ttl", "", "Make the share time-bound: lifetime from now (Go duration, e.g. 24h, 30m); mutually exclusive with --expires")
 	_ = shareCreateCmd.MarkFlagRequired("secret-id")    // #nosec G104
 	_ = shareCreateCmd.MarkFlagRequired("recipient-id") // #nosec G104
@@ -170,7 +170,7 @@ func resolveShareExpiry(expires, ttl string) (*time.Time, error) {
 	case expires != "":
 		t, err := time.Parse(time.RFC3339, expires)
 		if err != nil {
-			return nil, fmt.Errorf("invalid --expires (want RFC3339, e.g. 2026-07-01T15:00:00Z): %w", err)
+			return nil, fmt.Errorf("invalid --expires (want RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ): %w", err)
 		}
 		return &t, nil
 	case ttl != "":
