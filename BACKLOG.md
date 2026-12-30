@@ -27,6 +27,43 @@ section. For architectural rationale see the ADRs (`docs/` and
   so explicitly in its job name, something else) is left open — not made
   here, not changed here.
 
+## Backlog
+
+### Other
+- **ADR-130 UI audit: apply the humane-interface / cognitive-load rules to the web UI** — Proposed
+  2026-12-07 (direction from Andrei). One audit of the primary pages and the first-run path (counted cost
+  per task, modes, decisions the product could take, places work can be lost, errors without a next
+  step), then ranked one-PR changes. Same audit for the CLI and DashDiag. See
+  [`docs/adr-130-humane-interface-cognitive-load-budget.md`](docs/adr-130-humane-interface-cognitive-load-budget.md).
+  Status 2026-12-30: the audit of the web UI and CLI ran on 2026-12-16 and its first fixes merged
+  (#5691-#5696: menu entries, one create-secret form, no close on outside click, share expiry
+  default, MCP and Kubernetes pages, machine-identity role grants). Still open: the ADR itself is
+  Proposed, the remaining UI/CLI copy changes, and the same audit for DashDiag.
+- **k8s-sync: cache the resolved secret id between sync passes** — Proposed 2026-12-12 (decision by Andrei:
+  accept the extra audit event for now, record this). After `adr-133` (PR #5497) the agent looks a secret up
+  by name once per mapping per pass, which writes one extra `secret.metadata_read` event: 288 a day per
+  mapping at the default 5 minute interval, doubling the agent's audit volume. Cache the id (per mapping) and
+  look up by name again only when the value read answers 404, or when the value answer names a different
+  secret than requested: the value read must then also compare the returned name, not only id, project and
+  environment, or a renamed or recreated secret would be served under the old ref. Take it up when the
+  activity feed noise or audit volume starts to matter. Needs a red/green test for the rename case.
+- **k8s-sync: evaluate `GET /api/v1/secrets/value?ref=project/environment/name` instead of by-name + value** —
+  Proposed 2026-12-12 (decision by Andrei: record, not now). One request and one audit event instead of two,
+  and the answer carries id, project, environment and expiration, so expiry warnings survive. Open points:
+  the ref takes the project NAME while the agent holds a numeric id, and the server resolves the project per
+  call (heavier, and a name reused by another project between calls is a read of the wrong project). Decide
+  between this and the id cache above before building either; they remove the same audit event.
+- **Refactor candidates (cyclomatic complexity)** — see
+  [`docs/REFACTOR-CANDIDATES.md`](docs/REFACTOR-CANDIDATES.md). 55 functions
+  above CCN 15 (`lizard`-generated, 2026-07-30), worst outliers
+  `migrateDatabase` (CCN 182) and `initializeCoreService` (CCN 108). Not a
+  dedicated-sweep item — fix opportunistically when already touching one of
+  these functions.
+
+## Done (moved out of the active list 2026-12-30)
+
+Finished work that used to sit under "In progress / next", kept verbatim as the record.
+
 - **Release SBOMs now cover the frontend embedded in the server binaries
   (ADR-073).** The per-binary-family SBOMs from the entry below
   (`keyorix_sbom.cdx.json`, `keyorix-server_sbom.cdx.json`) covered only the
@@ -177,36 +214,9 @@ section. For architectural rationale see the ADRs (`docs/` and
   `Authorize` (body-resolved scope). Bootstrap now seeds an `editor` role.
 - **RBAC Phase 1** — real DB-backed role/permission management, service accounts,
   rotation-policy CRUD, user-role assignment.
-
-## Backlog
-
-### Other
-- **ADR-130 UI audit: apply the humane-interface / cognitive-load rules to the web UI** — Proposed
-  2026-12-07 (direction from Andrei). One audit of the primary pages and the first-run path (counted cost
-  per task, modes, decisions the product could take, places work can be lost, errors without a next
-  step), then ranked one-PR changes. Same audit for the CLI and DashDiag. See
-  [`docs/adr-130-humane-interface-cognitive-load-budget.md`](docs/adr-130-humane-interface-cognitive-load-budget.md).
-- **k8s-sync: cache the resolved secret id between sync passes** — Proposed 2026-12-12 (decision by Andrei:
-  accept the extra audit event for now, record this). After `adr-133` (PR #5497) the agent looks a secret up
-  by name once per mapping per pass, which writes one extra `secret.metadata_read` event: 288 a day per
-  mapping at the default 5 minute interval, doubling the agent's audit volume. Cache the id (per mapping) and
-  look up by name again only when the value read answers 404, or when the value answer names a different
-  secret than requested: the value read must then also compare the returned name, not only id, project and
-  environment, or a renamed or recreated secret would be served under the old ref. Take it up when the
-  activity feed noise or audit volume starts to matter. Needs a red/green test for the rename case.
-- **k8s-sync: evaluate `GET /api/v1/secrets/value?ref=project/environment/name` instead of by-name + value** —
-  Proposed 2026-12-12 (decision by Andrei: record, not now). One request and one audit event instead of two,
-  and the answer carries id, project, environment and expiration, so expiry warnings survive. Open points:
-  the ref takes the project NAME while the agent holds a numeric id, and the server resolves the project per
-  call (heavier, and a name reused by another project between calls is a read of the wrong project). Decide
-  between this and the id cache above before building either; they remove the same audit event.
-- **ADR-020** — project detail page (frontend, `web/`), still Proposed.
-- **Refactor candidates (cyclomatic complexity)** — see
-  [`docs/REFACTOR-CANDIDATES.md`](docs/REFACTOR-CANDIDATES.md). 55 functions
-  above CCN 15 (`lizard`-generated, 2026-07-30), worst outliers
-  `migrateDatabase` (CCN 182) and `initializeCoreService` (CCN 108). Not a
-  dedicated-sweep item — fix opportunistically when already touching one of
-  these functions.
+- **ADR-020** — project detail page (frontend, `web/`). Status corrected 2026-12-30: Accepted,
+  as-built ([`docs/adr-020-project-detail-page.md`](docs/adr-020-project-detail-page.md)); the old
+  entry read: **ADR-020** — project detail page (frontend, `web/`), still Proposed.
 
 [#1225]: https://github.com/keyorixhq/keyorix/pull/1225
 [#1226]: https://github.com/keyorixhq/keyorix/pull/1226
