@@ -66,6 +66,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -149,6 +150,18 @@ func syncPointName(fn, kind, table string) string {
 // returned sync point is unregistered automatically at the end of the test.
 func newSyncPoint(t *testing.T, db *gorm.DB, fn, kind, table string) *syncPoint {
 	t.Helper()
+	return newSyncPointOnTables(t, db, fn, kind, table)
+}
+
+// newSyncPointOnTables is newSyncPoint for an operation whose decisive write
+// depends on what its check found: it pauses before the first `kind` statement
+// against ANY of tables. RACE-DUALCONTROL-1: an access-request approval writes
+// access_request_approvals when its count is below the threshold and
+// user_roles (the grant) when it crosses it, so "after the count, before the
+// act" is the first of either.
+func newSyncPointOnTables(t *testing.T, db *gorm.DB, fn, kind string, tables ...string) *syncPoint {
+	t.Helper()
+	table := strings.Join(tables, "|")
 	sp := &syncPoint{
 		name:    syncPointName(fn, kind, table),
 		kind:    kind,
@@ -157,7 +170,7 @@ func newSyncPoint(t *testing.T, db *gorm.DB, fn, kind, table string) *syncPoint 
 		release: make(chan struct{}, 1),
 	}
 	cb := func(tx *gorm.DB) {
-		if !sp.armed.Load() || tx.Statement.Table != sp.table {
+		if !sp.armed.Load() || !slices.Contains(tables, tx.Statement.Table) {
 			return
 		}
 		sp.once.Do(func() {

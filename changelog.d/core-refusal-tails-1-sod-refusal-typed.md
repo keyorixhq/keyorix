@@ -1,0 +1,2 @@
+### Fixed
+- **A grant refused by a separation-of-duties policy is now typed as a permission refusal.** Granting a role to a user or machine identity, joining a group, granting a role to a group and creating a user with a combined role set that a SoD policy forbids now match `ErrSoDPermissionDenied` and `ErrPermissionDenied` in core, with the message text unchanged; the HTTP routes answer 403. Guarded by `TestSoDRefusalIsTyped_*`, `TestEverySoDBlockedRefusalIsTyped` and `TestSoDGrantRefusalRoutesAnswer403`.

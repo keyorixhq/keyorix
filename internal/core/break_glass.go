@@ -731,8 +731,8 @@ const (
 // ErrBreakGlassListForbidden: the caller may list neither the project's
 // activations nor its own. Both transports answer it with the same refusal the
 // old roles.read route gate gave (HTTP 403 "Insufficient permissions", gRPC
-// PermissionDenied "insufficient permissions").
-var ErrBreakGlassListForbidden = errors.New("break-glass: listing not permitted")
+// PermissionDenied "insufficient permissions"). It also matches ErrPermissionDenied.
+var ErrBreakGlassListForbidden = newPermissionSentinel("break-glass: listing not permitted")
 
 // ListBreakGlassActivationsForCaller is the one authorization decision behind
 // GET /projects/{id}/break-glass and BreakGlassService.ListBreakGlassActivations
