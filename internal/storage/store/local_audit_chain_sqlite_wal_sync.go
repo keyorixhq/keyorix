@@ -17,8 +17,12 @@ import (
 // closed to strict (ADR-112 Amendment 8, note of 2026-12-30): one interval
 // for its tick to come plus the three intervals one fsync may take
 // (sqliteWALSyncDeadlineIntervals in internal/storage, which pins the
-// relation). On time, no commit gets older than that, so only a tick that is
-// late or missing (a starved scheduler, a stuck task goroutine) reaches it.
+// relation). A tick that is late or missing (a starved scheduler, a stuck task
+// goroutine) reaches it. So can a commit made just after a tick read Pending
+// when that tick's fsync and the next one each take most of their deadline:
+// it waits for both, up to about six intervals with every tick on time
+// (TestSQLiteWALSyncTracker_TickStallInFlightFsyncCanTrip). That errs toward
+// strict, until the next on-time tick.
 const SQLiteWALSyncTickStallIntervals = 4
 
 // pendingNormalCommit is one NORMAL commit not yet known to be durable: its
@@ -171,9 +175,9 @@ func (t *SQLiteWALSyncTracker) MarkSynced(target uint64) {
 // interval: from now on, an audit batch that would commit on the NORMAL
 // connection while the oldest pending NORMAL commit is older than
 // SQLiteWALSyncTickStallIntervals intervals commits on the FULL pool instead
-// (FailedClosed). The sync task calls it once, before its first tick.
+// (FailedClosed). The sync task calls it once, before its first tick. nil-safe.
 func (t *SQLiteWALSyncTracker) ArmTickStall(interval time.Duration) {
-	if interval <= 0 {
+	if t == nil || interval <= 0 {
 		return
 	}
 	t.lastTickAt.Store(t.sinceBase())
@@ -185,7 +189,11 @@ func (t *SQLiteWALSyncTracker) ArmTickStall(interval time.Duration) {
 // that follows the previous completed one within the stall deadline is on
 // time, and only an on-time tick lifts a tick stall: the first, late tick
 // after a stall does not, so NORMAL comes back one healthy tick later.
+// nil-safe.
 func (t *SQLiteWALSyncTracker) TickCompleted() {
+	if t == nil {
+		return
+	}
 	d := t.tickStall.Load()
 	if d == 0 {
 		return

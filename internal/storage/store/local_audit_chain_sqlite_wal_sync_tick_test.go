@@ -92,10 +92,46 @@ func TestSQLiteWALSyncTracker_TickStallSkipsCoveredCommit(t *testing.T) {
 	require.Empty(t, tr.pendAt)
 }
 
+// TestSQLiteWALSyncTracker_TickStallInFlightFsyncCanTrip pins the known limit
+// of the four-interval deadline (REVIEW-6348-DEEP-3 L1): commit B lands just
+// after tick k read Pending, so it waits for tick k's fsync and then for tick
+// k+1's. With both fsyncs within their three-interval deadline and every tick
+// on time, B is older than four intervals before the second fsync returns.
+// That trips the stall (toward strict), and the on-time tick after it lifts it.
+func TestSQLiteWALSyncTracker_TickStallInFlightFsyncCanTrip(t *testing.T) {
+	const interval = 100 * time.Millisecond
+	slowFsync := 29 * interval / 10 // within the 3-interval fsync deadline
+	tr, advance := tickTracker(interval)
+
+	advance(interval)
+	tr.afterAuditCommit(true, tr.beforeAuditCommit(), nil) // A
+	targetK, pending := tr.Pending()                       // tick k
+	require.True(t, pending)
+	advance(time.Millisecond)
+	tr.afterAuditCommit(true, tr.beforeAuditCommit(), nil) // B, not in targetK
+	advance(slowFsync)
+	tr.MarkSynced(targetK)
+	tr.TickCompleted() // on time
+	require.False(t, tr.FailedClosed())
+
+	targetK1, pending := tr.Pending() // tick k+1, delivered at once by the ticker
+	require.True(t, pending)
+	advance(12 * interval / 10)
+	require.True(t, tr.FailedClosed(), "B waited for two in-flight fsyncs: past the deadline with every tick on time")
+	require.False(t, tr.FailedClosedUntilRestart())
+
+	advance(slowFsync - 12*interval/10)
+	tr.MarkSynced(targetK1)
+	tr.TickCompleted() // on time again
+	require.False(t, tr.FailedClosed(), "the next on-time tick lifts it")
+}
+
 // TestSQLiteWALSyncTracker_TickStallNilIsInert: the new calls are no-ops on
 // the nil tracker of a store without a read-audit connection.
 func TestSQLiteWALSyncTracker_TickStallNilIsInert(t *testing.T) {
 	var tr *SQLiteWALSyncTracker
+	tr.ArmTickStall(time.Second)
+	tr.TickCompleted()
 	require.False(t, tr.FailedClosedUntilRestart())
 	require.False(t, tr.FailedClosed())
 }

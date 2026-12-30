@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/keyorixhq/keyorix/internal/storage/auditsync"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
@@ -107,6 +108,7 @@ func TestSQLiteWALSync_StalledTickFailsClosedToStrict(t *testing.T) {
 	require.Equal(t, sqliteSynchronousFull, got[firstStrict-1].synchronous)
 	require.True(t, r.tr.FailedClosed())
 	require.False(t, r.tr.FailedClosedUntilRestart(), "a tick stall lifts on its own; it is not the until-restart fail-closed")
+	requireStatusNotFailedClosed(t, "during a tick stall")
 	_, pending := r.tr.Pending()
 	require.False(t, pending, "the FULL commit's fsync covered every pending NORMAL commit")
 	require.Equal(t, 1, logs.count(tickStallLogLine), "one SECURITY line for the transition")
@@ -134,12 +136,23 @@ func TestSQLiteWALSync_StalledTickFailsClosedToStrict(t *testing.T) {
 	require.NoError(t, r.task.syncIfPending())
 	require.False(t, r.tr.FailedClosed())
 	require.Equal(t, 1, logs.count(tickRecoverLogLine), "one SECURITY line for the way back")
+	requireStatusNotFailedClosed(t, "after the tick stall lifted")
 	k++
 	r.step(t, k)
 	require.True(t, r.seen()[k-1].normal, "after an on-time tick read audits use the NORMAL connection again")
 	require.Equal(t, 1, logs.count(tickStallLogLine))
 
 	requireChainValid(t, r.ls, int64(k))
+}
+
+// requireStatusNotFailedClosed checks GET /system/info's reading:
+// failed_closed_to_strict is the until-restart fail-closed only (its contract
+// in auditsync.Status), so a tick stall, which lifts on its own, never sets it.
+func requireStatusNotFailedClosed(t *testing.T, when string) {
+	t.Helper()
+	st := auditsync.Current()
+	require.NotNil(t, st)
+	require.False(t, st.FailedClosedToStrict, "%s: failed_closed_to_strict means strict until restart", when)
 }
 
 // TestSQLiteWALSync_HealthyTickNeverLeavesNormal: read audits every second
@@ -166,8 +179,9 @@ func TestSQLiteWALSync_HealthyTickNeverLeavesNormal(t *testing.T) {
 
 // TestSQLiteWALSync_TickStallDeadlineCoversOneFsyncDeadline pins the relation
 // store.SQLiteWALSyncTickStallIntervals documents: one interval for the tick
-// plus the deadline of one fsync, so a tick that is on time and an fsync
-// within its own deadline never trip the tick stall.
+// plus the deadline of one fsync. A commit that waits for two slow fsyncs in a
+// row can still trip it with every tick on time
+// (TestSQLiteWALSyncTracker_TickStallInFlightFsyncCanTrip, internal/storage/store).
 func TestSQLiteWALSync_TickStallDeadlineCoversOneFsyncDeadline(t *testing.T) {
 	require.Equal(t, sqliteWALSyncDeadlineIntervals+1, store.SQLiteWALSyncTickStallIntervals)
 }

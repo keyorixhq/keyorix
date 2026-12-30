@@ -52,7 +52,7 @@ func TestSQLiteWALSync_StalledFsyncReturningLate(t *testing.T) {
 			begun := time.Now()
 			require.ErrorIs(t, s.syncIfPending(), errSQLiteWALSyncStalled)
 			require.GreaterOrEqual(t, time.Since(begun), s.deadline(), "the stall is declared at the deadline, not before")
-			require.True(t, tr.FailedClosed())
+			require.True(t, tr.FailedClosedUntilRestart())
 			require.ErrorIs(t, s.syncIfPending(), errSQLiteWALSyncStalled, "no second fsync while the first hangs")
 			require.EqualValues(t, 1, calls.Load())
 			st := s.status()

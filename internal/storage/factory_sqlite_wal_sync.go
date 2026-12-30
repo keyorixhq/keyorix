@@ -324,7 +324,10 @@ func (s *sqliteWALSyncer) finishStalled(target uint64, started time.Time, err er
 }
 
 // status is the task's reading for GET /system/info. It reads atomics only,
-// so it answers while an fsync hangs.
+// so it answers while an fsync hangs. FailedClosedToStrict is the until-restart
+// fail-closed only: a tick stall lifts on its own and is not part of that
+// field's contract (auditsync.Status), and a status read never runs the
+// tick-stall check.
 func (s *sqliteWALSyncer) status() auditsync.Status {
 	_, pending := s.tracker.Pending()
 	st := auditsync.Status{
@@ -334,7 +337,7 @@ func (s *sqliteWALSyncer) status() auditsync.Status {
 		FailuresTotal:        s.failures.Load(),
 		StallsTotal:          s.stalls.Load(),
 		ConsecutiveFailures:  s.consecutive.Load(),
-		FailedClosedToStrict: s.tracker.FailedClosed(),
+		FailedClosedToStrict: s.tracker.FailedClosedUntilRestart(),
 		LastSyncAt:           unixNanoTime(s.lastSyncAt.Load()),
 		LastFailureAt:        unixNanoTime(s.lastFailureAt.Load()),
 	}

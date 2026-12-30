@@ -203,7 +203,7 @@ func TestSQLiteWALSync_RepeatedFailureFailsClosedToStrict(t *testing.T) {
 		require.Error(t, s.syncIfPending())
 		_, pending := tr.Pending()
 		require.True(t, pending, "a failed sync leaves the commits pending")
-		require.Equal(t, i == sqliteWALSyncFailClosedAfter, tr.FailedClosed(), "after %d failures", i)
+		require.Equal(t, i == sqliteWALSyncFailClosedAfter, tr.FailedClosedUntilRestart(), "after %d failures", i)
 	}
 	st := s.status()
 	require.EqualValues(t, sqliteWALSyncFailClosedAfter, st.FailuresTotal)
@@ -227,7 +227,7 @@ func TestSQLiteWALSync_RepeatedFailureFailsClosedToStrict(t *testing.T) {
 	mu.Unlock()
 	require.NoError(t, s.syncIfPending())
 	require.Len(t, recs(), sqliteWALSyncFailClosedAfter, "nothing was pending, so no further fsync")
-	require.True(t, tr.FailedClosed(), "failing closed lasts until restart")
+	require.True(t, tr.FailedClosedUntilRestart(), "failing closed lasts until restart")
 	require.NoError(t, ls.LogAuditEvent(ctx, readAuditEvent("secret.read", true, 3)))
 	require.False(t, seen()[2].normal)
 
