@@ -296,6 +296,18 @@ func apiError(action string, statusCode int, body []byte) error {
 		action, statusCode, statusHint(action, statusCode)))
 }
 
+// apiErrorWithHint is apiError for a refusal whose generic " Next step: ..." suffix is wrong or
+// missing: when the server sent a message, hint (a complete " Next step: ..." suffix) replaces
+// the status hint. Without a server message it is apiError unchanged.
+func apiErrorWithHint(action string, statusCode int, body []byte, hint string) error {
+	var eb apiErrorBody
+	if err := json.Unmarshal(body, &eb); err == nil && eb.Message != "" {
+		return withExitCode(statusExitCode(statusCode), fmt.Errorf("%s failed: %s (HTTP %d)%s",
+			action, serverText(eb.Message), statusCode, hint))
+	}
+	return apiError(action, statusCode, body)
+}
+
 // redactedToken replaces the configured token in text built from a server reply.
 const redactedToken = "[redacted]"
 
