@@ -95,18 +95,39 @@ func strictVaultV2Secret(body []byte) (string, bool) {
 	return "", false
 }
 
+// logicalResolutions counts the requests of one route that the client treated as a fresh
+// lookup. The client's httpsafe.RetryTransport re-sends a request the server answered 429 or
+// 503, so those answers belong to the lookup that follows them and are not counted: a
+// per-client cache miss shows up as a second request that was NOT a retry. A response with any
+// other status (including a 5xx the transport does not retry) still counts. Does NOT detect a
+// cache miss whose only extra request is itself answered 429/503.
+func logicalResolutions(served []hostile.Served) int {
+	n := 0
+	for _, s := range served {
+		if s.Status == http.StatusTooManyRequests || s.Status == http.StatusServiceUnavailable {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
 func FuzzVaultSourceHostileWalk(f *testing.F) {
 	f.Add([]byte{})
 	for _, p := range []hostile.Program{
-		{Route: 0, Ops: []hostile.Op{{Code: 2, A: 2, B: 1}}},  // mount version -> number
+		{Route: 0, Ops: []hostile.Op{{Code: 2, A: 2, B: 1}}}, // mount version -> number
+		// The client's RetryTransport re-sends a 429/503 answer, so the mount endpoint is served
+		// twice for ONE logical resolution; the F2 guard must not count that as a cache miss.
+		{Route: 0, Status: 18},                                // mount answered 503 once, then served valid
+		{Route: 0, Status: 15},                                // mount answered 429 once, then served valid
 		{Route: 1, Ops: []hostile.Op{{Code: 7, A: 2, B: 1}}},  // oversized LIST keys (fan-out)
 		{Route: 1, Ops: []hostile.Op{{Code: 6, A: 2, B: 11}}}, // key -> "../../etc/passwd"
 		{Route: 2, Ops: []hostile.Op{{Code: 0, A: 2}}},        // read data -> null
-		{Route: 2, Frame: 3}, // read cl-too-short (truncated)
-		{Route: 2, Fault: 2}, // read rst-mid-body
-		{Route: 2, Enc: 2},   // read gzip bomb
-		{Route: 2, Ops: []hostile.Op{{Code: 4, A: 3, B: 3}}}, // huge value string
-		{Route: 2, Ops: []hostile.Op{{Code: 5, A: 2, B: 3}}}, // deep nesting
+		{Route: 2, Frame: 3},                                  // read cl-too-short (truncated)
+		{Route: 2, Fault: 2},                                  // read rst-mid-body
+		{Route: 2, Enc: 2},                                    // read gzip bomb
+		{Route: 2, Ops: []hostile.Op{{Code: 4, A: 3, B: 3}}},  // huge value string
+		{Route: 2, Ops: []hostile.Op{{Code: 5, A: 2, B: 3}}},  // deep nesting
 		// FINDING F3 (FIXED): a READ answered with a 3xx the client refuses to follow must be an
 		// error, not an import. This seed used to trip O5 (the 302 body was parsed as the secret);
 		// now vaultsource rejects any non-200/404 READ status, so Walk errors and imports nothing.
@@ -201,7 +222,7 @@ func FuzzVaultSourceHostileWalk(f *testing.F) {
 		// instead of once per list() AND once per read(). This is now a default guard: the mount
 		// endpoint must be hit at most once per Walk. See INV-VAULTSOURCE-mount-version-resolved-once
 		// and TestWalk_ResolvesMountVersionOnce.
-		if mountHits := len(h.Served("mount")); mountHits > 1 {
+		if mountHits := logicalResolutions(h.Served("mount")); mountHits > 1 {
 			h.Violate("FINDING F2: resolveKVMountVersion resolved the mount version %d times in one Walk (the per-client cache must hit; exactly one round-trip expected)", mountHits)
 		}
 
