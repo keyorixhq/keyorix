@@ -266,9 +266,12 @@ is never edited, so it stays intact until the new key set is verified.
 **Run the admin command inside the cluster.** The command connects to the release's database.
 With the chart's bundled PostgreSQL, the chart's NetworkPolicy admits only the release's server
 pods (`app.kubernetes.io/instance: <release>`, `app.kubernetes.io/component: server`) on port
-5432, so a connection from anywhere else is dropped. That includes `kubectl port-forward` from a
-workstation and a NodePort (#5994). Do not delete or widen that policy, and do not lower
-`ssl_mode`, to get through. Run the command in a **maintenance pod** instead: the release's
+5432, so a connection from anywhere else, a NodePort or another pod, is dropped. `kubectl
+port-forward` from a workstation is not a way round it either: the forward enters the PostgreSQL
+pod below the policy, but kubectl ends the whole forward when PostgreSQL resets a TLS connection
+as it closes it, so the admin command's first connection works and every later one fails with a
+TLS EOF or "closed the connection while authenticating" (#5994). Do not delete or widen that
+policy, and do not lower `ssl_mode`, to get through. Run the command in a **maintenance pod** instead: the release's
 server image, the server's two labels, the release's auth Secret mounted as files, and the
 workspace on a PVC. Start it only while the Deployment is at 0, and delete it before any replica
 starts: with the server's labels it would otherwise join the server Service. An external
@@ -310,6 +313,7 @@ spec:
       env:
         - {name: HOME, value: /ws}
         - {name: KEYORIX_DB_PASSWORD_FILE, value: /run/secrets/keyorix/db-password}
+        - {name: KEYORIX_MASTER_PASSWORD_FILE, value: /run/secrets/keyorix/master-password}
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -331,6 +335,10 @@ spec:
     - name: tmp
       emptyDir: {sizeLimit: 16Mi}
 ```
+
+The passwords come from the `*_FILE` variables, as in the server's Deployment. Do not pass
+`--passphrase-file /run/secrets/keyorix/master-password` instead: that flag refuses a symlink
+and a group-readable file, and a Secret volume file is both.
 
 The workspace config, `keyorix.yaml`, holds the release's database settings (the chart's
 values: the PostgreSQL Service, `ssl_mode: require`) and relative key paths. Relative key paths
@@ -355,10 +363,10 @@ DEK rotation (`admin encryption rotate`), with `M='kubectl exec -i -n keyorix ke
    `kubectl get secret keyorix-keys-1 -n keyorix -o yaml | $M /app/keyorix-server admin encryption key-secret unpack --in - --dir /ws/ws`.
    `unpack` refuses a non-empty directory. Then write the workspace config beside the keys:
    `$M sh -c 'umask 077 && cat >/ws/ws/keyorix.yaml' < keyorix.yaml`.
-4. Rotate: `$M sh -c 'cd /ws/ws && exec /app/keyorix-server admin encryption rotate --confirm --passphrase-file /run/secrets/keyorix/master-password --config keyorix.yaml'`.
+4. Rotate: `$M sh -c 'cd /ws/ws && exec /app/keyorix-server admin encryption rotate --confirm --config keyorix.yaml'`.
 5. Export the new Secret into the workspace (inside a pod `--out -` is refused: stdout there is
    the pod log), copy it to the workstation (0600) and create it:
-   `$M sh -c 'cd /ws/ws && exec /app/keyorix-server admin encryption key-secret export --passphrase-file /run/secrets/keyorix/master-password --name keyorix-keys-2 --namespace keyorix --out /ws/keyorix-keys-2.yaml --config keyorix.yaml'`,
+   `$M sh -c 'cd /ws/ws && exec /app/keyorix-server admin encryption key-secret export --name keyorix-keys-2 --namespace keyorix --out /ws/keyorix-keys-2.yaml --config keyorix.yaml'`,
    `(umask 077 && $M cat /ws/keyorix-keys-2.yaml > keyorix-keys-2.yaml)`,
    then `$M rm /ws/keyorix-keys-2.yaml` and `kubectl create -f keyorix-keys-2.yaml`. Its `keyorix.io/dek-fingerprint` must differ
    from `keyorix-keys-1`'s. Store it with your key backups now.
@@ -456,6 +464,11 @@ refused".
   with the real binary on PostgreSQL: two servers on read-only key directories unpacked from one
   generated manifest, rotation refused while they run (also with `--force`), rotation in a
   workspace, the old key set refused and the exported new one accepted.
-- **Pending e2e VM:** `scripts/k8s-e2e/multi-replica-secret.sh`: kind, two replicas in Secret
-  mode, cross-replica write/read, a DEK rotation through a new Secret, a rolling restart and
-  `admin verify-audit`.
+- e2e VM, kind, 2026-12-30: `scripts/k8s-e2e/multi-replica-secret.sh` passed end to end on
+  the chart's bundled PostgreSQL (`ssl_mode: require`, the chart's NetworkPolicy unchanged):
+  two replicas in Secret mode, cross-replica write/read, the DEK rotation in the maintenance pod
+  above (new fingerprint, a pod on the old Secret refused, both replicas on the new Secret read
+  the secrets written before and after it), a rolling restart, a replica killed and a
+  `helm upgrade` under writes, and `admin verify-audit` in the maintenance pod: `Verdict: VALID`.
+  The same run with the rotate command skipped (`KEYORIX_KMRS_REDPROOF_SKIP_ROTATE=1`) fails at
+  the fingerprint check. Details: `docs/operations/pg-pilot-proof.md` 6.5.

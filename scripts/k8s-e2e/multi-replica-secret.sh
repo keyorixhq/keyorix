@@ -19,8 +19,9 @@
 #      release namespace (release server image, the auth Secret, a PVC workspace),
 #      unpack the live Secret into it, `admin encryption rotate --confirm` there
 #      against the release's PostgreSQL Service, `key-secret export` as a NEW Secret.
-#      Not from the host through `kubectl port-forward`: the chart's PostgreSQL
-#      NetworkPolicy admits only the release's server pods (#5994).
+#      Not from the host: the chart's PostgreSQL NetworkPolicy drops a NodePort,
+#      and `kubectl port-forward` ends the whole forward when PostgreSQL resets
+#      the admin command's first TLS connection at close (#5994).
 #      A pod started on the OLD Secret must be refused (DEK epoch); helm upgrade
 #      to the new Secret brings both replicas back, the secret written before the
 #      rotation reads, and one written after it reads through the other replica.
@@ -162,8 +163,9 @@ scale_to_zero() {
 
 # Maintenance pod (#5994): the admin commands that need every replica stopped (rotate,
 # export-checkpoint-key, verify-audit) run INSIDE the cluster, in a pod with the
-# release's server image, the release's auth Secret and a workspace on a PVC. The
-# chart's PostgreSQL NetworkPolicy admits only pods labelled as this release's server,
+# release's server image, the release's auth Secret and a workspace on a PVC (a host
+# command through `kubectl port-forward` loses the forward after its first TLS
+# connection closes). The chart's PostgreSQL NetworkPolicy admits only pods labelled as this release's server,
 # so the pod carries those labels; it exists only while the Deployment is at 0 and is
 # deleted before any replica starts (with no replica Ready it backs no Service
 # endpoint). The database settings are the chart's own: the Service name, ssl_mode
@@ -212,6 +214,10 @@ spec:
           value: /ws
         - name: KEYORIX_DB_PASSWORD_FILE
           value: /run/secrets/keyorix/db-password
+        # Not --passphrase-file: it refuses a symlink and a 0440 file, and a Secret
+        # volume is both. The *_FILE variables accept that layout, as in the chart.
+        - name: KEYORIX_MASTER_PASSWORD_FILE
+          value: /run/secrets/keyorix/master-password
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -365,13 +371,13 @@ if [ "${KEYORIX_KMRS_REDPROOF_SKIP_ROTATE:-0}" = "1" ]; then
     # Red proof only: everything below must fail when no rotation happened.
     log "RED PROOF RUN: skipping admin encryption rotate"
 else
-    madmin encryption rotate --confirm --passphrase-file /run/secrets/keyorix/master-password </dev/null >"$WORK_DIR/rotate.log" 2>&1 \
+    madmin encryption rotate --confirm </dev/null >"$WORK_DIR/rotate.log" 2>&1 \
         || { tail -5 "$WORK_DIR/rotate.log" >&2; kubectl -n "$NS" logs "deploy/${REL}-keyorix-postgresql" --tail 15 >&2 || true
              fail "admin encryption rotate in the maintenance pod failed"; }
 fi
 # Inside a pod `export --out -` is refused (stdout would be the pod log): write the
 # manifest to the workspace PVC (0600), then copy it out through exec stdout.
-madmin encryption key-secret export --passphrase-file /run/secrets/keyorix/master-password \
+madmin encryption key-secret export \
     --name kmrs-keys-2 --namespace "$NS" --out /ws/keys-2.yaml </dev/null >/dev/null 2>"$WORK_DIR/export.log" \
     || { tail -3 "$WORK_DIR/export.log" >&2; fail "key-secret export after the rotation failed"; }
 (umask 077 && mexec cat /ws/keys-2.yaml </dev/null >"$WORK_DIR/keys-2.yaml") || fail "copying the new manifest out of the maintenance pod failed"
@@ -565,7 +571,7 @@ kubectl -n "$NS" get secret kmrs-keys-2 -o yaml \
     | mexec /app/keyorix-server admin encryption key-secret unpack --in - --dir /ws/ws >/dev/null 2>&1 \
     || fail "key-secret unpack of kmrs-keys-2 in the maintenance pod failed"
 ws_config
-madmin audit export-checkpoint-key --passphrase-file /run/secrets/keyorix/master-password --output /ws/checkpoint.key </dev/null >/dev/null 2>"$WORK_DIR/ckpt.log" \
+madmin audit export-checkpoint-key --output /ws/checkpoint.key </dev/null >/dev/null 2>"$WORK_DIR/ckpt.log" \
     || { tail -3 "$WORK_DIR/ckpt.log" >&2; fail "admin audit export-checkpoint-key failed"; }
 set +e
 madmin verify-audit --checkpoint-key-file /ws/checkpoint.key </dev/null >"$WORK_DIR/verify-audit.txt" 2>&1
