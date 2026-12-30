@@ -58,8 +58,8 @@
 //     records the class and the reason; the inventory states trigger, config key
 //     and default, and those columns are reviewed prose.
 //
-// Rollout: report-only on its first day (docs/guard-rollout-contract.md,
-// docs/guard-rollout.d/TestEgressSitesAreInventoried.tsv).
+// Rollout: blocking; its report-only rollout row (docs/guard-rollout-contract.md)
+// was removed after a green nightly (#6355).
 package egressguard
 
 import (

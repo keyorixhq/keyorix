@@ -25,8 +25,8 @@ package egressguard
 //
 // The tree walk and the test itself live in egress_inventory_guard_test.go, next to the
 // egress inventory walk whose skip rules and guard-inputs row they share; this file holds the
-// per-file scanner and its cases. Rollout: report-only on its first day
-// (docs/guard-rollout.d/TestGoogleRESTServicesUseAHardenedHTTPClient.tsv).
+// per-file scanner and its cases. Rollout: blocking; its report-only rollout row
+// was removed after a green nightly (#6355).
 
 import (
 	"go/ast"

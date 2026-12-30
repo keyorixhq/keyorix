@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -195,10 +196,8 @@ func pathExists(root, p string) bool {
 	segs := strings.Split(p, "/")
 	for i, s := range segs {
 		switch {
-		case strings.Contains(s, "<"):
-			return dirOrFileExists(root, strings.Join(segs[:i], "/"))
-		case s == "**":
-			return dirOrFileExists(root, strings.Join(segs[:i], "/"))
+		case strings.Contains(s, "<"), s == "**":
+			return prefixExists(root, strings.Join(segs[:i], "/"))
 		}
 	}
 	if strings.ContainsAny(p, "*?[") {
@@ -211,6 +210,25 @@ func pathExists(root, p string) bool {
 	// `internal/keyfiles.Registry`: a Go symbol glued to an existing directory or file.
 	trimmed := goSymbolRe.ReplaceAllString(p, "")
 	return trimmed != p && dirOrFileExists(root, trimmed)
+}
+
+// prefixExists reports whether the directory part in front of a <placeholder> or
+// ** segment exists as a directory; a glob in it (`docs/*.d/<slug>.md`) must
+// match at least one directory.
+func prefixExists(root, p string) bool {
+	if p == "" {
+		return true
+	}
+	if !strings.ContainsAny(p, "*?[") {
+		return dirExists(filepath.Join(root, filepath.FromSlash(p)))
+	}
+	m, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(p)))
+	return err == nil && slices.ContainsFunc(m, dirExists)
+}
+
+func dirExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 func dirOrFileExists(root, p string) bool {
@@ -318,7 +336,9 @@ func TestDocsCitedRepoPathsExtraction(t *testing.T) {
 		"internal/a.go": true, "internal": true, "internal/gone.go": false,
 		"scripts/*.sh": true, "scripts/*.py": false,
 		"internal/<pkg>/zzz.go": true, "nodir/<pkg>/zzz.go": false,
+		"*/<slug>.md": true, "nodir*/<slug>.md": false, "web/*/**/*.tsx": true, "web/x*/**/*.tsx": false,
 		"web/src/**/*.tsx": true, "web/nosuch/**/*.tsx": false,
+		"internal/a.go/<x>": false, "internal/a.g*/<x>": false, "docs/x.md/**/*.go": false,
 		"docs/x.md": true, "docs/y.md": false,
 		"internal/{a.go,gone.go}": false, "{internal,docs}/x": false, "scripts/x.{sh,go}": false,
 		"docs/{x.md,x.md}": true, "docs/vX.Y.Z.md": true, "nodir/vX.Y.Z.md": false,

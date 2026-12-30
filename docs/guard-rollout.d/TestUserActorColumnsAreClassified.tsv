@@ -1,1 +1,0 @@
-TestUserActorColumnsAreClassified	internal/backupfmt	#6206	new guard: every user actor column (*_by, polymorphic principal) is purged, nullified, historical or attributed
