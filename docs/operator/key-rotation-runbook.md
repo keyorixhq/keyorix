@@ -688,8 +688,9 @@ Gaps in the product today:
   witness outside it that the running server keeps, so a restore of the whole database to an earlier
   consistent point under the same keys, made while no server runs, reads `VALID` afterwards (a snapshot
   from before a `rotate-kek` is a different case and is not covered here). A checkpoint export
-  (`admin audit export-checkpoint`) kept off the host does catch it; automatic publication of such
-  exports is designed (ADR-127, #5028) and not built. What is and is not detected today:
+  (`admin audit export-checkpoint`) kept off the host does catch it, and so does a directory of
+  published anchors: with `audit.anchor_publication.dir` set (off by default; on `main`, in no
+  release yet) the server publishes each signed checkpoint to it. What is and is not detected today:
   [known-limitations.md](known-limitations.md), "PostgreSQL has no audit high-water witness".
 - (Corrected by RUNBOOK-CAPTURE-2: an earlier version of this list said no command accepts an audit loss.
   `keyorix-server admin audit accept-loss` exists; see
