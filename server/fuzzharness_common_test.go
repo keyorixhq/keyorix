@@ -240,7 +240,11 @@ func (w *crashWorld) bootAndObserve(dir, pass string, ids []uint) (obs map[uint]
 	if !srv.tryHealthy(soakHealthTimeout) {
 		return nil, false, srv.logTail()
 	}
-	api := newSoakAPI(srv.baseURL())
+	// The login right after a kill -9 + recovery runs on a loaded host in CI: the
+	// 5 s kill-time client timed out there (FLAKE-LOAD-TAILS-1). The timeout only
+	// detects a hang, so use the world-building client; "the server comes up and
+	// logs in" stays asserted below.
+	api := newWorldAPI(srv.baseURL())
 	code, data, err := api.doRetryTimeout(http.MethodPost, "/auth/login", map[string]string{"username": soakAdminUser, "password": soakAdminPassword})
 	if err != nil || code != http.StatusOK {
 		return nil, false, fmt.Sprintf("login failed code=%d err=%v", code, err)
