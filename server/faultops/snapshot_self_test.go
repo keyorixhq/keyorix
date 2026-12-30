@@ -318,6 +318,39 @@ func TestCanonicalRow_BreakGlassAndAccessReviewRoleNameStillCompared(t *testing.
 	}
 }
 
+// TestSnapshot_LazilyMintedCSRFKeyringRowIsNotCompared pins the exemption for the
+// session-bound CSRF key ring: a world that never minted it and one that did compare
+// equal (a fault at the mint's compare-and-set is fail closed, not a state defect),
+// while any other SystemMetadata row, present or absent, still changes the hash.
+func TestSnapshot_LazilyMintedCSRFKeyringRowIsNotCompared(t *testing.T) {
+	snap := func(meta ...models.SystemMetadata) dbSnapshot {
+		t.Helper()
+		db := newSnapshotTestDB(t)
+		for _, m := range meta {
+			if err := db.Create(&m).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := snapshotDB(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	ring := func(v string) models.SystemMetadata {
+		return models.SystemMetadata{Key: "csrf_hmac_keyring", Value: v}
+	}
+	gen := models.SystemMetadata{Key: "role_permissions_generation", Value: "60"}
+
+	none := snap(gen)
+	if none.Hash != snap(gen, ring("ring-a")).Hash || snap(gen, ring("ring-a")).Hash != snap(gen, ring("ring-b")).Hash {
+		t.Errorf("the CSRF key ring row (present or absent, any bytes) must not change the snapshot")
+	}
+	if none.Hash == snap().Hash {
+		t.Errorf("dropping another SystemMetadata row must still change the snapshot: the exemption is too wide")
+	}
+}
+
 // TestCanonicalRow_CheckpointKeyMaterialIsPresenceOnly pins the narrow exemption added
 // for FAULTOPS-COVERAGE-1: a signed checkpoint's KeyVersion/Signature and the
 // high-water row that embeds them differ between two worlds that did the same thing,

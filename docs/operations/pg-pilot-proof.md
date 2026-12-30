@@ -38,7 +38,8 @@ v0.97.0 CLI echoes the TOTP code at `mfa activate` and `mfa stepup` (hidden on `
 prompt on the v0.97.0 image. The recovery key is in no Docker log. Helm/kind: J1 to J6 pass nightly on
 GitHub, and two server replicas were run on a kind cluster on the VM (6.5): install, cross-replica write and
 read, rolling restart, kill of one replica during writes, `helm upgrade` under writes and the audit chain (VALID through the API) pass;
-the DEK rotation step is **not proven** on Kubernetes (6.5).
+the DEK rotation with the replicas stopped **passes** on Kubernetes since 2026-12-30, run in a maintenance pod inside the
+cluster, with `admin verify-audit` VALID (6.5).
 
 ## 1. Fresh install on PostgreSQL
 
@@ -733,7 +734,7 @@ captured because the first attempt succeeded.
 | Kill one replica (`kubectl delete pod --force --grace-period=0`) during a stream of `secret create` calls | PASS: all 16 acknowledged writes are listed through both replicas; 2 attempts failed and were never acknowledged |
 | `helm upgrade` (new image tag, two replicas) during the same stream of writes | PASS: all 31 acknowledged writes listed through both replicas; 23 attempts failed during the roll and were never acknowledged |
 | Audit chain (`keyorix audit verify --full` through a replica) | `Audit chain: VALID`, 69 chained events, 0 unchained, checked against a signed in-DB checkpoint |
-| DEK rotation with the replicas stopped (`keyorix-server admin encryption rotate` from the VM host through `kubectl port-forward` to the bundled PostgreSQL) | **NOT PROVEN**: the host-side CLI's TLS handshake to the forwarded PostgreSQL port fails with EOF (PostgreSQL logs `could not accept SSL connection: EOF detected`, `kubectl` logs `reset by peer`), while `psql` inside the PostgreSQL pod over TCP with TLS works. A NodePort to the node address timed out from the VM host. Not a chart finding until the cause is known; it is an open item below ([#5994](https://github.com/keyorixhq/keyorix/issues/5994)). |
+| DEK rotation with the replicas stopped (`keyorix-server admin encryption rotate` in a maintenance pod inside the cluster, against the bundled PostgreSQL; K8S-DEK-ROTATE-1, 2026-12-30) | **PASS**: DEK fingerprint changed, new immutable Secret `kmrs-keys-2`; a pod started on the old Secret is refused (DEK epoch); after `helm upgrade` both replicas on the new Secret read the secret written before the rotation and one written after it; `admin verify-audit` in the maintenance pod: `Verdict: VALID`. Red proof: the same run with only the rotate command skipped fails at the fingerprint check. Not from the host: see the paragraph below the table ([#5994](https://github.com/keyorixhq/keyorix/issues/5994)). |
 
 Fixes made to the script while getting it to run (all in the script, none in the chart): it addressed a
 PostgreSQL pod that does not exist (`-postgresql-0`; the chart's PostgreSQL is a Deployment), so the epoch check
@@ -742,10 +743,36 @@ always read an empty value; `helm --wait` returns with one of two replicas Ready
 second login inside one 30-second TOTP step, so the script writes the CA with mode 600 and waits for the next
 step. The kill and upgrade phases are new.
 
-The run that produced the last four rows used a copy of the script without the rotation step (rotation was the
-step that could not connect) and with step 6 replaced by `keyorix audit verify --full` through a replica (step 6's
-host-side `admin verify-audit` hits the same #5994 path); the committed script still contains both, so it stops at
-the rotation step on the VM. Repeat on a host where the admin CLI can reach the chart's PostgreSQL ([#5994](https://github.com/keyorixhq/keyorix/issues/5994)).
+The 2026-12-23 run used a copy of the script without the rotation step and with step 6 replaced by `keyorix audit
+verify --full` through a replica, because both ran on the VM host and could not reach the chart's PostgreSQL.
+
+**Why the host could not connect (#5994, K8S-DEK-ROTATE-1, 2026-12-30, same kind and kubectl versions).** Two
+separate causes, neither in the chart's TLS or certificate:
+
+- A NodePort is dropped by the chart's PostgreSQL NetworkPolicy, which admits only the release's server pods
+  (kindnet enforces it): from the host the NodePort timed out with the policy in place and connected with it
+  removed; an in-cluster pod with the server's labels connected over TLS, one without them timed out.
+- `kubectl port-forward` enters the PostgreSQL pod below the policy, and a TLS handshake through it completes
+  (`openssl s_client -starttls postgres`, WebSocket and SPDY transports alike). But when the first TLS
+  connection closes, kubectl logs `connection reset by peer` from the pod side and ends the whole forward
+  (`lost connection to pod`). `psql` with `sslmode=require` ran its query and then killed the forward the same
+  way. The admin command opens a short connection first, so every later connection meets a dead forward: TLS
+  EOF or "closed the connection while authenticating", as in the issue. With `ssl_mode: disable` (diagnostic
+  only, on a throwaway release) the same command passed over four connections. This is kubectl behaviour, not a
+  Keyorix defect, and lowering `ssl_mode` is not the answer.
+
+The supported path is the maintenance pod in `docs/multi-replica-keys.md` ("Run the admin command inside the
+cluster"): release image, the server's labels, the auth Secret through `KEYORIX_MASTER_PASSWORD_FILE` and
+`KEYORIX_DB_PASSWORD_FILE`, a PVC workspace, `ssl_mode: require`, the NetworkPolicy unchanged. The first kind run
+of it found that `--passphrase-file` refuses a Secret volume file (a symlink, mode 0440) by design; the runbook and
+script now use the `*_FILE` variable as the chart does. The committed script then passed end to end, rows above.
+The server image for that run was the server binary built from `main` at `6ce57040b` on the `r5339` image's
+Alpine runtime, not a fresh `docker build` of the Dockerfile.
+
+Also seen: the bundled PostgreSQL keeps the image's `host all all 127.0.0.1/32 trust` line, so a connection
+through `kubectl port-forward` (which arrives from 127.0.0.1 inside the pod) is accepted without the database
+password. Whoever may port-forward or exec into that pod already controls it, so this adds no new access, but
+the password is not a second barrier there.
 
 ## 7. Re-walk 2026-12-29 on `main` `9115f8a0a`
 
@@ -812,7 +839,7 @@ package, `-p 1 -parallel 1`, `KEYORIX_TEST_PG_DSN` from the environment). "Both"
 | Offline admin commands refuse and change nothing while the audit write fails: `TestPerformRecoverAdmin_AuditOutage_GrantsNothing`, `TestRotateRecoveryKey_AuditOutage_StoresNothing`, `TestAdminBackup_AuditOutage_NoArchive`, `TestExportCheckpointKey_AuditOutage_WritesNoFile` | `server/admin` | both |
 | `TestBootstrapSystem_AuditOutage_InitializesNothing` | `internal/core` | both |
 | Epoch 14 (`groups.scim_managed`): `TestSchemaEpoch_Postgres_Epoch13UpgradesToCurrent_GroupsStayNative` (a recorded epoch-13 database upgrades; a group made before is native), `TestGroupSCIMManaged_UpgradeLeavesEveryGroupNative_Postgres` | `internal/storage` | PostgreSQL |
-| Legacy service-account marker `service_accounts_purge_v1`: `TestLegacyServiceAccountsState_PostgresUpgradePaths`, `TestLegacyServiceAccountsState_DirectPostgres` | `internal/storage` | PostgreSQL |
+| Retired service-account tables dropped at upgrade (#2541): `TestLegacyServiceAccountsDrop_PostgresUpgradePaths` (every release snapshot, second run), `TestLegacyServiceAccountsDrop_PostgresRowsRefuse` (rows refuse, nothing changed), `TestLegacyServiceAccountsDrop_PostgresInterrupted` | `internal/storage` | PostgreSQL |
 | SCIM group ownership over HTTP (native groups answer like a missing id): `TestSCIM_GroupOwnershipMatrix` | `server/http/handlers` | both |
 | SCIM group core operations and the last-admin guards: `TestSCIMGroup*` | `internal/core` | both (the error-typing tests use fault injection and stay SQLite) |
 | The audit id floor after a restore: `TestAdminRestore_EmptiedAuditTableWithAnchor_FloorsSequence_Postgres`, `TestRestoredAuditIDFloor_OnlyASignedAnchorMovesTheID` (its edge table now also runs on PostgreSQL), `TestRaisePostgresAuditIDFloor_AnchorRowIDIsTheNextID` | `server/admin` | PostgreSQL / both |
@@ -832,9 +859,9 @@ PostgreSQL 15 and 16 with `admin validate --posture` saying `No deviations found
 install, backup, restore, upgrade and rollback (6.1); the interactive prompts (6.3); the recovery key
 and Docker logs (6.4).
 
-- Kubernetes variants of backup, restore and DEK rotation: **not run**. J1 to J6 (install, bootstrap, MFA,
-  CLI round trip, J2 to J6) pass nightly on GitHub (6.5); on the VM the two-replica walk passed except the
-  DEK rotation step, which could not reach the chart's PostgreSQL from the host (6.5). A container (Compose)
+- Kubernetes variants of backup and restore: **not run** (the DEK rotation now passes, 6.5). J1 to J6 (install, bootstrap, MFA,
+  CLI round trip, J2 to J6) pass nightly on GitHub (6.5); on the VM the two-replica walk passed, including the
+  DEK rotation in a maintenance pod and `admin verify-audit` (6.5). A container (Compose)
   shape of the rotation was not walked either: only `rotate-kek` ran there (6.3).
 - Several replicas: walked natively in 5.1 (two processes, loopback, the key set copied with `cp`) and as two
   Kubernetes replicas in 6.5; a replica on another host and the Compose shape are pending (a second Compose

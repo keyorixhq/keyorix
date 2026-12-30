@@ -51,8 +51,13 @@
 //	    only scales its budget by dials, so this is what actually bounds the churn it
 //	    tolerates. The one known trigger, a hello reply with the OP_MSG moreToCome flag and an
 //	    unparseable body (see knownMoreToComeFlood), is exempt from (e) and from the flat
-//	    RESGUARD budget; TestMoreToComeHeartbeatFloodStillReproduces fails when the driver
-//	    stops flooding. Does NOT verify: the RTT monitor's own dials, the pool's dials, or a
+//	    RESGUARD budget in the driver's default (auto) monitoring mode only;
+//	    TestMoreToComeHeartbeatFloodStillReproduces fails when the driver stops flooding.
+//	    FuzzMongoReply itself runs the driver in poll monitoring mode (fuzzMonitoringMode),
+//	    where that trigger, which needs streaming, cannot occur: there the exemption is off, so
+//	    (e) and the budget apply to every input and a flood is a new finding. The exemption and
+//	    the canary stay for the deterministic tests, which use the driver default. Does NOT
+//	    verify: the RTT monitor's own dials, the pool's dials, or a
 //	    flood that stays under the bound.
 package mongofuzz
 
@@ -363,8 +368,23 @@ func (d *lingerDialer) DialContext(ctx context.Context, network, addr string) (n
 	return &countingConn{Conn: c, n: &d.bytesRead}, nil
 }
 
+// fuzzMonitoringMode is the server-monitoring mode FuzzMongoReply runs the driver in. The
+// driver default (auto) switches to streaming monitoring when the hello reply allows it, which
+// starts the awaitable-hello loop and a separate RTT monitor goroutine. Their progress inside
+// the coverage window follows the scheduler, not the input: over 6 replays of the same 300
+// inputs 51 % of the coverage bits were unstable in auto mode and 3.9 % in poll mode (the
+// FeedCoverage meters made no difference). Poll mode does not reach the streaming monitor or the
+// moreToCome heartbeat flood (knownMoreToComeFlood); those stay covered by the deterministic
+// tests, which keep the driver default through newHostileClient.
+const fuzzMonitoringMode = options.ServerMonitoringModePoll
+
 func newHostileClient(addr string, d *lingerDialer) (*mongo.Client, error) {
+	return newHostileClientMode(addr, d, options.ServerMonitoringModeAuto)
+}
+
+func newHostileClientMode(addr string, d *lingerDialer, monitoring string) (*mongo.Client, error) {
 	opts := options.Client().
+		SetServerMonitoringMode(monitoring).
 		SetHosts([]string{addr}).
 		SetDirect(true).
 		SetDialer(d).
@@ -394,16 +414,21 @@ const maxHeartbeatsPerInteraction = 25
 // knownMoreToComeFlood reports whether the fuzzer-controlled hello reply carries the OP_MSG
 // moreToCome flag (flagBits bit 1, i.e. bit 0x02 of the first body byte), the one trigger of
 // the driver's unthrottled heartbeat loop that is understood and reported upstream
-// (mongo-driver v2.10.0: with moreToCome set and a body that does not parse, the monitor
-// treats the connection as streaming and re-dials without waiting for the heartbeat
-// interval; ~4.5k dials/s, ~48 MB/s of allocation, indefinitely while the client lives;
+// (mongo-driver v2.10.0, still reproducing on the pinned v2.11.0: with moreToCome set and a
+// body that does not parse, the monitor treats the connection as streaming and re-dials
+// without waiting for the heartbeat interval; ~4.5k dials/s, ~48 MB/s of allocation, indefinitely while the client lives;
 // without the flag the same body gives 2 heartbeats). KFZ-2026-130's body "20000" is this
 // case: its first byte '2' is 0x32. Only a reply that really reaches the driver as an
 // OP_MSG (opSel%3 == 0) with honest framing (lenMode%4 == 0) on a mode that fuzzes the hello
 // (mode even) can trigger it, so only those are exempt from oracle (e) and the RESGUARD
-// budget: any other flood is still a finding. TestMoreToComeHeartbeatFloodStillReproduces
+// budget: any other flood is still a finding. The flood needs streaming monitoring, so the
+// exemption applies only when the driver may stream (every mode but poll): in poll mode a
+// flood is a new driver defect and is never exempt. TestMoreToComeHeartbeatFloodStillReproduces
 // fails when the driver is fixed, which is the cue to delete this exemption.
-func knownMoreToComeFlood(mode, opSel, lenMode byte, body []byte) bool {
+func knownMoreToComeFlood(monitoring string, mode, opSel, lenMode byte, body []byte) bool {
+	if monitoring == options.ServerMonitoringModePoll {
+		return false
+	}
 	return mode%2 == 0 && opSel%3 == 0 && lenMode%4 == 0 && len(body) > 0 && body[0]&0x02 != 0
 }
 
@@ -424,14 +449,20 @@ func drive(ctx context.Context, c *mongo.Client, mode byte) (string, error) {
 	}
 }
 
-// runInteraction performs one hostile exchange and runs oracles (a)+(b).
+// runInteraction performs one hostile exchange and runs oracles (a)+(b) with the driver's
+// default monitoring mode. FuzzMongoReply uses runInteractionMode with fuzzMonitoringMode.
 func runInteraction(t *testing.T, mode, opSel, lenMode, driveMode byte, body []byte) {
+	t.Helper()
+	runInteractionMode(t, options.ServerMonitoringModeAuto, mode, opSel, lenMode, driveMode, body)
+}
+
+func runInteractionMode(t *testing.T, monitoring string, mode, opSel, lenMode, driveMode byte, body []byte) {
 	t.Helper()
 	srv := newHostileServer(t, mode, opSel, lenMode, body)
 	defer srv.close()
 
 	dialer := &lingerDialer{}
-	client, err := newHostileClient(srv.addr(), dialer)
+	client, err := newHostileClientMode(srv.addr(), dialer, monitoring)
 	if err != nil {
 		// Connect only fails on invalid options, which are fixed here.
 		t.Fatalf("connect: %v", err)
@@ -488,7 +519,7 @@ func runInteraction(t *testing.T, mode, opSel, lenMode, driveMode byte, body []b
 	// oracle (e): the monitor must back off. A server-monitor heartbeat flood is the one thing
 	// oracle (a) cannot see, it only scales its budget by dials. The known moreToCome trigger
 	// is exempt (see knownMoreToComeFlood); any other flood fails here.
-	if msg := heartbeatFloodReport(dialer.hbFailed.Load(), dials, mode, opSel, lenMode, body); msg != "" {
+	if msg := heartbeatFloodReport(monitoring, dialer.hbFailed.Load(), dials, mode, opSel, lenMode, body); msg != "" {
 		t.Fatal(msg)
 	}
 }
@@ -496,8 +527,8 @@ func runInteraction(t *testing.T, mode, opSel, lenMode, driveMode byte, body []b
 // heartbeatFloodReport is oracle (e): "" when the interaction is fine (or is the known, exempt
 // moreToCome flood), otherwise the failure message. A function of plain values so that
 // TestHeartbeatFloodReport can show it both red and green without a driver in the loop.
-func heartbeatFloodReport(hb, dials int64, mode, opSel, lenMode byte, body []byte) string {
-	if hb <= maxHeartbeatsPerInteraction || knownMoreToComeFlood(mode, opSel, lenMode, body) {
+func heartbeatFloodReport(monitoring string, hb, dials int64, mode, opSel, lenMode byte, body []byte) string {
+	if hb <= maxHeartbeatsPerInteraction || knownMoreToComeFlood(monitoring, mode, opSel, lenMode, body) {
 		return ""
 	}
 	return fmt.Sprintf("heartbeat flood: %d failed server-monitor heartbeats in one interaction (bound %d; %d dials; mode=%d opSel=%d lenMode=%d, %d body bytes) — the monitor is not backing off",
@@ -533,14 +564,14 @@ func FuzzMongoReply(f *testing.F) {
 		// resguard meters alloc/CPU against a calibrated budget; the pre-existing
 		// inline 32 MiB bound + canary/echo oracles inside runInteraction are kept.
 		cost := probe.Measure(len(body), func() {
-			runInteraction(t, mode, opSel, lenMode, driveMode, body)
+			runInteractionMode(t, fuzzMonitoringMode, mode, opSel, lenMode, driveMode, body)
 		})
 		resguard.FeedCoverage(cost)
 		// The RESGUARD alloc/mallocs budget is calibrated on benign seeds and has no churn term,
 		// so the known moreToCome flood (~48 MB/s by design of the bug) always breaches it, and
 		// whether it does depends on host speed: the 2026-11-21/25/30 "transient" quarantines.
 		// Oracle (a) already budgets that class per dial, so skip the flat budget for it only.
-		if haveBudget && !knownMoreToComeFlood(mode, opSel, lenMode, body) {
+		if haveBudget && !knownMoreToComeFlood(fuzzMonitoringMode, mode, opSel, lenMode, body) {
 			budget.Check(t.Fatalf, cost)
 		}
 	})

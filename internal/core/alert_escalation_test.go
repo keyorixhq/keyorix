@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -289,7 +288,7 @@ func TestRunAlertEscalation_DialTimeRefusesDNSRebind(t *testing.T) {
 	// c.httpClient is intentionally left nil so postJSONToURL uses the real
 	// production escalationTransport (not a test double), exercising the
 	// actual dial-time guard.
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	origOut := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(origOut)

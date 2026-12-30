@@ -136,6 +136,10 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		MaxAge:           300,
 		AllowCredentials: true,
 	}))
+	// Session-bound CSRF token (INFOSEC-WEB-CSRF-1): every response hands the
+	// browser the token bound to its session; Require below checks it.
+	csrf := newCSRFProtection(cfg, coreService)
+	r.Use(csrf.IssueCookie)
 
 	// Initialize handlers. First return value discarded since ADR-108 Phase 6 (its
 	// only callers were /system UsersActiveTransitionProxy/UsersCredentialsProxy/
@@ -192,12 +196,12 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 	// no-store default (above) rather than a group-local one.
 	r.Group(func(r chi.Router) {
 		r.Post("/auth/login", authHandler.Login)
-		// RequireCSRF is applied individually: logout lives in the unauthenticated
+		// Require is applied individually: logout lives in the unauthenticated
 		// group because it accepts both session-cookie and Bearer callers, but a
 		// cookie-carrying browser is still susceptible to logout-CSRF without this
 		// check. Bearer-only callers (no session cookie) pass through unchanged per
-		// RequireCSRF's own logic (#r124).
-		r.With(customMiddleware.RequireCSRF).Post("/auth/logout", authHandler.Logout)
+		// Require's own logic (#r124).
+		r.With(csrf.Require).Post("/auth/logout", authHandler.Logout)
 		r.Post("/auth/refresh", authHandler.RefreshToken)
 		r.Post("/auth/password-reset", authHandler.PasswordReset)
 		// MFA second-step: unauthenticated — the bearer is the single-use challenge
@@ -339,10 +343,10 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// an authorization boundary. Runs right after Authentication so the
 		// principal is resolved. On by default (applyRateLimitDefaults); a no-op only if ratelimit.enabled is false.
 		r.Use(customMiddleware.PrincipalRateLimit(cfg.Server.HTTP.RateLimit))
-		// Double-submit CSRF check for cookie-authenticated state-changing requests
-		// (Phase 1 auth-cookie migration) — no-op for Bearer-only callers (PATs,
-		// machine tokens, CI/API clients), see RequireCSRF's doc comment.
-		r.Use(customMiddleware.RequireCSRF)
+		// Session-bound CSRF check for cookie-authenticated state-changing requests
+		// — no-op for Bearer-only callers (PATs, machine tokens, CI/API clients),
+		// see CSRFProtection.Require's doc comment.
+		r.Use(csrf.Require)
 		// Confine a principal that still owes account setup to the endpoints of the
 		// steps it owes: change-password while restricted (ADR-025), MFA enrolment for
 		// an interactive session without a second factor when the deployment mandates
@@ -1133,9 +1137,9 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// unscannable credential type. Machine identities (ADR-030, kx_machine_
 		// tokens) are the actual wired, RBAC-integrated non-human-identity
 		// credential and are the intended replacement — see docs/adr-030 and
-		// docs/adr-027 (which documents this exact gap). The models/DB tables and
-		// KEK-rotation sweep code for APIClient/APIToken are left in place for any
-		// legacy rows in already-deployed databases.
+		// docs/adr-027 (which documents this exact gap). Their models, tables and
+		// DEK-rotation sweeps were removed later (#2541, ADR-113): the upgrade
+		// migration drops the empty tables and refuses while either holds a row.
 
 		// User roles endpoints
 		r.Route("/user-roles", func(r chi.Router) {

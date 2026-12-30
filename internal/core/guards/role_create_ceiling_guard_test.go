@@ -27,8 +27,8 @@
 // name only (a same-package function of the same name counts, whatever its
 // receiver); Go files under web/, docs/ and testdata/.
 //
-// It reports through guardrules.Rollout while
-// docs/guard-rollout.d/TestRoleCreateCallersSitBehindTheCeiling.tsv exists. The
+// It reports through guardrules.Rollout; its report-only rollout row was
+// removed after a green nightly (#6355), so it blocks. The
 // red proof is TestRoleCreateCeilingGuard_RejectsAThirdCaller over the fixtures
 // in testdata/rolecreate (not routed through Rollout).
 package guards

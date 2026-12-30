@@ -677,6 +677,13 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 	if err := store.CheckAuditIDSequenceCache(db); err != nil {
 		return err
 	}
+	// #2541 stage 2 (ADR-113): drop the retired api_clients/api_tokens tables, or
+	// refuse with nothing changed if either still holds a row. Before every other
+	// step so a refusal leaves the database as it was, and so its existence reads
+	// precede any create in this migration.
+	if err := dropLegacyServiceAccountTables(db); err != nil {
+		return err
+	}
 	// #G54: every additive column/index migration below is now checked and
 	// propagated (fail-closed) via this helper, instead of the bare
 	// db.Exec(...) each previously used — which discarded the result
@@ -853,23 +860,20 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 	mfaStepupTokenExists := tableExists(db, "mfa_stepup_tokens")
 	hygieneTrendExists := tableExists(db, "hygiene_trend_snapshots")
 	compliancePostureExists := tableExists(db, "compliance_posture_snapshots")
-	// SESSION-U guard U1: these 11 were only ever reached via the fresh-install-only
+	// SESSION-U guard U1: these 9 (11 until #2541 retired api_clients/api_tokens) were only ever reached via the fresh-install-only
 	// bulk AutoMigrate loop below (guarded on !projectsExists), so an install that
 	// upgrades from any older binary — i.e. every existing production deployment —
 	// never gets these tables at all. secret_access_logs is the live one that
 	// matters most: writeAccessLog (internal/core/audit.go) is called on every
 	// secret read/create/update/rotate/delete and only logs the failure, so the
 	// entire secret-access audit trail silently stops recording on any upgraded
-	// install, forever, with no error surfaced to a caller. api_clients/api_tokens/
-	// password_resets back the `keyorix admin encryption` sweep/rotate/validate
+	// install, forever, with no error surfaced to a caller. password_resets backs the `keyorix admin encryption` sweep/rotate/validate
 	// commands (internal/encryptionops/auth_encryption.go), which would hard-fail
 	// with "no such table" the first time an operator ran them post-upgrade. The
 	// rest (api_call_logs, external_identities, g_rpc_services, identity_providers,
 	// rate_limits, secret_metadata_histories, settings) have no live caller left
 	// anywhere in the tree today, but get the same fix for consistency and because
 	// the guard test treats every models.go struct alike.
-	apiClientExists := tableExists(db, "api_clients")
-	apiTokenExists := tableExists(db, "api_tokens")
 	apiCallLogExists := tableExists(db, "api_call_logs")
 	externalIdentityExists := tableExists(db, "external_identities")
 	grpcServiceExists := tableExists(db, "g_rpc_services")
@@ -1042,7 +1046,7 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 		return err
 	}
 
-	if err := createU1Tables(db, apiClientExists, apiTokenExists, apiCallLogExists, externalIdentityExists, grpcServiceExists, identityProviderExists, passwordResetExists, rateLimitExists, secretAccessLogExists, secretMetadataHistoryExists, settingExists); err != nil {
+	if err := createU1Tables(db, apiCallLogExists, externalIdentityExists, grpcServiceExists, identityProviderExists, passwordResetExists, rateLimitExists, secretAccessLogExists, secretMetadataHistoryExists, settingExists); err != nil {
 		return err
 	}
 
@@ -1089,9 +1093,6 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 		// must run on this path too, as the last step, same invariant as the
 		// transactional tail: only after every other step on this path (none,
 		// here -- the additive-migration section above already ran) has succeeded.
-		if err := recordLegacyServiceAccountsState(db, apiClientExists, apiTokenExists); err != nil {
-			return err
-		}
 		return recordSchemaEpoch(db)
 	}
 	// Everything from here to the end of the function applies atomically,
@@ -1149,10 +1150,10 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 			// "insufficient arguments" bug (same hazard as Notification/RotationPolicy).
 			//
 			// SESSION-U guard U1: SecretAccessLog, SecretMetadataHistory, PasswordReset,
-			// Setting, APIClient, APIToken, RateLimit, APICallLog, GRPCService,
+			// Setting, RateLimit, APICallLog, GRPCService,
 			// IdentityProvider and ExternalIdentity are likewise intentionally NOT listed
 			// here any more — each is now migrated unconditionally by its own
-			// existence-gated block above (apiClientExists et al.), so a database
+			// existence-gated block above (apiCallLogExists et al.), so a database
 			// upgrading from an older schema gets them too, not only a truly fresh
 			// install. Re-listing any of them here would re-trip the same pgx hazard.
 			&models.SystemMetadata{},
@@ -1285,9 +1286,6 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 		// ADR-097: only after every migration step above has succeeded -- a crash
 		// or error partway through must not advance the recorded epoch past what
 		// was actually, successfully applied.
-		if err := recordLegacyServiceAccountsState(tx, apiClientExists, apiTokenExists); err != nil {
-			return err
-		}
 		return recordSchemaEpoch(tx)
 	})
 }

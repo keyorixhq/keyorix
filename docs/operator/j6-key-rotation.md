@@ -33,7 +33,7 @@ Expected:
 🔍 Dry run: previewing what a DEK rotation would re-encrypt — no changes will be made to the database or the DEK...
 2026/11/22 02:23:50 [sweep] secret_versions: 1 rows processed
 ✅ Dry run complete — no changes were made
-📋 secret_versions: 1, api_tokens: 0, api_clients: 0, password_resets: 0, mfa_secrets: 1, dynamic_secret_configs: 0, dynamic_secret_leases: 0, notification_channels: 0 (legacy AAD upgraded: 0)
+📋 secret_versions: 1, password_resets: 0, mfa_secrets: 1, dynamic_secret_configs: 0, dynamic_secret_leases: 0, notification_channels: 0 (legacy AAD upgraded: 0)
 ```
 
 Then actually rotate:
@@ -49,20 +49,20 @@ Expected:
 🔄 Rotating DEK with full re-encryption sweep...
 2026/11/22 02:23:52 [sweep] secret_versions: 1 rows processed
 2026/11/22 02:23:52 [sweep] pre-commit verification: all 2 re-encrypted values decrypt under the new DEK
-2026/11/22 02:23:53 ✅ Sweep committed: 1 secret_versions, 0 api_tokens, 0 api_clients, 0 password_resets, 1 mfa_secrets, 0 dynamic_secret_configs, 0 dynamic_secret_leases, 0 notification_channels re-encrypted (0 legacy AAD upgraded)
+2026/11/22 02:23:53 ✅ Sweep committed: 1 secret_versions, 0 password_resets, 1 mfa_secrets, 0 dynamic_secret_configs, 0 dynamic_secret_leases, 0 notification_channels re-encrypted (0 legacy AAD upgraded)
 ✅ DEK rotated and full re-encryption sweep complete. New version: v1795310632
 ✅ DEK rotated successfully
 📋 New key version: v1795310632
-📋 secret_versions: 1, api_tokens: 0, api_clients: 0, password_resets: 0, mfa_secrets: 1, dynamic_secret_configs: 0, dynamic_secret_leases: 0, notification_channels: 0 (legacy AAD upgraded: 0)
+📋 secret_versions: 1, password_resets: 0, mfa_secrets: 1, dynamic_secret_configs: 0, dynamic_secret_leases: 0, notification_channels: 0 (legacy AAD upgraded: 0)
 ran `keyorix-server admin encryption rotate` (full DEK re-encryption sweep)
 ```
 
 (On PostgreSQL the line `DEK rotation: encrypted writes are now refused on every replica; waiting 10s for
 replicas to observe it` comes right after the `🔄 Rotating DEK ...` line and the sweep starts 10 seconds
 later; the rest is the same. The last summary line is the dry run's. Exit status 0. "all 2
-re-encrypted values" counts the secret version and the MFA secret. The `api_tokens` and `api_clients`
-counters are 0 on a current install: they count only legacy rows from before the service-account
-API was removed. `password_resets` is 0 too: no current code path creates a password-reset row, so it
+re-encrypted values" counts the secret version and the MFA secret. Releases before #2541 also printed
+`api_tokens` and `api_clients` counters; those tables are dropped at upgrade now (ADR-113).
+`password_resets` is 0 too: no current code path creates a password-reset row, so it
 counts only rows left over from older versions.)
 
 A kill at any point during this is safe — the design guarantees exactly one of the old or

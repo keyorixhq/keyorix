@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/aes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -122,32 +121,6 @@ func TestAuthEncryption_Shutdown_ReleasesLock(t *testing.T) {
 	require.NoError(t, other.Initialize("g80-passphrase-2"))
 	defer other.Shutdown()
 	assert.NoError(t, other.AcquireExclusiveKeyLock(), "exclusive lock must succeed after AuthEncryption.Shutdown released the shared lock")
-}
-
-// TestAuthEncryption_APITokenAAD_BindsToRealOwner exercises EncryptAPIToken/
-// DecryptAPIToken with a real (non-zero) owning userID — the AAD binds to the
-// real owning user, so a wrong-user decrypt (see AUTH-CRYPTO-002) fails.
-func TestAuthEncryption_APITokenAAD_BindsToRealOwner(t *testing.T) {
-	dir := t.TempDir()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "test.db")), &gorm.Config{})
-	require.NoError(t, err)
-
-	cfg := &config.EncryptionConfig{Enabled: true, DEKPath: "dek.key", SaltPath: "kek.salt"}
-	ae := NewAuthEncryption(cfg, dir, db)
-	require.NoError(t, ae.Initialize("g80-apitoken-userid-pass"))
-	defer ae.Shutdown()
-
-	enc, meta, err := ae.EncryptAPIToken("api-token-plain-owned", uint(7))
-	require.NoError(t, err)
-
-	retrieved, err := ae.DecryptAPIToken(enc, meta, uint(7))
-	require.NoError(t, err)
-	assert.Equal(t, "api-token-plain-owned", retrieved)
-
-	// Decrypting with the wrong (zero) userID AAD must fail once the token was
-	// encrypted with a real, non-zero owning userID.
-	_, err = ae.DecryptAPIToken(enc, meta, 0)
-	assert.Error(t, err, "decrypting with the wrong (zero) userID AAD must fail once the token was encrypted with a real, non-zero userID")
 }
 
 // ─── encryption.go: Decrypt — invalid base64 nonce (no rand mocking needed) ───
@@ -965,8 +938,7 @@ func TestSweepSecretVersions_ReEncryptFailure(t *testing.T) {
 
 // TestSweepSecretVersions_UpdatesError covers the Updates() DB-error branch
 // (sweep.go:207) via a read-only SQLite connection to a file that already
-// contains the row (same technique as TestSweepAPITokens_UpdatesError_ReadOnly
-// in encryption_s25_test.go).
+// contains the row.
 func TestSweepSecretVersions_UpdatesError(t *testing.T) {
 	es, err := NewEncryptionService(make([]byte, 32))
 	require.NoError(t, err)
@@ -994,87 +966,7 @@ func TestSweepSecretVersions_UpdatesError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to update re-encrypted secret_version")
 }
 
-// ─── sweep_auth.go: sweepAPITokens — token.UserID != nil branch ───────────────
-
-func TestSweepAPITokens_WithNonNilUserID(t *testing.T) {
-	db := g80SweepDB(t)
-	require.NoError(t, db.AutoMigrate(&models.APIToken{}))
-	es, err := NewEncryptionService(make([]byte, 32))
-	require.NoError(t, err)
-
-	uid := uint(55)
-	// APITokenAAD(55), matching the live write path (auth_encryption.go), so
-	// this is the AAD-bound (non-legacy) case with a real owning user.
-	enc, err := es.EncryptWithAAD([]byte("tok-val"), "v1", APITokenAAD(uid))
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-	row := &models.APIToken{
-		UserID:         &uid,
-		Token:          "h-userid-tok",
-		EncryptedToken: encBytes,
-		TokenMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	swept, legacy, err := sweepAPITokens(db, es, es, "v2", false)
-	require.NoError(t, err)
-	assert.Equal(t, 1, swept)
-	assert.Equal(t, 0, legacy)
-
-	// Confirm the re-encrypted row still round-trips under the real owning
-	// user's AAD (proves tokenUserID was actually derived from *token.UserID,
-	// not silently left at 0).
-	var reloaded models.APIToken
-	require.NoError(t, db.First(&reloaded, row.ID).Error)
-	reEnc, err := DeserializeEncryptedData(reloaded.EncryptedToken)
-	require.NoError(t, err)
-	plain, err := es.DecryptWithAAD(reEnc, APITokenAAD(uid))
-	require.NoError(t, err)
-	assert.Equal(t, "tok-val", string(plain))
-}
-
 // ─── sweep_auth.go: re-encrypt failure branches (one per sweep function) ──────
-
-func TestSweepAPITokens_ReEncryptFailure(t *testing.T) {
-	db := g80SweepDB(t)
-	require.NoError(t, db.AutoMigrate(&models.APIToken{}))
-	oldSvc, newSvc := g80OldNewSvc(t)
-
-	enc, err := oldSvc.EncryptWithAAD([]byte("tok-val"), "v1", APITokenAAD(0))
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	row := &models.APIToken{Token: "h-reenc-fail", EncryptedToken: encBytes}
-	require.NoError(t, db.Create(row).Error)
-
-	withNewSvcWiped(t, newSvc, func() {
-		_, _, err := sweepAPITokens(db, oldSvc, newSvc, "v2", false)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to re-encrypt api_token")
-	})
-}
-
-func TestSweepAPIClients_ReEncryptFailure(t *testing.T) {
-	db := g80SweepDB(t)
-	require.NoError(t, db.AutoMigrate(&models.APIClient{}))
-	oldSvc, newSvc := g80OldNewSvc(t)
-
-	enc, err := oldSvc.Encrypt([]byte("client-secret-val"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	row := &models.APIClient{ClientID: "cl-reenc-fail", EncryptedClientSecret: encBytes}
-	require.NoError(t, db.Create(row).Error)
-
-	withNewSvcWiped(t, newSvc, func() {
-		_, _, err := sweepAPIClients(db, oldSvc, newSvc, "v2", false)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to re-encrypt api_client")
-	})
-}
 
 func TestSweepMFASecrets_ReEncryptFailure(t *testing.T) {
 	db := g80SweepDB(t)

@@ -173,10 +173,12 @@ func i6RequireEmpty(t testing.TB, db *gorm.DB) {
 
 // i6ContentTables are the load-bearing tables whose content the differential
 // oracle digests and whose emptiness proves a clean rollback. They are the
-// tables the fixture actually populates (see scripts/i6-gen expected.json).
+// tables the fixture actually populates (see scripts/i6-gen expected.json),
+// less api_tokens, which #2541 retired: the loader skips it
+// (TestLoadArchive_SkipsRetiredServiceAccountTables).
 var i6ContentTables = []string{
 	"projects", "environments", "secret_nodes", "secret_versions",
-	"users", "roles", "user_roles", "api_tokens", "machine_identities", "machine_identity_roles",
+	"users", "roles", "user_roles", "machine_identities", "machine_identity_roles",
 }
 
 // i6ContentDigest is a deterministic digest over the load-bearing tables' row

@@ -1,0 +1,1 @@
+ADR-113-LEGACY-TABLES-ROWS-REFUSE	./internal/storage	TestLegacyServiceAccountsDrop_SQLiteRowsRefuse	default-ci	pending-merge	2541	the upgrade migration refuses, and changes nothing, while the retired api_clients or api_tokens table holds a row; it names both counts and the DELETE statements (Postgres: TestLegacyServiceAccountsDrop_PostgresRowsRefuse)

@@ -30,8 +30,6 @@ func AllModels() []any {
 		&models.AnomalyAlert{},
 		&models.AnomalyConfigRecord{},
 		&models.APICallLog{},
-		&models.APIClient{},
-		&models.APIToken{},
 		&models.AuditCheckpoint{},
 		&models.AuditEvent{},
 		&models.BreakGlassActivation{},

@@ -36,6 +36,12 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
+func (b *lockedBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
 // captureLog redirects the standard logger's output for the duration of fn and
 // returns everything written to it.
 func captureLog(t *testing.T, fn func()) string {

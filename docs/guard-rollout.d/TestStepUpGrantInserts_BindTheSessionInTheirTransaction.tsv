@@ -1,1 +1,0 @@
-TestStepUpGrantInserts_BindTheSessionInTheirTransaction	internal/core/guards	#6213	new step-up grant insert guard (INFOSEC-STEPUP-LOGOUT-1, ADR-135 D3): every grant insert binds the presenting session in its transaction; report-only until the first green nightly on main. Introduced by this PR.

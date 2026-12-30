@@ -110,11 +110,21 @@ func newWebAuthnCompletionEnv(t *testing.T) (*AuthHandler, *faultstorage.FaultyS
 // non-nil) interposed between the fault wrapper and the real storage.
 func newWebAuthnCompletionEnvOver(t *testing.T, wrap func(corestorage.Storage) corestorage.Storage) (*AuthHandler, *faultstorage.FaultyStorage, *gorm.DB) {
 	t.Helper()
-	require.NoError(t, i18n.Initialize(&config.Config{Locale: config.LocaleConfig{Language: "en", FallbackLanguage: "en"}}))
 	// sqlitetest.Open gives a NAMED in-memory DB (a bare ":memory:" gives every
 	// pooled connection its own empty database: "no such table: sessions") with
 	// the pool capped to one connection.
-	db := sqlitetest.OpenWithDialector(t, "kxwacompletion", sqlite.Open, &gorm.Config{Logger: logger.Discard})
+	return newWebAuthnCompletionEnvOn(t, wrap, func(t *testing.T) *gorm.DB {
+		return sqlitetest.OpenWithDialector(t, "kxwacompletion", sqlite.Open, &gorm.Config{Logger: logger.Discard})
+	})
+}
+
+// newWebAuthnCompletionEnvOn is newWebAuthnCompletionEnvOver over the empty database
+// openDB returns (SQLite above, a PostgreSQL schema in
+// login_post_verdict_panic_slot_pg_test.go).
+func newWebAuthnCompletionEnvOn(t *testing.T, wrap func(corestorage.Storage) corestorage.Storage, openDB func(*testing.T) *gorm.DB) (*AuthHandler, *faultstorage.FaultyStorage, *gorm.DB) {
+	t.Helper()
+	require.NoError(t, i18n.Initialize(&config.Config{Locale: config.LocaleConfig{Language: "en", FallbackLanguage: "en"}}))
+	db := openDB(t)
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Session{}, &models.AuditEvent{},
 		&models.MFAChallenge{}, &models.WebAuthnCredential{}, &models.WebAuthnSession{}, &models.Notification{},
 		&models.LoginAttempt{}, &models.MFAStepupToken{}, &models.MFAStepUpGrant{},

@@ -1009,8 +1009,15 @@ now measured under load, not only after an idle interval.
   simulated power cut every 50 ms. Since 2026-12-29 (issue #6291) it runs on a
   logical clock, with the task ticked by hand and no slack: the oldest lost row
   is no older than one interval; the fsync's own duration is bounded by the
-  three-interval stall deadline below. The first version compared wall-clock
-  times with "interval + 100 ms" and failed on a CPU-starved host. Measured
+  three-interval stall deadline below. The bound holds only while the task's
+  tick runs on time: a starved scheduler widens the window on a power cut.
+  Since 2026-12-30 an audit batch that finds the oldest pending NORMAL commit
+  older than four intervals (one for the tick, three for one fsync) commits on
+  the FULL pool instead, with one `SECURITY` line, until a tick completes on
+  time (`TestSQLiteWALSync_StalledTickFailsClosedToStrict`,
+  `TestSQLiteWALSync_HealthyTickNeverLeavesNormal`); rows already pending when
+  the scheduler stalls stay at risk until the next sync or FULL commit. The
+  first version compared wall-clock times with "interval + 100 ms" and failed on a CPU-starved host. Measured
   on the developer machine (macOS, APFS) on 2026-12-26: at 100 ms at most 6 rows
   lost, the oldest 59 ms old (bound 200 ms); at 500 ms at most 41 rows, the oldest
   450 ms old (bound 600 ms). A real power cut is the separate

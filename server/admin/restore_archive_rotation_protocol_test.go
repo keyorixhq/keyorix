@@ -19,7 +19,7 @@ import (
 
 // thisBinaryRotationProtocol is internal/encryption's dekRotationProtocol;
 // the "same protocol" test fails if the two drift apart.
-const thisBinaryRotationProtocol = 4
+const thisBinaryRotationProtocol = 5
 
 func TestAdminRestore_SQLite_ArchiveRecordsSameRotationProtocol_Restores(t *testing.T) {
 	refusalTestSetup(t)

@@ -107,8 +107,8 @@ func helperReferences(t *testing.T, root, pkgDir, name string) []string {
 	return refs
 }
 
-// It reports through guardrules.Rollout while
-// docs/guard-rollout.d/TestUncalledWriterExemptions_HaveNoCaller.tsv exists.
+// It reports through guardrules.Rollout; its report-only rollout row was
+// removed after a green nightly (#6355), so it blocks.
 func TestUncalledWriterExemptions_HaveNoCaller(t *testing.T) {
 	g := guardrules.Rollout(t)
 	root := repoRoot(t)

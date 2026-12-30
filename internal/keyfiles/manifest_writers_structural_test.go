@@ -292,9 +292,9 @@ func directWriteProblems(writers []fileWriter, exempt map[string]string) []strin
 // form in neither list — (*os.File).Write on a handle opened elsewhere,
 // io.Copy, a helper in another package — is invisible to it.
 //
-// It reports through guardrules.Rollout: report-only on pull requests while
-// docs/guard-rollout.d/TestEveryKeyMaterialWriterUpdatesTheManifest.tsv exists
-// (docs/guard-rollout-contract.md rule 2).
+// It reports through guardrules.Rollout (docs/guard-rollout-contract.md rule 2);
+// its report-only rollout row was removed after a green nightly (#6355), so it
+// blocks.
 func TestEveryKeyMaterialWriterUpdatesTheManifest(t *testing.T) {
 	g := guardrules.Rollout(t)
 	root := repoRoot(t)

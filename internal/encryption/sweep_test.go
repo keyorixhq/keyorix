@@ -42,8 +42,6 @@ func newTestDB(t *testing.T) *gorm.DB {
 		&models.SecretNode{},
 		&models.SecretVersion{},
 		&models.Session{},
-		&models.APIToken{},
-		&models.APIClient{},
 		&models.PasswordReset{},
 		&models.MFASecret{},
 		&models.DynamicSecretConfig{},

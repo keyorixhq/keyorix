@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 19
+const currentSchemaEpoch = 20
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -185,6 +185,12 @@ const schemaEpochMetadataKey = "schema_epoch"
 // never more; the subject-is-the-identity rule (a SCIM account bound once, a
 // same-provider other subject refused) applies once every replica runs epoch 19
 // (docs/UPGRADING.md, "SSO account binding: the SSO subject is the identity").
+//
+// Epoch 20 (api_clients and api_tokens dropped, #2541, ADR-113) leaves it at 16: no
+// release since v0.87.0 reads or writes either table. An epoch-16 to 19 replica's
+// migration re-creates both empty; the next epoch-20 start drops them again, and until
+// then an epoch-20 DEK rotation or AAD upgrade refuses (encryption's
+// refuseLegacyServiceAccountTables), the safe direction.
 const minCompatibleSchemaEpoch = 16
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's

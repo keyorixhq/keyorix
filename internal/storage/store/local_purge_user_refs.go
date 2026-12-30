@@ -159,7 +159,6 @@ func UserPurgeCascades() []UserPurgeCascade {
 		{&models.PasswordHistory{}, "password_histories", "user_id"},
 		{&models.PasswordReset{}, "password_resets", "user_id"},
 		{&models.ExternalIdentity{}, "external_identities", "user_id"},
-		{&models.APIToken{}, "api_tokens", "user_id"},
 		{&models.SetupToken{}, "setup_tokens", "subject_user_id"},
 		{&models.ProjectMembership{}, "project_memberships", "user_id"},
 		{&models.AccessRequest{}, "access_requests", "user_id"},

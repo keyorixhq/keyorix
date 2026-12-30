@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"log"
 	"os"
@@ -19,7 +18,7 @@ import (
 // the save guard now refuses: no TLS for redis/mongodb (the SECURITY lines) and no
 // host for postgres/mysql (a WARNING). Config ids only; never fatal.
 func TestDynamicSecrets_StartupScan_ListsStoredPlaintextAndHostless(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 

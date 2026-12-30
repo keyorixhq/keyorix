@@ -201,7 +201,9 @@ func bundleTargetWith(t testing.TB, verify func(io.Reader, *trust.KeyRegistry) (
 		Canon: func(b []byte) string {
 			mm, _ := verify(bytes.NewReader(b), reg)
 			o, _ := mm.MarshalCanonical()
-			return string(o) + "|" + hex.EncodeToString(bundleSignature(b)) + "|" + verifierflip.GzipTarDigest(b)
+			// manifest.sig is a signature set: compared as the set (canonSignatureSet),
+			// so it is left out of the entry digest, which would see its spelling.
+			return string(o) + "|" + hex.EncodeToString(canonSignatureSet(bundleSignature(b))) + "|" + verifierflip.GzipTarDigest(b, "manifest.sig")
 		},
 		Region: verifierflip.GzipRegion(buf.Len()),
 	}

@@ -88,6 +88,9 @@ func TestRequireMachineGrantNoSoDViolation_ViolationDetected_Blocked(t *testing.
 	err := c.requireMachineGrantNoSoDViolation(context.Background(), 1, 14)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "split-duty")
+	// CORE-AUTHZ-LOWS-1: the "assign this role" refusal is a typed permission refusal.
+	assert.ErrorIs(t, err, ErrSoDPermissionDenied)
+	assert.ErrorIs(t, err, ErrPermissionDenied)
 }
 
 // TestRequireMachineGrantNoSoDViolation_NoViolation_Allowed is the success

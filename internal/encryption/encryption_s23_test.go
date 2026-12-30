@@ -4,9 +4,9 @@
 //   - EncryptChunked: default chunk size (chunkSize=0)
 //   - DecryptChunked: inconsistent TotalChunks, duplicate index, invalid index
 //   - DecryptWithAAD: bad base64 nonce path
-//   - sweep_auth.go: dryRun=true (does not persist) for sessions, password resets,
-//     api_clients, api_tokens; AAD-bound and legacy paths for dynamic_secret_configs
-//     and dynamic_secret_leases; skip (empty field) path for api_clients
+//   - sweep_auth.go: dryRun=true (does not persist) for sessions and password
+//     resets; AAD-bound and legacy paths for dynamic_secret_configs and
+//     dynamic_secret_leases
 //   - keymanager_lifecycle: unwrapDEK bad DEK-size path (wrap/unwrap roundtrip)
 //   - Service.RewrapDEKWithProvider (not-initialized guard)
 //   - Service.AcquireSharedKeyLock idempotent-when-already-held path
@@ -48,8 +48,6 @@ func s23DB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(
 		&models.Session{},
-		&models.APIToken{},
-		&models.APIClient{},
 		&models.PasswordReset{},
 		&models.MFASecret{},
 		&models.DynamicSecretConfig{},
@@ -407,68 +405,6 @@ func TestSweepPasswordResets_DryRun_DoesNotPersist(t *testing.T) {
 	assert.Equal(t, orig, []byte(updated.EncryptedToken))
 }
 
-// ─── sweepAPIClients: dryRun=true does not persist ──────────────────────────
-
-func TestSweepAPIClients_DryRun_DoesNotPersist(t *testing.T) {
-	db := s23DB(t)
-	es := s23ES(t)
-	enc, err := es.Encrypt([]byte("client-secret"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-	orig := make([]byte, len(encBytes))
-	copy(orig, encBytes)
-
-	row := &models.APIClient{
-		Name:                  "dry-client",
-		ClientID:              "cid-dry",
-		ClientSecret:          "hsh",
-		EncryptedClientSecret: encBytes,
-		ClientSecretMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	swept, _, err := sweepAPIClients(db, es, es, "v2", true)
-	require.NoError(t, err)
-	assert.Equal(t, 1, swept)
-
-	var updated models.APIClient
-	require.NoError(t, db.First(&updated, row.ID).Error)
-	assert.Equal(t, orig, []byte(updated.EncryptedClientSecret))
-}
-
-// ─── sweepAPITokens: dryRun=true does not persist ───────────────────────────
-
-func TestSweepAPITokens_DryRun_DoesNotPersist(t *testing.T) {
-	db := s23DB(t)
-	es := s23ES(t)
-	enc, err := es.Encrypt([]byte("api-tok"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-	orig := make([]byte, len(encBytes))
-	copy(orig, encBytes)
-
-	row := &models.APIToken{
-		Token:          "hsh-tok",
-		EncryptedToken: encBytes,
-		TokenMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	swept, _, err := sweepAPITokens(db, es, es, "v2", true)
-	require.NoError(t, err)
-	assert.Equal(t, 1, swept)
-
-	var updated models.APIToken
-	require.NoError(t, db.First(&updated, row.ID).Error)
-	assert.Equal(t, orig, []byte(updated.EncryptedToken))
-}
-
 // ─── sweepMFASecrets: dryRun=true does not persist ───────────────────────────
 
 func TestSweepMFASecrets_DryRun_DoesNotPersist(t *testing.T) {
@@ -568,19 +504,6 @@ func TestSweepDynamicSecretConfigs_AADBoundRow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, swept)
 	assert.Equal(t, 0, legacyUpgraded) // already AAD-bound
-}
-
-// ─── sweepAPIClients: skip row with empty EncryptedClientSecret ──────────────
-
-func TestSweepAPIClients_SkipsEmptySecret(t *testing.T) {
-	db := s23DB(t)
-	es := s23ES(t)
-	row := &models.APIClient{Name: "no-enc", ClientID: "cid-skip", ClientSecret: "h"}
-	require.NoError(t, db.Create(row).Error)
-
-	swept, _, err := sweepAPIClients(db, es, es, "v1", false)
-	require.NoError(t, err)
-	assert.Equal(t, 0, swept)
 }
 
 // ─── AAD helper string format checks ─────────────────────────────────────────
@@ -719,37 +642,6 @@ func TestUpgradeAuthAAD_DynLeaseDecryptFails_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "dynamic_secret_leases AAD upgrade failed")
 }
 
-// ─── sweepAPITokens: deserialize-corrupt row fails ───────────────────────────
-
-func TestSweepAPITokens_CorruptJSON_FailsDeserialize(t *testing.T) {
-	db := s23DB(t)
-	es := s23ES(t)
-	row := &models.APIToken{Token: "tok99", EncryptedToken: []byte("bad-json")}
-	require.NoError(t, db.Create(row).Error)
-
-	_, _, err := sweepAPITokens(db, es, es, "v1", false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "deserialize")
-}
-
-// ─── sweepAPIClients: deserialize-corrupt row fails ──────────────────────────
-
-func TestSweepAPIClients_CorruptJSON_FailsDeserialize(t *testing.T) {
-	db := s23DB(t)
-	es := s23ES(t)
-	row := &models.APIClient{
-		Name:                  "bad-client",
-		ClientID:              "cid-bad",
-		ClientSecret:          "hsh",
-		EncryptedClientSecret: []byte("bad-json"),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	_, _, err := sweepAPIClients(db, es, es, "v1", false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "deserialize")
-}
-
 // ─── sweepPasswordResets: deserialize-corrupt row fails ──────────────────────
 
 func TestSweepPasswordResets_CorruptJSON_FailsDeserialize(t *testing.T) {
@@ -805,71 +697,6 @@ func TestSweepDynamicSecretLeases_CorruptJSON_FailsDeserialize(t *testing.T) {
 	_, _, err := sweepDynamicSecretLeases(db, es, es, "v1", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "deserialize")
-}
-
-// ─── sweepAPIClients: decrypt error ──────────────────────────────────────────
-
-func TestSweepAPIClients_DecryptError(t *testing.T) {
-	db := s23DB(t)
-	es := s23ES(t)
-
-	// Encrypt with a different key so decrypt fails
-	otherKey := make([]byte, 32)
-	for i := range otherKey {
-		otherKey[i] = byte(i + 5)
-	}
-	otherES, err := NewEncryptionService(otherKey)
-	require.NoError(t, err)
-	enc, err := otherES.Encrypt([]byte("secret"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-
-	row := &models.APIClient{
-		Name:                  "bad-enc-client",
-		ClientID:              "cid-bad-enc",
-		ClientSecret:          "hsh",
-		EncryptedClientSecret: encBytes,
-		ClientSecretMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	_, _, err = sweepAPIClients(db, es, es, "v1", false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to decrypt api_client")
-}
-
-// ─── sweepAPITokens: decrypt error ───────────────────────────────────────────
-
-func TestSweepAPITokens_DecryptError(t *testing.T) {
-	db := s23DB(t)
-	es := s23ES(t)
-
-	otherKey := make([]byte, 32)
-	for i := range otherKey {
-		otherKey[i] = byte(i + 6)
-	}
-	otherES, err := NewEncryptionService(otherKey)
-	require.NoError(t, err)
-	enc, err := otherES.Encrypt([]byte("token"), "v1")
-	require.NoError(t, err)
-	encBytes, err := SerializeEncryptedData(enc)
-	require.NoError(t, err)
-	metaBytes, err := json.Marshal(enc.Metadata)
-	require.NoError(t, err)
-
-	row := &models.APIToken{
-		Token:          "bad-enc-tok",
-		EncryptedToken: encBytes,
-		TokenMetadata:  models.JSON(metaBytes),
-	}
-	require.NoError(t, db.Create(row).Error)
-
-	_, _, err = sweepAPITokens(db, es, es, "v1", false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to decrypt api_token")
 }
 
 // ─── sweepPasswordResets: happy path ─────────────────────────────────────────

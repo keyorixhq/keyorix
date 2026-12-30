@@ -1494,7 +1494,7 @@ func (s *Session) BeforeSave(_ *gorm.DB) error {
 }
 
 // PersonalAccessToken is a long-lived, user-owned bearer credential (ADR-027).
-// Unlike APIToken (service-account / admin-scoped), a PAT is created and managed
+// Unlike the retired service-account tokens (ADR-113), a PAT is created and managed
 // by the owning user from the My Account page and authenticates API requests AS
 // that user — inheriting their full permission set. The raw token is shown once
 // on creation; only its SHA-256 hash is stored, enabling an indexed O(1) lookup
@@ -1948,32 +1948,6 @@ type CompliancePostureSnapshot struct {
 	DegradedControls int       `json:"degraded_controls"`                // controls that couldn't be evaluated
 	SnapshotDate     time.Time `json:"snapshot_date" gorm:"uniqueIndex"` // date only (UTC midnight)
 	CreatedAt        time.Time `json:"created_at"`
-}
-
-type APIClient struct {
-	ID                    uint `gorm:"primaryKey"`
-	Name                  string
-	Description           string
-	ClientID              string `gorm:"unique"`
-	ClientSecret          string `json:"-"` // SHA-256 hash of the client secret (never plaintext); the secret is shown once at creation
-	EncryptedClientSecret []byte `json:"-"` // legacy/unused encrypt-at-rest column; creation now hashes into ClientSecret
-	ClientSecretMetadata  JSON   `json:"-"`
-	Scopes                string
-	IsActive              bool
-	CreatedAt             time.Time
-}
-
-type APIToken struct {
-	ID             uint `gorm:"primaryKey"`
-	ClientID       uint
-	UserID         *uint
-	Token          string `gorm:"unique" json:"-"` // SHA-256 hash of the token (never plaintext); the token is shown once at creation
-	EncryptedToken []byte `json:"-"`               // legacy/unused encrypt-at-rest column; creation now hashes into Token
-	TokenMetadata  JSON   `json:"-"`
-	Scope          string
-	Revoked        bool
-	ExpiresAt      *time.Time
-	CreatedAt      time.Time
 }
 
 type RateLimit struct {

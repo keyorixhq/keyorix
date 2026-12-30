@@ -234,7 +234,7 @@ func newKeyWorld(t *testing.T) *keyWorld {
 	})
 	for _, m := range []any{
 		&models.SecretNode{}, &models.SecretVersion{}, &models.Session{},
-		&models.APIToken{}, &models.APIClient{}, &models.PasswordReset{},
+		&models.PasswordReset{},
 		&models.MFASecret{}, &models.DynamicSecretConfig{}, &models.DynamicSecretLease{},
 		&models.NotificationChannel{}, &models.SystemMetadata{},
 	} {
