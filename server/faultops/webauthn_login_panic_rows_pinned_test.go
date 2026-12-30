@@ -1,0 +1,46 @@
+package faultops
+
+// webauthn_login_panic_rows_pinned_test.go — the three panic rows of passkey login
+// finish (CreateSession, GetUserRoles, GetUserPermissions) pin the decided outcome
+// themselves (#6267 item 4). They used to accept any response and any
+// LoginAttempt/AuditEvent diff, with the comment that faultops had no
+// wrong-assertion request; wrongWebAuthnAssertionRequest now exists. Each case
+// drives the real tuple, checks the oracle accepts it, then replaces it with the
+// pre-#3277/#3267 shape (the Recovery 500, no auth.login_error row) and requires a
+// finding. It does not judge the error-kind rows.
+
+import (
+	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/faultstorage"
+)
+
+const recoveryPanicResponse = "HTTP 500: {\"code\":500,\"error\":\"Internal Server Error\",\"success\":false}\n"
+
+func TestWebAuthnLoginPanicRows_RefuseTheUnauditedRecoveryShape(t *testing.T) {
+	for _, method := range []string{"CreateSession", "GetUserRoles", "GetUserPermissions"} {
+		t.Run(method, func(t *testing.T) {
+			in, outcome, reason := driveFaultCase(t, "REST POST /auth/webauthn/login/finish", method, 1, faultstorage.KindPanic)
+			if outcome != driveObserved {
+				t.Fatalf("could not drive the tuple (%s: %s): a pin that cannot run proves nothing", outcome, reason)
+			}
+			if f := oracleFindingsWithout(t, in, func() func() { return func() {} }); len(f) > 0 {
+				t.Fatalf("the oracle reports the real run: %v", f)
+			}
+			unaudited := in
+			unaudited.after = withTable(in.after, "AuditEvent", in.before.Tables["AuditEvent"])
+			if f := oracleFindingsWithout(t, unaudited, func() func() { return func() {} }); len(f) == 0 {
+				t.Errorf("the oracle ACCEPTED a refused passkey login with no auth.login_error row (diff %v)",
+					diffTables(unaudited.before, unaudited.after))
+			}
+			if method == "CreateSession" {
+				recovered := in
+				recovered.result.Detail = recoveryPanicResponse
+				if f := oracleFindingsWithout(t, recovered, func() func() { return func() {} }); len(f) == 0 {
+					t.Errorf("the oracle ACCEPTED a 500 for a post-verdict session panic; a failed assertion gets %q",
+						wrongWebAuthnAssertionResponse)
+				}
+			}
+		})
+	}
+}

@@ -9,7 +9,8 @@
   a panic there used to answer 500 over a live cookie);
   (3) a session write that reports an error is read back by its token
   (`createSession`, `sessionWriteLanded` in `session_undelivered.go`): a row that landed is
-  delivered, an absent one keeps the error, a lookup that fails keeps the error and is audited
+  delivered (deleted instead when the request is already gone,
+  INV-CORE-session-readback-outlives-the-request), an absent one keeps the error, a lookup that fails keeps the error and is audited
   `auth.undelivered_session_unresolved`; a write that panics has its row deleted
   (`auth.undelivered_session_revoked`) before the panic continues; on the four login paths
   `mintLoginSession` then returns it as a post-verdict error with no token, and
