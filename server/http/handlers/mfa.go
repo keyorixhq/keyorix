@@ -243,7 +243,9 @@ func (h *AuthHandler) VerifyMFA(w http.ResponseWriter, r *http.Request) {
 		// #2888 split. user is non-nil for every post-verdict failure.
 		if errors.Is(err, core.ErrLoginPostVerdict) && user != nil {
 			username := user.Username
-			goSafe(func() { h.coreService.LogAuthError(context.Background(), username, ip, err) }) // #nosec G118
+			goSafe(func() {
+				h.coreService.LogAuthErrorAfter(context.Background(), core.AuthCredentialMFA, username, ip, err)
+			}) // #nosec G118
 		}
 		// #2841 + #2894: the identity read now happens inside core, before the
 		// session and the user-scoped step-up token are written, and a failure
