@@ -115,16 +115,19 @@ Format: `INV-MW-NN <rule>. Why: <source>. Guard: <test> | UNGUARDED (#issue)`.
 ## CSRF / cookies
 
 - **INV-MW-12** A state-changing request (POST/PUT/PATCH/DELETE) carrying the `kx_session`
-  cookie must echo `csrf_token`'s value as `X-CSRF-Token`, compared with
-  `subtle.ConstantTimeCompare`; Bearer-only callers (PAT/machine/no cookie) are exempt by
-  construction. Guard: `csrf.go` lines ~28-61; `csrf_test.go`
+  cookie must send as `X-CSRF-Token` the token bound to that session (see
+  INV-MW-csrf-token-bound-to-session; the `csrf_token` cookie is only how the browser learns it
+  and is not consulted); Bearer-only callers (PAT/machine/no cookie) are exempt by
+  construction. Guard: `csrfguard/csrfguard.go` (`Check`, called by `csrf.go`
+  `CSRFProtection.Require`); `csrf_test.go`
   (`TestRequireCSRF_MissingCSRFCookieForbidden`, `_MissingCSRFHeaderForbidden`,
-  `_MismatchedTokenForbidden`, `_MatchingTokenAllowed`, `_PUTAndDELETEAreCovered`); cross-package
-  `server/http/integration_test.go:TestCSRF_RequiredForCookieAuthenticatedMutations`,
+  `_MismatchedTokenForbidden`, `_MatchingTokenAllowed`, `_PUTAndDELETEAreCovered`,
+  `_BearerOnlyRequestPassesThrough`); `csrfguard/csrfguard_fuzz_test.go:FuzzRequireCSRFDecision`;
+  cross-package `server/http/integration_test.go:TestCSRF_RequiredForCookieAuthenticatedMutations`,
   `TestCSRF_RequiredForLogout`.
 - **INV-MW-13** `kx_session`/`kx_admin_session` cookies are always `HttpOnly`, `Path=/`,
   `SameSite=Lax`, `Secure` iff TLS is enabled; `csrf_token` is deliberately NOT `HttpOnly` (the
-  double-submit pattern requires JS read access — not an oversight). Guard:
+  web client reads it to echo the session-bound token as a header — not an oversight). Guard:
   `session_cookie.go` lines ~16-56; `session_cookie_test.go` (`TestSetSessionCookie`,
   `TestSetCSRFCookie`, `TestSetAdminSessionCookie`); cross-package end-to-end
   `server/http/integration_test.go:TestSessionCookieAttrs_AcrossAuthFlows`,

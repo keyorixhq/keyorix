@@ -379,13 +379,13 @@ const (
 
 	// justSelfServiceOwnAccount covers the My Account / MFA / WebAuthn /
 	// sessions / PAT / notifications family inside /api/v1: authenticated (the
-	// group's Authentication/RequireCSRF/EnforceAccountSetup middleware all
+	// group's Authentication/csrf.Require/EnforceAccountSetup middleware all
 	// still apply), but acts ONLY on the
 	// calling principal's OWN account/session/token/notification, so no RBAC
 	// permission concept applies -- ADR-021/ADR-024/ADR-027 establish this
 	// whole family as authenticated-but-not-permission-gated by design.
 	justSelfServiceOwnAccount = "Self-service: authenticated (this whole route sits inside the /api/v1 group's " +
-		"Authentication/RequireCSRF/EnforceAccountSetup " +
+		"Authentication/csrf.Require/EnforceAccountSetup " +
 		"middleware -- see router.go:304-325), but acts ONLY on the calling principal's " +
 		"OWN account/session/token/notification. ADR-021/ADR-024/ADR-027 establish this " +
 		"whole family (My Account, MFA/WebAuthn self-enrolment, session/PAT self-service, " +
@@ -403,7 +403,7 @@ const (
 var noPermissionGateAllowlist = map[string]string{
 	"POST /auth/login": justPreAuthOnboarding + " POST /auth/login mints the session itself.",
 	"POST /auth/logout": justPreAuthOnboarding + " POST /auth/logout accepts both session-cookie and " +
-		"Bearer callers by design (see its own RequireCSRF-only With(), router.go:180) -- ending a " +
+		"Bearer callers by design (see its own csrf.Require-only With(), router.go:180) -- ending a " +
 		"session needs no permission on the session's own contents.",
 	"POST /auth/refresh": justPreAuthOnboarding + " POST /auth/refresh mints a new access token from a " +
 		"still-valid refresh token -- the refresh token itself is the credential.",

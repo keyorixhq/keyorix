@@ -20,7 +20,7 @@ Fields (user, expiry, purpose, scope) live in the stored row, never in the value
 | machine token | `kx_machine_` + base64url of 32 bytes | SHA-256 of the whole string, lookup of the credential | none | 401 like an unknown token; original stays live |
 | setup link (invitation, password-reset, account setup), token in `/auth/setup/{token}` and in `POST /auth/setup/consume` | `kx_setup_` + base64url of 32 bytes | SHA-256 of the whole string, lookup in `setup_tokens`; state, expiry and purpose come from the row; single use | none | GET: 4xx "invalid or expired"; consume: the same generic 400 as an unknown link; original stays unspent |
 | MFA login challenge (`mfa_challenge`) | 64 lowercase hex chars | SHA-256 lookup in `mfa_challenges`; consumed before the code is judged | none | the same generic answer as an unknown challenge; must not consume the challenge or the recovery code sent with it |
-| CSRF token (cookie `csrf_token`, header `X-CSRF-Token`) | 64 lowercase hex chars | not looked up: double-submit, header must equal cookie (`RequireCSRF`, constant-time compare), only on cookie-authenticated state-changing requests | none | 403 "mismatch" (or the "missing" answer when nothing usable was sent); the session must stay live |
+| CSRF token (header `X-CSRF-Token`; the `csrf_token` cookie only tells the browser its value and is not read) | `v1.` + 8 hex key id + `.` + base64url HMAC-SHA256 (43 chars) | not looked up: recomputed from the request's `kx_session` under the key ring in `system_metadata` (`CSRFProtection.Require`, constant-time compare), only on cookie-authenticated state-changing requests | key id | 403 "mismatch" (or the "missing" answer when nothing usable was sent); the session must stay live |
 
 Not in the table, and why:
 

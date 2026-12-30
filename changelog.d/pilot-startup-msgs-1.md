@@ -1,0 +1,5 @@
+### Fixed
+- **Operator-facing startup and admin messages (PILOT-WALK-6 F9-F12).** `admin` no longer suggests `--force` when the database is unreachable (it names `storage.database` and the host check instead; `--force` stays in the "server appears to be running" and lock-file messages). Startup validation no longer reports a skipped check as passed: the summary lists what was not verified and why. `keyorix-server version` (an unknown word after the flags) now exits 2 with a usage message instead of booting a server, and `-h` lists `--version`. `admin encryption init`, `admin migrate` and `admin restore` print one note that the audit index is built without blocking writes and may take time, instead of one `CREATE INDEX CONCURRENTLY`-looking line per index (failures still print as they are).
+
+### Testing
+- **Guard: runbook `keyorix-server admin` flags exist.** `TestRunbookAdminFlagsAreDefined` checks every `--flag` of an admin command in the code blocks of `docs/operator/*.md` and `docs/operations/*.md` against the command's real flag set; report-only on its first day.

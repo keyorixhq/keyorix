@@ -13,8 +13,8 @@ import (
 // session: the session cookie carries the opaque session token and is HttpOnly
 // (never JS-readable, closing the XSS-blast-radius gap the localStorage-token
 // design had); the CSRF cookie is deliberately readable by JS so it can be
-// echoed back as CSRFHeaderName on state-changing requests (double-submit
-// pattern) — see RequireCSRF in csrf.go.
+// echoed back as CSRFHeaderName on state-changing requests; its value is bound
+// to the session — see CSRFProtection in csrf.go.
 const (
 	SessionCookieName = csrfguard.SessionCookieName
 	CSRFCookieName    = csrfguard.CSRFCookieName
@@ -142,4 +142,24 @@ func GenerateCSRFToken() (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", b), nil
+}
+
+// dropSetCookies removes every Set-Cookie line for name already queued on h
+// (CSRFProtection.IssueCookie replaces a handler's csrf_token cookie with the
+// session-bound one). It only deletes lines a cookie helper wrote; it never
+// builds a cookie, so every cookie still takes the shared Secure decision.
+func dropSetCookies(h http.Header, name string) {
+	const key = "Set-Cookie"
+	var kept []string
+	for _, line := range h.Values(key) {
+		if c, err := http.ParseSetCookie(line); err == nil && c.Name == name {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if len(kept) == 0 {
+		h.Del(key)
+		return
+	}
+	h[key] = kept
 }

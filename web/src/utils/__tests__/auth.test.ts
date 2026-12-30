@@ -127,6 +127,14 @@ describe('getCsrfToken', () => {
         document.cookie = 'csrf_token=tok-456';
         expect(getCsrfToken()).toBe('tok-456');
     });
+
+    // INFOSEC-WEB-CSRF-1/-2: the server's session-bound token (v1.<key id>.<base64url HMAC>) must
+    // reach the header byte for byte; the client needs no change for it.
+    it('returns a session-bound token unchanged', () => {
+        const bound = 'v1.0a1b2c3d.Zx-_9QeR4tYuIoPaSdFgHjKlZxCvBnMqWeRtYuIoPa0';
+        document.cookie = `csrf_token=${bound}`;
+        expect(getCsrfToken()).toBe(bound);
+    });
 });
 
 describe('persistAuthData error handling and absolute-expiry ceiling', () => {

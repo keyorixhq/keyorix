@@ -1,0 +1,2 @@
+### Testing
+- **Step-up grant issuers are guarded, accept-state limits are forged, two login panic tests run on PostgreSQL.** A guard fails when an op that issues an MFA step-up grant and can refuse after the write has no `consumedStepUpGrantRows` entry; the `LoginAttempt` and `MFASecret` limits of the `acceptState` predicates now have forged-world cases; the post-verdict panic tests for `/auth/mfa/verify` and the passkey login finish also run over a PostgreSQL schema. Tests only, no production change.
