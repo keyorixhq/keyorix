@@ -516,10 +516,12 @@ func writeMethod(buf *bytes.Buffer, m methodInfo) {
 	}
 	if len(rvNames) > 0 {
 		fmt.Fprintf(buf, "\t\t\t%s, _ := %s\n", strings.Join(rvNames, ", "), call)
+		fmt.Fprintf(buf, "\t\t\t%s.afterEffect()\n", receiverName)
 		fmt.Fprintf(buf, "\t\t\treturn %s, injected\n", strings.Join(rvNames, ", "))
 	} else {
 		auditMarker("\t\t\t")
 		fmt.Fprintf(buf, "\t\t\t_ = %s\n", call)
+		fmt.Fprintf(buf, "\t\t\t%s.afterEffect()\n", receiverName)
 		fmt.Fprintf(buf, "\t\t\treturn injected\n")
 	}
 	fmt.Fprintf(buf, "\t\t}\n")

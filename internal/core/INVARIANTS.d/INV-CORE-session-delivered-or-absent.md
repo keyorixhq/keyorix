@@ -32,7 +32,10 @@
   panic on WebAuthn finish, CreateSession/RotateSession effect-then-error on every
   session-issuing op). Guard: `server/faultops` oracle (f) `checkNoUndeliveredSession`
   (every fuzz input), `TestUndeliveredSessionSweep` (every fired method x nth 1-3 x kind on
-  every session-issuing op), `TestUndeliveredSession_PinnedTuplesLeaveNoSession`;
+  every session-issuing op, plus the cancel-after-effect kind: the request context
+  cancelled right after the effect landed, on every session commit of the op),
+  `TestUndeliveredSession_PinnedTuplesLeaveNoSession`,
+  `TestCancelAfterEffect_SessionCommitsLeaveNoSession` (SQLite and PostgreSQL);
   `login_undelivered_session_test.go` here and in `server/http/handlers` (ConsumeSetup).
   Setup consume is in opCatalog and `sessionIssuingOps` since AUTH-2 item 1. **Not
   covered**: the passwordless WebAuthn finish is not in opCatalog (covered by the core/handler

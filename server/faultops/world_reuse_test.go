@@ -164,7 +164,10 @@ func (w *faultWorld) rebuildTransport(tb tbLite) {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	w.httpServer = httptest.NewServer(handler)
+	if w.requests == nil {
+		w.requests = &requestCanceller{}
+	}
+	w.httpServer = httptest.NewServer(w.requests.wrap(handler))
 
 	grpcSrv, err := grpcserver.NewServer(&config.Config{}, w.core)
 	if err != nil {
@@ -196,7 +199,8 @@ func openWorldDBTB(tb tbLite) (*gorm.DB, string) {
 	trackWorldDB(tb) // world_db_budget_test.go: SQLSTATE 53300
 	dsn := os.Getenv(pgDSNEnv)
 	if dsn == "" {
-		db, err := gorm.Open(sqlite.Open(uniqueMemDSN()), &gorm.Config{})
+		memDSN := uniqueMemDSN()
+		db, err := gorm.Open(sqlite.Open(memDSN), &gorm.Config{})
 		if err != nil {
 			tb.Fatal(err)
 		}
@@ -206,6 +210,7 @@ func openWorldDBTB(tb tbLite) (*gorm.DB, string) {
 		}
 		sqlDB.SetMaxOpenConns(1)
 		tb.Cleanup(func() { _ = sqlDB.Close() })
+		rememberWorldMemDSN(tb, db, memDSN) // cancel_after_effect_test.go
 		return db, "sqlite"
 	}
 
@@ -430,6 +435,7 @@ func (w *faultWorld) resetForReuse(t *testing.T, spec *faultstorage.FaultSpec) {
 	// BootstrapSystem's CreateEnvironment call failed with a PRIOR iteration's
 	// injected fault before the M5 fix (see the M5 PR body).
 	w.faulty = faultstorage.NewFaultyStorage(store.NewLocalStorage(w.db), spec)
+	w.faulty.OnEffect(w.onEffect) // the new wrapper keeps the world's cancel-after-effect hook (nil for every other caller)
 	w.core = newWorldCore(t, w.faulty)
 	w.encryptOnce = sync.Once{}
 	w.encryptErr = nil
