@@ -69,6 +69,12 @@ serve() {
     port=\$(sed -n 's/.*port: "\([0-9]*\)".*/\1/p' "\$cfg")
     exec python3 -c 'import http.server,sys; http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), type("H", (http.server.BaseHTTPRequestHandler,), {"do_GET": lambda s: (s.send_response(200), s.end_headers()), "log_message": lambda *a: None})).serve_forever()' "\$port"
 }
+if grep -q '^    enabled: false' "\$cfg"; then # storage.encryption.enabled: false needs the opt-out, as in the real server
+    if ! grep -q insecure_disable_encryption_at_rest "\$cfg"; then
+        echo 'storage.encryption.enabled is false or not set: set storage.encryption.insecure_disable_encryption_at_rest: true to run without encryption' >&2; exit 78
+    fi
+    echo seen >"$AIRGAP_MODE_FILE.enc-optout" # the probe config carried the opt-out
+fi
 if grep -q auto_cert "\$cfg"; then
     [ "\$mode" = accept-autocert ] && serve
     echo "Configuration is invalid: server.http.tls.auto_cert: true is not available in this build" >&2; exit 78
@@ -788,6 +794,7 @@ check "airgap.server FAILs a server that does not come up on /health (exit $GRC)
 rc=0; airgap_case noversion no-version 'starts: --version' || rc=1
 check "airgap.server FAILs a server whose --version fails (exit $GRC)" "$rc"
 
+rm -f "$AIRGAP_MODE_FILE.enc-optout"
 gate airgap-green -- "$CAND" "$PREV"
 rc=0
 [ "$GRC" -eq 0 ] || rc=1
@@ -795,6 +802,35 @@ leg_detail airgap.server | grep -q 'refuses.autocert: ACME auto_cert refused, ex
 leg_detail airgap.server | grep -q 'refuses.cloud-kms' || rc=1
 leg_detail airgap.server | grep -q 'NOT ISOLATED' || rc=1
 check "airgap.server PASS names what it checked; without the namespace it says egress was NOT measured (exit $GRC)" "$rc"
+
+# Encryption off without the opt-out (storage.encryption.insecure_disable_encryption_at_rest) is refused by the
+# real server with exit 78, and the stub refuses it the same way. The gate's probe configs run with encryption
+# off, so they must carry the opt-out: (a) the green run above shows the stub saw it, (b) a copy of the gate
+# without the opt-out is reported as a FAIL that shows the refusal, not as a pass.
+rc=0
+[ -f "$AIRGAP_MODE_FILE.enc-optout" ] || { echo "  the stub never saw the opt-out in a probe config"; rc=1; }
+check "airgap.server: the probe configs that run with encryption off carry the explicit opt-out (the stub refuses them with exit 78 otherwise)" "$rc"
+
+# the broken copy keeps SELF_DIR (so REPO_ROOT and the sibling scripts resolve) and SELF (the probe re-runs the script)
+NOOPT_GATE="$WORK/rc-gate-no-optout.sh"
+cat >"$WORK/no-optout.sed" <<'EOF'
+s|\$'    insecure_disable_encryption_at_rest: true\\n'|""|g
+EOF
+sed -f "$WORK/no-optout.sed" -e "s|^SELF_DIR=.*|SELF_DIR=$HERE|" -e "s|^SELF=.*|SELF=$NOOPT_GATE|" "$GATE" >"$NOOPT_GATE"
+chmod +x "$NOOPT_GATE"
+rc=0
+if grep -q insecure_disable_encryption_at_rest "$NOOPT_GATE"; then echo "  could not strip the opt-out from the gate copy: the probe config text changed, update this case"; rc=1; fi
+GATE_REAL="$GATE"
+GATE="$NOOPT_GATE"
+export RC_GATE_AIRGAP_REFUSE_SECS=3
+gate airgap-no-optout -- "$CAND" "$PREV"
+unset RC_GATE_AIRGAP_REFUSE_SECS
+GATE="$GATE_REAL"
+[ "$GRC" -eq 1 ] || rc=1
+[ "$(leg_status airgap.server)" = FAIL ] || rc=1
+leg_detail airgap.server | grep -q 'insecure_disable_encryption_at_rest' || { echo "  detail: $(leg_detail airgap.server)"; rc=1; }
+grep -q '^RC GATE FAILED' "$GOUT" || rc=1
+check "airgap.server FAILs, naming the opt-out, when the probe config runs with encryption off and no opt-out (the server's exit 78 refusal; exit $GRC)" "$rc"
 
 mkdir -p "$WORK/dir-airgap-sum/$CAND"
 cp "$WORK/assets/$CAND/"* "$WORK/dir-airgap-sum/$CAND/"
