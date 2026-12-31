@@ -178,46 +178,58 @@ picture, including PATs, error handling, and TLS with a private CA.
 go get github.com/keyorixhq/keyorix-sdks/go
 ```
 ```go
-client, _ := keyorix.New("https://your-server:8443", os.Getenv("KEYORIX_TOKEN"))
-dbPassword, _ := client.GetSecretScoped(ctx, "db-password",
-    keyorix.ProjectByName("my-project"), keyorix.EnvironmentByName("production"))
+client, err := keyorix.New("https://your-server:8443", os.Getenv("KEYORIX_TOKEN"))
+if err != nil {
+    log.Fatal(err)
+}
+dbPassword, err := client.GetSecretIn(ctx, "my-project", "production", "db-password")
+if err != nil {
+    log.Fatal(err)
+}
 ```
 
-**Python** (from source: not verified yet, see the note below)
+**Python** (from PyPI)
+```bash
+pip install keyorix
+```
 ```python
 client = keyorix.Client("https://your-server:8443", os.environ["KEYORIX_TOKEN"])
-db_password = client.get_secret_scoped("db-password", "my-project", "production")
+db_password = client.get_secret_in("my-project", "production", "db-password")
 ```
 
 **Node.js** (from source)
 ```bash
 git clone https://github.com/keyorixhq/keyorix-sdks.git
 npm pack ./keyorix-sdks/node
-npm install ./keyorixhq-sdk-0.3.0.tgz
+npm install ./keyorixhq-sdk-*.tgz
 ```
 ```javascript
 const client = new keyorix.Client("https://your-server:8443", process.env.KEYORIX_TOKEN);
-const dbPassword = await client.getSecretScoped("db-password", "my-project", "production");
+const dbPassword = await client.getSecretIn("my-project", "production", "db-password");
 ```
 
-**Java** (from source: not verified yet, see the note below)
+**Java** (from source, then add the `com.keyorix:keyorix-sdk:0.4.0`
+dependency to your `pom.xml`)
+```bash
+git clone https://github.com/keyorixhq/keyorix-sdks.git
+mvn -f keyorix-sdks/java install -DskipTests
+```
 ```java
 KeyorixClient client = Keyorix.newClient("https://your-server:8443", System.getenv("KEYORIX_TOKEN"));
-String dbPassword = client.getSecretScoped("db-password", "my-project", "production");
+String dbPassword = client.getSecretIn("my-project", "production", "db-password");
 ```
 
-**Packages are not published yet.** `pip install keyorix`,
-`npm install @keyorixhq/sdk` and the `com.keyorix:keyorix-sdk` Maven
-dependency do not work today: nothing is on PyPI, npm or Maven Central. Only
-the Go module resolves from a registry. The Node.js steps above (clone, pack,
-install the tarball) were run and the package loads. A from-source install of
-the Python and Java SDKs has not been verified yet; use the `python/` and
-`java/` directories of the `keyorix-sdks` clone and their READMEs.
+**The npm and Maven packages are not published yet.** `npm install @keyorixhq/sdk`
+and the `com.keyorix:keyorix-sdk` Maven dependency do not resolve from a
+registry today, so don't install those names from one; Node.js and Java install
+from source as shown. Go (`go get`) and Python (`pip install keyorix`, PyPI)
+install from a registry. Each install command above was run in a clean
+directory and then read a secret from a server built from `main`.
 
 Each language's `examples/petstore/` directory in
 [keyorix-sdks](https://github.com/keyorixhq/keyorix-sdks) has a full
-working demo with Docker Compose. No release has been tagged for
-`keyorix-sdks` yet — see that repo's own `COMPATIBILITY.md` for the
+working demo with Docker Compose. Release tags: `go/v0.3.0` and
+`python/v0.4.0` — see that repo's own `COMPATIBILITY.md` for the
 current verified-compatible state.
 
 ---
