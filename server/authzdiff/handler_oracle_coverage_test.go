@@ -131,10 +131,13 @@ func grpcTwins(ops []matrixOp) map[string][]string {
 // faultopsStatusFuzzed is the subset of server/faultops' operationOverrides table
 // that is StatusFuzzed, restricted to the ops still otherwise uncovered here. It is
 // a hand-kept copy, not an import: operationOverrides lives in a _test.go file in
-// another package, which Go cannot import. If it drifts (a key here removed from
-// faultops, or a newly-fuzzed faultops key not yet added here), the result is only
-// ever this doc under-crediting or (briefly) over-crediting a real fault-injection
-// run; it is cross-checked against nothing. Source lines in inventory_overrides_test.go:
+// another package, which Go cannot import, and faultops populates it two ways —
+// the literal map in inventory_overrides_test.go, and the additive registerOverrides
+// calls each ops_<area>_test.go makes from its own init() (see faultops/registry_test.go);
+// both land in the same map by the time any faultops test runs. If this list drifts
+// (a key here removed from faultops, or a newly-fuzzed faultops key not yet added
+// here), the result is only ever this doc under-crediting or (briefly) over-crediting
+// a real fault-injection run; it is cross-checked against nothing. Sources:
 //   - SCIM Groups PATCH/PUT/DELETE: "SESSION-AT AT5" (zz_scim_ops_catalog_test.go-adjacent)
 //   - SCIM Groups POST, Users POST/PUT/PATCH/DELETE: "SCIM-TAILS-1" (zz_scim_ops_catalog_test.go,
 //     TestSCIMOpsFaultSweep) — independent of this package's own scim-state-change family
@@ -143,6 +146,15 @@ func grpcTwins(ops []matrixOp) map[string][]string {
 //     internal/saml/samltest, real W3C WebAuthn test vectors through go-webauthn)
 //   - SSO OIDC callback: "#2910" (zz_sso_oidc_callback_op_test.go, a real token endpoint,
 //     RS256 id_token and JWKS verification)
+//   - SSO login-begin, SAML login-begin: ops_sso_saml_begin_test.go (registerOverrides
+//     area "sso_saml_begin"), swept by TestSSOSAMLBeginOpsFaultSweep — real begin path,
+//     checked against a leaked or missing login-state row
+//   - WebAuthn register/begin, login/begin, reauth/begin, reauth/finish,
+//     passwordless/begin: ops_webauthn_begin_and_delete_test.go (registerOverrides area
+//     "webauthn_begin_and_delete"). Its sixth op, passwordless/finish, is deliberately
+//     StatusExcluded there (FIX-3277: a real, already-documented bug in the login
+//     handler/core ceremony owned by another workstream) — not a coverage gap, so it
+//     is intentionally left out of this map rather than listed as uncovered or fuzzed.
 var faultopsStatusFuzzed = map[string]bool{
 	"REST PATCH /scim/v2/Groups/{id}":                 true,
 	"REST PUT /scim/v2/Groups/{id}":                   true,
@@ -153,9 +165,16 @@ var faultopsStatusFuzzed = map[string]bool{
 	"REST PATCH /scim/v2/Users/{id}":                  true,
 	"REST DELETE /scim/v2/Users/{id}":                 true,
 	"REST POST /auth/saml/{provider}/acs":             true,
+	"REST GET /auth/saml/{provider}/login":            true,
+	"REST POST /api/v1/auth/webauthn/register/begin":  true,
 	"REST POST /api/v1/auth/webauthn/register/finish": true,
+	"REST POST /api/v1/auth/webauthn/reauth/begin":    true,
+	"REST POST /api/v1/auth/webauthn/reauth/finish":   true,
+	"REST POST /auth/webauthn/login/begin":            true,
 	"REST POST /auth/webauthn/login/finish":           true,
+	"REST POST /auth/webauthn/passwordless/begin":     true,
 	"REST GET /auth/sso/{provider}/callback":          true,
+	"REST GET /auth/sso/{provider}/login":             true,
 }
 
 // handlerOracleMarkdown returns the doc, the REST ops that had no family before batch 1,

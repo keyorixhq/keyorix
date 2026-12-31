@@ -9,7 +9,7 @@ Generic oracles added by batch 2: G6 read-back, for the ops that have a read twi
 
 ## Count
 
-REST ops with no oracle family: **63 before batch 1, 54 after batch 1, 44 after batch 2, 32 after faultops**. gRPC ops with no oracle family: 0 before and after (every RPC is reached by grpc-protoreflect).
+REST ops with no oracle family: **63 before batch 1, 54 after batch 1, 44 after batch 2, 25 after faultops**. gRPC ops with no oracle family: 0 before and after (every RPC is reached by grpc-protoreflect).
 
 Batch 1 ops that have since gained another family (counted in neither number, still checked by batch 1): `REST PUT /api/v1/secret-templates/{id}`.
 
@@ -63,12 +63,19 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 
 - `REST DELETE /scim/v2/Groups/{id}`
 - `REST DELETE /scim/v2/Users/{id}`
+- `REST GET /auth/saml/{provider}/login`
 - `REST GET /auth/sso/{provider}/callback`
+- `REST GET /auth/sso/{provider}/login`
 - `REST PATCH /scim/v2/Groups/{id}`
 - `REST PATCH /scim/v2/Users/{id}`
+- `REST POST /api/v1/auth/webauthn/reauth/begin`
+- `REST POST /api/v1/auth/webauthn/reauth/finish`
+- `REST POST /api/v1/auth/webauthn/register/begin`
 - `REST POST /api/v1/auth/webauthn/register/finish`
 - `REST POST /auth/saml/{provider}/acs`
+- `REST POST /auth/webauthn/login/begin`
 - `REST POST /auth/webauthn/login/finish`
+- `REST POST /auth/webauthn/passwordless/begin`
 - `REST POST /scim/v2/Groups`
 - `REST POST /scim/v2/Users`
 - `REST PUT /scim/v2/Groups/{id}`
@@ -90,10 +97,8 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 - `REST GET /api/v1/users/by-external-id`
 - `REST GET /api/v1/users/by-username`
 - `REST GET /api/v1/users/{id}/permissions`
-- `REST GET /auth/saml/{provider}/login` (writes)
 - `REST GET /auth/saml/{provider}/metadata`
 - `REST GET /auth/sso/providers`
-- `REST GET /auth/sso/{provider}/login` (writes)
 - `REST GET /openapi.yaml`
 - `REST GET /scim/v2/Groups`
 - `REST GET /scim/v2/Groups/{id}`
@@ -102,11 +107,6 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 - `REST GET /scim/v2/Users/{id}`
 - `REST HANDLE /metrics`
 - `REST MOUNT /swagger/`
-- `REST POST /api/v1/auth/webauthn/reauth/begin` (writes)
-- `REST POST /api/v1/auth/webauthn/reauth/finish` (writes)
-- `REST POST /api/v1/auth/webauthn/register/begin` (writes)
-- `REST POST /auth/webauthn/login/begin` (writes)
-- `REST POST /auth/webauthn/passwordless/begin` (writes)
 - `REST POST /auth/webauthn/passwordless/finish` (writes)
 
 ## All ops
@@ -405,12 +405,12 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST GET /api/v1/users/{id}/roles` | false | false | openapi-stateful |
 | `REST GET /api/v1/users/{id}/shared-secrets` | false | false | openapi-stateful |
 | `REST GET /api/v1/version` | false | false | openapi-stateful |
-| `REST GET /auth/saml/{provider}/login` | true | false | **none** |
+| `REST GET /auth/saml/{provider}/login` | true | false | faultops |
 | `REST GET /auth/saml/{provider}/metadata` | false | false | **none** |
 | `REST GET /auth/setup/{token}` | false | false | openapi-stateful |
 | `REST GET /auth/sso/providers` | false | false | **none** |
 | `REST GET /auth/sso/{provider}/callback` | true | false | faultops |
-| `REST GET /auth/sso/{provider}/login` | true | false | **none** |
+| `REST GET /auth/sso/{provider}/login` | true | false | faultops |
 | `REST GET /health` | false | false | openapi-stateful |
 | `REST GET /openapi.yaml` | false | false | **none** |
 | `REST GET /readyz` | false | false | generic-batch1 |
@@ -460,9 +460,9 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST POST /api/v1/auth/mfa/recovery-codes/regenerate` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/auth/mfa/stepup` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/auth/tokens` | true | false | openapi-stateful |
-| `REST POST /api/v1/auth/webauthn/reauth/begin` | true | false | **none** |
-| `REST POST /api/v1/auth/webauthn/reauth/finish` | true | false | **none** |
-| `REST POST /api/v1/auth/webauthn/register/begin` | true | false | **none** |
+| `REST POST /api/v1/auth/webauthn/reauth/begin` | true | false | faultops |
+| `REST POST /api/v1/auth/webauthn/reauth/finish` | true | false | faultops |
+| `REST POST /api/v1/auth/webauthn/register/begin` | true | false | faultops |
 | `REST POST /api/v1/auth/webauthn/register/finish` | true | false | faultops |
 | `REST POST /api/v1/compliance/digest/send` | true | false | openapi-stateful |
 | `REST POST /api/v1/compliance/evidence/verify` | true | false | openapi-stateful |
@@ -565,9 +565,9 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST POST /auth/refresh` | true | false | openapi-stateful |
 | `REST POST /auth/saml/{provider}/acs` | true | false | faultops |
 | `REST POST /auth/setup/consume` | true | false | openapi-stateful |
-| `REST POST /auth/webauthn/login/begin` | true | false | **none** |
+| `REST POST /auth/webauthn/login/begin` | true | false | faultops |
 | `REST POST /auth/webauthn/login/finish` | true | false | faultops |
-| `REST POST /auth/webauthn/passwordless/begin` | true | false | **none** |
+| `REST POST /auth/webauthn/passwordless/begin` | true | false | faultops |
 | `REST POST /auth/webauthn/passwordless/finish` | true | false | **none** |
 | `REST POST /scim/v2/Groups` | true | false | faultops |
 | `REST POST /scim/v2/Users` | true | false | faultops |
