@@ -1997,19 +1997,29 @@ self_test() {
   log "self-test 20/20: the 33 expected asset names equal what 'make -n release' and release.yml emit for a fake tag"
   # Offline and derived, not asserted: the binary and SBOM names are the -o/-output targets of the
   # dry-run recipe (the same recipe the release job runs), checksums.txt is the recipe's own
-  # checksum step, and the .sig/.pem/.sigstore.json names are every dist/ path the cosign sign-blob
-  # step of release.yml writes (--output-signature, --output-certificate, --bundle; #6420: deriving
-  # only the --output-* paths missed the bundle).
+  # checksum step, and the .sig/.pem/.sigstore.json names are every dist/ token inside the
+  # "Sign checksums.txt" step of release.yml, whatever flag carries it (#6420: deriving only the
+  # --output-* flag names missed --bundle; a flag list is the same gap again). The signed input
+  # checksums.txt is removed by the sort -u. A renamed step yields too few tokens and fails.
   # Skipped (and said so) where the repository is not next to the script, as when it is downloaded alone.
   local repo_root
   repo_root="$(dirname "$SELF")/../.."
   if have make && [ -f "$repo_root/Makefile" ] && [ -f "$repo_root/.github/workflows/release.yml" ]; then
     make -n -C "$repo_root" release VERSION=v9.9.9 -o populate-webui-dist >"$WORK/st/make.out" 2>/dev/null
+    awk '/- name: Sign checksums\.txt/{f=1;next} f && /^ *- name:/{f=0} f' "$repo_root/.github/workflows/release.yml" |
+      grep -Eo 'dist/[A-Za-z0-9._-]+' | sed 's|^dist/||' >"$WORK/st/sign.names" || true
+    sort -u "$WORK/st/sign.names" >"$WORK/st/sign.uniq"
+    if [ "$(wc -l <"$WORK/st/sign.uniq")" -ge 3 ]; then
+      ST_OK=$((ST_OK + 1))
+    else
+      ST_BAD=$((ST_BAD + 1))
+      printf '  SELF-TEST MISMATCH: fewer than 3 dist/ names found in the "Sign checksums.txt" step of release.yml (renamed step?)\n' >&2
+    fi
     {
       grep -Eo '(-o|-output) [^ ]*dist/[^ ]+' "$WORK/st/make.out" | sed -E 's|.*dist/||'
       grep -Eo 'build-frontend-sbom\.mjs [^ ]*dist/[^ ]+' "$WORK/st/make.out" | sed -E 's|.*dist/||'
       grep -q 'sha256sum \* > checksums\.txt' "$WORK/st/make.out" && echo checksums.txt
-      grep -Eo -- '--(output-signature|output-certificate|bundle) dist/[^ ]+' "$repo_root/.github/workflows/release.yml" | sed -E 's|.*dist/||'
+      cat "$WORK/st/sign.names"
     } | sort -u >"$WORK/st/make.assets"
     st_count "$WORK/st/make.assets" . 33
     if cmp -s "$WORK/st/make.assets" "$WORK/exp.assets"; then

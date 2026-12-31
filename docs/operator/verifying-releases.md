@@ -137,8 +137,8 @@ release scripts and the CLI do the same: they read the file once).
 network access to the Sigstore services (trust root and transparency log); see the
 air-gapped section for what you can do without.
 
-A release after v0.97.0 also carries `checksums.txt.sigstore.json`, the Sigstore bundle of
-the same signing run (signature, certificate and the Rekor entry with its inclusion proof).
+`checksums.txt.sigstore.json` is the Sigstore bundle of the same signing run (signature,
+certificate and the Rekor entry with its inclusion proof).
 `verify-release.sh` checks it as `release.signature.bundle` with the same identity and
 issuer:
 
