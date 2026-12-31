@@ -34,6 +34,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
 	"gorm.io/gorm"
@@ -48,7 +49,28 @@ type requestCanceller struct {
 	cancel context.CancelFunc
 }
 
+// cancellableRoutes keeps the wrapped router's chi.Routes view, which
+// utcGuardGETRoutes walks through httpServer.Config.Handler.
+// chiRoutes is chi.Routes under another name: embedding chi.Routes itself would
+// name the field Routes, which shadows the promoted Routes method.
+type chiRoutes = chi.Routes
+
+type cancellableRoutes struct {
+	chiRoutes
+	serve http.Handler
+}
+
+func (c cancellableRoutes) ServeHTTP(w http.ResponseWriter, r *http.Request) { c.serve.ServeHTTP(w, r) }
+
 func (rc *requestCanceller) wrap(next http.Handler) http.Handler {
+	h := rc.wrapServe(next)
+	if routes, ok := next.(chi.Routes); ok {
+		return cancellableRoutes{chiRoutes: routes, serve: h}
+	}
+	return h
+}
+
+func (rc *requestCanceller) wrapServe(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
