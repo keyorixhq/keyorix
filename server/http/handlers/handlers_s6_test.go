@@ -339,6 +339,7 @@ func TestAuthHandler_CompleteSSO_UnknownProvider_S6(t *testing.T) {
 	h := newAuthHandlerS6(t)
 	req := withChiParam(httptest.NewRequest(http.MethodGet, "/", nil), "provider", "nonexistent")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }

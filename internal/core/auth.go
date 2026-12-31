@@ -406,13 +406,14 @@ func (c *KeyorixCore) enforceSessionLimitBestEffort(ctx context.Context, userID 
 	})
 }
 
-// mintAuditedLoginSession is mintLoginSession for a login whose success row must
-// commit with its session (#4718, AUDIT-FAILCLOSED-LOGIN-1): the insert and the rows
+// mintAuditedLoginSession mints the session of a login whose credential has already
+// matched; the login's success row must commit with its session (#4718, AUDIT-FAILCLOSED-LOGIN-1): the insert and the rows
 // that audit writes through tgt run in ONE withAuditedMutation, the rows last
 // (insertAuditedSession). A row the audit log refuses rolls the session back, and the
 // error wraps ErrMutationAuditUnavailable: no session exists and none is delivered.
-// A panic rolls the transaction back and is denied like mintLoginSession's
-// (ErrLoginWritePanicked), with nothing to revoke.
+// A panic rolls the transaction back and comes back as an error wrapping
+// ErrLoginWritePanicked (#3277), with nothing to revoke: every caller denies it
+// through the same post-verdict branch as the write's error.
 func (c *KeyorixCore) mintAuditedLoginSession(ctx context.Context, userID uint, userAgent, ip string, audit func(tgt auditTarget)) (*models.Session, error) {
 	return c.mintAuditedLoginSessionFor(ctx, userID, userAgent, ip, false, audit)
 }

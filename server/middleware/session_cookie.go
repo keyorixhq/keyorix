@@ -133,6 +133,51 @@ func ClearAdminSessionCookie(w http.ResponseWriter, secure bool) {
 	})
 }
 
+// SSOBindCookieName carries the browser binding of an SSO / SAML login in flight:
+// its value is the stored login state, set at Begin and required at the callback /
+// ACS (login CSRF, see handlers/sso_binding.go).
+const SSOBindCookieName = "kx_sso_bind"
+
+// ssoBindMaxAge matches the lifetime of the stored state (core ssoStateTTL, 10 min).
+const ssoBindMaxAge = 10 * time.Minute
+
+// SetSSOBindCookie binds a login that began with value to this browser. A SAML ACS
+// is a cross-site POST from the IdP, which a SameSite=Lax cookie does not accompany,
+// so with crossSitePost the cookie is SameSite=None, but only when secure (browsers
+// drop None without Secure); the OIDC callback is a top-level GET, which Lax covers.
+func SetSSOBindCookie(w http.ResponseWriter, value string, crossSitePost, secure bool) {
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is threaded from the request's TLS decision; hardcoding true would break local HTTP dev
+		Name:     SSOBindCookieName,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   int(ssoBindMaxAge / time.Second),
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: ssoBindSameSite(crossSitePost, secure),
+	})
+}
+
+// ClearSSOBindCookie removes the binding once the login has ended, whatever the
+// outcome. The attributes match SetSSOBindCookie so the browser replaces the cookie.
+func ClearSSOBindCookie(w http.ResponseWriter, crossSitePost, secure bool) {
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is threaded from the request's TLS decision
+		Name:     SSOBindCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: ssoBindSameSite(crossSitePost, secure),
+	})
+}
+
+func ssoBindSameSite(crossSitePost, secure bool) http.SameSite {
+	if crossSitePost && secure {
+		return http.SameSiteNoneMode
+	}
+	return http.SameSiteLaxMode
+}
+
 // GenerateCSRFToken creates a cryptographically random 32-byte hex token, mirroring
 // internal/core's unexported generateSecureToken (duplicated rather than exported
 // solely for this — it's a two-line primitive, not shared state).

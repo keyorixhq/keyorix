@@ -41,6 +41,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
 )
 
@@ -130,6 +131,9 @@ var sessionIssuingOps = []string{
 	"REST POST /api/v1/admin/impersonate",
 	"REST POST /auth/refresh",
 	"REST POST /auth/setup/consume", // AUTH-2 item 1 (#3298): its session is inserted in the consume's transaction
+	// FAULTOPS-CANCEL-1 item 3: found by TestEverySessionIssuingOpIsCancelSwept.
+	"REST POST /auth/login#lockout_on",
+	"REST POST /auth/setup/consume#invitation_accept",
 }
 
 // undeliveredSessionPins are every tuple that left an undelivered session on
@@ -278,6 +282,7 @@ func TestUndeliveredSessionSweep(t *testing.T) {
 			methodIdx[m] = i
 		}
 		fired, violated := 0, 0
+		cancelled, compensated := 0, 0
 		for _, m := range methods {
 			mi, ok := methodIdx[m]
 			if !ok {
@@ -306,10 +311,34 @@ func TestUndeliveredSessionSweep(t *testing.T) {
 					}
 				}
 			}
+			// cancel-after-effect (cancel_after_effect_test.go): the call's
+			// effect lands, then the request context is cancelled. Every call
+			// that can commit a session is faulted, not only the first three
+			// (the SAML, OIDC and setup-consume session transactions come
+			// later than that).
+			for nth := 1; nth <= cancelAfterEffectLimit(m, counts[m]); nth++ {
+				res := runCancelAfterEffectCase(t, key, opIdx, mi, nth, ref, w)
+				if !res.ran {
+					continue
+				}
+				fired++
+				cancelled++
+				if res.compensated {
+					compensated++
+				}
+				if res.violated {
+					violated++
+				}
+			}
 		}
 		if fired == 0 {
 			t.Fatalf("%s: no fault fired; the sweep checked nothing", key)
 		}
-		t.Logf("%s: %d faults fired, %d left an undelivered session", key, fired, violated)
+		if compensated == 0 {
+			t.Fatalf("%s: none of its %d %s cases landed a session and compensated it (%s); the client-gone class was not exercised",
+				key, cancelled, cancelAfterEffectKind, core.EventUndeliveredSessionRevoked)
+		}
+		t.Logf("%s: %d faults fired (%d %s, %d of them compensated an undelivered session), %d violated oracle (f)",
+			key, fired, cancelled, cancelAfterEffectKind, compensated, violated)
 	}
 }

@@ -1,0 +1,1 @@
+internal/docsdrift/sdks_page_snippets_test.go	web/src/pages/integrations/sdk-snippets/go.txt,docs/sdks.md,go.mod,go.sum,!**	SDKS-PAGE-1: type-checks the SDKs & CLI page's Go snippet against the keyorix-sdks/go version in go.mod (export data via go list) and checks its module and client methods against docs/sdks.md; nothing else is read

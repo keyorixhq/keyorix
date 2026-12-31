@@ -1,20 +1,22 @@
 # Keyorix gitleaks configuration.
 #
-# The default rules are extended (not replaced). The allowlist below covers paths
-# that legitimately contain SAMPLE/FAKE credentials — the "leave Vault" demo, docs
-# and API examples, test scripts, test files, and the import CLI's doc-comment
-# examples — so the scanner stays a MEANINGFUL gate over real source/config rather
-# than being permanently red on known fixtures (which would mask a real leak).
+# The default rules are extended (not replaced), and the shared credential rules
+# at the end of this file add what the defaults miss: passwords inside connection
+# strings, PGPASSWORD-style variables, SQL role passwords, and files that must
+# never be committed (.scratch/, .claude/, *.pw, .pgpass, private keys, .env).
+#
+# Path allowlists below are limited to the default rules that are measured to
+# fire on fixtures in those paths (targetRules), so no path hides a password from
+# the shared rules. Docs and scripts are scanned: their sample values are allowed
+# by value, not by path. Historical findings that are not credentials are pinned
+# one by one in .gitleaksignore.
 title = "Keyorix"
 
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Demo / docs / scripts / test fixtures — non-real sample credentials"
-# HKDF domain-separation labels (constant info strings used to derive purpose-bound
-# keys from the DEK) — public, not secrets, but the generic-api-key heuristic flags
-# the `…KeyInfo = "…"` shape.
+[[allowlists]]
+description = "HKDF domain-separation labels: public constant info strings, not secrets"
 regexes = [
   '''keyorix-audit-checkpoint-v1''',
   '''keyorix-audit-checkpoint-kek-v2''',
@@ -23,43 +25,174 @@ regexes = [
   '''keyorix-evidence-signature-kek-v2''',
   '''keyorix-evidence-signature-kek-id-v2''',
 ]
+
+[[allowlists]]
+description = "Test fixtures, the leave-Vault demo, and the import CLI's doc-comment examples"
+targetRules = [
+  "generic-api-key", "private-key", "jwt", "age-secret-key", "aws-access-token",
+  "sentry-access-token", "stripe-access-token", "curl-auth-header",
+]
 paths = [
-  '''demo/.*''',
-  '''.*\.md''',
-  '''scripts/.*''',
-  '''.*_test\.go''',
-  '''internal/cli/secret/import\.go''',
-  '''internal/cli/secret/import_parsers\.go''',
-  '''internal/cli/secret/source_vault\.go''',
-  '''internal/core/setup_consume\.go''',
+  '''^demo/''',
+  '''_test\.go$''',
+  '''^internal/cli/secret/import\.go$''',
+  '''^internal/cli/secret/import_parsers\.go$''',
+  '''^internal/cli/secret/source_vault\.go$''',
+  '''^internal/core/setup_consume\.go$''',
   # Known-answer vectors for the post-quantum key-wrap PoC: published test inputs and
   # outputs (x25519_eph_secret, wrap_key, key ...), generated for the vectors, never used
   # for a real key. The generic-api-key rule flags the JSON field names.
-  '''internal/pqwrap/testdata/vectors\.json''',
-  # web/ (ADR-070) test fixtures and mock values — merged in from web/'s own
-  # (now-superseded) .gitleaks.toml. Path-based, not the SHA-fingerprinted
-  # .gitleaksignore entries web/ also had: this repo's gitleaks job scans
-  # full history via `--log-opts="HEAD"` (see ci.yml's gitleaks job), and the
-  # DCO retrofit (ADR-070 Decision) rewrote every non-bot keyorix-web commit's
-  # SHA, so any commit-SHA-keyed suppression from the standalone repo is
-  # already stale on arrival. Path/regex rules survive that kind of rewrite;
-  # SHA fingerprints don't.
-  #
-  # No `web/` prefix, deliberately: gitleaks reports the file path AS IT
-  # EXISTED AT EACH HISTORICAL COMMIT, and only the single subtree-merge
-  # commit renamed the tree under web/ — every commit before that (nearly
-  # all of the imported history) has these same files at their original,
-  # un-prefixed paths (e.g. src/services/__tests__/users.test.ts, not
-  # web/src/services/__tests__/...). A `web/`-prefixed pattern only matches
-  # post-merge paths and misses the historical ones almost entirely — caught
-  # this the hard way when the first PR off this branch failed gitleaks on
-  # exactly the two findings this allowlist was supposed to cover (mock
-  # one_time_password values in src/services/__tests__/users.test.ts).
-  # Root's own Go backend has no __tests__/.test.ts/.test.tsx/src/test//e2e/
-  # paths at any point in its history, so dropping the prefix is safe.
+  '''^internal/pqwrap/testdata/vectors\.json$''',
+  # The local demo stack (scripts/demo) and the Vault migration testbed seed fixed,
+  # throwaway credentials that the scripts print in their own banners.
+  '''^scripts/demo/''',
+  '''^scripts/vault-migration-testbed/''',
+  # web/ (ADR-070) test fixtures and mock values. No `web/` prefix, deliberately:
+  # gitleaks reports the path as it existed at each historical commit, and only the
+  # subtree-merge commit moved these files under web/; the imported history has them
+  # at their original paths (src/services/__tests__/users.test.ts). The Go backend has
+  # no __tests__/.test.ts/.test.tsx/src/test//e2e/ paths, so dropping the prefix is safe.
+  # SHA fingerprints would not survive the DCO retrofit that rewrote those commits.
   '''(^|/)__tests__/''',
   '''\.test\.(ts|tsx)$''',
   '''\.spec\.(ts|tsx)$''',
   '''(^|/)src/test/''',
   '''(^|/)e2e/''',
+  # Fingerprint file: its comments quote the prose they pin.
+  '''^\.gitleaksignore$''',
 ]
+
+[[allowlists]]
+description = "Documentation placeholders for bearer tokens and API keys"
+targetRules = ["curl-auth-header", "generic-api-key"]
+regexTarget = "secret"
+regexes = [
+  '''(?i)^(?:(?:valid|invalid|your|my|dba|dev|test)[-_])?(?:token|api[-_]?key|jwt(?:[-_]token)?)$''',
+]
+
+[[allowlists]]
+description = "Keyorix dummy values: product-name defaults of local stacks and parser test vectors"
+targetRules = ["url-embedded-password", "env-password-assignment", "dsn-keyword-password", "sql-role-password"]
+regexTarget = "secret"
+regexes = [
+  # local docker-compose / CI service defaults named after the product (old and new name)
+  '''(?i)^(?:keyorix|secretly)(?:[-_]?(?:123|e2e|dev|test|ci))?$''',
+  # throwaway kind cluster of the k8s e2e job
+  '''^k8s-e2e-''',
+  # DSN parser cases: a password that looks like a MySQL "@tcp(" address
+  '''@tcp\(''',
+  '''^(?:testpw|adminpass|supersecret|mysecretpassword)$''',
+]
+
+[[allowlists]]
+description = "Agent configuration tracked on purpose (permissions and hooks, no secrets)"
+targetRules = ["workspace-or-agent-file"]
+paths = [
+  '''^\.claude/settings\.json$''',
+  '''^\.claude/agents/[A-Za-z0-9_-]+\.md$''',
+]
+
+# --- Shared credential rules (keep identical across keyorixhq repos) -----------------
+# The default gitleaks rules know no password inside a connection string or in a
+# PGPASSWORD-style variable, and they never look at paths. These rules add both, and
+# they apply everywhere, test files included: the path allowlists of this file are
+# limited to the default rules (targetRules), so no path hides a password.
+# Not a finding: variables and placeholders ($X, ${X}, $(...), %s, {{...}}, <...>, ***),
+# the dummy words below, values carrying a fixture marker (fixture, dummy, fake,
+# example, placeholder, changeme, ...; name test passwords that way), and hosts under
+# example / invalid / test. A loopback host is NOT an excuse: the same password may be
+# live elsewhere, so the value decides.
+# Samples: scripts/ci/testdata/gitleaks-samples.txt, checked by scripts/ci/gitleaks-samples.py.
+
+[[allowlists]]
+description = "Shared rules: placeholders, documented dummy values, fixture markers"
+targetRules = ["url-embedded-password", "env-password-assignment", "dsn-keyword-password", "sql-role-password"]
+regexTarget = "secret"
+regexes = [
+  # variables, command substitution, templates, printf verbs, shell ${X:?message}
+  '''^\$|\$\{|\$\(|\{\{|\}\}|^%[a-z]|%\([a-z_]+\)[a-z]|^\?''',
+  # masks and ALL_CAPS placeholders (USER:PASSWORD@HOST)
+  '''^\*+$|^x+$|^X+$|^\.\.\.$|^[A-Z_]+$''',
+  # documented dummy words (exact)
+  '''(?i)^(?:password|passwd|pass|pw|pwd|secret|example|sample|test|testing|none|null|foo|bar|baz|foobar|hunter2|s3cr3t|mypassword|mysecret|yourpassword|db[-_]?pass(?:word)?|pass(?:word)?123|secret123|supersecret123|postgres|mysql|root|admin|user|guest|token|apikey|api[-_]key|true|false)$''',
+  # fixture markers (anywhere in the value)
+  '''(?i)fixture|dummy|fake|example|placeholder|not-?real|canary|sentinel|redacted|masked|change[-_]?me|insecure|your[-_]''',
+]
+
+[[rules]]
+id = "url-embedded-password"
+description = "Password inside a URL (database, broker or HTTP basic auth)"
+regex = '''(?i)\b(?:postgres(?:ql)?|pgsql|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|https?|ftps?|ldaps?|smtps?)://[^\s/:@'"`<>()\[\]{}]*:([^\s/@'"`<>()\[\]{}]{3,})@[A-Za-z0-9._\-]*[A-Za-z0-9]'''
+secretGroup = 1
+keywords = ["://"]
+  [[rules.allowlists]]
+  description = "Hosts reserved for documentation (RFC 2606 / RFC 6761)"
+  regexTarget = "match"
+  regexes = ['''(?i)@(?:[a-z0-9-]+\.)*(?:example|invalid|test|example\.(?:com|net|org))$''']
+
+[[rules]]
+id = "env-password-assignment"
+description = "Database or broker password assigned to a well-known variable"
+# ${PG_PASSWORD:-value} is judged by its default value; NAME=func(...) is code.
+regex = '''\b(?:PGPASSWORD|PG_PASSWORD|POSTGRES_PASSWORD|MYSQL_PWD|MYSQL_PASSWORD|MYSQL_ROOT_PASSWORD|MARIADB_ROOT_PASSWORD|MARIADB_PASSWORD|REDIS_PASSWORD|MONGO_INITDB_ROOT_PASSWORD|RABBITMQ_DEFAULT_PASS|MSSQL_SA_PASSWORD|SA_PASSWORD|DB_PASSWORD|DATABASE_PASSWORD)["']?[ \t]*[=:][-=+]?[ \t]*["']?([^\s'"`;,(){}\[\]<>|&]{3,})(?:[\s'"`;,)}\]<>|&]|$)'''
+secretGroup = 1
+keywords = ["password", "_pwd", "_pass"]
+  [[rules.allowlists]]
+  description = "Secret references (project/env/NAME), not values"
+  regexTarget = "secret"
+  regexes = ['''^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)+$''']
+
+[[rules]]
+id = "dsn-keyword-password"
+description = "password= inside a keyword/value connection string (libpq, ADO.NET, JDBC properties)"
+# Two alternatives, one capture group each (gitleaks reports the first non-empty group):
+# password= after another connection keyword, or password= first and a keyword after it.
+regex = '''(?i)\b(?:host|hostaddr|user|dbname|port|sslmode|server|data source|user id|uid|database)[ \t]*=[ \t]*[^\s'"`;]+[ \t;]+(?:[a-z_ ]+[ \t]*=[ \t]*[^\s'"`;]*[ \t;]+)*?(?:password|pwd)[ \t]*=[ \t]*'?([^\s'"`;&<>(),]{3,})|\bpassword[ \t]*=[ \t]*'?([^\s'"`;&<>(),]{3,})'?[ \t;]+(?:[a-z_ ]+[ \t]*=[ \t]*[^\s'"`;]*[ \t;]+)*?(?:host|hostaddr|user|dbname|port|sslmode|server|data source|user id|uid|database)[ \t]*='''
+keywords = ["password=", "pwd=", "password =", "pwd ="]
+  [[rules.allowlists]]
+  description = "Hosts reserved for documentation (RFC 2606 / RFC 6761)"
+  regexTarget = "line"
+  regexes = ['''(?i)\bhost(?:addr)?[ \t]*=[ \t]*(?:[a-z0-9-]+\.)*(?:example|invalid|test|example\.(?:com|net|org))\b''']
+
+[[rules]]
+id = "sql-role-password"
+description = "Literal password in CREATE/ALTER ROLE|USER (PostgreSQL) or IDENTIFIED BY (MySQL)"
+regex = '''(?i)\b(?:create|alter)[ \t]+(?:role|user)\b[^;\n]*?\bpassword[ \t]+(?:'|\\?")([^'"\s]{3,})(?:'|\\?")|\bidentified[ \t]+by[ \t]+(?:'|\\?")([^'"\s]{3,})(?:'|\\?")'''
+keywords = ["password", "identified"]
+
+# Path rules: these files must never be committed, whatever they contain.
+[[rules]]
+id = "workspace-or-agent-file"
+description = "File under .scratch/ or .claude/ (local workspace or agent state)"
+path = '''(?:^|/)\.(?:scratch|claude)/'''
+
+[[rules]]
+id = "credential-file"
+description = "Credential store file (.pgpass, *.pw, .netrc, .git-credentials, SSH private key)"
+path = '''(?i)(?:^|/)(?:\.pgpass|[^/]+\.pw|\.netrc|_netrc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519))$'''
+
+[[rules]]
+id = "private-key-file"
+description = "Private key in a .pem or .key file"
+path = '''(?i)\.(?:pem|key)$'''
+regex = '''-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----'''
+keywords = ["private key"]
+
+[[rules]]
+id = "env-file-value"
+description = "Value in a committed .env file (only .env.example / .sample / .template may be committed)"
+path = '''(?i)(?:^|/)\.env(?:\.[a-z0-9_.-]+)?$'''
+regex = '''(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*['"]?([^\s'"#$][^\s'"#]*)'''
+secretGroup = 1
+  [[rules.allowlists]]
+  description = "Committed templates"
+  paths = ['''(?i)\.env\.(?:example|sample|template|dist|defaults)$''']
+  [[rules.allowlists]]
+  description = "Public-by-design build variables (shipped to the browser)"
+  regexTarget = "line"
+  regexes = ['''(?:^|[\s+])(?:export[ \t]+)?(?:VITE|NEXT_PUBLIC|REACT_APP|PUBLIC)_[A-Z0-9_]*[ \t]*=''']
+  [[rules.allowlists]]
+  description = "Placeholders"
+  regexTarget = "secret"
+  regexes = ['''^\*+$|^x+$|^<|(?i)fixture|dummy|fake|example|placeholder|change[-_]?me|redacted''']
+# --- end shared rules ----------------------------------------------------------------

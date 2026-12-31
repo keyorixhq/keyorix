@@ -142,6 +142,8 @@ export const EVENT_LABELS: Readonly<Record<string, string>> = {
     'admin.recover_admin_failed': 'Admin recovery failed',
     'admin.login_lockout_cleared': 'Login lockout cleared',
     'admin.login_lockout_clear_failed': 'Login lockout clear failed',
+    'admin.csrf.rotate_key': 'CSRF signing key rotated by admin command',
+    'admin.csrf.rotate_key_failed': 'CSRF signing key rotation by admin command failed',
     'admin.keyless_mode_enabled_at_startup': 'Keyless mode enabled at startup',
     'break_glass.review_overdue': 'Break-glass review overdue',
     // Accounts, sign-in and setup links

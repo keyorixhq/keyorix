@@ -7,8 +7,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/license"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
+	"github.com/keyorixhq/keyorix/internal/version"
+	"github.com/keyorixhq/keyorix/pkg/licenseverify"
 	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
@@ -21,13 +24,31 @@ func loadLicenseToken(path string) string {
 	if p == "" {
 		return ""
 	}
-	b, err := secretenv.ReadRegularFile("license file", p) // operator-configured license path; a FIFO is refused, not waited on
+	tok, err := readLicenseToken(p)
 	if err != nil {
 		log.Printf("WARNING: license file %q unreadable: %v (running community baseline)", p, err)
 		return ""
 	}
-	return strings.TrimSpace(string(b))
+	return tok
 }
+
+// readLicenseToken reads the licence file at p, trimmed.
+func readLicenseToken(p string) (string, error) {
+	b, err := secretenv.ReadRegularFile("license file", p) // operator-configured license path; a FIFO is refused, not waited on
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+// licenseTimeFloor is the time floor of the licence gate (FABLE-INFOSEC-LICENSE-1 F3): the
+// build date compiled into this binary, which is not stored in the database, so a restored
+// backup or a deleted clock mark plus a clock set back cannot judge the licence earlier than
+// the binary that runs it. A variable for tests.
+var licenseTimeFloor = func() time.Time { return licenseverify.BuildTimeFloor(version.BuildDate) }
+
+// licenseTimeFloorSource names the floor in the licence WARNING.
+const licenseTimeFloorSource = "the build date of this binary"
 
 // wireLicenseGate is a core wiring step (coreWiringSteps in main.go).
 func wireLicenseGate(cw *coreWiring) error {
@@ -44,7 +65,7 @@ func wireLicenseGate(cw *coreWiring) error {
 		reg = nil
 	}
 	token := loadLicenseToken(cfg.License.Path)
-	gate := license.NewGate(token, reg, cfg.License.DeploymentID, cfg.LicenseGrace())
+	gate := buildLicenseGate(cfg, token, reg)
 	if cw.store != nil {
 		// The clock high-water mark (#5820): a clock set back more than a day behind the
 		// latest recorded time degrades the licence, never the server.
@@ -54,7 +75,105 @@ func wireLicenseGate(cw *coreWiring) error {
 	}
 	coreService.SetLicenseGate(gate)
 	logLicenseStatus(gate.Status())
+	if p := strings.TrimSpace(cfg.License.Path); p != "" {
+		licenseFile.Store(&licenseFileReloader{path: p, gate: gate, reg: reg, content: token, read: readLicenseToken, logf: log.Printf})
+	}
+	if cw.store != nil {
+		fp := license.NewFingerprintKeeper(cw.store)
+		ctx, cancel := context.WithTimeout(context.Background(), licenseClockMarkStartTimeout)
+		_ = fp.Observe(ctx, license.FingerprintOf(gate.Token(), gate.Status())) // a fault is logged; the boot goes on
+		cancel()
+		licenseFingerprint.Store(&licenseFingerprintJob{keeper: fp, gate: gate})
+	}
 	return nil
+}
+
+// buildLicenseGate is the gate wireLicenseGate installs: the configured licence, deployment
+// and grace, never judged below licenseTimeFloor.
+func buildLicenseGate(cfg *config.Config, token string, reg *trust.KeyRegistry) *license.Gate {
+	gate := license.NewGate(token, reg, cfg.License.DeploymentID, cfg.LicenseGrace())
+	gate.SetTimeFloor(licenseTimeFloor(), licenseTimeFloorSource)
+	return gate
+}
+
+// licenseFile is the reloader wireLicenseGate built when license.path is set;
+// startLicenseClockScheduler runs it every license.ClockMarkInterval.
+var licenseFile atomic.Pointer[licenseFileReloader]
+
+// licenseFingerprint is the replica-agreement check wireLicenseGate built when storage is
+// wired (F7); it runs on the same interval, after the reload.
+var licenseFingerprint atomic.Pointer[licenseFingerprintJob]
+
+type licenseFingerprintJob struct {
+	keeper *license.FingerprintKeeper
+	gate   *license.Gate
+}
+
+func (j *licenseFingerprintJob) observe(ctx context.Context) error {
+	return j.keeper.Observe(ctx, license.FingerprintOf(j.gate.Token(), j.gate.Status()))
+}
+
+// licenseFileReloader re-reads the licence file so a renewed or replaced licence is used
+// without a restart (FABLE-INFOSEC-LICENSE-1 F6). Rules, each enforced in reload:
+//   - Content equal to the licence in use changes nothing.
+//   - A file that cannot be read (missing, unreadable, not a regular file) never replaces the
+//     licence in use: a replacement that removes the file before it writes the new one must
+//     not drop a valid licence. It is logged once, with what a restart would do.
+//   - Changed content that is a well-formed licence signed by a trusted key
+//     (licenseverify.Check) replaces the licence at once, whatever its dates or deployment
+//     binding say.
+//   - Changed content that is not (a file caught half written, garbage, an empty file)
+//     replaces the licence only when the next check, one interval later, reads exactly the
+//     same content: a half-written file does not stay half written for a minute, and content
+//     that does is what a restart would read anyway.
+//   - Every replacement logs the new state line.
+type licenseFileReloader struct {
+	path    string
+	gate    *license.Gate
+	reg     *trust.KeyRegistry
+	read    func(path string) (string, error)
+	logf    func(format string, args ...any)
+	content string  // the token the gate runs, as read from the file
+	pending *string // changed content that failed Check at the previous reload
+	missing bool    // the unreadable file was logged
+}
+
+// reload re-reads the file and swaps the gate's token by the rules above. It reports whether
+// it swapped.
+func (r *licenseFileReloader) reload() bool {
+	tok, err := r.read(r.path)
+	if err != nil {
+		r.pending = nil
+		if !r.missing {
+			r.missing = true
+			r.logf("WARNING: license file %q unreadable: %v; keeping the licence read earlier (state %s); a restart would run the community baseline",
+				r.path, err, r.gate.Status().State)
+		}
+		return false
+	}
+	if r.missing {
+		r.missing = false
+		r.logf("License file %q is readable again", r.path)
+	}
+	if tok == r.content {
+		r.pending = nil
+		return false
+	}
+	reg := r.reg
+	if reg == nil {
+		reg = trust.NewRegistry()
+	}
+	if cerr := licenseverify.Check(tok, reg); cerr != nil && (r.pending == nil || *r.pending != tok) {
+		r.pending = &tok
+		r.logf("WARNING: license file %q changed but does not hold a valid signed licence (%v); keeping the licence in use (state %s) and checking again in %s",
+			r.path, cerr, r.gate.Status().State, license.ClockMarkInterval)
+		return false
+	}
+	r.pending, r.content = nil, tok
+	r.gate.SetToken(tok)
+	r.logf("License file %q changed; the licence in it is now in use", r.path)
+	logLicenseStatus(r.gate.Status())
+	return true
 }
 
 // licenseClockMark is the keeper wireLicenseGate built; startLicenseClockScheduler records
@@ -84,6 +203,11 @@ func startLicenseClockMark(store license.ClockMarkStore) *license.ClockMark {
 // must not be extended with either. %q keeps an attacker-chosen key-id on one line.
 func logLicenseStatus(st license.Status) {
 	if st.Grants() {
+		if st.Reason != "" {
+			// expiring_soon, an unbound licence, or a clock judged at the mark or the floor.
+			log.Printf("License: %s (%s) — state %s reason=%q", st.Licensee, st.Plan, st.State, st.Reason)
+			return
+		}
 		log.Printf("License: %s (%s) — state %s", st.Licensee, st.Plan, st.State)
 		return
 	}

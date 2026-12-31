@@ -154,3 +154,55 @@ The mark is in the product's database, so anyone who can write it can lower or d
 FABLE-INFOSEC-LICENSE-1 F1, F2, F4, decisions N1 (b) and N3 (b); session LICENSE-CLOCK-FIX-1.
 
 **Amendment (docs correction, 2026-12-17):** the code is in `pkg/trust` and `pkg/licenseverify` (`internal/license` only re-exports it); `keyorix license issue` is no longer in the CLI (`install` and `status` remain), signing today is done with `scripts/airgap-proof/airgapkit` (test keys only), and a production signing tool is planned (no date). Found by TRUST-AUDIT-1; status and decision unchanged.
+
+**Amendment (decision, 2026-12-25; landed 2026-12-30): Licence engine, option B.** The
+licence engine stays offline. It has no online activation and no hardware binding, and it is
+hardened as follows (session LICENSE-HARDEN-1):
+
+- **Time floor outside the database (F3).** A licence is never judged at a time earlier than
+  the build date compiled into the binary that judges it. The build date is the commit date the
+  Makefile injects (`internal/version.BuildDate`, and `cli/internal/cliversion.BuildDate`, new),
+  not the wall-clock build time, so release builds stay reproducible. A build without it uses
+  the toolchain's `vcs.time`; with neither, 2026-10-01 (`clockcheck.MinPlausible`)
+  (`licenseverify.BuildTimeFloor`). `keyorix bundle import` also never judges below the signed
+  `released_at` of the last import recorded in `--dest`, but only when that record's signature
+  verifies (`bundleverify.VerifiedReleasedAt`). The licence is judged at
+  `max(host clock, mark - 24 h, floor)` (`licenseverify.EvaluateWithClock`). The rule matches
+  the mark's: the floor only brings an expiry closer, an in-date licence keeps granting, and the
+  status carries a `WARNING` naming the clock and the floor. A restored backup, a deleted mark
+  row or the CLI (which keeps no mark) therefore cannot revive a licence that expired before
+  the binary was built (FABLE-INFOSEC-LICENSE-1 F3, probe E-RESTORE-1; FABLE-INFOSEC-SUPPLY-1
+  F5). The server verifies no update bundles, so its floor is the build date only.
+- **One grace period (F5).** The server's `license.grace_hours`, `license install/status
+  --grace-hours` and `bundle import --server-config <server config>` all convert through
+  `licenseverify.GraceFromHours` (default 14 days, cap 90 days). Before, `bundle import` used
+  a fixed 14 days whatever the server was configured with.
+- **Licence file re-read (F6).** The server re-reads `license.path` every minute (the
+  `license_file` background job) and uses a replaced licence without a restart. A file that
+  cannot be read never drops the licence in use. Changed content that is not a valid signed
+  licence (a file caught half written) is used only if it reads the same one minute later. The
+  bullet above that says the gate evaluates freshly on every call still holds; it now also
+  re-reads the file on that timer.
+- **Replica agreement (F7).** Each replica records its licence state and the SHA-256 of its
+  token in `system_metadata` (`license_fingerprint`). It logs a `WARNING` when a different value
+  stays there for two checks in a row. The fingerprint never changes what the licence grants.
+
+**Rejected: hardware binding.** Binding a licence to a machine fingerprint (MAC address,
+disk or board serial, TPM) breaks the deployments this product is for: containers and
+Kubernetes pods get new identities at every reschedule, replicas scale, and an air-gapped
+site that replaces hardware cannot reach a vendor to re-bind. It would also need the very
+online step option B rules out, or a manual re-issue for every change, and it adds no
+protection against the limit below.
+
+**Rejected: online activation.** Any check against a vendor service is a phone-home. Buyers
+in defence, finance and government reject it, and it is an exfiltration channel. This ADR
+already rejects an online check (Alternatives considered); option B keeps that.
+
+**The honest limit.** The source is public (AGPL-3.0). Anyone can rebuild the binary with the
+check removed, with their own licence key embedded, or with a later build date. No offline check
+can stop that, and none of the measures above claims to. They stop a set-back clock, a
+restored database, a mismatched replica, and an operator mistake on an unmodified release
+binary. The commercial protection is the licence terms and the signed release channel (only
+release builds carry the update-signing key that `bundle import` needs), not the check.
+Source: FABLE-INFOSEC-LICENSE-1 F3, F5, F6, F7; FABLE-INFOSEC-SUPPLY-1 F5; decision of
+2026-12-25 (option B).

@@ -176,7 +176,7 @@ internal/wycheproof	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/wycheproof/wvec	3	3	baseline 2026-12-27 measured 1 files, 0 dependents
 internal/yamlsafe	3	5	baseline 2026-12-27 measured 1 files, 2 dependents
 server	78	3	baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
-server/admin	90	3	raised 89 to measured 90 files: encryption_cleanup_old_keys.go adds the cleanup-old-keys command beside encryption_clear_stale_salt.go and the other encryption subcommands; it uses the package's unexported admin command, key lock and audit helpers, so it cannot be a sub-package; no file headroom (previous: 86 to 89 for PRs #6203 and #6200)
+server/admin	91	3	raised 90 to measured 91 files: csrf_rotate_key.go adds the rotate-csrf-key command beside the other offline admin commands; it uses the package's unexported admin command, database lock and audit helpers, so it cannot be a sub-package; no file headroom (previous: 89 to 90 for encryption_cleanup_old_keys.go, 86 to 89 for PRs #6203 and #6200)
 server/authzdiff	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
 server/errclass	3	7	baseline 2026-12-27 measured 1 files, 4 dependents
 server/faultops	2	3	baseline 2026-12-27 measured 0 files, 0 dependents
@@ -185,6 +185,7 @@ server/grpc/interceptors	14	5	baseline 2026-12-27 measured 12 files, 2 dependent
 server/grpc/services	21	4	baseline 2026-12-27 measured 19 files, 1 dependents
 server/http	7	3	baseline 2026-12-27 measured 5 files, 0 dependents
 server/http/handlers	148	4	raised 147 to measured 148 files (PR #6265, INFOSEC-VERSION-RETENTION-1): secrets_purge_old_versions.go is the one handler of the new purge-old-versions route, a 71-line file that sits next to the other secret handlers and shares their unexported request helpers; before that raised 146 to measured 147 files (PR #6178, MFA-LIST-REST-1): list_project_mfa.go adds the shared per-project MFA refusal for thirteen REST lists next to the handlers that call it, a 28-line file that could be folded into an existing file; no file headroom (40 or more files: the packages the ratchet is for); baseline 2026-12-27 was 146 files, 1 dependents
+server/http/handlers	148	4	raised 147 to measured 148 files (CSRF-TAILS-3): sso_binding.go holds the browser-binding check shared by the OIDC callback and the SAML ACS, which use the unexported AuthHandler fields, so it cannot be a sub-package; no file headroom (previous: raised 146 to 147 files (PR #6178, MFA-LIST-REST-1): list_project_mfa.go adds the shared per-project MFA refusal for thirteen REST lists next to the handlers that call it, a 28-line file that could be folded into an existing file; no file headroom (40 or more files: the packages the ratchet is for); baseline 2026-12-27 was 146 files, 1 dependents)
 server/http/handlers/contracttest	8	3	baseline 2026-12-27 measured 6 files, 0 dependents
 server/http/handlers/httpx	8	6	baseline 2026-12-27 measured 6 files, 3 dependents
 server/http/handlers/reports	6	4	baseline 2026-12-27 measured 4 files, 1 dependents

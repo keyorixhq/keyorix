@@ -1,0 +1,2 @@
+### Security
+- **SAML responses and IdP metadata: at most 128 attributes per element and 64 namespace declarations in scope.** Keyorix's own pre-check now refuses a SAMLResponse posted to the ACS, or IdP metadata, with more attributes on one element or more namespace declarations in scope than that, before crewjam/saml or the metadata round-trip validator parse it. The limits equal the ones crewjam/saml v0.6.4 added for GHSA-pgvj-73fp-p79g, so they hold whichever library version is linked. Real IdP responses and metadata use at most a handful of each.

@@ -8,18 +8,19 @@ func init() {
 	// no wrongCredentialResponse although faultops has a wrong-assertion request
 	// (wrongWebAuthnAssertionRequest): a failed assertion gets 401, but this read
 	// fails with core.ErrLoginIdentityUnavailable, which the handler answers 503
-	// storage_unavailable, so no wrong-credential response can pin it. acceptState
-	// pins the state instead: no session, at most the request's one LoginAttempt
-	// slot, and exactly one auth.login_error with Success false, so the pre-#3267
-	// shape (the Recovery 500, diff [LoginAttempt] with no audit row) no longer
-	// matches this row. TestPostVerdictIdentityReadPanic_AnsweredLikeItsError,
+	// storage_unavailable, so no wrong-credential response can pin it.
+	// decidedResponse pins that 503 instead (LOGIN-PANIC-TAILS-1), so the
+	// Recovery 500 never matches this row, audited or not, and acceptState pins
+	// the state: no session, at most the request's one LoginAttempt slot, and
+	// exactly one auth.login_error with Success false. TestPostVerdictIdentityReadPanic_AnsweredLikeItsError,
 	// in default CI, still requires the panic's response, diff and AuditEvent
 	// count to equal the error kind's.
 	registerOracleAByDesign("post_auth_webauthn_login_finish_getuserroles_panic", oracleAByDesignError{
 		op: "REST POST /auth/webauthn/login/finish", method: "GetUserRoles", kind: faultstorage.KindPanic, nth: 1,
 		tables: []string{"LoginAttempt"}, outcomeLogs: []string{"AuditEvent"},
-		acceptState:   postVerdictDenialState,
-		designComment: identityReadPanicDesign,
+		decidedResponse: passkeyIdentityUnavailableResponse,
+		acceptState:     postVerdictDenialState,
+		designComment:   identityReadPanicDesign,
 		provingTest: "internal/core/TestLoginIdentityReadPanic_DeniedLikeItsError/FinishWebAuthnLogin/GetUserRoles; " +
 			identityReadPanicFamilyTest + " (response byte-identical to the error kind's, through the real router)",
 		why: identityReadPanicWhy,

@@ -185,10 +185,7 @@ var graceHoursUsage = fmt.Sprintf("post-expiry grace window in hours (default 33
 	licenseverify.MaxGraceHours)
 
 func graceOf(hours int) time.Duration {
-	if hours <= 0 {
-		return 14 * 24 * time.Hour
-	}
-	return time.Duration(hours) * time.Hour
+	return licenseverify.GraceFromHours(hours) // the server's conversion (F5)
 }
 
 // writeLicenseFileNoFollow atomically replaces path with data: it writes a 0600 temp file
