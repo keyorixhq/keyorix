@@ -58,6 +58,12 @@ credential depends on whether the credential was right. It states the existing
 rule once, closes the places where two earlier decisions met, and lists which
 parts are on `main`. See "Amendment 9" below.
 
+Amendment 2026-12-31 (**decided by Andrei 2026-12-31**): on SQLite, commits sync
+with `fdatasync(2)` instead of `fsync(2)` by default
+(`storage.database.fdatasync`, default `true`; an explicit `false` keeps
+`fsync`). `synchronous=FULL` stays and no durability promise changes. See
+"Amendment 2026-12-31" below.
+
 Amendment 2 (2026-10-10, **proposed, pending Andrei's OK**, #2908): the
 `enable_file_permission_check` upgrade grace period is a reported state:
 a start-up warning, a settings-diff value and a posture deviation.
@@ -1335,6 +1341,71 @@ change keep their stored lifetime, so a never-expiring one stays never-expiring
 until it is rotated or revoked.
 The decision and its wire form are in [ADR-030](adr-030-machine-token-authentication.md),
 Amendment 2026-12-24.
+
+## Amendment 2026-12-31: SQLite commits with fdatasync by default
+
+**Decision (Andrei, 2026-12-31).** `storage.database.fdatasync` defaults to
+`true`. Unless the operator sets it to `false`, the SQLite backend switches the
+process's sync call from `fsync(2)` to `fdatasync(2)` at storage start-up, on
+the platforms where the driver can switch (Linux, FreeBSD, illumos, NetBSD).
+PostgreSQL is not affected.
+
+**What does not change.** `synchronous=FULL` stays unconditional for SQLite
+mutations, as Amendment 1 made it; the dedicated `synchronous=NORMAL`
+read-audit connection of Amendment 7 is unchanged. Every commit is still synced
+before it is acknowledged. `fdatasync` writes the data and the metadata needed to
+read it back (the file size included) and skips only timestamp updates, so no
+durability promise of this ADR changes. The key is a performance setting, not an
+`insecure_` opt-out, in either direction.
+
+**Rules.**
+
+- An absent key and an explicit `false` are different: absent takes the default,
+  an explicit `false` keeps `fsync` and also switches the process back if it had
+  been switched on earlier. Every code path that opens the SQLite database
+  (the server, the admin commands, restore) applies the same effective value.
+- Before switching, start-up issues one `fdatasync` on a probe file next to the
+  database. When a syscall filter refuses it (`EPERM`, `ENOSYS`), the process
+  keeps `fsync`, starts, and logs one warning. Without the probe such a filter
+  would fail every commit at runtime.
+- Where the driver cannot switch (macOS, Windows) the server keeps `fsync`, and
+  warns only when the operator set the key.
+
+**Evidence.** Power cut: `scripts/powercut/run-dmflakey.sh` (dm-flakey, writes
+dropped from a point mid-run with the device suspended with `--nolockfs`, then
+remount, `PRAGMA integrity_check`, audit-chain verification, a check that every
+acknowledged commit is present, and a filesystem check). 25 cuts per variant and
+filesystem (20 with the image in memory, 5 on a disk):
+
+| Filesystem | fsync: acknowledged / lost | fdatasync: acknowledged / lost | syncs turned into no-ops: lost |
+|---|---|---|---|
+| ext4 | 480,002 / 0 | 502,639 / 0 | 23,529 of 23,529 |
+| xfs | 503,689 / 0 | 513,179 / 0 | 18,958 of 18,958 |
+| btrfs | 297,274 / 0 | 295,707 / 0 | 22,368 of 22,368 |
+| ZFS 2.2.2 | 476,566 / 0 | 479,947 / 0 | 32,580 of 32,580 |
+
+After every cut the integrity check was `ok`, the audit chain valid and the
+filesystem check clean (ZFS: a scrub without errors). The negative control
+(`--no-sync-control`, every sync call a no-op that reports success) lost every
+acknowledged commit, so the setup does detect a missing sync.
+
+Speed: one dedicated server, ext4 on a mirror of two SATA SSDs, 135 measured
+cells. Write throughput +36 % (10 clients), +30 % (50), +31 % (200); a mixed
+80/20 load +6 to +12 %; reads within noise; no block slower. One sync: 0.57 ms
+with `fdatasync`, 1.8 ms with `fsync`. Identical repeated runs differed by up to
+6.4 % in throughput and up to 46 % in p99, so the evidence supports no p99 claim.
+
+**Limits of the evidence.** Not shown: a drive whose volatile write cache
+acknowledges a flush it has not done, torn sector writes, network filesystems
+(not supported for the SQLite database with either sync call), cloud block
+volumes. dm-flakey drops whole writes after the cut and does not model a real
+disk's cache. Speed was measured on ext4 only. The power-cut result is "no
+acknowledged commit lost on these four filesystems over dm-flakey", and it holds
+for `fsync` and `fdatasync` alike; it is the reason the default can change
+without changing a durability promise, not a new promise.
+
+**Going back.** `storage.database.fdatasync: false`. Operator documentation:
+`docs/CONFIGURATION.md`, "Committing with fdatasync".
 
 ## Definition of done
 
