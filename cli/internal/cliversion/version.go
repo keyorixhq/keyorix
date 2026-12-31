@@ -10,6 +10,13 @@ import "runtime/debug"
 // un-injected build.
 var Version = "dev"
 
+// BuildDate is the RFC 3339 commit date of the revision this CLI was built from, injected by
+// the Makefile like the server's internal/version.BuildDate (the commit date, not the
+// wall-clock build time, so release builds stay reproducible). The licence check of `bundle
+// import` never judges a licence at an earlier time (licenseverify.BuildTimeFloor, which
+// falls back to vcs.time and then a fixed date when it is not injected).
+var BuildDate = "unknown"
+
 // commit is the short git commit, injectable with -ldflags -X like Version. When it is
 // empty, Commit falls back to the revision the Go toolchain stamps into every build made
 // inside a git checkout, so release and developer builds both report one.
