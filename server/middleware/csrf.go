@@ -27,16 +27,43 @@ import (
 // kept for the life of the process. Until a load succeeds nothing verifies:
 // Require refuses and IssueCookie hands out no token (fail closed), and the
 // next request tries again.
+//
+// One load runs at a time and every request that needs the ring meanwhile
+// waits for that same load, at most until its deadline (single flight): a
+// storage read that hangs costs one bounded wait shared by everyone, not one
+// per request queued behind a lock (SUPERFAN-1231). A load that ran into its
+// deadline is not retried for csrfKeyringRetryAfterHang; requests in between
+// are refused at once. A load that fails fast is retried by the next request.
 type CSRFProtection struct {
 	store      CSRFKeyStore
 	tlsEnabled bool
 	ring       atomic.Pointer[csrfguard.Keyring]
-	loadMu     sync.Mutex
+
+	// loadTimeout and retryAfterHang default to csrfKeyringLoadTimeout and
+	// csrfKeyringRetryAfterHang; tests shorten them.
+	loadTimeout    time.Duration
+	retryAfterHang time.Duration
+
+	loadMu   sync.Mutex
+	loading  *csrfRingLoad // the load in flight, nil when none
+	hungAt   time.Time     // when the last load ran into its deadline
+	everHung bool
 }
 
-// csrfKeyringLoadTimeout bounds one attempt to read (or, on the very first
-// start, create) the stored key ring.
-const csrfKeyringLoadTimeout = 10 * time.Second
+// csrfRingLoad is one load of the ring, shared by every request waiting for it.
+type csrfRingLoad struct {
+	done     chan struct{} // closed when the load has returned
+	deadline time.Time     // no request waits for it beyond this
+}
+
+const (
+	// csrfKeyringLoadTimeout bounds one attempt to read (or, on the very
+	// first start, create) the stored key ring.
+	csrfKeyringLoadTimeout = 10 * time.Second
+	// csrfKeyringRetryAfterHang is how long after a load that ran into its
+	// deadline requests are refused without starting another one.
+	csrfKeyringRetryAfterHang = 5 * time.Second
+)
 
 // NewCSRFProtection returns the protection whose key ring lives in store.
 // tlsEnabled is the configured half of the cookie's Secure decision (see
@@ -54,31 +81,87 @@ func (p *CSRFProtection) keyring(ctx context.Context) *csrfguard.Keyring {
 	if ring := p.ring.Load(); ring != nil {
 		return ring
 	}
-	p.loadMu.Lock()
-	defer p.loadMu.Unlock()
-	if ring := p.ring.Load(); ring != nil {
-		return ring
-	}
 	if p.store == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), csrfKeyringLoadTimeout)
+	l := p.joinLoad(ctx)
+	if l == nil {
+		return p.ring.Load()
+	}
+	wait := time.NewTimer(time.Until(l.deadline))
+	defer wait.Stop()
+	select {
+	case <-l.done:
+	case <-wait.C:
+	case <-ctx.Done():
+	}
+	// Only a ring a load stored: never one unverified, whatever ended the wait.
+	return p.ring.Load()
+}
+
+// joinLoad returns the load in flight, starting one if none is; nil once the
+// ring is loaded, or while a load that hung is inside its retry pause.
+func (p *CSRFProtection) joinLoad(ctx context.Context) *csrfRingLoad {
+	p.loadMu.Lock()
+	defer p.loadMu.Unlock()
+	if p.ring.Load() != nil {
+		return nil
+	}
+	if p.loading != nil {
+		return p.loading
+	}
+	if p.everHung && time.Since(p.hungAt) < p.retryPause() {
+		return nil
+	}
+	timeout := p.loadTimeoutOrDefault()
+	l := &csrfRingLoad{done: make(chan struct{}), deadline: time.Now().Add(timeout)}
+	p.loading = l
+	// The load outlives the request that started it (the others wait for it
+	// too), so it keeps the request's values but not its cancellation.
+	go p.load(context.WithoutCancel(ctx), l, timeout)
+	return l
+}
+
+// load reads the ring for l and publishes the result before releasing its
+// waiters.
+func (p *CSRFProtection) load(ctx context.Context, l *csrfRingLoad, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// IssueCookie loads the ring after a login handler has created the session,
 	// so a panic in the storage read must not escape as a 500 that leaves a live
-	// session the client never received (#2844): it counts as "not loaded", as
-	// an error does.
+	// session the client never received (#2844), nor, now that the read runs
+	// in its own goroutine, take the process down: it counts as "not loaded",
+	// as an error does.
 	var ring *csrfguard.Keyring
 	var err error
 	besteffort.Run(ctx, "middleware.CSRFProtection.keyring", func() error {
 		ring, err = LoadCSRFKeyring(ctx, p.store)
 		return nil
 	})
-	if err != nil || ring == nil {
-		return nil
+	p.loadMu.Lock()
+	switch {
+	case err == nil && ring != nil:
+		p.ring.Store(ring)
+	case ctx.Err() != nil:
+		p.hungAt, p.everHung = time.Now(), true
 	}
-	p.ring.Store(ring)
-	return ring
+	p.loading = nil
+	p.loadMu.Unlock()
+	close(l.done)
+}
+
+func (p *CSRFProtection) loadTimeoutOrDefault() time.Duration {
+	if p.loadTimeout > 0 {
+		return p.loadTimeout
+	}
+	return csrfKeyringLoadTimeout
+}
+
+func (p *CSRFProtection) retryPause() time.Duration {
+	if p.retryAfterHang > 0 {
+		return p.retryAfterHang
+	}
+	return csrfKeyringRetryAfterHang
 }
 
 // Require refuses a state-changing request that carries the session cookie
