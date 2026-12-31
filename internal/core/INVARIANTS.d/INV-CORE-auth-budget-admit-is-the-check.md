@@ -7,10 +7,14 @@
   admitted however many arrive at once; a refused request leaves nothing counted. Storage errors
   fall back as `budgetReserve` and `budgetLimited` do (never open), except that the fallback
   reservation is taken with `reserveBelow` (storage writes failing), which records nothing once the
-  key is at its fallback limit; and while the budget is degraded a stored row whose count failed is
-  mirrored with `mirrorBelow` (writes landing, count failing), which counts mirrors too, records
-  nothing at the limit and then refunds the row. Either way refused requests never fill the
-  4x-limit window and evict admitted attempts. The key is
+  key is at its fallback limit; and while the budget is degraded a stored row is mirrored before the
+  count (`mirrorBelow`, refused only when the key's 4x-limit window is already full, which the stored
+  count would refuse as well). The fallback limit applies to a stored row only when its count fails:
+  `unmirrorAtLimit` then counts mirrors too and, at the fallback limit, drops the row's mirror under
+  the same lock before the row is refunded. A count that works keeps the normal limit even while the
+  budget is degraded (#6331: one storage error on any key used to hold every address to the
+  fallback limit for the window). Either way refused requests never fill the 4x-limit window and
+  evict admitted attempts. The key is
   `budgetKey`: the IPv4 address, an IPv4-mapped address as its IPv4 address, an IPv6 address as
   its /64; the fallback audit event still names the full client address. Why:
   AUTH-BUDGET-EXACT-1 (report F1, count-then-insert; F3, per-address IPv6 keying). Guard:
@@ -18,7 +22,9 @@
   `TestBudgetAdmit_SequentialAdmitsExactlyTheLimit`,
   `TestBudgetAdmit_StorageDownStillAdmitsAtMostTheLimit`,
   `TestBudgetAdmit_StorageDownBurstKeepsAdmittedAttemptsCounted`,
-  `TestBudgetAdmit_CountDownBurstKeepsAdmittedAttemptsCounted`, `TestAuthBudgets_IPv6CountsBySlash64`,
+  `TestBudgetAdmit_CountDownBurstKeepsAdmittedAttemptsCounted`,
+  `TestBudgetAdmit_DegradedWithHealthyStorageKeepsTheNormalLimit`,
+  `TestBudgetAdmit_CountFailedKeepsTheFallbackLimit`, `TestAuthBudgets_IPv6CountsBySlash64`,
   `TestAuthBudgets_FallbackAuditKeepsFullAddress` (SQLite and PostgreSQL). Not covered:
   `RecordLoginAttemptRelay` (no production caller) still keys an IPv6 address by the full
   address and refuses the `/64` form; when the count fails while writes land, the one request
