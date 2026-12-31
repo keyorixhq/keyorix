@@ -406,7 +406,10 @@ func TestStructuralChecksWatchedFailing(t *testing.T) {
 	bad := map[string]func(*config.Config){
 		"P6":  func(c *config.Config) { c.Server.HTTP.AllowedOrigins = []string{"*"} },
 		"P2a": func(c *config.Config) { c.Server.HTTP.TLSMode = "lax" },
-		"P2b": func(c *config.Config) { c.Server.GRPC.TLS.AllowedCiphers = []string{"TLS_RC4_128_SHA"} },
+		"P2b": func(c *config.Config) {
+			c.Server.GRPC.Enabled = true
+			c.Server.GRPC.TLS.AllowedCiphers = []string{"TLS_RC4_128_SHA"}
+		},
 		"P2c": func(c *config.Config) { c.Server.HTTP.TLS.Enabled = true },
 		"P10": func(c *config.Config) { c.Storage.Type = "" },
 	}
