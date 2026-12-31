@@ -438,6 +438,24 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// AUTH-LOOKUP-COALESCE-1: a miss for a token whose lookup is already in
+	// flight waits for it and is served from what it cached; with nothing
+	// cached it joins (or leads) a fresh lookup, at most maxTokenLookupWaits
+	// times, then goes on below like any miss (see auth_lookup_coalesce.go).
+	lookup := beginTokenLookup(key)
+	for waits := 0; !lookup.leader && waits < maxTokenLookupWaits; waits++ {
+		lookup.wait(r.Context())
+		if entry, ok := cacheGet(key); ok {
+			serveAuthCacheHit(next, w, r, token, entry, coreService)
+			return
+		}
+		if r.Context().Err() != nil {
+			break
+		}
+		lookup = beginTokenLookup(key)
+	}
+	defer lookup.finish()
+
 	// AUTH-BUDGET-EXACT-1 (F2): the per-address failed-token budget is asked
 	// BEFORE the store lookup. Every lookup reserves a token, and with none
 	// left the request is refused here with no database work (see
@@ -557,6 +575,9 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 	if cacheable {
 		cacheSetValidatedGen(key, userCtx, validatedAt, validatedGen, cacheExpiry)
 	}
+	// The result is cached (or will not be): waiters on this lookup go on now,
+	// not after this request has been served.
+	lookup.finish()
 
 	if !tokenNetworkAllowed(r, userCtx) {
 		forbiddenResponse(w, "token not permitted from this network")
@@ -2333,6 +2354,7 @@ func ClearTokenCacheForToken(token string) {
 // TokenHash equals this cache key, so revoke-by-id can purge the entry immediately
 // rather than waiting out the positive-cache TTL.
 func InvalidateTokenCacheByHash(hash string) {
+	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
 	tokenCacheMu.Lock()
 	// Write a short-lived tombstone rather than a plain delete: a positive validation that
 	// was already in flight (read the DB before this revoke) would otherwise re-add the
@@ -2393,6 +2415,7 @@ func InvalidateTokenCacheByHash(hash string) {
 // write, so a hash this call never saw still never gains a negative-cache
 // window (the #2402 bug this function exists to avoid stays fixed).
 func ClearTokenCacheIfCached(hash string) {
+	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
 	tokenCacheMu.Lock()
 	delete(tokenCache, hash)
 	clearedAt[hash] = time.Now()
@@ -2413,6 +2436,7 @@ func InvalidateUserTokenCache(userID uint) {
 	if userID == 0 {
 		return
 	}
+	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
 	tokenCacheMu.Lock()
 	defer tokenCacheMu.Unlock()
 	userEvictedAt[userID] = time.Now()
@@ -2471,6 +2495,7 @@ func userEvictedDuringLocked(userCtx *UserContext, validatedAt time.Time) bool {
 //     valid) instead of being answered 401 by a negative entry for
 //     invalidTokenTTL.
 func InvalidateAllMachineTokenCache() {
+	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
 	tokenCacheMu.Lock()
 	defer tokenCacheMu.Unlock()
 	machineCacheGen++

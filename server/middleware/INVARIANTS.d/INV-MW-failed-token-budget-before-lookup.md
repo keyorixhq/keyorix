@@ -7,7 +7,8 @@
   transient store error) hands its token back; a positive cache hit never reaches the limiter.
   The budget is keyed by `addrbudget.Key` (IPv4 address, IPv4-mapped as IPv4, IPv6 /64) and
   holds at most 100,000 keys, least recently used evicted first. Cost, stated: more than 10
-  simultaneous uncached lookups from one address or /64 get 429 until the ones in flight hand
+  simultaneous uncached lookups of different tokens from one address or /64 get 429 (misses of
+  the same token share one lookup, INV-MW-same-token-lookup-coalesced) until the ones in flight hand
   their tokens back (cached tokens are unaffected), and a client behind the same address or /64
   as an attacker who keeps the budget spent waits for a refilled token (at most about a second)
   on each uncached token. Why: AUTH-BUDGET-EXACT-1 (report F2: 500 wrong tokens from one address
