@@ -6,11 +6,13 @@
 //   - 429 was refused before any work: any method is repeated.
 //   - 503 on GET/HEAD/OPTIONS is repeated (a read changes nothing), except the answer that
 //     says a mutation was partly applied.
-//   - 503 on a request that changes something is repeated only when the body states that
-//     nothing was done: the stable code storage_unavailable, or the two fixed "lookup failed"
-//     sentences of the auth gates. audit_unavailable is NOT among them (a withheld credential
-//     can already be committed), nor is the partly-applied answer, nor the SQLite write-gate
-//     "busy" answer (a request may have run several write transactions), nor anything unknown.
+//   - 503 on a request that changes something is repeated only for the two fixed "lookup
+//     failed" sentences of the auth gates, which are written before the handler runs.
+//     storage_unavailable is NOT among them: the server also answers it when a commit's
+//     outcome is unknown (COMMIT-OUTCOME-503-1), with the same text, so the change may have
+//     landed. Nor is audit_unavailable (a withheld credential can already be committed), the
+//     partly-applied answer, the SQLite write-gate "busy" answer (a request may have run
+//     several write transactions), or anything unknown.
 //   - login, MFA, password and other credential calls are never repeated, whatever the answer.
 //
 // Waiting is bounded (one wait, the total, the number of retries), honours Retry-After as a
@@ -24,10 +26,11 @@ package apiclient
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- non-crypto jitter for retry waits, not a security context
 	"net/http"
 	"os"
 	"strconv"
@@ -71,7 +74,9 @@ var retrySleep = func(ctx context.Context, d time.Duration) error {
 // retryJitter returns d plus up to a quarter of d, so many scripts released by the same
 // Retry-After do not come back in the same instant. It never returns less than d.
 var retryJitter = func(d time.Duration) time.Duration {
-	return d + time.Duration(rand.Int64N(int64(d)/4+1)) // #nosec G404 -- retry-wait jitter only, not security-sensitive
+	var b [8]byte
+	_, _ = rand.Read(b[:]) // never fails since Go 1.24; on a failure the jitter is simply zero
+	return d + time.Duration(binary.BigEndian.Uint64(b[:])%uint64(int64(d)/4+1))
 }
 
 // retryNow is the clock Retry-After dates are measured against.
@@ -118,6 +123,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		_, _ = fmt.Fprintf(retryOut, "keyorix: the server is busy (HTTP %d); waiting %s before retry %d of %d (Ctrl-C to stop; %s=1 turns this off).\n",
 			resp.StatusCode, roundWait(wait), attempt+1, retryMaxRetries, NoRetryEnv)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, retryPeekBytes)) // let the connection be reused
 		_ = resp.Body.Close()
 		if err := retrySleep(req.Context(), wait); err != nil {
 			return nil, err
@@ -213,10 +219,10 @@ func answerMayBeRepeated(req *http.Request, resp *http.Response) bool {
 	if isSafeMethod(req.Method) {
 		return true
 	}
-	switch code {
-	case "storage_unavailable":
-		return true
-	case "ServiceUnavailable":
+	// storage_unavailable is deliberately absent: for a mutation it can mean "commit outcome
+	// unknown" (internal/core/storage_read_class.go, mutation_audit_tx.go), and a replay could
+	// duplicate a grant or turn an applied delete into a 404.
+	if code == "ServiceUnavailable" {
 		return msg == msgAuthorizeUnavailable || msg == msgAuthenticationUnavailable
 	}
 	return false
@@ -264,7 +270,9 @@ func retryWait(resp *http.Response, attempt int) (time.Duration, bool) {
 	if d > retryMaxWait {
 		return d, true // over the bound: the caller refuses to wait and says so
 	}
-	return retryJitter(d), true
+	// Jitter must not turn an allowed wait into a refused one: the server asked for d, and
+	// d <= retryMaxWait is within bounds, so the jittered value is clamped to the bound.
+	return min(retryJitter(d), retryMaxWait), true
 }
 
 // parseRetryAfter reads delta-seconds (1 to 9 digits) or an HTTP date. Anything else is not

@@ -171,6 +171,21 @@ func TestRetryJitterOnlyAdds(t *testing.T) {
 	}
 }
 
+// A server asking for a wait inside the bounds must never be refused because of the jitter
+// added on top of it.
+func TestRetryJitterNeverPushesAnAllowedWaitOverTheBound(t *testing.T) {
+	srv, n, _ := scriptedServer(t, answer{status: 429, retryAfter: "19"})
+	waits, stderr := fakeWaits(t)
+	retryJitter = func(d time.Duration) time.Duration { return d + d/4 } // the largest jitter; fakeWaits restores it
+	resp, _ := do(t, http.MethodGet, srv.URL+"/api/v1/secrets", "")
+	if resp.StatusCode != 200 || n.Load() != 2 || len(*waits) != 1 || (*waits)[0] > retryMaxWait {
+		t.Fatalf("status %d, %d requests, waits %v; want a retry with a wait of at most %s", resp.StatusCode, n.Load(), *waits, retryMaxWait)
+	}
+	if strings.Contains(stderr.String(), "not waiting that long") {
+		t.Fatalf("stderr %q: a 19s request is within the bounds", stderr.String())
+	}
+}
+
 const (
 	auditBody   = `{"success":false,"code":503,"error":"audit_unavailable","message":"x"}`
 	partialBody = `{"success":false,"code":503,"error":"MutationPartiallyApplied","message":"x","details":{"retry_safe":false}}`
@@ -194,8 +209,13 @@ func TestRetry503OnlyWhenNothingWasDone(t *testing.T) {
 		{"GET audit_unavailable", "GET", "1", auditBody, true},
 		{"GET partly applied is never repeated", "GET", "1", partialBody, false},
 		{"GET 503 without Retry-After", "GET", "", storageBody, false},
-		{"POST storage_unavailable", "POST", "1", storageBody, true},
-		{"DELETE storage_unavailable", "DELETE", "1", storageBody, true},
+		{"GET storage_unavailable", "GET", "1", storageBody, true},
+		// COMMIT-OUTCOME-503-1: the server answers storage_unavailable with this same text when
+		// a commit's outcome is unknown, so the change may have landed; never replay a mutation.
+		{"POST storage_unavailable (commit outcome may be unknown)", "POST", "1", storageBody, false},
+		{"DELETE storage_unavailable (commit outcome may be unknown)", "DELETE", "1", storageBody, false},
+		{"PUT storage_unavailable (commit outcome may be unknown)", "PUT", "1", storageBody, false},
+		{"PATCH storage_unavailable (commit outcome may be unknown)", "PATCH", "1", storageBody, false},
 		{"POST authorization lookup failed", "POST", "1", authzBody, true},
 		{"PUT authentication lookup failed", "PUT", "1", authnBody, true},
 		{"POST audit_unavailable", "POST", "1", auditBody, false},

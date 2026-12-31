@@ -8,11 +8,13 @@ its length (`keyorix: the server is busy (HTTP 429); waiting 2s before retry 1 o
 stdout is not touched and Ctrl-C ends a wait at once.
 
 What is repeated: every request after a 429 (the server refused it before doing any work);
-reads after a 503; a request that changes something after a 503 only when the server states
-that nothing was done (`storage_unavailable`, or the fixed "authorization/authentication
-temporarily unavailable" answers). Never repeated: the audit-refusal 503
-(`audit_unavailable`), the partly-applied 503 (`MutationPartiallyApplied`), the SQLite
-"temporarily busy" 503, and any login, MFA or password call. When the retries run out, or the
+reads after a 503; a request that changes something after a 503 only for the fixed
+"authorization/authentication temporarily unavailable" answers, which the server gives before
+it runs the request. Never repeated: a 503 `storage_unavailable` on a request that changes
+something (the server also gives it when it cannot tell whether a commit landed, so the change
+may have been applied), the audit-refusal 503 (`audit_unavailable`), the partly-applied 503
+(`MutationPartiallyApplied`), the SQLite "temporarily busy" 503, and any login, MFA or
+password call. When the retries run out, or the
 server asks for a longer wait than the bounds allow, the last answer is reported as before
 and the exit code is the same as it was.
 

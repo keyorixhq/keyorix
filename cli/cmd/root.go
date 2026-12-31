@@ -30,10 +30,11 @@ const retryHelp = `When the server is busy:
   or 503 with a Retry-After header, at most 3 times, at most 20 s per wait and 30 s in all.
   It honours Retry-After (seconds or a date) and adds a little jitter. Each wait is announced
   on stderr with its length; stdout is not touched. Ctrl-C ends a wait at once. A request that
-  changes something is repeated after a 503 only when the server says nothing was done; login,
-  MFA and password calls are never repeated. When the retries run out, the last answer is
-  reported as before and the exit code is the same. For scripts that must fail at once, set
-  KEYORIX_NO_RETRY=1.`
+  changes something is repeated after a 503 only when the server refused it before running it
+  (an authorization or authentication lookup failure); a storage 503 is not repeated, because
+  the change may have landed. Login, MFA and password calls are never repeated. When the
+  retries run out, the last answer is reported as before and the exit code is the same. For
+  scripts that must fail at once, set KEYORIX_NO_RETRY=1.`
 
 // Execute runs the root command. Called from main().
 func Execute() error {
