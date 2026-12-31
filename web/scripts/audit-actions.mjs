@@ -1,7 +1,8 @@
 // Extracts the audit event types the server can emit, by reading the Go sources
 // as text (no Go build). Used by src/utils/__tests__/eventLabelsParity.test.ts to
-// fail when an emitted event has neither a label in src/utils/eventLabels.ts nor
-// an entry (with a reason) in audit-intentionally-unlabelled.mjs.
+// fail when an emitted event has neither a label in a per-group module under
+// src/utils/eventLabels/ nor an entry (with a reason) in
+// audit-intentionally-unlabelled.mjs.
 //
 // There is no single declaration site: event types are declared as constants
 // spread over internal/core, server/admin and other packages, and many emitters
