@@ -1,6 +1,11 @@
 //go:build linux
 
-package storage
+// Package fdatasyncprobe checks, once, that this process may call
+// fdatasync(2), before storage switches SQLite from fsync(2) to it.
+//
+// What it does NOT check: that the filesystem honours the call (a power-cut
+// question, see scripts/powercut), or a filter added after start-up.
+package fdatasyncprobe
 
 import (
 	"fmt"
@@ -9,14 +14,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// probeFdatasync issues one fdatasync(2) on a fresh one-byte file in dir (the
+// Probe issues one fdatasync(2) on a fresh one-byte file in dir (the
 // system temporary directory when dir is "" or not writable) and removes it. A
 // seccomp filter that answers fdatasync with EPERM or ENOSYS makes it return
 // that error, before SQLite has been switched to the call. A filter whose
 // action kills the process kills it here, at start-up, instead of at the first
 // commit. Linux only: the other platforms where the driver switches have no
 // per-syscall filter that could allow fsync and refuse fdatasync.
-func probeFdatasync(dir string) error {
+func Probe(dir string) error {
 	f, err := os.CreateTemp(dir, ".keyorix-fdatasync-probe-*")
 	if err != nil && dir != "" {
 		f, err = os.CreateTemp("", ".keyorix-fdatasync-probe-*")

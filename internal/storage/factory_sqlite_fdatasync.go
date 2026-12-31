@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/storage/fdatasyncprobe"
 	msqlite "modernc.org/sqlite"
 )
 
@@ -13,9 +14,9 @@ import (
 // tests can simulate a platform (macOS, Windows) where it is unavailable.
 var sqliteFdatasync = msqlite.Fdatasync
 
-// fdatasyncProbe is the seam over probeFdatasync, so tests can simulate a
-// syscall filter that refuses fdatasync on any platform.
-var fdatasyncProbe = probeFdatasync
+// fdatasyncProbe is the seam over fdatasyncprobe.Probe, so tests can simulate
+// a syscall filter that refuses fdatasync on any platform.
+var fdatasyncProbe = fdatasyncprobe.Probe
 
 // sqliteFdatasyncProbeDir is the directory applySQLiteFdatasync probes in: the
 // database's own directory for a file database, "" (the system temporary
