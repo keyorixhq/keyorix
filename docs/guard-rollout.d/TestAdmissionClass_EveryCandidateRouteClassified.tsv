@@ -1,0 +1,1 @@
+TestAdmissionClass_EveryCandidateRouteClassified	server/http	#6420	ADR-142 guard: every DELETE or revoke/suspend/lock/remove/end-impersonation/break-glass route and RPC has an admission class row; reports only until promoted
