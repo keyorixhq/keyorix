@@ -746,8 +746,8 @@ const (
 
 // runInvitationAcceptStep runs one step of completeInvitationAccept that comes
 // after the account was created and returns its error, or, when it panics, an
-// error naming the step (#4409), the way mintLoginSession answers a panic in the
-// session insert. The caller then undoes the accept as it does for the error.
+// error naming the step (#4409), the way mintAuditedLoginSessionFor answers a panic
+// in the session insert. The caller then undoes the accept as it does for the error.
 // Whatever the step wrote before the panic is what the same write's error leaves.
 func runInvitationAcceptStep(step string, fn func() error) (err error) {
 	defer func() {

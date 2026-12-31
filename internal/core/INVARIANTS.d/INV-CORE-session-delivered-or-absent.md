@@ -20,8 +20,9 @@
   StartImpersonation's `createImpersonationSession` the same (#3277,
   `TestLoginWritePanic_DeniedLikeItsError`,
   `TestStartImpersonation_SessionWritePanicIsRefusedLikeItsError`). Session inserts go through
-  `createSession` (mintSession's callers, StartImpersonation); RefreshSession applies (3)
-  to `RotateSession`. The setup-token consume inserts its session INSIDE its one transaction
+  `insertAuditedSession` (the logins, StartImpersonation), which applies (3) to a lost
+  commit acknowledgement; `createSession` (mintSession) has no production caller
+  (INV-CORE-session-insert-audited); RefreshSession applies (3) to `RotateSession`. The setup-token consume inserts its session INSIDE its one transaction
   (INV-CORE-setup-consume-all-or-nothing), resolves the identity before it, and applies (3)
   to the whole transaction (`setupConsumeLanded`); `completeLogin`, its old read-after-mint
   compensation, is gone (AUTH-2 item 1). Setup consume's whole post-token path (password and
