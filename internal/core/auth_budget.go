@@ -672,7 +672,7 @@ func (f *authFallbackLimiter) reserveBelow(key string, now time.Time, window tim
 			n++
 		}
 	}
-	if n >= limit {
+	if n >= limit || len(e.attempts) >= maxPerKey {
 		return 0, false
 	}
 	f.add(e, now, maxPerKey)

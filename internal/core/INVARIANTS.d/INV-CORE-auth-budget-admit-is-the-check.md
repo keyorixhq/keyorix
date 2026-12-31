@@ -13,8 +13,9 @@
   `unmirrorAtLimit` then counts mirrors too and, at the fallback limit, drops the row's mirror under
   the same lock before the row is refunded. A count that works keeps the normal limit even while the
   budget is degraded (#6331: one storage error on any key used to hold every address to the
-  fallback limit for the window). Either way refused requests never fill the 4x-limit window and
-  evict admitted attempts. The key is
+  fallback limit for the window). `reserveBelow` and `mirrorBelow` both refuse at a full 4x-limit
+  window, so no add evicts an admitted attempt, even when pending mirrors have filled the window.
+  The key is
   `budgetKey`: the IPv4 address, an IPv4-mapped address as its IPv4 address, an IPv6 address as
   its /64; the fallback audit event still names the full client address. Why:
   AUTH-BUDGET-EXACT-1 (report F1, count-then-insert; F3, per-address IPv6 keying). Guard:
@@ -24,7 +25,9 @@
   `TestBudgetAdmit_StorageDownBurstKeepsAdmittedAttemptsCounted`,
   `TestBudgetAdmit_CountDownBurstKeepsAdmittedAttemptsCounted`,
   `TestBudgetAdmit_DegradedWithHealthyStorageKeepsTheNormalLimit`,
-  `TestBudgetAdmit_CountFailedKeepsTheFallbackLimit`, `TestAuthBudgets_IPv6CountsBySlash64`,
+  `TestBudgetAdmit_CountFailedKeepsTheFallbackLimit`,
+  `TestBudgetAdmit_PendingMirrorsCannotLetAWriteFailureEvictAnAdmittedAttempt`,
+  `TestAuthBudgets_IPv6CountsBySlash64`,
   `TestAuthBudgets_FallbackAuditKeepsFullAddress` (SQLite and PostgreSQL). Not covered:
   `RecordLoginAttemptRelay` (no production caller) still keys an IPv6 address by the full
   address and refuses the `/64` form; when the count fails while writes land, the one request
