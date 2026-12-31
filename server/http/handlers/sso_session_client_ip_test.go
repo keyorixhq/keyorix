@@ -63,6 +63,7 @@ func TestCompleteSAML_SessionRecordsCanonicalClientIP(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = ssoClientIPRemoteAddr
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	require.Equal(t, http.StatusFound, w.Code)
@@ -110,6 +111,7 @@ func TestCompleteSSO_SessionRecordsCanonicalClientIP(t *testing.T) {
 		"/auth/sso/oidcip/callback?code=c&state="+url.QueryEscape("state-ip"), nil), "provider", "oidcip")
 	req.RemoteAddr = ssoClientIPRemoteAddr
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 
 	require.Equal(t, http.StatusFound, w.Code)

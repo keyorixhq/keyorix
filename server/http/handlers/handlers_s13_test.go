@@ -9,6 +9,7 @@ package handlers
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -39,7 +40,7 @@ func (s *stubHandlerSAML) Metadata() ([]byte, error) {
 func (s *stubHandlerSAML) AuthnRequest(relayState string) (string, string, error) {
 	u := s.redirectURL
 	if u == "" {
-		u = "https://idp.example/sso?SAMLRequest=stub"
+		u = "https://idp.example/sso?SAMLRequest=stub&RelayState=relay-stub"
 	}
 	id := s.requestID
 	if id == "" {
@@ -134,7 +135,7 @@ func TestBeginSAML_UnknownProvider_S13(t *testing.T) {
 // TestBeginSAML_HappyPath_S13 exercises the redirect branch when a SAML
 // provider is configured - expects 302 to the IdP URL.
 func TestBeginSAML_HappyPath_S13(t *testing.T) {
-	stub := &stubHandlerSAML{redirectURL: "https://idp.example/sso?SAMLRequest=stub"}
+	stub := &stubHandlerSAML{redirectURL: "https://idp.example/sso?SAMLRequest=stub&RelayState=relay-stub"}
 	h := authHandlerWithCorpSAML(t, stub)
 
 	req := withChiParam(
@@ -151,7 +152,7 @@ func TestBeginSAML_HappyPath_S13(t *testing.T) {
 // TestBeginSAML_ReturnTo_S13 verifies that a return_to query param is forwarded
 // and the IdP redirect still happens.
 func TestBeginSAML_ReturnTo_S13(t *testing.T) {
-	stub := &stubHandlerSAML{redirectURL: "https://idp.example/sso"}
+	stub := &stubHandlerSAML{redirectURL: "https://idp.example/sso?RelayState=relay-stub"}
 	h := authHandlerWithCorpSAML(t, stub)
 
 	req := withChiParam(
@@ -177,6 +178,7 @@ func TestCompleteSAML_UnknownProvider_S13(t *testing.T) {
 		"provider", "ghost",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -198,6 +200,7 @@ func TestCompleteSAML_BadRelayState_S13(t *testing.T) {
 	)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	// Should redirect to completeURL#error=...
@@ -208,8 +211,8 @@ func TestCompleteSAML_BadRelayState_S13(t *testing.T) {
 }
 
 // TestCompleteSAML_EmptyRelayState_S13 verifies that an ACS POST with no
-// RelayState field is handled - core returns "invalid or expired login state"
-// -> redirect with error fragment.
+// RelayState field is refused by the browser binding (an empty state is never
+// bound, so there is no cookie to match) -> redirect with error fragment.
 func TestCompleteSAML_EmptyRelayState_S13(t *testing.T) {
 	stub := &stubHandlerSAML{}
 	h := authHandlerWithCorpSAML(t, stub)
@@ -221,15 +224,16 @@ func TestCompleteSAML_EmptyRelayState_S13(t *testing.T) {
 	)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	assert.Equal(t, http.StatusFound, w.Code)
-	assert.Contains(t, w.Header().Get("Location"), "error=")
+	assert.Contains(t, w.Header().Get("Location"), url.QueryEscape("This sign-in was not started in this browser"))
 }
 
 // TestCompleteSAML_NoBody_S13 verifies that a POST with no body at all still
-// redirects with an error (form parse succeeds on empty body; core fails on
-// empty RelayState).
+// redirects with an error (form parse succeeds on empty body; the browser
+// binding refuses the empty RelayState before core is reached).
 func TestCompleteSAML_NoBody_S13(t *testing.T) {
 	stub := &stubHandlerSAML{}
 	h := authHandlerWithCorpSAML(t, stub)
@@ -239,8 +243,9 @@ func TestCompleteSAML_NoBody_S13(t *testing.T) {
 		"provider", "corp",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	assert.Equal(t, http.StatusFound, w.Code)
-	require.Contains(t, w.Header().Get("Location"), "error=")
+	require.Contains(t, w.Header().Get("Location"), url.QueryEscape("This sign-in was not started in this browser"))
 }
