@@ -715,8 +715,10 @@ control plane on the VM. Two things changed that statement.
 **J1 to J6 run nightly on GitHub.** The workflow "Kubernetes e2e (nightly)"
 (`.github/workflows/k8s-e2e-nightly.yml`) runs `make k8s-e2e` (`scripts/k8s-e2e/run.sh`: J1 bundled-Postgres
 install, bootstrap, MFA and CLI round trip; J2 to J6) on `ubuntu-24.04`. Run with all six journeys passing:
-[actions/runs/51037483404](https://github.com/keyorixhq/keyorix/actions/runs/51037483404). That workflow does not
-run `multi-replica-secret.sh`.
+[actions/runs/51037483404](https://github.com/keyorixhq/keyorix/actions/runs/51037483404). That run predates journey J7:
+`run.sh` now also runs `multi-replica-secret.sh` as J7 (`KEYORIX_K8S_E2E_ONLY=j7` runs it alone), so the
+nightly covers the two-replica walk from its next run on. J7 has not yet run in that workflow (pending e2e VM
+and the next nightly).
 
 **The VM now creates a kind cluster.** `kind create cluster` (`kindest/node:v1.37.0`, kind v0.33.0) started a
 control plane on the VM in this session with no VM setting changed. The earlier failure (four attempts, no
