@@ -27,6 +27,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 	"github.com/keyorixhq/keyorix/server/grpc/interceptors"
 	"github.com/keyorixhq/keyorix/server/http/handlers"
 	"github.com/keyorixhq/keyorix/server/middleware"
@@ -328,7 +329,7 @@ func TestAuditService_GetAuditLogs_CancelDuringNoticeReadIsNotInternal(t *testin
 	ctx, cancel := context.WithCancel(auditCtx())
 	defer cancel()
 	cancelOnSealRead(t, db, cancel)
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	prev := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(prev) })
@@ -347,7 +348,7 @@ func TestAuditService_StreamAuditLogs_CancelDuringNoticeReadIsNotInternal(t *tes
 	ctx, cancel := context.WithCancel(auditCtx())
 	defer cancel()
 	cancelOnSealRead(t, db, cancel)
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	prev := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(prev) })

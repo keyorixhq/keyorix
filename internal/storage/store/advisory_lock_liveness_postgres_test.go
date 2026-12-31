@@ -30,9 +30,14 @@ func shortPinnedLockPing(t *testing.T) {
 }
 
 // terminateLockBackend ends the backend holding advisory lock key and returns
-// how many it ended.
+// how many it ended. The terminate runs under its own bounded context, cut off
+// from ctx's cancellation: the holder's ctx is cancelled by the very loss this
+// call causes, and a cancelled admin query would fail the test (a flake), not
+// the code under test.
 func terminateLockBackend(t *testing.T, ctx context.Context, base string, key int64) int {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	admin := pgOpen(t, base)
 	var n int
 	require.NoError(t, admin.WithContext(ctx).Raw(`SELECT count(*) FROM (
@@ -66,7 +71,7 @@ func TestWithNamedLock_TransactionPooling_KilledLockBackendIsReported(t *testing
 	// nothing, so a slow runner cannot turn it into a failure.
 	var cause error
 	err := ls.WithNamedLock(ctx, lockKey, func(ctx context.Context) error {
-		require.Equal(t, 1, terminateLockBackend(t, ctx, base, namedLockKey(lockKey)))
+		require.Equal(t, 1, terminateLockBackend(t, context.Background(), base, namedLockKey(lockKey)))
 		select {
 		case <-ctx.Done():
 			cause = context.Cause(ctx)

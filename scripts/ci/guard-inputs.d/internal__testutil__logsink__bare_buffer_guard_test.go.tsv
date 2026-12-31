@@ -1,0 +1,1 @@
+internal/testutil/logsink/bare_buffer_guard_test.go	operator/**/*.go,!operator/go.mod	walks the repository root and parses every _test.go file (operator/ included; skips .git, node_modules, .scratch, .gopath, vendor, testdata); never reads go.mod or other non-Go files
