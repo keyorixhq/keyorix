@@ -440,14 +440,19 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 
 	// AUTH-LOOKUP-COALESCE-1: a miss for a token whose lookup is already in
 	// flight waits for it and is served from what it cached; with nothing
-	// cached it goes on below like any miss (see auth_lookup_coalesce.go).
+	// cached it joins (or leads) a fresh lookup, at most maxTokenLookupWaits
+	// times, then goes on below like any miss (see auth_lookup_coalesce.go).
 	lookup := beginTokenLookup(key)
-	if !lookup.leader {
+	for waits := 0; !lookup.leader && waits < maxTokenLookupWaits; waits++ {
 		lookup.wait(r.Context())
 		if entry, ok := cacheGet(key); ok {
 			serveAuthCacheHit(next, w, r, token, entry, coreService)
 			return
 		}
+		if r.Context().Err() != nil {
+			break
+		}
+		lookup = beginTokenLookup(key)
 	}
 	defer lookup.finish()
 
@@ -2428,10 +2433,10 @@ func ClearTokenCacheIfCached(hash string) {
 // before this call, which a per-key tombstone cannot cover for a key not in the map.
 // Machine entries (UserID 0) are never matched.
 func InvalidateUserTokenCache(userID uint) {
-	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
 	if userID == 0 {
 		return
 	}
+	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
 	tokenCacheMu.Lock()
 	defer tokenCacheMu.Unlock()
 	userEvictedAt[userID] = time.Now()

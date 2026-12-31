@@ -20,9 +20,12 @@ import (
 // Here the first miss for a key looks the token up; a miss for the same key that
 // arrives while it is in flight waits for it and then reads the cache again. A
 // cached result is served by the ordinary cache-hit path (which re-checks
-// revocation and liveness for every request, as for any hit); no cached result
-// (transient store error, a revoke or flush during the lookup, a budget refusal)
-// sends the waiter through the ordinary lookup, budget reservation included.
+// revocation and liveness for every request, as for any hit). With no cached
+// result (the leader's client went away, a transient store error, a budget
+// refusal, an eviction) the waiters coalesce again: one of them leads a fresh
+// lookup that starts after the wake, the rest wait for it. After
+// maxTokenLookupWaits such rounds, or once its own context is done, a waiter
+// goes through the ordinary lookup, budget reservation included.
 // Any eviction (revoke, clear, user eviction, machine flush) abandons every
 // lookup in flight: its result will not be cached, so its waiters look the token
 // up themselves at once instead of waiting for a read that predates the change,
@@ -37,6 +40,11 @@ type tokenLookup struct {
 	done   chan struct{}
 	once   sync.Once
 }
+
+// maxTokenLookupWaits bounds how many lookups of the same token one request
+// waits for before it does its own (a leader that keeps failing, or evictions
+// that keep abandoning lookups, cannot hold a waiter indefinitely).
+const maxTokenLookupWaits = 3
 
 var (
 	tokenLookupsMu sync.Mutex
