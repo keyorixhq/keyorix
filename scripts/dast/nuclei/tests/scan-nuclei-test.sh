@@ -252,6 +252,12 @@ not() { ! "$@"; }
 # expect_failed NAME REASON_REGEX
 expect_failed() {
     local n="$1" why="$2"
+    if [ "$(rc_of "$n")" != 1 ]; then
+        # An exit other than 1 (141 is a SIGPIPE under pipefail) cannot be told from
+        # the log alone: show what the script itself printed before it died.
+        printf -- '--- %s: last lines of the scan script output (exit %s) ---\n' "$n" "$(rc_of "$n")" >&2
+        tail -n 40 "$work/$n/out.txt" >&2 || true
+    fi
     check "$n: exit 1 (got $(rc_of "$n"))" test "$(rc_of "$n")" = 1
     check "$n: no results/nuclei-*.sarif" not published "$n"
     check "$n: run kept under results/failed/" failed_dir "$n"
