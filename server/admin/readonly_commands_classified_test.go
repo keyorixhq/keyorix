@@ -38,6 +38,7 @@ var adminCommandKeyClass = map[string]string{
 	"admin audit restart-chain":                 keyClassReader + "deriveCheckpointKeyWith -> unlockEncryptionService (requireKeyFilesPresent, as export-checkpoint-key)",
 	"admin check-admin-password":                keyClassNone + "password policy check only",
 	"admin clear-login-lockout":                 keyClassNone + "storage.OpenGormDB only",
+	"admin rotate-csrf-key":                     keyClassNone + "lock + withUsableStorage only, rotates a system_metadata row",
 	"admin encryption auth-encryption enable":   keyClassWriter + "enables auth encryption and creates the keys when missing",
 	"admin encryption auth-encryption migrate":  keyClassWriter + "re-encrypts auth rows through openAuthKeyWriter",
 	"admin encryption auth-encryption rotate":   keyClassWriter + "rotates through openAuthKeyWriter",

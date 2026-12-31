@@ -1,0 +1,2 @@
+### Testing
+- **The upgrade drill now fails when the old binary is not refused.** `scripts/drills/upgrade.sh` required nothing of the old binary on the upgraded database and printed a note when it started; the refusal (schema-epoch text, process exits, never healthy) is now required, and `DRILL_OLD_MAY_START=1` is the explicit opt-out for two builds that share an epoch. `DRILL_OLD_RELEASE=latest` (or a tag) downloads the published old server and checks it against the release's `checksums.txt`, so a scheduled run needs no hand-built old binary. SQLite and PostgreSQL.

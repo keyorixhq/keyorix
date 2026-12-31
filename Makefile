@@ -68,7 +68,7 @@ RELEASE_LDFLAGS=-ldflags "-s -w $(VERSION_LDFLAGS)"
 # in cliversion serves only plain `go build` developer builds. It also carries the pkg/trust keys:
 # `bundle verify|import` and `license install|status` verify offline through
 # trust.DefaultRegistry(), which is empty (everything refused) unless these -X flags embed keys.
-CLI_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/cli/internal/cliversion.Version=$(VERSION) -X github.com/keyorixhq/keyorix/cli/internal/cliversion.commit=$(GIT_COMMIT) $(TRUST_LDFLAGS)
+CLI_VERSION_LDFLAGS=-X github.com/keyorixhq/keyorix/cli/internal/cliversion.Version=$(VERSION) -X github.com/keyorixhq/keyorix/cli/internal/cliversion.commit=$(GIT_COMMIT) -X github.com/keyorixhq/keyorix/cli/internal/cliversion.BuildDate=$(BUILD_DATE) $(TRUST_LDFLAGS)
 CLI_LDFLAGS=-ldflags "$(CLI_VERSION_LDFLAGS)"
 CLI_RELEASE_LDFLAGS=-ldflags "-s -w $(CLI_VERSION_LDFLAGS)"
 # migrate/ (keyorix-migrate) is likewise its own Go module (ADR-108) with its own build
@@ -445,6 +445,17 @@ e2e-journeys-containers:
 k8s-e2e:
 	@./scripts/k8s-e2e/run.sh
 
+# helm-schema-check: render the chart's default values and validate the result with
+# kubeconform through scripts/ci/kubeconform.sh, which reads the vendored schemas in
+# scripts/ci/kubeconform-schemas/ (no raw.githubusercontent.com). Needs helm and kubeconform
+# on PATH; KUBECONFORM_OFFLINE=1 makes a kind without a vendored schema fail. The render goes to a
+# file first (make's /bin/sh has no pipefail), so a failed helm template fails the target.
+.PHONY: helm-schema-check
+helm-schema-check:
+	@mkdir -p $(BUILD_DIR)
+	helm template kx deploy/helm/keyorix --set auth.masterPassword=ci --set postgresql.auth.password=ci --set auth.adminPassword=Ci-Render-Only-Pw1! > $(BUILD_DIR)/helm-schema-check.yaml
+	KUBECONFORM_OFFLINE=1 bash scripts/ci/kubeconform.sh -strict -summary -kubernetes-version 1.29.0 $(BUILD_DIR)/helm-schema-check.yaml
+
 
 clean:
 	rm -rf $(BUILD_DIR) dist/
@@ -469,6 +480,11 @@ lint:
 openapi-lint:
 	devtools/vacuum/install.sh
 	.cache/vacuum/vacuum lint -r .vacuum.yaml --no-update-check server/http/handlers/openapi.yaml
+# Shared credential rules of .gitleaks.toml against known positive and negative samples
+# (scripts/ci/testdata/gitleaks-samples.txt); the gitleaks job in ci.yml runs the same check.
+.PHONY: gitleaks-samples
+gitleaks-samples:
+	python3 scripts/ci/gitleaks-samples.py
 # Architecture-growth guard: files-per-package and dependents-per-package ceilings
 # (scripts/ci/check-growth-guards.sh, baseline in docs/design/architecture-growth-baseline.md).
 .PHONY: check-growth check-growth-selftest

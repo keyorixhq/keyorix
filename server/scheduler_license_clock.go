@@ -27,6 +27,7 @@ const licenseClockStopTimeout = 3 * time.Second
 // compare-and-set, so replicas cannot lower the mark, and each replica must refresh its own
 // in-memory copy anyway.
 func startLicenseClockScheduler(ctx context.Context, _ *config.Config, _ *core.KeyorixCore) {
+	startLicenseFileScheduler(ctx)
 	mark := licenseClockMark.Load()
 	if mark == nil {
 		return
@@ -61,4 +62,35 @@ func recordLicenseClockOnStop(ctx context.Context, mark *license.ClockMark) {
 		defer cancel()
 		_ = mark.Observe(stopCtx)
 	}()
+}
+
+// startLicenseFileScheduler starts the "license_file" background job on every replica: every
+// license.ClockMarkInterval it re-reads the licence file (licenseFileReloader, F6) and then
+// compares this replica's licence with the one recorded in the shared database
+// (license.FingerprintKeeper, F7). Neither changes anything but the licence the gate judges.
+func startLicenseFileScheduler(ctx context.Context) {
+	reloader, fp := licenseFile.Load(), licenseFingerprint.Load()
+	if reloader == nil && fp == nil {
+		return
+	}
+	runSchedulerAfter(ctx, "license_file", license.ClockMarkInterval, license.ClockMarkInterval, func() middleware.SchedulerOutcome {
+		return licenseFileTick(ctx, reloader, fp)
+	})
+}
+
+// licenseFileTick is one run of the "license_file" job: the reload first, so the fingerprint
+// compared is the licence now in use. Either may be nil.
+func licenseFileTick(ctx context.Context, reloader *licenseFileReloader, fp *licenseFingerprintJob) middleware.SchedulerOutcome {
+	if reloader != nil {
+		reloader.reload()
+	}
+	if fp == nil {
+		return middleware.SchedulerSuccess
+	}
+	tickCtx, cancel := context.WithTimeout(ctx, licenseClockTickTimeout)
+	defer cancel()
+	if err := fp.observe(tickCtx); err != nil {
+		return middleware.SchedulerFailure
+	}
+	return middleware.SchedulerSuccess
 }

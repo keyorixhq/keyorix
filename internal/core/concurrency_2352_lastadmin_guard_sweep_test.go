@@ -41,6 +41,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/core"
+	"github.com/keyorixhq/keyorix/internal/core/coretests/kit"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
 	"github.com/keyorixhq/keyorix/internal/core/storage/storagetest"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
@@ -79,16 +80,20 @@ func raceTwoOps(opA, opB func() error) (errA, errB error) {
 
 func sqliteDB(t *testing.T, name string) *gorm.DB {
 	t.Helper()
-	dsn := "file:" + filepath.Join(t.TempDir(), name) + "?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"
+	path := filepath.Join(t.TempDir(), name)
+	// The schema is built once per test binary; this file starts as a copy of it.
+	kit.WriteMigratedSQLiteFileWith(t, sqlite.Open(":memory:"), "lastadmin-sweep-models", func(db *gorm.DB) error {
+		return db.AutoMigrate(
+			&models.User{}, &models.Session{}, &models.AuditEvent{}, &models.PendingAuditEvent{}, &models.PersonalAccessToken{},
+			&models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.UserRole{},
+			&models.Project{}, &models.Environment{},
+			&models.Group{}, &models.UserGroup{}, &models.GroupRole{},
+			&models.SecretNode{}, &models.ShareRecord{}, &models.AccessRequest{}, &models.SecretACL{},
+		)
+	}, path)
+	dsn := "file:" + path + "?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(
-		&models.User{}, &models.Session{}, &models.AuditEvent{}, &models.PendingAuditEvent{}, &models.PersonalAccessToken{},
-		&models.Role{}, &models.Permission{}, &models.RolePermission{}, &models.UserRole{},
-		&models.Project{}, &models.Environment{},
-		&models.Group{}, &models.UserGroup{}, &models.GroupRole{},
-		&models.SecretNode{}, &models.ShareRecord{}, &models.AccessRequest{}, &models.SecretACL{},
-	))
 	require.NoError(t, db.Create(&models.Permission{ID: 1, Name: "roles.assign"}).Error)
 	return db
 }

@@ -1,0 +1,2 @@
+### Internal
+- **SBOM generator updated.** The release tooling (`keyorix-ci-tools`) now uses `@cyclonedx/cdxgen` 12.9.4, and overrides `tar`, `glob`, `minimatch`, `domutils`, `css-what` and `qs` to patched releases, so `npm audit` on the root lockfile reports no advisories (it reported 15). The frontend SBOM it produces is unchanged: same 126 components, hashes, scopes, licenses and dependency graph; only the generator's own version string differs.

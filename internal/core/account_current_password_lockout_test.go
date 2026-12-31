@@ -19,13 +19,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
-	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/core/coretests/kit"
 	"github.com/keyorixhq/keyorix/internal/faultstorage"
-	"github.com/keyorixhq/keyorix/internal/i18n"
-	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
-	"github.com/keyorixhq/keyorix/internal/storage/store"
 )
 
 const (
@@ -37,21 +34,15 @@ const (
 // account, alice (ID 1, no second factor), and the login lockout at 3 attempts.
 func newCurrentPasswordCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 	t.Helper()
-	require.NoError(t, i18n.Initialize(&config.Config{
-		Locale: config.LocaleConfig{Language: "en", FallbackLanguage: "en"},
-	}))
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1) // ":memory:" is per connection
-	require.NoError(t, kxstorage.MigrateExisting(db))
+	// The schema is migrated once per test binary; this world gets a private copy.
+	st := kit.MigratedSQLite(t, sqlite.Open(":memory:"))
+	db := st.DB()
 	hash, err := bcrypt.GenerateFromPassword([]byte(curPwOld), int(bcryptCost.Load()))
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "alice", UsernameFolded: "alice",
 		Email: "alice@old.example", EmailFolded: "alice@old.example",
 		PasswordHash: string(hash), AccountState: AccountActive, IsActive: true}).Error)
-	c := NewKeyorixCore(store.NewLocalStorage(db))
+	c := NewKeyorixCore(st)
 	c.SetLoginLockoutPolicy(postVerdictParityPolicy) // 3 attempts / 1h window
 	return c, db
 }

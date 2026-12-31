@@ -915,14 +915,31 @@ func (c *KeyorixCore) LogSetupConsumeFailure(ctx context.Context, ip string, err
 
 // LogSetupConsumeError writes setup_token.consume_error (Success=false): the
 // token was valid and a storage fault refused the consume (ErrSetupPostVerdict).
-// The link still works and nothing was granted; a password-setup consume may have
-// ended the account's PATs and sessions first (its owed user.credentials_revoked
-// row says so, #4718). The client got exactly the dead-link answer, so only this
-// event tells the two apart.
+// Usually the link still works and nothing was granted; a password-setup consume
+// may have ended the account's PATs and sessions first (its owed
+// user.credentials_revoked row says so, #4718). Two password-setup outcomes say
+// otherwise and the message follows them: the grant committed and only its
+// session went undelivered (ErrSetupAppliedSessionUndelivered), or whether it
+// committed is unknown (ErrSetupOutcomeUnknown). The client got exactly the
+// dead-link answer, so only this event tells them apart.
 func (c *KeyorixCore) LogSetupConsumeError(ctx context.Context, ip string, err error) {
 	log.Printf("SECURITY: setup_token.consume_error from %s: %v", ip, err)
 	c.writeAuditEventFailed(ctx, "setup_token.consume_error", nil, nil, ip,
-		"setup link consume failed AFTER the token was validated (nothing granted, the link still works; the account's PATs and sessions may have been ended, see user.credentials_revoked)")
+		setupConsumeErrorMessage(errors.Is(err, ErrSetupAppliedSessionUndelivered), errors.Is(err, ErrSetupOutcomeUnknown)))
+}
+
+// setupConsumeErrorMessage is setup_token.consume_error's fixed message for a
+// consume that applied (ErrSetupAppliedSessionUndelivered) or may have applied
+// (ErrSetupOutcomeUnknown): it never says "nothing granted" of either. It takes
+// the verdicts, not the error, so no error text reaches the row.
+func setupConsumeErrorMessage(applied, unknown bool) string {
+	switch {
+	case applied:
+		return "setup link consume applied AFTER a storage error (the link is spent and the new password is set), but the client was gone and the new session was deleted undelivered (see auth.undelivered_session_revoked)"
+	case unknown:
+		return "setup link consume failed AFTER the token was validated, and whether the new password was set and the link spent is unknown (no session was delivered; see auth.undelivered_session_unresolved)"
+	}
+	return "setup link consume failed AFTER the token was validated (nothing granted, the link still works; the account's PATs and sessions may have been ended, see user.credentials_revoked)"
 }
 
 // LogAuthLogout writes an auth.logout audit event.

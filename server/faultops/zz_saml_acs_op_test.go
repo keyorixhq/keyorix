@@ -255,6 +255,9 @@ func init() {
 				return opResult{}, err
 			}
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			// The browser that began the login holds the binding cookie (BeginSAML sets it
+			// with the RelayState as its value); this op plays that browser.
+			req.AddCookie(&http.Cookie{Name: "kx_sso_bind", Value: st.relayState})
 			// CompleteSAML always 302s to the SPA completion page regardless of outcome
 			// (error vs success is signaled in the URL FRAGMENT, not the status code —
 			// mirrors CompleteSSO's identical redirectFragment pattern), and the

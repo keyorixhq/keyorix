@@ -13,7 +13,9 @@ describe('SdksPage', () => {
         expect(
             screen.getByText('curl -L https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh')
         ).toBeInTheDocument();
-        expect(screen.getByText('keyorix login --server http://your-server:8080 --username admin')).toBeInTheDocument();
+        expect(
+            screen.getByText('keyorix login --server https://your-server:8080 --username admin')
+        ).toBeInTheDocument();
         expect(
             screen.getByText(/keyorix secret create --name db-password --from-file \.\/db-password\.txt/)
         ).toBeInTheDocument();
@@ -24,14 +26,28 @@ describe('SdksPage', () => {
         expect(screen.getByRole('link', { name: 'Personal Access Token' })).toHaveAttribute('href', '/profile');
     });
 
-    it('renders install commands and usage snippets for Go, Python, and Node.js', () => {
+    it('renders install commands and usage snippets for Go, Python, Node.js and Java', () => {
         render(<SdksPage />);
-        expect(screen.getByText('go get github.com/keyorixhq/keyorix-go')).toBeInTheDocument();
+        expect(screen.getByText('go get github.com/keyorixhq/keyorix-sdks/go')).toBeInTheDocument();
         expect(screen.getByText('pip install keyorix')).toBeInTheDocument();
-        expect(screen.getByText('npm install keyorix')).toBeInTheDocument();
-        expect(screen.getByText(/client\.GetSecret/)).toBeInTheDocument();
-        expect(screen.getByText(/client\.get_secret/)).toBeInTheDocument();
-        expect(screen.getByText(/client\.getSecret/)).toBeInTheDocument();
+        expect(screen.getByText(/npm install \.\/keyorixhq-sdk-\*\.tgz/)).toBeInTheDocument();
+        expect(screen.getByText(/mvn -f keyorix-sdks\/java install -DskipTests/)).toBeInTheDocument();
+        expect(screen.getByText(/client\.GetSecretIn\(/)).toBeInTheDocument();
+        expect(screen.getByText(/client\.get_secret_in\(/)).toBeInTheDocument();
+        expect(screen.getAllByText(/client\.getSecretIn\(/)).toHaveLength(2);
+    });
+
+    it('links the machine identity steps, the SDK repository and the SDK guide', () => {
+        render(<SdksPage />);
+        expect(screen.getByRole('link', { name: 'your project' })).toHaveAttribute('href', '/projects');
+        expect(screen.getByRole('link', { name: 'keyorix-sdks' })).toHaveAttribute(
+            'href',
+            'https://github.com/keyorixhq/keyorix-sdks'
+        );
+        expect(screen.getByRole('link', { name: 'SDK guide' })).toHaveAttribute(
+            'href',
+            'https://github.com/keyorixhq/keyorix/blob/main/docs/sdks.md'
+        );
     });
 
     it('links to the live Swagger/OpenAPI reference', () => {

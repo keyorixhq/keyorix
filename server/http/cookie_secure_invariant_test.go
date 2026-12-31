@@ -121,7 +121,7 @@ func TestCookieSecureInvariant_OnlySessionCookieFileBuildsCookies(t *testing.T) 
 			uniq = append(uniq, n)
 		}
 	}
-	assert.Equal(t, []string{"AdminSessionCookieName", "CSRFCookieName", "SessionCookieName"}, uniq,
+	assert.Equal(t, []string{"AdminSessionCookieName", "CSRFCookieName", "SSOBindCookieName", "SessionCookieName"}, uniq,
 		"cookie set changed: add the new cookie to TestSessionCookies_SecureBehindTrustedProxy's flows, then update this list")
 	assert.Equal(t, "kx_session", middleware.SessionCookieName)
 }

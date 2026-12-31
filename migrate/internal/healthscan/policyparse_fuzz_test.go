@@ -49,7 +49,9 @@ func runWithWatchdog(t *testing.T, d time.Duration, label string, fn func()) {
 // token the regexes then see is not contiguous in raw. Such input is not a policy Vault
 // accepts, so the scanner is not wrong to extract it. It also checks the stripper itself only
 // ever deletes or blanks (never grows the input), so "extract-only" still has teeth: a token
-// absent from the stripped text, or a stripper that invented bytes, is reported.
+// absent from the stripped text, or a stripper that invented bytes, is reported. A Capability is
+// compared with capabilityInScannedText, because the scanner reads it from topLevelOnly(body), a
+// second transform that blanks nested-brace content to spaces.
 func policyContractViolation(raw string, blocks []PolicyPathBlock) string {
 	text := stripHCLComments(raw)
 	if len(text) > len(raw) {
@@ -60,12 +62,36 @@ func policyContractViolation(raw string, blocks []PolicyPathBlock) string {
 			return fmt.Sprintf("ParsePolicyHCL invented a Path %q not present in the comment-stripped text", b.Path)
 		}
 		for _, c := range b.Capabilities {
-			if !strings.Contains(text, c) {
+			if !capabilityInScannedText(text, c) {
 				return fmt.Sprintf("ParsePolicyHCL invented a capability %q not present in the comment-stripped text", c)
 			}
 		}
 	}
 	return ""
+}
+
+// capabilityInScannedText reports whether capability c can have been read from text, the
+// comment-stripped policy. Normally c is contiguous in text. ParsePolicyHCL, however, extracts
+// capabilities from topLevelOnly(body), which overwrites nested-brace content with spaces, and the
+// item regex pairs quotes without the string state topLevelOnly tracks, so on malformed input a
+// token can span a blanked region and carry spaces text does not have. Then every run of non-space
+// bytes of c must still occur in text, in order: a byte the scanner did not read is still reported.
+func capabilityInScannedText(text, c string) bool {
+	if strings.Contains(text, c) {
+		return true
+	}
+	rest := text
+	for seg := range strings.SplitSeq(c, " ") {
+		if seg == "" {
+			continue
+		}
+		i := strings.Index(rest, seg)
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len(seg):]
+	}
+	return true
 }
 
 func FuzzParsePolicyHCL(f *testing.F) {
@@ -84,6 +110,9 @@ func FuzzParsePolicyHCL(f *testing.F) {
 		// The deprecated policy shorthand, and a stanza that nests another path word.
 		`path "legacy/*" { policy = "sudo" }`,
 		`path "outer" { allowed_parameters = { "k" = [] } path "inner" { capabilities = ["read"] } }`,
+		// A nested map between an escaped quote and the next quote: topLevelOnly blanks it, the
+		// item regex still pairs the quotes across it.
+		`path "x" { capabilities = ["a\"b", {zz} , "c"] }`,
 	} {
 		f.Add([]byte(s))
 	}

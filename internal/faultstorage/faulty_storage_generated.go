@@ -22,6 +22,7 @@ func (w *FaultyStorage) AcknowledgeAnomalyAlert(ctx context.Context, id uint, ac
 			return injected
 		case KindEffectThenError:
 			_ = w.real.AcknowledgeAnomalyAlert(ctx, id, actorID, at)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -39,6 +40,7 @@ func (w *FaultyStorage) ActivateMFASecret(ctx context.Context, userID uint, secr
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ActivateMFASecret(ctx, userID, secretEnc)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -55,6 +57,7 @@ func (w *FaultyStorage) AddPasswordHistory(ctx context.Context, userID uint, has
 			return injected
 		case KindEffectThenError:
 			_ = w.real.AddPasswordHistory(ctx, userID, hash, at)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -71,6 +74,7 @@ func (w *FaultyStorage) AddUserToGroup(ctx context.Context, userID uint, groupID
 			return injected
 		case KindEffectThenError:
 			_ = w.real.AddUserToGroup(ctx, userID, groupID, projectID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -88,6 +92,7 @@ func (w *FaultyStorage) AdvanceWebAuthnCredentialCounter(ctx context.Context, cr
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.AdvanceWebAuthnCredentialCounter(ctx, credentialID, userID, newBlob, newSignCount, lastUsedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -105,6 +110,7 @@ func (w *FaultyStorage) ApproveRiskExceptionIfPending(ctx context.Context, e *mo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ApproveRiskExceptionIfPending(ctx, e)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -121,6 +127,7 @@ func (w *FaultyStorage) AssignMachineRole(ctx context.Context, machineID uint, r
 			return injected
 		case KindEffectThenError:
 			_ = w.real.AssignMachineRole(ctx, machineID, roleID, scope)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -137,6 +144,7 @@ func (w *FaultyStorage) AssignPermissionToRole(ctx context.Context, roleID uint,
 			return injected
 		case KindEffectThenError:
 			_ = w.real.AssignPermissionToRole(ctx, roleID, permissionID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -153,6 +161,7 @@ func (w *FaultyStorage) AssignRole(ctx context.Context, userID uint, roleID uint
 			return injected
 		case KindEffectThenError:
 			_ = w.real.AssignRole(ctx, userID, roleID, scope)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -169,6 +178,7 @@ func (w *FaultyStorage) AssignRoleToGroup(ctx context.Context, groupID uint, rol
 			return injected
 		case KindEffectThenError:
 			_ = w.real.AssignRoleToGroup(ctx, groupID, roleID, scope)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -185,6 +195,7 @@ func (w *FaultyStorage) AssignRoleToGroupWithExpiry(ctx context.Context, groupID
 			return injected
 		case KindEffectThenError:
 			_ = w.real.AssignRoleToGroupWithExpiry(ctx, groupID, roleID, scope, expiresAt)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -201,6 +212,7 @@ func (w *FaultyStorage) AssignRoleWithExpiry(ctx context.Context, userID uint, r
 			return injected
 		case KindEffectThenError:
 			_ = w.real.AssignRoleWithExpiry(ctx, userID, roleID, scope, expiresAt)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -219,6 +231,7 @@ func (w *FaultyStorage) AuditEntryHashByID(ctx context.Context, id uint) (string
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.AuditEntryHashByID(ctx, id)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -236,6 +249,7 @@ func (w *FaultyStorage) AuditRetentionStats(ctx context.Context) (*storage.Audit
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.AuditRetentionStats(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -253,6 +267,7 @@ func (w *FaultyStorage) BulkRevokeExpiredPATsByUser(ctx context.Context, userID 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.BulkRevokeExpiredPATsByUser(ctx, userID, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -270,6 +285,7 @@ func (w *FaultyStorage) CapMachineIdentityCredentialExpiry(ctx context.Context, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CapMachineIdentityCredentialExpiry(ctx, credentialID, capAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -287,6 +303,7 @@ func (w *FaultyStorage) CheckSharePermission(ctx context.Context, secretID uint,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CheckSharePermission(ctx, secretID, userID, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -304,6 +321,7 @@ func (w *FaultyStorage) ClaimPendingAuditEvent(ctx context.Context, id uint) (bo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ClaimPendingAuditEvent(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -321,6 +339,7 @@ func (w *FaultyStorage) ClaimUserExternalIDIfUnset(ctx context.Context, id uint,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ClaimUserExternalIDIfUnset(ctx, id, externalID, updatedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -337,6 +356,7 @@ func (w *FaultyStorage) CleanupExpiredSessions(ctx context.Context) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CleanupExpiredSessions(ctx)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -353,6 +373,7 @@ func (w *FaultyStorage) ClearProjectSecretOwnership(ctx context.Context, userID 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.ClearProjectSecretOwnership(ctx, userID, projectID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -370,6 +391,7 @@ func (w *FaultyStorage) ClearSessionSecondFactor(ctx context.Context, sessionID 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ClearSessionSecondFactor(ctx, sessionID, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -387,6 +409,7 @@ func (w *FaultyStorage) CommitAuditClosedSegment(ctx context.Context, q storage.
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CommitAuditClosedSegment(ctx, q)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -404,6 +427,7 @@ func (w *FaultyStorage) CompareAndSetSystemMetadata(ctx context.Context, key str
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CompareAndSetSystemMetadata(ctx, key, old, oldFound, value)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -421,6 +445,7 @@ func (w *FaultyStorage) ConsumeMFAChallenge(ctx context.Context, tokenHash strin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ConsumeMFAChallenge(ctx, tokenHash, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -438,6 +463,7 @@ func (w *FaultyStorage) ConsumeMFARecoveryCode(ctx context.Context, userID uint,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ConsumeMFARecoveryCode(ctx, userID, codeHash, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -455,6 +481,7 @@ func (w *FaultyStorage) ConsumeMFAStepUpGrant(ctx context.Context, userID uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ConsumeMFAStepUpGrant(ctx, userID, purpose, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -472,6 +499,7 @@ func (w *FaultyStorage) ConsumeSSOLoginState(ctx context.Context, state string) 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ConsumeSSOLoginState(ctx, state)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -489,6 +517,7 @@ func (w *FaultyStorage) ConsumeUndeliveredMFAStepUpGrants(ctx context.Context, u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ConsumeUndeliveredMFAStepUpGrants(ctx, userID, purpose, grantID, createdSince, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -506,6 +535,7 @@ func (w *FaultyStorage) ConsumeWebAuthnSession(ctx context.Context, tokenHash st
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ConsumeWebAuthnSession(ctx, tokenHash, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -523,6 +553,7 @@ func (w *FaultyStorage) CountActiveLeases(ctx context.Context, configID uint) (i
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountActiveLeases(ctx, configID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -540,6 +571,7 @@ func (w *FaultyStorage) CountDynamicSecretConfigsByClassification(ctx context.Co
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountDynamicSecretConfigsByClassification(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -557,6 +589,7 @@ func (w *FaultyStorage) CountExpiredPATs(ctx context.Context) (int, error) {
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountExpiredPATs(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -574,6 +607,7 @@ func (w *FaultyStorage) CountExpiringSecretsByProject(ctx context.Context, proje
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountExpiringSecretsByProject(ctx, projectIDs, expiresBefore)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -591,6 +625,7 @@ func (w *FaultyStorage) CountImpersonatedActions(ctx context.Context, actingAs u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountImpersonatedActions(ctx, actingAs, impersonator, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -608,6 +643,7 @@ func (w *FaultyStorage) CountMachineIdentitiesByClassification(ctx context.Conte
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountMachineIdentitiesByClassification(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -625,6 +661,7 @@ func (w *FaultyStorage) CountMachineIdentityCredentialsByClassification(ctx cont
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountMachineIdentityCredentialsByClassification(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -642,6 +679,7 @@ func (w *FaultyStorage) CountOrphanedSecretsByProject(ctx context.Context, proje
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountOrphanedSecretsByProject(ctx, projectIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -659,6 +697,7 @@ func (w *FaultyStorage) CountPendingAccessReviewItems(ctx context.Context, campa
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountPendingAccessReviewItems(ctx, campaignID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -676,6 +715,7 @@ func (w *FaultyStorage) CountPendingAuditEvents(ctx context.Context) (int64, err
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountPendingAuditEvents(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -693,6 +733,7 @@ func (w *FaultyStorage) CountProjectMembershipsByUsers(ctx context.Context, user
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountProjectMembershipsByUsers(ctx, userIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -710,6 +751,7 @@ func (w *FaultyStorage) CountRecentLoginAttempts(ctx context.Context, ip string,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountRecentLoginAttempts(ctx, ip, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -727,6 +769,7 @@ func (w *FaultyStorage) CountSecretReadsBySecretIDs(ctx context.Context, secretI
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountSecretReadsBySecretIDs(ctx, secretIDs, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -744,6 +787,7 @@ func (w *FaultyStorage) CountSecretsByEnvironment(ctx context.Context, envIDs []
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountSecretsByEnvironment(ctx, envIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -761,6 +805,7 @@ func (w *FaultyStorage) CountSetupTokensSince(ctx context.Context, purpose strin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountSetupTokensSince(ctx, purpose, email, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -778,6 +823,7 @@ func (w *FaultyStorage) CountSharesByGroups(ctx context.Context, groupIDs []uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountSharesByGroups(ctx, groupIDs, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -795,6 +841,7 @@ func (w *FaultyStorage) CountStaleMachineCredentials(ctx context.Context, thresh
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountStaleMachineCredentials(ctx, threshold)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -812,6 +859,7 @@ func (w *FaultyStorage) CountStaleMachineIdentitiesByProject(ctx context.Context
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountStaleMachineIdentitiesByProject(ctx, projectIDs, olderThan)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -829,6 +877,7 @@ func (w *FaultyStorage) CountStalePATs(ctx context.Context, threshold time.Time)
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountStalePATs(ctx, threshold)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -846,6 +895,7 @@ func (w *FaultyStorage) CountUnreadNotifications(ctx context.Context, userID uin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountUnreadNotifications(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -863,6 +913,7 @@ func (w *FaultyStorage) CountUnreadScopedNotifications(ctx context.Context, user
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountUnreadScopedNotifications(ctx, userID, scope)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -880,6 +931,7 @@ func (w *FaultyStorage) CountUnusedMFARecoveryCodes(ctx context.Context, userID 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountUnusedMFARecoveryCodes(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -897,6 +949,7 @@ func (w *FaultyStorage) CountUnusedSecretsByProject(ctx context.Context, project
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountUnusedSecretsByProject(ctx, projectIDs, notReadSince)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -914,6 +967,7 @@ func (w *FaultyStorage) CountWebAuthnCredentials(ctx context.Context, userID uin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CountWebAuthnCredentials(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -931,6 +985,7 @@ func (w *FaultyStorage) CreateAccessRequest(ctx context.Context, req *models.Acc
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateAccessRequest(ctx, req)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -947,6 +1002,7 @@ func (w *FaultyStorage) CreateAccessRequestApproval(ctx context.Context, a *mode
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateAccessRequestApproval(ctx, a)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -964,6 +1020,7 @@ func (w *FaultyStorage) CreateAccessReviewCampaign(ctx context.Context, c *model
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateAccessReviewCampaign(ctx, c)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -980,6 +1037,7 @@ func (w *FaultyStorage) CreateAccessReviewItems(ctx context.Context, items []*mo
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateAccessReviewItems(ctx, items)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -996,6 +1054,7 @@ func (w *FaultyStorage) CreateAlertEscalationPolicy(ctx context.Context, p *mode
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateAlertEscalationPolicy(ctx, p)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1012,6 +1071,7 @@ func (w *FaultyStorage) CreateAnomalyAlert(ctx context.Context, alert *models.An
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateAnomalyAlert(ctx, alert)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1028,6 +1088,7 @@ func (w *FaultyStorage) CreateAuditCheckpoint(ctx context.Context, cp *models.Au
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateAuditCheckpoint(ctx, cp)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1045,6 +1106,7 @@ func (w *FaultyStorage) CreateBreakGlassActivation(ctx context.Context, a *model
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateBreakGlassActivation(ctx, a)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1062,6 +1124,7 @@ func (w *FaultyStorage) CreateConnectRefGrant(ctx context.Context, grant *models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateConnectRefGrant(ctx, grant)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1079,6 +1142,7 @@ func (w *FaultyStorage) CreateConnectorProjectBinding(ctx context.Context, bindi
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateConnectorProjectBinding(ctx, binding)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1096,6 +1160,7 @@ func (w *FaultyStorage) CreateDynamicSecretConfig(ctx context.Context, c *models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateDynamicSecretConfig(ctx, c)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1113,6 +1178,7 @@ func (w *FaultyStorage) CreateDynamicSecretLease(ctx context.Context, l *models.
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateDynamicSecretLease(ctx, l)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1130,6 +1196,7 @@ func (w *FaultyStorage) CreateEnvironment(ctx context.Context, env *models.Envir
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateEnvironment(ctx, env)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1147,6 +1214,7 @@ func (w *FaultyStorage) CreateGroup(ctx context.Context, group *models.Group) (*
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateGroup(ctx, group)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1164,6 +1232,7 @@ func (w *FaultyStorage) CreateLegalHold(ctx context.Context, h *models.LegalHold
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateLegalHold(ctx, h)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1180,6 +1249,7 @@ func (w *FaultyStorage) CreateMFAChallenge(ctx context.Context, c *models.MFACha
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateMFAChallenge(ctx, c)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1196,6 +1266,7 @@ func (w *FaultyStorage) CreateMFARecoveryCodes(ctx context.Context, userID uint,
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateMFARecoveryCodes(ctx, userID, codeHashes)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1213,6 +1284,7 @@ func (w *FaultyStorage) CreateMFAResetRequest(ctx context.Context, r *models.MFA
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateMFAResetRequest(ctx, r)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1229,6 +1301,7 @@ func (w *FaultyStorage) CreateMFAStepUpGrant(ctx context.Context, grant *models.
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateMFAStepUpGrant(ctx, grant)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1246,6 +1319,7 @@ func (w *FaultyStorage) CreateMachineIdentity(ctx context.Context, m *models.Mac
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateMachineIdentity(ctx, m)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1263,6 +1337,7 @@ func (w *FaultyStorage) CreateMachineIdentityCredential(ctx context.Context, c *
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateMachineIdentityCredential(ctx, c)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1280,6 +1355,7 @@ func (w *FaultyStorage) CreateNotification(ctx context.Context, n *models.Notifi
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateNotification(ctx, n)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1296,6 +1372,7 @@ func (w *FaultyStorage) CreateNotificationChannel(ctx context.Context, ch *model
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateNotificationChannel(ctx, ch)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1313,6 +1390,7 @@ func (w *FaultyStorage) CreateOIDCBinding(ctx context.Context, b *models.Machine
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateOIDCBinding(ctx, b)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1329,6 +1407,7 @@ func (w *FaultyStorage) CreateOrUpdateSecretACL(ctx context.Context, acl *models
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateOrUpdateSecretACL(ctx, acl)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1345,6 +1424,7 @@ func (w *FaultyStorage) CreatePendingAuditEvent(ctx context.Context, p *models.P
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreatePendingAuditEvent(ctx, p)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1362,6 +1442,7 @@ func (w *FaultyStorage) CreatePermission(ctx context.Context, permission *models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreatePermission(ctx, permission)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1379,6 +1460,7 @@ func (w *FaultyStorage) CreatePersonalAccessToken(ctx context.Context, t *models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreatePersonalAccessToken(ctx, t)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1396,6 +1478,7 @@ func (w *FaultyStorage) CreateProject(ctx context.Context, project *models.Proje
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateProject(ctx, project)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1413,6 +1496,7 @@ func (w *FaultyStorage) CreateProjectInvitation(ctx context.Context, inv *models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateProjectInvitation(ctx, inv)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1430,6 +1514,7 @@ func (w *FaultyStorage) CreateProjectMembership(ctx context.Context, m *models.P
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateProjectMembership(ctx, m)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1446,6 +1531,7 @@ func (w *FaultyStorage) CreateRejectionReasonTemplate(ctx context.Context, t *mo
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateRejectionReasonTemplate(ctx, t)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1463,6 +1549,7 @@ func (w *FaultyStorage) CreateRiskException(ctx context.Context, e *models.RiskE
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateRiskException(ctx, e)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1480,6 +1567,7 @@ func (w *FaultyStorage) CreateRole(ctx context.Context, name identity.FoldedName
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateRole(ctx, name, description)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1496,6 +1584,7 @@ func (w *FaultyStorage) CreateRotationPolicy(ctx context.Context, p *models.Rota
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateRotationPolicy(ctx, p)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1512,6 +1601,7 @@ func (w *FaultyStorage) CreateSSOLoginState(ctx context.Context, s *models.SSOLo
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateSSOLoginState(ctx, s)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1529,6 +1619,7 @@ func (w *FaultyStorage) CreateSecret(ctx context.Context, secret *models.SecretN
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateSecret(ctx, secret, plaintextValue...)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1545,6 +1636,7 @@ func (w *FaultyStorage) CreateSecretAccessLog(ctx context.Context, log *models.S
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateSecretAccessLog(ctx, log)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1562,6 +1654,7 @@ func (w *FaultyStorage) CreateSecretDependency(ctx context.Context, d *models.Se
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateSecretDependency(ctx, d)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1579,6 +1672,7 @@ func (w *FaultyStorage) CreateSecretDependencyExclusive(ctx context.Context, d *
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateSecretDependencyExclusive(ctx, d)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1595,6 +1689,7 @@ func (w *FaultyStorage) CreateSecretTemplate(ctx context.Context, t *models.Secr
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateSecretTemplate(ctx, t)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1612,6 +1707,7 @@ func (w *FaultyStorage) CreateSecretVersion(ctx context.Context, version *models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateSecretVersion(ctx, version)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1628,6 +1724,7 @@ func (w *FaultyStorage) CreateSecretVersionComment(ctx context.Context, c *model
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateSecretVersionComment(ctx, c)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1645,6 +1742,7 @@ func (w *FaultyStorage) CreateSession(ctx context.Context, session *models.Sessi
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateSession(ctx, session)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1662,6 +1760,7 @@ func (w *FaultyStorage) CreateSetupToken(ctx context.Context, t *models.SetupTok
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateSetupToken(ctx, t)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1679,6 +1778,7 @@ func (w *FaultyStorage) CreateShareRecord(ctx context.Context, share *models.Sha
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateShareRecord(ctx, share)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1696,6 +1796,7 @@ func (w *FaultyStorage) CreateSoDPolicy(ctx context.Context, p *models.SoDPolicy
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateSoDPolicy(ctx, p)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1713,6 +1814,7 @@ func (w *FaultyStorage) CreateUser(ctx context.Context, user *models.User, plain
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateUser(ctx, user, plaintextPassword...)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1730,6 +1832,7 @@ func (w *FaultyStorage) CreateUserWithRoleGrants(ctx context.Context, user *mode
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.CreateUserWithRoleGrants(ctx, user, grants)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1746,6 +1849,7 @@ func (w *FaultyStorage) CreateWebAuthnCredential(ctx context.Context, c *models.
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateWebAuthnCredential(ctx, c)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1762,6 +1866,7 @@ func (w *FaultyStorage) CreateWebAuthnSession(ctx context.Context, s *models.Web
 			return injected
 		case KindEffectThenError:
 			_ = w.real.CreateWebAuthnSession(ctx, s)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1780,6 +1885,7 @@ func (w *FaultyStorage) DatabaseNow(ctx context.Context) (time.Time, bool, error
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.DatabaseNow(ctx)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -1797,6 +1903,7 @@ func (w *FaultyStorage) DecideMFAResetRequestIfPending(ctx context.Context, id u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.DecideMFAResetRequestIfPending(ctx, id, status, decidedBy, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1813,6 +1920,7 @@ func (w *FaultyStorage) DeleteAlertEscalationPolicy(ctx context.Context, id uint
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteAlertEscalationPolicy(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1830,6 +1938,7 @@ func (w *FaultyStorage) DeleteAnomalyAlertsBefore(ctx context.Context, ackBefore
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.DeleteAnomalyAlertsBefore(ctx, ackBefore, unackCeiling)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1848,6 +1957,7 @@ func (w *FaultyStorage) DeleteAuditLogsBefore(ctx context.Context, cutoff time.T
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.DeleteAuditLogsBefore(ctx, cutoff)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -1866,6 +1976,7 @@ func (w *FaultyStorage) DeleteClosedAccessReviewsBefore(ctx context.Context, bef
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.DeleteClosedAccessReviewsBefore(ctx, before)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -1882,6 +1993,7 @@ func (w *FaultyStorage) DeleteConnectRefGrant(ctx context.Context, id uint) erro
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteConnectRefGrant(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1898,6 +2010,7 @@ func (w *FaultyStorage) DeleteEnvironment(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteEnvironment(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1915,6 +2028,7 @@ func (w *FaultyStorage) DeleteExpiredBreakGlassBefore(ctx context.Context, befor
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.DeleteExpiredBreakGlassBefore(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1932,6 +2046,7 @@ func (w *FaultyStorage) DeleteExpiredRoleGrants(ctx context.Context, before time
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.DeleteExpiredRoleGrants(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1949,6 +2064,7 @@ func (w *FaultyStorage) DeleteExpiredShareRecords(ctx context.Context, before ti
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.DeleteExpiredShareRecords(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -1965,6 +2081,7 @@ func (w *FaultyStorage) DeleteGroup(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteGroup(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1981,6 +2098,7 @@ func (w *FaultyStorage) DeleteMFAForUser(ctx context.Context, userID uint) error
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteMFAForUser(ctx, userID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -1997,6 +2115,7 @@ func (w *FaultyStorage) DeleteMFARecoveryCodes(ctx context.Context, userID uint)
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteMFARecoveryCodes(ctx, userID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2013,6 +2132,7 @@ func (w *FaultyStorage) DeleteMFAStepUpGrantsFor(ctx context.Context, userID uin
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteMFAStepUpGrantsFor(ctx, userID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2029,6 +2149,7 @@ func (w *FaultyStorage) DeleteNotificationChannel(ctx context.Context, id uint) 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteNotificationChannel(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2045,6 +2166,7 @@ func (w *FaultyStorage) DeleteOIDCBinding(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteOIDCBinding(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2061,6 +2183,7 @@ func (w *FaultyStorage) DeleteProject(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteProject(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2078,6 +2201,7 @@ func (w *FaultyStorage) DeleteProjectIfEmpty(ctx context.Context, id uint) (int,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.DeleteProjectIfEmpty(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2094,6 +2218,7 @@ func (w *FaultyStorage) DeleteRejectionReasonTemplate(ctx context.Context, id ui
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteRejectionReasonTemplate(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2112,6 +2237,7 @@ func (w *FaultyStorage) DeleteResolvedAccessRequestsBefore(ctx context.Context, 
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.DeleteResolvedAccessRequestsBefore(ctx, before)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -2129,6 +2255,7 @@ func (w *FaultyStorage) DeleteRole(ctx context.Context, id uint) (storage.RoleDe
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.DeleteRole(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2145,6 +2272,7 @@ func (w *FaultyStorage) DeleteRotationPolicy(ctx context.Context, id uint) error
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteRotationPolicy(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2161,6 +2289,7 @@ func (w *FaultyStorage) DeleteSecret(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSecret(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2177,6 +2306,7 @@ func (w *FaultyStorage) DeleteSecretACL(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSecretACL(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2193,6 +2323,7 @@ func (w *FaultyStorage) DeleteSecretACLsByUserAndProject(ctx context.Context, us
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSecretACLsByUserAndProject(ctx, userID, projectID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2209,6 +2340,7 @@ func (w *FaultyStorage) DeleteSecretAccessSchedule(ctx context.Context, secretNo
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSecretAccessSchedule(ctx, secretNodeID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2225,6 +2357,7 @@ func (w *FaultyStorage) DeleteSecretDependency(ctx context.Context, id uint) err
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSecretDependency(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2241,6 +2374,7 @@ func (w *FaultyStorage) DeleteSecretTemplate(ctx context.Context, id uint) error
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSecretTemplate(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2257,6 +2391,7 @@ func (w *FaultyStorage) DeleteSecretVersionComment(ctx context.Context, secretID
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSecretVersionComment(ctx, secretID, versionID, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2273,6 +2408,7 @@ func (w *FaultyStorage) DeleteSession(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSession(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2289,6 +2425,7 @@ func (w *FaultyStorage) DeleteSessionsByFamily(ctx context.Context, familyID str
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSessionsByFamily(ctx, familyID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2305,6 +2442,7 @@ func (w *FaultyStorage) DeleteSessionsForUserExcept(ctx context.Context, userID 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSessionsForUserExcept(ctx, userID, exceptID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2321,6 +2459,7 @@ func (w *FaultyStorage) DeleteShareRecord(ctx context.Context, shareID uint) err
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteShareRecord(ctx, shareID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2337,6 +2476,7 @@ func (w *FaultyStorage) DeleteSoDPolicy(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteSoDPolicy(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2353,6 +2493,7 @@ func (w *FaultyStorage) DeleteUser(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteUser(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2369,6 +2510,7 @@ func (w *FaultyStorage) DeleteWebAuthnCredential(ctx context.Context, userID uin
 			return injected
 		case KindEffectThenError:
 			_ = w.real.DeleteWebAuthnCredential(ctx, userID, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2386,6 +2528,7 @@ func (w *FaultyStorage) DisableWebAuthnCredential(ctx context.Context, id uint) 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.DisableWebAuthnCredential(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2402,6 +2545,7 @@ func (w *FaultyStorage) EnforceSessionLimit(ctx context.Context, userID uint, ke
 			return injected
 		case KindEffectThenError:
 			_ = w.real.EnforceSessionLimit(ctx, userID, keep)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -2419,6 +2563,7 @@ func (w *FaultyStorage) ExtendDynamicSecretLeaseExpiry(ctx context.Context, leas
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ExtendDynamicSecretLeaseExpiry(ctx, leaseID, newExpiry)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2436,6 +2581,7 @@ func (w *FaultyStorage) GetAccessRequest(ctx context.Context, id uint) (*models.
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetAccessRequest(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2453,6 +2599,7 @@ func (w *FaultyStorage) GetAccessReviewCampaign(ctx context.Context, id uint) (*
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetAccessReviewCampaign(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2470,6 +2617,7 @@ func (w *FaultyStorage) GetAccessReviewItem(ctx context.Context, id uint) (*mode
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetAccessReviewItem(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2487,6 +2635,7 @@ func (w *FaultyStorage) GetActiveLegalHold(ctx context.Context) (*models.LegalHo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetActiveLegalHold(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2504,6 +2653,7 @@ func (w *FaultyStorage) GetActiveMFAChallenge(ctx context.Context, tokenHash str
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetActiveMFAChallenge(ctx, tokenHash, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2521,6 +2671,7 @@ func (w *FaultyStorage) GetActiveMFAStepUpGrant(ctx context.Context, userID uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetActiveMFAStepUpGrant(ctx, userID, purpose, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2538,6 +2689,7 @@ func (w *FaultyStorage) GetActiveProjectMembership(ctx context.Context, projectI
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetActiveProjectMembership(ctx, projectID, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2555,6 +2707,7 @@ func (w *FaultyStorage) GetAlertEscalationPolicy(ctx context.Context, id uint) (
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetAlertEscalationPolicy(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2572,6 +2725,7 @@ func (w *FaultyStorage) GetAnomalyConfig(ctx context.Context) (*models.AnomalyCo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetAnomalyConfig(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2590,6 +2744,7 @@ func (w *FaultyStorage) GetAuditLogs(ctx context.Context, filter *storage.AuditF
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.GetAuditLogs(ctx, filter)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -2607,6 +2762,7 @@ func (w *FaultyStorage) GetBillingReport(ctx context.Context, from time.Time, to
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetBillingReport(ctx, from, to, projectIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2624,6 +2780,7 @@ func (w *FaultyStorage) GetBreakGlassActivation(ctx context.Context, id uint) (*
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetBreakGlassActivation(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2641,6 +2798,7 @@ func (w *FaultyStorage) GetConnectorProjectBinding(ctx context.Context, connecto
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetConnectorProjectBinding(ctx, connector)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2658,6 +2816,7 @@ func (w *FaultyStorage) GetDistinctActiveUserIDs(ctx context.Context, since time
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetDistinctActiveUserIDs(ctx, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2675,6 +2834,7 @@ func (w *FaultyStorage) GetDynamicSecretConfig(ctx context.Context, id uint) (*m
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetDynamicSecretConfig(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2692,6 +2852,7 @@ func (w *FaultyStorage) GetDynamicSecretLease(ctx context.Context, leaseID strin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetDynamicSecretLease(ctx, leaseID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2709,6 +2870,7 @@ func (w *FaultyStorage) GetEnvironment(ctx context.Context, id uint) (*models.En
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetEnvironment(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2726,6 +2888,7 @@ func (w *FaultyStorage) GetGroup(ctx context.Context, id uint) (*models.Group, e
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetGroup(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2743,6 +2906,7 @@ func (w *FaultyStorage) GetGroupNamesByIDs(ctx context.Context, ids []uint) (map
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetGroupNamesByIDs(ctx, ids)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2760,6 +2924,7 @@ func (w *FaultyStorage) GetGroupRoleGrants(ctx context.Context, groupID uint) ([
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetGroupRoleGrants(ctx, groupID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2777,6 +2942,7 @@ func (w *FaultyStorage) GetGroupRoles(ctx context.Context, groupID uint) ([]*mod
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetGroupRoles(ctx, groupID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2794,6 +2960,7 @@ func (w *FaultyStorage) GetLatestClosedAccessReviewCampaign(ctx context.Context,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetLatestClosedAccessReviewCampaign(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2811,6 +2978,7 @@ func (w *FaultyStorage) GetLatestSecretVersion(ctx context.Context, secretID uin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetLatestSecretVersion(ctx, secretID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2828,6 +2996,7 @@ func (w *FaultyStorage) GetMFAResetRequest(ctx context.Context, id uint) (*model
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMFAResetRequest(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2845,6 +3014,7 @@ func (w *FaultyStorage) GetMFASecret(ctx context.Context, userID uint) (*models.
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMFASecret(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2862,6 +3032,7 @@ func (w *FaultyStorage) GetMachineByOIDCSubject(ctx context.Context, issuer stri
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMachineByOIDCSubject(ctx, issuer, subject)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2879,6 +3050,7 @@ func (w *FaultyStorage) GetMachineIdentity(ctx context.Context, id uint) (*model
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMachineIdentity(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2896,6 +3068,7 @@ func (w *FaultyStorage) GetMachineIdentityCredentialByHash(ctx context.Context, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMachineIdentityCredentialByHash(ctx, hash)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2913,6 +3086,7 @@ func (w *FaultyStorage) GetMachineIdentityCredentialByID(ctx context.Context, id
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMachineIdentityCredentialByID(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2931,6 +3105,7 @@ func (w *FaultyStorage) GetMachineIdentityCredentialWithIdentityStateByHash(ctx 
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.GetMachineIdentityCredentialWithIdentityStateByHash(ctx, hash)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -2948,6 +3123,7 @@ func (w *FaultyStorage) GetMachineIdentityNamesByIDs(ctx context.Context, ids []
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMachineIdentityNamesByIDs(ctx, ids)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2965,6 +3141,7 @@ func (w *FaultyStorage) GetMachineRoleIDsAt(ctx context.Context, machineID uint,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMachineRoleIDsAt(ctx, machineID, scope)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2982,6 +3159,7 @@ func (w *FaultyStorage) GetMachineRoleScopes(ctx context.Context, machineID uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMachineRoleScopes(ctx, machineID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -2999,6 +3177,7 @@ func (w *FaultyStorage) GetMachineRoles(ctx context.Context, machineID uint) ([]
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetMachineRoles(ctx, machineID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3016,6 +3195,7 @@ func (w *FaultyStorage) GetNotificationChannel(ctx context.Context, id uint) (*m
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetNotificationChannel(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3033,6 +3213,7 @@ func (w *FaultyStorage) GetNotificationChannelByName(ctx context.Context, name s
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetNotificationChannelByName(ctx, name)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3050,6 +3231,7 @@ func (w *FaultyStorage) GetOIDCBindingByID(ctx context.Context, id uint) (*model
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetOIDCBindingByID(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3067,6 +3249,7 @@ func (w *FaultyStorage) GetOpenAccessReviewCampaign(ctx context.Context, project
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetOpenAccessReviewCampaign(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3084,6 +3267,7 @@ func (w *FaultyStorage) GetPermission(ctx context.Context, id uint) (*models.Per
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetPermission(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3101,6 +3285,7 @@ func (w *FaultyStorage) GetPersonalAccessTokenByHash(ctx context.Context, hash s
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetPersonalAccessTokenByHash(ctx, hash)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3118,6 +3303,7 @@ func (w *FaultyStorage) GetPersonalAccessTokenByID(ctx context.Context, id uint)
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetPersonalAccessTokenByID(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3136,6 +3322,7 @@ func (w *FaultyStorage) GetPersonalAccessTokenWithOwnerByHash(ctx context.Contex
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.GetPersonalAccessTokenWithOwnerByHash(ctx, hash)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -3153,6 +3340,7 @@ func (w *FaultyStorage) GetPreviousCompliancePostureSnapshot(ctx context.Context
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetPreviousCompliancePostureSnapshot(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3170,6 +3358,7 @@ func (w *FaultyStorage) GetPreviousDeploymentStatsSnapshot(ctx context.Context) 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetPreviousDeploymentStatsSnapshot(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3187,6 +3376,7 @@ func (w *FaultyStorage) GetPreviousStatsSnapshot(ctx context.Context, userID uin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetPreviousStatsSnapshot(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3204,6 +3394,7 @@ func (w *FaultyStorage) GetProject(ctx context.Context, id uint) (*models.Projec
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetProject(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3221,6 +3412,7 @@ func (w *FaultyStorage) GetProjectByName(ctx context.Context, name string) (*mod
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetProjectByName(ctx, name)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3238,6 +3430,7 @@ func (w *FaultyStorage) GetProjectInvitation(ctx context.Context, id uint) (*mod
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetProjectInvitation(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3255,6 +3448,7 @@ func (w *FaultyStorage) GetProjectMembership(ctx context.Context, id uint) (*mod
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetProjectMembership(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3272,6 +3466,7 @@ func (w *FaultyStorage) GetProjectUsageStats(ctx context.Context, projectIDs []u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetProjectUsageStats(ctx, projectIDs, windowDays)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3290,6 +3485,7 @@ func (w *FaultyStorage) GetRecoveryKeyRecord(ctx context.Context) (*models.Recov
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.GetRecoveryKeyRecord(ctx)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -3307,6 +3503,7 @@ func (w *FaultyStorage) GetRiskException(ctx context.Context, id uint) (*models.
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetRiskException(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3324,6 +3521,7 @@ func (w *FaultyStorage) GetRole(ctx context.Context, id uint) (*models.Role, err
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetRole(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3341,6 +3539,7 @@ func (w *FaultyStorage) GetRoleByName(ctx context.Context, name string) (*models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetRoleByName(ctx, name)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3358,6 +3557,7 @@ func (w *FaultyStorage) GetRoleByNameFolded(ctx context.Context, name string) (*
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetRoleByNameFolded(ctx, name)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3375,6 +3575,7 @@ func (w *FaultyStorage) GetRolePermissions(ctx context.Context, roleID uint) ([]
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetRolePermissions(ctx, roleID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3392,6 +3593,7 @@ func (w *FaultyStorage) GetRotationPolicy(ctx context.Context, id uint) (*models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetRotationPolicy(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3409,6 +3611,7 @@ func (w *FaultyStorage) GetRotationPolicyBySecret(ctx context.Context, secretID 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetRotationPolicyBySecret(ctx, secretID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3426,6 +3629,7 @@ func (w *FaultyStorage) GetSecret(ctx context.Context, id uint) (*models.SecretN
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecret(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3443,6 +3647,7 @@ func (w *FaultyStorage) GetSecretACL(ctx context.Context, secretID uint, userID 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretACL(ctx, secretID, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3460,6 +3665,7 @@ func (w *FaultyStorage) GetSecretAccessSchedule(ctx context.Context, secretNodeI
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretAccessSchedule(ctx, secretNodeID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3477,6 +3683,7 @@ func (w *FaultyStorage) GetSecretAncestors(ctx context.Context, nodeID uint) ([]
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretAncestors(ctx, nodeID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3494,6 +3701,7 @@ func (w *FaultyStorage) GetSecretByName(ctx context.Context, name string, projec
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretByName(ctx, name, projectID, environmentID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3511,6 +3719,7 @@ func (w *FaultyStorage) GetSecretDependency(ctx context.Context, id uint) (*mode
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretDependency(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3528,6 +3737,7 @@ func (w *FaultyStorage) GetSecretIncludingDeleted(ctx context.Context, id uint) 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretIncludingDeleted(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3545,6 +3755,7 @@ func (w *FaultyStorage) GetSecretReadCounts(ctx context.Context, secretID uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretReadCounts(ctx, secretID, since, until, limit)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3562,6 +3773,7 @@ func (w *FaultyStorage) GetSecretScheduleAndLatestVersion(ctx context.Context, s
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretScheduleAndLatestVersion(ctx, secretNodeID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3579,6 +3791,7 @@ func (w *FaultyStorage) GetSecretTags(ctx context.Context, secretID uint) ([]str
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretTags(ctx, secretID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3596,6 +3809,7 @@ func (w *FaultyStorage) GetSecretTagsBySecretIDs(ctx context.Context, ids []uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretTagsBySecretIDs(ctx, ids)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3613,6 +3827,7 @@ func (w *FaultyStorage) GetSecretTemplate(ctx context.Context, id uint) (*models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretTemplate(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3630,6 +3845,7 @@ func (w *FaultyStorage) GetSecretTemplateByName(ctx context.Context, name string
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretTemplateByName(ctx, name)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3647,6 +3863,7 @@ func (w *FaultyStorage) GetSecretVersions(ctx context.Context, secretID uint) ([
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretVersions(ctx, secretID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3664,6 +3881,7 @@ func (w *FaultyStorage) GetSecretsByIDs(ctx context.Context, ids []uint) ([]*mod
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSecretsByIDs(ctx, ids)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3681,6 +3899,7 @@ func (w *FaultyStorage) GetSession(ctx context.Context, token string) (*models.S
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSession(ctx, token)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3698,6 +3917,7 @@ func (w *FaultyStorage) GetSessionAny(ctx context.Context, token string) (*model
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSessionAny(ctx, token)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3715,6 +3935,7 @@ func (w *FaultyStorage) GetSessionAuthLiveness(ctx context.Context, userID uint,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSessionAuthLiveness(ctx, userID, sessionID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3732,6 +3953,7 @@ func (w *FaultyStorage) GetSessionByID(ctx context.Context, id uint) (*models.Se
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSessionByID(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3749,6 +3971,7 @@ func (w *FaultyStorage) GetSetupTokenByHash(ctx context.Context, hash string) (*
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSetupTokenByHash(ctx, hash)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3766,6 +3989,7 @@ func (w *FaultyStorage) GetSetupTokenByID(ctx context.Context, id uint) (*models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSetupTokenByID(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3783,6 +4007,7 @@ func (w *FaultyStorage) GetShareRecord(ctx context.Context, shareID uint) (*mode
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetShareRecord(ctx, shareID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3800,6 +4025,7 @@ func (w *FaultyStorage) GetSoDPolicy(ctx context.Context, id uint) (*models.SoDP
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetSoDPolicy(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3817,6 +4043,7 @@ func (w *FaultyStorage) GetStats(ctx context.Context) (*storage.StorageStats, er
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetStats(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3835,6 +4062,7 @@ func (w *FaultyStorage) GetSystemMetadata(ctx context.Context, key string) (stri
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.GetSystemMetadata(ctx, key)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -3852,6 +4080,7 @@ func (w *FaultyStorage) GetUnreadNotification(ctx context.Context, userID uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUnreadNotification(ctx, userID, nType, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3869,6 +4098,7 @@ func (w *FaultyStorage) GetUser(ctx context.Context, id uint) (*models.User, err
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUser(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3886,6 +4116,7 @@ func (w *FaultyStorage) GetUserBriefsByIDs(ctx context.Context, ids []uint) (map
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserBriefsByIDs(ctx, ids)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3903,6 +4134,7 @@ func (w *FaultyStorage) GetUserByEmail(ctx context.Context, email string) (*mode
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserByEmail(ctx, email)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3920,6 +4152,7 @@ func (w *FaultyStorage) GetUserByExternalID(ctx context.Context, externalID stri
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserByExternalID(ctx, externalID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3937,6 +4170,7 @@ func (w *FaultyStorage) GetUserBySSOOwner(ctx context.Context, provider string, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserBySSOOwner(ctx, provider, subject)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3954,6 +4188,7 @@ func (w *FaultyStorage) GetUserByUsername(ctx context.Context, username string) 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserByUsername(ctx, username)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3971,6 +4206,7 @@ func (w *FaultyStorage) GetUserGroupPermissions(ctx context.Context, userID uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserGroupPermissions(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -3988,6 +4224,7 @@ func (w *FaultyStorage) GetUserGroupRoleIDsAt(ctx context.Context, userID uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserGroupRoleIDsAt(ctx, userID, scope)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4005,6 +4242,7 @@ func (w *FaultyStorage) GetUserGroups(ctx context.Context, userID uint) ([]*mode
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserGroups(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4022,6 +4260,7 @@ func (w *FaultyStorage) GetUserGroupsAt(ctx context.Context, userID uint, scope 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserGroupsAt(ctx, userID, scope)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4039,6 +4278,7 @@ func (w *FaultyStorage) GetUserPermissions(ctx context.Context, userID uint) ([]
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserPermissions(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4056,6 +4296,7 @@ func (w *FaultyStorage) GetUserRoleIDsAt(ctx context.Context, userID uint, scope
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserRoleIDsAt(ctx, userID, scope)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4073,6 +4314,7 @@ func (w *FaultyStorage) GetUserRoleIDsExact(ctx context.Context, userID uint, sc
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserRoleIDsExact(ctx, userID, scope)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4090,6 +4332,7 @@ func (w *FaultyStorage) GetUserRoleScopes(ctx context.Context, userID uint) ([]s
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserRoleScopes(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4107,6 +4350,7 @@ func (w *FaultyStorage) GetUserRoleScopesByUserIDs(ctx context.Context, userIDs 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserRoleScopesByUserIDs(ctx, userIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4124,6 +4368,7 @@ func (w *FaultyStorage) GetUserRoles(ctx context.Context, userID uint) ([]*model
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUserRoles(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4141,6 +4386,7 @@ func (w *FaultyStorage) GetUsernamesByIDs(ctx context.Context, ids []uint) (map[
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetUsernamesByIDs(ctx, ids)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4158,6 +4404,7 @@ func (w *FaultyStorage) GetWebAuthnCredentialByCredID(ctx context.Context, crede
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.GetWebAuthnCredentialByCredID(ctx, credentialID, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4175,6 +4422,7 @@ func (w *FaultyStorage) HasUnreadNotification(ctx context.Context, userID uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.HasUnreadNotification(ctx, userID, nType, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4191,6 +4439,7 @@ func (w *FaultyStorage) HealthCheck(ctx context.Context) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.HealthCheck(ctx)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -4207,6 +4456,7 @@ func (w *FaultyStorage) IncrementSecretReadCount(ctx context.Context, versionID 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.IncrementSecretReadCount(ctx, versionID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -4224,6 +4474,7 @@ func (w *FaultyStorage) IsGroupProjectScoped(ctx context.Context, groupID uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.IsGroupProjectScoped(ctx, groupID, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4241,6 +4492,7 @@ func (w *FaultyStorage) IsProjectMember(ctx context.Context, userID uint, projec
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.IsProjectMember(ctx, userID, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4258,6 +4510,7 @@ func (w *FaultyStorage) LastUserRoleManagementActivity(ctx context.Context, proj
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LastUserRoleManagementActivity(ctx, projectID, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4275,6 +4528,7 @@ func (w *FaultyStorage) LastUserSecretActivity(ctx context.Context, projectID ui
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LastUserSecretActivity(ctx, projectID, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4292,6 +4546,7 @@ func (w *FaultyStorage) LastUserSecretDeletionActivity(ctx context.Context, proj
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LastUserSecretDeletionActivity(ctx, projectID, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4309,6 +4564,7 @@ func (w *FaultyStorage) LastUserSecretReadActivity(ctx context.Context, projectI
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LastUserSecretReadActivity(ctx, projectID, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4326,6 +4582,7 @@ func (w *FaultyStorage) LastUserSecretWriteActivity(ctx context.Context, project
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LastUserSecretWriteActivity(ctx, projectID, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4343,6 +4600,7 @@ func (w *FaultyStorage) LatestAuditCheckpoint(ctx context.Context) (*models.Audi
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LatestAuditCheckpoint(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4360,6 +4618,7 @@ func (w *FaultyStorage) ListAccessRequestApprovals(ctx context.Context, requestI
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAccessRequestApprovals(ctx, requestID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4377,6 +4636,7 @@ func (w *FaultyStorage) ListAccessRequests(ctx context.Context, projectID uint) 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAccessRequests(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4394,6 +4654,7 @@ func (w *FaultyStorage) ListAccessRequestsByIDs(ctx context.Context, ids []uint)
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAccessRequestsByIDs(ctx, ids)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4411,6 +4672,7 @@ func (w *FaultyStorage) ListAccessReviewCampaigns(ctx context.Context, projectID
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAccessReviewCampaigns(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4428,6 +4690,7 @@ func (w *FaultyStorage) ListAccessReviewItems(ctx context.Context, campaignID ui
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAccessReviewItems(ctx, campaignID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4445,6 +4708,7 @@ func (w *FaultyStorage) ListActiveMachineIdentityCredentials(ctx context.Context
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListActiveMachineIdentityCredentials(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4462,6 +4726,7 @@ func (w *FaultyStorage) ListActivePersonalAccessTokens(ctx context.Context) ([]*
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListActivePersonalAccessTokens(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4479,6 +4744,7 @@ func (w *FaultyStorage) ListAdminBypassRoleIDs(ctx context.Context) ([]uint, err
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAdminBypassRoleIDs(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4496,6 +4762,7 @@ func (w *FaultyStorage) ListAlertEscalationPolicies(ctx context.Context) ([]mode
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAlertEscalationPolicies(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4513,6 +4780,7 @@ func (w *FaultyStorage) ListAllGroupRoleGrants(ctx context.Context) ([]*models.G
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAllGroupRoleGrants(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4530,6 +4798,7 @@ func (w *FaultyStorage) ListAllMachineIdentities(ctx context.Context) ([]*models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAllMachineIdentities(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4547,6 +4816,7 @@ func (w *FaultyStorage) ListAllUserGroupMemberships(ctx context.Context) ([]stor
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAllUserGroupMemberships(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4564,6 +4834,7 @@ func (w *FaultyStorage) ListAllUserRoleGrants(ctx context.Context) ([]*models.Us
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAllUserRoleGrants(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4581,6 +4852,7 @@ func (w *FaultyStorage) ListAnomalyAlerts(ctx context.Context, acknowledged *boo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAnomalyAlerts(ctx, acknowledged)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4598,6 +4870,7 @@ func (w *FaultyStorage) ListAuditCheckpoints(ctx context.Context, afterID uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListAuditCheckpoints(ctx, afterID, limit)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4615,6 +4888,7 @@ func (w *FaultyStorage) ListBreakGlassActivations(ctx context.Context, projectID
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListBreakGlassActivations(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4632,6 +4906,7 @@ func (w *FaultyStorage) ListCompliancePostureSnapshots(ctx context.Context, limi
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListCompliancePostureSnapshots(ctx, limit)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4649,6 +4924,7 @@ func (w *FaultyStorage) ListConnectRefGrants(ctx context.Context) ([]*models.Con
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListConnectRefGrants(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4666,6 +4942,7 @@ func (w *FaultyStorage) ListConnectRefGrantsByConnector(ctx context.Context, con
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListConnectRefGrantsByConnector(ctx, connector)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4683,6 +4960,7 @@ func (w *FaultyStorage) ListConnectorProjectBindings(ctx context.Context) ([]*mo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListConnectorProjectBindings(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4700,6 +4978,7 @@ func (w *FaultyStorage) ListDynamicSecretConfigs(ctx context.Context, projectID 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListDynamicSecretConfigs(ctx, projectID, environmentID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4717,6 +4996,7 @@ func (w *FaultyStorage) ListDynamicSecretLeases(ctx context.Context, configID ui
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListDynamicSecretLeases(ctx, configID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4734,6 +5014,7 @@ func (w *FaultyStorage) ListEnvironments(ctx context.Context) ([]*models.Environ
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListEnvironments(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4751,6 +5032,7 @@ func (w *FaultyStorage) ListEnvironmentsByProject(ctx context.Context, projectID
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListEnvironmentsByProject(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4768,6 +5050,7 @@ func (w *FaultyStorage) ListEnvironmentsByProjectIncludingDeleted(ctx context.Co
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListEnvironmentsByProjectIncludingDeleted(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4785,6 +5068,7 @@ func (w *FaultyStorage) ListExpiredActiveLeases(ctx context.Context, before time
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListExpiredActiveLeases(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4802,6 +5086,7 @@ func (w *FaultyStorage) ListExpiredPATsByUser(ctx context.Context, userID uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListExpiredPATsByUser(ctx, userID, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4819,6 +5104,7 @@ func (w *FaultyStorage) ListExpiringMachineCredentials(ctx context.Context, befo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListExpiringMachineCredentials(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4836,6 +5122,7 @@ func (w *FaultyStorage) ListExpiringPATs(ctx context.Context, before time.Time) 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListExpiringPATs(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4853,6 +5140,7 @@ func (w *FaultyStorage) ListExpiringUserRoles(ctx context.Context, before time.T
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListExpiringUserRoles(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4870,6 +5158,7 @@ func (w *FaultyStorage) ListGlobalAdminAssignmentsForUpdate(ctx context.Context,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListGlobalAdminAssignmentsForUpdate(ctx, adminRoleIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4887,6 +5176,7 @@ func (w *FaultyStorage) ListGroupMembers(ctx context.Context, groupID uint) ([]*
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListGroupMembers(ctx, groupID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4904,6 +5194,7 @@ func (w *FaultyStorage) ListGroupMembersAt(ctx context.Context, groupID uint, sc
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListGroupMembersAt(ctx, groupID, scope)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4921,6 +5212,7 @@ func (w *FaultyStorage) ListGroupMembersByGroupIDs(ctx context.Context, groupIDs
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListGroupMembersByGroupIDs(ctx, groupIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4938,6 +5230,7 @@ func (w *FaultyStorage) ListGroupRoleAssignments(ctx context.Context, groupID ui
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListGroupRoleAssignments(ctx, groupID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4955,6 +5248,7 @@ func (w *FaultyStorage) ListGroups(ctx context.Context) ([]*models.Group, error)
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListGroups(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -4973,6 +5267,7 @@ func (w *FaultyStorage) ListGroupsPage(ctx context.Context, offset int, pageSize
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.ListGroupsPage(ctx, offset, pageSize)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -4990,6 +5285,7 @@ func (w *FaultyStorage) ListHygieneTrendSnapshots(ctx context.Context, days int)
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListHygieneTrendSnapshots(ctx, days)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5007,6 +5303,7 @@ func (w *FaultyStorage) ListInactiveUsers(ctx context.Context, threshold time.Ti
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListInactiveUsers(ctx, threshold)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5024,6 +5321,7 @@ func (w *FaultyStorage) ListLiveLeasesIssuedBy(ctx context.Context, userID uint,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListLiveLeasesIssuedBy(ctx, userID, machineIdentityID, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5041,6 +5339,7 @@ func (w *FaultyStorage) ListLiveMachineCredentialsIssuedByUser(ctx context.Conte
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListLiveMachineCredentialsIssuedByUser(ctx, userID, projectID, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5059,6 +5358,7 @@ func (w *FaultyStorage) ListLiveSecretNamesByProject(ctx context.Context, projec
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.ListLiveSecretNamesByProject(ctx, projectIDs, limit)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -5076,6 +5376,7 @@ func (w *FaultyStorage) ListMFAResetRequests(ctx context.Context, pendingOnly bo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListMFAResetRequests(ctx, pendingOnly)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5093,6 +5394,7 @@ func (w *FaultyStorage) ListMachineCredentialUsageByMachineIDs(ctx context.Conte
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListMachineCredentialUsageByMachineIDs(ctx, machineIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5110,6 +5412,7 @@ func (w *FaultyStorage) ListMachineIdentities(ctx context.Context, projectID uin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListMachineIdentities(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5127,6 +5430,7 @@ func (w *FaultyStorage) ListMachineIdentityCredentials(ctx context.Context, mach
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListMachineIdentityCredentials(ctx, machineID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5144,6 +5448,7 @@ func (w *FaultyStorage) ListNotificationChannels(ctx context.Context) ([]*models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListNotificationChannels(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5161,6 +5466,7 @@ func (w *FaultyStorage) ListNotifications(ctx context.Context, userID uint, unre
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListNotifications(ctx, userID, unreadOnly, limit)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5178,6 +5484,7 @@ func (w *FaultyStorage) ListOIDCBindings(ctx context.Context, machineID uint) ([
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListOIDCBindings(ctx, machineID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5195,6 +5502,7 @@ func (w *FaultyStorage) ListOrphanedSecrets(ctx context.Context, projectID uint)
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListOrphanedSecrets(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5212,6 +5520,7 @@ func (w *FaultyStorage) ListPendingAuditEvents(ctx context.Context, afterID uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListPendingAuditEvents(ctx, afterID, limit)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5229,6 +5538,7 @@ func (w *FaultyStorage) ListPermissions(ctx context.Context) ([]*models.Permissi
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListPermissions(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5246,6 +5556,7 @@ func (w *FaultyStorage) ListPersonalAccessTokensByUser(ctx context.Context, user
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListPersonalAccessTokensByUser(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5263,6 +5574,7 @@ func (w *FaultyStorage) ListProjectInvitations(ctx context.Context, projectID ui
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListProjectInvitations(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5280,6 +5592,7 @@ func (w *FaultyStorage) ListProjectMachineRoleAssignments(ctx context.Context, p
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListProjectMachineRoleAssignments(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5297,6 +5610,7 @@ func (w *FaultyStorage) ListProjectMembers(ctx context.Context, projectID uint) 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListProjectMembers(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5314,6 +5628,7 @@ func (w *FaultyStorage) ListProjectMemberships(ctx context.Context, projectID ui
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListProjectMemberships(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5331,6 +5646,7 @@ func (w *FaultyStorage) ListProjectRoleAssignments(ctx context.Context, projectI
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListProjectRoleAssignments(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5348,6 +5664,7 @@ func (w *FaultyStorage) ListProjectSecretsForDrift(ctx context.Context, projectI
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListProjectSecretsForDrift(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5365,6 +5682,7 @@ func (w *FaultyStorage) ListProjects(ctx context.Context) ([]*models.Project, er
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListProjects(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5382,6 +5700,7 @@ func (w *FaultyStorage) ListProjectsWithCounts(ctx context.Context, includeDelet
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListProjectsWithCounts(ctx, includeDeleted)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5399,6 +5718,7 @@ func (w *FaultyStorage) ListRejectionReasonTemplates(ctx context.Context) ([]mod
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListRejectionReasonTemplates(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5416,6 +5736,7 @@ func (w *FaultyStorage) ListRiskExceptions(ctx context.Context, activeOnly bool)
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListRiskExceptions(ctx, activeOnly)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5433,6 +5754,7 @@ func (w *FaultyStorage) ListRoles(ctx context.Context) ([]*models.Role, error) {
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListRoles(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5450,6 +5772,7 @@ func (w *FaultyStorage) ListRotationPolicies(ctx context.Context, projectID *uin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListRotationPolicies(ctx, projectID, environmentID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5468,6 +5791,7 @@ func (w *FaultyStorage) ListSCIMManagedGroupsPage(ctx context.Context, offset in
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.ListSCIMManagedGroupsPage(ctx, offset, pageSize)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -5485,6 +5809,7 @@ func (w *FaultyStorage) ListScopedNotifications(ctx context.Context, userID uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListScopedNotifications(ctx, userID, scope, unreadOnly, limit)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5502,6 +5827,7 @@ func (w *FaultyStorage) ListSecretACLs(ctx context.Context, secretID uint) ([]*m
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSecretACLs(ctx, secretID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5519,6 +5845,7 @@ func (w *FaultyStorage) ListSecretACLsByUser(ctx context.Context, userID uint) (
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSecretACLsByUser(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5536,6 +5863,7 @@ func (w *FaultyStorage) ListSecretAccessLogs(ctx context.Context, secretID uint,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSecretAccessLogs(ctx, secretID, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5553,6 +5881,7 @@ func (w *FaultyStorage) ListSecretDependenciesForProject(ctx context.Context, pr
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSecretDependenciesForProject(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5570,6 +5899,7 @@ func (w *FaultyStorage) ListSecretDependenciesForProjectForUpdate(ctx context.Co
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSecretDependenciesForProjectForUpdate(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5587,6 +5917,7 @@ func (w *FaultyStorage) ListSecretIDsAccessedSince(ctx context.Context, since ti
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSecretIDsAccessedSince(ctx, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5604,6 +5935,7 @@ func (w *FaultyStorage) ListSecretTemplates(ctx context.Context) ([]*models.Secr
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSecretTemplates(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5621,6 +5953,7 @@ func (w *FaultyStorage) ListSecretVersionComments(ctx context.Context, secretID 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSecretVersionComments(ctx, secretID, versionID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5639,6 +5972,7 @@ func (w *FaultyStorage) ListSecrets(ctx context.Context, filter *storage.SecretF
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.ListSecrets(ctx, filter)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -5656,6 +5990,7 @@ func (w *FaultyStorage) ListSecretsWithQuota(ctx context.Context) ([]models.Secr
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSecretsWithQuota(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5673,6 +6008,7 @@ func (w *FaultyStorage) ListSessionTokenHashesByFamily(ctx context.Context, fami
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSessionTokenHashesByFamily(ctx, familyID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5690,6 +6026,7 @@ func (w *FaultyStorage) ListSessionTokenHashesForUser(ctx context.Context, userI
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSessionTokenHashesForUser(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5707,6 +6044,7 @@ func (w *FaultyStorage) ListSessionsByUser(ctx context.Context, userID uint) ([]
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSessionsByUser(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5724,6 +6062,7 @@ func (w *FaultyStorage) ListSharedSecrets(ctx context.Context, userID uint, now 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSharedSecrets(ctx, userID, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5741,6 +6080,7 @@ func (w *FaultyStorage) ListSharesByGroup(ctx context.Context, groupID uint, now
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSharesByGroup(ctx, groupID, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5758,6 +6098,7 @@ func (w *FaultyStorage) ListSharesByGroupsPage(ctx context.Context, groupIDs []u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSharesByGroupsPage(ctx, groupIDs, afterID, limit, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5775,6 +6116,7 @@ func (w *FaultyStorage) ListSharesByOwner(ctx context.Context, ownerID uint, now
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSharesByOwner(ctx, ownerID, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5792,6 +6134,7 @@ func (w *FaultyStorage) ListSharesBySecret(ctx context.Context, secretID uint, n
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSharesBySecret(ctx, secretID, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5809,6 +6152,7 @@ func (w *FaultyStorage) ListSharesBySecretIDs(ctx context.Context, secretIDs []u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSharesBySecretIDs(ctx, secretIDs, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5826,6 +6170,7 @@ func (w *FaultyStorage) ListSharesByUser(ctx context.Context, userID uint, now t
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSharesByUser(ctx, userID, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5843,6 +6188,7 @@ func (w *FaultyStorage) ListSoDPolicies(ctx context.Context) ([]*models.SoDPolic
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListSoDPolicies(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5860,6 +6206,7 @@ func (w *FaultyStorage) ListStaleInvitedMemberships(ctx context.Context, before 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListStaleInvitedMemberships(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5877,6 +6224,7 @@ func (w *FaultyStorage) ListUnacknowledgedAnomalyAlertsBefore(ctx context.Contex
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListUnacknowledgedAnomalyAlertsBefore(ctx, threshold)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5894,6 +6242,7 @@ func (w *FaultyStorage) ListUnalertedAnomalyAlerts(ctx context.Context) ([]model
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListUnalertedAnomalyAlerts(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5911,6 +6260,7 @@ func (w *FaultyStorage) ListUnreviewedBreakGlassActivationsBefore(ctx context.Co
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListUnreviewedBreakGlassActivationsBefore(ctx, cutoff)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5928,6 +6278,7 @@ func (w *FaultyStorage) ListUnsettledBreakGlassActivations(ctx context.Context) 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListUnsettledBreakGlassActivations(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5945,6 +6296,7 @@ func (w *FaultyStorage) ListUserLiveGroupMemberships(ctx context.Context, userID
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListUserLiveGroupMemberships(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5962,6 +6314,7 @@ func (w *FaultyStorage) ListUserProjectMemberships(ctx context.Context, userID u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListUserProjectMemberships(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5979,6 +6332,7 @@ func (w *FaultyStorage) ListUserProjectMembershipsByUserIDs(ctx context.Context,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListUserProjectMembershipsByUserIDs(ctx, userIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -5996,6 +6350,7 @@ func (w *FaultyStorage) ListUserRoleGrants(ctx context.Context, userID uint) ([]
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListUserRoleGrants(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6014,6 +6369,7 @@ func (w *FaultyStorage) ListUsers(ctx context.Context, filter *storage.UserFilte
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.ListUsers(ctx, filter)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -6031,6 +6387,7 @@ func (w *FaultyStorage) ListUsersInStateBefore(ctx context.Context, state string
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListUsersInStateBefore(ctx, state, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6048,6 +6405,7 @@ func (w *FaultyStorage) ListWebAuthnCredentials(ctx context.Context, userID uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ListWebAuthnCredentials(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6065,6 +6423,7 @@ func (w *FaultyStorage) LockLiveProject(ctx context.Context, projectID uint) (bo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LockLiveProject(ctx, projectID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6082,6 +6441,7 @@ func (w *FaultyStorage) LockLiveSession(ctx context.Context, sessionID uint, use
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LockLiveSession(ctx, sessionID, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6099,6 +6459,7 @@ func (w *FaultyStorage) LockMachineIdentityCredentialForShare(ctx context.Contex
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LockMachineIdentityCredentialForShare(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6116,6 +6477,7 @@ func (w *FaultyStorage) LockMachineIdentityForUpdate(ctx context.Context, id uin
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LockMachineIdentityForUpdate(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6132,6 +6494,7 @@ func (w *FaultyStorage) LockNamedKeyInTx(ctx context.Context, lockKey string) er
 			return injected
 		case KindEffectThenError:
 			_ = w.real.LockNamedKeyInTx(ctx, lockKey)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6148,6 +6511,7 @@ func (w *FaultyStorage) LockNamedKeyInTxShared(ctx context.Context, lockKey stri
 			return injected
 		case KindEffectThenError:
 			_ = w.real.LockNamedKeyInTxShared(ctx, lockKey)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6165,6 +6529,7 @@ func (w *FaultyStorage) LockPersonalAccessTokenForShare(ctx context.Context, id 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LockPersonalAccessTokenForShare(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6182,6 +6547,7 @@ func (w *FaultyStorage) LockRoleForUpdate(ctx context.Context, id uint) (*models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LockRoleForUpdate(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6199,6 +6565,7 @@ func (w *FaultyStorage) LockShareRecordForUpdate(ctx context.Context, shareID ui
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LockShareRecordForUpdate(ctx, shareID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6216,6 +6583,7 @@ func (w *FaultyStorage) LockUserForUpdate(ctx context.Context, id uint) (*models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LockUserForUpdate(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6233,6 +6601,7 @@ func (w *FaultyStorage) LockWebAuthnCredentialForUpdate(ctx context.Context, cre
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.LockWebAuthnCredentialForUpdate(ctx, credentialID, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6252,6 +6621,7 @@ func (w *FaultyStorage) LogAuditEvent(ctx context.Context, event *models.AuditEv
 			// forwards the *models.AuditEvent the real caller already built, unmodified, and never
 			// builds or mutates one, so it cannot be the site of an attribution bug.
 			_ = w.real.LogAuditEvent(ctx, event)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6271,6 +6641,7 @@ func (w *FaultyStorage) LogAuditEventWithAccessLog(ctx context.Context, event *m
 			return injected
 		case KindEffectThenError:
 			_ = w.real.LogAuditEventWithAccessLog(ctx, event, accessLog)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6287,6 +6658,7 @@ func (w *FaultyStorage) MarkAllNotificationsRead(ctx context.Context, userID uin
 			return injected
 		case KindEffectThenError:
 			_ = w.real.MarkAllNotificationsRead(ctx, userID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6303,6 +6675,7 @@ func (w *FaultyStorage) MarkAllScopedNotificationsRead(ctx context.Context, user
 			return injected
 		case KindEffectThenError:
 			_ = w.real.MarkAllScopedNotificationsRead(ctx, userID, scope)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6319,6 +6692,7 @@ func (w *FaultyStorage) MarkAnomalyAlertAlerted(ctx context.Context, id uint) er
 			return injected
 		case KindEffectThenError:
 			_ = w.real.MarkAnomalyAlertAlerted(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6335,6 +6709,7 @@ func (w *FaultyStorage) MarkNotificationRead(ctx context.Context, id uint, userI
 			return injected
 		case KindEffectThenError:
 			_ = w.real.MarkNotificationRead(ctx, id, userID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6351,6 +6726,7 @@ func (w *FaultyStorage) MarkScopedNotificationRead(ctx context.Context, id uint,
 			return injected
 		case KindEffectThenError:
 			_ = w.real.MarkScopedNotificationRead(ctx, id, userID, scope)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6368,6 +6744,7 @@ func (w *FaultyStorage) MarkSessionSecondFactor(ctx context.Context, sessionID u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.MarkSessionSecondFactor(ctx, sessionID, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6385,6 +6762,7 @@ func (w *FaultyStorage) MarkSetupTokenConsumed(ctx context.Context, id uint, con
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.MarkSetupTokenConsumed(ctx, id, consumedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6401,6 +6779,7 @@ func (w *FaultyStorage) MarkSetupTokenExpired(ctx context.Context, id uint) erro
 			return injected
 		case KindEffectThenError:
 			_ = w.real.MarkSetupTokenExpired(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6418,6 +6797,7 @@ func (w *FaultyStorage) MarkTOTPStepUsed(ctx context.Context, userID uint, step 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.MarkTOTPStepUsed(ctx, userID, step)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6435,6 +6815,7 @@ func (w *FaultyStorage) MaxAuditEventID(ctx context.Context) (uint, error) {
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.MaxAuditEventID(ctx)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6452,6 +6833,7 @@ func (w *FaultyStorage) MigrateAuditChainEncoding(ctx context.Context, dryRun bo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.MigrateAuditChainEncoding(ctx, dryRun, anchor)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6469,6 +6851,7 @@ func (w *FaultyStorage) MostAccessedSecrets(ctx context.Context, projectID *uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.MostAccessedSecrets(ctx, projectID, environmentID, since, limit)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6487,6 +6870,7 @@ func (w *FaultyStorage) OldestPendingAuditEventAt(ctx context.Context) (time.Tim
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.OldestPendingAuditEventAt(ctx)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -6504,6 +6888,7 @@ func (w *FaultyStorage) PrincipalSecretFirstSeen(ctx context.Context, since time
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.PrincipalSecretFirstSeen(ctx, since)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6521,6 +6906,7 @@ func (w *FaultyStorage) ProjectMembershipsAmong(ctx context.Context, userID uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ProjectMembershipsAmong(ctx, userID, projectIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6538,6 +6924,7 @@ func (w *FaultyStorage) PruneLoginAttempts(ctx context.Context, before time.Time
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.PruneLoginAttempts(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6555,6 +6942,7 @@ func (w *FaultyStorage) PruneMFAStepUpGrants(ctx context.Context, before time.Ti
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.PruneMFAStepUpGrants(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6571,6 +6959,7 @@ func (w *FaultyStorage) PrunePasswordHistory(ctx context.Context, userID uint, k
 			return injected
 		case KindEffectThenError:
 			_ = w.real.PrunePasswordHistory(ctx, userID, keep)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6588,6 +6977,7 @@ func (w *FaultyStorage) PruneSecretVersions(ctx context.Context, secretID uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.PruneSecretVersions(ctx, secretID, keep)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6605,6 +6995,7 @@ func (w *FaultyStorage) PurgeDeletedEnvironmentsBefore(ctx context.Context, befo
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.PurgeDeletedEnvironmentsBefore(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6622,6 +7013,7 @@ func (w *FaultyStorage) PurgeDeletedProjectsBefore(ctx context.Context, before t
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.PurgeDeletedProjectsBefore(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6639,6 +7031,7 @@ func (w *FaultyStorage) PurgeDeletedSecretsBefore(ctx context.Context, before ti
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.PurgeDeletedSecretsBefore(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6656,6 +7049,7 @@ func (w *FaultyStorage) PurgeDeletedUsersBefore(ctx context.Context, before time
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.PurgeDeletedUsersBefore(ctx, before)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6673,6 +7067,7 @@ func (w *FaultyStorage) ReactivateMachineIdentitiesForRestoredProject(ctx contex
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ReactivateMachineIdentitiesForRestoredProject(ctx, id, now)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6690,6 +7085,7 @@ func (w *FaultyStorage) ReassignSecretShareOwner(ctx context.Context, secretID u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ReassignSecretShareOwner(ctx, secretID, newOwnerID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6707,6 +7103,7 @@ func (w *FaultyStorage) RecentPasswordHashes(ctx context.Context, userID uint, l
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.RecentPasswordHashes(ctx, userID, limit)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6723,6 +7120,7 @@ func (w *FaultyStorage) ReconcileExpiredBreakGlassActivation(ctx context.Context
 			return injected
 		case KindEffectThenError:
 			_ = w.real.ReconcileExpiredBreakGlassActivation(ctx, projectID, userID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6740,6 +7138,7 @@ func (w *FaultyStorage) RecordDynamicSecretLeaseRevocation(ctx context.Context, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.RecordDynamicSecretLeaseRevocation(ctx, leaseID, status, revokeReason, revokeError, revokedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6756,6 +7155,7 @@ func (w *FaultyStorage) RecordLoginAttempt(ctx context.Context, ip string, at ti
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RecordLoginAttempt(ctx, ip, at)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6772,6 +7172,7 @@ func (w *FaultyStorage) RecordPendingAuditEventFailure(ctx context.Context, id u
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RecordPendingAuditEventFailure(ctx, id, reason)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6789,6 +7190,7 @@ func (w *FaultyStorage) ReleaseLegalHold(ctx context.Context, id uint, releasedB
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ReleaseLegalHold(ctx, id, releasedBy, releasedAt, reason)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6805,6 +7207,7 @@ func (w *FaultyStorage) ReleaseLoginAttempt(ctx context.Context, id uint) error 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.ReleaseLoginAttempt(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6821,6 +7224,7 @@ func (w *FaultyStorage) ReleaseSchedulerLock(ctx context.Context, key int64, hol
 			return injected
 		case KindEffectThenError:
 			_ = w.real.ReleaseSchedulerLock(ctx, key, holder)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6838,6 +7242,7 @@ func (w *FaultyStorage) ReleaseTOTPStepIfUnchanged(ctx context.Context, userID u
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ReleaseTOTPStepIfUnchanged(ctx, userID, step)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6854,6 +7259,7 @@ func (w *FaultyStorage) RemoveAllProjectRoleGrants(ctx context.Context, userID u
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RemoveAllProjectRoleGrants(ctx, userID, projectID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6870,6 +7276,7 @@ func (w *FaultyStorage) RemoveGlobalAdminRoleGuarded(ctx context.Context, userID
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RemoveGlobalAdminRoleGuarded(ctx, userID, roleID, adminRoleIDs)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6886,6 +7293,7 @@ func (w *FaultyStorage) RemoveMachineRole(ctx context.Context, machineID uint, r
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RemoveMachineRole(ctx, machineID, roleID, scope)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6902,6 +7310,7 @@ func (w *FaultyStorage) RemovePermissionFromRole(ctx context.Context, roleID uin
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RemovePermissionFromRole(ctx, roleID, permissionID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6918,6 +7327,7 @@ func (w *FaultyStorage) RemoveRole(ctx context.Context, userID uint, roleID uint
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RemoveRole(ctx, userID, roleID, scope)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6934,6 +7344,7 @@ func (w *FaultyStorage) RemoveRoleFromGroup(ctx context.Context, groupID uint, r
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RemoveRoleFromGroup(ctx, groupID, roleID, scope)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6950,6 +7361,7 @@ func (w *FaultyStorage) RemoveUserFromGroup(ctx context.Context, userID uint, gr
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RemoveUserFromGroup(ctx, userID, groupID, projectID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -6967,6 +7379,7 @@ func (w *FaultyStorage) ReserveLoginAttempt(ctx context.Context, ip string, at t
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ReserveLoginAttempt(ctx, ip, at, key)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -6984,6 +7397,7 @@ func (w *FaultyStorage) ResolveMachinePermissionAt(ctx context.Context, machineI
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ResolveMachinePermissionAt(ctx, machineID, scope, permission)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7001,6 +7415,7 @@ func (w *FaultyStorage) ResolveUserPermissionAt(ctx context.Context, userID uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.ResolveUserPermissionAt(ctx, userID, scope, permission)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7017,6 +7432,7 @@ func (w *FaultyStorage) RestoreEnvironment(ctx context.Context, projectID uint, 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RestoreEnvironment(ctx, projectID, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7033,6 +7449,7 @@ func (w *FaultyStorage) RestoreGroup(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RestoreGroup(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7051,6 +7468,7 @@ func (w *FaultyStorage) RestoreProject(ctx context.Context, id uint) (int, int, 
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.RestoreProject(ctx, id)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -7067,6 +7485,7 @@ func (w *FaultyStorage) RestoreSecret(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RestoreSecret(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7083,6 +7502,7 @@ func (w *FaultyStorage) RestoreUser(ctx context.Context, id uint) error {
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RestoreUser(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7099,6 +7519,7 @@ func (w *FaultyStorage) ReviewBreakGlassActivation(ctx context.Context, id uint,
 			return injected
 		case KindEffectThenError:
 			_ = w.real.ReviewBreakGlassActivation(ctx, id, reviewerID, note, reviewedAt)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7116,6 +7537,7 @@ func (w *FaultyStorage) RevokeAllPersonalAccessTokensForUser(ctx context.Context
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.RevokeAllPersonalAccessTokensForUser(ctx, userID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7132,6 +7554,7 @@ func (w *FaultyStorage) RevokeBreakGlassActivation(ctx context.Context, id uint,
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RevokeBreakGlassActivation(ctx, id, revokedBy, revokedByMachineID, revokedAt)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7148,6 +7571,7 @@ func (w *FaultyStorage) RevokeMachineIdentityCredential(ctx context.Context, pro
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RevokeMachineIdentityCredential(ctx, projectID, credentialID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7165,6 +7589,7 @@ func (w *FaultyStorage) RevokeMachineIdentityCredentialsIssuedBy(ctx context.Con
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.RevokeMachineIdentityCredentialsIssuedBy(ctx, issuerID)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7181,6 +7606,7 @@ func (w *FaultyStorage) RevokePersonalAccessToken(ctx context.Context, id uint) 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.RevokePersonalAccessToken(ctx, id)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7198,6 +7624,7 @@ func (w *FaultyStorage) RevokeRiskExceptionIfNotRevoked(ctx context.Context, e *
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.RevokeRiskExceptionIfNotRevoked(ctx, e)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7215,6 +7642,7 @@ func (w *FaultyStorage) RoleSetBypassesPermissionChecks(ctx context.Context, rol
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.RoleSetBypassesPermissionChecks(ctx, roleIDs)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7232,6 +7660,7 @@ func (w *FaultyStorage) RoleSetHasPermission(ctx context.Context, roleIDs []uint
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.RoleSetHasPermission(ctx, roleIDs, permission)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7250,6 +7679,7 @@ func (w *FaultyStorage) RotateSession(ctx context.Context, oldID uint, newSessio
 			return zero1, zero2, injected
 		case KindEffectThenError:
 			rv1, rv2, _ := w.real.RotateSession(ctx, oldID, newSession, now)
+			w.afterEffect()
 			return rv1, rv2, injected
 		}
 	}
@@ -7266,6 +7696,7 @@ func (w *FaultyStorage) SaveAnomalyConfig(ctx context.Context, cfg *models.Anoma
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SaveAnomalyConfig(ctx, cfg)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7282,6 +7713,7 @@ func (w *FaultyStorage) SaveCompliancePostureSnapshot(ctx context.Context, snap 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SaveCompliancePostureSnapshot(ctx, snap)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7298,6 +7730,7 @@ func (w *FaultyStorage) SaveDeploymentStatsSnapshot(ctx context.Context, snap *m
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SaveDeploymentStatsSnapshot(ctx, snap)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7314,6 +7747,7 @@ func (w *FaultyStorage) SaveHygieneTrendSnapshot(ctx context.Context, snap *mode
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SaveHygieneTrendSnapshot(ctx, snap)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7330,6 +7764,7 @@ func (w *FaultyStorage) SaveStatsSnapshot(ctx context.Context, snapshot *models.
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SaveStatsSnapshot(ctx, snapshot)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7346,6 +7781,7 @@ func (w *FaultyStorage) SetAccountState(ctx context.Context, id uint, state stri
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetAccountState(ctx, id, state, updatedAt)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7363,6 +7799,7 @@ func (w *FaultyStorage) SetAccountStateIfMatches(ctx context.Context, id uint, f
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.SetAccountStateIfMatches(ctx, id, fromState, toState, updatedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7379,6 +7816,7 @@ func (w *FaultyStorage) SetDynamicSecretConfigAdminDSN(ctx context.Context, id u
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetDynamicSecretConfigAdminDSN(ctx, id, enc, meta)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7396,6 +7834,7 @@ func (w *FaultyStorage) SetDynamicSecretConfigClassification(ctx context.Context
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.SetDynamicSecretConfigClassification(ctx, id, fromClassification, toClassification, updatedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7413,6 +7852,7 @@ func (w *FaultyStorage) SetMachineIdentityCredentialClassification(ctx context.C
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.SetMachineIdentityCredentialClassification(ctx, credentialID, fromClassification, toClassification)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7429,6 +7869,7 @@ func (w *FaultyStorage) SetOneTimePasswordExpiry(ctx context.Context, id uint, e
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetOneTimePasswordExpiry(ctx, id, expiresAt, updatedAt)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7445,6 +7886,7 @@ func (w *FaultyStorage) SetPasswordHash(ctx context.Context, id uint, hash strin
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetPasswordHash(ctx, id, hash, changedAt)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7461,6 +7903,7 @@ func (w *FaultyStorage) SetRecoveryKeyRecord(ctx context.Context, record *models
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetRecoveryKeyRecord(ctx, record)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7477,6 +7920,7 @@ func (w *FaultyStorage) SetRetentionOverride(ctx context.Context, secretID uint,
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetRetentionOverride(ctx, secretID, days)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7493,6 +7937,7 @@ func (w *FaultyStorage) SetRoleAssignableScope(ctx context.Context, roleID uint,
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetRoleAssignableScope(ctx, roleID, scope)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7509,6 +7954,7 @@ func (w *FaultyStorage) SetRoleBypassesPermissionChecks(ctx context.Context, rol
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetRoleBypassesPermissionChecks(ctx, roleID, value)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7525,6 +7971,7 @@ func (w *FaultyStorage) SetSecretAccessSchedule(ctx context.Context, schedule *m
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetSecretAccessSchedule(ctx, schedule)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7541,6 +7988,7 @@ func (w *FaultyStorage) SetSecretCertNotAfter(ctx context.Context, secretID uint
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetSecretCertNotAfter(ctx, secretID, notAfter)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7557,6 +8005,7 @@ func (w *FaultyStorage) SetSecretTags(ctx context.Context, secretID uint, tagNam
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetSecretTags(ctx, secretID, tagNames)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7573,6 +8022,7 @@ func (w *FaultyStorage) SetSystemMetadata(ctx context.Context, key string, value
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetSystemMetadata(ctx, key, value)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7589,6 +8039,7 @@ func (w *FaultyStorage) SetUserMFAEnabled(ctx context.Context, userID uint, enab
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetUserMFAEnabled(ctx, userID, enabled)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7605,6 +8056,7 @@ func (w *FaultyStorage) SetUserMFAEnrolmentRequired(ctx context.Context, userID 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetUserMFAEnrolmentRequired(ctx, userID, required)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7622,6 +8074,7 @@ func (w *FaultyStorage) SetUserSSOOwnerIfMatches(ctx context.Context, id uint, f
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.SetUserSSOOwnerIfMatches(ctx, id, from, to, updatedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7638,6 +8091,7 @@ func (w *FaultyStorage) SetUserWebAuthnEnabled(ctx context.Context, userID uint,
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SetUserWebAuthnEnabled(ctx, userID, enabled)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7655,6 +8109,7 @@ func (w *FaultyStorage) SetWebAuthnCredentialCounterState(ctx context.Context, i
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.SetWebAuthnCredentialCounterState(ctx, id, blob, lastUsedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7672,6 +8127,7 @@ func (w *FaultyStorage) SettleBreakGlassOwedAudit(ctx context.Context, id uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.SettleBreakGlassOwedAudit(ctx, id, settledAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7688,6 +8144,7 @@ func (w *FaultyStorage) SupersedeActiveSetupTokens(ctx context.Context, purpose 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.SupersedeActiveSetupTokens(ctx, purpose, email, projectID)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7705,6 +8162,7 @@ func (w *FaultyStorage) SuspendMachineIdentitiesForDeletedProject(ctx context.Co
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.SuspendMachineIdentitiesForDeletedProject(ctx, id)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7721,6 +8179,7 @@ func (w *FaultyStorage) TouchMachineIdentityCredential(ctx context.Context, id u
 			return injected
 		case KindEffectThenError:
 			_ = w.real.TouchMachineIdentityCredential(ctx, id, usedAt, staleness)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7737,6 +8196,7 @@ func (w *FaultyStorage) TouchPersonalAccessToken(ctx context.Context, id uint, u
 			return injected
 		case KindEffectThenError:
 			_ = w.real.TouchPersonalAccessToken(ctx, id, usedAt, staleness)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7753,6 +8213,7 @@ func (w *FaultyStorage) TouchSession(ctx context.Context, id uint, seenAt time.T
 			return injected
 		case KindEffectThenError:
 			_ = w.real.TouchSession(ctx, id, seenAt, staleness)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7770,6 +8231,7 @@ func (w *FaultyStorage) TransitionDynamicSecretConfigDisabled(ctx context.Contex
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.TransitionDynamicSecretConfigDisabled(ctx, cfg, fromDisabled)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7787,6 +8249,7 @@ func (w *FaultyStorage) TransitionMachineIdentityState(ctx context.Context, m *m
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.TransitionMachineIdentityState(ctx, m, fromState)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7804,6 +8267,7 @@ func (w *FaultyStorage) TransitionProjectMembershipState(ctx context.Context, m 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.TransitionProjectMembershipState(ctx, m, fromState)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7821,6 +8285,7 @@ func (w *FaultyStorage) TransitionSecretStatus(ctx context.Context, secret *mode
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.TransitionSecretStatus(ctx, secret, fromStatus)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7838,6 +8303,7 @@ func (w *FaultyStorage) TryAcquireSchedulerLock(ctx context.Context, key int64, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.TryAcquireSchedulerLock(ctx, key, holder, ttl)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7855,6 +8321,7 @@ func (w *FaultyStorage) TryIncrementSecretNodeReadCount(ctx context.Context, sec
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.TryIncrementSecretNodeReadCount(ctx, secretID, maxReads)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7872,6 +8339,7 @@ func (w *FaultyStorage) TryIncrementSecretReadCount(ctx context.Context, version
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.TryIncrementSecretReadCount(ctx, versionID, maxReads)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7889,6 +8357,7 @@ func (w *FaultyStorage) UnusedSecrets(ctx context.Context, projectID *uint, envi
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UnusedSecrets(ctx, projectID, environmentID, notReadSince)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7906,6 +8375,7 @@ func (w *FaultyStorage) UpdateAccessRequest(ctx context.Context, req *models.Acc
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateAccessRequest(ctx, req)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7923,6 +8393,7 @@ func (w *FaultyStorage) UpdateAccessReviewCampaign(ctx context.Context, c *model
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateAccessReviewCampaign(ctx, c)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7940,6 +8411,7 @@ func (w *FaultyStorage) UpdateAccessReviewItem(ctx context.Context, item *models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateAccessReviewItem(ctx, item)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -7956,6 +8428,7 @@ func (w *FaultyStorage) UpdateAlertEscalationPolicy(ctx context.Context, p *mode
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpdateAlertEscalationPolicy(ctx, p)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7972,6 +8445,7 @@ func (w *FaultyStorage) UpdateAuditCheckpointAnchor(ctx context.Context, id uint
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpdateAuditCheckpointAnchor(ctx, id, token, anchoredAt, provider)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -7989,6 +8463,7 @@ func (w *FaultyStorage) UpdateGroupFields(ctx context.Context, id uint, name *st
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateGroupFields(ctx, id, name, nameFolded, description, updatedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8005,6 +8480,7 @@ func (w *FaultyStorage) UpdateLastLogin(ctx context.Context, userID uint, loginA
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpdateLastLogin(ctx, userID, loginAt)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8021,6 +8497,7 @@ func (w *FaultyStorage) UpdateLoginLockoutState(ctx context.Context, id uint, at
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpdateLoginLockoutState(ctx, id, attempts, lastFailedAt, lockedUntil, lockoutCount)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8037,6 +8514,7 @@ func (w *FaultyStorage) UpdateNotification(ctx context.Context, n *models.Notifi
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpdateNotification(ctx, n)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8053,6 +8531,7 @@ func (w *FaultyStorage) UpdateNotificationChannel(ctx context.Context, ch *model
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpdateNotificationChannel(ctx, ch)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8069,6 +8548,7 @@ func (w *FaultyStorage) UpdateNotificationRetryPolicy(ctx context.Context, chann
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpdateNotificationRetryPolicy(ctx, channelID, maxRetries, backoffMs)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8086,6 +8566,7 @@ func (w *FaultyStorage) UpdateProjectFields(ctx context.Context, id uint, name s
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateProjectFields(ctx, id, name, description, requireMFA, updatedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8103,6 +8584,7 @@ func (w *FaultyStorage) UpdateProjectInvitation(ctx context.Context, inv *models
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateProjectInvitation(ctx, inv)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8120,6 +8602,7 @@ func (w *FaultyStorage) UpdateProjectKeepVersions(ctx context.Context, id uint, 
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateProjectKeepVersions(ctx, id, keep, updatedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8137,6 +8620,7 @@ func (w *FaultyStorage) UpdateRole(ctx context.Context, role *models.Role) (*mod
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateRole(ctx, role)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8154,6 +8638,7 @@ func (w *FaultyStorage) UpdateRotationPolicyFields(ctx context.Context, id uint,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateRotationPolicyFields(ctx, id, f, updatedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8170,6 +8655,7 @@ func (w *FaultyStorage) UpdateRotationState(ctx context.Context, policyID uint, 
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpdateRotationState(ctx, policyID, state, errMsg)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8187,6 +8673,7 @@ func (w *FaultyStorage) UpdateSecretFields(ctx context.Context, id uint, f stora
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateSecretFields(ctx, id, f)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8204,6 +8691,7 @@ func (w *FaultyStorage) UpdateSecretRotationConfig(ctx context.Context, secret *
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateSecretRotationConfig(ctx, secret, fromBackend)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8221,6 +8709,7 @@ func (w *FaultyStorage) UpdateSecretTemplateFields(ctx context.Context, id uint,
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateSecretTemplateFields(ctx, id, f, updatedAt)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8238,6 +8727,7 @@ func (w *FaultyStorage) UpdateShareRecord(ctx context.Context, share *models.Sha
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateShareRecord(ctx, share)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8255,6 +8745,7 @@ func (w *FaultyStorage) UpdateUserIfActiveStateMatches(ctx context.Context, user
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.UpdateUserIfActiveStateMatches(ctx, user, fromActive)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8271,6 +8762,7 @@ func (w *FaultyStorage) UpsertMFASecret(ctx context.Context, s *models.MFASecret
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpsertMFASecret(ctx, s)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8287,6 +8779,7 @@ func (w *FaultyStorage) UpsertMFAStepupToken(ctx context.Context, userID uint, e
 			return injected
 		case KindEffectThenError:
 			_ = w.real.UpsertMFAStepupToken(ctx, userID, expiresAt)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8304,6 +8797,7 @@ func (w *FaultyStorage) VerifyAuditChain(ctx context.Context, anchor *storage.Au
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.VerifyAuditChain(ctx, anchor)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8321,6 +8815,7 @@ func (w *FaultyStorage) VerifyAuditChainSegment(ctx context.Context, seg storage
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.VerifyAuditChainSegment(ctx, seg)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}
@@ -8337,6 +8832,7 @@ func (w *FaultyStorage) WithAuditCheckpointLock(ctx context.Context, fn func(con
 			return injected
 		case KindEffectThenError:
 			_ = w.real.WithAuditCheckpointLock(ctx, fn)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8353,6 +8849,7 @@ func (w *FaultyStorage) WithBootstrapLock(ctx context.Context, fn func(context.C
 			return injected
 		case KindEffectThenError:
 			_ = w.real.WithBootstrapLock(ctx, fn)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8369,6 +8866,7 @@ func (w *FaultyStorage) WithNamedLock(ctx context.Context, lockKey string, fn fu
 			return injected
 		case KindEffectThenError:
 			_ = w.real.WithNamedLock(ctx, lockKey, fn)
+			w.afterEffect()
 			return injected
 		}
 	}
@@ -8386,6 +8884,7 @@ func (w *FaultyStorage) WithSchedulerLock(ctx context.Context, key int64, fn fun
 			return zero1, injected
 		case KindEffectThenError:
 			rv1, _ := w.real.WithSchedulerLock(ctx, key, fn)
+			w.afterEffect()
 			return rv1, injected
 		}
 	}

@@ -627,6 +627,7 @@ func TestCompleteSSO_UnknownProvider_S25(t *testing.T) {
 		"provider", "nonexistent",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -641,6 +642,7 @@ func TestCompleteSSO_NoProvider_S25(t *testing.T) {
 		"provider", "unknown",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }

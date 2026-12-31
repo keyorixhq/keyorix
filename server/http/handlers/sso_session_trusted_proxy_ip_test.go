@@ -46,6 +46,7 @@ func samlSessionIPBehind(t *testing.T, trusted []string, peer, xff string) strin
 		req.Header.Set("X-Forwarded-For", xff)
 	}
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	customMiddleware.ClientIP(trusted)(http.HandlerFunc(h.CompleteSAML)).ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusFound, w.Code)

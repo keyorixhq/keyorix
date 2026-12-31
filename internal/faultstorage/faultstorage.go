@@ -82,13 +82,14 @@ type CallRecord struct {
 // 2nd call to some method fires on the 2nd call to that method anywhere in the
 // operation, whether or not it happens inside a transaction.
 type sharedState struct {
-	mu      sync.Mutex
-	spec    *FaultSpec // nil: no fault armed, wrapper is a pure pass-through
-	counts  map[string]int
-	fired   bool
-	calls   []CallRecord
-	nextSeq int
-	onFire  func(CallRecord)
+	mu       sync.Mutex
+	spec     *FaultSpec // nil: no fault armed, wrapper is a pure pass-through
+	counts   map[string]int
+	fired    bool
+	calls    []CallRecord
+	nextSeq  int
+	onFire   func(CallRecord)
+	onEffect func()
 }
 
 // FaultyStorage wraps a real storage.Storage. Every method is implemented
@@ -137,6 +138,29 @@ func (w *FaultyStorage) Arm(spec *FaultSpec) {
 	w.state.spec = spec
 	w.state.fired = false
 	w.state.counts = make(map[string]int)
+}
+
+// OnEffect registers fn to run when a fired KindEffectThenError fault's real
+// call has returned: its effect has landed, and the caller has not yet seen the
+// injected error. A harness uses it to cancel the request context at exactly
+// that instant (the client went away while the commit was being acknowledged).
+// fn runs outside the wrapper's lock, on the calling goroutine; nil removes the
+// hook. Arm does not clear it.
+func (w *FaultyStorage) OnEffect(fn func()) {
+	w.state.mu.Lock()
+	defer w.state.mu.Unlock()
+	w.state.onEffect = fn
+}
+
+// afterEffect runs the OnEffect hook, if one is registered. Called by every
+// wrapper's KindEffectThenError branch between the real call and the return.
+func (w *FaultyStorage) afterEffect() {
+	w.state.mu.Lock()
+	fn := w.state.onEffect
+	w.state.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // OnFire registers fn to run at the instant the armed fault fires: after the
@@ -218,6 +242,7 @@ func (w *FaultyStorage) WithTransaction(ctx context.Context, fn func(storage.Sto
 			_ = w.real.WithTransaction(ctx, func(tx storage.Storage) error {
 				return fn(w.child(tx))
 			})
+			w.afterEffect()
 			return injected
 		}
 	}
