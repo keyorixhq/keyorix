@@ -1,0 +1,1 @@
+GHSA-mqqf-5wvp-8fh8	github.com/go-chi/chi/v5	2027-03-31	The range ">=5.2.2" has no upper bound and patched_versions is ">=5.2.4" (not a single version); go.mod has v5.5.0, above the fix. Delete when the advisory carries a bounded range.

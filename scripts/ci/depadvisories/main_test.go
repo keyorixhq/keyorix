@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,6 +31,7 @@ type fakeUpstream struct {
 	advisories map[string]string // "owner/repo" -> JSON body
 	status     map[string]int    // "owner/repo" -> non-200 status
 	rateLimit  bool              // every advisory request answers 403 with an exhausted limit
+	nextLink   string            // overrides the pagination Link of a two-page body
 	proxyInfo  map[string]string // "path@version" -> .info body
 	modules    map[string]bool   // module paths the proxy knows
 	ghRequests atomic.Int32
@@ -52,7 +54,11 @@ func (f *fakeUpstream) serve(t *testing.T) *httptest.Server {
 			}
 			if r.URL.Query().Get("page") == "" && strings.Contains(f.advisories[repo], "\x00") {
 				// "\x00" splits a body into two pages.
-				w.Header().Set("Link", `<`+"http://"+r.Host+r.URL.Path+`?page=2>; rel="next"`)
+				next := "http://" + r.Host + r.URL.Path + "?page=2"
+				if f.nextLink != "" {
+					next = f.nextLink
+				}
+				w.Header().Set("Link", `<`+next+`>; rel="next"`)
 				_, _ = w.Write([]byte(strings.SplitN(f.advisories[repo], "\x00", 2)[0]))
 				return
 			}
@@ -139,10 +145,22 @@ func advisoryIDs(out string) []string {
 	return ids
 }
 
+// crewjamNoPackage: GHSA-4hq8 and GHSA-rrfw in the recorded data carry an empty package
+// (ecosystem "", name "") and a v0.4.x range. The scanner reports them as UNMATCHED, so
+// every scan of that data needs the reviewed exceptions the repository carries too.
+func crewjamNoPackage(extra map[string]string) map[string]string {
+	ex := map[string]string{}
+	for _, id := range []string{"GHSA-4hq8-gmxx-h6w9", "GHSA-rrfw-hg9m-j47h"} {
+		ex[id+".tsv"] = id + "\tgithub.com/crewjam/saml\t2027-01-31\treviewed: no package, v0.4.x only\n"
+	}
+	maps.Copy(ex, extra)
+	return ex
+}
+
 // TestCrewjamSAML: against v0.6.3 the scanner reports exactly the published advisories
 // whose ranges include v0.6.3; against v0.6.5 it reports none.
 func TestCrewjamSAML(t *testing.T) {
-	code, out := scan(t, crewjamUpstream(t), gomodHead+"require github.com/crewjam/saml v0.6.3\n", nil)
+	code, out := scan(t, crewjamUpstream(t), gomodHead+"require github.com/crewjam/saml v0.6.3\n", crewjamNoPackage(nil))
 	if code != 1 {
 		t.Fatalf("v0.6.3: exit %d, want 1\n%s", code, out)
 	}
@@ -150,7 +168,7 @@ func TestCrewjamSAML(t *testing.T) {
 		t.Fatalf("v0.6.3 advisories:\n got %v\nwant %v\n%s", got, crewjamV063Advisories, out)
 	}
 
-	code, out = scan(t, crewjamUpstream(t), gomodHead+"require github.com/crewjam/saml v0.6.5\n", nil)
+	code, out = scan(t, crewjamUpstream(t), gomodHead+"require github.com/crewjam/saml v0.6.5\n", crewjamNoPackage(nil))
 	if code != 0 || len(advisoryIDs(out)) != 0 {
 		t.Fatalf("v0.6.5: exit %d, want 0 and no advisories\n%s", code, out)
 	}
@@ -165,7 +183,7 @@ func TestIndirectAndOwnModulesAreSkipped(t *testing.T) {
 }
 
 func TestReplaceDirectiveIsApplied(t *testing.T) {
-	code, out := scan(t, crewjamUpstream(t), gomodHead+"require github.com/crewjam/saml v0.6.5\n\nreplace github.com/crewjam/saml => github.com/crewjam/saml v0.6.3\n", nil)
+	code, out := scan(t, crewjamUpstream(t), gomodHead+"require github.com/crewjam/saml v0.6.5\n\nreplace github.com/crewjam/saml => github.com/crewjam/saml v0.6.3\n", crewjamNoPackage(nil))
 	if code != 1 || !slices.Equal(advisoryIDs(out), crewjamV063Advisories) {
 		t.Fatalf("exit %d; the replacement's version v0.6.3 must be checked\n%s", code, out)
 	}
@@ -217,9 +235,27 @@ func TestPagination(t *testing.T) {
 	cut := strings.Index(s, "\n  },\n  {") + len("\n  }")
 	paged := s[:cut] + "\n]\x00[" + s[cut+len(",\n"):]
 	f := &fakeUpstream{advisories: map[string]string{"crewjam/saml": paged}}
-	code, out := scan(t, f, gomodHead+"require github.com/crewjam/saml v0.6.3\n", nil)
+	code, out := scan(t, f, gomodHead+"require github.com/crewjam/saml v0.6.3\n", crewjamNoPackage(nil))
 	if code != 1 || f.ghRequests.Load() != 2 || !slices.Equal(advisoryIDs(out), crewjamV063Advisories) {
 		t.Fatalf("exit %d after %d requests; want both pages read\n%s", code, f.ghRequests.Load(), out)
+	}
+}
+
+// TestPaginationStaysOnTheAPIHost: a Link header naming another host is an error, so
+// the token is never sent there.
+func TestPaginationStaysOnTheAPIHost(t *testing.T) {
+	f := &fakeUpstream{advisories: map[string]string{"crewjam/saml": "[]\x00[]"}, nextLink: "https://example.org/gh/repos/crewjam/saml/security-advisories?page=2"}
+	code, out := scan(t, f, gomodHead+"require github.com/crewjam/saml v0.6.5\n", nil)
+	if code != 2 || f.ghRequests.Load() != 1 || !strings.Contains(out, "outside the GitHub API base URL") {
+		t.Fatalf("exit %d after %d requests; want 2 after 1\n%s", code, f.ghRequests.Load(), out)
+	}
+}
+
+func TestExceptionExpiresOnItsLastDay(t *testing.T) {
+	ex := map[string]string{"GHSA-4v5x-aaaa-aaaa.tsv": "GHSA-4v5x-aaaa-aaaa\tgithub.com/crewjam/saml\t2026-12-31\treviewed\n"}
+	code, out := scan(t, &fakeUpstream{}, gomodHead+"require github.com/crewjam/saml v0.6.5\n", ex)
+	if code != 1 || !strings.Contains(out, "EXPIRED") {
+		t.Fatalf("exit %d; an exception whose date is today has expired\n%s", code, out)
 	}
 }
 
@@ -324,13 +360,13 @@ func TestExceptions(t *testing.T) {
 	for _, id := range crewjamV063Advisories {
 		all[id+".tsv"] = id + "\tgithub.com/crewjam/saml\t2027-01-31\treviewed: not applicable\n"
 	}
-	code, out := scan(t, crewjamUpstream(t), gomodHead+req, all)
-	if code != 0 || strings.Count(out, "\nexcepted\t") != len(crewjamV063Advisories) {
+	code, out := scan(t, crewjamUpstream(t), gomodHead+req, crewjamNoPackage(all))
+	if code != 0 || strings.Count(out, "\nexcepted\t") != len(crewjamV063Advisories)+2 {
 		t.Fatalf("exit %d; every advisory excepted must exit 0\n%s", code, out)
 	}
 
 	all["GHSA-pgvj-73fp-p79g.tsv"] = "GHSA-pgvj-73fp-p79g\tgithub.com/crewjam/saml\t2026-12-30\treviewed\n"
-	code, out = scan(t, crewjamUpstream(t), gomodHead+req, all)
+	code, out = scan(t, crewjamUpstream(t), gomodHead+req, crewjamNoPackage(all))
 	if code != 1 || !strings.Contains(out, "EXPIRED") {
 		t.Fatalf("exit %d; an expired exception must exit 1\n%s", code, out)
 	}
@@ -485,5 +521,72 @@ func TestProseRangeNeedsAnException(t *testing.T) {
 	f = &fakeUpstream{advisories: map[string]string{"go-chi/chi": adv}}
 	if code, out := scan(t, f, gomodHead+req, ex); code != 0 || !strings.Contains(out, "excepted\t") {
 		t.Fatalf("exit %d; a reviewed exception covers a prose range\n%s", code, out)
+	}
+}
+
+// advJSON builds one advisory; each vuln is {ecosystem, name, range, patched}.
+func advJSON(id string, vulns ...[4]string) string {
+	var entries []string
+	for _, v := range vulns {
+		entries = append(entries, `{"package":{"ecosystem":"`+v[0]+`","name":"`+v[1]+`"},"vulnerable_version_range":"`+v[2]+`","patched_versions":"`+v[3]+`"}`)
+	}
+	return `{"ghsa_id":"` + id + `","summary":"s","vulnerabilities":[` + strings.Join(entries, ",") + `]}`
+}
+
+// TestUnmatchedPackageNameFailsLoudly: advisories whose package name is written loosely
+// (URL, owner/repo, bare repository name, backticks, pkg.go.dev) are read as the
+// repository they were published in and matched; an advisory that names no Go module
+// path at all (no entries, ecosystem other) is reported as UNMATCHED and exits 2 unless
+// an exception covers it. The names are the real ones of go-chi/chi, go-sql-driver/mysql,
+// redis/go-redis and gorilla/websocket (recorded 2026-12-31).
+func TestUnmatchedPackageNameFailsLoudly(t *testing.T) {
+	const gomod = "require (\n\tgithub.com/go-chi/chi/v5 v5.3.0\n\tgithub.com/go-sql-driver/mysql v1.8.0\n\tgithub.com/redis/go-redis/v9 v9.5.0\n\tgithub.com/gorilla/websocket v1.5.0\n)\n"
+	upstream := func() *fakeUpstream {
+		chi := "[" + strings.Join([]string{
+			advJSON("GHSA-j6qf-3m9c-vwj3", [4]string{"go", "https://github.com/go-chi/chi ", "<= 5.3.2", "5.4.0"}),
+			advJSON("GHSA-3fxj-aaaa-aaaa", [4]string{"go", "https://github.com/go-chi/chi", "< 5.4.0", "5.4.0"}),
+			advJSON("GHSA-mqqf-aaaa-aaaa", [4]string{"go", "go-chi/chi", ">= 5.2.2", "5.4.0"}),
+			advJSON("GHSA-vrw8-aaaa-aaaa", [4]string{"go", "chi", "< 5.4.0", "5.4.0"}),
+			advJSON("GHSA-nova-aaaa-aaaa"),
+			advJSON("GHSA-othr-aaaa-aaaa", [4]string{"other", "github.com/go-chi/chi/v5", "< 5.4.0", "5.4.0"}),
+		}, ",") + "]"
+		return &fakeUpstream{advisories: map[string]string{
+			"go-chi/chi":          chi,
+			"go-sql-driver/mysql": "[" + advJSON("GHSA-9qjq-aaaa-aaaa", [4]string{"go", "`github.com/go-sql-driver/mysql`", "< 1.9.0", "1.9.0"}) + "]",
+			"redis/go-redis":      "[" + advJSON("GHSA-92cp-aaaa-aaaa", [4]string{"go", "https://pkg.go.dev/github.com/redis/go-redis/v9", "< 9.6.0", "9.6.0"}) + "]",
+			"gorilla/websocket":   "[" + advJSON("GHSA-jf24-aaaa-aaaa", [4]string{"go", "gorilla/websocket", "< 1.5.1", "1.5.1"}) + "]",
+		}}
+	}
+
+	code, out := scan(t, upstream(), gomodHead+gomod, nil)
+	if code != 2 {
+		t.Fatalf("exit %d, want 2\n%s", code, out)
+	}
+	want := []string{"GHSA-3fxj-aaaa-aaaa", "GHSA-92cp-aaaa-aaaa", "GHSA-9qjq-aaaa-aaaa", "GHSA-j6qf-3m9c-vwj3", "GHSA-jf24-aaaa-aaaa", "GHSA-mqqf-aaaa-aaaa", "GHSA-vrw8-aaaa-aaaa"}
+	if got := advisoryIDs(out); !slices.Equal(got, want) {
+		t.Fatalf("loosely named advisories:\n got %v\nwant %v\n%s", got, want, out)
+	}
+	for _, id := range []string{"GHSA-nova-aaaa-aaaa", "GHSA-othr-aaaa-aaaa"} {
+		if !strings.Contains(out, "UNMATCHED go-chi/chi "+id) {
+			t.Errorf("no UNMATCHED line for %s\n%s", id, out)
+		}
+	}
+
+	// A reviewed exception for (ghsa_id, module) covers an unmatched advisory.
+	f := &fakeUpstream{advisories: map[string]string{"go-chi/chi": "[" + advJSON("GHSA-nova-aaaa-aaaa") + "," +
+		advJSON("GHSA-othr-aaaa-aaaa", [4]string{"other", "x", "< 1", "1"}) + "]"}}
+	ex := map[string]string{
+		"GHSA-nova-aaaa-aaaa.tsv": "GHSA-nova-aaaa-aaaa\tgithub.com/go-chi/chi/v5\t2027-03-31\tno package entries; reviewed\n",
+		"GHSA-othr-aaaa-aaaa.tsv": "GHSA-othr-aaaa-aaaa\tgithub.com/go-chi/chi/v5\t2027-03-31\tnot a Go advisory; reviewed\n",
+	}
+	code, out = scan(t, f, gomodHead+"require github.com/go-chi/chi/v5 v5.3.0\n", ex)
+	if code != 0 || strings.Count(out, "excepted\tUNMATCHED") != 2 || strings.Contains(out, "ERROR") {
+		t.Fatalf("exit %d; excepted unmatched advisories must exit 0\n%s", code, out)
+	}
+
+	// An entry for a sibling module path that is not ours stays quiet.
+	f = &fakeUpstream{advisories: map[string]string{"go-chi/chi": "[" + advJSON("GHSA-sibl-aaaa-aaaa", [4]string{"go", "github.com/go-chi/render", "< 2", "2"}) + "]"}}
+	if code, out := scan(t, f, gomodHead+"require github.com/go-chi/chi/v5 v5.3.0\n", nil); code != 0 || strings.Contains(out, "UNMATCHED") {
+		t.Fatalf("exit %d; a sibling module path is not an unmatched advisory\n%s", code, out)
 	}
 }

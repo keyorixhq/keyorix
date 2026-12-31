@@ -22,7 +22,13 @@
 //
 // What it does NOT do: it does not judge reachability (govulncheck does that for the
 // advisories it knows), and it does not check indirect dependencies. A module it
-// cannot map to a GitHub repository is listed as "not checked", never as clean.
+// cannot map to a GitHub repository is listed as "not checked", never as clean. A
+// dependency replaced by a fork is checked against the fork's repository, not upstream's.
+//
+// Package names are read loosely (normalizePackageName). An advisory of a fetched
+// repository that matches no dependency and names no Go module path (no entries,
+// another ecosystem, a name that is not a path) is an error ("UNMATCHED <repo> <GHSA>")
+// unless an exception row covers it.
 //
 // A range written in prose ("since 0.9.0") is an error unless a reviewed exception for
 // that advisory and module exists; "A through B" is read as an inclusive range.
@@ -47,6 +53,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -174,7 +181,9 @@ func run(cfg config) int {
 	advErr := map[string]error{}
 	var rateLimited error
 	var hits []hit
-	var notChecked, notes []string
+	var notChecked, notes, excepted []string
+	repoDeps := map[string][]dep{} // repository -> its checked dependencies
+	matched := map[string]bool{}   // repo + "\x00" + GHSA: some entry named a dependency
 	checked := 0
 	for _, d := range deps {
 		repo, why, err := repoFor(cfg, d, originCache)
@@ -206,6 +215,7 @@ func run(cfg config) int {
 			continue
 		}
 		checked++
+		repoDeps[repo] = append(repoDeps[repo], d)
 		for _, a := range advCache[repo] {
 			if a.WithdrawnAt != nil {
 				continue
@@ -219,15 +229,17 @@ func run(cfg config) int {
 				if v.Package.Ecosystem != "go" {
 					continue
 				}
-				name := strings.TrimSpace(v.Package.Name) // some advisories carry a trailing space
+				name := normalizePackageName(v.Package.Name, repo)
 				ours, viaStrip, err := advisoryNamesModule(name, d, isModule)
 				if err != nil {
+					matched[repo+"\x00"+a.GHSAID] = true // already an error; not also unmatched
 					fail("%s %s: %s: %v", repo, a.GHSAID, name, err)
 					continue
 				}
 				if !ours {
 					continue
 				}
+				matched[repo+"\x00"+a.GHSAID] = true
 				e := entry{name: name}
 				if v.VulnerableVersionRange != nil {
 					e.rng = *v.VulnerableVersionRange
@@ -288,6 +300,34 @@ func run(cfg config) int {
 		}
 	}
 
+	// An advisory of a fetched repository that no entry tied to a dependency is never
+	// dropped silently: if it names no Go module path (no entries, another ecosystem, a
+	// name that is not a path) it is an error unless a reviewed exception covers it.
+	for _, repo := range slices.Sorted(maps.Keys(advCache)) {
+		for _, a := range advCache[repo] {
+			if a.WithdrawnAt != nil || matched[repo+"\x00"+a.GHSAID] {
+				continue
+			}
+			why := unresolvedReason(a, repo)
+			if why == "" {
+				continue // every entry names a module path that is not ours (a sibling module)
+			}
+			var ex *exception
+			for _, d := range repoDeps[repo] {
+				for _, e := range exceptions {
+					if e.id == a.GHSAID && e.module == d.advPath {
+						e.used, ex = true, e
+					}
+				}
+			}
+			if ex == nil {
+				fail("UNMATCHED %s %s: %s; %s", repo, a.GHSAID, why, a.Summary)
+				continue
+			}
+			excepted = append(excepted, fmt.Sprintf("excepted\tUNMATCHED %s %s\t%s\n\t  exception until %s: %s", repo, a.GHSAID, why, ex.expires, ex.reason))
+		}
+	}
+
 	// A failed write to the report has nowhere better to go; the exit status still says it all.
 	printf := func(format string, a ...any) { _, _ = fmt.Fprintf(cfg.out, format, a...) }
 	printf("depadvisories: %d direct dependencies in %d module(s); %d checked against %d repositories, %d not checked\n",
@@ -314,9 +354,12 @@ func run(cfg config) int {
 			printf("\t  exception until %s: %s\n", h.expiry, h.exceptionReason)
 		}
 	}
+	for _, l := range excepted {
+		printf("%s\n", l)
+	}
 	expired := 0
 	for _, e := range exceptions {
-		if e.expires < cfg.today {
+		if e.expires <= cfg.today { // "from that day on the advisory fails the scan again"
 			expired++
 			printf("EXPIRED\t%s: exception for %s %s expired on %s\n", e.file, e.id, e.module, e.expires)
 		} else if !e.used {
@@ -391,6 +434,48 @@ func directDeps(path, label string) ([]dep, error) {
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+// normalizePackageName turns the free-form package name of a repository advisory into
+// a module path. Maintainers who publish their own advisories write it loosely:
+// "https://github.com/go-chi/chi ", "go-chi/chi", "chi", "`github.com/x/y`" or
+// "https://pkg.go.dev/github.com/redis/go-redis/v9". A name without a host is read as
+// a GitHub path; a bare name is read as the repository the advisory was fetched from.
+func normalizePackageName(name, repo string) string {
+	n := strings.Trim(name, " \t\r\n`'\"")
+	n = strings.TrimPrefix(strings.TrimPrefix(n, "https://"), "http://")
+	n = strings.TrimPrefix(n, "pkg.go.dev/")
+	n = strings.TrimSuffix(strings.TrimSuffix(n, "/"), ".git")
+	if n == "" {
+		return ""
+	}
+	if first, _, _ := strings.Cut(n, "/"); !strings.Contains(first, ".") {
+		if strings.Contains(n, "/") {
+			return "github.com/" + n
+		}
+		return "github.com/" + repo
+	}
+	return n
+}
+
+// unresolvedReason says why an advisory that matched no dependency cannot be called
+// "not ours": it has no entries, an entry of another ecosystem, or an entry whose name
+// is not a module path. It returns "" when every entry names a module path (a sibling
+// module of the repository that is not in the build list).
+func unresolvedReason(a advisory, repo string) string {
+	if len(a.Vulnerabilities) == 0 {
+		return "no affected-package entries"
+	}
+	var why []string
+	for _, v := range a.Vulnerabilities {
+		switch {
+		case v.Package.Ecosystem != "go":
+			why = append(why, fmt.Sprintf("ecosystem %q", v.Package.Ecosystem))
+		case module.CheckPath(normalizePackageName(v.Package.Name, repo)) != nil:
+			why = append(why, fmt.Sprintf("package name %q is not a module path", v.Package.Name))
+		}
+	}
+	return strings.Join(why, "; ")
 }
 
 // advisoryNamesModule reports whether an advisory's package name belongs to d. The
@@ -698,6 +783,10 @@ func fetchAdvisories(cfg config, repo string) ([]advisory, error) {
 		url = ""
 		if m := nextLink.FindStringSubmatch(link); m != nil {
 			url = m[1]
+			// The token goes only to the API host that was asked for.
+			if !strings.HasPrefix(url, strings.TrimRight(cfg.api, "/")+"/") {
+				return nil, errors.New("pagination Link points outside the GitHub API base URL")
+			}
 		}
 	}
 	return all, nil
