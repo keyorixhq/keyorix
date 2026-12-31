@@ -50,7 +50,7 @@ func TestSessionWriteLanded_ClientGoneLoginInsertLandedIsRevoked(t *testing.T) {
 				return nil, errInjectedLostAck
 			},
 		})
-		session, err := c.mintLoginSession(ctx, 1, "ua", "1.2.3.4", false)
+		session, err := c.mintSessionWith(ctx, 1, "ua", "1.2.3.4", false)
 		c.storage = st
 
 		require.True(t, committed, "calibration: the row must have landed")
@@ -67,7 +67,7 @@ func TestSessionWriteLanded_ClientGoneLoginInsertLandedIsRevoked(t *testing.T) {
 // deleted rather than left live with nobody holding its token.
 func TestSessionWriteLanded_ClientGoneRefreshRotationLandedIsRevoked(t *testing.T) {
 	forCompensationBackends(t, func(t *testing.T, c *KeyorixCore, st *store.LocalStorage) {
-		old, err := c.mintLoginSession(context.Background(), 1, "ua", "1.2.3.4", false)
+		old, err := c.mintSessionWith(context.Background(), 1, "ua", "1.2.3.4", false)
 		require.NoError(t, err)
 		before := liveSessionsOf(t, st, 1)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -111,9 +111,10 @@ func TestSessionWriteLanded_ClientGoneSetupConsumeLandedIsRevoked(t *testing.T) 
 		cancel()
 
 		session := &models.Session{UserID: 1, SessionToken: token}
-		landed := c.setupConsumeLanded(ctx, 1, "1.2.3.4", session, nil, errInjectedLostAck)
+		landing, delivered := c.setupConsumeLanded(ctx, 1, "1.2.3.4", session, nil, errInjectedLostAck)
 
-		assert.False(t, landed, "a session the gone client can never receive is not delivered")
+		assert.False(t, delivered, "a session the gone client can never receive is not delivered")
+		assert.Equal(t, writeLanded, landing, "but its transaction did commit (setup_consume_landing_test.go)")
 		assert.Equal(t, before, liveSessionsOf(t, st, 1), "and it is deleted")
 		assert.EqualValues(t, 1, auditCount(t, st.DB(), EventUndeliveredSessionRevoked))
 		assert.Zero(t, auditCount(t, st.DB(), EventUndeliveredSessionUnresolved))

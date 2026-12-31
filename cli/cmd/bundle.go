@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/cliversion"
@@ -59,12 +60,18 @@ var (
 	bundleImportResetState bool
 	bundleImportAllowOlder bool
 	bundleImportVariant    string
+	bundleImportServerConf string
 
 	// bundleTrustRegistry loads the keys bundles and licenses are verified against: the ones
 	// embedded at build time. Tests substitute a registry holding their own keys.
 	bundleTrustRegistry = trust.DefaultRegistry
 	// bundleNow is the clock the release-age line is computed against.
 	bundleNow = time.Now
+	// bundleLicenseNow is the host clock the licence is judged against (never below
+	// bundleLicenseFloor).
+	bundleLicenseNow = time.Now
+	// bundleBuildFloor is the build date compiled into this CLI (FABLE-INFOSEC-LICENSE-1 F3).
+	bundleBuildFloor = func() time.Time { return licenseverify.BuildTimeFloor(cliversion.BuildDate) }
 )
 
 var bundleVerifyCmd = &cobra.Command{
@@ -81,8 +88,13 @@ var bundleImportCmd = &cobra.Command{
 	Long: `Verify a bundle offline and stage its artifacts into a directory.
 
 Import is a commercial feature: the license passed with --license must grant it. The
-license is judged by this host's clock alone; unlike the server, this command reads no
-recorded server time, so it does not detect a clock that was set back.`,
+license is judged by this host's clock, but never at a time earlier than the build date of
+this CLI or the release date of the last verified import recorded in --dest: a clock set
+back below either is judged at it, with a WARNING. This command reads no recorded server
+time, so a clock set back by less than that is not detected.
+
+The grace period after the license's end date is the server's: pass the server's config file
+with --server-config to use its license.grace_hours; without it, 14 days.`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runBundleImport,
@@ -102,6 +114,8 @@ func init() {
 			"the replay floor still applies, see --allow-older-bundle)")
 	bundleImportCmd.Flags().StringVar(&bundleImportLicense, "license", "", "path to the installed license token (bundle import is a commercial feature)")
 	bundleImportCmd.Flags().StringVar(&bundleImportDeployment, "deployment-id", "", "this deployment's configured license.deployment_id, if the license is deployment-bound")
+	bundleImportCmd.Flags().StringVar(&bundleImportServerConf, "server-config", "",
+		"the server's config file: the license is judged with its license.grace_hours, as the server judges it (default 14 days)")
 	bundleImportCmd.Flags().BoolVar(&bundleImportResetState, "reset-install-state", false,
 		"acknowledge that --dest's install state was intentionally reset (e.g. --dest was deliberately "+
 			"cleared or recreated): required when the external install-state record disagrees with --dest "+
@@ -283,14 +297,64 @@ func requireAirgapUpdates(reg *trust.KeyRegistry) error {
 		}
 		token = strings.TrimSpace(string(b))
 	}
-	st := licenseverify.Evaluate(token, reg, bundleImportDeployment, time.Now(), 14*24*time.Hour)
+	grace, err := serverConfigGrace(bundleImportServerConf)
+	if err != nil {
+		return err
+	}
+	floor, source := bundleLicenseFloor(reg)
+	st := licenseverify.EvaluateWithClock(token, reg, bundleImportDeployment, grace,
+		licenseverify.Clock{Now: bundleLicenseNow(), Floor: floor, FloorSource: source})
 	if st.HasFeature(licenseverify.FeatureAirgapUpdates) {
+		if st.Reason != "" {
+			fmt.Fprintf(os.Stderr, "license: %s\n", cliout.SanitizeForTerminal(st.Reason))
+		}
 		return nil
 	}
-	return fmt.Errorf("`bundle import` is a commercial feature (%q) and %s. Install a license that grants it "+
+	why := ""
+	if st.Reason != "" {
+		why = " (" + cliout.SanitizeForTerminal(st.Reason) + ")"
+	}
+	return fmt.Errorf("`bundle import` is a commercial feature (%q) and %s%s. Install a license that grants it "+
 		"with `keyorix license install` and pass it via --license, or check `keyorix license status`. "+
 		"`bundle verify` remains available without a license",
-		licenseverify.FeatureAirgapUpdates, st.FeatureRefusal(licenseverify.FeatureAirgapUpdates))
+		licenseverify.FeatureAirgapUpdates, st.FeatureRefusal(licenseverify.FeatureAirgapUpdates), why)
+}
+
+// bundleLicenseFloor is the time the licence is never judged below (FABLE-INFOSEC-LICENSE-1
+// F3, SUPPLY-1 F5): the later of this CLI's build date and the signed released_at of the
+// last import recorded in --dest, when that record still verifies against reg. Neither is
+// stored where a restored backup or an edited database row could lower it. The bundle being
+// imported is not used: the licence is checked before it is verified.
+func bundleLicenseFloor(reg *trust.KeyRegistry) (time.Time, string) {
+	floor, source := bundleBuildFloor(), "the build date of this CLI"
+	if released, ok := bundleverify.VerifiedReleasedAt(bundleImportDest, reg); ok && released.After(floor) {
+		floor, source = released.UTC(), "the release date of the last verified import in --dest"
+	}
+	return floor, source
+}
+
+// serverConfigGrace is the licence grace window of the server config file at path
+// (FABLE-INFOSEC-LICENSE-1 F5): its license.grace_hours through licenseverify.GraceFromHours,
+// the conversion the server uses, so the CLI and the server judge one licence alike. An empty
+// path is the default, 14 days. A file that was named but cannot be read or parsed is an
+// error: guessing the default could refuse an import the server would allow, or the reverse.
+func serverConfigGrace(path string) (time.Duration, error) {
+	if strings.TrimSpace(path) == "" {
+		return licenseverify.DefaultGrace, nil
+	}
+	b, err := regularfile.ReadFile("server config file", path)
+	if err != nil {
+		return 0, fmt.Errorf("read --server-config: %w", err)
+	}
+	var cfg struct {
+		License struct {
+			GraceHours int `yaml:"grace_hours"`
+		} `yaml:"license"`
+	}
+	if err := yaml.Unmarshal(b, &cfg); err != nil {
+		return 0, fmt.Errorf("parse --server-config %q: %w", path, err)
+	}
+	return licenseverify.GraceFromHours(cfg.License.GraceHours), nil
 }
 
 func requireBundleVerifyInstalledVersion() error {

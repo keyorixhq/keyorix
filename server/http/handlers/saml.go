@@ -62,6 +62,15 @@ func (h *AuthHandler) BeginSAML(w http.ResponseWriter, r *http.Request) {
 		sendError(w, "SSOError", msg, http.StatusBadRequest, nil)
 		return
 	}
+	// Bind the login to this browser (login CSRF, sso_binding.go). SAML's redirect
+	// binding carries our RelayState (the stored state) in the URL.
+	bind := bindingFromRedirect(redirectURL, "RelayState")
+	if bind == "" {
+		log.Printf("Error beginning SAML login via provider %q: redirect carries no RelayState", provider)
+		sendError(w, "SSOError", "Could not start the sign-in.", http.StatusInternalServerError, nil)
+		return
+	}
+	h.setSSOBindCookie(w, r, bind, true)
 	// redirectURL is built by core from the provider's operator-configured IdP SSO
 	// endpoint (from the IdP metadata) plus our AuthnRequest — never user input.
 	http.Redirect(w, r, redirectURL, http.StatusFound) // #nosec G710 -- operator-configured IdP endpoint, not user-controlled
@@ -82,6 +91,13 @@ func (h *AuthHandler) CompleteSAML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	relayState := r.PostFormValue("RelayState")
+	// The ACS POST must come from the browser that began the login (sso_binding.go),
+	// checked before core consumes the state.
+	if !h.ssoBrowserBound(r, relayState) {
+		h.redirectFragment(w, r, completeURL, url.Values{"error": {errSSONotThisBrowser}})
+		return
+	}
+	h.clearSSOBindCookie(w, r, true)
 
 	session, _, returnTo, err := h.coreService.CompleteSAML(
 		r.Context(), provider, r, relayState, r.Header.Get("User-Agent"), clientIP(r))

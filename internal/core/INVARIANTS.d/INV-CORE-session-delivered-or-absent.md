@@ -20,8 +20,9 @@
   StartImpersonation's `createImpersonationSession` the same (#3277,
   `TestLoginWritePanic_DeniedLikeItsError`,
   `TestStartImpersonation_SessionWritePanicIsRefusedLikeItsError`). Session inserts go through
-  `createSession` (mintSession's callers, StartImpersonation); RefreshSession applies (3)
-  to `RotateSession`. The setup-token consume inserts its session INSIDE its one transaction
+  `insertAuditedSession` (the logins, StartImpersonation), which applies (3) to a lost
+  commit acknowledgement; `createSession` (mintSession) has no production caller
+  (INV-CORE-session-insert-audited); RefreshSession applies (3) to `RotateSession`. The setup-token consume inserts its session INSIDE its one transaction
   (INV-CORE-setup-consume-all-or-nothing), resolves the identity before it, and applies (3)
   to the whole transaction (`setupConsumeLanded`); `completeLogin`, its old read-after-mint
   compensation, is gone (AUTH-2 item 1). Setup consume's whole post-token path (password and
@@ -32,7 +33,11 @@
   panic on WebAuthn finish, CreateSession/RotateSession effect-then-error on every
   session-issuing op). Guard: `server/faultops` oracle (f) `checkNoUndeliveredSession`
   (every fuzz input), `TestUndeliveredSessionSweep` (every fired method x nth 1-3 x kind on
-  every session-issuing op), `TestUndeliveredSession_PinnedTuplesLeaveNoSession`;
+  every session-issuing op, plus the cancel-after-effect kind: the request context
+  cancelled right after the effect landed, on every session commit of the op),
+  `TestUndeliveredSession_PinnedTuplesLeaveNoSession`,
+  `TestCancelAfterEffect_SessionCommitsLeaveNoSession` (SQLite and PostgreSQL),
+  `TestEverySessionIssuingOpIsCancelSwept` (no session-issuing op outside the sweep);
   `login_undelivered_session_test.go` here and in `server/http/handlers` (ConsumeSetup).
   Setup consume is in opCatalog and `sessionIssuingOps` since AUTH-2 item 1. **Not
   covered**: the passwordless WebAuthn finish is not in opCatalog (covered by the core/handler

@@ -915,14 +915,58 @@ func (c *KeyorixCore) LogSetupConsumeFailure(ctx context.Context, ip string, err
 
 // LogSetupConsumeError writes setup_token.consume_error (Success=false): the
 // token was valid and a storage fault refused the consume (ErrSetupPostVerdict).
-// The link still works and nothing was granted; a password-setup consume may have
-// ended the account's PATs and sessions first (its owed user.credentials_revoked
-// row says so, #4718). The client got exactly the dead-link answer, so only this
-// event tells the two apart.
+// Usually the link still works and nothing was granted; a password-setup consume
+// may have ended the account's PATs and sessions first (its owed
+// user.credentials_revoked row says so, #4718). Three outcomes say otherwise and
+// the message follows them: a password-setup grant committed and only its session
+// went undelivered (ErrSetupAppliedSessionUndelivered), whether it committed is
+// unknown (ErrSetupOutcomeUnknown), or an invitation accept committed and only
+// the automatic sign-in failed (ErrInvitationAcceptedSignInFailed). The client
+// got the dead-link answer (the last one a "log in" answer), so only this event
+// tells them apart.
 func (c *KeyorixCore) LogSetupConsumeError(ctx context.Context, ip string, err error) {
 	log.Printf("SECURITY: setup_token.consume_error from %s: %v", ip, err)
 	c.writeAuditEventFailed(ctx, "setup_token.consume_error", nil, nil, ip,
-		"setup link consume failed AFTER the token was validated (nothing granted, the link still works; the account's PATs and sessions may have been ended, see user.credentials_revoked)")
+		setupConsumeErrorMessage(setupConsumeOutcomeOf(err)))
+}
+
+// setupConsumeOutcome is what a setup_token.consume_error row says happened.
+type setupConsumeOutcome int
+
+const (
+	setupConsumeNothingGranted     setupConsumeOutcome = iota // a fault before anything committed
+	setupConsumeAppliedUndelivered                            // password set, link spent, session deleted undelivered
+	setupConsumeUnknown                                       // password grant: committed or not, unknown
+	setupConsumeInviteSignInFailed                            // invitation accepted, account created, sign-in failed
+)
+
+// setupConsumeOutcomeOf maps the sentinels to the row's outcome. Anything that
+// carries none of them is the not-applied fault.
+func setupConsumeOutcomeOf(err error) setupConsumeOutcome {
+	switch {
+	case errors.Is(err, ErrSetupAppliedSessionUndelivered):
+		return setupConsumeAppliedUndelivered
+	case errors.Is(err, ErrSetupOutcomeUnknown):
+		return setupConsumeUnknown
+	case errors.Is(err, ErrInvitationAcceptedSignInFailed):
+		return setupConsumeInviteSignInFailed
+	}
+	return setupConsumeNothingGranted
+}
+
+// setupConsumeErrorMessage is setup_token.consume_error's fixed message for an
+// outcome. Only setupConsumeNothingGranted says "nothing granted". It takes the
+// outcome, not the error, so no error text reaches the row.
+func setupConsumeErrorMessage(o setupConsumeOutcome) string {
+	switch o {
+	case setupConsumeAppliedUndelivered:
+		return "setup link consume applied AFTER a storage error (the link is spent and the new password is set), but the client was gone and the new session was deleted undelivered (see auth.undelivered_session_revoked)"
+	case setupConsumeUnknown:
+		return "setup link consume failed AFTER the token was validated, and whether the new password was set and the link spent is unknown (no session was delivered; see auth.undelivered_session_unresolved)"
+	case setupConsumeInviteSignInFailed:
+		return "invitation accept committed AFTER the token was validated (the account exists with its grants and the invitation is accepted, the link is spent), but the automatic sign-in failed; the invitee was told to log in with the new password"
+	}
+	return "setup link consume failed AFTER the token was validated (nothing granted, the link still works; the account's PATs and sessions may have been ended, see user.credentials_revoked)"
 }
 
 // LogAuthLogout writes an auth.logout audit event.

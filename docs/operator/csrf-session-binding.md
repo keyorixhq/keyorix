@@ -35,12 +35,35 @@ What stays the same:
   `csrf_token` cookie follows the session cookie, as before.
 - The sign-in endpoints outside `/api/v1` (`/auth/login`, `/auth/refresh`,
   `/auth/password-reset`, `/auth/mfa/verify`, the WebAuthn login and
-  passwordless steps, `/system/init`, `/auth/setup/consume`, the SSO and SAML
-  callbacks) never carried a CSRF check and still do not. Each is authorised by
-  something other than a session (a password, a single-use challenge or setup
-  token, the identity provider's signed answer), and there is no separate
-  pre-session CSRF token. `/auth/logout` is checked like `/api/v1`. Login CSRF
-  on these routes is a known limitation, handled with the sign-in handlers.
+  passwordless steps, `/system/init`, `/auth/setup/consume`) never carried a
+  CSRF check and still do not. Each is authorised by something other than a
+  session (a password, a single-use challenge or setup token), and there is no
+  separate pre-session CSRF token. `/auth/logout` is checked like `/api/v1`.
+  Login CSRF on these routes is a known limitation, handled with the sign-in
+  handlers.
+- The SSO callback (`/auth/sso/{provider}/callback`) and the SAML ACS
+  (`/auth/saml/{provider}/acs`) carry no session CSRF token either, but they
+  are bound to the browser that started the sign-in: starting it sets a
+  short-lived HttpOnly cookie holding the pending login's state, and the
+  callback or ACS accepts the sign-in only from a browser that sends that
+  cookie with the same value, checked before the state is used up. A sign-in
+  delivered by another browser is refused and stays valid for the browser that
+  started it (`docs/upgrading.d/sso-login-bound-to-browser.md`). Over HTTPS
+  the cookie is named `__Host-kx_sso_bind`, which only this exact host can set,
+  so a sibling subdomain cannot plant one, and a cookie named `kx_sso_bind` is
+  not read there (`docs/upgrading.d/sso-bind-cookie-host-prefix.md`). Over
+  plain HTTP browsers refuse the `__Host-` prefix, so the name stays
+  `kx_sso_bind`, and anyone who can set cookies for the host can still plant
+  one: serve the web UI over TLS.
+- SAML needs HTTPS for this. The ACS is a cross-site POST from the identity
+  provider, which only a `SameSite=None; Secure` cookie accompanies. On a
+  request that is not HTTPS (plain HTTP, or a TLS-terminating proxy that is not
+  listed in `server.http.trusted_proxies`, whose `X-Forwarded-Proto: https` is
+  then ignored) the SAML cookie falls back to `SameSite=Lax`, the ACS POST
+  arrives without it, and the sign-in is refused. The server then logs a
+  `WARNING` naming both causes and `server.http.trusted_proxies`, at most once
+  a minute. OIDC is not affected: its callback is a top-level GET, which a Lax
+  cookie accompanies.
 
 ## Where the key lives
 
@@ -72,32 +95,52 @@ reads keep working. The next request tries again.
 
 ## Replacing the key
 
-There is no command for this yet. To discard the current key (for example after
-a database copy was exposed), delete the row and restart every replica at the
-same time:
+Rotate the key with the offline admin command. Stop the server first (like every
+admin command it refuses to run beside a live server unless `--force` is given):
+
+```
+keyorix-server admin rotate-csrf-key
+```
+
+It puts a fresh key at the front of the ring and keeps the key it replaces as the
+only previous one, so a token issued under the previous key still verifies and
+signed-in browsers are not refused: each gets a fresh token with its next
+response. A second rotation drops the oldest key. The rotation is recorded in the
+audit chain (`admin.csrf.rotate_key`) before it is made; an audit outage refuses
+it with the ring unchanged. The command prints no key.
+
+**A running server keeps the ring it loaded until it restarts.** After the
+command, restart every replica, together. A restarted replica accepts tokens
+minted under the previous key; a replica that has not restarted yet mints tokens
+under the old key (the restarted replicas still accept them) but refuses tokens
+minted under the new one, so a user sent to it by the load balancer sees
+`403 CSRF token mismatch` until it is restarted too. The command says this in its
+output.
+
+To discard every old key at once (for example after the database copy that held
+them was exposed), rotate twice, or delete the row and restart every replica at
+the same time:
 
 ```sql
 DELETE FROM system_metadata WHERE key = 'csrf_hmac_keyring';
 ```
 
-The first request with a session cookie after the restart creates a new key.
-Each browser's next response carries a token under the new key; a change sent
-with the old token in the meantime is refused once and the refusal itself
-carries the new token, so the user retries (or reloads the page) once. Restart
-all replicas together: a replica still running with the old key in memory hands
-out tokens the others refuse, until it is restarted too.
+The first request with a session cookie after the restart creates a new key. Each
+browser's next response carries a token under the new key; a change sent with the
+old token in the meantime is refused once and the refusal itself carries the new
+token, so the user retries (or reloads the page) once.
 
 ## Troubleshooting
 
 | Symptom | Cause | What to do |
 |---|---|---|
 | One `403 CSRF token mismatch` right after the upgrade, then fine | The browser still held the random pre-upgrade token; the refusal carried the new one | Nothing; the next try works. Reloading the page also fixes it. |
-| Every change from the web UI is refused, reads work | The server cannot read `csrf_hmac_keyring` (database unavailable, or the row is damaged) | Check database connectivity first. A damaged row is never overwritten automatically: delete it as in "Replacing the key" and restart every replica. |
+| Every change from the web UI is refused, reads work | The server cannot read `csrf_hmac_keyring` (database unavailable, or the row is damaged) | Check database connectivity first. A damaged row is never overwritten automatically, and `admin rotate-csrf-key` refuses it too: delete the row as in "Replacing the key" and restart every replica. |
 | Changes are refused on some requests and not others, behind a load balancer | Replicas hold different keys (a replica was not restarted after the row was deleted) | Restart every replica. |
 | A script that uses the session cookie gets 403 | The script echoes the cookie value as `X-CSRF-Token`, which still works, but sends a value it saved before the upgrade or from another session | Read `csrf_token` from the latest response, or switch the script to a Bearer token. |
 
 Code: `server/middleware/csrfguard/csrfguard.go` (the check),
 `server/middleware/csrfguard/keyring.go` (the token and its MAC),
 `server/middleware/csrf.go` (the cookie, loading the ring),
-`server/middleware/csrf_keyring.go` (the stored ring). Invariant:
+`server/middleware/csrf_keyring.go` (the stored ring), `server/admin/csrf_rotate_key.go` (the rotation command). Invariant:
 `server/middleware/INVARIANTS.d/INV-MW-csrf-token-bound-to-session.md`.

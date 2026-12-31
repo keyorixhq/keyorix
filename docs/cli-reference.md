@@ -14,6 +14,17 @@ Exit codes:
   5  not found (HTTP 404)
   6  the server could not be reached (network, TLS certificate refused, redirect)
 
+When the server is busy:
+  The CLI waits and sends the request again when the server answers 429 (too many requests),
+  or 503 with a Retry-After header, at most 3 times, at most 20 s per wait and 30 s in all.
+  It honours Retry-After (seconds or a date) and adds a little jitter. Each wait is announced
+  on stderr with its length; stdout is not touched. Ctrl-C ends a wait at once. A request that
+  changes something is repeated after a 503 only when the server refused it before running it
+  (an authorization or authentication lookup failure); a storage 503 is not repeated, because
+  the change may have landed. Login, MFA and password calls are never repeated. When the
+  retries run out, the last answer is reported as before and the exit code is the same. For
+  scripts that must fail at once, set KEYORIX_NO_RETRY=1.
+
 ## Global flags
 
 | Flag | Type | Default | Description |
@@ -753,8 +764,13 @@ Verify a bundle offline and stage its artifacts into a directory
 Verify a bundle offline and stage its artifacts into a directory.
 
 Import is a commercial feature: the license passed with --license must grant it. The
-license is judged by this host's clock alone; unlike the server, this command reads no
-recorded server time, so it does not detect a clock that was set back.
+license is judged by this host's clock, but never at a time earlier than the build date of
+this CLI or the release date of the last verified import recorded in --dest: a clock set
+back below either is judged at it, with a WARNING. This command reads no recorded server
+time, so a clock set back by less than that is not detected.
+
+The grace period after the license's end date is the server's: pass the server's config file
+with --server-config to use its license.grace_hours; without it, 14 days.
 
 **Usage:** `keyorix bundle import <bundle> [flags]`
 
@@ -775,6 +791,7 @@ keyorix bundle import update-1.4.0.bundle --dest /var/lib/keyorix/updates --serv
 | `--installed-version` | `string` | — | currently-installed version, to enforce no-downgrade / min-upgrade-from (required on a first import into --dest, unless --force) |
 | `--license` | `string` | — | path to the installed license token (bundle import is a commercial feature) |
 | `--reset-install-state` | — | — | acknowledge that --dest's install state was intentionally reset (e.g. --dest was deliberately cleared or recreated): required when the external install-state record disagrees with --dest itself, otherwise refused as a possible downgrade-reset attempt |
+| `--server-config` | `string` | — | the server's config file: the license is judged with its license.grace_hours, as the server judges it (default 14 days) |
 | `--server-variant` | `string` | — | the server build --dest is for: standard or airgap (required); a bundle signed for the other variant is refused |
 
 ## `keyorix bundle verify`

@@ -99,6 +99,16 @@ func TestCookieSecureInvariant_OnlySessionCookieFileBuildsCookies(t *testing.T) 
 						if id, ok := kv.Value.(*ast.Ident); ok {
 							name = id.Name
 						}
+						// A name chosen per request (SSOBindCookieNameFor) must follow the
+						// same Secure decision as the cookie itself.
+						if call, ok := kv.Value.(*ast.CallExpr); ok {
+							if fn, ok := call.Fun.(*ast.Ident); ok {
+								name = fn.Name
+								arg, ok := call.Args[0].(*ast.Ident)
+								assert.True(t, len(call.Args) == 1 && ok && arg.Name == "secure",
+									"session_cookie.go: cookie name %s must be chosen from the `secure` parameter", fn.Name)
+							}
+						}
 					case "Secure":
 						id, ok := kv.Value.(*ast.Ident)
 						secureFromParam = ok && id.Name == "secure"
@@ -121,7 +131,7 @@ func TestCookieSecureInvariant_OnlySessionCookieFileBuildsCookies(t *testing.T) 
 			uniq = append(uniq, n)
 		}
 	}
-	assert.Equal(t, []string{"AdminSessionCookieName", "CSRFCookieName", "SessionCookieName"}, uniq,
+	assert.Equal(t, []string{"AdminSessionCookieName", "CSRFCookieName", "SSOBindCookieNameFor", "SessionCookieName"}, uniq,
 		"cookie set changed: add the new cookie to TestSessionCookies_SecureBehindTrustedProxy's flows, then update this list")
 	assert.Equal(t, "kx_session", middleware.SessionCookieName)
 }

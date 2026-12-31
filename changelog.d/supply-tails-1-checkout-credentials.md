@@ -1,0 +1,2 @@
+### Security
+- **Workflow checkouts no longer leave the repository token in `.git/config`.** 99 of the 105 `actions/checkout` steps under `.github/workflows` now set `persist-credentials: false` (95 added here, 4 already did). The 6 checkouts in jobs that later run `git fetch` or `git ls-remote` against `origin` (`ci.yml` `select` and `adr-numbers`, `release.yml` `preflight` and `build-and-release`, `docker-publish.yml` `preflight`, `semgrep.yml` `scan`) keep persisted credentials, each with a comment saying why. No job pushes with the checkout token.

@@ -32,3 +32,23 @@ func TestMakefileCLIInjectsCommit(t *testing.T) {
 		t.Fatalf("CLI_VERSION_LDFLAGS must contain -X %s so release binaries do not report -dirty; got: %s", want, line)
 	}
 }
+
+// TestMakefileCLIInjectsBuildDate: release CLIs carry the commit date as their licence time
+// floor (LICENSE-HARDEN-1 F3), the same reproducible BUILD_DATE the server gets.
+func TestMakefileCLIInjectsBuildDate(t *testing.T) {
+	data, err := os.ReadFile("../../../Makefile")
+	if err != nil {
+		t.Fatalf("read root Makefile: %v", err)
+	}
+	var line string
+	for l := range strings.SplitSeq(string(data), "\n") {
+		if strings.HasPrefix(l, "CLI_VERSION_LDFLAGS") {
+			line = l
+			break
+		}
+	}
+	const want = "-X github.com/keyorixhq/keyorix/cli/internal/cliversion.BuildDate=$(BUILD_DATE)"
+	if !strings.Contains(line, want) {
+		t.Fatalf("CLI_VERSION_LDFLAGS must contain %s; got: %s", want, line)
+	}
+}

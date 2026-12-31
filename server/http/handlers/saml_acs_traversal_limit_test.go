@@ -59,7 +59,7 @@ func TestCompleteSAML_TraversalLimit(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		buf := captureLogBuf(t)
-		require.NotPanics(t, func() { h.CompleteSAML(w, req) })
+		require.NotPanics(t, func() { h.CompleteSAML(w, bindToBegunBrowser(req)) })
 		return w, buf.String()
 	}
 

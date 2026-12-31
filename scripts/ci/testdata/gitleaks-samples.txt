@@ -1,0 +1,87 @@
+# Samples for the shared credential rules in .gitleaks.toml, checked by
+# scripts/ci/gitleaks-samples.py (CI: the gitleaks job; locally: make gitleaks-samples).
+#
+# Format, tab-separated:  expect <TAB> path <TAB> content
+#   expect  = comma-separated rule ids that must fire, or "-" for a negative sample
+#             (none of the shared rules may fire)
+#   path    = file the content is written to, relative to a scratch directory
+#   content = one line; "\n" becomes a newline
+# Placeholders, replaced at run time so no credential-shaped value is committed:
+#   __PW__  a fresh random password      __BEGIN_PK__  a PEM private-key header
+
+# --- positive: password in a URL; a loopback or private host is not an excuse --------
+url-embedded-password,workspace-or-agent-file	.scratch/run.sh	export KEYORIX_TEST_PG_DSN="postgres://appuser:__PW__@203.0.113.7:5432/appdb?sslmode=disable"
+url-embedded-password	scripts/bench/run.sh	export KEYORIX_TEST_PG_DSN="postgres://appuser:__PW__@203.0.113.7:5432/appdb?sslmode=disable"
+url-embedded-password	docs/notes.md	Connect with `postgres://appuser:__PW__@203.0.113.7:5432/appdb`.
+url-embedded-password	deploy/local.sh	DSN=postgresql://appuser:__PW__@localhost:5432/appdb
+url-embedded-password	deploy/loop.sh	DSN=postgres://appuser:__PW__@127.0.0.1/appdb
+url-embedded-password	cfg/mysql.yaml	dsn: mysql://root:__PW__@db.internal:3306/app
+url-embedded-password	cfg/mongo.yaml	uri: "mongodb+srv://svc:__PW__@cluster0.abcde.mongodb.net/app"
+url-embedded-password	cfg/redis.env.sh	REDIS_URL=redis://:__PW__@cache.prod.lan:6379/0
+url-embedded-password	cfg/amqp.toml	url = "amqps://app:__PW__@mq.corp.lan:5671/"
+url-embedded-password	cfg/mssql.txt	sqlserver://sa:__PW__@sql01:1433?database=app
+url-embedded-password	ci/clone.sh	git clone https://deploy:__PW__@git.corp.lan/team/repo.git
+# --- positive: well-known password variables and keyword DSNs ------------------------
+env-password-assignment	ci/psql.sh	PGPASSWORD=__PW__ psql -h 10.0.0.5 -U app app
+env-password-assignment	ci/env.sh	export PG_PASSWORD='__PW__'
+env-password-assignment	deploy/compose.yaml	      POSTGRES_PASSWORD: __PW__
+env-password-assignment	deploy/compose2.yaml	      - MYSQL_ROOT_PASSWORD=__PW__
+dsn-keyword-password	cfg/libpq.conf	dsn = "host=10.0.0.5 port=5432 user=app password=__PW__ dbname=app sslmode=require"
+dsn-keyword-password	cfg/libpq2.conf	conninfo: password=__PW__ host=db user=app dbname=app
+dsn-keyword-password	cfg/ado.config	Server=sql01;Database=app;User Id=sa;Password=__PW__;
+url-embedded-password	internal/store/db_test.go	const dsn = "postgres://kx:__PW__@db:5432/kx"
+env-password-assignment	scripts/run-pg.sh	PG_PASSWORD="${PG_PASSWORD:-__PW__}"
+sql-role-password	ops/bootstrap.sh	su postgres -c "psql -c \"create role runner login superuser password '__PW__'\""
+sql-role-password	db/init.sql	ALTER USER app WITH PASSWORD '__PW__';
+sql-role-password	db/mysql.sql	CREATE USER 'app'@'%' IDENTIFIED BY '__PW__';
+# --- positive: paths that must never be committed ------------------------------------
+workspace-or-agent-file	.claude/notes.md	session notes
+workspace-or-agent-file	sub/dir/.scratch/out.log	build output
+credential-file	ops/db.pw	__PW__
+credential-file	.pgpass	db:5432:*:app:__PW__
+credential-file	home/.netrc	machine git.corp.lan login ci password __PW__
+private-key-file	certs/server.key	__BEGIN_PK__
+private-key-file	certs/tls.pem	__BEGIN_PK__
+env-file-value	.env	API_TOKEN=__PW__
+env-file-value	services/api/.env.local	export SESSION_KEY="__PW__"
+
+# --- negative: variables, placeholders, dummies, documentation hosts -----------------
+-	deploy/a.sh	DSN="postgres://app:${PGPASS}@db:5432/app"
+-	deploy/b.sh	DSN=postgres://app:$PGPASS@db/app
+-	deploy/c.sh	DSN="postgres://app:$(cat /run/secrets/pg)@db/app"
+-	docs/d.md	postgres://app:<password>@db:5432/app
+-	docs/e.md	postgres://app:***@db:5432/app
+-	docs/f.md	postgres://user:password@localhost:5432/app
+-	docs/g.md	postgresql://postgres:postgres@127.0.0.1:5432/app
+-	docs/h.md	postgres://USER:PASSWORD@HOST:5432/DB
+-	docs/i.md	postgres://app:__PW__@db.example.com:5432/app
+-	docs/j.md	postgres://app:__PW__@pg.invalid/app
+-	docs/k.md	postgres://app:__PW__@db.test/app
+-	docs/l.md	redis://:changeme@localhost:6379
+-	pkg/m.go	dsn := fmt.Sprintf("postgres://%s:%s@%s/%s", user, pass, host, db)
+-	pkg/n.go	u := "postgres://" + user + ":" + pass + "@" + host
+-	pkg/o.py	dsn = "postgres://%(user)s:%(pw)s@%(host)s/db" % cfg
+-	ci/p.yml	          PGPASSWORD: ${{ secrets.PG_PASSWORD }}
+-	ci/q.sh	PGPASSWORD="$PGPASS" psql -h db
+-	ci/r.yml	      POSTGRES_PASSWORD: postgres
+-	ci/s.sh	pw=$(printenv PGPASSWORD)
+-	cfg/t.conf	host=db user=app password=$PGPASS dbname=app
+-	cfg/u.conf	host=db.example.com user=app password=__PW__ dbname=app
+-	cfg/v.txt	git@github.com:org/repo.git and https://github.com/org/repo and ssh://git@host/repo
+-	cfg/w.go	if password == "" { return errors.New("password= is required") }
+-	.env.example	DB_PASSWORD=changeme\nAPI_TOKEN=__PW__
+-	web/.env.production	VITE_API_URL=https://api.example.com
+-	cfg/.env	API_TOKEN=\nSESSION_KEY=${SESSION_KEY}
+-	certs/ca.pem	-----BEGIN CERTIFICATE-----
+-	internal/store/fixture_test.go	const dsn = "postgres://kx:fixture-pw-1@db:5432/kx"
+-	scripts/s1.sh	PG_PASSWORD="${PG_PASSWORD:-postgres}"
+-	scripts/s2.sh	: "${PG_PASSWORD:?set PG_PASSWORD first}"
+-	scripts/s3.sh	printf 'POSTGRES_PASSWORD=%s\n' "$pw" > "$envfile"
+-	pkg/x.go	"Move to environment variable: DB_PASSWORD=os.Getenv(\"DB_PASSWORD\")",
+-	pkg/y.go	keyorix run --project payments --env production --var DB_PASSWORD=payments/production/DB_PASSWORD -- ./server
+-	examples/db.py	    conn = psycopg.connect(host=db_host, user=db_user, password=db_password)
+-	db/a.sql	CREATE ROLE app LOGIN PASSWORD :'app_password';
+-	db/b.sh	psql -c "ALTER ROLE app PASSWORD '$APP_PW'"
+-	db/c.sql	CREATE USER 'app'@'%' IDENTIFIED BY 'changeme';
+-	db/d.go	q := fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s'", role, pw)
+-	deploy/prod.sh	DB_PASSWORD=app_prod_password_change_me

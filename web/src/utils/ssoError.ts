@@ -6,7 +6,7 @@
 // in the fixed set below is shown; anything else, or nothing recognisable, gets the
 // generic sentence. The set holds the OAuth 2.0 / OIDC error codes and the fixed
 // sentences the server's SSO callbacks redirect with (server/http/handlers/sso.go,
-// role_scope_errors.go). A new server sentence that is not listed here shows as the
+// sso_binding.go, role_scope_errors.go). A new server sentence that is not listed here shows as the
 // generic sentence, which is the safe direction.
 export const SSO_GENERIC_ERROR = 'SSO sign-in failed';
 
@@ -25,6 +25,7 @@ const KNOWN_SSO_ERRORS: ReadonlySet<string> = new Set([
     'consent_required',
     // Fixed sentences from the callback handlers.
     'missing code or state',
+    'This sign-in was not started in this browser. Start it again from the login page.',
     'unknown SSO provider',
     'unknown SAML provider',
     'invalid or expired login state',

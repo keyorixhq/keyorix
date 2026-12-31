@@ -165,6 +165,7 @@ func TestCompleteSAML_ParseResponseError_UnsafeMsg_S13(t *testing.T) {
 	)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	assert.Equal(t, http.StatusFound, w.Code)
@@ -188,6 +189,7 @@ func TestCompleteSAML_ParseFormError_S13(t *testing.T) {
 	// Set Content-Type so ParseForm attempts to read the body.
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	// ParseForm failure -> redirectFragment with "invalid ACS request".
@@ -262,6 +264,7 @@ func TestCompleteSAML_SuccessNoExpiry_S13(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = "127.0.0.1:9999"
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	// Success -> 302 redirect; session token is delivered via HttpOnly cookie only
@@ -312,6 +315,7 @@ func TestCompleteSAML_SuccessWithReturnTo_S13(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = "127.0.0.1:9999"
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	// Success with returnTo -> fragment includes return_to=dashboard.

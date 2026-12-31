@@ -1,0 +1,1 @@
+GHSA-92cp-5422-2mw7	github.com/redis/go-redis/v9	2027-03-31	The range ">=9.5.1" has no upper bound and names three patched versions (9.5.5, 9.6.3, 9.7.3, one per release line); go.mod has v9.24.1, above all of them. Delete when the advisory carries a bounded range.

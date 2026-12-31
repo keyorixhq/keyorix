@@ -3,7 +3,9 @@ package middleware
 import (
 	"crypto/rand"
 	"fmt"
+	"log"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/keyorixhq/keyorix/server/middleware/csrfguard"
@@ -131,6 +133,100 @@ func ClearAdminSessionCookie(w http.ResponseWriter, secure bool) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
+}
+
+// SSOBindCookieName carries the browser binding of an SSO / SAML login in flight:
+// its value is the stored login state, set at Begin and required at the callback /
+// ACS (login CSRF, see handlers/sso_binding.go). It is the plain-HTTP name; over
+// HTTPS the cookie is ssoBindHostCookieName. Setter and readers take the name from
+// SSOBindCookieNameFor, never from either constant.
+const SSOBindCookieName = "kx_sso_bind"
+
+// ssoBindHostCookieName is the HTTPS name. A browser accepts a "__Host-" cookie only
+// when it is Secure, has Path=/ and no Domain, so a sibling subdomain (which can set
+// a Domain cookie named kx_sso_bind for this host) cannot plant it. Browsers reject
+// the prefix on a non-Secure cookie, so plain HTTP keeps SSOBindCookieName.
+const ssoBindHostCookieName = "__Host-" + SSOBindCookieName
+
+// SSOBindCookieNameFor returns the binding cookie's name for a request whose shared
+// Secure decision (RequestIsHTTPS) is secure. Begin and the callback / ACS of one
+// login see the same decision, so they agree on the name.
+func SSOBindCookieNameFor(secure bool) string {
+	if secure {
+		return ssoBindHostCookieName
+	}
+	return SSOBindCookieName
+}
+
+// ssoBindMaxAge matches the lifetime of the stored state (core ssoStateTTL, 10 min).
+const ssoBindMaxAge = 10 * time.Minute
+
+// SetSSOBindCookie binds a login that began with value to this browser. A SAML ACS
+// is a cross-site POST from the IdP, which a SameSite=Lax cookie does not accompany,
+// so with crossSitePost the cookie is SameSite=None, but only when secure (browsers
+// drop None without Secure); the OIDC callback is a top-level GET, which Lax covers.
+// A SAML cookie that falls back to Lax logs a rate-limited operator warning.
+func SetSSOBindCookie(w http.ResponseWriter, value string, crossSitePost, secure bool) {
+	if crossSitePost && !secure {
+		warnSSOBindLaxFallback()
+	}
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is threaded from the request's TLS decision; hardcoding true would break local HTTP dev
+		Name:     SSOBindCookieNameFor(secure),
+		Value:    value,
+		Path:     "/",
+		MaxAge:   int(ssoBindMaxAge / time.Second),
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: ssoBindSameSite(crossSitePost, secure),
+	})
+}
+
+// ClearSSOBindCookie removes the binding once the login has ended, whatever the
+// outcome. The attributes match SetSSOBindCookie so the browser replaces the cookie.
+func ClearSSOBindCookie(w http.ResponseWriter, crossSitePost, secure bool) {
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is threaded from the request's TLS decision
+		Name:     SSOBindCookieNameFor(secure),
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: ssoBindSameSite(crossSitePost, secure),
+	})
+}
+
+// ssoBindLaxWarnEvery bounds the Lax-fallback warning: one line per interval, not
+// one per sign-in attempt.
+const ssoBindLaxWarnEvery = time.Minute
+
+// ssoBindLaxWarnedAt is the UnixNano time of the last Lax-fallback warning (0: none yet).
+var ssoBindLaxWarnedAt atomic.Int64
+
+// warnSSOBindLaxFallback tells the operator why SAML sign-in is about to fail: the
+// binding cookie of a SAML login fell back to SameSite=Lax, which the IdP's
+// cross-site POST to the ACS does not carry, so the ACS refuses the sign-in. It
+// names only the causes and the setting, never the cookie or the request.
+func warnSSOBindLaxFallback() {
+	now := time.Now().UnixNano()
+	last := ssoBindLaxWarnedAt.Load()
+	if last != 0 && now-last < int64(ssoBindLaxWarnEvery) {
+		return
+	}
+	if !ssoBindLaxWarnedAt.CompareAndSwap(last, now) {
+		return // another request logged it
+	}
+	log.Printf("WARNING: SAML sign-in started on a request that is not HTTPS, so its browser-binding cookie is SameSite=Lax " +
+		"(browsers drop SameSite=None without Secure); the IdP's cross-site POST to the ACS arrives without it and the sign-in " +
+		"is refused. Cause: the server is served over plain HTTP, or a TLS-terminating proxy in front of it is not listed in " +
+		"server.http.trusted_proxies (its X-Forwarded-Proto: https is then ignored). Serve over TLS or list the proxy. " +
+		"(logged at most once a minute)")
+}
+
+func ssoBindSameSite(crossSitePost, secure bool) http.SameSite {
+	if crossSitePost && secure {
+		return http.SameSiteNoneMode
+	}
+	return http.SameSiteLaxMode
 }
 
 // GenerateCSRFToken creates a cryptographically random 32-byte hex token, mirroring

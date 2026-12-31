@@ -194,6 +194,7 @@ var unfilteredKeyorixNames = map[string]string{
 	"KEYORIX_CA_FINGERPRINT":              "public certificate pin",
 	"KEYORIX_DEBUG":                       "log switch",
 	"KEYORIX_ALLOW_INSECURE_SECRET_FLAGS": "policy switch",
+	"KEYORIX_NO_RETRY":                    "behaviour switch (wait-and-retry off), not a credential",
 	"KEYORIX_TOKEN_FILE":                  "path holding the token",
 	"KEYORIX_PASSWORD_FILE":               "path holding the password",
 	"KEYORIX_INITIAL_PASSWORD_FILE":       "path holding the password",
