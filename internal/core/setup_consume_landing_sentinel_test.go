@@ -40,16 +40,17 @@ func TestSetupConsumeLanding_EachOutcomeHasItsSentinel(t *testing.T) {
 
 // Every message setupConsumeErrorMessage can return is distinct, and only the
 // not-landed one says nothing was granted. LogSetupConsumeError's sentinel to
-// verdict mapping is driven end to end by setup_consume_landing_test.go.
+// outcome mapping is driven end to end by setup_consume_landing_test.go and
+// setup_consume_error_row_sentinels_test.go.
 func TestSetupConsumeErrorMessage_FollowsTheSentinel(t *testing.T) {
-	applied := setupConsumeErrorMessage(true, false)
-	unknown := setupConsumeErrorMessage(false, true)
-	plain := setupConsumeErrorMessage(false, false)
-	assert.NotEqual(t, applied, unknown)
-	assert.NotEqual(t, applied, plain)
-	assert.NotEqual(t, unknown, plain)
-	for _, m := range []string{applied, unknown} {
-		assert.False(t, strings.Contains(m, "nothing granted"), m)
+	outcomes := []setupConsumeOutcome{setupConsumeNothingGranted, setupConsumeAppliedUndelivered, setupConsumeUnknown, setupConsumeInviteSignInFailed}
+	seen := map[string]setupConsumeOutcome{}
+	for _, o := range outcomes {
+		m := setupConsumeErrorMessage(o)
+		if prev, dup := seen[m]; dup {
+			t.Errorf("outcomes %d and %d share a message: %s", prev, o, m)
+		}
+		seen[m] = o
+		assert.Equal(t, o == setupConsumeNothingGranted, strings.Contains(m, "nothing granted"), m)
 	}
-	assert.Contains(t, plain, "nothing granted")
 }

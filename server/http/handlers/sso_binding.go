@@ -14,10 +14,13 @@ package handlers
 // with the same value. The check runs before the stored state is consumed, so a
 // request from the wrong browser cannot burn the legitimate user's pending login.
 //
-// What this does not do: it does not stop a party who can set cookies for this
-// host (a sibling subdomain, a plain-HTTP hop) from planting their own state in
-// the victim's browser. The session-bound CSRF token has the same limit and the
-// same mitigation (TLS, no untrusted sibling origins).
+// Over HTTPS the cookie is named with the "__Host-" prefix
+// (middleware.SSOBindCookieNameFor), which a browser accepts only from this exact
+// host with Secure, Path=/ and no Domain, so a sibling subdomain cannot plant a
+// binding, and a planted plain-name cookie is not read there. Over plain HTTP
+// browsers reject the prefix, so the plain name stays, and a party who can set
+// cookies for this host (a sibling subdomain, a plain-HTTP hop) can still plant
+// their own state in the victim's browser; serve over TLS.
 
 import (
 	"crypto/subtle"
@@ -27,11 +30,10 @@ import (
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
-// ssoBindCookieName is the cookie that carries the browser binding (built in
-// middleware/session_cookie.go with the other cookies). One cookie serves OIDC and
-// SAML: a browser has one login in flight at a time, and a second Begin replaces
-// the first.
-const ssoBindCookieName = middleware.SSOBindCookieName
+// One cookie carries the browser binding for OIDC and SAML (built in
+// middleware/session_cookie.go with the other cookies; its name comes from
+// middleware.SSOBindCookieNameFor): a browser has one login in flight at a time,
+// and a second Begin replaces the first.
 
 // errSSONotThisBrowser is the fixed sentence the SPA shows when the login was not
 // begun in the browser that delivered it.
@@ -60,9 +62,12 @@ func (h *AuthHandler) clearSSOBindCookie(w http.ResponseWriter, r *http.Request,
 	middleware.ClearSSOBindCookie(w, crossSitePost, secure)
 }
 
-// ssoBrowserBound reports whether this request carries the binding cookie for state.
-func ssoBrowserBound(r *http.Request, state string) bool {
-	c, err := r.Cookie(ssoBindCookieName)
+// ssoBrowserBound reports whether this request carries the binding cookie for state,
+// under the name the shared Secure decision gives this request (so over HTTPS a
+// plain-name cookie planted by a sibling subdomain is not read).
+func (h *AuthHandler) ssoBrowserBound(r *http.Request, state string) bool {
+	secure := middleware.RequestIsHTTPS(r, h.tlsEnabled)
+	c, err := r.Cookie(middleware.SSOBindCookieNameFor(secure))
 	if err != nil || c.Value == "" || state == "" {
 		return false
 	}

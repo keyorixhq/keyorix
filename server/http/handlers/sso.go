@@ -154,7 +154,7 @@ func (h *AuthHandler) CompleteSSO(w http.ResponseWriter, r *http.Request) {
 
 	// The login must come back to the browser that began it (sso_binding.go). Checked
 	// before core consumes the state, so a stranger's request cannot burn it.
-	if !ssoBrowserBound(r, state) {
+	if !h.ssoBrowserBound(r, state) {
 		h.redirectFragment(w, r, completeURL, url.Values{"error": {errSSONotThisBrowser}})
 		return
 	}
