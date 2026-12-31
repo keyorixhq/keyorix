@@ -1,0 +1,14 @@
+package fixture
+
+import (
+	"go/parser"
+	"testing"
+)
+
+func TestScansSource(t *testing.T) { _ = parser.ParseFile }
+
+func TestWalksTree(t *testing.T) {}
+
+func helperNotATest(t *testing.T) {}
+
+func BenchmarkNotAGuard(b *testing.B) {}

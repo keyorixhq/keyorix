@@ -1,0 +1,5 @@
+package fixture
+
+import "testing"
+
+func TestPlainUnitTest(t *testing.T) {}
