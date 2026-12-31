@@ -27,12 +27,11 @@ and calls through renamed imports or local variables all count, and other types'
 | Uses | **60** |
 | Files | **42** |
 | Of which `internal/` | 1 (`internal/encryptionops`) |
-| Of which `server/` (excluding `server/middleware`) | 52 (gRPC 10, HTTP handlers 15, scheduler/boot/shutdown 27) |
+| Of which `server/` (excluding `server/middleware`) | 52 (gRPC 10, HTTP handlers 15, scheduler/boot/shutdown 26, router wiring 1) |
 | Of which `server/middleware` | 7 |
 | Interface types declaring a `Storage()` method that a `*KeyorixCore` is called through | 0 |
 
-The 59/41 total in the issue was right when it was written (it is 60/42 now, with the
-CSRF key ring wiring in `server/http/csrf_wiring.go`); its breakdown was not. `internal/core/authz.go:254`
+The 59/41 total in the issue is right; its breakdown is not. `internal/core/authz.go:254`
 is a comment, not a call (a grep false positive), and `server/` holds 26
 scheduler/boot/shutdown uses, not "21+". A plain `rg '\.Storage\(\)'` over non-test
 files finds 63 matches because it also counts that comment, other types' `Storage()`
@@ -59,7 +58,6 @@ No gap was found, so no fix and no security-closures row.**
 
 | Site | Class | Authorizer | Test |
 |---|---|---|---|
-| `server/http/csrf_wiring.go:16` (`newCSRFProtection`, handle kept as `middleware.CSRFKeyStore`) | INFRA | n/a: boot-time wiring; the store reaches only the CSRF key ring row in `system_metadata` | `TestRawStorageHandleUsesAreAllowlisted`; the key ring's own tests in `server/middleware` |
 | `internal/encryptionops/audit_transition.go:64` (`auditKeyChange.close`, `io.Closer` close) | INFRA | n/a: CLI key change, closes the DB it opened | n/a |
 | `server/scheduler_anomaly_detection.go:24` (`NewAnomalyDetector`) | INFRA | n/a: background job | n/a |
 | `server/scheduler_anomaly_detection.go:68` (`lockedRun`) | INFRA | n/a: background job | n/a |
@@ -87,6 +85,7 @@ No gap was found, so no fix and no security-closures row.**
 | `server/shutdown.go:113` (`closeStorageOnShutdown`) | INFRA | n/a: process exit | n/a |
 | `server/wire_connect.go:330` (`resolveConnectorOwnership`) | INFRA | n/a: boot-time wiring | n/a |
 | `server/wire_connect.go:365` (`warnConnectConfigDrift`) | INFRA | n/a: boot-time wiring | n/a |
+| `server/http/csrf_wiring.go:16` (`newCSRFProtection`, handle kept as `CSRFKeyStore`) | INFRA | n/a: router construction; the store only reads and compare-and-sets the CSRF key ring in `system_metadata` | n/a |
 
 `lockedRun` (`server/scheduler_run.go`) uses the handle only for `WithSchedulerLock`.
 
