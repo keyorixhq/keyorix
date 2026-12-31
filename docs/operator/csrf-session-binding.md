@@ -35,12 +35,35 @@ What stays the same:
   `csrf_token` cookie follows the session cookie, as before.
 - The sign-in endpoints outside `/api/v1` (`/auth/login`, `/auth/refresh`,
   `/auth/password-reset`, `/auth/mfa/verify`, the WebAuthn login and
-  passwordless steps, `/system/init`, `/auth/setup/consume`, the SSO and SAML
-  callbacks) never carried a CSRF check and still do not. Each is authorised by
-  something other than a session (a password, a single-use challenge or setup
-  token, the identity provider's signed answer), and there is no separate
-  pre-session CSRF token. `/auth/logout` is checked like `/api/v1`. Login CSRF
-  on these routes is a known limitation, handled with the sign-in handlers.
+  passwordless steps, `/system/init`, `/auth/setup/consume`) never carried a
+  CSRF check and still do not. Each is authorised by something other than a
+  session (a password, a single-use challenge or setup token), and there is no
+  separate pre-session CSRF token. `/auth/logout` is checked like `/api/v1`.
+  Login CSRF on these routes is a known limitation, handled with the sign-in
+  handlers.
+- The SSO callback (`/auth/sso/{provider}/callback`) and the SAML ACS
+  (`/auth/saml/{provider}/acs`) carry no session CSRF token either, but they
+  are bound to the browser that started the sign-in: starting it sets a
+  short-lived HttpOnly cookie holding the pending login's state, and the
+  callback or ACS accepts the sign-in only from a browser that sends that
+  cookie with the same value, checked before the state is used up. A sign-in
+  delivered by another browser is refused and stays valid for the browser that
+  started it (`docs/upgrading.d/sso-login-bound-to-browser.md`). Over HTTPS
+  the cookie is named `__Host-kx_sso_bind`, which only this exact host can set,
+  so a sibling subdomain cannot plant one, and a cookie named `kx_sso_bind` is
+  not read there (`docs/upgrading.d/sso-bind-cookie-host-prefix.md`). Over
+  plain HTTP browsers refuse the `__Host-` prefix, so the name stays
+  `kx_sso_bind`, and anyone who can set cookies for the host can still plant
+  one: serve the web UI over TLS.
+- SAML needs HTTPS for this. The ACS is a cross-site POST from the identity
+  provider, which only a `SameSite=None; Secure` cookie accompanies. On a
+  request that is not HTTPS (plain HTTP, or a TLS-terminating proxy that is not
+  listed in `server.http.trusted_proxies`, whose `X-Forwarded-Proto: https` is
+  then ignored) the SAML cookie falls back to `SameSite=Lax`, the ACS POST
+  arrives without it, and the sign-in is refused. The server then logs a
+  `WARNING` naming both causes and `server.http.trusted_proxies`, at most once
+  a minute. OIDC is not affected: its callback is a top-level GET, which a Lax
+  cookie accompanies.
 
 ## Where the key lives
 

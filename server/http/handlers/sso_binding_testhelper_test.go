@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/url"
 	"testing/iotest"
+
+	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
 // bindToBegunBrowser makes req look like it comes from the browser that began the
-// login it carries: it adds the kx_sso_bind cookie holding the request's own
+// login it carries: it adds the binding cookie holding the request's own
 // state (the `state` query value of an OIDC callback, the RelayState form value of
 // a SAML ACS post). Tests that exercise what happens after the browser binding
 // (core's state, assertion and provisioning handling) call it; the tests that
@@ -29,7 +31,11 @@ func bindToBegunBrowser(req *http.Request) *http.Request {
 		}
 	}
 	if state != "" {
-		req.AddCookie(&http.Cookie{Name: ssoBindCookieName, Value: state})
+		// Under both names: the handler reads the one the request's Secure decision
+		// picks (middleware.SSOBindCookieNameFor), which these tests do not vary.
+		for _, secure := range []bool{false, true} {
+			req.AddCookie(&http.Cookie{Name: middleware.SSOBindCookieNameFor(secure), Value: state})
+		}
 	}
 	return req
 }

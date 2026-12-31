@@ -30,14 +30,18 @@ import (
 	customMiddleware "github.com/keyorixhq/keyorix/server/middleware"
 )
 
-// bindingCookieName is spelled out here, not taken from the handler, so these tests
-// compile and fail at run time against a tree without the binding.
-const bindingCookieName = "kx_sso_bind"
+// bindingCookieName (plain HTTP) and bindingHostCookieName (HTTPS) are spelled out
+// here, not taken from the handler, so these tests compile and fail at run time
+// against a tree without the binding.
+const (
+	bindingCookieName     = "kx_sso_bind"
+	bindingHostCookieName = "__Host-kx_sso_bind"
+)
 
 func bindCookieOf(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range w.Result().Cookies() {
-		if c.Name == bindingCookieName {
+		if c.Name == bindingCookieName || c.Name == bindingHostCookieName {
 			return c
 		}
 	}

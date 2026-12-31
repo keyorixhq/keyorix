@@ -1,0 +1,5 @@
+## SSO and SAML binding cookie is `__Host-kx_sso_bind` over HTTPS
+
+**What changes.** Over HTTPS (TLS on the listener, or a TLS-terminating proxy listed in `server.http.trusted_proxies` that sends `X-Forwarded-Proto: https`) the cookie that binds an SSO or SAML sign-in to the browser that started it (see [SSO and SAML sign-in must finish in the browser that started it](sso-login-bound-to-browser.md)) is now named `__Host-kx_sso_bind` instead of `kx_sso_bind`. Browsers accept a `__Host-` cookie only from this exact host (`Secure`, `Path=/`, no `Domain`), so a sibling subdomain can no longer plant a binding cookie, and over HTTPS the callback and the SAML ACS no longer read a cookie named `kx_sso_bind`. Over plain HTTP the name stays `kx_sso_bind`: browsers reject the `__Host-` prefix on a cookie that is not `Secure`.
+
+**Who is affected.** Only sign-ins in flight during the upgrade on an HTTPS install: one started before the upgrade carries the old name, is refused once with "This sign-in was not started in this browser. Start it again from the login page.", and works when the user starts it again. Nothing to configure and no data migration.

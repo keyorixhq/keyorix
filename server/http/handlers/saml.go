@@ -93,7 +93,7 @@ func (h *AuthHandler) CompleteSAML(w http.ResponseWriter, r *http.Request) {
 	relayState := r.PostFormValue("RelayState")
 	// The ACS POST must come from the browser that began the login (sso_binding.go),
 	// checked before core consumes the state.
-	if !ssoBrowserBound(r, relayState) {
+	if !h.ssoBrowserBound(r, relayState) {
 		h.redirectFragment(w, r, completeURL, url.Values{"error": {errSSONotThisBrowser}})
 		return
 	}

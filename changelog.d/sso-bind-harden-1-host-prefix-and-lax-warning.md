@@ -1,0 +1,5 @@
+### Security
+- **The SSO / SAML login-binding cookie is `__Host-kx_sso_bind` over HTTPS.** A browser accepts a `__Host-` cookie only from this exact host (`Secure`, `Path=/`, no `Domain`), so a sibling subdomain can no longer plant the cookie that binds a sign-in to a browser; over HTTPS the callback and the SAML ACS no longer read a cookie named `kx_sso_bind`. Plain HTTP keeps `kx_sso_bind` (browsers reject the prefix without `Secure`). A sign-in in flight during the upgrade on an HTTPS install is refused once and works when started again (`docs/upgrading.d/sso-bind-cookie-host-prefix.md`).
+
+### Changed
+- **The server warns when SAML sign-in cannot work over the current transport.** When a SAML sign-in starts on a request that is not HTTPS (plain HTTP, or a TLS-terminating proxy that is not listed in `server.http.trusted_proxies`), its binding cookie falls back to `SameSite=Lax`, the IdP's cross-site POST to the ACS arrives without it, and the sign-in is refused. The server now logs a `WARNING` naming both causes and the setting, at most once a minute.
