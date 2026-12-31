@@ -48,6 +48,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,7 +57,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keyorixhq/keyorix/internal/netutil"
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
@@ -493,7 +493,7 @@ func proxyIsModule(cfg config, cache map[string]bool) func(string) (bool, error)
 		url := fmt.Sprintf("%s/%s/@v/list", strings.TrimRight(cfg.proxy, "/"), esc)
 		resp, err := cfg.client.Get(url)
 		if err != nil {
-			return false, fmt.Errorf("module proxy: %w", netutil.RedactErrorURLs(err))
+			return false, fmt.Errorf("module proxy: %w", withoutURL(err))
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
@@ -643,7 +643,7 @@ func get(cfg config, url string, github bool) ([]byte, string, error) {
 	}
 	resp, err := cfg.client.Do(req)
 	if err != nil {
-		return nil, "", netutil.RedactErrorURLs(err)
+		return nil, "", withoutURL(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
@@ -664,6 +664,15 @@ func get(cfg config, url string, github bool) ([]byte, string, error) {
 }
 
 var errRateLimited = errors.New("rate limited")
+
+// withoutURL drops the request URL from a transport error; the caller names the
+// module or repository.
+func withoutURL(err error) error {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
+}
 
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
