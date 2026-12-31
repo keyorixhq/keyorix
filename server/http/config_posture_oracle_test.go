@@ -81,9 +81,14 @@ func structuralChecks(cfg *config.Config) []postureViolation {
 		if inst.TLSMode != "" && inst.TLSMode != "strict" {
 			out = append(out, postureViolation{"P2", "unknown tls_mode accepted"})
 		}
-		for _, c := range inst.TLS.AllowedCiphers {
-			if _, ok := config.SecureCipherSuiteNames[c]; !ok {
-				out = append(out, postureViolation{"P2", "cipher name outside the allowlist accepted"})
+		// Same scope as the product: allowed_ciphers is read only for an enabled
+		// listener and each name is trimmed before the lookup (Validate,
+		// ResolveCipherSuites). A name on a disabled listener is never used.
+		if inst.Enabled {
+			for _, c := range inst.TLS.AllowedCiphers {
+				if _, ok := config.SecureCipherSuiteNames[strings.TrimSpace(c)]; !ok {
+					out = append(out, postureViolation{"P2", "cipher name outside the allowlist accepted"})
+				}
 			}
 		}
 		if inst.TLS.Enabled && (inst.TLS.CertFile == "" || inst.TLS.KeyFile == "") {
