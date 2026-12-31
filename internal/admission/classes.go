@@ -1,5 +1,7 @@
 package admission
 
+import "maps"
+
 // Class is a request's admission class (ADR-142 section 3).
 type Class string
 
@@ -47,18 +49,10 @@ func ClassifyGRPC(fullMethod string) Class {
 }
 
 // RESTTable and GRPCTable return copies of the tables, for the guard tests.
-func RESTTable() map[string]Entry { return copyTable(restClasses) }
+func RESTTable() map[string]Entry { return maps.Clone(restClasses) }
 
 // GRPCTable returns a copy of the gRPC table.
-func GRPCTable() map[string]Entry { return copyTable(grpcClasses) }
-
-func copyTable(m map[string]Entry) map[string]Entry {
-	out := make(map[string]Entry, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
-}
+func GRPCTable() map[string]Entry { return maps.Clone(grpcClasses) }
 
 const (
 	reasonDeleteData   = "deletes data, not an access grant; the emergency narrowing path for it is its suspend route"
