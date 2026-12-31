@@ -47,6 +47,9 @@ REPO=keyorixhq/keyorix
 REGISTRY=ghcr.io/keyorixhq
 GH_API=https://api.github.com
 ISSUER=https://token.actions.githubusercontent.com
+# Sigstore bundle over checksums.txt (release.yml, cosign sign-blob --new-bundle-format --bundle); first
+# published after v0.97.0, so a release without it is a pre-bundle release, not an incomplete one
+BUNDLE=checksums.txt.sigstore.json
 ASSETS_DIR=""
 # private copies (mode 600, inside the 700 $WORK) of checksums.txt and its .sig/.pem, made once by
 # check_checksums/check_signature: every later read, and cosign itself, uses these, never the assets dir
@@ -300,7 +303,7 @@ reg_discover() {
       ch=$(grep -i '^www-authenticate:' "$hdr" | tail -n 1)
       REG_REALM=$(printf '%s\n' "$ch" | sed -n 's/.*[Rr]ealm="\([^"]*\)".*/\1/p')
       REG_SERVICE=$(printf '%s\n' "$ch" | sed -n 's/.*[Ss]ervice="\([^"]*\)".*/\1/p')
-      if printf '%s\n' "$ch" | grep -qi 'bearer' && [ -n "$REG_REALM" ]; then
+      if grep -qi 'bearer' <<<"$ch" && [ -n "$REG_REALM" ]; then
         REG_MODE=bearer
       else
         REG_MODE=basic
@@ -379,7 +382,9 @@ gen_expected() {
   sort -o "$WORK/exp.bins" "$WORK/exp.bins"
   { sed 's/$/_sbom.cdx.json/' "$WORK/exp.bins"; echo keyorix-server_frontend_sbom.cdx.json; } | sort >"$WORK/exp.sboms"
   sort -m "$WORK/exp.bins" "$WORK/exp.sboms" >"$WORK/exp.files"
-  { cat "$WORK/exp.files"; printf '%s\n' checksums.txt checksums.txt.sig checksums.txt.pem; } | sort >"$WORK/exp.assets"
+  # checksums.txt.sigstore.json is written by the same cosign sign-blob run as .sig/.pem (--bundle,
+  # release.yml), after checksums.txt, so checksums.txt cannot list it
+  { cat "$WORK/exp.files"; printf '%s\n' checksums.txt checksums.txt.sig checksums.txt.pem "$BUNDLE"; } | sort >"$WORK/exp.assets"
 }
 
 # name|repo|tag suffix|platforms (docker-publish.yml: 6 jobs, 5 repositories)
@@ -484,22 +489,32 @@ check_release_assets() {
     # the user's directory is the set of files they chose to transfer: with --skip-binaries
     # the 14 binaries are not required there (#4269). A binary that IS present stays
     # allowed, an unknown name stays "unexpected". The GitHub Release listing (no
-    # --assets-dir) is still held to all 32: the release itself must be complete.
+    # --assets-dir) is still held to all 33 (32 before the bundle): the release itself must be complete.
     comm -23 "$WORK/missing.assets" "$WORK/exp.bins" >"$WORK/missing.assets.new"
     mv "$WORK/missing.assets.new" "$WORK/missing.assets"
     skipped_bins=1
   fi
+  local prebundle=0
+  if grep -qxF "$BUNDLE" "$WORK/missing.assets"; then
+    # v0.97.0 and earlier: 32 assets, no bundle. Not a FAIL here; release.signature.bundle says SKIP
+    grep -vxF "$BUNDLE" "$WORK/missing.assets" >"$WORK/missing.assets.new"
+    mv "$WORK/missing.assets.new" "$WORK/missing.assets"
+    prebundle=1
+  fi
+  local n_exp bundle_note=", .sigstore.json"
+  n_exp=$(($(wc -l <"$WORK/exp.assets" | tr -d ' ') - prebundle))
+  [ "$prebundle" = 1 ] && bundle_note="; no $BUNDLE: a release made before the bundle (v0.97.0 and earlier)"
   if [ -s "$WORK/missing.assets" ] || [ -s "$WORK/extra.assets" ]; then
-    fail $id "$(wc -l <"$WORK/missing.assets" | tr -d ' ') missing, $(wc -l <"$WORK/extra.assets" | tr -d ' ') unexpected of $(wc -l <"$WORK/exp.assets" | tr -d ' ')$([ "$skipped_bins" = 1 ] && echo ' (14 binaries not required with --skip-binaries)') expected assets"
+    fail $id "$(wc -l <"$WORK/missing.assets" | tr -d ' ') missing, $(wc -l <"$WORK/extra.assets" | tr -d ' ') unexpected of $n_exp$([ "$skipped_bins" = 1 ] && echo ' (14 binaries not required with --skip-binaries)') expected assets"
     { sed 's/^/missing: /' "$WORK/missing.assets"; sed 's/^/unexpected (not covered by checksums.txt; update EXPECTED if intentional): /' "$WORK/extra.assets"; } >"$WORK/d.txt"
     detail "$WORK/d.txt" 8
     return 1
   fi
   if [ "$skipped_bins" = 1 ]; then
-    pass $id "all $(($(wc -l <"$WORK/exp.assets" | tr -d ' ') - $(wc -l <"$WORK/exp.bins" | tr -d ' '))) expected non-binary assets present (15 SBOMs, checksums.txt, .sig, .pem); the 14 binaries are not required with --skip-binaries"
+    pass $id "all $((n_exp - $(wc -l <"$WORK/exp.bins" | tr -d ' '))) expected non-binary assets present (15 SBOMs, checksums.txt, .sig, .pem$bundle_note); the 14 binaries are not required with --skip-binaries"
     return 0
   fi
-  pass $id "all $(wc -l <"$WORK/exp.assets" | tr -d ' ') expected assets present (14 binaries, 15 SBOMs, checksums.txt, .sig, .pem)"
+  pass $id "all $n_exp expected assets present (14 binaries, 15 SBOMs, checksums.txt, .sig, .pem$bundle_note)"
 }
 
 check_checksums() {
@@ -624,7 +639,7 @@ check_signature() {
     fail release.signature.cert "certificate identity is '${san:-<none>}', expected '$want_id' - signed by a different workflow or tag"
   elif [ -z "$iss_line" ]; then
     skip release.signature.cert "identity matches ($san) but this openssl does not print the OIDC-issuer extension; cosign verifies it"
-  elif ! printf '%s\n' "$iss_line" | grep -qF "$ISSUER"; then
+  elif ! grep -qF "$ISSUER" <<<"$iss_line"; then
     fail release.signature.cert "certificate OIDC issuer is '$(printf '%s' "$iss_line" | tr -d '[:space:]')', expected $ISSUER"
   else
     pass release.signature.cert "certificate names $san, issuer $ISSUER (PARTIAL, consistency only: a self-signed certificate passes this; only cosign proves who signed)"
@@ -1068,6 +1083,10 @@ st_world() { # DIR  (env: ST_SAN, ST_ISSUER, ST_BAD_APPVERSION, ST_NO_TAG, ST_SB
   openssl dgst -sha256 -sign "$W/key.pem" "$A/checksums.txt" | openssl base64 -A >"$A/checksums.txt.sig"
   openssl base64 -A -in "$W/cert.pem" >"$A/checksums.txt.pem"
   rm -f "$W/key.pem"
+  # the Sigstore bundle: the fake cosign reads the signer and the signed digest from fakeSelftest
+  jq -nc --arg s "$(sha256_of "$A/checksums.txt")" --arg id "${ST_BUNDLE_SAN:-${ST_SAN:-https://github.com/$R/.github/workflows/release.yml@refs/tags/$T}}" \
+    --arg mt "${ST_BUNDLE_MEDIATYPE:-application/vnd.dev.sigstore.bundle.v0.3+json}" \
+    '{mediaType:$mt,verificationMaterial:{},messageSignature:{},fakeSelftest:{signedSha256:$s,identity:$id}}' >"$A/$BUNDLE"
 
   local idx="$F/index.tsv" api=https://api.github.com/repos/$R
   : >"$idx"
@@ -1824,10 +1843,12 @@ self_test() {
   # shellcheck disable=SC2016  # a literal regex, the $ is not meant to expand
   st_count "$WORK/st/self.nocomment" '\$ASSETS_DIR/checksums\.txt([^.A-Za-z]|$)' 1
 
-  log "self-test 20/20: the 32 expected asset names equal what 'make -n release' and release.yml emit for a fake tag"
+  log "self-test 20/20: the 33 expected asset names equal what 'make -n release' and release.yml emit for a fake tag"
   # Offline and derived, not asserted: the binary and SBOM names are the -o/-output targets of the
   # dry-run recipe (the same recipe the release job runs), checksums.txt is the recipe's own
-  # checksum step, and the .sig/.pem names are the cosign --output-* paths of release.yml.
+  # checksum step, and the .sig/.pem/.sigstore.json names are every dist/ path the cosign sign-blob
+  # step of release.yml writes (--output-signature, --output-certificate, --bundle; #6420: deriving
+  # only the --output-* paths missed the bundle).
   # Skipped (and said so) where the repository is not next to the script, as when it is downloaded alone.
   local repo_root
   repo_root="$(dirname "$SELF")/../.."
@@ -1837,9 +1858,9 @@ self_test() {
       grep -Eo '(-o|-output) [^ ]*dist/[^ ]+' "$WORK/st/make.out" | sed -E 's|.*dist/||'
       grep -Eo 'build-frontend-sbom\.mjs [^ ]*dist/[^ ]+' "$WORK/st/make.out" | sed -E 's|.*dist/||'
       grep -q 'sha256sum \* > checksums\.txt' "$WORK/st/make.out" && echo checksums.txt
-      grep -Eo -- '--output-(signature|certificate) dist/[^ ]+' "$repo_root/.github/workflows/release.yml" | sed -E 's|.*dist/||'
+      grep -Eo -- '--(output-signature|output-certificate|bundle) dist/[^ ]+' "$repo_root/.github/workflows/release.yml" | sed -E 's|.*dist/||'
     } | sort -u >"$WORK/st/make.assets"
-    st_count "$WORK/st/make.assets" . 32
+    st_count "$WORK/st/make.assets" . 33
     if cmp -s "$WORK/st/make.assets" "$WORK/exp.assets"; then
       ST_OK=$((ST_OK + 1))
     else
@@ -1850,6 +1871,21 @@ self_test() {
   else
     log "  skipped: make, the Makefile or .github/workflows/release.yml not found next to the script"
   fi
+
+  log "self-test 20b/20: #6420: a release with $BUNDLE (33 assets) and a pre-bundle release (32, the v0.97.0 shape) both pass release.assets"
+  st_run assets33 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^PASS +release\.assets +all 33 expected assets present \(14 binaries, 15 SBOMs, checksums\.txt, \.sig, \.pem, \.sigstore\.json\)$' 1
+  st_world "$WORK/st/prebundle"
+  rm "$WORK/st/prebundle/assets/$BUNDLE"
+  st_run assets32 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v9.9.9
+  st_count "$ST_OUT" '^PASS +release\.assets +all 32 expected assets present .*no checksums\.txt\.sigstore\.json: a release made before the bundle' 1
+  st_count "$ST_OUT" '^FAIL ' 0
+  # the bundle next to an unknown file: the unknown one is still reported, the bundle is not
+  printf 'x\n' >"$WORK/st/prebundle/assets/checksums.txt.bundle"
+  st_run assets32-extra 1 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.assets +0 missing, 1 unexpected of 32 expected assets' 1
+  st_count "$ST_OUT" 'unexpected .*: checksums\.txt\.bundle$' 1
+  rm "$WORK/st/prebundle/assets/checksums.txt.bundle"
 
   printf 'self-test: %d assertions passed, %d failed\n' "$ST_OK" "$ST_BAD"
   [ "$ST_BAD" = 0 ] || { log "outputs kept in $WORK/st"; KEEP_WORK=1; return 1; }
