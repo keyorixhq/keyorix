@@ -59,7 +59,7 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 10. `REST GET /api/v1/notification-channels/{id}/retry-policy` — read by path id, read-back of the retry-policy write
    - G4: no gRPC twin in matrix.json
 
-## faultops (StatusFuzzed ops this doc previously missed)
+## faultops (StatusFuzzed in server/faultops operationOverrides)
 
 - `REST DELETE /scim/v2/Groups/{id}`
 - `REST DELETE /scim/v2/Users/{id}`

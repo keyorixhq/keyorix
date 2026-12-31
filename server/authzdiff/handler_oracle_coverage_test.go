@@ -134,10 +134,11 @@ func grpcTwins(ops []matrixOp) map[string][]string {
 // another package, which Go cannot import, and faultops populates it two ways —
 // the literal map in inventory_overrides_test.go, and the additive registerOverrides
 // calls each ops_<area>_test.go makes from its own init() (see faultops/registry_test.go);
-// both land in the same map by the time any faultops test runs. If this list drifts
-// (a key here removed from faultops, or a newly-fuzzed faultops key not yet added
-// here), the result is only ever this doc under-crediting or (briefly) over-crediting
-// a real fault-injection run; it is cross-checked against nothing. Sources:
+// both land in the same map by the time any faultops test runs. The list is checked
+// from the faultops side by TestHandlerOracleCoverageFaultopsSection (server/faultops,
+// handler_oracle_coverage_faultops_doc_test.go): a key listed here that is not
+// StatusFuzzed there fails (over-credit), and a StatusFuzzed REST key the doc still
+// shows as uncovered fails too (under-credit). Sources:
 //   - SCIM Groups PATCH/PUT/DELETE: "SESSION-AT AT5" (zz_scim_ops_catalog_test.go-adjacent)
 //   - SCIM Groups POST, Users POST/PUT/PATCH/DELETE: "SCIM-TAILS-1" (zz_scim_ops_catalog_test.go,
 //     TestSCIMOpsFaultSweep) — independent of this package's own scim-state-change family
@@ -181,7 +182,7 @@ var faultopsStatusFuzzed = map[string]bool{
 // the ones left without after batch 1, the ones left without after batch 2, the ones
 // left without after faultops, and the batch 1 ops that have since gained another
 // family (their spec was described after batch 1 landed); they stay in the batch.
-func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, []string, []string) {
+func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, []string) {
 	doc, err := openapi3.NewLoader().LoadFromFile(filepath.Join(srcpath.RepoRoot(), "server", "http", "handlers", "openapi.yaml"))
 	if err != nil {
 		tb.Fatal(err)
@@ -211,7 +212,7 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, []string,
 	}
 	var rows []row
 	var before, after, after2, after3 int
-	var overlap, faultopsOverlap []string
+	var overlap []string
 	for _, op := range ops {
 		var f []string
 		if len(cov[op.Key]) > 0 {
@@ -246,8 +247,6 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, []string,
 			}
 			if afterB2 == 0 {
 				after2++
-			} else if faultopsStatusFuzzed[op.Key] {
-				faultopsOverlap = append(faultopsOverlap, op.Key)
 			}
 			if len(f) == 0 {
 				after3++
@@ -273,9 +272,6 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, []string,
 	if len(overlap) > 0 {
 		fmt.Fprintf(&b, "Batch 1 ops that have since gained another family (counted in neither number, still checked by batch 1): `%s`.\n\n", strings.Join(overlap, "`, `"))
 	}
-	if len(faultopsOverlap) > 0 {
-		fmt.Fprintf(&b, "faultops ops that already had another family (counted in neither faultops number, still checked by faultops): `%s`.\n\n", strings.Join(faultopsOverlap, "`, `"))
-	}
 	b.WriteString("## Batch 1 (top 10 by risk: unauthenticated or low-privilege reachable first, then writes, then secret-returning)\n\n")
 	twins := grpcTwins(ops)
 	for i, g := range genericBatch1 {
@@ -295,7 +291,7 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, []string,
 			b.WriteString("   - G4: no gRPC twin in matrix.json\n")
 		}
 	}
-	b.WriteString("\n## faultops (StatusFuzzed ops this doc previously missed)\n\n")
+	b.WriteString("\n## faultops (StatusFuzzed in server/faultops operationOverrides)\n\n")
 	faultopsKeys := make([]string, 0, len(faultopsStatusFuzzed))
 	for k := range faultopsStatusFuzzed {
 		faultopsKeys = append(faultopsKeys, k)
@@ -318,7 +314,7 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, []string,
 		}
 		fmt.Fprintf(&b, "| `%s` | %v | %v | %s |\n", r.op.Key, r.op.Mutating, r.op.SecretReading, fs)
 	}
-	return b.String(), before, after, after2, after3, overlap, faultopsOverlap
+	return b.String(), before, after, after2, after3, overlap
 }
 
 func flags(op matrixOp) string {
@@ -337,7 +333,7 @@ func flags(op matrixOp) string {
 
 func TestHandlerOracleCoverageIsCurrent(t *testing.T) {
 	g := guardrules.Rollout(t)
-	got, before, after, after2, after3, overlap, faultopsOverlap := handlerOracleMarkdown(g)
+	got, before, after, after2, after3, overlap := handlerOracleMarkdown(g)
 	path := filepath.Join(srcpath.RepoRoot(), "docs", "fuzzing", "handler-oracle-coverage.md")
 	if os.Getenv("HANDLER_ORACLE_REGEN") != "" {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
@@ -352,7 +348,7 @@ func TestHandlerOracleCoverageIsCurrent(t *testing.T) {
 	if after-after2 != len(genericBatch2) {
 		g.Errorf("batch 2 lists %d ops but only %d were previously uncovered (an op is in the batch that already had a family, is in batch 1 too, or is not in matrix.json)", len(genericBatch2), after-after2)
 	}
-	if after2-after3+len(faultopsOverlap) != len(faultopsStatusFuzzed) {
-		g.Errorf("faultops lists %d ops but only %d were uncovered or already had another family (an op is not a REST op of matrix.json)", len(faultopsStatusFuzzed), after2-after3+len(faultopsOverlap))
+	if after2-after3 != len(faultopsStatusFuzzed) {
+		g.Errorf("faultops lists %d ops but only %d were previously uncovered (an op already had another family, or is not a REST op of matrix.json)", len(faultopsStatusFuzzed), after2-after3)
 	}
 }
