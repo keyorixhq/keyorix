@@ -1,7 +1,6 @@
 package netutil
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -13,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 )
 
 func myPkt(seq byte, payload []byte) []byte {
@@ -445,7 +446,7 @@ func TestMySQLGuardConnRefusesCompression(t *testing.T) {
 
 // NOV-3 P04: the compression refusal leaves one SECURITY line, fixed text only.
 func TestMySQLGuardCompressionRefusalLogged(t *testing.T) {
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	sc := newMySQLScanner(MySQLLimits{})

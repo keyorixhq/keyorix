@@ -1,0 +1,2 @@
+### Testing
+- **The nightly bare-buffer log-capture guard is green and now blocking.** The ten `log.SetOutput(&bytes.Buffer)` captures it reported (`cmd/keyorix-k8s-sync`, `internal/audit/siem`, `internal/netutil`, `internal/storage`, `server`, `server/middleware`) read the buffer while another goroutine could still log into it; they now use `logsink.Sink`, and `TestNoBareBufferLogCaptureWithGoroutines` no longer has a report-only row in `docs/guard-rollout.d/`.
