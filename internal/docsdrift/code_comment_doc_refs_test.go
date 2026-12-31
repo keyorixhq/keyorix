@@ -31,7 +31,7 @@ import (
 // comment), `/* */` blocks, vendored or generated trees (node_modules, testdata, .git,
 // .scratch, tmp, web/dist), and any claim about what the cited file contains.
 //
-// Report-only on the first day (docs/guard-rollout.d/TestCommentCitedDocsExist.tsv).
+// Blocking: its report-only rollout row was removed after a green nightly (#6355).
 
 const commentDocExceptions = "testdata/comment_doc_refs_exceptions.d"
 

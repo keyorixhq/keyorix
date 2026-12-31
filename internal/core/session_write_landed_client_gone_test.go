@@ -50,7 +50,7 @@ func TestSessionWriteLanded_ClientGoneLoginInsertLandedIsRevoked(t *testing.T) {
 				return nil, errInjectedLostAck
 			},
 		})
-		session, err := c.mintLoginSession(ctx, 1, "ua", "1.2.3.4", false)
+		session, err := c.mintSessionWith(ctx, 1, "ua", "1.2.3.4", false)
 		c.storage = st
 
 		require.True(t, committed, "calibration: the row must have landed")
@@ -67,7 +67,7 @@ func TestSessionWriteLanded_ClientGoneLoginInsertLandedIsRevoked(t *testing.T) {
 // deleted rather than left live with nobody holding its token.
 func TestSessionWriteLanded_ClientGoneRefreshRotationLandedIsRevoked(t *testing.T) {
 	forCompensationBackends(t, func(t *testing.T, c *KeyorixCore, st *store.LocalStorage) {
-		old, err := c.mintLoginSession(context.Background(), 1, "ua", "1.2.3.4", false)
+		old, err := c.mintSessionWith(context.Background(), 1, "ua", "1.2.3.4", false)
 		require.NoError(t, err)
 		before := liveSessionsOf(t, st, 1)
 		ctx, cancel := context.WithCancel(context.Background())

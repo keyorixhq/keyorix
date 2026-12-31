@@ -1,0 +1,1 @@
+internal/core/guards/session_insert_audited_guard_test.go	operator/**/*.go,docs/guard-rollout.d/*	repo-root walk over non-test .go files (all modules; testdata, vendor, node_modules, web skipped); also reads its docs/guard-rollout.d row

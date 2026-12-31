@@ -55,7 +55,7 @@ tested nothing. `make e2e-journeys-containers` already sets this for you.
 
 - **N1** — a real admin session creates a project/secret/machine identity,
   grants a scoped role, issues a machine token; three independent readers
-  (REST with the token, CLI with the token, the `keyorix-go` SDK) agree on
+  (REST with the token, CLI with the token, the `keyorix-sdks/go` SDK) agree on
   the value; a rotation bumps the version; the token is revoked and all
   three readers are denied afterward with the state unchanged; a rollback
   proves the ORIGINAL value is still recoverable from version history (the
