@@ -14,7 +14,12 @@ What this changes, and what it never touches:
   that need no licence are unaffected.
 - The CLI (`keyorix license status`, `keyorix license install`, `keyorix bundle import`)
   reads no server state. It judges a licence by the host clock alone, as before. The
-  server's startup line `License: ...` is authoritative.
+  server's startup line `License: ...` is authoritative. To have the CLI use the server's
+  grace period and deployment id, pass the server's config file with `--server-config`
+  (all three commands): `license.grace_hours` and, when `--deployment-id` is not given,
+  `license.deployment_id` are read from it. A named file that cannot be read is an error;
+  `--grace-hours` together with `--server-config`, or a `--deployment-id` that differs from
+  the file's, is refused.
 
 ## How the mark is kept
 

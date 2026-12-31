@@ -176,7 +176,10 @@ hardened as follows (session LICENSE-HARDEN-1):
 - **One grace period (F5).** The server's `license.grace_hours`, `license install/status
   --grace-hours` and `bundle import --server-config <server config>` all convert through
   `licenseverify.GraceFromHours` (default 14 days, cap 90 days). Before, `bundle import` used
-  a fixed 14 days whatever the server was configured with.
+  a fixed 14 days whatever the server was configured with. From LICENSE-TAILS-1 (2026-12-31)
+  `license install` and `license status` take `--server-config` as well, and all three read
+  `license.deployment_id` from it when `--deployment-id` is not given. `--grace-hours` with
+  `--server-config`, or a `--deployment-id` that differs from the file's, is an error.
 - **Licence file re-read (F6).** The server re-reads `license.path` every minute (the
   `license_file` background job) and uses a replaced licence without a restart. A file that
   cannot be read never drops the licence in use. Changed content that is not a valid signed
