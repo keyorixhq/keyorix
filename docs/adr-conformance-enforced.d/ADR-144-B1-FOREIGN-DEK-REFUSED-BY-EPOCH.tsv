@@ -1,0 +1,1 @@
+ADR-144-B1-FOREIGN-DEK-REFUSED-BY-EPOCH	./internal/encryption	TestKeyCommitment_EpochGuard_SQLite	default-ci	pending	-	the DEK wrap carries a nil AAD on purpose (ADR-144 B1): a dek.key wrapped under the same KEK loads in the key manager, and StartDEKEpochGuard refuses it with ErrDEKEpochMismatch (TestKeyCommitment_EpochGuard_RedProof shows the guard is what refuses)

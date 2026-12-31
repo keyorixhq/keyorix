@@ -2,7 +2,7 @@
 
 **Status:** Proposed. Part A describes the code on main as built. Nothing is decided and not built yet. The open points are listed under "Open decisions" and are not decided here.
 **Date:** 2026-12-24
-**Related:** ADR-136 (backup and restore), `docs/operator/key-rotation-runbook.md`, `docs/multi-replica-keys.md`, `docs/design-audit-key-transition.md`, `internal/encryption/INVARIANTS.md`, `internal/keyfiles`.
+**Related:** ADR-136 (backup and restore), ADR-144 (key envelope: KEK, DEK wrap, nil AAD with the DEK epoch as its control), `docs/operator/key-rotation-runbook.md`, `docs/multi-replica-keys.md`, `docs/design-audit-key-transition.md`, `internal/encryption/INVARIANTS.md`, `internal/keyfiles`.
 
 ## Context
 
