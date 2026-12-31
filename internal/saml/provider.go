@@ -105,6 +105,13 @@ func NewProvider(cfg Config) (*Provider, error) {
 	// Override the hook to require at least one AudienceRestriction matching our
 	// entity ID; a missing element is rejected, not silently accepted.
 	sp.ValidateAudienceRestriction = requireAudienceRestriction(cfg.SPEntityID)
+	// Since v0.6.4 the library refuses a bearer SubjectConfirmationData whose Address
+	// is not the address of the request (r.RemoteAddr unless ClientAddress says
+	// otherwise). The address an IdP saw and the one this server sees often differ for
+	// the same browser (dual-stack IPv4/IPv6, separate egress paths, NAT), so the check
+	// would refuse genuine logins; it stays off, as it was before v0.6.4. Returning ""
+	// turns it off. TestParseResponse_SubjectConfirmationAddressNotChecked pins this.
+	sp.ClientAddress = func(*http.Request) string { return "" }
 	return &Provider{
 		name:       cfg.Name,
 		sp:         sp,
