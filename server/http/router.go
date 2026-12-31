@@ -219,7 +219,7 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 
 		// Credential-delivery setup links (ADR-028) — unauthenticated: the bearer is the single-use
 		// setup token in the body, not a session; the link is <base_url>/setup#<token> (fragment).
-		r.Post("/auth/setup/describe", authHandler.DescribeSetup)
+		r.With(customMiddleware.FailureBudget(setupLookupFailureBurst, setupLookupFailureRefill, http.StatusGone, http.StatusBadRequest)).Post("/auth/setup/describe", authHandler.DescribeSetup)
 		r.Post("/auth/setup/consume", authHandler.ConsumeSetup)
 
 		// Human SSO login (OIDC authorization-code flow) — unauthenticated: the IdP is
