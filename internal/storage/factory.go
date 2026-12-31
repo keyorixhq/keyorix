@@ -779,6 +779,10 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 	if err := rebuildRolePKIfNeeded(db); err != nil {
 		return err
 	}
+	// INFOSEC-VERSION-RETENTION-1: projects.keep_versions (schema epoch 21).
+	if err := alterProjectKeepVersions(db); err != nil {
+		return err
+	}
 
 	// Snapshot all table-existence checks UP FRONT, before any AutoMigrate runs.
 	// AutoMigrate creating a new table poisons the pgx connection's prepared-statement

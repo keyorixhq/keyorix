@@ -1031,6 +1031,19 @@ paths:
                     ADR-037 per-project security-policy control. Omit (or null) to
                     leave unchanged. Changing it additionally requires roles.assign
                     at the project, not just secrets.write.
+                keep_versions:
+                  type: integer
+                  nullable: true
+                  minimum: 2
+                  description: >-
+                    Version limit: the number of most recent versions kept per
+                    secret of this project. Omit to leave unchanged; null makes the
+                    project follow the server's secrets.keep_versions (unset there:
+                    every version is kept). 0 and 1 are refused (400): the previous
+                    version is needed for a rollback. Older versions are removed at
+                    each secret's next version write. Backups and archives keep the
+                    versions they hold. Changing it additionally requires
+                    roles.assign at the project.
       responses:
         '200':
           description: "Envelope {data, message='Project updated'}. data is the updated project object."
@@ -4323,6 +4336,52 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
+  /api/v1/secrets/{id}/versions/purge-old:
+    post:
+      tags: [Secrets]
+      summary: Remove every version of a secret except the current one
+      description: >-
+        For a leaked value: rotation stores a new version and keeps the old
+        one, so the old value stays in the database until it is removed here.
+        Hard-deletes all versions but the current one (and their comments),
+        cannot be undone, and records secret.old_versions_purged with the count
+        removed (never a value). Requires secrets.write with the permission to
+        rotate this secret. Backups and archives taken earlier still hold the
+        removed versions. Refused with 409 while a deployment-wide legal hold
+        is active.
+      operationId: purgeOldSecretVersions
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: {type: boolean, description: "Must be true; anything else answers 400."}
+      responses:
+        '200':
+          description: "Envelope `{data, message}`. `data` is `{removed, current_version}`."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [removed, current_version]
+                    properties:
+                      removed: {type: integer, format: int64}
+                      current_version: {type: integer}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/AuthorizeUnavailable'}
   /api/v1/secrets/{id}/restore:
     post:
@@ -10013,6 +10072,12 @@ components:
         name: {type: string}
         description: {type: string}
         require_mfa: {type: boolean}
+        keep_versions:
+          type: integer
+          nullable: true
+          description: >-
+            Version limit of the project (most recent versions kept per secret);
+            null when the project follows the server's secrets.keep_versions.
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         deleted_at: {type: string, format: date-time}

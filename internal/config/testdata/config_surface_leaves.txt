@@ -182,6 +182,7 @@ secret_value_policy.enabled
 secret_value_policy.extra_denylist
 secret_value_policy.min_length
 secret_value_policy.reject_common
+secrets.keep_versions
 secrets.limits.max_secret_size
 security.auth_rate_limit_fallback.replicas
 security.auto_fix_file_permissions

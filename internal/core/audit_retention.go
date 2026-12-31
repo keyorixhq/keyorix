@@ -64,6 +64,12 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err := refuseUnderLegalHoldInTx(ctx, tx); err != nil {
 			return err
 		}
+		// The legal-hold lock is shared among the deleters, so it no longer
+		// serialises two purges: without this key both read the same anchor below
+		// and the second overwrites the cumulative purged count of the first.
+		if err := lockNamedKeysInTxOn(ctx, tx, auditRetentionPurgeLockKey); err != nil {
+			return err
+		}
 		// The walk below steps over the seal list read before this
 		// transaction: it must still be the stored one (audit_retention_break.go).
 		if err := purgeWalkSealsMoved(ctx, tx, seals); err != nil {
@@ -79,7 +85,7 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		cutoff = now.UTC().AddDate(0, 0, -cfg.RetentionDays)
 		// #5926: walk what the purge removes before it is gone, so a break
 		// in it survives in the anchor (audit_retention_break.go). Read
-		// through tx, under the lock the legal-hold check took.
+		// through tx, under auditRetentionPurgeLockKey.
 		prev, err := c.loadAuditRetentionAnchorFrom(ctx, tx)
 		if err != nil {
 			return fmt.Errorf("failed to load the previous audit chain re-anchor: %w", err)

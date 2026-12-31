@@ -13,9 +13,13 @@ import (
 // TestWalk_TotalRequestsCapped answers one LIST with more leaf keys than maxWalkRequests. The
 // folder cap does not apply (one folder), so only the total-requests ceiling can stop Walk. The
 // server starts failing after 2x the ceiling, so a Walk without the ceiling ends without the
-// expected error (and fails the assertion) instead of reading every key.
+// expected error (and fails the assertion) instead of reading every key. The ceiling is lowered
+// to 200 requests (the walkLimits pattern of healthscan): at maxWalkRequests the test made
+// 200,000 loopback requests, about 7 s without -race and far more with it;
+// TestWalkLimitsDefaultToTheConstants pins that a real Client uses the constants.
 func TestWalk_TotalRequestsCapped(t *testing.T) {
-	const keys = maxWalkRequests + 1000
+	const limit = 200
+	const keys = limit + 1000
 	var body strings.Builder
 	body.WriteString(`{"data":{"keys":[`)
 	for i := range keys {
@@ -36,7 +40,7 @@ func TestWalk_TotalRequestsCapped(t *testing.T) {
 		case strings.HasPrefix(r.URL.Path, "/v1/secret/metadata"):
 			_, _ = w.Write([]byte(listBody))
 		case strings.HasPrefix(r.URL.Path, "/v1/secret/data"):
-			if reads.Add(1) > 2*maxWalkRequests {
+			if reads.Add(1) > 2*limit {
 				http.Error(w, "safety stop", http.StatusInternalServerError)
 				return
 			}
@@ -51,15 +55,16 @@ func TestWalk_TotalRequestsCapped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	c.limits = walkLimits{requests: limit}
 	_, _, err = c.Walk(context.Background(), "", false)
 	if err == nil {
-		t.Fatalf("Walk read %d leaves without error; want a total-requests error at %d", reads.Load(), maxWalkRequests)
+		t.Fatalf("Walk read %d leaves without error; want a total-requests error at %d", reads.Load(), limit)
 	}
-	if want := fmt.Sprintf("more than %d requests", maxWalkRequests); !strings.Contains(err.Error(), want) {
+	if want := fmt.Sprintf("more than %d requests", limit); !strings.Contains(err.Error(), want) {
 		t.Fatalf("Walk error = %q, want it to name the request limit (%q)", err.Error(), want)
 	}
-	// One request is the LIST, so at most maxWalkRequests-1 leaf reads fit under the ceiling.
-	if got := reads.Load(); got > maxWalkRequests {
-		t.Fatalf("Walk read %d leaves, want at most %d", got, maxWalkRequests)
+	// One request is the LIST, so at most limit-1 leaf reads fit under the ceiling.
+	if got := reads.Load(); got > limit {
+		t.Fatalf("Walk read %d leaves, want at most %d", got, limit)
 	}
 }
