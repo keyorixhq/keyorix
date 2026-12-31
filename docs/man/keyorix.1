@@ -687,7 +687,7 @@ Verify a bundle offline and stage its artifacts into a directory.
 .PP
 Import is a commercial feature: the license passed with \-\-license must grant it. The license is judged by this host's clock, but never at a time earlier than the build date of this CLI or the release date of the last verified import recorded in \-\-dest: a clock set back below either is judged at it, with a WARNING. This command reads no recorded server time, so a clock set back by less than that is not detected.
 .PP
-The grace period after the license's end date is the server's: pass the server's config file with \-\-server\-config to use its license.grace_hours; without it, 14 days.
+The grace period after the license's end date is the server's: pass the server's config file with \-\-server\-config to use its license.grace_hours; without it, 14 days. \-\-server\-config also supplies license.deployment_id when \-\-deployment\-id is not given; both given and different is an error.
 .PP
 Usage: \fBkeyorix bundle import <bundle> [flags]\fR
 .PP
@@ -721,7 +721,7 @@ path to the installed license token (bundle import is a commercial feature)
 acknowledge that \-\-dest's install state was intentionally reset (e.g. \-\-dest was deliberately cleared or recreated): required when the external install\-state record disagrees with \-\-dest itself, otherwise refused as a possible downgrade\-reset attempt
 .TP
 \fB\-\-server\-config\fR \fIstring\fR
-the server's config file: the license is judged with its license.grace_hours, as the server judges it (default 14 days)
+the server's config file: the license is judged with its license.grace_hours (default 14 days) and, without \-\-deployment\-id, its license.deployment_id, as the server judges it
 .TP
 \fB\-\-server\-variant\fR \fIstring\fR
 the server build \-\-dest is for: standard or airgap (required); a bundle signed for the other variant is refused
@@ -1812,6 +1812,9 @@ path to store the validated license token (required)
 .TP
 \fB\-\-grace\-hours\fR \fIint\fR
 post\-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, larger values are capped)
+.TP
+\fB\-\-server\-config\fR \fIstring\fR
+the server's config file: judge with its license.grace_hours and, without \-\-deployment\-id, its license.deployment_id (not with \-\-grace\-hours)
 .SS keyorix license status
 Show the locally\-evaluated license entitlement
 .PP
@@ -1820,6 +1823,8 @@ Evaluate a license token offline against the license keys embedded in this binar
 Exit code 1 when the token is invalid or expired (it grants nothing); 0 when it is active, expiring soon (still granting), or when no token is given (the community baseline).
 .PP
 This command reads no server state, so it judges the token by this host's clock alone. The server also checks the clock against the latest time it has recorded and grants nothing while the clock is more than a day behind it; that check is not made here, and the server's startup log line is authoritative.
+.PP
+The grace period after the license's end date is the server's when the server's config file is passed with \-\-server\-config (its license.grace_hours, and its license.deployment_id when \-\-deployment\-id is not given); otherwise \-\-grace\-hours, default 14 days.
 .PP
 Usage: \fBkeyorix license status [flags]\fR
 .PP
@@ -1839,6 +1844,9 @@ post\-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, large
 .TP
 \fB\-\-license\fR \fIstring\fR
 license token file to evaluate
+.TP
+\fB\-\-server\-config\fR \fIstring\fR
+the server's config file: judge with its license.grace_hours and, without \-\-deployment\-id, its license.deployment_id (not with \-\-grace\-hours)
 .SS keyorix login
 Authenticate to a Keyorix server and store the resulting token
 .PP

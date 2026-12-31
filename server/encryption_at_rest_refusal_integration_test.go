@@ -88,7 +88,7 @@ func TestEncryptionAtRest_StartupStates(t *testing.T) {
 		case werr = <-exited:
 		case <-time.After(60 * time.Second):
 			_ = cmd.Process.Kill()
-			<-exited
+			t.Logf("server wait after kill: %v", <-exited)
 			t.Fatalf("the server did not refuse encryption off without the opt-out; log:\n%s", readFileString(t, logPath))
 		}
 		logText := readFileString(t, logPath)
@@ -131,7 +131,7 @@ func TestEncryptionAtRest_StartupStates(t *testing.T) {
 		case werr = <-exited:
 		case <-time.After(60 * time.Second):
 			_ = cmd.Process.Kill()
-			<-exited
+			t.Logf("server wait after kill: %v", <-exited)
 			t.Fatalf("the server did not refuse encryption off with the opt-out false; log:\n%s", readFileString(t, logPath))
 		}
 		logText := readFileString(t, logPath)

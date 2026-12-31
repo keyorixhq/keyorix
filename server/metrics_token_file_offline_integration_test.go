@@ -48,7 +48,7 @@ func TestMetricsTokenFileMissing_ServerRefusesOfflineAdminRuns(t *testing.T) {
 		case werr = <-exited:
 		case <-time.After(60 * time.Second):
 			_ = cmd.Process.Kill()
-			<-exited
+			t.Logf("server wait after kill: %v", <-exited)
 			t.Fatalf("the server did not refuse a missing metrics_token_file; log:\n%s", readFileString(t, logPath))
 		}
 		logText := readFileString(t, logPath)
