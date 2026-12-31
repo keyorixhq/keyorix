@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 )
 
 // FIFO-4: the server's operator-supplied non-secret files (CA bundle, license,
@@ -138,7 +138,7 @@ func TestServerOperatorFiles_FIFORefused_RegularAndSymlinkStillWork(t *testing.T
 }
 
 func TestServerOperatorFiles_LicenseFIFORefused(t *testing.T) {
-	var logBuf bytes.Buffer
+	var logBuf logsink.Sink
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
