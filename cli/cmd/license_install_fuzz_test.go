@@ -724,7 +724,8 @@ func TestLicenseInstall_FIFODestRefused(t *testing.T) {
 			defer func() { _ = r.Close() }()
 		}
 		select {
-		case <-done:
+		case werr := <-done:
+			t.Logf("write returned once a reader opened the FIFO: %v", werr)
 		case <-time.After(5 * time.Second):
 		}
 		t.Fatalf("write to a FIFO dest blocked in open(2) instead of being refused")

@@ -98,11 +98,13 @@ type trustedKey struct {
 // concurrent Verify/KeyIDs read would be a real, unsynchronized map access,
 // not just a theoretical one.
 //
-// now is the verifier's clock for validity ends; tests in this package replace it.
+// now is the verifier's clock for validity ends; tests in this package replace it. floor is
+// the time validity ends are never judged below (RaiseTimeFloor; zero: none).
 type KeyRegistry struct {
-	mu   sync.RWMutex
-	keys map[Purpose]map[string]trustedKey
-	now  func() time.Time
+	mu    sync.RWMutex
+	keys  map[Purpose]map[string]trustedKey
+	now   func() time.Time
+	floor time.Time
 }
 
 // NewRegistry returns an empty registry.
@@ -234,10 +236,25 @@ func checkPublicKey(pub []byte) string {
 	return "a non-canonical point encoding (y >= p)"
 }
 
+// RaiseTimeFloor makes Verify judge validity ends at floor whenever the verifier's clock reads
+// earlier (LICENSE-TAILS-1): the floor a licence is judged at, licenseverify.BuildTimeFloor of
+// the running binary, raised by the caller to anything later it trusts as much (the signed
+// release date of the last verified update bundle). Setting the clock back below it never
+// brings an expired key back, and a key in date at the floor stays trusted whatever earlier
+// time the clock reads. The floor only rises: a floor earlier than the one already set
+// changes nothing. Safe for concurrent use.
+func (r *KeyRegistry) RaiseTimeFloor(floor time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if floor.After(r.floor) {
+		r.floor = floor.UTC()
+	}
+}
+
 // Verify checks that sig is a valid ed25519 signature over message by the trusted key
 // for (purpose, keyID). It fails closed: an unconfigured purpose, an unknown key-id, a key
-// past its validity end (by the verifier's clock, UTC), or a bad signature all return an
-// error.
+// past its validity end (by the verifier's clock, UTC, never earlier than the time floor), or
+// a bad signature all return an error.
 func (r *KeyRegistry) Verify(purpose Purpose, keyID string, message, sig []byte) error {
 	return r.verifyAlg(purpose, keyID, AlgEd25519, message, sig)
 }
@@ -248,6 +265,7 @@ func (r *KeyRegistry) verifyAlg(purpose Purpose, keyID, alg string, message, sig
 	r.mu.RLock()
 	key, ok := r.keys[purpose][keyID]
 	noKeysForPurpose := len(r.keys[purpose]) == 0
+	floor := r.floor
 	r.mu.RUnlock()
 	if noKeysForPurpose {
 		return fmt.Errorf("%w (%s)", ErrNoKeys, purpose)
@@ -255,9 +273,14 @@ func (r *KeyRegistry) verifyAlg(purpose Purpose, keyID, alg string, message, sig
 	if !ok {
 		return fmt.Errorf("%w (%s/%s)", ErrUnknownKey, purpose, keyID)
 	}
-	if !key.expires.IsZero() && !r.now().UTC().Before(key.expires) {
-		return fmt.Errorf("%w: key-id %q (%s) was trusted until the end of %s UTC",
-			ErrKeyExpired, keyID, purpose, key.expires.AddDate(0, 0, -1).Format(validUntilLayout))
+	if now := r.now().UTC(); !key.expires.IsZero() && !maxTime(now, floor).Before(key.expires) {
+		atFloor := ""
+		if now.Before(floor) {
+			atFloor = fmt.Sprintf(" (judged at the time floor %s: this host's clock reads earlier, it may have been set back)",
+				floor.Format(time.RFC3339))
+		}
+		return fmt.Errorf("%w: key-id %q (%s) was trusted until the end of %s UTC%s",
+			ErrKeyExpired, keyID, purpose, key.expires.AddDate(0, 0, -1).Format(validUntilLayout), atFloor)
 	}
 	if alg != key.alg {
 		return fmt.Errorf("%w: the signature names %q, key-id %q (%s) is an %s key", ErrAlgorithmMismatch, alg, keyID, purpose, key.alg)
@@ -271,6 +294,13 @@ func (r *KeyRegistry) verifyAlg(purpose Purpose, keyID, alg string, message, sig
 	default:
 		return fmt.Errorf("%w: key-id %q (%s) has algorithm %q", ErrUnknownAlgorithm, keyID, purpose, key.alg)
 	}
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // KeyIDs lists the trusted key-ids for a purpose, sorted (for logging/diagnostics).
