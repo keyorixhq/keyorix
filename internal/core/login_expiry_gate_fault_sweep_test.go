@@ -44,12 +44,16 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// newExpiryGateCore is newLockoutTestCore at MaxAttempts-1 of
-// postVerdictParityPolicy, with a 1-day password max age and alice's password
-// changed 30 days ago when expired is true.
-func newExpiryGateCore(t *testing.T, expired bool) (*KeyorixCore, *gorm.DB) {
+// lockoutCoreFactory builds the newLockoutTestCore world on one backend:
+// newLockoutTestCore itself (SQLite) or newLockoutTestCorePostgres.
+type lockoutCoreFactory func(t *testing.T, enabled bool) (*KeyorixCore, *gorm.DB, *time.Time)
+
+// newExpiryGateCoreOn is mk's world at MaxAttempts-1 of postVerdictParityPolicy,
+// with a 1-day password max age and alice's password changed 30 days ago when
+// expired is true.
+func newExpiryGateCoreOn(t *testing.T, mk lockoutCoreFactory, expired bool) (*KeyorixCore, *gorm.DB) {
 	t.Helper()
-	c, db, clock := newLockoutTestCore(t, true)
+	c, db, clock := mk(t, true)
 	require.NoError(t, db.AutoMigrate(&models.PendingAuditEvent{}))
 	c.loginLockout = postVerdictParityPolicy
 	if expired {
@@ -65,9 +69,9 @@ func newExpiryGateCore(t *testing.T, expired bool) (*KeyorixCore, *gorm.DB) {
 
 // traceCorrectLogin runs one unfaulted correct-password login and returns the
 // storage calls it made, in order.
-func traceCorrectLogin(t *testing.T, expired bool) []faultstorage.CallRecord {
+func traceCorrectLogin(t *testing.T, mk lockoutCoreFactory, expired bool) []faultstorage.CallRecord {
 	t.Helper()
-	c, _ := newExpiryGateCore(t, expired)
+	c, _ := newExpiryGateCoreOn(t, mk, expired)
 	fs := faultstorage.NewFaultyStorage(c.storage, nil)
 	c.storage = fs
 	_, _, _, err := c.LoginPending(context.Background(), &LoginRequest{Username: "alice", Password: lockoutTestPassword})
@@ -83,9 +87,9 @@ type gateCall struct {
 // expiryGateCalls returns the calls the expiry gate adds to a correct login:
 // the expired trace must be the unexpired one with one contiguous run inserted,
 // and that run is the gate.
-func expiryGateCalls(t *testing.T) []gateCall {
+func expiryGateCalls(t *testing.T, mk lockoutCoreFactory) []gateCall {
 	t.Helper()
-	expired, plain := traceCorrectLogin(t, true), traceCorrectLogin(t, false)
+	expired, plain := traceCorrectLogin(t, mk, true), traceCorrectLogin(t, mk, false)
 	n := len(expired) - len(plain)
 	require.Positive(t, n, "an expired password must add the gate's storage calls to the login")
 	start := 0
@@ -115,18 +119,32 @@ func expiryGateCalls(t *testing.T) []gateCall {
 
 func TestLogin_ExpiryGateEveryStorageFaultIsDeniedLikeAWrongPasswordOrHolds(t *testing.T) {
 	t.Parallel()
+	expiryGateEveryStorageFault(t, newLockoutTestCore)
+}
 
-	cc, cdb := newExpiryGateCore(t, true)
+// TestLogin_ExpiryGateEveryStorageFaultIsDeniedLikeAWrongPasswordOrHolds_Postgres
+// is the same sweep over a migrated Postgres database (skipped without
+// KEYORIX_TEST_PG_DSN): the faults go through the same storage wrapper, over the
+// production dialect, so the gate's transaction shape is the one that runs there.
+func TestLogin_ExpiryGateEveryStorageFaultIsDeniedLikeAWrongPasswordOrHolds_Postgres(t *testing.T) {
+	pgTestDSN(t)
+	t.Parallel()
+	expiryGateEveryStorageFault(t, newLockoutTestCorePostgres)
+}
+
+func expiryGateEveryStorageFault(t *testing.T, mk lockoutCoreFactory) {
+	t.Helper()
+	cc, cdb := newExpiryGateCoreOn(t, mk, true)
 	require.Error(t, login(cc, "wrong-password"))
 	control := readLockoutState(t, cdb, 1)
 
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
-	for _, g := range expiryGateCalls(t) {
+	for _, g := range expiryGateCalls(t, mk) {
 		for _, kind := range kinds {
 			name := fmt.Sprintf("%s#%d/%s", g.method, g.nth, kind)
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				pc, pdb := newExpiryGateCore(t, true)
+				pc, pdb := newExpiryGateCoreOn(t, mk, true)
 				fs := faultstorage.NewFaultyStorage(pc.storage, &faultstorage.FaultSpec{
 					Method: g.method, NthCall: g.nth, Kind: kind, Err: errors.New("injected: " + name),
 				})
