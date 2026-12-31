@@ -238,5 +238,15 @@ for pat in 'plan_digest "\$DRILL_DIR/rc-plan.log"' 'fail "the plan does not prin
 done
 check "restart-chain.sh keeps the mint/load checks, plan digest, bound_check, BROKEN-before-restart and --resume-seal steps" "$rc"
 
+# --- 10. upgrade.sh: the DRILL_OLD_MAY_START probe reads only the old binary's log ---------------------
+# srv_start appends and the new binary logs "schema epoch" on every start, so the probe's grep is
+# vacuous unless server.log is truncated first. The line right after the MAY_START test must do it.
+rc=0
+branch="$(grep -A3 'DRILL_OLD_MAY_START:-}" = "1"' "$HERE/upgrade.sh" || true)"
+# shellcheck disable=SC2016 # the pattern is grep text, not a shell expansion
+grep -qF ': >"$DRILL_DIR/$INST/server.log"' <<<"$branch" \
+    || { echo "upgrade.sh does not truncate server.log in the DRILL_OLD_MAY_START branch"; rc=1; }
+check "upgrade.sh truncates server.log before the DRILL_OLD_MAY_START probe" "$rc"
+
 [ "$FAILS" -eq 0 ] || { echo "drills selftest: $FAILS case(s) failed"; exit 1; }
 echo "drills selftest: all cases green"

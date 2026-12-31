@@ -52,18 +52,18 @@ func TestRevokeUndeliveredSession_DeleteTakesEffectAndRowIsOwedWhenAuditRefuses(
 		w.c.storage = createSessionThenFail(base, true)
 		pendingBefore := w.pending(EventUndeliveredSessionRevoked)
 		w.outage.arm(EventUndeliveredSessionRevoked)
-		_, err := w.c.mintLoginSession(w.ctx, u.ID, "ua", "198.51.100.9", false)
+		require.Panics(t, func() { _, _ = w.c.mintSessionWith(w.ctx, u.ID, "ua", "198.51.100.9", false) },
+			"the panicked insert is never turned into a success")
 		fired := w.outage.fired()
 		w.outage.arm("")
 		w.c.storage = base
-		require.ErrorIs(t, err, ErrLoginWritePanicked, "the panicked insert still denies the login")
 		require.Positive(t, fired, "revokeUndeliveredSession never appended its row")
 		require.Zero(t, w.sessionsOf(u.ID), "the undelivered session is deleted although its row was refused")
 		require.Zero(t, w.rows(EventUndeliveredSessionRevoked))
 		require.EqualValues(t, 1, w.pending(EventUndeliveredSessionRevoked)-pendingBefore,
 			"the refused row must be owed: a pending_audit_events record committed with the delete")
 
-		_, err = w.c.BackfillPendingAuditEvents(w.ctx)
+		_, err := w.c.BackfillPendingAuditEvents(w.ctx)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, w.rows(EventUndeliveredSessionRevoked), "the backfill writes the owed row")
 		w.verifyChain()

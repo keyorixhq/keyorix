@@ -39,6 +39,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/keyorixhq/keyorix/internal/core/coretests/kit"
+	kxstorage "github.com/keyorixhq/keyorix/internal/storage"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
@@ -50,6 +52,11 @@ const sqliteProdPragmas = "?_foreign_keys=1&_busy_timeout=10000&_journal_mode=WA
 func newCTAReviewSQLite(t *testing.T) *ctaReview {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "cta-review.db")
+	// The file starts as a copy of the once-per-binary AllModels schema, so the
+	// AutoMigrate newCTAReviewOn runs on it finds every table in place.
+	kit.WriteMigratedSQLiteFileWith(t, sqlite.Open(":memory:"), "all-models", func(db *gorm.DB) error {
+		return db.AutoMigrate(kxstorage.AllModels()...)
+	}, path)
 	return newCTAReviewOn(t, func() *gorm.DB {
 		db, err := gorm.Open(sqlite.Open("file:"+path+sqliteProdPragmas), &gorm.Config{Logger: logger.Discard})
 		require.NoError(t, err)

@@ -599,6 +599,9 @@ func runOneFuzzIterationReporting(t *testing.T, rep fuzzVerdict, data []byte, re
 	if !ok {
 		rep.Skip("empty catalog/method list")
 	}
+	if reusedW != nil && reusedW.nthOverride > 0 {
+		decoded.nthCall = reusedW.nthOverride // cancel_after_effect_test.go: past the encoding's 5th call
+	}
 	op := opCatalog[decoded.opIndex]
 	ctx := context.Background()
 

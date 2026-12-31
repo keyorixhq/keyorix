@@ -1,0 +1,10 @@
+import com.keyorix.Keyorix;
+import com.keyorix.KeyorixClient;
+
+public class App {
+    public static void main(String[] args) throws Exception {
+        KeyorixClient client = Keyorix.newClient(System.getenv("KEYORIX_SERVER"), System.getenv("KEYORIX_TOKEN"));
+        String dbPassword = client.getSecretIn("my-project", "production", "db-password");
+        System.out.println("db-password loaded (" + dbPassword.length() + " chars)"); // never log the value itself
+    }
+}

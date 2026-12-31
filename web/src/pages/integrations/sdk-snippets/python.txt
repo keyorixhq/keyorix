@@ -1,0 +1,7 @@
+import os
+
+import keyorix
+
+client = keyorix.Client(os.environ["KEYORIX_SERVER"], os.environ["KEYORIX_TOKEN"])
+db_password = client.get_secret_in("my-project", "production", "db-password")
+print(f"db-password loaded ({len(db_password)} chars)")  # never log the value itself

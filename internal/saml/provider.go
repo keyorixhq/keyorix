@@ -320,6 +320,42 @@ const maxResponseDepth = 64
 // TestMaxResponseElements_MatchesGoxmldsigBudget pins the value to the library.
 const maxResponseElements = 1000
 
+// maxElementAttributes bounds the attributes on one element, namespace declarations
+// included (encoding/xml reports xmlns and xmlns:p as attributes), and
+// maxNamespacesInScope the namespace declarations in scope at any one element. They
+// equal the limits crewjam/saml v0.6.4 added to its round-trip validator
+// (xmlroundtrip.MaxAttributes and MaxNamespacesInScope, GHSA-pgvj-73fp-p79g), so an
+// older or changed library is not the only bound: the work it does per element grows
+// with both counts, and up to the 1 MiB ACS body cap that work is far larger than this
+// pre-check's own pass. Real IdP documents stay far below them: across the Entra ID,
+// Okta, OneLogin, AD FS and Shibboleth responses and metadata in crewjam/saml's and
+// goxmldsig's test data, the most attributes on one element is 8 and the most
+// declarations in scope is 9.
+const (
+	maxElementAttributes = 128
+	maxNamespacesInScope = 64
+)
+
+// checkElementAttributes refuses an element with more than maxElementAttributes
+// attributes, and returns the namespace declarations in scope at it (parentScope plus
+// its own), refusing more than maxNamespacesInScope. Shared by the response and the IdP
+// metadata pre-checks.
+func checkElementAttributes(t xml.StartElement, parentScope int) (int, error) {
+	if len(t.Attr) > maxElementAttributes {
+		return 0, fmt.Errorf("element has more than %d attributes", maxElementAttributes)
+	}
+	scope := parentScope
+	for _, a := range t.Attr {
+		if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
+			scope++
+		}
+	}
+	if scope > maxNamespacesInScope {
+		return 0, fmt.Errorf("more than %d namespace declarations in scope", maxNamespacesInScope)
+	}
+	return scope, nil
+}
+
 // strictAssertionShape parses the posted SAMLResponse with namespace resolution (so a
 // correctly-bound prefix of any name passes) and refuses any shape the library would
 // either mis-bind or fail to handle safely:
@@ -336,7 +372,9 @@ const maxResponseElements = 1000
 //     and NameID each, in any namespace and at any depth (KFZ-2026-202);
 //   - only the HTTP-POST binding with plaintext assertions: no SAMLart form key, no
 //     root-level EncryptedAssertion, one root element, at most maxResponseDepth deep
-//     and at most maxResponseElements elements.
+//     and at most maxResponseElements elements;
+//   - at most maxElementAttributes attributes on any element and at most
+//     maxNamespacesInScope namespace declarations in scope at any element.
 //
 // It returns the text of the root Assertion's Subject NameID, which the caller compares
 // against what the library authenticated. Unlike the epilogue check this is fail-closed:
@@ -365,6 +403,7 @@ func strictAssertionShape(r *http.Request) (string, error) {
 		assertions                   int  // root: direct Assertion children
 		subjects, conditions         int  // Assertion: direct Subject/Conditions children
 		nameIDs, identifiers         int  // Subject: direct NameID / any identifier children
+		nsInScope                    int  // namespace declarations in scope here
 		text                         strings.Builder
 	}
 	isNS := func(n xml.Name, local string) bool { return n.Space == samlAssertionNS && n.Local == local }
@@ -392,6 +431,13 @@ func strictAssertionShape(r *http.Request) (string, error) {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			f := &frame{name: t.Name}
+			parentScope := 0
+			if n := len(stack); n > 0 {
+				parentScope = stack[n-1].nsInScope
+			}
+			if f.nsInScope, err = checkElementAttributes(t, parentScope); err != nil {
+				return "", fmt.Errorf("saml: response %w", err)
+			}
 			if len(stack) == 0 {
 				// The library reads only the first root element; refuse a second one.
 				if sawRoot {
@@ -615,7 +661,9 @@ func parseIDPMetadata(data []byte) (*csaml.EntityDescriptor, error) {
 // so this is defence in depth against a tampered or mis-pasted file, the same rule
 // validatePostedResponseHasNoEpilogue applies to responses: exactly one root element,
 // nothing but whitespace, comments and processing instructions before it, no DOCTYPE
-// anywhere, and nothing at all after it except whitespace.
+// anywhere, and nothing at all after it except whitespace. It also applies the
+// response's attribute limits (checkElementAttributes): xrv's work per element grows
+// with them too.
 func validateMetadataStructure(data []byte) error {
 	// A leading UTF-8 BOM (common in files saved on Windows or exported from AD FS) is
 	// accepted, as before; only this check ignores it, Unmarshal sees the bytes unchanged.
@@ -625,6 +673,7 @@ func validateMetadataStructure(data []byte) error {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	depth := 0
 	sawRoot := false
+	scopes := []int{0} // namespace declarations in scope, per open element
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -645,9 +694,15 @@ func validateMetadataStructure(data []byte) error {
 			if outside && sawRoot {
 				return errors.New("more than one top-level element")
 			}
+			scope, err := checkElementAttributes(t, scopes[len(scopes)-1])
+			if err != nil {
+				return err
+			}
+			scopes = append(scopes, scope)
 			depth++
 			sawRoot = true
 		case xml.EndElement:
+			scopes = scopes[:len(scopes)-1]
 			depth--
 		case xml.CharData:
 			if outside && len(bytes.TrimSpace(t)) > 0 {
