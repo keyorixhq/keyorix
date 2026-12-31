@@ -32,9 +32,12 @@ import (
 // the rest wait for it. After maxTokenLookupWaits such rounds, or once its own
 // context is done, a waiter goes through the ordinary lookup, budget
 // reservation included.
-// Any eviction (revoke, clear, user eviction, machine flush) abandons every
-// lookup in flight: its result will not be cached, so its waiters look the token
-// up themselves at once instead of waiting for a read that predates the change,
+// An eviction of one token (revoke, clear) abandons the lookup of that token
+// only (AUTH-COALESCE-TAILS-1: a client logging in and out in a loop no longer
+// cuts coalescing for every other token); a user eviction or a machine flush,
+// whose keys are not known here, abandons every lookup in flight. An abandoned
+// lookup's result will not be cached, so its waiters look the token up
+// themselves at once instead of waiting for a read that predates the change,
 // and a later miss starts a new lookup.
 //
 // The budget is unchanged for distinct tokens, so guessing costs what it did:
@@ -117,8 +120,23 @@ func (l *tokenLookup) waitedOnStoreUnavailable() bool {
 	return l.of.storeUnavailable
 }
 
+// abandonTokenLookup wakes the waiters of the lookup of key in flight, if any,
+// and forgets it. Called by a single-token eviction, after it is recorded.
+func abandonTokenLookup(key string) {
+	tokenLookupsMu.Lock()
+	l, ok := tokenLookups[key]
+	if ok {
+		delete(tokenLookups, key)
+	}
+	tokenLookupsMu.Unlock()
+	if ok {
+		l.once.Do(func() { close(l.done) })
+	}
+}
+
 // abandonTokenLookups wakes the waiters of every lookup in flight and forgets
-// those lookups. Called by every token-cache eviction, after it is recorded.
+// those lookups. Called by the evictions whose keys are not known here (user
+// eviction, machine flush), after the eviction is recorded.
 func abandonTokenLookups() {
 	tokenLookupsMu.Lock()
 	if len(tokenLookups) == 0 {

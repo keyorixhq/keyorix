@@ -233,3 +233,109 @@ func TestHandleAuthRequest_SameTokenWaitersShareLeadersStoreOutage(t *testing.T)
 	tokenCacheMu.Unlock()
 	assert.False(t, cached, "an outage caches nothing for the token")
 }
+
+// perTokenGatedValidator is gatedValidator counting store lookups per token.
+type perTokenGatedValidator struct {
+	gatedValidator
+	mu      *sync.Mutex
+	byToken map[string]int
+}
+
+func (v perTokenGatedValidator) ValidatePATToken(ctx context.Context, token string) (*models.User, []string, *core.PATRestriction, uint, error) {
+	v.mu.Lock()
+	v.byToken[token]++
+	v.mu.Unlock()
+	return v.gatedValidator.ValidatePATToken(ctx, token)
+}
+
+// twoTokensEvictOne starts n requests for each of tokenA and tokenB (each a
+// leader plus waiters), runs evictA once all are blocked, releases the lookups
+// and returns the answers by status and the store lookups, per token.
+func twoTokensEvictOne(t *testing.T, tokenA, tokenB string, n int, evictA func()) (map[string]map[int]int, map[string]int) {
+	t.Helper()
+	ResetTokenAuthFailureLimiterForTest()
+	t.Cleanup(ResetTokenAuthFailureLimiterForTest)
+	resetTokenCacheForTest(t)
+	t.Cleanup(func() {
+		resetTokenCacheForTest(t)
+		// A clear inside the bubble is stamped with its fixed clock; left
+		// behind, it would void every later bubble's write for these keys.
+		tokenCacheMu.Lock()
+		delete(clearedAt, tokenKey(tokenA))
+		delete(clearedAt, tokenKey(tokenB))
+		tokenCacheMu.Unlock()
+	})
+
+	var lookups atomic.Int32
+	byToken := map[string]int{}
+	codes := map[string]map[int]int{tokenA: {}, tokenB: {}}
+	synctest.Test(t, func(t *testing.T) {
+		// The gate is made inside the bubble: a goroutine blocked on a
+		// channel from outside it never counts as durably blocked.
+		v := perTokenGatedValidator{
+			gatedValidator{countingValidator{lookups: &lookups}, make(chan struct{})},
+			&sync.Mutex{}, byToken,
+		}
+		handler := authenticationWithValidator(v, nil)(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		send := func(token string) {
+			wg.Go(func() {
+				code := sendWith(context.Background(), handler, token)
+				mu.Lock()
+				codes[token][code]++
+				mu.Unlock()
+			})
+		}
+		send(tokenA)
+		send(tokenB)
+		synctest.Wait() // both leaders hold their lookups
+		for range n - 1 {
+			send(tokenA)
+			send(tokenB)
+		}
+		synctest.Wait() // every waiter is waiting on its token's lookup
+		evictA()
+		synctest.Wait()
+		close(v.gate)
+		wg.Wait()
+	})
+	return codes, byToken
+}
+
+// AUTH-COALESCE-TAILS-1: an eviction of one token (logout, revoke, clear) wakes
+// only that token's waiters. Before, it woke every lookup in flight, so a client
+// logging in and out in a loop made every other token's waiters lead lookups of
+// their own. The evicted token's waiters still never serve the leader's
+// pre-eviction read (INV-MW-same-token-lookup-coalesced).
+func TestHandleAuthRequest_SingleTokenEvictionWakesOnlyThatToken(t *testing.T) {
+	const n = 3 * tokenAuthFailureBurst
+	const tokenA, tokenB = "kx_pat_validtoken", "kx_pat_scopedtoken"
+
+	t.Run("revoke", func(t *testing.T) {
+		codes, lookups := twoTokensEvictOne(t, tokenA, tokenB, n,
+			func() { InvalidateTokenCacheByHash(tokenKey(tokenA)) })
+		assert.Equal(t, 1, lookups[tokenB], "token B's waiters keep waiting on B's one lookup")
+		assert.Equal(t, map[int]int{http.StatusOK: n}, codes[tokenB])
+		assert.Equal(t, map[int]int{http.StatusOK: 1, http.StatusUnauthorized: n - 1}, codes[tokenA],
+			"A's leader is served from its own read, as on main; every A waiter sees the revoke")
+		assert.Equal(t, 1, lookups[tokenA])
+	})
+	t.Run("clear", func(t *testing.T) {
+		codes, lookups := twoTokensEvictOne(t, tokenA, tokenB, n,
+			func() { ClearTokenCacheIfCached(tokenKey(tokenA)) })
+		assert.Equal(t, 1, lookups[tokenB], "token B's waiters keep waiting on B's one lookup")
+		assert.Equal(t, map[int]int{http.StatusOK: n}, codes[tokenB])
+		// The bubble's clock does not move, so every fresh lookup of A ties the
+		// clear and is not cached either (a tie counts as cleared): A's waiters
+		// each look A up, and some of those overlapping lookups can be refused
+		// 429 by the budget. Outside a bubble one fresh lookup serves them.
+		// What holds either way: they do not take the leader's pre-clear read,
+		// and a valid token is never answered 401.
+		assert.Zero(t, codes[tokenA][http.StatusUnauthorized])
+		assert.Equal(t, n, codes[tokenA][http.StatusOK]+codes[tokenA][http.StatusTooManyRequests])
+		assert.GreaterOrEqual(t, lookups[tokenA], 2,
+			"A's waiters do not take the pre-clear read: they look the token up again")
+	})
+}

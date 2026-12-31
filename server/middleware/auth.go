@@ -2376,7 +2376,7 @@ func ClearTokenCacheForToken(token string) {
 // TokenHash equals this cache key, so revoke-by-id can purge the entry immediately
 // rather than waiting out the positive-cache TTL.
 func InvalidateTokenCacheByHash(hash string) {
-	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+	defer abandonTokenLookup(hash) // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); this key only
 	tokenCacheMu.Lock()
 	// Write a short-lived tombstone rather than a plain delete: a positive validation that
 	// was already in flight (read the DB before this revoke) would otherwise re-add the
@@ -2437,7 +2437,7 @@ func InvalidateTokenCacheByHash(hash string) {
 // write, so a hash this call never saw still never gains a negative-cache
 // window (the #2402 bug this function exists to avoid stays fixed).
 func ClearTokenCacheIfCached(hash string) {
-	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+	defer abandonTokenLookup(hash) // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); this key only
 	tokenCacheMu.Lock()
 	delete(tokenCache, hash)
 	clearedAt[hash] = time.Now()
@@ -2458,7 +2458,7 @@ func InvalidateUserTokenCache(userID uint) {
 	if userID == 0 {
 		return
 	}
-	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); the user's keys are unknown
 	tokenCacheMu.Lock()
 	defer tokenCacheMu.Unlock()
 	userEvictedAt[userID] = time.Now()
@@ -2517,7 +2517,7 @@ func userEvictedDuringLocked(userCtx *UserContext, validatedAt time.Time) bool {
 //     valid) instead of being answered 401 by a negative entry for
 //     invalidTokenTTL.
 func InvalidateAllMachineTokenCache() {
-	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); every machine key
 	tokenCacheMu.Lock()
 	defer tokenCacheMu.Unlock()
 	machineCacheGen++
