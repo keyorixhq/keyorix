@@ -550,3 +550,27 @@ $out"
 
 # free_port <index>: deterministic, per-run-index port.
 drill_port() { echo $((DRILL_PORT_BASE + $1)); }
+
+# drill_backup_epoch <archive.tar.gz>: the schema epoch the backup's MANIFEST.json (the archive's
+# first entry) records, i.e. the epoch of the binary that took it. Empty when it cannot be read.
+drill_backup_epoch() {
+    local manifest
+    manifest="$(tar -xzOf "$1" MANIFEST.json 2>/dev/null || true)"
+    grep -oE '"schema_epoch"[[:space:]]*:[[:space:]]*[0-9]+' <<<"$manifest" | head -1 | grep -oE '[0-9]+$' || true
+}
+
+# drill_log_epoch <server.log>: the schema epoch a server binary logs at every start
+# ("... this binary's schema epoch is N", server/schema_floor_watch.go). Empty when absent.
+drill_log_epoch() {
+    grep -oE "this binary's schema epoch is [0-9]+" "$1" | head -1 | grep -oE '[0-9]+$' || true
+}
+
+# drill_require_same_epoch <old-epoch> <new-epoch>: DRILL_OLD_MAY_START=1 says "both builds share a
+# schema epoch"; this is the check behind that claim. An epoch that cannot be read, or two that
+# differ, abort the drill: an old binary that should have been refused must not be waved through
+# on the operator's word.
+drill_require_same_epoch() {
+    [ -n "$1" ] || fail "DRILL_OLD_MAY_START=1 needs the OLD binary's schema epoch, but the pre-upgrade backup manifest records none; unset it so the refusal is required"
+    [ -n "$2" ] || fail "DRILL_OLD_MAY_START=1 needs the NEW binary's schema epoch, but its startup log has no 'this binary's schema epoch is N' line; unset it so the refusal is required"
+    [ "$1" = "$2" ] || fail "DRILL_OLD_MAY_START=1 but the schema epochs differ (old binary $1, new binary $2): the old binary must be refused on the migrated data; unset DRILL_OLD_MAY_START"
+}

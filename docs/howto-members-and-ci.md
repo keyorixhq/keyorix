@@ -171,6 +171,32 @@ create an identity, issue a token (shown once, with a Copy button), and suspend 
 you run `keyorix machine grant-role` (step 2 above). (Read from the web source: the section has
 no role control; not driven in a browser for this page.)
 
+## Share one secret with a colleague
+
+A share is granted to a user ID, and both sides need a role in the secret's project first. Holding
+the install's global `admin` role is not enough: on a fresh install the admin has no role in
+project `1`, and `share create` is refused with:
+
+```text
+Error: failed to share secret: You own this secret but you are not a member of this secret's project, and only a project member can share it. Ask a project admin to give you a role in the project (for example project_admin), then share again. (HTTP 403)
+```
+
+Give yourself and the recipient a role, find the recipient's ID, then share (`--permission read`
+or `write`; add `--ttl 24h` for access that ends by itself):
+
+```bash
+keyorix rbac assign-role --user admin@example.com --role project_admin --project payments
+keyorix rbac assign-role --user alice@example.com --role project_viewer --project payments
+keyorix user list                                  # the recipient's ID
+keyorix share create --secret-id 1 --recipient-id 2 --permission read
+keyorix share list --secret-id 1
+```
+
+The recipient then reads it with `keyorix secret get --ref payments/production/db-password
+--show-value`. Revoking the share does not remove the recipient's project role, so a
+`project_viewer` keeps read access to every secret in the project until you run
+`keyorix rbac remove-role`. More: [SECRET_SHARING_USER_GUIDE.md](SECRET_SHARING_USER_GUIDE.md).
+
 ## Rotate, suspend and resume a secret
 
 The day-to-day secret commands that the quick start does not show. All three take the secret's

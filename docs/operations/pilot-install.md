@@ -366,9 +366,9 @@ Two things that surprised the v0.97.0 to `main` drill, with the evidence in
 - **Restoring with the older binary can be refused for a different reason than
   `--allow-rollback`.** A v0.97.0 binary restoring over a database that a later build has
   started against stops with `this binary's DEK rotation is older than the one this
-  database's servers use: this database records DEK rotation protocol 4 ..., this binary
+  database's servers use: this database records DEK rotation protocol 5 ..., this binary
   implements 2` ([the row](../operator/startup-refusals.md#other-restore-and-backup-refusals--from-code); ADR-126; the recorded number is the one the build that served the database
-  writes, 4 on `main` today), even with `--overwrite-existing --replace-existing-data
+  writes, 5 on `main` today), even with `--overwrite-existing --replace-existing-data
   --allow-rollback`, and it changes nothing. Do not retry with more flags. Restore the
   pre-upgrade archive into a fresh, empty data directory (SQLite) or a new, empty database
   (PostgreSQL) with the old binary, then run `admin verify-audit` with it. Data written after
