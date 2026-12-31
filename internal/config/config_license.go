@@ -26,10 +26,7 @@ type LicenseConfig struct {
 // never above licenseverify.MaxGrace (Validate clamps a larger value; this clamp covers a
 // caller that skipped Validate).
 func (c *Config) LicenseGrace() time.Duration {
-	if c.License.GraceHours <= 0 {
-		return 14 * 24 * time.Hour
-	}
-	return min(time.Duration(c.License.GraceHours)*time.Hour, licenseverify.MaxGrace)
+	return licenseverify.GraceFromHours(c.License.GraceHours) // one conversion for server and CLI (F5)
 }
 
 // validateLicenseSection clamps a license.grace_hours above the cap to the cap and logs a

@@ -1,0 +1,58 @@
+name: dependency repository advisories (scheduled)
+
+# govulncheck (vuln.go.dev) and osv-scanner read the advisory databases. A
+# project's own GitHub repository advisories come first: crewjam/saml
+# published its advisories on 2026-12-23, before either database carried
+# them. scripts/ci/depadvisories reads the published repository advisories of
+# every direct dependency of every shipped module and compares their ranges
+# with the go.mod versions; its header says what it does and does not check.
+#
+# Schedule only, never a pull request check: the result depends on what
+# upstream projects publish, not on the change under review, so a PR check
+# would block unrelated work on the day an advisory appears.
+on:
+  schedule:
+    # Daily at 05:43 UTC (off the round minute, clear of the other slots).
+    # About 70 API requests per run, well under the token's hourly limit.
+    - cron: '43 5 * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  depadvisories:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+
+      # Exit 1: an advisory range covers a go.mod version and has no unexpired
+      # row in docs/dep-advisory-exceptions.d/. Exit 2: the scan is incomplete
+      # (API error, rate limit, unparseable range); never reported as clean.
+      - name: Check direct dependencies against their repository advisories
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/ci/depadvisories
+
+  # Same one-issue-per-job alerting as govulncheck-scheduled.yml.
+  alert:
+    needs: [depadvisories]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Open, update or close the alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILURE_ISSUE_MIN_COMMENT_HOURS: '24'
+          OUTCOME: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 'failure' || 'success' }}
+        run: ./scripts/ci/failure-issue.sh "$OUTCOME" "Scheduled dependency advisory check is failing"

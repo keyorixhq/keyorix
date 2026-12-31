@@ -20,14 +20,33 @@ const Canary = "cnrycompat0123456789"
 // AS a key name is masked before the canary-leak check; a canary that leaks as a
 // VALUE is still caught.
 //
-// The "field ... not found in type" branch allows spaces in the key (YAML keys
-// may contain them, e.g. "cnrycompat0123456789 000000000"; \S+ stopped at the
-// first space and left the rest of the key unmasked) but stops at ';' and
-// newlines: yaml v4 joins several construct errors with "; ", and a greedy match
-// would mask a value echo sitting between two key echoes. A key containing ';'
-// therefore stays unmasked, which fails closed. Same pattern as configspace's
-// unknownKeyEcho.
-var keyEcho = regexp.MustCompile(`unknown key "[^"]*"|field [^;\n]+ not found in type [\w.]+`)
+// The "field ... not found in type" branch is anchored on the prefix that yaml
+// v4 puts on a construct error: "line N: " in the joined LoadErrors text, or
+// "go-yaml load error in <stage>[ (<ctx>)] at <pos>: " (<pos> is L1.C1, L1 or
+// <unknown position>) in the text of each LoadError entry. It ends at the FIRST
+// " not found in type X" (lazy). It allows any character in the key except a newline (spaces
+// and ';' included, e.g. "cnrycompat0123456789 000000000"). The lazy match can
+// grow past its own entry (yaml v4 joins several construct errors with "; ", and
+// "field x already set in type T" has no " not found in type" terminator), so
+// maskKeyEchoes leaves a match that contains "; line N: " unmasked: a value echo
+// in another entry stays visible. A key that itself contains " not found in
+// type", "; line N: " or a newline is only partly masked or unmasked, which
+// fails closed. Same pattern as configspace's unknownKeyEcho.
+var keyEcho = regexp.MustCompile(`unknown key "[^"]*"|(?:line \d+|<unknown position>|go-yaml load error in \w+(?: \([^)]*\))? at [^:;\n]+): field .+? not found in type [\w.]+`)
+
+// entryBoundary is the start of the next "; "-joined construct error.
+var entryBoundary = regexp.MustCompile(`; line \d+: `)
+
+// maskKeyEchoes replaces each key echo with repl, except a match that spans
+// another construct error, which stays visible.
+func maskKeyEchoes(s, repl string) string {
+	return keyEcho.ReplaceAllStringFunc(s, func(m string) string {
+		if entryBoundary.MatchString(m) {
+			return m
+		}
+		return repl
+	})
+}
 
 // namesAKey reports whether a refusal verdict names at least one key — i.e.
 // matches the masked refusal signature. A keyed file that is refused with a
@@ -38,7 +57,7 @@ func namesAKey(verdict string) bool {
 
 // leaksCanary reports whether verdict discloses the canary outside a key echo.
 func leaksCanary(verdict string) bool {
-	return strings.Contains(keyEcho.ReplaceAllString(verdict, "-"), Canary)
+	return strings.Contains(maskKeyEchoes(verdict, "-"), Canary)
 }
 
 // isRefusal reports whether a verdict string is a load/validate refusal (vs the

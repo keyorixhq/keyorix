@@ -17,6 +17,7 @@
 | Versioning and deprecation policy (draft) | [VERSIONING.md](./VERSIONING.md) |
 | Verify a release: signatures, SBOMs, provenance, images, charts (also air-gapped) | [operator/verifying-releases.md](./operator/verifying-releases.md) |
 | Key rotation: preflight, verify, rollback, what not to do | [operator/key-rotation-runbook.md](./operator/key-rotation-runbook.md), steps and output in [operator/j6-key-rotation.md](./operator/j6-key-rotation.md) |
+| Web UI CSRF tokens bound to the session: where the key lives, rotating it (`admin rotate-csrf-key`), troubleshooting | [operator/csrf-session-binding.md](./operator/csrf-session-binding.md) |
 | Lost admin, lost authenticator code (TOTP) | [operator/lost-totp-runbook.md](./operator/lost-totp-runbook.md), [operator/j5-lost-admin.md](./operator/j5-lost-admin.md) |
 | Emergency access (break-glass), including when the audit log is down | [operator/break-glass-runbook.md](./operator/break-glass-runbook.md) |
 | Licence degraded after a clock change: the recorded clock mark, recovery | [operator/licence-clock.md](./operator/licence-clock.md) |

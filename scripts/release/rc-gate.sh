@@ -28,7 +28,9 @@
 #   5. four drill legs with DRILL_OLD_SERVER_BIN = previous release server, DRILL_SERVER_BIN and
 #      DRILL_CLI_BIN = the candidate's release binaries:
 #        upgrade.sqlite  upgrade.postgres        scripts/drills/upgrade.sh (downgrade probe and
-#                                                restore-as-rollback included)
+#                                                restore-as-rollback included; the old binary must be
+#                                                refused: for a patch release that shares the previous
+#                                                release's schema epoch export DRILL_OLD_MAY_START=1)
 #        backup-restore.sqlite  backup-restore.postgres   scripts/drills/backup-restore.sh
 #
 #   6. cosign       cosign >= 3 must be installed: without it the image and chart signatures cannot be
@@ -90,7 +92,7 @@
 # laid out <base>/<tag>/<asset>, or an https base URL), RC_GATE_RELEASES_JSON, RC_GATE_VERIFY_SCRIPT,
 # RC_GATE_DRILLS_DIR, RC_GATE_API_BASE, RC_GATE_AIRGAP_NETNS=none (run the airgap.server leg
 # without the network namespace, so no egress is measured), RC_GATE_AIRGAP_PORT, RC_GATE_READBACK_SCRIPT,
-# RC_GATE_TRUST_DIR (key files instead of deploy/trust); RC_GATE_VERIFY_ARGS, a non-default
+# RC_GATE_TRUST_DIR (key files instead of deploy/trust), RC_GATE_AIRGAP_REFUSE_SECS (seconds a refusing binary is given to exit, default 30; the selftest shortens it); RC_GATE_VERIFY_ARGS, a non-default
 # RC_GATE_REPO, RC_GATE_AIRGAP_NETNS, RC_GATE_READBACK_SCRIPT and RC_GATE_TRUST_DIR count as hooks
 # too: a result made with any of them is not eligible for sign-off.
 set -u -o pipefail
@@ -175,7 +177,7 @@ sha256_of() { # FILE -> hex
 # hooks_in_use: "NAME=value; ..." for every test hook set in this environment, "none" otherwise
 hooks_in_use() {
   local out="" n v
-  for n in RC_GATE_ASSET_BASE RC_GATE_API_BASE RC_GATE_RELEASES_JSON RC_GATE_VERIFY_SCRIPT RC_GATE_DRILLS_DIR RC_GATE_VERIFY_ARGS RC_GATE_READBACK_SCRIPT RC_GATE_TRUST_DIR; do
+  for n in RC_GATE_ASSET_BASE RC_GATE_API_BASE RC_GATE_RELEASES_JSON RC_GATE_VERIFY_SCRIPT RC_GATE_DRILLS_DIR RC_GATE_VERIFY_ARGS RC_GATE_READBACK_SCRIPT RC_GATE_TRUST_DIR RC_GATE_AIRGAP_REFUSE_SECS; do
     v=${!n:-}
     [ -n "$v" ] && out="$out${out:+; }$n=$v"
   done
@@ -385,6 +387,7 @@ write_airgap_configs() {
 airgap_probe() {
   local bin=$1 dir=$2 port=${RC_GATE_AIRGAP_PORT:-18090} netns=1 n0="" n1="" n2="" nn="" hostns="" i pid="" up=0 out
   local dwell=5 # seconds the booted server is watched; shortened only when no egress is measured anyway
+  local refuse_secs=${RC_GATE_AIRGAP_REFUSE_SECS:-30} # how long a binary that should refuse to start is given to exit
   if [ "${RC_GATE_AIRGAP_NETNS:-}" = none ]; then netns=0; dwell=${RC_GATE_AIRGAP_DWELL:-5}; fi
   say() { printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
   # always run in the background: exec, so that kill reaches the server itself and not a wrapper subshell
@@ -437,14 +440,14 @@ airgap_probe() {
     return 1
   fi
 
-  run_bounded 30 "$dir/autocert.out" probe_env KEYORIX_CONFIG_PATH="$dir/autocert.yaml" "$bin"
+  run_bounded "$refuse_secs" "$dir/autocert.out" probe_env KEYORIX_CONFIG_PATH="$dir/autocert.yaml" "$bin"
   if [ "$BRC" -ne 78 ] || ! grep -q 'auto_cert' "$dir/autocert.out" || ! grep -q 'not available in this build' "$dir/autocert.out"; then
     say bad refuses.autocert "a config asking for ACME certificates must be refused with exit 78 and 'not available in this build'; got exit $BRC: $(tail -n 1 "$dir/autocert.out" | cut -c1-120)"
     return 1
   fi
   say ok refuses.autocert "ACME auto_cert refused, exit 78"
 
-  run_bounded 30 "$dir/kms.out" probe_env KEYORIX_CONFIG_PATH="$dir/kms.yaml" "$bin"
+  run_bounded "$refuse_secs" "$dir/kms.out" probe_env KEYORIX_CONFIG_PATH="$dir/kms.yaml" "$bin"
   if [ "$BRC" -ne 78 ] || ! grep -q 'aws-kms' "$dir/kms.out" || ! grep -q 'excluded at compile time' "$dir/kms.out"; then
     say bad refuses.cloud-kms "a config asking for a cloud KMS must be refused with exit 78 and 'excluded at compile time'; got exit $BRC: $(tail -n 1 "$dir/kms.out" | cut -c1-120)"
     return 1

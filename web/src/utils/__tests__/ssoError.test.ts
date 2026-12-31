@@ -11,6 +11,12 @@ describe('knownSSOError', () => {
         }
     );
 
+    it('keeps the sentence for a sign-in finished in another browser (server/http/handlers/sso_binding.go)', () => {
+        const notThisBrowser = 'This sign-in was not started in this browser. Start it again from the login page.';
+        expect(knownSSOError(notThisBrowser)).toBe(notThisBrowser);
+        expect(ssoErrorBanner(notThisBrowser)).toBe(`${SSO_GENERIC_ERROR}: ${notThisBrowser}`);
+    });
+
     it.each([HOSTILE, '<img src=x onerror=alert(1)>', 'ACCESS_DENIED', ' access_denied', 'access_denied ', ''])(
         'replaces the unknown text %j with the generic sentence',
         (text) => {

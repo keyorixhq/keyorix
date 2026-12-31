@@ -8,9 +8,15 @@
   (`resolveLoginIdentityBeforeMint`, returned in the result so the transport reads nothing
   after the commit). A transaction that reports an error is read back by the one row it
   built (`setupConsumeLanded`: the session by its token, the challenge by its hash) and
-  delivered if it committed. After the commit only best-effort, self-recovering work runs
+  delivered if it committed. Its error says which of three outcomes it was and nothing
+  false: not committed (`PartialMutationError`, the new password not applied); committed
+  after the client left (the session deleted undelivered, the grant standing,
+  `ErrSetupAppliedSessionUndelivered`, its after-commit steps run); or a read-back that
+  failed (`ErrSetupOutcomeUnknown`). Both are wrapped in `ErrSetupPostVerdict`, and
+  `setup_token.consume_error` then says "applied" or "unknown", never "nothing granted".
+  After the commit only best-effort, self-recovering work runs
   (cache eviction, password history, the session cap, audit).
-  So a failure or panic leaves the token active, the old password, every PAT and old session
+  So a failure or panic that did not commit leaves the token active, the old password, every PAT and old session
   live and no new session: the same link works again. A failure after the token was validated is
   `ErrSetupPostVerdict`: answered exactly like a dead link (the generic 400), the per-IP slot
   kept, audited `setup_token.consume_error`; a lookup that evaluated nothing
@@ -25,4 +31,5 @@
   `oracle_a_by_design_entry_setup_consume_*` rows (answered like a dead link, slot kept,
   audited, checked per run), `internal/core/TestCompleteSetup_FaultAtAnyWriteLeavesNothingAndTheLinkStillWorks`,
   `TestCompleteSetup_SessionPurgeFails_ResetRefusedOldSessionCannotSurvive`,
+  `TestSetupConsumeLanding_*` (the three outcomes, SQLite and Postgres),
   `server/http/handlers/TestConsumeSetup_FailedConsumeLeavesTheLinkUsable`.

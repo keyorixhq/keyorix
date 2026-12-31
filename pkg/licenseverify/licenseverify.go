@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/keyorixhq/keyorix/pkg/trust"
@@ -298,6 +299,12 @@ func Evaluate(token string, reg *trust.KeyRegistry, deploymentID string, now tim
 // never takes away a valid one. A zero mark (none recorded) is Evaluate. This package reads
 // no storage: the caller owns the mark.
 func EvaluateWithClockMark(token string, reg *trust.KeyRegistry, deploymentID string, now time.Time, grace time.Duration, mark time.Time) Status {
+	return evaluate(token, reg, deploymentID, grace, Clock{Now: now, Mark: mark})
+}
+
+// evaluate is EvaluateWithClock.
+func evaluate(token string, reg *trust.KeyRegistry, deploymentID string, grace time.Duration, c Clock) Status {
+	now, mark := c.Now, c.Mark
 	grace = min(grace, MaxGrace)
 	if strings.TrimSpace(token) == "" {
 		return Status{State: StateNone, Reason: "no license installed — running the community baseline"}
@@ -343,6 +350,17 @@ func EvaluateWithClockMark(token string, reg *trust.KeyRegistry, deploymentID st
 		at = mark.Add(-ClockMarkSkew)
 		clockNote = fmt.Sprintf("WARNING: this host's clock (%s) is more than a day behind the latest time this deployment has recorded (%s): the clock is wrong or was set back, so the license is judged at %s; correct the clock (if the recorded time itself is wrong, see keyorix-server admin license-clock-reset)",
 			now.UTC().Format(time.RFC3339), mark.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339))
+	}
+	// The floor is not stored in the database (F3): a clock earlier than the binary it runs in
+	// is wrong whatever the mark says, so it is judged at the floor.
+	if !c.Floor.IsZero() && at.Before(c.Floor) {
+		at = c.Floor.UTC()
+		source := c.FloorSource
+		if source == "" {
+			source = "the time floor"
+		}
+		clockNote = fmt.Sprintf("WARNING: this host's clock (%s) is earlier than %s (%s): the clock is wrong or was set back, so the license is judged at %s; correct the clock",
+			now.UTC().Format(time.RFC3339), source, at.Format(time.RFC3339), at.Format(time.RFC3339))
 	}
 
 	if !lic.IssuedAt.IsZero() && at.Before(lic.IssuedAt.Add(-issuedAtSkew)) {
@@ -432,21 +450,48 @@ func ParsePrivateKeyPEM(b []byte) (ed25519.PrivateKey, error) {
 // A nil *Gate is valid and behaves as "no license installed" (community baseline) — so a
 // server with no license configured needs no special-casing at call sites.
 type Gate struct {
-	token        string
+	token        atomic.Pointer[string] // swapped by SetToken (the server's licence-file reload)
 	reg          *trust.KeyRegistry
 	deploymentID string
 	grace        time.Duration
 	now          func() time.Time // injectable for tests; defaults to time.Now
 	mark         func() time.Time // clock high-water mark; nil = none (Evaluate)
+	floor        time.Time        // time floor (BuildTimeFloor); zero = none
+	floorSource  string
 }
 
 // NewGate builds a gate over an installed token. A nil registry or empty token still yields
 // a usable gate that simply evaluates to the baseline (fail-safe).
 func NewGate(token string, reg *trust.KeyRegistry, deploymentID string, grace time.Duration) *Gate {
 	if grace <= 0 {
-		grace = 14 * 24 * time.Hour
+		grace = DefaultGrace
 	}
-	return &Gate{token: token, reg: reg, deploymentID: deploymentID, grace: grace, now: time.Now}
+	g := &Gate{reg: reg, deploymentID: deploymentID, grace: grace, now: time.Now}
+	g.token.Store(&token)
+	return g
+}
+
+// SetToken replaces the token the gate evaluates; the next Status judges the new one. Safe
+// to call while the gate is shared (the server's licence-file reload, F6).
+func (g *Gate) SetToken(token string) {
+	g.token.Store(&token)
+}
+
+// Token returns the token the gate evaluates now.
+func (g *Gate) Token() string {
+	if g == nil {
+		return ""
+	}
+	if p := g.token.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+// SetTimeFloor makes Status never judge the licence earlier than floor (EvaluateWithClock);
+// source names it in the WARNING. Call it before the gate is shared.
+func (g *Gate) SetTimeFloor(floor time.Time, source string) {
+	g.floor, g.floorSource = floor, source
 }
 
 // SetClockMark makes Status evaluate with the clock high-water mark that mark returns
@@ -474,7 +519,7 @@ func (g *Gate) Status() Status {
 	if g.mark != nil {
 		mark = g.mark()
 	}
-	return EvaluateWithClockMark(g.token, reg, g.deploymentID, now(), g.grace, mark)
+	return EvaluateWithClock(g.Token(), reg, g.deploymentID, g.grace, Clock{Now: now(), Mark: mark, Floor: g.floor, FloorSource: g.floorSource})
 }
 
 // HasFeature reports whether commercial feature f is currently granted. This is the single

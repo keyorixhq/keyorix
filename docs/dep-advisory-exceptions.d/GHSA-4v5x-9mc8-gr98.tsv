@@ -1,0 +1,1 @@
+GHSA-4v5x-9mc8-gr98	github.com/go-sql-driver/mysql	2027-03-31	The range is prose (<= 1.10.1 with a sentence); the advisory names patched version 1.10.2 and go.mod has v1.11.0. Delete when the range is machine-readable or the advisory moves on.

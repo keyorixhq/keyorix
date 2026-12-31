@@ -134,6 +134,15 @@ type oracleAByDesignError struct {
 	// response. That is narrower than anything (d) accepts for another op, so (d)
 	// consults these rows and no others. Optional.
 	wrongCredentialResponse string
+	// decidedResponse is the exact failure result ("HTTP <status>: <body>") a
+	// post-verdict row accepts when the decided answer is NOT the wrong
+	// credential's, so wrongCredentialResponse cannot pin it: the passkey
+	// identity read, answered 503 storage_unavailable (#3267 family). The row
+	// then never matches a success or any other response, the Recovery 500
+	// included. TestWebAuthnLoginPanicRows_RefuseTheUnauditedRecoveryShape
+	// drives each such row's real tuple, so the string cannot drift from the
+	// real answer. Optional.
+	decidedResponse string
 	// consumedBy names the docs/atomicity-exempt.tsv class-B function whose
 	// single-use consumption explains a table in tables that a wrong credential
 	// leaves untouched. Example: MFASecret on /auth/mfa/verify, where the code
@@ -243,6 +252,9 @@ func oracleAErrorByDesign(in oracleInput, diff []string) *oracleAByDesignError {
 			continue
 		}
 		if e.wrongCredentialResponse != "" && !postVerdictOutcomeHolds(e, in, diff, allowed) {
+			continue
+		}
+		if e.decidedResponse != "" && (in.result.Success || in.result.Detail != e.decidedResponse) {
 			continue
 		}
 		if e.acceptState != nil && e.acceptState(in.before, in.after) != "" {

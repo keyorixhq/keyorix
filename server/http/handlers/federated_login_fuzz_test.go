@@ -95,7 +95,7 @@ func (s *fedSAML) AuthnRequest(relay string) (string, string, error) {
 	s.mu.Lock()
 	s.relay = relay
 	s.mu.Unlock()
-	return "https://idp.example/sso?x=1", "req-fed", nil
+	return "https://idp.example/sso?x=1&RelayState=" + url.QueryEscape(relay), "req-fed", nil
 }
 func (s *fedSAML) ParseResponse(r *http.Request, _ []string) (*samlpkg.AssertionInfo, error) {
 	if r.PostFormValue("SAMLResponse") == "valid" {
@@ -567,6 +567,7 @@ func (e *fedEnv) flowSAML(t testing.TB, f fedFlow, m fedMutation) []string {
 	}
 	r.RemoteAddr = ip
 	before := e.count(&models.Session{})
+	bindToBegunBrowser(r) // the browser that began the login (sso_binding.go)
 	res := e.do(h, r)
 	minted := e.minted(before, res)
 	allowRT := storedRT
@@ -630,6 +631,7 @@ func (e *fedEnv) flowOIDC(t testing.TB, f fedFlow, m fedMutation) []string {
 	r := httptest.NewRequest(method, "/auth/sso/"+provider+"/callback?"+fedQuery(pairs...), nil)
 	r.RemoteAddr = ip
 	before, hits := e.count(&models.Session{}), e.tokHits.Load()
+	bindToBegunBrowser(r) // the browser that began the login (sso_binding.go)
 	res := e.do(h, r)
 	minted, dh := e.minted(before, res), e.tokHits.Load()-hits
 	viol = append(viol, fedViolations(res, minted, tls, row.ReturnTo)...)
@@ -765,6 +767,7 @@ func TestFederatedLoginControl(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/auth/saml/corp/acs", strings.NewReader(url.Values{"RelayState": {st}, "SAMLResponse": {"valid"}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.RemoteAddr = ip
+	bindToBegunBrowser(r)
 	res := e.do(e.router, r)
 	if e.minted(0, res) != 1 || res.session() == nil || !strings.Contains(res.loc, "return_to=%2Fdash") {
 		t.Fatalf("control: pristine SAML login did not mint a session / carry return_to: code=%d loc=%q", res.code, res.loc)

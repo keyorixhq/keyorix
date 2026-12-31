@@ -1,0 +1,1 @@
+GHSA-rrfw-hg9m-j47h	github.com/crewjam/saml	2027-03-31	The advisory has no package (empty ecosystem and name); its range "v0.4.1" with patched v0.4.2 is far below go.mod v0.6.5. Delete when the advisory names a package.

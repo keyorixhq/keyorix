@@ -12,11 +12,11 @@ package storage
 // acknowledgement times with the wall-clock end of each fsync, allowing
 // interval + 100ms; on a host with no spare CPU the sync goroutine went
 // 260ms without a tick (the fsyncs themselves took 1-5ms) and the bound failed
-// in the merge queue (issue #6291). That scheduler delay is real and no guard
-// covers it: the stall deadline bounds one fsync (TestSQLiteWALSync_HungFsyncFails
-// ClosedWithinTheDeadline), not a tick that never arrives, and nothing measures
-// or fails closed on tick lateness (a declared Not-covered gap in
-// INV-STORAGE-sqlite-wal-sync-bounds-normal-tail). This test deliberately leaves
+// in the merge queue (issue #6291). That scheduler delay is real: the stall
+// deadline bounds one fsync (TestSQLiteWALSync_HungFsyncFailsClosedWithinThe
+// Deadline), and a late or missing tick fails closed to strict on the commit
+// path after four intervals (TestSQLiteWALSync_StalledTickFailsClosedToStrict,
+// factory_sqlite_wal_sync_tick_test.go). This test deliberately leaves
 // it out because it depends on the host. Here the test is the clock: it writes a
 // row, advances logical time by 10ms, and calls the task's own syncIfPending at
 // each tick, so the bound, which assumes the task ticks on time, is asserted

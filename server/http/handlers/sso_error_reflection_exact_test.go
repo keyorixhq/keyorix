@@ -96,7 +96,7 @@ func TestCompleteSSO_ExchangeErrorWithSafePhraseIsSanitized(t *testing.T) {
 
 	reqURL := fmt.Sprintf("/auth/sso/%s/callback?code=authcode&state=%s", providerName, url.QueryEscape(state))
 	w := httptest.NewRecorder()
-	h.CompleteSSO(w, withChiParam(httptest.NewRequest(http.MethodGet, reqURL, nil), "provider", providerName))
+	h.CompleteSSO(w, bindToBegunBrowser(withChiParam(httptest.NewRequest(http.MethodGet, reqURL, nil), "provider", providerName)))
 
 	require.Equal(t, http.StatusFound, w.Code)
 	got := ssoErrorFragment(t, w.Header().Get("Location"))
@@ -122,6 +122,7 @@ func TestCompleteSAML_ParseErrorWithSafePhraseIsSanitized(t *testing.T) {
 	)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	require.Equal(t, http.StatusFound, w.Code)
@@ -142,6 +143,7 @@ func TestCompleteSSO_WholeSafeMessageStillReflected(t *testing.T) {
 	)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 
 	require.Equal(t, http.StatusFound, w.Code)
