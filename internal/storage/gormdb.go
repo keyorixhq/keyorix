@@ -79,6 +79,9 @@ func OpenGormDB(cfg *config.Config) (*gorm.DB, error) {
 		if err := prepareLocalStorageFile(dbPath); err != nil {
 			return nil, err
 		}
+		// Same commit sync call as the server's own storage (database.fdatasync),
+		// so an admin command writing this file does not differ from the server.
+		applySQLiteFdatasync(&cfg.Storage.Database, sqliteFdatasyncProbeDir(dbPath))
 		db, err := openSQLiteGorm(sqliteDSN(dbPath))
 		if err != nil {
 			return nil, fmt.Errorf("failed to connect to database: %w", err)

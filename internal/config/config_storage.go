@@ -44,14 +44,17 @@ type DatabaseConfig struct {
 	// Fdatasync makes the SQLite backend commit with fdatasync(2) instead of
 	// fsync(2) (modernc.org/sqlite >= v1.62.0, process-wide). fdatasync skips
 	// the file-timestamp update fsync forces through the filesystem journal,
-	// which on ext4 is often what a commit waits for. Default false: the
-	// system call stays fsync. Takes effect on Linux, FreeBSD, illumos and
-	// NetBSD; on macOS and Windows the server logs one warning and keeps
-	// fsync. A seccomp allowlist that permits fsync but not fdatasync turns
-	// every commit into an I/O error, so enable it only after checking the
-	// profile (the shipped ones allow both). Not applied to the Postgres
-	// backend.
-	Fdatasync bool `yaml:"fdatasync"`
+	// which on ext4 is often what a commit waits for. Default true (ADR-112
+	// amendment 2026-12-31); an explicit false keeps fsync. A pointer so an
+	// explicit false is distinguishable from an absent key; read it through
+	// EffectiveFdatasync. Takes effect on Linux, FreeBSD, illumos and NetBSD;
+	// on macOS and Windows the server keeps fsync, and logs one warning only
+	// when the operator set the key to true. A seccomp allowlist that permits
+	// fsync but not fdatasync would turn every commit into an I/O error, so
+	// storage start-up issues one fdatasync on a probe file first and keeps
+	// fsync (with a warning) when the call is refused. Not applied to the
+	// Postgres backend.
+	Fdatasync *bool `yaml:"fdatasync"`
 
 	// SchemaFloorCheckInterval is how often a running server re-reads the
 	// schema compatibility floor (ADR-101 amendment 2026-12-25) and shuts
