@@ -85,11 +85,17 @@ type faultWorld struct {
 	faulty     *faultstorage.FaultyStorage
 	httpServer *httptest.Server
 	httpClient *http.Client
-	adminToken string
-	scimToken  string
-	grpcConn   *grpc.ClientConn
-	grpcCtx    context.Context
-	grpcSrv    *grpc.Server // set by buildReusableFaultWorld (world_reuse_test.go); zero-value (nil) unused by newFaultWorld's own callers
+	requests   *requestCanceller // wraps the REST router; cancel_after_effect_test.go cancels through it
+	onEffect   func()            // faultstorage.OnEffect hook resetForReuse re-registers on each new wrapper; nil outside cancel_after_effect_test.go
+	// nthOverride, when non-zero, replaces the NthCall runOneFuzzIterationReporting
+	// decodes (1..5): cancel_after_effect_test.go faults session commits that
+	// come later than a fuzz input can encode. Zero outside that file.
+	nthOverride int
+	adminToken  string
+	scimToken   string
+	grpcConn    *grpc.ClientConn
+	grpcCtx     context.Context
+	grpcSrv     *grpc.Server // set by buildReusableFaultWorld (world_reuse_test.go); zero-value (nil) unused by newFaultWorld's own callers
 
 	encryptOnce sync.Once
 	encryptErr  error
@@ -204,7 +210,8 @@ func newFaultWorld(t *testing.T, spec *faultstorage.FaultSpec) *faultWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpSrv := httptest.NewServer(handler)
+	requests := &requestCanceller{}
+	httpSrv := httptest.NewServer(requests.wrap(handler))
 	t.Cleanup(httpSrv.Close)
 	logWorldPhase(t, "REST router + httptest.Server", worldPhase)
 
@@ -256,7 +263,7 @@ func newFaultWorld(t *testing.T, spec *faultstorage.FaultSpec) *faultWorld {
 
 	return &faultWorld{
 		t: t, db: db, core: testCore, faulty: faulty,
-		httpServer: httpSrv, httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpServer: httpSrv, httpClient: &http.Client{Timeout: 10 * time.Second}, requests: requests,
 		adminToken: session.SessionToken,
 		scimToken:  faultopsSCIMToken,
 		grpcConn:   conn, grpcCtx: grpcCtx,

@@ -12,9 +12,9 @@ func init() {
 		reason: "password change: trims the user's password-history hashes to passwordPolicy.HistoryCount " +
 			"(internal/core/account.go, besteffort after the change committed); not a retention job.",
 	})
-	registerLegalHoldExemptDeleter("completePasswordSetup", legalHoldExemptDeleter{
-		reason: "setup-link password set: same history trim as applyNewPassword " +
-			"(internal/core/setup_consume.go); not a retention job.",
+	registerLegalHoldExemptDeleter("afterSetupGrant", legalHoldExemptDeleter{
+		reason: "setup-link password set (the post-commit step of completePasswordSetup): same history trim as " +
+			"applyNewPassword (internal/core/setup_consume.go); not a retention job.",
 	})
 	registerLegalHoldExemptDeleter("removeInvitationAcceptAccount", legalHoldExemptDeleter{
 		reason: "undoes the account a failed invitation accept created in the same request, with its " +

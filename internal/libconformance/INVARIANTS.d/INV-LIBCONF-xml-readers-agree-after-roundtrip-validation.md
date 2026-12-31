@@ -11,5 +11,5 @@
   `internal/libconformance/xrv_differential_fuzz_test.go:FuzzXMLRoundtripValidatorDifferential`,
   `internal/libconformance/xrv_findings_test.go:TestXRVFindingXMLPrefixRebind`,
   `internal/libconformance/xrv_findings_test.go:TestXRVFindingPrefixUndeclare`,
-  `internal/saml/xml_prefix_rebind_reach_test.go:TestXMLPrefixRebindPassesBothRoundTripValidators`.
+  `internal/saml/xml_prefix_rebind_reach_test.go:TestXMLPrefixRebindRefusedAtACS`.
 <!-- section: XML -->
