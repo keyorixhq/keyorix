@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -25,6 +24,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 )
 
 const (
@@ -541,7 +541,7 @@ func makeTestJWT(t *testing.T, issuer, kid string) string {
 // zero operator signal — see server/middleware/auth.go's oidcDiagnosticFields)
 // with the token's issuer/kid, without changing validateToken's returned error.
 func TestValidateToken_OIDCFailureLogsDiagnostics(t *testing.T) {
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(orig)
@@ -563,7 +563,7 @@ func TestValidateToken_OIDCFailureLogsDiagnostics(t *testing.T) {
 // can't forge a fake log field via an embedded quote, and can't bloat the log
 // line via an oversized value.
 func TestValidateToken_OIDCFailureLogIsBoundedAndSafe(t *testing.T) {
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(orig)

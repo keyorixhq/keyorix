@@ -14,13 +14,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 )
 
 // TestLogger_AccessLineKeepsFields pins the shape of one access-log line: std
 // logger timestamp, method, URI, protocol, remote address, status, byte count and
 // elapsed time, exactly as chi's DefaultLogFormatter emits them.
 func TestLogger_AccessLineKeepsFields(t *testing.T) {
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(orig)
@@ -47,7 +49,7 @@ func TestLogger_FollowsSetOutputAfterConstruction(t *testing.T) {
 	defer func() { log.SetOutput(origW); log.SetPrefix(origP); log.SetFlags(origF) }()
 
 	mw := Logger() // constructed BEFORE the std logger is redirected
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	log.SetOutput(&buf)
 	log.SetPrefix("late: ")
 	log.SetFlags(0)
