@@ -100,8 +100,9 @@ guessing by source address:
 - **Failed tokens are refused before the lookup.** A request with a token that is not
   cached reserves one unit of the failed-token budget before the database lookup and hands
   it back when the token is valid; with none left it is refused without a lookup. So more
-  than 10 simultaneous uncached lookups from one address or /64 get 429 until the ones in
-  flight finish, and once the budget is spent a refilled unit (one per second) pays for each
+  than 10 simultaneous uncached lookups of different tokens from one address or /64 get 429
+  until the ones in flight finish (requests with the same token share one lookup: a busy client
+  with one token is not refused when that token's cache entry expires), and once the budget is spent a refilled unit (one per second) pays for each
   further lookup. A client behind
   the same address or /64 as an attacker who keeps the budget spent therefore waits up to
   about a second, or gets 429 and retries, for each token the server has not seen
