@@ -129,7 +129,7 @@ describe('App', () => {
         it.each([
             ['/login', 'Login Page'],
             ['/setup', 'Setup Page'],
-            ['/auth/sso/complete', 'SSO Complete'],
+            ['/sso/complete', 'SSO Complete'],
         ])('renders %s without auth', async (path, expectedText) => {
             setAuth();
             renderAt(path);

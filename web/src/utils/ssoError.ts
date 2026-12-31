@@ -1,7 +1,7 @@
 // What the login page may print as the reason an SSO sign-in failed.
 //
 // The reason arrives in a URL (`/login?sso_error=` and the `error` value of the
-// `/auth/sso/complete` fragment), so anybody can craft a link that makes the real
+// `/sso/complete` fragment), so anybody can craft a link that makes the real
 // login page show a sentence of their choosing (a phone number to call). Only text
 // in the fixed set below is shown; anything else, or nothing recognisable, gets the
 // generic sentence. The set holds the OAuth 2.0 / OIDC error codes and the fixed

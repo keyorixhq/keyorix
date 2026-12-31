@@ -34,7 +34,7 @@ const ALLOWLIST: Record<string, string> = {
     '*': 'not-found catch-all — reached by any unknown URL',
     '/login': 'public entry point; ProtectedRoute redirects here',
     '/setup': 'single-use setup link delivered by email (ADR-028); the token is in the fragment',
-    '/auth/sso/complete': 'SSO identity-provider redirect target',
+    '/sso/complete': 'SSO identity-provider redirect target',
     '/profile': 'Header user menu (Header.tsx) and the RequirePasswordChange redirect',
     '/projects/:id/*': 'project rows on /projects, the ProjectSwitcher, and Cmd-K search',
     '/admin/users/:id': 'user rows on /admin/users',
