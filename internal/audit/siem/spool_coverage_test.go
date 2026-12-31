@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,7 +40,7 @@ func TestReplay_FirstReadPermError(t *testing.T) {
 	require.NoError(t, err)
 	s.close()
 
-	var logBuf bytes.Buffer
+	var logBuf logsink.Sink
 	prev := log.Writer()
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() { log.SetOutput(prev) })
@@ -138,7 +139,7 @@ func TestReplay_ReconcileReadPermError(t *testing.T) {
 	// Add an event so the spool file exists when replay() runs.
 	s.add(&models.AuditEvent{ID: 33, EventType: "secret.read", Success: &tr})
 
-	var logBuf bytes.Buffer
+	var logBuf logsink.Sink
 	prev := log.Writer()
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() {

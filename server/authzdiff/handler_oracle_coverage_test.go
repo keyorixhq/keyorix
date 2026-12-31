@@ -29,6 +29,8 @@ import (
 //	generic-batch2   the next ten ops of the same table (plus the G6 read-back oracles)
 //	identity-reads   an identity-surface read op (SCIM/WebAuthn/SAML/SSO) with its own
 //	                 end-to-end handler test in server/http/handlers (identityReadsBackingTest)
+//	scim-state-change the SCIM Users write surface (server/http/handlers scim_state_change_fuzz_test.go,
+//	                 S1-S8 oracles checked from stored rows, not the response)
 //	faultops         StatusFuzzed in server/faultops' operationOverrides: a real fault-injection
 //	                 run (oracle (a): the faulted world's final state against an independently
 //	                 built reference world) actually exercises the op, not a stub
@@ -214,6 +216,16 @@ func grpcTwins(ops []matrixOp) map[string][]string {
 	return out
 }
 
+// scimStateChange is the SCIM Users write surface already proven by
+// server/http/handlers scim_state_change_fuzz_test.go (S1-S8): POST/PUT/PATCH/DELETE
+// only, never the three GETs or any Groups op, which that file does not touch.
+var scimStateChange = map[string]bool{
+	"REST POST /scim/v2/Users":        true,
+	"REST PUT /scim/v2/Users/{id}":    true,
+	"REST PATCH /scim/v2/Users/{id}":  true,
+	"REST DELETE /scim/v2/Users/{id}": true,
+}
+
 // faultopsStatusFuzzed is the subset of server/faultops' operationOverrides table
 // that is StatusFuzzed, restricted to the ops still otherwise uncovered here. It is
 // a hand-kept copy, not an import: operationOverrides lives in a _test.go file in
@@ -226,8 +238,9 @@ func grpcTwins(ops []matrixOp) map[string][]string {
 // StatusFuzzed there fails (over-credit), and a StatusFuzzed REST key the doc still
 // shows as uncovered fails too (under-credit). Sources:
 //   - SCIM Groups PATCH/PUT/DELETE: "SESSION-AT AT5" (zz_scim_ops_catalog_test.go-adjacent)
-//   - SCIM Groups POST, Users POST/PUT/PATCH/DELETE: "SCIM-TAILS-1" (zz_scim_ops_catalog_test.go,
-//     TestSCIMOpsFaultSweep) — independent of this package's own scim-state-change family
+//   - SCIM Groups POST: "SCIM-TAILS-1" (zz_scim_ops_catalog_test.go, TestSCIMOpsFaultSweep).
+//     The same sweep also fuzzes Users POST/PUT/PATCH/DELETE, which are left out here
+//     because the scim-state-change family above already credits them
 //   - SAML ACS, WebAuthn register/finish and login/finish: "Session FI2" (zz_saml_acs_op_test.go,
 //     webauthn_finish_ops_test.go, with real crypto: a signed SAML Response via
 //     internal/saml/samltest, real W3C WebAuthn test vectors through go-webauthn)
@@ -247,10 +260,6 @@ var faultopsStatusFuzzed = map[string]bool{
 	"REST PUT /scim/v2/Groups/{id}":                   true,
 	"REST DELETE /scim/v2/Groups/{id}":                true,
 	"REST POST /scim/v2/Groups":                       true,
-	"REST POST /scim/v2/Users":                        true,
-	"REST PUT /scim/v2/Users/{id}":                    true,
-	"REST PATCH /scim/v2/Users/{id}":                  true,
-	"REST DELETE /scim/v2/Users/{id}":                 true,
 	"REST POST /auth/saml/{provider}/acs":             true,
 	"REST GET /auth/saml/{provider}/login":            true,
 	"REST POST /api/v1/auth/webauthn/register/begin":  true,
@@ -266,10 +275,10 @@ var faultopsStatusFuzzed = map[string]bool{
 
 // handlerOracleMarkdown returns the doc, the REST ops that had no family before batch 1,
 // the ones left without after batch 1, the ones left without after batch 2, the ones
-// left without after identity-reads, the ones left without after faultops, and the
-// batch 1 ops that have since gained another
+// left without after identity-reads, the ones left without after scim-state-change, the
+// ones left without after faultops, and the batch 1 ops that have since gained another
 // family (their spec was described after batch 1 landed); they stay in the batch.
-func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, int, []string) {
+func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, int, int, []string) {
 	doc, err := openapi3.NewLoader().LoadFromFile(filepath.Join(srcpath.RepoRoot(), "server", "http", "handlers", "openapi.yaml"))
 	if err != nil {
 		tb.Fatal(err)
@@ -298,7 +307,7 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, int, []st
 		famsPre int // families excluding generic-batch1
 	}
 	var rows []row
-	var before, after, after2, after3, after4 int
+	var before, after, after2, after3, after4, after5 int
 	var overlap []string
 	for _, op := range ops {
 		var f []string
@@ -324,6 +333,10 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, int, []st
 			f = append(f, "identity-reads")
 		}
 		afterID := len(f)
+		if scimStateChange[op.Key] {
+			f = append(f, "scim-state-change")
+		}
+		afterSCIM := len(f)
 		if faultopsStatusFuzzed[op.Key] {
 			f = append(f, "faultops")
 		}
@@ -342,8 +355,11 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, int, []st
 			if afterID == 0 {
 				after3++
 			}
-			if len(f) == 0 {
+			if afterSCIM == 0 {
 				after4++
+			}
+			if len(f) == 0 {
+				after5++
 			}
 		}
 		rows = append(rows, row{op, f, pre})
@@ -355,14 +371,16 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, int, []st
 	b.WriteString("Families: `authzdiff` (a harness op reaches the route), `openapi-stateful` (REST op in openapi.yaml, driven by FuzzOpenAPIStateful), ")
 	b.WriteString("`grpc-protoreflect` (every gRPC RPC, FuzzGRPCProtoreflectInvariants), `generic-batch1` and `generic-batch2` (generic oracles of server/http generic_oracles_uncovered_test.go), ")
 	b.WriteString("`identity-reads` (an identity-surface read op with its own end-to-end handler test, identityReadsBackingTest), ")
+	b.WriteString("`scim-state-change` (the SCIM Users write surface, server/http/handlers scim_state_change_fuzz_test.go), ")
 	b.WriteString("`faultops` (StatusFuzzed in server/faultops' operationOverrides: a real fault-injection run against the op, not a stub). ")
 	b.WriteString("The canary route sweep reaches every route but checks only the canary oracle, so it is not counted as a family.\n\n")
 	b.WriteString("Generic oracles of batch 1: G1 never 5xx; G2 a 2xx body has the declared content type and matches the op's schema, a non-2xx on an API route is the error envelope; ")
 	b.WriteString("G3 no canary secret in body, headers, log or storage (the sweep scan); G4 REST/gRPC decision parity (not checked by batch 1; the twin of each op, derived from matrix.json core_entries, is listed per op below); ")
 	b.WriteString("G5 a gated op refuses anonymous and garbage credentials (and a principal without grants where a global permission gate applies).\n\n")
 	b.WriteString("Generic oracles added by batch 2: G6 read-back, for the ops that have a read twin (a PUT's reply equals the GET that follows it and what was sent; a repeated GET returns the same body); G7 a repeated hygiene snapshot job leaves exactly one row (the write happened, the rerun neither failed nor duplicated).\n\n")
+	b.WriteString("scim-state-change oracles (S1-S8, checked from stored rows, not the response): S1 auth, S2 ownership (native/SSO accounts untouched), S3 target (only the path id's row, digits only), S4 strict body parse, S5 create preconditions, S6 a GET changes nothing, S7 never 5xx, S8 no data leak to an unauthenticated caller. Covers POST/PUT/PATCH/DELETE only; the three SCIM GETs and every Groups op are not reached by this file.\n\n")
 	b.WriteString("## Count\n\n")
-	fmt.Fprintf(&b, "REST ops with no oracle family: **%d before batch 1, %d after batch 1, %d after batch 2, %d after identity-reads, %d after faultops**. ", before, after, after2, after3, after4)
+	fmt.Fprintf(&b, "REST ops with no oracle family: **%d before batch 1, %d after batch 1, %d after batch 2, %d after identity-reads, %d after scim-state-change, %d after faultops**. ", before, after, after2, after3, after4, after5)
 	b.WriteString("gRPC ops with no oracle family: 0 before and after (every RPC is reached by grpc-protoreflect).\n\n")
 	if len(overlap) > 0 {
 		fmt.Fprintf(&b, "Batch 1 ops that have since gained another family (counted in neither number, still checked by batch 1): `%s`.\n\n", strings.Join(overlap, "`, `"))
@@ -395,6 +413,15 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, int, []st
 	for _, k := range idKeys {
 		fmt.Fprintf(&b, "- `%s` — %s\n", k, identityReadsBackingTest[k])
 	}
+	b.WriteString("\n## scim-state-change (SCIM Users write surface)\n\n")
+	scimKeys := make([]string, 0, len(scimStateChange))
+	for k := range scimStateChange {
+		scimKeys = append(scimKeys, k)
+	}
+	sort.Strings(scimKeys)
+	for _, k := range scimKeys {
+		fmt.Fprintf(&b, "- `%s`\n", k)
+	}
 	b.WriteString("\n## faultops (StatusFuzzed in server/faultops operationOverrides)\n\n")
 	faultopsKeys := make([]string, 0, len(faultopsStatusFuzzed))
 	for k := range faultopsStatusFuzzed {
@@ -418,7 +445,7 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, int, []st
 		}
 		fmt.Fprintf(&b, "| `%s` | %v | %v | %s |\n", r.op.Key, r.op.Mutating, r.op.SecretReading, fs)
 	}
-	return b.String(), before, after, after2, after3, after4, overlap
+	return b.String(), before, after, after2, after3, after4, after5, overlap
 }
 
 func flags(op matrixOp) string {
@@ -437,7 +464,7 @@ func flags(op matrixOp) string {
 
 func TestHandlerOracleCoverageIsCurrent(t *testing.T) {
 	g := guardrules.Rollout(t)
-	got, before, after, after2, after3, after4, overlap := handlerOracleMarkdown(g)
+	got, before, after, after2, after3, after4, after5, overlap := handlerOracleMarkdown(g)
 	path := filepath.Join(srcpath.RepoRoot(), "docs", "fuzzing", "handler-oracle-coverage.md")
 	if os.Getenv("HANDLER_ORACLE_REGEN") != "" {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
@@ -455,7 +482,10 @@ func TestHandlerOracleCoverageIsCurrent(t *testing.T) {
 	if after2-after3 != len(identityReadsBackingTest) {
 		g.Errorf("identity-reads lists %d ops but only %d were previously uncovered (an op is in the map that already had a family, or is not a REST op of matrix.json)", len(identityReadsBackingTest), after2-after3)
 	}
-	if after3-after4 != len(faultopsStatusFuzzed) {
-		g.Errorf("faultops lists %d ops but only %d were previously uncovered (an op already had another family, or is not a REST op of matrix.json)", len(faultopsStatusFuzzed), after3-after4)
+	if after3-after4 != len(scimStateChange) {
+		g.Errorf("scim-state-change lists %d ops but only %d were previously uncovered (an op is not a REST op of matrix.json, or already had a family)", len(scimStateChange), after3-after4)
+	}
+	if after4-after5 != len(faultopsStatusFuzzed) {
+		g.Errorf("faultops lists %d ops but only %d were previously uncovered (an op already had another family, or is not a REST op of matrix.json)", len(faultopsStatusFuzzed), after4-after5)
 	}
 }
