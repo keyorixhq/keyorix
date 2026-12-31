@@ -60,23 +60,50 @@ const EventUndeliveredSessionUnresolved = "auth.undelivered_session_unresolved"
 // so the caller keeps its error. Its audit rows did commit, so they are
 // forwarded off-box (flushDeliveredAudit) exactly as for a delivered row.
 func (c *KeyorixCore) sessionWriteLanded(ctx context.Context, token string, userID uint, ip, origin string, writeErr error) (row *models.Session) {
+	row, _ = c.sessionWriteOutcome(ctx, token, userID, ip, origin, writeErr)
+	return row
+}
+
+// writeLanding is what a read-back after a write that reported an error found
+// out about that write.
+type writeLanding int
+
+const (
+	// writeNotLanded: the row is positively absent, so the write did not commit.
+	writeNotLanded writeLanding = iota
+	// writeLanded: the row is present, so the write committed despite its error.
+	writeLanded
+	// writeLandingUnknown: the read-back itself failed; the write may or may not
+	// have committed.
+	writeLandingUnknown
+)
+
+// sessionWriteOutcome is sessionWriteLanded that also says what the read-back
+// found. row is non-nil only for a landed row that is delivered; writeLanded
+// with a nil row is a row that committed after the client left and was deleted
+// as undelivered (revokeUndeliveredSession): whatever committed with it in the
+// same transaction stands. A caller whose transaction did more than insert the
+// session (setupConsumeLanded) needs the difference to tell the truth about it.
+func (c *KeyorixCore) sessionWriteOutcome(ctx context.Context, token string, userID uint, ip, origin string, writeErr error) (row *models.Session, landing writeLanding) {
 	rctx, cancel := undoContext(ctx)
 	defer cancel()
 	uid := userID
 	clientGone := false
+	landing = writeLandingUnknown // until the read-back answers (a panic leaves it so)
 	besteffort.Run(rctx, "core.sessionWriteLanded", func() error {
 		got, err := c.storage.GetSession(rctx, token)
 		if err == nil {
 			if ctx.Err() != nil {
 				log.Printf("SECURITY: %s for user %d reported %v and its session %d is present, but the request is gone (%v); deleting the undelivered session", origin, userID, writeErr, got.ID, ctx.Err())
-				clientGone = true
+				clientGone, landing = true, writeLanded
 				return nil
 			}
 			log.Printf("%s: the session write for user %d reported %v but the row is present (session %d); it committed and is delivered", origin, userID, writeErr, got.ID)
-			row = got
+			row, landing = got, writeLanded
 			return nil
 		}
 		if storage.IsSessionNotFound(err) {
+			landing = writeNotLanded
 			return nil
 		}
 		log.Printf("SECURITY: %s failed for user %d (%v), and whether its session was written could not be checked: %v", origin, userID, writeErr, err)
@@ -88,7 +115,7 @@ func (c *KeyorixCore) sessionWriteLanded(ctx context.Context, token string, user
 		c.flushDeliveredAudit(writeErr)
 		c.revokeUndeliveredSession(ctx, token, userID, ip, origin)
 	}
-	return row
+	return row, landing
 }
 
 // revokeUndeliveredSession deletes the session whose plaintext token is token,

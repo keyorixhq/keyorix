@@ -13,7 +13,10 @@
   `TestSessionWriteLanded_ClientGoneRefreshRotationLandedIsRevoked`,
   `TestSessionWriteLanded_ClientGoneSetupConsumeLandedIsRevoked`,
   `TestSessionWriteLanded_ClientPresentLandedIsDelivered` (SQLite and
-  PostgreSQL). **Not covered**: a request context that ends after the check and
+  PostgreSQL); end to end on every session-issuing op, `server/faultops`
+  `TestCancelAfterEffect_SessionCommitsLeaveNoSession` and
+  `TestCancelAfterEffect_RedOnPlantedReadBackRegression` (a read-back on the
+  request context, planted, is reported on every op). **Not covered**: a request context that ends after the check and
   before the transport writes the token (the same window as a write that
   succeeded); `insertAuditedSession` is covered through the shared helper, not
   by its own lost-acknowledgement test; the setup-consume MFA-challenge
