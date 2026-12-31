@@ -288,18 +288,25 @@ func (c *KeyorixCore) budgetReserve(ctx context.Context, b authBudget, key strin
 // concurrent burst would push the admitted attempts out of it (the window keeps
 // 4*limit entries per key) and let the budget be spent again. The same holds
 // when the write lands and only the count fails: while the budget is degraded
-// the stored row is mirrored through mirrorBelow, which refuses at the fallback
-// limit (counting mirrors) and then refunds the row.
+// the stored row is mirrored before the count, and budgetOthersSpent judges a
+// failed count on memory including mirrors and drops the refused request's
+// mirror under the same lock (unmirrorAtLimit). The fallback limit applies only
+// there (#6331): a count that works keeps the normal limit, so one storage
+// error on any key does not hold every address to the fallback limit for the
+// window. The mirror itself is refused only when key's window is already full
+// (4*limit entries, mirrorBelow): those are attempts the stored count sees too,
+// so the stored decision would refuse as well, and no request ever evicts an
+// admitted attempt's mirror.
 func (c *KeyorixCore) budgetReserveAdmit(ctx context.Context, b authBudget, key string) (uint, bool) {
 	id, err := c.budgetWriteKeyed(ctx, b, key)
 	if err != nil {
 		c.noteAuthBudgetFallback(ctx, b, "reserve", key, nil, err)
 		return c.authBudgetFallback(b).reserveBelow(key, c.now(), b.window, 4*b.limit, c.fallbackLimit(b))
 	}
-	if c.budgetDegraded(b) && !c.authBudgetFallback(b).mirrorBelow(key, c.now(), b.window, 4*b.limit, c.fallbackLimit(b), id) {
-		// The write landed but the fallback already holds the limit for key:
-		// refuse without mirroring, so a refused request never sits in the
-		// bounded window beside the admitted ones. The stored row is refunded.
+	if c.budgetDegraded(b) && !c.authBudgetFallback(b).mirrorBelow(key, c.now(), b.window, 4*b.limit, 4*b.limit, id) {
+		// The write landed but key's fallback window is full: refuse without
+		// mirroring, so a refused request never pushes an admitted attempt out
+		// of the bounded window. The stored row is refunded.
 		c.budgetRelease(ctx, b, id)
 		return 0, false
 	}
@@ -355,7 +362,7 @@ func (c *KeyorixCore) budgetOthersSpent(ctx context.Context, b authBudget, key s
 	n, err := c.storage.CountRecentLoginAttempts(ctx, b.prefix+key, since)
 	if err != nil {
 		c.noteAuthBudgetFallback(ctx, b, "check", key, nil, err)
-		return int64(f.countExcept(key, since, true, self)) >= int64(c.fallbackLimit(b))
+		return f.unmirrorAtLimit(key, since, c.fallbackLimit(b), self)
 	}
 	if self&authFallbackIDBit == 0 && n > 0 {
 		n-- // self is a stored row, committed before the count
@@ -599,9 +606,10 @@ func (f *authFallbackLimiter) tryReserve(key string, now time.Time, window time.
 
 // mirrorBelow is mirror, but only while key has fewer than limit attempts of any
 // kind (mirrored included) inside window; otherwise it records nothing and
-// reports false. The count and the record happen under one lock. Mirrors exist
-// only for stored rows, so refusing here is never looser than the stored
-// decision budgetOthersSpent makes from the same entries when the count fails.
+// reports false. The count and the record happen under one lock. Every entry is
+// an attempt the stored count or the fallback count adds in too, so with limit
+// at or above the budget's limit refusing here is never stricter than the
+// decision budgetOthersSpent makes when the count works.
 func (f *authFallbackLimiter) mirrorBelow(key string, now time.Time, window time.Duration, maxPerKey, limit int, storedID uint) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -616,6 +624,35 @@ func (f *authFallbackLimiter) mirrorBelow(key string, now time.Time, window time
 	if storedID != 0 {
 		last.storedID = storedID
 		f.byStored[storedID] = last.id
+	}
+	return true
+}
+
+// unmirrorAtLimit reports whether key has at least limit attempts of any kind
+// (mirrored included) at or after since besides the reservation self, and if so
+// drops self's mirror, so a refused request leaves no entry in the window. The
+// count and the drop happen under one lock. A fallback reservation self is left
+// to the caller's release.
+func (f *authFallbackLimiter) unmirrorAtLimit(key string, since time.Time, limit int, self uint) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	el, ok := f.byKey[key]
+	if !ok {
+		return limit < 1
+	}
+	e := el.Value.(*authFallbackEntry)
+	f.prune(e, since)
+	n := 0
+	for _, a := range e.attempts {
+		if self == 0 || (a.id != self && a.storedID != self) {
+			n++
+		}
+	}
+	if n < limit {
+		return false
+	}
+	if id, ok := f.byStored[self]; ok && self&authFallbackIDBit == 0 {
+		f.releaseLocked(id)
 	}
 	return true
 }
@@ -635,7 +672,7 @@ func (f *authFallbackLimiter) reserveBelow(key string, now time.Time, window tim
 			n++
 		}
 	}
-	if n >= limit {
+	if n >= limit || len(e.attempts) >= maxPerKey {
 		return 0, false
 	}
 	f.add(e, now, maxPerKey)
@@ -699,6 +736,11 @@ func (f *authFallbackLimiter) countExcept(key string, since time.Time, withMirro
 func (f *authFallbackLimiter) release(id uint) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.releaseLocked(id)
+}
+
+// releaseLocked is release. Caller holds f.mu.
+func (f *authFallbackLimiter) releaseLocked(id uint) {
 	key, ok := f.byID[id]
 	if !ok {
 		return

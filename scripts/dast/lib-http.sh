@@ -10,10 +10,22 @@
 #
 # Both pass the extra curl args straight through and return curl's exit status.
 
+# _dast_emit_json JSON: JSON on stdout, for a pipe into curl --data-binary @-. The
+# writer ignores SIGPIPE: a curl that exits without reading stdin (refused
+# connection, a bad flag, a stub) would otherwise kill the printf with 141, and
+# under `set -o pipefail` that 141 hides curl's own exit status. Always called as
+# the left side of a pipe, so the trap stays in that subshell.
+_dast_emit_json() {
+    (
+        trap '' PIPE
+        printf '%s' "$1" 2>/dev/null || true
+    )
+}
+
 dast_post_json() {
     local url="$1" json="$2"
     shift 2
-    printf '%s' "$json" | curl -X POST "$url" -H 'Content-Type: application/json' --data-binary @- "$@"
+    _dast_emit_json "$json" | curl -X POST "$url" -H 'Content-Type: application/json' --data-binary @- "$@"
 }
 
 dast_curl_bearer() {
@@ -31,7 +43,7 @@ dast_post_json_bearer() {
     shift 3
     hdr="$(mktemp)"
     printf 'Authorization: Bearer %s\n' "$token" >"$hdr"
-    printf '%s' "$json" | curl -X POST "$url" -H "@$hdr" -H 'Content-Type: application/json' --data-binary @- "$@" || rc=$?
+    _dast_emit_json "$json" | curl -X POST "$url" -H "@$hdr" -H 'Content-Type: application/json' --data-binary @- "$@" || rc=$?
     rm -f "$hdr"
     return "$rc"
 }

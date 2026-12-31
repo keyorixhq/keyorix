@@ -385,6 +385,15 @@ check "extracted-abort: failed run directory is 0700" mode700 "$(compgen -G "$wo
 run_case no-spec a FAKE_SPEC=down
 expect_failed no-spec 'could not fetch'
 check "no-spec: no nuclei run started" not grep -q ' nuclei ' "$work/no-spec/fake/log"
+# The fake curl never reads stdin, so it is gone before the login JSON has been
+# written. A body larger than a pipe buffer (here a ~90 KB password) makes the
+# writer's SIGPIPE certain: before the fix mint_token's pipeline returned 141
+# under pipefail and the scan died with exit 141 (the CI flake of 2026-12-30).
+run_case login-stdin-unread b KEYORIX_ADMIN_PASSWORD="$(head -c 90000 /dev/zero | tr '\0' 'p')"
+n=login-stdin-unread
+check "$n: exit 0, not 141 (got $(rc_of $n))" test "$(rc_of $n)" = 0
+check "$n: SARIF published" published $n
+check "$n: heartbeat exit=0" heartbeat_exit $n 0
 
 # ── control-server.py against a fake target ────────────────────────────────
 if command -v python3 >/dev/null 2>&1; then

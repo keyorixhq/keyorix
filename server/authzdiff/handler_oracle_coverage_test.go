@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -26,6 +27,8 @@ import (
 //	grpc-protoreflect every gRPC RPC, via FuzzGRPCProtoreflectInvariants
 //	generic-batch1   the generic oracles of server/http generic_oracles_uncovered_test.go
 //	generic-batch2   the next ten ops of the same table (plus the G6 read-back oracles)
+//	identity-reads   an identity-surface read op (SCIM/WebAuthn/SAML/SSO) with its own
+//	                 end-to-end handler test in server/http/handlers (identityReadsBackingTest)
 //
 // The canary route sweep reaches every route but checks only the canary oracle, so
 // it does not count as a family here.
@@ -63,6 +66,89 @@ var genericBatch2 = []struct{ key, why string }{
 	{"REST POST /api/v1/admin/jobs/anomaly-alerts", "write, broadcasts anomaly findings to channels (system.write)"},
 	{"REST GET /api/v1/alert-escalation-policies/{id}", "read by path id, read-back of the escalation write"},
 	{"REST GET /api/v1/notification-channels/{id}/retry-policy", "read by path id, read-back of the retry-policy write"},
+}
+
+// identityReadsBackingTest names, for each identity-surface read op, the
+// server/http/handlers test that already drives it end-to-end: four SCIM read ops
+// (GetUser, ListUsers in both its filtered and unfiltered forms, GetGroup, ListGroups)
+// via TestSCIM_OwnershipMatrix, which asserts each op's result against every account
+// kind (native/SSO-claimed/SCIM-created) and that a refused kind's row is untouched;
+// ServiceProviderConfig via TestSCIM_ServiceProviderConfig (a static capability
+// document, no account input/output, exempted from the ownership matrix on that
+// ground); SAML metadata via TestSAMLMetadata_HappyPath_S13 (server-generated SP
+// metadata from operator config, no request input, no private-key field to leak by
+// construction); SSO providers list via TestListSSOProviders_WithProvider_S21 (a
+// direct passthrough of coreService.SSOProviderNames()); and WebAuthn credentials via
+// TestListWebAuthnCredentials_Isolation, added alongside this family to close the one
+// real gap found here (core.ListWebAuthnCredentials is a thin passthrough to a
+// correctly-parameterized `WHERE user_id = ?` storage query, but nothing before drove
+// the handler end-to-end against two real users to prove the isolation — see that
+// test's own doc comment, and the sibling TestListWebAuthnCredentials_NoWrite and
+// TestListWebAuthnCredentials_Unauthenticated_NoLeak added with it).
+//
+// TestHandlerOracleCoverageIdentityReadsSection cross-checks this map: every backing
+// test named here must still exist in server/http/handlers as a real Go test
+// function, so a rename or deletion there is caught rather than leaving a stale
+// credit in the generated doc.
+var identityReadsBackingTest = map[string]string{
+	"REST GET /scim/v2/Users":                    "TestSCIM_OwnershipMatrix",
+	"REST GET /scim/v2/Users/{id}":               "TestSCIM_OwnershipMatrix",
+	"REST GET /scim/v2/Groups":                   "TestSCIM_OwnershipMatrix",
+	"REST GET /scim/v2/Groups/{id}":              "TestSCIM_OwnershipMatrix",
+	"REST GET /scim/v2/ServiceProviderConfig":    "TestSCIM_ServiceProviderConfig",
+	"REST GET /api/v1/auth/webauthn/credentials": "TestListWebAuthnCredentials_Isolation",
+	"REST GET /auth/saml/{provider}/metadata":    "TestSAMLMetadata_HappyPath_S13",
+	"REST GET /auth/sso/providers":               "TestListSSOProviders_WithProvider_S21",
+}
+
+// goTestFuncPattern returns the regexp matching `func <name>(<x> *testing.T)` at
+// the start of a line, the same shape internal/docsdrift's FINDING-doc checker uses.
+func goTestFuncPattern(funcName string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^func ` + regexp.QuoteMeta(funcName) + `\(\s*\w+\s+\*testing\.T\s*\)`)
+}
+
+// identityReadsTestExists reports whether funcName is declared, at the start of a
+// line, as a `func funcName(t *testing.T)` in some *.go file of server/http/handlers.
+func identityReadsTestExists(tb testing.TB, funcName string) bool {
+	tb.Helper()
+	dir := filepath.Join(srcpath.RepoRoot(), "server", "http", "handlers")
+	goFiles, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	pattern := goTestFuncPattern(funcName)
+	for _, gf := range goFiles {
+		b, err := os.ReadFile(gf) // #nosec G304 -- *.go under a repo-local package directory
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if pattern.Match(b) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestHandlerOracleCoverageIdentityReadsSection is identityReadsBackingTest's own
+// proof: every test it names must still exist in server/http/handlers, else the
+// family is crediting ops to a test that was renamed or removed.
+func TestHandlerOracleCoverageIdentityReadsSection(t *testing.T) {
+	seen := map[string]bool{}
+	var funcs []string
+	for _, fn := range identityReadsBackingTest {
+		if !seen[fn] {
+			seen[fn] = true
+			funcs = append(funcs, fn)
+		}
+	}
+	sort.Strings(funcs)
+	for _, fn := range funcs {
+		if !identityReadsTestExists(t, fn) {
+			t.Errorf("identity-reads names %s as a backing test but no `func %s(t *testing.T)` "+
+				"was found in server/http/handlers; fix or remove it from identityReadsBackingTest "+
+				"in server/authzdiff/handler_oracle_coverage_test.go and regenerate", fn, fn)
+		}
+	}
 }
 
 // allOps is every op of matrix.json, in scope of the review families or not.
@@ -126,10 +212,10 @@ func grpcTwins(ops []matrixOp) map[string][]string {
 }
 
 // handlerOracleMarkdown returns the doc, the REST ops that had no family before batch 1,
-// the ones left without after batch 1, the ones left without after batch 2, and the
-// batch 1 ops that have since gained another family (their spec was described after
-// batch 1 landed); they stay in the batch.
-func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, []string) {
+// the ones left without after batch 1, the ones left without after batch 2, the ones
+// left without after identity-reads, and the batch 1 ops that have since gained another
+// family (their spec was described after batch 1 landed); they stay in the batch.
+func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, int, []string) {
 	doc, err := openapi3.NewLoader().LoadFromFile(filepath.Join(srcpath.RepoRoot(), "server", "http", "handlers", "openapi.yaml"))
 	if err != nil {
 		tb.Fatal(err)
@@ -158,7 +244,7 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, []string) {
 		famsPre int // families excluding generic-batch1
 	}
 	var rows []row
-	var before, after, after2 int
+	var before, after, after2, after3 int
 	var overlap []string
 	for _, op := range ops {
 		var f []string
@@ -179,6 +265,10 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, []string) {
 		if batch2[op.Key] {
 			f = append(f, "generic-batch2")
 		}
+		afterB2 := len(f)
+		if _, ok := identityReadsBackingTest[op.Key]; ok {
+			f = append(f, "identity-reads")
+		}
 		if op.Layer == "rest" {
 			if pre == 0 {
 				before++
@@ -188,8 +278,11 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, []string) {
 			if afterB1 == 0 {
 				after++
 			}
-			if len(f) == 0 {
+			if afterB2 == 0 {
 				after2++
+			}
+			if len(f) == 0 {
+				after3++
 			}
 		}
 		rows = append(rows, row{op, f, pre})
@@ -199,14 +292,15 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, []string) {
 	b.WriteString("<!-- Code generated by TestHandlerOracleCoverageIsCurrent (HANDLER_ORACLE_REGEN=1); DO NOT EDIT. -->\n")
 	b.WriteString("# Handler oracle coverage: every op in server/authzdiff/matrix.json\n\n")
 	b.WriteString("Families: `authzdiff` (a harness op reaches the route), `openapi-stateful` (REST op in openapi.yaml, driven by FuzzOpenAPIStateful), ")
-	b.WriteString("`grpc-protoreflect` (every gRPC RPC, FuzzGRPCProtoreflectInvariants), `generic-batch1` and `generic-batch2` (generic oracles of server/http generic_oracles_uncovered_test.go). ")
+	b.WriteString("`grpc-protoreflect` (every gRPC RPC, FuzzGRPCProtoreflectInvariants), `generic-batch1` and `generic-batch2` (generic oracles of server/http generic_oracles_uncovered_test.go), ")
+	b.WriteString("`identity-reads` (an identity-surface read op with its own end-to-end handler test, identityReadsBackingTest). ")
 	b.WriteString("The canary route sweep reaches every route but checks only the canary oracle, so it is not counted as a family.\n\n")
 	b.WriteString("Generic oracles of batch 1: G1 never 5xx; G2 a 2xx body has the declared content type and matches the op's schema, a non-2xx on an API route is the error envelope; ")
 	b.WriteString("G3 no canary secret in body, headers, log or storage (the sweep scan); G4 REST/gRPC decision parity (not checked by batch 1; the twin of each op, derived from matrix.json core_entries, is listed per op below); ")
 	b.WriteString("G5 a gated op refuses anonymous and garbage credentials (and a principal without grants where a global permission gate applies).\n\n")
 	b.WriteString("Generic oracles added by batch 2: G6 read-back, for the ops that have a read twin (a PUT's reply equals the GET that follows it and what was sent; a repeated GET returns the same body); G7 a repeated hygiene snapshot job leaves exactly one row (the write happened, the rerun neither failed nor duplicated).\n\n")
 	b.WriteString("## Count\n\n")
-	fmt.Fprintf(&b, "REST ops with no oracle family: **%d before batch 1, %d after batch 1, %d after batch 2**. ", before, after, after2)
+	fmt.Fprintf(&b, "REST ops with no oracle family: **%d before batch 1, %d after batch 1, %d after batch 2, %d after identity-reads**. ", before, after, after2, after3)
 	b.WriteString("gRPC ops with no oracle family: 0 before and after (every RPC is reached by grpc-protoreflect).\n\n")
 	if len(overlap) > 0 {
 		fmt.Fprintf(&b, "Batch 1 ops that have since gained another family (counted in neither number, still checked by batch 1): `%s`.\n\n", strings.Join(overlap, "`, `"))
@@ -230,6 +324,15 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, []string) {
 			b.WriteString("   - G4: no gRPC twin in matrix.json\n")
 		}
 	}
+	b.WriteString("\n## identity-reads (end-to-end handler test in server/http/handlers)\n\n")
+	var idKeys []string
+	for k := range identityReadsBackingTest {
+		idKeys = append(idKeys, k)
+	}
+	sort.Strings(idKeys)
+	for _, k := range idKeys {
+		fmt.Fprintf(&b, "- `%s` — %s\n", k, identityReadsBackingTest[k])
+	}
 	b.WriteString("\n## Next batch (REST ops still without any oracle family)\n\n")
 	for _, r := range rows {
 		if r.op.Layer == "rest" && len(r.fams) == 0 {
@@ -244,7 +347,7 @@ func handlerOracleMarkdown(tb testing.TB) (string, int, int, int, []string) {
 		}
 		fmt.Fprintf(&b, "| `%s` | %v | %v | %s |\n", r.op.Key, r.op.Mutating, r.op.SecretReading, fs)
 	}
-	return b.String(), before, after, after2, overlap
+	return b.String(), before, after, after2, after3, overlap
 }
 
 func flags(op matrixOp) string {
@@ -263,7 +366,7 @@ func flags(op matrixOp) string {
 
 func TestHandlerOracleCoverageIsCurrent(t *testing.T) {
 	g := guardrules.Rollout(t)
-	got, before, after, after2, overlap := handlerOracleMarkdown(g)
+	got, before, after, after2, after3, overlap := handlerOracleMarkdown(g)
 	path := filepath.Join(srcpath.RepoRoot(), "docs", "fuzzing", "handler-oracle-coverage.md")
 	if os.Getenv("HANDLER_ORACLE_REGEN") != "" {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
@@ -277,5 +380,8 @@ func TestHandlerOracleCoverageIsCurrent(t *testing.T) {
 	}
 	if after-after2 != len(genericBatch2) {
 		g.Errorf("batch 2 lists %d ops but only %d were previously uncovered (an op is in the batch that already had a family, is in batch 1 too, or is not in matrix.json)", len(genericBatch2), after-after2)
+	}
+	if after2-after3 != len(identityReadsBackingTest) {
+		g.Errorf("identity-reads lists %d ops but only %d were previously uncovered (an op is in the map that already had a family, or is not a REST op of matrix.json)", len(identityReadsBackingTest), after2-after3)
 	}
 }
