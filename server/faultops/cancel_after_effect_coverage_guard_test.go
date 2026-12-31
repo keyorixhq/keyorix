@@ -62,15 +62,15 @@ func TestEverySessionIssuingOpIsCancelSwept(t *testing.T) {
 	if os.Getenv("KEYORIX_TEST_PG_DSN") != "" {
 		t.Skip("repo-guards runs this on SQLite; TestEverySessionIssuingOpIsCancelSwept_Postgres runs the same body on Postgres")
 	}
-	checkEverySessionIssuingOpIsCancelSwept(t)
+	checkEverySessionIssuingOpIsCancelSwept(t, guardrules.Rollout(t))
 }
 
 // checkEverySessionIssuingOpIsCancelSwept is the body of
-// TestEverySessionIssuingOpIsCancelSwept. It runs on whichever backend the
-// worlds use (SQLite, or Postgres when KEYORIX_TEST_PG_DSN is set).
-func checkEverySessionIssuingOpIsCancelSwept(t *testing.T) {
+// TestEverySessionIssuingOpIsCancelSwept; g is the caller's guardrules.Rollout
+// reporter. It runs on whichever backend the worlds use (SQLite, or Postgres
+// when KEYORIX_TEST_PG_DSN is set).
+func checkEverySessionIssuingOpIsCancelSwept(t *testing.T, g testing.TB) {
 	t.Helper()
-	g := guardrules.Rollout(t)
 	ctx := context.Background()
 	w := buildReusableFaultWorld(t, nil)
 	writers, skipped := 0, 0
@@ -139,5 +139,5 @@ func TestEverySessionIssuingOpIsCancelSwept_Postgres(t *testing.T) {
 	if os.Getenv(pgDSNEnv) == "" {
 		t.Skipf("%s needs PostgreSQL: environment variable %s is not set", t.Name(), pgDSNEnv)
 	}
-	checkEverySessionIssuingOpIsCancelSwept(t)
+	checkEverySessionIssuingOpIsCancelSwept(t, guardrules.Rollout(t))
 }
