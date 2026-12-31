@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keyorixhq/keyorix/server/middleware/csrfguard"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -51,7 +52,7 @@ func sessionRequests(t *testing.T, h http.Handler, method string, n int) []*http
 		out[i] = httptest.NewRecorder()
 		wg.Go(func() {
 			req := httptest.NewRequest(method, "/api/v1/secrets", nil)
-			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "sess"})
+			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "sess"}) // nosemgrep: go.lang.security.audit.net.cookie-missing-httponly.cookie-missing-httponly, go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure -- request cookie in a test; HttpOnly/Secure are Set-Cookie attributes
 			req.Header.Set(CSRFHeaderName, "anything")
 			h.ServeHTTP(out[i], req)
 		})
@@ -76,6 +77,9 @@ func TestCSRFProtection_HungRingLoadIsSharedNotQueued(t *testing.T) {
 	t.Parallel()
 	st := &hangingKeyStore{honorCtx: true}
 	p := NewCSRFProtection(st, false)
+	// A short shared deadline keeps the run fast; the pause after it keeps
+	// calls == 1 even if a request arrives after the deadline.
+	p.loadTimeout = 500 * time.Millisecond
 	called := false
 	h := p.IssueCookie(p.Require(nextOK(&called)))
 
@@ -86,5 +90,27 @@ func TestCSRFProtection_HungRingLoadIsSharedNotQueued(t *testing.T) {
 	}
 	assert.False(t, called)
 	assert.EqualValues(t, 1, st.calls.Load(), "%d requests arriving together share one load of the ring", n)
+	assert.Nil(t, p.ring.Load())
+}
+
+// A request cancelled while it waits for the shared load stops waiting at once
+// and fails closed: it gets no ring, though the load (default 10 s deadline,
+// storage ignoring its context) is still in flight.
+func TestCSRFProtection_CancelledWaiterFailsClosedWithoutWaitingForTheLoad(t *testing.T) {
+	t.Parallel()
+	st := &hangingKeyStore{release: make(chan struct{})}
+	p := NewCSRFProtection(st, false)
+	t.Cleanup(func() { close(st.release) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	got := make(chan *csrfguard.Keyring, 1)
+	go func() { got <- p.keyring(ctx) }()
+	cancel()
+	select {
+	case ring := <-got:
+		assert.Nil(t, ring, "a cancelled waiter gets no ring")
+	case <-time.After(5 * time.Second): // hang detector, well under the 10 s load deadline
+		t.Fatal("a cancelled request kept waiting for the ring load")
+	}
 	assert.Nil(t, p.ring.Load())
 }
