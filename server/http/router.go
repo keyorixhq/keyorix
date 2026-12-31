@@ -337,6 +337,9 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// before Authentication too, so even a 401 carries it.
 		// Authentication middleware for API routes
 		r.Use(customMiddleware.Authentication(coreService))
+		// ADR-142 admission class of the route (narrowing, emergency, export,
+		// normal), read by the budget below and by Admission.
+		r.Use(customMiddleware.ClassifyAdmission(r, "/api/v1"))
 		// General per-principal request budget (#163) — a backstop against one
 		// already-authorized principal hammering expensive endpoints (e.g. the
 		// deployment-wide compliance-posture/secrets-inventory-export handlers), not
