@@ -36,7 +36,7 @@ func TestLeaksCanary(t *testing.T) {
 		{"LoadError field echo, stage with context and L1 position", "go-yaml load error in constructor (ctx) at L1: field " + fuzzCanary + " not found in type config.Config", false},
 		{"LoadError field echo, unknown position", "go-yaml load error in constructor at <unknown position>: field " + fuzzCanary + " not found in type config.Config", false},
 		{"LoadError value echo", "go-yaml load error in constructor at L1.C1: cannot construct !!str `" + fuzzCanary + "` into int", true},
-		{"value echo mentioning a field","load: yaml: construct errors: line 2: cannot construct !!str `" + fuzzCanary + "` into field; line 3: field b not found in type config.Config", true},
+		{"value echo mentioning a field", "load: yaml: construct errors: line 2: cannot construct !!str `" + fuzzCanary + "` into field; line 3: field b not found in type config.Config", true},
 	}
 	for _, c := range cases {
 		if got := leaksCanary(c.verdict); got != c.want {
