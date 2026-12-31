@@ -262,7 +262,7 @@ func newFaultWorld(t *testing.T, spec *faultstorage.FaultSpec) *faultWorld {
 	}
 
 	return &faultWorld{
-		t: t, db: db, core: testCore, faulty: faulty,
+		t: t, db: db, backend: backend, core: testCore, faulty: faulty,
 		httpServer: httpSrv, httpClient: &http.Client{Timeout: 10 * time.Second}, requests: requests,
 		adminToken: session.SessionToken,
 		scimToken:  faultopsSCIMToken,
