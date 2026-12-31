@@ -1,0 +1,33 @@
+// Audit event labels: Audit log integrity.
+// Group module of EVENT_LABELS (see ./index.ts for where a new event goes).
+
+export const AUDIT_INTEGRITY_LABELS: Readonly<Record<string, string>> = {
+    'system.audit_chain_verification_failed': 'Audit chain verification failed',
+    'system.audit_chain_restarted': 'Audit chain restarted',
+    'system.audit_chain_restart_completed': 'Audit chain restart completed',
+    'system.audit_loss_accepted': 'Audit gap accepted by admin',
+    'system.audit_row_repaired': 'Modified audit record restored by admin',
+    'system.audit_key_transition': 'Audit signing key changed',
+    'system.audit_verification_state_initialized': 'Audit verification state initialized',
+    'system.audit_verification_state_discontinuity': 'Audit verification history broken',
+    'system.audit_purge': 'Audit records purged',
+    'system.audit_anchor_publication_enabled': 'Audit anchor publication enabled',
+    'system.audit_anchor_republished': 'Audit anchor published under the new signing key',
+    'admin.audit_checkpoint_exported': 'Audit checkpoint exported',
+    'admin.audit_checkpoint_exported_failed': 'Audit checkpoint export failed',
+    'admin.audit_checkpoint_key_exported': 'Audit checkpoint key exported',
+    'admin.audit_checkpoint_key_exported_failed': 'Audit checkpoint key export failed',
+    'admin.restore_refused': 'Restore refused',
+    'admin.license_clock_reset': 'License clock reset',
+    'admin.license_clock_reset_failed': 'License clock reset failed',
+    'system.audit_deployment_bound': 'Audit chain bound to deployment',
+    'admin.audit_reads_skipped_at_startup': 'Audit read checks disabled at startup',
+    'rotation.failures_alerted': 'Rotation failures alerted',
+    'rotation_policy.created': 'Rotation policy created',
+    'rotation_policy.updated': 'Rotation policy updated',
+    'rotation_policy.deleted': 'Rotation policy deleted',
+    'secret.rotate_backend_started': 'Rotation started on the backend',
+    'secret.rotate_failed': 'Rotation failed',
+    'secret.rotate_incomplete': 'Rotation incomplete',
+    'secret.auto_rotate_configured': 'Auto-rotation configured',
+};
