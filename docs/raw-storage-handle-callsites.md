@@ -24,10 +24,10 @@ and calls through renamed imports or local variables all count, and other types'
 
 | | Count |
 |---|---|
-| Uses | **59** |
-| Files | **41** |
+| Uses | **60** |
+| Files | **42** |
 | Of which `internal/` | 1 (`internal/encryptionops`) |
-| Of which `server/` (excluding `server/middleware`) | 51 (gRPC 10, HTTP handlers 15, scheduler/boot/shutdown 26) |
+| Of which `server/` (excluding `server/middleware`) | 52 (gRPC 10, HTTP handlers 15, scheduler/boot/shutdown 26, router wiring 1) |
 | Of which `server/middleware` | 7 |
 | Interface types declaring a `Storage()` method that a `*KeyorixCore` is called through | 0 |
 
@@ -54,7 +54,7 @@ and a restricted PAT in a decoy project.
 **Result: every REQUEST-PATH use sits behind an authorizer, and each has a refusal test.
 No gap was found, so no fix and no security-closures row.**
 
-### INFRA (27): no request caller
+### INFRA (28): no request caller
 
 | Site | Class | Authorizer | Test |
 |---|---|---|---|
@@ -85,6 +85,7 @@ No gap was found, so no fix and no security-closures row.**
 | `server/shutdown.go:113` (`closeStorageOnShutdown`) | INFRA | n/a: process exit | n/a |
 | `server/wire_connect.go:330` (`resolveConnectorOwnership`) | INFRA | n/a: boot-time wiring | n/a |
 | `server/wire_connect.go:365` (`warnConnectConfigDrift`) | INFRA | n/a: boot-time wiring | n/a |
+| `server/http/csrf_wiring.go:16` (`newCSRFProtection`, handle kept as `CSRFKeyStore`) | INFRA | n/a: router construction; the store only reads and compare-and-sets the CSRF key ring in `system_metadata` | n/a |
 
 `lockedRun` (`server/scheduler_run.go`) uses the handle only for `WithSchedulerLock`.
 
