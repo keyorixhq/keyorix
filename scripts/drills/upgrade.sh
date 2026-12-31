@@ -14,8 +14,9 @@
 #   - the audit trail grew (the upgrade did not rewrite history);
 #   - the OLD binary is REFUSED on the upgraded database (schema-epoch message, non-zero exit, no
 #     healthy answer): this is what makes the backup the only way back. A pair of builds that
-#     share an epoch must say so with DRILL_OLD_MAY_START=1; the default is that the refusal is
-#     required, so a floor that stopped refusing turns the drill red;
+#     share an epoch must say so with DRILL_OLD_MAY_START=1 (checked: differing epochs abort the
+#     drill); the default is that the
+#     refusal is required, so a floor that stopped refusing turns the drill red;
 #   - rollback by restore (upgrade-rollback.md 4B): a backup taken with the OLD binary before
 #     the upgrade is restored into the OLD binary afterwards; login, a decrypted secret and
 #     `admin verify-audit` VALID work again, the restored audit chain starts with the pre-upgrade chain
@@ -253,13 +254,19 @@ ok "anchor written: anchors/anchor-post-upgrade.json"
 # The refusal is REQUIRED: it is the reason the pre-upgrade backup is the only way back
 # (upgrade-rollback.md section 1). A drill that let the old binary start and printed a note
 # stayed green on the day the floor stopped refusing. A pair of builds that really share an
-# epoch (a patch release) says so with DRILL_OLD_MAY_START=1; then the old binary starting is
-# reported, and a refusal without the schema-epoch text still fails.
+# epoch (a patch release) says so with DRILL_OLD_MAY_START=1, honoured only once the old backup
+# manifest's epoch equals the epoch the new binary logs (drill_require_same_epoch); then the old
+# binary starting is reported, and a refusal without the schema-epoch text still fails.
 step "downgrade probe: the OLD binary on the migrated data"
 if [ "${DRILL_OLD_MAY_START:-}" = "1" ]; then
     # srv_start appends: without this the new binary's own "schema epoch" startup line (logged on
     # every start) would satisfy the grep below, whatever the old binary died of
     : >"$DRILL_DIR/$INST/server.log"
+    # the opt-out is a claim ("same schema epoch"): compare the epochs before honouring it
+    old_epoch="$(drill_backup_epoch "$DRILL_DIR/$INST/pre-upgrade.tar.gz")"
+    new_epoch="$(drill_log_epoch "$DRILL_DIR/startup-after-upgrade.log")"
+    drill_require_same_epoch "$old_epoch" "$new_epoch"
+    ok "DRILL_OLD_MAY_START=1: both binaries report schema epoch $new_epoch"
     if (srv_start "$INST" "$PORT" "$DRILL_OLD_SERVER_BIN") >"$DRILL_DIR/downgrade-probe.out" 2>&1; then
         srv_stop "$INST"
         echo "    NOTE: the old binary started on the migrated data (DRILL_OLD_MAY_START=1: same schema epoch)"
