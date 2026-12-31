@@ -55,7 +55,15 @@ you paste the next lines, or they are read as answers to it. Then:
 ./keyorix-server admin migrate
 # Writes the recovery key to a new file (pick a path outside this directory, for example a USB
 # stick). Without --recovery-key-file the command needs a terminal and fails in a script or CI.
+# Builds newer than v0.97.0 only: v0.97.0 fails with "unknown flag: --recovery-key-file".
 ./keyorix-server admin recovery-key rotate --recovery-key-file /media/usb/keyorix-recovery-key.txt
+```
+
+On v0.97.0 (the current `latest` release) that flag does not exist. Run the plain command on a
+terminal instead, and save the key it prints once:
+
+```bash
+./keyorix-server admin recovery-key rotate
 ```
 
 `generate-secrets` writes the master passphrase, a bootstrap token and the admin password into
