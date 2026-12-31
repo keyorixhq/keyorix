@@ -1,0 +1,2 @@
+### Testing
+- **Config-posture oracle no longer reports a cipher name the product never uses.** The P2 cipher-allowlist check in `server/http/config_posture_oracle_test.go` now covers enabled listeners only and trims each name, the same scope as `Config.Validate` and `ResolveCipherSuites`. An enabled listener with a name outside the allowlist is still reported. Pinned by `TestStructuralChecks_CipherScopeMatchesValidate`.

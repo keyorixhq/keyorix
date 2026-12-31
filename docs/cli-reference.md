@@ -770,7 +770,9 @@ back below either is judged at it, with a WARNING. This command reads no recorde
 time, so a clock set back by less than that is not detected.
 
 The grace period after the license's end date is the server's: pass the server's config file
-with --server-config to use its license.grace_hours; without it, 14 days.
+with --server-config to use its license.grace_hours; without it, 14 days. --server-config
+also supplies license.deployment_id when --deployment-id is not given; both given and
+different is an error.
 
 **Usage:** `keyorix bundle import <bundle> [flags]`
 
@@ -791,7 +793,7 @@ keyorix bundle import update-1.4.0.bundle --dest /var/lib/keyorix/updates --serv
 | `--installed-version` | `string` | — | currently-installed version, to enforce no-downgrade / min-upgrade-from (required on a first import into --dest, unless --force) |
 | `--license` | `string` | — | path to the installed license token (bundle import is a commercial feature) |
 | `--reset-install-state` | — | — | acknowledge that --dest's install state was intentionally reset (e.g. --dest was deliberately cleared or recreated): required when the external install-state record disagrees with --dest itself, otherwise refused as a possible downgrade-reset attempt |
-| `--server-config` | `string` | — | the server's config file: the license is judged with its license.grace_hours, as the server judges it (default 14 days) |
+| `--server-config` | `string` | — | the server's config file: the license is judged with its license.grace_hours (default 14 days) and, without --deployment-id, its license.deployment_id, as the server judges it |
 | `--server-variant` | `string` | — | the server build --dest is for: standard or airgap (required); a bundle signed for the other variant is refused |
 
 ## `keyorix bundle verify`
@@ -2135,6 +2137,7 @@ keyorix license install license.token --dest /etc/keyorix/license.token
 | `--deployment-id` | `string` | — | this deployment's id, to check a bound license |
 | `--dest` | `string` | — | path to store the validated license token (required) |
 | `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, larger values are capped) |
+| `--server-config` | `string` | — | the server's config file: judge with its license.grace_hours and, without --deployment-id, its license.deployment_id (not with --grace-hours) |
 
 ## `keyorix license status`
 
@@ -2151,6 +2154,10 @@ server also checks the clock against the latest time it has recorded and grants 
 while the clock is more than a day behind it; that check is not made here, and the server's
 startup log line is authoritative.
 
+The grace period after the license's end date is the server's when the server's config file
+is passed with --server-config (its license.grace_hours, and its license.deployment_id when
+--deployment-id is not given); otherwise --grace-hours, default 14 days.
+
 **Usage:** `keyorix license status [flags]`
 
 **Examples:**
@@ -2166,6 +2173,7 @@ keyorix license status --license /etc/keyorix/license.token
 | `--deployment-id` | `string` | — | this deployment's id, to check a bound license |
 | `--grace-hours` | `int` | — | post-expiry grace window in hours (default 336 = 14d; at most 2160 = 90d, larger values are capped) |
 | `--license` | `string` | — | license token file to evaluate |
+| `--server-config` | `string` | — | the server's config file: judge with its license.grace_hours and, without --deployment-id, its license.deployment_id (not with --grace-hours) |
 
 ## `keyorix login`
 

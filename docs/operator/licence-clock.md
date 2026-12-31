@@ -14,7 +14,12 @@ What this changes, and what it never touches:
   that need no licence are unaffected.
 - The CLI (`keyorix license status`, `keyorix license install`, `keyorix bundle import`)
   reads no server state. It judges a licence by the host clock alone, as before. The
-  server's startup line `License: ...` is authoritative.
+  server's startup line `License: ...` is authoritative. To have the CLI use the server's
+  grace period and deployment id, pass the server's config file with `--server-config`
+  (all three commands): `license.grace_hours` and, when `--deployment-id` is not given,
+  `license.deployment_id` are read from it. A named file that cannot be read is an error;
+  `--grace-hours` together with `--server-config`, or a `--deployment-id` that differs from
+  the file's, is refused.
 
 ## How the mark is kept
 
@@ -112,6 +117,23 @@ actor `admin_cli`) before the mark changes; if that write fails, nothing changes
 ever lowers the mark to the host clock: with no mark, or a mark that is not ahead of the
 clock, it does nothing. If the mark changed while it ran (a replica was still running), it
 refuses and changes nothing.
+
+## Signing keys with a last valid day
+
+A trusted key can carry a last valid day (`keyorix trust list` shows it). From LICENSE-TAILS-1
+the key is judged at the later of the host clock and the same time floor as the licence, never
+on the host clock alone:
+
+- the server: the build date of the server binary, for the licence key;
+- `keyorix bundle verify`: the build date of the CLI;
+- `keyorix bundle import`: the later of the CLI build date and the release date of the last
+  verified import in `--dest`, for the licence key and the update key.
+
+A key that ran out before that date is refused however far the clock is set back, with
+`... was trusted until the end of <day> UTC (judged at the time floor <time>: this host's clock
+reads earlier, it may have been set back)`. A key still in date at the floor is never refused
+because the clock reads earlier. Action: correct the host clock; if the key really ran out,
+install a release that trusts its successor.
 
 ## Faults, restores and limits
 
