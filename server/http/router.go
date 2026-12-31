@@ -346,6 +346,10 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		// an authorization boundary. Runs right after Authentication so the
 		// principal is resolved. On by default (applyRateLimitDefaults); a no-op only if ratelimit.enabled is false.
 		r.Use(customMiddleware.PrincipalRateLimit(cfg.Server.HTTP.RateLimit))
+		// ADR-142 per-replica in-flight limit, shared with gRPC: after the budget,
+		// so an over-budget or unauthenticated request takes no slot. A no-op
+		// unless server.admission.enabled.
+		r.Use(customMiddleware.Admission(&cfg.Server.Admission))
 		// Session-bound CSRF check for cookie-authenticated state-changing requests
 		// — no-op for Bearer-only callers (PATs, machine tokens, CI/API clients),
 		// see CSRFProtection.Require's doc comment.

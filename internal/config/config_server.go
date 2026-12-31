@@ -19,6 +19,8 @@ type ServerConfig struct {
 	// Certificates is the one-identity-per-server certificate block (ADR-126).
 	// Absent = the legacy http.tls / grpc.tls behaviour.
 	Certificates CertificatesConfig `yaml:"certificates,omitempty"`
+	// Admission is the per-replica in-flight limit of both listeners (ADR-142).
+	Admission AdmissionConfig `yaml:"admission,omitempty"`
 }
 
 // Values of server.log.format.
