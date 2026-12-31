@@ -452,6 +452,14 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 		if r.Context().Err() != nil {
 			break
 		}
+		// AUTH-COALESCE-TAILS-1: the store failed the leader's lookup (its
+		// client still there): asking it again now would most likely fail the
+		// same way after another full timeout. Same answer as the leader's;
+		// nothing is served, cached or charged to the budget.
+		if lookup.waitedOnStoreUnavailable() {
+			serviceUnavailableResponse(w, "authentication temporarily unavailable, please retry")
+			return
+		}
 		lookup = beginTokenLookup(key)
 	}
 	defer lookup.finish()
@@ -505,6 +513,9 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 			// getting 429'd once the backend is already healthy again.
 			settled = true
 			globalTokenAuthFailureLimiter.Refund(ticket)
+			if storeUnavailable(r.Context(), err) {
+				lookup.finishStoreUnavailable()
+			}
 			serviceUnavailableResponse(w, "authentication temporarily unavailable, please retry")
 			return
 		}
@@ -542,6 +553,9 @@ func handleAuthRequest(next http.Handler, w http.ResponseWriter, r *http.Request
 	if isSessionToken {
 		facts, err := coreService.ResolveSessionAuthFacts(r.Context(), userCtx.UserID, token, "http")
 		if err != nil {
+			if storeUnavailable(r.Context(), err) {
+				lookup.finishStoreUnavailable()
+			}
 			serviceUnavailableResponse(w, "authentication temporarily unavailable, please retry")
 			return
 		}
@@ -622,6 +636,14 @@ func isTransientValidationError(ctx context.Context, err error) bool {
 		return true
 	}
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+// storeUnavailable reports whether a failed slow-path lookup failed because the
+// store was unavailable or timed out (AUTH-COALESCE-TAILS-1), as opposed to the
+// request's own client going away (ctx done), which says nothing about the
+// store and lets same-token waiters look the token up again.
+func storeUnavailable(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && isTransientValidationError(ctx, err)
 }
 
 // serveAuthCacheHit handles the fast-path cache hit. #146 originally re-fetched
@@ -2354,7 +2376,7 @@ func ClearTokenCacheForToken(token string) {
 // TokenHash equals this cache key, so revoke-by-id can purge the entry immediately
 // rather than waiting out the positive-cache TTL.
 func InvalidateTokenCacheByHash(hash string) {
-	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+	defer abandonTokenLookup(hash) // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); this key only
 	tokenCacheMu.Lock()
 	// Write a short-lived tombstone rather than a plain delete: a positive validation that
 	// was already in flight (read the DB before this revoke) would otherwise re-add the
@@ -2415,7 +2437,7 @@ func InvalidateTokenCacheByHash(hash string) {
 // write, so a hash this call never saw still never gains a negative-cache
 // window (the #2402 bug this function exists to avoid stays fixed).
 func ClearTokenCacheIfCached(hash string) {
-	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+	defer abandonTokenLookup(hash) // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); this key only
 	tokenCacheMu.Lock()
 	delete(tokenCache, hash)
 	clearedAt[hash] = time.Now()
@@ -2436,7 +2458,7 @@ func InvalidateUserTokenCache(userID uint) {
 	if userID == 0 {
 		return
 	}
-	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); the user's keys are unknown
 	tokenCacheMu.Lock()
 	defer tokenCacheMu.Unlock()
 	userEvictedAt[userID] = time.Now()
@@ -2495,7 +2517,7 @@ func userEvictedDuringLocked(userCtx *UserContext, validatedAt time.Time) bool {
 //     valid) instead of being answered 401 by a negative entry for
 //     invalidTokenTTL.
 func InvalidateAllMachineTokenCache() {
-	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); every machine key
 	tokenCacheMu.Lock()
 	defer tokenCacheMu.Unlock()
 	machineCacheGen++

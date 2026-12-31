@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/guardrules"
@@ -29,15 +30,30 @@ func wantFinding(t *testing.T, m *regModel, id, subject string) {
 // here, whatever KEYORIX_GUARD_ROLLOUT says: this test does not report through
 // guardrules.Rollout.
 func TestRegistrationMutant_RealTreeIsClean(t *testing.T) {
-	for _, f := range registrationFindings(loadRegModel(t)) {
+	for _, f := range realTreeFindings(t) {
 		t.Error(f)
 	}
+}
+
+var (
+	realFindingsOnce sync.Once
+	realFindings     []string
+)
+
+// realTreeFindings is registrationFindings of the unmodified real model, computed
+// once: every mutant asks it through cleanModel, and the answer cannot change
+// within a test binary (the model is built once and cloned before any mutation).
+func realTreeFindings(t *testing.T) []string {
+	t.Helper()
+	m := loadRegModel(t)
+	realFindingsOnce.Do(func() { realFindings = registrationFindings(m) })
+	return realFindings
 }
 
 func cleanModel(t *testing.T) *regModel {
 	t.Helper()
 	m := loadRegModel(t).clone()
-	if got := registrationFindings(m); len(got) != 0 {
+	if got := realTreeFindings(t); len(got) != 0 {
 		t.Skipf("the real tree has %d registration finding(s), so the mutants prove nothing; see TestRegistrationMutant_RealTreeIsClean (first: %s)", len(got), got[0])
 	}
 	return m

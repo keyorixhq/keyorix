@@ -1,0 +1,32 @@
+// Audit event labels: Secrets.
+// Group module of EVENT_LABELS (see ./index.ts for where a new event goes).
+
+export const SECRETS_LABELS: Readonly<Record<string, string>> = {
+    'secret.read': 'Read',
+    'secret.metadata_read': 'Metadata read',
+    'secret.versions_listed': 'Versions listed',
+    'secret.created': 'Created',
+    'secret.updated': 'Updated',
+    'secret.deleted': 'Deleted',
+    'secret.restored': 'Restored',
+    'secret.rotated': 'Rotated',
+    'secret.rolled_back': 'Rolled back',
+    'secret.versions_pruned': 'Old versions removed (version limit)',
+    'secret.old_versions_purged': 'Old versions removed',
+    'secret.moved': 'Moved',
+    'secret.suspended': 'Suspended',
+    'secret.resumed': 'Resumed',
+    'secret.shared': 'Shared',
+    'secret.share_revoked': 'Share revoked',
+    'secret.unshared': 'Unshared',
+    'secret.owner_transferred': 'Owner transferred',
+    'secret.ownership_transferred': 'Owner transferred',
+    'secret.classified': 'Reclassified',
+    'secret.acl_granted': 'Access granted',
+    'secret.acl_revoked': 'Access revoked',
+    'secret.description_updated': 'Description updated',
+    'secret.tags_updated': 'Tags updated',
+    'secret.auto_rotated': 'Auto-rotated',
+    'share.revoked': 'Unshared',
+    'share.expired': 'Share expired',
+};

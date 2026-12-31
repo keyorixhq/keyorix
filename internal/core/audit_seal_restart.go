@@ -189,6 +189,14 @@ func (s *auditSealSet) newestClosedTail() uint {
 	return r[len(r)-1].Closed.Tail.ID
 }
 
+// boundAuditDeploymentID is this process's deployment id ("" while unbound),
+// read under auditSealMu: loadAuditSeals may adopt it on another goroutine.
+func (c *KeyorixCore) boundAuditDeploymentID() string {
+	c.auditSealMu.Lock()
+	defer c.auditSealMu.Unlock()
+	return c.auditDeploymentID
+}
+
 // walkRestartedChain is walkAuditChain's walk of a chain with restart records
 // (ADR-134 §6.1). From the chain start (AfterID 0) every closed segment is
 // re-read and recommitted and every genesis row checked
@@ -206,11 +214,12 @@ func (c *KeyorixCore) walkRestartedChain(ctx context.Context, seg storage.AuditC
 			gaps = append(gaps, g)
 		}
 	}
+	dep := c.boundAuditDeploymentID()
 	for _, r := range restarts {
-		if c.auditDeploymentID != "" && r.DeploymentID != c.auditDeploymentID {
+		if dep != "" && r.DeploymentID != dep {
 			return sealedWalkBroken(&storage.AuditChainVerification{}, 0, fmt.Sprintf(
 				"segment restart record seal #%d names deployment %s, but this database belongs to deployment %s (a record replayed from another deployment)",
-				r.Seq, auditDeploymentFingerprint(r.DeploymentID), auditDeploymentFingerprint(c.auditDeploymentID))), nil
+				r.Seq, auditDeploymentFingerprint(r.DeploymentID), auditDeploymentFingerprint(dep))), nil
 		}
 	}
 	if seg.AfterID > 0 {

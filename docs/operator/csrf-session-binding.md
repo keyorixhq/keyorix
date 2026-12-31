@@ -99,23 +99,51 @@ Rotate the key with the offline admin command. Stop the server first (like every
 admin command it refuses to run beside a live server unless `--force` is given):
 
 ```
-keyorix-server admin rotate-csrf-key
+keyorix-server admin rotate-csrf-key --dry-run   # shows what would change, changes nothing
+keyorix-server admin rotate-csrf-key --confirm
 ```
 
-It puts a fresh key at the front of the ring and keeps the key it replaces as the
+Without `--confirm` (or `--dry-run`) the command refuses to rotate and says why:
+the rotation needs every replica restarted afterwards, so it asks you to
+acknowledge that. `--dry-run` reads the stored ring and prints which key becomes
+the previous one and whether an older key would be dropped; it writes nothing, no
+audit event included. If the stored row does not parse, the command (dry run or
+not) refuses with the reason, exits non-zero and leaves the row as it is; see
+Troubleshooting.
+
+The command puts a fresh key at the front of the ring and keeps the key it replaces as the
 only previous one, so a token issued under the previous key still verifies and
 signed-in browsers are not refused: each gets a fresh token with its next
 response. A second rotation drops the oldest key. The rotation is recorded in the
 audit chain (`admin.csrf.rotate_key`) before it is made; an audit outage refuses
 it with the ring unchanged. The command prints no key.
 
-**A running server keeps the ring it loaded until it restarts.** After the
-command, restart every replica, together. A restarted replica accepts tokens
-minted under the previous key; a replica that has not restarted yet mints tokens
-under the old key (the restarted replicas still accept them) but refuses tokens
-minted under the new one, so a user sent to it by the load balancer sees
-`403 CSRF token mismatch` until it is restarted too. The command says this in its
-output.
+### Restart every replica after a rotation
+
+**A running server keeps the ring it loaded until it restarts.** The command
+changes the database row only; it cannot reach a running process. **Every replica
+needs one restart after a rotation, all N of them**, not just one. The standard
+sequence (stop all replicas, rotate, start all) does this by itself. If you
+rotate with `--force` while replicas run, restart them straight afterwards; a
+rolling restart is fine, because a restarted replica accepts tokens of both keys.
+The command prints this reminder after a rotation and after a dry run.
+
+What happens to a replica that is not restarted:
+
+- It keeps minting and verifying under the old ring. A restarted replica accepts
+  the tokens it mints (the old key is the previous one), but it refuses a change
+  whose token was minted under the new key by a restarted replica with
+  `403 CSRF token mismatch`.
+- Behind a load balancer this shows up as intermittent single refusals: a user
+  whose token was refreshed by a restarted replica is refused when the request
+  lands on the stale one. The user retries and it usually works. Nothing is lost
+  and nobody is signed out. It lasts until the stale replica is restarted.
+- A second rotation before the stale replica is restarted makes it worse: the
+  ring then drops the old key, so replicas restarted after the second rotation
+  refuse every token the stale replica mints, until it is restarted too.
+
+To check that a replica restarted after the rotation, compare its process start
+time with the time of the `admin.csrf.rotate_key` audit event.
 
 To discard every old key at once (for example after the database copy that held
 them was exposed), rotate twice, or delete the row and restart every replica at
@@ -136,7 +164,8 @@ token, so the user retries (or reloads the page) once.
 |---|---|---|
 | One `403 CSRF token mismatch` right after the upgrade, then fine | The browser still held the random pre-upgrade token; the refusal carried the new one | Nothing; the next try works. Reloading the page also fixes it. |
 | Every change from the web UI is refused, reads work | The server cannot read `csrf_hmac_keyring` (database unavailable, or the row is damaged) | Check database connectivity first. A damaged row is never overwritten automatically, and `admin rotate-csrf-key` refuses it too: delete the row as in "Replacing the key" and restart every replica. |
-| Changes are refused on some requests and not others, behind a load balancer | Replicas hold different keys (a replica was not restarted after the row was deleted) | Restart every replica. |
+| Changes are refused on some requests and not others, behind a load balancer | Replicas hold different keys (a replica was not restarted after `admin rotate-csrf-key`, or after the row was deleted) | Restart every replica; see "Restart every replica after a rotation". |
+| `admin rotate-csrf-key` exits with "the stored CSRF key ring cannot be read" | The row does not parse; the command left it untouched | Delete the row as in "Replacing the key" and restart every replica. |
 | A script that uses the session cookie gets 403 | The script echoes the cookie value as `X-CSRF-Token`, which still works, but sends a value it saved before the upgrade or from another session | Read `csrf_token` from the latest response, or switch the script to a Bearer token. |
 
 Code: `server/middleware/csrfguard/csrfguard.go` (the check),
