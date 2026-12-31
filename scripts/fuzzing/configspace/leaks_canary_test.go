@@ -1,8 +1,12 @@
 package configspace
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/config"
 )
 
 // TestLeaksCanary pins the I4 oracle: a canary echoed as an unknown key name is tolerated,
@@ -27,7 +31,12 @@ func TestLeaksCanary(t *testing.T) {
 		{"value echo between two ';' key echoes", "load: yaml: construct errors: line 1: field ;a not found in type config.Config; line 2: cannot construct !!str `" + fuzzCanary + "` into int; line 3: field ;b not found in type config.Config", true},
 		{"value echo between an 'already set' entry and a key echo", "load: yaml: construct errors: line 1: field storage already set in type config.Config; line 2: cannot construct !!str `" + fuzzCanary + "` into int; line 3: field a b not found in type config.Config", true},
 		{"value text that looks like a field echo", "load: yaml: construct errors: line 3: cannot construct !!str `line 9: field " + fuzzCanary + "` into int; line 4: field a b not found in type config.Config", true},
-		{"value echo mentioning a field", "load: yaml: construct errors: line 2: cannot construct !!str `" + fuzzCanary + "` into field; line 3: field b not found in type config.Config", true},
+		{"LoadError field echo, key with a space", "go-yaml load error in constructor at L1.C1: field " + fuzzCanary + " 0 not found in type config.Config", false},
+		{"LoadError field echo, key with ';'", "go-yaml load error in constructor at L1.C1: field ;" + fuzzCanary + " 0 not found in type config.Config", false},
+		{"LoadError field echo, stage with context and L1 position", "go-yaml load error in constructor (ctx) at L1: field " + fuzzCanary + " not found in type config.Config", false},
+		{"LoadError field echo, unknown position", "go-yaml load error in constructor at <unknown position>: field " + fuzzCanary + " not found in type config.Config", false},
+		{"LoadError value echo", "go-yaml load error in constructor at L1.C1: cannot construct !!str `" + fuzzCanary + "` into int", true},
+		{"value echo mentioning a field","load: yaml: construct errors: line 2: cannot construct !!str `" + fuzzCanary + "` into field; line 3: field b not found in type config.Config", true},
 	}
 	for _, c := range cases {
 		if got := leaksCanary(c.verdict); got != c.want {
@@ -53,5 +62,39 @@ func TestLeaksCanary_SemicolonKeyFromRealLoader(t *testing.T) {
 	}
 	if leaksCanary(verdict) {
 		t.Fatalf("real loader output flagged: %s", verdict)
+	}
+}
+
+// TestLeaksCanary_KeyEchoChainLinks drives the real loader and applies the oracle to every
+// chainTexts link, as FuzzConfigLoadValidate does. yaml v4 reports the same key echo in a
+// "line N: field ..." form and in a "go-yaml load error in constructor at L1.C1: field ..."
+// form (the *yaml.LoadErrors entries); both must be masked.
+func TestLeaksCanary_KeyEchoChainLinks(t *testing.T) {
+	for _, doc := range []string{
+		fuzzCanary + " 0:",
+		fuzzCanary + " 0: 1",
+		";" + fuzzCanary + " 0:",
+	} {
+		p := filepath.Join(t.TempDir(), "k.yaml")
+		if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := config.Load(p)
+		if err == nil {
+			t.Fatalf("premise: %q was accepted", doc)
+		}
+		links := chainTexts(err)
+		sawLoadError := false
+		for i, link := range links {
+			if strings.Contains(link, "go-yaml load error") {
+				sawLoadError = true
+			}
+			if i4Leak(link, []byte(doc), false) {
+				t.Errorf("doc %q: key echo flagged as a leak in chain link %d of %d: %s", doc, i, len(links), link)
+			}
+		}
+		if !sawLoadError {
+			t.Errorf("premise: doc %q: no LoadError-form link in %q", doc, links)
+		}
 	}
 }

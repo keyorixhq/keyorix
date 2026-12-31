@@ -30,15 +30,17 @@ const envCanary = "cnryenv0123456789abcd"
 // disclosure of a secret value. Values, DSNs, tokens and every other part of the error are
 // still checked.
 //
-// The field branch is anchored on the "line N: " prefix that yaml v4 puts on every construct
-// error and ends at the FIRST " not found in type X" (lazy), so it allows any character in the
+// The field branch is anchored on the prefix that yaml v4 puts on a construct error: "line N: "
+// in the joined *yaml.LoadErrors text, or "go-yaml load error in <stage>[ (<ctx>)] at <pos>: "
+// (<pos> is L1.C1, L1 or <unknown position>) in the text of each LoadError entry that chainTexts
+// walks. It ends at the FIRST " not found in type X" (lazy), so it allows any character in the
 // key except a newline, ';' included. The lazy match can grow past its own entry (yaml v4 joins
 // several construct errors with "; ", and an entry such as "field x already set in type T" has
 // no " not found in type" terminator), so maskKeyEchoes leaves a match that contains
 // "; line N: " unmasked: a value echo in another entry stays visible. A key that itself
 // contains " not found in type", "; line N: " or a newline is only partly masked or unmasked,
 // which fails closed. Same pattern as configcompat's keyEcho.
-var unknownKeyEcho = regexp.MustCompile(`unknown key "[^"]*"|line \d+: field .+? not found in type [\w.]+`)
+var unknownKeyEcho = regexp.MustCompile(`unknown key "[^"]*"|(?:line \d+|<unknown position>|go-yaml load error in \w+(?: \([^)]*\))? at [^:;\n]+): field .+? not found in type [\w.]+`)
 
 // entryBoundary is the start of the next "; "-joined construct error.
 var entryBoundary = regexp.MustCompile(`; line \d+: `)
