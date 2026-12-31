@@ -20,12 +20,18 @@ import (
 // Here the first miss for a key looks the token up; a miss for the same key that
 // arrives while it is in flight waits for it and then reads the cache again. A
 // cached result is served by the ordinary cache-hit path (which re-checks
-// revocation and liveness for every request, as for any hit). With no cached
-// result (the leader's client went away, a transient store error, a budget
-// refusal, an eviction) the waiters coalesce again: one of them leads a fresh
-// lookup that starts after the wake, the rest wait for it. After
-// maxTokenLookupWaits such rounds, or once its own context is done, a waiter
-// goes through the ordinary lookup, budget reservation included.
+// revocation and liveness for every request, as for any hit). When the
+// leader's lookup failed because the store was unavailable or timed out (its
+// own client still there), its waiters are answered the same 503 at once
+// (AUTH-COALESCE-TAILS-1): a fresh lookup would ask the same failing store, and
+// re-coalescing made each waiter sit through up to maxTokenLookupWaits more
+// store timeouts before its own. A 503 serves nothing, so no budget or
+// revocation check is skipped. With no cached result for any other reason (the
+// leader's client went away, a budget refusal, an eviction) the waiters
+// coalesce again: one of them leads a fresh lookup that starts after the wake,
+// the rest wait for it. After maxTokenLookupWaits such rounds, or once its own
+// context is done, a waiter goes through the ordinary lookup, budget
+// reservation included.
 // Any eviction (revoke, clear, user eviction, machine flush) abandons every
 // lookup in flight: its result will not be cached, so its waiters look the token
 // up themselves at once instead of waiting for a read that predates the change,
@@ -37,8 +43,12 @@ import (
 type tokenLookup struct {
 	key    string
 	leader bool
+	of     *tokenLookup // a waiter's lookup in flight; nil for the leader
 	done   chan struct{}
 	once   sync.Once
+	// storeUnavailable is set (under tokenLookupsMu) by finishStoreUnavailable
+	// while the lookup is still current; an abandoned lookup never sets it.
+	storeUnavailable bool
 }
 
 // maxTokenLookupWaits bounds how many lookups of the same token one request
@@ -58,7 +68,7 @@ func beginTokenLookup(key string) *tokenLookup {
 	tokenLookupsMu.Lock()
 	defer tokenLookupsMu.Unlock()
 	if l, ok := tokenLookups[key]; ok {
-		return &tokenLookup{key: key, done: l.done}
+		return &tokenLookup{key: key, of: l, done: l.done}
 	}
 	l := &tokenLookup{key: key, leader: true, done: make(chan struct{})}
 	tokenLookups[key] = l
@@ -76,16 +86,35 @@ func (l *tokenLookup) wait(ctx context.Context) {
 // finish ends the leader's lookup and wakes its waiters; a no-op for a waiter
 // and on a second call. The leader calls it once the result is cached (or
 // known not to be), before serving the request.
-func (l *tokenLookup) finish() {
+func (l *tokenLookup) finish() { l.end(false) }
+
+// finishStoreUnavailable is finish for a lookup that failed because the store
+// was unavailable or timed out while the leader's own client was still there:
+// its waiters answer 503 instead of looking the token up again.
+func (l *tokenLookup) finishStoreUnavailable() { l.end(true) }
+
+func (l *tokenLookup) end(storeUnavailable bool) {
 	if !l.leader {
 		return
 	}
 	tokenLookupsMu.Lock()
 	if tokenLookups[l.key] == l { // not abandoned and replaced by a newer lookup
 		delete(tokenLookups, l.key)
+		l.storeUnavailable = storeUnavailable
 	}
 	tokenLookupsMu.Unlock()
 	l.once.Do(func() { close(l.done) })
+}
+
+// waitedOnStoreUnavailable reports whether the lookup this waiter waited on
+// failed with the store unavailable (finishStoreUnavailable, not abandoned).
+func (l *tokenLookup) waitedOnStoreUnavailable() bool {
+	if l.of == nil {
+		return false
+	}
+	tokenLookupsMu.Lock()
+	defer tokenLookupsMu.Unlock()
+	return l.of.storeUnavailable
 }
 
 // abandonTokenLookups wakes the waiters of every lookup in flight and forgets

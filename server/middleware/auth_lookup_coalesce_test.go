@@ -170,3 +170,66 @@ func TestHandleAuthRequest_SameTokenWaitersDeniedAfterRevokeDuringLookup(t *test
 	assert.Equal(t, map[int]int{http.StatusUnauthorized: n - 1}, codes, "every waiter sees the revoke")
 	assert.Equal(t, int32(1), lookups)
 }
+
+// storeDownValidator is gatedValidator whose PAT lookup, once the gate opens,
+// fails the way a store outage does (ErrAuthStorageUnavailable, the request's
+// own context still live).
+type storeDownValidator struct{ gatedValidator }
+
+func (v storeDownValidator) ValidatePATToken(ctx context.Context, token string) (*models.User, []string, *core.PATRestriction, uint, error) {
+	if _, _, _, _, err := v.gatedValidator.ValidatePATToken(ctx, token); ctx.Err() != nil {
+		return nil, nil, nil, 0, err
+	}
+	return nil, nil, nil, 0, core.ErrAuthStorageUnavailable
+}
+
+// storeDownWave sends n simultaneous requests with token while the store is
+// down, releases the lookup once all are in flight, and returns the store
+// lookups made and the answers by status.
+func storeDownWave(t *testing.T, token string, n int) (int32, map[int]int) {
+	t.Helper()
+	var lookups atomic.Int32
+	codes := map[int]int{}
+	synctest.Test(t, func(t *testing.T) {
+		v := storeDownValidator{gatedValidator{countingValidator{lookups: &lookups}, make(chan struct{})}}
+		handler := authenticationWithValidator(v, nil)(
+			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for range n {
+			wg.Go(func() {
+				code := sendWith(context.Background(), handler, token)
+				mu.Lock()
+				codes[code]++
+				mu.Unlock()
+			})
+		}
+		synctest.Wait() // every request answered or blocked on the gated lookup
+		close(v.gate)
+		wg.Wait()
+	})
+	return lookups.Load(), codes
+}
+
+// AUTH-COALESCE-TAILS-1: during a store outage the leader's lookup fails with
+// nothing cached. Its waiters must answer the same 503 after that one round,
+// not lead up to maxTokenLookupWaits more lookups (each a full store timeout in
+// production) before doing their own.
+func TestHandleAuthRequest_SameTokenWaitersShareLeadersStoreOutage(t *testing.T) {
+	const n = 3 * tokenAuthFailureBurst
+	ResetTokenAuthFailureLimiterForTest()
+	t.Cleanup(ResetTokenAuthFailureLimiterForTest)
+	resetTokenCacheForTest(t)
+	t.Cleanup(func() { resetTokenCacheForTest(t) })
+
+	for wave := range 2 {
+		lookups, codes := storeDownWave(t, "kx_pat_validtoken", n)
+		assert.Equal(t, map[int]int{http.StatusServiceUnavailable: n}, codes,
+			"wave %d: every request is answered the outage's 503, none 401 or 429", wave)
+		assert.LessOrEqual(t, lookups, int32(2), "wave %d: store lookups during the outage", wave)
+	}
+	tokenCacheMu.Lock()
+	_, cached := tokenCache[tokenKey("kx_pat_validtoken")]
+	tokenCacheMu.Unlock()
+	assert.False(t, cached, "an outage caches nothing for the token")
+}
