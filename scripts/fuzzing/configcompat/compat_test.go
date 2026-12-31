@@ -208,6 +208,19 @@ func TestI1Robust_KeyPrefixNotALeak(t *testing.T) {
 	}
 }
 
+// TestKeyEcho_SemicolonKey pins keyEcho on a key name that carries ';': the echo is masked,
+// and a value echo after it (a different "line N:" entry) still leaks.
+func TestKeyEcho_SemicolonKey(t *testing.T) {
+	const tail = " not found in type config.Config"
+	if leaksCanary("load: yaml: construct errors: line 1: field ;" + Canary + " 0" + tail) {
+		t.Fatal("green: key-name echo with ';' flagged as a leak")
+	}
+	planted := "load: yaml: construct errors: line 1: field ;a" + tail + "; line 2: cannot construct !!str `" + Canary + "` into int; line 3: field ;b" + tail
+	if !leaksCanary(planted) {
+		t.Fatalf("red: value echo between two ';' key echoes masked: %s", planted)
+	}
+}
+
 // TestI1Robust_JoinedConstructErrors drives the real loader into three "; "-joined
 // construct errors and plants a value echo between the two key echoes
 // (REVIEW-4541 LOW-1): keyEcho must stop at "; " and leave the value visible.

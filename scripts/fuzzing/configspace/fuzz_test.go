@@ -30,11 +30,14 @@ const envCanary = "cnryenv0123456789abcd"
 // disclosure of a secret value. Values, DSNs, tokens and every other part of the error are
 // still checked.
 //
-// The field branch allows spaces in the key (YAML keys may contain them) but stops at ';'
-// and newlines: yaml v4 joins several construct errors with "; ", and a greedy match would
-// mask a value echo that sits between two key echoes. A key containing ';' therefore stays
-// unmasked, which fails closed. Same pattern as configcompat's keyEcho.
-var unknownKeyEcho = regexp.MustCompile(`unknown key "[^"]*"|field [^;\n]+ not found in type [\w.]+`)
+// The field branch is anchored on the "line N: " prefix that yaml v4 puts on every construct
+// error and ends at the FIRST " not found in type X" (lazy), so it allows any character in the
+// key except a newline, ';' included. It never reaches past its own entry: yaml v4 joins
+// several construct errors with "; ", and a value echo between two key echoes starts a
+// different "line N: " entry, so it stays visible. A key that itself contains " not found in
+// type" or a newline is only partly masked, which fails closed. Same pattern as configcompat's
+// keyEcho.
+var unknownKeyEcho = regexp.MustCompile(`unknown key "[^"]*"|line \d+: field .+? not found in type [\w.]+`)
 
 // leaksCanary reports whether an error text discloses the canary outside an unknown-key echo.
 func leaksCanary(verdict string) bool {

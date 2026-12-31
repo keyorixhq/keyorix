@@ -20,14 +20,16 @@ const Canary = "cnrycompat0123456789"
 // AS a key name is masked before the canary-leak check; a canary that leaks as a
 // VALUE is still caught.
 //
-// The "field ... not found in type" branch allows spaces in the key (YAML keys
-// may contain them, e.g. "cnrycompat0123456789 000000000"; \S+ stopped at the
-// first space and left the rest of the key unmasked) but stops at ';' and
-// newlines: yaml v4 joins several construct errors with "; ", and a greedy match
-// would mask a value echo sitting between two key echoes. A key containing ';'
-// therefore stays unmasked, which fails closed. Same pattern as configspace's
+// The "field ... not found in type" branch is anchored on the "line N: " prefix
+// that yaml v4 puts on every construct error and ends at the FIRST " not found
+// in type X" (lazy). It allows any character in the key except a newline (spaces
+// and ';' included, e.g. "cnrycompat0123456789 000000000"), and it never reaches
+// past its own entry: yaml v4 joins several construct errors with "; ", and a
+// value echo between two key echoes starts a different "line N: " entry, so it
+// stays visible. A key that itself contains " not found in type" or a newline is
+// only partly masked, which fails closed. Same pattern as configspace's
 // unknownKeyEcho.
-var keyEcho = regexp.MustCompile(`unknown key "[^"]*"|field [^;\n]+ not found in type [\w.]+`)
+var keyEcho = regexp.MustCompile(`unknown key "[^"]*"|line \d+: field .+? not found in type [\w.]+`)
 
 // namesAKey reports whether a refusal verdict names at least one key — i.e.
 // matches the masked refusal signature. A keyed file that is refused with a
