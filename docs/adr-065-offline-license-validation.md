@@ -186,6 +186,16 @@ hardened as follows (session LICENSE-HARDEN-1):
 - **Replica agreement (F7).** Each replica records its licence state and the SHA-256 of its
   token in `system_metadata` (`license_fingerprint`). It logs a `WARNING` when a different value
   stays there for two checks in a row. The fingerprint never changes what the licence grants.
+- **Signing-key validity ends at the same floor (LICENSE-TAILS-1, 2026-12-31).** A trusted
+  key with a last valid day (`keyID=base64@YYYY-MM-DD`) was judged on the host clock alone, so
+  a clock set back revived a licence-signing or update-signing key that had run out. The key
+  registry now judges a validity end at `max(host clock, floor)` (`trust.KeyRegistry.RaiseTimeFloor`,
+  the floor only rises). The floor is the licence's: the server sets the build date on the
+  registry its licence gate and licence-file reload verify against; `keyorix bundle verify`
+  sets the CLI build date; `keyorix bundle import` sets the later of the CLI build date and the
+  verified `released_at` of the last import in `--dest`, before the licence and the bundle are
+  verified. A key in date at the floor stays trusted whatever earlier time the clock reads; a
+  refusal at the floor says so (`judged at the time floor ...`).
 
 **Rejected: hardware binding.** Binding a licence to a machine fingerprint (MAC address,
 disk or board serial, TPM) breaks the deployments this product is for: containers and

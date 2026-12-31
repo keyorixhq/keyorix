@@ -139,6 +139,7 @@ func runBundleVerify(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("load trusted keys: %w", err)
 	}
+	reg.RaiseTimeFloor(bundleBuildFloor()) // a key's validity end is never judged before this CLI was built
 
 	f, _, err := regularfile.Open("bundle", args[0])
 	if err != nil {
@@ -325,11 +326,15 @@ func requireAirgapUpdates(reg *trust.KeyRegistry) error {
 // last import recorded in --dest, when that record still verifies against reg. Neither is
 // stored where a restored backup or an edited database row could lower it. The bundle being
 // imported is not used: the licence is checked before it is verified.
+//
+// The floor is raised on reg too (LICENSE-TAILS-1), so the validity end of the licence key and
+// of the update key that verifies the bundle afterwards is judged at it.
 func bundleLicenseFloor(reg *trust.KeyRegistry) (time.Time, string) {
 	floor, source := bundleBuildFloor(), "the build date of this CLI"
 	if released, ok := bundleverify.VerifiedReleasedAt(bundleImportDest, reg); ok && released.After(floor) {
 		floor, source = released.UTC(), "the release date of the last verified import in --dest"
 	}
+	reg.RaiseTimeFloor(floor)
 	return floor, source
 }
 
