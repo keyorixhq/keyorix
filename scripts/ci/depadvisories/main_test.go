@@ -279,7 +279,7 @@ func TestMajorVersionAndSubmodules(t *testing.T) {
 		{"package under the path without /vN", "github.com/foo/bar/pkg", v2, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := advisoryNamesModule(tc.advName, tc.d, isModule(tc.modules))
+			got, _, err := advisoryNamesModule(tc.advName, tc.d, isModule(tc.modules))
 			if err != nil || got != tc.want {
 				t.Fatalf("advisoryNamesModule(%q) = %v, %v; want %v", tc.advName, got, err, tc.want)
 			}
@@ -302,13 +302,16 @@ func TestInRange(t *testing.T) {
 		{"v0.6.3", "> 0.6.3", false},
 		{"v0.0.0-20260821105541-05f79448fa77", "< 0.0.0-20261207145846-7cfcfa4eef35", true},
 		{"v1.2.3+incompatible", "< 1.2.4", true},
+		{"v0.140.0", " >= 0.136.0 through v0.144.0", true},
+		{"v0.144.0", "v0.144.0 through v0.146.0", true},
+		{"v0.154.0", "v0.144.0 through v0.146.0", false},
 	} {
 		got, err := inRange(tc.version, tc.rng)
 		if err != nil || got != tc.want {
 			t.Errorf("inRange(%q, %q) = %v, %v; want %v", tc.version, tc.rng, got, err, tc.want)
 		}
 	}
-	for _, rng := range []string{"", "~> 0.6", ">= 0.6.0 < 0.6.4", "< latest"} {
+	for _, rng := range []string{"", "~> 0.6", ">= 0.6.0 < 0.6.4", "< latest", "since 0.9.0", " `<= 1.10.1` (the leak needs `compress`, which exists from v1.9.0 onward)"} {
 		if _, err := inRange("v0.6.3", rng); err == nil {
 			t.Errorf("inRange(%q) = nil error; an unparseable range must be an error", rng)
 		}
@@ -397,4 +400,90 @@ func mapKeys(m map[string]string) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// The shapes below are taken from advisories published upstream (recorded 2026-12-31).
+
+func TestPackageNameWithTrailingSpace(t *testing.T) {
+	// aws-sdk-go-v2's GHSA-xmrv-pmrh-hhx2 lists "…/service/bedrockruntime " with a
+	// trailing space; untrimmed, the sub-module lookup missed it and the entry fell to
+	// the root module.
+	adv := `[{"ghsa_id":"GHSA-xmrv-pmrh-hhx2","vulnerabilities":[
+		{"package":{"ecosystem":"go","name":"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"},"vulnerable_version_range":"< v1.7.8","patched_versions":"v1.7.8"},
+		{"package":{"ecosystem":"go","name":"github.com/aws/aws-sdk-go-v2/service/bedrockruntime "},"vulnerable_version_range":"< v1.50.4","patched_versions":"v1.50.4"}]}]`
+	f := &fakeUpstream{advisories: map[string]string{"aws/aws-sdk-go-v2": adv}, modules: map[string]bool{
+		"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream": true,
+		"github.com/aws/aws-sdk-go-v2/service/bedrockruntime":   true,
+	}}
+	code, out := scan(t, f, gomodHead+"require github.com/aws/aws-sdk-go-v2 v1.48.0\n", nil)
+	if code != 0 || len(advisoryIDs(out)) != 0 {
+		t.Fatalf("exit %d; sub-module entries must not match the root module\n%s", code, out)
+	}
+}
+
+func TestPathWithoutMajorVersion(t *testing.T) {
+	// mongo-go-driver's GHSA-29qr-p9gm-xfvf: the v1 path ">= 1.0.0" (no fix) and the
+	// /v2 path "<= 2.10.0" (fixed in 2.10.1). v2.11.0 is past the fix.
+	mongo := `[{"ghsa_id":"GHSA-29qr-p9gm-xfvf","vulnerabilities":[
+		{"package":{"ecosystem":"go","name":"go.mongodb.org/mongo-driver/mongo"},"vulnerable_version_range":">= 1.0.0","patched_versions":""},
+		{"package":{"ecosystem":"go","name":"go.mongodb.org/mongo-driver/v2/mongo"},"vulnerable_version_range":">= 2.0.0, <= 2.10.0","patched_versions":"2.10.1"}]}]`
+	info := map[string]string{
+		"go.mongodb.org/mongo-driver/v2@v2.11.0": `{"Origin":{"URL":"https://github.com/mongodb/mongo-go-driver"}}`,
+		"go.mongodb.org/mongo-driver/v2@v2.10.0": `{"Origin":{"URL":"https://github.com/mongodb/mongo-go-driver"}}`,
+	}
+	f := &fakeUpstream{advisories: map[string]string{"mongodb/mongo-go-driver": mongo}, proxyInfo: info}
+	code, out := scan(t, f, gomodHead+"require go.mongodb.org/mongo-driver/v2 v2.11.0\n", nil)
+	if code != 0 || len(advisoryIDs(out)) != 0 {
+		t.Fatalf("v2.11.0: exit %d; the v1 entry is not about /v2\n%s", code, out)
+	}
+	f = &fakeUpstream{advisories: map[string]string{"mongodb/mongo-go-driver": mongo}, proxyInfo: info}
+	code, out = scan(t, f, gomodHead+"require go.mongodb.org/mongo-driver/v2 v2.10.0\n", nil)
+	if code != 1 || !slices.Equal(advisoryIDs(out), []string{"GHSA-29qr-p9gm-xfvf"}) {
+		t.Fatalf("v2.10.0: exit %d; the /v2 entry covers it\n%s", code, out)
+	}
+
+	// An entry naming only the path without /v5 whose versions are of major 5 is about v5.
+	chi := `[{"ghsa_id":"GHSA-cccc-cccc-cccc","vulnerabilities":[{"package":{"ecosystem":"go","name":"github.com/go-chi/chi/middleware"},"vulnerable_version_range":"< 5.3.0","patched_versions":"5.3.0"}]}]`
+	f = &fakeUpstream{advisories: map[string]string{"go-chi/chi": chi}}
+	code, out = scan(t, f, gomodHead+"require github.com/go-chi/chi/v5 v5.2.0\n", nil)
+	if code != 1 || !slices.Equal(advisoryIDs(out), []string{"GHSA-cccc-cccc-cccc"}) {
+		t.Fatalf("chi v5.2.0: exit %d; want the advisory\n%s", code, out)
+	}
+}
+
+func TestOpenRangeWithPatchedVersion(t *testing.T) {
+	// kin-openapi's GHSA-h4r5-mxv5-8mjc: ">=v0.145.0", patched v0.146.0.
+	adv := `[{"ghsa_id":"GHSA-h4r5-mxv5-8mjc","vulnerabilities":[{"package":{"ecosystem":"go","name":"github.com/getkin/kin-openapi"},"vulnerable_version_range":">=v0.145.0","patched_versions":"v0.146.0"}]}]`
+	for _, tc := range []struct {
+		version string
+		code    int
+		note    bool
+	}{{"v0.154.0", 0, true}, {"v0.146.0", 0, true}, {"v0.145.0", 1, false}} {
+		f := &fakeUpstream{advisories: map[string]string{"getkin/kin-openapi": adv}}
+		code, out := scan(t, f, gomodHead+"require github.com/getkin/kin-openapi "+tc.version+"\n", nil)
+		if code != tc.code || strings.Contains(out, "\nNOTE\t") != tc.note {
+			t.Errorf("%s: exit %d, want %d with note=%v\n%s", tc.version, code, tc.code, tc.note, out)
+		}
+	}
+	// An open range with no patched version stays a match.
+	adv = `[{"ghsa_id":"GHSA-oooo-oooo-oooo","vulnerabilities":[{"package":{"ecosystem":"go","name":"github.com/getkin/kin-openapi"},"vulnerable_version_range":">= 0.1.0","patched_versions":""}]}]`
+	f := &fakeUpstream{advisories: map[string]string{"getkin/kin-openapi": adv}}
+	if code, out := scan(t, f, gomodHead+"require github.com/getkin/kin-openapi v0.154.0\n", nil); code != 1 {
+		t.Errorf("open range, no fix: exit %d, want 1\n%s", code, out)
+	}
+}
+
+func TestProseRangeNeedsAnException(t *testing.T) {
+	// go-chi/chi's GHSA-9g5q-2w5x-hmxf: range "since 0.9.0", patched 5.3.0.
+	adv := `[{"ghsa_id":"GHSA-9g5q-2w5x-hmxf","vulnerabilities":[{"package":{"ecosystem":"go","name":"github.com/go-chi/chi/middleware"},"vulnerable_version_range":"since 0.9.0","patched_versions":"5.3.0"}]}]`
+	const req = "require github.com/go-chi/chi/v5 v5.5.0\n"
+	f := &fakeUpstream{advisories: map[string]string{"go-chi/chi": adv}}
+	if code, out := scan(t, f, gomodHead+req, nil); code != 2 || !strings.Contains(out, "unparseable range") {
+		t.Fatalf("exit %d; a prose range must fail without an exception\n%s", code, out)
+	}
+	ex := map[string]string{"GHSA-9g5q-2w5x-hmxf.tsv": "GHSA-9g5q-2w5x-hmxf\tgithub.com/go-chi/chi/v5\t2027-03-31\trange is prose; patched 5.3.0 is below v5.5.0\n"}
+	f = &fakeUpstream{advisories: map[string]string{"go-chi/chi": adv}}
+	if code, out := scan(t, f, gomodHead+req, ex); code != 0 || !strings.Contains(out, "excepted\t") {
+		t.Fatalf("exit %d; a reviewed exception covers a prose range\n%s", code, out)
+	}
 }

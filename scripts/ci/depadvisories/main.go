@@ -14,11 +14,18 @@
 // version. An advisory names a Go package or module path; it belongs to the module in
 // the build list with the longest path prefix of that name, so an advisory for one
 // sub-module of a repository (aws-sdk-go-v2/service/s3) does not match a sibling.
-// An advisory that names a module without its /vN suffix also matches the /vN module.
+// An entry that names a module without its /vN suffix matches the /vN module only when
+// no entry of the advisory names the /vN path and its versions are of major N
+// (stripMatchApplies). A range with only lower bounds whose entry names a single
+// patched version at or below the go.mod version is printed as a NOTE and treated as
+// fixed (patchedAtOrBelow): maintainers sometimes omit the upper bound.
 //
 // What it does NOT do: it does not judge reachability (govulncheck does that for the
 // advisories it knows), and it does not check indirect dependencies. A module it
 // cannot map to a GitHub repository is listed as "not checked", never as clean.
+//
+// A range written in prose ("since 0.9.0") is an error unless a reviewed exception for
+// that advisory and module exists; "A through B" is read as an inclusive range.
 //
 // Exit status: 0 nothing found; 1 an advisory matched that has no unexpired exception
 // in -exceptions, or an exception expired; 2 any operational error (an API error, a rate
@@ -166,7 +173,7 @@ func run(cfg config) int {
 	advErr := map[string]error{}
 	var rateLimited error
 	var hits []hit
-	var notChecked []string
+	var notChecked, notes []string
 	checked := 0
 	for _, d := range deps {
 		repo, why, err := repoFor(cfg, d, originCache)
@@ -202,39 +209,77 @@ func run(cfg config) int {
 			if a.WithdrawnAt != nil {
 				continue
 			}
+			// The entries of this advisory that name d. An entry that names d only
+			// through its path without /vN counts only when no entry names the /vN
+			// path itself and its versions are of major N (see stripMatchApplies).
+			type entry struct{ name, rng, patched string }
+			var direct, stripped []entry
 			for _, v := range a.Vulnerabilities {
 				if v.Package.Ecosystem != "go" {
 					continue
 				}
-				ours, err := advisoryNamesModule(v.Package.Name, d, isModule)
+				name := strings.TrimSpace(v.Package.Name) // some advisories carry a trailing space
+				ours, viaStrip, err := advisoryNamesModule(name, d, isModule)
 				if err != nil {
-					fail("%s %s: %s: %v", repo, a.GHSAID, v.Package.Name, err)
+					fail("%s %s: %s: %v", repo, a.GHSAID, name, err)
 					continue
 				}
 				if !ours {
 					continue
 				}
-				rng := ""
+				e := entry{name: name}
 				if v.VulnerableVersionRange != nil {
-					rng = *v.VulnerableVersionRange
+					e.rng = *v.VulnerableVersionRange
 				}
-				in, err := inRange(d.version, rng)
+				if v.PatchedVersions != nil {
+					e.patched = *v.PatchedVersions
+				}
+				if viaStrip {
+					stripped = append(stripped, e)
+				} else {
+					direct = append(direct, e)
+				}
+			}
+			entries := direct
+			if len(direct) == 0 {
+				for _, e := range stripped {
+					if stripMatchApplies(d.advPath, e.rng, e.patched) {
+						entries = append(entries, e)
+					}
+				}
+			}
+			exceptionFor := func() *exception {
+				for _, e := range exceptions {
+					if e.id == a.GHSAID && e.module == d.advPath {
+						e.used = true
+						return e
+					}
+				}
+				return nil
+			}
+			for _, v := range entries {
+				h := hit{d: d, repo: repo, id: a.GHSAID, rng: v.rng, patched: v.patched, summary: a.Summary}
+				in, err := inRange(d.version, v.rng)
 				if err != nil {
-					fail("%s %s: %s %s: %v", repo, a.GHSAID, v.Package.Name, d.version, err)
+					// A range only a person can read: a reviewed exception may cover it.
+					if e := exceptionFor(); e != nil {
+						h.excepted, h.exceptionReason, h.expiry = true, e.reason, e.expires
+						hits = append(hits, h)
+						break
+					}
+					fail("%s %s: %s %s: %v", repo, a.GHSAID, v.name, d.version, err)
 					continue
 				}
 				if !in {
 					continue
 				}
-				h := hit{d: d, repo: repo, id: a.GHSAID, rng: rng, summary: a.Summary}
-				if v.PatchedVersions != nil {
-					h.patched = *v.PatchedVersions
+				if fixed, ok := patchedAtOrBelow(d.version, v.rng, v.patched); ok && fixed {
+					notes = append(notes, fmt.Sprintf("%s %s %s %s: range %q has no upper bound, but patched_versions %q is not above the go.mod version; treated as fixed",
+						d.gomod, d.path, d.version, a.GHSAID, v.rng, v.patched))
+					continue
 				}
-				for _, e := range exceptions {
-					if e.id == a.GHSAID && e.module == d.advPath {
-						e.used = true
-						h.excepted, h.exceptionReason, h.expiry = true, e.reason, e.expires
-					}
+				if e := exceptionFor(); e != nil {
+					h.excepted, h.exceptionReason, h.expiry = true, e.reason, e.expires
 				}
 				hits = append(hits, h)
 				break // one line per advisory and dependency
@@ -242,8 +287,9 @@ func run(cfg config) int {
 		}
 	}
 
-	w := cfg.out
-	fmt.Fprintf(w, "depadvisories: %d direct dependencies in %d module(s); %d checked against %d repositories, %d not checked\n",
+	// A failed write to the report has nowhere better to go; the exit status still says it all.
+	printf := func(format string, a ...any) { _, _ = fmt.Fprintf(cfg.out, format, a...) }
+	printf("depadvisories: %d direct dependencies in %d module(s); %d checked against %d repositories, %d not checked\n",
 		len(deps), len(cfg.modules), checked, len(advCache), len(notChecked))
 	open := 0
 	sort.Slice(hits, func(i, j int) bool {
@@ -262,35 +308,38 @@ func run(cfg config) int {
 		} else {
 			open++
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s %s\t%s\trange %q\tpatched %q\t%s\n", state, h.d.gomod, h.d.path, h.d.version, h.id, h.rng, h.patched, h.summary)
+		printf("%s\t%s\t%s %s\t%s\trange %q\tpatched %q\t%s\n", state, h.d.gomod, h.d.path, h.d.version, h.id, h.rng, h.patched, h.summary)
 		if h.excepted {
-			fmt.Fprintf(w, "\t  exception until %s: %s\n", h.expiry, h.exceptionReason)
+			printf("\t  exception until %s: %s\n", h.expiry, h.exceptionReason)
 		}
 	}
 	expired := 0
 	for _, e := range exceptions {
 		if e.expires < cfg.today {
 			expired++
-			fmt.Fprintf(w, "EXPIRED\t%s: exception for %s %s expired on %s\n", e.file, e.id, e.module, e.expires)
+			printf("EXPIRED\t%s: exception for %s %s expired on %s\n", e.file, e.id, e.module, e.expires)
 		} else if !e.used {
-			fmt.Fprintf(w, "unused\t%s: exception for %s %s matched nothing; delete it if the dependency moved on\n", e.file, e.id, e.module)
+			printf("unused\t%s: exception for %s %s matched nothing; delete it if the dependency moved on\n", e.file, e.id, e.module)
 		}
 	}
+	for _, n := range notes {
+		printf("NOTE\t%s\n", n)
+	}
 	for _, n := range notChecked {
-		fmt.Fprintf(w, "NOT CHECKED\t%s\n", n)
+		printf("NOT CHECKED\t%s\n", n)
 	}
 	for _, e := range errs {
-		fmt.Fprintf(w, "ERROR\t%s\n", e)
+		printf("ERROR\t%s\n", e)
 	}
 	switch {
 	case len(errs) > 0:
-		fmt.Fprintf(w, "depadvisories: FAILED with %d error(s); the result is incomplete, not clean\n", len(errs))
+		printf("depadvisories: FAILED with %d error(s); the result is incomplete, not clean\n", len(errs))
 		return 2
 	case open > 0 || expired > 0:
-		fmt.Fprintf(w, "depadvisories: %d advisory match(es) without an exception, %d expired exception(s)\n", open, expired)
+		printf("depadvisories: %d advisory match(es) without an exception, %d expired exception(s)\n", open, expired)
 		return 1
 	}
-	fmt.Fprintf(w, "depadvisories: no published repository advisory covers a checked direct dependency's version\n")
+	printf("depadvisories: no published repository advisory covers a checked direct dependency's version\n")
 	return 0
 }
 
@@ -350,9 +399,9 @@ func directDeps(path, label string) ([]dep, error) {
 // name and d's module may be a module of its own (isModule asks the module proxy): an
 // advisory listing aws-sdk-go-v2/service/s3 is not about the aws-sdk-go-v2 root
 // module even when service/s3 is not in our build list.
-func advisoryNamesModule(name string, d dep, isModule func(string) (bool, error)) (bool, error) {
+func advisoryNamesModule(name string, d dep, isModule func(string) (bool, error)) (ours, viaStrip bool, err error) {
 	if name == d.advPath {
-		return true, nil
+		return true, false, nil
 	}
 	best := ""
 	for _, m := range append(slices.Clone(d.build), d.advPath) {
@@ -364,25 +413,69 @@ func advisoryNamesModule(name string, d dep, isModule func(string) (bool, error)
 	if best == "" {
 		prefix, _, ok := module.SplitPathVersion(d.advPath)
 		if !ok || prefix == d.advPath || (name != prefix && !strings.HasPrefix(name, prefix+"/")) {
-			return false, nil
+			return false, false, nil
 		}
 		if name == prefix {
-			return true, nil
+			return true, true, nil
 		}
-		target = prefix
+		target, viaStrip = prefix, true
 	} else if best != d.advPath {
-		return false, nil
+		return false, false, nil
 	}
 	for p := name; p != target && strings.HasPrefix(p, target+"/"); p = p[:strings.LastIndex(p, "/")] {
 		mod, err := isModule(p)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if mod {
-			return false, nil
+			return false, false, nil
 		}
 	}
-	return true, nil
+	return true, viaStrip, nil
+}
+
+// stripMatchApplies decides whether an entry that names modPath without its /vN
+// suffix is about the /vN module. That shorter path is the v0/v1 module, a different
+// module to Go; maintainers still write it for /vN releases. The entry counts when a
+// version in its range or patched_versions has major N: "since 0.9.0, patched 5.3.0"
+// is about v5, while ">= 1.0.0" with no patched version is about the v1 module (its
+// advisory names the /v2 path separately when v2 is affected).
+func stripMatchApplies(modPath, rng, patched string) bool {
+	_, pathMajor, ok := module.SplitPathVersion(modPath)
+	if !ok || pathMajor == "" {
+		return false
+	}
+	major := strings.TrimPrefix(pathMajor, "/")
+	for _, v := range versionToken.FindAllString(rng+" "+patched, -1) {
+		if semver.Major("v"+strings.TrimPrefix(v, "v")) == major {
+			return true
+		}
+	}
+	return false
+}
+
+var versionToken = regexp.MustCompile(`v?[0-9]+\.[0-9]+(?:\.[0-9]+)?`)
+
+// patchedAtOrBelow covers a range that has only lower bounds (">= 0.145.0") while the
+// same entry names a single patched version: maintainers sometimes omit the upper
+// bound. It reports (true, true) when that patched version is at or below version, so
+// version is past the fix. Any other shape returns ok false and the range decides.
+func patchedAtOrBelow(version, rng, patched string) (fixed, ok bool) {
+	p := strings.TrimSpace(patched)
+	if p == "" || strings.ContainsAny(p, ", ") {
+		return false, false
+	}
+	for term := range strings.SplitSeq(rng, ",") {
+		t := strings.TrimSpace(term)
+		if !strings.HasPrefix(t, ">") {
+			return false, false
+		}
+	}
+	pv := "v" + strings.TrimPrefix(p, "v")
+	if !semver.IsValid(pv) {
+		return false, false
+	}
+	return semver.Compare(version, pv) >= 0, true
 }
 
 // proxyIsModule reports whether path is a module the proxy knows: GET /@v/list is 200
@@ -402,7 +495,7 @@ func proxyIsModule(cfg config, cache map[string]bool) func(string) (bool, error)
 			return false, fmt.Errorf("module proxy: %w", err)
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		switch resp.StatusCode {
 		case http.StatusOK:
 			cache[path] = true
@@ -415,6 +508,8 @@ func proxyIsModule(cfg config, cache map[string]bool) func(string) (bool, error)
 	}
 }
 
+var throughRange = regexp.MustCompile(`^\s*(?:>=\s*)?(v?[0-9][0-9A-Za-z.+-]*)\s+through\s+(v?[0-9][0-9A-Za-z.+-]*)\s*$`)
+
 var rangeTerm = regexp.MustCompile(`^(>=|<=|>|<|=)?\s*v?([0-9][0-9A-Za-z.+-]*)$`)
 
 // inRange reports whether version lies in a GitHub vulnerable_version_range such as
@@ -426,6 +521,9 @@ func inRange(version, rng string) (bool, error) {
 	}
 	if strings.TrimSpace(rng) == "" {
 		return false, errors.New("empty vulnerable_version_range")
+	}
+	if m := throughRange.FindStringSubmatch(rng); m != nil {
+		rng = ">= " + m[1] + ", <= " + m[2] // "0.136.0 through 0.144.0" is inclusive
 	}
 	for term := range strings.SplitSeq(rng, ",") {
 		m := rangeTerm.FindStringSubmatch(strings.TrimSpace(term))
@@ -546,7 +644,7 @@ func get(cfg config, url string, github bool) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return nil, "", err
@@ -631,7 +729,7 @@ func readExceptions(dir string) ([]*exception, error) {
 			}
 			rows = append(rows, strings.Split(line, "\t"))
 		}
-		f.Close()
+		_ = f.Close() // read-only
 		if err := sc.Err(); err != nil {
 			return nil, err
 		}
