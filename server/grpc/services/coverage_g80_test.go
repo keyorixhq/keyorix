@@ -783,7 +783,7 @@ func TestUserService_CreateUser_SetupLink_Success(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resp.GetUser())
 	require.NotNil(t, resp.SetupLink, "a nil credential-delivery channel must hand the link back to the caller")
-	assert.Contains(t, resp.GetSetupLink(), "https://kx.example.com/auth/setup/")
+	assert.Contains(t, resp.GetSetupLink(), "https://kx.example.com/setup#")
 }
 
 // ListUsers' Internal-error branch: a bare storage passthrough with no

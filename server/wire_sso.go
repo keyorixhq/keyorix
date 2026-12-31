@@ -249,14 +249,15 @@ func ssoNameShadowed(sso config.SSOConfig, name string) bool {
 	return false
 }
 
-// ssoCompleteURL derives the SPA completion URL (<redirect origin>/auth/sso/complete)
+// ssoCompleteURL derives the SPA completion URL (<redirect origin>/sso/complete, off
+// /auth/ so the SPA serves it; the completion values ride in the fragment)
 // from a provider's redirect_url.
 func ssoCompleteURL(redirectURL string) (string, error) {
 	u, err := url.Parse(redirectURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "", fmt.Errorf("invalid redirect_url %q", netutil.RedactURLHost(redirectURL))
 	}
-	return u.Scheme + "://" + u.Host + "/auth/sso/complete", nil
+	return u.Scheme + "://" + u.Host + "/sso/complete", nil
 }
 
 // ssoProviderNameProblem says why name cannot name an SSO provider, or "" when it

@@ -223,7 +223,7 @@ var exercisingTests = map[string][]string{
 	"approveMFAReset":               {"TestContractMFAReset_RequestApproveListCancel"},
 	"listMFAResetRequests":          {"TestContractMFAReset_RequestApproveListCancel"},
 	"cancelMFAReset":                {"TestContractMFAReset_RequestApproveListCancel", "TestContractMFAReset_Cancel"},
-	"authGetSetupToken":             {"TestGetSetupToken_HappyPath_S11"},
+	"authDescribeSetup":             {"TestDescribeSetup_HappyPath_S11"},
 	"searchShareRecipients":         {"TestContractShare2_SearchShareRecipients"},
 	"listOwnedShares":               {"TestContractShare3_ListOwnedShares"},
 	"listShares":                    {"TestContractSharesTruth_ListShares"},
