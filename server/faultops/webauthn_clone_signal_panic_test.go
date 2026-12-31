@@ -16,6 +16,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/keyorixhq/keyorix/internal/core"
@@ -23,16 +25,25 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
-// cloneSignalMethods are the storage calls rejectIfCloned makes, one row per
-// panic site.
-var cloneSignalMethods = []string{"GetWebAuthnCredentialByCredID", "DisableWebAuthnCredential", "CreateNotification"}
+// cloneSignalMethods are storage calls the clone refusal is known to make (the
+// credential lookup, the disable's transaction and the disable, the owner's
+// notification). The rows are not taken from this list: they are derived from
+// the calls the unfaulted clone refusal makes beyond a wrong assertion's, and
+// this list only checks that the derivation still sees them (REVIEW-6365-DEEP-1
+// M1: a hand list missed the disable's WithTransaction).
+var cloneSignalMethods = []string{"GetWebAuthnCredentialByCredID", "WithTransaction", "DisableWebAuthnCredential", "CreateNotification"}
 
 // cloneSignalOutcome is what one clone-signal login left behind.
 type cloneSignalOutcome struct {
 	detail              string
 	fired               bool
 	cloneRows, sessions int64
-	loginAttempts       int64
+	// owedCloneRows are clone rows left as pending_audit_events records for the
+	// owed backfill (#4718), not yet written.
+	owedCloneRows int64
+	loginAttempts int64
+	// methods counts the storage calls the request made, per method.
+	methods map[string]int
 }
 
 func TestWebAuthnCloneSignalPanic_AnsweredLikeTheCloneRefusal(t *testing.T) {
@@ -72,17 +83,24 @@ func TestWebAuthnCloneSignalPanic_AnsweredLikeTheCloneRefusal(t *testing.T) {
 			return n
 		}
 		clone0 := count(&models.AuditEvent{}, "event_type = ?", core.EventWebAuthnCloneDetected)
+		owed0 := count(&models.PendingAuditEvent{}, "event_type = ?", core.EventWebAuthnCloneDetected)
 		sess0 := count(&models.Session{})
 		w.faulty.Arm(spec)
+		before := len(w.faulty.Calls())
 		res, err := request(ctx, w, state)
 		out.fired = w.faulty.Fired()
 		w.faulty.Arm(nil)
 		drainAllBackgroundGoroutines()
+		out.methods = map[string]int{}
+		for _, c := range w.faulty.Calls()[before:] {
+			out.methods[c.Method]++
+		}
 		if err != nil {
 			t.Fatalf("request: %v", err)
 		}
 		out.detail = res.Detail
 		out.cloneRows = count(&models.AuditEvent{}, "event_type = ?", core.EventWebAuthnCloneDetected) - clone0
+		out.owedCloneRows = count(&models.PendingAuditEvent{}, "event_type = ?", core.EventWebAuthnCloneDetected) - owed0
 		out.sessions = count(&models.Session{}) - sess0
 		out.loginAttempts = count(&models.LoginAttempt{})
 		return out
@@ -93,29 +111,48 @@ func TestWebAuthnCloneSignalPanic_AnsweredLikeTheCloneRefusal(t *testing.T) {
 	// response. Without this the panic rows below could be compared against a
 	// login that never raised the signal.
 	refused := drive(t, true, entry.Execute, nil)
-	if refused.detail != wrongWebAuthnAssertionResponse || refused.cloneRows != 1 || refused.sessions != 0 {
+	if refused.detail != wrongWebAuthnAssertionResponse || refused.cloneRows != 1 || refused.owedCloneRows != 0 || refused.sessions != 0 {
 		t.Fatalf("premise: the unfaulted clone signal must be refused like a wrong assertion and audited once; "+
-			"got %q, %d clone row(s), %d session(s)", refused.detail, refused.cloneRows, refused.sessions)
+			"got %q, %d clone row(s), %d owed, %d session(s)", refused.detail, refused.cloneRows, refused.owedCloneRows, refused.sessions)
 	}
-	if wrong := drive(t, false, wrongWebAuthnAssertionRequest, nil); wrong.detail != refused.detail {
+	wrong := drive(t, false, wrongWebAuthnAssertionRequest, nil)
+	if wrong.detail != refused.detail {
 		t.Fatalf("premise: a wrong assertion got %q, the clone refusal %q", wrong.detail, refused.detail)
 	}
 
+	// One row per call the clone refusal makes beyond a wrong assertion's: every
+	// call of a method a wrong assertion makes fewer times, at each Nth past the
+	// wrong assertion's count. A method both make equally often (the shared
+	// prefix: challenge, lockout, the failed-attempt audit) is pre-verdict for
+	// both and is not a row here; the registry sweep covers it.
+	var points []faultstorage.FaultPoint
+	for method, n := range refused.methods {
+		for nth := wrong.methods[method] + 1; nth <= n; nth++ {
+			points = append(points, faultstorage.FaultPoint{Method: method, Nth: nth})
+		}
+	}
+	slices.SortFunc(points, func(a, b faultstorage.FaultPoint) int { return strings.Compare(a.String(), b.String()) })
 	for _, method := range cloneSignalMethods {
-		t.Run(method, func(t *testing.T) {
+		if !slices.ContainsFunc(points, func(p faultstorage.FaultPoint) bool { return p.Method == method }) {
+			t.Fatalf("the derived clone-refusal calls %v miss %s: the derivation no longer sees the refusal's calls", points, method)
+		}
+	}
+
+	for _, p := range points {
+		t.Run(p.String(), func(t *testing.T) {
 			got := drive(t, true, entry.Execute, &faultstorage.FaultSpec{
-				Method: method, NthCall: 1, Kind: faultstorage.KindPanic, Err: fmt.Errorf("injected %s panic", method),
+				Method: p.Method, NthCall: p.Nth, Kind: faultstorage.KindPanic, Err: fmt.Errorf("injected %s panic", p),
 			})
 			if !got.fired {
-				t.Fatalf("the armed %s panic did not fire: the clone path no longer calls it", method)
+				t.Fatalf("the armed %s panic did not fire: the clone path no longer makes that call", p)
 			}
 			if got.detail != refused.detail {
 				t.Errorf("response %q, the clone refusal (and a wrong assertion) get %q: the status code "+
 					"answers whether the signature was valid", got.detail, refused.detail)
 			}
-			if got.cloneRows != 1 {
-				t.Errorf("%d %s row(s) written, want 1: the clone signal must be audited however the "+
-					"refusal's storage call failed", got.cloneRows, core.EventWebAuthnCloneDetected)
+			if got.cloneRows+got.owedCloneRows != 1 {
+				t.Errorf("%d %s row(s) written and %d owed, want 1 in all: the clone signal must be audited "+
+					"however the refusal's storage call failed", got.cloneRows, core.EventWebAuthnCloneDetected, got.owedCloneRows)
 			}
 			if got.sessions != 0 {
 				t.Errorf("%d session(s) minted on a clone signal", got.sessions)

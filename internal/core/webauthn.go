@@ -1289,7 +1289,7 @@ func (c *KeyorixCore) cloneCredentialLookupRecovering(ctx context.Context, credI
 // below does the same for a caller that only has (credentialID, userID)).
 //
 // The disable is a protective revocation, so its row is owed (#4718,
-// withOwedAuditMutation): the disable commits with a pending_audit_events record
+// runOwedAuditMutation): the disable commits with a pending_audit_events record
 // of the row even when the audit log refuses it, and is never blocked or rolled
 // back by the audit log.
 func (c *KeyorixCore) markWebAuthnCredentialClonedDisabled(ctx context.Context, row *models.WebAuthnCredential, ip string) error {
@@ -1302,27 +1302,36 @@ func (c *KeyorixCore) markWebAuthnCredentialClonedDisabled(ctx context.Context, 
 	// #2700: write `disabled` alone. The previous full-row Save re-INSERTED a
 	// passkey the user had concurrently deleted (WebAuthnCredential is hard-
 	// deleted, so Save's 0-rows fallback upserts it back).
-	err := c.withOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) (ferr error) {
-		// A panic in the disable is returned as its error (LOGIN-PANIC-TAILS-1):
-		// the transaction rolls back and the branch below audits the clone as
-		// unmitigated, instead of the panic skipping that row.
+	// A panic in the disable's transaction (its begin or commit, the disable,
+	// the in-transaction audit) is returned as its error (LOGIN-PANIC-TAILS-1):
+	// the transaction rolls back and the branch below audits the clone as
+	// unmitigated, instead of the panic skipping that row and answering the
+	// Recovery 500 a wrong assertion never gets. settle runs outside the
+	// recover: it absorbs its own panics, and a panic after the commit must not
+	// be audited as a disable that did not take effect.
+	settle, err := func() (settle func(), err error) {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("SECURITY: clone disable of WebAuthn credential %d panicked: %v\n%s", row.ID, panicText(r), debug.Stack())
-				matched, ferr = false, fmt.Errorf("clone disable of WebAuthn credential %d panicked: %v", row.ID, panicText(r))
+				matched, settle, err = false, nil, fmt.Errorf("clone disable of WebAuthn credential %d panicked: %v", row.ID, panicText(r))
 			}
 		}()
-		var derr error
-		if matched, derr = tx.DisableWebAuthnCredential(ctx, row.ID); derr != nil {
-			return derr
-		}
-		outcome := "credential disabled pending re-registration"
-		if !matched {
-			outcome = "credential was already deleted — nothing left to disable"
-		}
-		cloneRow(tgt, outcome)
-		return nil
-	})
+		return c.runOwedAuditMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			var derr error
+			if matched, derr = tx.DisableWebAuthnCredential(ctx, row.ID); derr != nil {
+				return derr
+			}
+			outcome := "credential disabled pending re-registration"
+			if !matched {
+				outcome = "credential was already deleted — nothing left to disable"
+			}
+			cloneRow(tgt, outcome)
+			return nil
+		})
+	}()
+	if err == nil {
+		settle()
+	}
 
 	// #2836: the clone-detected audit is written UNCONDITIONALLY, before any
 	// branch can return. The signature-counter regression is a fact about this
