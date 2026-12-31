@@ -87,9 +87,13 @@ The A/A noise of a question is the largest |aa/base - 1| over all its blocks,
 for throughput and for p99 separately.
 
 - A block **qualifies** when throughput gain > 5 % **and** > the A/A noise, p99
-  is not worse (its rise ≤ the p99 A/A noise), and errors ≤ 1 %.
+  is not worse (its rise ≤ the p99 A/A noise), and no error excess (below).
 - A block **regresses** when throughput falls by more than max(5 %, noise), or
-  p99 rises by more than max(5 %, p99 noise), or errors exceed 1 %.
+  p99 rises by more than max(5 %, p99 noise), or it has an **error excess**:
+  errors exceed 1 % and the paired excess over the baseline (median of arm −
+  base error rate over the repetitions) exceeds max(1 %, the A/A error noise).
+  Errors the baseline has too (the server's own 429s, BENCH-429-1) appear in
+  the base row and do not count against an arm.
 - A lever is **adopted** only when at least one block qualifies and no block
   regresses; otherwise the default stays. Of several adoptable request-pool
   sizes the one with the largest median gain wins.
