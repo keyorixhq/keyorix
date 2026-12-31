@@ -2007,6 +2007,7 @@ func TestCompleteSSO_UnknownProvider(t *testing.T) {
 	h := newAuthHandlerWithWebAuthn(t)
 	req := withChiParam(httptest.NewRequest(http.MethodGet, "/", nil), "provider", "unknown")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -3223,6 +3224,7 @@ func TestCompleteSAML_HappyPath(t *testing.T) {
 	h := newAuthHandlerWithWebAuthn(t)
 	req := withChiParam(httptest.NewRequest(http.MethodPost, "/", nil), "provider", "unknown")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 	// unknown provider → 400
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -5926,6 +5928,7 @@ func TestCompleteSSO_UnknownProviderS4(t *testing.T) {
 	h := newAuthHandlerWithWebAuthn(t)
 	req := withChiParam(httptest.NewRequest(http.MethodGet, "/", nil), "provider", "unknown-provider")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -5936,6 +5939,7 @@ func TestCompleteSSO_IdPErrorParam(t *testing.T) {
 	h := newAuthHandlerWithWebAuthn(t)
 	req := withChiParam(httptest.NewRequest(http.MethodGet, "/?error=access_denied", nil), "provider", "google")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	// Either unknown provider (400) or redirect (302) — not 200
 	assert.NotEqual(t, http.StatusOK, w.Code)
@@ -5945,6 +5949,7 @@ func TestCompleteSSO_MissingCodeAndState(t *testing.T) {
 	h := newAuthHandlerWithWebAuthn(t)
 	req := withChiParam(httptest.NewRequest(http.MethodGet, "/", nil), "provider", "google")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	assert.NotEqual(t, http.StatusOK, w.Code)
 }
@@ -5955,6 +5960,7 @@ func TestCompleteSAML_UnknownProvider(t *testing.T) {
 	h := newAuthHandlerWithWebAuthn(t)
 	req := withChiParam(httptest.NewRequest(http.MethodPost, "/", nil), "provider", "unknown-provider")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -5964,6 +5970,7 @@ func TestCompleteSAML_KnownProviderNoSAMLResponse(t *testing.T) {
 	req := withChiParam(httptest.NewRequest(http.MethodPost, "/", strings.NewReader("")), "provider", "test")
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 	// unknown provider or redirect — not 200
 	assert.NotEqual(t, http.StatusOK, w.Code)

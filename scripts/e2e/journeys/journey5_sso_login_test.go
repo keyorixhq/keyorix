@@ -141,9 +141,16 @@ func TestJourney_SSOLogin(t *testing.T) {
 	// so mutation pours into claim semantics rather than dying at the
 	// signature check -- issuer/audience/nonce/expiry are all asserted
 	// fail-closed there) and internal/core/sso_fuzz_test.go's signature-
-	// bypass fuzzing -- not re-implemented at this E2E layer. These three
-	// cases are specifically about the CALLBACK's own code/state handling,
-	// which only a real IdP round trip can exercise. ──────────────────────
+	// bypass fuzzing -- not re-implemented at this E2E layer. These cases
+	// are specifically about the CALLBACK's own code/state handling, which
+	// only a real IdP round trip can exercise.
+	//
+	// The callback first checks the kx_sso_bind cookie BeginSSO set (it must
+	// equal the state, server/http/handlers/sso_binding.go) and refuses a
+	// mismatch before core sees the state. The tamper, replay and unknown-
+	// state cases therefore send a cookie equal to the state they deliver, and
+	// assert that core refused it ("invalid or expired login state"), not the
+	// binding; otherwise they would stay green with core's checks broken. ──
 
 	t.Run("negative: tampered state is rejected, no session set", func(t *testing.T) {
 		jar, jerr := cookiejar.New(nil)
@@ -152,7 +159,8 @@ func TestJourney_SSOLogin(t *testing.T) {
 		}
 		callbackURL := obtainSSOCallbackURL(t, s, jar, kcAddr, n5User1, n5User1Pass)
 		tampered := tamperQueryParam(t, callbackURL, "state", "n5-tampered-state-value")
-		assertCallbackRejectedNoSession(t, s, jar, tampered)
+		bindSSOCookie(t, s, jar, "n5-tampered-state-value")
+		assertCallbackRejectedByCore(t, s, jar, tampered)
 	})
 
 	t.Run("negative: replayed code+state is rejected on second use", func(t *testing.T) {
@@ -171,28 +179,52 @@ func TestJourney_SSOLogin(t *testing.T) {
 			t.Fatalf("first (legitimate) callback completion: want 302, got %d", firstResp.StatusCode)
 		}
 		// Second use of the SAME code+state, a FRESH jar so the first
-		// call's own successful session can't leak into this assertion.
+		// call's own successful session can't leak into this assertion. It
+		// carries the binding cookie for that state, so the refusal must come
+		// from core's single-use consume, not from the binding.
 		jar2, jerr2 := cookiejar.New(nil)
 		if jerr2 != nil {
 			t.Fatalf("new cookie jar: %v", jerr2)
 		}
-		assertCallbackRejectedNoSession(t, s, jar2, callbackURL)
+		bindSSOCookie(t, s, jar2, queryParam(t, callbackURL, "state"))
+		assertCallbackRejectedByCore(t, s, jar2, callbackURL)
+	})
+
+	t.Run("negative: callback from another browser is refused and the state is not burned", func(t *testing.T) {
+		jar, jerr := cookiejar.New(nil)
+		if jerr != nil {
+			t.Fatalf("new cookie jar: %v", jerr)
+		}
+		callbackURL := obtainSSOCallbackURL(t, s, jar, kcAddr, n5User1, n5User1Pass)
+		// Another browser (no kx_sso_bind cookie) delivers the real code+state:
+		// login CSRF. The binding must refuse it before core consumes the state.
+		foreign, ferr := cookiejar.New(nil)
+		if ferr != nil {
+			t.Fatalf("new cookie jar: %v", ferr)
+		}
+		location := assertCallbackRejectedNoSession(t, s, foreign, callbackURL)
+		if !strings.Contains(location, url.QueryEscape(n5NotThisBrowser)) {
+			t.Fatalf("want the binding's refusal sentence, got: %q", redactCode(location))
+		}
+		// The browser that began the login still completes it with the same
+		// code+state: the foreign attempt did not consume the state.
+		finishSSOLogin(t, s, jar, callbackURL)
 	})
 
 	t.Run("negative: unknown state (never issued by a real BeginSSO) is rejected", func(t *testing.T) {
-		// There is no "state cookie" to omit -- state is tracked SERVER-SIDE,
-		// not in a browser cookie (confirmed by reading server/http/handlers/
-		// sso.go's own error strings: "invalid or expired login state",
-		// "login state does not match the callback provider" are core-layer
-		// lookup failures, not a missing-cookie check). The closest real
-		// analog to "a callback with no state to validate against" is a
-		// state value the server never recorded in the first place.
+		// The state itself is tracked SERVER-SIDE ("invalid or expired login
+		// state" is core's lookup failure). The browser only holds the
+		// kx_sso_bind cookie, which the callback compares with the delivered
+		// state; this case sends a matching cookie so the request reaches core
+		// and proves core refuses a state it never recorded. A missing cookie
+		// is the "another browser" case above.
 		jar, jerr := cookiejar.New(nil)
 		if jerr != nil {
 			t.Fatalf("new cookie jar: %v", jerr)
 		}
 		fabricated := fmt.Sprintf("%s?code=n5-fabricated-code-never-issued&state=n5-fabricated-state-never-issued", redirectURL)
-		assertCallbackRejectedNoSession(t, s, jar, fabricated)
+		bindSSOCookie(t, s, jar, "n5-fabricated-state-never-issued")
+		assertCallbackRejectedByCore(t, s, jar, fabricated)
 	})
 
 	// ── Logout invalidates the session; logging out an already-invalidated
@@ -516,8 +548,9 @@ func tamperQueryParam(t *testing.T, rawURL, key, value string) string {
 // asserts: a 302 (CompleteSSO's redirectFragment always 302s, success or
 // error -- never a raw error page), the fragment carries an "error" key
 // (not a success), and -- the actual point of this check -- NO kx_session
-// cookie was set in jar as a result.
-func assertCallbackRejectedNoSession(t *testing.T, s *harness.Server, jar *cookiejar.Jar, callbackURL string) {
+// cookie was set in jar as a result. It returns the redirect Location so a
+// caller can check which layer refused.
+func assertCallbackRejectedNoSession(t *testing.T, s *harness.Server, jar *cookiejar.Jar, callbackURL string) string {
 	t.Helper()
 	client := ssoClient(jar)
 	resp, err := client.Get(callbackURL) // #nosec G107 -- callbackURL is derived from this journey's own real/fabricated fixed test values
@@ -541,6 +574,56 @@ func assertCallbackRejectedNoSession(t *testing.T, s *harness.Server, jar *cooki
 			t.Fatal("a kx_session cookie was set despite a rejected callback")
 		}
 	}
+	return location
+}
+
+// n5NotThisBrowser is the callback's refusal when the kx_sso_bind cookie is
+// missing or differs from the state (errSSONotThisBrowser in
+// server/http/handlers/sso_binding.go).
+const n5NotThisBrowser = "This sign-in was not started in this browser. Start it again from the login page."
+
+// n5CoreBadState is core's refusal for a state it cannot consume (unknown,
+// tampered or already used), validateSSOLoginState in internal/core/sso.go.
+const n5CoreBadState = "invalid or expired login state"
+
+// assertCallbackRejectedByCore is assertCallbackRejectedNoSession plus a check
+// that the refusal is core's state lookup, not the browser binding, so the
+// case still tests core when the binding cookie is in place.
+func assertCallbackRejectedByCore(t *testing.T, s *harness.Server, jar *cookiejar.Jar, callbackURL string) {
+	t.Helper()
+	location := assertCallbackRejectedNoSession(t, s, jar, callbackURL)
+	if strings.Contains(location, url.QueryEscape(n5NotThisBrowser)) {
+		t.Fatalf("refused by the browser binding before core saw the state; the case does not test core: %q", redactCode(location))
+	}
+	if !strings.Contains(location, url.QueryEscape(n5CoreBadState)) {
+		t.Fatalf("want core's refusal %q, got: %q", n5CoreBadState, redactCode(location))
+	}
+}
+
+// bindSSOCookie puts kx_sso_bind=value in jar for the server, as BeginSSO
+// would have for a login whose state is value. It replaces a cookie BeginSSO
+// already set (same name, host and path).
+func bindSSOCookie(t *testing.T, s *harness.Server, jar *cookiejar.Jar, value string) {
+	t.Helper()
+	base, err := url.Parse(s.BaseURL)
+	if err != nil {
+		t.Fatalf("parse base URL: %v", err)
+	}
+	jar.SetCookies(base, []*http.Cookie{{Name: "kx_sso_bind", Value: value, Path: "/"}})
+}
+
+// queryParam returns key's query value in rawURL.
+func queryParam(t *testing.T, rawURL, key string) string {
+	t.Helper()
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatalf("parse URL: %v", err)
+	}
+	v := u.Query().Get(key)
+	if v == "" {
+		t.Fatalf("URL has no %s parameter: %q", key, redactCode(rawURL))
+	}
+	return v
 }
 
 // ── Keyorix boot with SSO configured ────────────────────────────────────────
@@ -686,6 +769,13 @@ func obtainSSOCallbackURL(t *testing.T, s *harness.Server, jar *cookiejar.Jar, k
 func completeSSOLogin(t *testing.T, s *harness.Server, jar *cookiejar.Jar, kcAddr, username, password string) {
 	t.Helper()
 	callbackURL := obtainSSOCallbackURL(t, s, jar, kcAddr, username, password)
+	finishSSOLogin(t, s, jar, callbackURL)
+}
+
+// finishSSOLogin is completeSSOLogin's last hop: it calls Keyorix's callback
+// with callbackURL through jar and asserts a session was minted.
+func finishSSOLogin(t *testing.T, s *harness.Server, jar *cookiejar.Jar, callbackURL string) {
+	t.Helper()
 	client := ssoClient(jar)
 
 	callbackResp, err := client.Get(callbackURL) // #nosec G107 -- callbackURL is Keyorix's own registered redirect_url plus Keycloak's code, both fixed test values

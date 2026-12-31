@@ -114,6 +114,15 @@ func (h *AuthHandler) BeginSSO(w http.ResponseWriter, r *http.Request) {
 		sendError(w, "SSOError", msg, http.StatusBadRequest, nil)
 		return
 	}
+	// Bind the login to this browser (login CSRF, sso_binding.go). No state in the
+	// URL means there is nothing to bind: refuse rather than start an unbound login.
+	bind := bindingFromRedirect(authURL, "state")
+	if bind == "" {
+		log.Printf("Error beginning SSO login via provider %q: authorization URL carries no state", provider)
+		sendError(w, "SSOError", "Could not start the sign-in.", http.StatusInternalServerError, nil)
+		return
+	}
+	h.setSSOBindCookie(w, r, bind, false)
 	// authURL is built by core from the provider's operator-configured, discovery-
 	// resolved OIDC authorization endpoint (plus our state/nonce) — never user input.
 	http.Redirect(w, r, authURL, http.StatusFound) // #nosec G710 -- operator-configured IdP endpoint, not user-controlled
@@ -142,6 +151,14 @@ func (h *AuthHandler) CompleteSSO(w http.ResponseWriter, r *http.Request) {
 		h.redirectFragment(w, r, completeURL, url.Values{"error": {"missing code or state"}})
 		return
 	}
+
+	// The login must come back to the browser that began it (sso_binding.go). Checked
+	// before core consumes the state, so a stranger's request cannot burn it.
+	if !ssoBrowserBound(r, state) {
+		h.redirectFragment(w, r, completeURL, url.Values{"error": {errSSONotThisBrowser}})
+		return
+	}
+	h.clearSSOBindCookie(w, r, false)
 
 	session, _, returnTo, err := h.coreService.CompleteSSO(r.Context(), provider, code, state, r.Header.Get("User-Agent"), clientIP(r))
 	if err != nil {

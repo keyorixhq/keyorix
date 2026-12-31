@@ -108,6 +108,7 @@ func TestCompleteSSO_UnknownProvider_S21(t *testing.T) {
 		"provider", "ghost",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 
 	// Unknown provider → sendError, NOT a redirect.
@@ -126,6 +127,7 @@ func TestCompleteSSO_IdPError_S21(t *testing.T) {
 		"provider", "testoidc",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 
 	assert.Equal(t, http.StatusFound, w.Code)
@@ -144,6 +146,7 @@ func TestCompleteSSO_MissingCode_S21(t *testing.T) {
 		"provider", "testoidc",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 
 	assert.Equal(t, http.StatusFound, w.Code)
@@ -163,6 +166,7 @@ func TestCompleteSSO_MissingState_S21(t *testing.T) {
 		"provider", "testoidc",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 
 	assert.Equal(t, http.StatusFound, w.Code)
@@ -185,6 +189,7 @@ func TestCompleteSSO_CoreError_SafeMessage_S21(t *testing.T) {
 		"provider", "testoidc",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 
 	// Expect a redirect with an error fragment — the safe message is preserved as-is.
@@ -220,6 +225,7 @@ func TestCompleteSSO_CoreError_UnsafeMessage_S21(t *testing.T) {
 	// covers the core-error redirect branch even if the unsafe branch fires with the
 	// safe message first. The key assertion: the handler redirects (not 500).
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 
 	// Any code+state that fails core.CompleteSSO → redirect with error, not 500.

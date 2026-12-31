@@ -44,6 +44,16 @@ flowchart TB
 | WEB-4 | Information disclosure (clickjacking/framing) | The page is framed by a malicious site, or loads legacy plugin content as an attack vector. | `frame-ancestors 'none'` and `object-src 'none'` in the CSP header. | `server/middleware/security_headers.go` | None identified. |
 | WEB-5 | Information disclosure (impersonation session handoff) | Ending an impersonation session leaves the client holding two valid session tokens, or fails to restore the admin's original session correctly. | Session restore/clear on impersonation-end is handled **server-side** as part of the response, not by client-side token juggling. | `authStore.ts` comments | None identified. |
 
+### WEB-2 boundary: routes used before a session exists (login CSRF)
+
+Read from `server/http/router.go` and the handlers; the session-bound token covers only requests that already carry a session cookie.
+
+- **Checked:** every `/api/v1` change and `POST /auth/logout` (`csrf.Require`).
+- **Exempt, authorised by something that is not a session cookie:** `POST /auth/login` (password), `/auth/password-reset` (takes an email address, sends the reset link to that mailbox only; throttled per email and per IP, and an attacker can send the same request directly), `/auth/mfa/verify` and the WebAuthn login and passwordless steps (single-use challenge), `/auth/setup/consume` (single-use setup token), `/system/init` (bootstrap token, failure budget). A forged cross-site request to these carries no credential the attacker lacks.
+- **Exempt, authorised by a single-use `state`/`InResponseTo` the server stores:** `GET /auth/sso/{provider}/callback` and `POST /auth/saml/{provider}/acs`. That value is not bound to the browser that began the login (no cookie is set at Begin), so it does not stop login CSRF: a victim's browser made to deliver an attacker's own code and state ends up signed in as the attacker (`docs/fuzzing/sso-flow-state-coverage.md`, candidate A). Open on this page's revision; a separate change binds the state to the starting browser with a short-lived cookie.
+- **Exempt although it reads the session cookie:** `POST /auth/refresh` (the handler takes the cookie before the `Authorization` header). It rotates the caller's own session and its response is not readable cross-origin; a forged request needs the cookie, which `SameSite=Lax` withholds from other sites, so only a same-site sibling origin can send it. The effect is a forced rotation, not a takeover.
+- The residual stays as stated in WEB-2: no pre-session CSRF token exists; the login routes above are not covered by the session binding.
+
 ## 4. Residual risks, stated honestly
 
 - **This document inherits the same scope caveat as the system-wide

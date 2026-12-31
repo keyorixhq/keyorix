@@ -110,6 +110,7 @@ func TestCompleteSSO_Success_S1727(t *testing.T) {
 	reqURL := fmt.Sprintf("/auth/sso/%s/callback?code=authcode&state=%s", providerName, url.QueryEscape(state))
 	req := withChiParam(httptest.NewRequest(http.MethodGet, reqURL, nil), "provider", providerName)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 
 	require.Equal(t, http.StatusFound, w.Code)
