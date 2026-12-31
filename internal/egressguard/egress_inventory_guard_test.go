@@ -927,6 +927,7 @@ var dependencyKinds = map[string]string{
 	"go.uber.org/goleak":                                                "local: goroutine-leak detection (test-only, internal/testutil/leakcheck); reads runtime stacks, opens no connection",
 	"go.uber.org/zap":                                                   "local: structured logging (operator test imports zapcore to capture log output in memory); opens no connection",
 	"golang.org/x/crypto":                                               "client", // the ssh package's Dial and NewClientConn are in refForms, acme and acme/autocert in clientImports
+	"golang.org/x/mod":                                                  "local: go.mod parsing and version comparison (modfile, module, semver)",
 	"golang.org/x/net":                                                  "client", // the websocket package is in clientImports
 	"golang.org/x/oauth2":                                               "client",
 	"golang.org/x/sync":                                                 "local: concurrency helpers",
