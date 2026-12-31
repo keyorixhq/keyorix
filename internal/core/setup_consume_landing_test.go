@@ -22,7 +22,9 @@ package core
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -183,4 +185,78 @@ func TestSetupConsumeLanding_LandedClientPresent_IsDelivered(t *testing.T) {
 		assert.True(t, w.newPasswordWorks(u.ID))
 		assert.EqualValues(t, 1, w.sessionsOf(u.ID))
 	})
+}
+
+// authCacheRecorder is the auth cache as core sees it: the per-hash invalidator
+// and the per-user evictor, recorded. The first time the PAT's hash is
+// invalidated (commit 1's eviction, between the two commits) it starts a session
+// of that user with the old password: the straggler commit 2's sweep ends.
+type authCacheRecorder struct {
+	w         *govWorld
+	pat       string
+	straggler string
+	mu        sync.Mutex
+	hashes    map[string]bool
+	users     map[uint]bool
+	started   bool
+}
+
+func (r *authCacheRecorder) wire(tag string) {
+	r.pat, r.straggler = sha256Hex(tag+"-pat"), sha256Hex(tag+"-straggler")
+	r.hashes, r.users = map[string]bool{}, map[uint]bool{}
+	r.w.c.SetTokenCacheInvalidator(func(h string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.hashes[h] = true
+		if h == r.pat && !r.started {
+			r.started = true
+			var pat models.PersonalAccessToken
+			require.NoError(r.w.t, r.w.f.dbA.Where("token_hash = ?", r.pat).First(&pat).Error)
+			exp := time.Now().Add(time.Hour)
+			require.NoError(r.w.t, r.w.f.dbA.Create(&models.Session{UserID: pat.UserID, SessionToken: r.straggler, ExpiresAt: &exp}).Error)
+		}
+	})
+	r.w.c.SetUserTokenCacheEvictor(func(id uint) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.users[id] = true
+	})
+}
+
+// A faulted password-setup grant leaves no stale auth-cache entry in any branch
+// where the grant committed or may have (REVIEW-6361-DEEP-1 LOW). A session that
+// started between the two commits is ended by commit 2's sweep: the landed
+// branches (delivered, client gone) invalidate its hash after the commit
+// (afterSetupGrant); the unknown branch cannot know which credentials commit 2's
+// re-sweep ended, so it evicts every cache entry of the user. The not-landed
+// branch is the control: the straggler session is still live and nothing is
+// evicted for it.
+func TestSetupConsumeLanding_EvictsTheAuthCache(t *testing.T) {
+	cases := []struct {
+		name          string
+		outcome       grantOutcome
+		wantStraggler bool // the straggler session's hash was invalidated
+		wantUserSet   bool // the user's whole cache was evicted
+	}{
+		{"landed, delivered", grantCommitsLostAck, true, false},
+		{"landed, client gone", grantCommitsLostAckClientGone, true, false},
+		{"unknown", grantCommitsLostAckReadBackFails, false, true},
+		{"not landed (control)", grantRolledBack, false, false},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runSessionAuditRows(t, func(t *testing.T, w *govWorld) {
+				tag := "landing-evict-" + string(rune('a'+i))
+				rec := authCacheRecorder{w: w}
+				rec.wire(tag)
+				u, _, _, _ := consumeWithFaultedGrant(t, w, tag, tc.outcome)
+
+				rec.mu.Lock()
+				defer rec.mu.Unlock()
+				require.True(t, rec.started, "calibration: commit 1 never evicted the PAT, so no straggler session was started")
+				assert.Equal(t, tc.wantStraggler, rec.hashes[rec.straggler], "the straggler session's hash invalidated")
+				assert.Equal(t, tc.wantUserSet, rec.users[u.ID], "the user's whole auth-cache set evicted")
+			})
+		})
+	}
 }
