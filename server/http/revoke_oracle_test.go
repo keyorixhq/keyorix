@@ -255,6 +255,12 @@ func (w *rvWorld) probe(cr *rvCred, path rvPath) (allowed bool, detail string) {
 		if path == rvPathHTTPAdmin {
 			target = "/api/v1/users"
 		}
+		// Every probe comes from httptest's one address, and each dead credential
+		// spends the per-address failed-token budget (burst 10, refill 1/s on a
+		// clock that stands still inside a probe round). A fresh budget per request
+		// keeps a 429 from standing in for the 401 or 2xx under test; resetting
+		// once per world (newRVWorld) does not cover a round with many dead ones.
+		resetTokenAuthFailureBudgets()
 		req := httptest.NewRequest(http.MethodGet, target, nil)
 		req.Header.Set("Authorization", "Bearer "+cr.token)
 		rec := httptest.NewRecorder()
@@ -390,6 +396,21 @@ var rvNamedSequences = map[string][][3]byte{
 		{rvOpPAT, byte(rvUser), rvAdv(0)},
 		{rvOpChangePassword, byte(rvUser), rvAdv(5 * time.Second)},
 		{rvOpPAT, byte(rvUser), rvAdv(31 * time.Second)},
+	},
+	// Four impersonation sessions of the target die together when the admin is
+	// restricted, so one probe round asks more dead credentials over HTTP than
+	// the per-address failed-token budget allows. The live session probed after
+	// them must still be accepted: a 429 from that budget is not a revocation
+	// verdict (probe resets the budget before each request).
+	"many-dead-credentials-in-one-round": {
+		{rvOpImpersonate, byte(rvAdmin), rvAdv(5 * time.Second)},
+		{rvOpImpersonate, byte(rvTarget), rvAdv(11 * time.Second)},
+		{rvOpImpersonate, byte(rvTarget), rvAdv(11 * time.Second)},
+		{rvOpImpersonate, byte(rvTarget), rvAdv(61 * time.Second)},
+		{rvOpRestrict, byte(rvAdmin), rvAdv(61 * time.Second)},
+		{rvOpRestrict, byte(rvAdmin), rvAdv(0)},
+		{rvOpRestrict, byte(rvAdmin), rvAdv(0)},
+		{rvOpLogin, byte(rvTarget), rvAdv(0)},
 	},
 	"target-restricted-then-suspended": {
 		{rvOpImpersonate, byte(rvAdmin), rvAdv(0)},
