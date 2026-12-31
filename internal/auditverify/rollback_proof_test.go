@@ -74,9 +74,24 @@ func (e *truncEnv) restartedCore() *core.KeyorixCore {
 // background full-verification job) and returns its report.
 func (e *truncEnv) fullVerification(c *core.KeyorixCore) *core.AuditVerifyReport {
 	e.t.Helper()
-	id, _, err := c.StartAuditFullVerification(e.ctx)
-	require.NoError(e.t, err)
 	deadline := time.Now().Add(30 * time.Second)
+	// A job that has saved its result releases its process lock a moment later
+	// (runAuditFullVerification's defers). A start in that window answers with
+	// the finished job's id and started=false: its report is the previous run's,
+	// and this run reads nothing (the large-directory test saw 0s of fake time,
+	// Postgres only). Start again until the job is this call's own.
+	var id string
+	for {
+		var started bool
+		var err error
+		id, started, err = c.StartAuditFullVerification(e.ctx)
+		require.NoError(e.t, err)
+		if started {
+			break
+		}
+		require.True(e.t, time.Now().Before(deadline), "full verification did not start: job %s is still holding the lock", id)
+		time.Sleep(10 * time.Millisecond)
+	}
 	for {
 		job, err := c.AuditFullVerificationJob(e.ctx, id)
 		require.NoError(e.t, err)
