@@ -65,6 +65,7 @@ func isolateCLI(t *testing.T) *credstore.FileStore {
 // runCLI runs the root command with args, returning stdout and the error.
 func runCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
+	resetAllFlags(rootCmd) // a flag an earlier test passed (--password) stays Changed and the secret-flag policy refuses the next login
 	var err error
 	out := captureStdout(t, func() {
 		rootCmd.SetArgs(args)
@@ -188,6 +189,7 @@ func TestCAFile_FlagOverridesStoredValue(t *testing.T) {
 func TestCAFile_LoginPersistsCAFile(t *testing.T) {
 	store := isolateCLI(t)
 	srv, caPath := selfSignedServer(t)
+	t.Setenv(allowInsecureSecretFlagsEnv, "1") // the test passes --password; the refusal applies once an earlier test applied the policy
 
 	if _, err := runCLI(t, "login", "--ca-file", caPath, "--server", srv.URL, "--username", "admin", "--password", "pw"); err != nil {
 		t.Fatalf("login --ca-file: %v", err)
