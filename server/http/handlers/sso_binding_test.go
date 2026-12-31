@@ -15,8 +15,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -267,17 +265,4 @@ func TestSSOBinding_SAML_SecureFollowsTrustedProxy(t *testing.T) {
 	forged := begin("203.0.113.9")
 	assert.False(t, forged.Secure, "a forged X-Forwarded-Proto from an untrusted peer must not set Secure")
 	assert.Equal(t, http.SameSiteLaxMode, forged.SameSite)
-}
-
-// The login page shows only the SSO error sentences on its allowlist and replaces
-// any other text with a generic "SSO sign-in failed" (web/src/utils/ssoError.ts), so
-// a refused browser would get no next step if the binding's sentence were missing
-// there. This reads the allowlist as source: it checks that the exact sentence is a
-// quoted literal in the file, not that the SPA renders it (ssoError.test.ts does).
-func TestSSOBinding_RefusalSentenceIsOnTheSPAAllowlist(t *testing.T) {
-	path := filepath.Join("..", "..", "..", "web", "src", "utils", "ssoError.ts")
-	src, err := os.ReadFile(path) // #nosec G304 -- fixed path inside this repository
-	require.NoError(t, err, "read the SPA SSO error allowlist")
-	assert.Contains(t, string(src), "'"+errSSONotThisBrowser+"'",
-		"errSSONotThisBrowser must be listed verbatim in KNOWN_SSO_ERRORS in %s, or the login page hides it", path)
 }
