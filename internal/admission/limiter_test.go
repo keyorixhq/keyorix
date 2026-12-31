@@ -47,7 +47,13 @@ func TestLimiter_TimeoutThenAdmitsAfterRelease(t *testing.T) {
 	require.Equal(t, ReasonTimeout, r)
 	require.GreaterOrEqual(t, time.Since(start), 10*time.Millisecond, "waits max_wait before refusing")
 	release()
-	release() // idempotent: must not free a slot it does not hold
+	second := make(chan struct{})
+	go func() { release(); close(second) }() // idempotent: must not free a slot it does not hold
+	select {
+	case <-second:
+	case <-time.After(time.Second):
+		t.Fatal("a second release blocked: release is not idempotent")
+	}
 	r1, r := l.Admit(context.Background(), HTTP, Normal)
 	require.Equal(t, Admitted, r)
 	_, r = l.Admit(context.Background(), HTTP, Normal)

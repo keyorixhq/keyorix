@@ -2,6 +2,7 @@ package interceptors
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -101,6 +102,8 @@ func TestGRPCAdmission_StreamDoesNotHoldASlot(t *testing.T) {
 	ok := func(context.Context, any) (any, error) { return "ok", nil }
 
 	sent, finish := make(chan struct{}), make(chan struct{})
+	stop := sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(stop) // a failed assertion below must not leave a stream blocked
 	ss := &admSendStream{fakeServerStream: fakeServerStream{ctx: grpcCtxForUser(1, 0)}}
 	done := make(chan error, 1)
 	go func() {
@@ -113,7 +116,11 @@ func TestGRPCAdmission_StreamDoesNotHoldASlot(t *testing.T) {
 			return nil
 		})
 	}()
-	<-sent
+	select {
+	case <-sent:
+	case err := <-done:
+		t.Fatalf("the first stream was refused at open: %v", err)
+	}
 	_, err := unary(grpcCtxForUser(2, 0), nil, listSecrets, ok)
 	require.NoError(t, err, "a running stream holds no slot")
 
@@ -124,7 +131,11 @@ func TestGRPCAdmission_StreamDoesNotHoldASlot(t *testing.T) {
 		quiet <- stream(nil, &admSendStream{fakeServerStream: fakeServerStream{ctx: grpcCtxForUser(3, 0)}}, info,
 			func(_ any, _ grpc.ServerStream) error { close(opened); <-finish; return nil })
 	}()
-	<-opened
+	select {
+	case <-opened:
+	case err := <-quiet:
+		t.Fatalf("the silent stream was refused at open: %v", err)
+	}
 	_, err = unary(grpcCtxForUser(2, 0), nil, listSecrets, ok)
 	require.Equal(t, codes.Unavailable, status.Code(err), "the silent stream holds the slot while it opens")
 	require.Eventually(t, func() bool {
@@ -137,7 +148,7 @@ func TestGRPCAdmission_StreamDoesNotHoldASlot(t *testing.T) {
 		func(any, grpc.ServerStream) error { t.Error("refused stream ran its handler"); return nil })
 	require.Equal(t, codes.Unavailable, status.Code(err), "a stream over the limit is refused at open")
 
-	close(finish)
+	stop()
 	require.NoError(t, <-done)
 	require.NoError(t, <-quiet)
 }

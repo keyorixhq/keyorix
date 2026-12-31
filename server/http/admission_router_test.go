@@ -155,13 +155,13 @@ func TestAdmission_RefusedRequestRunsNoHandlerWritesNothing(t *testing.T) {
 func TestAdmission_UnauthenticatedFloodTakesNoSlot(t *testing.T) {
 	c := admissionCore(t)
 	auth := "Bearer " + createTestToken(t, c)
-	router, l := admissionRouter(t, c, config.AdmissionConfig{MaxInFlight: 2}, config.RateLimitConfig{})
+	router, l := admissionRouter(t, c, config.AdmissionConfig{MaxInFlight: 1}, config.RateLimitConfig{})
 	release, refused := l.Admit(context.Background(), admission.HTTP, admission.Normal)
 	require.Equal(t, admission.Admitted, refused)
-	defer release()
 
-	// The bad tokens also spend this address's failed-auth budget (429 after it);
-	// either answer comes before admission, neither is a 503.
+	// Every slot is held: a request that reached the limiter would be a 503. The
+	// bad tokens also spend this address's failed-auth budget (429 after it);
+	// either answer comes before admission.
 	customMiddleware.ResetTokenAuthFailureLimiterForTest()
 	t.Cleanup(customMiddleware.ResetTokenAuthFailureLimiterForTest)
 	for i := range 50 {
@@ -170,8 +170,9 @@ func TestAdmission_UnauthenticatedFloodTakesNoSlot(t *testing.T) {
 		require.Equal(t, http.StatusUnauthorized, admissionDo(router, http.MethodGet, principalRLPath, "", "").Code)
 	}
 	customMiddleware.ResetTokenAuthFailureLimiterForTest()
+	release()
 	require.Equal(t, http.StatusOK, admissionDo(router, http.MethodGet, principalRLPath, auth, "").Code,
-		"the one free slot is still free after the flood")
+		"the flood left no slot held")
 }
 
 // TestAdmission_OverBudgetCallerGets429WithoutASlot: the per-principal budget
