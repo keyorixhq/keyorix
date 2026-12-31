@@ -356,6 +356,8 @@ func (c *KeyorixCore) bindAuditRestartDeployment(ctx context.Context, rec *audit
 	if err != nil {
 		return err
 	}
+	c.auditSealMu.Lock()
+	defer c.auditSealMu.Unlock()
 	switch {
 	case !found || row != rec.DeploymentID:
 		return auditRestartRefused("segment restart seal #%d names deployment %s, but the audit_deployment_id row names %s",
