@@ -56,8 +56,9 @@ func (c *KeyorixCore) planAuditPurge(ctx context.Context, tx storage.Storage, pr
 	if err != nil {
 		return nil, err
 	}
+	dep := c.boundAuditDeploymentID()
 	for _, r := range p.restarts {
-		if broken == nil && c.auditDeploymentID != "" && r.DeploymentID != c.auditDeploymentID {
+		if broken == nil && dep != "" && r.DeploymentID != dep {
 			// walkRestartedChain's check: a record replayed from another deployment.
 			broken = &storage.AuditChainVerification{Reason: fmt.Sprintf("segment restart record seal #%d names another deployment", r.Seq)}
 		}

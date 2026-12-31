@@ -59,11 +59,13 @@ expect "an unknown command exits 2" "$([ "$rc" -eq 2 ]; echo $?)"
 # The real tree.
 if command -v go > /dev/null 2>&1 && [ -f "$root/go.mod" ]; then
   list=$(cd "$root" && "$script" shipped-packages)
-  expect "real tree: server is shipped" "$(printf '%s\n' "$list" | grep -qx 'server'; echo $?)"
-  expect "real tree: internal/core/storage is shipped" "$(printf '%s\n' "$list" | grep -qx 'internal/core/storage'; echo $?)"
-  expect "real tree: a test fake is not shipped" "$(! printf '%s\n' "$list" | grep -qx 'internal/dynamic/dynamictest'; echo $?)"
-  expect "real tree: the CI scripts are not shipped" "$(! printf '%s\n' "$list" | grep -q '^scripts/'; echo $?)"
-  expect "real tree: fuzz tooling is not shipped" "$(! printf '%s\n' "$list" | grep -q '^internal/fuzzutil'; echo $?)"
+  # Here-strings, not `printf | grep -q`: grep -q exits at its first match, the
+  # printf of a long list then dies of SIGPIPE and pipefail reports 141.
+  expect "real tree: server is shipped" "$(grep -qx 'server' <<< "$list"; echo $?)"
+  expect "real tree: internal/core/storage is shipped" "$(grep -qx 'internal/core/storage' <<< "$list"; echo $?)"
+  expect "real tree: a test fake is not shipped" "$(! grep -qx 'internal/dynamic/dynamictest' <<< "$list"; echo $?)"
+  expect "real tree: the CI scripts are not shipped" "$(! grep -q '^scripts/' <<< "$list"; echo $?)"
+  expect "real tree: fuzz tooling is not shipped" "$(! grep -q '^internal/fuzzutil' <<< "$list"; echo $?)"
 else
   echo "skip real-tree cases: go or go.mod not available"
 fi

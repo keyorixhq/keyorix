@@ -46,18 +46,20 @@ Nothing stronger than this is promised. In practice:
 
 ## Old secret versions
 
-Every version of a secret is kept until the secret itself is purged. Updating or rotating a secret
-adds a version; the previous value stays stored, encrypted, as an older version, and is removed
-only by the secret purge above (the only delete of `secret_versions` rows is in
-`PurgeDeletedSecretsBefore`, `internal/storage/store/local_purge.go`; there is no setting that
-limits versions). So rotation after a leak gives the secret a new current value but does not end
-the storage life of the leaked one: it stays in `secret_versions`, and in every backup, until the
-secret is purged.
+By default every version of a secret is kept until the secret itself is purged. Updating or
+rotating a secret adds a version; the previous value stays stored, encrypted, as an older version.
+So rotation after a leak gives the secret a new current value but does not end the storage life of
+the leaked one: it stays in `secret_versions`, and in every backup, until it is removed.
 
-Decided (Andrei, 2026-12-25, audit FABLE-INFOSEC-DATA-1 finding F14): keep all versions as
-described. Still to be decided: an optional limit on old versions, by count (keep-N) or by age
-(keep-days), together with its default and the floor below which it cannot be set. No default is
-set until then.
+Decided (Andrei, 2026-12-25, audit FABLE-INFOSEC-DATA-1 finding F14): keep all versions by
+default, with an optional count limit (keep-N, no keep-days) whose lowest value is 2, and an
+explicit operator command that removes old versions after a leak. Since INFOSEC-VERSION-RETENTION-1
+(2026-12-29) old versions are removed in three places: the secret purge above
+(`PurgeDeletedSecretsBefore`, `internal/storage/store/local_purge.go`), the version limit
+(`secrets.keep_versions` or a project's `keep_versions`, applied in the transaction of each new
+version) and `keyorix secret purge-old-versions` (`PruneSecretVersions`,
+`internal/storage/store/local_secret_version_prune.go`). None of them reaches a backup or archive
+taken earlier. Operator guide: [operator/secret-version-retention.md](operator/secret-version-retention.md).
 
 ## Personal data in audit rows after a user is purged
 

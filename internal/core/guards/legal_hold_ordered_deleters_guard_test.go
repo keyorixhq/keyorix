@@ -14,13 +14,18 @@ package guards
 // What it asserts, over every non-test file of package core (and the rest of
 // its family, srcpath.CoreFamilyGoFiles):
 //
-//	(a) refuseUnderLegalHoldInTx takes legalHoldLockKey before it reads the hold;
-//	(b) PlaceLegalHold takes legalHoldLockKey before it inserts the hold;
+//	(a) refuseUnderLegalHoldInTx takes legalHoldLockKey in SHARED mode before it
+//	    reads the hold (deleters must not queue behind each other);
+//	(b) PlaceLegalHold takes legalHoldLockKey EXCLUSIVE before it inserts the hold
+//	    (a shared placement would not exclude the deleters);
 //	(c) no other function reads the hold through a transaction handle (any
 //	    receiver but c.storage): an in-transaction hold read goes through (a);
 //	(d) every bulk delete (a storage call named Purge*, Prune*, DeleteExpired* or
 //	    Delete*Before) is preceded by a call to refuseUnderLegalHoldInTx inside a
-//	    function literal (the transaction body) that also contains the delete,
+//	    function literal (the transaction body) that also contains the delete, or
+//	    earlier in the function's own body on the same transaction handle (a
+//	    helper that runs in its caller's transaction, calling the helper on its
+//	    tx argument and deleting through that tx),
 //	    unless the enclosing function is in legalHoldExemptDeleters with a reason.
 //
 // What it does NOT see: a delete whose storage method is named outside those
@@ -112,8 +117,10 @@ func lhReceiver(ce *ast.CallExpr) (onCoreStorage, onCore bool) {
 	return false, false
 }
 
-func lhIsLegalHoldLock(ce *ast.CallExpr) bool {
-	if lhCalleeName(ce) != "lockNamedKeysInTxOn" {
+// lhTakesLegalHoldKey reports whether ce is a call of lockFn with legalHoldLockKey
+// among its arguments.
+func lhTakesLegalHoldKey(ce *ast.CallExpr, lockFn string) bool {
+	if lhCalleeName(ce) != lockFn {
 		return false
 	}
 	for _, a := range ce.Args {
@@ -122,6 +129,45 @@ func lhIsLegalHoldLock(ce *ast.CallExpr) bool {
 		}
 	}
 	return false
+}
+
+// lhIsLegalHoldLockExclusive: the placement's lock (lockNamedKeysInTxOn, which
+// calls tx.LockNamedKeyInTx, exclusive).
+func lhIsLegalHoldLockExclusive(ce *ast.CallExpr) bool {
+	return lhTakesLegalHoldKey(ce, "lockNamedKeysInTxOn")
+}
+
+// lhIsLegalHoldLockShared: the deleters' lock (lockNamedKeyInTxSharedOn, which
+// calls tx.LockNamedKeyInTxShared).
+func lhIsLegalHoldLockShared(ce *ast.CallExpr) bool {
+	return lhTakesLegalHoldKey(ce, "lockNamedKeyInTxSharedOn")
+}
+
+// lhRecvIdent returns the identifier a selector call is made on (tx in
+// tx.PruneSecretVersions), or "".
+func lhRecvIdent(ce *ast.CallExpr) string {
+	if sel, ok := ce.Fun.(*ast.SelectorExpr); ok {
+		if id, ok := sel.X.(*ast.Ident); ok {
+			return id.Name
+		}
+	}
+	return ""
+}
+
+// lhCallsOutsideLiterals returns the calls in body that are not inside a function
+// literal: the calls of the function's own body.
+func lhCallsOutsideLiterals(body ast.Node) []*ast.CallExpr {
+	var out []*ast.CallExpr
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.CallExpr:
+			out = append(out, n)
+		}
+		return true
+	})
+	return out
 }
 
 func lhFindFunc(t *testing.T, files []lhFile, name string) *ast.FuncDecl {
@@ -152,19 +198,28 @@ func lhFirstPos(body ast.Node, pred func(*ast.CallExpr) bool) token.Pos {
 func TestLegalHoldRefuseHelper_TakesTheLockBeforeTheRead(t *testing.T) {
 	_, files := lhParseCore(t)
 	h := lhFindFunc(t, files, legalHoldRefuseHelper)
-	lock := lhFirstPos(h.Body, lhIsLegalHoldLock)
+	lock := lhFirstPos(h.Body, lhIsLegalHoldLockShared)
 	read := lhFirstPos(h.Body, func(ce *ast.CallExpr) bool { return lhCalleeName(ce) == "GetActiveLegalHold" })
-	require.True(t, lock.IsValid(), "%s must take legalHoldLockKey", legalHoldRefuseHelper)
+	require.True(t, lock.IsValid(), "%s must take legalHoldLockKey in SHARED mode (lockNamedKeyInTxSharedOn): "+
+		"deleters must not wait for each other", legalHoldRefuseHelper)
+	require.False(t, lhFirstPos(h.Body, lhIsLegalHoldLockExclusive).IsValid(),
+		"%s must not take legalHoldLockKey exclusive: that serialises every deleter, and every secret write "+
+			"with a version limit, behind one another", legalHoldRefuseHelper)
 	require.True(t, read.IsValid(), "%s must read the hold", legalHoldRefuseHelper)
 	require.Less(t, lock, read, "%s must take legalHoldLockKey BEFORE it reads the hold: "+
 		"a read before the lock misses a hold committed after it on PostgreSQL", legalHoldRefuseHelper)
 
+	// The placement must take the key EXCLUSIVE: a shared placement lock would not
+	// exclude the deleters' shared lock, and a hold could commit between a deleter's
+	// check and its delete.
 	place := lhFindFunc(t, files, "PlaceLegalHold")
-	lock = lhFirstPos(place.Body, lhIsLegalHoldLock)
+	lock = lhFirstPos(place.Body, lhIsLegalHoldLockExclusive)
 	insert := lhFirstPos(place.Body, func(ce *ast.CallExpr) bool { return lhCalleeName(ce) == "CreateLegalHold" })
 	require.True(t, lock.IsValid() && insert.IsValid() && lock < insert,
-		"PlaceLegalHold must take legalHoldLockKey before it inserts the hold: the deleters' lock "+
-			"orders nothing unless the placement takes the same key")
+		"PlaceLegalHold must take legalHoldLockKey EXCLUSIVE (lockNamedKeysInTxOn) before it inserts the hold: "+
+			"the deleters' shared lock orders nothing unless the placement excludes it")
+	require.False(t, lhFirstPos(place.Body, lhIsLegalHoldLockShared).IsValid(),
+		"PlaceLegalHold must not take legalHoldLockKey shared: a shared placement does not exclude the deleters")
 }
 
 func TestLegalHold_InTransactionReadsGoThroughTheLockedHelper(t *testing.T) {
@@ -221,10 +276,31 @@ func TestLegalHold_EveryBulkDeleteIsOrderedOrExempt(t *testing.T) {
 				}
 				return true
 			})
+			// The function's own body (outside any literal): a helper that runs in a
+			// transaction its caller opened (pruneVersionsOverLimitTx(ctx, tx, ...))
+			// calls the refusal helper on its tx argument and then deletes through
+			// the same tx. Such a call orders the deletes after it, as a literal does.
+			own := map[*ast.CallExpr]bool{}
+			var ownRefuse []*ast.CallExpr
+			for _, ce := range lhCallsOutsideLiterals(fd.Body) {
+				own[ce] = true
+				if lhCalleeName(ce) == legalHoldRefuseHelper && len(ce.Args) == 2 {
+					ownRefuse = append(ownRefuse, ce)
+				}
+			}
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				ce, ok := n.(*ast.CallExpr)
 				if !ok || !bulkDeleteName.MatchString(lhCalleeName(ce)) {
 					return true
+				}
+				if recv := lhRecvIdent(ce); recv != "" && own[ce] {
+					for _, r := range ownRefuse {
+						if id, ok := r.Args[1].(*ast.Ident); ok && id.Name == recv && r.Pos() < ce.Pos() {
+							checked++
+							guarded[fd.Name.Name] = true
+							return true
+						}
+					}
 				}
 				if _, onCore := lhReceiver(ce); onCore {
 					return true // a core method (checked where it is declared), not a storage call
@@ -251,10 +327,10 @@ func TestLegalHold_EveryBulkDeleteIsOrderedOrExempt(t *testing.T) {
 		"function must be registered as outside the hold's scope with registerLegalHoldExemptDeleter in its own "+
 		"legal_hold_exempt_deleter_entry_<slug>_test.go file, citing why", legalHoldRefuseHelper)
 
-	// Scanner sanity: the five ordered deleters are seen as ordered, so a green
+	// Scanner sanity: the ordered deleters are seen as ordered, so a green
 	// result is not a scanner that matched nothing.
 	for _, want := range []string{"PurgeAuditLogs", "PurgeExpiredSoftDeletes", "PurgeExpiredComplianceRecords",
-		"RemoveExpiredRoleGrants", "RemoveExpiredShares"} {
+		"RemoveExpiredRoleGrants", "RemoveExpiredShares", "PurgeOldSecretVersions", "pruneVersionsOverLimitTx"} {
 		require.True(g, guarded[want], "%s is no longer seen as a hold-ordered deleter: it lost its %s call, or the scanner broke", want, legalHoldRefuseHelper)
 	}
 	require.GreaterOrEqual(g, checked, 13, "fewer bulk-delete calls than at writing (17): the scanner broke")

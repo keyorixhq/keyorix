@@ -120,6 +120,7 @@ ProvisionSCIMUser
 PruneLoginAttempts
 PurgeExpiredComplianceRecords
 PurgeExpiredSoftDeletes
+PurgeOldSecretVersions
 ReactivateUser
 ReadFederatedSecret
 ReassignOwnedSecrets
@@ -156,6 +157,7 @@ RunAutoRotation
 RunScheduledRecertification
 SetDynamicSecretConfigEnabled
 SetNotificationRetryPolicy
+SetProjectKeepVersions
 SetProjectMemberRole
 SetSecretAutoRotate
 SetSecretRetentionOverride

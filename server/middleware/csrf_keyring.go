@@ -13,6 +13,10 @@ import (
 // verifies on every other, and the ring survives a restart.
 const csrfKeyringMetadataKey = "csrf_hmac_keyring" // #nosec G101 -- metadata key name, not a credential
 
+// CSRFKeyringMetadataKey is csrfKeyringMetadataKey for the admin command that
+// reads the row before rotating it.
+const CSRFKeyringMetadataKey = csrfKeyringMetadataKey
+
 const casAttempts = 3
 
 // CSRFKeyStore is the slice of storage the key ring needs: the system_metadata

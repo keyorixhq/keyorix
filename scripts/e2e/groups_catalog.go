@@ -256,6 +256,8 @@ func groupSecretsAndFolders(ctx *smokeCtx) {
 	c.call("GET", "GET /api/v1/secrets/{id}/versions/{from}/diff/{to}", s+"/versions/1/diff/1", nil)
 	c.call("DELETE", "DELETE /api/v1/secrets/{id}/schedule", s+"/schedule", nil)
 	c.call("DELETE", "DELETE /api/v1/secrets/{id}/self-share", s+"/self-share", nil)
+	// Last of the version calls above: it removes every version but the current one.
+	c.callExpect("POST", "POST /api/v1/secrets/{id}/versions/purge-old", s+"/versions/purge-old", map[string]bool{"confirm": true}, 200)
 
 	// Folders: an independent tree in the same project/environment.
 	folderCreated := c.callExpect("POST", "POST /api/v1/folders", "/api/v1/folders", map[string]interface{}{

@@ -837,6 +837,9 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 			// making any live change. Read-only — requires only secrets.read.
 			r.With(customMiddleware.RequireScopedSecretPermission(permSecretsRead, "id")).Post("/{id}/rotation/simulate", secretHandler.SimulateRotation)
 			r.With(customMiddleware.RequireScopedSecretPermission(permSecretsWrite, "id", core.SecretActionRollback)).Post("/{id}/rollback", secretHandler.RollbackSecret)
+			// INFOSEC-VERSION-RETENTION-1: remove every version except the current one, gated
+			// as rotating the secret is.
+			r.With(customMiddleware.RequireScopedSecretPermission(permSecretsWrite, "id", core.SecretActionRotate)).Post("/{id}/versions/purge-old", secretHandler.PurgeOldSecretVersions)
 			r.With(customMiddleware.RequireScopedSecretPermission(permSecretsWrite, "id", core.SecretActionTransferOwner)).Post("/{id}/transfer-ownership", secretHandler.TransferOwnership)
 			r.With(customMiddleware.RequireScopedSecretPermission(permSecretsWrite, "id", core.SecretActionMove)).Post("/{id}/move", secretHandler.MoveSecret)
 			r.With(customMiddleware.RequireScopedSecretPermission(permSecretsWrite, "id", core.SecretActionSuspend)).Post("/{id}/suspend", secretHandler.SuspendSecret)

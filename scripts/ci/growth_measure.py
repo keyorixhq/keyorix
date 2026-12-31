@@ -74,36 +74,79 @@ def measure(root):
 DEFAULT_ROW = "*default"
 
 
-def load_ceilings(path):
-    """Read growth-ceilings.tsv: {package: (max_files, max_dependents, reason)}.
+def fragment_dir(path):
+    """growth-ceilings.tsv -> growth-ceilings.d (the one-row fragments next to it)."""
+    return os.path.splitext(path)[0] + ".d"
 
-    Raises ValueError (one message naming file:line) on a malformed row, a
-    duplicate package, a missing *default row or an empty reason: a ceiling
-    without its reason is not a ceiling this guard accepts.
-    """
-    ceil = {}
+
+def fragment_name(pkg):
+    """Fragment file name of a package row: '/' -> '__' (same rule as scripts/ledgers/migrate-to-fragments.sh)."""
+    return pkg.replace("/", "__").replace("(", "").replace(")", "").replace("*", "") + ".tsv"
+
+
+def _parse_row(line, where):
+    cols = line.split("\t")
+    if len(cols) != 4:
+        raise ValueError(f"{where}: want 4 tab-separated columns "
+                         f"(package, max_files, max_dependents, reason), got {len(cols)}")
+    pkg, mf, md, why = (c.strip() for c in cols)
+    try:
+        mf, md = int(mf), int(md)
+    except ValueError:
+        raise ValueError(f"{where}: max_files and max_dependents must be integers") from None
+    if mf < 0 or md < 0:
+        raise ValueError(f"{where}: ceilings must not be negative")
+    if not why:
+        raise ValueError(f"{where}: {pkg} has no reason; every ceiling needs a one-line reason")
+    return pkg, (mf, md, why)
+
+
+def _data_lines(path):
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f, 1):
             line = line.rstrip("\n")
             if not line.strip() or line.startswith("#") or line.startswith("package\t"):
                 continue
-            cols = line.split("\t")
-            where = f"{path}:{n}"
-            if len(cols) != 4:
-                raise ValueError(f"{where}: want 4 tab-separated columns "
-                                 f"(package, max_files, max_dependents, reason), got {len(cols)}")
-            pkg, mf, md, why = (c.strip() for c in cols)
-            try:
-                mf, md = int(mf), int(md)
-            except ValueError:
-                raise ValueError(f"{where}: max_files and max_dependents must be integers") from None
-            if mf < 0 or md < 0:
-                raise ValueError(f"{where}: ceilings must not be negative")
-            if not why:
-                raise ValueError(f"{where}: {pkg} has no reason; every ceiling needs a one-line reason")
+            yield n, line
+
+
+def load_ceilings(path):
+    """Read growth-ceilings.tsv PLUS growth-ceilings.d/*.tsv: {package: (max_files, max_dependents, reason)}.
+
+    Dual-read, like docs/review-coverage.tsv: the flat file holds the *default row (and
+    any row not yet moved); every fragment holds exactly one row, named after its
+    package (fragment_name). Raises ValueError (one message naming file:line) on a
+    malformed row, a package that appears twice (in the flat file, in a fragment, or in
+    two fragments: a fragment never shadows a row), a fragment holding anything but
+    one row or named wrongly, a *default row outside the flat file, a missing *default
+    row or an empty reason: a ceiling without its reason is not a ceiling this guard accepts.
+    """
+    ceil, where_seen = {}, {}
+    for n, line in _data_lines(path):
+        where = f"{path}:{n}"
+        pkg, val = _parse_row(line, where)
+        if pkg in ceil:
+            raise ValueError(f"{where}: {pkg} appears twice (also at {where_seen[pkg]})")
+        ceil[pkg], where_seen[pkg] = val, where
+    d = fragment_dir(path)
+    if os.path.isdir(d):
+        for name in sorted(os.listdir(d)):
+            if not name.endswith(".tsv"):
+                continue
+            frag = os.path.join(d, name)
+            rows = list(_data_lines(frag))
+            if len(rows) != 1:
+                raise ValueError(f"{frag}: a fragment holds exactly one row, found {len(rows)}")
+            n, line = rows[0]
+            where = f"{frag}:{n}"
+            pkg, val = _parse_row(line, where)
+            if pkg == DEFAULT_ROW:
+                raise ValueError(f"{where}: the {DEFAULT_ROW} row stays in {os.path.basename(path)}, not in a fragment")
+            if name != fragment_name(pkg):
+                raise ValueError(f"{where}: the fragment of {pkg} must be named {fragment_name(pkg)}, not {name}")
             if pkg in ceil:
-                raise ValueError(f"{where}: {pkg} appears twice")
-            ceil[pkg] = (mf, md, why)
+                raise ValueError(f"{where}: {pkg} appears twice (also at {where_seen[pkg]})")
+            ceil[pkg], where_seen[pkg] = val, where
     if DEFAULT_ROW not in ceil:
         raise ValueError(f"{path}: no {DEFAULT_ROW} row (the ceiling for packages without a row)")
     return ceil
@@ -121,10 +164,12 @@ def check(rows, ceilings, path="scripts/ci/growth-ceilings.tsv"):
             if r[metric] > ceiling:
                 over = r[metric] - ceiling
                 src = "its row" if have else f"the {DEFAULT_ROW} row (no row for this package)"
+                frag = os.path.join(fragment_dir(path), fragment_name(r["pkg"]))
                 fails.append(
                     f"FAIL {r['pkg']}: {r[metric]} {unit}, ceiling {ceiling} from {src} "
-                    f"(over by {over}, {100 * over / max(ceiling, 1):.1f}%). To raise it: in {path} "
-                    f"{'edit' if have else 'add'} the {r['pkg']} row, set {col} to {r[metric]} and write "
+                    f"(over by {over}, {100 * over / max(ceiling, 1):.1f}%). To raise it: "
+                    f"{'edit the row of ' + r['pkg'] + ' in ' + frag + ' (or in ' + path + ' if it is still there)' if have else 'add a one-row fragment ' + frag}, "
+                    f"set {col} to {r[metric]} and write "
                     f"in the reason column why it cannot be split; or split the package.")
     return fails
 
@@ -137,6 +182,10 @@ def stale_rows(rows, ceilings):
 
 def check_raises(cur, base, path="scripts/ci/growth-ceilings.tsv", measured=()):
     """Ratchet: a ceiling above the one in `base` needs a new reason text.
+
+    cur and base are the merged flat + fragment rows (load_ceilings), compared by
+    package, so a row moved from the flat file into its fragment is not a change and a
+    raised fragment is judged against the same package's row at the base ref.
 
     A package with no row in `base` is compared with base's *default row; a new
     row has no earlier reason to compare with, so only the reason's presence
@@ -157,7 +206,7 @@ def check_raises(cur, base, path="scripts/ci/growth-ceilings.tsv", measured=()):
                   (("max_files", bmf, cmf), ("max_dependents", bmd, cmd)) if new > old]
         if raised:
             fails.append(f"FAIL {pkg}: row removed, ceiling now the {DEFAULT_ROW} row ({', '.join(raised)}); "
-                         f"keep the row in {path} or lower it")
+                         f"keep the row (its fragment in {fragment_dir(path)}) or lower it")
     for pkg in sorted(cur):
         mf, md, why = cur[pkg]
         bmf, bmd, bwhy = base.get(pkg) or base[DEFAULT_ROW]
@@ -165,7 +214,7 @@ def check_raises(cur, base, path="scripts/ci/growth-ceilings.tsv", measured=()):
                   (("max_files", bmf, mf), ("max_dependents", bmd, md)) if new > old]
         if raised and (pkg in base and why == bwhy):
             fails.append(f"FAIL {pkg}: ceiling raised ({', '.join(raised)}) but the reason column is "
-                         f"unchanged; replace it in {path} with why the growth is intended")
+                         f"unchanged; replace it in {os.path.join(fragment_dir(path), fragment_name(pkg))} (or {path}) with why the growth is intended")
     return fails
 
 

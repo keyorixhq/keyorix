@@ -40,6 +40,10 @@ type ProjectStore interface {
 	// read-then-write loses a concurrent description edit. nil leaves the column
 	// out of the SET list; a pointer to "" clears it.
 	UpdateProjectFields(ctx context.Context, id uint, name string, description *string, requireMFA *bool, updatedAt time.Time) (matched bool, err error)
+	// UpdateProjectKeepVersions sets projects.keep_versions on a LIVE project row
+	// (nil clears it: the project follows secrets.keep_versions again). matched=false
+	// (no error) means the project is gone. The bound (2 or more) is core's to check.
+	UpdateProjectKeepVersions(ctx context.Context, id uint, keep *int, updatedAt time.Time) (matched bool, err error)
 	DeleteProject(ctx context.Context, id uint) error
 	// DeleteProjectIfEmpty atomically enforces DeleteProject(force=false)'s guard —
 	// reject the delete if the project still has any live secret — and, only when the

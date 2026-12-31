@@ -100,7 +100,9 @@ func isVersionConflict(err error) bool {
 // rolled back. UpdateSecret has the same-shaped write but no such consideration and
 // uses updateSecretWithNewVersion below instead, which makes the two writes atomic.
 //
-// inTx, when non-nil, runs last in the version write's transaction (AUDIT-MUTATION-TX-1):
+// The version write is always a transaction, so the version limit
+// (pruneVersionsOverLimitTx) commits with it. inTx, when non-nil, runs last in that
+// transaction (AUDIT-MUTATION-TX-1):
 // the rotation's audit row, and for a rotation that changed nothing upstream (no
 // rotation backend, or a rollback) the timestamp write too, so only a backend-bound
 // rotation still keeps the split described above. A version is never stored without
@@ -109,6 +111,7 @@ func isVersionConflict(err error) bool {
 // It returns the version number it stored.
 func (c *KeyorixCore) storeNextSecretVersion(ctx context.Context, secret *models.SecretNode, value []byte, inTx func(tx storage.Storage) error) (int, error) {
 	var lastErr error
+	keep := c.versionLimitFor(ctx, secret)
 	for range maxRotateVersionAttempts {
 		latestVersion, err := c.storage.GetLatestSecretVersion(ctx, secret.ID)
 		nextVersionNumber := 1
@@ -121,17 +124,23 @@ func (c *KeyorixCore) storeNextSecretVersion(ctx context.Context, secret *models
 			// A real read failure, not "no versions yet" - don't guess.
 			return 0, err
 		}
-		if inTx == nil {
-			lastErr = c.storeSecretVersion(ctx, c.storage, secret, value, nextVersionNumber)
-		} else {
-			lastErr = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
-				if err := c.storeSecretVersion(ctx, tx, secret, value, nextVersionNumber); err != nil {
-					return err
-				}
-				return inTx(tx)
-			})
-		}
+		// INFOSEC-VERSION-RETENTION-1: the version limit runs in the version's own
+		// transaction, so the prune and its audit row commit with it or not at all.
+		pruneSink := &auditForwardSink{}
+		lastErr = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+			if err := c.storeSecretVersion(ctx, tx, secret, value, nextVersionNumber); err != nil {
+				return err
+			}
+			if err := c.pruneVersionsOverLimitTx(ctx, tx, secret, keep, pruneSink); err != nil {
+				return err
+			}
+			if inTx == nil {
+				return nil
+			}
+			return inTx(tx)
+		})
 		if lastErr == nil {
+			pruneSink.Flush(c)
 			return nextVersionNumber, nil
 		}
 		if !isVersionConflict(lastErr) {
@@ -173,6 +182,7 @@ func (c *KeyorixCore) storeNextSecretVersion(ctx context.Context, secret *models
 func (c *KeyorixCore) updateSecretWithNewVersion(ctx context.Context, secret *models.SecretNode, value []byte, fields storage.SecretFieldUpdate, inTx func(tx storage.Storage) error) (*models.SecretNode, error) {
 	var updated *models.SecretNode
 	var lastErr error
+	keep := c.versionLimitFor(ctx, secret)
 	for range maxRotateVersionAttempts {
 		latestVersion, err := c.storage.GetLatestSecretVersion(ctx, secret.ID)
 		nextVersionNumber := 1
@@ -185,8 +195,13 @@ func (c *KeyorixCore) updateSecretWithNewVersion(ctx context.Context, secret *mo
 			// A real read failure, not "no versions yet" - don't guess.
 			return nil, err
 		}
+		pruneSink := &auditForwardSink{}
 		txErr := c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 			if err := c.storeSecretVersion(ctx, tx, secret, value, nextVersionNumber); err != nil {
+				return err
+			}
+			// INFOSEC-VERSION-RETENTION-1: the version limit, in this transaction.
+			if err := c.pruneVersionsOverLimitTx(ctx, tx, secret, keep, pruneSink); err != nil {
 				return err
 			}
 			// #2695: the row write inside this transaction is column-scoped
@@ -211,6 +226,7 @@ func (c *KeyorixCore) updateSecretWithNewVersion(ctx context.Context, secret *mo
 			return nil
 		})
 		if txErr == nil {
+			pruneSink.Flush(c)
 			return updated, nil
 		}
 		lastErr = txErr

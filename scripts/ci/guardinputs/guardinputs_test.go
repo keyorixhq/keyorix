@@ -37,6 +37,7 @@ import (
 	"bytes"
 	"fmt"
 	"go/build/constraint"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -134,10 +135,55 @@ func (wf workflow) jobIf(t *testing.T, job string) string {
 	return j.If
 }
 
+// simulated remembers what the changes/filter step answered for an (event,
+// path) pair, per step text. The step is a pure function of the two (the stub
+// gh and the fixed env are in simulate itself), and several tests ask for the
+// same pairs (every Go file class is also a class some guard reads), each
+// answer costing a fresh bash and about forty forks. Only a run that
+// succeeded is kept, so a failing step is reported by every test that hits it.
+var simulated = struct {
+	sync.Mutex
+	by map[string]map[string]map[string]string // step -> event+"\x00"+path -> outputs
+}{by: map[string]map[string]map[string]string{}}
+
+func simulatedGet(step, key string) (map[string]string, bool) {
+	simulated.Lock()
+	defer simulated.Unlock()
+	kv, ok := simulated.by[step][key]
+	if !ok {
+		return nil, false
+	}
+	return maps.Clone(kv), true
+}
+
+func simulatedPut(step, key string, kv map[string]string) {
+	simulated.Lock()
+	defer simulated.Unlock()
+	if simulated.by[step] == nil {
+		simulated.by[step] = map[string]map[string]string{}
+	}
+	simulated.by[step][key] = maps.Clone(kv)
+}
+
 // simulate runs the changes/filter step for each (event, path) and returns the
 // GITHUB_OUTPUT key=value map of each, keyed by event+"\x00"+path.
 func simulate(t *testing.T, step string, paths []string) map[string]map[string]string {
 	t.Helper()
+	res := map[string]map[string]string{}
+	type job struct{ idx, ev, p string }
+	var jobs []job
+	for _, ev := range events {
+		for _, p := range paths {
+			if kv, ok := simulatedGet(step, ev+"\x00"+p); ok {
+				res[ev+"\x00"+p] = kv
+				continue
+			}
+			jobs = append(jobs, job{fmt.Sprint(len(jobs)), ev, p})
+		}
+	}
+	if len(jobs) == 0 {
+		return res
+	}
 	dir := t.TempDir()
 	stepFile := filepath.Join(dir, "filter.sh")
 	if err := os.WriteFile(stepFile, []byte(step), 0o600); err != nil {
@@ -166,13 +212,6 @@ done
 	if err := os.WriteFile(driverFile, []byte(driver), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	type job struct{ idx, ev, p string }
-	var jobs []job
-	for _, ev := range events {
-		for _, p := range paths {
-			jobs = append(jobs, job{fmt.Sprint(len(jobs)), ev, p})
-		}
-	}
 	const workers = 8
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
@@ -194,7 +233,6 @@ done
 	for err := range errs {
 		t.Fatal(err)
 	}
-	res := map[string]map[string]string{}
 	for _, j := range jobs {
 		rc, _ := os.ReadFile(filepath.Join(dir, j.idx+".rc"))
 		if strings.TrimSpace(string(rc)) != "0" {
@@ -212,6 +250,7 @@ done
 			}
 		}
 		res[j.ev+"\x00"+j.p] = kv
+		simulatedPut(step, j.ev+"\x00"+j.p, kv)
 	}
 	return res
 }
@@ -329,11 +368,29 @@ func computeCoverage(t *testing.T, wf workflow, paths []string) coverage {
 
 // ---- what a test file reads (estimate) -------------------------------------
 
+// Plain substrings, not regexps: readsOf looks at every tracked test file and
+// almost all of them match none, and a regexp alternation scans each byte of a
+// large file through its NFA where bytes.Contains does not. The calls that
+// walk a tree are written as two joined strings on purpose: readsOf scans this
+// very file too, and the whole call spelled out here would make it a
+// repository walker.
+var (
+	readSubs   = []string{"os.ReadFile", "os.Open", "Read" + "Dir(", "Walk" + "Dir(", "filepath." + "Walk(", "filepath.Glob", "fs.Glob", "ls-files"}
+	goOnlySubs = []string{"parser.Parse", "packages.Load"}
+	walkSubs   = []string{"Walk" + "Dir(", "filepath." + "Walk("}
+)
+
+func hasAny(src []byte, subs []string) bool {
+	for _, s := range subs {
+		if bytes.Contains(src, []byte(s)) {
+			return true
+		}
+	}
+	return false
+}
+
 var (
 	literalRE  = regexp.MustCompile("\"((?:[^\"\\\\\\n]|\\\\.)*)\"|`([^`]*)`")
-	readRE     = regexp.MustCompile(`os\.ReadFile|os\.Open|ReadDir\(|WalkDir\(|filepath\.Walk\(|filepath\.Glob|fs\.Glob|ls-files`)
-	goOnlyRE   = regexp.MustCompile(`parser\.Parse|packages\.Load`)
-	walkRE     = regexp.MustCompile(`WalkDir\(|filepath\.Walk\(`)
 	rootishRE  = regexp.MustCompile(`repoRoot|findRepoRoot|moduleRoot|rootDir|RepoRoot|gitRoot|projectRoot`)
 	extLitRE   = regexp.MustCompile(`^\.(go|md|sh|ya?ml|tsv|txt|json|proto|sql|tsx?|py|conf|toml|tpl|j2|html)$`)
 	buildTagRE = regexp.MustCompile(`(?m)^//go:build (.+)$`)
@@ -497,15 +554,16 @@ func newIndex(tracked []string) *index {
 }
 
 func readsOf(ix *index, file string, src []byte) *reader {
+	// Every early return gives nil, so the cheapest test goes first.
+	fileRead := hasAny(src, readSubs)
+	if !fileRead && !hasAny(src, goOnlySubs) {
+		return nil
+	}
 	if !defaultBuild(src) {
 		return nil
 	}
 	tests := TestFuncs(src)
 	if len(tests) == 0 {
-		return nil
-	}
-	fileRead := readRE.Match(src)
-	if !fileRead && !goOnlyRE.Match(src) {
 		return nil
 	}
 	dir := path.Dir(file)
@@ -574,7 +632,7 @@ func readsOf(ix *index, file string, src []byte) *reader {
 			}
 		}
 	}
-	if walkRE.Match(src) && (rootishRE.Match(src) || rootLit) {
+	if hasAny(src, walkSubs) && (rootishRE.Match(src) || rootLit) {
 		for _, f := range ix.files {
 			if _, done := r.reads[f]; done {
 				continue
@@ -590,7 +648,32 @@ func readsOf(ix *index, file string, src []byte) *reader {
 	return r
 }
 
+// readersMemo holds the last readers() answer. Two tests build it for the same
+// tree (the coverage check and the registration model), and reading and
+// scanning every tracked test file is about 6 s each time.
+var readersMemo struct {
+	sync.Mutex
+	root    string
+	tracked []string
+	out     []*reader
+}
+
+// readers returns one *reader per tracked test file that reads repo paths. The
+// readers are shared between callers: do not modify them (the mutants replace
+// map entries with fresh readers instead).
 func readers(t *testing.T, root string, tracked []string) []*reader {
+	t.Helper()
+	readersMemo.Lock()
+	defer readersMemo.Unlock()
+	if readersMemo.out != nil && readersMemo.root == root && slices.Equal(readersMemo.tracked, tracked) {
+		return slices.Clone(readersMemo.out)
+	}
+	out := scanReaders(t, root, tracked)
+	readersMemo.root, readersMemo.tracked, readersMemo.out = root, slices.Clone(tracked), out
+	return slices.Clone(out)
+}
+
+func scanReaders(t *testing.T, root string, tracked []string) []*reader {
 	t.Helper()
 	var out []*reader
 	ix := newIndex(tracked)

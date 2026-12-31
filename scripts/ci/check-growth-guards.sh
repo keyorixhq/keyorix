@@ -21,8 +21,17 @@
 # not move when a generator runs; the file count does rise when people add yet
 # another file to a package that is already the dumping ground.
 #
-# When growth is intended: edit that package's row in growth-ceilings.tsv, in the PR
-# that causes it, and replace the reason. Do not raise it silently. Better: split the package.
+# Rows live as one-row fragments in growth-ceilings.d/ (LEDGER-HOT-FILES-1, same dual-read as
+# docs/review-coverage.tsv): the loader reads growth-ceilings.tsv (the header and the *default
+# row) PLUS every growth-ceilings.d/*.tsv, a package that appears twice fails, and a fragment
+# is named after its package with '/' -> '__' (internal/core -> internal__core.tsv). Two PRs
+# that change two packages no longer touch one file. The ratchet compares the merged rows by
+# package, so it judges a raised fragment against the same package at the base ref, wherever
+# the base kept it.
+#
+# When growth is intended: edit that package's fragment (scripts/ci/growth-ceilings.d/<pkg with
+# '/' -> '__'>.tsv; a new package adds a new fragment), in the PR that causes it, and replace
+# the reason. Do not raise it silently. Better: split the package.
 #
 #   scripts/ci/check-growth-guards.sh              # check against the ceilings
 #   scripts/ci/check-growth-guards.sh --ratchet [REF]  # also: a raised ceiling needs a new reason (REF default origin/main)
@@ -38,6 +47,23 @@ root="$(cd "$here/../.." && pwd)"
 measure="$here/growth_measure.py"
 ceilings="${GROWTH_CEILINGS:-$here/growth-ceilings.tsv}"
 rel_ceilings="scripts/ci/growth-ceilings.tsv"
+rel_fragments="scripts/ci/growth-ceilings.d"
+
+# materialize_base ROOT REF DIR: write the flat file and every fragment of REF into DIR
+# (growth-ceilings.tsv + growth-ceilings.d/), so the loader reads the base the same way it
+# reads the tree. Returns 1 when REF has no ceilings file (first introduction), 2 when git
+# cannot read it.
+materialize_base() {
+  local r="$1" ref="$2" dir="$3" f
+  git -C "$r" cat-file -e "$ref:$rel_ceilings" 2>/dev/null || return 1
+  git -C "$r" show "$ref:$rel_ceilings" >"$dir/growth-ceilings.tsv" || return 2
+  mkdir -p "$dir/growth-ceilings.d" || return 2
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    git -C "$r" show "$ref:$f" >"$dir/growth-ceilings.d/$(basename "$f")" || return 2
+  done < <(git -C "$r" ls-tree -r --name-only "$ref" -- "$rel_fragments/")
+  return 0
+}
 
 run_check() { # ceilings_file [base_ceilings_file]
   if [ -n "${2:-}" ]; then
@@ -69,7 +95,7 @@ growth-guards FAILED: a package outgrew its ceiling (lines above say which, by h
 What to do next:
   1. Split the package: move the new code into a new sub-package, or a leaf package
      with a narrow interface, instead of adding to the one that is already big/central.
-  2. If the growth is intended, edit the package's row in $rel_ceilings in this PR:
+  2. If the growth is intended, edit the package's fragment in $rel_fragments/ in this PR:
      new number AND a new reason (a raised ceiling with the old reason fails --ratchet).
   3. Rule and numbers: docs/ARCHITECTURE.md, "Growth ceilings".
 EOT
@@ -89,17 +115,19 @@ case "${1:-}" in
       echo "growth-guards ERROR: ref $ref not found (fetch it; use fetch-depth: 0)" >&2
       exit 2
     fi
-    base_file="$(mktemp "${TMPDIR:-/tmp}/growth-base.XXXXXX")"
-    trap 'rm -f "$base_file"' EXIT
-    base="$base_file"
-    if git -C "$root" cat-file -e "$ref:$rel_ceilings" 2>/dev/null; then
-      git -C "$root" show "$ref:$rel_ceilings" >"$base_file" ||
-        { echo "growth-guards ERROR: cannot read $rel_ceilings at $ref" >&2; exit 2; }
-    else
+    base_dir="$(mktemp -d "${TMPDIR:-/tmp}/growth-base.XXXXXX")"
+    trap 'rm -rf "$base_dir"' EXIT
+    base="$base_dir/growth-ceilings.tsv"
+    mrc=0
+    materialize_base "$root" "$ref" "$base_dir" || mrc=$?
+    if [ "$mrc" -eq 2 ]; then
+      echo "growth-guards ERROR: cannot read $rel_ceilings or $rel_fragments/ at $ref" >&2
+      exit 2
+    elif [ "$mrc" -eq 1 ]; then
       echo "growth-guards: $ref has no $rel_ceilings (first introduction): ratchet comparison skipped, ceilings still checked" >&2
       base=""
     fi
-    echo "growth-guards: ratchet against ${base:+$ref}${base:-nothing} (measuring, a few seconds)" >&2
+    echo "growth-guards: ratchet against ${base:+$ref (flat file + fragments)}${base:-nothing} (measuring, a few seconds)" >&2
     rc=0
     out="$(run_check "$ceilings" "$base")" || rc=$?
     verdict "$rc" "$out"
@@ -190,9 +218,84 @@ with open(out,"w") as f:
       rc=0; out="$("$0" --ratchet "$first" 2>&1)" || rc=$?
       { [ "$rc" -eq 0 ] && grep -q "first introduction" <<<"$out"; } || fail "a ratchet ref without the file did not skip with a note (rc=$rc): $out"
     fi
+    # ---- fragments (growth-ceilings.d/): dual-read, duplicate keys, ratchet per fragment ----
+    # split FLAT DIR: DIR/growth-ceilings.tsv keeps the header and the *default row, every other
+    # row becomes DIR/growth-ceilings.d/<pkg with '/' -> '__'>.tsv, byte for byte.
+    split() {
+      mkdir -p "$2/growth-ceilings.d"
+      python3 -I -c '
+import os,sys
+flat,d=sys.argv[1:3]
+keep=[]
+for line in open(flat,encoding="utf-8").read().splitlines(True):
+    key=line.split("\t")[0]
+    if line.startswith("#") or not line.strip() or key in ("package","*default"):
+        keep.append(line); continue
+    open(os.path.join(d,"growth-ceilings.d",key.replace("/","__")+".tsv"),"w",encoding="utf-8").write(line)
+open(os.path.join(d,"growth-ceilings.tsv"),"w",encoding="utf-8").writelines(keep)
+' "$1" "$2"
+    }
+    split "$work/exact.tsv" "$work/split"
+    nfrag="$(find "$work/split/growth-ceilings.d" -name '*.tsv' | wc -l | tr -d ' ')"
+    [ "$nfrag" -gt 10 ] || fail "the split copy has only $nfrag fragments"
+    # dual-read: the same rows split into fragments give the same verdict and the same row count
+    flat_out="$(run_check "$work/exact.tsv")" || fail "flat copy failed"
+    split_out="$(run_check "$work/split/growth-ceilings.tsv")" || fail "the same rows split into $nfrag fragments failed: $split_out"
+    [ "$flat_out" = "$split_out" ] || fail "flat and split copies print different results: [$flat_out] vs [$split_out]"
+    # a fragment is read: lowering one fragment below the real value is red and names the fragment
+    cp -R "$work/split" "$work/split-red"
+    printf '%s\t%s\t%s\tself-test\n' "$pkg_f" "$((worst_f - 1))" "$worst_d" >"$work/split-red/growth-ceilings.d/${pkg_f//\//__}.tsv"
+    if out="$(run_check "$work/split-red/growth-ceilings.tsv")"; then fail "a fragment ceiling one below the real value did not fail"; fi
+    grep -q "^FAIL $pkg_f: $worst_f non-test .go files, ceiling $((worst_f - 1)) from its row" <<<"$out" ||
+      fail "a lowered fragment did not fail for $pkg_f: $out"
+    grep -q "growth-ceilings.d/${pkg_f//\//__}.tsv" <<<"$out" || fail "the failure does not name the fragment to edit: $out"
+    # duplicate key: the same package in the flat file and in a fragment is a tool failure (exit 2), never green
+    cp -R "$work/split" "$work/dup-flat"
+    printf '%s\t%s\t%s\tself-test\n' "$pkg_f" "$worst_f" "$worst_d" >>"$work/dup-flat/growth-ceilings.tsv"
+    rc=0; out="$(run_check "$work/dup-flat/growth-ceilings.tsv" 2>&1)" || rc=$?
+    { [ "$rc" -eq 2 ] && grep -q "$pkg_f appears twice" <<<"$out"; } || fail "a package in the flat file and a fragment was accepted (rc=$rc): $out"
+    # ...a second fragment for the same package under another name is rejected too (no fragment shadows another)
+    cp -R "$work/split" "$work/dup-frag"
+    cp "$work/split/growth-ceilings.d/${pkg_f//\//__}.tsv" "$work/dup-frag/growth-ceilings.d/copy.tsv"
+    rc=0; out="$(run_check "$work/dup-frag/growth-ceilings.tsv" 2>&1)" || rc=$?
+    { [ "$rc" -eq 2 ] && grep -q "must be named ${pkg_f//\//__}.tsv" <<<"$out"; } || fail "a second fragment for one package was accepted (rc=$rc): $out"
+    # a fragment holds exactly one row; the *default row stays in the flat file
+    cp -R "$work/split" "$work/two-rows"
+    printf 'internal/growth-selftest-gone\t1\t1\tself-test\n' >>"$work/two-rows/growth-ceilings.d/${pkg_f//\//__}.tsv"
+    rc=0; out="$(run_check "$work/two-rows/growth-ceilings.tsv" 2>&1)" || rc=$?
+    { [ "$rc" -eq 2 ] && grep -q "exactly one row" <<<"$out"; } || fail "a two-row fragment was accepted (rc=$rc): $out"
+    cp -R "$work/split" "$work/def-frag"
+    printf '*default\t99\t99\tself-test\n' >"$work/def-frag/growth-ceilings.d/default.tsv"
+    rc=0; out="$(run_check "$work/def-frag/growth-ceilings.tsv" 2>&1)" || rc=$?
+    { [ "$rc" -eq 2 ] && grep -q "stays in" <<<"$out"; } || fail "a *default fragment was accepted (rc=$rc): $out"
+    # ratchet on a fragment: raising it with the old reason is red, with a new reason green, and moving
+    # every row from the flat file into its fragment unchanged is green
+    split "$work/base.tsv" "$work/split-base"
+    if out="$(run_check "$work/split/growth-ceilings.tsv" "$work/split-base/growth-ceilings.tsv")"; then fail "a raised fragment with an unchanged reason passed the ratchet"; fi
+    grep -q "^FAIL $pkg_f: ceiling raised (max_files $((worst_f - 1)) -> $worst_f) but the reason column is unchanged" <<<"$out" ||
+      fail "fragment ratchet failure does not name the package and the raise: $out"
+    split "$work/reasoned.tsv" "$work/split-reasoned"
+    run_check "$work/split-reasoned/growth-ceilings.tsv" "$work/split-base/growth-ceilings.tsv" >/dev/null || fail "a raised fragment with a new reason failed the ratchet"
+    run_check "$work/split/growth-ceilings.tsv" "$work/exact.tsv" >/dev/null || fail "moving every row from the flat file into fragments unchanged failed the ratchet"
+    # the base is read from git the same way: a throwaway repo whose commit holds the flat file and the fragments
+    gitroot="$work/gitroot"
+    mkdir -p "$gitroot/scripts/ci"
+    cp -R "$work/split-base/growth-ceilings.d" "$gitroot/scripts/ci/growth-ceilings.d"
+    cp "$work/split-base/growth-ceilings.tsv" "$gitroot/scripts/ci/growth-ceilings.tsv"
+    git -C "$gitroot" init -q || fail "git init in the scratch dir failed"
+    git -C "$gitroot" add scripts
+    git -C "$gitroot" -c user.name=selftest -c user.email=selftest@example.invalid -c commit.gpgsign=false commit -q -m base || fail "scratch commit failed"
+    mkdir -p "$work/mat"
+    materialize_base "$gitroot" HEAD "$work/mat" || fail "materialize_base failed on a ref that has the ceilings"
+    if run_check "$work/split/growth-ceilings.tsv" "$work/mat/growth-ceilings.tsv" >/dev/null; then fail "a base read from git did not catch the raised fragment"; fi
+    run_check "$work/split-reasoned/growth-ceilings.tsv" "$work/mat/growth-ceilings.tsv" >/dev/null || fail "a base read from git rejected a raise with a new reason"
+    git -C "$gitroot" rm -q -r --cached scripts
+    git -C "$gitroot" -c user.name=selftest -c user.email=selftest@example.invalid -c commit.gpgsign=false commit -q -m empty || fail "scratch commit 2 failed"
+    mrc=0; materialize_base "$gitroot" HEAD "$work/mat" || mrc=$?
+    [ "$mrc" -eq 1 ] || fail "materialize_base on a ref without the file returned $mrc, want 1 (first introduction)"
     # the real file: green on this tree and every row has a reason (load_ceilings enforces it)
     run_check "$ceilings" >/dev/null || fail "the real $rel_ceilings is red on this tree"
-    echo "growth-guards self-test OK: red one below the real maximum (files $worst_f in $pkg_f, dependents $worst_d in $pkg_d), red for a small package over its own row, *default fallback, malformed file rejected (exit 2), ratchet red without a new reason and for a deleted row, unknown ratchet ref exit 2, green at max and on the real ceilings file"
+    echo "growth-guards self-test OK: red one below the real maximum (files $worst_f in $pkg_f, dependents $worst_d in $pkg_d), red for a small package over its own row, *default fallback, malformed file rejected (exit 2), ratchet red without a new reason and for a deleted row, unknown ratchet ref exit 2, fragments read like flat rows, a duplicate package or a malformed fragment rejected (exit 2), ratchet per fragment and against a base read from git, green at max and on the real ceilings file"
     exit 0
     ;;
   "") ;;

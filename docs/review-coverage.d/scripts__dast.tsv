@@ -1,0 +1,1 @@
+scripts/dast	none	-	test-only package: release_archive_checksums_test.go runs check-release-archive-checksums.sh over the repo Dockerfiles (no non-test Go code)	test-helper
