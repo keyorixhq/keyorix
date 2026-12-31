@@ -349,7 +349,7 @@ func run(cfg config) int {
 // it is a keyorix module; any other local replacement is an error (its code is ours to
 // vet, but this tool would silently compare the wrong version).
 func directDeps(path, label string) ([]dep, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- CI-only tool: a shipped module's go.mod under -root
 	if err != nil {
 		return nil, err
 	}
@@ -726,7 +726,7 @@ func readExceptions(dir string) ([]*exception, error) {
 		if !strings.HasSuffix(name, ".tsv") {
 			return nil, fmt.Errorf("%s: only <GHSA-ID>.tsv files and README.md belong here", file)
 		}
-		f, err := os.Open(file)
+		f, err := os.Open(file) // #nosec G304 -- CI-only tool: entry of the -exceptions directory
 		if err != nil {
 			return nil, err
 		}
