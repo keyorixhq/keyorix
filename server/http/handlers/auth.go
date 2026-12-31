@@ -554,10 +554,14 @@ func (h *AuthHandler) ConsumeSetup(w http.ResponseWriter, r *http.Request) {
 			return
 		case errors.Is(err, core.ErrSetupPostVerdict):
 			// The token was valid; a storage fault (or a refused audit row)
-			// refused the consume: the link is live and the password unchanged,
-			// though commit 1's credential revocation may stand (#4718). Charged
-			// and answered like a dead link, so the response never confirms the
-			// token.
+			// refused the consume. Usually the link is live and the password
+			// unchanged, though commit 1's credential revocation may stand (#4718).
+			// Not always: the grant may have committed with its session undelivered
+			// (core.ErrSetupAppliedSessionUndelivered: link spent, new password set)
+			// or its outcome may be unknown (core.ErrSetupOutcomeUnknown: either
+			// state). LogSetupConsumeError words the audit row per sentinel; the
+			// client cannot tell them apart. Charged and answered like a dead link,
+			// so the response never confirms the token.
 			goSafe(func() { h.coreService.LogSetupConsumeError(context.Background(), ip, err) }) // #nosec G118
 		case errors.Is(err, core.ErrInvitationAcceptedSignInFailed):
 			// #4409 shape 2: the invitation accept committed (account, grants,
