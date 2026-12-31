@@ -1,0 +1,1 @@
+server/admin	91	3	raised 90 to measured 91 files: csrf_rotate_key.go adds the rotate-csrf-key command beside the other offline admin commands; it uses the package's unexported admin command, database lock and audit helpers, so it cannot be a sub-package; no file headroom (previous: 89 to 90 for encryption_cleanup_old_keys.go, 86 to 89 for PRs #6203 and #6200)
