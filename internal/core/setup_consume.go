@@ -16,6 +16,7 @@ import (
 	"log"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/keyorixhq/keyorix/internal/kdfmeter"
 
@@ -40,6 +41,21 @@ var ErrInvalidSetupPassword = errors.New("invalid password")
 // the transport answers it exactly like a dead token (the response must not say
 // the token was valid) and audits setup_token.consume_error for an operator.
 var ErrSetupPostVerdict = errors.New("setup consume failed after the token was validated")
+
+// ErrSetupAppliedSessionUndelivered is wrapped with ErrSetupPostVerdict when the
+// password-setup grant committed although its transaction reported an error, and
+// the request was gone by the time that was read back: the link is spent and the
+// new password is set, but the session it minted was never delivered and was
+// deleted (sessionWriteOutcome). Nobody is left to receive the answer; the error
+// exists so the server-side record says "applied", never "not applied".
+var ErrSetupAppliedSessionUndelivered = errors.New("setup consume applied the new password, but its session was not delivered and was deleted")
+
+// ErrSetupOutcomeUnknown is wrapped with ErrSetupPostVerdict when the
+// password-setup grant transaction reported an error and the read-back that
+// would tell whether it committed failed too: the new password may or may not
+// be set and the link may or may not be spent. The session (or MFA challenge)
+// is never delivered; auth.undelivered_session_unresolved records the doubt.
+var ErrSetupOutcomeUnknown = errors.New("setup consume failed, and whether the new password was applied is unknown")
 
 // setupRefusal marks a setup-link refusal with its reason for LogSetupConsumeFailure, which
 // names the reason in fixed words from the errSetupRefused* sentinel (errors.Is) and never
@@ -406,12 +422,29 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		// exactly when everything else committed with it, its audit rows included:
 		// then the consume succeeded and is delivered, never reported as failed over
 		// a spent link and a live, undelivered session.
-		if !c.setupConsumeLanded(ctx, user.ID, ip, session, challengeRow, err) {
+		// The error says which of the three it was, and only what is true of it.
+		landing, delivered := c.setupConsumeLanded(ctx, user.ID, ip, session, challengeRow, err)
+		switch {
+		case delivered:
+			c.flushDeliveredAudit(err)
+		case landing == writeLanded:
+			// Committed, but the client left first and the session was deleted
+			// (its audit rows were flushed by the read-back). The grant stands, so
+			// its after-commit steps run, on undoContext: the request is gone.
+			uctx, cancel := undoContext(ctx)
+			defer cancel()
+			c.afterSetupGrant(uctx, user.ID, string(hash), now, revokedPATs, ev)
+			return nil, fmt.Errorf("%w: %w: %w", ErrSetupPostVerdict, ErrSetupAppliedSessionUndelivered, err)
+		case landing == writeLandingUnknown:
+			// Over-evict, as after commit 1's unacknowledged revocation: commit 2's
+			// re-sweep may have revoked credentials still in the auth cache.
+			c.evictUserTokenCache(user.ID)
+			return nil, fmt.Errorf("%w: %w: %w", ErrSetupPostVerdict, ErrSetupOutcomeUnknown, err)
+		default:
 			return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, &PartialMutationError{
 				Applied: "credential revocation", NotApplied: "new password and sign-in", Err: err,
 			})
 		}
-		c.flushDeliveredAudit(err)
 	}
 	user.PasswordHash = string(hash)
 	user.PasswordChangedAt = &now
@@ -419,16 +452,7 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 	user.UpdatedAt = now
 
 	// Committed. Nothing below can report a failure.
-	c.invalidateTokenCache(revokedPATs...)
-	c.evictSessionsAndAudit(ctx, user.ID, ev, evictTombstone, "setup consume")
-	if c.passwordPolicy.HistoryCount > 0 {
-		besteffort.Run(ctx, "setup_consume.AddPasswordHistory", func() error {
-			return c.storage.AddPasswordHistory(ctx, user.ID, string(hash), now)
-		})
-		besteffort.Run(ctx, "setup_consume.PrunePasswordHistory", func() error {
-			return c.storage.PrunePasswordHistory(ctx, user.ID, c.passwordPolicy.HistoryCount)
-		})
-	}
+	c.afterSetupGrant(ctx, user.ID, string(hash), now, revokedPATs, ev)
 	if secondFactor {
 		return &SetupConsumeResult{User: user, MFAChallenge: challenge}, ErrMFARequired
 	}
@@ -444,38 +468,65 @@ var errSetupTokenAlreadyUsed = errors.New("setup token already used")
 // so the transaction owes no audit row.
 var errInvitationAcceptRaceLost = errors.New("invitation is no longer pending")
 
-// setupConsumeLanded reports whether completePasswordSetup's transaction
-// committed although it returned txErr, by reading back the one row the call
-// built: the session by its token (sessionWriteLanded, which also replaces
-// *session with the stored row) or the MFA challenge by its hash. Panic-safe; a
-// lookup that fails is audited as auth.undelivered_session_unresolved and
-// answered "not landed", so the caller keeps failing closed.
-func (c *KeyorixCore) setupConsumeLanded(ctx context.Context, userID uint, ip string, session *models.Session, challenge *models.MFAChallenge, txErr error) bool {
+// afterSetupGrant runs the steps that follow a committed password-setup grant:
+// evict what commit 2's re-sweep revoked from the auth cache and record the new
+// password in the history. Best-effort; nothing in it can report a failure.
+func (c *KeyorixCore) afterSetupGrant(ctx context.Context, userID uint, hash string, now time.Time, revokedPATs []string, ev sessionEvictions) {
+	c.invalidateTokenCache(revokedPATs...)
+	c.evictSessionsAndAudit(ctx, userID, ev, evictTombstone, "setup consume")
+	if c.passwordPolicy.HistoryCount > 0 {
+		besteffort.Run(ctx, "setup_consume.AddPasswordHistory", func() error {
+			return c.storage.AddPasswordHistory(ctx, userID, hash, now)
+		})
+		besteffort.Run(ctx, "setup_consume.PrunePasswordHistory", func() error {
+			return c.storage.PrunePasswordHistory(ctx, userID, c.passwordPolicy.HistoryCount)
+		})
+	}
+}
+
+// setupConsumeLanded reads back whether completePasswordSetup's transaction
+// committed although it returned txErr, by looking up the one row the call
+// built: the session by its token (sessionWriteOutcome, which also replaces
+// *session with the stored row) or the MFA challenge by its hash. The
+// transaction is all-or-nothing, so the row's landing is the grant's:
+//   - writeLanded, delivered: committed and answered as a success.
+//   - writeLanded, not delivered: committed, but the request was gone and the
+//     session was deleted as undelivered; the new password stands.
+//   - writeNotLanded: nothing of the grant committed.
+//   - writeLandingUnknown: the lookup failed (audited as
+//     auth.undelivered_session_unresolved); the caller fails closed and must
+//     not claim either outcome.
+//
+// Panic-safe: a panicking lookup is writeLandingUnknown.
+func (c *KeyorixCore) setupConsumeLanded(ctx context.Context, userID uint, ip string, session *models.Session, challenge *models.MFAChallenge, txErr error) (landing writeLanding, delivered bool) {
 	if challenge == nil {
-		row := c.sessionWriteLanded(ctx, session.SessionToken, userID, ip, "setup consume", txErr)
+		row, landing := c.sessionWriteOutcome(ctx, session.SessionToken, userID, ip, "setup consume", txErr)
 		if row == nil {
-			return false
+			return landing, false
 		}
 		*session = *row
-		return true
+		return writeLanded, true
 	}
-	landed := false
+	// An MFA challenge grants nothing by itself (the second factor is still
+	// owed), so a landed one is answered as delivered on the request context.
+	landing = writeLandingUnknown
 	uid := userID
 	besteffort.Run(ctx, "setup_consume.challengeLanded", func() error {
 		got, err := c.storage.GetActiveMFAChallenge(ctx, challenge.TokenHash, c.now())
 		if err == nil && got != nil {
-			landed = true
+			landing = writeLanded
 			return nil
 		}
-		if err != nil && !credentialRowGone(err) {
-			log.Printf("SECURITY: setup consume for user %d failed (%v), and whether its MFA challenge was written could not be checked: %v", userID, txErr, err)
-			c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
-				fmt.Sprintf("setup consume for user %d failed, and whether its MFA challenge was written could not be checked", userID))
-			return err
+		if err == nil || credentialRowGone(err) {
+			landing = writeNotLanded
+			return nil
 		}
-		return nil
+		log.Printf("SECURITY: setup consume for user %d failed (%v), and whether its MFA challenge was written could not be checked: %v", userID, txErr, err)
+		c.writeAuditEventFailed(ctx, EventUndeliveredSessionUnresolved, &uid, nil, ip,
+			fmt.Sprintf("setup consume for user %d failed, and whether its MFA challenge was written could not be checked", userID))
+		return err
 	})
-	return landed
+	return landing, landing == writeLanded
 }
 
 // completeInvitationAccept handles invitation_accept: lazily create the invited

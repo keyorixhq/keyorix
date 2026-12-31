@@ -11,7 +11,9 @@ var rootCmd = &cobra.Command{
 	Short: "Command-line client for the Keyorix secrets manager",
 	Long: `keyorix is the Keyorix CLI. It talks to a Keyorix server exclusively over the REST API; it has no local database mode. Host-side operations (config/keys/database setup, encryption key rotation) are "keyorix-server admin", a separate command.
 
-` + exitCodesHelp,
+` + exitCodesHelp + `
+
+` + retryHelp,
 	Version: cliversion.Version,
 	// main() prints the error once ("Error: ..."); cobra must not print it a
 	// second time (#2938).
@@ -21,6 +23,18 @@ var rootCmd = &cobra.Command{
 	// usage problem and the flags block would bury the message (#2938).
 	PersistentPreRunE: rootPreRun,
 }
+
+// retryHelp is the root help text for the wait-and-retry in cli/internal/apiclient/retry.go.
+const retryHelp = `When the server is busy:
+  The CLI waits and sends the request again when the server answers 429 (too many requests),
+  or 503 with a Retry-After header, at most 3 times, at most 20 s per wait and 30 s in all.
+  It honours Retry-After (seconds or a date) and adds a little jitter. Each wait is announced
+  on stderr with its length; stdout is not touched. Ctrl-C ends a wait at once. A request that
+  changes something is repeated after a 503 only when the server refused it before running it
+  (an authorization or authentication lookup failure); a storage 503 is not repeated, because
+  the change may have landed. Login, MFA and password calls are never repeated. When the
+  retries run out, the last answer is reported as before and the exit code is the same. For
+  scripts that must fail at once, set KEYORIX_NO_RETRY=1.`
 
 // Execute runs the root command. Called from main().
 func Execute() error {

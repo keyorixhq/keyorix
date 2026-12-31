@@ -56,11 +56,12 @@ func NewHardenedHTTPClient() *http.Client {
 }
 
 // hardenedTransport is the one transport stack every client in this CLI is built on, in all
-// three trust modes (system roots, a CA file, a pinned CA): the response-size cap outside, the
-// server API version signal (version_signal.go) inside it. TestEveryHTTPClientUsesHardenedTransport
-// fails if a client or a Transport assignment in this package bypasses it.
+// three trust modes (system roots, a CA file, a pinned CA): the wait-and-retry on 429/503
+// (retry.go) outermost, then the response-size cap, then the server API version signal
+// (version_signal.go). TestEveryHTTPClientUsesHardenedTransport fails if a client or a
+// Transport assignment in this package bypasses it.
 func hardenedTransport(base http.RoundTripper) http.RoundTripper {
-	return &cappingTransport{base: &versionSignalTransport{base: base}}
+	return &retryTransport{base: &cappingTransport{base: &versionSignalTransport{base: base}}}
 }
 
 // refuseRedirect matches the old CLI's internal/cli/common.refuseRemoteClientRedirect: a

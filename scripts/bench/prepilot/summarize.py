@@ -12,9 +12,13 @@ Method (README.md, "Decision rule"):
 - A/A noise of a question: the largest |median(aa/base) - 1| over all its
   (workload, clients) blocks, for throughput and for p99 separately.
 - A block QUALIFIES when throughput gain > 5 % and > the throughput noise,
-  with p99 not worse (p99 ratio - 1 <= the p99 noise) and errors <= 1 %.
+  with p99 not worse (p99 ratio - 1 <= the p99 noise) and no error excess.
 - A block REGRESSES when throughput falls by more than max(5 %, noise), or
-  p99 rises by more than max(5 %, p99 noise), or errors > 1 %.
+  p99 rises by more than max(5 %, p99 noise), or it has an error excess:
+  errors > 1 % AND the paired excess over the baseline (median of arm - base
+  error rate over the repetitions) > max(1 %, the A/A error noise). Errors
+  the baseline has as well (BENCH-429-1: 429s from the server itself) are
+  shown in the base row and do not count against an arm.
 - Lever verdict: ADOPT when at least one block qualifies and none regresses;
   otherwise KEEP the current default. Among several adoptable pool sizes
   the one with the largest median gain wins.
@@ -71,9 +75,17 @@ def main():
 
         tp_noise = max((abs(med(ratios(b, "aa", "throughput_rps")) - 1) for b in blocks if ratios(b, "aa", "throughput_rps")), default=float("nan"))
         p99_noise = max((abs(med(ratios(b, "aa", "p99_ms")) - 1) for b in blocks if ratios(b, "aa", "p99_ms")), default=float("nan"))
+
+        def err_excess(blk, arm):
+            base = blocks[blk].get("base", {})
+            other = blocks[blk].get(arm, {})
+            return med([other[r]["err_rate"] - base[r]["err_rate"] for r in other if r in base])
+
+        err_noise = max((abs(err_excess(b, "aa")) for b in blocks if blocks[b].get("aa")), default=0.0)
         arms = sorted({a for b in blocks.values() for a in b} - {"base", "aa"})
         md += [f"## Question `{q}`", "",
-               f"A/A noise (largest |aa/base - 1| over the blocks): throughput {tp_noise*100:.1f} %, p99 {p99_noise*100:.1f} %.", ""]
+               f"A/A noise (largest |aa/base - 1| over the blocks): throughput {tp_noise*100:.1f} %, p99 {p99_noise*100:.1f} %, "
+               f"error rate {err_noise*100:.2f} points.", ""]
         if tp_noise != tp_noise or tp_noise > 0.10:
             md += [f"**Warning:** A/A noise is {tp_noise*100:.1f} %: the machine is too noisy (or too few repetitions) for a 5 % decision; treat every verdict below as KEEP.", ""]
 
@@ -97,7 +109,9 @@ def main():
                 state = ""
                 if arm not in ("base", "aa"):
                     gain, p99d = tpr - 1, p99r - 1
-                    if err > MAX_ERR or gain < -max(MIN_GAIN, tp_noise) or p99d > max(MIN_GAIN, p99_noise):
+                    excess = err_excess(blk, arm)
+                    bad_err = err > MAX_ERR and not excess <= max(MAX_ERR, err_noise)  # nan (no pairs) counts as bad
+                    if bad_err or gain < -max(MIN_GAIN, tp_noise) or p99d > max(MIN_GAIN, p99_noise):
                         state = "REGRESSES"
                     elif gain > MIN_GAIN and gain > tp_noise and p99d <= p99_noise:
                         state = "QUALIFIES"
