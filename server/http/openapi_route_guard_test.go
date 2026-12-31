@@ -353,7 +353,7 @@ func ogParseSpec(t testing.TB) (ops []ogOperation, problems []string) {
 
 // implicitSecurityMax is the size of ogImplicitSecurity; like pendingMax it may
 // only be lowered.
-const implicitSecurityMax = 11
+const implicitSecurityMax = 10
 
 // ogImplicitSecurity lists the public operations that predate the explicit
 // security statement rule and still carry no `security:` key. Each is public in
@@ -361,7 +361,6 @@ const implicitSecurityMax = 11
 // row and lower implicitSecurityMax. The list may only shrink.
 var ogImplicitSecurity = map[string]bool{
 	"GET /api/v1/version":       true,
-	"GET /auth/setup/{}":        true,
 	"GET /health":               true,
 	"GET /metrics":              true,
 	"POST /auth/login":          true,

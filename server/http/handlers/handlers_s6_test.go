@@ -287,19 +287,19 @@ func TestAuthHandler_Login_RateLimit_S6(t *testing.T) {
 	assert.True(t, w.Code == http.StatusTooManyRequests || w.Code == http.StatusUnauthorized)
 }
 
-func TestAuthHandler_GetSetupToken_Missing_S6(t *testing.T) {
+func TestAuthHandler_DescribeSetup_Missing_S6(t *testing.T) {
 	h := newAuthHandlerS6(t)
-	req := withChiParam(httptest.NewRequest(http.MethodGet, "/", nil), "token", "")
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`))
 	w := httptest.NewRecorder()
-	h.GetSetupToken(w, req)
+	h.DescribeSetup(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestAuthHandler_GetSetupToken_Invalid_S6(t *testing.T) {
+func TestAuthHandler_DescribeSetup_Invalid_S6(t *testing.T) {
 	h := newAuthHandlerS6(t)
-	req := withChiParam(httptest.NewRequest(http.MethodGet, "/", nil), "token", "not-a-real-token")
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"token":"not-a-real-token"}`))
 	w := httptest.NewRecorder()
-	h.GetSetupToken(w, req)
+	h.DescribeSetup(w, req)
 	assert.Equal(t, http.StatusGone, w.Code)
 }
 

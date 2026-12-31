@@ -133,7 +133,7 @@ function App() {
                         }
                     />
 
-                    <Route path="/auth/setup/:token" element={<SetupPage />} />
+                    <Route path="/setup" element={<SetupPage />} />
                     <Route path="/auth/sso/complete" element={<SSOCompletePage />} />
 
                     {/* Authenticated routes */}

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,31 +99,27 @@ func TestConsumeSetup_GenericError_S13(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// ── auth.go: GetSetupToken ────────────────────────────────────────────────────
+// ── auth.go: DescribeSetup ────────────────────────────────────────────────────
 
-// TestGetSetupToken_MissingParam_S13 verifies the 400 branch when no token
-// URL param is provided (chi.URLParam returns "").
-func TestGetSetupToken_MissingParam_S13(t *testing.T) {
+// TestDescribeSetup_MissingToken_S13 verifies the 400 branch when the body
+// carries no token.
+func TestDescribeSetup_MissingToken_S13(t *testing.T) {
 	cs := freshCoreS12(t)
 	h := NewAuthHandler(cs, false)
-	// No chi param set — URLParam("token") returns "".
-	req := httptest.NewRequest(http.MethodGet, "/auth/setup/", nil)
+	req := httptest.NewRequest(http.MethodPost, "/auth/setup/describe", strings.NewReader(`{}`))
 	w := httptest.NewRecorder()
-	h.GetSetupToken(w, req)
+	h.DescribeSetup(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-// TestGetSetupToken_InvalidToken_S13 verifies the 410 Gone branch when the
-// token is present in the URL param but unknown/expired.
-func TestGetSetupToken_InvalidToken_S13(t *testing.T) {
+// TestDescribeSetup_InvalidToken_S13 verifies the 410 Gone branch when the
+// token is present in the body but unknown/expired.
+func TestDescribeSetup_InvalidToken_S13(t *testing.T) {
 	cs := freshCoreS12(t)
 	h := NewAuthHandler(cs, false)
-	req := withChiParam(
-		httptest.NewRequest(http.MethodGet, "/auth/setup/dead-token", nil),
-		"token", "dead-token",
-	)
+	req := httptest.NewRequest(http.MethodPost, "/auth/setup/describe", strings.NewReader(`{"token":"dead-token"}`))
 	w := httptest.NewRecorder()
-	h.GetSetupToken(w, req)
+	h.DescribeSetup(w, req)
 	assert.Equal(t, http.StatusGone, w.Code)
 }
 
