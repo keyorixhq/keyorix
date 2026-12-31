@@ -956,6 +956,11 @@ type changePasswordRequestBody struct {
 	NewPassword     string `json:"new_password"`
 }
 
+// changePasswordAccountStateConflictMessage is the fixed 409 text of ChangePassword
+// when core.ErrUserAccountStateConflict refused the write: the transaction rolled
+// back, so the password is unchanged.
+const changePasswordAccountStateConflictMessage = "The account state changed while the password was being changed. The password was NOT changed."
+
 // ChangePassword handles POST /auth/change-password. On success the caller's other
 // sessions are dropped, but the current session (this bearer token) stays valid.
 func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -1002,6 +1007,14 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 			// nothing that came out of a password check reaches a log call.
 			log.Printf("ChangePassword: user %d: new password refused by policy", userCtx.UserID)
 			sendError(w, "BadRequest", msg, http.StatusBadRequest, nil)
+			return
+		}
+		if errors.Is(err, core.ErrUserAccountStateConflict) {
+			// A suspension or lock committed while the password write was in flight:
+			// the transaction rolled back, so the password is unchanged. Fixed
+			// wording, never the error text (it names the new state).
+			log.Printf("ChangePassword: user %d: account state changed during the write, password not changed", userCtx.UserID)
+			sendError(w, "Conflict", changePasswordAccountStateConflictMessage, http.StatusConflict, nil)
 			return
 		}
 		log.Printf("ChangePassword: user %d error: %v", userCtx.UserID, err)

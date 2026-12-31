@@ -1,0 +1,2 @@
+### Fixed
+- **`POST /auth/change-password` answers 409 when the account was suspended or locked while the password was being written.** The change rolled back, so the password was NOT changed; the answer was a 400 that carried generic error text. The 409 has fixed wording ("The account state changed while the password was being changed. The password was NOT changed.") and never echoes the error. `openapi.yaml` now lists the 409 on this route.
