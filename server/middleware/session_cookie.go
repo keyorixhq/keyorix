@@ -135,8 +135,26 @@ func ClearAdminSessionCookie(w http.ResponseWriter, secure bool) {
 
 // SSOBindCookieName carries the browser binding of an SSO / SAML login in flight:
 // its value is the stored login state, set at Begin and required at the callback /
-// ACS (login CSRF, see handlers/sso_binding.go).
+// ACS (login CSRF, see handlers/sso_binding.go). It is the plain-HTTP name; over
+// HTTPS the cookie is ssoBindHostCookieName. Setter and readers take the name from
+// SSOBindCookieNameFor, never from either constant.
 const SSOBindCookieName = "kx_sso_bind"
+
+// ssoBindHostCookieName is the HTTPS name. A browser accepts a "__Host-" cookie only
+// when it is Secure, has Path=/ and no Domain, so a sibling subdomain (which can set
+// a Domain cookie named kx_sso_bind for this host) cannot plant it. Browsers reject
+// the prefix on a non-Secure cookie, so plain HTTP keeps SSOBindCookieName.
+const ssoBindHostCookieName = "__Host-" + SSOBindCookieName
+
+// SSOBindCookieNameFor returns the binding cookie's name for a request whose shared
+// Secure decision (RequestIsHTTPS) is secure. Begin and the callback / ACS of one
+// login see the same decision, so they agree on the name.
+func SSOBindCookieNameFor(secure bool) string {
+	if secure {
+		return ssoBindHostCookieName
+	}
+	return SSOBindCookieName
+}
 
 // ssoBindMaxAge matches the lifetime of the stored state (core ssoStateTTL, 10 min).
 const ssoBindMaxAge = 10 * time.Minute
@@ -147,7 +165,7 @@ const ssoBindMaxAge = 10 * time.Minute
 // drop None without Secure); the OIDC callback is a top-level GET, which Lax covers.
 func SetSSOBindCookie(w http.ResponseWriter, value string, crossSitePost, secure bool) {
 	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is threaded from the request's TLS decision; hardcoding true would break local HTTP dev
-		Name:     SSOBindCookieName,
+		Name:     SSOBindCookieNameFor(secure),
 		Value:    value,
 		Path:     "/",
 		MaxAge:   int(ssoBindMaxAge / time.Second),
@@ -161,7 +179,7 @@ func SetSSOBindCookie(w http.ResponseWriter, value string, crossSitePost, secure
 // outcome. The attributes match SetSSOBindCookie so the browser replaces the cookie.
 func ClearSSOBindCookie(w http.ResponseWriter, crossSitePost, secure bool) {
 	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is threaded from the request's TLS decision
-		Name:     SSOBindCookieName,
+		Name:     SSOBindCookieNameFor(secure),
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,

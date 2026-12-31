@@ -33,6 +33,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/saml"
 	"github.com/keyorixhq/keyorix/internal/saml/samltest"
 	"github.com/keyorixhq/keyorix/internal/storage/models"
+	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
 const (
@@ -257,7 +258,7 @@ func init() {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			// The browser that began the login holds the binding cookie (BeginSAML sets it
 			// with the RelayState as its value); this op plays that browser.
-			req.AddCookie(&http.Cookie{Name: "kx_sso_bind", Value: st.relayState})
+			req.AddCookie(&http.Cookie{Name: middleware.SSOBindCookieNameFor(false), Value: st.relayState}) // plain-HTTP test server
 			// CompleteSAML always 302s to the SPA completion page regardless of outcome
 			// (error vs success is signaled in the URL FRAGMENT, not the status code —
 			// mirrors CompleteSSO's identical redirectFragment pattern), and the
