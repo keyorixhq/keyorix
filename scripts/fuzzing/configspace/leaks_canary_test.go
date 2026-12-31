@@ -25,7 +25,9 @@ func TestLeaksCanary(t *testing.T) {
 		{"yaml field echo, key with '; '", "load: yaml: construct errors: line 1: field a; " + fuzzCanary + " not found in type config.Config", false},
 		{"value echo after a ';' key echo", "load: yaml: construct errors: line 1: field ;x not found in type config.Config; line 2: cannot construct !!str `" + fuzzCanary + "` into int", true},
 		{"value echo between two ';' key echoes", "load: yaml: construct errors: line 1: field ;a not found in type config.Config; line 2: cannot construct !!str `" + fuzzCanary + "` into int; line 3: field ;b not found in type config.Config", true},
-		{"value echo mentioning a field", "load: yaml: construct errors: line 2: cannot construct !!str `" + fuzzCanary + "` into field; line 3: field b not found in type config.Config", true},
+		{"value echo between an 'already set' entry and a key echo", "load: yaml: construct errors: line 1: field storage already set in type config.Config; line 2: cannot construct !!str `" + fuzzCanary + "` into int; line 3: field a b not found in type config.Config", true},
+		{"value text that looks like a field echo", "load: yaml: construct errors: line 3: cannot construct !!str `line 9: field " + fuzzCanary + "` into int; line 4: field a b not found in type config.Config", true},
+		{"value echo mentioning a field","load: yaml: construct errors: line 2: cannot construct !!str `" + fuzzCanary + "` into field; line 3: field b not found in type config.Config", true},
 	}
 	for _, c := range cases {
 		if got := leaksCanary(c.verdict); got != c.want {

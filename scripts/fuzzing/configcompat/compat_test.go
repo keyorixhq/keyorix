@@ -219,6 +219,15 @@ func TestKeyEcho_SemicolonKey(t *testing.T) {
 	if !leaksCanary(planted) {
 		t.Fatalf("red: value echo between two ';' key echoes masked: %s", planted)
 	}
+	// A match that would run past its own entry is left visible (fail closed).
+	for _, v := range []string{
+		"load: yaml: construct errors: line 1: field storage already set in type config.Config; line 2: cannot construct !!str `" + Canary + "` into int; line 3: field a b" + tail,
+		"load: yaml: construct errors: line 3: cannot construct !!str `line 9: field " + Canary + "` into int; line 4: field a b" + tail,
+	} {
+		if !leaksCanary(v) {
+			t.Fatalf("red: value echo swallowed by a key echo spanning entries: %s", v)
+		}
+	}
 }
 
 // TestI1Robust_JoinedConstructErrors drives the real loader into three "; "-joined

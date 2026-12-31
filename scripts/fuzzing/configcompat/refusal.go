@@ -23,13 +23,28 @@ const Canary = "cnrycompat0123456789"
 // The "field ... not found in type" branch is anchored on the "line N: " prefix
 // that yaml v4 puts on every construct error and ends at the FIRST " not found
 // in type X" (lazy). It allows any character in the key except a newline (spaces
-// and ';' included, e.g. "cnrycompat0123456789 000000000"), and it never reaches
-// past its own entry: yaml v4 joins several construct errors with "; ", and a
-// value echo between two key echoes starts a different "line N: " entry, so it
-// stays visible. A key that itself contains " not found in type" or a newline is
-// only partly masked, which fails closed. Same pattern as configspace's
-// unknownKeyEcho.
+// and ';' included, e.g. "cnrycompat0123456789 000000000"). The lazy match can
+// grow past its own entry (yaml v4 joins several construct errors with "; ", and
+// "field x already set in type T" has no " not found in type" terminator), so
+// maskKeyEchoes leaves a match that contains "; line N: " unmasked: a value echo
+// in another entry stays visible. A key that itself contains " not found in
+// type", "; line N: " or a newline is only partly masked or unmasked, which
+// fails closed. Same pattern as configspace's unknownKeyEcho.
 var keyEcho = regexp.MustCompile(`unknown key "[^"]*"|line \d+: field .+? not found in type [\w.]+`)
+
+// entryBoundary is the start of the next "; "-joined construct error.
+var entryBoundary = regexp.MustCompile(`; line \d+: `)
+
+// maskKeyEchoes replaces each key echo with repl, except a match that spans
+// another construct error, which stays visible.
+func maskKeyEchoes(s, repl string) string {
+	return keyEcho.ReplaceAllStringFunc(s, func(m string) string {
+		if entryBoundary.MatchString(m) {
+			return m
+		}
+		return repl
+	})
+}
 
 // namesAKey reports whether a refusal verdict names at least one key — i.e.
 // matches the masked refusal signature. A keyed file that is refused with a
@@ -40,7 +55,7 @@ func namesAKey(verdict string) bool {
 
 // leaksCanary reports whether verdict discloses the canary outside a key echo.
 func leaksCanary(verdict string) bool {
-	return strings.Contains(keyEcho.ReplaceAllString(verdict, "-"), Canary)
+	return strings.Contains(maskKeyEchoes(verdict, "-"), Canary)
 }
 
 // isRefusal reports whether a verdict string is a load/validate refusal (vs the
