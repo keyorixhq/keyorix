@@ -5,12 +5,16 @@
 FROM ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
 
 ARG NUCLEI_VERSION=3.11.0
+# SHA-256 of nuclei_${NUCLEI_VERSION}_linux_amd64.zip from the release's nuclei_${NUCLEI_VERSION}_checksums.txt.
+# Bump it together with NUCLEI_VERSION.
+ARG NUCLEI_SHA256=dc238d6040813e14fc30514dac5a2eb1b430c694f3ca99eee2a5097e55076283
 
 USER root
 RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends wget unzip \
     && wget -qO /tmp/nuclei.zip \
          "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" \
+    && echo "${NUCLEI_SHA256}  /tmp/nuclei.zip" | sha256sum -c - \
     && unzip /tmp/nuclei.zip nuclei -d /usr/local/bin/ \
     && chmod +x /usr/local/bin/nuclei \
     && rm -rf /tmp/nuclei.zip /var/lib/apt/lists/*
