@@ -56,6 +56,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/netutil"
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
@@ -492,7 +493,7 @@ func proxyIsModule(cfg config, cache map[string]bool) func(string) (bool, error)
 		url := fmt.Sprintf("%s/%s/@v/list", strings.TrimRight(cfg.proxy, "/"), esc)
 		resp, err := cfg.client.Get(url)
 		if err != nil {
-			return false, fmt.Errorf("module proxy: %w", err)
+			return false, fmt.Errorf("module proxy: %w", netutil.RedactErrorURLs(err))
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
@@ -502,7 +503,7 @@ func proxyIsModule(cfg config, cache map[string]bool) func(string) (bool, error)
 		case http.StatusNotFound, http.StatusGone:
 			cache[path] = false
 		default:
-			return false, fmt.Errorf("module proxy: HTTP %d from %s", resp.StatusCode, url)
+			return false, fmt.Errorf("module proxy: HTTP %d for %s/@v/list", resp.StatusCode, path)
 		}
 		return cache[path], nil
 	}
@@ -597,7 +598,7 @@ func repoFor(cfg config, d dep, cache map[string]string) (string, string, error)
 		} `json:"Origin"`
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
-		return "", "", fmt.Errorf("decoding %s: %w", url, err)
+		return "", "", fmt.Errorf("decoding the module proxy's .info for %s@%s: %w", d.path, d.version, err)
 	}
 	origin := ""
 	if info.Origin != nil {
@@ -642,7 +643,7 @@ func get(cfg config, url string, github bool) ([]byte, string, error) {
 	}
 	resp, err := cfg.client.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", netutil.RedactErrorURLs(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
@@ -657,7 +658,7 @@ func get(cfg config, url string, github bool) ([]byte, string, error) {
 		if resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.StatusCode == http.StatusTooManyRequests {
 			return nil, "", fmt.Errorf("%w (HTTP %d, X-RateLimit-Reset %s): %s", errRateLimited, resp.StatusCode, resp.Header.Get("X-RateLimit-Reset"), msg)
 		}
-		return nil, "", fmt.Errorf("HTTP %d from %s: %s", resp.StatusCode, url, msg)
+		return nil, "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
 	}
 	return body, resp.Header.Get("Link"), nil
 }
@@ -682,7 +683,7 @@ func fetchAdvisories(cfg config, repo string) ([]advisory, error) {
 		}
 		var advs []advisory
 		if err := json.Unmarshal(body, &advs); err != nil {
-			return nil, fmt.Errorf("decoding %s: %w", url, err)
+			return nil, fmt.Errorf("decoding page %d: %w", page+1, err)
 		}
 		all = append(all, advs...)
 		url = ""
