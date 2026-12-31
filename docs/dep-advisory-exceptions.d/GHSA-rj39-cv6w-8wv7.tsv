@@ -1,0 +1,1 @@
+GHSA-rj39-cv6w-8wv7	github.com/getkin/kin-openapi	2027-03-31	The package name is empty; the range is "v0.144.0" with patched v0.148.0, below go.mod v0.154.0. Delete when the advisory names a package.

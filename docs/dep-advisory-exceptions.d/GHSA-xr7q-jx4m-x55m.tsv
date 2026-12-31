@@ -1,0 +1,1 @@
+GHSA-xr7q-jx4m-x55m	google.golang.org/grpc	2027-03-31	The package name is empty; the range is the single version 1.64.0 (patched ">1.64.0"); go.mod has v1.85.0 (root) and v1.86.0-dev (migrate), neither is 1.64.0. Delete when the advisory names a package.

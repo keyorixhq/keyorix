@@ -301,6 +301,7 @@ func TestCompleteSSO_UnknownProvider_S13(t *testing.T) {
 		"provider", "ghost",
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -323,6 +324,7 @@ func TestCompleteSSO_IdPErrorParam_S13(t *testing.T) {
 		"provider", providerName,
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	// Should 302-redirect to completeURL with the error in the fragment.
 	assert.Equal(t, http.StatusFound, w.Code)
@@ -347,6 +349,7 @@ func TestCompleteSSO_MissingCodeOrState_S13(t *testing.T) {
 		"provider", providerName,
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	assert.Equal(t, http.StatusFound, w.Code)
 	assert.Contains(t, w.Header().Get("Location"), "missing")
@@ -371,6 +374,7 @@ func TestCompleteSSO_CoreError_S13(t *testing.T) {
 		"provider", providerName,
 	)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	// CompleteSSO fails → 302 redirect with error in the fragment.
 	assert.Equal(t, http.StatusFound, w.Code)

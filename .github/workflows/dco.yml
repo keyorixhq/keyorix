@@ -36,6 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # A generous fixed depth — NOT fetch-depth: 0 (fetches every OTHER
           # branch in the repo too, per actions/checkout's own docs) and NOT
           # `github.event.pull_request.commits + 1` (this workflow originally

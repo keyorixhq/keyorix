@@ -1,0 +1,722 @@
+[
+  {
+    "ghsa_id": "GHSA-82h3-9pqh-4wgg",
+    "summary": "IdP logout cookie length discloses NameIDs of other service providers",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-fwrg-gcc5-4392",
+    "summary": "samlsp reports a successful logout although the session is still valid",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.0, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-2hfj-344j-3mrc",
+    "summary": "pendinglogout: a web page can cancel a logout at another service provider on the same host",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-cpvw-7754-9pf7",
+    "summary": "IdP reads requested attributes from elements of other namespaces",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-7p2x-vwcm-8hhj",
+    "summary": "idppending: an unsigned request can cancel another user's login",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-xfm3-qw8q-86fx",
+    "summary": "SimpleSign and HTTP-Redirect signatures bypass SignatureVerifier",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.0, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-5qhr-5pqx-v3xp",
+    "summary": "samlsp does not enforce ForceAuthn",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.3.0, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-3hh8-j5jv-348m",
+    "summary": "samlsp can replay a saved form as another user",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.1, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-87pq-wjhg-7rpc",
+    "summary": "Building a message can remove the Signature from another message",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-p2vh-9wxr-r983",
+    "summary": "IdP issues one NameID for different names with characters XML cannot represent",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.3.0, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-rmc5-3g39-rgh4",
+    "summary": "x/samlsp/artifact: each login scans a full MemoryStore",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-g2vp-grpf-wffc",
+    "summary": "Log injection in the identity provider through SAML messages",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.1.0, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-j89r-2jp7-4j8r",
+    "summary": "samlsp logout ends all of a user's sessions if the IdP sends no SessionIndex",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.3, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-xph2-x5fr-vhfh",
+    "summary": "IdP logout by BaseID skips the session participant check",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.2, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-hf65-vr6x-c7wq",
+    "summary": "idppending: an IdP answers requests that only another IdP with the same key accepted",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-xf6f-wjgg-wvr3",
+    "summary": "Panic when issuing an assertion with an undeclared namespace prefix in an attribute value",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-hrm6-32rj-x77f",
+    "summary": "IdP logout status tells a service provider whether a user is logged in elsewhere",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.3, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-v34q-vq7g-rxwj",
+    "summary": "WithMetadataSigners without certificates disables the metadata signature check",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-g8fq-7m45-c4v7",
+    "summary": "samlsp decodes cookie JWTs before checking their signature",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.1.0, <= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-vq95-8p7g-qrjf",
+    "summary": "Qualified metadata attributes can still override entityID and Name",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.4",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-67ch-gr62-pqgp",
+    "summary": "IdP ServeSLO acts as a CBC decryption oracle for another SP's EncryptedID",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.2, < 0.6.4",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-g2hq-pq32-8pp3",
+    "summary": "ReplayCache records only the first assertion of a Response",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.0, < 0.6.4",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-73gc-vpcw-frmp",
+    "summary": "samlidp: expired signed SP metadata accepted",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.2, < 0.6.4",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-jm4x-xfjp-46r7",
+    "summary": "samlidp: unsigned parts of signed SP metadata take effect after a restart",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "= 0.6.3",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-3wq2-pfc2-5j9c",
+    "summary": "samlidp: SP metadata signed by one SP can take over another's entity ID",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.2, < 0.6.4",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-qp33-q34q-hp47",
+    "summary": "FetchSignedMetadata accepts another federation member's IdP",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.1, < 0.6.5",
+        "patched_versions": "0.6.5"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-55gh-jh4g-w99w",
+    "summary": "FetchMetadata follows https-to-http redirects",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.4",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-8q3h-xwh4-f86m",
+    "summary": "Cross-IdP authentication bypass when samlsp Middlewares share a URL and session key",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.4.0, < 0.6.4",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-pgvj-73fp-p79g",
+    "summary": "Denial of service through unbounded work on unauthenticated input",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.4",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-ppc8-3743-m2vv",
+    "summary": "Replay cache bypass when an assertion expires during validation",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.0, < 0.6.4",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-xc8p-5hj6-mmcx",
+    "summary": "Namespace-qualified entityID in metadata lets one IdP impersonate another",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": ">= 0.6.0, < 0.6.4",
+        "patched_versions": "0.6.4"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-gcm9-vvgq-cp65",
+    "summary": "Unsigned SAML responses with many namespace declarations cost quadratic CPU and memory",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.1",
+        "patched_versions": "0.6.1"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-88j8-qp3x-89g7",
+    "summary": "Malformed unauthenticated SAML responses can panic the service provider",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.0",
+        "patched_versions": "0.6.0"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-2j2h-hc9p-g6gw",
+    "summary": "Attribute values in signed SAML messages can be replaced by namespace declarations the signature does not cover",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.1",
+        "patched_versions": "0.6.1"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-cmm3-vc4g-rvq4",
+    "summary": "xmlenc panics on malformed ciphertext in EncryptedAssertion before the signature is checked",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.5.2",
+        "patched_versions": "0.5.2"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-ppgc-j585-q4j4",
+    "summary": "Vulnerable goxmldsig dependency lets a crafted multi-reference signature pass SAML response verification (CVE-2026-33487)",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.5.2",
+        "patched_versions": "0.5.2"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-mvp6-372g-vf8r",
+    "summary": "Namespace-blind parsing of SAML assertions allows NameID and attribute spoofing; missing elements cause a panic",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.5.2",
+        "patched_versions": "0.5.2"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-v94m-23rj-qv7v",
+    "summary": "Malformed AuthnRequests and SP metadata can panic the identity provider",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.0",
+        "patched_versions": "0.6.0"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-c422-f7gx-f42q",
+    "summary": "xmlenc accepts RSA PKCS#1 v1.5 key transport, exposing a Bleichenbacher padding oracle",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.5.2",
+        "patched_versions": "0.5.2"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-fvc9-q662-6qhg",
+    "summary": "ParseMetadata trusts the first IdP in a federation metadata aggregate",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.1",
+        "patched_versions": "0.6.1"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-gg8v-q5p4-x8rp",
+    "summary": "Service provider trusts IdP metadata without verifying its signature",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.1",
+        "patched_versions": "0.6.1"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-5cwg-vr83-6895",
+    "summary": "XML round-trip validation allocates thousands of times its input before signatures are checked",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.1",
+        "patched_versions": "0.6.1"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-pr5r-68p3-qv46",
+    "summary": "CBC decryption errors distinguish padding failures from malformed plaintext",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.6.1",
+        "patched_versions": "0.6.1"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-267v-3v32-g6q5",
+    "summary": "XSS via missing Binding syntax validation",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.4.14",
+        "patched_versions": "0.4.14"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-5mqj-xc49-246p",
+    "summary": "Denial Of Service Via Deflate Decompression Bomb",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "crewjam/saml"
+        },
+        "vulnerable_version_range": "0.4.12",
+        "patched_versions": "0.4.13"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-j2jp-wvqg-wc2g",
+    "summary": "Signature bypass via multiple Assertion elements",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "go",
+          "name": "crewjam/saml"
+        },
+        "vulnerable_version_range": "< 0.4.8",
+        "patched_versions": "0.4.9"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-4hq8-gmxx-h6w9",
+    "summary": "XML Processing",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "",
+          "name": ""
+        },
+        "vulnerable_version_range": "< 0.4.2",
+        "patched_versions": "0.4.3"
+      }
+    ]
+  },
+  {
+    "ghsa_id": "GHSA-rrfw-hg9m-j47h",
+    "summary": "Signature Validation Bypass",
+    "withdrawn_at": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "",
+          "name": ""
+        },
+        "vulnerable_version_range": "v0.4.1 ",
+        "patched_versions": "v0.4.2"
+      }
+    ]
+  }
+]

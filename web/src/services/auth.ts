@@ -28,7 +28,7 @@ const authApi = axios.create({
 });
 
 authApi.interceptors.request.use((requestConfig) => {
-    // CSRF double-submit on state-changing requests.
+    // Echo the session-bound csrf_token on state-changing requests (see utils/auth.ts).
     const method = requestConfig.method?.toLowerCase();
     if (method && CSRF_PROTECTED_METHODS.has(method)) {
         const csrfToken = getCsrfToken();
