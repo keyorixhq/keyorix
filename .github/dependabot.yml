@@ -50,6 +50,9 @@ updates:
       - /migrate
       - /cli
       - /fuzzkit
+      # Test-only, never shipped: it cross-checks cli/internal/sigverify against
+      # digitorus/pkcs7 and must not fall behind the root's pin of it.
+      - /cli/internal/sigverify/crosscheck
     # Indirect dependencies are skipped by default, so a stale transitive pin
     # (e.g. go-toml/v2 via viper) never got a bump PR. They join the same groups.
     allow:

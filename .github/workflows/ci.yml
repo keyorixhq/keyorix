@@ -4118,6 +4118,12 @@ jobs:
       - name: go test (includes the dependency guard, internal/depguard)
         run: go test -race -timeout 600s -count=1 ./...
 
+      # A nested module: `./...` above stops at its go.mod, so its tests (sigverify
+      # against digitorus/pkcs7, offline, about a second) ran nowhere until this step.
+      - name: go test (cross-check module, internal/sigverify/crosscheck)
+        working-directory: cli/internal/sigverify/crosscheck
+        run: go test -count=1 ./...
+
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (echo 'gofmt needed:'; gofmt -l .; exit 1)
 
