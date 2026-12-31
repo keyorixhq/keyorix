@@ -259,8 +259,6 @@ cli	keyorix secret purge-old-versions	D	secret_purge_old_versions.go RunE makes 
 
 # UPGRADE-DRILL-TAILS-1 item 2: scheduled jobs that the 1-hop scan classed none because the write is behind a core call.
 # Each row was read down to the call that writes (system_metadata, a delete, or CreateNotification).
-job	license_clock	D	server/scheduler_license_clock.go: each tick calls license.ClockMark.Observe, one forward-only CompareAndSetSystemMetadata of the licence clock mark in system_metadata (internal/license/clockmark.go); a single write, replicas cannot lower it, so no transaction is needed.
-job	license_file	D	server/scheduler_license_clock.go licenseFileTick: the licence file reload writes nothing; licenseFingerprintJob.observe then makes at most one CompareAndSetSystemMetadata of the licence fingerprint key (internal/license/fingerprint.go:95); a single write.
 job	mfa_stepup_grant_prune	D	core.PruneMFAStepUpGrants (internal/core/mfa_stepup.go) is one storage.PruneMFAStepUpGrants delete of grants past the retention; single idempotent write.
 job	login_attempt_prune	D	core.PruneLoginAttempts (internal/core/rate_limit.go) runs one tx.PruneLoginAttempts inside one withAuditedMutation, so the delete and its audit row commit together; single write.
 job	data_retention	C	core.PurgeExpiredComplianceRecords deletes aged compliance rows (anomaly alerts, access reviews, break-glass, access requests); idempotent on age, already class C in docs/atomicity-exempt.tsv.
