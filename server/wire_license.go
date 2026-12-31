@@ -89,10 +89,16 @@ func wireLicenseGate(cw *coreWiring) error {
 }
 
 // buildLicenseGate is the gate wireLicenseGate installs: the configured licence, deployment
-// and grace, never judged below licenseTimeFloor.
+// and grace, never judged below licenseTimeFloor. The licence-signing key's validity end is
+// judged at the same floor (LICENSE-TAILS-1): reg is the registry the gate and the licence-file
+// reload verify against.
 func buildLicenseGate(cfg *config.Config, token string, reg *trust.KeyRegistry) *license.Gate {
+	floor := licenseTimeFloor()
+	if reg != nil {
+		reg.RaiseTimeFloor(floor)
+	}
 	gate := license.NewGate(token, reg, cfg.License.DeploymentID, cfg.LicenseGrace())
-	gate.SetTimeFloor(licenseTimeFloor(), licenseTimeFloorSource)
+	gate.SetTimeFloor(floor, licenseTimeFloorSource)
 	return gate
 }
 

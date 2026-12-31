@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/k8ssync"
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -222,7 +223,7 @@ func testConfig(healthPort int) *k8ssync.Config {
 // restores it afterward. runAgent and main() both log via the standard "log" package.
 func captureLog(t *testing.T, fn func()) string {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(orig)

@@ -16,15 +16,21 @@
 //     environment, which system init seeds as development, so a `run --env production`
 //     after it fails with "secret not found" (the page shipped exactly that pair).
 //
+// cli/cmd/testdata/sdks_page_bad/ holds the guard's own negative inputs: one page-source
+// stand-in that must pass and one per rule above that must be rejected
+// (TestSdksPageGuardRejectsBadFixtures).
+//
 // What it does not check: that the commands succeed against a server (the PR that
 // added this guard ran them against a server built from main), flag values beyond
 // --env, or commands built at runtime rather than written as literals.
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -47,7 +53,7 @@ var sdksPageFlagRe = regexp.MustCompile(`(?:^|[\s>'"])--([a-z][a-z-]*)`)
 
 // sdksPageInvocations returns the tokenized `keyorix ...` invocations and every
 // `--flag` name the given repo-relative files contain.
-func sdksPageInvocations(t *testing.T, relFiles []string) (invocations [][]string, flags []string) {
+func sdksPageInvocations(t testing.TB, relFiles []string) (invocations [][]string, flags []string) {
 	t.Helper()
 	for _, rel := range relFiles {
 		path := filepath.Join(repoRoot(t), rel)
@@ -83,7 +89,7 @@ func flagValue(toks []string, name string) (string, bool) {
 	return "", false
 }
 
-func checkSdksPageCommands(t *testing.T, relFiles []string) {
+func checkSdksPageCommands(t testing.TB, relFiles []string) {
 	t.Helper()
 	invocations, flags := sdksPageInvocations(t, relFiles)
 	source := strings.Join(relFiles, ", ")
@@ -135,4 +141,64 @@ func checkSdksPageCommands(t *testing.T, relFiles []string) {
 // Deliberately NOT t.Parallel() -- see TestQuickStartCommandsExist's comment.
 func TestSdksPageCommandsExist(t *testing.T) {
 	checkSdksPageCommands(t, sdksPageSources)
+}
+
+// sdksPageRecorder is the testing.TB checkSdksPageCommands reports to when a test wants to
+// see what the guard says about a bad input instead of failing itself. Fatalf ends the
+// goroutine the check runs in, as it would end a test.
+type sdksPageRecorder struct {
+	testing.TB
+	msgs []string
+}
+
+func (r *sdksPageRecorder) Errorf(format string, args ...any) {
+	r.msgs = append(r.msgs, fmt.Sprintf(format, args...))
+}
+
+func (r *sdksPageRecorder) Fatalf(format string, args ...any) {
+	r.Errorf(format, args...)
+	runtime.Goexit()
+}
+
+// sdksPageFixtureDir is repo-relative, like sdksPageSources. The fixtures are .txt files
+// shaped like sdksContent.ts so that nothing else in the tree picks them up.
+const sdksPageFixtureDir = "cli/cmd/testdata/sdks_page_bad/"
+
+// TestSdksPageGuardRejectsBadFixtures proves the guard is not vacuous: the same
+// checkSdksPageCommands that reads the real page must reject a page source with a command
+// that does not exist, a flag the command does not have, a prose flag no shown command
+// has, and the create-then-run --env production pair, each with the message that rule
+// produces. good.txt (same shape, everything valid) must produce none, so a red result
+// cannot come from the extractor or the harness.
+// Deliberately NOT t.Parallel() -- see TestQuickStartCommandsExist's comment.
+func TestSdksPageGuardRejectsBadFixtures(t *testing.T) {
+	for _, tc := range []struct {
+		file string
+		want string // empty for the control
+	}{
+		{"good.txt", ""},
+		{"unknown_command.txt", "documents `keyorix secret frobnicate`, which is not a command"},
+		{"unknown_flag.txt", "uses `--no-such-flag-in-run` with `keyorix run`, but that command has no such flag"},
+		{"unknown_prose_flag.txt", "names `--no-such-prose-flag`, but none of the commands the page shows has that flag"},
+		{"env_mismatch.txt", "then shows `keyorix run --env production`, which will not find it"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			rec := &sdksPageRecorder{TB: t}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				checkSdksPageCommands(rec, []string{sdksPageFixtureDir + tc.file})
+			}()
+			<-done
+			if tc.want == "" {
+				if len(rec.msgs) != 0 {
+					t.Fatalf("the guard rejected the good page source: %q", rec.msgs)
+				}
+				return
+			}
+			if !slices.ContainsFunc(rec.msgs, func(msg string) bool { return strings.Contains(msg, tc.want) }) {
+				t.Errorf("the guard did not report %q for %s; it said %q", tc.want, tc.file, rec.msgs)
+			}
+		})
+	}
 }

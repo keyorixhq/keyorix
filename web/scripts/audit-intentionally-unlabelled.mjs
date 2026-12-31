@@ -1,6 +1,7 @@
 // Audit event types the server emits that deliberately have NO entry in
-// src/utils/eventLabels.ts. The parity test (eventLabelsParity.test.ts) fails for
-// an emitted event that is neither labelled nor listed here.
+// any per-group module under src/utils/eventLabels/. The parity test
+// (eventLabelsParity.test.ts) fails for an emitted event that is neither
+// labelled nor listed here.
 //
 // One entry per line, "event.type": 'why no curated label', so two PRs that add
 // events do not collide. A reason must say why the humanized fallback

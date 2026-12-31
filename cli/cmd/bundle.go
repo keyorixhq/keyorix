@@ -94,7 +94,9 @@ back below either is judged at it, with a WARNING. This command reads no recorde
 time, so a clock set back by less than that is not detected.
 
 The grace period after the license's end date is the server's: pass the server's config file
-with --server-config to use its license.grace_hours; without it, 14 days.`,
+with --server-config to use its license.grace_hours; without it, 14 days. --server-config
+also supplies license.deployment_id when --deployment-id is not given; both given and
+different is an error.`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runBundleImport,
@@ -115,7 +117,7 @@ func init() {
 	bundleImportCmd.Flags().StringVar(&bundleImportLicense, "license", "", "path to the installed license token (bundle import is a commercial feature)")
 	bundleImportCmd.Flags().StringVar(&bundleImportDeployment, "deployment-id", "", "this deployment's configured license.deployment_id, if the license is deployment-bound")
 	bundleImportCmd.Flags().StringVar(&bundleImportServerConf, "server-config", "",
-		"the server's config file: the license is judged with its license.grace_hours, as the server judges it (default 14 days)")
+		"the server's config file: the license is judged with its license.grace_hours (default 14 days) and, without --deployment-id, its license.deployment_id, as the server judges it")
 	bundleImportCmd.Flags().BoolVar(&bundleImportResetState, "reset-install-state", false,
 		"acknowledge that --dest's install state was intentionally reset (e.g. --dest was deliberately "+
 			"cleared or recreated): required when the external install-state record disagrees with --dest "+
@@ -139,6 +141,7 @@ func runBundleVerify(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("load trusted keys: %w", err)
 	}
+	reg.RaiseTimeFloor(bundleBuildFloor()) // a key's validity end is never judged before this CLI was built
 
 	f, _, err := regularfile.Open("bundle", args[0])
 	if err != nil {
@@ -297,12 +300,16 @@ func requireAirgapUpdates(reg *trust.KeyRegistry) error {
 		}
 		token = strings.TrimSpace(string(b))
 	}
-	grace, err := serverConfigGrace(bundleImportServerConf)
+	conf, err := serverConfigLicense(bundleImportServerConf)
+	if err != nil {
+		return err
+	}
+	deployment, err := deploymentFor(bundleImportDeployment, conf)
 	if err != nil {
 		return err
 	}
 	floor, source := bundleLicenseFloor(reg)
-	st := licenseverify.EvaluateWithClock(token, reg, bundleImportDeployment, grace,
+	st := licenseverify.EvaluateWithClock(token, reg, deployment, conf.Grace,
 		licenseverify.Clock{Now: bundleLicenseNow(), Floor: floor, FloorSource: source})
 	if st.HasFeature(licenseverify.FeatureAirgapUpdates) {
 		if st.Reason != "" {
@@ -325,36 +332,64 @@ func requireAirgapUpdates(reg *trust.KeyRegistry) error {
 // last import recorded in --dest, when that record still verifies against reg. Neither is
 // stored where a restored backup or an edited database row could lower it. The bundle being
 // imported is not used: the licence is checked before it is verified.
+//
+// The floor is raised on reg too (LICENSE-TAILS-1), so the validity end of the licence key and
+// of the update key that verifies the bundle afterwards is judged at it.
 func bundleLicenseFloor(reg *trust.KeyRegistry) (time.Time, string) {
 	floor, source := bundleBuildFloor(), "the build date of this CLI"
 	if released, ok := bundleverify.VerifiedReleasedAt(bundleImportDest, reg); ok && released.After(floor) {
 		floor, source = released.UTC(), "the release date of the last verified import in --dest"
 	}
+	reg.RaiseTimeFloor(floor)
 	return floor, source
 }
 
-// serverConfigGrace is the licence grace window of the server config file at path
-// (FABLE-INFOSEC-LICENSE-1 F5): its license.grace_hours through licenseverify.GraceFromHours,
-// the conversion the server uses, so the CLI and the server judge one licence alike. An empty
-// path is the default, 14 days. A file that was named but cannot be read or parsed is an
-// error: guessing the default could refuse an import the server would allow, or the reverse.
-func serverConfigGrace(path string) (time.Duration, error) {
+// serverLicense is the licence part of the server config file named by --server-config.
+type serverLicense struct {
+	Grace        time.Duration // license.grace_hours through licenseverify.GraceFromHours
+	DeploymentID string        // license.deployment_id, "" when unset
+}
+
+// serverConfigLicense reads the licence settings of the server config file at path
+// (FABLE-INFOSEC-LICENSE-1 F5, LICENSE-TAILS-1): license.grace_hours through
+// licenseverify.GraceFromHours, the conversion the server uses, and license.deployment_id, so
+// the CLI and the server judge one licence alike. An empty path is the default: 14 days and no
+// deployment id. A file that was named but cannot be read or parsed is an error: guessing the
+// default could refuse what the server would allow, or the reverse. `bundle import`, `license
+// install` and `license status` all read it here.
+func serverConfigLicense(path string) (serverLicense, error) {
 	if strings.TrimSpace(path) == "" {
-		return licenseverify.DefaultGrace, nil
+		return serverLicense{Grace: licenseverify.DefaultGrace}, nil
 	}
 	b, err := regularfile.ReadFile("server config file", path)
 	if err != nil {
-		return 0, fmt.Errorf("read --server-config: %w", err)
+		return serverLicense{}, fmt.Errorf("read --server-config: %w", err)
 	}
 	var cfg struct {
 		License struct {
-			GraceHours int `yaml:"grace_hours"`
+			GraceHours   int    `yaml:"grace_hours"`
+			DeploymentID string `yaml:"deployment_id"`
 		} `yaml:"license"`
 	}
 	if err := yaml.Unmarshal(b, &cfg); err != nil {
-		return 0, fmt.Errorf("parse --server-config %q: %w", path, err)
+		return serverLicense{}, fmt.Errorf("parse --server-config %q: %w", path, err)
 	}
-	return licenseverify.GraceFromHours(cfg.License.GraceHours), nil
+	return serverLicense{Grace: licenseverify.GraceFromHours(cfg.License.GraceHours), DeploymentID: cfg.License.DeploymentID}, nil
+}
+
+// deploymentFor is the deployment id a licence is checked against: --deployment-id, or else
+// license.deployment_id of --server-config. Both set and different is an error, not a silent
+// pick: either choice could judge the licence differently from the server.
+func deploymentFor(flag string, conf serverLicense) (string, error) {
+	switch {
+	case flag == "":
+		return conf.DeploymentID, nil
+	case conf.DeploymentID != "" && conf.DeploymentID != flag:
+		return "", usageErrorf("--deployment-id %q differs from license.deployment_id %q in --server-config: pass one, or make them agree",
+			flag, conf.DeploymentID)
+	default:
+		return flag, nil
+	}
 }
 
 func requireBundleVerifyInstalledVersion() error {

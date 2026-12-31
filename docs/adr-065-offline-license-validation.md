@@ -176,7 +176,10 @@ hardened as follows (session LICENSE-HARDEN-1):
 - **One grace period (F5).** The server's `license.grace_hours`, `license install/status
   --grace-hours` and `bundle import --server-config <server config>` all convert through
   `licenseverify.GraceFromHours` (default 14 days, cap 90 days). Before, `bundle import` used
-  a fixed 14 days whatever the server was configured with.
+  a fixed 14 days whatever the server was configured with. From LICENSE-TAILS-1 (2026-12-31)
+  `license install` and `license status` take `--server-config` as well, and all three read
+  `license.deployment_id` from it when `--deployment-id` is not given. `--grace-hours` with
+  `--server-config`, or a `--deployment-id` that differs from the file's, is an error.
 - **Licence file re-read (F6).** The server re-reads `license.path` every minute (the
   `license_file` background job) and uses a replaced licence without a restart. A file that
   cannot be read never drops the licence in use. Changed content that is not a valid signed
@@ -186,6 +189,16 @@ hardened as follows (session LICENSE-HARDEN-1):
 - **Replica agreement (F7).** Each replica records its licence state and the SHA-256 of its
   token in `system_metadata` (`license_fingerprint`). It logs a `WARNING` when a different value
   stays there for two checks in a row. The fingerprint never changes what the licence grants.
+- **Signing-key validity ends at the same floor (LICENSE-TAILS-1, 2026-12-31).** A trusted
+  key with a last valid day (`keyID=base64@YYYY-MM-DD`) was judged on the host clock alone, so
+  a clock set back revived a licence-signing or update-signing key that had run out. The key
+  registry now judges a validity end at `max(host clock, floor)` (`trust.KeyRegistry.RaiseTimeFloor`,
+  the floor only rises). The floor is the licence's: the server sets the build date on the
+  registry its licence gate and licence-file reload verify against; `keyorix bundle verify`
+  sets the CLI build date; `keyorix bundle import` sets the later of the CLI build date and the
+  verified `released_at` of the last import in `--dest`, before the licence and the bundle are
+  verified. A key in date at the floor stays trusted whatever earlier time the clock reads; a
+  refusal at the floor says so (`judged at the time floor ...`).
 
 **Rejected: hardware binding.** Binding a licence to a machine fingerprint (MAC address,
 disk or board serial, TPM) breaks the deployments this product is for: containers and
