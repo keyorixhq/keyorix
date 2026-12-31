@@ -21,7 +21,7 @@ func handlerOracleDocFaultopsKeys(t *testing.T) (listed []string, noneRows map[s
 	}
 	noneRows = map[string]bool{}
 	inFaultops := false
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		switch {
 		case strings.HasPrefix(line, "## "):
 			inFaultops = strings.HasPrefix(line, "## faultops")
