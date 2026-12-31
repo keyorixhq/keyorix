@@ -1107,12 +1107,14 @@ type rollbackCheckOutcome struct {
 	archiveHead    int64
 	knownHead      int64
 	archiveEncoded string
-	// auditIDFloor is, on an override, the highest audit head id the
-	// archive, the witness, the authenticated anchors or the destination know
-	// (an anchor file not authenticated against the restored key is left out,
-	// #6329): the
-	// restored audit_events id is moved past it (restore_audit_id_floor.go)
-	// so the lost ids stay vacant and accept-loss can seal exactly them.
+	// auditIDFloor is, on an override, the highest audit head id the archive,
+	// the witness, the anchors that verify under the archive's checkpoint key
+	// version and seal list, or the destination know. An anchor file that does
+	// not verify that way (another key version, or a seal list the archive does
+	// not hold) still counts toward knownHead and the override text but is left
+	// out of this floor (#6329). The restored audit_events id is moved past it
+	// (restore_audit_id_floor.go) so the lost ids stay vacant and accept-loss
+	// can seal exactly them.
 	// Without an override it is the newer of the destination's and the
 	// archive's head, so ids the replaced database wrote stay unused.
 	auditIDFloor int64
