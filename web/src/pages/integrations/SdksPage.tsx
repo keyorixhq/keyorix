@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { ClipboardDocumentIcon, CheckIcon } from '@heroicons/react/24/outline';
 import { copyToClipboard } from '../../utils';
 import { ROUTES } from '../../constants';
+import { CLI_COMMANDS, SDK_DOCS_URL, SDK_LANGUAGES, SDK_REPO_URL, type SdkLanguage } from './sdksContent';
 
 interface SectionCardProps {
     title: string;
@@ -57,23 +58,22 @@ const CodeBlock: React.FC<{ code: string }> = ({ code }) => {
     );
 };
 
-interface SdkExampleProps {
-    language: string;
-    install: string;
-    snippet: string;
-}
-
-const SdkExample: React.FC<SdkExampleProps> = ({ language, install, snippet }) => (
+const SdkExample: React.FC<SdkLanguage> = ({ language, install, setup, snippet }) => (
     <div>
         <h3 className="text-sm font-medium mb-2" style={{ color: 'var(--text-primary)' }}>
             {language}
         </h3>
         <div className="space-y-2">
             <CodeBlock code={install} />
+            {setup && <CodeBlock code={setup} />}
             <CodeBlock code={snippet} />
         </div>
     </div>
 );
+
+const linkClass = 'font-medium underline';
+const linkStyle = { color: 'var(--accent-text)' };
+const calloutStyle = { backgroundColor: 'var(--accent-subtle)', color: 'var(--text-secondary)' };
 
 export const SdksPage: React.FC = () => (
     <div className="max-w-2xl mx-auto px-6 py-8">
@@ -91,79 +91,67 @@ export const SdksPage: React.FC = () => (
                 <p className="text-sm mb-2" style={{ color: 'var(--text-secondary)' }}>
                     Install
                 </p>
-                <CodeBlock code="curl -L https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh | sh" />
+                <CodeBlock code={CLI_COMMANDS.install} />
             </div>
             <div>
                 <p className="text-sm mb-2" style={{ color: 'var(--text-secondary)' }}>
                     Log in to your server (the password is asked for at a hidden prompt, never put on the command line)
                 </p>
-                <CodeBlock code="keyorix login --server http://your-server:8080 --username admin" />
+                <CodeBlock code={CLI_COMMANDS.login} />
             </div>
             <div>
                 <p className="text-sm mb-2" style={{ color: 'var(--text-secondary)' }}>
                     Create a secret from a file (or add --interactive for a hidden prompt) and run your app with it
                     injected as an environment variable
                 </p>
-                <CodeBlock
-                    code={
-                        'keyorix secret create --name db-password --from-file ./db-password.txt\nkeyorix run --env production --var DATABASE_URL=db-password -- node app.js'
-                    }
-                />
+                <CodeBlock code={CLI_COMMANDS.createAndRun} />
             </div>
-            <div
-                className="rounded-lg p-3 text-sm"
-                style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--text-secondary)' }}
-            >
-                Prefer not to use your account password for the CLI or SDKs? Create a{' '}
-                <Link to={ROUTES.PROFILE} className="font-medium underline" style={{ color: 'var(--accent-text)' }}>
+            <div className="rounded-lg p-3 text-sm" style={calloutStyle}>
+                For scripts you run as yourself you can skip the login: create a{' '}
+                <Link to={ROUTES.PROFILE} className={linkClass} style={linkStyle}>
                     Personal Access Token
                 </Link>{' '}
-                from Profile → API Tokens and pass it instead — it can be scoped and revoked independently of your
-                login.
+                in Profile → API Tokens and set it as KEYORIX_TOKEN. It can be scoped and revoked independently of your
+                password.
             </div>
         </SectionCard>
 
         <SectionCard title="SDKs">
-            <SdkExample
-                language="Go"
-                install="go get github.com/keyorixhq/keyorix-go"
-                snippet={
-                    'token, _ := keyorix.Login(ctx, "http://your-server:8080", "admin", "password")\n' +
-                    'client := keyorix.New("http://your-server:8080", token)\n' +
-                    'dbPassword, _ := client.GetSecret(ctx, "db-password", "production")'
-                }
-            />
-            <SdkExample
-                language="Python"
-                install="pip install keyorix"
-                snippet={
-                    'token = keyorix.login("http://your-server:8080", "admin", "password")\n' +
-                    'client = keyorix.Client("http://your-server:8080", token)\n' +
-                    'db_password = client.get_secret("db-password", "production")'
-                }
-            />
-            <SdkExample
-                language="Node.js"
-                install="npm install keyorix"
-                snippet={
-                    'const token = await keyorix.login("http://your-server:8080", "admin", "password");\n' +
-                    'const client = new keyorix.Client("http://your-server:8080", token);\n' +
-                    'const dbPassword = await client.getSecret("db-password", "production");'
-                }
-            />
+            <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                An application signs in with a machine identity token, never a user&apos;s password. In{' '}
+                <Link to={ROUTES.PROJECTS} className={linkClass} style={linkStyle}>
+                    your project
+                </Link>{' '}
+                → Members → Machine identities, add an identity, grant it the project_viewer role for the environment it
+                reads (enough to read secret values), and issue a token. Give the application the token and your
+                server&apos;s URL as KEYORIX_TOKEN and KEYORIX_SERVER from your deployment&apos;s secret store.
+            </p>
+            <div className="rounded-lg p-3 text-sm" style={calloutStyle}>
+                Go and Python install from their registries. The npm and Maven Central packages are not published yet,
+                so Node.js and Java install from the{' '}
+                <a href={SDK_REPO_URL} target="_blank" rel="noreferrer" className={linkClass} style={linkStyle}>
+                    keyorix-sdks
+                </a>{' '}
+                repository. KEYORIX_SERVER must be an https:// URL (for example https://your-server:8080); the SDKs
+                accept plain http:// only for localhost, for a local test.
+            </div>
+            {SDK_LANGUAGES.map((sdk) => (
+                <SdkExample key={sdk.language} {...sdk} />
+            ))}
+            <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                Error types, private CAs and timeouts are in the{' '}
+                <a href={SDK_DOCS_URL} target="_blank" rel="noreferrer" className={linkClass} style={linkStyle}>
+                    SDK guide
+                </a>
+                {'.'}
+            </p>
         </SectionCard>
 
         <SectionCard title="API reference">
             <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
                 Every SDK and the CLI talk to the same REST API. Browse the full, interactive reference on your server
                 at{' '}
-                <a
-                    href="/swagger"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-medium underline"
-                    style={{ color: 'var(--accent-text)' }}
-                >
+                <a href="/swagger" target="_blank" rel="noreferrer" className={linkClass} style={linkStyle}>
                     /swagger
                 </a>
                 {'.'}
