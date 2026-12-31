@@ -1,0 +1,1 @@
+TestNoBareBufferLogCaptureWithGoroutines	internal/testutil/logsink	#6383	new repo-walking guard (REVIEW-6286-DEEP-6): report-only until a green nightly on main

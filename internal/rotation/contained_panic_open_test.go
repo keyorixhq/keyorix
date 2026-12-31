@@ -1,7 +1,6 @@
 package rotation
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log"
@@ -16,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/keyorixhq/keyorix/internal/dynamic"
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 )
 
 // DBCLIENT-SEAMS-NOV-1 item 1 (rotation side): the real conn() of the postgres executor
@@ -89,7 +89,7 @@ func (o *observed) hostPort() string {
 
 func rotateContained(t *testing.T, raw Executor, name string) (logs string, err error) {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	log.SetOutput(&buf)
 	defer log.SetOutput(os.Stderr)
 	e, ok := NewManager([]Executor{raw}).Get(name)

@@ -2,7 +2,6 @@ package notifychan
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"log"
 	"net"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/envflag"
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -108,7 +108,7 @@ func TestEmailSink_TLSNonePlainLoginOnlyRelayLogsCause(t *testing.T) {
 	t.Setenv(envflag.AllowInsecureSMTP, "true")
 	port := plainLoginOnlySMTPServer(t)
 
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(orig)
