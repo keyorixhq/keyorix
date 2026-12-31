@@ -23,7 +23,8 @@ func wireSecretValuePolicy(cw *coreWiring) error {
 	return nil
 }
 
-// wireMaxSecretSize is a core wiring step (coreWiringSteps in main.go).
+// wireMaxSecretSize is a core wiring step (coreWiringSteps in main.go). It also applies
+// secrets.keep_versions.
 func wireMaxSecretSize(cw *coreWiring) error {
 	cfg, coreService := cw.cfg, cw.core
 	// Apply the maximum secret VALUE size (bytes) — unlike the quality gate above,
@@ -31,6 +32,14 @@ func wireMaxSecretSize(cw *coreWiring) error {
 	// MaxSecretSize is already defaulted and ceiling-checked by cfg.Validate(), so
 	// there is always a real, valid value to set here.
 	coreService.SetMaxSecretSize(cfg.Secrets.Limits.MaxSecretSize)
+	// secrets.keep_versions rides on this step (same config section) instead of a new
+	// coreWiringSteps entry: unset keeps every version; Validate refused a value below 2.
+	if err := coreService.SetDefaultKeepVersions(cfg.Secrets.KeepVersions); err != nil {
+		return err
+	}
+	if k := cfg.Secrets.KeepVersions; k != nil {
+		log.Printf("Version limit enabled: the newest %d versions of each secret are kept (secrets.keep_versions)", *k)
+	}
 	return nil
 }
 

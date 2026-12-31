@@ -2172,6 +2172,7 @@
       "secret_reading": false,
       "core_entries": [
         "AuthorizePrincipal",
+        "SetProjectKeepVersions",
         "UpdateProject"
       ],
       "guard_reach": [
@@ -4750,6 +4751,23 @@
         "GetSecretVersionsWithPermissionCheck",
         "LogSecretVersionsListed",
         "SecretTotalReads"
+      ],
+      "guard_reach": [
+        "Authorize"
+      ]
+    },
+    {
+      "key": "REST POST /api/v1/secrets/{id}/versions/purge-old",
+      "layer": "rest",
+      "handler": "secretHandler.PurgeOldSecretVersions",
+      "gate_perms": [
+        "permSecretsWrite"
+      ],
+      "gated": true,
+      "mutating": true,
+      "secret_reading": false,
+      "core_entries": [
+        "PurgeOldSecretVersions"
       ],
       "guard_reach": [
         "Authorize"
@@ -10337,6 +10355,21 @@
       "core_refusal": "none"
     },
     {
+      "core": "PurgeOldSecretVersions",
+      "rest": [
+        "POST /api/v1/secrets/{id}/versions/purge-old"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": [
+        "Authorize"
+      ],
+      "core_refusal": "typed"
+    },
+    {
       "core": "ReactivateUser",
       "rest": [
         "POST /api/v1/users/{id}/reactivate"
@@ -11238,6 +11271,19 @@
       "core": "SetNotificationRetryPolicy",
       "rest": [
         "PUT /api/v1/notification-channels/{id}/retry-policy"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
+    },
+    {
+      "core": "SetProjectKeepVersions",
+      "rest": [
+        "PUT /api/v1/projects/{id}"
       ],
       "grpc": null,
       "mutating": true,

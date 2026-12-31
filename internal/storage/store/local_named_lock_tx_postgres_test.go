@@ -23,10 +23,19 @@ type xactKeyHolder struct {
 }
 
 func holdXactKey(ls *LocalStorage, key string, rollback bool) *xactKeyHolder {
+	return holdXactKeyMode(ls, key, rollback, false)
+}
+
+// holdXactKeyMode is holdXactKey taking the key shared when shared is set.
+func holdXactKeyMode(ls *LocalStorage, key string, rollback, shared bool) *xactKeyHolder {
 	h := &xactKeyHolder{locked: make(chan struct{}), release: make(chan struct{}), done: make(chan error, 1)}
 	go func() {
 		h.done <- ls.WithTransaction(context.Background(), func(tx storage.Storage) error {
-			if err := tx.LockNamedKeyInTx(context.Background(), key); err != nil {
+			lock := tx.LockNamedKeyInTx
+			if shared {
+				lock = tx.LockNamedKeyInTxShared
+			}
+			if err := lock(context.Background(), key); err != nil {
 				return err
 			}
 			close(h.locked)
@@ -87,6 +96,59 @@ func TestLockNamedKeyInTx_Postgres_SameKeyWaitsForFirstTransaction(t *testing.T)
 			require.NoError(t, <-second.done)
 		})
 	}
+}
+
+// The shared form: any number of shared holders run together, and an exclusive
+// holder waits for them all and keeps them out in turn (the legal-hold key: every
+// deleter shared, a placement exclusive).
+func TestLockNamedKeyInTxShared_Postgres_SharedTogetherExclusiveApart(t *testing.T) {
+	dsn := pgIsolatedSchemaDSN(t, pgTestDSN(t))
+	key := xactLockKey(t, "shared")
+	waits := func(h *xactKeyHolder) bool {
+		select {
+		case <-h.locked:
+			return false
+		case err := <-h.done:
+			t.Fatalf("transaction ended while waiting: %v", err)
+		case <-time.After(750 * time.Millisecond):
+		}
+		return true
+	}
+	granted := func(h *xactKeyHolder, what string) {
+		select {
+		case <-h.locked:
+		case <-time.After(10 * time.Second):
+			t.Fatal(what)
+		}
+	}
+
+	s1 := holdXactKeyMode(NewLocalStorage(pgOpen(t, dsn)), key, false, true)
+	granted(s1, "first shared holder did not take the key")
+	s2 := holdXactKeyMode(NewLocalStorage(pgOpen(t, dsn)), key, false, true)
+	granted(s2, "a second shared holder waited for the first: shared holders must not exclude each other")
+
+	ex := holdXactKeyMode(NewLocalStorage(pgOpen(t, dsn)), key, false, false)
+	require.True(t, waits(ex), "an exclusive holder took the key while shared holders held it")
+	s3 := holdXactKeyMode(NewLocalStorage(pgOpen(t, dsn)), key, false, true)
+	_ = s3 // a shared request behind a waiting exclusive one may queue; it must not pass the exclusive holder
+
+	close(s1.release)
+	require.NoError(t, <-s1.done)
+	require.True(t, waits(ex), "the exclusive holder took the key while one shared holder was still in")
+	close(s2.release)
+	require.NoError(t, <-s2.done)
+	granted(ex, "the exclusive holder did not take the key once every shared holder ended")
+
+	select {
+	case <-s3.locked:
+		t.Fatal("a shared holder took the key while the exclusive holder held it")
+	case <-time.After(750 * time.Millisecond):
+	}
+	close(ex.release)
+	require.NoError(t, <-ex.done)
+	granted(s3, "the shared holder did not take the key after the exclusive holder ended")
+	close(s3.release)
+	require.NoError(t, <-s3.done)
 }
 
 // Two different keys never wait on each other.

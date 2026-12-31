@@ -215,6 +215,7 @@ var knownOperations = map[string]bool{
 	"REST POST /api/v1/secrets/{id}/share":                                                            true,
 	"REST POST /api/v1/secrets/{id}/suspend":                                                          true,
 	"REST POST /api/v1/secrets/{id}/transfer-ownership":                                               true,
+	"REST POST /api/v1/secrets/{id}/versions/purge-old":                                               true,
 	"REST POST /api/v1/secrets/{id}/versions/{versionId}/comments":                                    true,
 	"REST POST /api/v1/sod/policies":                                                                  true,
 	"REST POST /api/v1/user-roles/":                                                                   true,

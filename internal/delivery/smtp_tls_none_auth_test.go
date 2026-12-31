@@ -2,13 +2,13 @@ package delivery
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"log"
 	"net"
 	"strings"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -101,7 +101,7 @@ func TestSMTPDeliver_TLSNonePlainLoginOnlyRelayLogsCause(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(orig)
@@ -123,7 +123,7 @@ func TestSMTPDeliver_OtherSendFailuresKeepGenericLog(t *testing.T) {
 	d, err := newSMTPDelivery(SMTPSettings{Host: "127.0.0.1", Port: 1, From: "k@acme.io", TLS: "none", Username: "relay-user"})
 	require.NoError(t, err)
 
-	var buf bytes.Buffer
+	var buf logsink.Sink
 	orig := log.Writer()
 	log.SetOutput(&buf)
 	defer log.SetOutput(orig)

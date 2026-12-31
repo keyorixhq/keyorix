@@ -29,6 +29,8 @@ key created in that call is removed and the prior key stays (the at-cap eviction
 key, or of a Disabled GCP key, is the one delete before the commit; Azure has no eviction). Every
 registered generate-upstream backend implements it (`TestCommitAwareGeneratorRatchet`).
 
+**Note (2026-12-29):** rotation does not remove the old value; see [data-lifecycle.md § Old secret versions](data-lifecycle.md#old-secret-versions).
+
 ## Context
 
 Automated rotation (ADR-046) regenerates a secret's value in Keyorix and stores it as a

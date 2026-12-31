@@ -142,6 +142,7 @@ type StoreHooks struct {
 	GetPersonalAccessTokenByID                func(next storage.Storage, ctx context.Context, id uint) (*models.PersonalAccessToken, error)
 	GetMachineIdentityCredentialByHash        func(next storage.Storage, ctx context.Context, hash string) (*models.MachineIdentityCredential, error)
 	LockNamedKeyInTx                          func(next storage.Storage, ctx context.Context, lockKey string) error
+	LockNamedKeyInTxShared                    func(next storage.Storage, ctx context.Context, lockKey string) error
 	LockUserForUpdate                         func(next storage.Storage, ctx context.Context, id uint) (*models.User, error)
 	LogAuditEvent                             func(next storage.Storage, ctx context.Context, event *models.AuditEvent) error
 	LogAuditEventWithAccessLog                func(next storage.Storage, ctx context.Context, event *models.AuditEvent, accessLog *models.SecretAccessLog) error

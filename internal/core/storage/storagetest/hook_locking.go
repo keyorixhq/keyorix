@@ -17,3 +17,10 @@ func (hs *HookStore) LockNamedKeyInTx(ctx context.Context, lockKey string) error
 	}
 	return hs.Storage.LockNamedKeyInTx(ctx, lockKey)
 }
+
+func (hs *HookStore) LockNamedKeyInTxShared(ctx context.Context, lockKey string) error {
+	if hk := hs.h.LockNamedKeyInTxShared; hk != nil {
+		return hk(hs.Storage, ctx, lockKey)
+	}
+	return hs.Storage.LockNamedKeyInTxShared(ctx, lockKey)
+}

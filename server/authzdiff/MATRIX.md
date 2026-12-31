@@ -8,7 +8,7 @@ Method, population sources and blind spots: the header comment of `devtools/auth
 - Secret-reading = reaches, inside core, a `Decrypt*` invoke on an `internal/core/ports` interface, `(*encryption.Service).Decrypt*`, `(*KeyorixCore).decryptVersionValue`, or a `GetSecret` invoke on `ports.Connector`/`connect.Connector`.
 - Infra = core method reached by >=10% of all operations (a shared helper, not an operation); listed separately.
 
-Population: 393 REST routes (215 in scope), 89 gRPC methods (47 in scope).
+Population: 394 REST routes (216 in scope), 89 gRPC methods (47 in scope).
 
 ## Operations by core entry point
 
@@ -196,6 +196,7 @@ Population: 393 REST routes (215 in scope), 89 gRPC methods (47 in scope).
 | `ProvisionSCIMGroup` | Y |  | typed |  | POST /scim/v2/Groups | — | no gRPC |
 | `ProvisionSCIMUser` | Y |  | none |  | POST /scim/v2/Users | — | no gRPC |
 | `PurgeAuditLogs` | Y |  | none |  | POST /api/v1/admin/jobs/purge-audit-logs | — | no gRPC |
+| `PurgeOldSecretVersions` | Y |  | typed | Authorize | POST /api/v1/secrets/{id}/versions/purge-old | — | no gRPC |
 | `ReactivateUser` | Y |  | none | Authorize | POST /api/v1/users/{id}/reactivate | — | no gRPC |
 | `ReadFederatedSecret` | Y | Y | typed+untyped | Authorize | POST /api/v1/connect/{name}/secret:read | keyorix.v1.ConnectService.ReadSecret |  |
 | `ReassignOwnedSecrets` | Y |  | typed | Authorize | POST /api/v1/projects/{id}/secrets/reassign-owner | — | no gRPC |
@@ -259,6 +260,7 @@ Population: 393 REST routes (215 in scope), 89 gRPC methods (47 in scope).
 | `SessionEffectiveExpiry` | Y |  | none |  | POST /api/v1/auth/end-impersonation | — | no gRPC |
 | `SetDynamicSecretConfigEnabled` | Y |  | none |  | PATCH /api/v1/dynamic-secrets/configs/{id}/enabled | — | no gRPC |
 | `SetNotificationRetryPolicy` | Y |  | none |  | PUT /api/v1/notification-channels/{id}/retry-policy | — | no gRPC |
+| `SetProjectKeepVersions` | Y |  | none |  | PUT /api/v1/projects/{id} | — | no gRPC |
 | `SetProjectMemberRole` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize, guardLastProjectAdmin | PUT /api/v1/projects/{id}/members/{userId} | — | no gRPC |
 | `SetSecretAutoRotate` | Y |  | typed | requireAdminAuthorityAt, Authorize | PATCH /api/v1/secrets/{id}/auto-rotate | keyorix.v1.SecretService.SetSecretAutoRotate |  |
 | `SetSecretDescription` | Y |  | typed | Authorize | PATCH /api/v1/secrets/{id}/description | — | no gRPC |

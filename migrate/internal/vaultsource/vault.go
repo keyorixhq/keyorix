@@ -72,16 +72,35 @@ const maxWalkLists = 100_000
 // KV layout.
 const maxWalkRequests = 2 * maxWalkLists
 
-// walkState carries the per-Walk request counters.
+// walkLimits are the folder and request ceilings one Walk enforces; a zero field means the
+// package constant. Only tests set them (on Client), so a hostile-server test can reach a ceiling
+// in a few requests instead of 100,000 or 200,000: the same pattern as healthscan's walkLimits.
+// The depth ceiling stays the constant. TestWalkLimitsDefaultToTheConstants pins the defaults.
+type walkLimits struct {
+	lists, requests int
+}
+
+func (l walkLimits) withDefaults() walkLimits {
+	if l.lists == 0 {
+		l.lists = maxWalkLists
+	}
+	if l.requests == 0 {
+		l.requests = maxWalkRequests
+	}
+	return l
+}
+
+// walkState carries the per-Walk request counters and the ceilings they are held to.
 type walkState struct {
 	lists    int
 	requests int
+	limits   walkLimits
 }
 
 // request counts one HTTP request against the per-Walk ceiling.
 func (s *walkState) request() error {
-	if s.requests++; s.requests > maxWalkRequests {
-		return fmt.Errorf("vault KV tree needs more than %d requests (folder lists plus secret reads) — refusing to continue (a Vault that names a very large number of keys would otherwise drive an unbounded number of requests)", maxWalkRequests)
+	if s.requests++; s.requests > s.limits.requests {
+		return fmt.Errorf("vault KV tree needs more than %d requests (folder lists plus secret reads) — refusing to continue (a Vault that names a very large number of keys would otherwise drive an unbounded number of requests)", s.limits.requests)
 	}
 	return nil
 }
@@ -127,6 +146,10 @@ type Client struct {
 	// See INV-VAULTSOURCE-mount-version-resolved-once.
 	mountVersionMu sync.Mutex
 	mountVersion   int
+
+	// limits lowers the Walk folder and request ceilings; zero (every real Client) means the
+	// constants. Set by tests only.
+	limits walkLimits
 }
 
 // New builds a Client, performing AppRole login immediately if configured (so a bad
@@ -336,18 +359,23 @@ func (c *Client) Walk(ctx context.Context, root string, allVersions bool) ([]Ent
 	}
 	var entries []Entry
 	var skipped []Skipped
-	if err := c.walk(ctx, strings.Trim(root, "/"), 0, &walkState{}, &entries, &skipped); err != nil {
+	if err := c.walk(ctx, strings.Trim(root, "/"), 0, c.newWalkState(), &entries, &skipped); err != nil {
 		return nil, nil, err
 	}
 	return entries, skipped, nil
+}
+
+// newWalkState starts one Walk's counters under this Client's ceilings.
+func (c *Client) newWalkState() *walkState {
+	return &walkState{limits: c.limits.withDefaults()}
 }
 
 func (c *Client) walk(ctx context.Context, prefix string, depth int, st *walkState, out *[]Entry, skipped *[]Skipped) error {
 	if depth > maxWalkDepth {
 		return fmt.Errorf("vault KV tree exceeds the maximum walk depth of %d — refusing to recurse further (a Vault that returns a folder at every level would otherwise drive unbounded recursion)", maxWalkDepth)
 	}
-	if st.lists++; st.lists > maxWalkLists {
-		return fmt.Errorf("vault KV tree has more than %d folders — refusing to list further (a Vault that lists several folders at every level would otherwise drive an unbounded number of requests)", maxWalkLists)
+	if st.lists++; st.lists > st.limits.lists {
+		return fmt.Errorf("vault KV tree has more than %d folders — refusing to list further (a Vault that lists several folders at every level would otherwise drive an unbounded number of requests)", st.limits.lists)
 	}
 	if err := st.request(); err != nil {
 		return err

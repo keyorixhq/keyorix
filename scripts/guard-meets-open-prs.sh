@@ -94,7 +94,7 @@ self_test() {
 	check() { # check <name> <want-rc> <want-out-regex> <path-dir>
 		local rc=0
 		got=$(TMPDIR="$d" PATH="$4:/usr/bin:/bin" KEYORIX_GH=gh "$BASH" "$0" -L -p x -r x 2>"$d/err.txt") || rc=$?
-		if [ "$rc" -eq "$2" ] && printf '%s\n%s' "$got" "$(cat "$d/err.txt")" | grep -Eq -- "$3"; then
+		if [ "$rc" -eq "$2" ] && grep -Eq -- "$3" <<<"$got"$'\n'"$(cat "$d/err.txt")"; then
 			echo "ok   $1"
 		else
 			echo "FAIL $1: rc=$rc out=[$got] err=[$(cat "$d/err.txt")]"
@@ -112,7 +112,7 @@ self_test() {
 	check_f() { # check_f <name> <want-rc> <want-out-regex> <file> <n>
 		local rc=0
 		got=$(TMPDIR="$d" PATH="$d/both:/usr/bin:/bin" KEYORIX_GH=gh "$BASH" "$0" -L -f "$4" -n "$5" -p x -r x 2>"$d/err.txt" | tr '\n' ' ') || rc=$?
-		if [ "$rc" -eq "$2" ] && printf '%s\n' "$got" | grep -Eq -- "$3"; then
+		if [ "$rc" -eq "$2" ] && grep -Eq -- "$3" <<<"$got"; then
 			echo "ok   $1"
 		else
 			echo "FAIL $1: rc=$rc out=[$got] err=[$(cat "$d/err.txt")]"
@@ -171,6 +171,30 @@ EOF
 		echo "FAIL failing run without a detail line: the result table was not printed"
 		fails=$((fails + 1))
 	fi
+	# The export (#sandbox): it must exclude .claude/.scratch (the sandbox denies creating
+	# files under .claude), and a tar failure must surface its stderr in the table.
+	mkdir -p "$d/tarbin" "$d/tarfail"
+	cat >"$d/tarbin/tar" <<'EOF'
+#!/bin/sh
+case " $* " in *" --exclude=.claude "*"--exclude=.scratch "*) exec /usr/bin/tar "$@" ;; esac
+echo "tar: .claude/agents/x.md: Cannot open: Operation not permitted" >&2
+exit 1
+EOF
+	printf '#!/bin/sh\necho "tar: .claude/agents/x.md: Cannot open: Operation not permitted" >&2\nexit 1\n' >"$d/tarfail/tar"
+	chmod +x "$d/tarbin/tar" "$d/tarfail/tar"
+	check_export() { # check_export <name> <want-rc> <want-table-regex> <tar-dir>
+		local rc=0
+		(cd "$d/repo" && env GMOP_GO_LOG="$d/go.log" PATH="$4:$d/gobin:$PATH" TMPDIR="$d" \
+			"$BASH" "$self" -f "$d/none.json" -p ./x -r X >"$d/out.txt" 2>"$d/err.txt") || rc=$?
+		if [ "$rc" -eq "$2" ] && grep -Eq -- "$3" "$d/out.txt"; then
+			echo "ok   $1"
+		else
+			echo "FAIL $1: rc=$rc out=[$(cat "$d/out.txt")] err=[$(tail -n 3 "$d/err.txt")]"
+			fails=$((fails + 1))
+		fi
+	}
+	check_export "export excludes .claude and .scratch" 0 '\| PASS \|' "$d/tarbin"
+	check_export "export failure: FAIL row with the tar stderr, exit 1" 1 '\| FAIL \| export failed: tar: \.claude/agents/x\.md: Cannot open' "$d/tarfail"
 	[ "$fails" -eq 0 ]
 }
 
@@ -226,7 +250,15 @@ run_one() { # run_one <label> <commit>
 	sha=$(git rev-parse --short=9 "$ref^{tree}")
 	rm -rf "$dir"
 	mkdir -p "$dir"
-	git archive "$ref" | tar -x -C "$dir"
+	# .claude (agent config) and .scratch are never part of what a guard scans, and the session
+	# sandbox denies creating files under .claude. A failed export is a FAIL row carrying the
+	# failing command's stderr, not a silent abort under set -e.
+	if ! { git archive "$ref" | tar -x --exclude=.claude --exclude=.scratch -C "$dir"; } 2>"$work/export.err"; then
+		fails=$((fails + 1))
+		detail=$(head -n 3 "$work/export.err" | tr '\n|' ' /' | cut -c1-300) || true
+		printf '| %s | %s | FAIL | export failed: %s |\n' "$label" "$sha" "${detail:-no stderr}" >>"$work/table.md"
+		return 0
+	fi
 	if [[ "$pkg" == ./cli/* ]]; then # cli/ is a separate Go module (not in go.work): test it from its own directory
 		gdir=$dir/cli gpkg=./${pkg#./cli/} genv=(GOWORK=off)
 	fi
@@ -237,6 +269,7 @@ run_one() { # run_one <label> <commit>
 	else
 		fails=$((fails + 1))
 		detail=$(grep -E -- '--- FAIL|_test\.go:[0-9]+' "$work/out.log" | grep -v 'guard rollout:' | head -3 | tr '\n|' ' /' | cut -c1-300) || true # no matching line (build error, panic) is not a reason to abort the table
+			[ -n "$detail" ] || detail=$(tail -n 3 "$work/out.log" | tr '\n|' ' /' | cut -c1-300) || true # no FAIL/_test.go line: show the last output lines instead of an empty cell
 		printf '| %s | %s | FAIL | %s |\n' "$label" "$sha" "$detail" >>"$work/table.md"
 	fi
 }

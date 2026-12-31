@@ -8,6 +8,29 @@ import (
 // refuses a file that sets either (removedSettings).
 type SecretsConfig struct {
 	Limits LimitsConfig `yaml:"limits"`
+	// KeepVersions is the deployment-wide version limit (INFOSEC-VERSION-RETENTION-1):
+	// the number of most recent versions kept per secret, for every project that sets
+	// no keep_versions of its own. Unset (nil) keeps every version, the default. When
+	// set it must be at least MinKeepVersions; Validate refuses 0, 1 and negatives.
+	// Older versions are removed in the transaction of the write that creates a new
+	// version. Backups and archives keep the versions they already hold.
+	KeepVersions *int `yaml:"keep_versions"`
+}
+
+// MinKeepVersions is the lowest version limit accepted: the previous version must
+// stay for a rollback and for clients that have not picked up the new value yet.
+// Mirrors core.MinKeepVersions (internal/core does not import this package);
+// TestMinKeepVersions_ConfigMatchesCore keeps the two equal.
+const MinKeepVersions = 2
+
+// checkSecretsKeepVersions refuses a secrets.keep_versions below MinKeepVersions.
+func checkSecretsKeepVersions(c *Config) error {
+	if k := c.Secrets.KeepVersions; k != nil && *k < MinKeepVersions {
+		return fmt.Errorf("secrets.keep_versions (%d) must be at least %d: the previous version is needed for a "+
+			"rollback and for clients that have not picked up the new value yet. Remove the key to keep every version",
+			*k, MinKeepVersions)
+	}
+	return nil
 }
 
 type LimitsConfig struct {
@@ -65,6 +88,9 @@ func DeriveMaxRequestBodySize(maxSecretSize int) int64 {
 // applySecretsLimits defaults secrets.limits.max_secret_size and checks its bounds (Validate step;
 // it writes the default into c).
 func applySecretsLimits(c *Config) error {
+	if err := checkSecretsKeepVersions(c); err != nil {
+		return err
+	}
 	if c.Secrets.Limits.MaxSecretSize == 0 {
 		c.Secrets.Limits.MaxSecretSize = DefaultMaxSecretSize
 	}

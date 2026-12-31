@@ -156,9 +156,12 @@ type Project struct {
 	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
 	Description *string    `json:"description,omitempty"`
 	Id          *int       `json:"id,omitempty"`
-	Name        *string    `json:"name,omitempty"`
-	RequireMfa  *bool      `json:"require_mfa,omitempty"`
-	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+
+	// KeepVersions Version limit of the project (most recent versions kept per secret); null when the project follows the server's secrets.keep_versions.
+	KeepVersions *int       `json:"keep_versions"`
+	Name         *string    `json:"name,omitempty"`
+	RequireMfa   *bool      `json:"require_mfa,omitempty"`
+	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
 }
 
 // Role A role (internal/storage/models.Role), via the handler-level roleWire type (server/http/handlers/rbac_wire.go) -- fixed from the previous bare-Go-field-name leak as part of the API-hygiene casing campaign.

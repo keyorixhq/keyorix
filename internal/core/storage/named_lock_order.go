@@ -94,6 +94,11 @@ var NamedLockOrder = []NamedLockFamily{
 	// audit-log retention purge's transaction (AUDIT-OUTAGE-LEGALHOLD-1); nothing
 	// nests with it.
 	{Prefix: "legal-hold", Exact: true, Constructor: "core.legalHoldLockKey"},
+	// Taken EXCLUSIVE by an audit-log retention purge right after its shared
+	// legal-hold check, so two purges serialise before either reads the retention
+	// anchor (the deleters share legal-hold, which no longer orders them against
+	// each other). Nothing is taken after it that nests.
+	{Prefix: "audit-retention-purge", Exact: true, Constructor: "core.auditRetentionPurgeLockKey"},
 }
 
 // namedLockFamilyOf returns key's rank in NamedLockOrder and its numeric ID

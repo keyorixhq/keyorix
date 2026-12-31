@@ -1,0 +1,1 @@
+internal/testutil/logsink	none	-	PR #6391 (TEST-TAILS-DEC31-1, REVIEW-6286-DEEP-6): test-only locked buffer (Sink) for log.SetOutput capture, plus a report-only go/ast guard for bare-buffer captures; no production importer	test-helper
