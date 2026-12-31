@@ -97,6 +97,21 @@ type regModel struct {
 	rolloutRow map[string]guardrules.RolloutRow
 	readers    map[string]*reader // test files that read repo paths (readsOf)
 	baseline   map[string]bool    // "REG-n path" -> grandfathered
+	funcs      *funcMemo          // funcsOf results, shared by every clone
+}
+
+// funcMemo remembers the Test/Fuzz funcs of a file for as long as its source
+// is the one they were read from. registrationFindings runs once per mutant
+// and used to read every test file's source through anyFuncRE each time; a
+// mutant that replaces a file's source gets a fresh read of that file only.
+type funcMemo struct {
+	mu sync.Mutex
+	by map[string]memoFuncs
+}
+
+type memoFuncs struct {
+	src   string
+	funcs []string
 }
 
 var (
@@ -150,7 +165,7 @@ func buildRegModel(t *testing.T) *regModel {
 	t.Helper()
 	root := repoRoot(t)
 	tracked := regTrackedFiles(t, root)
-	m := &regModel{tracked: tracked, src: map[string]string{}, rolloutRow: map[string]guardrules.RolloutRow{}, readers: map[string]*reader{}, baseline: map[string]bool{}}
+	m := &regModel{tracked: tracked, src: map[string]string{}, rolloutRow: map[string]guardrules.RolloutRow{}, readers: map[string]*reader{}, baseline: map[string]bool{}, funcs: &funcMemo{by: map[string]memoFuncs{}}}
 	rows, err := LoadMap(filepath.Join(root, DefaultMap))
 	if err != nil {
 		t.Fatal(err)
@@ -213,11 +228,23 @@ func (m *regModel) removeFile(f string) {
 	delete(m.readers, f)
 }
 
+// funcsOf returns the Test/Fuzz funcs declared in f. The slice is shared:
+// callers must not modify it.
 func (m *regModel) funcsOf(f string) []string {
+	src := m.src[f]
+	m.funcs.mu.Lock()
+	hit, ok := m.funcs.by[f]
+	m.funcs.mu.Unlock()
+	if ok && hit.src == src {
+		return hit.funcs
+	}
 	var out []string
-	for _, s := range anyFuncRE.FindAllStringSubmatch(m.src[f], -1) {
+	for _, s := range anyFuncRE.FindAllStringSubmatch(src, -1) {
 		out = append(out, s[1])
 	}
+	m.funcs.mu.Lock()
+	m.funcs.by[f] = memoFuncs{src: src, funcs: out}
+	m.funcs.mu.Unlock()
 	return out
 }
 
@@ -329,19 +356,24 @@ func registrationFindings(m *regModel) []string {
 			}
 		}
 	}
-	// REG-6: scripts/ci check without a CI hook.
+	// REG-6: scripts/ci check without a CI hook. The files that can be a hook
+	// do not depend on the script, so they are picked once, not once per script.
+	var hooks []string
+	for h := range m.src {
+		// Prose (README, ledgers, this check's own baseline) is not a hook.
+		if testSourceRE.MatchString(h) || !hookFileRE.MatchString(h) || !isTracked[h] || proseRE.MatchString(h) {
+			continue
+		}
+		hooks = append(hooks, h)
+	}
 	for _, f := range m.tracked {
 		if !ciScriptRE.MatchString(f) || ciSelfTestRE.MatchString(f) {
 			continue
 		}
 		base := path.Base(f)
 		hooked := false
-		for h, text := range m.src {
-			// Prose (README, ledgers, this check's own baseline) is not a hook.
-			if h == f || testSourceRE.MatchString(h) || !hookFileRE.MatchString(h) || !isTracked[h] || proseRE.MatchString(h) {
-				continue
-			}
-			if strings.Contains(text, base) {
+		for _, h := range hooks {
+			if h != f && strings.Contains(m.src[h], base) {
 				hooked = true
 				break
 			}

@@ -14,6 +14,10 @@ import (
 func runRoot(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	var buf bytes.Buffer
+	resetAllFlags(rootCmd)
+	if c, _, err := rootCmd.Find(args); err == nil {
+		c.SilenceUsage = false // an earlier test that ran this command through runCLI left PersistentPreRun's SilenceUsage set
+	}
 	rootCmd.SetOut(&buf)
 	rootCmd.SetErr(&buf)
 	rootCmd.SetArgs(args)
@@ -30,6 +34,7 @@ func runRoot(t *testing.T, args ...string) (string, error) {
 func TestRuntimeFailureDoesNotDumpUsage(t *testing.T) {
 	t.Setenv("KEYORIX_SERVER", "http://127.0.0.1:1") // nothing listens: a runtime failure after flag parsing
 	t.Setenv("KEYORIX_TOKEN", "tok")
+	t.Setenv(allowInsecureSecretFlagsEnv, "1") // passes --password; without it the policy refuses before any runtime failure
 	out, err := runRoot(t, "login", "--server", "http://127.0.0.1:1", "--username", "u", "--password", "p")
 	if err == nil {
 		t.Fatal("want an error")

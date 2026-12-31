@@ -252,6 +252,12 @@ not() { ! "$@"; }
 # expect_failed NAME REASON_REGEX
 expect_failed() {
     local n="$1" why="$2"
+    if [ "$(rc_of "$n")" != 1 ]; then
+        # An exit other than 1 (141 is a SIGPIPE under pipefail) cannot be told from
+        # the log alone: show what the script itself printed before it died.
+        printf -- '--- %s: last lines of the scan script output (exit %s) ---\n' "$n" "$(rc_of "$n")" >&2
+        tail -n 40 "$work/$n/out.txt" >&2 || true
+    fi
     check "$n: exit 1 (got $(rc_of "$n"))" test "$(rc_of "$n")" = 1
     check "$n: no results/nuclei-*.sarif" not published "$n"
     check "$n: run kept under results/failed/" failed_dir "$n"
@@ -379,6 +385,15 @@ check "extracted-abort: failed run directory is 0700" mode700 "$(compgen -G "$wo
 run_case no-spec a FAKE_SPEC=down
 expect_failed no-spec 'could not fetch'
 check "no-spec: no nuclei run started" not grep -q ' nuclei ' "$work/no-spec/fake/log"
+# The fake curl never reads stdin, so it is gone before the login JSON has been
+# written. A body larger than a pipe buffer (here a ~90 KB password) makes the
+# writer's SIGPIPE certain: before the fix mint_token's pipeline returned 141
+# under pipefail and the scan died with exit 141 (the CI flake of 2026-12-30).
+run_case login-stdin-unread b KEYORIX_ADMIN_PASSWORD="$(head -c 90000 /dev/zero | tr '\0' 'p')"
+n=login-stdin-unread
+check "$n: exit 0, not 141 (got $(rc_of $n))" test "$(rc_of $n)" = 0
+check "$n: SARIF published" published $n
+check "$n: heartbeat exit=0" heartbeat_exit $n 0
 
 # ── control-server.py against a fake target ────────────────────────────────
 if command -v python3 >/dev/null 2>&1; then

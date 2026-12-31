@@ -1,12 +1,12 @@
 # ADR-137: Password hashing (as built)
 
-**Status:** Proposed. Part A describes the code on main as built. Nothing is decided and not built yet. The open points are listed under "Open decisions" and are not decided here.
-**Date:** 2026-12-24
+**Status:** Proposed. Part A describes the code on main as built. Decided 2026-12-25 (Andrei, FABLE-INFOSEC-ASBUILT-1): password hashing stays bcrypt at cost 12, recorded as built; Argon2id is decided later, together with the concurrency limit (open decisions 3 and 5). Nothing is decided and not built yet. The other open points are listed under "Open decisions" and are not decided here.
+**Date:** 2026-12-24, updated 2026-12-31
 **Related:** ADR-135 (session lifecycle), `internal/kdfmeter/kdfmeter.go`, `internal/core/bcrypt_cost.go`, `internal/core/rules/password_policy.go`, `internal/core/INVARIANTS.md`.
 
 ## Context
 
-How Keyorix hashes and checks passwords is written down only in code comments and invariant files: the algorithm, the cost, the ceiling on stored hashes, timing equalisation and password history. This ADR records the code on main and names the test that pins each rule.
+How Keyorix hashes and checks passwords is written down only in code comments and invariant files: the algorithm, the cost, the ceiling on stored hashes, timing equalisation and password history. Guessing is limited by a per-IP budget and a per-account lockout, not by a limit on hashing work, so those limits and the second factor are recorded here too (A4). This ADR records the code on main and names the test that pins each rule.
 
 "No test found" means no test pins that rule today.
 
@@ -42,6 +42,20 @@ How Keyorix hashes and checks passwords is written down only in code comments an
 | With history on (`HistoryCount > 0`), a new password is refused if it matches the current hash or one of the last `HistoryCount` stored hashes. Reuse is charged like a wrong password and audited without password material. | `passwordReused` in `internal/core/account.go` | `internal/core/change_password_policy_refusal_test.go:TestChangePassword_HistoryReuseIsChargedLikeAWrongPassword`, `internal/core/change_password_policy_refusal_test.go:TestChangePassword_HistoryReuseIsAuditedWithoutPasswordMaterial`, `internal/core/change_password_policy_refusal_test.go:TestChangePassword_HistoryRuleOffDisclosesNothing`, `internal/core/change_password_policy_refusal_test.go:TestChangePassword_CurrentPasswordResubmittedIsNamedAndFree` |
 | The history check is best effort: if the history lookup fails, the change is allowed. | `passwordInHistory` in `internal/core/account.go` | No test found. |
 
+#### A4. Login limits and the second factor
+
+| Rule | Where | Pinned by |
+|---|---|---|
+| Per-IP budget: 10 failed attempts per 15 minutes per canonical IP. The slot is reserved before the credential check and returned only when a session is delivered, so a concurrent burst cannot run more checks than the budget. Password and code re-checks by a signed-in user (change password, re-authentication) spend the same budget. | `LoginMaxAttempts`, `LoginWindow` in `internal/core/rate_limit.go`; `admitCredentialCheck` in `server/http/handlers/auth.go` | `server/http/handlers/login_rate_limit_reserve_test.go:TestLogin_ConcurrentBurst_RateLimitBoundsCredentialChecks`, `server/http/handlers/login_budget_count_failures_test.go:TestLoginBudget_FailuresStillLockAtTheThreshold`, `server/http/handlers/login_budget_count_failures_test.go:TestLoginBudget_SuccessfulLoginsDoNotConsumeTheBudget`, `server/http/handlers/current_password_budget_test.go:TestChangePassword_WrongPasswordsSpendTheLoginBudget`, `server/http/handlers/reauth_budget_test.go:TestReauthRoutes_WrongCodesSpendTheLoginBudget` |
+| Per-account lockout, on by default: 5 failures within 15 minutes lock the account; the cooldown starts at 1 minute and doubles per lockout up to 1 hour. A success resets the counter. The opt-out setting is `insecure_disable_login_lockout`. | `LoginLockoutConfig` in `internal/config/config_security.go` | `internal/core/login_lockout_test.go:TestLoginLockout_LocksAfterMaxAttempts`, `internal/core/login_lockout_test.go:TestLoginLockout_ExpiryThenExponentialBackoff`, `internal/core/login_lockout_test.go:TestLoginLockout_BackoffGrowsAcrossLockouts`, `internal/core/login_lockout_test.go:TestLoginLockout_WindowResetsStaleFailures`, `internal/core/login_lockout_test.go:TestLoginLockout_SuccessResetsCounter` |
+| The MFA challenge is consumed before the code is checked, so one challenge allows one code. A wrong TOTP or recovery code counts towards the same account lockout as a wrong password. | `VerifyMFACredentials` (`ConsumeMFAChallenge` first) in `internal/core/mfa.go` | `internal/core/mfa_test.go:TestVerifyMFALogin_FailedCodesFeedAccountLockout` |
+| A TOTP code is accepted for the current 30-second step and one step either side. An accepted step is recorded, and the same code is refused afterwards, at login and at re-authentication. | `internal/core/mfa.go` (step window, `MarkTOTPStepUsed`) | `internal/core/totp_window_fuzz_test.go:TestTOTPOracles_RedGreen`, `internal/core/mfa_test.go:TestVerifyMFALogin_RejectsReplayedTOTPCode`, `internal/core/mfa_test.go:TestRequireReauth_TOTPCodeNotReplayable`, `internal/storage/store/store_s3_local2_test.go:TestMFA_MarkTOTPStepUsed` |
+
+### Decided 2026-12-25
+
+- bcrypt at cost 12 stays the password hash (A1). It is recorded as built, not as an interim choice.
+- Argon2id (open decision 5) and a limit on concurrent hashing (open decision 3) are one decision, deferred. Both stay open until it is taken.
+
 ### Decided, not built yet
 
 None.
@@ -50,17 +64,18 @@ None.
 
 - Calling bcrypt directly from each package: rejected for the single `kdfmeter` seam, so the KDF count can be measured (package comment in `internal/kdfmeter/kdfmeter.go`).
 - No ceiling on a stored hash's cost: rejected for `MaxCompareCost = 16`. A stored hash could otherwise make one login spend minutes of CPU (comment on `MaxCompareCost`).
-- Argon2id or another memory-hard KDF: not planned on main. No source records a reason.
+- Argon2id or another memory-hard KDF: not adopted now. On 2026-12-25 Andrei kept bcrypt 12 and deferred Argon2id together with the concurrency limit (open decisions 3 and 5).
 
 ## Consequences
 
 - Raising the cost changes only new hashes. Without a rehash-on-login step, old hashes keep their cost until the password changes.
 - The cost is not tunable per install.
-- Every password check costs about one bcrypt-12 compare, including failed and unknown-account logins. Throughput under login load is bounded by the per-IP budget, not by a hashing limit.
+- Every password check costs about one bcrypt-12 compare, including failed and unknown-account logins. Throughput under login load is bounded by the per-IP budget, not by a hashing limit; many source addresses can run many compares at once.
+- A user who picks a password over 72 bytes gets bcrypt's error, not a policy message (open decision 2).
 
 ## Open decisions
 
-Not decided by this ADR. Each needs Andrei's decision.
+Not decided by this ADR. Each needs Andrei's decision. Decisions 3 and 5 are tied: they are taken together, as deferred on 2026-12-25.
 
 1. **Upgrade of stored hashes.**
    - Options: (a) none (today); (b) rehash on a successful login when the stored cost is below the current cost.

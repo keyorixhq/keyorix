@@ -162,7 +162,9 @@ a row in `scripts/ci/growth-ceilings.tsv`:
 | non-test `.go` files per package | `max_files` |
 | transitive dependents per package (in the module) | `max_dependents` |
 
-A package without a row gets the `*default` row (new packages start small). The file is
+A package without a row gets the `*default` row (new packages start small). The rows live
+as one-row fragments in `scripts/ci/growth-ceilings.d/` (named after the package, `/` -> `__`;
+the flat file keeps the header and the `*default` row), read together by the guard. They are
 the single source of the ceiling numbers and each row carries its reason; today's
 measurement is `scripts/ci/check-growth-guards.sh --print` (worst first). This page does
 not repeat the numbers, because a copy goes stale. The ratchet was decided on 2026-12-27:
@@ -172,7 +174,7 @@ an unchanged reason); history and reasoning are in `docs/design/architecture-gro
 Files rather than lines because generated code (`server/proto/pb`, `internal/faultstorage`)
 inflates lines without being design growth. The failure line names the package and by how
 much it is over. When it fires, split the package (a sub-package, or a leaf with a narrow
-interface); if the growth is intended, edit the package's row in the same PR (new number, new reason);
+interface); if the growth is intended, edit the package's fragment in the same PR (new number, new reason);
 `docs/design/architecture-growth-baseline.md` holds the full per-package table and the method.
 
 **Do not add a new shared append-only file.** A file every PR appends to (a ledger, a
