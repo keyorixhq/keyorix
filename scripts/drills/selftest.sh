@@ -248,5 +248,42 @@ grep -qF ': >"$DRILL_DIR/$INST/server.log"' <<<"$branch" \
     || { echo "upgrade.sh does not truncate server.log in the DRILL_OLD_MAY_START branch"; rc=1; }
 check "upgrade.sh truncates server.log before the DRILL_OLD_MAY_START probe" "$rc"
 
+# --- 11. DRILL_OLD_MAY_START is honoured only when the two binaries share a schema epoch -------------
+# upgrade.sh reads the old epoch from the pre-upgrade backup's MANIFEST.json and the new one from the
+# new binary's startup log. Fixtures: real tar.gz archives with MANIFEST.json as the first entry.
+mkdir -p "$WORK/epoch"
+epoch_archive() { # <epoch> <out>
+    printf '{"schema_epoch": %s, "tables": []}\n' "$1" >"$WORK/epoch/MANIFEST.json"
+    tar -czf "$2" -C "$WORK/epoch" MANIFEST.json
+}
+epoch_log() { # <epoch> <out>
+    printf "2026/12/31 INFO: audit durability: standard\nSchema compatibility floor: re-checked every 1m0s (x); this binary's schema epoch is %s\n" "$1" >"$2"
+}
+epoch_archive 21 "$WORK/epoch/old21.tar.gz"
+epoch_log 21 "$WORK/epoch/new21.log"
+epoch_log 22 "$WORK/epoch/new22.log"
+: >"$WORK/epoch/new-none.log"
+may_start_gate() { # <archive> <newlog>: the exact calls upgrade.sh makes; exits like fail on a mismatch
+    (drill_require_same_epoch "$(drill_backup_epoch "$1")" "$(drill_log_epoch "$2")") >"$WORK/epoch/gate.out" 2>&1
+}
+rc=0
+may_start_gate "$WORK/epoch/old21.tar.gz" "$WORK/epoch/new21.log" || rc=1
+check "MAY_START gate passes when old and new epoch match (21 = 21)" "$rc"
+rc=0
+if may_start_gate "$WORK/epoch/old21.tar.gz" "$WORK/epoch/new22.log"; then rc=1; fi
+grep -qF 'schema epochs differ (old binary 21, new binary 22)' "$WORK/epoch/gate.out" || rc=1
+check "MAY_START gate aborts with a clear message when the epochs differ (21 vs 22)" "$rc"
+rc=0
+if may_start_gate "$WORK/epoch/old21.tar.gz" "$WORK/epoch/new-none.log"; then rc=1; fi
+check "MAY_START gate aborts when the new binary's epoch cannot be read" "$rc"
+rc=0
+if may_start_gate "$WORK/epoch/missing.tar.gz" "$WORK/epoch/new21.log"; then rc=1; fi
+check "MAY_START gate aborts when the old backup's epoch cannot be read" "$rc"
+rc=0
+# shellcheck disable=SC2016 # the pattern is grep text, not a shell expansion
+grep -qF 'drill_require_same_epoch "$old_epoch" "$new_epoch"' "$HERE/upgrade.sh" \
+    || { echo "upgrade.sh does not call drill_require_same_epoch in the DRILL_OLD_MAY_START branch"; rc=1; }
+check "upgrade.sh checks the epochs before honouring DRILL_OLD_MAY_START" "$rc"
+
 [ "$FAILS" -eq 0 ] || { echo "drills selftest: $FAILS case(s) failed"; exit 1; }
 echo "drills selftest: all cases green"
