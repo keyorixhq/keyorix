@@ -60,6 +60,10 @@ const (
 	symSuspend     = "suspend"
 )
 
+// symUseDead is not in authFSMReplayInputs: it is only used by explicit words
+// (auth_fsm_dead_cred_test.go), so the ADR replay and its fuzz alphabet are unchanged.
+const symUseDead = "use-dead"
+
 // authFSMReplayInputs is what a replay word may use.
 var authFSMReplayInputs = append(append([]string(nil), authFSMInputs...), symCacheExpire, symListTokens, symSuspend)
 
@@ -93,8 +97,11 @@ type fsmTemplate struct {
 	enc        *encryption.Service
 	totpSecret string // held in memory only, never written out
 	opsToken   string // operator session, used only by forced-reset
-	subjectID  uint
-	bobID      uint
+	// mutate, when set, runs on every per-query database right after it is
+	// opened: the planted-mutant hook of auth_fsm_dead_cred_test.go.
+	mutate    func(tb testing.TB, db *gorm.DB)
+	subjectID uint
+	bobID     uint
 }
 
 func buildFSMTemplate(t *testing.T) *fsmTemplate { return buildFSMTemplateWith(t, nil) }
@@ -226,6 +233,24 @@ type fsmClient struct {
 	pwSeq     int
 	pat       string
 	patID     uint
+	// dead holds every credential the client saw end (a logged-out session, a
+	// revoked PAT) even after the jar or cl.pat dropped it, so cache-expire still
+	// reaches its cache entry and use-dead can present it again.
+	dead []fsmDead
+}
+
+type fsmDead struct{ kind, value string }
+
+func (cl *fsmClient) markDead(kind, value string) {
+	if value == "" {
+		return
+	}
+	for _, d := range cl.dead {
+		if d.value == value {
+			return
+		}
+	}
+	cl.dead = append(cl.dead, fsmDead{kind, value})
 }
 
 func newFSMClient(tb testing.TB, tpl *fsmTemplate, t0 time.Time) *fsmClient {
@@ -239,6 +264,9 @@ func newFSMClient(tb testing.TB, tpl *fsmTemplate, t0 time.Time) *fsmClient {
 		db, release = tpl.open(tb)
 	} else {
 		db = fuzzworld.OpenSQLiteFromImage(tb, tpl.image)
+	}
+	if tpl.mutate != nil {
+		tpl.mutate(tb, db)
 	}
 	c := core.NewKeyorixCore(store.NewLocalStorage(db))
 	c.SetAuthEncryptor(tpl.enc)
@@ -429,10 +457,40 @@ func (cl *fsmClient) step(sym string) string {
 		if cl.pat != "" {
 			customMiddleware.ClearTokenCacheForToken(cl.pat)
 		}
+		for _, d := range cl.dead {
+			customMiddleware.ClearTokenCacheForToken(d.value)
+		}
 		return "-/" + cl.probe()
+	case symUseDead:
+		return cl.useDead()
 	}
 	r := cl.act(sym)
 	return statusClass(r.status) + "/" + cl.probe()
+}
+
+// useDead presents every credential the client saw end, once each, on the
+// profile route and returns the status classes in the order they died ("none"
+// when nothing has died). Run after cache-expire, so a revoke or logout that
+// never reached storage shows as 2xx instead of hiding behind the tombstone.
+func (cl *fsmClient) useDead() string {
+	if len(cl.dead) == 0 {
+		return "none"
+	}
+	outs := make([]string, 0, len(cl.dead))
+	for _, d := range cl.dead {
+		var r fsmResp
+		switch d.kind {
+		case "session":
+			saved := cl.jar
+			cl.jar = map[string]fsmCookie{customMiddleware.SessionCookieName: {value: d.value, path: "/"}}
+			r = cl.do(http.MethodGet, "/api/v1/auth/profile", nil, true, "")
+			cl.jar = saved
+		default:
+			r = cl.do(http.MethodGet, "/api/v1/auth/profile", nil, false, d.value)
+		}
+		outs = append(outs, d.kind+"="+statusClass(r.status))
+	}
+	return strings.Join(outs, ",")
 }
 
 // act performs one state-changing symbol and returns the response of its
@@ -469,7 +527,11 @@ func (cl *fsmClient) act(sym string) fsmResp {
 	case symRefresh:
 		r = cl.do(http.MethodPost, "/auth/refresh", nil, true, "")
 	case symLogout:
+		held := cl.jar[customMiddleware.SessionCookieName].value
 		r = cl.do(http.MethodPost, "/auth/logout", nil, true, "")
+		if r.status/100 == 2 {
+			cl.markDead("session", held)
+		}
 	case symImpersonate:
 		r = cl.do(http.MethodPost, "/api/v1/admin/impersonate", map[string]any{"user_id": cl.tpl.bobID}, true, "")
 	case symRestore:
@@ -499,6 +561,9 @@ func (cl *fsmClient) act(sym string) fsmResp {
 			id = 999999
 		}
 		r = cl.do(http.MethodDelete, fmt.Sprintf("/api/v1/auth/tokens/%d", id), nil, true, "")
+		if r.status/100 == 2 && cl.patID != 0 {
+			cl.markDead("pat", cl.pat)
+		}
 	case symSuspend:
 		r = cl.do(http.MethodPost, fmt.Sprintf("/api/v1/users/%d/suspend", cl.tpl.subjectID), nil, false, cl.tpl.opsToken)
 	case symListTokens:
