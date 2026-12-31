@@ -242,6 +242,9 @@ func init() {
 			if err != nil {
 				return opResult{}, err
 			}
+			// The browser that began the login holds the binding cookie (BeginSSO sets it
+			// with the state as its value); this op plays that browser.
+			req.AddCookie(&http.Cookie{Name: "kx_sso_bind", Value: st.state})
 			// Same reasoning as the SAML ACS op: CompleteSSO always 302s to the
 			// (undialable) SPA completion page, with the outcome in the fragment.
 			client := &http.Client{

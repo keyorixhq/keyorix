@@ -72,6 +72,7 @@ func TestCompleteSSO_JITProvisionAuditRecordsTheForwardedClientBehindTrustedProx
 	req.RemoteAddr = ssoAuditTrustedProxy
 	req.Header.Set("X-Forwarded-For", ssoAuditForwardedFor)
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	customMiddleware.ClientIP([]string{"10.0.0.0/8"})(http.HandlerFunc(h.CompleteSSO)).ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusFound, w.Code)

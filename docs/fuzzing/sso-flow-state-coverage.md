@@ -237,8 +237,9 @@ sequence mode in an existing target), L (new harness).
    provider and a callback to a SAML provider create no session and burn nothing
    unexpectedly. Harness: `FedHandlers` provider mutation, pick the other protocol's
    provider. **S.**
-9. **Browser binding / login CSRF** (step 2, cols 3 and 9). Not fuzzable until the
-   product binds the state to a browser; see candidate A.
+9. **Browser binding / login CSRF** (step 2, cols 3 and 9). The product now binds the
+   state to a browser (candidate A, closed); a sequence with a second actor is not yet
+   written. Covered by example in `TestSSOBinding_*`.
 
 ## Not-applicable decisions, with the code reason
 
@@ -263,7 +264,13 @@ sequence mode in an existing target), L (new harness).
 Severity is left to the owner.
 
 **A. No browser binding of the OIDC `state` or the SAML RelayState (login CSRF /
-login-session confusion).** `BeginSSO` (`internal/core/sso.go:191-228`), `BeginSAML`
+login-session confusion). CLOSED by CSRF-TAILS-3:** Begin now sets the HttpOnly
+`kx_sso_bind` cookie holding the state, and the callback and ACS refuse a request
+without it before the state is consumed (`server/http/handlers/sso_binding.go`,
+`TestSSOBinding_*`, `INV-HTTP-sso-login-bound-to-begin-browser`). A fuzz target that
+presents the state from a second actor is now possible (item 9). The text below
+describes the gap as it was when this document was written (line numbers are of that
+revision). `BeginSSO` (`internal/core/sso.go:191-228`), `BeginSAML`
 (`:394-421`) and the handlers (`server/http/handlers/sso.go:93-115`,
 `saml.go:42-64`) set no cookie or other browser-side secret at Begin. The callback
 (`handlers/sso.go:119`) and ACS (`handlers/saml.go:69`) accept any holder of a valid

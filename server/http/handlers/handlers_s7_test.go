@@ -1033,6 +1033,7 @@ func TestCompleteSSO_UnknownProvider_S7(t *testing.T) {
 	h := newAuthHandlerS7(t)
 	req := withChiParamS7(httptest.NewRequest(http.MethodGet, "/?code=abc&state=xyz", nil), "provider", "nosuchprovider")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	// SSOCompleteURL returns ok=false for an unknown provider → 400
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -1047,6 +1048,7 @@ func TestCompleteSSO_MissingCodeAndState_S7(t *testing.T) {
 	h := newAuthHandlerS7(t)
 	req := withChiParamS7(httptest.NewRequest(http.MethodGet, "/", nil), "provider", "nosuchprovider")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSSO(w, req)
 	assert.NotEqual(t, http.StatusOK, w.Code)
 }
@@ -1058,6 +1060,7 @@ func TestCompleteSAML_UnknownProvider_S7(t *testing.T) {
 	h := newAuthHandlerS7(t)
 	req := withChiParamS7(httptest.NewRequest(http.MethodPost, "/", nil), "provider", "nosuchprovider")
 	w := httptest.NewRecorder()
+	bindToBegunBrowser(req)
 	h.CompleteSAML(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
