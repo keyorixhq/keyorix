@@ -384,9 +384,24 @@ throwaway CA and a certificate carrying the release workflow's identity: it prin
       `SKIP`). Never commit those files.
 
   ```sh
-  RC_GATE_PG_DSN_DIR=/path/to/dsn-dir scripts/release/rc-gate.sh --dir OUT vX.Y.Z-rc.N PREV
-  scripts/release/rc-gate.sh --check-result OUT/rc-gate-result.tsv vX.Y.Z-rc.N
+  RC_GATE_PG_DSN_DIR=/path/to/dsn-dir scripts/release/rc-gate.sh --dir OUT --probes /path/to/probes vX.Y.Z-rc.N PREV
+  scripts/release/rc-gate.sh --check-result OUT/rc-gate-result.tsv --probes /path/to/probes vX.Y.Z-rc.N
   ```
+
+  `--probes DIR` is not optional: it holds the probes signed at the key ceremony, one
+  `<update-id>.bundle` and one `<license-id>.token` per committed key, active and standby
+  (`scripts/release/binary-readback.sh`, section `probes`). Without it the `trust.probe`
+  leg is `FAIL`, never `SKIP`. The run must be on `linux_amd64` with `unshare` and `ip`
+  (the `airgap.server` leg runs the air-gapped server in a loopback-only network
+  namespace); on any other platform that leg is `SKIP` and `--check-result` refuses a
+  result made on a platform other than `linux_amd64`, so a Mac run is a rehearsal, never
+  the sign-off. `--check-result` requires every one of these legs: `cosign`, `download`,
+  `verify-release`, `previous.checksum`, `trust.readback`, `trust.probe`, `upgrade.sqlite`,
+  `upgrade.postgres`, `backup-restore.sqlite`, `backup-restore.postgres`, `airgap.server`
+  and `binaries`. `trust.readback` reads the keys back from the candidate's own binaries
+  and compares them with `deploy/trust`, which holds no keys until the custodian's
+  `update.pub` and `license.pub` are committed (item 3 of section 6): a build made
+  before that fails `trust.readback`.
 
   The result file also records its own provenance: a `# hooks` line (`none` for a real
   run; otherwise every test hook that was set, with its value: `RC_GATE_ASSET_BASE`,
