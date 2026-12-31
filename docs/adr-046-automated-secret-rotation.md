@@ -4,6 +4,8 @@
 
 Accepted.
 
+**Note (2026-12-29):** rotation does not remove the old value; see [data-lifecycle.md § Old secret versions](data-lifecycle.md#old-secret-versions).
+
 ## Context
 
 Keyorix already had the *policy* and *visibility* halves of rotation: a

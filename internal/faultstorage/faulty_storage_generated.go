@@ -6501,6 +6501,23 @@ func (w *FaultyStorage) LockNamedKeyInTx(ctx context.Context, lockKey string) er
 	return w.real.LockNamedKeyInTx(ctx, lockKey)
 }
 
+func (w *FaultyStorage) LockNamedKeyInTxShared(ctx context.Context, lockKey string) error {
+	fire, kind, injected := w.check("LockNamedKeyInTxShared")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			return injected
+		case KindEffectThenError:
+			_ = w.real.LockNamedKeyInTxShared(ctx, lockKey)
+			w.afterEffect()
+			return injected
+		}
+	}
+	return w.real.LockNamedKeyInTxShared(ctx, lockKey)
+}
+
 func (w *FaultyStorage) LockPersonalAccessTokenForShare(ctx context.Context, id uint) (*models.PersonalAccessToken, error) {
 	fire, kind, injected := w.check("LockPersonalAccessTokenForShare")
 	if fire {
@@ -6947,6 +6964,24 @@ func (w *FaultyStorage) PrunePasswordHistory(ctx context.Context, userID uint, k
 		}
 	}
 	return w.real.PrunePasswordHistory(ctx, userID, keep)
+}
+
+func (w *FaultyStorage) PruneSecretVersions(ctx context.Context, secretID uint, keep int) (int64, error) {
+	fire, kind, injected := w.check("PruneSecretVersions")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 int64
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.PruneSecretVersions(ctx, secretID, keep)
+			w.afterEffect()
+			return rv1, injected
+		}
+	}
+	return w.real.PruneSecretVersions(ctx, secretID, keep)
 }
 
 func (w *FaultyStorage) PurgeDeletedEnvironmentsBefore(ctx context.Context, before time.Time) (int64, error) {
@@ -8554,6 +8589,24 @@ func (w *FaultyStorage) UpdateProjectInvitation(ctx context.Context, inv *models
 		}
 	}
 	return w.real.UpdateProjectInvitation(ctx, inv)
+}
+
+func (w *FaultyStorage) UpdateProjectKeepVersions(ctx context.Context, id uint, keep *int, updatedAt time.Time) (bool, error) {
+	fire, kind, injected := w.check("UpdateProjectKeepVersions")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 bool
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.UpdateProjectKeepVersions(ctx, id, keep, updatedAt)
+			w.afterEffect()
+			return rv1, injected
+		}
+	}
+	return w.real.UpdateProjectKeepVersions(ctx, id, keep, updatedAt)
 }
 
 func (w *FaultyStorage) UpdateRole(ctx context.Context, role *models.Role) (*models.Role, error) {

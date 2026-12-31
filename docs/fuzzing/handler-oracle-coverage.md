@@ -542,6 +542,7 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST POST /api/v1/secrets/{id}/share` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/secrets/{id}/suspend` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/secrets/{id}/transfer-ownership` | true | false | authzdiff |
+| `REST POST /api/v1/secrets/{id}/versions/purge-old` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/secrets/{id}/versions/{versionId}/comments` | true | false | authzdiff, openapi-stateful |
 | `REST POST /api/v1/sod/policies` | true | false | openapi-stateful |
 | `REST POST /api/v1/user-roles` | true | false | authzdiff, openapi-stateful |

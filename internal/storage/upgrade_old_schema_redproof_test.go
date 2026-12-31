@@ -319,10 +319,11 @@ func TestUpgradeInterrupted_StopThatNeverFiresIsNotAPass(t *testing.T) {
 // harness shape, not a production defect; see
 // docs/findings/2026-11-09-FINDING-v091-interrupted-upgrade-artifact.md.
 func TestUpgradeInterrupted_V091_BarePathArtefact(t *testing.T) {
-	// 45, not 41: alterUsers adds users.sso_provider and sso_subject (two writes,
-	// schema epoch 19), and the #2541 drop step drops api_clients and api_tokens
-	// (two more) before the MFA step-up table is created.
-	const tag, stop = "v0.91.0", 45
+	// 46, not 41: alterUsers adds users.sso_provider and sso_subject (two writes,
+	// schema epoch 19), the #2541 drop step drops api_clients and api_tokens
+	// (two more) and alterProjectKeepVersions adds projects.keep_versions (one,
+	// schema epoch 21) before the MFA step-up table is created.
+	const tag, stop = "v0.91.0", 46
 
 	bare := ugRun(t, tag, false, nil, stop, ugHooks{bareInterrupt: true})
 	var sawSecretRead bool

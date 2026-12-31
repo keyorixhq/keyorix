@@ -733,6 +733,10 @@
   "type": "bool"
  },
  {
+  "path": "secrets.keep_versions",
+  "type": "int"
+ },
+ {
   "path": "secrets.limits.max_secret_size",
   "type": "int",
   "secret": true

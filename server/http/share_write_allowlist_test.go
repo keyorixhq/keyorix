@@ -59,6 +59,9 @@ var writeShareRouteMatrix = map[string]writeShareCase{
 	"PUT /api/v1/secrets/{id}/tags":          {elevated: true, shareAware: true, body: `{"tags":["matrix"]}`},
 	"PATCH /api/v1/secrets/{id}/description": {elevated: true, shareAware: true, body: `{"description":"set by a write share"}`},
 	"POST /api/v1/secrets/{id}/rotate":       {elevated: true, shareAware: true, body: `{"new_value":"matrix-rotated-value"}`},
+	// INFOSEC-VERSION-RETENTION-1: purge-old needs what rotating needs (SecretActionRotate),
+	// so a write share elevates it exactly as it elevates rotate.
+	"POST /api/v1/secrets/{id}/versions/purge-old": {elevated: true, shareAware: true, body: `{"confirm":true}`},
 
 	// --- per-secret, share-aware gate, NOT elevated ---
 	"PATCH /api/v1/secrets/{id}/auto-rotate":                  {shareAware: true, body: `{"enabled":false}`},

@@ -1158,9 +1158,12 @@ type Project struct {
 	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
 	Description *string    `json:"description,omitempty"`
 	Id          *int       `json:"id,omitempty"`
-	Name        *string    `json:"name,omitempty"`
-	RequireMfa  *bool      `json:"require_mfa,omitempty"`
-	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+
+	// KeepVersions Version limit of the project (most recent versions kept per secret); null when the project follows the server's secrets.keep_versions.
+	KeepVersions *int       `json:"keep_versions"`
+	Name         *string    `json:"name,omitempty"`
+	RequireMfa   *bool      `json:"require_mfa,omitempty"`
+	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
 }
 
 // ProjectInvitation A project invitation (ADR-024, internal/storage/models.ProjectInvitation). No `json:` tags on the model -- wire keys are the bare Go field names (ID, ProjectID, Email, ...), not snake_case. As with Environment above, the multi-word field names here do not case-insensitively match a snake_case tag, so a generated client must use these exact property names.
@@ -2369,7 +2372,10 @@ type DeleteProjectParamsForce string
 type UpdateProjectJSONBody struct {
 	// Description Omit to keep the stored description; an empty string clears it.
 	Description *string `json:"description,omitempty"`
-	Name        string  `json:"name"`
+
+	// KeepVersions Version limit: the number of most recent versions kept per secret of this project. Omit to leave unchanged; null makes the project follow the server's secrets.keep_versions (unset there: every version is kept). 0 and 1 are refused (400): the previous version is needed for a rollback. Older versions are removed at each secret's next version write. Backups and archives keep the versions they hold. Changing it additionally requires roles.assign at the project.
+	KeepVersions *int   `json:"keep_versions"`
+	Name         string `json:"name"`
 
 	// RequireMfa ADR-037 per-project security-policy control. Omit (or null) to leave unchanged. Changing it additionally requires roles.assign at the project, not just secrets.write.
 	RequireMfa *bool `json:"require_mfa"`
@@ -2910,6 +2916,12 @@ type GetSecretVersionsParams struct {
 	Include *string `form:"include,omitempty" json:"include,omitempty"`
 }
 
+// PurgeOldSecretVersionsJSONBody defines parameters for PurgeOldSecretVersions.
+type PurgeOldSecretVersionsJSONBody struct {
+	// Confirm Must be true; anything else answers 400.
+	Confirm bool `json:"confirm"`
+}
+
 // AddSecretVersionCommentJSONBody defines parameters for AddSecretVersionComment.
 type AddSecretVersionCommentJSONBody struct {
 	Comment string `json:"comment"`
@@ -3288,6 +3300,9 @@ type SuspendSecretJSONRequestBody SuspendSecretJSONBody
 
 // SetSecretTagsJSONRequestBody defines body for SetSecretTags for application/json ContentType.
 type SetSecretTagsJSONRequestBody SetSecretTagsJSONBody
+
+// PurgeOldSecretVersionsJSONRequestBody defines body for PurgeOldSecretVersions for application/json ContentType.
+type PurgeOldSecretVersionsJSONRequestBody PurgeOldSecretVersionsJSONBody
 
 // AddSecretVersionCommentJSONRequestBody defines body for AddSecretVersionComment for application/json ContentType.
 type AddSecretVersionCommentJSONRequestBody AddSecretVersionCommentJSONBody

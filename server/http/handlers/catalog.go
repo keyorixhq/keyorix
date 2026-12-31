@@ -388,6 +388,9 @@ func (h *CatalogHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		// A pointer so an omitted description is told apart from an explicit "" (which clears it).
 		Description *string `json:"description"`
 		RequireMFA  *bool   `json:"require_mfa"`
+		// KeepVersions is raw so absent (unchanged), null (follow secrets.keep_versions)
+		// and a number are told apart (INFOSEC-VERSION-RETENTION-1).
+		KeepVersions json.RawMessage `json:"keep_versions"`
 	}
 	if !mustDecodeBody(w, r, &body) {
 		return
@@ -396,9 +399,25 @@ func (h *CatalogHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		sendError(w, "ValidationError", "Invalid request data", http.StatusBadRequest, err)
 		return
 	}
+	setKeep, keep, kerr := parseKeepVersions(body.KeepVersions)
+	if kerr != nil {
+		sendError(w, "ValidationError", kerr.Error(), http.StatusBadRequest, nil)
+		return
+	}
 	actor, ok := mustGetUser(w, r)
 	if !ok {
 		return
+	}
+	// keep_versions decides how much of every secret's history the project keeps (a
+	// lower limit removes versions at the next write), so it is a policy control like
+	// require_mfa and needs the same roles.assign at the project.
+	if setKeep {
+		ok, aerr := h.coreService.AuthorizePrincipal(r.Context(), actor.ActorKind(), actor.PrincipalID(), "roles.assign", core.Scope{ProjectID: id})
+		if refuseUnlessAuthorized(w, r, ok, aerr, func() {
+			sendError(w, "Forbidden", "changing a project's version limit requires the roles.assign permission", http.StatusForbidden, nil)
+		}) {
+			return
+		}
 	}
 	// require_mfa is a per-project SECURITY-POLICY control (ADR-037), not ordinary content.
 	// The route gate only proves secrets.write — held by the non-admin editor persona — so
@@ -424,7 +443,38 @@ func (h *CatalogHandler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		answerCoreError(w, r, err, catalogAnswer(fmt.Sprintf("updating project %d", id), "Project not found", err))
 		return
 	}
+	if setKeep {
+		// Its own commit with its own project.keep_versions_changed row; the bound was
+		// checked above, so a failure here is a storage or audit fault.
+		project, err = h.coreService.SetProjectKeepVersions(core.WithMutationAuditActor(r.Context(), actor.UserID), id, keep)
+		if err != nil {
+			answerCoreError(w, r, err, catalogAnswer(fmt.Sprintf("updating project %d version limit", id), "Project not found", err))
+			return
+		}
+	}
 	sendSuccess(w, newProjectWire(project), "Project updated")
+}
+
+// parseKeepVersions reads PUT /projects/{id}'s keep_versions: absent leaves the limit
+// alone (set=false), null clears it (follow secrets.keep_versions), an integer of at
+// least core.MinKeepVersions sets it. Anything else is refused with the reason.
+func parseKeepVersions(raw json.RawMessage) (set bool, keep *int, err error) {
+	if len(raw) == 0 {
+		return false, nil, nil
+	}
+	if string(raw) == "null" {
+		return true, nil, nil
+	}
+	var n int
+	if jerr := json.Unmarshal(raw, &n); jerr != nil {
+		return false, nil, fmt.Errorf("keep_versions must be an integer of at least %d, or null", core.MinKeepVersions)
+	}
+	if n < core.MinKeepVersions {
+		return false, nil, fmt.Errorf("keep_versions (%d) must be at least %d: the previous version is needed for a rollback "+
+			"and for clients that have not picked up the new value yet. Send null to follow the server's secrets.keep_versions",
+			n, core.MinKeepVersions)
+	}
+	return true, &n, nil
 }
 
 // DeleteProject handles DELETE /api/v1/projects/:id

@@ -51,6 +51,20 @@ func namedLockXactKey(lockKey string) (hi, lo int32) {
 // so a caller that takes the fence on the wrong handle fails in SQLite tests
 // too, not only on PostgreSQL.
 func (ls *LocalStorage) LockNamedKeyInTx(ctx context.Context, lockKey string) error {
+	return ls.lockNamedKeyInTx(ctx, lockKey, "pg_advisory_xact_lock")
+}
+
+// LockNamedKeyInTxShared is LockNamedKeyInTx in shared mode:
+// pg_advisory_xact_lock_shared on the same namedLockXactKey, so any number of
+// shared holders run together and an exclusive holder excludes them all (and the
+// other way round). SQLite and the transaction check are as in LockNamedKeyInTx.
+func (ls *LocalStorage) LockNamedKeyInTxShared(ctx context.Context, lockKey string) error {
+	return ls.lockNamedKeyInTx(ctx, lockKey, "pg_advisory_xact_lock_shared")
+}
+
+// lockNamedKeyInTx runs pgFunc (one of the two fixed names above, never caller
+// input) on namedLockXactKey(lockKey) inside this transaction.
+func (ls *LocalStorage) lockNamedKeyInTx(ctx context.Context, lockKey, pgFunc string) error {
 	if committer, ok := ls.db.Statement.ConnPool.(gorm.TxCommitter); !ok || committer == nil {
 		return fmt.Errorf("named lock %q: %w", lockKey, errNamedKeyOutsideTx)
 	}
@@ -58,7 +72,7 @@ func (ls *LocalStorage) LockNamedKeyInTx(ctx context.Context, lockKey string) er
 		return nil
 	}
 	hi, lo := namedLockXactKey(lockKey)
-	if err := ls.db.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(?, ?)", hi, lo).Error; err != nil {
+	if err := ls.db.WithContext(ctx).Exec("SELECT "+pgFunc+"(?, ?)", hi, lo).Error; err != nil { // #nosec G202 -- pgFunc is one of two constants
 		return fmt.Errorf("failed to acquire transaction named lock %q: %w", lockKey, err)
 	}
 	return nil

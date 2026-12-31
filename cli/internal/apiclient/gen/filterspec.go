@@ -96,6 +96,7 @@ var keptPaths = []string{
 	"/api/v1/secrets/{id}/suspend",
 	"/api/v1/secrets/{id}/resume",
 	"/api/v1/secrets/{id}/rollback",
+	"/api/v1/secrets/{id}/versions/purge-old",
 	"/api/v1/secrets/{id}/restore",
 	"/api/v1/projects/{id}/secrets/deleted",
 	"/api/v1/projects/{id}/environments/{envId}/copy-secrets",
