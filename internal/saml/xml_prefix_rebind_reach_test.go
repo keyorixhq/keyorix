@@ -10,42 +10,55 @@ import (
 	xrv "github.com/mattermost/xml-roundtrip-validator"
 )
 
-// TestXMLPrefixRebindPassesBothRoundTripValidators is the reachability half of finding
+// TestXMLPrefixRebindRefusedAtACS is the reachability half of finding
 // LF1-XRV-xml-prefix-rebind (internal/libconformance/xrv_findings_test.go): a document
 // that rebinds the reserved xml prefix (xmlns:xml="urn:evil"), which encoding/xml and
-// etree resolve differently, passes BOTH round-trip validators keyorix's SAML code
-// runs:
+// etree resolve differently, or that undeclares a prefix (xmlns:q=""), the second
+// member of LF1-XRV-ns-ill-formed.
 //
-//   - mattermost/xml-roundtrip-validator, which parseIDPMetadata runs on the
-//     operator-supplied IdP metadata (read afterwards by xml.Unmarshal only);
-//   - crewjam/saml's own internal/xmlroundtrip, which ParseXMLResponse runs on the
-//     POSTed SAMLResponse at the unauthenticated ACS before etree parsing and signature
-//     verification. A rejection there surfaces as "invalid xml"; this input gets past it
-//     and fails later, at unmarshalling, for not being a Response.
+// Up to crewjam/saml v0.6.3 such a document passed the library's own
+// internal/xmlroundtrip, which ParseXMLResponse runs on the POSTed SAMLResponse at the
+// unauthenticated ACS before etree parsing and signature verification. Since v0.6.4 it
+// is refused there as "invalid xml" (xmlroundtrip.ErrReservedNamespace). This test pins
+// the refusal: it goes red if the library accepts such a declaration again, wherever in
+// the document it appears.
 //
-// The test goes red when either validator starts rejecting the rebind.
+// mattermost/xml-roundtrip-validator, which parseIDPMetadata runs on the
+// operator-supplied IdP metadata (read afterwards by xml.Unmarshal only, so never by
+// two readers), still accepts the rebind; the last check records that, so this test
+// also goes red when it changes and the invariant's wording can follow.
 //
-// What this does NOT verify: that the rebind changes what keyorix authenticates. No
-// exploit is claimed: an attacker cannot alter the IdP-signed element, and crewjam
-// re-reads the verified element with encoding/xml, which never maps xml: onto a SAML
-// namespace. FuzzParseResponseXSW is where an end-to-end wrapping attack would show.
-func TestXMLPrefixRebindPassesBothRoundTripValidators(t *testing.T) {
-	doc := []byte(`<a xmlns:xml="urn:evil"><xml:b/></a>`)
-	if err := xrv.Validate(strings.NewReader(string(doc))); err != nil {
-		t.Fatalf("mattermost xrv now rejects the rebind: %v", err)
+// What this does NOT verify: that the rebind ever changed what keyorix authenticates.
+// FuzzParseResponseXSW is where an end-to-end wrapping attack would show.
+func TestXMLPrefixRebindRefusedAtACS(t *testing.T) {
+	const respOpen = `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="r" Version="2.0"`
+	cases := []struct{ name, doc string }{
+		{"xml prefix rebound on the root", respOpen + ` xmlns:xml="urn:evil"><xml:b/></samlp:Response>`},
+		{"xml prefix rebound on a child", respOpen + `><saml:Assertion xmlns:xml="urn:evil"><xml:b/></saml:Assertion></samlp:Response>`},
+		{"prefix undeclared", respOpen + `><saml:Assertion><q:x xmlns:q="urn:q"><y xmlns:q=""/></q:x></saml:Assertion></samlp:Response>`},
+		{"bare rebind document", `<a xmlns:xml="urn:evil"><xml:b/></a>`},
 	}
 	sp := csaml.ServiceProvider{}
-	_, err := sp.ParseXMLResponse(doc, nil, url.URL{})
-	ire, ok := errors.AsType[*csaml.InvalidResponseError](err)
-	if !ok {
-		t.Fatalf("ParseXMLResponse error %v is not an InvalidResponseError", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := sp.ParseXMLResponse([]byte(tc.doc), nil, url.URL{})
+			ire, ok := errors.AsType[*csaml.InvalidResponseError](err)
+			if !ok {
+				t.Fatalf("ParseXMLResponse error %v is not an InvalidResponseError", err)
+			}
+			if msg := ire.PrivateErr.Error(); !strings.HasPrefix(msg, "invalid xml") || !strings.Contains(msg, "reserved namespace") {
+				t.Fatalf("the library's round-trip validator does not refuse the declaration: %s", msg)
+			}
+		})
 	}
-	if msg := ire.PrivateErr.Error(); strings.HasPrefix(msg, "invalid xml") {
-		t.Fatalf("crewjam's round-trip validator now rejects the rebind: %s", msg)
+	// Calibration: the same response without the ill-formed declaration gets past the
+	// validator (and fails later, for other reasons), so the refusal above is the
+	// declaration's doing.
+	_, err := sp.ParseXMLResponse([]byte(respOpen+`><saml:Assertion><b/></saml:Assertion></samlp:Response>`), nil, url.URL{})
+	if ire, ok := errors.AsType[*csaml.InvalidResponseError](err); !ok || strings.HasPrefix(ire.PrivateErr.Error(), "invalid xml") {
+		t.Fatalf("calibration: a well-formed response failed as invalid xml: %v", err)
 	}
-	// Calibration: the same check does see a validator rejection.
-	_, err = sp.ParseXMLResponse([]byte(`<x::Root/>`), nil, url.URL{})
-	if ire, ok := errors.AsType[*csaml.InvalidResponseError](err); !ok || !strings.HasPrefix(ire.PrivateErr.Error(), "invalid xml") {
-		t.Fatalf("calibration: a malformed document did not fail as invalid xml: %v", err)
+	if err := xrv.Validate(strings.NewReader(`<a xmlns:xml="urn:evil"><xml:b/></a>`)); err != nil {
+		t.Fatalf("mattermost xrv now rejects the rebind (%v): update INV-LIBCONF-xml-readers-agree-after-roundtrip-validation", err)
 	}
 }
