@@ -218,11 +218,11 @@ encryption path that writes undecryptable data, a key-handling bug.
 
 **Current state, checked on `origin/main`:**
 
-- Published binaries embed no update or licence key yet. Custody was decided on 2026-12-01
+- v0.97.0 and earlier embed no update or licence key. Custody was decided on 2026-12-01
   ([trust-key-custody.md](trust-key-custody.md), issue
   [#4889](https://github.com/keyorixhq/keyorix/issues/4889)); the first release with the
-  public halves committed in `deploy/trust/` embeds them. Until then nobody can use
-  offline bundles or licence tokens from a release, and there is no production key to
+  public halves committed in `deploy/trust/` embeds them. On the releases before that one nobody can use
+  offline bundles or licence tokens, and they carry no production key to
   lose. Interim custody, decided by Andrei on 2026-12-01 in #4889: until 1.0 the update
   and licence private keys are generated with `keyorix trust keygen` and kept on the
   maintainer's laptop (mode 0600, outside any repository, never in CI secrets), with an

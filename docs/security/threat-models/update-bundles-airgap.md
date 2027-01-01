@@ -5,9 +5,9 @@
 > that let an air-gapped deployment — no outbound internet access at
 > all — still update and license itself without ever phoning home.
 >
-> **Caveat (2026-12-02):** the controls below describe the implemented design. Published
-> releases embed no update or license key, so they do not yet hold from a release
-> binary: [embedded-keys-caveat.md](../embedded-keys-caveat.md).
+> **Caveat (2026-12-02):** the controls below describe the implemented design. v0.97.0
+> and earlier embed no update or license key, so they do not hold from those release
+> binaries: [embedded-keys-caveat.md](../embedded-keys-caveat.md).
 > <!-- EMBEDDED-KEY-CAVEAT -->
 
 ## 1. System context
