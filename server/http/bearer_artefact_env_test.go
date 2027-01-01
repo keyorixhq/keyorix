@@ -24,7 +24,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -360,25 +359,4 @@ func unknownLike(v string) string {
 		b[i] = alpha[int(b[i])%len(alpha)]
 	}
 	return prefix + string(b)
-}
-
-// pathSegmentFor returns how a client would put v into a path segment: as is
-// when it is only unreserved characters and well-formed percent escapes (so a
-// pre-encoded copy reaches the server pre-encoded), escaped otherwise.
-func pathSegmentFor(v string) string {
-	for i := 0; i < len(v); i++ {
-		c := v[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_', c == '.', c == '~':
-		case c == '%' && i+2 < len(v) && isHex(v[i+1]) && isHex(v[i+2]):
-			i += 2
-		default:
-			return url.PathEscape(v)
-		}
-	}
-	return v
-}
-
-func isHex(c byte) bool {
-	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }

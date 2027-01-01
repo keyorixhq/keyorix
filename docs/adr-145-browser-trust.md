@@ -74,7 +74,7 @@ The rules the web UI relies on (response headers, cookie flags, CSRF, CORS, toke
 
 ### Part B: decided, not built yet
 
-Decided 2026-12-25 as FABLE-INFOSEC-WEB-1 D-W2 (a). Built by **INFOSEC-WEB-SSO-PAGES-1**, which has no PR on 2026-12-31:
+Decided 2026-12-25 as FABLE-INFOSEC-WEB-1 D-W2 (a). Built 2026-12-31 by **INFOSEC-WEB-SSO-PAGES-2** (ADR-028, amendment 2026-12-31); each "Today" clause below describes the code before that change:
 
 - The setup page moves to `/setup` and the token moves to the URL fragment (`<base_url>/setup#<token>`), which a browser never sends, so no server or proxy log and no Referer sees it. The page reads the token's description through `POST /auth/setup/describe`. Today the link is `<base_url>/auth/setup/<token>` (`internal/core/setup_delivery.go`) and A8 masks it.
 - The SSO completion page moves to `/sso/complete`. Today it is `/auth/sso/complete` (`server/wire_sso.go`, `web/src/App.tsx`).
@@ -94,7 +94,7 @@ When it lands, A8's setup-token row remains for links sent before the change, an
 - A change to any header, cookie flag, CORS rule or return-to rule has a named test that fails; the nginx and Helm headers cannot drift from the Go middleware unnoticed.
 - A party able to set cookies for the host (a sibling subdomain, a plain-HTTP hop) is still not stopped by the CSRF token or, over plain HTTP, by the SSO binding; serving over TLS is what closes it.
 - SAML sign-in over plain HTTP fails in strict browsers.
-- Until Part B lands, setup tokens appear in request paths and are protected by masking, not by construction.
+- Setup links sent before Part B landed carry the token in the request path and are protected by masking, not by construction, until they expire; current links keep it in the fragment.
 
 ## Open decisions
 

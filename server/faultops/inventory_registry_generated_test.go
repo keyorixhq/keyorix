@@ -236,6 +236,7 @@ var knownOperations = map[string]bool{
 	"REST POST /auth/refresh":                                                                         true,
 	"REST POST /auth/saml/{provider}/acs":                                                             true,
 	"REST POST /auth/setup/consume":                                                                   true,
+	"REST POST /auth/setup/describe":                                                                  true,
 	"REST POST /auth/webauthn/login/begin":                                                            true,
 	"REST POST /auth/webauthn/login/finish":                                                           true,
 	"REST POST /auth/webauthn/passwordless/begin":                                                     true,

@@ -4422,8 +4422,8 @@
     "router_go_line": 223
   },
   {
-    "method": "GET",
-    "pattern": "/auth/setup/{token}",
+    "method": "POST",
+    "pattern": "/auth/setup/describe",
     "feature_group": "root",
     "gated": false,
     "router_go_line": 222

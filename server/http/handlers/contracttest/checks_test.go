@@ -88,7 +88,7 @@ func TestSpecLoadsAndValidates(t *testing.T) {
 // instead, matching every other 204 route in this package.
 func TestEnforcedSetMatchesADR074(t *testing.T) {
 	want := map[string]bool{
-		"authGetSetupToken":             true,
+		"authDescribeSetup":             true,
 		"searchShareRecipients":         true,
 		"listOwnedShares":               true,
 		"listShares":                    true,

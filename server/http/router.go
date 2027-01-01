@@ -217,9 +217,9 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 		r.Post("/auth/webauthn/passwordless/finish", authHandler.FinishWebAuthnPasswordlessLogin)
 		r.With(customMiddleware.FailureBudget(bootstrapFailureBurst, bootstrapFailureRefill, http.StatusForbidden)).Post("/system/init", authHandler.InitSystem)
 
-		// Credential-delivery setup links (ADR-028) — unauthenticated: the bearer is the
-		// single-use setup token in the URL / request body, not a session.
-		r.Get("/auth/setup/{token}", authHandler.GetSetupToken)
+		// Credential-delivery setup links (ADR-028) — unauthenticated: the bearer is the single-use
+		// setup token in the body, not a session; the link is <base_url>/setup#<token> (fragment).
+		r.With(customMiddleware.FailureBudget(setupLookupFailureBurst, setupLookupFailureRefill, http.StatusGone, http.StatusBadRequest)).Post("/auth/setup/describe", authHandler.DescribeSetup)
 		r.Post("/auth/setup/consume", authHandler.ConsumeSetup)
 
 		// Human SSO login (OIDC authorization-code flow) — unauthenticated: the IdP is

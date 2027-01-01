@@ -47,10 +47,11 @@ keyorix anomalies config set --off-hours-enabled --off-hours-start 22 --off-hour
 	"audit checkpoint": `keyorix audit checkpoint`,
 	"audit export": `# Export the whole audit trail as NDJSON
 keyorix audit export --all > audit.ndjson
-# ...or as CSV, from a point in time
-keyorix audit export --all --csv --since 2026-10-01T00:00:00Z > audit.csv`,
+# ...or as CSV, from a point in time; replace <RFC3339-time> with a UTC start time
+keyorix audit export --all --csv --since <RFC3339-time> > audit.csv`,
 	"audit logs": `keyorix audit logs --limit 20
-keyorix audit logs --project-id 3 --event-type secret.read --since 2026-10-01T00:00:00Z`,
+# Replace <RFC3339-time> with a UTC start time
+keyorix audit logs --project-id 3 --event-type secret.read --since <RFC3339-time>`,
 	"audit migrate-chain-encoding": `# Preview first; nothing is written without --confirm
 keyorix audit migrate-chain-encoding
 keyorix audit migrate-chain-encoding --confirm`,
@@ -61,8 +62,9 @@ keyorix audit verify
 # Walk the whole chain on the server and print the result as JSON
 keyorix audit verify --full --json`,
 
-	"billing report": `keyorix billing report --from 2026-09-01T00:00:00Z --to 2026-10-01T00:00:00Z
-keyorix billing report --from 2026-09-01T00:00:00Z --to 2026-10-01T00:00:00Z --project-id 3,5 -o json`,
+	"billing report": `# Replace <RFC3339-start> and <RFC3339-end> with the UTC bounds of the billing window
+keyorix billing report --from <RFC3339-start> --to <RFC3339-end>
+keyorix billing report --from <RFC3339-start> --to <RFC3339-end> --project-id 3,5 -o json`,
 
 	"break-glass activate": `keyorix break-glass activate --project-id 3 --justification "prod outage INC-1234" --ttl 2h`,
 	"break-glass list":     `keyorix break-glass list --project-id 3`,
@@ -82,7 +84,8 @@ keyorix compliance digest --send`,
 	"compliance export":              `keyorix compliance export --output evidence-pack.json`,
 	"compliance inventory":           `keyorix compliance inventory --project 3 --output inventory.csv`,
 	"compliance permission-baseline": `keyorix compliance permission-baseline --format json --output baseline.json`,
-	"compliance permission-changes":  `keyorix compliance permission-changes --since 2026-10-01T00:00:00Z --limit 200`,
+	"compliance permission-changes": `# Replace <RFC3339-time> with a UTC start time
+keyorix compliance permission-changes --since <RFC3339-time> --limit 200`,
 	"compliance report":              `keyorix compliance report`,
 	"compliance rotation-by-backend": `keyorix compliance rotation-by-backend`,
 	"compliance verify":              `keyorix compliance verify --file evidence-pack.json --sig evidence-pack.json.sig`,
@@ -235,7 +238,8 @@ keyorix request review --project payments --id 5 --action reject --reason "ask y
 	"request secret-access": `keyorix request secret-access --ref payments/production/STRIPE_KEY --reason "debugging INC-1234"`,
 	"request withdraw":      `keyorix request withdraw --project payments --id 4`,
 
-	"risk add":     `keyorix risk add --title "Shared admin account" --category mfa --justification "vendor limitation" --expires 2027-01-31T00:00:00Z`,
+	"risk add": `# Replace <RFC3339-date> with a time in the future
+keyorix risk add --title "Shared admin account" --category mfa --justification "vendor limitation" --expires <RFC3339-date>`,
 	"risk approve": `keyorix risk approve --id 3`,
 	"risk list":    `keyorix risk list --all`,
 	"risk revoke":  `keyorix risk revoke --id 3`,
@@ -333,7 +337,8 @@ keyorix secret set-schedule 42 --days mon,tue,wed,thu,fri --start-hour 8 --end-h
 	"secret trash":           `keyorix secret trash --project 3`,
 	"secret update": `# Prompts for the new value
 keyorix secret update --id 42 --interactive
-keyorix secret update --id 42 --expires 2027-01-31T00:00:00Z`,
+# Replace <RFC3339-date> with a time in the future
+keyorix secret update --id 42 --expires <RFC3339-date>`,
 	"secret versions": `keyorix secret versions --id 42 -o json`,
 
 	"share create":         `keyorix share create --secret-id 42 --recipient-id 12 --permission read --ttl 24h`,
@@ -358,7 +363,8 @@ keyorix system init --server https://keyorix.example.com --admin-username admin 
 	"system role-expiry-check":  `keyorix system role-expiry-check`,
 	"system token-expiry-check": `keyorix system token-expiry-check`,
 
-	"trust keygen": `keyorix trust keygen --purpose update --key-id update-2026 --valid-until 2028-06-30 --dir ./keys`,
+	"trust keygen": `# Replace <YYYY-MM-DD> with the last day the key may be trusted (a date in the future)
+keyorix trust keygen --purpose update --key-id update-2026 --valid-until <YYYY-MM-DD> --dir ./keys`,
 	"trust list": `keyorix trust list
 keyorix trust list deploy/trust`,
 
