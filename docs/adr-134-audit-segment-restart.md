@@ -1032,7 +1032,7 @@ Two limits remain; both fail closed:
   does not take the checkpoint lock (`internal/core/audit_deployment_mint.go:307-308`) and signs
   the anchor under the binding it holds (`persistAuditRetentionAnchor`,
   `internal/core/audit_retention_anchor.go:401`). The trail then carries a v2 anchor while
-  bound and reads BROKEN until the next purge or checkpoint re-signs it. #6308 leaves it
+  bound and reads BROKEN until the next purge re-signs it. #6308 leaves it
   unchanged ("cross-replica reverse race (L1)", PostgreSQL, "unchanged, out of scope").
 - **L3, no marker to compare (OPEN, decision pending).** When retention has purged the binding
   marker, or a row was written outside the mint, `auditDeploymentMarkerProblem` has nothing to
