@@ -808,6 +808,30 @@
   "type": "string"
  },
  {
+  "path": "server.admission.enabled",
+  "type": "bool"
+ },
+ {
+  "path": "server.admission.export_max_in_flight",
+  "type": "int"
+ },
+ {
+  "path": "server.admission.max_in_flight",
+  "type": "int"
+ },
+ {
+  "path": "server.admission.max_wait",
+  "type": "string"
+ },
+ {
+  "path": "server.admission.max_waiting",
+  "type": "int"
+ },
+ {
+  "path": "server.admission.retry_after_seconds",
+  "type": "int"
+ },
+ {
   "path": "server.certificates.acme.directory_url",
   "type": "string"
  },

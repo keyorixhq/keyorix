@@ -15,6 +15,12 @@ Served at: server `GET /metrics` (unauthenticated; keep inside your perimeter)
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `keyorix_account_state_unrecognized_total` | counter | - | Count of AccountLoginBlocked calls against a blank or unrecognized users.account_state value, failed closed. |
+| `keyorix_admission_exempt_total` | counter | `transport`, `class` | Narrowing and emergency requests that went around the admission limit, by transport (http\|grpc) and class (narrowing\|emergency). |
+| `keyorix_admission_in_flight` | gauge | `class` | Requests this replica works on now, by admission class (normal\|export\|narrowing\|emergency); narrowing and emergency take no slot. |
+| `keyorix_admission_limit` | gauge | `class` | Configured admission limit by class (normal = server.admission.max_in_flight, export = the export sub-limit); absent while the limit is off. |
+| `keyorix_admission_refused_total` | counter | `transport`, `class`, `reason` | Requests refused by the admission limit (HTTP 503 Overloaded / gRPC Unavailable), by transport (http\|grpc), class (normal\|export) and reason (timeout\|queue_full). |
+| `keyorix_admission_wait_seconds` | histogram | `outcome` | How long a request waited for an admission slot, by outcome (admitted\|refused). |
+| `keyorix_admission_waiting` | gauge | - | Requests waiting for an admission slot now. |
 | `keyorix_advisory_lock_lost_total` | counter | `lock` | PostgreSQL advisory locks found lost while held (their connection died), by lock: presence, admin_exclusive, single_writer, key_init, named, scheduler, bootstrap, audit_checkpoint, audit_index_build, other. |
 | `keyorix_audit_flusher_batch_size` | summary | - | Number of audit-chain entries committed per batch flush. |
 | `keyorix_audit_flusher_flushes_total` | counter | - | Audit-chain batch-commit flushes (one per transaction/fsync, covering 1-N queued entries each). |
@@ -103,6 +109,7 @@ Every label used above and why its values are bounded. Secret names, paths, user
 | `budget` | name of a built-in auth rate-limit budget (fixed set in internal/core) |
 | `channel` | notification channel type (webhook/email/slack/... fixed set) |
 | `check` | closed set: tail, full (audit verification kinds) |
+| `class` | closed set of ADR-142 admission classes (admission.Class: normal, export, narrowing, emergency) |
 | `group` | closed set: TLS key-exchange group mapped by tlsmetrics.GroupName (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256, P-384, P-521, none, other) |
 | `kind` | closed set: loss, repair (audit seal record kinds) |
 | `limiter` | closed set of rate limiters (ratelimitmetrics.Limiter: principal, token_auth_failure, grpc_principal, grpc_token_auth_failure) |
@@ -113,9 +120,10 @@ Every label used above and why its values are bounded. Secret names, paths, user
 | `outcome` | closed enum documented in the metric help (success/failure/skipped, delivered/failed/dropped, ...) |
 | `pool` | fixed names of the database pools (request, scheduler_lock, named_lock; storage/db_pool_metrics.go) |
 | `provider` | KEK provider type normalised to the 9 known provider names plus `other` (encryption.providerLabel) |
-| `reason` | closed enum documented in the metric help (unreachable/timeout/server_error) |
+| `reason` | closed enum documented in the metric help (unreachable/timeout/server_error, admission timeout/queue_full) |
 | `route` | chi route pattern (`/api/v1/secrets/{id}`), never the raw path; unmatched requests share `unmatched` |
 | `scheduler` | name of a built-in background job (fixed set registered in server startup) |
 | `state` | closed enum: source states (suspended/expired/expiring), pool connection state (in_use/idle), single_writer guard state (settling/authoritative/confirming), encryption state (disabled/uninitialized/ready) |
 | `status` | HTTP status code (a few dozen values) or gRPC `success`/`error` |
 | `step` | string literal at each besteffort.Run call site (fixed set in source) |
+| `transport` | closed set: http, grpc (admission.Transport) |
