@@ -17,8 +17,10 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		os.Exit(m.Run())
 	}
-	os.Setenv("SELECT_AFFECTED_CACHE_DIR", dir)
+	if err := os.Setenv("SELECT_AFFECTED_CACHE_DIR", dir); err != nil {
+		os.Exit(m.Run())
+	}
 	code := m.Run()
-	os.RemoveAll(dir)
+	_ = os.RemoveAll(dir)
 	os.Exit(code)
 }
