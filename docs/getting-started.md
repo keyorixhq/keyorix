@@ -47,8 +47,10 @@ export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
 ./keyorix-server admin init
 ```
 
-On a terminal, `admin init` ends with the admin recovery key screen; finish it before
-you paste the next lines, or they are read as answers to it. Then:
+On v0.97.0 (the current `latest` release) `admin init` shows no recovery key; you create it
+with `rotate` below. Builds newer than v0.97.0 end `admin init` on a terminal with the admin
+recovery key screen: finish it before you paste the next lines, or they are read as answers to
+it, and skip `rotate` below, which would replace that key. Then:
 
 ```bash
 ./keyorix-server admin encryption init

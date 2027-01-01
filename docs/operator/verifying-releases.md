@@ -15,7 +15,7 @@ is installed or modified on the system being checked.
 |----------|-------|----------------------|
 | 14 binaries: `keyorix`, `keyorix-server`, `keyorix-migrate` (linux and darwin, amd64 and arm64) and `keyorix-server-airgap` (linux only) | GitHub Release | listed in `checksums.txt`; SLSA provenance (GitHub attestation) names all 14 |
 | 15 CycloneDX SBOMs (`<binary>_sbom.cdx.json`, plus one shared `keyorix-server_frontend_sbom.cdx.json`) | GitHub Release | listed in `checksums.txt` |
-| `checksums.txt`, `checksums.txt.sig`, `checksums.txt.pem` | GitHub Release | cosign keyless signature by `release.yml` at the tag |
+| `checksums.txt`, `checksums.txt.sig`, `checksums.txt.pem`, and in releases after v0.97.0 `checksums.txt.sigstore.json` (the Sigstore bundle of the same signing run) | GitHub Release | cosign keyless signature by `release.yml` at the tag |
 | 6 container images: `keyorix-server`, `keyorix-server` (`<version>-airgap` tag), `keyorix-k8s-sync`, `keyorix-operator`, `keyorix-mcp`, `keyorix-web` | `ghcr.io/keyorixhq/<name>` tagged `<version>` (no `v`) and `sha-<7 chars>` | cosign keyless signature by `docker-publish.yml` at the tag; BuildKit SPDX SBOM and provenance attestations inside the image index; GitHub SLSA attestation |
 | 3 Helm charts: `keyorix`, `keyorix-k8s-sync`, `keyorix-operator` | `oci://ghcr.io/keyorixhq/charts/<name>`, version and appVersion both `<version>` | cosign keyless signature by `release.yml` at the tag |
 
@@ -81,7 +81,14 @@ SKIP  release.signature.cosign      cosign not installed ...
 Useful options: `--registry HOST/PATH` (your mirror), `--assets-dir DIR` (release files
 you already downloaded), `--skip-binaries` (skip the ~540 MB of binaries; SBOMs are still
 checked), `--offline` (never call api.github.com), `--cosign-args "..."` (extra cosign
-flags). `scripts/release/verify-release.sh --help` lists all of them.
+flags), `--trusted-root FILE` (the Sigstore `trusted_root.json` that cosign uses for the
+bundle check, see below). `scripts/release/verify-release.sh --help` lists all of them.
+
+A release after v0.97.0 has 33 assets: the 32 of earlier releases plus
+`checksums.txt.sigstore.json`. `release.assets` accepts both shapes and says which one it
+saw. A 32-asset release (v0.97.0 and earlier) reports `release.signature.bundle` as SKIP
+("a release made before the bundle"), not PASS. That SKIP is covered by `--allow-skip`,
+because `release.signature.cosign` still checks the signer through `.sig`/`.pem`.
 
 `--skip-binaries` together with `--assets-dir DIR` is the air-gapped transfer of the signed
 files and SBOMs without the binaries: `release.assets` passes with the 14 binaries absent
@@ -129,6 +136,22 @@ release scripts and the CLI do the same: they read the file once).
 `checksums.txt` must list exactly 29 files (14 binaries, 15 SBOMs). This command needs
 network access to the Sigstore services (trust root and transparency log); see the
 air-gapped section for what you can do without.
+
+`checksums.txt.sigstore.json` is the Sigstore bundle of the same signing run (signature,
+certificate and the Rekor entry with its inclusion proof).
+`verify-release.sh` checks it as `release.signature.bundle` with the same identity and
+issuer:
+
+```sh
+cp checksums.txt.sigstore.json "$V"/
+cosign verify-blob --new-bundle-format --bundle "$V/checksums.txt.sigstore.json" \
+  --certificate-identity "$ID/release.yml@refs/tags/$TAG" \
+  --certificate-oidc-issuer "$ISS" "$V/checksums.txt"
+# add --trusted-root trusted_root.json to use your own copy of the Sigstore trust root
+```
+
+`--new-bundle-format` is needed with cosign 2.x (cosign 3.x sets it by default). Without
+`--trusted-root`, cosign gets the trust root from its TUF cache or the Sigstore TUF mirror.
 
 **2. Binary provenance (which workflow run built it, from which commit).**
 
@@ -187,6 +210,7 @@ then deploy that digest (or a version you have confirmed still resolves to it:
 | `release.assets` | a file is missing, or an extra file is attached that `checksums.txt` does not cover | Do not install from this release. Report it; a missing file usually means the release job failed part-way |
 | `release.checksums.*` | a downloaded file differs from the signed list | Re-download once over a trusted network. If it still differs, treat the file as tampered and do not run it |
 | `release.signature.cosign` | the signature is not from Keyorix's release workflow at this tag, or the transparency-log entry is missing | Do not trust `checksums.txt`, so do not trust any file. Report it |
+| `release.signature.bundle` | `checksums.txt.sigstore.json` is not a Sigstore bundle, cannot be read, does not sign this `checksums.txt`, or names another workflow, tag or OIDC issuer | Same as `release.signature.cosign`. A SKIP means cosign is missing, or the release predates the bundle (v0.97.0 and earlier) |
 | `release.signature.cert` / `.offline` | the certificate names another workflow or tag, or `checksums.txt` was edited after signing | Same as above. These two run without cosign and without network |
 | `release.sbom` | an SBOM is missing, empty or not CycloneDX | The release is incomplete for compliance use; report it |
 | `release.provenance`, `image.*.slsa` | GitHub has no provenance for the file, or it names a different workflow, tag or digest | The artifact was not produced by the release pipeline, or the attestation step was skipped. Report it |
@@ -416,7 +440,12 @@ network namespace: every variant fails.
 release pipeline publishes it for every release tagged after 2026-12-21 (see "Signature,
 offline" above); v0.97.0 and earlier do not have it. For those releases the strongest
 offline statement is: *I verified the full cosign signature on a
-connected host, and the files here match the `checksums.txt` that run verified*. The two
+connected host, and the files here match the `checksums.txt` that run verified*. For a
+release that has the bundle, `verify-release.sh --trusted-root trusted_root.json` checks it
+with cosign (`release.signature.bundle`), and `keyorix verify-release --trusted-root` checks
+it with no other tool. A `verify-release.sh` run with no network at all has not been
+tested yet: no published release carries the bundle so far, and the script also runs the
+`.sig`/`.pem` check, which needs Rekor. The two
 partial checks add nothing to that on their own. Do the connected-host run (below), keep its output, and compare the
 digests it prints with the ones the isolated run prints.
 
