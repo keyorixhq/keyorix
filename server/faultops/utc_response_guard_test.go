@@ -63,7 +63,6 @@ var utcGuardSkippedRoutes = map[string]string{
 	"/auth/sso/{provider}/login":       "redirects to an external IdP; no response body",
 	"/auth/sso/{provider}/callback":    "needs an IdP authorization code; error path only",
 	"/auth/saml/{provider}/login":      "redirects to the IdP with a SAML AuthnRequest; no JSON body",
-	"/auth/setup/{token}":              "needs a single-use setup token minted for a new user; covered by the user-invitation journey",
 	"/api/v1/secrets/value":            "returns a secret value, no metadata times",
 	"/api/v1/admin/billing/report":     "needs the 'billing' license feature (403 unlicensed); the guard world runs without a license",
 	"/api/v1/secrets/{id}/certificate": "needs a PEM certificate secret; the guard world seeds none",

@@ -103,11 +103,11 @@ var riskAddCmd = &cobra.Command{
 			return usageErrorf("--title and --justification are required")
 		}
 		if riskAddExpires == "" {
-			return usageErrorf("--expires is required (RFC3339, e.g. 2026-12-31T00:00:00Z)")
+			return usageErrorf("--expires is required (RFC3339 and in the future, e.g. YYYY-MM-DDTHH:MM:SSZ)")
 		}
 		expiresAt, err := time.Parse(time.RFC3339, riskAddExpires)
 		if err != nil {
-			return fmt.Errorf("--expires must be RFC3339 (e.g. 2026-12-31T00:00:00Z)")
+			return fmt.Errorf("--expires must be RFC3339 (e.g. YYYY-MM-DDTHH:MM:SSZ)")
 		}
 		ctx := context.Background()
 		client, err := resolvedAPIClient(ctx)

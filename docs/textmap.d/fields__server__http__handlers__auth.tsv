@@ -3,6 +3,7 @@ server/http/handlers:changePasswordRequestBody.CurrentPassword	values
 server/http/handlers:changePasswordRequestBody.NewPassword	values
 server/http/handlers:consumeSetupRequestBody.Password	values
 server/http/handlers:consumeSetupRequestBody.Token	values
+server/http/handlers:describeSetupRequestBody.Token	values
 server/http/handlers:initSystemRequestBody.DisplayName	claims
 server/http/handlers:initSystemRequestBody.Email	claims
 server/http/handlers:initSystemRequestBody.Password	values

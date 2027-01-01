@@ -34,6 +34,7 @@ var reasonRules = []struct{ match, reason string }{
 	{" /auth/refresh", "design: credential renewal for the caller's own session; not an authorization decision"},
 	{" /auth/password-reset", "design: pre-authentication flow driven by a reset token"},
 	{" /auth/setup/consume", "design: pre-authentication flow driven by a setup token"},
+	{" /auth/setup/describe", "design: pre-authentication flow driven by a setup token"},
 	{" /auth/mfa/verify", "fixture: needs an MFA-enrolled principal mid-login (MFA deferred to the not-yet list)"},
 	{" /auth/sso/", "fixture: needs a configured OIDC identity provider"},
 	{" /auth/saml/", "fixture: needs a configured SAML identity provider"},

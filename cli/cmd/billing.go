@@ -51,8 +51,8 @@ rotations, unique human users, and machine reads for the specified date window
 }
 
 func init() {
-	billingReportCmd.Flags().StringVar(&billingReportFrom, "from", "", "Start of billing window, RFC3339 (e.g. 2026-01-01T00:00:00Z) — required")
-	billingReportCmd.Flags().StringVar(&billingReportTo, "to", "", "End of billing window, RFC3339 (e.g. 2026-02-01T00:00:00Z) — required")
+	billingReportCmd.Flags().StringVar(&billingReportFrom, "from", "", "Start of billing window, RFC3339 (e.g. YYYY-MM-DDTHH:MM:SSZ) — required")
+	billingReportCmd.Flags().StringVar(&billingReportTo, "to", "", "End of billing window, RFC3339 (e.g. YYYY-MM-DDTHH:MM:SSZ) — required")
 	billingReportCmd.Flags().StringVar(&billingReportProjectID, "project-id", "", "Comma-separated project IDs to include (omit for all)")
 	addOutputFlagWithFormatAlias(billingReportCmd, &billingReportFormat)
 	if err := billingReportCmd.MarkFlagRequired("from"); err != nil {
@@ -70,11 +70,11 @@ func runBillingReport(_ *cobra.Command, _ []string) error {
 	}
 	from, err := time.Parse(time.RFC3339, billingReportFrom)
 	if err != nil {
-		return fmt.Errorf("invalid --from value %q: must be RFC3339 (e.g. 2026-01-01T00:00:00Z)", billingReportFrom)
+		return fmt.Errorf("invalid --from value %q: must be RFC3339 (e.g. YYYY-MM-DDTHH:MM:SSZ)", billingReportFrom)
 	}
 	to, err := time.Parse(time.RFC3339, billingReportTo)
 	if err != nil {
-		return fmt.Errorf("invalid --to value %q: must be RFC3339 (e.g. 2026-02-01T00:00:00Z)", billingReportTo)
+		return fmt.Errorf("invalid --to value %q: must be RFC3339 (e.g. YYYY-MM-DDTHH:MM:SSZ)", billingReportTo)
 	}
 
 	ctx := context.Background()

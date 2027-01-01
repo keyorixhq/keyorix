@@ -25,10 +25,15 @@ vi.mock('react-router', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-router')>();
     return {
         ...actual,
-        useParams: () => ({ token: currentToken }),
         useNavigate: () => navigateMock,
     };
 });
+
+// render puts the link's token in the fragment, the way /setup#<token> arrives.
+const renderPage = () => {
+    window.history.replaceState(null, '', currentToken === undefined ? '/setup' : `/setup#${currentToken}`);
+    return render(<SetupPage />);
+};
 
 beforeEach(() => {
     currentToken = 'kx_setup_abc';
@@ -39,9 +44,19 @@ beforeEach(() => {
 });
 
 describe('SetupPage', () => {
+    it('reads the token from the fragment and scrubs it from the address bar', async () => {
+        describeMock.mockResolvedValue({ purpose: 'account_setup', email: 'new@acme.io' });
+        currentToken = 'kx_setup_frag';
+        renderPage();
+
+        await waitFor(() => expect(describeMock).toHaveBeenCalledWith('kx_setup_frag'));
+        expect(window.location.hash).toBe('');
+        expect(window.location.href).not.toContain('kx_setup_frag');
+    });
+
     it('validates the link and shows the invitee email + greeting', async () => {
         describeMock.mockResolvedValue({ purpose: 'account_setup', email: 'new@acme.io', display_name: 'Dana' });
-        render(<SetupPage />);
+        renderPage();
 
         await waitFor(() => expect(screen.getByText(/new@acme.io/)).toBeInTheDocument());
         expect(screen.getByText(/Welcome, Dana\./)).toBeInTheDocument();
@@ -50,7 +65,7 @@ describe('SetupPage', () => {
 
     it('shows an invalid state when the link is dead', async () => {
         describeMock.mockRejectedValue(new Error('This setup link is no longer valid'));
-        render(<SetupPage />);
+        renderPage();
 
         await waitFor(() => expect(screen.getByText(/can.t be used/i)).toBeInTheDocument());
         expect(screen.getByText(/This setup link is no longer valid/)).toBeInTheDocument();
@@ -67,7 +82,7 @@ describe('SetupPage', () => {
             email: 'new@acme.io',
             expires_at: '2026-06-06T00:00:00Z',
         });
-        render(<SetupPage />);
+        renderPage();
 
         await waitFor(() => expect(screen.getByLabelText('New password')).toBeInTheDocument());
         fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'Str0ng!Passw0rd-2026' } });
@@ -81,7 +96,7 @@ describe('SetupPage', () => {
 
     it('does not submit when the passwords do not match', async () => {
         describeMock.mockResolvedValue({ purpose: 'account_setup', email: 'new@acme.io' });
-        render(<SetupPage />);
+        renderPage();
 
         await waitFor(() => expect(screen.getByLabelText('New password')).toBeInTheDocument());
         fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'Str0ng!Passw0rd-2026' } });
@@ -94,7 +109,7 @@ describe('SetupPage', () => {
 
     it('shows an invalid state immediately when the route has no token', () => {
         currentToken = undefined;
-        render(<SetupPage />);
+        renderPage();
 
         expect(screen.getByText(/can.t be used/i)).toBeInTheDocument();
         expect(screen.getByText('This setup link is missing its token.')).toBeInTheDocument();
@@ -103,7 +118,7 @@ describe('SetupPage', () => {
 
     it('falls back to a generic message when link validation rejects with a non-Error value', async () => {
         describeMock.mockRejectedValue('boom');
-        render(<SetupPage />);
+        renderPage();
 
         await waitFor(() => expect(screen.getByText(/can.t be used/i)).toBeInTheDocument());
         expect(screen.getByText('This setup link is no longer valid.')).toBeInTheDocument();
@@ -116,7 +131,7 @@ describe('SetupPage', () => {
         });
         describeMock.mockReturnValue(pending);
 
-        const { unmount } = render(<SetupPage />);
+        const { unmount } = renderPage();
         unmount();
         resolveDescribe({ purpose: 'account_setup', email: 'new@acme.io' });
 
@@ -130,7 +145,7 @@ describe('SetupPage', () => {
         });
         describeMock.mockReturnValue(pending);
 
-        const { unmount } = render(<SetupPage />);
+        const { unmount } = renderPage();
         unmount();
         rejectDescribe(new Error('dead link'));
 
@@ -157,7 +172,7 @@ describe('SetupPage', () => {
         await withSwallowedUnhandledRejection(async () => {
             describeMock.mockResolvedValue({ purpose: 'account_setup', email: 'new@acme.io' });
             consumeMock.mockRejectedValue(new Error('Password does not meet policy'));
-            render(<SetupPage />);
+            renderPage();
 
             await waitFor(() => expect(screen.getByLabelText('New password')).toBeInTheDocument());
             fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'Str0ng!Passw0rd-2026' } });
@@ -176,7 +191,7 @@ describe('SetupPage', () => {
         await withSwallowedUnhandledRejection(async () => {
             describeMock.mockResolvedValue({ purpose: 'account_setup', email: 'new@acme.io' });
             consumeMock.mockRejectedValue('nope');
-            render(<SetupPage />);
+            renderPage();
 
             await waitFor(() => expect(screen.getByLabelText('New password')).toBeInTheDocument());
             fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'Str0ng!Passw0rd-2026' } });

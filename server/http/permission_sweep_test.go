@@ -422,8 +422,8 @@ var noPermissionGateAllowlist = map[string]string{
 	"POST /system/init": justPreAuthOnboarding + " POST /system/init bootstraps the FIRST admin " +
 		"account/credentials on an empty deployment -- by definition no principal, let alone a " +
 		"permission, exists yet.",
-	"GET /auth/setup/{token}": justPreAuthOnboarding + " GET /auth/setup/{token}'s bearer is the single-use " +
-		"setup token in the URL (ADR-028), not a session.",
+	"POST /auth/setup/describe": justPreAuthOnboarding + " POST /auth/setup/describe's bearer is the single-use " +
+		"setup token in the request body (ADR-028), not a session.",
 	"POST /auth/setup/consume": justPreAuthOnboarding + " POST /auth/setup/consume's bearer is the same setup " +
 		"token, consumed to mint the account's first real credentials.",
 	"GET /auth/sso/providers": justPreAuthOnboarding + " GET /auth/sso/providers lists configured SSO " +

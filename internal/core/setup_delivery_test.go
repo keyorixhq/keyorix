@@ -89,8 +89,8 @@ func TestResendAccountSetupLink(t *testing.T) {
 		assert.True(t, fake.called)
 		assert.Equal(t, delivery.ChannelOutOfBand, res.Channel)
 		assert.False(t, res.Delivered)
-		assert.True(t, strings.HasPrefix(res.LinkForAdmin, testBaseURL+"/auth/setup/"+setupPrefix),
-			"link is base_url + /auth/setup/ + a kx_setup_ token, got %q", res.LinkForAdmin)
+		assert.True(t, strings.HasPrefix(res.LinkForAdmin, testBaseURL+"/setup#"+setupPrefix),
+			"link is base_url + /setup# + a kx_setup_ token, got %q", res.LinkForAdmin)
 		// The out-of-band display is recorded as a human seeing a credential.
 		ms.AssertCalled(t, "LogAuditEvent", mock.Anything, mock.MatchedBy(func(e *models.AuditEvent) bool {
 			return e.EventType == "credential.displayed_out_of_band"
@@ -110,7 +110,7 @@ func TestResendAccountSetupLink(t *testing.T) {
 		assert.True(t, res.Delivered)
 		assert.Empty(t, res.LinkForAdmin)
 		// The recipient sees the right link in the email.
-		assert.True(t, strings.HasPrefix(fake.lastReq.Link, testBaseURL+"/auth/setup/"))
+		assert.True(t, strings.HasPrefix(fake.lastReq.Link, testBaseURL+"/setup#"))
 	})
 
 	t.Run("min-interval throttle blocks a too-soon resend", func(t *testing.T) {
@@ -202,7 +202,7 @@ func TestCreateUserWithSetupLink(t *testing.T) {
 	assert.Equal(t, AccountPendingFirstLogin, user.AccountState, "account is confined until the link is consumed")
 	ms.AssertNotCalled(t, "UpdateUserIfActiveStateMatches", mock.Anything, mock.Anything, mock.Anything)
 	require.NotNil(t, prov)
-	assert.True(t, strings.HasPrefix(prov.LinkForAdmin, testBaseURL+"/auth/setup/"+setupPrefix))
+	assert.True(t, strings.HasPrefix(prov.LinkForAdmin, testBaseURL+"/setup#"+setupPrefix))
 }
 
 // TestCreateUserWithSetupLink_ThrottlesCreateDeleteRecreateLoop proves the #183 fix: a
