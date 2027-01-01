@@ -114,6 +114,8 @@ these steps: `PUT .../memberships/<membership-id>` is API-only, and the `keyorix
 and CLI reference on main have no command for it. The role from the invitation is granted when
 the membership becomes `active`. (Run natively.)
 
+The API lists carry the state and the address directly: `GET /api/v1/projects/<project-id>/memberships` rows have `membership_state` and `user_email` (the email only for a caller with `users.read` on the project), and `GET .../invitations` rows have `membership_state` and `invitee_email`.
+
 With `membership.validation_mode: open` (a config-only change, then restart) the steps above
 are not needed: accepting the invitation grants the role at once. Run: after `invite send` and
 the invitee's `POST /auth/setup/consume`, `invite list` showed `accepted` and
