@@ -1,0 +1,4 @@
+### Documentation
+
+- security.txt: `scripts/check-security-txt-live.sh` checks the deployed file from outside (HTTP 200, no redirect, `Content-Type: text/plain; charset=utf-8`, body byte-identical to `docs/security/security.txt`, `Expires` more than 30 days ahead) and prints one line per failed check; `docs/security/security-txt.md` now points at it instead of a bare `curl -sI`. It has not been run against keyorix.com yet.
+- Kubernetes: the nightly (`make k8s-e2e`, `scripts/k8s-e2e/run.sh`) gains journey J7, the two-replica Secret-mode walk `multi-replica-secret.sh` (`KEYORIX_K8S_E2E_ONLY=j7` runs it alone), and `run.sh` now refuses an unknown `KEYORIX_K8S_E2E_ONLY` value instead of running everything. `docs/operations/pg-pilot-proof.md` and the `scripts/k8s-e2e` README no longer say the nightly skips the two-replica walk; J7 has not yet run in the workflow.
