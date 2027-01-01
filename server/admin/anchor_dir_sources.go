@@ -58,3 +58,19 @@ func emptyConfiguredAnchorDirError(dir, trail string) error {
 		"Nothing was written. Mount the directory that holds this deployment's anchors, or copy its anchor files back, then run the command again",
 		dir, config.AuditAnchorPublicationSettingName, trail)
 }
+
+// noOwnAnchorConfiguredDirError is the offline form of ADR-127 B4 (the server
+// reads the same state BROKEN at start, internal/core readAuditAnchorDir): the
+// configured directory holds files, none of them is signed under this
+// deployment's checkpoint key, and the trail shows publication was on. Files
+// under another key or that are not anchors are not this deployment's anchors,
+// so the directory is as good as empty. whose names the key and seal list
+// ("this archive's", "this database's"); trail says whose trail holds the
+// marker.
+func noOwnAnchorConfiguredDirError(dir string, files int, whose, trail string) error {
+	return fmt.Errorf("none of the %d files in the anchor directory %s (%s) is signed under %s checkpoint key, but %s carries system.audit_anchor_publication_enabled: "+
+		"anchor publication was on, so this deployment's anchors were removed or replaced, or the wrong directory is mounted, and a rollback of the whole trail "+
+		"cannot be ruled out. Nothing was written. Mount the directory that holds this deployment's anchors; or move these files out of the anchor directory "+
+		"and keep them as evidence, copy this deployment's anchor files back, then run the command again",
+		files, dir, config.AuditAnchorPublicationSettingName, whose, trail)
+}
