@@ -777,6 +777,11 @@ populated_target_legs() {
             if [ -n "$flags" ]; then
                 grep -q -- '--replace-existing-data' "$log" \
                     || { cat "$log" >&2; fail "the --overwrite-existing refusal does not name --replace-existing-data"; }
+            else
+                # the exit code alone also passes a restore that failed for another reason
+                # (bad DSN, unreadable archive): require the populated-target refusal itself
+                grep -qE 'already has .* table' "$log" \
+                    || { cat "$log" >&2; fail "the plain restore over a POPULATED target ($inst) was refused, but not by the populated-target guard (no 'already has ... table' in its output)"; }
             fi
             mc "$pop" table-sums >"$DRILL_DIR/pop-after.sums" || fail "table-sums after the refusal"
             cmp -s "$DRILL_DIR/pop-before.sums" "$DRILL_DIR/pop-after.sums" \
