@@ -66,6 +66,28 @@ func newNativeEnv(t *testing.T) *nativeEnv {
 
 func (e *nativeEnv) run(t *testing.T, extraEnv []string, args ...string) (string, int) {
 	t.Helper()
+	// The port is free by default (see runOnce). freePort closes its listener before the
+	// script looks at the port, so another process can take it in between (the gap of
+	// server/child_port_retry_test.go): a refusal saying it is "already in use" is
+	// retried on a fresh port, at most 3 runs in all. A caller that sets the port itself
+	// (a held one, to test the refusal) is never retried.
+	ownPort := false
+	for _, kv := range extraEnv {
+		if strings.HasPrefix(kv, "KEYORIX_DEMO_PORT=") {
+			ownPort = true
+		}
+	}
+	for attempt := 1; ; attempt++ {
+		out, code := e.runOnce(t, extraEnv, args...)
+		if code == 0 || ownPort || attempt == 3 || !strings.Contains(out, "already in use") {
+			return out, code
+		}
+		t.Logf("attempt %d: the demo port was taken before the script looked at it; retrying on a fresh one", attempt)
+	}
+}
+
+func (e *nativeEnv) runOnce(t *testing.T, extraEnv []string, args ...string) (string, int) {
+	t.Helper()
 	cmd := exec.Command("bash", append([]string{filepath.Join(e.root, "scripts", "demo", "native-up.sh")}, args...)...)
 	cmd.Dir = e.root
 	// A free port by default: native-up.sh refuses a held one (native_up_port_test.go), and the
