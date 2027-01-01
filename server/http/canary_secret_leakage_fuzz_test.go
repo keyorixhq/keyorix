@@ -1764,8 +1764,11 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 		// permission check re-reads grants from the DB every request; flushing writes a
 		// negative tombstone that would mask an authorized read -- see the sibling
 		// FuzzKeyorixHTTPAPISequence's own comment on this exact trap).
-		w.db.Exec("DELETE FROM user_roles WHERE user_id IN (?,?,?)",
-			w.principals[0].id, w.principals[1].id, w.principals[2].id)
+		//
+		// The reset is checked and read back: grants left from the previous input
+		// against an empty canRead model would be reported as an AUTHZ BYPASS on a
+		// correct 200.
+		resetFuzzGrants(t, w.db, w.principals[0].id, w.principals[1].id, w.principals[2].id)
 		canRead := map[uint]map[uint]bool{}
 		for _, p := range w.principals {
 			canRead[p.id] = map[uint]bool{w.projAID: false, w.projBID: false}
@@ -1777,6 +1780,8 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 		// truth throughout regardless of who ends up granted what.
 		if err := w.c.AssignUserRole(ctx, 0, w.principals[0].id, w.readerRole, core.Scope{ProjectID: w.projAID}, false); err == nil {
 			canRead[w.principals[0].id][w.projAID] = true
+		} else {
+			requireGrantUnchangedAfterError(t, w.db, "anchor grant", err, w.principals[0].id, w.readerRole, w.projAID, false)
 		}
 
 		// Regenerate both Secret-VALUE canaries for this iteration, deterministically
@@ -2086,12 +2091,16 @@ func FuzzCanarySecretLeakage(f *testing.F) {
 				projID := projFor(program[i+2])
 				if err := w.c.AssignUserRole(ctx, 0, p.id, w.readerRole, core.Scope{ProjectID: projID}, false); err == nil {
 					canRead[p.id][projID] = true
+				} else {
+					requireGrantUnchangedAfterError(t, w.db, "grant", err, p.id, w.readerRole, projID, canRead[p.id][projID])
 				}
 			case 1:
 				p := w.principals[int(program[i+1])%len(w.principals)]
 				projID := projFor(program[i+2])
 				if err := w.c.RemoveUserRole(ctx, 0, p.id, w.readerRole, core.Scope{ProjectID: projID}); err == nil {
 					canRead[p.id][projID] = false
+				} else {
+					requireGrantUnchangedAfterError(t, w.db, "revoke", err, p.id, w.readerRole, projID, canRead[p.id][projID])
 				}
 			case 2:
 				readByRef(program[i+1], program[i+2])
