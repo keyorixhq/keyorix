@@ -160,3 +160,52 @@ func probeHostileOnce(h *hostile.Harness) (status, n int, err error) {
 	}
 	return status, n, err
 }
+
+// TestSIEMHostile6435OracleAcceptsWhole204: the oracle must not report the whole,
+// empty 204 of the #6435 program as a drop without delivery (it did: O5 with
+// "3 spool entries removed but only 2 exchanges were complete 2xx answers").
+func TestSIEMHostile6435OracleAcceptsWhole204(t *testing.T) {
+	p := hostile.Decode(hostileSIEM6435Input[1:])
+	for _, prov := range hostileSIEMProviders {
+		h := runSIEMHostile(prov, p, nil)
+		if vs := h.Evaluate(); len(vs) != 0 {
+			t.Errorf("%s: oracle reported violations on a whole 204: %v", prov, vs)
+		}
+		h.Close()
+	}
+}
+
+// TestSIEMHostileIncomplete200ShortFrameIsNotDelivered: the same encoding and
+// frame on a 200 are a genuinely incomplete answer (the client's gzip reader hits
+// the end of the short Content-Length frame). The forwarder keeps the event and
+// the oracle does not count the exchange as delivered, so a forwarder that
+// dropped the event would still be reported (removed 3 > delivered 2).
+func TestSIEMHostileIncomplete200ShortFrameIsNotDelivered(t *testing.T) {
+	p := hostile.Program{Route: 48, Occ: 0, Enc: 3, Frame: 3} // gzip-corrupt + cl-too-short, status kept
+	for _, prov := range hostileSIEMProviders {
+		kept, served := replayHostileSpool(t, prov, p)
+		if !slices.Equal(kept, []uint{1}) {
+			t.Errorf("%s: spool kept %v, want [1]", prov, kept)
+		}
+		delivered := 0
+		for _, s := range served {
+			if hostileSIEMDelivered(s, p) {
+				delivered++
+			}
+		}
+		if served[0].Complete || hostileSIEMDelivered(served[0], p) || delivered != hostileSIEMN-1 {
+			t.Errorf("%s: short-framed 200 counted as delivered (first=%+v, delivered=%d)", prov, served[0], delivered)
+		}
+		h := runSIEMHostile(prov, p, nil)
+		if vs := h.Evaluate(); len(vs) != 0 {
+			t.Errorf("%s: violations: %v", prov, vs)
+		}
+		h.Close()
+		ph := hostile.New(hostile.Config{Routes: siemHostileRoutes(prov), Program: p, RequestCeiling: 1})
+		status, _, err := probeHostileOnce(ph)
+		ph.Close()
+		if err == nil {
+			t.Errorf("%s: client read the short-framed %d answer without error", prov, status)
+		}
+	}
+}
