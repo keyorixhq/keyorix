@@ -50,21 +50,29 @@ export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
 ./keyorix-server admin init
 ```
 
-On a terminal, `admin init` ends with the admin recovery key screen; finish it before
-you paste the next lines, or they are read as answers to it. Then:
+The v0.97.0 release's `admin init` does not show a recovery key; you create it in the
+last step below. Builds after v0.97.0 run the recovery-key ceremony inside `admin init`
+(and `admin migrate` for PostgreSQL) when stdin is a terminal: it ends with the admin
+recovery key screen, so finish it before you paste the next lines, or they are read as
+answers to it. Then:
 
 ```bash
 ./keyorix-server admin encryption init
 ./keyorix-server admin migrate
-./keyorix-server admin recovery-key rotate   # on a terminal: shows the recovery key ONCE: store it offline
+./keyorix-server admin recovery-key rotate   # v0.97.0: shows the recovery key ONCE on a terminal: store it offline
 ```
+
+On a build after v0.97.0 that already showed the key during `admin init`, skip `rotate`: it
+replaces that key with a new one.
 
 Run `rotate` in a terminal. **The v0.97.0 release does not refuse without one.** Run with
 stdin from `/dev/null` it printed the key in a box on stdout, so a script or CI log would hold
 it, and it has no `--recovery-key-file` (`unknown flag`); only `--recipient <age1pq1...>` (with
 `--output <file>`) keeps the key off the screen. Builds after v0.97.0 refuse without a terminal
 (`no terminal, so the key would land in a log or a pipe`) and add `--recovery-key-file <path>`
-(a new 0600 file outside `keys/`). Check with `./keyorix-server admin recovery-key rotate --help`.
+(a new 0600 file outside the whole data directory, not only outside `keys/`; the command
+refuses a path inside it). `admin init` and `admin migrate` take the same flag there. Check with
+`./keyorix-server admin recovery-key rotate --help`.
 
 Start the server in a second terminal (same directory and same two `export` lines):
 

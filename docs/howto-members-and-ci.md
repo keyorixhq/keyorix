@@ -21,7 +21,9 @@ be granted):
 | `project_developer` | Read, write and delete secrets |
 | `project_admin` | Everything above, plus manage members and roles |
 
-Start with the smallest role that does the job. You can always grant more later.
+Start with the smallest role that does the job. You can always grant more later. (`list-roles`
+also prints `project_agent` and `project_agent_static_values`; those are for AI assistants, see
+[howto-enable-mcp.md](howto-enable-mcp.md).)
 
 ## Add a person
 
@@ -74,23 +76,50 @@ relay configured the resend does not fail: it prints the link for you to pass on
 $ keyorix invite resend --project payments --id 8
 Invitation link reissued for invitation 8.
 Setup link (relay this to bob@example.com securely — it is single-use and expires):
-  https://keyorix.example.com/auth/setup/kx_setup_<token>
+  https://keyorix.example.com/setup#kx_setup_<token>
 ```
 
 `base_url` only sets the start of that link: it is the server's public URL, followed by
-`/auth/setup/` and a single-use token. `invite send` run after the restart behaves the same way
+`/setup#` and a single-use token. The token sits after the `#`, so a browser never sends it to
+the server in the page request. `invite send` run after the restart behaves the same way
 (`Invitation sent: id=...`, then the same `Setup link` lines).
 
 With an SMTP relay configured (`credential_delivery.mode: smtp` and a `smtp` block), the link is
 mailed and not printed: `invite send` and `invite resend` end with `Setup link delivered to
 bob@example.com via smtp.`. The mail contains the link built from `base_url`
-(`https://keyorix.example.com/auth/setup/kx_setup_<token>`, in both the text and the HTML part).
-A resend invalidates the earlier link: after a resend the old link answers `410 Gone` ("This setup
-link is no longer valid") and only the link in the new mail works. Resends are throttled: a second
-one less than 60 seconds after the previous link was issued fails with `please wait before
-requesting another setup link (HTTP 429)`; wait a minute and run it again. (Run natively against a
+(`https://keyorix.example.com/setup#kx_setup_<token>`, in both the text and the HTML part).
+A resend invalidates the earlier link: the setup page asks the server to describe the old token
+and gets `410 Gone` ("This setup link is no longer valid"), so only the link in the new mail
+works. (A link in the old `/auth/setup/<token>` shape no longer reaches a page at all: the
+server answers a JSON `404`, see
+[upgrading.d/setup-and-sso-pages-off-auth.md](upgrading.d/setup-and-sso-pages-off-auth.md).)
+Resends are throttled: a second one less than 60 seconds after the previous link was issued
+fails with `please wait before requesting another setup link (HTTP 429)`, after the CLI has
+printed three `the server is busy (HTTP 429); waiting…` retry lines; wait a minute and run it
+again. (Run natively against a
 SQLite server and a loopback SMTP listener; the first mode, no relay, was run with `mode` unset,
 i.e. `auto`. A real production relay with TLS was not run.)
+
+**Accepting the invitation does not grant the role yet.** By default
+(`membership.validation_mode: allowlist`) the invitee's account exists after they accept
+(`invite list` shows `accepted`), but their membership in the project is `invited` and they
+hold no project role: `keyorix rbac list-user-roles --user bob@example.com` shows only
+`system_viewer`. A project admin advances the membership in the web UI (**Members** tab, section
+"Pending onboarding": **Mark identity verified**, **Mark account provisioned**, then
+**Activate — grants project role**), or with
+`PUT /api/v1/projects/<project-id>/memberships/<membership-id>` and `{"action": "verify"}`,
+then `"provision"`, then `"activate"`. Jumping straight to `activate` is refused with
+`cannot transition membership from invited to active` (HTTP 409). There is no CLI command for
+these steps. The role from the invitation is granted when the membership becomes `active`. (Run
+natively; the `open` validation mode, which activates at accept, was not run.) To skip the steps
+for one person, use the next route.
+
+**First login of a new member.** After the invitee sets a password, or logs in with a
+one-time password, secret reads are refused with `Finish account setup before continuing:
+change your password and enrol a second factor (MFA), in either order.` until they have run
+`keyorix change-password` and `keyorix mfa enroll` then `keyorix mfa activate` (MFA is required by
+default, `security.require_mfa`); activating MFA ends the session, so they log in again with a
+code. Tell them before they try their first read.
 
 If you cannot set up delivery, create the account yourself, hand over a one-time password, and
 assign the role (all three commands were run for this page):
@@ -130,7 +159,15 @@ Real output of the three steps, from a test server:
 Machine identity created: id=1 name="ci-deployer" type=ci state=active
 Granted role 'project_viewer' to machine identity 'ci-deployer'
 Machine token issued and written to ./ci.token (mode 0600). It will not be shown again.
+
+ID:      1
+Prefix:  kx_machine_tTjTHV
+Expires: 2027-04-01
 ```
+
+The `ID` is the token id that `machine token revoke` takes (`machine token list` shows it too).
+The token expires after 90 days unless you pass `--expires-in-days` (1 to 36500);
+`--never-expires` issues one that does not.
 
 Three things to know before you use it:
 
@@ -159,7 +196,9 @@ store the token in the CI system's secret store and write it to a file for the j
 it on a command line.
 
 To take access away: `keyorix machine token list ci-deployer --project payments`, then
-`keyorix machine token revoke ci-deployer <token-id> --project payments`; or
+`keyorix machine token revoke ci-deployer <token-id> --project payments` (it asks `Revoke token
+1? [y/N]` and aborts without a terminal; add `--force` in a script; the revoked token then
+answers `Invalid or expired token (HTTP 401)`); or
 `keyorix machine revoke-role ci-deployer --project payments --role project_viewer` to keep the
 token but remove what it can do.
 
@@ -178,14 +217,14 @@ the install's global `admin` role is not enough: on a fresh install the admin ha
 project `1`, and `share create` is refused with:
 
 ```text
-Error: failed to share secret: You own this secret but you are not a member of this secret's project, and only a project member can share it. Ask a project admin to give you a role in the project (for example project_admin), then share again. (HTTP 403)
+Error: failed to share secret: You own this secret but you are not a member of this secret's project, and only a project member can share it. Ask a project admin to give you a role in the project (for example project_admin), then share again. (HTTP 403) Next step: you do not have permission for this; ask a project admin, or request access with `keyorix request access`.
 ```
 
 Give yourself and the recipient a role, find the recipient's ID, then share (`--permission read`
 or `write`; add `--ttl 24h` for access that ends by itself):
 
 ```bash
-keyorix rbac assign-role --user admin@example.com --role project_admin --project payments
+keyorix rbac assign-role --user admin@keyorix.local --role project_admin --project payments
 keyorix rbac assign-role --user alice@example.com --role project_viewer --project payments
 keyorix user list                                  # the recipient's ID
 keyorix share create --secret-id 1 --recipient-id 2 --permission read
@@ -217,6 +256,12 @@ secret is suspended, every read of its value is refused with an error that names
 secret, and rotate afterwards. Who read a secret: `keyorix secret access-log --id 1`.
 
 ## If you are not an administrator
+
+You can ask through the CLI. A person with no role in the project cannot resolve its name, so
+give the project id: `keyorix request access --project-id 2 --role project_viewer --reason
+"<why>"` (`--project payments` answers `project "payments" not found`). A project admin sees it
+with `keyorix request list --project payments` and answers with `keyorix request review
+--project payments --id 1 --action approve --ttl 8h`. Or send them the message below.
 
 Ask your Keyorix project administrator, and tell them: "Please add me to project `<project>`
 as `project_developer` (`keyorix rbac assign-role` or an invitation), and create a CI identity

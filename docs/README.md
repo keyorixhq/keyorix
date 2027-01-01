@@ -11,6 +11,7 @@
 | Docker Compose + PostgreSQL, TLS, backups, metrics, troubleshooting | [SELF_HOSTING.md](./SELF_HOSTING.md) |
 | Kubernetes | [Helm chart](../deploy/helm/keyorix/README.md) |
 | Every `keyorix.yaml` key and environment variable | [CONFIGURATION.md](./CONFIGURATION.md) |
+| Let people sign in with your OIDC identity provider: config, callback URL, account linking, troubleshooting | [howto-sso-oidc.md](./howto-sso-oidc.md) |
 | Hardening | [security/hardening-guide.md](./security/hardening-guide.md) |
 | Backup, restore and offline audit anchors (also air-gapped) | [AIRGAP_RUNBOOK.md](./AIRGAP_RUNBOOK.md) |
 | Upgrading | [UPGRADING.md](./UPGRADING.md) |
