@@ -293,5 +293,20 @@ grep -qF 'drill_require_same_epoch "$old_epoch" "$new_epoch"' "$HERE/upgrade.sh"
     || { echo "upgrade.sh does not call drill_require_same_epoch in the DRILL_OLD_MAY_START branch"; rc=1; }
 check "upgrade.sh checks the epochs before honouring DRILL_OLD_MAY_START" "$rc"
 
+# --- 12. rolling-upgrade-native.sh keeps its contract (ROLLING-UPGRADE-WALK-1) -------------------------
+# Two real binaries and PostgreSQL, so it cannot run here: pin what keeps it honest. A leg matches the
+# WHOLE observed value and stops the drill outside observe mode; the init rows are re-dated before the
+# seeded history (without --restamp-head every purge deleted 0 rows and leg c proved nothing: the
+# first walk of this drill); leg c reads the stored anchor layout and counts the rows N-1's purge left.
+rc=0
+# shellcheck disable=SC2016 # the patterns are grep -E text, not shell expansions
+for pat in '\[\[ "\$got" =~ \^\(\$want\)\$ \]\]' 'fail "leg \$id: \$what"' '--restamp-head "\$HEAD_ROWS"' \
+    'drill_skip_all sqlite' 'anchor_publication:' 'purge-audit-logs' '"\$\(\(HEAD_ROWS \+ 12\)\)"' \
+    'v4/12 "\$\(anchor_layout\)"' "description LIKE 'purge-by-old event %'" \
+    'minimum compatible schema epoch of 16' 'verify_audit "\$B"'; do
+    grep -qE -- "$pat" "$HERE/rolling-upgrade-native.sh" || { echo "rolling-upgrade-native.sh lacks: $pat"; rc=1; }
+done
+check "rolling-upgrade-native.sh keeps the whole-value legs, the re-dated purge prefix and the anchor/row checks" "$rc"
+
 [ "$FAILS" -eq 0 ] || { echo "drills selftest: $FAILS case(s) failed"; exit 1; }
 echo "drills selftest: all cases green"

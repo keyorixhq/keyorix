@@ -39,6 +39,7 @@ The same table, with run times and what each drill proves, is in `scripts/drills
 | `disaster.sh` `diskfull` | sqlite only (`SKIP postgres`) |
 | `rotation-under-load.sh` | sqlite, postgres |
 | `kill9-soak.sh` | sqlite, postgres |
+| `rolling-upgrade-native.sh` | postgres only (`SKIP sqlite`; needs `DRILL_PG_DSN_FILE`, `DRILL_OLD_SERVER_BIN` and `DRILL_OLD_SEED_BIN`) |
 | `selftest.sh` | none (no server; helper functions and a static scan of these scripts) |
 
 ## kill9: SIGKILL under write load
