@@ -98,9 +98,10 @@ v0.96.1 to main, SQLite and PostgreSQL 16: every check passed. The new binary
 logged the audit index rebuild on PostgreSQL and (PostgreSQL only) the
 `audit durability: standard` line described in `UPGRADING.md` §6c. The v0.96.1
 binary started on the migrated data (the two releases shared schema epoch 2).
-That run predates the floor. Main now records schema epoch 10 with compatibility floor 3
-(`UPGRADING.md` §6q; the epoch grows with releases, `internal/storage/factory_schema_epoch.go`
-has the current value), so a v0.96.x binary must refuse in step 5.
+That run predates the floor. Main now records schema epoch 21 with compatibility floor 16
+(`UPGRADING.md` §6q, §6zzo, §6zzp; v0.97.0 itself is epoch 10, floor 3; the epoch grows with
+releases, `internal/storage/factory_schema_epoch.go` has the current value), so a v0.96.x
+binary must refuse in step 5.
 
 Re-run against main `ecd5ce7c1` (2026-10-22, e2e VM), SQLite and PostgreSQL 16, with the
 `keyorix-server` binaries taken from the published v0.96.1 and v0.96.3 images: all four
@@ -155,7 +156,8 @@ Result: every check passed, ending `UPGRADE DRILL PASSED`. The rollback leg:
     ok: post-upgrade write is absent: the recovery point is the pre-upgrade backup
 ```
 
-The main database records DEK rotation protocol 5, the v0.97.0 binary implements 2, so the in-place
+The main database of that run (`da6f67caf`) recorded DEK rotation protocol 4 (main records 5 today,
+`internal/encryption/rotation_protocol.go`); the v0.97.0 binary implements 2, so the in-place
 restore is refused even with all three flags. The same drill with the script as it was before the
 rollback leg handled that (`7f29fc1e2`) ends `DRILL FAILED: admin restore of the pre-upgrade backup
 with the old binary failed`, with the populated-database refusal as the cause.
