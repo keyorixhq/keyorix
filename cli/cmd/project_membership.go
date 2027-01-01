@@ -415,13 +415,13 @@ func putMembershipAction(ctx context.Context, client *apiclient.ClientWithRespon
 		return nil, fmt.Errorf("failed to %s membership %d: %w", action, membershipID, err)
 	}
 	if status != http.StatusOK {
-		what := fmt.Sprintf("failed to %s membership %d", action, membershipID)
+		what := fmt.Sprintf("%s membership %d", action, membershipID) // apiError appends " failed: ..."
 		if status == http.StatusConflict {
 			if hint := membershipConflictHint(body, action); hint != "" {
 				return nil, apiErrorWithHint(what, status, body, hint)
 			}
 		}
-		return nil, httpStatusError(what, status, body)
+		return nil, apiError(what, status, body)
 	}
 	data, err := decodeData[struct {
 		Membership projectMembership `json:"membership"`
