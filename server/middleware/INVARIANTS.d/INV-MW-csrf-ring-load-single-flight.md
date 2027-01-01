@@ -9,6 +9,8 @@
   across the storage read, so with storage hanging from the first request every request queued for
   its own 10 s load, one after another. Guard: `TestCSRFProtection_HungRingLoadIsSharedNotQueued`,
   `TestCSRFProtection_HungRingLoadBoundedAndRetriedAfterPause`,
+  `TestCSRFProtection_LateStartedLoadKeepsTheDeadlineTheWaitersUse` (the read's context ends at the
+  deadline the waiters use even when its goroutine starts late, #6466),
   `TestCSRFProtection_LoadsRingLazilyAndFailsClosed`. Not covered: a store that ignores its
   context keeps its load in flight past the deadline; until it returns, requests are refused at
   once and no new load starts.
