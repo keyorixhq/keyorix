@@ -34,14 +34,19 @@ Nothing changes for an install that never turned anchor publication on.
   `internal/core/audit_retention_anchor.go`). A replica still on the previous release cannot parse
   it: `audit_retention_anchor.go` states "An older binary cannot parse the twelve fields and walks
   from genesis, which fails closed", and a chain whose first rows were purged does not verify from
-  genesis, so that replica reads the chain as BROKEN. **Do not run an audit purge until every
+  genesis, so that replica reads the chain as BROKEN. A v0.97.0 replica already reads it as BROKEN
+  before any purge, from the first version 3 row ("event modified"). The purge changes its reason to
+  "prev_hash does not link to the preceding event" (`scripts/drills/rolling-upgrade-native.sh` legs b
+  and c; the note on replicas on v0.97.0 during a rolling upgrade has the rest). **Do not run an audit purge until every
   replica runs this release.** The purge is the HTTP admin job `POST /api/v1/admin/jobs/purge-audit-logs`
   (`server/http/handlers/audit_retention_handler.go`, route in `server/http/router.go`); nothing
   schedules it (`PurgeAuditLogs` has no other caller), so holding it back is an operator decision
   and no setting needs to change. On PostgreSQL the layout trigger
   (`internal/storage/store/audit_retention_anchor_trigger.go`) refuses an older binary's purge over
   a `v4` anchor ("a Keyorix binary older than this database's schema ran a retention purge; run it
-  on an upgraded replica"), so such a purge rolls back whole. v0.97.0 has no purged-break layout
+  on an upgraded replica"), so such a purge rolls back whole. The drill's leg c observed exactly this
+  from a v0.97.0 replica: HTTP 500, that message with SQLSTATE 23514 in its log, the v4p anchor
+  unchanged and none of the rows removed. v0.97.0 has no purged-break layout
   (`git grep retanchor-v4 v0.97.0 -- internal/core` finds nothing): its purge
   (`internal/core/audit_retention.go` at v0.97.0) reads no anchor it cannot parse and writes a v2
   value, which is the write the trigger refuses. The guard is not complete in two ways. It compares

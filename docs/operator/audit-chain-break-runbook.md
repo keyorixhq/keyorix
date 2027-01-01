@@ -465,9 +465,12 @@ the older encoding.
 
 - **NULL after a versioned row, after an upgrade.** On PostgreSQL the first epoch-15
   server installs a trigger that refuses such a row (#6027), so an old replica that kept
-  serving during the rollout fails its audited requests instead of writing one; it shows
-  up as 503 `audit_unavailable` (v0.97.0) or 500 (v0.96.x) answers and `refusing an audit
-  row without hash_version` in the old pod's log, not as a break. A v0.96.x pod's changes
+  serving during the rollout fails its audited requests instead of writing one. It shows
+  up as failed answers, not as a break. On v0.97.0 these are 500 for secret value reads
+  ("Failed to record audit trail") and for secret creates and updates, and 503
+  `audit_unavailable` for grant-shaped changes such as creating a token
+  (`scripts/drills/rolling-upgrade-native.sh` legs a and d). On v0.96.x they are 500.
+  The old pod's log shows `refusing an audit row without hash_version`. A v0.96.x pod's changes
   still commit and lose their audit events (`SECURITY: failed to persist audit event`
   lines in its log); see the upgrade note. A break of this kind therefore means the trigger
   was absent or disabled when the row was written (check
@@ -603,6 +606,15 @@ schedules the purge, so no setting needs to change. The PostgreSQL layout trigge
 (`internal/storage/store/audit_retention_anchor_trigger.go`) refuses an older binary's v2 write over
 a `v4` value, but it checks only the tag and is not a substitute for waiting; the wording and the
 limits are in this release's upgrade note on published audit anchors.
+
+A v0.97.0 replica reads the chain as BROKEN before any purge, too ("event modified" at the first
+version 3 row). Its full verification records a failure in the verification state all replicas
+share, and from then on the new replicas refuse checkpoints with 409 "refusing to checkpoint: a
+verification failure was recorded at ...". That 409 comes from the old replica, not from a break in
+the chain. Check with a full verification on a new replica (`GET /api/v1/audit/verify?full=true`):
+when it reads VALID it clears the record, and the next checkpoint is written. Replace the old replica
+so that it does not record the failure again (`scripts/drills/rolling-upgrade-native.sh` legs b, c
+and e; the upgrade note on replicas on v0.97.0 during a rolling upgrade).
 
 **e. A restored older state.** `admin restore` refuses an archive behind the host's
 `.audit-highwater-witness` file, the destination database, or the newest anchor in the configured

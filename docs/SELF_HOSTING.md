@@ -816,10 +816,20 @@ Secret manifest as long as you keep database backups taken under it.
      state; it does not rejoin.
    - **Exception: the upgrade to schema epoch 15 (audit hash version 3) is not
      rolling.** Stop every old replica before the first epoch-15 replica starts.
-     An old replica writes audit rows without `hash_version` after the new
-     replica's version 3 rows, and verification reports that as BROKEN, by design
-     (ADR-029 amendment "hash version 3";
+     On PostgreSQL a trigger refuses the old replica's audit rows, which have no
+     `hash_version`, so the chain the new replicas read stays VALID (ADR-029
+     amendment "hash version 3";
      [UPGRADING.md §6zzo](UPGRADING.md#6zzo-audit-hash-version-3-schema-epoch-15-old-replicas-fail-closed-during-a-rollout)).
+     The old replica is still not usable:
+     - It answers secret value reads, creates and updates with 500, and token
+       creation with 503.
+     - Its own verification reads the chain as BROKEN.
+     - That verification makes the new replicas refuse checkpoints (409) until one
+       of them runs a full verification.
+
+     `scripts/drills/rolling-upgrade-native.sh` walks this with v0.97.0 beside the
+     current build (legs a, b and d). The upgrade note on replicas on v0.97.0 during
+     a rolling upgrade has the details.
      With the Helm chart and `server.replicas` above 1 (rendered as
      `RollingUpdate`), scale the server Deployment to 0 and wait until no server pod
      is left before `helm upgrade`; the note has the commands. There is no way back
@@ -832,7 +842,9 @@ Secret manifest as long as you keep database backups taken under it.
    - Do not run audit purges (`POST /api/v1/admin/jobs/purge-audit-logs`), key
      rotations or restores until the rollout has finished. A purge that lands on an
      old replica is refused. After a purge, old replicas report the audit chain
-     "broken" until they are replaced.
+     "broken" until they are replaced. A v0.97.0 replica reports it broken from the
+     first version 3 row even without a purge
+     (`scripts/drills/rolling-upgrade-native.sh` legs b and c).
 4. Add new configuration keys (for example `key_dir_lock` when moving from one
    replica to several) only **after** every replica runs a release that knows them,
    in a second rollout. An older binary refuses to start on a config file with a
@@ -843,7 +855,11 @@ Secret manifest as long as you keep database backups taken under it.
 
 Tested natively: a v0.96.1 and a current server against one PostgreSQL database,
 with concurrent writes, cross-version reads, a restart of the old one, audit purge
-and verification, and a DEK rotation (`scripts/e2e/mixed_version_test.go`).
+and verification, and a DEK rotation (`scripts/e2e/mixed_version_test.go`). Also
+tested natively: v0.97.0 and a current server on one PostgreSQL database with anchor
+publication on. The walk covers shared secrets, verification and checkpoints through
+each replica, purges through each, sessions and tokens across replicas, and the old
+instance restarted on the new release (`scripts/drills/rolling-upgrade-native.sh`).
 **Pending live verification:** the same on Kubernetes (two replicas in Secret
 mode, kind, with a DEK rotation through a new key Secret),
 `scripts/k8s-e2e/multi-replica-secret.sh`, waiting for the e2e VM.
