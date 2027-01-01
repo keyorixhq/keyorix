@@ -1,1 +1,0 @@
-TestSessionInserts_AuditedOrUnreachable	internal/core/guards	#6358	new repo-wide guard: no production session insert outside withAuditedMutation is reachable from an exported function (MINT-TAILS-1, INV-CORE-session-insert-audited): report-only until the first green nightly on main.
