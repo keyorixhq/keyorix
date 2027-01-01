@@ -22,7 +22,7 @@ Keyorix releases are tagged `vMAJOR.MINOR.PATCH` (Semantic Versioning 2.0.0). On
 drives the four SDK languages together (ADR-072); SDK versions track the API contract,
 not the server release. A *minor line* is `vX.Y`: for `v0.96.3` the line is `v0.96`.
 
-### Before 1.0 (today: v0.x)
+### Before 1.0 (versions v0.x)
 
 SemVer allows anything to change in `0.y.z`. We promise more than that minimum, but less
 than after 1.0:

@@ -70,7 +70,7 @@ GOWORK=off go -C cli build -o ../.scratch/keyorix-cli-main .
 
 `keyorix-server --version` prints `v0.97.0` (built 2026-11-25) for the release and `dev` for the main build.
 The `checksums.txt.sig` and `.pem` signature files were not verified: only the SHA-256 comparison was run.
-Main has no release yet, so one extra build carries a release-style version only through `-ldflags` (same
+The main build under test is not a release, so one extra build carries a release-style version only through `-ldflags` (same
 commit, no source change), used for the version-dependent startup rule in section 5:
 
 ```sh
