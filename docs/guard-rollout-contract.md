@@ -59,8 +59,9 @@ whose test does not call `Rollout`.
 Covered: guards in the `cli/` module, which imports `internal/guardrules`
 through its `replace` directive (`cli/cmd/help_literal_dates_guard_test.go`
 reports through `Rollout`). Not covered, by design: guards in the `operator/`
-module (it cannot import `internal/guardrules`; rule 1 is still checked there
-by the calendar guard), and shell or workflow checks (the CI `exclusion-freshness` job
+module (its go.mod has no `replace` for the root module, so it cannot import
+`internal/guardrules`; rule 1 is still checked there by the calendar guard), and
+shell or workflow checks (the CI `exclusion-freshness` job
 reads dates in shell; the workflow change moves it to the nightly schedule).
 
 ## Rule 3: no hand edit when an unrelated PR adds a site

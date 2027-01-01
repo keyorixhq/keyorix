@@ -351,6 +351,12 @@ cosign verify-blob \
   --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "$V/checksums.txt"
+# the same signing run as a Sigstore bundle (a release after v0.97.0 has it; v0.97.0 has none); cosign 2.x needs --new-bundle-format
+cp checksums.txt.sigstore.json "$V"/
+cosign verify-blob --new-bundle-format --bundle "$V/checksums.txt.sigstore.json" \
+  --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "$V/checksums.txt"
 gh attestation verify keyorix-server_linux_amd64 --owner keyorixhq
 cosign verify \
   --certificate-identity 'https://github.com/keyorixhq/keyorix/.github/workflows/docker-publish.yml@refs/tags/vX.Y.Z' \
@@ -362,7 +368,8 @@ curl -fsSL https://raw.githubusercontent.com/keyorixhq/keyorix/main/install.sh |
 
 The `cosign verify` line (images, charts) needs cosign >= 3; with cosign 2.x it prints
 `no signatures found` for a good image ([guide](../operator/verifying-releases.md#tools)).
-`scripts/release/verify-release.sh vX.Y.Z` runs all of this and says which tool is too old.
+`scripts/release/verify-release.sh vX.Y.Z` runs all of this (the bundle check is
+`release.signature.bundle`; `--trusted-root FILE` gives it your own Sigstore trust root) and says which tool is too old.
 
 These are the commands SECURITY.md and RELEASING.md give users. In the dry run the
 `cosign verify-blob` line was run unchanged except for two offline flags

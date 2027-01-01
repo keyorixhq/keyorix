@@ -60,9 +60,17 @@ func TestEverySessionIssuingOpIsCancelSwept(t *testing.T) {
 		t.Skip("runs every opCatalog op; run without -short (repo-guards runs it)")
 	}
 	if os.Getenv("KEYORIX_TEST_PG_DSN") != "" {
-		t.Skip("the op set is backend-independent; SQLite (repo-guards) is enough")
+		t.Skip("repo-guards runs this on SQLite; TestEverySessionIssuingOpIsCancelSwept_Postgres runs the same body on Postgres")
 	}
-	g := guardrules.Rollout(t)
+	checkEverySessionIssuingOpIsCancelSwept(t, guardrules.Rollout(t))
+}
+
+// checkEverySessionIssuingOpIsCancelSwept is the body of
+// TestEverySessionIssuingOpIsCancelSwept; g is the caller's guardrules.Rollout
+// reporter. It runs on whichever backend the worlds use (SQLite, or Postgres
+// when KEYORIX_TEST_PG_DSN is set).
+func checkEverySessionIssuingOpIsCancelSwept(t *testing.T, g testing.TB) {
+	t.Helper()
 	ctx := context.Background()
 	w := buildReusableFaultWorld(t, nil)
 	writers, skipped := 0, 0
@@ -118,4 +126,18 @@ func TestEverySessionIssuingOpIsCancelSwept(t *testing.T) {
 		g.Errorf("calibration: only %d opCatalog op(s) were seen writing a session, fewer than the %d in sessionIssuingOps; the profiling missed some", writers, len(sessionIssuingOps))
 	}
 	t.Logf("%d ops profiled, %d write a session, %d not profiled (setup failed)", len(opCatalog)-skipped, writers, skipped)
+}
+
+// TestEverySessionIssuingOpIsCancelSwept_Postgres runs the guard's profiling
+// against Postgres worlds: an op that writes a session only there (a dialect
+// branch, a row the SQLite snapshot cannot see) would otherwise never meet the
+// client-gone class on the backend the pilot runs.
+func TestEverySessionIssuingOpIsCancelSwept_Postgres(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs every opCatalog op; run without -short")
+	}
+	if os.Getenv(pgDSNEnv) == "" {
+		t.Skipf("%s needs PostgreSQL: environment variable %s is not set", t.Name(), pgDSNEnv)
+	}
+	checkEverySessionIssuingOpIsCancelSwept(t, guardrules.Rollout(t))
 }
