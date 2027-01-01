@@ -1414,7 +1414,15 @@ case $sub in
   verify-blob)
     if [ -n "$bundle" ]; then
       # the protobuf bundle: cosign 2.x reads it only with --new-bundle-format; the bundle names its signer
-      # and the digest it signed (fakeSelftest), a blob with other bytes or another identity is refused
+      # and the digest it signed (fakeSelftest), a blob with other bytes or another identity is refused.
+      # Like the real cosign, verify-blob reads it from v2.4.0 (older: an unknown flag), and with
+      # --trusted-root a cosign before v2.6.0 still fetches the trust root from TUF (no network here)
+      case "${FAKE_COSIGN_VERSION-v3.0.6}" in
+        v1.* | v2.[0-3].*) echo "Error: unknown flag: --new-bundle-format" >&2; exit 1 ;;
+        v2.[45].*)
+          if [ -n "$troot" ]; then echo "Error: fake cosign: updating the local TUF metadata: no network" >&2; exit 1; fi
+          ;;
+      esac
       if [ "$nbf" != 1 ] || [ ! -s "$bundle" ] || [ ! -f "$last" ]; then
         echo "Error: fake cosign: verify-blob --bundle needs --new-bundle-format, a bundle and the blob" >&2
         exit 1
@@ -1824,6 +1832,53 @@ self_test() {
   st_run bundle-nocosign 2 "${base[@]}" "${sb[@]}" --no-cosign --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +cosign not installed .*Run: cosign verify-blob --new-bundle-format --bundle checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/' 1
   st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED: 2 cosign signature check' 1
+
+  log "self-test 13c/20: --require-bundle (RC gate): a verified bundle PASSes; bad signature, wrong identity, no bundle, no cosign and a cosign too old for the bundle FAIL; without it the last three are signature SKIPs"
+  local rb=(--require-bundle --skip-images --skip-charts)
+  PATH="$WORK/st/bin:$PATH" st_run rb-pass 2 "${base[@]}" "${rb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^PASS +release\.signature\.bundle +checksums\.txt\.sigstore\.json: checksums\.txt signed by https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 ' 1
+  st_count "$ST_OUT" '^FAIL ' 0
+  # the other legs are unchanged by the flag: the .sig/.pem and checksum checks still run and PASS
+  st_expect "$ST_OUT" PASS release.signature.cosign
+  st_expect "$ST_OUT" PASS release.checksums.binaries
+  PATH="$WORK/st/bin:$PATH" st_run rb-badsig 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/bundle-sum/assets" --fixtures "$WORK/st/bundle-sum/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign verify-blob --bundle checksums\.txt\.sigstore\.json FAILED' 1
+  st_count "$ST_OUT" 'the bundle does not sign this blob' 1
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN=fail st_run rb-cosignfail 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_expect "$ST_OUT" FAIL release.signature.bundle
+  PATH="$WORK/st/bin:$PATH" st_run rb-id 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/bundle-id/assets" --fixtures "$WORK/st/bundle-id/fx" v9.9.9
+  st_expect "$ST_OUT" FAIL release.signature.bundle
+  st_count "$ST_OUT" 'none of the expected identities matched' 1
+  # no bundle: the pre-bundle SKIP of 13b becomes a FAIL; release.assets is not the check that reports it
+  PATH="$WORK/st/bin:$PATH" st_run rb-none 1 "${base[@]}" "${rb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +no checksums\.txt\.sigstore\.json and --require-bundle' 1
+  st_count "$ST_OUT" '^FAIL ' 1
+  st_expect "$ST_OUT" PASS release.signature.cosign
+  # no cosign: a SKIP with the command to run (13b: bundle-nocosign), a FAIL with --require-bundle
+  st_run rb-nocosign 1 "${base[@]}" "${rb[@]}" --no-cosign --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign not installed \(or --no-cosign\) and --require-bundle: checksums\.txt\.sigstore\.json NOT verified\. Install cosign >= 3 and run: cosign verify-blob --new-bundle-format --bundle checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/' 1
+  # cosign older than v2.4.0 cannot read the protobuf bundle at all: a signature SKIP that says so, never
+  # covered by --allow-skip and never attempted (it would FAIL on a good release); a FAIL with --require-bundle
+  : >"$WORK/st/cosign-old.log"
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.2.4 FAKE_COSIGN_LOG="$WORK/st/cosign-old.log" st_run bundle-old 2 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +cosign v2\.2\.4 is older than v2\.4\.0, the first cosign whose verify-blob reads the Sigstore protobuf bundle: .*NOT verified \(precondition, not a failure\)\. Install cosign >= 3' 1
+  st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED: 1 cosign signature check' 1
+  st_expect "$ST_OUT" PASS release.signature.cosign
+  st_count "$WORK/st/cosign-old.log" '^verify-blob .*--bundle' 0
+  st_count "$WORK/st/cosign-old.log" '^verify-blob --certificate' 1
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.2.4 st_run rb-old 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign v2\.2\.4 is older than v2\.4\.0, .*and --require-bundle' 1
+  # cosign 2.5.2 (what release.yml signs with) verifies the bundle, but with --trusted-root it would still
+  # fetch the trust root from TUF: a SKIP (FAIL with --require-bundle) that names the reason; v2.6.0 PASSes
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.5.2 st_run bundle-252 2 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_expect "$ST_OUT" PASS release.signature.bundle
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.5.2 st_run bundle-252-tr 2 "${base[@]}" "${sb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +cosign v2\.5\.2 is older than v2\.6\.0, which --trusted-root needs \(older cosign still fetches the trust root from the Sigstore TUF mirror\)' 1
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.5.2 st_run rb-252-tr 1 "${base[@]}" "${rb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign v2\.5\.2 is older than v2\.6\.0, .*and --require-bundle' 1
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.6.0 st_run rb-260-tr 2 "${base[@]}" "${rb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_expect "$ST_OUT" PASS release.signature.bundle
+  st_count "$ST_OUT" '^FAIL ' 0
 
   log "self-test 14/20: REGISTRY_USER/REGISTRY_PASSWORD go to the registry only, GITHUB_TOKEN to api.github.com only, both never on a command line"
   st_fake_curl
