@@ -49,31 +49,40 @@ func body(i int64) []byte {
 	return b[:400]
 }
 
+// settings are the statements that put a connection into a mode. The first one
+// answers with the journal mode that is in effect, which must be journal.
+type settings struct {
+	journal, setJournal string
+	more                []string
+}
+
+var modes = map[string]settings{
+	"wal":          {"wal", "pragma journal_mode=wal", []string{"pragma synchronous=FULL"}},
+	"walgrow":      {"wal", "pragma journal_mode=wal", []string{"pragma synchronous=FULL", "pragma wal_autocheckpoint=20", "pragma journal_size_limit=0"}},
+	"delete":       {"delete", "pragma journal_mode=delete", []string{"pragma synchronous=FULL"}},
+	"delete-extra": {"delete", "pragma journal_mode=delete", []string{"pragma synchronous=EXTRA"}},
+	"truncate":     {"truncate", "pragma journal_mode=truncate", []string{"pragma synchronous=FULL"}},
+	"persist":      {"persist", "pragma journal_mode=persist", []string{"pragma synchronous=FULL"}},
+}
+
 func open(path, mode string, fd bool) *sql.DB {
+	set, ok := modes[mode]
+	if !ok {
+		die("mode", fmt.Errorf("unknown mode %q", mode))
+	}
 	_, err := sqlite.Fdatasync(fd)
 	die("switch", err)
 	db, err := sql.Open("sqlite", path)
 	die("open", err)
 	db.SetMaxOpenConns(1)
-	journal, sync := mode, "FULL"
-	switch mode {
-	case "wal", "walgrow":
-		journal = "wal"
-	case "delete-extra":
-		journal, sync = "delete", "EXTRA"
-	}
 	var got string
-	die("journal_mode", db.QueryRow("pragma journal_mode="+journal).Scan(&got))
-	if got != journal {
-		die("journal_mode", fmt.Errorf("asked %s, got %s", journal, got))
+	die("journal_mode", db.QueryRow(set.setJournal).Scan(&got))
+	if got != set.journal {
+		die("journal_mode", fmt.Errorf("asked %s, got %s", set.journal, got))
 	}
-	ps := []string{"synchronous=" + sync}
-	if mode == "walgrow" {
-		ps = append(ps, "wal_autocheckpoint=20", "journal_size_limit=0")
-	}
-	for _, p := range ps {
-		_, err := db.Exec("pragma " + p)
-		die(p, err)
+	for _, q := range set.more {
+		_, err := db.Exec(q)
+		die(q, err)
 	}
 	return db
 }

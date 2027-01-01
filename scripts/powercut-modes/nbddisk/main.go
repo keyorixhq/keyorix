@@ -10,7 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"math/rand"
+	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- picks which sectors survive, must repeat for a seed; nothing secret
 	"os"
 	"os/signal"
 	"sync"
