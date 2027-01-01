@@ -4808,13 +4808,13 @@ schema epoch (ADR-101). Which rollback is possible depends on the floor:
 - **Floor raised: restore the backup.**
   - v0.96.x → v0.97.0 (floor 3, §6q): the old binary refuses with `database declares a
     minimum compatible schema epoch of 3 (database schema epoch 10)`.
-  - v0.97.0 → the next release (today `main`, schema epoch 17, floor 16;
+  - v0.97.0 → the next release (today `main`, schema epoch 21, floor 16;
     `minCompatibleSchemaEpoch` in `internal/storage/factory_schema_epoch.go`): the floor was
     raised to 15 by audit hash version 3 (§6zzo) and to 16 by the audit segment restart
     (§6zzp), so v0.97.0
     (epoch 10) refuses with `database declares a minimum compatible schema epoch of 16`
     (the number is the floor the database records). A v0.97.0 binary also refuses the
-    DEK rotation protocol the newer release records (4 today, v0.97.0 implements 2) with
+    DEK rotation protocol the newer release records (5 today, v0.97.0 implements 2) with
     every flag combination, so a restore **in place** with `--overwrite-existing
     --replace-existing-data --allow-rollback` is refused as well: restore into an empty
     target.
@@ -4825,9 +4825,10 @@ schema epoch (ADR-101). Which rollback is possible depends on the floor:
 **Before you roll back.** Work through this list first. Each line is a way a rollback goes
 wrong that the binaries do not stop.
 
-- [ ] Every server and replica of the new release is stopped (a replica that is still
-  running does not re-check the floor and keeps writing to the database you are about to
-  replace).
+- [ ] Every server and replica of the new release is stopped (a running server re-reads the
+  floor, §6zzzzze, but stops only when the floor is above its own epoch; the floor of the
+  release you are rolling back from is not, so nothing stops it from writing to the
+  database you are about to replace).
 - [ ] You have the backup taken **before** the upgrade, **with the old binary**, its
   `sha256sum`, the configuration file it was taken with, the master passphrase that was
   current when it was taken (§1a step 2) and the old binary itself with its `checksums.txt`.
