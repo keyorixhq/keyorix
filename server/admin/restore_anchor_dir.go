@@ -11,10 +11,14 @@ package admin
 
 import (
 	"bufio"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/keyorixhq/keyorix/internal/auditverify"
@@ -267,32 +271,160 @@ func refuseEmptyConfiguredAnchorDir(configured *auditverify.AnchorDir, stagingDi
 	if configured == nil || len(configured.Files) > 0 {
 		return nil
 	}
+	trail, err := archivePublicationFact(stagingDir, manifest, ck)
+	if err != nil || trail == "" {
+		return err
+	}
+	return emptyConfiguredAnchorDirError(configured.Path, trail)
+}
+
+// archivePublicationFact names where the archive shows anchor publication was
+// on: its audit trail carries the marker, or its retention anchor, authentic
+// under ck, carries the marker's id because a purge removed the row (D2 of
+// FABLE-INFOSEC-AUDIT-1). It returns "" when the archive shows neither.
+func archivePublicationFact(stagingDir string, manifest backupfmt.Manifest, ck auditCheckpointKey) (string, error) {
 	marked, err := archiveHasAuditEvent(stagingDir, manifest, core.AuditAnchorPublicationMarkerEvent)
 	if err != nil {
-		return fmt.Errorf("search the archive's audit trail for %s: %w", core.AuditAnchorPublicationMarkerEvent, err)
+		return "", fmt.Errorf("search the archive's audit trail for %s: %w", core.AuditAnchorPublicationMarkerEvent, err)
 	}
 	if marked {
-		return emptyConfiguredAnchorDirError(configured.Path, "this archive's audit trail")
+		return "this archive's audit trail", nil
 	}
 	val, found, err := archiveMetadataValue(stagingDir, manifest, auditRetentionAnchorMetadataKey)
 	if err != nil {
-		return fmt.Errorf("read the archive's retention anchor: %w", err)
+		return "", fmt.Errorf("read the archive's retention anchor: %w", err)
 	}
 	if !found {
-		return nil
+		return "", nil
 	}
 	if a, ok := auditverify.ParseRetentionAnchorValue(val); ok && a.PublicationSince != 0 &&
 		a.KeyVersion == ck.version && a.SigMatches(ck.key) {
-		return emptyConfiguredAnchorDirError(configured.Path,
-			fmt.Sprintf("this archive's signed retention anchor (marker event #%d, since purged)", a.PublicationSince))
+		return fmt.Sprintf("this archive's signed retention anchor (marker event #%d, since purged)", a.PublicationSince), nil
 	}
-	return nil
+	return "", nil
+}
+
+// refuseConfiguredAnchorDirWithoutOwnAnchor is ADR-127 B4 for a restore, the
+// rule the server applies at start (internal/core readAuditAnchorDir): the
+// configured directory holds files, none is signed under the archive's
+// checkpoint key version, and the archive shows publication was on. The
+// deployment's anchors were replaced by files that cannot be checked (another
+// key's anchors, junk), which is an empty directory with decoys; restoring
+// would install a trail the first start reads BROKEN. There is no
+// --allow-rollback override, as for the empty directory. A file under the
+// archive's key version is this deployment's anchor whatever it certifies:
+// the unbound refusal and the reference comparison handle it. Two cases keep
+// the server's not_proven and are not refused here: an archive whose seal
+// records fail their signature (the check before install refuses it with the
+// seal's own reason), and the replaced-key window (archiveReplacedKeyWindow).
+func refuseConfiguredAnchorDirWithoutOwnAnchor(configured *auditverify.AnchorDir, stagingDir string, manifest backupfmt.Manifest, ck auditCheckpointKey, seals []*auditverify.Seal) error {
+	if configured == nil || len(configured.Files) == 0 {
+		return nil
+	}
+	foreignKIDs := map[string]bool{}
+	for _, f := range configured.Files {
+		if f.Bundle == nil {
+			continue
+		}
+		if f.Bundle.KeyVersion == ck.version {
+			return nil
+		}
+		foreignKIDs[f.Bundle.KeyVersion] = true
+	}
+	for _, s := range seals {
+		if !s.MACValid(ck.key) {
+			return nil
+		}
+	}
+	trail, err := archivePublicationFact(stagingDir, manifest, ck)
+	if err != nil || trail == "" {
+		return err
+	}
+	inWindow, err := archiveReplacedKeyWindow(stagingDir, manifest, ck, foreignKIDs)
+	if err != nil || inWindow {
+		return err
+	}
+	return noOwnAnchorConfiguredDirError(configured.Path, len(configured.Files), "this archive's", trail)
+}
+
+// archiveReplacedKeyWindow is replacedKeyWindow over the archive's staged
+// system_metadata and audit_events rows.
+func archiveReplacedKeyWindow(stagingDir string, manifest backupfmt.Manifest, ck auditCheckpointKey, foreignKIDs map[string]bool) (bool, error) {
+	return replacedKeyWindow(ck, foreignKIDs,
+		func(key string) (string, bool, error) { return archiveMetadataValue(stagingDir, manifest, key) },
+		func(digest string) (bool, error) {
+			return archiveHasAuditEventMatching(stagingDir, manifest, auditAnchorRepublishedEvent,
+				func(description string) bool { return strings.Contains(description, digest) })
+		})
+}
+
+// replacedKeyWindow reports whether a trail is in the window after a
+// checkpoint key change and before the first anchor under the new key (the
+// server's replaced-key exception, internal/core auditReplacedKeyVersion): its
+// newest key transition record moved to ck's version and authenticates under
+// ck, the directory holds an anchor under the replaced version (foreignKIDs),
+// and the trail holds no record that an anchor was published since (the
+// audit_anchor_republished row for that transition, or the
+// system.audit_anchor_republished event naming its digest). metadata reads a
+// system_metadata row, republishedEvent searches the trail for the event. An
+// unreadable transition record opens no window.
+func replacedKeyWindow(ck auditCheckpointKey, foreignKIDs map[string]bool, metadata func(key string) (string, bool, error), republishedEvent func(digest string) (bool, error)) (bool, error) {
+	val, found, err := metadata(auditKeyTransitionsMetadataKey)
+	if err != nil {
+		return false, fmt.Errorf("read the key transition record: %w", err)
+	}
+	if !found {
+		return false, nil
+	}
+	recs, perr := auditverify.ParseKeyTransitions(val)
+	if perr != nil || len(recs) == 0 {
+		return false, nil //nolint:nilerr // a malformed record opens no window; verification reports it
+	}
+	tr := recs[len(recs)-1]
+	if tr.NewKID != ck.version || !tr.NewMACValid(ck.key) || !foreignKIDs[tr.OldKID] {
+		return false, nil
+	}
+	digest := tr.Digest()
+	row, found, err := metadata(auditAnchorRepublishedMetadataKey)
+	if err != nil {
+		return false, fmt.Errorf("read the %s record: %w", auditAnchorRepublishedMetadataKey, err)
+	}
+	if found && hmac.Equal([]byte(row), []byte(auditAnchorRepublishedValue(ck, tr.Seq, digest))) {
+		return false, nil
+	}
+	republished, err := republishedEvent(digest)
+	if err != nil {
+		return false, fmt.Errorf("search the audit trail for %s: %w", auditAnchorRepublishedEvent, err)
+	}
+	return !republished, nil
+}
+
+// The replaced-key window's records (internal/core audit_anchor_publication.go
+// and audit_key_transition.go; core's constants are unexported).
+const (
+	auditKeyTransitionsMetadataKey    = "audit_key_transitions"
+	auditAnchorRepublishedMetadataKey = "audit_anchor_republished"
+	auditAnchorRepublishedEvent       = "system.audit_anchor_republished"
+)
+
+// auditAnchorRepublishedValue is the row internal/core writes once an anchor
+// under ck is published after the key transition #seq with digest.
+func auditAnchorRepublishedValue(ck auditCheckpointKey, seq int, digest string) string {
+	mac := hmac.New(sha256.New, ck.key)
+	mac.Write([]byte("auditanchorrepub-v1\x00" + ck.version + "\x00" + strconv.Itoa(seq) + "\x00" + digest))
+	return strings.Join([]string{"aar-v1", strconv.Itoa(seq), digest, hex.EncodeToString(mac.Sum(nil))}, "\x1f")
 }
 
 // archiveHasAuditEvent reports whether the archive's staged audit_events rows
 // hold an event of eventType (the staged file is checksum-verified by
 // ExtractArchive and covered by the manifest signature the caller checked).
 func archiveHasAuditEvent(stagingDir string, manifest backupfmt.Manifest, eventType string) (bool, error) {
+	return archiveHasAuditEventMatching(stagingDir, manifest, eventType, nil)
+}
+
+// archiveHasAuditEventMatching is archiveHasAuditEvent for an event whose
+// description also satisfies match (nil matches every description).
+func archiveHasAuditEventMatching(stagingDir string, manifest backupfmt.Manifest, eventType string, match func(description string) bool) (bool, error) {
 	var tarName string
 	for _, te := range manifest.Tables {
 		if te.Name == "audit_events" {
@@ -318,11 +450,11 @@ func archiveHasAuditEvent(stagingDir string, manifest backupfmt.Manifest, eventT
 		if len(sc.Bytes()) == 0 {
 			continue
 		}
-		var row struct{ EventType string }
+		var row struct{ EventType, Description string }
 		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
 			return false, fmt.Errorf("decode staged audit_events row: %w", err)
 		}
-		if row.EventType == eventType {
+		if row.EventType == eventType && (match == nil || match(row.Description)) {
 			return true, nil
 		}
 	}
