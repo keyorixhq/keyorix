@@ -20,14 +20,28 @@ Do not open a public GitHub issue for a suspected vulnerability.
 Checking `checksums.txt`, its keyless cosign signature, the SBOMs and the SLSA
 build provenance of a downloaded release is documented in one place, with the
 exact commands: **[`/SECURITY.md` → Verifying a Release](../SECURITY.md#verifying-a-release)**.
-Download `checksums.txt.sig` and `checksums.txt.pem` next to `checksums.txt`, and use
+Download `checksums.txt.sig` and `checksums.txt.pem` next to `checksums.txt`. A release
+after v0.97.0 also publishes `checksums.txt.sigstore.json` (33 assets; v0.97.0 has 32 and
+no bundle): download it too. It is the Sigstore bundle of the same signature and carries
+the Rekor proof; step 1 of
+[operator/verifying-releases.md](operator/verifying-releases.md#the-same-checks-by-hand)
+has the `cosign verify-blob --new-bundle-format --bundle` command for it. For v0.97.0
+and earlier the `.sig`/`.pem` pair is the only signature. Use
 cosign 3 or newer for images and charts. To pin the exact tag instead of any
 `release.yml` run, and for the full step-by-step including the SBOMs, charts and the
 `verify-release.sh` script, use
 [operator/verifying-releases.md](operator/verifying-releases.md).
 
-**Air-gapped hosts cannot run the cosign check.** The signature of `checksums.txt` is
-verified against Sigstore's transparency log, which needs the network. Verify on a
+**Air-gapped hosts: a release after v0.97.0 can be checked offline, v0.97.0 and earlier
+cannot.** With the `checksums.txt.sigstore.json` bundle, `keyorix verify-release` with
+`--trusted-root` and `--tag` verifies the signature of `checksums.txt` with no network; the
+trusted root is a file you copy from a connected host
+([operator/verifying-releases.md](operator/verifying-releases.md#signature-offline)).
+Add `--require-signature` in a script: a run without `--trusted-root` then fails (exit 2)
+instead of checking checksums only and exiting 0.
+For v0.97.0 and earlier, which have no bundle, the cosign check of the `.sig`/`.pem` pair
+needs the network: the signature is
+verified against Sigstore's transparency log. Verify on a
 connected host, carry `checksums.txt` and the files across, and check the files with
 `sha256sum -c` inside; what that does and does not prove is in
 [operator/verifying-releases.md](operator/verifying-releases.md#air-gapped-or-mirrored-registries).

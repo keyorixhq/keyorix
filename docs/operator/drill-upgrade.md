@@ -12,8 +12,8 @@ the other's:
 
 | Target | From -> to | What it proves |
 |---|---|---|
-| `scripts/drills/upgrade.sh` (this drill) | Any two releases you give it; the last recorded published hop is v0.97.0 -> main (v0.96.3 -> v0.97.0 before it) | Real binaries, SQLite or PostgreSQL, seeded data, audit chain, old-binary refusal on a raised schema epoch |
-| `make e2e-smoke-upgrade` | The previous minor's last patch (`defaultUpgradeFromReleaseTag`, v0.97.0 today) -> the build at HEAD | The API smoke sweep on a database the previous release created and HEAD migrated in place |
+| `scripts/drills/upgrade.sh` (this drill) | Any two releases you give it; the recorded published hops are v0.96.3 -> v0.97.0 and v0.97.0 -> main | Real binaries, SQLite or PostgreSQL, seeded data, audit chain, old-binary refusal on a raised schema epoch |
+| `make e2e-smoke-upgrade` | The previous minor's last patch (the tag in `defaultUpgradeFromReleaseTag`; v0.97.0 until a later release moves it) -> the build at HEAD | The API smoke sweep on a database the previous release created and HEAD migrated in place |
 
 `KEYORIX_E2E_UPGRADE_FROM_TAG` points `make e2e-smoke-upgrade` at another
 release, but `UPGRADING.md` §1a allows no skipped minor, so a tag older than the
@@ -304,7 +304,11 @@ Sigstore trust root was not reachable from the machine used. Run it from a conne
 [verifying-releases.md](verifying-releases.md) step 1; until then treat these assets as
 checked for integrity and for what the certificate claims, not for who signed.
 
-To repeat it (the drill needs the scripts of a checkout of main, which no tag contains):
+To repeat it (the drill needs the scripts of a checkout of main, which no tag contains).
+Both tags below are v0.97.0 or earlier, so they have no `checksums.txt.sigstore.json` and the
+`.sig`/`.pem` pair is their only signature. For a tag after v0.97.0 add
+`checksums.txt.sigstore.json` to the `for f in` list and also run the bundle check of
+[verifying-releases.md](verifying-releases.md) step 1 (`cosign verify-blob --new-bundle-format --bundle`):
 
 ```sh
 TAG=v0.97.0; OLD=v0.96.3; P=darwin_arm64; B=https://github.com/keyorixhq/keyorix/releases/download

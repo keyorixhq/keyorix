@@ -226,7 +226,7 @@ func (r *runState) procCase(c *Case) {
 	defer func() { _ = os.RemoveAll(c.Dir) }()
 	ip := RunInProc(r.o.Model, c)
 	httpOn, grpcOn := enabledFlags(c, ip)
-	pr := RunProc(r.o.Bin, c, httpOn, grpcOn, 30*time.Second, 15*time.Second)
+	pr := RunProcRetry(r.o.Bin, c, func() error { return c.Repick(r.o.Model, r.o.Template) }, httpOn, grpcOn, 30*time.Second, 15*time.Second)
 	r.sum.ProcRun++
 	if r.sum.ProcRun%10 == 0 {
 		r.logf("process stage: %d cases run", r.sum.ProcRun)
@@ -488,7 +488,7 @@ func (r *runState) reproduces(c *Case, u *UniqueFinding) bool {
 		defer func() { _ = os.RemoveAll(tc.Dir) }()
 		ip := RunInProc(r.o.Model, tc)
 		httpOn, grpcOn := enabledFlags(tc, ip)
-		pr := RunProc(r.o.Bin, tc, httpOn, grpcOn, 30*time.Second, 15*time.Second)
+		pr := RunProcRetry(r.o.Bin, tc, func() error { return tc.Repick(r.o.Model, r.o.Template) }, httpOn, grpcOn, 30*time.Second, 15*time.Second)
 		return hasKey(CheckProc(r.o.Model, tc, ip, pr), u)
 	}
 	if err := tc.Materialize(r.o.Model, r.o.Template, r.o.Work, true); err != nil {

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/keyorixhq/keyorix/internal/guardrules"
 )
 
 // #6126 (`access request 7 was rejectd`) was fixed by routing the request review
@@ -53,6 +55,7 @@ func TestPastTenseHelpers_EveryAcceptedVerb(t *testing.T) {
 // "d" or "ed" appended to a non-literal operand is how "rejectd" and "attestd" are
 // made.
 func TestNoNaivePastTenseConcat(t *testing.T) {
+	g := guardrules.Rollout(t)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +76,7 @@ func TestNoNaivePastTenseConcat(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, h := range hits {
-			t.Errorf("%s builds a past tense by appending d/ed to a verb; use a past-tense helper like requestDecisionPastTense", h)
+			g.Errorf("%s builds a past tense by appending d/ed to a verb; use a past-tense helper like requestDecisionPastTense", h)
 		}
 	}
 	if scanned < 50 {
