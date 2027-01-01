@@ -8,7 +8,8 @@ through your OIDC identity provider (IdP)". For SAML 2.0 see
 **How this page was checked.** Every step below was run on a Keyorix server built from
 `main` (SQLite) against a throwaway OIDC provider on loopback, driven with curl. The
 refusal texts in the tables are copied from those runs. The administrator-tier refusal,
-group and role mapping, and SCIM offboarding (below) were run the same way. Two things were **not verified against a real IdP**: the claims your IdP
+group and role mapping, and SCIM offboarding (below) were run the same way on SQLite; all
+but SCIM offboarding were repeated on PostgreSQL. Two things were **not verified against a real IdP**: the claims your IdP
 sends (`email`, `email_verified`, `groups`) and the browser rendering of the page the user
 lands on, which needs the web UI build. Steps that need your IdP's own console say so.
 
@@ -254,5 +255,6 @@ Notes:
 - A real IdP: the flow above ran against a throwaway provider. **Not verified against a real IdP** (Entra ID, Okta, Keycloak, Google Workspace, ...). Their consoles, claim
   names and whether they send `email_verified` differ. **Pending e2e VM.**
 - The private-CA case: [operator/sso-private-ca.md](operator/sso-private-ca.md).
-- PostgreSQL: the walk used SQLite. The SSO code path does not depend on the database
-  type, but it was not run on PostgreSQL here.
+- PostgreSQL: the walk ran on SQLite, and the administrator-tier refusal, group and role
+  mapping and the `default_role` sign-in were repeated on PostgreSQL with the same texts
+  and the same audit rows. SCIM offboarding was run on SQLite only.
