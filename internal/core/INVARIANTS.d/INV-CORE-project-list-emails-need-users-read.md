@@ -9,6 +9,8 @@
   an error, not a partial answer. Why: MEMBERSHIP-API-FIELDS-1 (the list showed user ids
   only). Guard: `server/http/handlers/membership_list_fields_test.go`
   `TestListProjectMemberships_NoUsersRead_OmitsEmail_MAF1`,
-  `TestListProjectMemberships_EmailLookupIsBatched_MAF1`. All default-ci. **Not covered**:
+  `TestListProjectMemberships_EmailLookupIsBatched_MAF1`, and through the real router
+  `server/http/list_endpoints_query_count_test.go` `TestProjectMemberships_QueryCountDoesNotGrowWithRows`.
+  All default-ci. **Not covered**:
   the invitations list repeats `Email` as `invitee_email`; that address was already in
   every invitation row, so it is not gated.
