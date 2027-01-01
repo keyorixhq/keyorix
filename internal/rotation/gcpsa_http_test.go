@@ -253,10 +253,14 @@ func TestGCPServiceAccount_HardenedClient_TimesOutOnSilentPeer(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 
+	// The context deadline only bounds the test when the client timeout is missing: it then
+	// fails on the elapsed time below instead of hanging until the go test timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	start := time.Now()
-	_, err := newGCPTestExecutor(srv.URL).GenerateUpstream(context.Background(), gcpTestRef)
+	_, err := newGCPTestExecutor(srv.URL).GenerateUpstream(ctx, gcpTestRef)
 	require.Error(t, err)
-	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Less(t, time.Since(start), 2*time.Second, "the client timeout (200ms), not the context, must end the call")
 	assert.Empty(t, fake.mutations())
 }
 
