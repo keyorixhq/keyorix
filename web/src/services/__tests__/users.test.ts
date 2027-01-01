@@ -98,7 +98,7 @@ describe('usersApi.create', () => {
                         email: 'dana@x.io',
                         channel: 'out_of_band',
                         delivered: false,
-                        link_for_admin: 'https://keyorix.test/auth/setup/kx_setup_abc',
+                        link_for_admin: 'https://keyorix.test/setup#kx_setup_abc',
                     },
                 },
             },
@@ -123,7 +123,7 @@ describe('usersApi.create', () => {
         expect(res.setup_link).toMatchObject({
             channel: 'out_of_band',
             delivered: false,
-            link_for_admin: 'https://keyorix.test/auth/setup/kx_setup_abc',
+            link_for_admin: 'https://keyorix.test/setup#kx_setup_abc',
         });
     });
 

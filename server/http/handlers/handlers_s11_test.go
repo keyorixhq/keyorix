@@ -1856,11 +1856,11 @@ func TestChangePassword_HappyPath_S11(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-// ── auth.go: GetSetupToken success path ──────────────────────────────────────
+// ── auth.go: DescribeSetup success path ──────────────────────────────────────
 
-// TestGetSetupToken_HappyPath_S11 — issue a setup token directly and then call
-// GetSetupToken; covers the 1-statement sendSuccess at line 220 in auth.go.
-func TestGetSetupToken_HappyPath_S11(t *testing.T) {
+// TestDescribeSetup_HappyPath_S11 — issue a setup token directly and then call
+// DescribeSetup with it in the body; covers the success branch in auth.go.
+func TestDescribeSetup_HappyPath_S11(t *testing.T) {
 	t.Parallel()
 	cs := freshCoreS11(t)
 	bootstrapS11(t, cs, "getsetuptoken")
@@ -1873,11 +1873,11 @@ func TestGetSetupToken_HappyPath_S11(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	r := httptest.NewRequest(http.MethodGet,
-		"/auth/setup/"+issued.PlainToken, nil)
-	r = withChiParamS8(r, "token", issued.PlainToken)
+	r := httptest.NewRequest(http.MethodPost, "/auth/setup/describe",
+		strings.NewReader(`{"token":"`+issued.PlainToken+`"}`))
+	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	h.GetSetupToken(w, r)
+	h.DescribeSetup(w, r)
 	contracttest.AssertOpenAPIResponse(t, r, w)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
