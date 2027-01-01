@@ -23,8 +23,11 @@ var fdatasyncProbe = fdatasyncprobe.Probe
 // directory) for an in-memory one. The probe tests the process's syscall
 // filter, which is the same for every directory; next to the database is just
 // the place the process is known to be able to write.
-func sqliteFdatasyncProbeDir(dbPath string) string {
-	if path, isRealFile := localStorageDBFile(dbPath); isRealFile {
+//
+// The arguments are localStorageDBFile's result for the configured path, so
+// the caller resolves a "file:" URI or DSN suffix before any directory is taken.
+func sqliteFdatasyncProbeDir(path string, isRealFile bool) string {
+	if isRealFile {
 		return filepath.Dir(path)
 	}
 	return ""
