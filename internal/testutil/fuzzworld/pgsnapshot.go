@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // PGSnapshot is a copy of a PostgreSQL fuzz world taken once the world is
@@ -115,7 +116,7 @@ func SnapshotPostgres(tb testing.TB, db *gorm.DB) *PGSnapshot {
 		tb.Fatalf("snapshot: list sequences: %v", err)
 	}
 
-	if err := db.Exec("CREATE SCHEMA " + quoteIdent(s.snap)).Error; err != nil {
+	if err := db.Exec("CREATE SCHEMA ?", clause.Table{Name: s.snap}).Error; err != nil {
 		tb.Fatalf("snapshot: create schema %s: %v", s.snap, err)
 	}
 	tb.Cleanup(func() { _ = db.Exec("DROP SCHEMA IF EXISTS " + quoteIdent(s.snap) + " CASCADE").Error })
