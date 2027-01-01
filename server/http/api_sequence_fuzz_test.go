@@ -322,8 +322,11 @@ func runAPISeqIteration(t *testing.T, w *apiFuzzWorld, program []byte) {
 	// on a 200, so the assertion was skipped). The auth cache holds only the
 	// authenticated IDENTITY; the per-request permission check re-reads grants from the
 	// DB, so a grant/revoke is reflected on the very next read with no flush needed.
-	w.db.Exec("DELETE FROM user_roles WHERE user_id IN (?,?,?)",
-		w.principals[0].id, w.principals[1].id, w.principals[2].id)
+	//
+	// The reset is checked, and read back: a delete that failed or removed nothing
+	// leaves the previous input's grants in place against an empty model, which
+	// would be reported below as an AUTHZ BYPASS on a correct 200.
+	resetFuzzGrants(t, w.db, w.principals[0].id, w.principals[1].id, w.principals[2].id)
 	canRead := map[uint]map[uint]bool{}
 	revoked := map[uint]map[uint]bool{} // revoke applied after a grant
 	for _, p := range w.principals {
@@ -342,6 +345,9 @@ func runAPISeqIteration(t *testing.T, w *apiFuzzWorld, program []byte) {
 		projID := projFor(proj)
 		if err := w.c.AssignUserRole(ctx, 0, p.id, w.readerRole, core.Scope{ProjectID: projID}, false); err == nil {
 			canRead[p.id][projID] = true
+		} else {
+			// a refusal leaves the grant as it was; an error after a commit does not
+			requireGrantUnchangedAfterError(t, w.db, "grant", err, p.id, w.readerRole, projID, canRead[p.id][projID])
 		}
 	}
 	revoke := func(pi, proj int) {
@@ -352,6 +358,8 @@ func runAPISeqIteration(t *testing.T, w *apiFuzzWorld, program []byte) {
 				revoked[p.id][projID] = true
 			}
 			canRead[p.id][projID] = false
+		} else {
+			requireGrantUnchangedAfterError(t, w.db, "revoke", err, p.id, w.readerRole, projID, canRead[p.id][projID])
 		}
 	}
 	read := func(who, which, mode byte) {
