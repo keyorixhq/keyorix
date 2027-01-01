@@ -119,7 +119,7 @@ func SnapshotPostgres(tb testing.TB, db *gorm.DB) *PGSnapshot {
 	if err := db.Exec("CREATE SCHEMA ?", clause.Table{Name: s.snap}).Error; err != nil {
 		tb.Fatalf("snapshot: create schema %s: %v", s.snap, err)
 	}
-	tb.Cleanup(func() { _ = db.Exec("DROP SCHEMA IF EXISTS " + quoteIdent(s.snap) + " CASCADE").Error })
+	tb.Cleanup(func() { _ = db.Exec("DROP SCHEMA IF EXISTS ? CASCADE", clause.Table{Name: s.snap}).Error })
 	for _, t := range s.tables {
 		stmt := "CREATE TABLE " + quoteIdent(s.snap) + "." + quoteIdent(t) + " AS SELECT " + s.cols[t] + " FROM " + quoteIdent(t) // nosemgrep: go.lang.security.audit.database.string-formatted-query.string-formatted-query -- identifiers come from pg_catalog of the test's own schema and are quoted, never fuzzer input
 		if err := db.Exec(stmt).Error; err != nil {
