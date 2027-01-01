@@ -128,6 +128,13 @@ func newWebAuthnSpecTestCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	return newWebAuthnSpecTestCoreOn(t, db)
+}
+
+// newWebAuthnSpecTestCoreOn is newWebAuthnSpecTestCore over an already opened
+// empty database (SQLite, or a migrated Postgres database).
+func newWebAuthnSpecTestCoreOn(t *testing.T, db *gorm.DB) (*KeyorixCore, *gorm.DB) {
+	t.Helper()
 	// #2841: the RBAC tables are part of this harness's minimum schema now, not
 	// an optional extra. Both login paths resolve the response identity
 	// (GetUserRoles + GetUserPermissions) BEFORE minting the session and the
