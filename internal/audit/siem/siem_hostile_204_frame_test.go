@@ -229,7 +229,7 @@ func TestSIEMHostile6435CorpusEntry(t *testing.T) {
 
 // TestSIEMHostile204AckTable walks every combination the program generator can put
 // on a bodyless or redirect-class status line: statuses 204, 301, 302, 307, 308
-// (the generator has no 1xx and no 304, hostile/program.go statuses) x every frame
+// (derived from hostile.Decode; today the generator has no 1xx and no 304) x every frame
 // x every encoding, no fault, the first exchange only. For each it checks against
 // a real net/http client (a fresh default transport) and the forwarder:
 //   - ack: the webhook forwarder removes event 1 exactly for a 204 with any frame
@@ -241,8 +241,10 @@ func TestSIEMHostile6435CorpusEntry(t *testing.T) {
 //     neither misses a whole 204 (#6435) nor counts a broken one;
 //   - the fuzz oracles report nothing on any 204.
 func TestSIEMHostile204AckTable(t *testing.T) {
-	statuses := []struct{ idx, code int }{{4, 204}, {6, 301}, {7, 302}, {8, 307}, {9, 308}} // 1-based hostile.Program.Status
-	const frames, encodings = 12, 5                                                         // len(frames), len(encodings) in hostile/program.go
+	statuses, frames, encodings := hostileGeneratorBodylessStatuses(t)
+	if len(statuses) != 5 || frames != 12 || encodings != 5 {
+		t.Logf("generator changed: %d bodyless/3xx statuses, %d frames, %d encodings (walked in full)", len(statuses), frames, encodings)
+	}
 	acks := 0
 	for _, st := range statuses {
 		for frame := 0; frame <= frames; frame++ {
@@ -284,7 +286,40 @@ func TestSIEMHostile204AckTable(t *testing.T) {
 			}
 		}
 	}
-	if acks != 12*6 { // 204 x (13 frames - dup-cl) x 6 encodings, webhook only
-		t.Errorf("%d acknowledging combinations, want 72", acks)
+	if want := frames * (encodings + 1); acks != want { // 204 x (frames + none - dup-cl) x encodings, webhook only
+		t.Errorf("%d acknowledging combinations, want %d", acks, want)
 	}
+}
+
+// hostileGeneratorBodylessStatuses derives from hostile.Decode (not from a copy of
+// its tables) the 1-based status indices whose code is 1xx, 204, 304 or 3xx, and
+// the number of frames and encodings: sel() maps header byte 224+k to 1+k%n, so
+// the largest index seen over k in [0,32) is n for every table shorter than 32.
+func hostileGeneratorBodylessStatuses(t *testing.T) (statuses []struct{ idx, code int }, frames, encodings int) {
+	t.Helper()
+	seen := map[int]bool{}
+	for k := range 32 {
+		b := byte(224 + k)
+		p := hostile.Decode([]byte{0, 0, b, 0, b, b})
+		frames, encodings = max(frames, p.Frame), max(encodings, p.Enc)
+		if seen[p.Status] {
+			continue
+		}
+		seen[p.Status] = true
+		_, s, ok := strings.Cut(p.String(), "status=")
+		if !ok {
+			t.Fatalf("program %q names no status", p)
+		}
+		code, err := strconv.Atoi(strings.Fields(s)[0])
+		if err != nil {
+			t.Fatalf("program %q: %v", p, err)
+		}
+		if code/100 == 1 || code == 204 || code == 304 || code/100 == 3 {
+			statuses = append(statuses, struct{ idx, code int }{p.Status, code})
+		}
+	}
+	if frames == 0 || encodings == 0 || len(statuses) == 0 {
+		t.Fatalf("could not derive the generator tables (frames=%d encodings=%d statuses=%v)", frames, encodings, statuses)
+	}
+	return statuses, frames, encodings
 }
