@@ -63,6 +63,7 @@ func AllTestModels() []any {
 		&AccessRequestApproval{},
 		&SSOLoginState{},
 		&SchedulerLockLease{},
+		&ServerReplica{},
 		&SecretACL{},
 		&RotationPolicy{},
 		&NotificationChannel{},

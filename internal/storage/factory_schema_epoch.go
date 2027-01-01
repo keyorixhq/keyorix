@@ -25,7 +25,7 @@ import (
 // column encodes). NOT bumped for pure comment/refactor changes that don't
 // touch what gets written to the database. Every bump must also decide
 // minCompatibleSchemaEpoch below (ADR-101).
-const currentSchemaEpoch = 21
+const currentSchemaEpoch = 22
 
 // schemaEpochMetadataKey is the system_metadata (see models.SystemMetadata)
 // key checkSchemaEpoch/recordSchemaEpoch read and write. #nosec G101 --
@@ -196,6 +196,11 @@ const schemaEpochMetadataKey = "schema_epoch"
 // older replica never reads the column, so it prunes no versions and keeps every one,
 // which is the default anyway; the next write through an epoch-21 replica applies the
 // limit. Keeping more versions than asked is the safe direction.
+//
+// Epoch 22 (the server_replicas registry table, #6330) leaves it at 16: an older
+// replica never reads or writes the table, so it simply does not appear in it. That
+// is the limit of the registry, not a risk it adds: the audit purge's refusal while an
+// older replica runs sees only replicas that heartbeat (docs/upgrading.d/replica-registry.md).
 const minCompatibleSchemaEpoch = 16
 
 // schemaMinCompatibleEpochMetadataKey is the system_metadata key ADR-101's

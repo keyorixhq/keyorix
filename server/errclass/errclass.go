@@ -244,6 +244,7 @@ var sentinelTable = []Sentinel{
 	{"core.ErrInvalidInput", core.ErrInvalidInput, InvalidInput},
 	{"core.ErrInvalidAuditRetentionDays", core.ErrInvalidAuditRetentionDays, InvalidInput},
 	{"core.ErrLegalHoldActive", core.ErrLegalHoldActive, Precondition},
+	{"core.ErrOlderReplicaLive", core.ErrOlderReplicaLive, Precondition},
 	{"core.ErrRoleScopeInvalid", core.ErrRoleScopeInvalid, InvalidInput},
 	{"core.ErrSoDValidation", core.ErrSoDValidation, InvalidInput},
 	{"core.ErrMFAResetInput", core.ErrMFAResetInput, InvalidInput},

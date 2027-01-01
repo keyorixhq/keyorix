@@ -55,7 +55,8 @@ func (h *AdminJobsHandler) PurgeAuditLogsJob(w http.ResponseWriter, r *http.Requ
 }
 
 // writePurgeAuditLogsError maps a PurgeAuditLogs failure to its response: the
-// refusals (retention floor, legal hold, unfinished segment restart) are
+// refusals (retention floor, legal hold, unfinished segment restart, an older
+// replica still running) are
 // client errors that deleted nothing; anything else is a 500 with the generic
 // message.
 func writePurgeAuditLogsError(w http.ResponseWriter, err error) {
@@ -70,6 +71,12 @@ func writePurgeAuditLogsError(w http.ResponseWriter, err error) {
 	if errors.Is(err, core.ErrAuditRestartUnfinished) {
 		// The refusal names the --resume-seal digest the operator needs;
 		// it carries no storage detail (ADR-134 §10.2 row 19).
+		sendError(w, "ConflictError", err.Error(), http.StatusConflict, nil)
+		return
+	}
+	if errors.Is(err, core.ErrOlderReplicaLive) {
+		// Names the older replica(s) (id, build, schema epoch, last heartbeat) so
+		// the operator knows what to stop; no storage detail (#6330).
 		sendError(w, "ConflictError", err.Error(), http.StatusConflict, nil)
 		return
 	}

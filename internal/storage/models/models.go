@@ -259,6 +259,23 @@ type SchedulerLockLease struct {
 	ExpiresAt time.Time `gorm:"index"`
 }
 
+// ServerReplica is one row of the replica registry: a running server process
+// announcing which build and schema epoch it is, so an operation that an older
+// replica cannot read back safely (the v4p audit retention anchor, #6330) can
+// refuse while one is still running. ReplicaID is random per process start, so a
+// restart is a new row and the old one ages out; LastHeartbeat is refreshed by
+// every replica on an interval and is written from the database clock on
+// PostgreSQL (core.RetentionNow), so a replica whose clock drifts cannot look
+// alive or dead to the others. Replicas from before this table existed never
+// write a row and are invisible to it (docs/upgrading.d/replica-registry.md).
+type ServerReplica struct {
+	ReplicaID     string    `gorm:"primaryKey;autoIncrement:false"`
+	BuildVersion  string    `gorm:"not null"`
+	SchemaEpoch   int       `gorm:"not null"`
+	StartedAt     time.Time `gorm:"not null"`
+	LastHeartbeat time.Time `gorm:"not null;index"`
+}
+
 // RiskException records a governed acceptance of a known control gap or policy
 // exception (ISO 27001 A.5.8 risk treatment / A.5.36 compliance-with-policies): a
 // named risk, accepted by an owner with a written justification, for a bounded time.

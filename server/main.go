@@ -392,6 +392,10 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 	// ADR-126 acme: register the ACME source before the listeners are built.
 	startACME(ctx, cfg, coreService, encSvc)
 
+	// #6330: register this replica before anything is served, so another replica's
+	// audit purge can see it and refuse while it runs an older build.
+	startReplicaHeartbeat(ctx, coreService)
+
 	waitSchedulers = startSchedulers(ctx, cfg, coreService)
 
 	var wg sync.WaitGroup
