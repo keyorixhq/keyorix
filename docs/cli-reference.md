@@ -491,8 +491,8 @@ Stream the audit feed as NDJSON (one event per line) for SIEM pull
 ```sh
 # Export the whole audit trail as NDJSON
 keyorix audit export --all > audit.ndjson
-# ...or as CSV, from a point in time
-keyorix audit export --all --csv --since 2026-10-01T00:00:00Z > audit.csv
+# ...or as CSV, from a point in time; replace <RFC3339-time> with a UTC start time
+keyorix audit export --all --csv --since <RFC3339-time> > audit.csv
 ```
 
 **Flags:**
@@ -515,7 +515,8 @@ Query the audit trail with filters (human-readable table)
 
 ```sh
 keyorix audit logs --limit 20
-keyorix audit logs --project-id 3 --event-type secret.read --since 2026-10-01T00:00:00Z
+# Replace <RFC3339-time> with a UTC start time
+keyorix audit logs --project-id 3 --event-type secret.read --since <RFC3339-time>
 ```
 
 **Flags:**
@@ -651,18 +652,19 @@ rotations, unique human users, and machine reads for the specified date window
 **Examples:**
 
 ```sh
-keyorix billing report --from 2026-09-01T00:00:00Z --to 2026-10-01T00:00:00Z
-keyorix billing report --from 2026-09-01T00:00:00Z --to 2026-10-01T00:00:00Z --project-id 3,5 -o json
+# Replace <RFC3339-start> and <RFC3339-end> with the UTC bounds of the billing window
+keyorix billing report --from <RFC3339-start> --to <RFC3339-end>
+keyorix billing report --from <RFC3339-start> --to <RFC3339-end> --project-id 3,5 -o json
 ```
 
 **Flags:**
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--from` | `string` | — | Start of billing window, RFC3339 (e.g. 2026-01-01T00:00:00Z) — required |
+| `--from` | `string` | — | Start of billing window, RFC3339 (e.g. YYYY-MM-DDTHH:MM:SSZ) — required |
 | `-o`, `--output` | `string` | `table` | Output format: table, json or yaml |
 | `--project-id` | `string` | — | Comma-separated project IDs to include (omit for all) |
-| `--to` | `string` | — | End of billing window, RFC3339 (e.g. 2026-02-01T00:00:00Z) — required |
+| `--to` | `string` | — | End of billing window, RFC3339 (e.g. YYYY-MM-DDTHH:MM:SSZ) — required |
 
 ## `keyorix break-glass`
 
@@ -1167,7 +1169,8 @@ Requires audit.read.
 **Examples:**
 
 ```sh
-keyorix compliance permission-changes --since 2026-10-01T00:00:00Z --limit 200
+# Replace <RFC3339-time> with a UTC start time
+keyorix compliance permission-changes --since <RFC3339-time> --limit 200
 ```
 
 **Flags:**
@@ -1175,7 +1178,7 @@ keyorix compliance permission-changes --since 2026-10-01T00:00:00Z --limit 200
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--limit` | `int` | — | Maximum number of events to return (default 100, max 1000) |
-| `--since` | `string` | — | Start of the time window (RFC3339, e.g. 2026-01-01T00:00:00Z); defaults to 30 days ago |
+| `--since` | `string` | — | Start of the time window (RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ); defaults to 30 days ago |
 | `--until` | `string` | — | End of the time window (RFC3339); defaults to now |
 
 ## `keyorix compliance report`
@@ -3986,7 +3989,8 @@ Record a risk exception (accept a control gap for a bounded time)
 **Examples:**
 
 ```sh
-keyorix risk add --title "Shared admin account" --category mfa --justification "vendor limitation" --expires 2027-01-31T00:00:00Z
+# Replace <RFC3339-date> with a time in the future
+keyorix risk add --title "Shared admin account" --category mfa --justification "vendor limitation" --expires <RFC3339-date>
 ```
 
 **Flags:**
@@ -5826,7 +5830,8 @@ Update an existing secret
 ```sh
 # Prompts for the new value
 keyorix secret update --id 42 --interactive
-keyorix secret update --id 42 --expires 2027-01-31T00:00:00Z
+# Replace <RFC3339-date> with a time in the future
+keyorix secret update --id 42 --expires <RFC3339-date>
 ```
 
 **Flags:**
@@ -5903,7 +5908,7 @@ keyorix share create --secret-id 42 --recipient-id 12 --permission read --ttl 24
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--expires` | `string` | — | Make the share time-bound: absolute expiry (RFC3339, e.g. 2026-07-01T15:00:00Z) |
+| `--expires` | `string` | — | Make the share time-bound: absolute expiry (RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ) |
 | `--is-group` | — | — | Whether the recipient is a group |
 | `--permission` | `string` | `read` | Permission level: read, or write (read + update value/metadata + rotate; see --help) |
 | `--recipient-id` | `int` | — | Recipient ID (required) |
@@ -6282,7 +6287,8 @@ printed by keygen or "keyorix trust list"), so the old key is named, not guessed
 **Examples:**
 
 ```sh
-keyorix trust keygen --purpose update --key-id update-2026 --valid-until 2028-06-30 --dir ./keys
+# Replace <YYYY-MM-DD> with the last day the key may be trusted (a date in the future)
+keyorix trust keygen --purpose update --key-id update-2026 --valid-until <YYYY-MM-DD> --dir ./keys
 ```
 
 **Flags:**

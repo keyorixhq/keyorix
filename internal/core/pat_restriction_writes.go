@@ -141,6 +141,7 @@ var restrictedPATUngatedWrites = map[string]RestrictedPATWritePolicy{
 	"POST /auth/webauthn/passwordless/finish": {Allowed: true, Reason: reasonNotPATAuthenticated + "the passkey assertion."},
 	"POST /system/init":                       {Allowed: true, Reason: reasonNotPATAuthenticated + "the bootstrap token on an empty deployment."},
 	"POST /auth/setup/consume":                {Allowed: true, Reason: reasonNotPATAuthenticated + "the single-use setup token."},
+	"POST /auth/setup/describe":               {Allowed: true, Reason: reasonNotPATAuthenticated + "the single-use setup token; read-only."},
 	"POST /auth/saml/{provider}/acs":          {Allowed: true, Reason: reasonNotPATAuthenticated + "the IdP's signed assertion."},
 	"HANDLE /metrics":                         {Allowed: true, Reason: reasonNotPATAuthenticated + "the optional static metrics token."},
 	"MOUNT /swagger/":                         {Allowed: true, Reason: reasonNotPATAuthenticated + "none (static docs behind a config flag)."},

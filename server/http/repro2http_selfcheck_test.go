@@ -46,6 +46,11 @@ var echoExpect = map[string]int{
 	"POST /api/v1/roles/{id}/permissions admin 12":                4,
 	"pg POST /api/v1/roles/{id}/permissions admin 19":             4,
 	"pg POST /api/v1/dynamic-secrets/configs/{id}/issue admin 12": 4,
+
+	// And with POST /auth/setup/describe registered in place of the GET lookup.
+	"POST /api/v1/rotation-policies/ admin 12":                         4,
+	"pg POST /api/v1/rotation-policies/ admin 19":                      4,
+	"pg POST /api/v1/dynamic-secrets/configs/{id}/revoke-all admin 12": 4,
 }
 
 func echoSecretRegistry(r *requestEchoRun) map[string]repro2http.Class {

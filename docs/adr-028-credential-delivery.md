@@ -240,6 +240,36 @@ replaces the 2026-09-07 correction above for the password purposes.
   `TestCompleteInvitationAccept_GrantFailureRecoverableViaResend`
   (`internal/core/invitation_accept_atomicity_test.go`).
 
+## Amendment 2026-12-31 (INFOSEC-WEB-SSO-PAGES-2): the link carries the token in the fragment
+
+Decided 2026-12-25 as FABLE-INFOSEC-WEB-1 D-W2 (a), recorded in ADR-145 Part B. This
+replaces the link shape, the "Acceptance flow" validation step, the `GET /auth/setup/{token}`
+row of the endpoint list and the rate-limit line of the abuse section above.
+
+- **Link shape.** `<base_url>/setup#<token>` (`internal/core/setup_delivery.go`). The token
+  is in the URL fragment, which a browser never sends, so it reaches no server log, proxy
+  log or Referer. The setup page (`web/src/pages/auth/SetupPage.tsx`) reads it from
+  `location.hash` and removes it from the address bar with `history.replaceState`.
+- **Validation.** `POST /auth/setup/describe` with `{token}` in the body returns the same
+  summary the removed `GET /auth/setup/{token}` did (purpose, email, display name; no
+  secrets), 410 for a dead token, 400 for a malformed body. It writes nothing. Consume
+  (`POST /auth/setup/consume`) is unchanged.
+- **The page is off `/auth/`.** The router answers every unknown `/auth/` path with the API's
+  JSON 404, so `/auth/setup/<token>` links sent before this change stop working; they expire
+  within `credential_delivery.setup_token_ttl` and are resent with the existing resend flows.
+  The SSO completion page moved to `/sso/complete` for the same reason (`server/wire_sso.go`).
+- **Lookup budget (F14).** `POST /auth/setup/describe` sits behind a per-address failure
+  budget: 20 failed lookups (410 or 400), then 429 without reaching the lookup, then one more
+  every 3 s; a live token never spends it (`server/http/failure_budgets.go`,
+  `INV-HTTP-setup-lookup-budgeted`).
+- The browser-binding cookie for the SSO and login flows is ADR-145's, built in #6373/#6394;
+  this amendment does not change it.
+
+Tests: `TestSetupLink_OpensTheSetupPageWithTheTokenOnlyInTheFragment`,
+`TestSetupLink_OldAuthPathsAreGone`, `TestSetupDescribe_FailedLookupsThrottledPerAddress`,
+`TestSetupDescribe_LiveTokenNeverSpendsTheBudget` (`server/http/setup_sso_pages_test.go`),
+`TestSSOCompleteURL_OpensTheSPAPage` (`server/sso_complete_page_test.go`).
+
 ## Related ADRs
 
 - **ADR-024** — Invitation and access-request flows (the invitation producer; this ADR provides the link/consume mechanism 024 deferred).

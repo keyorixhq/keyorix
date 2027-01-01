@@ -21,11 +21,20 @@ func runRoot(t *testing.T, args ...string) (string, error) {
 	rootCmd.SetOut(&buf)
 	rootCmd.SetErr(&buf)
 	rootCmd.SetArgs(args)
+	// rootPreRun sets SilenceUsage on the shared command object it runs for, and
+	// any other test that executes rootCmd (ca_file_test.go runs login) leaves it
+	// set. Reset the target before the run as well as after, so the result does
+	// not depend on test order (go test -shuffle=on).
+	target, _, findErr := rootCmd.Find(args)
+	if findErr != nil || target == nil {
+		t.Fatalf("no command for %v: %v", args, findErr)
+	}
+	target.SilenceUsage = false
 	defer func() {
 		rootCmd.SetOut(nil)
 		rootCmd.SetErr(nil)
 		rootCmd.SetArgs(nil)
-		loginCmd.SilenceUsage = false // PersistentPreRun sets it on the shared command object
+		target.SilenceUsage = false
 	}()
 	err := rootCmd.Execute()
 	return buf.String(), err

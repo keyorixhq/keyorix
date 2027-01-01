@@ -27,7 +27,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -223,26 +222,26 @@ func bearerKinds() []bearerKind {
 			},
 		},
 		{
-			// The invitation link: GET describes, POST consumes. Both are
-			// checked; valid is the non-consuming GET.
+			// The invitation link: describe reads, consume spends. Both are
+			// checked; valid is the non-consuming describe.
 			name:   "setup-link-describe",
 			sample: newSetupSample,
 			send: func(e *bearerEnv, _ bearerSample, v *string) bearerSent {
-				seg := ""
+				body := map[string]string{}
 				if v != nil {
-					seg = pathSegmentFor(*v)
+					body["token"] = *v
 				}
-				r, req, ok := e.serve(http.MethodGet, "/auth/setup/"+seg, nil, nil)
+				b, _ := json.Marshal(body)
+				r, req, ok := e.serve(http.MethodPost, "/auth/setup/describe", jsonHdr, b)
 				if !ok {
 					return bearerSent{}
 				}
-				eff, _ := url.PathUnescape(strings.TrimPrefix(req.URL.EscapedPath(), "/auth/setup/"))
-				return bearerSent{resp: r, effective: eff, deliverable: true}
+				req.Body = io.NopCloser(bytes.NewReader(b))
+				return bearerSent{resp: r, effective: jsonField(req, "token"), deliverable: true}
 			},
 			valid: setupLive,
 			final: func(e *bearerEnv, s bearerSample) (bool, bearerResp) {
-				r, _ := e.api(http.MethodGet, "/auth/setup/"+s.value, nil, nil)
-				return r.Status == http.StatusOK, r
+				return setupDescribe(e, s)
 			},
 		},
 		{
@@ -343,14 +342,20 @@ func newSetupSample(e *bearerEnv) bearerSample {
 		map[string]any{"email": fmt.Sprintf("invitee%d@example.com", n), "role": "project_viewer"})
 	require.Equal(e.tb, http.StatusCreated, st, b)
 	link := digString(b, "link_for_admin")
-	i := strings.LastIndex(link, "/auth/setup/")
+	i := strings.LastIndex(link, "/setup#")
 	require.GreaterOrEqual(e.tb, i, 0, "no setup link in %s", b)
-	return bearerSample{value: link[i+len("/auth/setup/"):]}
+	return bearerSample{value: link[i+len("/setup#"):]}
+}
+
+func setupDescribe(e *bearerEnv, s bearerSample) (bool, bearerResp) {
+	b, _ := json.Marshal(map[string]string{"token": s.value})
+	r, _ := e.api(http.MethodPost, "/auth/setup/describe", jsonHdr, b)
+	return r.Status == http.StatusOK, r
 }
 
 func setupLive(e *bearerEnv, s bearerSample) bool {
-	r, _ := e.api(http.MethodGet, "/auth/setup/"+s.value, nil, nil)
-	return r.Status == http.StatusOK
+	ok, _ := setupDescribe(e, s)
+	return ok
 }
 
 // ---------------------------------------------------------------- the oracle
