@@ -230,6 +230,9 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program) *host
 		CallTimeout: 3 * time.Second, RequestCeiling: 3,
 		Credentials: []string{hostileMTToken},
 	})
+	// A 429 is the final answer here: the CLI transport would wait and repeat it
+	// (CLI-RETRY-429-1, tested in apiclient), which trips O5, O8 and the O2 hang budget.
+	t.Setenv("KEYORIX_NO_RETRY", "1")
 
 	path, err := credstore.DefaultPath()
 	if err != nil {
