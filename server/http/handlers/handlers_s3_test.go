@@ -234,20 +234,28 @@ func TestAuthHandler_Login_InvalidCredentials(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-func TestAuthHandler_GetSetupToken_MissingToken(t *testing.T) {
+func TestAuthHandler_DescribeSetup_MissingToken(t *testing.T) {
 	h := newAuthHandlerForTest(t)
-	req := withChiParam(httptest.NewRequest(http.MethodGet, "/auth/setup/", nil), "token", "")
+	req := httptest.NewRequest(http.MethodPost, "/auth/setup/describe", strings.NewReader(`{"token":""}`))
 	w := httptest.NewRecorder()
-	h.GetSetupToken(w, req)
+	h.DescribeSetup(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
-func TestAuthHandler_GetSetupToken_InvalidToken(t *testing.T) {
+func TestAuthHandler_DescribeSetup_InvalidToken(t *testing.T) {
 	h := newAuthHandlerForTest(t)
-	req := withChiParam(httptest.NewRequest(http.MethodGet, "/auth/setup/badtoken", nil), "token", "badtoken")
+	req := httptest.NewRequest(http.MethodPost, "/auth/setup/describe", strings.NewReader(`{"token":"badtoken"}`))
 	w := httptest.NewRecorder()
-	h.GetSetupToken(w, req)
+	h.DescribeSetup(w, req)
 	assert.Equal(t, http.StatusGone, w.Code)
+}
+
+func TestAuthHandler_DescribeSetup_BadJSON(t *testing.T) {
+	h := newAuthHandlerForTest(t)
+	req := httptest.NewRequest(http.MethodPost, "/auth/setup/describe", strings.NewReader("{bad"))
+	w := httptest.NewRecorder()
+	h.DescribeSetup(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 func TestAuthHandler_ConsumeSetup_BadJSON(t *testing.T) {

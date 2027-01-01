@@ -51,7 +51,7 @@ func TestDisplayRecordRows_FaultedCallIsTheDisplayRecord(t *testing.T) {
 			if !strings.Contains(in.result.Detail, first) {
 				t.Fatalf("the faulted call is not the display record: response %q lacks %q", in.result.Detail, first)
 			}
-			if strings.Contains(in.result.Detail, "/auth/setup/") {
+			if strings.Contains(in.result.Detail, "/setup#") {
 				t.Fatalf("a setup link was handed out: %q", in.result.Detail)
 			}
 			// the ordinal before it (setup_link.delivered, best-effort) does not withhold the link

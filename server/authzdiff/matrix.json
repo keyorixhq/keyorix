@@ -5679,11 +5679,11 @@
       ]
     },
     {
-      "key": "REST GET /auth/setup/{token}",
+      "key": "REST POST /auth/setup/describe",
       "layer": "rest",
-      "handler": "authHandler.GetSetupToken",
+      "handler": "authHandler.DescribeSetup",
       "gated": false,
-      "mutating": false,
+      "mutating": true,
       "secret_reading": false,
       "core_entries": [
         "DescribeSetupToken"
@@ -9181,6 +9181,19 @@
       "core": "DeprovisionSCIMUser",
       "rest": [
         "DELETE /scim/v2/Users/{id}"
+      ],
+      "grpc": null,
+      "mutating": true,
+      "secret_reading": false,
+      "reached_by_all_ops": 1,
+      "infra": false,
+      "guards": null,
+      "core_refusal": "none"
+    },
+    {
+      "core": "DescribeSetupToken",
+      "rest": [
+        "POST /auth/setup/describe"
       ],
       "grpc": null,
       "mutating": true,

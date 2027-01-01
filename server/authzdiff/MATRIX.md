@@ -8,7 +8,7 @@ Method, population sources and blind spots: the header comment of `devtools/auth
 - Secret-reading = reaches, inside core, a `Decrypt*` invoke on an `internal/core/ports` interface, `(*encryption.Service).Decrypt*`, `(*KeyorixCore).decryptVersionValue`, or a `GetSecret` invoke on `ports.Connector`/`connect.Connector`.
 - Infra = core method reached by >=10% of all operations (a shared helper, not an operation); listed separately.
 
-Population: 394 REST routes (216 in scope), 89 gRPC methods (47 in scope).
+Population: 394 REST routes (217 in scope), 89 gRPC methods (47 in scope).
 
 ## Operations by core entry point
 
@@ -121,6 +121,7 @@ Population: 394 REST routes (216 in scope), 89 gRPC methods (47 in scope).
 | `DeletedSecretPurgeAt` | Y |  | none |  | DELETE /api/v1/secrets/{id} | keyorix.v1.SecretService.DeleteSecret |  |
 | `DeprovisionSCIMGroup` | Y |  | none |  | DELETE /scim/v2/Groups/{id} | — | no gRPC |
 | `DeprovisionSCIMUser` | Y |  | none |  | DELETE /scim/v2/Users/{id} | — | no gRPC |
+| `DescribeSetupToken` | Y |  | none |  | POST /auth/setup/describe | — | no gRPC |
 | `DisableMFA` | Y |  | typed |  | POST /api/v1/auth/mfa/disable | — | no gRPC |
 | `EndImpersonation` | Y |  | none |  | POST /api/v1/auth/end-impersonation | — | no gRPC |
 | `EndSetupSessionIfComplete` | Y |  | none |  | POST /api/v1/auth/change-password<br>POST /api/v1/auth/mfa/activate<br>POST /api/v1/auth/webauthn/register/finish | — | no gRPC |

@@ -40,31 +40,32 @@ beforeEach(() => vi.clearAllMocks());
 // ── describe ──────────────────────────────────────────────────────────────────
 
 describe('setupService.describe', () => {
-    it('GETs the URL-encoded token and returns the token info', async () => {
+    it('POSTs the token in the body, never in the path, and returns the token info', async () => {
         const info = { purpose: 'password_setup', email: 'alice@example.com' };
-        mockGet.mockResolvedValueOnce(ok(info));
+        mockPost.mockResolvedValueOnce(ok(info));
         const result = await setupService.describe('to ken/1');
-        expect(mockGet).toHaveBeenCalledWith('/auth/setup/to%20ken%2F1');
+        expect(mockPost).toHaveBeenCalledWith('/auth/setup/describe', { token: 'to ken/1' });
+        expect(mockGet).not.toHaveBeenCalled();
         expect(result).toEqual(info);
     });
 
     it('throws the server error message on a dead link', async () => {
-        mockGet.mockRejectedValueOnce(axiosErr({ error: 'Link expired' }));
+        mockPost.mockRejectedValueOnce(axiosErr({ error: 'Link expired' }));
         await expect(setupService.describe('bad')).rejects.toThrow('Link expired');
     });
 
     it('falls back to response.data.message when there is no .error', async () => {
-        mockGet.mockRejectedValueOnce(axiosErr({ message: 'Token not found' }));
+        mockPost.mockRejectedValueOnce(axiosErr({ message: 'Token not found' }));
         await expect(setupService.describe('bad')).rejects.toThrow('Token not found');
     });
 
     it('falls back to the default message for a non-axios error', async () => {
-        mockGet.mockRejectedValueOnce(new Error('network down'));
+        mockPost.mockRejectedValueOnce(new Error('network down'));
         await expect(setupService.describe('bad')).rejects.toThrow('This setup link is no longer valid');
     });
 
     it('falls back to the default message when the axios error body has neither .error nor .message', async () => {
-        mockGet.mockRejectedValueOnce(axiosErr({}));
+        mockPost.mockRejectedValueOnce(axiosErr({}));
         await expect(setupService.describe('bad')).rejects.toThrow('This setup link is no longer valid');
     });
 });

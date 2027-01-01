@@ -448,17 +448,28 @@ type consumeSetupRequestBody struct {
 	Password string `json:"password"`
 }
 
-// GetSetupToken handles GET /auth/setup/{token}: it validates the single-use setup
+type describeSetupRequestBody struct {
+	Token string `json:"token"`
+}
+
+// DescribeSetup handles POST /auth/setup/describe: it validates the single-use setup
 // token (without consuming it) and returns a non-sensitive description so the
 // landing page can render the right form. A dead token (unknown/expired/used)
-// returns 410 Gone.
-func (h *AuthHandler) GetSetupToken(w http.ResponseWriter, r *http.Request) {
-	token := chi.URLParam(r, "token")
-	if token == "" {
+// returns 410 Gone. The token travels in the body, never in the path: the setup
+// page at /setup reads it from the URL fragment and posts it here, so no server or
+// proxy access log sees it. Replaces GET /auth/setup/{token} (D-W2 (a)); the
+// answer carries exactly what that route did.
+func (h *AuthHandler) DescribeSetup(w http.ResponseWriter, r *http.Request) {
+	var body describeSetupRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sendError(w, "BadRequest", errInvalidRequestBody, http.StatusBadRequest, nil)
+		return
+	}
+	if body.Token == "" {
 		sendError(w, "BadRequest", "Missing setup token", http.StatusBadRequest, nil)
 		return
 	}
-	info, err := h.coreService.DescribeSetupToken(r.Context(), token)
+	info, err := h.coreService.DescribeSetupToken(r.Context(), body.Token)
 	if err != nil {
 		sendError(w, "Gone", "This setup link is no longer valid", http.StatusGone, nil)
 		return

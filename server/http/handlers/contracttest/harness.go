@@ -15,7 +15,7 @@ import (
 // responseValidationOptions drops the offending value from schema errors.
 //
 // Several enforced operations return live secrets in their body
-// (authLogin/authRefresh's tokens, authGetSetupToken's setup token, and
+// (authLogin/authRefresh's tokens, authDescribeSetup's setup token, and
 // -- as pending operations like createPAT/issueMachineToken graduate to
 // enforced -- PATs and machine tokens too). Without this,
 // *openapi3.SchemaError's Error() method (kin-openapi's default) embeds

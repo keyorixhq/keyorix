@@ -14,4 +14,9 @@ const (
 	// GET /metrics checks server.http.metrics_token (401 on a wrong one).
 	metricsFailureBurst  = 10
 	metricsFailureRefill = 6 * time.Second
+	// POST /auth/setup/describe looks up a setup token (410 on a dead one, 400 on
+	// a malformed body) and writes nothing, so it has no lockout of its own (F14).
+	// Consume is on the login budget already.
+	setupLookupFailureBurst  = 20
+	setupLookupFailureRefill = 3 * time.Second
 )
