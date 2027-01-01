@@ -411,7 +411,8 @@ The steps are those of [INSTALL-WITH-AI.md](../../INSTALL-WITH-AI.md) with three
    ([operator/verifying-releases.md](../operator/verifying-releases.md), step 1): the checksum
    alone shows the download is intact, not that Keyorix's release workflow published it.
    On an air-gapped host, a release after v0.97.0 can be checked offline with the bundle:
-   `keyorix verify-release` with `--trusted-root` and `--tag`
+   `keyorix verify-release` with `--trusted-root`, `--tag` and `--require-signature` (with
+   it, a run that lacks `--trusted-root` fails instead of checking checksums only)
    ([Signature, offline](../operator/verifying-releases.md#signature-offline)); v0.97.0 has
    no bundle, so check its `.sig`/`.pem` pair with cosign on a connected host.
 2. **PostgreSQL.** You provide an empty database, a role that owns it and a server

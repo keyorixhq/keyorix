@@ -37,6 +37,8 @@ cannot.** With the `checksums.txt.sigstore.json` bundle, `keyorix verify-release
 `--trusted-root` and `--tag` verifies the signature of `checksums.txt` with no network; the
 trusted root is a file you copy from a connected host
 ([operator/verifying-releases.md](operator/verifying-releases.md#signature-offline)).
+Add `--require-signature` in a script: a run without `--trusted-root` then fails (exit 2)
+instead of checking checksums only and exiting 0.
 For v0.97.0 and earlier, which have no bundle, the cosign check of the `.sig`/`.pem` pair
 needs the network: the signature is
 verified against Sigstore's transparency log. Verify on a
