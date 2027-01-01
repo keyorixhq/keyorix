@@ -3,6 +3,7 @@ package ci_test
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,10 +11,11 @@ import (
 	"github.com/keyorixhq/keyorix/internal/guardrules"
 )
 
-// trivyIgnoreLeadDays is how many days before an `exp:` date the guard goes
-// red. Trivy treats an expired ignore as no ignore, so on the expiry day the
-// blocking `scan` check (trivy.yml) is red on every PR and on main. The lead
-// leaves a month to re-verify the justification and extend the date.
+// trivyIgnoreLeadDays is how many days before an `exp:` date the nightly job
+// starts reporting it (due row, then an expired row). Trivy treats an expired
+// ignore as no ignore, so on the expiry day the blocking `scan` check
+// (trivy.yml) is red on every PR and on main. The lead leaves a month to
+// re-verify the justification and extend the date.
 const trivyIgnoreLeadDays = 30
 
 // trivyIgnoreEntry is one suppression line of .trivyignore.
@@ -104,43 +106,149 @@ func mustDay(t *testing.T, s string) time.Time {
 	return d
 }
 
-// TestTrivyignoreNotExpired is the real-file half. At PR time (no
-// KEYORIX_GUARD_EXPIRY_TODAY) it checks presence and format of every exp:
-// (docs/guard-rollout-contract.md rule 1: no calendar at PR time). The nightly
-// job on main sets the variable and runs every Test*NotExpired, so it also
-// fails 30 days before the first date, reports due rows through CheckExpiry,
-// and keeps the issue open. Incident: every `exp:` in .trivyignore was
-// 2027-01-01 and the scan check went red on every PR that day.
-func TestTrivyignoreNotExpired(t *testing.T) {
-	data, err := os.ReadFile("../../.trivyignore") // #nosec G304 -- fixed, repo-relative test path
+// trivyIgnoreRenewBy is the date CheckExpiry gets instead of the raw exp:. The
+// nightly job warns (due row) WarnDays before the date it is given and reports
+// an expired row the day after it, so passing exp minus (lead - WarnDays)
+// makes the due row start trivyIgnoreLeadDays before exp and the expired row
+// start that many minus WarnDays days before exp. Both reach the nightly report
+// table and issue; neither reads as a broken check (exit 3). Trivy itself
+// drops an ignore once exp has begun, so exp-1 is the last day it is green.
+func trivyIgnoreRenewBy(exp time.Time) string {
+	return exp.AddDate(0, 0, -(trivyIgnoreLeadDays - guardrules.WarnDays)).Format(guardrules.DateLayout)
+}
+
+// trivyIgnoreExpiries checks presence and format of every exp: in the file and
+// returns one Expiry per valid entry, its date moved to the renew-by day. The
+// callers pass each to guardrules.CheckExpiry (which the repo guard only allows
+// inside a Test*NotExpired function). It never reads the clock or the nightly
+// variable: CheckExpiry does, and only when the nightly job sets it.
+func trivyIgnoreExpiries(t testing.TB, path string) []guardrules.Expiry {
+	t.Helper()
+	data, err := os.ReadFile(path) // #nosec G304 -- fixed, repo-relative test path
 	if err != nil {
-		t.Fatalf("reading .trivyignore: %v", err)
+		t.Fatalf("reading %s: %v", path, err)
 	}
 	entries := parseTrivyIgnore(string(data))
 	if len(entries) == 0 {
-		t.Fatal(".trivyignore has no suppression lines: parser or file moved (delete this test with the file)")
+		t.Fatalf("%s has no suppression lines: parser or file moved (delete this test with the file)", path)
 	}
-	var today time.Time
-	if s := os.Getenv(guardrules.EnvExpiryToday); s != "" {
-		today, err = time.Parse(guardrules.DateLayout, s)
-		if err != nil {
-			t.Fatalf("%s=%q is not YYYY-MM-DD: %v", guardrules.EnvExpiryToday, s, err)
-		}
-	}
-	for _, p := range trivyIgnoreProblems(entries, today) {
+	for _, p := range trivyIgnoreProblems(entries, time.Time{}) {
 		t.Error(p)
 	}
+	var out []guardrules.Expiry
 	for _, e := range entries {
-		if !e.hasExp || e.exp == "" {
+		exp, err := time.Parse(guardrules.DateLayout, e.exp)
+		if !e.hasExp || e.exp == "" || err != nil {
 			continue // reported above
 		}
-		guardrules.CheckExpiry(t, guardrules.Expiry{
+		out = append(out, guardrules.Expiry{
 			Source:  fmt.Sprintf(".trivyignore:%d", e.line),
-			Key:     e.id,
-			Expires: e.exp,
+			Key:     e.id + " (Trivy exp:" + e.exp + ")",
+			Expires: trivyIgnoreRenewBy(exp),
 			Note:    shortWhy(e.why),
 		})
 	}
+	return out
+}
+
+// TestTrivyignoreNotExpired is the real-file half. At PR time (no
+// KEYORIX_GUARD_EXPIRY_TODAY) it checks presence and format of every exp:
+// (docs/guard-rollout-contract.md rule 1: no calendar at PR time). The nightly
+// job on main sets the variable: CheckExpiry then writes a due row from
+// trivyIgnoreLeadDays before the first date and an expired row (explained
+// failure) from trivyIgnoreLeadDays-WarnDays before it. Incident: every `exp:`
+// in .trivyignore was 2027-01-01 and the scan check went red on every PR that day.
+func TestTrivyignoreNotExpired(t *testing.T) {
+	for _, e := range trivyIgnoreExpiries(t, "../../.trivyignore") {
+		guardrules.CheckExpiry(t, e)
+	}
+}
+
+// TestTrivyignoreLeadReachesNightlyReportNotExpired (named so: CheckExpiry
+// callers must end in NotExpired) runs the real-file check the way the
+// nightly job does and reads back what it wrote: inside the lead window the
+// rows are due (test passes, rows in the TSV), from 23 days before exp they are
+// expired (explained failure), and before the window nothing is written.
+func TestTrivyignoreLeadReachesNightlyReportNotExpired(t *testing.T) {
+	src := "# why one\nKSV-0041 exp:2027-07-01\n\n# why two\nKSV-0125 exp:2027-07-01\n"
+	file := filepath.Join(t.TempDir(), ".trivyignore")
+	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		today      string
+		wantState  string // "" = no rows
+		wantFailed bool
+	}{
+		{"2027-05-31", "", false},       // 31 days before exp
+		{"2027-06-01", "due", false},    // 30 days: lead starts
+		{"2027-06-05", "due", false},    // the reviewer's case
+		{"2027-06-08", "due", false},    // renew-by day itself
+		{"2027-06-09", "expired", true}, // 22 days before exp
+		{"2027-06-10", "expired", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.today, func(t *testing.T) {
+			report := filepath.Join(t.TempDir(), "r.tsv")
+			t.Setenv(guardrules.EnvExpiryToday, tc.today)
+			t.Setenv(guardrules.EnvExpiryReport, report)
+			inner := &recordingTB{TB: t}
+			for _, e := range trivyIgnoreExpiries(inner, file) {
+				guardrules.CheckExpiry(inner, e)
+			}
+			if inner.failed != tc.wantFailed {
+				t.Fatalf("failed=%v, want %v: %q", inner.failed, tc.wantFailed, inner.errs)
+			}
+			raw, err := os.ReadFile(report) // #nosec G304 -- test temp file
+			if tc.wantState == "" {
+				if err == nil && len(raw) != 0 {
+					t.Fatalf("no row expected, got %q", raw)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			if len(rows) != 2 {
+				t.Fatalf("want 2 rows, got %q", rows)
+			}
+			for _, r := range rows {
+				f := strings.Split(r, "\t")
+				if f[0] != tc.wantState || !strings.HasPrefix(f[3], ".trivyignore:") || !strings.Contains(f[4], "Trivy exp:2027-07-01") {
+					t.Errorf("bad row %q, want state %s", r, tc.wantState)
+				}
+			}
+		})
+	}
+}
+
+// recordingTB captures Error/Errorf/Fatalf from the code under test instead of
+// failing the real test, so the test above can assert on the failure.
+type recordingTB struct {
+	testing.TB
+	failed bool
+	errs   []string
+}
+
+func (r *recordingTB) Error(args ...any) {
+	r.failed = true
+	r.errs = append(r.errs, fmt.Sprint(args...))
+}
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.failed = true
+	r.errs = append(r.errs, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingTB) Fatalf(format string, args ...any) {
+	r.Errorf(format, args...)
+	panic("recordingTB: unexpected Fatalf: " + r.errs[len(r.errs)-1])
+}
+
+func (r *recordingTB) Fatal(args ...any) {
+	r.Error(args...)
+	panic("recordingTB: unexpected Fatal")
 }
 
 func TestTrivyignoreExpiryRule(t *testing.T) {
