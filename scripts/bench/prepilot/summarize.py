@@ -138,7 +138,7 @@ def main():
             md.append(f"- Request pool: {'change 25 -> ' + req[0][3:] if req else 'keep 25'}.")
             md.append(f"- Native read pool: {'change 8 -> 16' if any(a == 'native16' for _, a in adoptable) else 'keep 8'}.")
         if q == "sqlite":
-            md.append("- fdatasync: speed only. Flipping the default is a durability decision (ADR-112) that also needs the power-cut evidence; this table does not decide it alone.")
+            md.append("- fdatasync: speed only. The default is on since ADR-112 amendment 2026-12-31 (speed plus power-cut evidence); a slower fdatasync arm here is a reason to set fdatasync: false on this storage, not to change the default.")
         md.append("")
 
     with open(os.path.join(out, "summary.tsv"), "w") as f:

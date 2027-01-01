@@ -1,0 +1,1 @@
+scripts/ci/trivyignore_expiry_test.go	.trivyignore,scripts/ci/testdata/trivyignore-main-2026-12-31.txt	TRIVY-EXPIRY-TIMEBOMBS-1: TestTrivyignoreNotExpired reads .trivyignore (presence and format of every exp: at PR time; the 30-day lead and expired check when the nightly sets KEYORIX_GUARD_EXPIRY_TODAY); TestTrivyignoreExpiryReplaysIncident reads a copy of the 2026-12-31 file

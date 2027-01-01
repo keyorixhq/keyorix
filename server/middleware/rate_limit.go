@@ -11,6 +11,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/keyorixhq/keyorix/internal/addrbudget"
+	"github.com/keyorixhq/keyorix/internal/admission"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/ratelimitmetrics"
 )
@@ -75,7 +76,13 @@ type principalRateLimiter struct {
 
 func (rl *principalRateLimiter) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !rl.allow(rateLimitKey(r)) {
+		key := rateLimitKey(r)
+		// A narrowing operation (revoke, suspend, logout; ADR-142) has its own
+		// bucket, so a caller who spent its budget on reads can still revoke.
+		if AdmissionClassFromContext(r.Context()) == admission.Narrowing {
+			key += "|narrowing"
+		}
+		if !rl.allow(key) {
 			ratelimitmetrics.Reject(ratelimitmetrics.Principal)
 			w.Header().Set("Retry-After", "1")
 			w.Header().Set("Content-Type", "application/json")
