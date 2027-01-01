@@ -429,6 +429,15 @@ http_pkg() {
 # run 52534294602. The package is ~5600 s of -race test time in total (many
 # restore/backup tests of 5-350 s), so 5 shards put ~1120 s on each, under 70 %
 # of the timeout at the mean.
+# ADMIN-LEG-2 (2027-01-01): admin 5 -> 6. Over the last 100 merge_group runs the
+# `go test` step of admin-2..5 was 1370-1500 s at the median, p90 1880-1960 s, max
+# 2037 s; 19 runs hit the 1800 s per-binary timeout ("panic: test timed out", only
+# ordinary tests running, not a hang), 13 on admin-5 and 6 on admin-4. Part of that
+# was the 9d073725c1 weights (reverted by ADMIN-WEIGHTS-REVERT-1), but even with
+# the old, evenly packed weights the five shards ran 1222-1453 s at the median
+# with a p90 of 1880 s: a slow (Azure) runner is ~1.3x the mean and the margin to
+# 1800 s was too thin. The shard sum is ~6700 s; 6 shards put ~1120 s on each (429
+# weight units each instead of 515), p90 ~1450 s.
 # This table, ci.yml's matrix and assert_matrix_consistent move together.
 sharded_legs() {
   cat <<'EOF'
@@ -438,7 +447,7 @@ http|http_pkg|6|-
 handlers|handlers_pkg|2|-
 encryption|encryption_pkgs|3|-
 faultops|faultops_pkgs|5|-
-admin|admin_pkg|5|-
+admin|admin_pkg|6|-
 grpc|grpc_pkg|3|-
 authzdiff|authzdiff_pkg|2|-
 storage-store|storage_store_pkgs|1|-

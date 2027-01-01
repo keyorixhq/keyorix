@@ -1780,6 +1780,12 @@ jobs:
           - leg: admin-5
             timeout: 1800
             coverage-file: coverage_admin5.out
+          # admin 5 -> 6 (2027-01-01, ADMIN-LEG-2): admin-2..5 ran 1370-1500 s at the
+          # median, p90 1880-1960 s, max 2037 s of `go test` over 88 merge_group
+          # runs, and 19 hit the 1800 s timeout. 6 shards: ~1120 s each.
+          - leg: admin-6
+            timeout: 1800
+            coverage-file: coverage_admin6.out
           # server/authzdiff out of root-4's catch-all into two test-name shards
           # (2026-11-22, CI-ROUND-CUT-NOV-1): 1332 s of root-4's 1793 s go test step
           # on run 44956219344, and FAIL server/authzdiff 1806 s (30 min timeout) on
@@ -2698,7 +2704,7 @@ jobs:
           # floor). The coverage_storage_store*.out files below are included: they are THIS
           # leg's own new file, and omitting it would just be reproducing that
           # same gap in new code rather than inheriting an unrelated one.
-          tail -q -n +2 coverage_root1.out coverage_root2.out coverage_root4.out coverage_server1.out coverage_server2.out coverage_storage_store1.out coverage_encryption1.out coverage_encryption2.out coverage_encryption3.out coverage_faultops1.out coverage_faultops2.out coverage_faultops3.out coverage_faultops4.out coverage_faultops5.out coverage_admin1.out coverage_admin2.out coverage_admin3.out coverage_admin4.out coverage_admin5.out coverage_authzdiff1.out coverage_authzdiff2.out coverage_grpc1.out coverage_grpc2.out coverage_grpc3.out coverage_handlers1.out coverage_handlers2.out coverage_http1.out coverage_http2.out coverage_http3.out coverage_http4.out coverage_http5.out coverage_http6.out | grep -v "${grep_args[@]}" >> coverage_merged.out
+          tail -q -n +2 coverage_root1.out coverage_root2.out coverage_root4.out coverage_server1.out coverage_server2.out coverage_storage_store1.out coverage_encryption1.out coverage_encryption2.out coverage_encryption3.out coverage_faultops1.out coverage_faultops2.out coverage_faultops3.out coverage_faultops4.out coverage_faultops5.out coverage_admin1.out coverage_admin2.out coverage_admin3.out coverage_admin4.out coverage_admin5.out coverage_admin6.out coverage_authzdiff1.out coverage_authzdiff2.out coverage_grpc1.out coverage_grpc2.out coverage_grpc3.out coverage_handlers1.out coverage_handlers2.out coverage_http1.out coverage_http2.out coverage_http3.out coverage_http4.out coverage_http5.out coverage_http6.out | grep -v "${grep_args[@]}" >> coverage_merged.out
           mv coverage_merged.out coverage.out
 
       - name: Split the coverage profile into shipped and dev-only code (COV-SCOPE-1)
