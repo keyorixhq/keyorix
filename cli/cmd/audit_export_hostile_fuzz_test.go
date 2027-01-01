@@ -321,7 +321,9 @@ func runAuditExportHostile(t testing.TB, sc aeScenario, p hostile.Program, known
 		// learn that the cursor did not advance (the fix of #5667 stops right there).
 		ceiling = len(sc.pages) + 2
 	}
+	ceiling, callTimeout, _ := hostileRetry429(p, ceiling, 0) // 0: the harness default
 	r.h = hostile.New(hostile.Config{
+		CallTimeout: callTimeout,
 		Routes: []hostile.Route{{
 			Name: "export", Method: "GET", Prefix: "/api/v1/",
 			Pass: func(rq *http.Request) (hostile.Resp, bool) {
@@ -373,8 +375,8 @@ func runAuditExportHostile(t testing.TB, sc aeScenario, p hostile.Program, known
 // exchange was complete and 200 (a consumed page that is not is a hole the CLI cannot see).
 func (r *aeRun) delivered() (pages []aePageView, strict, whole, ambiguous bool) {
 	strict, whole = true, true
-	for _, s := range r.h.Served("export") {
-		if s.NoResponse {
+	for i, s := range r.h.Served("export") {
+		if s.NoResponse || r.resent429(i) {
 			continue
 		}
 		if !s.Complete || s.Status != 200 || s.Redirect != 0 {
@@ -392,15 +394,34 @@ func (r *aeRun) delivered() (pages []aePageView, strict, whole, ambiguous bool) 
 	return
 }
 
+// resent429 says whether export exchange i was a 429 that the CLI's transport retry
+// (CLI-RETRY-429-1, cli/internal/apiclient/retry.go) answered by sending the same request again
+// unchanged. A 429 is a "not now" refusal made before any work, so that exchange consumed no
+// page: it is not a hole and the resend is not a stuck cursor. The shape is exact: the next
+// request must ask for the same after_id, so a client that skipped on past the 429 with a
+// different cursor (a page the server never delivered) is still judged. A 503 is not listed:
+// the transport resends it only with a Retry-After header, which the harness never sends.
+// False when the exchanges do not line up with the recorded requests.
+func (r *aeRun) resent429(i int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	served := r.h.Served("export")
+	if len(served) != len(r.afterID) || i < 0 || i+1 >= len(served) {
+		return false
+	}
+	return served[i].Status == http.StatusTooManyRequests && r.afterID[i+1] == r.afterID[i]
+}
+
 func (r *aeRun) judge() {
 	h := r.h
 	out := r.out.String()
 	pages, strict, whole, ambiguous := r.delivered()
 
 	// O8/cursor-not-advancing: after_id must strictly increase from one ANSWERED request to
-	// the next. A request the server never answered (connection closed before a response)
-	// may be sent again unchanged: that is a transport retry, not a stuck cursor. The
-	// exemption applies only when the exchanges line up with the recorded requests.
+	// the next. A request the server never answered (connection closed before a response), or
+	// refused with a 429 and then sent again unchanged, may be sent again with the same cursor:
+	// that is a transport retry, not a stuck cursor. The exemption applies only when the
+	// exchanges line up with the recorded requests.
 	r.mu.Lock()
 	served := r.h.Served("export")
 	aligned := len(served) == len(r.afterID)
@@ -419,7 +440,9 @@ func (r *aeRun) judge() {
 			h.Violate("O8/cursor-not-advancing: request %d asked after_id=%q, not above the previous %d", i+1, a, prev)
 			break
 		}
-		answered := !aligned || !served[i].NoResponse
+		// a 429 resent with the same cursor is the transport retry too (see resent429)
+		resent := aligned && served[i].Status == http.StatusTooManyRequests && i+1 < len(r.afterID) && r.afterID[i+1] == a
+		answered := !aligned || !(served[i].NoResponse || resent)
 		if answered {
 			prev = v
 		}
@@ -731,6 +754,52 @@ func TestAuditExportHostilePristine(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestAuditExportHostile429ThenOK pins the shape of the fuzz finding behind the 429 oracle
+// fix: the server refuses the first export request with a 429 and answers the retry the CLI's
+// transport sends (CLI-RETRY-429-1) with a good page. That is the documented behaviour, not a
+// stuck cursor (O8) and not a page the command consumed without getting it whole (O5). The
+// programs are built by hand (Status 15 is 429 in the hostile status table), not decoded from
+// a crash input. Each case waits about a second for the retry.
+func TestAuditExportHostile429ThenOK(t *testing.T) {
+	good := []aePage{{n: 2, cursor: 0}, {n: 3, cursor: 0}, {n: 1, cursor: 1}}
+	for _, csvOn := range []bool{false, true} {
+		for _, all := range []bool{false, true} {
+			t.Run(fmt.Sprintf("csv=%v/all=%v", csvOn, all), func(t *testing.T) {
+				sc := aeScenario{csv: csvOn, all: all, pages: good}
+				r := runAuditExportHostile(t, sc, hostile.Program{Occ: 0, Status: hostileStatus429}, aeKnown(sc))
+				defer r.h.Close()
+				if r.cmdErr != nil {
+					t.Fatalf("the export did not survive one 429: %v", r.cmdErr)
+				}
+				if srv := r.h.Served("export"); len(srv) < 2 || srv[0].Status != http.StatusTooManyRequests {
+					t.Fatalf("the program did not produce a 429 first (served %+v): the test pins nothing", srv)
+				}
+				if vs := r.h.Evaluate(); len(vs) != 0 {
+					t.Fatalf("a 429 followed by the transport retry was judged a violation: %v", vs)
+				}
+			})
+		}
+	}
+}
+
+// TestAuditExportHostile429Always: a server that refuses every request with a 429 makes the
+// command give up after the transport's 3 retries (about 7s of waiting). That is a failed
+// export, reported as one, and neither a hang nor an unbounded retry storm.
+func TestAuditExportHostile429Always(t *testing.T) {
+	sc := aeScenario{all: true, pages: []aePage{{n: 2, cursor: 0}, {n: 1, cursor: 1}}}
+	r := runAuditExportHostile(t, sc, hostile.Program{Occ: 1, Status: hostileStatus429}, aeKnown(sc))
+	defer r.h.Close()
+	if r.cmdErr == nil {
+		t.Fatal("the export succeeded although every answer was a 429")
+	}
+	if n := len(r.h.Served("export")); n != 4 {
+		t.Fatalf("want 1 send and 3 retries, the server saw %d requests", n)
+	}
+	if vs := r.h.Evaluate(); len(vs) != 0 {
+		t.Fatalf("a bounded 429 retry was judged a violation: %v", vs)
 	}
 }
 
