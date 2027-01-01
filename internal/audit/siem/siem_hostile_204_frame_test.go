@@ -209,3 +209,83 @@ func TestSIEMHostileIncomplete200ShortFrameIsNotDelivered(t *testing.T) {
 		}
 	}
 }
+
+// TestSIEMHostile6435CorpusEntry: the committed corpus entry of the fuzz target is
+// the hand-built #6435 input, so the fuzz run replays it on every `go test`.
+func TestSIEMHostile6435CorpusEntry(t *testing.T) {
+	raw, err := os.ReadFile("testdata/fuzz/FuzzSIEMForwarderHostileEndpoint/issue-6435-204-gzip-corrupt-cl-too-short")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 || lines[0] != "go test fuzz v1" || !strings.HasPrefix(lines[1], "[]byte(") || !strings.HasSuffix(lines[1], ")") {
+		t.Fatalf("corpus entry is not a single []byte value: %q", raw)
+	}
+	got, err := strconv.Unquote(strings.TrimSuffix(strings.TrimPrefix(lines[1], "[]byte("), ")"))
+	if err != nil || got != string(hostileSIEM6435Input) {
+		t.Fatalf("corpus entry = %q (err %v), want %q", got, err, hostileSIEM6435Input)
+	}
+}
+
+// TestSIEMHostile204AckTable walks every combination the program generator can put
+// on a bodyless or redirect-class status line: statuses 204, 301, 302, 307, 308
+// (the generator has no 1xx and no 304, hostile/program.go statuses) x every frame
+// x every encoding, no fault, the first exchange only. For each it checks against
+// a real net/http client (a fresh default transport) and the forwarder:
+//   - ack: the webhook forwarder removes event 1 exactly for a 204 with any frame
+//     but dup-cl, whatever the encoding; Splunk and Datadog never remove it (their
+//     success answer is a 200/202 with a body); no 3xx without a Location is an
+//     acknowledgement for any provider;
+//   - every webhook ack is an answer the client read whole;
+//   - hostileSIEMDelivered agrees with the client on every 204, so the oracle
+//     neither misses a whole 204 (#6435) nor counts a broken one;
+//   - the fuzz oracles report nothing on any 204.
+func TestSIEMHostile204AckTable(t *testing.T) {
+	statuses := []struct{ idx, code int }{{4, 204}, {6, 301}, {7, 302}, {8, 307}, {9, 308}} // 1-based hostile.Program.Status
+	const frames, encodings = 12, 5                                                         // len(frames), len(encodings) in hostile/program.go
+	acks := 0
+	for _, st := range statuses {
+		for frame := 0; frame <= frames; frame++ {
+			for enc := 0; enc <= encodings; enc++ {
+				p := hostile.Program{Route: 48, Occ: 0, Status: st.idx, Enc: enc, Frame: frame}
+				ph := hostile.New(hostile.Config{Routes: siemHostileRoutes(ProviderWebhook), Program: p, RequestCeiling: 1})
+				status, n, perr := probeHostileOnce(ph)
+				ph.Close()
+				clientWhole := perr == nil && status == st.code && n == 0
+				wantAck := st.code == 204 && frame != hostileFrameDupCL
+				provs := hostileSIEMProviders
+				if st.code != 204 {
+					provs = []Provider{ProviderWebhook} // non-2xx: no provider acknowledges it (send, forwarder.go)
+				}
+				for _, prov := range provs {
+					kept, served := replayHostileSpool(t, prov, p)
+					acked := !slices.Contains(kept, 1)
+					if want := wantAck && prov == ProviderWebhook; acked != want {
+						t.Errorf("%s %s: event 1 removed=%v, want %v (kept %v)", prov, p, acked, want, kept)
+					}
+					if acked && !clientWhole {
+						t.Errorf("%s %s: acknowledged an answer the client did not read whole (status=%d body=%d err=%v)", prov, p, status, n, perr)
+					}
+					// dup-cl: the harness marks it complete although the client fails; see item 4.
+					if st.code == 204 && frame != hostileFrameDupCL && len(served) > 0 && hostileSIEMDelivered(served[0], p) != clientWhole {
+						t.Errorf("%s %s: oracle delivered=%v, client read it whole=%v (err=%v)", prov, p, hostileSIEMDelivered(served[0], p), clientWhole, perr)
+					}
+					if st.code == 204 {
+						h := runSIEMHostile(prov, p, nil)
+						if vs := h.Evaluate(); len(vs) != 0 {
+							t.Errorf("%s %s: violations: %v", prov, p, vs)
+						}
+						h.Close()
+					}
+					if acked {
+						acks++
+					}
+				}
+				t.Logf("%s | client read a whole empty 204=%v | webhook ack=%v", p, clientWhole, wantAck)
+			}
+		}
+	}
+	if acks != 12*6 { // 204 x (13 frames - dup-cl) x 6 encodings, webhook only
+		t.Errorf("%d acknowledging combinations, want 72", acks)
+	}
+}
