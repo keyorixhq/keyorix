@@ -266,8 +266,8 @@ where an internet-connected product would normally phone home:
   `import`) — asymmetric specifically because an air-gapped customer must
   verify without ever holding the signing secret, unlike the audit chain's
   symmetric HMAC (§3), which assumes the verifier does hold the key.
-  Caveat (2026-12-02): published releases embed no key, so this does not yet work
-  from a release binary; see [embedded-keys-caveat.md](embedded-keys-caveat.md).
+  Caveat (2026-12-02): v0.97.0 and earlier embed no key, so this does not work
+  from those release binaries; see [embedded-keys-caveat.md](embedded-keys-caveat.md).
   <!-- EMBEDDED-KEY-CAVEAT -->
 - **Offline license validation** (`internal/license`, ADR-065) — a compact
   `base64url(payload).base64url(signature set)` token evaluated entirely locally against

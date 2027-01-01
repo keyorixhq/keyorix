@@ -26,13 +26,13 @@ and the Compose files. The Compose procedure was run end to end on a test host, 
 into wiped volumes ([pg-pilot-proof.md](pg-pilot-proof.md) section 6 and 6.1a); run it once on your
 own staging host before the pilot.
 
-> **Check the release first.** This page lives on `main` and describes `main`. The newest
-> tag, v0.97.0 (2026-11-25), has `docs/operations/`, `scripts/drills/`, a `docker-compose.yml`
+> **Check the release first.** This page lives on `main` and describes `main`. The tag
+> v0.97.0 (2026-11-25) has `docs/operations/`, `scripts/drills/`, a `docker-compose.yml`
 > pinned to the 0.97.0 images, `admin init --storage-type` and the two settings this page
 > uses (`storage.database.audit_durability` in step 3 and `storage.database.ssl_root_cert`
 > in [SELF_HOSTING.md §3](../SELF_HOSTING.md#3-configuration-env-and-secrets)). It does not
 > have every drill script of `main` (`recover-admin.sh`, `break-glass.sh` and `kek-archive.sh`
-> are newer), so read the runbooks from the repository, not from your clone. Before you
+> were added after v0.97.0), so read the runbooks from the repository, not from your clone. Before you
 > start, confirm that the tag you chose has published images
 > (`docker manifest inspect ghcr.io/keyorixhq/keyorix-server:<tag without v>`); if it has
 > none, use the [binary-only variant](#binary-only-variant-no-published-images) below.
