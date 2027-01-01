@@ -13,7 +13,7 @@
 #           server Go SBOM)
 # Quoted, and compared:
 #   docs/operator/upgrade-rollback.md   the `main` row of the epoch table names EPOCH
-#   docs/upgrading.md section 7         "today `main`, schema epoch N" names EPOCH, "records (N today, v0.97.0
+#   docs/UPGRADING.md section 7       "today `main`, schema epoch N" names EPOCH, "records (N today, v0.97.0
 #                                       implements" names PROTO (the two numbers #6452 found stale)
 #   docs/operator/upgrade-rollback.md   "records DEK rotation protocol N" names PROTO
 #   docs/adr-101-...floor.md            no "(it is now N" with N other than EPOCH
