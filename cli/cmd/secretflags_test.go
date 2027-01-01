@@ -180,7 +180,9 @@ func executeForTest(t *testing.T, args ...string) error {
 	rootCmd.SetOut(io.Discard)
 	rootCmd.SetErr(io.Discard)
 	rootCmd.SetArgs(args)
-	defer func() { rootCmd.SetOut(nil); rootCmd.SetErr(nil); rootCmd.SetArgs(nil) }()
+	// Reset after the run too: a later test that calls a RunE directly (for example
+	// runChannelAdd) reads cmd.Flags().Changed and must not see this run's flags.
+	defer func() { rootCmd.SetOut(nil); rootCmd.SetErr(nil); rootCmd.SetArgs(nil); resetAllFlags(rootCmd) }()
 	var err error
 	captureStdoutAndStderr(t, func() { err = Execute() })
 	return err
