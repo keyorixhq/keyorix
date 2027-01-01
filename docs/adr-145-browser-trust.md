@@ -1,6 +1,6 @@
 # ADR-145: What the browser is allowed to trust (as built)
 
-**Status:** Proposed. Part A describes the code on main as built. Part B lists rules that are decided and not built yet, each with the session that builds it. Decided 2026-12-25 (Andrei, FABLE-INFOSEC-WEB-1 decision D-W5 (a)): one ADR for the browser-facing rules.
+**Status:** Proposed. Part A describes the code on main as built. Part B lists the rules decided on 2026-12-25 and built on 2026-12-31, each with the session that built it. Decided 2026-12-25 (Andrei, FABLE-INFOSEC-WEB-1 decision D-W5 (a)): one ADR for the browser-facing rules.
 **Date:** 2026-12-31
 **Related:** ADR-028 (credential delivery and setup links), ADR-123, ADR-124 and ADR-130 (web UI, Proposed), `server/middleware/INVARIANTS.md`, `server/http/INVARIANTS.md`, `web/src/INVARIANTS.md`, `docs/operator/csrf-session-binding.md`, `docs/operator/proxy-access-logs.md`.
 
@@ -72,16 +72,16 @@ The rules the web UI relies on (response headers, cookie flags, CSRF, CORS, toke
 | The server's own access log never holds a query value unless the key is allowlisted and the value has that key's shape; setup tokens and SSO callback queries are redacted. | `server/middleware/logger.go`; `INV-MW-access-log-query-redact-by-default` | `server/middleware/logger_test.go:TestLogger_RedactsSetupToken`, `server/middleware/logger_test.go:TestLogger_RedactsSSOCallbackQuery`, and the guards named in the invariant |
 | What an operator's own reverse proxy logs is outside the code. | `docs/operator/proxy-access-logs.md` | not testable here |
 
-### Part B: decided, not built yet
+### Part B: decided 2026-12-25, built 2026-12-31
 
-Decided 2026-12-25 as FABLE-INFOSEC-WEB-1 D-W2 (a). Built 2026-12-31 by **INFOSEC-WEB-SSO-PAGES-2** (ADR-028, amendment 2026-12-31); each "Today" clause below describes the code before that change:
+Decided 2026-12-25 as FABLE-INFOSEC-WEB-1 D-W2 (a). Built 2026-12-31 by **INFOSEC-WEB-SSO-PAGES-2** (ADR-028, amendment 2026-12-31); each rule below describes the code on main:
 
-- The setup page moves to `/setup` and the token moves to the URL fragment (`<base_url>/setup#<token>`), which a browser never sends, so no server or proxy log and no Referer sees it. The page reads the token's description through `POST /auth/setup/describe`. Today the link is `<base_url>/auth/setup/<token>` (`internal/core/setup_delivery.go`) and A8 masks it.
-- The SSO completion page moves to `/sso/complete`. Today it is `/auth/sso/complete` (`server/wire_sso.go`, `web/src/App.tsx`).
-- The old `/auth/` page URLs answer the API's JSON 404, so a page URL is never served by the API router as HTML.
-- The setup-token lookup gets a per-address failure limit (FABLE-INFOSEC-WEB-1 F14); today `GET /auth/setup/{token}` has none (`server/http/router.go`).
+- The setup page moves to `/setup` and the token moves to the URL fragment (`<base_url>/setup#<token>`), which a browser never sends, so no server or proxy log and no Referer sees it. The page reads the token's description through `POST /auth/setup/describe`. The link is built in `internal/core/setup_delivery.go` and the route is `/setup` in `web/src/App.tsx`. Links sent before the change were `<base_url>/auth/setup/<token>`; A8 masks those.
+- The SSO completion page is `/sso/complete` (`server/wire_sso.go`, `web/src/App.tsx`); it used to be `/auth/sso/complete`.
+- The old `/auth/` page URLs answer the API's JSON 404 (`isBackendRoute` in `server/http/router.go` covers the `/auth/` prefix), so a page URL is never served by the API router as HTML.
+- The setup-token lookup, `POST /auth/setup/describe`, has a per-address failure limit (FABLE-INFOSEC-WEB-1 F14: `setupLookupFailureBurst` and `setupLookupFailureRefill` in `server/http/failure_budgets.go`, applied in `server/http/router.go`). The old `GET /auth/setup/{token}` route no longer exists.
 
-When it lands, A8's setup-token row remains for links sent before the change, and ADR-028 carries the amendment.
+A8's setup-token row remains for links sent before the change, and ADR-028 carries the amendment.
 
 ## Rejected alternatives
 
