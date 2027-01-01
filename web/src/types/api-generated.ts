@@ -259,7 +259,7 @@ export interface paths {
         put?: never;
         /**
          * Change own password (drops other sessions)
-         * @description Change the authenticated user's password; invalidates all other active sessions. In a setup-only session (an account that had to both replace a one-time password and enrol a second factor under security.require_mfa, #3024), the step that finishes setup also ends the calling session: data.reauthentication_required is then true and the next login is a normal two-step MFA login. A 403 with `error` `AccountBlocked` means the account was suspended, deactivated or deleted while the change was in flight, and the password was not changed (ADR-139).
+         * @description Change the authenticated user's password; invalidates all other active sessions. In a setup-only session (an account that had to both replace a one-time password and enrol a second factor under security.require_mfa, #3024), the step that finishes setup also ends the calling session: data.reauthentication_required is then true and the next login is a normal two-step MFA login.
          */
         post: operations["changePassword"];
         delete?: never;

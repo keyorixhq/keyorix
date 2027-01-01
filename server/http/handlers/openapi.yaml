@@ -382,9 +382,7 @@ paths:
         In a setup-only session (an account that had to both replace a one-time password and
         enrol a second factor under security.require_mfa, #3024), the step that finishes setup
         also ends the calling session: data.reauthentication_required is then true and the
-        next login is a normal two-step MFA login. A 403 with `error` `AccountBlocked`
-        means the account was suspended, deactivated or deleted while the change was in
-        flight, and the password was not changed (ADR-139).
+        next login is a normal two-step MFA login.
       operationId: changePassword
       security: [{bearerAuth: []}]
       requestBody:
