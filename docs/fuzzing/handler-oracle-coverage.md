@@ -415,7 +415,6 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST GET /api/v1/version` | false | false | openapi-stateful |
 | `REST GET /auth/saml/{provider}/login` | true | false | faultops |
 | `REST GET /auth/saml/{provider}/metadata` | false | false | identity-reads |
-| `REST GET /auth/setup/{token}` | false | false | openapi-stateful |
 | `REST GET /auth/sso/providers` | false | false | identity-reads |
 | `REST GET /auth/sso/{provider}/callback` | true | false | faultops |
 | `REST GET /auth/sso/{provider}/login` | true | false | faultops |
@@ -574,6 +573,7 @@ Batch 1 ops that have since gained another family (counted in neither number, st
 | `REST POST /auth/refresh` | true | false | openapi-stateful |
 | `REST POST /auth/saml/{provider}/acs` | true | false | faultops |
 | `REST POST /auth/setup/consume` | true | false | openapi-stateful |
+| `REST POST /auth/setup/describe` | true | false | openapi-stateful |
 | `REST POST /auth/webauthn/login/begin` | true | false | faultops |
 | `REST POST /auth/webauthn/login/finish` | true | false | faultops |
 | `REST POST /auth/webauthn/passwordless/begin` | true | false | faultops |

@@ -55,7 +55,15 @@ you paste the next lines, or they are read as answers to it. Then:
 ./keyorix-server admin migrate
 # Writes the recovery key to a new file (pick a path outside this directory, for example a USB
 # stick). Without --recovery-key-file the command needs a terminal and fails in a script or CI.
+# Builds newer than v0.97.0 only: v0.97.0 fails with "unknown flag: --recovery-key-file".
 ./keyorix-server admin recovery-key rotate --recovery-key-file /media/usb/keyorix-recovery-key.txt
+```
+
+On v0.97.0 (the current `latest` release) that flag does not exist. Run the plain command on a
+terminal instead, and save the key it prints once:
+
+```bash
+./keyorix-server admin recovery-key rotate
 ```
 
 `generate-secrets` writes the master passphrase, a bootstrap token and the admin password into
@@ -149,7 +157,7 @@ You do not need any of this for a first run. Each line is one feature and where 
 | Sign in through your identity provider (SAML 2.0) | [saml-sso.md](saml-sso.md) |
 | Seal the key-encryption key to the host TPM 2.0 | [CONFIGURATION.md](CONFIGURATION.md) (key providers) |
 | Tamper-evident audit trail: checkpoints, anchors, offline verification | [compliance/OFFLINE-AUDIT-VERIFICATION.md](compliance/OFFLINE-AUDIT-VERIFICATION.md), [operations/pilot-install.md](operations/pilot-install.md#8-backups) |
-| Add a colleague to a project, or a token for CI | [howto-members-and-ci.md](howto-members-and-ci.md) |
+| Add a colleague to a project, share a secret with them, or a token for CI | [howto-members-and-ci.md](howto-members-and-ci.md) |
 | Deliver secrets into Kubernetes | [howto-enable-k8s-operator.md](howto-enable-k8s-operator.md), [k8s-operator.md](k8s-operator.md), [k8s-serviceaccount-auth.md](k8s-serviceaccount-auth.md) |
 | Give an AI assistant read-only access to secrets | [howto-enable-mcp.md](howto-enable-mcp.md), [mcp.md](mcp.md) |
 | Map controls to NIS2, DORA, ISO 27001, SOC 2 | [compliance/README.md](compliance/README.md) |

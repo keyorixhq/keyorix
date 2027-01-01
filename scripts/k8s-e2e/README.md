@@ -1,11 +1,11 @@
 # scripts/k8s-e2e
 
 Real-cluster end-to-end journeys for the Kubernetes delivery paths (`run.sh`,
-`make k8s-e2e`; needs Docker, kind, helm, kubectl, openssl, go). J1 to J6 run
+`make k8s-e2e`; needs Docker, kind, helm, kubectl, openssl, go). J1 to J7 run
 nightly in the workflow "Kubernetes e2e (nightly)"
-(`.github/workflows/k8s-e2e-nightly.yml`; a passing run:
-https://github.com/keyorixhq/keyorix/actions/runs/51037483404). `multi-replica-secret.sh`
-below is a manual target, not run in CI. Flow and journey list: the header of `run.sh`.
+(`.github/workflows/k8s-e2e-nightly.yml`). The last passing run recorded here,
+https://github.com/keyorixhq/keyorix/actions/runs/51037483404, ran J1 to J6; J7 was added
+after it and has not yet passed in that workflow. Flow and journey list: the header of `run.sh`.
 
 | Journey | Covers |
 |---|---|
@@ -15,6 +15,7 @@ below is a manual target, not run in CI. Flow and journey list: the header of `r
 | J4 | k8s-sync agent: sync and prune-on-mapping-removal |
 | J5 | External Secrets Operator webhook provider |
 | J6 | `secureBaseline.existingSecret` (see below) |
+| J7 | two server replicas in Secret mode: runs `multi-replica-secret.sh` (see below) |
 
 ## J6: secureBaseline.existingSecret
 
@@ -39,15 +40,27 @@ can run alone, which skips building the operator/k8s-sync images and J1-J5:
 KEYORIX_K8S_E2E_ONLY=j6 KEYORIX_K8S_E2E_CLUSTER=my-cluster ./scripts/k8s-e2e/run.sh
 ```
 
+J7 also runs alone, with the same two images:
+
+```sh
+KEYORIX_K8S_E2E_ONLY=j7 KEYORIX_K8S_E2E_CLUSTER=my-cluster ./scripts/k8s-e2e/run.sh
+```
+
+Any other `KEYORIX_K8S_E2E_ONLY` value is refused. In a full run J7 goes last, after the
+J1 to J6 namespaces are deleted, because it adds a second PostgreSQL and two server replicas
+to the same single-node cluster.
+
 Other knobs: `KEYORIX_K8S_E2E_CLUSTER` (kind cluster name),
 `KEYORIX_K8S_E2E_KEEP_CLUSTER=0` (delete the cluster on exit),
 `KEYORIX_K8S_E2E_IMAGE_TAG`.
 
 ## multi-replica-secret.sh: two replicas in Secret mode
 
-Separate from `run.sh`: `scripts/k8s-e2e/multi-replica-secret.sh` installs the chart
+`run.sh` runs it as journey J7 (it passes `KEYORIX_KMRS_CLUSTER`, `KEYORIX_KMRS_KEEP_CLUSTER=1`,
+`KEYORIX_KMRS_IMAGE_TAG` and `KEYORIX_KMRS_PREBUILT=1`, so J7 uses `run.sh`'s cluster and images).
+It also runs by itself: `scripts/k8s-e2e/multi-replica-secret.sh` installs the chart
 with `server.replicas=2` in Secret mode (`server.keysSecret`,
-docs/multi-replica-keys.md) on its own kind cluster (`ha-secret-keys-1-kmrs`):
+docs/multi-replica-keys.md) on its own kind cluster (`ha-secret-keys-1-kmrs`) when run directly:
 
 - the key Secret comes from `keyorix-server admin encryption key-secret generate`
   (immutable), the auth Secret from `--from-file`; both replicas Ready, no keys PVC,

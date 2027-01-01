@@ -57,13 +57,13 @@ func TestResendInvitationLink_CreateSetupTokenFailureKillsWorkingLink(t *testing
 	const email = "invitee@example.com"
 
 	// A first, successful invite -- a genuinely working link exists. The raw
-	// token is the last path segment of the out-of-band link (deliverSetupLink:
-	// link := c.setupBaseURL + "/auth/setup/" + issued.PlainToken).
+	// token is the fragment of the out-of-band link (deliverSetupLink:
+	// link := c.setupBaseURL + "/setup#" + issued.PlainToken).
 	inv, prov, err := c.InviteToProjectWithLink(ctx, proj.ID, email, "project_developer", 1, 0)
 	require.NoError(t, err)
 	require.NotNil(t, prov)
 	require.True(t, prov.Delivered || prov.LinkForAdmin != "", "the first invite must produce a real, working link")
-	idx := strings.LastIndex(prov.LinkForAdmin, "/")
+	idx := strings.LastIndex(prov.LinkForAdmin, "#")
 	require.Greater(t, idx, -1, "the delivered link must contain the raw token as its final path segment")
 	firstRawToken := prov.LinkForAdmin[idx+1:]
 

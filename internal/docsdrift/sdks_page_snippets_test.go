@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,7 +53,7 @@ func TestSdksPageGoSnippetCompilesAndChecksErrors(t *testing.T) {
 // exportDataImporter returns an importer that reads compiled export data for the
 // given packages and their dependencies, as the go command builds them for this
 // module (one `go list -export`, served from the build cache after the first run).
-func exportDataImporter(t *testing.T, fset *token.FileSet, paths []string) types.Importer {
+func exportDataImporter(t testing.TB, fset *token.FileSet, paths []string) types.Importer {
 	t.Helper()
 	args := append([]string{"list", "-export", "-deps", "-f", "{{.ImportPath}}\t{{.Export}}"}, paths...)
 	cmd := exec.Command("go", args...)
@@ -76,7 +77,7 @@ func exportDataImporter(t *testing.T, fset *token.FileSet, paths []string) types
 	})
 }
 
-func checkGoSnippet(t *testing.T, name, src, wantModule, doc string) {
+func checkGoSnippet(t testing.TB, name, src, wantModule, doc string) {
 	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, name, src, 0)
@@ -153,4 +154,71 @@ func checkGoSnippet(t *testing.T, name, src, wantModule, doc string) {
 		}
 		return true
 	})
+}
+
+// sdksSnippetRecorder is the testing.TB checkGoSnippet reports to when a test wants to
+// see what the guard says about a bad input instead of failing itself. Fatalf ends the
+// goroutine the check runs in, as it would end a test.
+type sdksSnippetRecorder struct {
+	testing.TB
+	msgs []string
+}
+
+func (r *sdksSnippetRecorder) Errorf(format string, args ...any) {
+	r.msgs = append(r.msgs, fmt.Sprintf(format, args...))
+}
+
+func (r *sdksSnippetRecorder) Fatalf(format string, args ...any) {
+	r.Errorf(format, args...)
+	runtime.Goexit()
+}
+
+// sdksSnippetFixtureDir holds committed inputs for the guard above: good.txt is the
+// page's snippet, which it must accept, and each other file is one way a snippet can go
+// bad, which it must reject with the stated message. They are .txt so that no go tool
+// picks them up as source.
+const sdksSnippetFixtureDir = "internal/docsdrift/testdata/sdks_page_snippets_bad/"
+
+// TestSdksPageGoSnippetGuardRejectsBadFixtures proves the guard is not vacuous: it runs
+// the same checkGoSnippet on snippets that call a method the SDK does not have, drop or
+// blank an error, or do not import the documented module, and requires the failure each
+// one is built to cause. good.txt must produce none, so a red result cannot come from
+// the harness itself.
+func TestSdksPageGoSnippetGuardRejectsBadFixtures(t *testing.T) {
+	doc := readDoc(t, "docs/sdks.md")
+	m := goGetModuleRe.FindStringSubmatch(doc)
+	if m == nil {
+		t.Fatal("docs/sdks.md has no `go get <module>` line in a code block")
+	}
+	for _, tc := range []struct {
+		file string
+		want []string // every one must appear in some message; none for the control
+	}{
+		{"good.txt", nil},
+		{"unknown_method.txt", []string{"calls client.FetchSecretNoSuchMethod, which docs/sdks.md does not show", "does not compile against the keyorix-sdks/go version in go.mod"}},
+		{"blank_error.txt", []string{"assigns an error to _"}},
+		{"dropped_error.txt", []string{"discards the error this call returns"}},
+		{"wrong_module.txt", []string{"does not import " + m[1]}},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			rec := &sdksSnippetRecorder{TB: t}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				checkGoSnippet(rec, tc.file, readDoc(t, sdksSnippetFixtureDir+tc.file), m[1], doc)
+			}()
+			<-done
+			if len(tc.want) == 0 {
+				if len(rec.msgs) != 0 {
+					t.Fatalf("the guard rejected the good snippet: %q", rec.msgs)
+				}
+				return
+			}
+			for _, want := range tc.want {
+				if !slices.ContainsFunc(rec.msgs, func(msg string) bool { return strings.Contains(msg, want) }) {
+					t.Errorf("the guard did not report %q for %s; it said %q", want, tc.file, rec.msgs)
+				}
+			}
+		})
+	}
 }

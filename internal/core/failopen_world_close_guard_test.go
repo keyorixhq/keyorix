@@ -22,8 +22,10 @@ package core
 // test never builds a scenario world.
 
 import (
+	"bytes"
 	"fmt"
 	"runtime"
+	"runtime/pprof"
 	"testing"
 	"time"
 )
@@ -32,14 +34,20 @@ const (
 	// Rounds of every scenario's world after the baseline round. The count is exact (one
 	// goroutine per open database), so a few rounds show a leak; hundreds only cost time.
 	failOpenWorldRounds = 3
-	failOpenWorldSlack  = 2 // goroutines allowed over the baseline: runtime and timer noise
+	// How long the goroutine count gets to fall back to the baseline. A closed
+	// database's opener goroutine exits shortly after Close returns, but on a loaded
+	// CI runner "shortly" was long enough for a fixed slack of 2 to see +5 (a leak
+	// stays above the baseline for ever, so a generous deadline costs nothing when
+	// the code is right).
+	failOpenWorldSettle = 20 * time.Second
 	// Heap bytes allowed over the baseline. A leaked coalescer adds about 29 KB per
 	// world; the fixed code adds about 0.1 MB over the whole run.
 	failOpenWorldHeapSlack = 1 << 20
 )
 
 // settledOpenerGoroutines returns the goroutine count once it has stopped falling:
-// a closed database's opener goroutine exits shortly after Close returns.
+// a closed database's opener goroutine exits shortly after Close returns. It
+// serves the baseline; the final count is awaited by goroutinesBackTo.
 func settledOpenerGoroutines() int {
 	n := runtime.NumGoroutine()
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
@@ -52,6 +60,33 @@ func settledOpenerGoroutines() int {
 		n = m
 	}
 	return n
+}
+
+// goroutinesBackTo polls until the goroutine count is at most base or the settle
+// deadline passes, and returns the last count with a dump of the live goroutines
+// (grouped by stack, capped) for the failure message: what is still running is
+// what leaked.
+func goroutinesBackTo(base int) (got int, dump string) {
+	deadline := time.Now().Add(failOpenWorldSettle)
+	for {
+		runtime.GC()
+		got = runtime.NumGoroutine()
+		if got <= base || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got <= base {
+		return got, ""
+	}
+	var buf bytes.Buffer
+	_ = pprof.Lookup("goroutine").WriteTo(&buf, 1)
+	const maxDump = 32 << 10
+	if buf.Len() > maxDump {
+		buf.Truncate(maxDump)
+		buf.WriteString("\n... (truncated)")
+	}
+	return got, buf.String()
 }
 
 // settledHeap returns HeapAlloc after three collections.
@@ -84,14 +119,15 @@ func TestFailOpenWorldsCloseTheirDatabases(t *testing.T) {
 	baseHeap := settledHeap()
 	rounds := failOpenWorldRounds
 	build(rounds)
-	got := settledOpenerGoroutines()
+	got, dump := goroutinesBackTo(base)
 	gotHeap := settledHeap()
 	t.Logf("%d scenarios x %d rounds: %d goroutines before, %d after; heap %d bytes before, %d after",
 		len(failOpenScenarios), rounds, base, got, baseHeap, gotHeap)
-	if got > base+failOpenWorldSlack {
-		t.Fatalf("%d goroutines after %d world builds, %d before: a scenario world leaves its database open "+
-			"(close it in t.Cleanup in the helper that opens it; the leak is ~1.6 MB of SQLite memory per fuzz input)",
-			got, rounds*len(failOpenScenarios), base)
+	if got > base {
+		t.Fatalf("%d goroutines after %d world builds, %d before, still not back after %s: a scenario world leaves "+
+			"its database open (close it in t.Cleanup in the helper that opens it; the leak is ~1.6 MB of SQLite memory "+
+			"per fuzz input). Live goroutines:\n%s",
+			got, rounds*len(failOpenScenarios), base, failOpenWorldSettle, dump)
 	}
 	if gotHeap > baseHeap+failOpenWorldHeapSlack {
 		t.Fatalf("heap grew from %d to %d bytes over %d world builds: a scenario world stays reachable after its test "+

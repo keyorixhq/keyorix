@@ -80,7 +80,7 @@ func tokenize(line string) []string {
 // (cli/cmd), independent of the module boundary between cli/ and the root module --
 // the files this test reads (QUICK_START.md, server/entrypoint.sh, NOTES.txt) live
 // outside this Go module entirely; plain file I/O doesn't care.
-func repoRoot(t *testing.T) string {
+func repoRoot(t testing.TB) string {
 	t.Helper()
 	wd, err := os.Getwd()
 	if err != nil {
@@ -173,7 +173,7 @@ func deploymentDocInvocations(t *testing.T, relFiles []string) [][]string {
 // assertInvocationsResolve is shared by both extractors: every command's leading
 // non-flag tokens must resolve to a real cobra command under root, and every
 // `--flag` token must be a real flag on that command.
-func assertInvocationsResolve(t *testing.T, root *cobra.Command, invocations [][]string, source string) {
+func assertInvocationsResolve(t testing.TB, root *cobra.Command, invocations [][]string, source string) {
 	t.Helper()
 	for _, toks := range invocations {
 		var path []string

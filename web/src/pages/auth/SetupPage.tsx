@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { SetupForm } from '../../features/auth/SetupForm';
 import { setupService, SetupTokenInfo } from '../../services/setup';
 import { useAuthStore } from '../../store/authStore';
@@ -7,11 +7,23 @@ import { ROUTES } from '../../constants';
 
 type Phase = 'loading' | 'ready' | 'invalid';
 
+// readSetupToken takes the token from the URL fragment (/setup#<token>). A browser
+// never sends the fragment, so the token reaches no access log, proxy log or
+// Referer; the page posts it in a request body instead.
+function readSetupToken(): string {
+    const raw = window.location.hash.replace(/^#/, '');
+    try {
+        return decodeURIComponent(raw);
+    } catch {
+        return raw;
+    }
+}
+
 // SetupPage is the public landing for a credential-delivery setup link (ADR-028):
-// /auth/setup/:token. It validates the token, shows a set-password form, consumes
-// the token, and lands the user logged in.
+// /setup#<token>. It validates the token, shows a set-password form, consumes the
+// token, and lands the user logged in.
 export const SetupPage: React.FC = () => {
-    const { token } = useParams<{ token: string }>();
+    const [token] = useState<string>(readSetupToken);
     const navigate = useNavigate();
     const completeSetup = useAuthStore((s) => s.completeSetup);
 
@@ -20,6 +32,13 @@ export const SetupPage: React.FC = () => {
     const [invalidReason, setInvalidReason] = useState<string>('');
     const [submitting, setSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState<string | null>(null);
+
+    useEffect(() => {
+        // Scrub the token from the address bar and history once it is read.
+        if (window.location.hash) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
+    }, []);
 
     useEffect(() => {
         let active = true;

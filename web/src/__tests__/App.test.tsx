@@ -128,8 +128,8 @@ describe('App', () => {
     describe('public routes', () => {
         it.each([
             ['/login', 'Login Page'],
-            ['/auth/setup/abc-token', 'Setup Page'],
-            ['/auth/sso/complete', 'SSO Complete'],
+            ['/setup', 'Setup Page'],
+            ['/sso/complete', 'SSO Complete'],
         ])('renders %s without auth', async (path, expectedText) => {
             setAuth();
             renderAt(path);

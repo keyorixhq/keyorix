@@ -96,7 +96,7 @@ var authRouteClasses = map[string]authRouteClass{
 	"GET /auth/sso/{provider}/login":           {kind: routeIPBudget, handler: "AuthHandler.BeginSSO", budget: "sso_begin"},
 	"GET /auth/saml/{provider}/login":          {kind: routeIPBudget, handler: "AuthHandler.BeginSAML", budget: "sso_begin"},
 	"POST /auth/logout":                        {kind: routeExempt, handler: "AuthHandler.Logout", why: "revokes the presented session; CSRF-gated; no credential is checked and nothing is created"},
-	"GET /auth/setup/{token}":                  {kind: routeExempt, handler: "AuthHandler.GetSetupToken", why: "describes a single-use 256-bit setup token; guessing one is infeasible, nothing is written; consume is budgeted"},
+	"POST /auth/setup/describe":                {kind: routeExempt, handler: "AuthHandler.DescribeSetup", why: "describes a single-use 256-bit setup token; guessing one is infeasible, nothing is written; consume is budgeted, and router.go puts a per-address FailureBudget in front of describe (F14)"},
 	"GET /auth/sso/providers":                  {kind: routeExempt, handler: "AuthHandler.ListSSOProviders", why: "static provider list, no input"},
 	"GET /auth/sso/{provider}/callback":        {kind: routeExempt, handler: "AuthHandler.CompleteSSO", why: "consumes a single-use state minted by the budgeted begin; the IdP authenticates the user"},
 	"GET /auth/saml/{provider}/metadata":       {kind: routeExempt, handler: "AuthHandler.SAMLMetadata", why: "static SP metadata, no input"},
