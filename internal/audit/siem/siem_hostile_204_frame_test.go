@@ -266,8 +266,7 @@ func TestSIEMHostile204AckTable(t *testing.T) {
 					if acked && !clientWhole {
 						t.Errorf("%s %s: acknowledged an answer the client did not read whole (status=%d body=%d err=%v)", prov, p, status, n, perr)
 					}
-					// dup-cl: the harness marks it complete although the client fails; see item 4.
-					if st.code == 204 && frame != hostileFrameDupCL && len(served) > 0 && hostileSIEMDelivered(served[0], p) != clientWhole {
+					if st.code == 204 && len(served) > 0 && hostileSIEMDelivered(served[0], p) != clientWhole {
 						t.Errorf("%s %s: oracle delivered=%v, client read it whole=%v (err=%v)", prov, p, hostileSIEMDelivered(served[0], p), clientWhole, perr)
 					}
 					if st.code == 204 {
