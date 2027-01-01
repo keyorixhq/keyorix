@@ -742,14 +742,14 @@ Requires audit.read.`,
 		if compliancePermChangeSince != "" {
 			t, err := time.Parse(time.RFC3339, compliancePermChangeSince)
 			if err != nil {
-				return fmt.Errorf("invalid --since value %q: must be RFC3339 (e.g. 2026-01-01T00:00:00Z)", compliancePermChangeSince)
+				return fmt.Errorf("invalid --since value %q: must be RFC3339 (e.g. YYYY-MM-DDTHH:MM:SSZ)", compliancePermChangeSince)
 			}
 			params.Since = &t
 		}
 		if compliancePermChangeUntil != "" {
 			t, err := time.Parse(time.RFC3339, compliancePermChangeUntil)
 			if err != nil {
-				return fmt.Errorf("invalid --until value %q: must be RFC3339 (e.g. 2026-12-31T23:59:59Z)", compliancePermChangeUntil)
+				return fmt.Errorf("invalid --until value %q: must be RFC3339 (e.g. YYYY-MM-DDTHH:MM:SSZ)", compliancePermChangeUntil)
 			}
 			params.Until = &t
 		}
@@ -1051,7 +1051,7 @@ func init() {
 	complianceVerifyCmd.Flags().StringVar(&complianceVerifyFile, "file", "", "Path to the evidence pack JSON to verify (required)")
 	complianceVerifyCmd.Flags().StringVar(&complianceVerifySig, "sig", "", "Path to the signature file (default <file>.sig)")
 	complianceDigestCmd.Flags().BoolVar(&complianceDigestSend, "send", false, "Broadcast the digest to configured notification channels instead of printing it")
-	compliancePermissionChangesCmd.Flags().StringVar(&compliancePermChangeSince, "since", "", "Start of the time window (RFC3339, e.g. 2026-01-01T00:00:00Z); defaults to 30 days ago")
+	compliancePermissionChangesCmd.Flags().StringVar(&compliancePermChangeSince, "since", "", "Start of the time window (RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ); defaults to 30 days ago")
 	compliancePermissionChangesCmd.Flags().StringVar(&compliancePermChangeUntil, "until", "", "End of the time window (RFC3339); defaults to now")
 	compliancePermissionChangesCmd.Flags().IntVar(&compliancePermChangeLimit, "limit", 0, "Maximum number of events to return (default 100, max 1000)")
 	compliancePermissionBaselineCmd.Flags().StringVar(&compliancePermBaselineFormat, "format", "csv", "Output format: csv or json")
