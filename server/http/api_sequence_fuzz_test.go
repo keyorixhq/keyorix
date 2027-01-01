@@ -86,7 +86,7 @@ type apiFuzzWorld struct {
 // SQLite world (always) plus the PostgreSQL world (when KEYORIX_TEST_PG_DSN
 // is set) as a slice callers range over -- one iteration of the fuzz body
 // per world.
-func buildAPIFuzzWorldSQLite(f *testing.F) *apiFuzzWorld {
+func buildAPIFuzzWorldSQLite(f testing.TB) *apiFuzzWorld {
 	f.Helper()
 	return buildAPIFuzzWorld(f, fuzzworld.BackendSQLite, fuzzworld.OpenSQLite(f, sqlitetest.DSN("kxtest_"), 1))
 }
@@ -110,7 +110,7 @@ func buildAPIFuzzWorlds(f *testing.F, schemaPrefix string) []*apiFuzzWorld {
 	return worlds
 }
 
-func buildAPIFuzzWorld(f *testing.F, backend string, db *gorm.DB) *apiFuzzWorld {
+func buildAPIFuzzWorld(f testing.TB, backend string, db *gorm.DB) *apiFuzzWorld {
 	f.Helper()
 	if err := i18n.InitializeForTesting(); err != nil {
 		f.Fatalf("i18n: %v", err)
