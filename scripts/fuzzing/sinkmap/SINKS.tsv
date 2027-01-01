@@ -2036,13 +2036,13 @@ template-regexp	server/http/handlers/audit.go	319	server/http/handlers.(AuditHan
 template-regexp	server/http/handlers/audit_export_csv.go	172	server/http/handlers.parseAuditCSVFilter	yes	yes	no	.Parse with variable argument (likely template parse)
 template-regexp	server/http/handlers/audit_export_csv.go	177	server/http/handlers.parseAuditCSVFilter	yes	yes	no	.Parse with variable argument (likely template parse)
 template-regexp	server/http/handlers/audit_search.go	50	server/http/handlers.parseQueryTime	yes	yes	no	.Parse with variable argument (likely template parse)
-crypto-compare	server/http/handlers/auth.go	457	server/http/handlers.(AuthHandler).GetSetupToken	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	server/http/handlers/auth.go	482	server/http/handlers.(AuthHandler).ConsumeSetup	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	server/http/handlers/auth.go	482	server/http/handlers.(AuthHandler).ConsumeSetup	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	server/http/handlers/auth.go	603	server/http/handlers.(AuthHandler).Logout	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	server/http/handlers/auth.go	648	server/http/handlers.(AuthHandler).RefreshToken	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	server/http/handlers/auth.go	846	server/http/handlers.(AuthHandler).UpdateProfile	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	server/http/handlers/auth.go	1211	server/http/handlers.(AuthHandler).InitSystem	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	server/http/handlers/auth.go	468	server/http/handlers.(AuthHandler).DescribeSetup	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	server/http/handlers/auth.go	493	server/http/handlers.(AuthHandler).ConsumeSetup	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	server/http/handlers/auth.go	493	server/http/handlers.(AuthHandler).ConsumeSetup	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	server/http/handlers/auth.go	614	server/http/handlers.(AuthHandler).Logout	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	server/http/handlers/auth.go	659	server/http/handlers.(AuthHandler).RefreshToken	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	server/http/handlers/auth.go	857	server/http/handlers.(AuthHandler).UpdateProfile	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	server/http/handlers/auth.go	1222	server/http/handlers.(AuthHandler).InitSystem	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 deserialize	server/http/handlers/catalog.go	469	server/http/handlers.parseKeepVersions	yes	yes	no	json.Unmarshal (target type unresolved)
 template-regexp	server/http/handlers/contracttest/checks.go	330	server/http/handlers/contracttest.currentRunFilter	yes	yes	no	regexp.Compile with variable pattern
 fs-path	server/http/handlers/contracttest/exercising_tests_exist.go	94	server/http/handlers/contracttest.resolveGoBinary	yes	yes	no	filepath.Join with variable component
@@ -2111,7 +2111,7 @@ template-regexp	server/wire_sso.go	75	server.discoverOIDC	yes	no	yes	.Parse with
 crypto-compare	server/wire_sso.go	96	server.discoverOIDC	yes	no	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 template-regexp	server/wire_sso.go	108	server.discoverOIDC	yes	no	yes	.Parse with variable argument (likely template parse)
 template-regexp	server/wire_sso.go	130	server.validateTokenEndpoint	yes	no	yes	.Parse with variable argument (likely template parse)
-template-regexp	server/wire_sso.go	255	server.ssoCompleteURL	yes	no	no	.Parse with variable argument (likely template parse)
+template-regexp	server/wire_sso.go	256	server.ssoCompleteURL	yes	no	no	.Parse with variable argument (likely template parse)
 fs-path	tools/cbomactual/main.go	35	tools/cbomactual.main	no	no	no	filepath.Join with variable component
 fs-path	tools/cbomactual/main.go	39	tools/cbomactual.main	no	no	no	filepath.Join with variable component
 fs-path	tools/cbomactual/main.go	43	tools/cbomactual.main	no	no	no	filepath.Join with variable component
