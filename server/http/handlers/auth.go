@@ -1025,13 +1025,6 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 			sendError(w, "Unauthorized", "Current password is incorrect", http.StatusUnauthorized, nil)
 			return
 		}
-		// ADR-139: a suspend, deactivation or delete of this account committed while
-		// the change was in flight and won; the change rolled back. A refusal of the
-		// caller's own account (403), never the 400 of a bad request.
-		if errors.Is(err, core.ErrUserAccountStateConflict) {
-			sendError(w, accountBlockedCode, accountBlockedMessage, http.StatusForbidden, nil)
-			return
-		}
 		if msg, refused := core.PolicyRefusalMessage(err); refused {
 			// The caller must see which rule the new password broke to pick another.
 			// The message is fixed wording from core; the log line is fixed too, so
