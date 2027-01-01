@@ -3251,6 +3251,37 @@ jobs:
           echo "web-e2e-real-smoke-shard matrix result: $SHARDS_RESULT"
           [ "$SHARDS_RESULT" = "success" ]
 
+  # STRESS-CHANGED-1 (2027-01-01, pilot, report-only): runs the Test/Fuzz
+  # functions this PR adds or changes with -count=5 on 1 and 2 CPUs, so a
+  # flaky new test shows in the PR and not in the merge queue (54% of queue
+  # test failures since 12-25 came from tests at most 7 days old).
+  # continue-on-error and no `needs:` from any other job: it can neither fail
+  # the PR nor block the queue; the result is the job summary. Promote by
+  # passing --fail-on-hits and removing continue-on-error after ~a week of data.
+  stress-changed-tests:
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.go_unaffected != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+      - name: Stress the changed tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 scripts/ci/stress-changed-tests.py --base "$BASE_SHA" --head HEAD --run --race | tee "$RUNNER_TEMP/stress.md"
+          cat "$RUNNER_TEMP/stress.md" >> "$GITHUB_STEP_SUMMARY"
+
   # SMOKE-FLAKE-1: a FAST pull_request run skips web-e2e-real-smoke (CI-LIGHT-1), so a PR that
   # adds or edits a real-backend spec reached the merge queue without that spec ever having run:
   # #3554 (group-role-scope.spec.ts, red on main for ~21 h, 73 of 93 merge-group rounds failed)
