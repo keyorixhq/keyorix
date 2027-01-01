@@ -144,6 +144,17 @@ func TestParseRolloutRow_Rejects(t *testing.T) {
 			t.Errorf("%s: accepted %q", name, body)
 		}
 	}
+	// placeholders and non-numeric refs pass a bare "#" prefix check but name no PR
+	for _, by := range []string{"#", "#0", "#0000", "#abc", "#MINT-TAILS-1", "#12a", "# 12", "#-1"} {
+		if _, err := ParseRolloutRow("TestG.tsv", []byte("TestG\tpkg\t"+by+"\treason\n")); err == nil {
+			t.Errorf("introduced_by %q accepted", by)
+		}
+	}
+	for _, by := range []string{"#1", "#1234", "#0042", "#6358"} {
+		if _, err := ParseRolloutRow("TestG.tsv", []byte("TestG\tpkg\t"+by+"\treason\n")); err != nil {
+			t.Errorf("introduced_by %q rejected: %v", by, err)
+		}
+	}
 	if _, err := ParseRolloutRow("d/TestF.tsv", []byte("# header\nTestF\tinternal/x\t#3729\tnew guard\n")); err != nil {
 		t.Errorf("valid row rejected: %v", err)
 	}
