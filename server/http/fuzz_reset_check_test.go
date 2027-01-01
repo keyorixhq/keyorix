@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"gorm.io/gorm"
@@ -204,5 +205,67 @@ func TestRequireGrantUnchangedAfterError(t *testing.T) {
 	}
 	if f, _ := check(true); !f {
 		t.Fatalf("a revoke that committed although it returned an error was accepted")
+	}
+}
+
+// failStatements makes every raw statement containing substr fail while the
+// returned switch is on.
+func failStatements(t testing.TB, db *gorm.DB, name, substr string) *atomic.Bool {
+	t.Helper()
+	on := new(atomic.Bool)
+	err := db.Callback().Raw().Before("gorm:raw").Register(name, func(tx *gorm.DB) {
+		if on.Load() && strings.Contains(tx.Statement.SQL.String(), substr) {
+			_ = tx.AddError(errors.New("injected: connection to the database was lost"))
+		}
+	})
+	if err != nil {
+		t.Fatalf("register %s: %v", name, err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Raw().Remove(name) })
+	return on
+}
+
+func TestLawSystemResetFailureIsInvalidRun(t *testing.T) {
+	w := buildAPIFuzzWorldSQLite(t)
+	userRoles := installUserRolesResetFault(t, w.db)
+	versions := failStatements(t, w.db, "fuzz_reset_check:laws_versions", "DELETE FROM secret_versions")
+	newSys := func(rec fuzzFataler) *lawSystem {
+		sys := newLawSystem(rec, w, lawBugNone)
+		sys.slots[0].objects = []lawObject{{sid: 424242}} // no such secret: the deletes match nothing
+		return sys
+	}
+
+	rec := &fatalRecorder{}
+	if rec.run(newSys(rec).reset) {
+		t.Fatalf("a working reset must not fail the run: %s", rec.msg)
+	}
+
+	userRoles.Store(resetFaultError)
+	rec = &fatalRecorder{}
+	if !rec.run(newSys(rec).reset) || !strings.HasPrefix(rec.msg, "INVALID RUN: reset: deleting the grants") {
+		t.Fatalf("a failed grant reset was not an invalid run (message %q)", rec.msg)
+	}
+	userRoles.Store(resetFaultOff)
+
+	versions.Store(true)
+	rec = &fatalRecorder{}
+	if !rec.run(newSys(rec).reset) || !strings.HasPrefix(rec.msg, "INVALID RUN: reset: deleting the versions") {
+		t.Fatalf("a failed secret reset was not an invalid run (message %q)", rec.msg)
+	}
+}
+
+func TestSoakFuzzTrimFailureIsInvalidRun(t *testing.T) {
+	w := buildSoakWorldSQLite(t)
+	nodes := failStatements(t, w.db, "fuzz_reset_check:soak_nodes", "DELETE FROM secret_nodes")
+
+	rec := &fatalRecorder{}
+	if rec.run(func() { w.fuzzTrim(rec) }) {
+		t.Fatalf("a working trim must not fail the run: %s", rec.msg)
+	}
+
+	nodes.Store(true)
+	rec = &fatalRecorder{}
+	if !rec.run(func() { w.fuzzTrim(rec) }) || !strings.HasPrefix(rec.msg, "INVALID RUN: reset: trimming secret_nodes") {
+		t.Fatalf("a failed trim was not an invalid run (message %q)", rec.msg)
 	}
 }
