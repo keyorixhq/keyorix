@@ -1,9 +1,9 @@
 // Command powercut measures and crash-tests the SQLite backend's commit path
-// with database.fdatasync off or on, at audit_durability strict (the default)
-// or standard.
+// with database.fdatasync on (the default) or off, at audit_durability strict
+// (the default) or standard.
 //
-//	powercut bench  -db PATH [-fdatasync] [-n N] [-workers W]
-//	powercut write  -db PATH -acks FILE [-fdatasync] [-n N] [-workers W] [STANDARD]
+//	powercut bench  -db PATH [-fdatasync=false] [-n N] [-workers W]
+//	powercut write  -db PATH -acks FILE [-fdatasync=false] [-n N] [-workers W] [STANDARD]
 //	powercut verify -db PATH -acks FILE [-cutoff-ns UNIX_NS] [STANDARD]
 //
 //	STANDARD = -durability standard -event secret.read -sync-interval D [-slack S]
@@ -73,7 +73,7 @@ func main() {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	db := fs.String("db", "", "SQLite database path")
 	acks := fs.String("acks", "", "acknowledgement file (write, verify)")
-	fdatasync := fs.Bool("fdatasync", false, "set storage.database.fdatasync")
+	fdatasync := fs.Bool("fdatasync", config.DefaultFdatasync, "storage.database.fdatasync (default: the server default; -fdatasync=false commits with fsync)")
 	n := fs.Int("n", 2000, "number of commits")
 	workers := fs.Int("workers", 1, "concurrent committers")
 	cutoff := fs.Int64("cutoff-ns", 0, "verify: only acks timestamped before this Unix ns are required (0 = all)")
@@ -170,7 +170,7 @@ func openStorage(path string, m mode) corestorage.Storage {
 	}
 	cfg.Storage.Type = "local"
 	cfg.Storage.Database.Path = path
-	cfg.Storage.Database.Fdatasync = m.fdatasync
+	cfg.Storage.Database.Fdatasync = config.BoolPtr(m.fdatasync)
 	st, err := storage.NewStorageFactory().CreateStorage(cfg)
 	if err != nil {
 		fatalf("open storage: %v", err)

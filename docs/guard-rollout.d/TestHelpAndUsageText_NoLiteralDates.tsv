@@ -1,1 +1,0 @@
-TestHelpAndUsageText_NoLiteralDates	cli/cmd	#6433	new guard: a literal calendar date inside a string of cli/cmd non-test source (help example, flag usage, usage error) goes stale and fails; report-only until its first green nightly on main
