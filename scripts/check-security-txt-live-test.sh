@@ -141,6 +141,16 @@ out="$("$live" "http://example.invalid/.well-known/security.txt" 2>&1)" || rc=$?
 [ "$rc" -eq 2 ] || die "plain http to a non-loopback host: exit $rc, want 2: $out"
 echo "ok: http to a non-loopback host is refused (exit 2)"
 
+# Userinfo can make curl fetch another host than the loopback one the scheme check saw:
+# http://127.0.0.1:1@example.invalid/x goes to example.invalid:80. Refused, exit 2.
+for bad in "http://127.0.0.1:1@example.invalid/x" "http://localhost@example.invalid/x" "https://user:pw@keyorix.com/.well-known/security.txt"; do
+  rc=0
+  out="$("$live" "$bad" 2>&1)" || rc=$?
+  [ "$rc" -eq 2 ] || die "URL with userinfo '$bad': exit $rc, want 2: $out"
+  grep -q 'must not contain userinfo' <<<"$out" || die "URL with userinfo '$bad': no userinfo message: $out"
+done
+echo "ok: a URL with userinfo is refused (exit 2)"
+
 # Connection refused: one FAIL fetch line, exit 1.
 rc=0
 out="$("$live" "http://127.0.0.1:1/x" 2>&1)" || rc=$?

@@ -16,7 +16,8 @@
 #   URL              default: the first https://.../.well-known/security.txt in
 #                    docs/security/security-txt.md. Must be https, except for a
 #                    loopback host (127.0.0.1, localhost, [::1]) so the test can
-#                    run against a local server.
+#                    run against a local server. A URL with userinfo (`@`) is
+#                    refused.
 #   MIN_DAYS=30      renewal lead time in days
 #   SECURITY_TXT     the repository file to compare with
 #                    (default docs/security/security.txt)
@@ -48,6 +49,13 @@ if [ -z "$url" ]; then
   [ -n "$url" ] || usage_err "no URL given and none found in $doc"
   echo "security.txt live check: no URL given, using the one in docs/security/security-txt.md"
 fi
+
+# Userinfo is refused before the scheme check: curl reads the host after the last
+# '@', so http://127.0.0.1:1@example.invalid/x would pass the loopback pattern
+# below and then fetch example.invalid over plain http.
+case "$url" in
+  *@*) usage_err "URL must not contain userinfo: $url" ;;
+esac
 
 case "$url" in
   https://*) ;;
