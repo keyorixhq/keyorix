@@ -164,12 +164,14 @@ type recCertTB struct {
 func (r *recCertTB) Errorf(f string, a ...any) { r.errs = append(r.errs, fmt.Sprintf(f, a...)) }
 func (r *recCertTB) Logf(string, ...any)       {}
 
-// TestCertFixtureGuardFlagsShortLivedFixtures is the red/green proof: a
-// fixture with a year left is reported once the nightly day passes
+// TestCertFixtureGuardFlagsShortLivedFixturesNotExpired is the red/green proof:
+// a fixture with a year left is reported once the nightly day passes
 // NotAfter-365d, a long-lived one never, and *expired* names, allowlisted
 // files and non-certificates are ignored. The clock is the test's own
-// KEYORIX_GUARD_EXPIRY_TODAY value, never the wall clock.
-func TestCertFixtureGuardFlagsShortLivedFixtures(t *testing.T) {
+// KEYORIX_GUARD_EXPIRY_TODAY value, never the wall clock. It calls CheckExpiry,
+// so it carries the NotExpired suffix the nightly job selects on
+// (TestCheckExpiryCallersAreNamedNotExpired).
+func TestCertFixtureGuardFlagsShortLivedFixturesNotExpired(t *testing.T) {
 	dir := t.TempDir()
 	nb := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	write := func(name string, data []byte) {
