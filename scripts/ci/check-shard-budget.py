@@ -107,8 +107,12 @@ def main():
                   "the same run: scripts/ci/check-weights-drift.py), or add a shard in scripts/ci-test-legs.sh and scripts/ci workflow legs. "
                   "Total weight that fits this shard count: %.0f per shard."
                   % (worst + 1, pred, limit, limit / factor))
-    for pkg in sorted(set(layouts) - {c[0] for c in cal}):
-        print("not calibrated: %s (%d shards)" % (pkg, layouts[pkg]["shards"]))
+    uncalibrated = sorted(set(layouts) - {c[0] for c in cal})
+    for pkg in uncalibrated:
+        print("not calibrated: %s (%d shards): add a row to scripts/ci/shard-calibration.tsv" % (pkg, layouts[pkg]["shards"]),
+              file=sys.stderr)
+    if uncalibrated:
+        return 2
     return 1 if bad else 0
 
 
