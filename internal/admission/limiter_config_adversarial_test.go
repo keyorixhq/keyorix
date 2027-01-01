@@ -110,6 +110,7 @@ func TestLimiter_DisabledIsATrueNoOp(t *testing.T) {
 func TestLimiter_RestartGetsAFreshLimiter(t *testing.T) {
 	old := &config.AdmissionConfig{Enabled: true, MaxInFlight: 1, MaxWaiting: 1, MaxWait: "5s"}
 	lOld := For(old)
+	require.NotNil(t, lOld, "an enabled config with max_in_flight 1 gets its own limiter")
 	base := snap()
 	hold, r := lOld.Admit(context.Background(), HTTP, Normal)
 	require.Equal(t, Admitted, r)
