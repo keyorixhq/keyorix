@@ -18,6 +18,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	iam "google.golang.org/api/iam/v1"
+	"google.golang.org/api/option"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 // Issue #5821: the gcp-service-account executor built its IAM client with iam.NewService(ctx),
@@ -254,4 +258,84 @@ func TestGCPServiceAccount_HardenedClient_TimesOutOnSilentPeer(t *testing.T) {
 	require.Error(t, err)
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Empty(t, fake.mutations())
+}
+
+// unhardenedGCPIAMClient builds the IAM client exactly like newGCPIAMService (through
+// connect.GoogleAPIHTTPClient, so credentials and the SDK parameter layer are identical) and then
+// removes one guard from the resulting *http.Client via mutate. It is the guard-removed control
+// for the redirect and timeout tests: the same harness with the guard off must behave badly.
+func unhardenedGCPIAMClient(t *testing.T, url string, mutate func(*http.Client)) *gcpIAMClient {
+	t.Helper()
+	ctx := context.Background()
+	test := newGCPTestExecutor(url).test
+	hc, err := connect.GoogleAPIHTTPClient(ctx, http.DefaultTransport, gcpHTTPTimeout,
+		option.WithScopes(iam.CloudPlatformScope), option.WithTokenSource(test.tokenSource))
+	require.NoError(t, err)
+	mutate(hc)
+	svc, err := iam.NewService(ctx, option.WithEndpoint(test.endpoint), option.WithHTTPClient(hc))
+	require.NoError(t, err)
+	return &gcpIAMClient{svc: svc}
+}
+
+// Negative control for RefusesRedirects: with CheckRedirect removed the credentialed list request
+// IS bounced to the other server, so the refusal above is the redirect guard and not something
+// else (a fake server that errors, a decoder that rejects a 302) making the call fail.
+func TestGCPServiceAccount_UnhardenedClient_FollowsRedirects(t *testing.T) {
+	var hits int
+	var mu sync.Mutex
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	defer other.Close()
+	fake := &gcpFakeIAM{listBody: func(w http.ResponseWriter) {
+		w.Header().Set("Location", other.URL+"/v1/steal")
+		w.WriteHeader(http.StatusFound)
+	}}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	c := unhardenedGCPIAMClient(t, srv.URL, func(hc *http.Client) { hc.CheckRedirect = nil })
+	keys, err := c.ListKeys(context.Background(), "projects/-/serviceAccounts/"+gcpTestRef)
+	require.NoError(t, err, "an unhardened client follows the redirect and reads the other server's reply")
+	assert.Empty(t, keys)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 1, hits, "the redirect target must have been contacted")
+}
+
+// Negative control for TimesOutOnSilentPeer: with Timeout 0 the same silent peer holds the call
+// well past the 200 ms the hardened client is cut off at, so that test measures the client
+// timeout and not, say, the server giving up.
+func TestGCPServiceAccount_UnhardenedClient_DoesNotTimeOutOnSilentPeer(t *testing.T) {
+	old := gcpHTTPTimeout
+	gcpHTTPTimeout = 200 * time.Millisecond
+	defer func() { gcpHTTPTimeout = old }()
+
+	release := make(chan struct{})
+	fake := &gcpFakeIAM{listBody: func(http.ResponseWriter) { <-release }}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	c := unhardenedGCPIAMClient(t, srv.URL, func(hc *http.Client) { hc.Timeout = 0 })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.ListKeys(ctx, "projects/-/serviceAccounts/"+gcpTestRef)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		close(release)
+		t.Fatalf("an unhardened client must still be waiting on a silent peer after 5x the hardened timeout, but returned: %v", err)
+	case <-time.After(time.Second):
+	}
+	close(release)
+	cancel()
+	<-done
 }
