@@ -164,12 +164,12 @@ func TestSSOCompleteURL(t *testing.T) {
 		{
 			name:        "valid http redirect URL",
 			redirectURL: "http://localhost:3000/auth/callback",
-			wantURL:     "http://localhost:3000/auth/sso/complete",
+			wantURL:     "http://localhost:3000/sso/complete",
 		},
 		{
 			name:        "valid https redirect URL",
 			redirectURL: "https://app.example.com/callback",
-			wantURL:     "https://app.example.com/auth/sso/complete",
+			wantURL:     "https://app.example.com/sso/complete",
 		},
 		{
 			name:        "invalid (no scheme)",

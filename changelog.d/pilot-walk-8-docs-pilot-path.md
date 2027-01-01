@@ -1,0 +1,2 @@
+### Documentation
+- **Pilot path docs match the current binaries (PILOT-WALK-8).** `quickstart-60s.md` and `getting-started.md` now say that the recovery key screen in `admin init` exists only after v0.97.0 and that `--recovery-key-file` must be outside the whole data directory; `pilot-install.md` notes that a restore ends sessions and tokens (`--keep-credentials`), lists `verify-audit` exit 5, and the v0.97.0 `metrics_token_file` requirement on a rollback restore; `howto-members-and-ci.md` shows the full share 403 text.

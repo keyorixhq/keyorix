@@ -106,7 +106,7 @@ type SSOProvider struct {
 	Issuer      string
 	ClientID    string
 	OAuth       *oauth2.Config // OIDC: ClientID/Secret + discovered Auth/Token endpoints + redirect
-	CompleteURL string         // <redirect origin>/auth/sso/complete — where the browser lands
+	CompleteURL string         // <redirect origin>/sso/complete — where the browser lands
 	SAML        SAMLAuthn      // SAML: the Service Provider (nil for OIDC providers)
 
 	// HTTPClient carries the OIDC code exchange. buildSSOProviders (server/wire_sso.go)
