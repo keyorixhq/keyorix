@@ -189,30 +189,3 @@ func selectCaps(rules []rule, path string) []string {
 	}
 	return sortedCaps(best)
 }
-
-// Match is one merged ACL rule.
-type Match struct {
-	Path string
-	Caps []string
-}
-
-// Matching returns the rule Local's ACL selects for path (nil: none) and every OTHER rule whose
-// pattern also matches it (the ones the selected rule shadows). Used to explain a differential
-// result, never to produce the oracle's answer.
-func Matching(ps []Policy, path string) (selected *Match, shadowed []Match) {
-	rules := merge(ps)
-	sel := selectRule(rules, path)
-	for i := range rules {
-		r := &rules[i]
-		if (isExact(r.path) && r.path != path) || (!isExact(r.path) && !matchPattern(r.path, path)) {
-			continue
-		}
-		m := Match{Path: r.path, Caps: sortedCaps(r)}
-		if r == sel {
-			selected = &m
-		} else {
-			shadowed = append(shadowed, m)
-		}
-	}
-	return selected, shadowed
-}
