@@ -41,8 +41,13 @@ To publish it on the website:
    in the site's static root, and to `/security.txt` as RFC 9116 allows.
 2. Serve both over HTTPS as `text/plain; charset=utf-8`, with no redirect to
    another host (the `Canonical` line must match the URL it is fetched from).
-3. Check it from outside: `curl -sI https://keyorix.com/.well-known/security.txt`
-   returns 200 and the content type above, and the body equals the repo file.
+3. Check it from outside, from a checkout of this repository:
+   `scripts/check-security-txt-live.sh` (the URL defaults to the one in this
+   document; pass another as the only argument, for example the `/security.txt`
+   path). It fails with one line per failed check: HTTP 200, no redirect,
+   `Content-Type: text/plain; charset=utf-8`, body byte-identical to
+   `security.txt` here, and `Expires` more than 30 days ahead (`MIN_DAYS`). Its
+   offline test is `scripts/check-security-txt-live-test.sh`.
 4. Put the renewal date (see Renewal) in whoever's calendar owns the site, since
    the repository test cannot see the deployed copy.
 
@@ -71,7 +76,8 @@ days ahead and logs a warning from 60 days out. `scripts/check-security-txt-expi
 fails when `Expires` has passed or is less than 30 days away (`MIN_DAYS`). It is
 meant for a scheduled job, not every PR: a calendar-dependent check on every PR
 would turn the whole merge queue red on one day
-(`docs/guard-rollout-contract.md`).
+(`docs/guard-rollout-contract.md`). It reads the repository file only; the same rule
+applied to the deployed copy is the `Expires` check of `scripts/check-security-txt-live.sh`.
 
 ## Not included, on purpose
 

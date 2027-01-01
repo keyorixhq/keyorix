@@ -257,7 +257,7 @@ this section were verified on v0.96.1 → v0.96.3. For a v0.97.0 binary and a da
 later build (main) has started against, the in-place forms below do not work. The v0.97.0
 binary does not start on that database (floor 16), and its restore refuses the target with
 `this binary's DEK rotation is older than the one this database's servers use: this
-database records DEK rotation protocol 4 ..., this binary implements 2`, even with
+database records DEK rotation protocol 5 ..., this binary implements 2`, even with
 `--overwrite-existing --replace-existing-data --allow-rollback`. Restore into a fresh,
 empty data directory (SQLite) or a new, empty database (PostgreSQL) with the v0.97.0
 binary, then run `admin verify-audit` with it. On PostgreSQL `--allow-rollback` is asked

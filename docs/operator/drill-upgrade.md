@@ -155,7 +155,7 @@ Result: every check passed, ending `UPGRADE DRILL PASSED`. The rollback leg:
     ok: post-upgrade write is absent: the recovery point is the pre-upgrade backup
 ```
 
-The main database records DEK rotation protocol 4, the v0.97.0 binary implements 2, so the in-place
+The main database records DEK rotation protocol 5, the v0.97.0 binary implements 2, so the in-place
 restore is refused even with all three flags. The same drill with the script as it was before the
 rollback leg handled that (`7f29fc1e2`) ends `DRILL FAILED: admin restore of the pre-upgrade backup
 with the old binary failed`, with the populated-database refusal as the cause.

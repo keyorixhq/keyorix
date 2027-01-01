@@ -1,0 +1,21 @@
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+
+	keyorix "github.com/keyorixhq/keyorix-sdks/go"
+)
+
+func main() {
+	client, err := keyorix.New(os.Getenv("KEYORIX_SERVER"), os.Getenv("KEYORIX_TOKEN"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	dbPassword, err := client.GetSecretIn(context.Background(), "my-project", "production", "db-password")
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("db-password loaded (%d bytes)", len(dbPassword)) // never log the value itself
+}
