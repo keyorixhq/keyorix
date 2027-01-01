@@ -156,6 +156,7 @@ You do not need any of this for a first run. Each line is one feature and where 
 | Run it for a team: PostgreSQL, TLS front-end, backups, monitoring | [operations/pilot-install.md](operations/pilot-install.md), [SELF_HOSTING.md](SELF_HOSTING.md) |
 | Web UI, API and PostgreSQL with Docker Compose | [README.md](../README.md#other-ways-to-install), [SELF_HOSTING.md](SELF_HOSTING.md) |
 | Fetch secrets from your application | [sdks.md](sdks.md) |
+| Sign in through your identity provider (OIDC) | [howto-sso-oidc.md](howto-sso-oidc.md), with your own CA: [operator/sso-private-ca.md](operator/sso-private-ca.md) |
 | Sign in through your identity provider (SAML 2.0) | [saml-sso.md](saml-sso.md) |
 | Seal the key-encryption key to the host TPM 2.0 | [CONFIGURATION.md](CONFIGURATION.md) (key providers) |
 | Tamper-evident audit trail: checkpoints, anchors, offline verification | [compliance/OFFLINE-AUDIT-VERIFICATION.md](compliance/OFFLINE-AUDIT-VERIFICATION.md), [operations/pilot-install.md](operations/pilot-install.md#8-backups) |
