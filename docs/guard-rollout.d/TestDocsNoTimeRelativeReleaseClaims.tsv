@@ -1,1 +1,0 @@
-TestDocsNoTimeRelativeReleaseClaims	internal/docsdrift	#6465	new guard over docs/**/*.md and README.md for time-relative release phrasing; report-only until its first green nightly on main
