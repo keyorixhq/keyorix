@@ -153,7 +153,10 @@ func (c *KeyorixCore) provisionSetupLinkThrottled(ctx context.Context, req Issue
 // the delivery. Split from provisionSetupLink so the slow delivery step runs outside
 // the resend-throttle lock.
 func (c *KeyorixCore) deliverSetupLink(ctx context.Context, issued *IssueSetupTokenResult, req IssueSetupTokenRequest, displayName, assignmentSummary string) (*ProvisionSetupResult, error) {
-	link := c.setupBaseURL + "/auth/setup/" + issued.PlainToken
+	// The token rides in the fragment, which a browser never sends: the SPA page at
+	// /setup reads it and posts it to /auth/setup/describe and /auth/setup/consume,
+	// so it reaches no access log, proxy log or Referer (D-W2 (a)).
+	link := c.setupBaseURL + "/setup#" + issued.PlainToken
 
 	var result ports.DeliveryResult
 	if c.credentialDelivery != nil {

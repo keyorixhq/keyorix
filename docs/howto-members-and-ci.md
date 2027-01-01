@@ -178,7 +178,7 @@ the install's global `admin` role is not enough: on a fresh install the admin ha
 project `1`, and `share create` is refused with:
 
 ```text
-Error: failed to share secret: You own this secret but you are not a member of this secret's project, and only a project member can share it. Ask a project admin to give you a role in the project (for example project_admin), then share again. (HTTP 403)
+Error: failed to share secret: You own this secret but you are not a member of this secret's project, and only a project member can share it. Ask a project admin to give you a role in the project (for example project_admin), then share again. (HTTP 403) Next step: you do not have permission for this; ask a project admin, or request access with `keyorix request access`.
 ```
 
 Give yourself and the recipient a role, find the recipient's ID, then share (`--permission read`

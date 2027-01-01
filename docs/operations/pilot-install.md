@@ -300,7 +300,10 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
   `up -d` generates it (issue #5356; the earlier workaround of `up -d` first and
   `--overwrite-existing --replace-existing-data` is no longer needed). The restore prints
   `verify-audit on the restored database: VALID`; log in with the password and the MFA
-  device the archive holds (the ones from the backup, not the ones in `secrets/`). This
+  device the archive holds (the ones from the backup, not the ones in `secrets/`). The
+  restore ends every session, personal access token, machine credential and unused MFA
+  recovery code the archive carried, so everyone signs in again and tokens are reissued
+  (`--keep-credentials` keeps them valid, recorded in the audit trail). This
   restore into wiped volumes passed on PostgreSQL 15 and 16 (PG-CONTAINER-DRILL-3, section 6.1a of
   [pg-pilot-proof.md](pg-pilot-proof.md#61a-restore-into-wiped-volumes-re-run-pg-container-drill-3-2026-12-22));
   the config-loading part is also covered by
@@ -343,7 +346,8 @@ scheduled job: cron and systemd have no terminal, and `exec` allocates one unles
   retention gap or no key to check a truncation); 3 usage or input error (bad DSN,
   unreadable file, malformed key or anchor, or an unloadable config file); 4 `SEALED` (the
   rows that remain verify, but an audit loss was accepted with `admin audit accept-loss`, so
-  the chain is never `VALID` again). Anything but 0 needs investigating
+  the chain is never `VALID` again); 5 `REPAIRED` (every row verifies, but modified rows were
+  restored to their certified originals, so the chain is never `VALID` again). Anything but 0 needs investigating
   ([AIRGAP_RUNBOOK.md](../AIRGAP_RUNBOOK.md)).
 - **SIEM:** for a regulated pilot, forward audit events (`audit.siem`) and alert on
   `rate(keyorix_siem_forwards_total{outcome=~"failed|dropped|spool_corrupt"}[5m]) > 0`
@@ -372,7 +376,9 @@ Two things that surprised the v0.97.0 to `main` drill, with the evidence in
   --allow-rollback`, and it changes nothing. Do not retry with more flags. Restore the
   pre-upgrade archive into a fresh, empty data directory (SQLite) or a new, empty database
   (PostgreSQL) with the old binary, then run `admin verify-audit` with it. Data written after
-  the backup is gone.
+  the backup is gone. Unlike the current build, the v0.97.0 binary refuses to restore when the
+  config's `metrics_token_file` does not exist (`no such file or directory -- refused until
+  the file is fixed`): create that `0600` file in the new directory first.
 - **On SQLite, `--allow-rollback` is needed only if the restore refuses with the `BEHIND this
   host's own last known state` message**
   ([the row](../operator/startup-refusals.md#restore-older-than-this-hosts-own-history-rollback-protection)). The host's audit high-water witness advances only

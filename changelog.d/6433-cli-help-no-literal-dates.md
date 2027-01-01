@@ -1,0 +1,2 @@
+### Documentation
+- **Help examples and usage errors no longer show a fixed date.** `risk add`, `secret update`, `trust keygen`, `audit export`, `audit logs`, `billing report` and `compliance permission-changes` use placeholders such as `<RFC3339-date>`, and the `--expires`, `--since`, `--until`, `--from` and `--to` usage and error texts say `YYYY-MM-DDTHH:MM:SSZ`. A copied `--expires 2027-01-31T00:00:00Z` fails with "expires_at must be in the future" once that day has passed. `docs/cli-reference.md` and the man page are regenerated.

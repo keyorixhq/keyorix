@@ -12,8 +12,8 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 | access requests | 5 | 5 | 0 | 0 |
 | memberships | 5 | 5 | 0 | 0 |
 | secrets | 44 | 44 | 10 | 10 |
-| other | 131 | 43 | 22 | 13 |
-| **total** | **216** | **128** | **47** | **38** |
+| other | 132 | 43 | 22 | 13 |
+| **total** | **217** | **128** | **47** | **38** |
 
 ## groups
 
@@ -282,6 +282,7 @@ In scope = mutating or secret-value read (`matrix.json`). Covered = derived: RES
 - [ ] `REST POST /auth/refresh` — design: credential renewal for the caller's own session; not an authorization decision
 - [ ] `REST POST /auth/saml/{provider}/acs` — fixture: needs a configured SAML identity provider
 - [ ] `REST POST /auth/setup/consume` — design: pre-authentication flow driven by a setup token
+- [ ] `REST POST /auth/setup/describe` — design: pre-authentication flow driven by a setup token
 - [ ] `REST POST /auth/webauthn/login/begin` — fixture: needs a WebAuthn authenticator
 - [ ] `REST POST /auth/webauthn/login/finish` — fixture: needs a WebAuthn authenticator
 - [ ] `REST POST /auth/webauthn/passwordless/begin` — fixture: needs a WebAuthn authenticator
