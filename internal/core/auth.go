@@ -1454,8 +1454,9 @@ func accountUsableFromRow(id uint, isActive bool, accountState string) bool {
 
 // RequestPasswordReset issues a password-reset link for the given email and
 // delivers it via the configured credential-delivery channel (ADR-028). The
-// recipient consumes it at /auth/setup/{token} to set a new password
-// (completePasswordSetup handles the password_reset_link purpose).
+// recipient opens the /setup page, which posts the token to /auth/setup/describe
+// and /auth/setup/consume to set a new password (completePasswordSetup handles
+// the password_reset_link purpose).
 //
 // Always returns nil: the outcome must not reveal whether the email maps to an
 // account (enumeration-safe), so unknown addresses, suspended accounts, throttled
