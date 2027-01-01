@@ -3027,27 +3027,6 @@ license:
 
 See [`license_expiry`](#license_expiry) for the optional admin reminder.
 
-## minimum_cli_version
-
-A top-level string, empty by default (no floor). Set it to a semantic version such as
-`"1.2.0"` to make the CLI refuse to run against this server when the CLI build is older
-than that, or on a different major version. It is meant for forcing operators onto a CLI
-that carries a security fix. The server only *publishes* the value, on the
-unauthenticated `GET /api/v1/version` (so a CLI can check before it has credentials); the
-refusal is made by the CLI itself (`cli/internal/skew`), so it cannot stop an old
-CLI that skips the check, or a raw API client.
-
-The major-version refusal exists only while this key is set: with the key empty there is
-no floor at all, and a CLI on another major line gets at most an API-version warning and
-proceeds. The floor also fails open in two cases, both silently:
-
-- The server does not validate the value. The CLI applies the floor only when the value
-  has the form `MAJOR.MINOR.PATCH` (an optional leading `v` and a `-pre`/`+build` suffix
-  are allowed). Any other value, for example `"1.2"`, turns the floor off without a
-  warning on either side. Always write all three numbers.
-- A CLI build whose own version is not of that form (a `dev` or other non-release build)
-  skips the floor.
-
 ## sso
 
 Human single-sign-on login via **OIDC** (authorization-code flow). When enabled, the
