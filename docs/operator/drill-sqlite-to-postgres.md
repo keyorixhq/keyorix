@@ -54,7 +54,11 @@ What it does and checks:
    refused before the target is touched (no schema, no key file, no journal); a target that
    already holds its own key set is refused and keeps its `dek.key`, both when it also has a
    schema and when its database is empty (then the refusal is the key check alone, naming the
-   existing key file); `--overwrite-existing` against an EMPTY target (no schema, no keys)
+   existing key file); a database that already holds a complete migration refuses a plain restore
+   and `--overwrite-existing` (without `--replace-existing-data`, which the refusal names) from
+   three instances (no keys, its own different keys, the archive's keys): every table of the target
+   and the SHA-256 of every key file of the restoring instance are identical before and after, and
+   no journal is left; `--overwrite-existing` against an EMPTY target (no schema, no keys)
    completes like a plain restore, with equal tables and a VALID chain whose head is unchanged.
 
 ```sh
@@ -70,9 +74,9 @@ The last line is `SQLITE -> POSTGRESQL MIGRATION CHECK PASSED`. Environment:
 build this checkout), `DRILL_KEEP=1` (keep the work area).
 
 What it does **not** cover: the container variants (`docker compose`, Helm) are pending a
-run on the e2e VM; `--overwrite-existing` against a target that holds real data (documented,
-never run: with `--replace-existing-data` it deletes the target's rows by design, so take a backup
-of the target first); very large databases (this run is sized for tens of thousands of rows;
+run on the e2e VM; `--overwrite-existing --replace-existing-data` against a target that holds real
+data (documented, never run: it deletes the target's rows by design, so take a backup of the target
+first; `--overwrite-existing` alone on such a target is run and refused, see the matrix); very large databases (this run is sized for tens of thousands of rows;
 for millions of rows see [backup-restore-scale.md](backup-restore-scale.md) and
 `scripts/migrate/scale-check.sh`).
 
@@ -99,6 +103,7 @@ local PostgreSQL (native, no containers); result `SQLITE -> POSTGRESQL MIGRATION
 | Wrong master password | refused | no schema, no key file, no journal |
 | Target with its own keys and a schema | refused | its `dek.key` is unchanged |
 | Target with its own keys, no schema | refused | non-zero exit, message names the existing key file; `dek.key` unchanged, no journal, no row |
+| Populated target (a complete migration), plain restore and `--overwrite-existing` alone, from an instance with no keys, with other keys, and with the archive's keys | refused, 6 legs | every table of the target identical; SHA-256 of `dek.key`, `kek.salt` and `keyset.manifest.json` identical before and after; no journal; the `--overwrite-existing` refusal names `--replace-existing-data` |
 | `--overwrite-existing` on an empty target | pass | tables equal the source; chain VALID, head unchanged, first new event chains onto it |
 | `--overwrite-existing --replace-existing-data` on a target with data | documented, not run | deletes the target's rows by design |
 | Container and Helm variants | pending e2e VM | not run |
