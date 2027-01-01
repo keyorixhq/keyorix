@@ -248,6 +248,70 @@ func withConfiguredAnchorDir(ctx context.Context, cfg *config.Config, c *core.Ke
 	return dirs, nil
 }
 
+// refuseAcceptLossWithoutOwnAnchor is ADR-127 B4 for accept-loss, the rule
+// the server applies at start (internal/core readAuditAnchorDir): the
+// configured directory holds files, none is signed under this database's
+// checkpoint key version, and the trail carries the publication marker. An
+// acceptance would publish a fresh anchor into that directory and so turn a
+// replaced directory into a valid one. It runs after the plan, so a seal
+// record that fails its signature is refused by the plan with its own reason
+// (the server's untrusted-seal exception); the replaced-key window
+// (replacedKeyWindow) is not refused, as the server reads it not_proven.
+func refuseAcceptLossWithoutOwnAnchor(ctx context.Context, cfg *config.Config, c *core.KeyorixCore, store corestorage.Storage, ck auditCheckpointKey, dirs []core.AuditAnchorDir) error {
+	configured := cfg.Audit.AnchorPublication.Dir
+	if configured == "" {
+		return nil
+	}
+	configured = filepath.Clean(configured)
+	var cd *core.AuditAnchorDir
+	for i := range dirs {
+		if dirs[i].Path == configured || sameDir(dirs[i].Path, configured) {
+			cd = &dirs[i]
+			break
+		}
+	}
+	if cd == nil || len(cd.Files) == 0 {
+		return nil
+	}
+	foreignKIDs := map[string]bool{}
+	for _, f := range cd.Files {
+		if f.Anchor == nil {
+			continue
+		}
+		if f.Anchor.KeyVersion == ck.version {
+			return nil
+		}
+		foreignKIDs[f.Anchor.KeyVersion] = true
+	}
+	marker, err := c.AuditAnchorPublicationMarkerID(ctx)
+	if err != nil {
+		return fmt.Errorf("search the audit trail for %s: %w", core.AuditAnchorPublicationMarkerEvent, err)
+	}
+	if marker == 0 {
+		return nil
+	}
+	inWindow, err := replacedKeyWindow(ck, foreignKIDs,
+		func(key string) (string, bool, error) { return store.GetSystemMetadata(ctx, key) },
+		func(digest string) (bool, error) {
+			ev := auditAnchorRepublishedEvent
+			evs, _, err := store.GetAuditLogs(ctx, &corestorage.AuditFilter{Action: &ev, PageSize: 100, Count: corestorage.AuditCountNone})
+			if err != nil {
+				return false, err
+			}
+			for _, e := range evs {
+				if strings.Contains(e.Description, digest) {
+					return true, nil
+				}
+			}
+			return false, nil
+		})
+	if err != nil || inWindow {
+		return err
+	}
+	return fmt.Errorf("%w: %w", core.ErrAuditLossRefused, noOwnAnchorConfiguredDirError(cd.Path, len(cd.Files), "this database's",
+		fmt.Sprintf("the audit trail or its signed retention anchor (marker event #%d)", marker)))
+}
+
 // readAcceptLossAnchorDirs reads each anchor directory once (anchorDirSources
 // has removed repeats). A missing or unreadable directory, or an anchor file
 // that cannot be read, refuses, naming the path and where it was named.
@@ -301,6 +365,9 @@ func acceptLoss(ctx context.Context, cfg *config.Config, store corestorage.Stora
 	fmt.Fprintln(os.Stderr, "Verifying the audit chain under the checkpoint key (this walks every row)...")
 	plan, err := c.PlanAuditLossAcceptance(ctx, req)
 	if err != nil {
+		return err
+	}
+	if err := refuseAcceptLossWithoutOwnAnchor(ctx, cfg, c, store, auditCheckpointKey{key: key, version: kid}, req.AnchorDirs); err != nil {
 		return err
 	}
 	for _, line := range plan.Describe() {
