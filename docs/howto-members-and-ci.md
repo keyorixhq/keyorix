@@ -104,14 +104,27 @@ i.e. `auto`. A real production relay with TLS was not run.)
 (`membership.validation_mode: allowlist`) the invitee's account exists after they accept
 (`invite list` shows `accepted`), but their membership in the project is `invited` and they
 hold no project role: `keyorix rbac list-user-roles --user bob@example.com` shows only
-`system_viewer`. A project admin advances the membership in the web UI (**Members** tab, section
-"Pending onboarding": **Mark identity verified**, **Mark account provisioned**, then
-**Activate — grants project role**), or with
-`PUT /api/v1/projects/<project-id>/memberships/<membership-id>` and `{"action": "verify"}`,
-then `"provision"`, then `"activate"`. Jumping straight to `activate` is refused with
-`cannot transition membership from invited to active` (HTTP 409). There is no CLI command for
-these steps. The role from the invitation is granted when the membership becomes `active`. (Run
-natively; the `open` validation mode, which activates at accept, was not run.) To skip the steps
+`system_viewer`. A project admin advances the membership with the CLI:
+
+```bash
+keyorix project membership list payments --state invited
+keyorix project membership advance payments --user bob@example.com --to activate --through
+```
+
+`list` prints the membership id, the user id, the state and the role. `advance` names the
+membership by its id (`advance payments 7 --to verify`) or by `--user` (an email address or a
+user id). By default it makes exactly one transition, so the three steps are `--to verify`,
+then `--to provision`, then `--to activate`; with `--through`, `--to activate` also runs the
+steps that are still missing, one request each, and prints each. Jumping straight to
+`activate` without `--through` is refused with `cannot transition membership from invited to
+active` (HTTP 409), and the error names the next valid action. The same steps are in the web UI
+(**Members** tab, section "Pending onboarding": **Mark identity verified**, **Mark account
+provisioned**, then **Activate — grants project role**). Both need the `roles.assign`
+permission on the project, which a project admin has. The role from the invitation is granted
+when the membership becomes `active`. `keyorix invite list` ends with a reminder of the
+`membership list` command when it shows an `accepted` invitation. (The activation itself was
+run natively through the API; the `open` validation mode, which activates at accept, was not
+run.) To skip the steps
 for one person, use the next route.
 
 **First login of a new member.** After the invitee sets a password, or logs in with a
