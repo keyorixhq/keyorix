@@ -32,8 +32,8 @@
 #      POPULATED target against plain and `--overwrite-existing` restores (rows and the sha256 of
 #      every key file unchanged), then `--overwrite-existing` on an empty target completes.
 #
-# Usage (needs a PostgreSQL the script may fill: two EMPTY databases, URLs in files so
-# the password never travels on a command line):
+# Usage (needs a PostgreSQL the script may fill: THREE empty databases, one URL file each so
+# the password never travels on a command line; the script refuses to start without all three):
 #   MIGRATE_PG_DSN_FILE=a.txt MIGRATE_PG_DSN_FILE2=b.txt MIGRATE_PG_DSN_FILE3=c.txt \
 #     [DRILL_SERVER_BIN=... DRILL_CLI_BIN=...] scripts/migrate/sqlite-to-pg-check.sh
 #   A (target of the migration), B (target of the restart-after-kill leg), C (a
