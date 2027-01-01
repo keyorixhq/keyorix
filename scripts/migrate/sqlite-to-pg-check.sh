@@ -777,6 +777,11 @@ populated_target_legs() {
             if [ -n "$flags" ]; then
                 grep -q -- '--replace-existing-data' "$log" \
                     || { cat "$log" >&2; fail "the --overwrite-existing refusal does not name --replace-existing-data"; }
+            else
+                # a plain restore must be refused BECAUSE the database holds tables (restore_postgres.go
+                # refuseNonEmptyPostgresTarget), not for an unrelated reason such as a bad DSN
+                grep -qE 'already has .* table' "$log" \
+                    || { cat "$log" >&2; fail "the plain-restore refusal does not say the target already has tables (instance $inst)"; }
             fi
             mc "$pop" table-sums >"$DRILL_DIR/pop-after.sums" || fail "table-sums after the refusal"
             cmp -s "$DRILL_DIR/pop-before.sums" "$DRILL_DIR/pop-after.sums" \
