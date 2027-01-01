@@ -1,0 +1,2 @@
+### Changed
+- **`scripts/migrate/sqlite-to-pg-check.sh` now also proves that a PostgreSQL target that already holds a migration refuses both a plain `admin restore` and `--overwrite-existing` alone, from three instances (no keys, other keys, the archive's keys), with every table and the SHA-256 of every key file unchanged.** The script no longer carries its own copy of `totp_fresh` (the per-account one in `scripts/drills/lib.sh` is used), and `scripts/drills/selftest.sh` fails if a script shadows it. `docs/operator/drill-sqlite-to-postgres.md` lists the new leg.
