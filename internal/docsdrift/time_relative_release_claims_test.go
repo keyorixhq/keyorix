@@ -16,7 +16,10 @@ package docsdrift
 //     ("the newest tag, v0.97.0", "(latest: v0.97.0)");
 //   - "vX.Y.Z (the current|latest|newest ...)" and "vX.Y.Z today";
 //   - "in no release yet", "no release yet", "not tagged yet", "not yet released";
-//   - "no published release", "published releases embed no", "no release after vX".
+//   - "no published release", "published releases embed no", "a published
+//     release, which embeds no", "no release after vX".
+//
+// A "> " blockquote marker in the middle of a wrapped phrase is removed first.
 //
 // The unit is one paragraph, list item or table row outside fenced code, so a
 // phrase wrapped over two source lines is still seen.
@@ -57,8 +60,10 @@ var timeRelativeClaims = []timeRelativeClaim{
 	{"version-parenthetical", regexp.MustCompile(`(?i)\bv\d+\.\d+\.\d+ \((?:the )?(?:current|latest|newest)\b`)},
 	{"version-today", regexp.MustCompile(`(?i)\bv\d+\.\d+\.\d+ today\b`)},
 	{"no-release-yet", regexp.MustCompile(`(?i)\b(?:in no|in a|no|any) (?:published )?release yet\b|\bnot tagged yet\b|\bnot yet (?:tagged|released|published)\b`)},
-	{"no-published-release", regexp.MustCompile(`(?i)\bno published release\b|\bpublished releases embed no\b|\bno release after v\d`)},
+	{"no-published-release", regexp.MustCompile(`(?i)\bno published release\b|\bpublished releases embed no\b|\b(?:a|any) published release,? which embeds no\b|\bno release after v\d`)},
 }
+
+var blockquoteMarker = regexp.MustCompile(`(?:^|\s)>+(?:\s|$)`)
 
 // timeRelativeExemptions are repo-relative files the guard skips, each with the
 // reason and what removes the exemption.
@@ -84,8 +89,11 @@ var timeRelativeExemptions = map[string]string{
 func timeRelativeFindings(rel string, units []wordingUnit) []string {
 	var out []string
 	for _, u := range units {
+		// A phrase wrapped inside a blockquote carries a "> " marker in the middle
+		// ("The newest > tag, v0.97.0"); take the markers out before matching.
+		text := blockquoteMarker.ReplaceAllString(u.text, " ")
 		for _, c := range timeRelativeClaims {
-			if m := c.re.FindString(u.text); m != "" {
+			if m := c.re.FindString(text); m != "" {
 				out = append(out, fmt.Sprintf("%s:%d: %q is time-relative (%s): it is false once the next release is published; "+
 					"say \"v0.97.0 and earlier\", \"not in v0.97.0 or earlier\" or \"releases after v0.97.0\"", rel, u.line, m, c.name))
 			}
@@ -173,6 +181,8 @@ func TestTimeRelativeReleaseClaims_Calibration(t *testing.T) {
 		"step was not run on a published release: no release after v0.97.0 has been published",
 		"Caveat (2026-12-02): published releases embed no key, so this does not yet work",
 		"**Not usable with a published release yet.** No published release embeds an update-signing key",
+		"> `bundle verify` below do not yet work on a\n> published release, which embeds no key: [the caveat](x.md).",
+		"> **Check the release first.** This page lives on `main`. The newest\n> tag, v0.97.0 (2026-11-25), has `docs/operations/`",
 	}
 	green := []string{
 		"On v0.97.0 `admin init` shows no recovery key; you create it",
