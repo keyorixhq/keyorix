@@ -225,6 +225,7 @@ func hfRead(p string) (string, bool) {
 func runForceHostile(t testing.TB, p hostile.Program, known []hostile.Known) *hostile.Harness {
 	route := p.Route % hfRoutes
 	p = hostileNoHang(p)
+	ceiling, callTimeout, retries429 := hostileRetry429(p, 6, 0) // 0: the harness default
 	paths := [hfRoutes]string{"/api/v1/compliance/evidence", "/api/v1/compliance/controls.csv", "/api/v1/compliance/crypto-inventory"}
 	cts := [hfRoutes]string{"application/json", "text/csv; charset=utf-8", "application/vnd.cyclonedx+json; version=1.6"}
 	bodies := [hfRoutes][]byte{hfExportBody(), []byte(hfCSV), []byte(hfCBOM)}
@@ -246,7 +247,7 @@ func runForceHostile(t testing.TB, p hostile.Program, known []hostile.Known) *ho
 				return hostile.Resp{Status: 200, CT: cts[route], Body: bodies[route]}
 			},
 		}},
-		Program: p, RequestCeiling: 6, Known: known,
+		Program: p, RequestCeiling: ceiling, CallTimeout: callTimeout, Retries: retries429, Known: known,
 	})
 	t.Setenv("KEYORIX_SERVER", h.URL())
 	t.Setenv("KEYORIX_TOKEN", "hostile-token-hf")
