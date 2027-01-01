@@ -13,7 +13,7 @@ func init() {
 		class: identityPreProof,
 		why:   "self-service reset by email: always answers nil; a blocked or inactive account gets no link, the same effect as an unknown address",
 		proofs: []string{
-			"TestRequestPasswordReset",
+			"TestPreProofPasswordReset_BlockedAnswersLikeUnknown",
 		},
 	})
 }
