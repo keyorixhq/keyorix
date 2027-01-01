@@ -222,6 +222,14 @@ func TestUndeliveredSessionSweep(t *testing.T) {
 	if os.Getenv("KEYORIX_TEST_PG_DSN") != "" {
 		t.Skip("exhaustive sweep runs on SQLite (repo-guards); on Postgres it takes ~8 min, so only the pinned tuples run here")
 	}
+	sweepUndeliveredSessionOps(t)
+}
+
+// sweepUndeliveredSessionOps is the body of TestUndeliveredSessionSweep. It runs
+// on whichever backend the worlds use (SQLite, or Postgres when
+// KEYORIX_TEST_PG_DSN is set), so the Postgres variant shares it.
+func sweepUndeliveredSessionOps(t *testing.T) {
+	t.Helper()
 	ctx := context.Background()
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
 	ref := buildReusableFaultWorld(t, nil)
@@ -341,4 +349,23 @@ func TestUndeliveredSessionSweep(t *testing.T) {
 		t.Logf("%s: %d faults fired (%d %s, %d of them compensated an undelivered session), %d violated oracle (f)",
 			key, fired, cancelled, cancelAfterEffectKind, compensated, violated)
 	}
+}
+
+// TestUndeliveredSessionSweep_Postgres is TestUndeliveredSessionSweep against
+// Postgres worlds (every world a fresh schema, so about 8 minutes). The
+// test-suite legs that carry the DSN cannot afford that on every run, so it
+// runs only when KEYORIX_FAULTOPS_PG_FULL_SWEEP=1 is set as well; without it
+// the pinned tuples (TestUndeliveredSession_PinnedTuplesLeaveNoSession) are the
+// Postgres coverage there.
+func TestUndeliveredSessionSweep_Postgres(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exhaustive sweep; run without -short")
+	}
+	if os.Getenv(pgDSNEnv) == "" {
+		t.Skipf("%s needs PostgreSQL: environment variable %s is not set", t.Name(), pgDSNEnv)
+	}
+	if os.Getenv("KEYORIX_FAULTOPS_PG_FULL_SWEEP") != "1" {
+		t.Skip("the exhaustive sweep takes ~8 min on Postgres; set KEYORIX_FAULTOPS_PG_FULL_SWEEP=1 to run it")
+	}
+	sweepUndeliveredSessionOps(t)
 }

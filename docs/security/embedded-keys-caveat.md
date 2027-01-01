@@ -1,6 +1,6 @@
-# Caveat: published releases embed no update or license key
+# Caveat: v0.97.0 and earlier embed no update or license key
 
-> **As of 2026-12-18:** no published release embeds a key (latest: v0.97.0). The build wiring is done ([#4889](https://github.com/keyorixhq/keyorix/issues/4889), closed); the first release with a key is not tagged yet.
+> **v0.97.0 and earlier embed no key** (checked 2026-12-18). The build wiring is done ([#4889](https://github.com/keyorixhq/keyorix/issues/4889), closed); the first release that embeds a key is the first one this caveat stops applying to.
 
 This is the one place the caveat is worded. Documents that describe update-bundle
 verification (ADR-064) or offline license validation (ADR-065) as working link here

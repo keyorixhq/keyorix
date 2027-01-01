@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/keyorixhq/keyorix/internal/addrbudget"
+	"github.com/keyorixhq/keyorix/internal/admission"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/ratelimitmetrics"
@@ -64,8 +65,14 @@ type grpcRateLimiter struct {
 	requests uint64
 }
 
-func (rl *grpcRateLimiter) intercept(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	if !rl.allow(grpcRateLimitKey(ctx)) {
+func (rl *grpcRateLimiter) intercept(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	key := grpcRateLimitKey(ctx)
+	// A narrowing RPC (revoke, remove; ADR-142) has its own bucket, so a caller
+	// who spent its budget on reads can still revoke.
+	if info != nil && admission.ClassifyGRPC(info.FullMethod) == admission.Narrowing {
+		key += "|narrowing"
+	}
+	if !rl.allow(key) {
 		ratelimitmetrics.Reject(ratelimitmetrics.GRPCPrincipal)
 		return nil, status.Error(codes.ResourceExhausted, "too many requests; slow down")
 	}

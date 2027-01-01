@@ -26,6 +26,9 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/pprof"
+	"sort"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -63,11 +66,12 @@ func settledOpenerGoroutines() int {
 }
 
 // goroutinesBackTo polls until the goroutine count is at most base or the settle
-// deadline passes, and returns the last count with a dump of the live goroutines
+// window passes, and returns the last count with a dump of the live goroutines
 // (grouped by stack, capped) for the failure message: what is still running is
-// what leaked.
-func goroutinesBackTo(base int) (got int, dump string) {
-	deadline := time.Now().Add(failOpenWorldSettle)
+// what leaked. The window is a parameter so TestGoroutinesBackToHelper can
+// exercise the timeout path in milliseconds.
+func goroutinesBackTo(base int, settle time.Duration) (got int, dump string) {
+	deadline := time.Now().Add(settle)
 	for {
 		runtime.GC()
 		got = runtime.NumGoroutine()
@@ -79,14 +83,44 @@ func goroutinesBackTo(base int) (got int, dump string) {
 	if got <= base {
 		return got, ""
 	}
+	return got, rarestStacksFirst()
+}
+
+// rarestStacksFirst dumps the live goroutines grouped by stack with the groups
+// that have the fewest goroutines first, capped. A single stuck goroutine is
+// the one that matters and must not sit behind hundreds of identical stacks
+// (a whole-package run has ~1000 database openers of other tests) that would
+// use up the cap.
+func rarestStacksFirst() string {
 	var buf bytes.Buffer
 	_ = pprof.Lookup("goroutine").WriteTo(&buf, 1)
-	const maxDump = 32 << 10
-	if buf.Len() > maxDump {
-		buf.Truncate(maxDump)
-		buf.WriteString("\n... (truncated)")
+	// The "goroutine profile: total N" header shares a paragraph with the first group.
+	header, rest, _ := strings.Cut(strings.TrimSpace(buf.String()), "\n")
+	groups := strings.Split(rest, "\n\n")
+	// Tests paused in t.Parallel are not leaks and a whole-package run has hundreds
+	// of them, each its own one-goroutine group: list them after everything else.
+	const parkedTestPenalty = 1 << 20
+	count := func(g string) int {
+		n, _, _ := strings.Cut(g, " @")
+		c, _ := strconv.Atoi(n)
+		if strings.Contains(g, "testing.(*T).Parallel") {
+			c += parkedTestPenalty
+		}
+		return c
 	}
-	return got, buf.String()
+	sort.SliceStable(groups, func(i, j int) bool { return count(groups[i]) < count(groups[j]) })
+	const maxDump = 32 << 10
+	var out strings.Builder
+	out.WriteString(header + "\n")
+	for i, g := range groups {
+		if out.Len()+len(g) > maxDump {
+			fmt.Fprintf(&out, "... (%d more stack groups, most common omitted)", len(groups)-i)
+			break
+		}
+		out.WriteString(g)
+		out.WriteString("\n\n")
+	}
+	return out.String()
 }
 
 // settledHeap returns HeapAlloc after three collections.
@@ -119,7 +153,7 @@ func TestFailOpenWorldsCloseTheirDatabases(t *testing.T) {
 	baseHeap := settledHeap()
 	rounds := failOpenWorldRounds
 	build(rounds)
-	got, dump := goroutinesBackTo(base)
+	got, dump := goroutinesBackTo(base, failOpenWorldSettle)
 	gotHeap := settledHeap()
 	t.Logf("%d scenarios x %d rounds: %d goroutines before, %d after; heap %d bytes before, %d after",
 		len(failOpenScenarios), rounds, base, got, baseHeap, gotHeap)

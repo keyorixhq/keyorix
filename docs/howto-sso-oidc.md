@@ -7,10 +7,11 @@ through your OIDC identity provider (IdP)". For SAML 2.0 see
 
 **How this page was checked.** Every step below was run on a Keyorix server built from
 `main` (SQLite) against a throwaway OIDC provider on loopback, driven with curl. The
-refusal texts in the tables are copied from those runs. Two things were **not verified
-against a real IdP**: the claims your IdP sends (`email`, `email_verified`, `groups`)
-and the browser rendering of the page the user lands on, which needs the web UI build.
-Steps that need your IdP's own console say so.
+refusal texts in the tables are copied from those runs. The administrator-tier refusal,
+group and role mapping, and SCIM offboarding (below) were run the same way on SQLite; all
+but SCIM offboarding were repeated on PostgreSQL. Two things were **not verified against a real IdP**: the claims your IdP
+sends (`email`, `email_verified`, `groups`) and the browser rendering of the page the user
+lands on, which needs the web UI build. Steps that need your IdP's own console say so.
 
 ## Prerequisites
 
@@ -177,14 +178,52 @@ where marked *read from code*):
    `auth.sso_bound_elsewhere_refused` and a `SECURITY:` log line are written. Someone with
    the right role must unlink the account first
    (`POST /api/v1/users/{id}/unlink-sso`); then the next sign-in links again.
-6. **Administrator accounts are never bound by email** (*read from code, not run in
-   this walk*): the first link of an admin-tier account by email is refused and
-   `auth.sso_link_admin_refused` is written. Do not plan on email matching to bring an
-   administrator onto SSO; keep admins on password and MFA.
+6. **Administrator accounts are never bound by email.** The first link of an admin-tier
+   account by email is refused with the same text as an unknown user, nothing is bound,
+   and `auth.sso_link_admin_refused` is written. Run: the IdP sent the verified email of
+   the `admin` account, and the callback answered
+   `#error=no Keyorix account matches this SSO identity`. Do not plan on email matching to
+   bring an administrator onto SSO; keep admins on password and MFA.
 
-"Refused" text is deliberately the same for unknown, unverified and bound-elsewhere:
-the user cannot use the login form to learn which accounts exist. Operators read the
-reason from the audit log and the server log.
+"Refused" text is deliberately the same for unknown, unverified, bound-elsewhere and
+administrator accounts: the user cannot use the login form to learn which accounts exist.
+Operators read the reason from the audit log and the server log.
+
+## Groups, roles and SCIM offboarding
+
+Run against a provider with `group_sync: true`, `groups_claim: groups`,
+`group_role_map: {idp-auditors: system_auditor, idp-admins: system_admin}` and
+`scim_offboarding: true`, and a second provider with `auto_provision: true` and
+`default_role: system_auditor`.
+
+- **A mapped group gives the role, dropping it removes the role.** A sign-in with
+  `groups: ["idp-auditors"]` assigned `system_auditor` (`role.assigned`,
+  `auth.sso_roles_synced` `+1/-0`); the next sign-in with `groups: []` removed it
+  (`role.removed`, `+0/-1`). Native group memberships follow the same way
+  (`auth.sso_groups_synced`, `group.member_added` / `group.member_removed`).
+- **A group with no mapping does nothing.** An unmapped group name in the claim changed no
+  role and no membership.
+- **A missing claim changes nothing; an empty list clears.** A token without a `groups`
+  claim left roles and memberships as they were. A token with `groups: []` removed every
+  mapped role and membership.
+- **A mapping to an administrator role is refused.** `idp-admins: system_admin` granted
+  nothing: the sign-in succeeded and the audit row says `1 admin-tier role grant(s)
+  refused (IdP group mapping cannot grant admin)`. The same applies to any role that
+  carries `roles.assign`. Map groups to a non-administrator role such as `system_auditor`
+  or a custom role, and keep administrators on password and MFA.
+- **`default_role` applies to an account created on first sign-in** (`auto_provision`),
+  and to nothing else: the JIT user got `system_auditor` (`auth.sso_jit_provisioned`).
+- **SCIM offboarding.** With `scim_offboarding: true` on the provider, a SCIM
+  `PATCH .../scim/v2/Users/<id>` with `active: false` on an `sso:<provider>:<sub>`
+  account deactivated it (`scim.user_updated`, "SCIM deactivated user ... (sso provider
+  mock, scim_offboarding)"), and the user's next SSO sign-in was refused with the generic
+  `an internal error occurred` text (server log: `account suspended`). The same request
+  for an account of a provider without `scim_offboarding` answered `404`.
+
+Not run here: a real SCIM client (Entra ID or Okta provisioning). SCIM `PUT` and `DELETE`,
+re-activation, and what happens to every credential the user held (sessions, PAT, step-up
+grant, shares, an open audit stream, machine tokens) are in
+[the SCIM offboarding walk](howto-scim-offboarding-walk.md).
 
 ## Troubleshooting
 
@@ -197,7 +236,7 @@ Every message below was produced by a real run. "Fragment" means the text after
 | `This sign-in was not started in this browser. Start it again from the login page.` | Callback opened in a browser that did not start the flow (different browser, cookies blocked, binding cookie expired after 10 minutes, e.g. link opened from a mail client's built-in browser) | Start again from `/auth/sso/<name>/login` in the same browser. The pending attempt is not consumed, so the original browser can still finish. |
 | `invalid or expired login state` | The callback URL was used twice (back button, reload), or took longer than the state lifetime | Start again from the login page. |
 | `missing code or state` | The callback was called without `code` or `state` | The IdP's redirect is wrong; check the redirect URL registered at the IdP. |
-| `an internal error occurred; please try again or contact support if the problem persists` | A token-side failure the server does not show the user. Seen for: ID-token `nonce` mismatch, audience not equal to `client_id`, code already used or invalid (`invalid_grant`), wrong or missing client secret (`invalid_client`) | **Read the server log.** It names the provider and the failed check, for example `Error completing SSO login via provider "corp": id_token nonce mismatch` or `authorization-code exchange failed`. Then: wrong secret, check `KEYORIX_SSO_<NAME>_CLIENT_SECRET` is set in the server's environment and restart; audience, check `client_id`; exchange failed, check the secret and that the redirect URL at the IdP matches exactly. |
+| `an internal error occurred; please try again or contact support if the problem persists` | A token-side failure the server does not show the user. Seen for: ID-token `nonce` mismatch, audience not equal to `client_id`, code already used or invalid (`invalid_grant`), wrong or missing client secret (`invalid_client`), and an account that is suspended or was deactivated by SCIM (log: `account suspended`) | **Read the server log.** It names the provider and the failed check, for example `Error completing SSO login via provider "corp": id_token nonce mismatch` or `authorization-code exchange failed`. Then: wrong secret, check `KEYORIX_SSO_<NAME>_CLIENT_SECRET` is set in the server's environment and restart; audience, check `client_id`; exchange failed, check the secret and that the redirect URL at the IdP matches exactly. |
 | `SSO login failed` | The IdP itself returned an `error` the server does not echo | The IdP's own log. |
 | Login URL answers `400 {"message":"unknown SSO provider"}` | Provider name not in `/auth/sso/providers` (skipped at start, or typo in the URL) | `keyorix-server admin validate` and the table in section 2. |
 | Server exits 78 at start | Config refused, for example an unknown key | The error names the key and line. |
@@ -211,11 +250,12 @@ Notes:
 
 ## What this page does not cover
 
-- Group and role mapping from the IdP (`group_sync`, `groups_claim`, `group_role_map`) and
-  SCIM offboarding (`scim_offboarding`): described in [CONFIGURATION.md](CONFIGURATION.md)
-  (`sso`); **not run in this walk and not verified against a real IdP**.
+- Group and role mapping and SCIM offboarding: run as described in "Groups, roles and SCIM
+  offboarding" above; **not verified against a real IdP or a real SCIM client**. All keys
+  are in [CONFIGURATION.md](CONFIGURATION.md) (`sso`).
 - A real IdP: the flow above ran against a throwaway provider. **Not verified against a real IdP** (Entra ID, Okta, Keycloak, Google Workspace, ...). Their consoles, claim
   names and whether they send `email_verified` differ. **Pending e2e VM.**
 - The private-CA case: [operator/sso-private-ca.md](operator/sso-private-ca.md).
-- PostgreSQL: the walk used SQLite. The SSO code path does not depend on the database
-  type, but it was not run on PostgreSQL here.
+- PostgreSQL: the walk ran on SQLite, and the administrator-tier refusal, group and role
+  mapping and the `default_role` sign-in were repeated on PostgreSQL with the same texts
+  and the same audit rows. SCIM offboarding was run on SQLite only.

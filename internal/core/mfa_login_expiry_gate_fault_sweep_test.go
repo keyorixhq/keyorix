@@ -24,7 +24,9 @@ package core
 //     pre-verdict "unavailable" hold, which costs nothing and releases the slot.
 //
 // Does NOT verify the HTTP status mapping (handlers tests) or the Postgres row
-// locks (the fault is injected through the storage wrapper on SQLite).
+// locks (the fault is injected through the storage wrapper; the _Postgres twins
+// run the same sweep over a migrated Postgres database, which runs the gate's
+// statements on that dialect but not concurrent lock contention).
 
 import (
 	"context"
@@ -82,9 +84,9 @@ type mfaGateWorld struct {
 // policy has a 1-day max age and the password was changed 30 days ago; the
 // account state stays active, so the gate (not the password step) is what moves
 // it.
-func newMFAGateWorld(t *testing.T, e mfaGateEntry, expired bool) *mfaGateWorld {
+func newMFAGateWorld(t *testing.T, mk mfaCoreFactory, e mfaGateEntry, expired bool) *mfaGateWorld {
 	t.Helper()
-	c, db, fixed := newMFATestCore(t)
+	c, db, fixed := mk(t)
 	require.NoError(t, db.AutoMigrate(&models.PendingAuditEvent{}))
 	secret, recovery := activateMFAForTest(t, c, fixed)
 	c.loginLockout = postVerdictParityPolicy
@@ -127,9 +129,9 @@ func (w *mfaGateWorld) attempt(t *testing.T, code string) mfaGateOutcome {
 }
 
 // mfaLoginCalls runs one unfaulted correct login and returns its storage calls.
-func mfaLoginCalls(t *testing.T, e mfaGateEntry, expired bool) []faultstorage.CallRecord {
+func mfaLoginCalls(t *testing.T, mk mfaCoreFactory, e mfaGateEntry, expired bool) []faultstorage.CallRecord {
 	t.Helper()
-	w := newMFAGateWorld(t, e, expired)
+	w := newMFAGateWorld(t, mk, e, expired)
 	fs := faultstorage.NewFaultyStorage(w.c.storage, nil)
 	w.c.storage = fs
 	o := w.attempt(t, w.code)
@@ -151,9 +153,9 @@ type mfaSweepCall struct {
 // mfaSweepCalls returns every call of the expired trace. The gate's run is what
 // the expired trace has that the unexpired one does not: the two must differ by
 // one contiguous insertion.
-func mfaSweepCalls(t *testing.T, e mfaGateEntry) []mfaSweepCall {
+func mfaSweepCalls(t *testing.T, mk mfaCoreFactory, e mfaGateEntry) []mfaSweepCall {
 	t.Helper()
-	expired, plain := mfaLoginCalls(t, e, true), mfaLoginCalls(t, e, false)
+	expired, plain := mfaLoginCalls(t, mk, e, true), mfaLoginCalls(t, mk, e, false)
 	n := len(expired) - len(plain)
 	require.Positive(t, n, "%s: an expired password must add the gate's storage calls to the MFA login", e.name)
 	start := 0
@@ -182,13 +184,26 @@ func mfaSweepCalls(t *testing.T, e mfaGateEntry) []mfaSweepCall {
 
 func TestVerifyMFALogin_ExpiryGateEveryStorageFaultIsDeniedLikeAWrongCodeOrHolds(t *testing.T) {
 	t.Parallel()
+	mfaExpiryGateEveryStorageFault(t, newMFATestCore)
+}
+
+// The same sweep over a migrated Postgres database (skipped without
+// KEYORIX_TEST_PG_DSN).
+func TestVerifyMFALogin_ExpiryGateEveryStorageFaultIsDeniedLikeAWrongCodeOrHolds_Postgres(t *testing.T) {
+	pgTestDSN(t)
+	t.Parallel()
+	mfaExpiryGateEveryStorageFault(t, newMFATestCorePostgresMigrated)
+}
+
+func mfaExpiryGateEveryStorageFault(t *testing.T, mk mfaCoreFactory) {
+	t.Helper()
 
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
 	for _, e := range mfaGateEntries {
 		t.Run(e.name, func(t *testing.T) {
 			t.Parallel()
 
-			cw := newMFAGateWorld(t, e, true)
+			cw := newMFAGateWorld(t, mk, e, true)
 			start := readLockoutState(t, cw.db, 1)
 			require.Equal(t, AccountActive, NormalizeAccountState(reloadUser(t, cw.db).AccountState))
 			wrong := cw.attempt(t, cw.wrong)
@@ -196,12 +211,12 @@ func TestVerifyMFALogin_ExpiryGateEveryStorageFaultIsDeniedLikeAWrongCodeOrHolds
 			require.Nil(t, wrong.panicked)
 			control := wrong.lockout
 
-			for _, g := range mfaSweepCalls(t, e) {
+			for _, g := range mfaSweepCalls(t, mk, e) {
 				for _, kind := range kinds {
 					name := fmt.Sprintf("%s#%d/%s", g.method, g.nth, kind)
 					t.Run(name, func(t *testing.T) {
 						t.Parallel()
-						w := newMFAGateWorld(t, e, true)
+						w := newMFAGateWorld(t, mk, e, true)
 						fs := faultstorage.NewFaultyStorage(w.c.storage, &faultstorage.FaultSpec{
 							Method: g.method, NthCall: g.nth, Kind: kind, Err: errors.New("injected: " + name),
 						})

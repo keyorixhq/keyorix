@@ -56,11 +56,12 @@ A new repo-wide guard, or a change that widens what an existing guard covers:
 `TestGuardRollout_RowsNameAReportingGuard` fails on a malformed row or a row
 whose test does not call `Rollout`.
 
-Not covered, by design: guards in the `operator/` module (it does not depend
-on the root module, so it cannot import `internal/guardrules`; rule 1 is still
-checked there by the calendar guard). Guards in `cli/` can import it, because
-`cli/go.mod` replaces the root module with `../`, and the `cli/cmd` guards
-already call `guardrules.Rollout`. Shell or workflow checks (the CI `exclusion-freshness` job
+Not covered, by design: guards in the `operator/` module (its go.mod has no
+`replace` for the root module, so it cannot import `internal/guardrules`; rule 1
+is still checked there by the calendar guard). Guards in `cli/` can import it,
+because `cli/go.mod` replaces the root module with `../`, and the `cli/cmd`
+guards already call `guardrules.Rollout`. Shell or workflow checks (the CI
+`exclusion-freshness` job
 reads dates in shell; the workflow change moves it to the nightly schedule).
 
 ## Rule 3: no hand edit when an unrelated PR adds a site

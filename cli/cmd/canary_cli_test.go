@@ -27,6 +27,9 @@ import (
 	"github.com/keyorixhq/keyorix/internal/canary"
 )
 
+// canaryRunTimeout bounds one CLI invocation; a run that hits it is a failure, not a clean run.
+var canaryRunTimeout = 20 * time.Second
+
 func canarySeed() uint64 {
 	if v := os.Getenv("CANARY_SEED"); v != "" {
 		if n, err := strconv.ParseUint(v, 10, 64); err == nil {
@@ -176,10 +179,11 @@ func TestCLICanaryStdoutStderr(t *testing.T) {
 			go func() { _ = cmd.Wait(); close(done) }()
 			select {
 			case <-done:
-			case <-time.After(20 * time.Second):
+			case <-time.After(canaryRunTimeout):
 				_ = cmd.Process.Kill()
 				<-done
-				t.Logf("timeout (killed): %s/%s", v.name, sname)
+				// A killed run has no output to scan: counting it as clean would pass vacuously.
+				t.Errorf("timeout (killed): %s/%s produced no scannable output", v.name, sname)
 			}
 			runs++
 			if f := fakes[sname]; f != nil {
@@ -217,6 +221,14 @@ func TestCLICanaryStdoutStderr(t *testing.T) {
 		_ = os.WriteFile(os.Getenv("CANARY_OUT"), b, 0o600)
 	}
 	t.Logf("runs=%d findings=%d expected-echo-hits=%d", runs, len(findings), echoes)
+	// Pin the scope: every vector ran against every server. A shrunken vector list or server map
+	// would otherwise leave "findings=0" true of a smaller test than the one the oracle promises.
+	if want := len(vecs) * len(servers); runs != want {
+		t.Errorf("ran %d CLI invocations, want %d (%d vectors x %d servers)", runs, want, len(vecs), len(servers))
+	}
+	if len(vecs) < 21 || len(servers) < 6 {
+		t.Errorf("canary matrix shrank to %d vectors x %d servers (was 21 x 6): restore it or lower this floor with a reason", len(vecs), len(servers))
+	}
 	for _, f := range findings {
 		t.Errorf("CLI leak candidate: %s", f)
 	}

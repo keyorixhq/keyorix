@@ -247,7 +247,10 @@ The status of every runbook gap, with the command or test that proves it, is in
     signed under a later key epoch, after `rotate-kek`, is listed and not counted). Both refuse,
     writing nothing, a configured directory that is missing or unreadable, an `--anchor-dir` given
     as an empty path, and a configured directory with no anchor while the trail (for `restore`, the
-    archive's) carries `system.audit_anchor_publication_enabled`. After `admin restore
+    archive's) carries `system.audit_anchor_publication_enabled`. Since 2027-01-01 they also refuse a
+    configured directory whose files are all signed under another key version or are not anchors,
+    under the same publication fact, except right after a checkpoint key change while the files are
+    under the replaced key, and except a seal record that fails its signature (refused with that reason). After `admin restore
     --allow-rollback` behind the anchors, the server reads `BROKEN` and `accept-loss
     --first-broken-id <the anchor's head id>` seals exactly the events the anchor certified
     beyond the archive, however many rows were written since the restore: the restore moves the
@@ -594,14 +597,14 @@ The status of every runbook gap, with the command or test that proves it, is in
   - Tracked: ADR-067. Fix trigger: v1.0, the first LTS.
 - **Offline update bundles are not usable with v0.97.0.** The v0.97.0 binaries embed no
   update-signing key, so `keyorix bundle verify` and `bundle import` refuse every
-  bundle. No published release embeds a key yet and no official bundle is published.
+  bundle. v0.97.0 and earlier embed no key and no official bundle exists for them; a later release that embeds one is the first on which this stops applying.
   - Workaround: upgrade an air-gapped install by replacing the binary or image and verifying
     it as in [verifying-releases.md](verifying-releases.md).
   - Tracked: [embedded-keys-caveat.md](../security/embedded-keys-caveat.md) (EMBEDDED-KEY-CAVEAT).
 - **The v0.97.0 CLI shows the typed second-factor code.** `mfa activate` and `mfa stepup`
   show the typed code (TOTP, or a recovery code at `mfa stepup`) on screen. Hidden on `main`.
   - Workaround: none in v0.97.0.
-  - Tracked: CLI-PROMPT-ECHO-1 (fixed on `main`, in no release yet).
+  - Tracked: CLI-PROMPT-ECHO-1 (fixed on `main`, not in v0.97.0 or earlier).
 
 ## Fixed: no longer limitations
 
@@ -630,8 +633,8 @@ the key files and passphrase from before `admin encryption rotate-kek` started a
 and its epoch did not change), signed a checkpoint and verification state under the old audit key,
 and left `audit verify` `BROKEN` on every replica of the new key set with a sticky alarm. Fixed by
 [#5040](https://github.com/keyorixhq/keyorix/pull/5040), merged 2026-12-03: the database records a
-KEK epoch and a server on another KEK refuses to start. **It is on `main` and in no release yet**:
-`git tag --contains 6069a6524` is empty and the newest tag, v0.97.0, does not contain it. On v0.97.0
+KEK epoch and a server on another KEK refuses to start. **It is on `main`, not in v0.97.0 or earlier**:
+`git tag --contains 6069a6524` does not list v0.97.0 or any tag before it. On v0.97.0
 and older the old behaviour stands; the workaround there is to copy the new key files and the new
 passphrase to **every** replica before any of them starts, and to delete the old ones. The refusal
 text and the operator step are in [key-rotation-runbook.md](key-rotation-runbook.md) section 6.3.
@@ -648,10 +651,10 @@ plus recovery key, two different names) now puts a modified row back from a copy
 hash equals the hash a signed artifact certified, keeps the modified bytes in a signed repair
 record, and checkpoints resume. The chain then reads `REPAIRED` (`verify-audit` exit 5), never
 valid ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 7, option 4). **It is on
-`main` and in no release yet.** A modified row with no surviving original copy, or no signed
+`main`, not in v0.97.0 or earlier.** A modified row with no surviving original copy, or no signed
 artifact certifying its original hash, still stays `BROKEN`; a restart of the chain with a signed
 break marker for that case is [ADR-134](../adr-134-audit-segment-restart.md) (accepted
-2026-12-22). **Built on `main` and in no release yet: `admin audit restart-chain` (offline; without
+2026-12-22). **Built on `main`, not in v0.97.0 or earlier: `admin audit restart-chain` (offline; without
 `--confirm` it plans and writes nothing, `--confirm --plan <digest>` writes the restart, `--resume-seal
 <digest>` completes one that stopped part way), the `RESTARTED` verdict (`verify-audit` exit 7), the
 online status `restarted`, the `kind="restart"` seal-record metric label and the D7 notice (next
@@ -671,4 +674,4 @@ and `TestRepairRow_OriginalSources` (`server/admin`) and `TestRepairRow_CrashAtE
 (`internal/core`), each on SQLite and PostgreSQL, and `scripts/drills/repair-row.sh`.
 
 **A restarted chain's notice is on the audit list, search, exports, the web page, `keyorix audit logs|search|export`, gRPC `GetAuditLogs` and `StreamAuditLogs` and the evidence pack only.**
-One notice per response names the closed, broken segments ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 3e); there is no per-row flag. On the gRPC stream it is a response header sent once before the first event, so a client that reads only the messages does not see it. It is not in SIEM delivery, the secret audit trail (`GET /api/v1/secrets/{id}/audit`), project activity, the RBAC audit log (REST or gRPC) or the dashboard activity feed, which return the same rows without it. A `# <notice>` first line in `audit/export.csv` breaks a parser that expects the header on line 1. The evidence pack names the closed segments but does not carry the restart records themselves (`seals[]`). Only `admin audit restart-chain --confirm` writes a restart record, and it is in no release yet, so no response carries the notice in a released deployment today.
+One notice per response names the closed, broken segments ([audit-chain-break-runbook.md](audit-chain-break-runbook.md) section 3e); there is no per-row flag. On the gRPC stream it is a response header sent once before the first event, so a client that reads only the messages does not see it. It is not in SIEM delivery, the secret audit trail (`GET /api/v1/secrets/{id}/audit`), project activity, the RBAC audit log (REST or gRPC) or the dashboard activity feed, which return the same rows without it. A `# <notice>` first line in `audit/export.csv` breaks a parser that expects the header on line 1. The evidence pack names the closed segments but does not carry the restart records themselves (`seals[]`). Only `admin audit restart-chain --confirm` writes a restart record, and it is not in v0.97.0 or earlier, so no response of those releases carries the notice.
