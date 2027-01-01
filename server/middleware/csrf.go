@@ -43,6 +43,9 @@ type CSRFProtection struct {
 	// csrfKeyringRetryAfterHang; tests shorten them.
 	loadTimeout    time.Duration
 	retryAfterHang time.Duration
+	// loadStarted, when set, runs first in the load goroutine; a test blocks in it
+	// to make the goroutine start late, as a loaded scheduler does.
+	loadStarted func()
 
 	loadMu   sync.Mutex
 	loading  *csrfRingLoad // the load in flight, nil when none
@@ -125,6 +128,9 @@ func (p *CSRFProtection) joinLoad(ctx context.Context) *csrfRingLoad {
 // load reads the ring for l and publishes the result before releasing its
 // waiters.
 func (p *CSRFProtection) load(ctx context.Context, l *csrfRingLoad, timeout time.Duration) {
+	if p.loadStarted != nil {
+		p.loadStarted()
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// IssueCookie loads the ring after a login handler has created the session,
