@@ -11,6 +11,7 @@
 package statemap
 
 import (
+	"fmt"
 	"os"
 	"strings"
 )
@@ -33,7 +34,10 @@ func LoadOverrides(path string) (map[string]Override, error) {
 		return nil, err
 	}
 	out := map[string]Override{}
+	firstLine := map[string]int{}
+	lineNo := 0
 	for line := range strings.SplitSeq(string(data), "\n") {
+		lineNo++
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -41,7 +45,12 @@ func LoadOverrides(path string) (map[string]Override, error) {
 		if len(fields) < 4 {
 			continue
 		}
-		out[fields[0]+"\t"+fields[1]] = Override{Class: fields[2], Reason: fields[3]}
+		key := fields[0] + "\t" + fields[1]
+		if first, dup := firstLine[key]; dup {
+			return nil, fmt.Errorf("%s: duplicate override for %s %q on lines %d and %d", path, fields[0], fields[1], first, lineNo)
+		}
+		firstLine[key] = lineNo
+		out[key] = Override{Class: fields[2], Reason: fields[3]}
 	}
 	return out, nil
 }
