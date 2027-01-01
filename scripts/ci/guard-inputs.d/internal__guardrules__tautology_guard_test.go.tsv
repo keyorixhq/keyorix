@@ -1,0 +1,1 @@
+internal/guardrules/tautology_guard_test.go	operator/**/*.go	repo-root walk over every .go file (all modules)

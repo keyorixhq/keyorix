@@ -32,7 +32,7 @@ var tautologyExempt = map[string]string{}
 // example `if err != nil { ... }` mutated to `if false && err != nil { ... }`,
 // or an entry-hash comparison mutated to `... != e.EntryHash && false`), and
 // both gosec v2.20.0 and Semgrep 1.190.0 (p/golang + p/security-audit) scored
-// 0 on the whole sample (docs/BACKLOG.md, ENG-11, 2027-01-01).
+// 0 on the whole sample (ENG-11, 2027-01-01).
 //
 // This is not scoped to "looks like an injected bug": a feature flag wired
 // to `&& false` for a paused rollout, or a debug bypass left behind as
