@@ -6,7 +6,8 @@ const config = getEnvConfig();
 
 // Public axios instance for the credential-delivery setup flow (ADR-028). These
 // endpoints are unauthenticated — the bearer is the single-use setup token in the
-// URL / request body, not a session — so no Authorization header is attached.
+// request body, not a session — so no Authorization header is attached. The token
+// never goes into a request path or query: the link carries it in the fragment.
 const client = axios.create({
     baseURL: config.API_BASE_URL,
     timeout: config.API_TIMEOUT,
@@ -35,9 +36,9 @@ export const setupService = {
      */
     async describe(token: string): Promise<SetupTokenInfo> {
         try {
-            const response: AxiosResponse<ApiResponse<SetupTokenInfo>> = await client.get(
-                `/auth/setup/${encodeURIComponent(token)}`
-            );
+            const response: AxiosResponse<ApiResponse<SetupTokenInfo>> = await client.post('/auth/setup/describe', {
+                token,
+            });
             return response.data.data;
         } catch (error) {
             throw new Error(messageFromError(error, 'This setup link is no longer valid'), { cause: error });

@@ -104,20 +104,20 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/setup/{token}": {
+    "/auth/setup/describe": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
          * Describe a single-use setup token without consuming it
-         * @description Return non-sensitive metadata about a setup token (purpose, email) without consuming it.
+         * @description Return non-sensitive metadata about a setup token (purpose, email) without consuming it. The token is sent in the body; the setup link carries it in the URL fragment (<base_url>/setup#<token>), never in a path or query.
          */
-        get: operations["authGetSetupToken"];
-        put?: never;
-        post?: never;
+        post: operations["authDescribeSetup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7212,16 +7212,20 @@ export interface operations {
             400: components["responses"]["Error"];
         };
     };
-    authGetSetupToken: {
+    authDescribeSetup: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                token: string;
-            };
+            path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
         responses: {
             /** @description Non-sensitive description of the setup token */
             200: {
@@ -7239,6 +7243,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["Error"];
             /** @description The setup link is no longer valid (unknown/expired/used) */
             410: {
                 headers: {

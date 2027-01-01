@@ -131,7 +131,7 @@ var skipList = map[string]string{
 	// (server/http/handlers/auth_*_test.go).
 	"POST /auth/password-reset": "requires an out-of-band emailed reset token this driver cannot receive",
 	"POST /auth/setup/consume":  "requires an out-of-band admin-issued setup token/link this driver cannot receive through this flow (user create in this driver goes through POST /api/v1/users directly, not the setup-token invite path)",
-	"GET /auth/setup/{token}":   "see setup/consume above",
+	"POST /auth/setup/describe": "see setup/consume above",
 
 	// risk-exceptions approve enforces dual control (approver must be a
 	// DIFFERENT system.write holder than the creator, internal/core's
