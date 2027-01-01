@@ -500,7 +500,7 @@ so that rows written from then on are certified again. The chain is then **resta
 the closed segment stays broken and its rows are not verified. The record is HMAC-signed with the
 checkpoint key, like every record in `audit_seals`.
 
-**What is built today, and what is not.** All of it is on `main` and in no release yet.
+**What is built today, and what is not.** All of it is on `main`; none of it is in v0.97.0 or earlier.
 `keyorix-server admin audit restart-chain` (section 7, option 5) verifies and prints the plan and
 its digest without `--confirm`; `--confirm --plan <digest>` writes the restart, and
 `--resume-seal <digest>` completes one that stopped part way. Built with it: the `RESTARTED`
@@ -969,8 +969,8 @@ after the break is not notarised: decide soon.
 
 5. **Restart the chain in a new segment** (`keyorix-server admin audit restart-chain`, [ADR-134](../adr-134-audit-segment-restart.md)).
    For a break caused by modified rows with **no** surviving original and no signed artifact that
-   certifies their original hash, where options 1 to 4 do not apply. **On `main`, in no release
-   yet:** without `--confirm` it plans and writes nothing; `--confirm --plan <digest>` writes the
+   certifies their original hash, where options 1 to 4 do not apply. **On `main`, not in v0.97.0
+   or earlier:** without `--confirm` it plans and writes nothing; `--confirm --plan <digest>` writes the
    restart (section 3e). Run it with the server stopped:
 
    ```sh
@@ -1113,7 +1113,7 @@ after the break is not notarised: decide soon.
   options 1 and 2 of section 7 (ADR draft §5.5; sealing forged content in place was rejected).
   `system.audit_*` control events are not repaired by any command. The way forward for these
   cases is the segment restart (section 7, option 5, [ADR-134](../adr-134-audit-segment-restart.md)):
-  **on `main`, in no release yet**: until a release carries it, such a chain stays `BROKEN` and the
+  **on `main`, not in v0.97.0 or earlier**: on a binary without it, such a chain stays `BROKEN` and the
   ways forward remain options 1 and 2.
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
   own tooling: this runbook uses file copies and `pg_dump`. `admin backup` does not check the

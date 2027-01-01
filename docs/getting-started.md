@@ -47,8 +47,8 @@ export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
 ./keyorix-server admin init
 ```
 
-On v0.97.0 (the current `latest` release) `admin init` shows no recovery key; you create it
-with `rotate` below. Builds newer than v0.97.0 end `admin init` on a terminal with the admin
+On v0.97.0 `admin init` shows no recovery key; you create it
+with `rotate` below. Builds newer than v0.97.0 (releases after it, and `main`) end `admin init` on a terminal with the admin
 recovery key screen: finish it before you paste the next lines, or they are read as answers to
 it, and skip `rotate` below, which would replace that key. Then:
 
@@ -61,7 +61,7 @@ it, and skip `rotate` below, which would replace that key. Then:
 ./keyorix-server admin recovery-key rotate --recovery-key-file /media/usb/keyorix-recovery-key.txt
 ```
 
-On v0.97.0 (the current `latest` release) that flag does not exist. Run the plain command on a
+On v0.97.0 and earlier that flag does not exist. Run the plain command on a
 terminal instead, and save the key it prints once:
 
 ```bash
