@@ -103,9 +103,12 @@ func TestListProjectMemberships_StateAndEmail_MAF1(t *testing.T) {
 func TestListProjectMemberships_StaleCarriesFields_MAF1(t *testing.T) {
 	t.Parallel()
 	w := newMAFWorld(t)
-	u := w.member(t, "maf-stale", "invited")
-	require.NoError(t, w.db.Model(&models.ProjectMembership{}).Where("user_id = ?", u.ID).
-		Update("invited_at", time.Now().UTC().Add(-10*24*time.Hour)).Error)
+	u := &models.User{Username: "maf-stale", UsernameFolded: "maf-stale", Email: "maf-stale@example.com", EmailFolded: "maf-stale@example.com", AccountState: "active"}
+	require.NoError(t, w.db.Create(u).Error)
+	require.NoError(t, w.db.Create(&models.ProjectMembership{
+		ProjectID: w.projectID, UserID: u.ID, Role: "viewer", State: "invited", InvitedBy: 1,
+		InvitedAt: time.Now().UTC().Add(-10 * 24 * time.Hour),
+	}).Error)
 
 	got := rows(t, w.get(t, "/?stale=true", w.h.ListProjectMemberships, 1), "memberships")
 	require.Len(t, got, 1)
