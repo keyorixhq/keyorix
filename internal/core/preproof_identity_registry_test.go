@@ -180,6 +180,7 @@ func checkPreProofIdentityEntryPoints(files []string, rel func(string) string, t
 
 // preProofProofTestFiles returns the test files a proof may live in: the
 // *_test.go files of internal/core and internal/core/coretests.
+// dir-listing-ok: lists the TEST files of internal/core and internal/core/coretests where a proof may live, not core's sources
 func preProofProofTestFiles(t *testing.T) []string {
 	t.Helper()
 	root := srcpath.RepoRoot()
