@@ -1,0 +1,2 @@
+### Added
+- **`docs/howto-sso-oidc.md`: a how-to for signing in with an OIDC identity provider.** It was written from a run against a throwaway provider on loopback: the minimal `sso:` block with the callback URL to register, a misspelled key refused at start, `admin validate` lines for a skipped provider, how a sign-in picks or creates the Keyorix account, that SSO users still owe MFA enrolment under `require_mfa`, and a troubleshooting table with the refusal text for each failure. It is linked from `docs/README.md` and `docs/getting-started.md`.
