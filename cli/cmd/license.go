@@ -43,10 +43,12 @@ var (
 	licenseInstallDest       string
 	licenseInstallDeployment string
 	licenseInstallGraceHours int
+	licenseInstallServerConf string
 
 	licenseStatusFile       string
 	licenseStatusDeployment string
 	licenseStatusGraceHours int
+	licenseStatusServerConf string
 )
 
 var licenseInstallCmd = &cobra.Command{
@@ -69,7 +71,11 @@ expiring soon (still granting), or when no token is given (the community baselin
 This command reads no server state, so it judges the token by this host's clock alone. The
 server also checks the clock against the latest time it has recorded and grants nothing
 while the clock is more than a day behind it; that check is not made here, and the server's
-startup log line is authoritative.`,
+startup log line is authoritative.
+
+The grace period after the license's end date is the server's when the server's config file
+is passed with --server-config (its license.grace_hours, and its license.deployment_id when
+--deployment-id is not given); otherwise --grace-hours, default 14 days.`,
 	SilenceUsage: true,
 	RunE:         runLicenseStatus,
 }
@@ -78,11 +84,13 @@ func init() {
 	licenseInstallCmd.Flags().StringVar(&licenseInstallDest, "dest", "", "path to store the validated license token (required)")
 	licenseInstallCmd.Flags().StringVar(&licenseInstallDeployment, "deployment-id", "", "this deployment's id, to check a bound license")
 	licenseInstallCmd.Flags().IntVar(&licenseInstallGraceHours, "grace-hours", 0, graceHoursUsage)
+	licenseInstallCmd.Flags().StringVar(&licenseInstallServerConf, "server-config", "", serverConfigUsage)
 	_ = licenseInstallCmd.MarkFlagRequired("dest")
 
 	licenseStatusCmd.Flags().StringVar(&licenseStatusFile, "license", "", "license token file to evaluate")
 	licenseStatusCmd.Flags().StringVar(&licenseStatusDeployment, "deployment-id", "", "this deployment's id, to check a bound license")
 	licenseStatusCmd.Flags().IntVar(&licenseStatusGraceHours, "grace-hours", 0, graceHoursUsage)
+	licenseStatusCmd.Flags().StringVar(&licenseStatusServerConf, "server-config", "", serverConfigUsage)
 
 	licenseCmd.AddCommand(licenseInstallCmd)
 	licenseCmd.AddCommand(licenseStatusCmd)
@@ -105,7 +113,11 @@ func runLicenseInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("load trusted keys: %w", err)
 	}
-	st := licenseverify.Evaluate(token, reg, licenseInstallDeployment, time.Now().UTC(), graceOf(licenseInstallGraceHours))
+	deployment, grace, err := licenseJudgement(cmd, licenseInstallServerConf, licenseInstallDeployment, licenseInstallGraceHours)
+	if err != nil {
+		return err
+	}
+	st := licenseverify.Evaluate(token, reg, deployment, time.Now().UTC(), grace)
 	// Fail-safe: an expired or none-state license still installs (a later renewal activates
 	// it), but never store an invalid token: unparseable, forged, bound to another
 	// deployment, or issued after this host's clock (fix the clock, then install).
@@ -133,7 +145,11 @@ func runLicenseStatus(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("load trusted keys: %w", err)
 	}
-	st := licenseverify.Evaluate(token, reg, licenseStatusDeployment, time.Now().UTC(), graceOf(licenseStatusGraceHours))
+	deployment, grace, err := licenseJudgement(cmd, licenseStatusServerConf, licenseStatusDeployment, licenseStatusGraceHours)
+	if err != nil {
+		return err
+	}
+	st := licenseverify.Evaluate(token, reg, deployment, time.Now().UTC(), grace)
 	printLicenseStatus(st)
 	return licenseStatusError(st)
 }
@@ -186,6 +202,31 @@ var graceHoursUsage = fmt.Sprintf("post-expiry grace window in hours (default 33
 
 func graceOf(hours int) time.Duration {
 	return licenseverify.GraceFromHours(hours) // the server's conversion (F5)
+}
+
+const serverConfigUsage = "the server's config file: judge with its license.grace_hours and, without --deployment-id, its license.deployment_id (not with --grace-hours)"
+
+// licenseJudgement is the deployment id and grace `license install/status` judge with
+// (LICENSE-TAILS-1). With --server-config they are read as `bundle import` reads them
+// (serverConfigLicense, deploymentFor); an unreadable named file is an error, never the
+// default. --grace-hours together with --server-config is an error: one of the two would be
+// ignored without notice.
+func licenseJudgement(cmd *cobra.Command, serverConf, deploymentFlag string, graceHours int) (string, time.Duration, error) {
+	if serverConf == "" {
+		return deploymentFlag, graceOf(graceHours), nil
+	}
+	if cmd.Flags().Changed("grace-hours") {
+		return "", 0, usageErrorf("pass either --grace-hours or --server-config, not both: --server-config already supplies license.grace_hours")
+	}
+	conf, err := serverConfigLicense(serverConf)
+	if err != nil {
+		return "", 0, err
+	}
+	deployment, err := deploymentFor(deploymentFlag, conf)
+	if err != nil {
+		return "", 0, err
+	}
+	return deployment, conf.Grace, nil
 }
 
 // writeLicenseFileNoFollow atomically replaces path with data: it writes a 0600 temp file

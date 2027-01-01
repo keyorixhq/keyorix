@@ -1,0 +1,8 @@
+// A committed stand-in for web/src/pages/integrations/sdksContent.ts: a create into the default environment followed by run --env production.
+export const CLI_COMMANDS = {
+    login: 'keyorix login --server https://your-server:8080 --username admin',
+    createAndRun:
+        'keyorix secret create --name db-password --from-file ./db-password.txt\n' +
+        'keyorix run --env production --var DATABASE_URL=db-password -- node app.js',
+};
+// Create a secret from a file (or add --interactive for a hidden prompt) and run your app with it

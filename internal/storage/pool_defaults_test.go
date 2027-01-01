@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -19,6 +18,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/storage/models"
 	sqlite "github.com/keyorixhq/keyorix/internal/storage/sqlitedialect"
 	"github.com/keyorixhq/keyorix/internal/storage/store"
+	"github.com/keyorixhq/keyorix/internal/testutil/logsink"
 	"github.com/keyorixhq/keyorix/internal/testutil/pgdsn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,7 +107,7 @@ func TestWarnPostgresPoolHeadroom_ReadsTheRealServerLimits(t *testing.T) {
 	require.NoError(t, db.Raw("SELECT current_setting('max_connections')::int").Scan(&maxConn).Error)
 
 	capture := func(cfg *config.DatabaseConfig) string {
-		var buf bytes.Buffer
+		var buf logsink.Sink
 		prev := log.Writer()
 		log.SetOutput(&buf)
 		defer log.SetOutput(prev)

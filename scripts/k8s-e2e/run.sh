@@ -13,11 +13,9 @@
 # k8s-hardening-check` in this same directory's sibling checks) catch none of
 # these; only driving the real objects on a real API server does.
 #
-# MANUAL target only (not run in CI by default -- a nightly scheduled workflow
-# running this was proposed but not added, since it's outside this session's
-# owned paths (.github/workflows/**) -- see `make k8s-e2e`. Needs Docker + a
-# kind cluster and takes several minutes, dominated by image builds and
-# waiting out real reconcile intervals.
+# Run nightly by .github/workflows/k8s-e2e-nightly.yml and by hand with
+# `make k8s-e2e`. Needs Docker + a kind cluster and takes several minutes,
+# dominated by image builds and waiting out real reconcile intervals.
 #
 # Flow (each phase is independently idempotent -- delete-then-recreate its own
 # namespace(s) at the top of the phase, not just at cleanup):
@@ -51,6 +49,10 @@
 #      upgrades leave Secret/certs/pods untouched; a Secret missing a key fails
 #      the upgrade naming it, with no PEM in the error. Runs right after image
 #      load (before J1); `KEYORIX_K8S_E2E_ONLY=j6` runs just this journey.
+#   J7 -- two server replicas in Secret mode: runs scripts/k8s-e2e/multi-replica-secret.sh
+#      on this cluster (cross-replica read, DEK rotation, rolling restart, a replica
+#      killed under writes, verify-audit). Runs last, after the J1-J6 namespaces are
+#      removed; `KEYORIX_K8S_E2E_ONLY=j7` runs just this journey.
 #   8. Clean up every namespace/release this script created. The kind cluster
 #      itself is left running (fast re-runs) unless KEYORIX_K8S_E2E_KEEP_CLUSTER=0.
 set -euo pipefail
@@ -106,8 +108,13 @@ else
 fi
 kubectl config use-context "kind-${CLUSTER_NAME}" >/dev/null
 
-if [ "$ONLY" = "j6" ]; then
-    log "Building images (tag :$IMAGE_TAG) -- server, web (KEYORIX_K8S_E2E_ONLY=j6)"
+case "$ONLY" in
+    ""|j6|j7) ;;
+    *) fail "KEYORIX_K8S_E2E_ONLY='$ONLY' is not a journey that can run alone (use j6, j7 or leave it empty)" ;;
+esac
+
+if [ "$ONLY" = "j6" ] || [ "$ONLY" = "j7" ]; then
+    log "Building images (tag :$IMAGE_TAG) -- server, web (KEYORIX_K8S_E2E_ONLY=$ONLY)"
     docker build -q -t "keyorix-server:${IMAGE_TAG}" -f "$REPO_ROOT/server/Dockerfile" "$REPO_ROOT" >/dev/null
     docker build -q -t "keyorix-web:${IMAGE_TAG}" -f "$REPO_ROOT/web/Dockerfile" "$REPO_ROOT/web" >/dev/null
     log "Loading images into $CLUSTER_NAME"
@@ -235,6 +242,32 @@ $(diff "$d/state0" "$d/state$n" | head -20)"
     diff -q "$d/state0" "$d/state3" >/dev/null || fail "J6: failed upgrade changed the running release"
     log "J6: missing-key upgrade failed as expected ('$msg'), no secret content in the error, release untouched"
 }
+
+# ============================================================================
+# J7 -- two server replicas in Secret mode (HA-SECRET-KEYS-1). Runs
+# scripts/k8s-e2e/multi-replica-secret.sh unchanged as a child process, on this
+# cluster, with the images this run already built and loaded (PREBUILT=1), so it
+# builds nothing and does not delete the cluster (KEEP_CLUSTER=1; run.sh owns
+# that decision). The script builds its own server binary and CLI, creates its
+# own namespace (kmrs) and removes it on exit. It prints no key material.
+# KEYORIX_K8S_E2E_ONLY=j7 runs just this journey.
+# ============================================================================
+j7_run() {
+    log "J7: two replicas in Secret mode (scripts/k8s-e2e/multi-replica-secret.sh) on cluster $CLUSTER_NAME"
+    KEYORIX_KMRS_CLUSTER="$CLUSTER_NAME" KEYORIX_KMRS_KEEP_CLUSTER=1 \
+        KEYORIX_KMRS_IMAGE_TAG="$IMAGE_TAG" KEYORIX_KMRS_PREBUILT=1 \
+        "$REPO_ROOT/scripts/k8s-e2e/multi-replica-secret.sh" \
+        || fail "J7: multi-replica-secret.sh failed (its own message is above)"
+    log "J7: two-replica Secret-mode walk OK"
+}
+
+if [ "$ONLY" = "j7" ]; then
+    j7_run
+    echo ""
+    echo "K8S E2E PASSED (J7 only)"
+    exit 0
+fi
+
 j6_run
 
 if [ "$ONLY" = "j6" ]; then
@@ -629,5 +662,14 @@ GOT="$(kubectl -n "$J5_TARGET_NS" get secret db-creds -o jsonpath='{.data.DB_PAS
 [ "$GOT" = "k8s-e2e-eso-value" ] || fail "ESO-synced value mismatch: got '$GOT'"
 log "J5: ESO webhook sync OK"
 
+# J7 starts a second PostgreSQL and two server replicas on the same single-node
+# cluster: remove the J1-J6 namespaces and wait, so the runner is not holding
+# five releases while it does.
+log "J7: removing the J1-J6 namespaces to free the cluster"
+for ns in "${NS_PREFIX}-j6" "${NS_PREFIX}-j1" "${NS_PREFIX}-j2" "${NS_PREFIX}-j3" "${NS_PREFIX}-j3-target" "${NS_PREFIX}-j4" "${NS_PREFIX}-j5" "${NS_PREFIX}-j5-target" "${NS_PREFIX}-eso"; do
+    kubectl delete namespace "$ns" --wait=true --ignore-not-found >/dev/null 2>&1 || true
+done
+j7_run
+
 echo ""
-echo "K8S E2E PASSED (J1-J6)"
+echo "K8S E2E PASSED (J1-J7)"
