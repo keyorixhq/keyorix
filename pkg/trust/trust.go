@@ -282,7 +282,7 @@ func (r *KeyRegistry) verifyAlg(purpose Purpose, keyID, alg string, message, sig
 		if now.Before(floor) {
 			judgedAt := "the time floor " + floor.Format(time.RFC3339)
 			if atSet {
-				judgedAt = floor.Format(time.RFC3339) + ", the time what it signed is judged at"
+				judgedAt = floor.Format(time.RFC3339) + ", the time the signed content is judged at"
 			}
 			atFloor = fmt.Sprintf(" (judged at %s: this host's clock reads earlier, it may have been set back)", judgedAt)
 		}

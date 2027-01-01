@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -78,10 +79,18 @@ func TestWireLicense_BundleDestUnverifiedKeepsBuildFloor(t *testing.T) {
 	tok, reg := grantingLicence(t)
 	forged := t.TempDir()
 	writeImportRecord(t, trust.NewRegistry(), forged, time.Now().Add(365*24*time.Hour)) // signed by a key reg does not trust
+	// A FIFO where the record should be must not hang the boot: open(2) on it would wait for a writer.
+	fifo := t.TempDir()
+	require.NoError(t, syscall.Mkfifo(filepath.Join(fifo, ".keyorix-manifest.signed"), 0o600))
+	// A record far larger than any real one is refused, not buffered.
+	huge := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(huge, ".keyorix-manifest.signed"), make([]byte, 5<<20), 0o600))
 	for name, dest := range map[string]string{
 		"missing dir": filepath.Join(t.TempDir(), "absent"),
 		"no record":   t.TempDir(),
 		"forged":      forged,
+		"fifo record": fifo,
+		"huge record": huge,
 	} {
 		t.Run(name, func(t *testing.T) {
 			useOldBuildFloor(t)
@@ -89,7 +98,17 @@ func TestWireLicense_BundleDestUnverifiedKeepsBuildFloor(t *testing.T) {
 			cfg.License.DeploymentID = "dep-1"
 			cfg.License.BundleDest = dest
 			var gate interface{ HasFeature(string) bool }
-			out := captureLicenseLog(t, func() { gate = buildLicenseGate(cfg, tok, reg) })
+			var out string
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				out = captureLicenseLog(t, func() { gate = buildLicenseGate(cfg, tok, reg) })
+			}()
+			select {
+			case <-done:
+			case <-time.After(30 * time.Second):
+				t.Fatal("buildLicenseGate still blocked after 30s: the record read hangs the boot")
+			}
 			assert.True(t, gate.HasFeature(licenseverify.FeatureBilling), "an unverified record raises nothing")
 			assert.Contains(t, out, "WARNING: license.bundle_dest")
 			assert.Contains(t, out, "the build date of this binary")

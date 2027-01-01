@@ -23,7 +23,7 @@ func TestVerifySetAt_JudgedAtLaterTime(t *testing.T) {
 
 	_, err = r.VerifySetAt(PurposeUpdate, msg, set, floorDay)
 	require.ErrorIs(t, err, ErrKeyExpired)
-	require.Contains(t, err.Error(), "2027-03-01T00:00:00Z, the time what it signed is judged at")
+	require.Contains(t, err.Error(), "2027-03-01T00:00:00Z, the time the signed content is judged at")
 	require.Contains(t, err.Error(), "set back")
 
 	// at never lowers the floor, and the floor keeps its own wording when it is the later one.
