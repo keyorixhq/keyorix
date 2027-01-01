@@ -300,3 +300,29 @@ func TestGCPServiceAccount_NoCheckRedirect_FollowsRedirect(t *testing.T) {
 	defer mu.Unlock()
 	assert.Equal(t, 1, hits, "the redirect target is contacted when the guard is absent")
 }
+
+// Negative control for ..._TimesOutOnSilentPeer: a client without the timeout is still blocked
+// on the silent peer after the deadline the test sets. The wait is bounded (the request is
+// cancelled and the handler released before the test returns), so it cannot hang CI.
+func TestGCPServiceAccount_NoTimeout_HangsOnSilentPeer(t *testing.T) {
+	release := make(chan struct{})
+	fake := &gcpFakeIAM{listBody: func(http.ResponseWriter) { <-release }}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := gcpUnguardedListKeys(ctx, t, srv.URL, 0, func(*http.Client) {})
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		t.Fatalf("a client without a timeout returned %v; it must still be waiting on the silent peer", err)
+	case <-time.After(1 * time.Second):
+		// still blocked well past the 200ms the guarded test's client is allowed
+	}
+}
