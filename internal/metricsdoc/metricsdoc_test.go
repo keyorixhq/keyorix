@@ -68,7 +68,9 @@ var boundedLabels = map[string]string{
 	"group":     "closed set: TLS key-exchange group mapped by tlsmetrics.GroupName (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256, P-384, P-521, none, other)",
 	"op":        "closed set: encrypt, decrypt",
 	"provider":  "KEK provider type normalised to the 9 known provider names plus `other` (encryption.providerLabel)",
-	"reason":    "closed enum documented in the metric help (unreachable/timeout/server_error)",
+	"reason":    "closed enum documented in the metric help (unreachable/timeout/server_error, admission timeout/queue_full)",
+	"class":     "closed set of ADR-142 admission classes (admission.Class: normal, export, narrowing, emergency)",
+	"transport": "closed set: http, grpc (admission.Transport)",
 	"lock":      "closed set of advisory-lock kinds (config.lockLossKinds plus `other`), listed in the metric help",
 }
 

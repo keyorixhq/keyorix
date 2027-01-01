@@ -1,1 +1,0 @@
-TestEverySessionIssuingOpIsCancelSwept	server/faultops	#6361	new guard: every opCatalog op that writes a session (fault-free run calls CreateSession/RotateSession or adds a sessions row with a new ID) must be in sessionIssuingOps, so oracle (f) and the cancel-after-effect kind run on it; report-only on pull requests until the first green nightly on main.
