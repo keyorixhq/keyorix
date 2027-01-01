@@ -89,7 +89,7 @@ func main() {
 	}
 	n := nd.Fd()
 	_ = ioctl(n, 0xab04, 0)
-	for _, c := range [][2]uintptr{{0xab01, sec}, {0xab07, uintptr(*size << 20 / sec)}, {0xab00, uintptr(sp[0])}, {0xab0a, 1 | 4 | 8}} {
+	for _, c := range [][2]uintptr{{0xab01, sec}, {0xab07, uintptr(*size << 20 / sec)}, {0xab00, uintptr(sp[0])}, {0xab0a, 1 | 4 | 8}} { // #nosec G115 -- the sector count of the operator's own -mb flag
 		if err := ioctl(n, c[0], c[1]); err != nil {
 			die("ioctl", fmt.Sprintf("%#x", c[0]), err)
 		}
@@ -113,7 +113,7 @@ func main() {
 			d.saveAll()
 			kept = un
 		} else {
-			r := rand.New(rand.NewSource(*seed))
+			r := rand.New(rand.NewSource(*seed)) // #nosec G404 -- picks which sectors survive, must repeat for a seed; nothing secret
 			for k, b := range d.cache {
 				if r.Float64() < *keep {
 					if r.Float64() < *tear {
@@ -166,7 +166,7 @@ func main() {
 		}
 		fua := binary.BigEndian.Uint16(h[4:])&1 != 0
 		typ := binary.BigEndian.Uint16(h[6:])
-		off, ln := int64(binary.BigEndian.Uint64(h[16:])), int(binary.BigEndian.Uint32(h[24:]))
+		off, ln := int64(binary.BigEndian.Uint64(h[16:])), int(binary.BigEndian.Uint32(h[24:])) // #nosec G115 -- a request from the kernel, inside the size set above
 		out := make([]byte, 16)
 		binary.BigEndian.PutUint32(out, 0x67446698)
 		copy(out[8:], h[8:16])

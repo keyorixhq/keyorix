@@ -18,10 +18,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/binary"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -39,11 +39,8 @@ func die(what string, err error) {
 // body is 400 bytes derived from i.
 func body(i int64) []byte {
 	var b []byte
-	for k := range int64(13) {
-		var s [16]byte
-		binary.LittleEndian.PutUint64(s[:], uint64(i))
-		binary.LittleEndian.PutUint64(s[8:], uint64(k))
-		h := sha256.Sum256(s[:])
+	for k := range 13 {
+		h := sha256.Sum256(fmt.Appendf(nil, "%d/%d", i, k))
 		b = append(b, h[:]...)
 	}
 	return b[:400]
@@ -115,7 +112,7 @@ func main() {
 	db := open(*path, *mode, *fd)
 	switch os.Args[1] {
 	case "write":
-		f, err := os.Create(*acks)
+		f, err := os.Create(filepath.Clean(*acks)) // #nosec G703 -- the operator's own -acks flag to this hand-run test tool, no remote input
 		die("acks", err)
 		create(db)
 		for i := int64(1); ; i++ {
@@ -139,7 +136,7 @@ func main() {
 		slices.Sort(lat)
 		fmt.Printf("fdatasync=%v p50=%.2f p99=%.2f mean=%.2f\n", sqlite.FdatasyncEnabled(), float64(lat[*n/2].Microseconds())/1e3, float64(lat[*n*99/100].Microseconds())/1e3, float64(el.Microseconds())/1e3/float64(*n))
 	case "verify":
-		f, err := os.Open(*acks)
+		f, err := os.Open(filepath.Clean(*acks)) // #nosec G703 -- the operator's own -acks flag to this hand-run test tool, no remote input
 		die("acks", err)
 		var last int64
 		for s := bufio.NewScanner(f); s.Scan(); {
