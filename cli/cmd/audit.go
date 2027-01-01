@@ -366,7 +366,7 @@ func runAuditExport(cmd *cobra.Command, _ []string) error {
 	if auditExportSince != "" {
 		t, err := time.Parse(time.RFC3339, auditExportSince)
 		if err != nil {
-			return fmt.Errorf("invalid --since %q (want RFC3339, e.g. 2026-06-01T00:00:00Z): %w", auditExportSince, err)
+			return fmt.Errorf("invalid --since %q (want RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ): %w", auditExportSince, err)
 		}
 		sinceTime = &t
 	}
@@ -781,14 +781,14 @@ func runAuditLogs(cmd *cobra.Command, _ []string) error {
 	if auditLogSince != "" {
 		t, err := time.Parse(time.RFC3339, auditLogSince)
 		if err != nil {
-			return fmt.Errorf("invalid --since %q (want RFC3339, e.g. 2026-06-01T00:00:00Z): %w", auditLogSince, err)
+			return fmt.Errorf("invalid --since %q (want RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ): %w", auditLogSince, err)
 		}
 		params.StartTime = &t
 	}
 	if auditLogUntil != "" {
 		t, err := time.Parse(time.RFC3339, auditLogUntil)
 		if err != nil {
-			return fmt.Errorf("invalid --until %q (want RFC3339, e.g. 2026-06-01T00:00:00Z): %w", auditLogUntil, err)
+			return fmt.Errorf("invalid --until %q (want RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ): %w", auditLogUntil, err)
 		}
 		params.EndTime = &t
 	}
@@ -1003,14 +1003,14 @@ func runAuditSearch(cmd *cobra.Command, _ []string) error {
 	if auditSearchSince != "" {
 		t, err := time.Parse(time.RFC3339, auditSearchSince)
 		if err != nil {
-			return fmt.Errorf("invalid --since %q (want RFC3339, e.g. 2026-06-01T00:00:00Z): %w", auditSearchSince, err)
+			return fmt.Errorf("invalid --since %q (want RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ): %w", auditSearchSince, err)
 		}
 		params.Since = &t
 	}
 	if auditSearchUntil != "" {
 		t, err := time.Parse(time.RFC3339, auditSearchUntil)
 		if err != nil {
-			return fmt.Errorf("invalid --until %q (want RFC3339, e.g. 2026-06-01T00:00:00Z): %w", auditSearchUntil, err)
+			return fmt.Errorf("invalid --until %q (want RFC3339, e.g. YYYY-MM-DDTHH:MM:SSZ): %w", auditSearchUntil, err)
 		}
 		params.Until = &t
 	}
