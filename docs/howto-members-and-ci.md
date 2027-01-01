@@ -122,8 +122,9 @@ active` (HTTP 409), and the error names the next valid action. The same steps ar
 provisioned**, then **Activate — grants project role**). Both need the `roles.assign`
 permission on the project, which a project admin has. The role from the invitation is granted
 when the membership becomes `active`. `keyorix invite list` ends with a reminder of the
-`membership list` command when it shows an `accepted` invitation. (The activation itself was
-run natively through the API; the `open` validation mode, which activates at accept, was not
+`membership list` command when it shows an `accepted` invitation. (Run natively against a SQLite
+server in `allowlist` mode: `list`, one step at a time, `--through`, the 409 and an unknown user;
+the email-link accept step and the `open` validation mode, which activates at accept, were not
 run.) To skip the steps
 for one person, use the next route.
 
