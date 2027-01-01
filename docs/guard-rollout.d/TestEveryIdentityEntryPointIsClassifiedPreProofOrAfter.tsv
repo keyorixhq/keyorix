@@ -1,0 +1,1 @@
+TestEveryIdentityEntryPointIsClassifiedPreProofOrAfter	internal/core	#6509	new registry guard over core-family identifier lookups (ACCOUNT-ORACLE-SWEEP-1); report-only until its first green nightly on main
