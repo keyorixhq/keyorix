@@ -101,10 +101,6 @@ func kinColdChild(t *testing.T, idxStr string) {
 		t.Fatalf("bad %s=%q", kinColdChildEnv, idxStr)
 	}
 	sd := seeds[idx]
-	budget, err := kinBudgetFor(sd.schema)
-	if err != nil {
-		t.Fatalf("load committed budget: %v", err)
-	}
 	if os.Getenv(kinColdWarmEnv) == "1" {
 		kinWarm()
 	}
@@ -113,6 +109,10 @@ func kinColdChild(t *testing.T, idxStr string) {
 	if s == nil || json.Unmarshal(sd.instance, &inst) != nil {
 		fmt.Printf("KINCOLD fired=false mallocs=0 (seed not decodable)\n")
 		return
+	}
+	budget, err := kinBudgetFor(s)
+	if err != nil {
+		t.Fatalf("load committed budget: %v", err)
 	}
 	p := resguard.New(t, resguard.Options{SampleEvery: 1})
 	cost := p.Measure(len(sd.schema)+len(sd.instance), func() { _ = s.VisitJSON(inst) })

@@ -116,7 +116,7 @@ func kinSeeds() []kinSeed {
 		{[]byte(`true`), []byte(`123`)},
 		// cold-start cost: a pattern naming an unknown unicode property costs ~205 mallocs
 		// the first time it fails in a process and ~14 afterwards (see kinWarm). Must
-		// stay AFTER the benign prefix (benignKinCosts uses kinSeeds()[:13]).
+		// stay AFTER the benign prefix (benignKinCosts uses kinSeeds()[:kinBenignSeedCount]).
 		{[]byte(`{"type":"string","pattern":"\\p{Foo}"}`), []byte(`"x"`)},
 		{[]byte(`{"type":"string","pattern":"\\p{Greek}+"}`), []byte(`"x"`)},
 	}
@@ -209,10 +209,13 @@ func TestKinOracles_RedGreen(t *testing.T) {
 // benignKinCosts measures VisitJSON over the Keyorix-shaped benign schemas for
 // calibration. Excludes the explosion/deep-nesting probes (those are the shapes the
 // budget must flag, not learn as normal).
+// kinBenignSeedCount is the number of leading kinSeeds that are the benign calibration set.
+const kinBenignSeedCount = 13
+
 func benignKinCosts(tb testing.TB) []resguard.Cost {
 	tb.Helper()
 	kinWarm()
-	benign := kinSeeds()[:13] // the Keyorix-shaped + composition seeds, before the probes
+	benign := kinSeeds()[:kinBenignSeedCount] // the Keyorix-shaped + composition seeds, before the probes
 	var costs []resguard.Cost
 	for range 4 {
 		for _, sd := range benign {

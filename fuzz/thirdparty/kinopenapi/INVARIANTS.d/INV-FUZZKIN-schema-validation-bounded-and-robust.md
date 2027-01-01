@@ -16,14 +16,16 @@
   invalid instances. The budget must also hold for the first input of a fresh fuzz worker:
   `kinWarm` pays kin's one-time first-error cost unmetered, and
   `TestKinSeedsFirstInputWithinBudgetInFreshProcess` measures every seed as the first call
-  of its own process (red without the warm-up, green with it). A schema nested 32 or more
-  brackets deep is judged by its own absolute ceiling (`testdata/resguard-kinopenapi-deepnest.json`,
+  of its own process (red without the warm-up, green with it). A schema whose decoded
+  composition (allOf, anyOf, oneOf, not, items, properties, additionalProperties) nests 16 or
+  more levels deep is judged by its own absolute ceiling (`testdata/resguard-kinopenapi-deepnest.json`,
   calibrated on nested allOf/oneOf chains that reject the instance, up to the depth the 8 KiB
-  schema bound allows), because the benign per-byte slope is calibrated on shallow seeds and
+  schema bound allows; brackets in enum, default, example, extensions or strings do not count,
+  so padding cannot select it), because the benign per-byte slope is calibrated on shallow seeds and
   that class costs more per byte; `TestKinDeepNestFailingInstanceWithinBudget` shows the benign
   ceiling trips on the shape and the deep one does not, and `TestKinDeepNestBudgetSelection`
   keeps every benign seed on the tight budget and proves the deep one still fires on a gross
-  spike. Does NOT verify: semantic schema equality (only kin's own marshal
+  spike. Does NOT verify: amplification below the 681-level ceiling on a real 16 to 680 level chain (the deep ceiling is one absolute value, not scaled by depth), semantic schema equality (only kin's own marshal
   fixed point), cross-document `$ref` resolution (standalone-schema decode does not
   resolve refs), format-assertion correctness (default VisitJSON does not enforce
   formats unless registered), or anything with an attacker-controlled SCHEMA (none exists

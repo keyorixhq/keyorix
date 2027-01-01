@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
+
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/resguard"
 )
 
@@ -18,16 +20,17 @@ import (
 // ceiling of 1070; 681 levels, the deepest the 8 KiB schema bound allows, about 16
 // thousand mallocs and 50 MB against a benign-slope ceiling of about 10 thousand
 // mallocs). The cost is bounded by the harness schema bound, so this class gets its own
-// budget, applied only to schemas nested at least kinDeepNestMinDepth deep.
+// budget, applied only to schemas whose decoded composition nests at least kinDeepNestMinDepth deep.
 // Calibrating the one budget on these seeds instead would make its floor (p99 of the
 // absolute values) the 50 MB worst case for every input, including a 5-byte schema.
 const (
 	deepNestBudgetPath = "testdata/resguard-kinopenapi-deepnest.json"
 
-	// kinDeepNestMinDepth is the JSON nesting depth (brackets, not schema levels; one
-	// allOf level is two) from which a schema is judged by the deep-nesting budget.
-	// Every benign seed is far below it (TestKinDeepNestBudgetSelection).
-	kinDeepNestMinDepth = 32
+	// kinDeepNestMinDepth is the composition depth (kinCompositionDepth, schema levels of
+	// the decoded schema) from which a schema is judged by the deep-nesting budget: the
+	// depth of the smallest deep seed. Every benign seed is far below it
+	// (TestKinDeepNestBudgetSelection).
+	kinDeepNestMinDepth = 16
 )
 
 // kinMaxNestLevels is the deepest allOf/oneOf chain that fits maxSchemaBytes.
@@ -59,39 +62,46 @@ func kinDeepNestSeeds() []kinSeed {
 	}
 }
 
-// schemaNestDepth is the deepest {/[ nesting in b, skipping string contents. It is
-// a selector, not a validator: malformed input just yields some number.
-func schemaNestDepth(b []byte) int {
-	depth, deepest := 0, 0
-	inStr, esc := false, false
-	for _, c := range b {
-		switch {
-		case inStr:
-			switch {
-			case esc:
-				esc = false
-			case c == '\\':
-				esc = true
-			case c == '"':
-				inStr = false
-			}
-		case c == '"':
-			inStr = true
-		case c == '{' || c == '[':
-			depth++
-			deepest = max(deepest, depth)
-		case c == '}' || c == ']':
-			depth--
+// kinCompositionDepth is the deepest chain of schema levels below s (allOf, anyOf,
+// oneOf, not, items, properties, additionalProperties), read from the DECODED schema.
+// Bytes that decode to a non-schema value (enum, default, example, x- extensions, string
+// contents) add nothing, so padding cannot raise it. Nil-safe; the cap only bounds the
+// walk on a pathological value graph (the harness bound allows kinMaxNestLevels).
+func kinCompositionDepth(s *openapi3.Schema) int {
+	return kinSchemaDepth(s, 0)
+}
+
+const kinDepthCap = 4096
+
+func kinSchemaDepth(s *openapi3.Schema, at int) int {
+	if s == nil || at >= kinDepthCap {
+		return 0
+	}
+	deepest := 0
+	visit := func(r *openapi3.SchemaRef) {
+		if r != nil && r.Value != nil {
+			deepest = max(deepest, 1+kinSchemaDepth(r.Value, at+1))
 		}
+	}
+	for _, group := range []openapi3.SchemaRefs{s.AllOf, s.AnyOf, s.OneOf} {
+		for _, r := range group {
+			visit(r)
+		}
+	}
+	visit(s.Not)
+	visit(s.Items)
+	visit(s.AdditionalProperties.Schema)
+	for _, r := range s.Properties {
+		visit(r)
 	}
 	return deepest
 }
 
-// kinBudgetFor returns the budget that judges a schema: the deep-nesting budget for a
-// schema nested kinDeepNestMinDepth or more, the benign budget otherwise. A missing
+// kinBudgetFor returns the budget that judges a decoded schema: the deep-nesting budget
+// from kinDeepNestMinDepth composition levels, the benign budget otherwise. A missing
 // file is an error, never a silent fall back to no ceiling.
-func kinBudgetFor(schema []byte) (resguard.Budget, error) {
-	if schemaNestDepth(schema) >= kinDeepNestMinDepth {
+func kinBudgetFor(s *openapi3.Schema) (resguard.Budget, error) {
+	if kinCompositionDepth(s) >= kinDeepNestMinDepth {
 		return loadDeepNestBudget()
 	}
 	return loadBenignBudget()
@@ -137,7 +147,10 @@ func deepNestBudget(tb testing.TB) resguard.Budget {
 }
 
 // TestKinDeepNestCalibrate regenerates the committed deep-nesting budget under
-// RESGUARD_CALIBRATE=1 (on linux, like the benign one: the meter backend differs).
+// RESGUARD_CALIBRATE=1. The committed file was generated on darwin ("platform":
+// "unsupported"); the ceilings are absolute, alloc_bytes and mallocs come from the same
+// runtime counters on linux (rig 1125 mallocs against local 1123 on the 64-level seed),
+// and the factor-4 headroom covers that gap. Regenerate it on a linux rig if the seeds change.
 func TestKinDeepNestCalibrate(t *testing.T) {
 	b := deepNestBudget(t)
 	for _, m := range []string{"alloc_bytes", "mallocs"} {
@@ -158,10 +171,17 @@ func TestKinDeepNestCalibrate(t *testing.T) {
 // budget, every deep-nesting seed gets the deep one, and a deep budget still fires on a
 // gross spike.
 func TestKinDeepNestBudgetSelection(t *testing.T) {
+	depthOf := func(schema []byte) int {
+		s := parseSchema(schema)
+		if s == nil {
+			t.Fatalf("schema of %d bytes must decode", len(schema))
+		}
+		return kinCompositionDepth(s)
+	}
 	deep := map[string]bool{}
 	for _, sd := range kinDeepNestSeeds() {
 		deep[string(sd.schema)] = true
-		if d := schemaNestDepth(sd.schema); d < kinDeepNestMinDepth {
+		if d := depthOf(sd.schema); d < kinDeepNestMinDepth {
 			t.Errorf("deep-nesting seed of %d bytes has depth %d < %d", len(sd.schema), d, kinDeepNestMinDepth)
 		}
 	}
@@ -169,18 +189,47 @@ func TestKinDeepNestBudgetSelection(t *testing.T) {
 		if deep[string(sd.schema)] {
 			continue
 		}
-		d := schemaNestDepth(sd.schema)
+		s := parseSchema(sd.schema)
+		if s == nil {
+			continue
+		}
 		// nestedAllOf(64) and nestedObject(64) are probes that pass either way; only the
 		// small Keyorix-shaped seeds must never be routed to the looser budget.
-		if i < 13 && d >= kinDeepNestMinDepth {
+		if d := kinCompositionDepth(s); i < kinBenignSeedCount && d >= kinDeepNestMinDepth {
 			t.Errorf("benign seed %d (depth %d) would use the deep-nesting budget", i, d)
 		}
 	}
-	shallow, err := kinBudgetFor([]byte(`{"type":"string"}`))
-	if err != nil || shallow.Target != "kin_visitjson" {
-		t.Fatalf("a shallow schema must use the benign budget, got %q (err=%v)", shallow.Target, err)
+	budgetTarget := func(schema []byte) string {
+		s := parseSchema(schema)
+		if s == nil {
+			t.Fatalf("schema %s must decode", schema)
+		}
+		b, err := kinBudgetFor(s)
+		if err != nil {
+			t.Fatalf("budget for %s: %v", schema, err)
+		}
+		return b.Target
 	}
-	deepB, err := kinBudgetFor(nestedComposition("allOf", 64))
+	// Bytes that are not schema levels must not raise the depth: brackets inside enum,
+	// default, example, an x- extension or a string add no validation work.
+	pad := strings.Repeat("[", 32) + strings.Repeat("]", 32)
+	for name, schema := range map[string]string{
+		"shallow":       `{"type":"string"}`,
+		"enum pad":      `{"type":"string","pattern":"^a+$","enum":[` + pad + `]}`,
+		"default pad":   `{"type":"string","default":` + pad + `}`,
+		"example pad":   `{"type":"string","example":` + pad + `}`,
+		"extension pad": `{"type":"string","pattern":"^a+$","x-pad":` + pad + `}`,
+		"string pad":    `{"type":"string","description":"` + pad + `"}`,
+	} {
+		if got := budgetTarget([]byte(schema)); got != "kin_visitjson" {
+			t.Errorf("%s: want the benign budget, got %q", name, got)
+		}
+	}
+	// A real chain below the threshold stays on the benign budget too.
+	if got := budgetTarget(nestedComposition("allOf", kinDeepNestMinDepth-1)); got != "kin_visitjson" {
+		t.Errorf("%d-level schema: want the benign budget, got %q", kinDeepNestMinDepth-1, got)
+	}
+	deepB, err := kinBudgetFor(parseSchema(nestedComposition("allOf", 64)))
 	if err != nil || deepB.Target != "kin_visitjson_deepnest" {
 		t.Fatalf("a 64-level schema must use the deep-nesting budget, got %q (err=%v)", deepB.Target, err)
 	}
@@ -227,7 +276,7 @@ func TestKinDeepNestFailingInstanceWithinBudget(t *testing.T) {
 	for _, kw := range []string{"allOf", "oneOf"} {
 		for _, n := range []int{16, 32, 64, 128, 256, 512, kinMaxNestLevels} {
 			schema := nestedComposition(kw, n)
-			b, err := kinBudgetFor(schema)
+			b, err := kinBudgetFor(parseSchema(schema))
 			if err != nil {
 				t.Fatalf("budget for %s x%d: %v", kw, n, err)
 			}

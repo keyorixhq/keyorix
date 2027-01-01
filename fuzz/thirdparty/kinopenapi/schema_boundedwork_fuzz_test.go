@@ -150,6 +150,8 @@ func FuzzOpenAPISchemaBoundedWork(f *testing.F) {
 		// for the alloc/mallocs ceiling.
 		var cost resguard.Cost
 		var measured bool
+		var budget resguard.Budget
+		var budgetErr error
 		var rt roundTripResult
 		started := time.Now()
 		fuzzutil.Guard(t.Fatalf, "kin schema decode+visit+roundtrip", func() {
@@ -161,6 +163,7 @@ func FuzzOpenAPISchemaBoundedWork(f *testing.F) {
 			if err := json.Unmarshal(instanceJSON, &inst); err != nil {
 				return
 			}
+			budget, budgetErr = kinBudgetFor(s)
 			cost = p.Measure(len(schemaJSON)+len(instanceJSON), func() {
 				_ = s.VisitJSON(inst)
 			})
@@ -173,12 +176,11 @@ func FuzzOpenAPISchemaBoundedWork(f *testing.F) {
 			resguard.FeedCoverage(cost)
 			if haveBudget {
 				// Benign ceiling, or the deep-nesting one for a deeply nested schema
-				// (kin_deepnest_test.go). A missing file is a failure, not a free pass.
-				b, err := kinBudgetFor(schemaJSON)
-				if err != nil {
-					t.Fatalf("load committed budget for a %d-byte schema: %v", len(schemaJSON), err)
+				// (kin_deepnest_test.go, chosen by the decoded composition depth). A missing file is a failure, not a free pass.
+				if budgetErr != nil {
+					t.Fatalf("load committed budget for a %d-byte schema: %v", len(schemaJSON), budgetErr)
 				}
-				b.Check(t.Fatalf, cost)
+				budget.Check(t.Fatalf, cost)
 			}
 			assertRoundTrip(t, rt)
 			// O-KIN-2b (superlinear wall): the whole decode+visit+roundtrip on a
