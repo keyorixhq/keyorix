@@ -247,7 +247,10 @@ The status of every runbook gap, with the command or test that proves it, is in
     signed under a later key epoch, after `rotate-kek`, is listed and not counted). Both refuse,
     writing nothing, a configured directory that is missing or unreadable, an `--anchor-dir` given
     as an empty path, and a configured directory with no anchor while the trail (for `restore`, the
-    archive's) carries `system.audit_anchor_publication_enabled`. After `admin restore
+    archive's) carries `system.audit_anchor_publication_enabled`. Since 2027-01-01 they also refuse a
+    configured directory whose files are all signed under another key version or are not anchors,
+    under the same publication fact, except right after a checkpoint key change while the files are
+    under the replaced key, and except a seal record that fails its signature (refused with that reason). After `admin restore
     --allow-rollback` behind the anchors, the server reads `BROKEN` and `accept-loss
     --first-broken-id <the anchor's head id>` seals exactly the events the anchor certified
     beyond the archive, however many rows were written since the restore: the restore moves the

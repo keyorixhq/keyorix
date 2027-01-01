@@ -19,6 +19,7 @@ import (
 	"golang.org/x/oauth2"
 	iamcredentials "google.golang.org/api/iamcredentials/v1"
 	"google.golang.org/api/option"
+	htransport "google.golang.org/api/transport/http"
 )
 
 // The GCP dynamic backend built its IAM Credentials client with iamcredentials.NewService(ctx),
@@ -205,10 +206,23 @@ func TestGCPEngine_HardenedClient_TimesOutOnSilentPeer(t *testing.T) {
 }
 
 // Negative control: the client the backend used before (iamcredentials.NewService with the SDK
-// default HTTP client; only the endpoint and the token source swapped in) follows the redirect
-// and accepts the oversized and the inflated reply, so the tests above fail for the reason they
+// default HTTP client; only the endpoint and the token source swapped in) accepts the oversized
+// and the inflated reply and has no client timeout, so the tests above fail for the reason they
 // claim (the hardened client), not because the fake server or the decoder refuses anyway.
-func TestGCPEngine_SDKDefaultClient_FollowsRedirectsAndReadsWithoutLimit(t *testing.T) {
+//
+// There is no redirect leg: from cloud.google.com/go/auth v0.24.6 ("Disable redirection by
+// default for created http clients") the SDK default client refuses redirects itself (it answers
+// "got HTTP response code 307"), so a redirect no longer separates the default client from the
+// hardened one. TestGCPEngine_HardenedClient_RefusesRedirects still pins the engine's own
+// behaviour; it simply has no control any more. The two legs kept here were verified against
+// auth v0.24.8 / api v0.319.0 (default client Timeout 0, whole body read) and v0.24.5.
+func TestGCPEngine_SDKDefaultClient_ReadsWithoutLimitAndHasNoTimeout(t *testing.T) {
+	// The SDK default client is built by htransport.NewClient, the constructor NewService calls.
+	ts := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: gcpDynTestCaller, TokenType: "Bearer"})
+	sdkClient, _, err := htransport.NewClient(context.Background(), option.WithTokenSource(ts))
+	require.NoError(t, err)
+	assert.Zero(t, sdkClient.Timeout, "the SDK default client has no timeout")
+
 	defaultEngine := func(url string) *GCPEngine {
 		svc, err := iamcredentials.NewService(context.Background(),
 			option.WithEndpoint(url+"/"),
@@ -217,17 +231,9 @@ func TestGCPEngine_SDKDefaultClient_FollowsRedirectsAndReadsWithoutLimit(t *test
 		return &GCPEngine{minter: &realGCPMinter{svc: svc}}
 	}
 
-	reply, hits := gcpDynRedirect(t)
-	redir := httptest.NewServer(&gcpFakeIAMCredentials{reply: reply})
-	defer redir.Close()
-	cred, _, err := defaultEngine(redir.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
-	require.NoError(t, err, "the SDK default client follows the redirect")
-	assert.Equal(t, "ya29.from-redirect-target", cred.Fields["access_token"])
-	assert.Equal(t, 1, hits())
-
 	big := httptest.NewServer(&gcpFakeIAMCredentials{reply: gcpDynOversized(3 << 20)})
 	defer big.Close()
-	cred, _, err = defaultEngine(big.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
+	cred, _, err := defaultEngine(big.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
 	require.NoError(t, err, "the SDK default client reads a body over the cap")
 	assert.Len(t, cred.Fields["access_token"], 3<<20)
 
