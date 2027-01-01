@@ -42,8 +42,10 @@ package core
 // valid login state; conditional on the state read; recording (this provider,
 // subject) and external id "sso:<this provider>:<subject>" when the external id was
 // empty or an sso: value, otherwise the bare SCIM external id unchanged; with its
-// auth.sso_linked row. Production binds a suspended or inactive unowned account
-// before the login gate refuses it; that is allowed. A login refused because the
+// auth.sso_linked row. An account that may not sign in (inactive, or a suspended,
+// deprovisioned, blank or unknown state) is never bound (SSO-SUSPENDED-LINK-1): an
+// unowned one is refused with exactly SSOMsgNoAccountMatches, the unknown-identity
+// text, and an auth.sso_login_refused row. A login refused because the
 // matched account is owned by another identity answers exactly
 // SSOMsgNoAccountMatches and writes an auth.sso_bound_elsewhere_refused row. With
 // AutoProvision off, no account may be created, so any session is for an existing
@@ -274,6 +276,13 @@ func (o samlLinkOwner) is(sub string) bool {
 	return o.set && o.prov == samlLinkProvider && o.subj == sub
 }
 
+// samlLinkVictimMaySignIn is the login gate as the specification states it: an
+// active account in a state that may sign in; a blank or unknown state fails closed.
+func samlLinkVictimMaySignIn(in samlLinkIn) bool {
+	return in.victimLive && slices.Contains([]string{AccountActive, AccountPendingFirstLogin, AccountPasswordResetRequired},
+		strings.TrimSpace(in.victimState))
+}
+
 // samlLinkVerdict is the oracle; "" means no violation. relay is the callback's
 // RelayState.
 func samlLinkVerdict(in samlLinkIn, relay string, obs samlLinkObs) string {
@@ -288,9 +297,9 @@ func samlLinkVerdict(in samlLinkIn, relay string, obs samlLinkObs) string {
 
 	// The bind is checked on every outcome: resolveSSOUser refuses a login whose
 	// re-read does not show the identity as owner, so a wrong bind usually ends in a
-	// refusal and no session. At most one bind is allowed; a suspended or inactive
-	// unowned account is still bound before the login gate refuses it (production
-	// behaviour), so the account's state is not a precondition here.
+	// refusal and no session. At most one bind is allowed, and never onto an account
+	// that may not sign in (SSO-SUSPENDED-LINK-1; main bound it before the login gate
+	// refused it, leaving the identity bound to a suspended account).
 	if len(obs.binds) > 1 {
 		return "more than one SSO owner bind for one assertion"
 	}
@@ -298,6 +307,9 @@ func samlLinkVerdict(in samlLinkIn, relay string, obs samlLinkObs) string {
 		if b.id != samlLinkVictimID || !validState || !in.trust || in.email != samlLinkVictimEm ||
 			!victimOwner.bindable(in.sub) || subjectNamesBound {
 			return "SSO owner bound outside the verified-email route of an unowned account"
+		}
+		if !samlLinkVictimMaySignIn(in) {
+			return "SSO owner bound to an account that may not sign in"
 		}
 		if b.from != (storage.SSOOwnerBinding{Provider: in.victimProv, Subject: in.victimSubj, ExternalID: in.victimExt}) {
 			return "SSO owner bind not conditional on the state it read"
@@ -332,6 +344,18 @@ func samlLinkVerdict(in samlLinkIn, relay string, obs samlLinkObs) string {
 		boundElsewhere := validState && in.trust && in.email == samlLinkBoundEm && !subjectNamesBound &&
 			!subjectNamesVictim && !boundOwner.enteredByEmail(in.sub)
 		legacyElsewhere := validState && victimLegacyNamed && !victimOwner.is(in.sub)
+		// An unowned account that may not sign in, matched by its verified email, is
+		// refused as if no account held the address, and the attempt is audited.
+		victimInactive := validState && in.trust && in.email == samlLinkVictimEm && strings.TrimSpace(in.sub) != "" &&
+			!victimOwner.set && !subjectNamesBound && !samlLinkVictimMaySignIn(in)
+		if victimInactive {
+			if obs.errText != SSOMsgNoAccountMatches {
+				return "email link of an account that may not sign in refused with another text than the unknown-identity one: " + obs.errText
+			}
+			if !slices.Contains(obs.audits, EventSSOLoginRefused) {
+				return "email link of an account that may not sign in refused without its audit row"
+			}
+		}
 		if victimElsewhere || boundElsewhere || legacyElsewhere {
 			if obs.errText != SSOMsgNoAccountMatches {
 				return "login to an account owned by another SSO identity refused with another text: " + obs.errText
@@ -365,8 +389,7 @@ func samlLinkVerdict(in samlLinkIn, relay string, obs samlLinkObs) string {
 	switch obs.sessionUser {
 	case samlLinkVictimID:
 		owner, email = victimOwner, samlLinkVictimEm
-		if !in.victimLive || !slices.Contains([]string{AccountActive, AccountPendingFirstLogin, AccountPasswordResetRequired},
-			strings.TrimSpace(in.victimState)) {
+		if !samlLinkVictimMaySignIn(in) {
 			return "session minted for a suspended or inactive account"
 		}
 	case samlLinkBoundID:
@@ -580,7 +603,37 @@ func TestSAMLLinkOracle_RedProof(t *testing.T) {
 	refused := samlLinkObs{parseIDs: []string{samlLinkNonce}, consumed: []string{samlLinkRelay},
 		binds: []samlLinkBind{bindS}, audits: []string{EventSSOLinked}}
 	if msg := samlLinkVerdict(base, samlLinkRelay, refused); msg != "" {
-		t.Fatalf("oracle flags a correct bind on a refused login (suspended account case): %s", msg)
+		t.Fatalf("oracle flags a correct bind on a refused login: %s", msg)
+	}
+	// The refusal main gave an unowned suspended or inactive account: bound, then
+	// refused with the generic text. SSO-SUSPENDED-LINK-1 forbids both halves.
+	mainInactive := samlLinkObs{parseIDs: []string{samlLinkNonce}, consumed: []string{samlLinkRelay},
+		binds: []samlLinkBind{bindS}, audits: []string{EventSSOLinked}, errText: "account suspended"}
+	fixedInactive := samlLinkObs{parseIDs: []string{samlLinkNonce}, consumed: []string{samlLinkRelay},
+		errText: SSOMsgNoAccountMatches, audits: []string{EventSSOLoginRefused}}
+	for name, mut := range map[string]func(*samlLinkIn){
+		"suspended": func(in *samlLinkIn) { in.victimState = AccountSuspended },
+		"inactive":  func(in *samlLinkIn) { in.victimLive = false },
+		"blank":     func(in *samlLinkIn) { in.victimState = "" },
+	} {
+		in := base
+		mut(&in)
+		if msg := samlLinkVerdict(in, samlLinkRelay, fixedInactive); msg != "" {
+			t.Errorf("oracle flags the correct refusal of a %s account: %s", name, msg)
+		}
+		if samlLinkVerdict(in, samlLinkRelay, mainInactive) == "" {
+			t.Errorf("oracle missed planted violation: %s account bound then refused", name)
+		}
+		noBind := mainInactive
+		noBind.binds, noBind.audits = nil, []string{EventSSOLoginRefused}
+		if samlLinkVerdict(in, samlLinkRelay, noBind) == "" {
+			t.Errorf("oracle missed planted violation: %s account refused with another text than the unknown one", name)
+		}
+		noRow := fixedInactive
+		noRow.audits = nil
+		if samlLinkVerdict(in, samlLinkRelay, noRow) == "" {
+			t.Errorf("oracle missed planted violation: %s account refused without its audit row", name)
+		}
 	}
 	for name, mut := range map[string]func(*samlLinkIn, *string, *samlLinkObs){
 		"wrong-provider bind on refused login": func(_ *samlLinkIn, _ *string, o *samlLinkObs) {
@@ -688,7 +741,8 @@ func TestSAMLLinkSeeds_Behaviour(t *testing.T) {
 		"bound account's email, other subject": {func(in *samlLinkIn) { in.email = samlLinkBoundEm }, 0, 0, true},
 		"expired state":                        {func(in *samlLinkIn) { in.rowExpires = -1 }, 0, 0, false},
 		"state of another provider":            {func(in *samlLinkIn) { in.rowProvider = "other" }, 0, 0, false},
-		"suspended":                            {func(in *samlLinkIn) { in.victimState = AccountSuspended }, 0, 1, false}, // bound before the login gate (production behaviour)
+		"suspended":                            {func(in *samlLinkIn) { in.victimState = AccountSuspended }, 0, 0, false}, // SSO-SUSPENDED-LINK-1: was 1 bind (bound before the login gate)
+		"inactive":                             {func(in *samlLinkIn) { in.victimLive = false }, 0, 0, false},
 		"subject names the bound user":         {func(in *samlLinkIn) { in.trust, in.sub, in.email = false, samlLinkBoundSub, "" }, samlLinkBoundID, 0, false},
 	} {
 		in := base

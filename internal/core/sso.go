@@ -724,9 +724,23 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 	case ssoOwnerSame:
 		return u, nil
 	case ssoOwnerSameProviderNoSubject:
-		return c.bindSSOOwner(ctx, u, provider, sub, ip)
+		// This provider already owns the account, so the caller's own refusal of
+		// an inactive account stands; only the subject write is skipped.
+		if !ssoAccountMaySignIn(u) {
+			return nil, errSSOAccountSuspended
+		}
+		fresh, err := c.bindSSOOwner(ctx, u, provider, sub, ip)
+		if errors.Is(err, errSSOLinkAccountNotActive) {
+			return nil, errSSOAccountSuspended
+		}
+		return fresh, err
 	case ssoOwnerOtherProvider, ssoOwnerOtherSubject:
 		return nil, c.refuseSSOAccountBoundElsewhere(ctx, provider, u.ID, rel, ip)
+	}
+	// SSO-SUSPENDED-LINK-1: an account that may not sign in is never bound by
+	// e-mail. See refuseSSOEmailLinkOfInactive.
+	if !ssoAccountMaySignIn(u) {
+		return nil, c.refuseSSOEmailLinkOfInactive(ctx, provider, u.ID, ip)
 	}
 	// INFOSEC-SSO-ADMIN-LINK-1 (decision D-1): an administrator-tier account is
 	// never bound by e-mail, local or SCIM-provisioned. See
@@ -734,7 +748,63 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 	if err := c.refuseSSOEmailLinkOfAdmin(ctx, provider, u.ID, ip); err != nil {
 		return nil, err
 	}
-	return c.bindSSOOwner(ctx, u, provider, sub, ip)
+	fresh, err := c.bindSSOOwner(ctx, u, provider, sub, ip)
+	if errors.Is(err, errSSOLinkAccountNotActive) {
+		return nil, c.refuseSSOEmailLinkOfInactive(ctx, provider, u.ID, ip)
+	}
+	return fresh, err
+}
+
+// ssoAccountMaySignIn is the account gate CompleteSSO and CompleteSAML apply
+// after resolveSSOUser (!IsActive || AccountLoginBlocked refuses), evaluated
+// before resolveSSOUser writes a binding.
+func ssoAccountMaySignIn(u *models.User) bool {
+	return u.IsActive && !AccountLoginBlocked(u.ID, u.AccountState)
+}
+
+// errSSOAccountSuspended is the refusal of an account its SSO owner may not
+// sign in to: the same text the callers' own gate returns.
+var errSSOAccountSuspended = errors.New("account suspended")
+
+// errSSOLinkAccountNotActive ends bindSSOOwner's transaction without a write
+// when the row, re-read after the conditional bind on the transaction handle,
+// may not sign in (a suspension that committed after resolveSSOUser read it).
+var errSSOLinkAccountNotActive = errors.New("sso link: account may not sign in")
+
+// ErrSSOEmailLinkInactiveRefused is the cause (errors.Is) of a login refused by
+// refuseSSOEmailLinkOfInactive. Error() of the returned error is
+// SSOMsgNoAccountMatches only.
+var ErrSSOEmailLinkInactiveRefused = errors.New("SSO email link refused: the matched account may not sign in")
+
+// EventSSOLoginRefused is written (Success=false) when an SSO login was refused
+// before any session or binding, with the reason in its description.
+const EventSSOLoginRefused = "auth.sso_login_refused"
+
+// ssoLoginRefusedNotActive is the reason EventSSOLoginRefused names for an
+// e-mail match to an account that may not sign in.
+const ssoLoginRefusedNotActive = "account_not_active"
+
+// refuseSSOEmailLinkOfInactive refuses the email binding of an account with no
+// SSO owner that may not sign in: is_active false, or an account state
+// AccountLoginBlocked refuses (suspended, SCIM-deactivated, unknown)
+// (SSO-SUSPENDED-LINK-1). The binding used to be written first (auth.sso_linked)
+// and the login refused after it with "account suspended", which the callback
+// answers with a text different from an unknown identity's: whoever controls a
+// verified IdP address learned that an inactive account holds it, and the
+// identity stayed bound to the account.
+//
+// The person at the login page gets SSOMsgNoAccountMatches, the text of an
+// unknown identity; the login does not fall through to auto-provisioning. The
+// operator sees one failed auth.sso_login_refused row (reason
+// account_not_active) and a SECURITY: log line naming the account id and the
+// provider only, never the email or the IdP subject.
+func (c *KeyorixCore) refuseSSOEmailLinkOfInactive(ctx context.Context, provider string, userID uint, ip string) error {
+	msg := fmt.Sprintf("SSO login via provider %s refused for existing user %d: %s; the identity was not linked "+
+		"by its verified email because the account may not sign in (suspended, deactivated or login-blocked)",
+		provider, userID, ssoLoginRefusedNotActive)
+	log.Printf("SECURITY: %s", msg)
+	c.writeAuditEventFailed(ctx, EventSSOLoginRefused, actorPtr(userID), nil, ip, msg)
+	return &ssoLoginRefusedError{msg: SSOMsgNoAccountMatches, cause: ErrSSOEmailLinkInactiveRefused}
 }
 
 // bindSSOOwner records (provider, sub) as the SSO owner of u, which resolveSSOUser
@@ -755,7 +825,9 @@ func (c *KeyorixCore) resolveSSOUser(ctx context.Context, provider, sub, email s
 // new way to authenticate as it, so the write commits with its auth.sso_linked
 // row or not at all (ADR-112 Amendment 9 rule 1). A refused row rolls the bind
 // back and refuses the login with ErrMutationAuditUnavailable. A no-match writes
-// no row: the closure returns errSSOLinkNotClaimed.
+// no row: the closure returns errSSOLinkNotClaimed. A row that may not sign in
+// when re-read on the transaction after the write rolls the bind back with
+// errSSOLinkAccountNotActive (SSO-SUSPENDED-LINK-1).
 func (c *KeyorixCore) bindSSOOwner(ctx context.Context, u *models.User, provider, sub, ip string) (*models.User, error) {
 	from := storage.SSOOwnerBinding{Provider: u.SSOProvider, Subject: u.SSOSubject, ExternalID: u.ExternalID}
 	to := storage.SSOOwnerBinding{Provider: provider, Subject: sub, ExternalID: u.ExternalID}
@@ -773,6 +845,16 @@ func (c *KeyorixCore) bindSSOOwner(ctx context.Context, u *models.User, provider
 		}
 		if !matched {
 			return errSSOLinkNotClaimed
+		}
+		// SSO-SUSPENDED-LINK-1: re-read on the transaction after the write, which
+		// holds the row, so a suspension committed since resolveSSOUser read it is
+		// seen and rolls the binding back; a later one is ordered after the link.
+		cur, gerr := tx.GetUser(ctx, u.ID)
+		if gerr != nil {
+			return gerr
+		}
+		if !ssoAccountMaySignIn(cur) {
+			return errSSOLinkAccountNotActive
 		}
 		// The row names the account and the provider only: never the email it
 		// was matched on, nor the subject (a SAML NameID is often the email
