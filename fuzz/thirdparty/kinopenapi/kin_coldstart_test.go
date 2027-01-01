@@ -100,14 +100,14 @@ func kinColdChild(t *testing.T, idxStr string) {
 	if err != nil || idx < 0 || idx >= len(seeds) {
 		t.Fatalf("bad %s=%q", kinColdChildEnv, idxStr)
 	}
-	budget, err := resguard.LoadBudget(budgetPath)
+	sd := seeds[idx]
+	budget, err := kinBudgetFor(sd.schema)
 	if err != nil {
 		t.Fatalf("load committed budget: %v", err)
 	}
 	if os.Getenv(kinColdWarmEnv) == "1" {
 		kinWarm()
 	}
-	sd := seeds[idx]
 	s := parseSchema(sd.schema)
 	var inst any
 	if s == nil || json.Unmarshal(sd.instance, &inst) != nil {

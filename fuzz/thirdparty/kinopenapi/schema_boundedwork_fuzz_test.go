@@ -127,7 +127,7 @@ func truncate(b []byte) string {
 }
 
 func FuzzOpenAPISchemaBoundedWork(f *testing.F) {
-	budget, err := resguard.LoadBudget(budgetPath)
+	_, err := resguard.LoadBudget(budgetPath)
 	haveBudget := err == nil
 	if !haveBudget {
 		f.Logf("no committed budget at %s (run TestKinCalibrate with RESGUARD_CALIBRATE=1); metering without a ceiling", budgetPath)
@@ -172,7 +172,13 @@ func FuzzOpenAPISchemaBoundedWork(f *testing.F) {
 		if measured {
 			resguard.FeedCoverage(cost)
 			if haveBudget {
-				budget.Check(t.Fatalf, cost)
+				// Benign ceiling, or the deep-nesting one for a deeply nested schema
+				// (kin_deepnest_test.go). A missing file is a failure, not a free pass.
+				b, err := kinBudgetFor(schemaJSON)
+				if err != nil {
+					t.Fatalf("load committed budget for a %d-byte schema: %v", len(schemaJSON), err)
+				}
+				b.Check(t.Fatalf, cost)
 			}
 			assertRoundTrip(t, rt)
 			// O-KIN-2b (superlinear wall): the whole decode+visit+roundtrip on a
