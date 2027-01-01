@@ -88,28 +88,34 @@ func hostileSIEMAcked(provider Provider, status int, body []byte, complete bool)
 // the harness writes no body for a 204, so the client has nothing to inflate.
 // Faults that stop the headers (hang, garbage, accept-close) do not qualify,
 // nor does any other status.
+//
+// The same goes for a body frame alone. The harness marks cl-too-long,
+// chunk-bad-size, chunk-huge-size and chunk-unterminated (frames[0,4,5,6],
+// hostile/program.go) incomplete, but the framing describes a body that a 204
+// never has, so net/http ignores it and the client reads a whole, empty 204.
 func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
 	if rec.Complete {
 		return true
 	}
 	afterHeaders := p.Fault >= 1 && p.Fault <= 3 // faults[0..2], hostile/program.go
-	// Frames chunked, te-and-cl, close-delimited, chunk-ext-giant, header-giant and
-	// trailer-giant (frames[1,7,8,9,10,11], hostile/program.go) leave Complete untouched: they
-	// would count as whole without the encoding, so the encoding alone made the exchange
-	// incomplete and the client still read a whole 204.
 	// dup-cl is excluded: net/http rejects conflicting Content-Length even on a 204.
+	// With no fault, the encoding (any frame but dup-cl) or a frame the harness marks
+	// incomplete on its own (hostileFrameMarksIncomplete) made the exchange incomplete, and
+	// the client still read a whole 204. Frames that leave Complete untouched add nothing.
 	// slow-drip (faults[4]) answers with its own well-formed Content-Length framing and never
-	// writes the frame, so only the encoding can have made the exchange incomplete there too.
+	// writes the frame, so only the encoding can have made the exchange incomplete there.
 	slowDrip := p.Fault == 5
-	encodingOnly := p.Enc > 0 && ((p.Fault == 0 && hostileFrameKeepsComplete(p.Frame)) || slowDrip)
-	return rec.Active && rec.Status == 204 && rec.Redirect == 0 && (afterHeaders || encodingOnly)
+	framingOnly := p.Fault == 0 && p.Frame != 4 && (p.Enc > 0 || hostileFrameMarksIncomplete(p.Frame))
+	encodingOnly := slowDrip && p.Enc > 0
+	return rec.Active && rec.Status == 204 && rec.Redirect == 0 && (afterHeaders || framingOnly || encodingOnly)
 }
 
-// hostileFrameKeepsComplete reports whether a hostile.Program frame (1-based, 0 = none) is one
-// the harness never marks incomplete on its own.
-func hostileFrameKeepsComplete(frame int) bool {
+// hostileFrameMarksIncomplete reports whether a hostile.Program frame (1-based, 0 = none) is one
+// the harness marks incomplete on its own, without any encoding: cl-too-long, chunk-bad-size,
+// chunk-huge-size and chunk-unterminated (hostile/server.go buildPlan).
+func hostileFrameMarksIncomplete(frame int) bool {
 	switch frame {
-	case 0, 2, 8, 9, 10, 11, 12:
+	case 1, 5, 6, 7:
 		return true
 	}
 	return false
@@ -241,6 +247,11 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 		{Route: 48, Occ: 0, Status: 4, Enc: 3, Frame: 12},
 		{Route: 48, Occ: 0, Status: 4, Enc: 5, Fault: 5},           // CI-found: gzip-label-raw + slow-drip on a 204
 		{Route: 48, Occ: 0, Status: 4, Enc: 2, Fault: 5, Frame: 1}, // slow-drip ignores the frame
+		// 204 + a frame the harness marks incomplete, no fault or encoding: net/http ignores the
+		// framing of a body a 204 does not have (cl-too-long, chunk-bad/huge-size, chunk-unterminated)
+		{Route: 0, Occ: 0, Status: 4, Frame: 1}, {Route: 0, Occ: 1, Status: 4, Frame: 1},
+		{Route: 0, Occ: 0, Status: 4, Frame: 5}, {Route: 0, Occ: 0, Status: 4, Frame: 6},
+		{Route: 0, Occ: 0, Status: 4, Frame: 7}, {Route: 0, Occ: 0, Status: 4, Enc: 2, Frame: 3},
 	} {
 		for pi := range hostileSIEMProviders {
 			f.Add(append([]byte{byte(pi)}, hostile.Encode(p)...))
@@ -260,7 +271,8 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 }
 
 // TestSIEMHostileDeliveredRule pins hostileSIEMDelivered: only a 204 whose fault
-// fires after the headers counts as whole despite Complete=false.
+// fires after the headers, or whose Complete=false comes from body encoding or
+// framing a 204 does not carry, counts as whole.
 func TestSIEMHostileDeliveredRule(t *testing.T) {
 	rec := func(status int, complete bool) hostile.Served {
 		return hostile.Served{Active: true, Status: status, Complete: complete}
@@ -280,7 +292,7 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"204 gzip-label-raw encoding", rec(204, false), hostile.Program{Enc: 5}, true},
 		{"204 gzip-bomb encoding + te-and-cl frame", rec(204, false), hostile.Program{Enc: 2, Frame: 8}, true},
 		{"204 gzip-corrupt encoding + close-delimited frame", rec(204, false), hostile.Program{Enc: 3, Frame: 9}, true},
-		{"204 encoding + frame", rec(204, false), hostile.Program{Enc: 2, Frame: 1}, false},
+		{"204 encoding + cl-too-long frame", rec(204, false), hostile.Program{Enc: 2, Frame: 1}, true},
 		{"204 gzip-corrupt encoding + dup-cl frame", rec(204, false), hostile.Program{Enc: 3, Frame: 4}, false},
 		{"204 gzip-label-raw encoding + slow-drip", rec(204, false), hostile.Program{Enc: 5, Fault: 5}, true},
 		{"204 gzip-bomb encoding + slow-drip + frame", rec(204, false), hostile.Program{Enc: 2, Fault: 5, Frame: 1}, true},
@@ -289,7 +301,16 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"200 gzip-bomb encoding", rec(200, false), hostile.Program{Enc: 2}, false},
 		{"204 hang", rec(204, false), hostile.Program{Fault: 4}, false},
 		{"204 garbage", rec(0, false), hostile.Program{Fault: 6}, false},
-		{"204 cl-too-long frame, no fault", rec(204, false), hostile.Program{Frame: 1}, false},
+		{"204 cl-too-long frame, no fault", rec(204, false), hostile.Program{Frame: 1}, true},
+		{"204 chunk-bad-size frame, no fault", rec(204, false), hostile.Program{Frame: 5}, true},
+		{"204 chunk-huge-size frame, no fault", rec(204, false), hostile.Program{Frame: 6}, true},
+		{"204 chunk-unterminated frame, no fault", rec(204, false), hostile.Program{Frame: 7}, true},
+		{"204 cl-too-short frame + encoding", rec(204, false), hostile.Program{Enc: 2, Frame: 3}, true},
+		{"204 dup-cl frame alone", rec(204, false), hostile.Program{Frame: 4}, false},
+		{"204 cl-too-short frame alone", rec(204, false), hostile.Program{Frame: 3}, false},
+		{"204 cl-too-long frame + hang", rec(204, false), hostile.Program{Frame: 1, Fault: 4}, false},
+		{"204 cl-too-long frame + redirect", hostile.Served{Active: true, Status: 204, Redirect: 1}, hostile.Program{Frame: 1, Redir: 1}, false},
+		{"200 cl-too-long frame", rec(200, false), hostile.Program{Frame: 1}, false},
 		{"200 rst-mid-body", rec(200, false), hostile.Program{Fault: 2}, false},
 		{"202 rst-mid-body", rec(202, false), hostile.Program{Fault: 2}, false},
 	} {
