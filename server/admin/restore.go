@@ -574,6 +574,9 @@ func runAdminRestoreV2(cfg *config.Config, keyLock *restoreKeyLock) (err error) 
 		if err := refuseEmptyConfiguredAnchorDir(configuredAnchorDir, stagingDir, manifest, ckptKey); err != nil {
 			return err
 		}
+		if err := refuseConfiguredAnchorDirWithoutOwnAnchor(configuredAnchorDir, stagingDir, manifest, ckptKey, archiveSeals); err != nil {
+			return err
+		}
 	case isPG:
 		fmt.Println("no anchor directory read: on PostgreSQL only the witness file a restore leaves in the key directory and the destination database " +
 			"are compared with this archive; set audit.anchor_publication.dir, or pass --anchor-dir with the directory your export-checkpoint runs fill")
