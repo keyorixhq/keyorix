@@ -232,8 +232,23 @@ func runInviteList(cmd *cobra.Command, args []string) error {
 	}
 	return emitList(inviteListFormat, invitations, func() error {
 		printInvitations(invitations)
+		printAcceptedInviteHint(invitations, projectName)
 		return nil
 	})
+}
+
+// printAcceptedInviteHint points at the membership commands when the listing holds an
+// accepted invitation. The invitation row does not carry the membership state, so this
+// cannot say whose membership is still "invited"; it names where to look instead, and
+// only in the table layout (json/yaml stay data only).
+func printAcceptedInviteHint(invitations []apiclient.ProjectInvitation, project string) {
+	for _, inv := range invitations {
+		if inv.State != nil && *inv.State == apiclient.ProjectInvitationStateAccepted {
+			fmt.Printf("\nWith membership.validation_mode: allowlist an accepted invitee holds no project role until a project admin activates the membership:\n"+
+				"  keyorix project membership list %s --state invited\n", strconv.Quote(project))
+			return
+		}
+	}
 }
 
 // printInvitations renders the invitation table, matching the old CLI's format exactly.
