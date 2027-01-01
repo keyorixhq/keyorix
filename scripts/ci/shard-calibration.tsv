@@ -1,0 +1,3 @@
+# Calibration for check-shard-budget.py (SHARD-BUDGET-1). Columns (TAB): package, seconds of wall time per weight second, per-binary timeout seconds, margin (fraction of the timeout the heaviest shard may reach).
+# server/admin: CI medians of admin-1..5 were 1382 1222 1453 1302 1274 s (100 runs before 2026-12-31 19:48Z) with weights summing to 515 per shard; 1453 / 515 = 2.82. Re-measure with a run whose weights match the file before changing this row.
+server/admin	2.82	1800	0.9
