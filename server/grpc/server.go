@@ -103,6 +103,9 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
 			// PrincipalRateLimit (post-auth, per-principal) and the inline per-IP
 			// token-failure budget in its auth middleware (server/middleware/auth.go).
 			interceptors.GRPCRateLimitInterceptor(cfg.Server.GRPC.RateLimit),
+			// ADR-142 per-replica in-flight limit, the same Limiter as the REST
+			// Admission middleware: after Auth and the budget. Off by default.
+			interceptors.AdmissionInterceptor(&cfg.Server.Admission),
 			// REST RejectNULInput parity (#5858): InvalidArgument for a NUL in any
 			// string field but the secret value payloads. After Auth so an
 			// unauthenticated caller still gets Unauthenticated, before the handler.
@@ -159,6 +162,9 @@ func NewServer(cfg *config.Config, coreService *core.KeyorixCore) (*grpc.Server,
 			// keepalive below (forces periodic reconnection, so even a stream itself
 			// can't outlive one connection's age indefinitely).
 			interceptors.StreamRateLimitInterceptor(cfg.Server.GRPC.RateLimit),
+			// ADR-142: a stream takes an admission slot at open only (see
+			// StreamAdmissionInterceptor); it holds none once it is running.
+			interceptors.StreamAdmissionInterceptor(&cfg.Server.Admission),
 			// The stream form of the NUL screen above (#5858): every received message.
 			interceptors.StreamNULInputInterceptor(),
 		),

@@ -1,4 +1,4 @@
-// factory_sqlite_fdatasync_test.go — database.fdatasync (opt-in, SQLite only).
+// factory_sqlite_fdatasync_test.go — database.fdatasync (default on, SQLite only).
 //
 // The switch is process-wide state inside modernc.org/sqlite, so every test
 // here restores the previous setting. None of them use t.Parallel for the same
@@ -6,13 +6,13 @@
 //
 // What this does NOT cover: that a commit really issues fdatasync(2) instead of
 // fsync(2) (the library's own fdatasync_test.go and the power-cut script under
-// scripts/powercut own that), or durability across power loss.
+// scripts/powercut own that), or durability across power loss. A real seccomp
+// filter is exercised in factory_sqlite_fdatasync_seccomp_linux_test.go.
 package storage
 
 import (
 	"bytes"
 	"errors"
-	"log"
 	"net"
 	"path/filepath"
 	"runtime"
@@ -46,73 +46,107 @@ func fdatasyncSupported() bool {
 	return false
 }
 
-func bootLocalWithFdatasync(t *testing.T, enabled bool) {
-	t.Helper()
-	cfg := &config.Config{}
-	cfg.Storage.Type = "local"
-	cfg.Storage.Database.Path = filepath.Join(t.TempDir(), "secrets.db")
-	cfg.Storage.Database.Fdatasync = enabled
-	st, err := NewStorageFactory().CreateStorage(cfg)
-	require.NoError(t, err)
-	require.NotNil(t, st)
-}
-
-func TestCreateLocalStorage_Fdatasync_OffByDefault(t *testing.T) {
-	require.NoError(t, i18n.InitializeForTesting())
-	defer i18n.ResetForTesting()
-	restoreFdatasync(t)
-	_, _ = msqlite.Fdatasync(false)
-
-	bootLocalWithFdatasync(t, false)
-
-	assert.False(t, msqlite.FdatasyncEnabled(), "database.fdatasync unset must leave SQLite on fsync")
-}
-
-func TestCreateLocalStorage_Fdatasync_OnEnablesWhereSupported(t *testing.T) {
+func TestCreateLocalStorage_Fdatasync_ExplicitTrueEnablesWhereSupported(t *testing.T) {
 	if !fdatasyncSupported() {
-		t.Skipf("driver does not honour fdatasync on %s; the unavailable path is covered by _UnavailablePlatformWarnsAndBoots", runtime.GOOS)
+		t.Skipf("driver does not honour fdatasync on %s; the unavailable path is covered by _UnavailablePlatform", runtime.GOOS)
 	}
 	require.NoError(t, i18n.InitializeForTesting())
 	defer i18n.ResetForTesting()
 	restoreFdatasync(t)
 	_, _ = msqlite.Fdatasync(false)
 
-	bootLocalWithFdatasync(t, true)
+	bootLocal(t, localConfigFromYAML(t, "    fdatasync: true\n"))
 
-	assert.True(t, msqlite.FdatasyncEnabled(), "database.fdatasync=true must switch SQLite to fdatasync")
+	assert.True(t, msqlite.FdatasyncEnabled(), "database.fdatasync: true must switch SQLite to fdatasync")
 }
 
-// TestCreateLocalStorage_Fdatasync_UnavailablePlatformWarnsAndBoots simulates
-// macOS/Windows through the seam: startup must succeed and log exactly one
-// warning.
-func TestCreateLocalStorage_Fdatasync_UnavailablePlatformWarnsAndBoots(t *testing.T) {
+// TestCreateLocalStorage_Fdatasync_UnavailablePlatform simulates macOS/Windows
+// through the seam: startup succeeds either way, an explicit true logs exactly
+// one warning, and the default logs none.
+func TestCreateLocalStorage_Fdatasync_UnavailablePlatform(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml string
+		warnings   int
+	}{
+		{"default", "    path: x\n", 0},
+		{"explicit_true", "    fdatasync: true\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, i18n.InitializeForTesting())
+			defer i18n.ResetForTesting()
+
+			calls := 0
+			prevSeam := sqliteFdatasync
+			sqliteFdatasync = func(bool) (bool, error) {
+				calls++
+				return false, msqlite.ErrFdatasyncUnavailable
+			}
+			t.Cleanup(func() { sqliteFdatasync = prevSeam })
+			buf := captureFdatasyncLog(t)
+
+			bootLocal(t, localConfigFromYAML(t, tc.yaml))
+
+			assert.Equal(t, 1, calls, "the switch is requested exactly once per boot")
+			assert.Equal(t, tc.warnings, bytes.Count(buf.Bytes(), []byte(unavailableWarning)),
+				"unavailable platform: warn only when the operator set the key")
+		})
+	}
+}
+
+// TestCreateLocalStorage_Fdatasync_ProbeRefusedKeepsFsync simulates a syscall
+// filter that refuses fdatasync: the process must stay on fsync, never ask the
+// driver for fdatasync, boot, and say why once.
+func TestCreateLocalStorage_Fdatasync_ProbeRefusedKeepsFsync(t *testing.T) {
+	for _, tc := range []struct{ name, yaml string }{
+		{"default", "    path: x\n"},
+		{"explicit_true", "    fdatasync: true\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, i18n.InitializeForTesting())
+			defer i18n.ResetForTesting()
+			restoreFdatasync(t)
+			_, _ = msqlite.Fdatasync(false)
+			calls := recordFdatasyncSeam(t)
+			probeDirs := []string{}
+			prevProbe := fdatasyncProbe
+			fdatasyncProbe = func(dir string) error {
+				probeDirs = append(probeDirs, dir)
+				return errors.New("fdatasync: operation not permitted")
+			}
+			t.Cleanup(func() { fdatasyncProbe = prevProbe })
+			buf := captureFdatasyncLog(t)
+
+			cfg := localConfigFromYAML(t, tc.yaml)
+			bootLocal(t, cfg)
+
+			assert.Equal(t, []string{filepath.Dir(cfg.Storage.Database.Path)}, probeDirs, "one probe, next to the database")
+			assert.NotContains(t, *calls, true, "a refused probe must never switch the driver to fdatasync")
+			assert.False(t, msqlite.FdatasyncEnabled())
+			assert.Equal(t, 1, bytes.Count(buf.Bytes(), []byte("fdatasync(2) on a probe file failed")), "one warning")
+		})
+	}
+}
+
+// TestCreateLocalStorage_Fdatasync_ExplicitFalseSkipsProbe: an operator who
+// chose fsync gets no probe file and no fdatasync call at all.
+func TestCreateLocalStorage_Fdatasync_ExplicitFalseSkipsProbe(t *testing.T) {
 	require.NoError(t, i18n.InitializeForTesting())
 	defer i18n.ResetForTesting()
+	restoreFdatasync(t)
+	probed := false
+	prevProbe := fdatasyncProbe
+	fdatasyncProbe = func(string) error { probed = true; return nil }
+	t.Cleanup(func() { fdatasyncProbe = prevProbe })
 
-	calls := 0
-	prevSeam := sqliteFdatasync
-	sqliteFdatasync = func(bool) (bool, error) {
-		calls++
-		return false, msqlite.ErrFdatasyncUnavailable
-	}
-	t.Cleanup(func() { sqliteFdatasync = prevSeam })
+	bootLocal(t, localConfigFromYAML(t, "    fdatasync: false\n"))
 
-	var buf bytes.Buffer
-	prevOut := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(prevOut)
-
-	bootLocalWithFdatasync(t, true)
-
-	assert.Equal(t, 1, calls, "the switch is requested exactly once per boot")
-	assert.Equal(t, 1, bytes.Count(buf.Bytes(), []byte("database.fdatasync is set but this platform cannot sync with fdatasync")),
-		"unavailable platform must log exactly one warning")
+	assert.False(t, probed, "database.fdatasync: false must not probe")
 }
 
 // TestCreateStorage_Fdatasync_PostgresUntouched asserts the option never
-// reaches the PostgreSQL path: the seam must not be called even though
-// database.fdatasync is set. The DSN points at a closed local port, so the
-// boot is expected to fail; only the seam matters here.
+// reaches the PostgreSQL path, neither the default nor an explicit true: the
+// seams must not be called. The DSN points at a closed local port, so the
+// boot is expected to fail; only the seams matter here.
 func TestCreateStorage_Fdatasync_PostgresUntouched(t *testing.T) {
 	require.NoError(t, i18n.InitializeForTesting())
 	defer i18n.ResetForTesting()
@@ -130,14 +164,19 @@ func TestCreateStorage_Fdatasync_PostgresUntouched(t *testing.T) {
 		return false, nil
 	}
 	t.Cleanup(func() { sqliteFdatasync = prevSeam })
+	prevProbe := fdatasyncProbe
+	fdatasyncProbe = func(string) error { called = true; return nil }
+	t.Cleanup(func() { fdatasyncProbe = prevProbe })
 
-	cfg := &config.Config{}
-	cfg.Storage.Type = "postgres"
-	cfg.Storage.Database.DSN = "host=127.0.0.1 port=" + strconv.Itoa(port) + " user=x dbname=x sslmode=disable connect_timeout=2"
-	cfg.Storage.Database.Fdatasync = true
+	for _, v := range []*bool{nil, config.BoolPtr(true)} {
+		cfg := &config.Config{}
+		cfg.Storage.Type = "postgres"
+		cfg.Storage.Database.DSN = "host=127.0.0.1 port=" + strconv.Itoa(port) + " user=x dbname=x sslmode=disable connect_timeout=2"
+		cfg.Storage.Database.Fdatasync = v
 
-	_, err = NewStorageFactory().CreateStorage(cfg)
-	require.Error(t, err, "precondition: nothing listens on the port, so the Postgres boot must fail")
+		_, err = NewStorageFactory().CreateStorage(cfg)
+		require.Error(t, err, "precondition: nothing listens on the port, so the Postgres boot must fail")
+	}
 
 	assert.False(t, called, "database.fdatasync must not be applied on the PostgreSQL path")
 }

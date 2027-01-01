@@ -2,8 +2,8 @@
 
 **Status:** Accepted (Andrei, 2026-12-22). Andrei decided on 2026-12-10 to build this ("do
 it", #4824) and on 2026-12-22 accepted decisions D1 to D7 (§13) together with the
-FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. **As built (2026-12-24, `main`, in no release
-yet):** the #5926 fix (closed), hash v3 and the version registry, the restart record format and the
+FABLE-AUDIT-SEGMENT-REVIEW-1 review findings F1 to F17. **As built (2026-12-24, `main`, not in v0.97.0
+or earlier):** the #5926 fix (closed), hash v3 and the version registry, the restart record format and the
 `RESTARTED` verdict, the notice (D7) on the API, the web page, the CLI and the evidence pack, and
 on gRPC audit reads (#6047), and `admin audit restart-chain` with `--confirm --plan` and
 `--resume-seal` (#6024), the refusals while a restart is unfinished (section 11), the server
@@ -1074,8 +1074,8 @@ holds (`TestRestart_ChainReencodeWhileUnfinished_RefusedByPreflight`).
 - An `upgrading.d` note: exit 7, the new verdict and status, and upgrade every replica before
   the first start after a segment restart.
 
-As built, these documents describe the command, the verdict and the notice as on `main` and in no
-release yet; they say what is not built (exit 7 in `keyorix audit verify`) and what the drill still waits for.
+As built, these documents describe the command, the verdict and the notice as on `main` and not in
+v0.97.0 or earlier; they say what is not built (exit 7 in `keyorix audit verify`) and what the drill still waits for.
 
 ## 13. Decisions (Andrei, 2026-12-22)
 

@@ -110,9 +110,16 @@ hold no project role: `keyorix rbac list-user-roles --user bob@example.com` show
 `PUT /api/v1/projects/<project-id>/memberships/<membership-id>` and `{"action": "verify"}`,
 then `"provision"`, then `"activate"`. Jumping straight to `activate` is refused with
 `cannot transition membership from invited to active` (HTTP 409). There is no CLI command for
-these steps. The role from the invitation is granted when the membership becomes `active`. (Run
-natively; the `open` validation mode, which activates at accept, was not run.) To skip the steps
-for one person, use the next route.
+these steps: `PUT .../memberships/<membership-id>` is API-only, and the `keyorix` command tree
+and CLI reference on main have no command for it. The role from the invitation is granted when
+the membership becomes `active`. (Run natively.)
+
+With `membership.validation_mode: open` (a config-only change, then restart) the steps above
+are not needed: accepting the invitation grants the role at once. Run: after `invite send` and
+the invitee's `POST /auth/setup/consume`, `invite list` showed `accepted` and
+`keyorix rbac list-user-roles --user bob@example.com` showed `system_viewer` and the invited
+`project_developer`. There is no verification step between accept and access in this mode,
+so use it only where the invitation link itself is enough proof of identity. To skip the steps for one person under `allowlist`, use the next route.
 
 **First login of a new member.** After the invitee sets a password, or logs in with a
 one-time password, secret reads are refused with `Finish account setup before continuing:
