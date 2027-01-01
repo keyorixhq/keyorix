@@ -1475,8 +1475,9 @@ func (c *KeyorixCore) RequestPasswordReset(ctx context.Context, email string) er
 	if err != nil {
 		return nil // Don't reveal whether the email exists.
 	}
-	// Never send a reset to a login-blocked (e.g. suspended) account.
-	if AccountLoginBlocked(user.ID, user.AccountState) {
+	// Never send a reset to a deactivated or login-blocked (e.g. suspended) account:
+	// the consume refuses both, so the link could only be dead.
+	if !user.IsActive || AccountLoginBlocked(user.ID, user.AccountState) {
 		return nil
 	}
 	// Refuse for externally-managed identities (SSO/SCIM): issuing a local password
