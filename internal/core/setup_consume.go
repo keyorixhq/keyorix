@@ -112,7 +112,7 @@ type SetupConsumeResult struct {
 
 // DescribeSetupToken validates a raw setup token (without consuming it) and returns
 // a non-sensitive description for the landing page, or an error if the token is
-// unknown, expired, or otherwise not active. It is the GET /auth/setup/{token} path.
+// unknown, expired, or otherwise not active. It backs POST /auth/setup/describe (the setup page at /setup).
 func (c *KeyorixCore) DescribeSetupToken(ctx context.Context, raw string) (*SetupTokenInfo, error) {
 	tok, err := c.inspectActiveSetupToken(ctx, raw)
 	if err != nil {
