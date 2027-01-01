@@ -62,6 +62,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 )
 
@@ -248,6 +249,10 @@ func runForceHostile(t testing.TB, p hostile.Program, known []hostile.Known) *ho
 		}},
 		Program: p, RequestCeiling: 6, Known: known,
 	})
+	// A 429 is repeated by the CLI transport (cli/internal/apiclient/retry.go, own tests), each
+	// repeat after a wait of 1 s or more: off here, so a 429 program is judged like any other
+	// status and stays inside the O8 ceiling.
+	t.Setenv(apiclient.NoRetryEnv, "1")
 	t.Setenv("KEYORIX_SERVER", h.URL())
 	t.Setenv("KEYORIX_TOKEN", "hostile-token-hf")
 

@@ -1,0 +1,2 @@
+### Testing
+- **The hostile-server fuzz targets for `machine token`, `audit export` and the compliance `--force` downloads no longer report a false O8/O2 failure on a 429 answer.** The CLI transport repeats a request after a 429 (up to 3 times, waiting at least 1 s each), which pushed one command over the request ceiling and past the call deadline. The three targets now set `KEYORIX_NO_RETRY=1`; the repeat itself stays covered by `cli/internal/apiclient`. No production code changed.

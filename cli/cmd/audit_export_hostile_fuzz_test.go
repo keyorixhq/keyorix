@@ -59,6 +59,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
 )
 
@@ -350,6 +351,9 @@ func runAuditExportHostile(t testing.TB, sc aeScenario, p hostile.Program, known
 		tt.Setenv("APPDATA", dir)
 		tt.Setenv("KEYORIX_TOKEN_FILE", "")
 		tt.Setenv("KEYORIX_CA_FILE", "")
+		// A 429 is repeated by the CLI transport (cli/internal/apiclient/retry.go, own tests):
+		// off here, or one 429 page costs more requests than the O8 ceiling above.
+		tt.Setenv(apiclient.NoRetryEnv, "1")
 		tt.Setenv("KEYORIX_SERVER", r.h.URL())
 		tt.Setenv("KEYORIX_TOKEN", aeToken)
 	}

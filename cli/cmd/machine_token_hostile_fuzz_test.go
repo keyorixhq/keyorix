@@ -30,7 +30,8 @@ package cmd
 //     project and identity lookups both need the one expected entry.
 //   - The CLI has no rotate command; create/rotate of the task text maps to issue.
 //
-// What this target does NOT verify: the request the CLI sends; the exit code
+// What this target does NOT verify: the wait-and-retry after a 429 (switched off
+// with KEYORIX_NO_RETRY, it has its own tests in cli/internal/apiclient); the request the CLI sends; the exit code
 // number (only that an error is returned); the hang oracle for faults that never
 // answer (the CLI's round trip has its own 60 s timeout and takes no caller
 // context, so programs with the `hang`, `slow-drip` and `partial-headers-hang`
@@ -53,6 +54,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/keyorixhq/keyorix/cli/internal/apiclient"
 	"github.com/keyorixhq/keyorix/cli/internal/cliout"
 	"github.com/keyorixhq/keyorix/cli/internal/credstore"
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/hostile"
@@ -223,6 +225,12 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program) *host
 	t.Setenv("APPDATA", cfgDir)
 	t.Setenv("KEYORIX_TOKEN_FILE", "")
 	t.Setenv("KEYORIX_CA_FILE", "")
+	// The CLI transport repeats any method after a 429 up to 3 times, waiting at
+	// least 1 s each time (cli/internal/apiclient/retry.go). That is specified
+	// behaviour with its own tests, not the property judged here: left on, one
+	// 429 program makes the command legitimately send 4 requests against O8's
+	// ceiling of 3, and its waits (1+2+4 s) outlast CallTimeout.
+	t.Setenv(apiclient.NoRetryEnv, "1")
 
 	r := &hostileMTRun{cmdIndex: cmdIndex, outDir: t.TempDir()}
 	r.h = hostile.New(hostile.Config{
