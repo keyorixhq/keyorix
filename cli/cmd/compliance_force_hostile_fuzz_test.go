@@ -248,6 +248,10 @@ func runForceHostile(t testing.TB, p hostile.Program, known []hostile.Known) *ho
 		}},
 		Program: p, RequestCeiling: 6, Known: known,
 	})
+	// The CLI transport waits and repeats a 429 (CLI-RETRY-429-1, tested in apiclient). Here a
+	// 429 is judged as the final answer: with retries on, an earlier 429 made O5 blame the
+	// file replacement on it, and a 429 on every request made the waits trip the O2 hang budget.
+	t.Setenv("KEYORIX_NO_RETRY", "1")
 	t.Setenv("KEYORIX_SERVER", h.URL())
 	t.Setenv("KEYORIX_TOKEN", "hostile-token-hf")
 
