@@ -233,9 +233,10 @@ func runMachineTokenHostile(t *testing.T, cmdIndex int, p hostile.Program) *host
 	t.Setenv(apiclient.NoRetryEnv, "1")
 
 	r := &hostileMTRun{cmdIndex: cmdIndex, outDir: t.TempDir()}
+	ceiling, callTimeout, retries429 := hostileRetry429(p, 3, 3*time.Second)
 	r.h = hostile.New(hostile.Config{
 		Routes: hostileMTRouteSet(), Program: p,
-		CallTimeout: 3 * time.Second, RequestCeiling: 3,
+		CallTimeout: callTimeout, RequestCeiling: ceiling, Retries: retries429,
 		Credentials: []string{hostileMTToken},
 	})
 
