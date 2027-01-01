@@ -185,10 +185,36 @@ closure_run_pkg() {
     printf '%s\n' "$rc" > "$base.rc"
 }
 
+# Verdict of one test's subtests, read from `go test -v` output on stdin: prints `ok` when the
+# test has no subtests or at least one leaf subtest passed, `skip` when it has leaf subtests
+# and every one skipped, `fail` when any leaf subtest failed. A leaf is a subtest line no other
+# subtest line extends (`T/a` is not a leaf while `T/a/b` exists), so a middle level that
+# reports PASS over skipped leaves does not count as a run.
+closure_subtest_verdict() {
+    awk -v t="$1" '
+        match($0, /^[ \t]+--- (PASS|SKIP|FAIL): /) {
+            st = $2; sub(/:$/, "", st); name = $3
+            if (index(name, t "/") == 1) { status[name] = st; names[n++] = name }
+        }
+        END {
+            for (i = 0; i < n; i++) {
+                leaf = 1
+                for (j = 0; j < n; j++) if (index(names[j], names[i] "/") == 1) { leaf = 0; break }
+                if (!leaf) continue
+                seen++
+                if (status[names[i]] == "PASS") pass++
+                else if (status[names[i]] == "FAIL") fail++
+            }
+            if (fail > 0) print "fail"
+            else if (seen > 0 && pass == 0) print "skip"
+            else print "ok"
+        }'
+}
+
 # Evaluate one package from the files closure_run_pkg wrote. This is the former
 # loop body, unchanged: same messages, same order, same verdicts.
 closure_eval_pkg() {
-    local pkg="$1" base="$2" out rc tests test claim verification
+    local pkg="$1" base="$2" out rc tests test claim verification sub
     tests=$(awk -F'\t' -v p="$pkg" '($4=="default-ci" || $4=="pg-gated") && $2==p {print $3}' <<<"$rows")
     out=$(<"$base.out")
     rc=$(<"$base.rc")
@@ -215,11 +241,17 @@ closure_eval_pkg() {
         # row sharing a skipping test still fails.
         claim=$(awk -F'\t' -v p="$pkg" -v t="$test" '$2==p && $3==t {c = c (c == "" ? "" : ",") $1} END {print c}' <<<"$rows")
         verification=$(awk -F'\t' -v p="$pkg" -v t="$test" '$2==p && $3==t {if ($4 != "pg-gated") v = $4; else if (v == "") v = $4} END {print v}' <<<"$rows")
-        if grep -qE "^--- PASS: ${test}([[:space:]]|$)" <<<"$out"; then
+        # go test prints `--- PASS: <parent>` even when every subtest skipped, so a PASS line
+        # is only evidence when at least one leaf subtest ran (or there are no subtests).
+        sub=$(closure_subtest_verdict "$test" <<<"$out")
+        if grep -qE "^--- PASS: ${test}([[:space:]]|$)" <<<"$out" && [ "$sub" = ok ]; then
             note "ok   $claim -> $test ($verification)"
-        elif grep -qE "^--- FAIL: ${test}([[:space:]]|$)" <<<"$out"; then
+        elif grep -qE "^--- FAIL: ${test}([[:space:]]|$)" <<<"$out" || [ "$sub" = fail ]; then
             die "$claim: proving test $test FAILED."
-        elif grep -qE "^--- SKIP: ${test}([[:space:]]|$)" <<<"$out"; then
+        elif grep -qE "^--- SKIP: ${test}([[:space:]]|$)" <<<"$out" || [ "$sub" = skip ]; then
+            if [ "$sub" = skip ]; then
+                note "every subtest of $test skipped: the parent's PASS line proves nothing"
+            fi
             if [ "$verification" = "pg-gated" ] && [ "$pg_available" = false ]; then
                 gated_skips=$((gated_skips + 1))
                 note "gated-skip $claim -> $test (pg-gated, KEYORIX_TEST_PG_DSN not set in this"
@@ -509,6 +541,32 @@ SELF-TEST-3D	./internal/core	TestCheckClosuresSelfTestFixture_SkipsWithoutPGDSN	
     WANT_OUT=$'ok   SELF-TEST-33 -> TestCheckClosuresSelfTestFixture_AlwaysPasses (default-ci)\ngated-skip SELF-TEST-34 -> TestCheckClosuresSelfTestFixture_SkipsWithoutPGDSN (pg-gated, KEYORIX_TEST_PG_DSN not set in this\nok: 2 closure claim' \
     run_case "healthy package: every row reports its own verdict line" "accept" \
         $'SELF-TEST-33\t./internal/core\tTestCheckClosuresSelfTestFixture_AlwaysPasses\tdefault-ci\tdeadbeef\t-\tcalibration row\nSELF-TEST-34\t./internal/core\tTestCheckClosuresSelfTestFixture_SkipsWithoutPGDSN\tpg-gated\tdeadbeef\t-\tcalibration row' \
+        ""
+
+    # Subtest-aware verdicts (AUDIT-PURGE-ANCHOR-RACE-1): go test prints `--- PASS: <parent>`
+    # even when every subtest skipped, so the top-level line alone cannot prove a row.
+    WANT_OUT=$'gated-skip SELF-TEST-35 -> TestCheckClosuresSelfTestFixture_SubtestsAllSkip (pg-gated, KEYORIX_TEST_PG_DSN not set in this' \
+    run_case "pg-gated row, no DSN available, every subtest skips: gate-skip, not ok" "accept" \
+        'SELF-TEST-35	./internal/core	TestCheckClosuresSelfTestFixture_SubtestsAllSkip	pg-gated	deadbeef	-	calibration row' \
+        ""
+
+    run_case "default-ci row whose subtests all skip" "reject" \
+        'SELF-TEST-36	./internal/core	TestCheckClosuresSelfTestFixture_SubtestsAllSkip	default-ci	deadbeef	-	calibration row' \
+        ""
+
+    run_case "pg-gated row, DSN available, every subtest skips anyway" "reject" \
+        'SELF-TEST-37	./internal/core	TestCheckClosuresSelfTestFixture_SubtestsAllSkip	pg-gated	deadbeef	-	calibration row' \
+        "host=localhost port=1 dbname=x user=x sslmode=disable password=x"
+
+    WANT_OUT=$'ok   SELF-TEST-38 -> TestCheckClosuresSelfTestFixture_SubtestsOneRuns (pg-gated)' \
+    run_case "pg-gated row, one subtest ran and passed next to a skipped one: ok" "accept" \
+        'SELF-TEST-38	./internal/core	TestCheckClosuresSelfTestFixture_SubtestsOneRuns	pg-gated	deadbeef	-	calibration row' \
+        ""
+
+    CHECK_CLOSURES_SELFTEST_FAIL=1 \
+    WANT_OUT=$'SELF-TEST-39: proving test TestCheckClosuresSelfTestFixture_SubtestsSkipNextToFail FAILED' \
+    run_case "a skipped subtest next to a failed one is rejected" "reject" \
+        'SELF-TEST-39	./internal/core	TestCheckClosuresSelfTestFixture_SubtestsSkipNextToFail	pg-gated	deadbeef	-	calibration row' \
         ""
 
     run_case "invalid verification value" "reject" \

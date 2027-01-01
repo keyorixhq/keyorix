@@ -56,3 +56,42 @@ func TestCheckClosuresSelfTestFixture_FailsWhenAsked(t *testing.T) {
 	}
 	t.Fatal("check-closures.sh self-test fixture -- this test is SUPPOSED to fail")
 }
+
+// TestCheckClosuresSelfTestFixture_SubtestsAllSkip is a parent that passes while EVERY subtest
+// skips: go test prints `--- PASS: <parent>` for it, so a checker that only reads the top-level
+// verdict line calls a pg-gated test whose subtests all hit their DSN gate "ok"
+// (AUDIT-PURGE-ANCHOR-RACE-1). The checker must count it as skipped.
+func TestCheckClosuresSelfTestFixture_SubtestsAllSkip(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"first", "second"} {
+		t.Run(name, func(t *testing.T) {
+			t.Skip("check-closures.sh self-test fixture -- every subtest is SUPPOSED to skip")
+		})
+	}
+}
+
+// TestCheckClosuresSelfTestFixture_SubtestsOneRuns has one skipped and one passing subtest: the
+// checker must count it as a real pass.
+func TestCheckClosuresSelfTestFixture_SubtestsOneRuns(t *testing.T) {
+	t.Parallel()
+	t.Run("skipped", func(t *testing.T) {
+		t.Skip("check-closures.sh self-test fixture -- this subtest is SUPPOSED to skip")
+	})
+	t.Run("runs", func(t *testing.T) {})
+}
+
+// TestCheckClosuresSelfTestFixture_SubtestsSkipNextToFail has a skipped subtest next to one that
+// fails only when CHECK_CLOSURES_SELFTEST_FAIL=1 (it skips otherwise, so a plain
+// `go test ./internal/core` is unaffected). The checker must reject it.
+func TestCheckClosuresSelfTestFixture_SubtestsSkipNextToFail(t *testing.T) {
+	t.Parallel()
+	t.Run("skipped", func(t *testing.T) {
+		t.Skip("check-closures.sh self-test fixture -- this subtest is SUPPOSED to skip")
+	})
+	t.Run("fails", func(t *testing.T) {
+		if os.Getenv("CHECK_CLOSURES_SELFTEST_FAIL") != "1" {
+			t.Skip("check-closures.sh self-test fixture -- fails only when CHECK_CLOSURES_SELFTEST_FAIL=1")
+		}
+		t.Fatal("check-closures.sh self-test fixture -- this subtest is SUPPOSED to fail")
+	})
+}
